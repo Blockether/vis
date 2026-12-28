@@ -14,7 +14,7 @@ use crate::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use vis_contract::{foreign, gateway::ExtensionReload, settings::SettingScope};
+use vis_contract::{extensions::ExtensionReload, foreign, settings::SettingScope};
 
 pub(super) const ROUTES: Area = &[
     (Method::Post, "/v1/extensions/reload", reload),

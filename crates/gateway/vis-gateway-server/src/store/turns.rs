@@ -6,10 +6,8 @@ use vis_contract::{
     calls::StoredCall,
     content::Block,
     foreign,
-    gateway::{
-        self, IterationAttachment, RequestFile, RequestKind, StepError, StepStatus, StepUserInput,
-        TurnSettledStatus as Settled, TurnUtilization,
-    },
+    steps::{IterationAttachment, StepError, StepStatus, StepUserInput},
+    turns::{RequestFile, RequestKind, TurnSettledStatus as Settled, TurnUtilization},
 };
 use vis_engine::{
     driver::{Record, Run},
@@ -876,7 +874,7 @@ impl NativeStore {
         sid: String,
         key: String,
         by_key: bool,
-    ) -> StoreFuture<'_, Option<gateway::Turn>> {
+    ) -> StoreFuture<'_, Option<vis_contract::turns::Turn>> {
         self.read(move |r| {
             let mut filter = db::AggregateFilter {
                 extension_id: Some(RECEIPT_OWNER.into()),
@@ -896,7 +894,9 @@ impl NativeStore {
                 let Some(row) = r.db.extension_aggregate_get(&filter)? else {
                     continue;
                 };
-                let receipt = row.content.map(serde_json::from_value::<gateway::Turn>);
+                let receipt = row
+                    .content
+                    .map(serde_json::from_value::<vis_contract::turns::Turn>);
                 let Some(Ok(receipt)) = receipt else {
                     continue;
                 };
@@ -1005,7 +1005,7 @@ impl NativeStore {
     pub(crate) fn dead_step(&self, tid: String, is_ended: bool) -> StoreFuture<'_, ()> {
         self.call(move |w| {
             let id = vis_contract::ids::StepId::at(&tid, 1);
-            let step = vis_contract::gateway::Step::new(id, 1, 1, StepStatus::Running, Vec::new());
+            let step = vis_contract::steps::Step::new(id, 1, 1, StepStatus::Running, Vec::new());
             w.db.step_put(&tid, None, &db::PackedStep::new(&step.into())?)?;
             if is_ended {
                 w.db.turn_finish(&tid, &db::FinishTurn::default())?;
@@ -1558,7 +1558,7 @@ mod tests {
         });
         let run = tokio.block_on(created).unwrap();
         let id = vis_contract::ids::StepId::at(&run.turn_id, 1);
-        let mut view = vis_contract::gateway::Step::new(id, 1, 1, StepStatus::Done, Vec::new());
+        let mut view = vis_contract::steps::Step::new(id, 1, 1, StepStatus::Done, Vec::new());
         view.thinking = Some("word ".repeat(4096));
         let mut write = store.turn_record(
             run.clone(),

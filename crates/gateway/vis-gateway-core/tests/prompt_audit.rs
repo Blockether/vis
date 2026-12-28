@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use vis_codec::lock::Lock;
-use vis_contract::gateway::SessionRole;
+use vis_contract::sessions::SessionRole;
 use vis_gateway_core::{
     ApiError, Body, Config, Gateway, Ports, Request, Response,
     ports::Readiness,

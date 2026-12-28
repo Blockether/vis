@@ -20,10 +20,11 @@ use vis_contract::{
     config::Sandbox,
     event::Payload,
     foreign,
-    gateway::{ModelPref, QueuePaused, SessionRole, Turn},
     open::or_default,
     provider::AuthStatus,
+    sessions::{ModelPref, SessionRole},
     settings::{SettingScope, SettingsExtension},
+    turns::{QueuePaused, Turn},
 };
 
 pub type ApiFuture<'a, T> = BoxFuture<'a, Result<T, ApiError>>;

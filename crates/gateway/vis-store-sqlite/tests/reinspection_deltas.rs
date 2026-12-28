@@ -1,5 +1,5 @@
 use serde_json::json;
-use vis_contract::gateway::StepError;
+use vis_contract::steps::StepError;
 use vis_store::{
     FinishTurn, IterationStore, NewIteration, NewSession, NewTurn, SessionStore, TurnStateId,
     TurnStatus, TurnStore,

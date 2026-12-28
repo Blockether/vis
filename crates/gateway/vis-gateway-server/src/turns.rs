@@ -9,12 +9,11 @@ use vis_contract::{
     council::{CouncilEntry, CouncilMemberState, CouncilOrigin, CouncilScope, CouncilSource},
     event::{GoalUpdated, Payload, TurnEnded, TurnFile},
     foreign,
-    gateway::{
-        self, IterationAttachment, RequestFile, SessionRole, StepRevision, StepUserInput, TurnCost,
-        TurnList, TurnSettledStatus as Settled,
-    },
     nullable::Nullable,
     provider::Pricing,
+    sessions::SessionRole,
+    steps::{IterationAttachment, StepRevision, StepUserInput},
+    turns::{RequestFile, TurnCost, TurnList, TurnSettledStatus as Settled},
 };
 use vis_llm::pricing as cost;
 mod audio;
@@ -1473,13 +1472,17 @@ fn is_settled(status: Status) -> bool {
     )
 }
 
-fn is_open(turn: &gateway::Turn) -> bool {
+fn is_open(turn: &vis_contract::turns::Turn) -> bool {
     matches!(turn.status, Status::Queued | Status::Streaming)
 }
 
 /// The stored turn with what the queue knows about it. The engine saves the terminal result
 /// before the event, and settles the queue after it: until then the stored end counts.
-fn overlay_live(stored: gateway::Turn, turn: &Turn, ended_with: Option<&[Block]>) -> gateway::Turn {
+fn overlay_live(
+    stored: vis_contract::turns::Turn,
+    turn: &Turn,
+    ended_with: Option<&[Block]>,
+) -> vis_contract::turns::Turn {
     let mut live = turn.wire();
     let has_ended = !is_settled(turn.status) && is_settled(stored.status);
     let (status, content) = (live.status, live.content.take());
@@ -1494,9 +1497,12 @@ fn overlay_live(stored: gateway::Turn, turn: &Turn, ended_with: Option<&[Block]>
 }
 
 /// What only the queue knows about a turn, over its stored row.
-pub(super) fn with_queue_facts(stored: gateway::Turn, queued: gateway::Turn) -> gateway::Turn {
+pub(super) fn with_queue_facts(
+    stored: vis_contract::turns::Turn,
+    queued: vis_contract::turns::Turn,
+) -> vis_contract::turns::Turn {
     let completed_at = queued.completed_at.given().flatten();
-    gateway::Turn {
+    vis_contract::turns::Turn {
         completed_at: completed_at.map_or(stored.completed_at, Nullable::Value),
         display_request: queued.display_request.or(stored.display_request),
         council_entry_id: queued.council_entry_id,
@@ -1515,7 +1521,10 @@ pub(super) fn with_queue_facts(stored: gateway::Turn, queued: gateway::Turn) -> 
 const MEMBER_QUEUE: usize = 100;
 
 /// Previews of the files that the text names. The host reads no file for a member.
-fn named_files(request: &str, session: &SessionFacts) -> Vec<gateway::AttachmentPreview> {
+fn named_files(
+    request: &str,
+    session: &SessionFacts,
+) -> Vec<vis_contract::turns::AttachmentPreview> {
     if session.is_member() {
         return Vec::new();
     }
@@ -1928,7 +1937,7 @@ impl NativeTurns {
         slot: &Session,
         queue: &SessionQueue,
         sid: &str,
-    ) -> Result<Vec<gateway::Turn>, ApiError> {
+    ) -> Result<Vec<vis_contract::turns::Turn>, ApiError> {
         let stored = self.0.store.session_turns(sid.to_owned()).await?;
         let mut turns = Vec::with_capacity(stored.len());
         for mut row in stored {
@@ -1971,7 +1980,7 @@ impl NativeTurns {
         slot: &Session,
         sid: &str,
         tid: &str,
-    ) -> Result<gateway::Turn, ApiError> {
+    ) -> Result<vis_contract::turns::Turn, ApiError> {
         let store = &self.0.store;
         let (sid, tid) = (sid.to_owned(), tid.to_owned());
         let observed = slot.observations.get(&tid);
@@ -2016,7 +2025,7 @@ impl NativeTurns {
 
     /// The parts of the price, while this gateway still knows them. A turn that ended before
     /// its first step has no price of its own: name the route that it would have used.
-    fn price(&self, turn: &mut gateway::Turn, observed: Option<&Observation>) {
+    fn price(&self, turn: &mut vis_contract::turns::Turn, observed: Option<&Observation>) {
         let cost = turn.cost.get_or_insert_with(|| TurnCost::new(0.0));
         if let Some(price) = observed.and_then(|observed| observed.cost) {
             price.parts(cost);
@@ -2030,12 +2039,17 @@ impl NativeTurns {
         }
     }
 
-    fn submission_replay(&self, sid: &str, status: u16, turn: gateway::Turn) -> Response {
+    fn submission_replay(
+        &self,
+        sid: &str,
+        status: u16,
+        turn: vis_contract::turns::Turn,
+    ) -> Response {
         let hub = self.0.events.hub();
         let start = turn
             .event_start_seq
             .or_else(|| hub.turn_start_seq(sid, turn.turn_id.as_str()));
-        let turn = gateway::Turn {
+        let turn = vis_contract::turns::Turn {
             seq: Some(start.unwrap_or_default().saturating_sub(1)),
             ..turn
         };
@@ -2323,7 +2337,7 @@ fn member_removed() -> ApiError {
 
 /// What a change of the queue answers: the turn that it is about, or a receipt.
 enum Reply {
-    Turn(Box<gateway::Turn>),
+    Turn(Box<vis_contract::turns::Turn>),
     Other(Value),
 }
 
@@ -3499,7 +3513,7 @@ fn shown_inputs(delivery: &[queue::Delivery], sid: &str) -> Vec<StepUserInput> {
         .map(|message| {
             let person = message.input.author_person_id.as_deref();
             let mut row = message.user_input();
-            row.author = Some(person.map_or(gateway::MessageAuthor::Unknown, label));
+            row.author = Some(person.map_or(vis_contract::turns::MessageAuthor::Unknown, label));
             row
         })
         .collect()
@@ -3857,7 +3871,7 @@ mod tests {
         );
         assert_eq!(turns.status_running_count(), 1);
         let mut end = TurnEnded::new(run.turn_id.as_str().into(), Settled::Cancelled);
-        end.request_kind = Some(gateway::RequestKind::User);
+        end.request_kind = Some(vis_contract::turns::RequestKind::User);
         end.created_at = Some(10);
         driver::Events::emit(&turns, &run, end.into())
             .await
@@ -4142,7 +4156,7 @@ mod tests {
             Status::Failed,
             Status::Suspended,
         ] {
-            let stored = gateway::Turn {
+            let stored = vis_contract::turns::Turn {
                 status,
                 content: Some(content.clone()),
                 completed_at: Nullable::Value(15),
@@ -4170,7 +4184,7 @@ mod wire_tests {
 
     #[test]
     fn settled_turn_detail_has_live_token_names_and_keeps_saved_errors() {
-        let mut turn: gateway::Turn = serde_json::from_value(json!({
+        let mut turn: vis_contract::turns::Turn = serde_json::from_value(json!({
             "turn_id":"t", "session_id":"s", "request_kind":"user", "created_at":1,
             "status":"failed", "error":"Provider stopped.", "council":null,
             "cost":{"model":"test","provider":"local","total_cost":0.01},

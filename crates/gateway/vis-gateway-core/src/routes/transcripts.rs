@@ -13,9 +13,10 @@ use std::{collections::VecDeque, fmt::Write as _};
 use vis_codec::wire::{canonical_json_len, canonical_json_str};
 use vis_contract::{
     content::{self, Block},
-    gateway::{self, ForkPoint, ModelRoute, Step, StepRevision, TranscriptTurnStatus},
     nullable::Nullable,
     open::or_default,
+    steps::{Step, StepRevision},
+    turns::{ForkPoint, ModelRoute, TranscriptTurnStatus},
 };
 
 mod activity;
@@ -492,7 +493,7 @@ pub(super) fn fork_points<'a>(
     })
 }
 
-fn fork_point(turn: gateway::Turn) -> ForkPoint {
+fn fork_point(turn: vis_contract::turns::Turn) -> ForkPoint {
     let blocks = turn.content.unwrap_or_default();
     let is_forked =
         |block: &Block| matches!(block, Block::Notice { code, .. } if code == "turn_forked");

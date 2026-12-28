@@ -17,9 +17,9 @@ use vis_contract::{
     activity::Projection,
     calls::{StoredCall, Unfinished},
     content::Block,
-    gateway::{FaultDetail, StepBlock},
     nullable::Nullable,
     runtime::BlockKind,
+    steps::{FaultDetail, StepBlock},
 };
 use vis_gateway_core::tool_output::inline;
 use vis_llm_providers::canonical::{

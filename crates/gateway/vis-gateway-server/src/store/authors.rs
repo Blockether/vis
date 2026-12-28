@@ -1,6 +1,6 @@
 //! Model-only framing. Never parse an author's identity from a request, a
 //! summary or a parent checkpoint. Only admission and stored rows supply it.
-use vis_contract::gateway::MessageAuthor;
+use vis_contract::turns::MessageAuthor;
 use vis_llm_providers::canonical::{Content, Message};
 
 const HEADER: &str = ";; -- MESSAGE-AUTHOR --";

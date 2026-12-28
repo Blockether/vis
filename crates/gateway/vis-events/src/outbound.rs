@@ -5,7 +5,7 @@ use std::{
     borrow::Cow,
     collections::{HashMap, HashSet},
 };
-use vis_contract::{foreign, gateway::AttachTranscript, view::Placement};
+use vis_contract::{foreign, sessions::AttachTranscript, view::Placement};
 
 const APP_ELIDE_CHARS: usize = 16_384;
 const STEP_LIMIT: usize = 64;

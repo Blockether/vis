@@ -1,6 +1,8 @@
 //! Sessions as the store keeps them.
 
-use crate::gateway::{ModelPref, SessionGoal, SessionOrigin};
+include!("sessions_gen.rs");
+
+use crate::open::fitting;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -54,4 +56,38 @@ pub struct TurnRoute {
     /// `None` is the primary account of `provider`.
     pub account: Option<String>,
     pub model: String,
+}
+
+impl GoalStatus {
+    /// Work can go on, now or after the user resumes the goal.
+    #[must_use]
+    pub const fn is_open(self) -> bool {
+        matches!(
+            self,
+            Self::Active | Self::Paused | Self::Blocked | Self::BudgetLimited
+        )
+    }
+}
+
+impl SessionGoal {
+    /// Read a goal that an older gateway stored, as `Step::read`.
+    #[must_use]
+    pub fn read(value: Value) -> Option<Self> {
+        let Value::Object(fields) = value else {
+            return None;
+        };
+        let needed = [
+            "id",
+            "objective",
+            "status",
+            "tokens_used",
+            "time_used_ms",
+            "revision",
+            "version",
+            "created_at",
+            "updated_at",
+            "iterations_used",
+        ];
+        fitting(fields, &needed)
+    }
 }

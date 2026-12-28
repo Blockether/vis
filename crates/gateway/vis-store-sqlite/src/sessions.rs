@@ -6,7 +6,7 @@ use rusqlite::{Connection, Row, params};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use vis_codec::id::is_uuid;
-use vis_contract::gateway::SessionGoal;
+use vis_contract::sessions::SessionGoal;
 
 pub(crate) fn latest_state(db: &Connection, sid: &str) -> Result<Option<SessionStateId>> {
     one(db, LATEST_STATE, [sid], |r| {

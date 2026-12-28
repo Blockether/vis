@@ -12,7 +12,7 @@ use std::{
 use vis_codec::lock::Lock;
 use vis_contract::{
     event::{Notification, SessionDeleted},
-    gateway::{Step, StepRevision},
+    steps::{Step, StepRevision},
 };
 
 pub(crate) mod attach;

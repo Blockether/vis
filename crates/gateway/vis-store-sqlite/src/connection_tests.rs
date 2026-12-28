@@ -1,7 +1,7 @@
 use super::*;
 use vis_contract::{
     calls::StoredCall,
-    gateway::{Step, StepStatus},
+    steps::{Step, StepStatus},
 };
 use vis_store::{AttachmentStore as _, SessionStore as _, Store as _, TurnStore as _};
 

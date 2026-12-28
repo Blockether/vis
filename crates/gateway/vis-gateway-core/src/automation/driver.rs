@@ -14,8 +14,8 @@ use serde_json::json;
 use vis_contract::{
     automations::{AutomationRecord, Run, RunRecord, RunStatus, RunTriggerKind, Target, TargetNew},
     content::{self, Block},
-    gateway::{Turn, TurnStatus},
     ids::{SessionId, TurnId},
+    turns::{Turn, TurnStatus},
 };
 
 #[derive(Debug, Default)]
@@ -524,7 +524,7 @@ mod tests {
 
     #[test]
     fn a_turn_that_asks_for_input_fails_the_run() {
-        use vis_contract::gateway::RequestKind;
+        use vis_contract::turns::RequestKind;
         for (status, asks, expected) in [
             (TurnStatus::Suspended, None, Some((RunStatus::Failed, true))),
             (

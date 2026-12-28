@@ -6,7 +6,7 @@
 
 use super::record;
 use crate::{
-    gateway::McpTransportKind as Kind,
+    mcp::McpTransportKind as Kind,
     open::{Object, or_default},
 };
 use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};

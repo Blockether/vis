@@ -224,6 +224,21 @@ impl AgentMoment {
     }
 }
 
+/// The page note that the model sees, or null when the note is blank.
+/// `gateway.json` `/$defs/agent_note`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AgentNote {
+    pub id: String,
+    pub agent_note: Option<String>,
+}
+
+/// `gateway.json` `/$defs/agent_note_write`.
+/// Other keys are allowed. This type drops them.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AgentNoteWrite {
+    pub text: String,
+}
+
 /// `agents.json` `/$defs/record`.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AgentRecord {

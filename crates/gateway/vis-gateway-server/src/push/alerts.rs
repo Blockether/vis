@@ -3,7 +3,7 @@ use std::sync::Arc;
 use vis_contract::{
     content,
     event::{Payload, TurnEnded, ViewOpened},
-    gateway::{RequestKind, TurnSettledStatus},
+    turns::{RequestKind, TurnSettledStatus},
     view::InputView,
 };
 use vis_events::Event;

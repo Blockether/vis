@@ -6,8 +6,8 @@
 
 use serde_json::{Value, json};
 use vis_contract::{
-    gateway::{EmergencySummary, SummaryTokens},
     provider::Pricing,
+    sessions::{EmergencySummary, SummaryTokens},
 };
 use vis_llm::pricing::{self, Breakdown};
 use vis_llm_providers::canonical::{Route, Usage};

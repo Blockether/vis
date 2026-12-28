@@ -6,7 +6,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use std::pin::Pin;
 use vis_contract::{
-    gateway::DecisionModelResidency,
+    decisions::DecisionModelResidency,
     voice::{
         SpeechDirection, SpeechJob, SpeechModelState, SpeechModelStatus, SpeechVoice, VoiceEdit,
         VoiceLimits,

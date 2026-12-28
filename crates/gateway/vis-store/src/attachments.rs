@@ -1,6 +1,6 @@
 use crate::prelude::*;
 pub use vis_contract::{
-    gateway::{AttachmentOrigin, TurnAttachmentSource},
+    turns::{AttachmentOrigin, TurnAttachmentSource},
     view::LiveOwner,
 };
 

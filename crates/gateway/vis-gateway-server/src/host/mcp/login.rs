@@ -17,9 +17,7 @@ use std::{
 use tokio::{net::TcpListener, task::JoinHandle, time::timeout};
 use vis_codec::lock::Lock;
 use vis_contract::config::{McpAuth, McpClientDocument};
-use vis_contract::gateway::{
-    McpAuthFlow, McpAuthKind, McpAuthStatus, McpCallbackMode, McpTokenStatus,
-};
+use vis_contract::mcp::{McpAuthFlow, McpAuthKind, McpAuthStatus, McpCallbackMode, McpTokenStatus};
 use vis_gateway_core::{
     ApiError,
     mcp::{

@@ -9,7 +9,7 @@ use crate::{
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use std::collections::VecDeque;
-use vis_contract::gateway::TurnUtilization;
+use vis_contract::turns::TurnUtilization;
 use vis_llm_providers::{
     canonical::{
         CacheTtl, CanonicalRequest, Content, ExactInputCount, Message, MessageKind, Role, Route,

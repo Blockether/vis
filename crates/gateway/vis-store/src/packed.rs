@@ -8,7 +8,7 @@ use serde::Serialize;
 use vis_codec::attachment;
 use vis_contract::{
     calls::StoredCall,
-    gateway::{StepRecord, StepRevision, StepStatus},
+    steps::{StepRecord, StepRevision, StepStatus},
 };
 
 /// JSON for a store column: the text, or one content-sized Zstandard frame when that is
@@ -130,7 +130,7 @@ pub struct ReplayStep {
 mod tests {
     use super::*;
     use serde_json::json;
-    use vis_contract::gateway::Step;
+    use vis_contract::steps::Step;
 
     fn step(status: StepStatus) -> StepRecord {
         let mut step = Step::new("t:1".into(), 1, 2, status, Vec::new());

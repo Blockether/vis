@@ -4,8 +4,9 @@ use crate::{queue::blank, transcript::text_message};
 use serde::Serialize;
 use serde_json::Value;
 use vis_codec::etag::sha256_hex;
-use vis_contract::gateway::{
-    self, PromptMessage, PromptRuntime, PromptTokenSource, SessionPrompt, SessionRole,
+use vis_contract::{
+    prompt::{PromptMessage, PromptRuntime, PromptTokenSource, SessionPrompt},
+    sessions::SessionRole,
 };
 pub use vis_gateway_core::prompt::{Overrides, PromptPart, Section, normalize};
 use vis_gateway_core::{
@@ -341,7 +342,7 @@ fn prompt_message(section: &Section) -> PromptMessage {
     let parts = section.parts.iter().filter(|p| !blank(&p.content));
     let parts = parts.enumerate().map(|(index, part)| {
         let stats = TextStats::of(&part.content);
-        gateway::PromptPart {
+        vis_contract::prompt::PromptPart {
             chars: stats.chars,
             lines: stats.lines,
             tokens: stats.tokens,

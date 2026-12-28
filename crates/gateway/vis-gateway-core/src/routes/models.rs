@@ -10,7 +10,7 @@ use crate::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use vis_contract::{foreign, gateway::ModelPref};
+use vis_contract::{foreign, sessions::ModelPref};
 
 pub(super) const ROUTES: super::Area = &[
     (Method::Get, "/v1/models", providers::catalog),

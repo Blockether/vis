@@ -15,6 +15,8 @@
   (`vis_lang::GUIDE`), and a test checks each language. Other arguments are only in the `doc` of a tool.
 - Shared types live in `crates/wire/vis-contract`, generated from `contract/schema/`. No other types crate.
   Known shapes are structs and enums. Never read them as `row["status"]`. Translate a database row in one place.
+- A type lives in the module of its domain, never of a layer or a file. Name it in `crates/tools/vis-dev/src/shapes/list.rs`.
+- Merge two types only when they are one concept: the same meaning of `None` and the same reason to change.
 - One interface. Drop the old one at cutover. No version names or compatibility shims.
 
 ## Work

@@ -16,11 +16,11 @@ use serde_json::{Map, Value, json};
 use std::{borrow::Cow, collections::BTreeMap};
 use vis_contract::{
     foreign,
-    gateway::{
+    prompt::{
         PromptAuditAuthor, PromptAuditDecision, PromptAuditOwner, PromptAuditPart,
         PromptAuditStatus, PromptAuditVariant, PromptAuditVerdict, PromptPart, SessionPrompt,
-        SessionRole,
     },
+    sessions::SessionRole,
 };
 
 /// The longest part text that a change request quotes.

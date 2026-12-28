@@ -1,5 +1,5 @@
 use crate::{SqliteStore, private::tests::Directory};
-use vis_contract::gateway::StepUserInput;
+use vis_contract::steps::StepUserInput;
 use vis_store::*;
 
 fn authors(store: &SqliteStore, turn: &str) -> Vec<(String, Option<String>, bool)> {
@@ -253,7 +253,7 @@ fn answer_sources_are_bound_to_the_session_and_delivered_council_entries() {
     let turn = store
         .turn_create(&NewTurn {
             session_id: sid.clone(),
-            request_kind: vis_contract::gateway::RequestKind::Council,
+            request_kind: vis_contract::turns::RequestKind::Council,
             council_entry_id: Some(entries[0].cast_signed()),
             council_later_entry_ids: vec![entries[1].cast_signed()],
             attachments: vec![NewAttachment {

@@ -9,7 +9,7 @@ use serde::{
 use serde_json::{Map, Value, json};
 use std::io;
 use vis_cli::{Arguments, Globals, Output};
-use vis_contract::gateway::{McpAuthFlow, McpAuthStatus, McpTransportKind};
+use vis_contract::mcp::{McpAuthFlow, McpAuthStatus, McpTransportKind};
 
 mod desktop;
 mod files;

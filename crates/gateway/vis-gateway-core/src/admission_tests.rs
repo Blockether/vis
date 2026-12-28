@@ -519,8 +519,8 @@ fn revocation_stops_a_suspended_extension_stream_open() {
         })
         .unwrap();
     use vis_contract::{
-        event::Notification,
-        gateway::{NoticeLevel, Reach},
+        event::{NoticeLevel, Notification},
+        sessions::Reach,
     };
     let notice = Notification::new("Ready".into(), NoticeLevel::Info, Reach::Session);
     assert!(gw.events().hold_notice(A, notice).is_none());

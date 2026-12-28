@@ -20,12 +20,13 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use vis_contract::{
-    gateway::{
-        AttachCursor, ProjectOverview, SessionArchive, SessionBlock, SessionOrder, SessionRead,
-        SessionRole, ShelfRest,
-    },
     nullable::Nullable,
     open::or_default,
+    projects::ProjectOverview,
+    sessions::{
+        AttachCursor, SessionArchive, SessionBlock, SessionOrder, SessionRead, SessionRole,
+        ShelfRest,
+    },
 };
 
 pub(super) const ROUTES: super::Area = &[

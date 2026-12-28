@@ -1,5 +1,5 @@
 use super::Previews;
-use vis_contract::gateway::{AttachmentPreview, RequestFile};
+use vis_contract::turns::{AttachmentPreview, RequestFile};
 
 const MEDIA: &[&str] = &[
     "png", "jpg", "jpeg", "gif", "webp", "bmp", "heic", "heif", "hif", "avif", "svg", "mp4", "m4v",

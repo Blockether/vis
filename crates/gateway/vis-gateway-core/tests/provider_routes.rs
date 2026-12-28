@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 use std::sync::Arc;
 use vis_codec::lock::Lock;
-use vis_contract::{agents::Agent, gateway::ModelPref, provider::SignInPurpose};
+use vis_contract::{agents::Agent, provider::SignInPurpose, sessions::ModelPref};
 use vis_gateway_core::{
     Body, Config, Gateway, Ports, Request, Response,
     ports::Readiness,

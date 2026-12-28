@@ -1,5 +1,5 @@
 use serde_json::json;
-use vis_contract::{calls::StoredCall, content::Block, gateway::StepError};
+use vis_contract::{calls::StoredCall, content::Block, steps::StepError};
 use vis_store::*;
 use vis_store_sqlite::SqliteStore;
 
@@ -205,7 +205,7 @@ fn messages_survive_a_fork_and_a_snapshot() {
         })
         .unwrap();
     let sent = ["sentpear", "sentfig"]
-        .map(|text| vis_contract::gateway::StepUserInput::new(text.to_owned().into(), text.into()));
+        .map(|text| vis_contract::steps::StepUserInput::new(text.to_owned().into(), text.into()));
     db.iteration_append(&NewIteration {
         turn_id: old.clone(),
         user_input: Some(sent.into()),

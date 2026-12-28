@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use vis_contract::{
     activity::Projection,
     event::StepTextField,
-    gateway::{Step, StepBlock, StepError, StepRevision, StepStatus, StepUserInput},
+    steps::{Step, StepBlock, StepError, StepRevision, StepStatus, StepUserInput},
 };
 use vis_engine::step_view::{Change, StepViews, form_block};
 use vis_engine::transcript::Form;

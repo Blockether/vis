@@ -1,7 +1,8 @@
 use crate::prelude::*;
 use vis_contract::{
     content::Block,
-    gateway::{RequestKind, StepError, TurnCouncil},
+    steps::StepError,
+    turns::{RequestKind, TurnCouncil},
 };
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]

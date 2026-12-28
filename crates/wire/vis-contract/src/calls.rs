@@ -1,6 +1,6 @@
 //! A tool call as the store keeps it with its model call.
 
-use crate::{activity::Projection, gateway::FaultDetail, open, runtime::BlockKind};
+use crate::{activity::Projection, open, runtime::BlockKind, steps::FaultDetail};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::ops::Range;

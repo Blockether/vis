@@ -335,7 +335,7 @@ mod tests {
     };
     use vis_contract::{
         event::{Payload, TurnEnded, TurnStarted},
-        gateway::TurnSettledStatus,
+        turns::TurnSettledStatus,
     };
     use vis_gateway_core::views::Owner;
     use vis_gateway_core::{

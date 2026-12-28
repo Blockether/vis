@@ -9,7 +9,8 @@ use std::sync::atomic::Ordering;
 use serde_json::Value;
 use vis_contract::{
     event::{Payload, SecretsStored},
-    gateway::{Reach, SecretInfo},
+    secrets::SecretInfo,
+    sessions::Reach,
 };
 use vis_secrets_masking::{InsertError, Vault, marker_names};
 
@@ -17,7 +18,7 @@ use crate::Gateway;
 use crate::store::StoreError;
 
 /// Where masked text came from, and where a secret came from.
-pub use vis_contract::{event::SecretsStoredOrigin as Origin, gateway::SecretSource as Source};
+pub use vis_contract::{event::SecretsStoredOrigin as Origin, secrets::SecretSource as Source};
 
 /// One secret with its value. Its `Debug` leaves the value out.
 #[derive(Clone, PartialEq, Eq)]

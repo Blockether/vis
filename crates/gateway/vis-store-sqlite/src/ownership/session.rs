@@ -743,7 +743,7 @@ mod tests {
 
     #[test]
     fn personal_history_is_private_bounded_and_display_only() {
-        use vis_contract::gateway::RequestKind;
+        use vis_contract::turns::RequestKind;
         use vis_store::{NewTurn, SessionStore, TurnStatus, TurnStore};
         let store = SqliteStore::memory().unwrap();
         let bind = |subject: &str| Binding {

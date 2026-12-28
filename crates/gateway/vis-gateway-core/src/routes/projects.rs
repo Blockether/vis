@@ -8,7 +8,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::BTreeSet;
-use vis_contract::gateway::{
+use vis_contract::projects::{
     ProjectDeleted, ProjectOverview, ProjectSessionsMoved, ProjectSummary,
 };
 

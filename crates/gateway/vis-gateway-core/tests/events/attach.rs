@@ -1,7 +1,7 @@
 use super::*;
 
 use serde::Deserialize;
-use vis_contract::gateway::Step;
+use vis_contract::steps::Step;
 use vis_gateway_core::store::{SessionFacts, SessionRecord, Store, StoreFuture};
 
 struct Sessions;

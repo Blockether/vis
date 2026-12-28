@@ -1,7 +1,7 @@
 //! The run rule against `contract/fixtures/trace-runs.json`.
 
 use serde_json::{Value, json};
-use vis_contract::gateway::{Step, StepError};
+use vis_contract::steps::{Step, StepError};
 use vis_gateway_core::trace_run::{assign, stamp_turn_error};
 
 /// A step of the fixture names only the fields that the rule reads.

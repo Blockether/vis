@@ -1,5 +1,5 @@
 use serde_json::json;
-use vis_contract::gateway::TurnSettledStatus;
+use vis_contract::turns::TurnSettledStatus;
 use vis_engine::{
     cache::{self, Checkpoint, Loss, Miss, Namespace, Reuse, Sample, Target},
     dispatch::{self, Facts, Path, Slash, Template},

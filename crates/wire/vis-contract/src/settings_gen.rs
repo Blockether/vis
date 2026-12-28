@@ -440,6 +440,28 @@ impl SettingsGroup {
     }
 }
 
+/// Bounds: a rule in `allOf`.
+/// `gateway.json` `/$defs/settings_target`.
+/// Other keys are allowed. This type drops them.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SettingsTarget {
+    pub scope: SettingScope,
+    /// Bounds: `minLength` 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_id: Option<String>,
+}
+
+impl SettingsTarget {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(scope: SettingScope) -> Self {
+        Self {
+            scope,
+            target_id: None,
+        }
+    }
+}
+
 /// `gateway.json` `/$defs/presets_value/properties/custom/items`.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SoundPreset {

@@ -12,7 +12,7 @@ use std::{
     sync::Arc,
 };
 use vis_config::{Config, ConfigPaths, ConfigSources, Tier};
-use vis_contract::{gateway::McpTransportKind, open::or_default};
+use vis_contract::{mcp::McpTransportKind, open::or_default};
 
 pub(super) struct Files {
     root: PathBuf,

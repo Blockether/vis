@@ -3,7 +3,7 @@
 use super::fault;
 use crate::ApiError;
 use serde_json::{Value, json};
-use vis_contract::gateway::{McpAuthFlow, McpCallbackMode, McpTokenStatus};
+use vis_contract::mcp::{McpAuthFlow, McpCallbackMode, McpTokenStatus};
 
 pub enum Action {
     Poll,

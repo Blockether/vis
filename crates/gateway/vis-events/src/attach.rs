@@ -17,8 +17,9 @@ use vis_contract::{
         TurnStarted,
     },
     foreign,
-    gateway::{AttachTranscript, Step, StepBlock, StepRevision, StepStatus, TraceRun},
     ids::StepId,
+    sessions::AttachTranscript,
+    steps::{Step, StepBlock, StepRevision, StepStatus, TraceRun},
 };
 
 pub use crate::attach_limits::{

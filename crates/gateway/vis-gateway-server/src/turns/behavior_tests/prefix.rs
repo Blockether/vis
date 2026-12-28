@@ -3,7 +3,7 @@
 //! model of the prompt cache of Anthropic (marks) and of OpenAI (the longest equal start).
 use super::*;
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
-use vis_contract::gateway::{FaultDetail, SourceSpan};
+use vis_contract::steps::{FaultDetail, SourceSpan};
 use vis_llm::{Configured, CredentialError, Credentials, Definition, ModelDriver, Resolved};
 use vis_llm_providers::ports::{
     Abort, ByteStream, ClockPort, Headers, HttpPort, HttpRequest, HttpResponse, PortError,
@@ -1387,7 +1387,7 @@ async fn play(place: Place, acts: &[Act], is_forgetful: bool) -> (Vec<Seen>, Opt
         world.run(*act).await;
     }
     let leader = world.leader.as_ref().map(|(id, _)| {
-        let gateway::MessageAuthor::Agent { label } =
+        let vis_contract::turns::MessageAuthor::Agent { label } =
             vis_store::MessageAuthors::agent(&world.sid, id)
         else {
             panic!("missing leader")

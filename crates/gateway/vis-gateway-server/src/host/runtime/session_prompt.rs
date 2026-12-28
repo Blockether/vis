@@ -48,7 +48,7 @@ fn live_catalog_keeps_domain_tools_and_hides_internal_service_ids() {
 #[cfg(test)]
 #[test]
 fn first_system_message_teaches_bound_verbs_before_worker_start() {
-    use vis_contract::gateway::SessionRole;
+    use vis_contract::sessions::SessionRole;
     use vis_engine::prompt::{PromptInput, assemble};
     let desc = serde_json::from_value(serde_json::json!({
         "descriptor_version":1,"id":"fixture","display_name":"Fixture","language":"Fixture",

@@ -3,7 +3,8 @@ use vis_contract::{
     calls::StoredCall,
     content::Block,
     council::{CouncilOrigin, CouncilPublication, CouncilScope},
-    gateway::{RequestKind, StepRecord, StepRevision, StepStatus},
+    steps::{StepRecord, StepRevision, StepStatus},
+    turns::RequestKind,
 };
 use vis_store::*;
 use vis_store_sqlite::SqliteStore;

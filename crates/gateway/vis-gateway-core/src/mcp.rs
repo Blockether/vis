@@ -15,7 +15,7 @@ use vis_codec::lock::Lock;
 use vis_contract::{
     config::McpServer,
     foreign,
-    gateway::{
+    mcp::{
         McpAuthFlow, McpAuthStatus, McpCallbackMode, McpServerRow, McpServerStatus, McpTokenStatus,
     },
     settings::SettingScope,

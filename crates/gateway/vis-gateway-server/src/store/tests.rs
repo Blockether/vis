@@ -169,7 +169,7 @@ async fn a_saved_turn_that_ended_with_a_question_needs_input() {
             .await
             .unwrap();
         let turn = store.session_turn(sid, id).await.unwrap().unwrap();
-        assert_eq!(turn.status, vis_contract::gateway::TurnStatus::Completed);
+        assert_eq!(turn.status, vis_contract::turns::TurnStatus::Completed);
         assert_eq!(turn.is_needs_input, is_needs_input);
     }
     drop(store);
@@ -3528,7 +3528,7 @@ async fn cache_warm_cost_is_durable_without_an_executable_iteration() {
             &run,
             Record::End {
                 outcome: Outcome {
-                    status: vis_contract::gateway::TurnSettledStatus::Completed,
+                    status: vis_contract::turns::TurnSettledStatus::Completed,
                     content,
                     error: None,
                     iteration_count: 1,
@@ -3798,7 +3798,7 @@ async fn old_rows_read_as_steps_with_revision_1_and_their_stored_state() {
                     ..Default::default()
                 },
                 db::NewIteration {
-                    error: Some(vis_contract::gateway::StepError::new("Provider stopped.")),
+                    error: Some(vis_contract::steps::StepError::new("Provider stopped.")),
                     ..Default::default()
                 },
             ] {
@@ -3814,7 +3814,7 @@ async fn old_rows_read_as_steps_with_revision_1_and_their_stored_state() {
     let steps = store.turn_steps(sid, turn.clone()).await.unwrap().unwrap();
     let revisions: Vec<_> = steps
         .iter()
-        .map(vis_contract::gateway::StepRevision::from)
+        .map(vis_contract::steps::StepRevision::from)
         .collect();
     let steps = json!(steps);
     assert_schema(
@@ -4185,7 +4185,7 @@ async fn usage_answers_an_emergency_summary_with_the_keys_of_the_wire() {
 
 #[tokio::test]
 async fn turn_reads_publish_scoped_authors_without_identity_details() {
-    use vis_contract::gateway::MessageAuthor;
+    use vis_contract::turns::MessageAuthor;
 
     #[derive(serde::Deserialize)]
     struct TurnFields {

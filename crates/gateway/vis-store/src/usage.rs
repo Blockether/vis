@@ -1,5 +1,5 @@
 use crate::prelude::*;
-pub use vis_contract::gateway::{ExtensionUsage, SubagentUsage};
+pub use vis_contract::sessions::{ExtensionUsage, SubagentUsage};
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct TurnStats {

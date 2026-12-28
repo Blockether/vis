@@ -1,5 +1,5 @@
 //! Internal input references. Not a wire payload, permission or a model citation.
-use crate::gateway::AttachmentOrigin;
+use crate::turns::AttachmentOrigin;
 
 /// Council receipts identify a turn, not an individual retry. Do not assign
 /// these extra notifications to a particular model call.

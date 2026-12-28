@@ -1,5 +1,5 @@
 use crate::prelude::*;
-use vis_contract::gateway::MessageAuthor;
+use vis_contract::turns::MessageAuthor;
 
 /// The saved senders of a turn. A label never identifies an account for access checks.
 #[derive(Clone, Debug, Eq, PartialEq)]

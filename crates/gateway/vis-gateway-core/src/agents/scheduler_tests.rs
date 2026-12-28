@@ -10,7 +10,7 @@ use crate::{
 use std::sync::atomic::{AtomicUsize, Ordering};
 use vis_contract::{
     council::{CouncilMemberState, CouncilReplay, NewCouncilEntry},
-    gateway::{RequestKind, Turn, TurnStatus},
+    turns::{RequestKind, Turn, TurnStatus},
 };
 
 const LEADER: &str = "00000000-0000-4000-8000-000000000001";

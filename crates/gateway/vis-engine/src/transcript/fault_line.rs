@@ -2,7 +2,7 @@
 //! makes text of it.
 use super::Form;
 use std::fmt::Write;
-use vis_contract::{gateway::SourceSpan, runtime::OutsideCode};
+use vis_contract::{runtime::OutsideCode, steps::SourceSpan};
 
 const MAX_LINE_CHARS: usize = 200;
 
@@ -85,8 +85,8 @@ fn outside(code: &OutsideCode) -> String {
 mod tests {
     use super::super::{Form, ToolResult};
     use vis_contract::{
-        gateway::{FaultDetail, SourceSpan},
         runtime::OutsideCode,
+        steps::{FaultDetail, SourceSpan},
     };
     use vis_llm_providers::canonical::ToolCall;
 

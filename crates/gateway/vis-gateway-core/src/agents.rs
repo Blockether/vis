@@ -38,11 +38,11 @@ use vis_contract::{
     },
     event::{BlockUpdated, Payload, StepTextField, StepUpdated, TaskChanged},
     foreign,
-    gateway::{ModelPref, StepStatus},
     ids::{AgentRef, SessionId, TurnId},
     nullable::Nullable,
     refs::Ref,
-    sessions::TurnRoute,
+    sessions::{ModelPref, TurnRoute},
+    steps::StepStatus,
     task::{Task, TaskKind, TaskOrigin, TaskState, TaskStatus},
 };
 

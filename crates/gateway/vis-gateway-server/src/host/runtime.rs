@@ -56,8 +56,9 @@ use vis_contract::{
 };
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 use vis_contract::{
-    event::{Notification, Payload},
-    gateway::{NoticeLevel, Reach, ReloadedScope},
+    event::{NoticeLevel, Notification, Payload},
+    extensions::ReloadedScope,
+    sessions::Reach,
 };
 use vis_engine::{
     context::{Root, RootMode, RootSource, SessionContext, WorkerAccess},

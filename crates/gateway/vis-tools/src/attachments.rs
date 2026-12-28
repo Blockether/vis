@@ -2,7 +2,7 @@ use crate::{Access, Caller, Error, PathGrant, Replay, Window, python_text};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
-use vis_contract::gateway::{AttachmentAudience, IterationAttachmentStorage};
+use vis_contract::{steps::IterationAttachmentStorage, turns::AttachmentAudience};
 
 pub const ATTACHMENT_LIMIT: usize = 32 * 1024 * 1024;
 const KEYS: [&str; 6] = [

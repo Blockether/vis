@@ -6,11 +6,11 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use std::ops::{Deref, DerefMut};
-pub use vis_contract::gateway::{
+pub use vis_contract::sessions::{
     GoalStatus as Status, GoalTransition as Transition, GoalTransitionActor as Actor,
     GoalTransitionReason as Reason,
 };
-use vis_contract::gateway::{SessionGoal, TurnSettledStatus as TurnStatus};
+use vis_contract::{sessions::SessionGoal, turns::TurnSettledStatus as TurnStatus};
 use vis_llm_providers::canonical::{Content, Message, MessageKind, Role, Usage};
 
 pub const RULES: &str = include_str!("../../../../contract/engine/prompts/goal-rules.txt");

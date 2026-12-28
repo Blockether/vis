@@ -2,7 +2,7 @@
 
 use super::*;
 use db::TurnStatus::{Done, Error, Interrupted, Running};
-use vis_contract::gateway::RequestKind;
+use vis_contract::turns::RequestKind;
 
 /// The facts as the store counted them from each turn, before it had `sessions_turn_summary`.
 fn counted(page: db::SessionPageFacts, is_claimed: bool, turns: &[db::TurnMeta]) -> SessionFacts {

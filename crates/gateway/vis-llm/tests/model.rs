@@ -12,8 +12,8 @@ use vis_codec::lock::Lock;
 use vis_contract::{
     config::{ConfiguredModel, ConfiguredProvider, DefaultModels, ModelOptions, ProviderOptions},
     event::{Kind, Payload},
-    gateway::TurnSettledStatus as Status,
     provider::{AuthState, AuthStatus, SignInPurpose},
+    turns::TurnSettledStatus as Status,
 };
 use vis_engine::{
     driver::{

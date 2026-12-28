@@ -1,7 +1,7 @@
 //! The messages of a turn: `session_message` holds one row for each.
 use crate::{Result, new_id, payload};
 use rusqlite::{Connection, params};
-use vis_contract::gateway::StepUserInput;
+use vis_contract::steps::StepUserInput;
 use vis_store::NewTurn;
 
 /// The text that started turn `q`. A Council message keeps its text in its entry.

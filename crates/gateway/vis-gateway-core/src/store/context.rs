@@ -1,7 +1,7 @@
 //! Public session context from host and session facts.
 
 use serde_json::{Value, json};
-use vis_contract::gateway::{GoalStatus, SessionGoal};
+use vis_contract::sessions::{GoalStatus, SessionGoal};
 
 /// Use the measured input for both the stored snapshot and its public projection.
 pub fn budget_metrics(health: &mut Value, input: u64) {

@@ -80,7 +80,7 @@ use std::{path::PathBuf, sync::Arc};
 use vis_config::{Config, ConfigSources, Tier};
 use vis_contract::{
     config::McpServer,
-    gateway::{McpAuthFlow, McpCallbackMode, McpTokenStatus},
+    mcp::{McpAuthFlow, McpCallbackMode, McpTokenStatus},
 };
 use vis_gateway_core::{
     ApiError,

@@ -13,6 +13,14 @@ const fn shape(file: &'static str, pointer: &'static str, name: &'static str) ->
     }
 }
 
+/// A shape of `gateway.json`. That file holds many domains, so each shape names its own.
+const fn gateway(module: &'static str, pointer: &'static str, name: &'static str) -> Shape {
+    Shape {
+        module,
+        ..shape("gateway", pointer, name)
+    }
+}
+
 /// The payload of a session event, or a shape inside one.
 const fn event(file: &'static str, pointer: &'static str, name: &'static str) -> Shape {
     Shape {
@@ -195,18 +203,13 @@ pub(super) const SHAPES: &[Shape] = &[
         "AgentMoment",
     ),
     Shape {
-        module: "agents",
         ids: &[("child_id", "SessionId"), ("removed", "SessionId")],
-        ..shape("gateway", "/$defs/team_update", "TeamUpdate")
+        ..gateway("agents", "/$defs/team_update", "TeamUpdate")
     },
-    Shape {
-        module: "agents",
-        ..shape("gateway", "/$defs/team_change", "TeamChange")
-    },
+    gateway("agents", "/$defs/team_change", "TeamChange"),
     Shape {
         derives: &["Copy", "Default"],
-        module: "agents",
-        ..shape("gateway", "/$defs/session_team", "TeamCounts")
+        ..gateway("agents", "/$defs/session_team", "TeamCounts")
     },
     Shape {
         derives: &["Copy", "Default"],
@@ -241,84 +244,98 @@ pub(super) const SHAPES: &[Shape] = &[
     shape("council", "/$defs/binding", "CouncilBinding"),
     shape("council", "/$defs/entry_page", "CouncilEntryPage"),
     shape("council", "/$defs/thread_page", "CouncilThreadPage"),
-    Shape {
-        module: "council",
-        ..shape("gateway", "/$defs/council_watch_task", "CouncilWatchTask")
-    },
-    Shape {
-        module: "council",
-        ..shape("gateway", "/$defs/council_readiness", "CouncilReadiness")
-    },
-    Shape {
-        module: "council",
-        ..shape(
-            "gateway",
-            "/$defs/council_readiness/properties/pings/items",
-            "CouncilPing",
-        )
-    },
-    Shape {
-        module: "council",
-        ..shape(
-            "gateway",
-            "/$defs/council_readiness/properties/requests/items",
-            "CouncilRequest",
-        )
-    },
+    gateway("council", "/$defs/council_watch_task", "CouncilWatchTask"),
+    gateway("council", "/$defs/council_readiness", "CouncilReadiness"),
+    gateway(
+        "council",
+        "/$defs/council_readiness/properties/pings/items",
+        "CouncilPing",
+    ),
+    gateway(
+        "council",
+        "/$defs/council_readiness/properties/requests/items",
+        "CouncilRequest",
+    ),
     shape("task", "", "Task"),
     shape("task", "/$defs/kind", "TaskKind"),
     shape("task", "/$defs/origin", "TaskOrigin"),
     shape("task", "/$defs/state", "TaskState"),
-    Shape {
-        module: "task",
-        ..shape("gateway", "/$defs/task_status", "TaskStatus")
-    },
+    gateway("task", "/$defs/task_status", "TaskStatus"),
     Shape {
         ids: &[("id", "StepId")],
-        ..shape("gateway", "/$defs/step", "Step")
+        ..gateway("steps", "/$defs/step", "Step")
     },
     Shape {
         ids: &[("id", "BlockId")],
-        ..shape("gateway", "/$defs/step_block", "StepBlock")
+        ..gateway("steps", "/$defs/step_block", "StepBlock")
     },
     Shape {
         ids: &[("id", "StepId")],
-        ..shape("gateway", "/$defs/step_revision", "StepRevision")
+        ..gateway("steps", "/$defs/step_revision", "StepRevision")
     },
-    shape("gateway", "/$defs/project", "Project"),
-    shape("gateway", "/$defs/space", "Space"),
-    shape("gateway", "/$defs/space_color", "SpaceColor"),
+    gateway("decisions", "/$defs/decision_model", "DecisionModel"),
+    gateway("event", "/$defs/notice_level", "NoticeLevel"),
+    gateway("secrets", "/$defs/secret_info", "SecretInfo"),
+    gateway("secrets", "/$defs/secret_source", "SecretSource"),
+    gateway("sessions", "/$defs/attach_transcript", "AttachTranscript"),
+    gateway("sessions", "/$defs/goal_status", "GoalStatus"),
+    gateway("sessions", "/$defs/goal_transition", "GoalTransition"),
+    gateway("sessions", "/$defs/reach", "Reach"),
+    gateway("settings", "/$defs/settings_target", "SettingsTarget"),
+    gateway("steps", "/$defs/fault_detail", "FaultDetail"),
+    gateway(
+        "steps",
+        "/$defs/iteration_attachment",
+        "IterationAttachment",
+    ),
+    gateway("steps", "/$defs/source_span", "SourceSpan"),
+    gateway("steps", "/$defs/step_error", "StepError"),
+    gateway("steps", "/$defs/step_status", "StepStatus"),
+    gateway("steps", "/$defs/trace_run", "TraceRun"),
+    gateway("turns", "/$defs/attachment_audience", "AttachmentAudience"),
+    gateway("turns", "/$defs/attachment_preview", "AttachmentPreview"),
+    gateway("turns", "/$defs/model_route", "ModelRoute"),
+    gateway(
+        "turns",
+        "/$defs/transcription_status",
+        "TranscriptionStatus",
+    ),
+    gateway("turns", "/$defs/turn_attachment", "TurnAttachment"),
+    gateway("turns", "/$defs/turn_settled_status", "TurnSettledStatus"),
+    gateway("projects", "/$defs/project", "Project"),
+    gateway("projects", "/$defs/space", "Space"),
+    gateway("projects", "/$defs/space_color", "SpaceColor"),
     Shape {
         derives: &["Default"],
-        ..shape(
-            "gateway",
+        ..gateway(
+            "sessions",
             "/$defs/session_usage/properties/usage/properties/subagents",
             "SubagentUsage",
         )
     },
     Shape {
         derives: &["Default"],
-        ..shape(
-            "gateway",
+        ..gateway(
+            "sessions",
             "/$defs/session_usage/properties/usage/properties/extensions",
             "ExtensionUsage",
         )
     },
-    shape("gateway", "/$defs/emergency_summary", "EmergencySummary"),
-    shape(
-        "gateway",
+    gateway("sessions", "/$defs/emergency_summary", "EmergencySummary"),
+    gateway(
+        "sessions",
         "/$defs/emergency_summary/properties/tokens",
         "SummaryTokens",
     ),
-    shape("gateway", "/$defs/session_goal", "SessionGoal"),
-    shape("gateway", "/$defs/session_origin/anyOf/1", "SessionOrigin"),
-    shape(
-        "gateway",
+    gateway("sessions", "/$defs/session_goal", "SessionGoal"),
+    gateway("sessions", "/$defs/session_origin/anyOf/1", "SessionOrigin"),
+    gateway(
+        "sessions",
         "/$defs/session/properties/model_pref/anyOf/1",
         "ModelPref",
     ),
-    shape(
-        "gateway",
+    gateway(
+        "sessions",
         "/$defs/session/properties/status",
         "SessionStatus",
     ),
@@ -329,137 +346,133 @@ pub(super) const SHAPES: &[Shape] = &[
             ("parent_id", "SessionId"),
             ("team_id", "TurnId"),
         ],
-        ..shape("gateway", "/$defs/session_agent", "SessionAgent")
+        ..gateway("sessions", "/$defs/session_agent", "SessionAgent")
     },
-    shape("gateway", "/$defs/session_role", "SessionRole"),
-    shape("gateway", "/$defs/session_prompt", "SessionPrompt"),
-    shape(
-        "gateway",
+    gateway("sessions", "/$defs/session_role", "SessionRole"),
+    gateway("prompt", "/$defs/session_prompt", "SessionPrompt"),
+    gateway(
+        "prompt",
         "/$defs/session_prompt/properties/runtime",
         "PromptRuntime",
     ),
-    shape(
-        "gateway",
+    gateway(
+        "prompt",
         "/$defs/session_prompt/properties/messages/items",
         "PromptMessage",
     ),
-    shape("gateway", "/$defs/session_prompt_part", "PromptPart"),
-    shape("gateway", "/$defs/prompt_token_source", "PromptTokenSource"),
-    shape("gateway", "/$defs/prompt_audit", "PromptAudit"),
-    shape(
-        "gateway",
+    gateway("prompt", "/$defs/session_prompt_part", "PromptPart"),
+    gateway("prompt", "/$defs/prompt_token_source", "PromptTokenSource"),
+    gateway("prompt", "/$defs/prompt_audit", "PromptAudit"),
+    gateway(
+        "prompt",
         "/$defs/prompt_audit_verdict",
         "PromptAuditVerdict",
     ),
-    shape(
-        "gateway",
+    gateway(
+        "prompt",
         "/$defs/prompt_audit_variant",
         "PromptAuditVariant",
     ),
-    shape("gateway", "/$defs/prompt_audit_owner", "PromptAuditOwner"),
-    shape("gateway", "/$defs/prompt_audit_part", "PromptAuditPart"),
-    shape(
-        "gateway",
+    gateway("prompt", "/$defs/prompt_audit_owner", "PromptAuditOwner"),
+    gateway("prompt", "/$defs/prompt_audit_part", "PromptAuditPart"),
+    gateway(
+        "prompt",
         "/$defs/prompt_audit_part/properties/status",
         "PromptAuditStatus",
     ),
-    shape(
-        "gateway",
+    gateway(
+        "prompt",
         "/$defs/prompt_audit_decision",
         "PromptAuditDecision",
     ),
-    shape(
-        "gateway",
+    gateway(
+        "prompt",
         "/$defs/prompt_audit_decision/properties/by",
         "PromptAuditAuthor",
     ),
-    shape(
-        "gateway",
+    gateway(
+        "prompt",
         "/$defs/prompt_audit_auditor",
         "PromptAuditAuditor",
     ),
-    shape(
-        "gateway",
+    gateway(
+        "prompt",
         "/$defs/prompt_audit_accept",
         "PromptAuditAccepted",
     ),
-    shape("gateway", "/$defs/prompt_audit_send", "PromptAuditSent"),
-    shape(
-        "gateway",
+    gateway("prompt", "/$defs/prompt_audit_send", "PromptAuditSent"),
+    gateway(
+        "sessions",
         "/$defs/session_created_minimal",
         "SessionCreated",
     ),
-    shape("gateway", "/$defs/session_attach_cursor", "AttachCursor"),
-    shape("gateway", "/$defs/session_shelf_rest", "ShelfRest"),
-    shape("gateway", "/$defs/session_read", "SessionRead"),
-    shape("gateway", "/$defs/session_archive", "SessionArchive"),
-    shape("gateway", "/$defs/session_block", "SessionBlock"),
-    shape(
-        "gateway",
+    gateway("sessions", "/$defs/session_attach_cursor", "AttachCursor"),
+    gateway("sessions", "/$defs/session_shelf_rest", "ShelfRest"),
+    gateway("sessions", "/$defs/session_read", "SessionRead"),
+    gateway("sessions", "/$defs/session_archive", "SessionArchive"),
+    gateway("sessions", "/$defs/session_block", "SessionBlock"),
+    gateway(
+        "sessions",
         "/$defs/session_list/properties/order",
         "SessionOrder",
     ),
-    shape("gateway", "/$defs/project_delete_result", "ProjectDeleted"),
-    shape(
-        "gateway",
+    gateway("projects", "/$defs/project_delete_result", "ProjectDeleted"),
+    gateway(
+        "projects",
         "/$defs/project_sessions_moved",
         "ProjectSessionsMoved",
     ),
-    shape("gateway", "/$defs/project_overview", "ProjectOverview"),
-    shape(
-        "gateway",
+    gateway("projects", "/$defs/project_overview", "ProjectOverview"),
+    gateway(
+        "projects",
         "/$defs/project_overview/properties/projects/items",
         "ProjectSummary",
     ),
-    shape("gateway", "/$defs/turn", "Turn"),
-    shape("gateway", "/$defs/turn_status", "TurnStatus"),
-    shape("gateway", "/$defs/turn_list", "TurnList"),
-    shape("gateway", "/$defs/turn_delivery", "TurnDelivery"),
-    shape("gateway", "/$defs/turn_tokens", "TurnTokens"),
-    shape("gateway", "/$defs/turn_cost", "TurnCost"),
-    shape("gateway", "/$defs/turn_utilization", "TurnUtilization"),
-    shape("gateway", "/$defs/queued_turn_edit_hold", "TurnEditHold"),
-    shape("gateway", "/$defs/queue_paused_marker", "QueuePaused"),
-    shape("gateway", "/$defs/queue_pause_reason", "QueuePauseReason"),
+    gateway("turns", "/$defs/turn", "Turn"),
+    gateway("turns", "/$defs/turn_status", "TurnStatus"),
+    gateway("turns", "/$defs/turn_list", "TurnList"),
+    gateway("turns", "/$defs/turn_delivery", "TurnDelivery"),
+    gateway("turns", "/$defs/turn_tokens", "TurnTokens"),
+    gateway("turns", "/$defs/turn_cost", "TurnCost"),
+    gateway("turns", "/$defs/turn_utilization", "TurnUtilization"),
+    gateway("turns", "/$defs/queued_turn_edit_hold", "TurnEditHold"),
+    gateway("turns", "/$defs/queue_paused_marker", "QueuePaused"),
+    gateway("turns", "/$defs/queue_pause_reason", "QueuePauseReason"),
     Shape {
         derives: &["Eq"],
-        ..shape("gateway", "/$defs/message_author", "MessageAuthor")
+        ..gateway("turns", "/$defs/message_author", "MessageAuthor")
     },
-    shape("gateway", "/$defs/turn_council", "TurnCouncil"),
-    shape("gateway", "/$defs/turn_council_entry", "TurnCouncilEntry"),
-    shape("gateway", "/$defs/request_kind", "RequestKind"),
-    shape("gateway", "/$defs/attachment_origin", "AttachmentOrigin"),
-    shape("gateway", "/$defs/agent_note_write", "AgentNoteWrite"),
-    shape("gateway", "/$defs/agent_note", "AgentNote"),
-    shape("gateway", "/$defs/mcp_auth_flow", "McpAuthFlow"),
-    shape(
-        "gateway",
-        "/$defs/mcp_auth_flow/properties/kind",
-        "McpAuthKind",
-    ),
-    shape(
-        "gateway",
+    gateway("turns", "/$defs/turn_council", "TurnCouncil"),
+    gateway("turns", "/$defs/turn_council_entry", "TurnCouncilEntry"),
+    gateway("turns", "/$defs/request_kind", "RequestKind"),
+    gateway("turns", "/$defs/attachment_origin", "AttachmentOrigin"),
+    gateway("agents", "/$defs/agent_note_write", "AgentNoteWrite"),
+    gateway("agents", "/$defs/agent_note", "AgentNote"),
+    gateway("mcp", "/$defs/mcp_auth_flow", "McpAuthFlow"),
+    gateway("mcp", "/$defs/mcp_auth_flow/properties/kind", "McpAuthKind"),
+    gateway(
+        "mcp",
         "/$defs/mcp_auth_flow/properties/callback_mode",
         "McpCallbackMode",
     ),
-    shape(
-        "gateway",
+    gateway(
+        "mcp",
         "/$defs/mcp_auth_flow/properties/status",
         "McpAuthStatus",
     ),
-    shape("gateway", "/$defs/mcp_token_status", "McpTokenStatus"),
-    shape("gateway", "/$defs/mcp_server", "McpServerRow"),
-    shape(
-        "gateway",
+    gateway("mcp", "/$defs/mcp_token_status", "McpTokenStatus"),
+    gateway("mcp", "/$defs/mcp_server", "McpServerRow"),
+    gateway(
+        "mcp",
         "/$defs/mcp_server/properties/status",
         "McpServerStatus",
     ),
-    shape(
-        "gateway",
+    gateway(
+        "mcp",
         "/$defs/mcp_server/properties/transport",
         "McpTransportKind",
     ),
-    shape("gateway", "/$defs/decision_models", "DecisionModels"),
+    gateway("decisions", "/$defs/decision_models", "DecisionModels"),
     Shape {
         module: "settings",
         ..shape("toggle", "/$defs/scope", "SettingScope")
@@ -472,108 +485,63 @@ pub(super) const SHAPES: &[Shape] = &[
             "SettingInheritance",
         )
     },
-    Shape {
-        module: "settings",
-        ..shape("gateway", "/$defs/setting", "Setting")
-    },
-    Shape {
-        module: "settings",
-        ..shape(
-            "gateway",
-            "/$defs/setting/properties/overridden_by",
-            "SettingOverride",
-        )
-    },
-    Shape {
-        module: "settings",
-        ..shape("gateway", "/$defs/setting_source", "SettingSource")
-    },
-    Shape {
-        module: "settings",
-        ..shape("gateway", "/$defs/setting_level", "SettingLevel")
-    },
-    Shape {
-        module: "settings",
-        ..shape(
-            "gateway",
-            "/$defs/setting_write/properties/action",
-            "SettingAction",
-        )
-    },
-    Shape {
-        module: "settings",
-        ..shape("gateway", "/$defs/settings", "Settings")
-    },
-    Shape {
-        module: "settings",
-        ..shape(
-            "gateway",
-            "/$defs/settings/properties/groups/items",
-            "SettingsGroup",
-        )
-    },
-    Shape {
-        module: "settings",
-        ..shape(
-            "gateway",
-            "/$defs/settings/properties/project_extensions",
-            "ProjectExtensions",
-        )
-    },
-    Shape {
-        module: "settings",
-        ..shape("gateway", "/$defs/settings_extension", "SettingsExtension")
-    },
-    Shape {
-        module: "settings",
-        ..shape("gateway", "/$defs/setting_preview", "SettingPreview")
-    },
-    Shape {
-        module: "settings",
-        ..shape("gateway", "/$defs/presets_options", "PresetsOptions")
-    },
-    Shape {
-        module: "settings",
-        ..shape("gateway", "/$defs/presets_entry", "PresetsEntry")
-    },
-    Shape {
-        module: "settings",
-        ..shape("gateway", "/$defs/presets_value", "SoundPresets")
-    },
-    Shape {
-        module: "settings",
-        ..shape(
-            "gateway",
-            "/$defs/presets_value/properties/custom/items",
-            "SoundPreset",
-        )
-    },
-    shape("gateway", "/$defs/web_launch", "WebLaunch"),
-    shape("gateway", "/$defs/web_launch_grant", "WebLaunchGrant"),
-    shape("gateway", "/$defs/dictation_start", "DictationStart"),
-    shape("gateway", "/$defs/bus_signal", "BusSignal"),
-    shape("gateway", "/$defs/extension_reload", "ExtensionReload"),
-    shape(
-        "gateway",
+    gateway("settings", "/$defs/setting", "Setting"),
+    gateway(
+        "settings",
+        "/$defs/setting/properties/overridden_by",
+        "SettingOverride",
+    ),
+    gateway("settings", "/$defs/setting_source", "SettingSource"),
+    gateway("settings", "/$defs/setting_level", "SettingLevel"),
+    gateway(
+        "settings",
+        "/$defs/setting_write/properties/action",
+        "SettingAction",
+    ),
+    gateway("settings", "/$defs/settings", "Settings"),
+    gateway(
+        "settings",
+        "/$defs/settings/properties/groups/items",
+        "SettingsGroup",
+    ),
+    gateway(
+        "settings",
+        "/$defs/settings/properties/project_extensions",
+        "ProjectExtensions",
+    ),
+    gateway("settings", "/$defs/settings_extension", "SettingsExtension"),
+    gateway("settings", "/$defs/setting_preview", "SettingPreview"),
+    gateway("settings", "/$defs/presets_options", "PresetsOptions"),
+    gateway("settings", "/$defs/presets_entry", "PresetsEntry"),
+    gateway("settings", "/$defs/presets_value", "SoundPresets"),
+    gateway(
+        "settings",
+        "/$defs/presets_value/properties/custom/items",
+        "SoundPreset",
+    ),
+    gateway("web", "/$defs/web_launch", "WebLaunch"),
+    gateway("web", "/$defs/web_launch_grant", "WebLaunchGrant"),
+    gateway("voice", "/$defs/dictation_start", "DictationStart"),
+    gateway("extensions", "/$defs/bus_signal", "BusSignal"),
+    gateway("extensions", "/$defs/extension_reload", "ExtensionReload"),
+    gateway(
+        "extensions",
         "/$defs/extension_reload/properties/scopes/items",
         "ReloadedScope",
     ),
-    shape(
-        "gateway",
+    gateway(
+        "extensions",
         "/$defs/extension_reload/properties/scopes/items/properties/scope",
         "ExtensionLayer",
     ),
-    Shape {
-        module: "voice",
-        ..shape("gateway", "/$defs/forgotten", "Forgotten")
-    },
-    shape(
-        "gateway",
+    gateway("voice", "/$defs/forgotten", "Forgotten"),
+    gateway(
+        "turns",
         "/$defs/transcript_turn/properties/status",
         "TranscriptTurnStatus",
     ),
-    shape(
-        "gateway",
+    gateway(
+        "turns",
         "/$defs/session_fork_turns/properties/turns/items",
         "ForkPoint",
     ),
@@ -657,89 +625,67 @@ pub(super) const SHAPES: &[Shape] = &[
         "ResetCreditsStatus",
     ),
     shape("provider", "/$defs/model", "CatalogModel"),
+    gateway(
+        "provider",
+        "/$defs/provider_status/properties/status",
+        "AuthStatus",
+    ),
     Shape {
-        module: "provider",
-        ..shape(
-            "gateway",
-            "/$defs/provider_status/properties/status",
-            "AuthStatus",
-        )
-    },
-    Shape {
-        module: "provider",
         derives: &["Copy"],
-        ..shape(
-            "gateway",
+        ..gateway(
+            "provider",
             "/$defs/provider_status/properties/status/properties/auth_state",
             "AuthState",
         )
     },
     Shape {
-        module: "provider",
         derives: &["Copy"],
-        ..shape(
-            "gateway",
+        ..gateway(
+            "provider",
             "/$defs/provider_status/properties/status/properties/console",
             "ConsoleLink",
         )
     },
+    gateway("provider", "/$defs/provider_account", "ProviderAccount"),
+    gateway("provider", "/$defs/provider_auth/oneOf/0", "SignInFlow"),
     Shape {
-        module: "provider",
-        ..shape("gateway", "/$defs/provider_account", "ProviderAccount")
-    },
-    Shape {
-        module: "provider",
-        ..shape("gateway", "/$defs/provider_auth/oneOf/0", "SignInFlow")
-    },
-    Shape {
-        module: "provider",
         derives: &["Copy"],
-        ..shape(
-            "gateway",
+        ..gateway(
+            "provider",
             "/$defs/provider_auth/oneOf/0/properties/kind",
             "SignInKind",
         )
     },
     Shape {
-        module: "provider",
         derives: &["Copy"],
-        ..shape(
-            "gateway",
+        ..gateway(
+            "provider",
             "/$defs/provider_auth/oneOf/0/properties/purpose",
             "SignInPurpose",
         )
     },
     Shape {
-        module: "provider",
         derives: &["Copy"],
-        ..shape(
-            "gateway",
+        ..gateway(
+            "provider",
             "/$defs/provider_auth/oneOf/0/properties/callback_mode",
             "CallbackMode",
         )
     },
+    gateway("provider", "/$defs/provider_auth/oneOf/1", "SignInAnswer"),
     Shape {
-        module: "provider",
-        ..shape("gateway", "/$defs/provider_auth/oneOf/1", "SignInAnswer")
-    },
-    Shape {
-        module: "provider",
         derives: &["Copy"],
-        ..shape(
-            "gateway",
+        ..gateway(
+            "provider",
             "/$defs/provider_auth/oneOf/1/properties/status",
             "SignInStatus",
         )
     },
+    gateway("provider", "/$defs/provider_reset_outcome", "ResetResult"),
     Shape {
-        module: "provider",
-        ..shape("gateway", "/$defs/provider_reset_outcome", "ResetResult")
-    },
-    Shape {
-        module: "provider",
         derives: &["Copy"],
-        ..shape(
-            "gateway",
+        ..gateway(
+            "provider",
             "/$defs/provider_reset_outcome/properties/outcome",
             "ResetOutcome",
         )
@@ -755,193 +701,88 @@ pub(super) const SHAPES: &[Shape] = &[
         "/$defs/model/properties/modalities",
         "Modalities",
     ),
-    Shape {
-        module: "push",
-        ..shape("gateway", "/$defs/capability_push", "PushStatus")
-    },
-    Shape {
-        module: "push",
-        ..shape(
-            "gateway",
-            "/$defs/capability_push/properties/apns",
-            "ApnsStatus",
-        )
-    },
-    Shape {
-        module: "push",
-        ..shape(
-            "gateway",
-            "/$defs/capability_push/properties/fcm",
-            "FcmStatus",
-        )
-    },
-    Shape {
-        module: "push",
-        ..shape(
-            "gateway",
-            "/$defs/capability_push/properties/web_push",
-            "WebPushStatus",
-        )
-    },
-    Shape {
-        module: "push",
-        ..shape(
-            "gateway",
-            "/$defs/capability_push/properties/relay",
-            "RelayStatus",
-        )
-    },
-    Shape {
-        module: "push",
-        ..shape("gateway", "/$defs/device", "DeviceView")
-    },
-    Shape {
-        module: "push",
-        ..shape("gateway", "/$defs/devices", "DeviceList")
-    },
-    Shape {
-        module: "push",
-        ..shape("gateway", "/$defs/device_registered", "DeviceRegistered")
-    },
-    Shape {
-        module: "push",
-        ..shape("gateway", "/$defs/device_test", "DeviceTest")
-    },
-    Shape {
-        module: "push",
-        ..shape(
-            "gateway",
-            "/$defs/device_test/properties/results/items",
-            "DeviceDelivery",
-        )
-    },
-    Shape {
-        module: "push",
-        ..shape("gateway", "/$defs/machine_order", "MachineOrder")
-    },
+    gateway("push", "/$defs/capability_push", "PushStatus"),
+    gateway(
+        "push",
+        "/$defs/capability_push/properties/apns",
+        "ApnsStatus",
+    ),
+    gateway("push", "/$defs/capability_push/properties/fcm", "FcmStatus"),
+    gateway(
+        "push",
+        "/$defs/capability_push/properties/web_push",
+        "WebPushStatus",
+    ),
+    gateway(
+        "push",
+        "/$defs/capability_push/properties/relay",
+        "RelayStatus",
+    ),
+    gateway("push", "/$defs/device", "DeviceView"),
+    gateway("push", "/$defs/devices", "DeviceList"),
+    gateway("push", "/$defs/device_registered", "DeviceRegistered"),
+    gateway("push", "/$defs/device_test", "DeviceTest"),
+    gateway(
+        "push",
+        "/$defs/device_test/properties/results/items",
+        "DeviceDelivery",
+    ),
+    gateway("push", "/$defs/machine_order", "MachineOrder"),
     shape("voice", "/$defs/state", "VoiceState"),
     shape("voice", "/$defs/server_event", "VoiceEvent"),
+    gateway("voice", "/$defs/voice_live_receipt", "VoiceReceipt"),
+    gateway("voice", "/$defs/voice_live_snapshot", "VoiceSnapshot"),
+    gateway("voice", "/$defs/voice_live_start", "VoiceLiveStart"),
     Shape {
-        module: "voice",
-        ..shape("gateway", "/$defs/voice_live_receipt", "VoiceReceipt")
-    },
-    Shape {
-        module: "voice",
-        ..shape("gateway", "/$defs/voice_live_snapshot", "VoiceSnapshot")
-    },
-    Shape {
-        module: "voice",
-        ..shape("gateway", "/$defs/voice_live_start", "VoiceLiveStart")
-    },
-    Shape {
-        module: "voice",
         derives: &["Copy"],
-        ..shape("gateway", "/$defs/voice_live_limits", "VoiceLimits")
+        ..gateway("voice", "/$defs/voice_live_limits", "VoiceLimits")
     },
-    Shape {
-        module: "voice",
-        ..shape("gateway", "/$defs/speech_request", "SpeechText")
-    },
-    Shape {
-        module: "voice",
-        ..shape("gateway", "/$defs/speech_voice_edit", "VoiceEdit")
-    },
-    Shape {
-        module: "voice",
-        ..shape(
-            "gateway",
-            "/$defs/capability_speech_model",
-            "SpeechModelState",
-        )
-    },
-    Shape {
-        module: "voice",
-        ..shape(
-            "gateway",
-            "/$defs/capability_speech_model/properties/status",
-            "SpeechModelStatus",
-        )
-    },
-    Shape {
-        module: "voice",
-        ..shape(
-            "gateway",
-            "/$defs/capability_speech_model/properties/licenses/items",
-            "ModelTerms",
-        )
-    },
-    Shape {
-        module: "voice",
-        ..shape("gateway", "/$defs/voice_model", "VoiceModel")
-    },
-    Shape {
-        module: "voice",
-        ..shape("gateway", "/$defs/voice_job", "SpeechJob")
-    },
-    Shape {
-        module: "voice",
-        ..shape(
-            "gateway",
-            "/$defs/voice_job/properties/direction",
-            "SpeechDirection",
-        )
-    },
-    Shape {
-        module: "voice",
-        ..shape(
-            "gateway",
-            "/$defs/voice_job/properties/phase",
-            "SpeechPhase",
-        )
-    },
-    Shape {
-        module: "voice",
-        ..shape("gateway", "/$defs/voice_job/properties/audio", "JobAudio")
-    },
-    Shape {
-        module: "voice",
-        ..shape(
-            "gateway",
-            "/$defs/voice_job/properties/fallback",
-            "JobFallback",
-        )
-    },
-    Shape {
-        module: "voice",
-        ..shape("gateway", "/$defs/transcription_segment", "SpeechSegment")
-    },
-    Shape {
-        module: "voice",
-        ..shape("gateway", "/$defs/capability_voice_engine", "VoiceEngine")
-    },
-    Shape {
-        module: "voice",
-        ..shape(
-            "gateway",
-            "/$defs/capability_speech_engine",
-            "SynthesisEngine",
-        )
-    },
-    Shape {
-        module: "voice",
-        ..shape(
-            "gateway",
-            "/$defs/capability_speech_voice/properties/gender",
-            "VoiceGender",
-        )
-    },
-    Shape {
-        module: "voice",
-        ..shape("gateway", "/$defs/capability_speech_voice", "SpeechVoice")
-    },
-    Shape {
-        module: "voice",
-        ..shape("gateway", "/$defs/speech_voices", "SpeechVoices")
-    },
-    Shape {
-        module: "voice",
-        ..shape("gateway", "/$defs/speech_voice", "ImportedVoice")
-    },
+    gateway("voice", "/$defs/speech_request", "SpeechText"),
+    gateway("voice", "/$defs/speech_voice_edit", "VoiceEdit"),
+    gateway(
+        "voice",
+        "/$defs/capability_speech_model",
+        "SpeechModelState",
+    ),
+    gateway(
+        "voice",
+        "/$defs/capability_speech_model/properties/status",
+        "SpeechModelStatus",
+    ),
+    gateway(
+        "voice",
+        "/$defs/capability_speech_model/properties/licenses/items",
+        "ModelTerms",
+    ),
+    gateway("voice", "/$defs/voice_model", "VoiceModel"),
+    gateway("voice", "/$defs/voice_job", "SpeechJob"),
+    gateway(
+        "voice",
+        "/$defs/voice_job/properties/direction",
+        "SpeechDirection",
+    ),
+    gateway("voice", "/$defs/voice_job/properties/phase", "SpeechPhase"),
+    gateway("voice", "/$defs/voice_job/properties/audio", "JobAudio"),
+    gateway(
+        "voice",
+        "/$defs/voice_job/properties/fallback",
+        "JobFallback",
+    ),
+    gateway("voice", "/$defs/transcription_segment", "SpeechSegment"),
+    gateway("voice", "/$defs/capability_voice_engine", "VoiceEngine"),
+    gateway(
+        "voice",
+        "/$defs/capability_speech_engine",
+        "SynthesisEngine",
+    ),
+    gateway(
+        "voice",
+        "/$defs/capability_speech_voice/properties/gender",
+        "VoiceGender",
+    ),
+    gateway("voice", "/$defs/capability_speech_voice", "SpeechVoice"),
+    gateway("voice", "/$defs/speech_voices", "SpeechVoices"),
+    gateway("voice", "/$defs/speech_voice", "ImportedVoice"),
     shape("automations", "/$defs/automation", "Automation"),
     shape("automations", "/$defs/automation_list", "AutomationList"),
     shape(
@@ -981,86 +822,35 @@ pub(super) const SHAPES: &[Shape] = &[
     shape("view", "/$defs/live_patch", "LivePatch"),
     shape("view", "/$defs/view", "ViewPicture"),
     shape("view", "/$defs/answer", "InputAnswer"),
-    Shape {
-        module: "view",
-        ..shape("gateway", "/$defs/view_ending", "ViewEnding")
-    },
-    Shape {
-        module: "view",
-        ..shape("gateway", "/$defs/view_outcome", "ViewOutcome")
-    },
-    Shape {
-        module: "view",
-        ..shape(
-            "gateway",
-            "/$defs/view_outcome/properties/reason",
-            "ViewRefusal",
-        )
-    },
-    Shape {
-        module: "view",
-        ..shape("gateway", "/$defs/view_log", "ViewLog")
-    },
-    Shape {
-        module: "view",
-        ..shape("gateway", "/$defs/sdk_view_event", "ViewEvent")
-    },
-    Shape {
-        module: "view",
-        ..shape(
-            "gateway",
-            "/$defs/sdk_view_event/properties/type",
-            "ViewEventKind",
-        )
-    },
-    Shape {
-        module: "view",
-        ..shape("gateway", "/$defs/sdk_view_events", "ViewEvents")
-    },
-    Shape {
-        module: "view",
-        ..shape("gateway", "/$defs/sdk_view_close", "ViewClose")
-    },
-    Shape {
-        module: "view",
-        ..shape("gateway", "/$defs/sdk_view_reply", "ViewReply")
-    },
-    Shape {
-        module: "view",
-        ..shape("gateway", "/$defs/sdk_view_submission", "SubmissionStep")
-    },
-    Shape {
-        module: "view",
-        ..shape("gateway", "/$defs/sdk_view_validation", "ViewValidation")
-    },
-    Shape {
-        module: "view",
-        ..shape("gateway", "/$defs/sdk_view_watch", "ViewWatch")
-    },
-    Shape {
-        module: "view",
-        ..shape("gateway", "/$defs/sdk_view_watch_reply", "ViewWatchReply")
-    },
-    Shape {
-        module: "view",
-        ..shape(
-            "gateway",
-            "/$defs/sdk_view_watch_reply/properties/readiness",
-            "ViewReadiness",
-        )
-    },
-    Shape {
-        module: "view",
-        ..shape("gateway", "/$defs/sdk_view_state", "ViewState")
-    },
-    Shape {
-        module: "view",
-        ..shape("gateway", "/$defs/sdk_view_status", "ViewStatus")
-    },
-    Shape {
-        module: "view",
-        ..shape("gateway", "/$defs/sdk_view_result", "ViewOpened")
-    },
+    gateway("view", "/$defs/view_ending", "ViewEnding"),
+    gateway("view", "/$defs/view_outcome", "ViewOutcome"),
+    gateway(
+        "view",
+        "/$defs/view_outcome/properties/reason",
+        "ViewRefusal",
+    ),
+    gateway("view", "/$defs/view_log", "ViewLog"),
+    gateway("view", "/$defs/sdk_view_event", "ViewEvent"),
+    gateway(
+        "view",
+        "/$defs/sdk_view_event/properties/type",
+        "ViewEventKind",
+    ),
+    gateway("view", "/$defs/sdk_view_events", "ViewEvents"),
+    gateway("view", "/$defs/sdk_view_close", "ViewClose"),
+    gateway("view", "/$defs/sdk_view_reply", "ViewReply"),
+    gateway("view", "/$defs/sdk_view_submission", "SubmissionStep"),
+    gateway("view", "/$defs/sdk_view_validation", "ViewValidation"),
+    gateway("view", "/$defs/sdk_view_watch", "ViewWatch"),
+    gateway("view", "/$defs/sdk_view_watch_reply", "ViewWatchReply"),
+    gateway(
+        "view",
+        "/$defs/sdk_view_watch_reply/properties/readiness",
+        "ViewReadiness",
+    ),
+    gateway("view", "/$defs/sdk_view_state", "ViewState"),
+    gateway("view", "/$defs/sdk_view_status", "ViewStatus"),
+    gateway("view", "/$defs/sdk_view_result", "ViewOpened"),
 ];
 
 /// The places that have the type of a shape: the file, the place and the shape. A place is a copy

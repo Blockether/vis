@@ -6,7 +6,7 @@ use std::{
     fmt::Write,
 };
 use vis_codec::base64::base64_encode;
-use vis_contract::gateway::{ModelPref, StepBlock};
+use vis_contract::{sessions::ModelPref, steps::StepBlock};
 
 const DATA: &str = "<script id=\"vis-transcript-data\" type=\"application/json\">null</script>";
 
@@ -351,8 +351,8 @@ use markdown::markdown;
 mod tests {
     use super::*;
     use vis_contract::{
-        gateway::StepStatus,
         ids::{BlockId, StepId},
+        steps::StepStatus,
     };
 
     fn block(index: u64) -> StepBlock {

@@ -3,7 +3,7 @@
 use super::*;
 use rusqlite::params;
 use serde_json::json;
-use vis_contract::{activity::State, gateway::SpaceColor};
+use vis_contract::{activity::State, projects::SpaceColor};
 use vis_store::{NewAttachment, NewSession, NewTurn};
 
 fn session(store: &SqliteStore) -> String {

@@ -13,8 +13,9 @@ use tokio::sync::{Mutex, MutexGuard, Semaphore, SemaphorePermit};
 use vis_codec::lock::Lock;
 use vis_contract::{
     event::{SessionCreated, SessionDeleted, TitleUpdated, TurnEnded},
-    gateway::{QueuePaused, RequestKind, StepRevision, Turn, TurnSettledStatus},
+    steps::StepRevision,
     task::Task,
+    turns::{QueuePaused, RequestKind, Turn, TurnSettledStatus},
 };
 use vis_events::{Fleet, Hub, Kind, Limits, Payload, ReadyMetadata, SequenceError};
 use vis_gateway_core::{
@@ -414,7 +415,7 @@ impl NativeEvents {
             // News of the whole host is only for its owner.
             let is_host_news = matches!(payload, Payload::ExtensionsReloaded(_))
                 || matches!(payload, Payload::Notification(notice)
-                    if notice.scope == vis_contract::gateway::Reach::Global);
+                    if notice.scope == vis_contract::sessions::Reach::Global);
             if is_host_news {
                 return Ok(());
             }

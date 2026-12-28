@@ -15,7 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 use vis_codec::lock::Lock;
-use vis_contract::gateway::FaultDetail;
+use vis_contract::steps::FaultDetail;
 use vis_guest::{
     CallId,
     native::{

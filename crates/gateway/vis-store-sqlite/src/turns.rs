@@ -10,8 +10,9 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use vis_contract::{
     content::Block,
-    gateway::{RequestKind, StepStatus, TurnCouncil, TurnCouncilEntry},
     nullable::Nullable,
+    steps::StepStatus,
+    turns::{RequestKind, TurnCouncil, TurnCouncilEntry},
 };
 
 mod events;
@@ -510,7 +511,7 @@ fn add_author(row: &Row<'_>, session: &str, authors: &mut MessageAuthors) -> rus
     ) {
         (Some(id), None) => MessageAuthors::member(session, &id),
         (None, Some(id)) => MessageAuthors::agent(session, &id),
-        _ => vis_contract::gateway::MessageAuthor::Unknown,
+        _ => vis_contract::turns::MessageAuthor::Unknown,
     };
     if row.get::<_, i64>(1)? == 1 {
         authors.initial = author.clone();

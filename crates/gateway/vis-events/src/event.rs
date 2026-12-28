@@ -7,7 +7,8 @@ use vis_contract::{
     agents::{Agent, TeamClock},
     event::{EventElided, EventElidedReason, SubscriptionReady, TurnProgress},
     foreign,
-    gateway::{SessionGoal, StepStatus},
+    sessions::SessionGoal,
+    steps::StepStatus,
     task::Task,
 };
 

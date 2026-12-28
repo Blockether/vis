@@ -13,7 +13,7 @@ use vis_contract::{
     calls::StoredCall,
     council::{CouncilOrigin, CouncilPublication},
     foreign,
-    gateway::StepUserInput,
+    steps::StepUserInput,
 };
 
 fn link_council_source(

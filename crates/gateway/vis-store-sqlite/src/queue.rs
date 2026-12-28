@@ -2,7 +2,7 @@ use crate::types::*;
 use crate::{NewAggregate, Result, SqliteStore, aggregates, now_ms, one, payload, rows};
 use rusqlite::{Connection, Row, params};
 use serde_json::Value;
-use vis_contract::gateway::StepStatus;
+use vis_contract::steps::StepStatus;
 
 struct Stored {
     turn_id: String,

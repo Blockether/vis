@@ -23,9 +23,10 @@ pub mod calls;
 pub mod config;
 pub mod content;
 pub mod council;
+pub mod decisions;
 pub mod event;
+pub mod extensions;
 pub mod foreign;
-pub mod gateway;
 pub mod ids;
 pub mod language;
 
@@ -36,6 +37,7 @@ pub mod relay {
 }
 
 mod limits_gen;
+pub mod mcp;
 pub mod media;
 mod media_gen;
 pub use limits_gen::{MAX_ACTIVE_CHILDREN, MAX_SSE_FRAME_BYTES};
@@ -43,18 +45,23 @@ pub mod naming;
 pub mod nullable;
 pub mod open;
 pub mod projects;
+pub mod prompt;
 pub mod provider;
 pub mod push;
 pub mod refs;
 pub mod routes;
 mod routes_gen;
 pub mod runtime;
+pub mod secrets;
 pub mod sessions;
 pub mod settings;
 pub mod shell;
+pub mod steps;
 pub mod task;
+pub mod turns;
 pub mod view;
 mod vocab;
 pub mod voice;
+pub mod web;
 
 pub use routes::{Found, Method, Params, Route, find};

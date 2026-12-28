@@ -6,7 +6,8 @@ use vis_contract::{
     activity::{Content, Evidence, Projection},
     content::Block,
     event::{BlockUpdated, StepText, StepUpdated},
-    gateway::{SessionGoal, Step, StepRevision},
+    sessions::SessionGoal,
+    steps::{Step, StepRevision},
 };
 
 fn fixture(name: &str) -> Value {
@@ -68,7 +69,7 @@ fn is_projection(value: &Value) -> bool {
 
 #[test]
 fn recorded_message_authors_round_trip() {
-    use vis_contract::{event::TurnStarted, gateway::TurnCouncilEntry};
+    use vis_contract::{event::TurnStarted, turns::TurnCouncilEntry};
 
     let file = fixture("message-authors.json");
     same::<TurnStarted>(&file["start"]);

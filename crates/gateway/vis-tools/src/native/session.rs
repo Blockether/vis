@@ -22,8 +22,8 @@ use std::{
 use vis_codec::{future::BoxFuture, lock::Lock, signal::Signal};
 use vis_contract::{
     activity::{Projection, Row, State},
-    gateway::FaultDetail,
     shell::ShellResult,
+    steps::FaultDetail,
 };
 use vis_engine::{
     driver::{self, Invocation, Tools as _},

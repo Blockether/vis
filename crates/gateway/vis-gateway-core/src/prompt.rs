@@ -1,6 +1,6 @@
 //! Parts and exact text of the common system prompt. Hosts supply runtime text.
 
-use vis_contract::gateway::SessionRole;
+use vis_contract::sessions::SessionRole;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Overrides {

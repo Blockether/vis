@@ -1,8 +1,8 @@
 //! Projects and Spaces: what the gateway asks the store to make, change or list. The records
-//! that a client gets come from the schema: [`crate::gateway::Project`] and
-//! [`crate::gateway::Space`].
+//! that a client gets come from the schema: [`crate::projects::Project`] and
+//! [`crate::projects::Space`].
 
-use crate::gateway::SpaceColor;
+include!("projects_gen.rs");
 
 /// Which projects, Spaces or sessions a list shows.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

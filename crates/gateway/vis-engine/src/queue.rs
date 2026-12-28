@@ -12,11 +12,9 @@ use vis_contract::{
         Payload, QueuePaused as Paused, QueueResumed, TurnDeleted, TurnDrained, TurnEdited,
         TurnMoved, TurnQueued, TurnSent,
     },
-    gateway::{
-        self, AttachmentPreview, QueuePaused, RequestFile, RequestKind, StepUserInput,
-        TurnEditHold, TurnRole,
-    },
     nullable::Nullable,
+    steps::StepUserInput,
+    turns::{AttachmentPreview, QueuePaused, RequestFile, RequestKind, TurnEditHold, TurnRole},
 };
 use vis_gateway_core::ApiError;
 
@@ -127,7 +125,7 @@ pub fn validate_submission(
 
 pub(crate) use vis_gateway_core::prompt::{blank, whitespace};
 
-pub use vis_contract::gateway::{TurnDelivery as Deliver, TurnStatus as Status};
+pub use vis_contract::turns::{TurnDelivery as Deliver, TurnStatus as Status};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Turn {
@@ -250,9 +248,9 @@ impl Turn {
     }
 
     /// The turn as the routes give it. The edit hold names its end, never its token.
-    pub fn wire(&self) -> gateway::Turn {
+    pub fn wire(&self) -> vis_contract::turns::Turn {
         let shown = &self.presentation;
-        gateway::Turn {
+        vis_contract::turns::Turn {
             role: Some(TurnRole::Assistant),
             content: Some(self.content.clone().unwrap_or_default()),
             council_entry_id: self.council_entry_id.and_then(|id| id.try_into().ok()),
@@ -272,7 +270,7 @@ impl Turn {
             request_preview: shown.request_preview.clone(),
             attachment_previews: shown.previews(),
             edit: shown.edit.as_ref().map(EditHold::shown),
-            ..gateway::Turn::new(
+            ..vis_contract::turns::Turn::new(
                 self.turn_id.as_str().into(),
                 self.session_id.as_str().into(),
                 self.status,
@@ -371,7 +369,7 @@ pub struct QueueEffects {
     pub launch: Option<String>,
 }
 
-pub use vis_contract::gateway::QueuePauseReason as HoldReason;
+pub use vis_contract::turns::QueuePauseReason as HoldReason;
 
 /// The pause marker of a held queue: the reason, a counter
 /// that goes up for each pause, and the pause time.

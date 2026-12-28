@@ -5,7 +5,7 @@ use std::{
     io::Read as _,
     path::{Path, PathBuf},
 };
-use vis_contract::gateway::AttachmentPreview;
+use vis_contract::turns::AttachmentPreview;
 
 /// The extensions that Vis stats. The byte sniff decides the type.
 const EXTENSIONS: [&str; 28] = [

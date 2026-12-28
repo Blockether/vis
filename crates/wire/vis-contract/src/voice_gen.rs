@@ -86,6 +86,13 @@ crate::vocab::vocabulary! {
     }
 }
 
+/// `gateway.json` `/$defs/dictation_start`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct DictationStart {
+    pub media_path: String,
+    pub ticket: String,
+}
+
 /// `gateway.json` `/$defs/forgotten`.
 /// Other keys are allowed. This type drops them.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]

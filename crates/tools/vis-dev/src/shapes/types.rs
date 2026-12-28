@@ -619,6 +619,10 @@ impl<'a> Types<'a> {
             return self.name(&outer);
         };
         match group.as_str() {
+            // `gateway.json` holds many domains, so its name says nothing about a type.
+            "$defs" if at.file == "gateway" => Err(format!(
+                "Name the module of `/$defs/{key}` of `gateway.json` in `shapes/list.rs`."
+            )),
             "$defs" => Ok((at.file.clone(), title(&key))),
             "properties" => {
                 let (module, name) = self.name(&around)?;

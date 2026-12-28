@@ -18,12 +18,12 @@ use vis_codec::lock::Lock;
 use vis_contract::{
     config::{ConfiguredModel, ConfiguredProvider},
     foreign,
-    gateway::ModelPref,
     nullable::Nullable,
     provider::{
         AuthState, AuthStatus, CatalogModel, LimitsReport, ProviderAccount, ReportStatus,
         ResetOutcome, ResetResult,
     },
+    sessions::ModelPref,
 };
 use vis_gateway_core::{
     ApiError,

@@ -12,10 +12,7 @@ use std::{
     sync::Arc,
 };
 use vis_config::{Config, ConfigSources, SESSION_SOURCES};
-use vis_contract::{
-    foreign,
-    gateway::{SessionPrompt, SessionRole},
-};
+use vis_contract::{foreign, prompt::SessionPrompt, sessions::SessionRole};
 use vis_engine::{context, prompt};
 use vis_gateway_core::{
     ApiError,

@@ -16,9 +16,10 @@ use vis_contract::{
     calls::Unfinished,
     content::{Block, BlockConversationPhase},
     event::{Payload, TurnFile},
-    gateway::{FaultDetail, StepRevision, TurnSettledStatus as Status},
     open::Object,
     runtime::OutsideCode,
+    steps::{FaultDetail, StepRevision},
+    turns::TurnSettledStatus as Status,
 };
 use vis_engine::{
     driver::{

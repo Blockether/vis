@@ -2,10 +2,7 @@ mod sent;
 
 use sent::Sent;
 use serde_json::json;
-use vis_contract::{
-    event::Payload,
-    gateway::{AttachmentPreview, SessionRole},
-};
+use vis_contract::{event::Payload, sessions::SessionRole, turns::AttachmentPreview};
 use vis_engine::{
     context::{self, Limits},
     fold::{self, Scope, Universe},

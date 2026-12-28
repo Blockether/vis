@@ -2,7 +2,7 @@ use super::*;
 use crate::{
     coding::compressed_media_type, routes::tickets, services::FileContent, store::ArtifactBytes,
 };
-use vis_contract::gateway::{AgentNote, AgentNoteWrite};
+use vis_contract::agents::{AgentNote, AgentNoteWrite};
 
 /// What these routes read of a stored file. The clients get the whole row.
 #[derive(Deserialize)]

@@ -20,8 +20,9 @@ use std::{
 };
 use vis_codec::{lock::Lock, signal::WeakSignal};
 use vis_contract::{
-    event::{Notification, Payload},
-    gateway::{BusSignal, NoticeLevel, Reach},
+    event::{NoticeLevel, Notification, Payload},
+    extensions::BusSignal,
+    sessions::Reach,
 };
 
 const BACKLOG: usize = 1000;

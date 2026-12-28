@@ -10,7 +10,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use vis_contract::{
-    gateway::{McpCallbackMode, McpServerRow},
+    mcp::{McpCallbackMode, McpServerRow},
     open::{Object, or_default},
     settings::SettingScope,
 };

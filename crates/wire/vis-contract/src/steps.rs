@@ -1,53 +1,10 @@
-//! Sessions, turns and steps. `vis-gen` writes the types from `contract/schema/gateway.json`.
+//! Steps: one model call of a turn, its text, its blocks and its files. `vis-gen` writes the types from
+//! `contract/schema/gateway.json`.
 
-include!("gateway_gen.rs");
+include!("steps_gen.rs");
 
-use crate::{
-    event::{StepTextField, TurnFile},
-    open::fitting,
-};
+use crate::{event::StepTextField, open::fitting};
 use serde_json::Value;
-
-/// A file of a turn request, with its bytes. The queue keeps it until the turn starts.
-#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize)]
-pub struct RequestFile {
-    #[serde(flatten)]
-    pub file: TurnFile,
-    /// The bytes in base64.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub base64: Option<String>,
-    /// A client does not list a queued file that is for the model alone.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub audience: Option<AttachmentAudience>,
-}
-
-/// A client writes the row. A field that does not fit counts as absent, and another key is dropped.
-impl<'de> serde::Deserialize<'de> for RequestFile {
-    fn deserialize<D: serde::Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
-        let mut fields = crate::open::Object::deserialize(from)?;
-        let base64 = match fields.remove("base64") {
-            Some(Value::String(text)) => Some(text),
-            _ => None,
-        };
-        let audience = fields.remove("audience");
-        Ok(Self {
-            file: fitting(fields, &[]).unwrap_or_default(),
-            base64,
-            audience: audience.and_then(|word| serde_json::from_value(word).ok()),
-        })
-    }
-}
-
-impl GoalStatus {
-    /// Work can go on, now or after the user resumes the goal.
-    #[must_use]
-    pub const fn is_open(self) -> bool {
-        matches!(
-            self,
-            Self::Active | Self::Paused | Self::Blocked | Self::BudgetLimited
-        )
-    }
-}
 
 impl From<&Step> for StepRevision {
     fn from(step: &Step) -> Self {
@@ -57,40 +14,6 @@ impl From<&Step> for StepRevision {
             revision: step.revision,
             status: step.status,
         }
-    }
-}
-
-/// A person starts a turn, unless the caller names an entry of the Council.
-impl Default for RequestKind {
-    fn default() -> Self {
-        Self::User
-    }
-}
-
-/// A model is not in memory until something loads it.
-impl Default for DecisionModelResidency {
-    fn default() -> Self {
-        Self::Cold
-    }
-}
-
-/// A queued message waits for its own turn, unless its sender asks for the next step.
-impl Default for TurnDelivery {
-    fn default() -> Self {
-        Self::TurnEnd
-    }
-}
-
-impl ModelRoute {
-    /// `provider/model`, or the model alone.
-    #[must_use]
-    pub fn label(&self) -> Option<String> {
-        let given = |text: &Option<String>| text.clone().filter(|text| !text.is_empty());
-        let model = given(&self.model)?;
-        Some(match given(&self.provider) {
-            Some(provider) => format!("{provider}/{model}"),
-            None => model,
-        })
     }
 }
 
@@ -185,29 +108,6 @@ impl StepUserInput {
             return None;
         };
         fitting(fields, &["queued_turn_id", "request"])
-    }
-}
-
-impl SessionGoal {
-    /// Read a goal that an older gateway stored, as `Step::read`.
-    #[must_use]
-    pub fn read(value: Value) -> Option<Self> {
-        let Value::Object(fields) = value else {
-            return None;
-        };
-        let needed = [
-            "id",
-            "objective",
-            "status",
-            "tokens_used",
-            "time_used_ms",
-            "revision",
-            "version",
-            "created_at",
-            "updated_at",
-            "iterations_used",
-        ];
-        fitting(fields, &needed)
     }
 }
 

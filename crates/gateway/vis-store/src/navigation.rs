@@ -1,6 +1,5 @@
-pub use vis_contract::{
-    gateway::{Project, Space, SpaceColor},
-    projects::{ArchiveFilter, NewProject, ProjectPatch, SpacePatch},
+pub use vis_contract::projects::{
+    ArchiveFilter, NewProject, Project, ProjectPatch, Space, SpaceColor, SpacePatch,
 };
 
 /// A project as the store keeps it. Its folder can belong to another person, so this is not

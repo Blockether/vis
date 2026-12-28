@@ -796,7 +796,7 @@ mod tests {
             .unwrap();
         let end = vis_engine::driver::Record::End {
             outcome: vis_engine::reducer::Outcome {
-                status: vis_contract::gateway::TurnSettledStatus::Completed,
+                status: vis_contract::turns::TurnSettledStatus::Completed,
                 content: vec![],
                 error: None,
                 iteration_count: 2,

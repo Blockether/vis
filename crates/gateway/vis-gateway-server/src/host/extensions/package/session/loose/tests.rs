@@ -1,5 +1,5 @@
 use super::*;
-use vis_contract::gateway::{NoticeLevel, Reach};
+use vis_contract::{event::NoticeLevel, sessions::Reach};
 use vis_guest::native::discover_installed;
 
 fn path(name: &str) -> PathBuf {

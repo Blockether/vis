@@ -3,8 +3,8 @@ use crate::{ApiError, Response, services::ApiFuture, store::SessionFacts};
 use serde_json::Value;
 use vis_contract::{
     council::{CouncilEntry, CouncilOrigin},
-    gateway::{Turn, TurnStatus},
     nullable::Nullable,
+    turns::{Turn, TurnStatus},
 };
 
 pub mod slashes;

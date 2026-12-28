@@ -7,7 +7,7 @@ use vis_contract::{
         RunStatus,
     },
     content::{Block, BlockError},
-    gateway::StepError,
+    steps::StepError,
 };
 use vis_gateway_core::{
     automation::{Declared, RunFilter, owned_definition},

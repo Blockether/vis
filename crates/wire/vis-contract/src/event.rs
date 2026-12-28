@@ -25,7 +25,7 @@ impl Payload {
 /// The status of a turn names the event of its end.
 impl From<TurnEnded> for Payload {
     fn from(end: TurnEnded) -> Self {
-        use crate::gateway::TurnSettledStatus as Status;
+        use crate::turns::TurnSettledStatus as Status;
         match end.status {
             Status::Completed | Status::Suspended | Status::Sent => Self::TurnCompleted(end),
             Status::Failed => Self::TurnFailed(end),

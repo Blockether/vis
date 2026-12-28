@@ -1,7 +1,8 @@
 use super::*;
 use vis_contract::{
     activity::{Row, Signal, State},
-    gateway::{RequestKind, SubagentUsage, TurnCouncil},
+    sessions::SubagentUsage,
+    turns::{RequestKind, TurnCouncil},
 };
 
 pub(super) fn markdown(document: &Document) -> String {
@@ -646,8 +647,8 @@ mod tests {
     use super::*;
     use vis_contract::{
         activity::{Fallback, Presentation, Projection},
-        gateway::StepStatus,
         ids::{BlockId, StepId},
+        steps::StepStatus,
     };
 
     fn block(index: u64) -> StepBlock {

@@ -4,10 +4,7 @@ use crate::server::NativeRandom;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex, PoisonError};
-use vis_contract::{
-    foreign,
-    gateway::{IterationAttachmentStorage, TurnAttachmentSource},
-};
+use vis_contract::{foreign, steps::IterationAttachmentStorage, turns::TurnAttachmentSource};
 use vis_engine::driver::{Invocation, Run};
 use vis_gateway_core::ports::Random;
 use vis_tools::{AttachmentData, AttachmentDraft, Attachments, Caller, Error, MediaInfo};

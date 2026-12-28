@@ -460,3 +460,17 @@ fn typescript_refuses_a_form_without_a_rule() {
         assert!(error.contains(reason), "{error}");
     }
 }
+
+/// `gateway.json` holds many domains. Its name put a new type in a module that held them all.
+#[test]
+fn a_new_type_of_the_gateway_needs_the_module_of_its_domain() {
+    let refused = refusal("gateway", |schema| {
+        schema["$defs"]["probe"] = json!({"type": "object", "additionalProperties": false,
+            "properties": {"value": {"type": "string"}}});
+        schema["$defs"]["space"]["properties"]["probe"] = json!({"$ref": "#/$defs/probe"});
+    });
+    assert!(
+        refused.contains("Name the module of `/$defs/probe`"),
+        "{refused}"
+    );
+}

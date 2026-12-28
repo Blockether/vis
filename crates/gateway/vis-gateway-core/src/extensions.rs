@@ -6,7 +6,7 @@ use serde_json::Value;
 use std::sync::Arc;
 use vis_contract::{
     event::{ExtensionsReloaded, Payload},
-    gateway::ReloadedScope,
+    extensions::ReloadedScope,
 };
 
 pub mod capabilities;

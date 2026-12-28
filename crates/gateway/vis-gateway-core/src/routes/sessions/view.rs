@@ -6,11 +6,12 @@ use serde::Serialize;
 use serde_json::{Map, Value, json};
 use vis_contract::{
     agents::TeamCounts,
-    gateway::{
-        AttachCursor, ModelPref, RequestKind, SessionAgent, SessionGoal, SessionOrigin,
-        SessionRole, SessionStatus, Turn, TurnCouncil,
-    },
     nullable::Nullable,
+    sessions::{
+        AttachCursor, ModelPref, SessionAgent, SessionGoal, SessionOrigin, SessionRole,
+        SessionStatus,
+    },
+    turns::{RequestKind, Turn, TurnCouncil},
 };
 
 /// The stored record of a session and its live gateway status.

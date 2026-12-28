@@ -20,7 +20,8 @@ use vis_contract::{
         CouncilEntry, CouncilPing, CouncilPublication, CouncilReplay, CouncilThread,
         NewCouncilEntry,
     },
-    gateway::{AttachmentAudience, Step, Turn, TurnCost, TurnRole, TurnTokens},
+    steps::Step,
+    turns::{AttachmentAudience, Turn, TurnCost, TurnRole, TurnTokens},
 };
 use vis_engine::queue::Status;
 use vis_gateway_core::automation::RunFilter;

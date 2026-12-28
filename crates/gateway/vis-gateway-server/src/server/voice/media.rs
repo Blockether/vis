@@ -31,7 +31,8 @@ use vis_contract::{
         VoiceUtterance,
     },
     foreign,
-    gateway::{StepUserInput, TurnStatus},
+    steps::StepUserInput,
+    turns::TurnStatus,
     voice::{
         EventOutputInterruptedAbort as Abort, EventTaskCancellationStatus,
         EventUtteranceAdmittedStatus as Admitted, EventUtteranceRejectedReason as Rejection,

@@ -17,8 +17,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::borrow::Cow;
 use vis_contract::{
+    decisions::{DecisionModel, DecisionModelVariants, DecisionModelVariantsInt8, DecisionModels},
     foreign,
-    gateway::{DecisionModel, DecisionModelVariants, DecisionModelVariantsInt8, DecisionModels},
 };
 
 pub(super) const ROUTES: super::Area = &[

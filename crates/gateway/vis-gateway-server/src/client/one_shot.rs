@@ -4,8 +4,8 @@ use vis_codec::sse::{Decoder, Item};
 use vis_contract::{
     content::{self, Block},
     event::{StepText, StepTextField, StepUpdated},
-    gateway::{Step, StepStatus},
     open::or_default,
+    steps::{Step, StepStatus},
 };
 
 /// The part of a turn that the command reads.

@@ -5,7 +5,7 @@ use vis_codec::base64::base64_encode;
 use vis_codec::lock::Lock;
 use vis_contract::{
     event::TurnFile,
-    gateway::{AttachmentOrigin, RequestFile},
+    turns::{AttachmentOrigin, RequestFile},
 };
 
 const TTL_MS: u64 = 10 * 60 * 1000;

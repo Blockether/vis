@@ -7,7 +7,7 @@ use crate::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
-use vis_contract::gateway::{WebLaunch, WebLaunchGrant};
+use vis_contract::web::{WebLaunch, WebLaunchGrant};
 
 pub(super) const ROUTES: super::Area = &[
     (Method::Post, "/v1/web/launches", mint),

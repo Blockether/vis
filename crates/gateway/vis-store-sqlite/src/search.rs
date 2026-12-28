@@ -2,7 +2,7 @@ use crate::types::*;
 use crate::{Error, Result, SqliteStore, rows, turns::read_council};
 use rusqlite::{Connection, params};
 use std::collections::BTreeMap;
-use vis_contract::gateway::RequestKind;
+use vis_contract::turns::RequestKind;
 
 mod matches;
 

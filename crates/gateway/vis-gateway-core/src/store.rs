@@ -9,13 +9,13 @@ use vis_contract::{
     automations::{AutomationRecord, CallbackRecord, DueCallback, Run, RunRecord, RunStatus},
     content::Block,
     council::{CouncilEntry, CouncilPing, CouncilReplay, CouncilThread, NewCouncilEntry},
-    gateway::{ModelRoute, Step, StepRevision, Turn},
     open::Object,
+    steps::{Step, StepRevision},
+    turns::{ModelRoute, Turn},
 };
 
 pub use vis_contract::{
-    gateway::{Project, Space, SpaceColor},
-    projects::{ArchiveFilter, NewProject, ProjectPatch, SpacePatch},
+    projects::{ArchiveFilter, NewProject, Project, ProjectPatch, Space, SpaceColor, SpacePatch},
     sessions::{SessionRecord, TurnRoute},
 };
 

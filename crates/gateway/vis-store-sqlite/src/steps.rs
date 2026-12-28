@@ -7,8 +7,8 @@ use rusqlite::{Connection, Row, params};
 use std::collections::BTreeMap;
 use vis_contract::{
     calls::{StoredCall, Unfinished},
-    gateway::{Step, StepBlock, StepRecord, StepRevision, StepStatus},
     ids::StepId,
+    steps::{Step, StepBlock, StepRecord, StepRevision, StepStatus},
 };
 
 /// Write one step of the turn state `state`.

@@ -1,7 +1,7 @@
 //! A client writes the files of a turn request, and the queue stores them.
 
 use serde_json::json;
-use vis_contract::gateway::{AttachmentAudience, RequestFile};
+use vis_contract::turns::{AttachmentAudience, RequestFile};
 
 #[test]
 fn a_file_keeps_each_field_that_fits() {

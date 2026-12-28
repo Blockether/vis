@@ -16,7 +16,7 @@
 use serde_json::Value;
 use vis_contract::{
     content::Block,
-    gateway::{Step, StepError, StepStatus, TraceRun, TraceRunKind},
+    steps::{Step, StepError, StepStatus, TraceRun, TraceRunKind},
 };
 
 fn has_text(text: Option<&String>) -> bool {

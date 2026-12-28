@@ -37,13 +37,14 @@ use vis_contract::{
         TurnProgressError, TurnStarted,
     },
     foreign,
-    gateway::{
-        self, FaultDetail, IterationAttachment, StepBlock, StepError, StepRecord, StepStatus,
-        StepUserInput, TurnSettledStatus as Status,
-    },
     ids::{BlockId, StepId},
     nullable::Nullable,
     open::Object,
+    steps::{
+        FaultDetail, IterationAttachment, StepBlock, StepError, StepRecord, StepStatus,
+        StepUserInput,
+    },
+    turns::TurnSettledStatus as Status,
 };
 use vis_llm_providers::{
     canonical::{
@@ -427,7 +428,7 @@ pub struct TurnPlan {
     pub was_queued: bool,
     pub steps: Vec<Step>,
     /// The stored step views of this turn from earlier runs, by position.
-    pub prior_steps: Vec<gateway::Step>,
+    pub prior_steps: Vec<vis_contract::steps::Step>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

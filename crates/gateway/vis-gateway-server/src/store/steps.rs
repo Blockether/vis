@@ -11,9 +11,10 @@ use std::{
 use vis_contract::{
     activity::Projection,
     calls::{StoredCall, Unfinished},
-    gateway::{IterationAttachment, MessageAuthor, Step, StepBlock, StepRevision, StepStatus},
     ids::{BlockId, StepId},
     nullable::Nullable,
+    steps::{IterationAttachment, Step, StepBlock, StepRevision, StepStatus},
+    turns::MessageAuthor,
 };
 use vis_engine::queue::Status;
 use vis_gateway_core::{

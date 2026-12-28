@@ -4,11 +4,12 @@ use serde::Serialize;
 use vis_contract::{
     agents::{Agent, TeamClock},
     event::TurnFile,
-    gateway::{
-        AttachmentAudience, AttachmentOrigin, IterationAttachment, IterationAttachmentStorage,
-        MessageAuthor, RequestFile, TranscriptionStatus, TurnAttachment, TurnCouncil, TurnStatus,
-    },
     nullable::Nullable,
+    steps::{IterationAttachment, IterationAttachmentStorage},
+    turns::{
+        AttachmentAudience, AttachmentOrigin, MessageAuthor, RequestFile, TranscriptionStatus,
+        TurnAttachment, TurnCouncil, TurnStatus,
+    },
 };
 
 impl NativeStore {

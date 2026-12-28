@@ -266,7 +266,7 @@ impl UsageStore for SqliteStore {
 mod tests {
     use super::*;
     use rusqlite::StatementStatus::VmStep;
-    use vis_contract::gateway::{EmergencySummary, SummaryTokens};
+    use vis_contract::sessions::{EmergencySummary, SummaryTokens};
 
     #[test]
     fn failed_turn_keeps_request_details_and_excludes_warms_from_cost() {

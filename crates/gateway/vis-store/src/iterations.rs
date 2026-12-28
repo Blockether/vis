@@ -1,10 +1,10 @@
 use crate::prelude::*;
-pub use vis_contract::gateway::ModelRoute;
+pub use vis_contract::turns::ModelRoute;
 use vis_contract::{
     calls::StoredCall,
     content::Block,
     council::CouncilPublication,
-    gateway::{Step, StepError, StepRevision, StepUserInput},
+    steps::{Step, StepError, StepRevision, StepUserInput},
 };
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]

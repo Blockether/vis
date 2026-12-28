@@ -14,8 +14,8 @@ use vis_contract::{
     activity::Projection,
     calls::Unfinished,
     event::{BlockUpdated, Payload, StepText, StepTextField, StepUpdated},
-    gateway::{self, StepBlock, StepRecord, StepRevision, StepStatus, StepUserInput},
     ids::{BlockId, StepId},
+    steps::{StepBlock, StepRecord, StepRevision, StepStatus, StepUserInput},
 };
 use vis_gateway_core::trace_run::Runs;
 
@@ -72,7 +72,7 @@ fn utf16(text: &str) -> u64 {
 
 impl StepViews {
     /// `prior` has the stored steps of this turn from earlier runs, by position.
-    pub fn new(turn_id: String, prior: &[gateway::Step]) -> Self {
+    pub fn new(turn_id: String, prior: &[vis_contract::steps::Step]) -> Self {
         let mut views = Self {
             turn_id,
             runs: Runs::default(),
@@ -86,7 +86,7 @@ impl StepViews {
     }
 
     /// Count a closed step that the host saved itself.
-    pub fn adopt(&mut self, step: &gateway::Step) {
+    pub fn adopt(&mut self, step: &vis_contract::steps::Step) {
         self.runs.place(step);
         self.closed.push(StepRevision::from(step));
     }
@@ -106,7 +106,7 @@ impl StepViews {
     }
 
     /// The open step, whole.
-    pub fn current(&self) -> Option<&gateway::Step> {
+    pub fn current(&self) -> Option<&vis_contract::steps::Step> {
         self.open.as_ref().map(|open| &open.record.step)
     }
 
@@ -118,7 +118,8 @@ impl StepViews {
     pub fn open(&mut self, position: u64, now: u64, user_input: Vec<StepUserInput>) -> Change {
         debug_assert!(self.open.is_none());
         let id = StepId::at(&self.turn_id, position);
-        let mut step = gateway::Step::new(id, position, 0, StepStatus::Running, Vec::new());
+        let mut step =
+            vis_contract::steps::Step::new(id, position, 0, StepStatus::Running, Vec::new());
         step.started_at = Some(now);
         step.user_input = Some(user_input).filter(|input| !input.is_empty());
         let mut open = Open {
@@ -239,7 +240,7 @@ impl StepViews {
     }
 
     /// Set facts of the open step that the next change of the whole step sends.
-    pub fn edit(&mut self, change: impl FnOnce(&mut gateway::Step)) {
+    pub fn edit(&mut self, change: impl FnOnce(&mut vis_contract::steps::Step)) {
         if let Some(open) = self.open.as_mut() {
             change(&mut open.record.step);
         }

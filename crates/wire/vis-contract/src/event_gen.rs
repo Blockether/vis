@@ -77,6 +77,14 @@ crate::vocab::vocabulary! {
         VoiceSpeech => "voice.speech",
         VoiceUtterance => "voice.utterance",
     }
+    /// How a toast looks.
+    /// `gateway.json` `/$defs/notice_level`.
+    NoticeLevel {
+        Info => "info",
+        Success => "success",
+        Warn => "warn",
+        Error => "error",
+    }
     /// `request`: the user's message; `tool`: a tool result.
     /// `gateway.json` `/$defs/secrets_stored_payload/properties/origin`.
     SecretsStoredOrigin {
@@ -163,13 +171,13 @@ pub struct BlockUpdated {
     pub base_revision: u64,
     /// Bounds: `minimum` 1.
     pub revision: u64,
-    pub block: crate::gateway::StepBlock,
+    pub block: crate::steps::StepBlock,
     /// Only on a live event whose Activity has only changed rows: every row id of the block, in
     /// order. block.activity.rows has the rows that changed since base_revision.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub row_ids: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub run: Option<crate::gateway::TraceRun>,
+    pub run: Option<crate::steps::TraceRun>,
 }
 
 impl BlockUpdated {
@@ -180,7 +188,7 @@ impl BlockUpdated {
         step_id: crate::ids::StepId,
         base_revision: u64,
         revision: u64,
-        block: crate::gateway::StepBlock,
+        block: crate::steps::StepBlock,
     ) -> Self {
         Self {
             turn_id,
@@ -251,7 +259,7 @@ pub struct ExtensionsReloaded {
 /// `gateway.json` `/$defs/session_goal_updated_payload`.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct GoalUpdated {
-    pub goal: Option<crate::gateway::SessionGoal>,
+    pub goal: Option<crate::sessions::SessionGoal>,
 }
 
 /// The payload of session.model_updated. reason is there only when a person did not choose the
@@ -288,7 +296,7 @@ impl ModelUpdated {
 pub struct Notification {
     /// Bounds: `minLength` 1.
     pub text: String,
-    pub level: crate::gateway::NoticeLevel,
+    pub level: NoticeLevel,
     /// Bounds: `minLength` 1.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub extension: Option<String>,
@@ -305,17 +313,13 @@ pub struct Notification {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub duration_ms: Option<u64>,
     /// global: every open session shows the toast. session: only session_id shows it.
-    pub scope: crate::gateway::Reach,
+    pub scope: crate::sessions::Reach,
 }
 
 impl Notification {
     /// The required fields. Each other field is absent.
     #[must_use]
-    pub const fn new(
-        text: String,
-        level: crate::gateway::NoticeLevel,
-        scope: crate::gateway::Reach,
-    ) -> Self {
+    pub const fn new(text: String, level: NoticeLevel, scope: crate::sessions::Reach) -> Self {
         Self {
             text,
             level,
@@ -350,7 +354,7 @@ pub struct ProviderLimitsChanged {
 /// `gateway.json` `/$defs/queue_paused_payload`.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct QueuePaused {
-    pub reason: crate::gateway::QueuePauseReason,
+    pub reason: crate::turns::QueuePauseReason,
     pub held: u64,
 }
 
@@ -368,7 +372,7 @@ pub struct QueueResumed {
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SecretsStored {
     /// Bounds: `minItems` 1.
-    pub secrets: Vec<crate::gateway::SecretInfo>,
+    pub secrets: Vec<crate::secrets::SecretInfo>,
     pub origin: SecretsStoredOrigin,
 }
 
@@ -390,7 +394,7 @@ pub struct SessionAttached {
     /// Bounds: `maxItems` 512.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub missed: Option<Vec<crate::open::Any>>,
-    pub turn: Option<crate::gateway::AttachTranscript>,
+    pub turn: Option<crate::sessions::AttachTranscript>,
 }
 
 /// The payload of session.created on the fleet stream.
@@ -424,7 +428,7 @@ pub struct SessionDetail {
     pub session_id: crate::ids::SessionId,
     /// Bounds: `minimum` 1, `maximum` 9007199254740991.
     pub attach_id: u64,
-    pub goal: Option<crate::gateway::SessionGoal>,
+    pub goal: Option<crate::sessions::SessionGoal>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent_name: Option<String>,
     /// All session Task rows at tasks_seq. Ignore older Task events after this snapshot.
@@ -449,7 +453,7 @@ impl SessionDetail {
     pub const fn new(
         session_id: crate::ids::SessionId,
         attach_id: u64,
-        goal: Option<crate::gateway::SessionGoal>,
+        goal: Option<crate::sessions::SessionGoal>,
         tasks: Vec<crate::task::Task>,
         tasks_seq: u64,
         agents: Vec<crate::agents::Agent>,
@@ -483,7 +487,7 @@ pub struct SessionStatus {
 /// `gateway.json` `/$defs/settings_changed_payload`.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SettingsChanged {
-    pub target: crate::gateway::SettingsTarget,
+    pub target: crate::settings::SettingsTarget,
     /// Bounds: `minLength` 1.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
@@ -492,7 +496,7 @@ pub struct SettingsChanged {
 impl SettingsChanged {
     /// The required fields. Each other field is absent.
     #[must_use]
-    pub const fn new(target: crate::gateway::SettingsTarget) -> Self {
+    pub const fn new(target: crate::settings::SettingsTarget) -> Self {
         Self { target, id: None }
     }
 }
@@ -568,7 +572,7 @@ pub struct StepText {
     pub offset: u64,
     pub text: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub run: Option<crate::gateway::TraceRun>,
+    pub run: Option<crate::steps::TraceRun>,
 }
 
 impl StepText {
@@ -603,16 +607,16 @@ impl StepText {
 pub struct StepUpdated {
     /// Bounds: `minLength` 1.
     pub turn_id: crate::ids::TurnId,
-    pub step: crate::gateway::Step,
+    pub step: crate::steps::Step,
     /// The step before this one. A client that holds another revision or status reads that step.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub previous: Option<crate::gateway::StepRevision>,
+    pub previous: Option<crate::steps::StepRevision>,
 }
 
 impl StepUpdated {
     /// The required fields. Each other field is absent.
     #[must_use]
-    pub const fn new(turn_id: crate::ids::TurnId, step: crate::gateway::Step) -> Self {
+    pub const fn new(turn_id: crate::ids::TurnId, step: crate::steps::Step) -> Self {
         Self {
             turn_id,
             step,
@@ -646,7 +650,7 @@ pub struct SubscriptionReady {
     pub current_turn_id: Option<crate::ids::TurnId>,
     pub is_live: bool,
     pub server_time_ms: u64,
-    pub goal: Option<crate::gateway::SessionGoal>,
+    pub goal: Option<crate::sessions::SessionGoal>,
     /// All Task rows of the session. Only a page of Task events has them.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tasks: Option<Vec<crate::task::Task>>,
@@ -663,7 +667,7 @@ impl SubscriptionReady {
         current_turn_id: Option<crate::ids::TurnId>,
         is_live: bool,
         server_time_ms: u64,
-        goal: Option<crate::gateway::SessionGoal>,
+        goal: Option<crate::sessions::SessionGoal>,
     ) -> Self {
         Self {
             audit_after_ms: None,
@@ -723,7 +727,7 @@ pub struct TurnDeleted {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub attachments: Option<Vec<crate::gateway::AttachmentPreview>>,
+    pub attachments: Option<Vec<crate::turns::AttachmentPreview>>,
 }
 
 impl TurnDeleted {
@@ -778,15 +782,15 @@ pub struct TurnEdited {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub created_at: Option<u64>,
     pub request: String,
-    pub deliver: crate::gateway::TurnDelivery,
+    pub deliver: crate::turns::TurnDelivery,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub display_request: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub request_preview: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub attachment_previews: Option<Vec<crate::gateway::AttachmentPreview>>,
+    pub attachment_previews: Option<Vec<crate::turns::AttachmentPreview>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub edit: Option<crate::gateway::TurnEditHold>,
+    pub edit: Option<crate::turns::TurnEditHold>,
 }
 
 impl TurnEdited {
@@ -795,7 +799,7 @@ impl TurnEdited {
     pub const fn new(
         turn_id: crate::ids::TurnId,
         request: String,
-        deliver: crate::gateway::TurnDelivery,
+        deliver: crate::turns::TurnDelivery,
     ) -> Self {
         Self {
             turn_id,
@@ -819,7 +823,7 @@ impl TurnEdited {
 pub struct TurnEnded {
     /// The revision of every step of the turn. A client reads each step that differs.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub steps: Option<Vec<crate::gateway::StepRevision>>,
+    pub steps: Option<Vec<crate::steps::StepRevision>>,
     /// Bounds: `minLength` 1.
     pub turn_id: crate::ids::TurnId,
     /// Bounds: `minimum` 1.
@@ -827,9 +831,9 @@ pub struct TurnEnded {
     pub position: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub created_at: Option<u64>,
-    pub status: crate::gateway::TurnSettledStatus,
+    pub status: crate::turns::TurnSettledStatus,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub request_kind: Option<crate::gateway::RequestKind>,
+    pub request_kind: Option<crate::turns::RequestKind>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub subagent: Option<bool>,
     /// Bounds: `minLength` 1.
@@ -844,10 +848,7 @@ pub struct TurnEnded {
 impl TurnEnded {
     /// The required fields. Each other field is absent.
     #[must_use]
-    pub const fn new(
-        turn_id: crate::ids::TurnId,
-        status: crate::gateway::TurnSettledStatus,
-    ) -> Self {
+    pub const fn new(turn_id: crate::ids::TurnId, status: crate::turns::TurnSettledStatus) -> Self {
         Self {
             steps: None,
             turn_id,
@@ -881,7 +882,7 @@ pub struct TurnFile {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub native_input: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub origin: Option<crate::gateway::AttachmentOrigin>,
+    pub origin: Option<crate::turns::AttachmentOrigin>,
 }
 
 /// The payload of turn.queued.moved: the queued turn turn_id moved, and queue holds the IDs of all
@@ -1088,14 +1089,14 @@ pub struct TurnQueued {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub created_at: Option<u64>,
     pub request: String,
-    pub deliver: crate::gateway::TurnDelivery,
+    pub deliver: crate::turns::TurnDelivery,
     /// Bounds: `minLength` 1.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub idempotency_key: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub request_preview: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub attachment_previews: Option<Vec<crate::gateway::AttachmentPreview>>,
+    pub attachment_previews: Option<Vec<crate::turns::AttachmentPreview>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub display_request: Option<String>,
 }
@@ -1106,7 +1107,7 @@ impl TurnQueued {
     pub const fn new(
         turn_id: crate::ids::TurnId,
         request: String,
-        deliver: crate::gateway::TurnDelivery,
+        deliver: crate::turns::TurnDelivery,
     ) -> Self {
         Self {
             turn_id,
@@ -1170,11 +1171,11 @@ pub struct TurnStarted {
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub display_request: crate::nullable::Nullable<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub author: Option<crate::gateway::MessageAuthor>,
+    pub author: Option<crate::turns::MessageAuthor>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub request_kind: Option<crate::gateway::RequestKind>,
+    pub request_kind: Option<crate::turns::RequestKind>,
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
-    pub council: crate::nullable::Nullable<crate::gateway::TurnCouncil>,
+    pub council: crate::nullable::Nullable<crate::turns::TurnCouncil>,
     /// Bounds: `maximum` 9223372036854775807.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub started_at: Option<u64>,

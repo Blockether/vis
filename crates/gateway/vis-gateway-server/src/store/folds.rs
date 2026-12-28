@@ -7,7 +7,7 @@ use std::{
 };
 use tokio::sync::{Mutex, OwnedMutexGuard};
 use vis_codec::lock::Lock;
-use vis_contract::gateway::MessageAuthor;
+use vis_contract::turns::MessageAuthor;
 use vis_engine::{
     fold::{self, FoldError, FoldSnapshot, Intent, Scope, Visibility},
     goal::Goal,

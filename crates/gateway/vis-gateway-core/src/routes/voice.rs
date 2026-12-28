@@ -12,7 +12,7 @@ use crate::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use vis_contract::{gateway::DictationStart, routes::match_path};
+use vis_contract::{routes::match_path, voice::DictationStart};
 
 pub(crate) const MEDIA_PATH: &str = "/v1/sessions/:sid/voice/live/:vid/media";
 const MEDIA_PROTOCOL: &str = "vis-voice.v1";

@@ -1,9 +1,6 @@
 use crate::prelude::*;
-use vis_contract::gateway::{SessionGoal, SessionOrigin};
-pub use vis_contract::{
-    gateway::ModelPref,
-    sessions::{ForkedFrom, SessionRecord, TurnRoute},
-};
+pub use vis_contract::sessions::{ForkedFrom, ModelPref, SessionRecord, TurnRoute};
+use vis_contract::sessions::{SessionGoal, SessionOrigin};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CheckpointIdentity {

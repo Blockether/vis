@@ -1,7 +1,7 @@
 //! Estimate USD from usage and a model price per million tokens.
 use vis_contract::{
-    gateway::TurnCost,
     provider::{Pricing, PricingTier},
+    turns::TurnCost,
 };
 use vis_llm_providers::{canonical::Usage, presets::CodexTier};
 

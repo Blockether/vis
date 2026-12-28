@@ -8,7 +8,7 @@ use crate::host::extensions::{
 use std::collections::BTreeSet;
 use tokio::sync::Notify;
 use vis_codec::future::BoxFuture;
-use vis_contract::{gateway::ReloadedScope, view::SessionSurface};
+use vis_contract::{extensions::ReloadedScope, view::SessionSurface};
 use vis_gateway_core::{
     services::ApiFuture,
     store::SettingOwner,

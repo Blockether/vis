@@ -15,11 +15,12 @@ use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use vis_contract::{
     foreign,
-    gateway::{
+    prompt::{
         PromptAudit, PromptAuditAccepted, PromptAuditAuditor, PromptAuditAuthor,
         PromptAuditDecision, PromptAuditPart, PromptAuditSent, PromptAuditVariant,
-        PromptAuditVerdict, SessionPrompt, SessionRole,
+        PromptAuditVerdict, SessionPrompt,
     },
+    sessions::SessionRole,
 };
 
 pub(super) const ROUTES: super::Area = &[

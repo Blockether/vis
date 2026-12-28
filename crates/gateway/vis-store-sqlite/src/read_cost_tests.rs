@@ -3,7 +3,7 @@
 //! A few steps depend on the place of a random id in an index.
 use crate::{SqliteStore, agents, aggregates, attachments, sql, steps, turns, usage};
 use rusqlite::{StatementStatus::VmStep, ToSql};
-use vis_contract::gateway::StepRecord;
+use vis_contract::steps::StepRecord;
 use vis_store::*;
 
 /// A turn with an image, two saved steps and an open one.

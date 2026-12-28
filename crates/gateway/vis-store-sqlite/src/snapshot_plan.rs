@@ -1,7 +1,7 @@
 //! Validate snapshot rows and assign fresh local identifiers before restore.
 use serde_json::{Value as S, json};
 use std::collections::BTreeMap;
-use vis_contract::gateway::{StepRecord, StepStatus};
+use vis_contract::steps::{StepRecord, StepStatus};
 use vis_store::TurnStatus;
 
 pub(crate) struct Invalid(pub(crate) &'static str);

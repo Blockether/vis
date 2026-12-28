@@ -13,10 +13,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, ops::Range};
 use vis_contract::{
-    gateway::{ModelRoute, RequestKind, Step, StepStatus, TurnCouncil},
     ids::SessionId,
     nullable::Nullable,
     open::or_default,
+    steps::{Step, StepStatus},
+    turns::{ModelRoute, RequestKind, TurnCouncil},
 };
 
 /// Characters of a text that come with its handle.

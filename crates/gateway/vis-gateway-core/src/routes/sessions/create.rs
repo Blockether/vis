@@ -13,9 +13,9 @@ use crate::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use vis_contract::{
-    gateway::{ModelPref, SessionCreated},
     nullable::Nullable,
     open::or_default,
+    sessions::{ModelPref, SessionCreated},
 };
 
 fn create_error(message: &'static str) -> ApiError {

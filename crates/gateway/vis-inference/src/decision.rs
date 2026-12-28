@@ -10,7 +10,7 @@ use std::{
     sync::Mutex,
     time::{Duration, Instant},
 };
-use vis_contract::gateway::DecisionModelResidency;
+use vis_contract::decisions::DecisionModelResidency;
 use vis_gateway_core::ports::{DecisionRefusal, LocalDecision, Precision, Residency};
 
 enum Runner {

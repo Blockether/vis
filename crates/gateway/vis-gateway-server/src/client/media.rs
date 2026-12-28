@@ -9,7 +9,7 @@ use std::{
 };
 use vis_cli::{Arguments, Output};
 use vis_contract::{
-    gateway::DecisionModels,
+    decisions::DecisionModels,
     voice::{ImportedVoice, SpeechJob, SpeechModelStatus, SpeechVoices, VoiceModel},
 };
 

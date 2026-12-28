@@ -8,8 +8,8 @@ use std::{
 };
 use vis_contract::{
     activity::{Projection, Row, Signal},
-    gateway::{QueuePauseReason, RequestKind, TurnCouncil, TurnStatus},
     nullable::Nullable,
+    turns::{QueuePauseReason, RequestKind, TurnCouncil, TurnStatus},
 };
 use vis_events::{Sleep, Sse, StreamClock, Subscription};
 use vis_gateway_core::{
@@ -456,10 +456,10 @@ async fn a_block_changes_only_when_its_event_can_go_out() {
         vis_engine::step_view::StepViews::new("t".into(), &[]),
     ));
     steps.lock().open(1, 0, Vec::new());
-    let block = vis_contract::gateway::StepBlock::new(
+    let block = vis_contract::steps::StepBlock::new(
         "t:1:0".into(),
         0,
-        vis_contract::gateway::StepStatus::Running,
+        vis_contract::steps::StepStatus::Running,
     );
     steps.lock().block(block, false);
     native.set_steps(sid, steps.clone());
@@ -772,7 +772,7 @@ fn turn(sid: &str, id: &str) -> Turn {
 
 #[tokio::test]
 async fn live_start_carries_only_the_running_turns_author() {
-    use vis_contract::gateway::MessageAuthor;
+    use vis_contract::turns::MessageAuthor;
 
     let (native, facts, _home) = setup().await;
     let sid = &facts.session.id;

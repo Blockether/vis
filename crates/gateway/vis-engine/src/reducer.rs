@@ -8,7 +8,7 @@ use crate::{
 use vis_contract::{
     content::{Block, BlockError},
     event::{StepTextField, TurnProgress},
-    gateway::TurnSettledStatus as Status,
+    turns::TurnSettledStatus as Status,
 };
 use vis_llm_providers::canonical::{FinishReason, Message, StreamEvent};
 

@@ -3,7 +3,7 @@ use crate::argument;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use std::{collections::BTreeMap, io};
-use vis_contract::gateway::McpTransportKind;
+use vis_contract::mcp::McpTransportKind;
 
 /// A server that the gateway starts.
 #[derive(Serialize)]

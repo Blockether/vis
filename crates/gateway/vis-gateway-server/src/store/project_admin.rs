@@ -15,7 +15,7 @@ use std::{
     sync::{Arc, RwLock},
     thread::JoinHandle,
 };
-use vis_contract::gateway::RequestKind;
+use vis_contract::turns::RequestKind;
 use vis_crypto::genesis::HumanId;
 
 #[path = "note_share.rs"]

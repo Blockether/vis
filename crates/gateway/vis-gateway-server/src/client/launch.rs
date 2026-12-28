@@ -1,5 +1,5 @@
 use super::*;
-use vis_contract::{foreign, gateway::WebLaunch};
+use vis_contract::{foreign, web::WebLaunch};
 
 mod pairing;
 
