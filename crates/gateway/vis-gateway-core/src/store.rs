@@ -12,8 +12,8 @@ use vis_contract::{
     council::{CouncilEntry, CouncilPing, CouncilReplay, CouncilThread, NewCouncilEntry},
     open::Object,
     sessions::ModelPref,
-    steps::{Step, StepRevision},
-    turns::{ModelRoute, Turn},
+    steps::{SessionArtifact, Step},
+    turns::{ModelRoute, TranscriptTurn, Turn},
     usage::UsageTotals,
 };
 
@@ -183,19 +183,39 @@ pub enum TranscriptAttachments {
 pub struct TranscriptPage {
     pub total: i64,
     pub offset: i64,
-    pub rows: Vec<TranscriptTurn>,
+    pub rows: Vec<StoredTurn>,
 }
 
 #[derive(Clone, Debug)]
-pub struct TranscriptTurn {
-    pub id: String,
-    pub fields: Value,
-    /// Every step of the turn, by position.
-    pub revisions: Vec<StepRevision>,
-    /// The steps, whole. A limited read can leave out earlier ones.
-    pub steps: Vec<Step>,
-    /// The saved model calls of these steps.
+pub struct StoredTurn {
+    /// The turn as the clients get it. The gateway adds its route, its rate and its footer. A
+    /// limited read can leave out earlier steps, but never their revisions.
+    pub turn: TranscriptTurn,
+    /// Only `history` counts the blocks.
+    pub counts: BlockCounts,
+    /// The saved model calls of the steps.
     pub calls: Vec<StepCall>,
+}
+
+/// A turn without words, steps or cost.
+#[cfg(test)]
+pub(crate) fn empty_turn(id: &str) -> TranscriptTurn {
+    let turn = serde_json::json!({
+        "turn_id": id, "type": "turn", "session_state_id": "state", "position": 1,
+        "created_at": 0, "status": "done", "request": null, "request_kind": "user",
+        "content": [], "revisions": [], "steps": [], "iteration_count": 0, "duration_ms": 0,
+        "input_tokens": 0, "input_regular_tokens": 0, "input_cache_write_tokens": 0,
+        "input_cache_read_tokens": 0, "output_tokens": 0, "output_reasoning_tokens": 0,
+        "total_cost": 0.0, "llm_selected": null, "llm_actual": null, "is_llm_fallback": false,
+        "llm_routing_trace": null
+    });
+    serde_json::from_value(turn).expect("a transcript turn")
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct BlockCounts {
+    pub blocks: u64,
+    pub failed: u64,
 }
 
 /// One saved model call of a turn: its time, its tokens and its route.
@@ -359,7 +379,7 @@ pub trait Store: Send + Sync {
         session_seed_read_marks(reader: String, marks: BTreeMap<String, i64>) -> Vec<String>;
         transcript(id: String, query: TranscriptQuery) -> TranscriptPage;
         history(id: String, offset: i64, limit: i64, steps: bool) -> TranscriptPage;
-        session_artifacts(id: String) -> Vec<Value>;
+        session_artifacts(id: String) -> Vec<SessionArtifact>;
         activity_page(id: String, activity: String, query: ActivityQuery) -> Option<ActivityPage>;
         session_child_ids(id: String) -> Vec<String>;
         artifact_bytes(id: String, iteration: String, index: usize) -> Option<ArtifactBytes>;

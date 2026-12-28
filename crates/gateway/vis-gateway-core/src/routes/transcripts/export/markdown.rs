@@ -266,27 +266,17 @@ fn strip_ansi(value: &str) -> String {
     out
 }
 
-/// A file in a list: its name, its kind and its media type.
-#[derive(Deserialize)]
-struct File {
-    filename: Option<String>,
-    kind: Option<String>,
-    media_type: Option<String>,
-}
-
-fn attachments(out: &mut String, files: impl IntoIterator<Item = File>) {
+/// Files as a list. Each has a name, a kind and a media type.
+fn attachments<'a>(
+    out: &mut String,
+    files: impl Iterator<Item = (&'a Option<String>, &'a String, &'a String)>,
+) {
     let mut any = false;
-    for file in files {
+    for (filename, kind, media) in files {
         any = true;
-        let mut names = [&file.filename, &file.kind].into_iter().flatten();
-        let name = names.find_map(|name| nonblank(name));
-        out.push_str("- Attachment: `");
-        out.push_str(name.unwrap_or("file"));
-        out.push('`');
-        if let Some(media) = file.media_type {
-            let _ = write!(out, " · {media}");
-        }
-        out.push('\n');
+        let name = filename.as_deref().and_then(nonblank);
+        let name = name.or_else(|| nonblank(kind)).unwrap_or("file");
+        let _ = writeln!(out, "- Attachment: `{name}` · {media}");
     }
     if any {
         out.push('\n');
@@ -479,31 +469,8 @@ fn run_markdown(out: &mut String, run: &[(&str, &Step)]) {
     let files = run.iter().flat_map(|(_, step)| &step.attachments).flatten();
     attachments(
         out,
-        files.map(|file| File {
-            filename: file.filename.clone(),
-            kind: Some(file.kind.clone()),
-            media_type: Some(file.media_type.clone()),
-        }),
+        files.map(|file| (&file.filename, &file.kind, &file.media_type)),
     );
-}
-
-/// What the Markdown says of a turn beside its steps.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct TurnText {
-    request: Option<String>,
-    display_request: Option<String>,
-    #[serde(deserialize_with = "or_default")]
-    request_kind: Option<RequestKind>,
-    #[serde(deserialize_with = "or_default")]
-    council: Option<TurnCouncil>,
-    #[serde(deserialize_with = "or_default")]
-    attachments: Vec<File>,
-    #[serde(deserialize_with = "content::stored")]
-    content: Vec<Block>,
-    #[serde(deserialize_with = "or_default")]
-    duration_ms: Option<u64>,
-    meta_summary: Option<String>,
 }
 
 fn council_text(council: Option<&TurnCouncil>, request: &str) -> String {
@@ -528,11 +495,10 @@ fn council_text(council: Option<&TurnCouncil>, request: &str) -> String {
     )
 }
 
-fn turn_markdown(out: &mut String, agent: &str, turn: &Turn) {
-    let text = TurnText::deserialize(&turn.fields).unwrap_or_default();
-    let request = text.display_request.as_deref().and_then(nonblank);
-    let request = request.or(text.request.as_deref()).unwrap_or("").trim();
-    if text.request_kind == Some(RequestKind::Council) {
+fn turn_markdown(out: &mut String, agent: &str, turn: &TranscriptTurn) {
+    let request = turn.display_request.as_deref().and_then(nonblank);
+    let request = request.or(turn.request.as_deref()).unwrap_or("").trim();
+    if turn.request_kind == RequestKind::Council {
         let _ = write!(
             out,
             "## Council
@@ -540,7 +506,7 @@ fn turn_markdown(out: &mut String, agent: &str, turn: &Turn) {
 {}
 
 ",
-            council_text(text.council.as_ref(), request)
+            council_text(turn.council.as_ref(), request)
         );
     } else {
         let _ = write!(
@@ -556,7 +522,11 @@ fn turn_markdown(out: &mut String, agent: &str, turn: &Turn) {
                 request
             }
         );
-        attachments(out, text.attachments);
+        let files = turn.attachments.iter().flatten();
+        attachments(
+            out,
+            files.map(|file| (&file.filename, &file.kind, &file.media_type)),
+        );
     }
     let _ = write!(
         out,
@@ -564,7 +534,7 @@ fn turn_markdown(out: &mut String, agent: &str, turn: &Turn) {
 
 "
     );
-    let answer: Vec<_> = text
+    let answer: Vec<_> = turn
         .content
         .iter()
         .filter_map(|block| nonblank(block.prose()?))
@@ -584,8 +554,12 @@ fn turn_markdown(out: &mut String, agent: &str, turn: &Turn) {
             )
         );
     }
-    let time = text.duration_ms.map(duration);
-    let footer = [text.meta_summary, time].into_iter().flatten();
+    let time = duration(turn.duration_ms);
+    let footer = turn
+        .meta_summary
+        .as_deref()
+        .into_iter()
+        .chain([time.as_str()]);
     let footer: Vec<_> = footer.filter(|part| nonblank(part).is_some()).collect();
     if !footer.is_empty() {
         let _ = write!(

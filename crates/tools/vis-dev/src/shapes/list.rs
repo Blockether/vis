@@ -524,6 +524,7 @@ pub(super) const SHAPES: &[Shape] = &[
         "TurnCancelRefusal",
     ),
     gateway("turns", "/$defs/turn_queue_step", "TurnQueueStep"),
+    gateway("turns", "/$defs/transcript_turn", "TranscriptTurn"),
     gateway("turns", "/$defs/queue_send_now", "QueueSendNow"),
     gateway(
         "turns",

@@ -167,7 +167,7 @@ impl From<Turn> for Running {
 #[derive(Default, Serialize)]
 struct Sections {
     #[serde(skip_serializing_if = "Option::is_none")]
-    transcript: Option<Value>,
+    transcript: Option<transcripts::TranscriptPage>,
     #[serde(skip_serializing_if = "Option::is_none")]
     live_views: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]

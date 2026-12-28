@@ -29,6 +29,10 @@ crate::vocab::vocabulary! {
         Interrupted => "interrupted",
         Cancelled => "cancelled",
     }
+    /// `gateway.json` `/$defs/transcript_turn/properties/type`.
+    TranscriptTurnType {
+        Turn => "turn",
+    }
     /// Why a recording has no words: silent when nobody spoke, unavailable when the gateway could
     /// not read it.
     /// `gateway.json` `/$defs/transcription_status`.
@@ -314,6 +318,73 @@ impl QueuePaused {
 pub struct QueueSendNow {
     pub marked: Vec<String>,
     pub skipped: Vec<TurnSkipped>,
+}
+
+/// One turn of a session with its steps. A turn that runs sends the steps that it has so far.
+/// `gateway.json` `/$defs/transcript_turn`.
+/// Other keys are allowed. This type drops them.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TranscriptTurn {
+    /// Bounds: `minLength` 1.
+    pub turn_id: crate::ids::TurnId,
+    pub r#type: TranscriptTurnType,
+    /// Bounds: `minLength` 1.
+    pub session_state_id: String,
+    pub position: i64,
+    pub created_at: i64,
+    pub status: TranscriptTurnStatus,
+    /// Why a stopped turn ended.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prior_outcome: Option<String>,
+    pub request: Option<String>,
+    /// Paste-folded text to show instead of the request. Absent when it is the same.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display_request: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub author: Option<MessageAuthor>,
+    pub request_kind: RequestKind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub council: Option<TurnCouncil>,
+    pub content: Vec<crate::content::Block>,
+    /// Why the turn failed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<crate::steps::StepError>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attachments: Option<Vec<TurnAttachment>>,
+    /// The subagents that worked in this turn. Absent without subagents.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agents: Option<Vec<crate::agents::Agent>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub team_clock: Option<crate::agents::TeamClock>,
+    /// Every step of the turn, also steps that a window omits.
+    pub revisions: Vec<crate::steps::StepRevision>,
+    pub steps: Vec<crate::steps::Step>,
+    pub iteration_count: u64,
+    pub duration_ms: u64,
+    pub input_tokens: u64,
+    pub input_regular_tokens: u64,
+    pub input_cache_write_tokens: u64,
+    pub input_cache_read_tokens: u64,
+    pub output_tokens: u64,
+    pub output_reasoning_tokens: u64,
+    pub total_cost: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    pub llm_selected: Option<ModelRoute>,
+    pub llm_actual: Option<ModelRoute>,
+    pub is_llm_fallback: bool,
+    /// The routing events of a fallback call.
+    pub llm_routing_trace: Option<Vec<crate::open::Object>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tokens_per_second: Option<f64>,
+    /// The footer of an ended turn: model, time, tokens and cost.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub meta_summary: Option<String>,
+    /// The model that the turn fell back from.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub meta_fallback_note: Option<String>,
 }
 
 /// One turn of a session as the turn routes answer it.

@@ -17540,15 +17540,8 @@
           "$ref": "content.json#/$defs/content"
         },
         "error": {
-          "description": "The error of a failed turn: its text or an object with its message.",
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "$ref": "#/$defs/step_error"
-            }
-          ]
+          "$ref": "#/$defs/step_error",
+          "description": "Why the turn failed."
         },
         "attachments": {
           "type": "array",
@@ -27503,6 +27496,9 @@
             "turn_id": {
               "type": "string",
               "minLength": 1
+            },
+            "origin": {
+              "$ref": "#/$defs/attachment_origin"
             }
           },
           "required": [

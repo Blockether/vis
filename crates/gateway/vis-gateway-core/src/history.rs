@@ -7,21 +7,20 @@
 use crate::{
     ApiError, Gateway,
     services::{HistoryLog, HistoryLogKind, ShellEnd},
-    store::{SessionFacts, StepCall, TranscriptTurn},
+    store::{SessionFacts, StepCall, StoredTurn},
 };
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde::Serialize;
 use std::{collections::BTreeMap, ops::Range};
 use vis_contract::{
+    content::Block,
     history::{
         HistoryBlock, HistoryIndex, HistoryIteration, HistoryMatch, HistoryMatchPart,
         HistoryMatches, HistoryRouting, HistorySession, HistoryShell, HistoryText, HistoryTurn,
         HistoryUsage, TextAddress, TextHandle,
     },
     nullable::Nullable,
-    open::or_default,
     steps::{Step, StepStatus},
-    turns::{ModelRoute, RequestKind, TranscriptTurnStatus, TurnCouncil},
+    turns::{ModelRoute, RequestKind, TranscriptTurn, TranscriptTurnStatus},
 };
 
 /// Characters of a text that come with its handle.
@@ -134,7 +133,7 @@ async fn load(
     sid: &str,
     turns: Range<i64>,
     steps: bool,
-) -> Result<Vec<TranscriptTurn>, ApiError> {
+) -> Result<Vec<StoredTurn>, ApiError> {
     let page = if steps { LOAD } else { SUMMARIES };
     let mut rows = Vec::new();
     let mut at = turns.start;
@@ -239,114 +238,24 @@ fn handle(address: &Address, text: &str, chars: Option<u64>) -> TextHandle {
     }
 }
 
-/// What a history shows of a stored turn beside its steps. A field of another shape is absent.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Saved {
-    #[serde(deserialize_with = "or_default")]
-    position: i64,
-    #[serde(deserialize_with = "or_default")]
-    status: Status,
-    #[serde(deserialize_with = "or_default")]
-    duration_ms: Option<i64>,
-    #[serde(deserialize_with = "or_default")]
-    input_tokens: u64,
-    #[serde(deserialize_with = "or_default")]
-    output_tokens: u64,
-    #[serde(deserialize_with = "or_default")]
-    input_cache_read_tokens: u64,
-    #[serde(deserialize_with = "or_default")]
-    total_cost: f64,
-    #[serde(deserialize_with = "or_default")]
-    iteration_count: u64,
-    #[serde(deserialize_with = "or_default")]
-    block_count: u64,
-    #[serde(deserialize_with = "or_default")]
-    failed_block_count: u64,
-    #[serde(deserialize_with = "or_default")]
-    request_kind: Option<RequestKind>,
-    #[serde(deserialize_with = "or_default")]
-    request: Option<String>,
-    #[serde(deserialize_with = "or_default")]
-    user_request: Option<String>,
-    #[serde(deserialize_with = "or_default")]
-    council: Option<TurnCouncil>,
-    #[serde(deserialize_with = "or_default")]
-    content: Vec<Value>,
-    #[serde(deserialize_with = "or_default")]
-    error: Option<Fault>,
-}
-
-/// The words of a stored turn. An older gateway used other ones.
-#[derive(Clone, Copy, Default, Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum Status {
-    #[serde(alias = "completed")]
-    Done,
-    #[serde(alias = "failed")]
-    Error,
-    Cancelled,
-    Interrupted,
-    #[default]
-    Running,
-}
-
-impl From<Status> for TranscriptTurnStatus {
-    fn from(status: Status) -> Self {
-        match status {
-            Status::Done => Self::Done,
-            Status::Error => Self::Error,
-            Status::Cancelled => Self::Cancelled,
-            Status::Interrupted => Self::Interrupted,
-            Status::Running => Self::Running,
+/// The Markdown of the answer.
+fn answer(turn: &TranscriptTurn) -> String {
+    let texts = turn.content.iter().filter_map(|block| {
+        if let Block::Prose { markdown, .. } | Block::Visual { markdown, .. } = block {
+            Some(markdown.as_str())
+        } else {
+            None
         }
-    }
+    });
+    texts.collect::<Vec<_>>().join("\n")
 }
 
-/// The words of one block of an answer.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Words {
-    #[serde(rename = "type", deserialize_with = "or_default")]
-    kind: String,
-    #[serde(deserialize_with = "or_default")]
-    markdown: Option<String>,
-    #[serde(deserialize_with = "or_default")]
-    text: Option<String>,
+fn request(turn: &TranscriptTurn) -> &str {
+    turn.request.as_deref().unwrap_or_default()
 }
 
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum Fault {
-    Text(String),
-    Row { message: String },
-}
-
-impl Saved {
-    fn read(turn: &TranscriptTurn) -> Self {
-        Self::deserialize(&turn.fields).unwrap_or_default()
-    }
-
-    fn answer(&self) -> String {
-        let texts = self.content.iter().filter_map(|block| {
-            let block = Words::deserialize(block).ok()?;
-            let text = block.text.filter(|_| block.kind == "text");
-            block.markdown.or(text)
-        });
-        texts.collect::<Vec<_>>().join("\n")
-    }
-
-    fn request(&self) -> &str {
-        let council = self.council.as_ref().map(|council| &council.content);
-        let request = self.request.as_ref().or(self.user_request.as_ref());
-        request.or(council).map_or("", String::as_str)
-    }
-
-    fn error(&self) -> Option<&str> {
-        self.error.as_ref().map(|error| match error {
-            Fault::Text(text) | Fault::Row { message: text } => text.as_str(),
-        })
-    }
+fn error(turn: &TranscriptTurn) -> Option<&str> {
+    turn.error.as_ref()?.message.as_deref()
 }
 
 /// A history has the words of the stored turns, where a failure is an error.
@@ -373,12 +282,11 @@ fn model(step: &Step, call: Option<&StepCall>) -> Option<String> {
 }
 
 /// The routing failures, runtime output and shell logs of the turns in `rows`, by turn id.
-async fn logs(
-    g: &Gateway,
-    sid: &str,
-    rows: &[TranscriptTurn],
-) -> BTreeMap<String, Vec<HistoryLog>> {
-    let ids = rows.iter().map(|row| row.id.clone()).collect();
+async fn logs(g: &Gateway, sid: &str, rows: &[StoredTurn]) -> BTreeMap<String, Vec<HistoryLog>> {
+    let ids = rows
+        .iter()
+        .map(|row| row.turn.turn_id.to_string())
+        .collect();
     let mut by_turn = BTreeMap::<String, Vec<HistoryLog>>::new();
     // A gateway without log files still reads its history.
     for log in g
@@ -489,42 +397,43 @@ fn iteration_row(
 }
 
 /// One turn. With `logs`, its iterations and blocks come too.
-fn turn_row(row: &TranscriptTurn, logs: Option<&[HistoryLog]>) -> HistoryTurn {
-    let saved = Saved::read(row);
-    let position = saved.position;
+fn turn_row(row: &StoredTurn, logs: Option<&[HistoryLog]>) -> HistoryTurn {
+    let turn = &row.turn;
+    let position = turn.position;
     let at = |part: &str| Address::Turn {
         turn: position,
         part: part.to_owned(),
     };
-    let answer = saved.answer();
+    let answer = answer(turn);
     HistoryTurn {
         position,
-        status: saved.status.into(),
-        duration_ms: saved.duration_ms,
+        status: turn.status,
+        duration_ms: i64::try_from(turn.duration_ms).ok(),
         usage: HistoryUsage {
-            input_tokens: saved.input_tokens,
-            output_tokens: saved.output_tokens,
-            cache_read_tokens: saved.input_cache_read_tokens,
-            cost: saved.total_cost,
+            input_tokens: turn.input_tokens,
+            output_tokens: turn.output_tokens,
+            cache_read_tokens: turn.input_cache_read_tokens,
+            cost: turn.total_cost,
         },
-        iteration_count: saved.iteration_count,
-        block_count: saved.block_count,
-        failed_block_count: saved.failed_block_count,
-        request: handle(&at("request"), saved.request(), None),
+        iteration_count: turn.iteration_count,
+        block_count: row.counts.blocks,
+        failed_block_count: row.counts.failed,
+        request: handle(&at("request"), request(turn), None),
         answer: (!answer.trim().is_empty()).then(|| handle(&at("answer"), &answer, None)),
-        error: saved.error().map(|text| handle(&at("error"), text, None)),
+        error: error(turn).map(|text| handle(&at("error"), text, None)),
         iterations: logs.map(|logs| {
-            let steps = row.steps.iter();
+            let steps = turn.steps.iter();
             steps
                 .map(|it| iteration_row(position, it, &row.calls, logs))
                 .collect()
         }),
-        author: match (saved.request_kind, saved.council) {
-            (Some(RequestKind::Council), Some(council)) => {
-                Nullable::Value(council.author_session_id)
-            }
-            (Some(RequestKind::Council), None) => Nullable::Null,
-            _ => Nullable::Absent,
+        author: if turn.request_kind == RequestKind::Council {
+            let council = turn.council.as_ref();
+            council
+                .map(|council| council.author_session_id.clone())
+                .into()
+        } else {
+            Nullable::Absent
         },
     }
 }
@@ -544,7 +453,12 @@ async fn index(
         let none = Vec::new();
         detail
             .iter()
-            .map(|row| turn_row(row, Some(logs.get(&row.id).unwrap_or(&none))))
+            .map(|row| {
+                turn_row(
+                    row,
+                    Some(logs.get(row.turn.turn_id.as_str()).unwrap_or(&none)),
+                )
+            })
             .collect()
     } else {
         let rows = load(g, &s.id, turns, false).await?;
@@ -656,12 +570,11 @@ impl Search {
 
     /// Search the texts of one turn and its blocks.
     fn turn(&mut self, row: &TranscriptTurn) {
-        let saved = Saved::read(row);
-        let turn = saved.position;
+        let turn = row.position;
         for (part, text) in [
-            (HistoryMatchPart::Request, saved.request()),
-            (HistoryMatchPart::Answer, &saved.answer()),
-            (HistoryMatchPart::Error, saved.error().unwrap_or_default()),
+            (HistoryMatchPart::Request, request(row)),
+            (HistoryMatchPart::Answer, &answer(row)),
+            (HistoryMatchPart::Error, error(row).unwrap_or_default()),
         ] {
             let block = None;
             self.text(Place { turn, block, part }, text);
@@ -704,7 +617,7 @@ async fn search(
     while at < turns.end {
         let end = (at + LOAD).min(turns.end);
         for row in load(g, sid, at..end, true).await? {
-            hits.turn(&row);
+            hits.turn(&row.turn);
         }
         at = end;
     }
@@ -752,11 +665,10 @@ pub async fn read_text(
                 .await?
                 .pop()
                 .ok_or_else(gone)?;
-            let saved = Saved::read(&row);
             match part.as_str() {
-                "answer" => saved.answer(),
-                "error" => saved.error().unwrap_or_default().to_owned(),
-                _ => saved.request().to_owned(),
+                "answer" => answer(&row.turn),
+                "error" => error(&row.turn).unwrap_or_default().to_owned(),
+                _ => request(&row.turn).to_owned(),
             }
         }
         Address::Block {
@@ -770,6 +682,7 @@ pub async fn read_text(
                 .pop()
                 .ok_or_else(gone)?;
             let form = row
+                .turn
                 .steps
                 .iter()
                 .find(|it| signed(it.position) == *iteration)
@@ -821,7 +734,9 @@ pub fn part(text: &str, from: usize) -> HistoryText {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::store::{BlockCounts, empty_turn};
     use serde_json::json;
+    use vis_contract::{steps::StepError, turns::TurnCouncil};
 
     fn query(turn: Option<i64>, from: Option<i64>, to: Option<i64>) -> Query {
         Query {
@@ -898,25 +813,40 @@ mod tests {
 
     #[test]
     fn a_turn_shows_its_words_and_who_asked() {
-        let turn = |fields| TranscriptTurn {
-            id: "t".into(),
-            fields,
-            revisions: Vec::new(),
-            steps: Vec::new(),
+        let council = TurnCouncil::new(1, 1, "s9".into(), "agent".into(), "Look.".into());
+        let row = StoredTurn {
+            turn: TranscriptTurn {
+                position: 2,
+                status: TranscriptTurnStatus::Error,
+                duration_ms: 5,
+                total_cost: 0.5,
+                request_kind: RequestKind::Council,
+                request: Some("Look.".into()),
+                council: Some(council),
+                content: vec![
+                    Block::Prose {
+                        id: "1".into(),
+                        markdown: "One.".into(),
+                    },
+                    Block::Visual {
+                        id: "2".into(),
+                        markdown: "Two.".into(),
+                    },
+                    Block::Speech {
+                        id: "3".into(),
+                        text: "Three.".into(),
+                    },
+                ],
+                error: Some(StepError::new("Broken.")),
+                ..empty_turn("t")
+            },
+            counts: BlockCounts {
+                blocks: 3,
+                failed: 1,
+            },
             calls: Vec::new(),
         };
-        let row = turn_row(
-            &turn(
-                json!({"position": 2, "status": "failed", "duration_ms": 5, "total_cost": 0.5,
-                "input_tokens": "x", "request_kind": "council", "request": null,
-                "council": {"entry_id": 1, "thread_id": 1, "author_session_id": "s9",
-                    "source": "publish", "content": "Look."},
-                "content": [{"type":"prose","markdown":"One."},{"type":"text","text":"Two."},
-                    {"type":"speech","text":"Three."}, 7],
-                "error": {"message": "Broken."}}),
-            ),
-            None,
-        );
+        let row = turn_row(&row, None);
         let row = json!(row);
         assert_eq!(row["status"], "error");
         assert_eq!(row["duration_ms"], 5);
@@ -926,11 +856,17 @@ mod tests {
         assert_eq!(row["answer"]["$text"]["preview"], "One.\nTwo.");
         assert_eq!(row["error"]["$text"]["preview"], "Broken.");
         assert_eq!(row["author"], "s9");
-        let empty = turn_row(&turn(json!({"error": null})), None);
-        let empty = json!(empty);
-        assert_eq!(empty["status"], "running");
-        assert!(empty["duration_ms"].is_null() && empty["error"].is_null());
-        assert!(empty["answer"].is_null() && empty.get("author").is_none());
+        assert_eq!(row["block_count"], 3);
+        assert_eq!(row["failed_block_count"], 1);
+        let empty = StoredTurn {
+            turn: empty_turn("t"),
+            counts: BlockCounts::default(),
+            calls: Vec::new(),
+        };
+        let empty = json!(turn_row(&empty, None));
+        assert_eq!(empty["status"], "done");
+        assert!(empty["error"].is_null() && empty["answer"].is_null());
+        assert!(empty.get("author").is_none());
     }
 
     #[test]

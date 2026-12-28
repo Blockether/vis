@@ -6,7 +6,9 @@ use std::{
     fmt::Write,
 };
 use vis_codec::base64::base64_encode;
-use vis_contract::{sessions::ModelPref, steps::StepBlock, usage::UsageTotals};
+use vis_contract::{
+    agents::Agent, sessions::ModelPref, steps::StepBlock, turns::TurnAttachment, usage::UsageTotals,
+};
 
 const DATA: &str = "<script id=\"vis-transcript-data\" type=\"application/json\">null</script>";
 
@@ -14,10 +16,10 @@ const DATA: &str = "<script id=\"vis-transcript-data\" type=\"application/json\"
 struct Document {
     session: ExportedSession,
     usage: Option<UsageTotals>,
-    turns: Vec<Turn>,
+    turns: Vec<TranscriptTurn>,
     child_ids: Vec<String>,
-    /// The rows of its subagents, oldest first.
-    agents: Vec<Value>,
+    /// Its subagents, oldest first.
+    agents: Vec<Agent>,
     files: BTreeMap<String, ArtifactBytes>,
 }
 
@@ -33,46 +35,25 @@ struct ExportedSession {
     model_pref: Option<ModelPref>,
 }
 
-/// The subagent rows of a turn.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Team {
-    agents: Vec<Value>,
-}
-
-#[derive(Deserialize)]
-struct Subagent {
-    session_id: String,
-    created_at: Option<i64>,
-}
-
 /// The subagents of `turns`, oldest first. The first row of a subagent counts.
-fn subagents(turns: &[Turn], child_ids: &[String]) -> Vec<Value> {
+fn subagents(turns: &[TranscriptTurn], child_ids: &[String]) -> Vec<Agent> {
     let mut found = BTreeMap::new();
-    for turn in turns {
-        for row in Team::deserialize(&turn.fields).unwrap_or_default().agents {
-            if let Ok(agent) = Subagent::deserialize(&row) {
-                let created = agent.created_at.unwrap_or_default();
-                found.entry(agent.session_id).or_insert((created, row));
-            }
-        }
+    for agent in turns.iter().flat_map(|turn| &turn.agents).flatten() {
+        found.entry(agent.session_id.as_str()).or_insert(agent);
     }
-    let mut agents: Vec<_> = found
-        .into_iter()
-        .map(|(id, (created, row))| {
-            let place = child_ids.iter().position(|child| *child == id);
-            ((created, place.unwrap_or(usize::MAX)), row)
-        })
-        .collect();
-    agents.sort_by_key(|(place, _)| *place);
-    agents.into_iter().map(|(_, row)| row).collect()
+    let mut agents: Vec<_> = found.into_iter().collect();
+    agents.sort_by_key(|(id, agent)| {
+        let place = child_ids.iter().position(|child| child == id);
+        (agent.created_at, place.unwrap_or(usize::MAX))
+    });
+    agents.into_iter().map(|(_, agent)| agent.clone()).collect()
 }
 
 /// The bytes of every file of the steps, by `<iteration>/<index>`.
 async fn files(
     g: &Gateway,
     id: &str,
-    turns: &[Turn],
+    turns: &[TranscriptTurn],
 ) -> Result<BTreeMap<String, ArtifactBytes>, ApiError> {
     let steps = turns.iter().flat_map(|turn| &turn.steps);
     let rows: Vec<_> = steps.flat_map(|step| &step.attachments).flatten().collect();
@@ -215,9 +196,9 @@ impl Chunks {
 struct Page {
     session: ExportedSession,
     usage: Option<UsageTotals>,
-    turns: Vec<Value>,
+    turns: Vec<TurnPage>,
     child_session_ids: Vec<String>,
-    agents: Vec<Value>,
+    agents: Vec<Agent>,
     attachments: BTreeMap<String, FileChunk>,
     failed_tools: Vec<FailedTool>,
     /// The subagents at every depth. Only the exported session has them.
@@ -254,28 +235,49 @@ fn page(document: Document, chunks: &mut Chunks) -> Page {
     }
 }
 
-/// The row of a turn, with chunks in place of its steps and of the bytes of its files.
-fn turn_page(turn: Turn, chunks: &mut Chunks) -> Value {
-    let mut fields = turn.fields;
-    fields.insert("revisions".into(), json!(turn.revisions));
-    if turn.steps.is_empty() {
-        fields.insert("steps".into(), json!([]));
-    } else {
-        let steps = canonical_json_str(&json!(turn.steps));
+/// A turn with chunks in place of its steps and of the bytes of its files.
+#[derive(Serialize)]
+struct TurnPage {
+    /// Its files are below. It has no steps when a chunk has them.
+    #[serde(flatten)]
+    turn: TranscriptTurn,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    steps_chunk: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    attachments: Option<Vec<TurnFile>>,
+}
+
+#[derive(Serialize)]
+struct TurnFile {
+    #[serde(flatten)]
+    file: TurnAttachment,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    chunk: Option<String>,
+}
+
+fn turn_page(mut turn: TranscriptTurn, chunks: &mut Chunks) -> TurnPage {
+    let steps = std::mem::take(&mut turn.steps);
+    let steps_chunk = (!steps.is_empty()).then(|| {
+        let steps = canonical_json_str(&json!(steps));
         let packed = miniz_oxide::deflate::compress_to_vec(steps.as_bytes(), 6);
-        let chunk = chunks.push(base64_encode(&packed));
-        fields.insert("steps_chunk".into(), chunk.into());
+        chunks.push(base64_encode(&packed))
+    });
+    let files = turn.attachments.take().map(|files| {
+        let files = files.into_iter().map(|mut file| {
+            let bytes = file.base64.value().filter(|bytes| !bytes.is_empty());
+            let chunk = bytes.map(|bytes| chunks.push(bytes.clone()));
+            if chunk.is_some() {
+                file.base64 = Nullable::Absent;
+            }
+            TurnFile { file, chunk }
+        });
+        files.collect()
+    });
+    TurnPage {
+        turn,
+        steps_chunk,
+        attachments: files,
     }
-    let files = fields.get_mut("attachments").and_then(Value::as_array_mut);
-    for file in files.into_iter().flatten().filter_map(Value::as_object_mut) {
-        let bytes = file.get("base64").and_then(Value::as_str);
-        if let Some(bytes) = bytes.filter(|bytes| !bytes.is_empty()) {
-            let chunk = chunks.push(bytes.into());
-            file.remove("base64");
-            file.insert("chunk".into(), chunk.into());
-        }
-    }
-    Value::Object(fields)
 }
 
 fn fill(template: &str, data: &Value, chunks: &str) -> Result<String, ApiError> {
@@ -322,7 +324,7 @@ struct FailedTool {
     language: String,
 }
 
-fn failed_tools(turns: &[Turn]) -> Vec<FailedTool> {
+fn failed_tools(turns: &[TranscriptTurn]) -> Vec<FailedTool> {
     let mut failed = Vec::new();
     for (index, turn) in (1..).zip(turns) {
         for block in turn.steps.iter().flat_map(|step| &step.blocks) {
@@ -333,7 +335,7 @@ fn failed_tools(turns: &[Turn]) -> Vec<FailedTool> {
             };
             let scope = block.scope.as_deref().and_then(nonblank);
             failed.push(FailedTool {
-                turn_id: turn.id.clone(),
+                turn_id: turn.turn_id.to_string(),
                 scope: scope.map_or_else(|| format!("t{index}"), str::to_owned),
                 message: error.trim().lines().next().unwrap_or("").trim().to_owned(),
                 code: code(block).to_owned(),
@@ -350,6 +352,7 @@ use markdown::markdown;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::store::empty_turn;
     use vis_contract::{
         ids::{BlockId, StepId},
         steps::StepStatus,
@@ -360,16 +363,25 @@ mod tests {
         StepBlock::new(id, index, StepStatus::Done)
     }
 
-    fn turn(id: &str, blocks: Vec<StepBlock>) -> Turn {
-        Turn {
-            id: id.into(),
-            fields: Map::new(),
-            revisions: Vec::new(),
+    fn turn(id: &str, blocks: Vec<StepBlock>) -> TranscriptTurn {
+        TranscriptTurn {
             steps: vec![Step::new(StepId::at(id, 1), 1, 1, StepStatus::Done, blocks)],
+            ..empty_turn(id)
         }
     }
 
-    fn document(title: &str, turns: Vec<Turn>) -> Document {
+    /// A picture of a request with its bytes.
+    fn picture(base64: &str) -> TurnAttachment {
+        serde_json::from_value(json!({
+            "id": "f", "source": "user", "tool_call_id": null, "position": 0, "kind": "image",
+            "media_type": "image/png", "filename": null, "reference": null, "version": 1,
+            "audience": "both", "storage_uri": null, "size": 3, "base64": base64,
+            "transcription": null, "transcription_segments": null
+        }))
+        .unwrap()
+    }
+
+    fn document(title: &str, turns: Vec<TranscriptTurn>) -> Document {
         Document {
             session: ExportedSession {
                 id: "s".into(),
@@ -439,8 +451,7 @@ mod tests {
     fn export_chunks_restore_raw_deflate_steps_and_original_artifact_bytes() {
         let mut turn = turn("a", Vec::new());
         turn.steps[0].thinking = Some("One complete thought.".into());
-        turn.fields
-            .insert("attachments".into(), json!([{"base64":"AQID"}]));
+        turn.attachments = Some(vec![picture("AQID")]);
         let steps = json!(turn.steps);
         let mut source = document("Files", vec![turn]);
         let file = ArtifactBytes {
@@ -468,7 +479,9 @@ mod tests {
         assert_eq!(serde_json::from_slice::<Value>(&raw).unwrap(), steps);
         let artifact = &doc["attachments"]["iteration/0"]["chunk"];
         assert_eq!(read(artifact), [1, 2, 3]);
-        assert_eq!(doc["turns"][0]["attachments"][0]["chunk"], *artifact);
+        let file = &doc["turns"][0]["attachments"][0];
+        assert_eq!(file["chunk"], *artifact);
+        assert!(file.get("base64").is_none());
     }
 
     #[test]
@@ -476,8 +489,7 @@ mod tests {
         let unsafe_text = "</script><script>window.pwned=1</script>";
         let mut turn = turn("a", Vec::new());
         turn.steps[0].assistant_prose = Some(unsafe_text.into());
-        turn.fields
-            .insert("attachments".into(), json!([{"base64":unsafe_text}]));
+        turn.attachments = Some(vec![picture(unsafe_text)]);
         let mut chunks = Chunks::default();
         let data = page(document(unsafe_text, vec![turn]), &mut chunks);
         let rendered = fill(DATA, &json!(data), &chunks.markup).unwrap();

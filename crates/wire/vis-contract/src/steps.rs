@@ -6,6 +6,19 @@ include!("steps_gen.rs");
 use crate::{event::StepTextField, open::fitting};
 use serde_json::Value;
 
+/// One file of a session with the turn that made it: `session_artifact_row` in `gateway.json`.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct SessionArtifact {
+    #[serde(flatten)]
+    pub file: IterationAttachment,
+    /// The number of the turn, from 1.
+    pub turn: u64,
+    pub turn_id: crate::ids::TurnId,
+    /// Who sent the file from another session.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub origin: Option<crate::turns::AttachmentOrigin>,
+}
+
 impl From<&Step> for StepRevision {
     fn from(step: &Step) -> Self {
         Self {

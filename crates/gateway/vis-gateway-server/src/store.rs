@@ -21,7 +21,7 @@ use vis_contract::{
         NewCouncilEntry,
     },
     sessions::ModelPref,
-    steps::Step,
+    steps::{SessionArtifact, Step},
     turns::{AttachmentAudience, Turn, TurnCost, TurnRole, TurnTokens},
     usage::UsageTotals,
 };
@@ -1751,7 +1751,7 @@ impl Store for NativeStore {
     ) -> StoreFuture<'_, Option<ActivityPage>> {
         self.read(move |r| activity::page(r.db, &id, &activity, query))
     }
-    fn session_artifacts(&self, id: String) -> StoreFuture<'_, Vec<Value>> {
+    fn session_artifacts(&self, id: String) -> StoreFuture<'_, Vec<SessionArtifact>> {
         self.read(move |r| transcript::artifacts(r.db, &id))
     }
     fn session_child_ids(&self, id: String) -> StoreFuture<'_, Vec<String>> {

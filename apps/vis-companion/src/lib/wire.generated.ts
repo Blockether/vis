@@ -2406,8 +2406,8 @@ export interface TranscriptTurn {
   request_kind: RequestKind;
   council?: TurnCouncil;
   content: ContentContent;
-  /** The error of a failed turn: its text or an object with its message. */
-  error?: string | StepError;
+  /** Why the turn failed. */
+  error?: StepError;
   attachments?: TurnAttachment[];
   /** The subagents that worked in this turn. */
   agents?: AgentsAgent[];
@@ -5217,6 +5217,7 @@ export type SessionArtifactRow = IterationAttachment & {
   /** Number of the turn from the start of the session, from 1. */
   turn: number;
   turn_id: string;
+  origin?: AttachmentOrigin;
 };
 
 export type Activity = ActivityProjection;

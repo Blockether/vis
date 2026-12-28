@@ -1,14 +1,13 @@
 use super::steps;
 use super::*;
-use serde::Serialize;
 use vis_contract::{
-    agents::{Agent, TeamClock},
+    agents::Agent,
     event::TurnFile,
     nullable::Nullable,
-    steps::{IterationAttachment, IterationAttachmentStorage},
+    steps::{IterationAttachment, IterationAttachmentStorage, SessionArtifact},
     turns::{
-        AttachmentAudience, AttachmentOrigin, MessageAuthor, RequestFile, TranscriptionStatus,
-        TurnAttachment, TurnCouncil, TurnStatus,
+        AttachmentAudience, MessageAuthor, RequestFile, TranscriptTurn, TranscriptTurnStatus,
+        TranscriptTurnType, TranscriptionStatus, TurnAttachment, TurnCouncil,
     },
 };
 
@@ -135,17 +134,18 @@ pub(super) fn load(
                 a.info.audience != "model" && !tool_output::is_output(a.info.storage_uri.as_deref())
             });
             let agents = by_turn.remove(&id);
-            let extra = Extra {
-                attachments: files,
+            let files: Vec<_> = files.into_iter().map(turn_file).collect();
+            let turn = TranscriptTurn {
+                attachments: Some(files).filter(|files| !files.is_empty()),
                 team_clock: clocks.remove(&id).filter(|_| agents.is_some()),
                 agents,
-            };
-            let fields = turn_fields(turn, authors.remove(&id).unwrap_or_default(), extra);
-            Some(TranscriptTurn {
-                id,
-                fields,
                 revisions: found.revisions,
                 steps: found.steps,
+                ..transcript_turn(turn, authors.remove(&id).unwrap_or_default())
+            };
+            Some(StoredTurn {
+                turn,
+                counts: BlockCounts::default(),
                 calls: found.calls,
             })
         })
@@ -155,35 +155,6 @@ pub(super) fn load(
         offset: page.offset,
         rows,
     })
-}
-
-/// What a transcript adds to a stored turn.
-#[derive(Serialize)]
-struct Extra {
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    attachments: Vec<db::Attachment>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    agents: Option<Vec<Agent>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    team_clock: Option<TeamClock>,
-}
-
-/// What `read_session` adds to a stored turn.
-#[derive(Serialize)]
-struct Counts {
-    block_count: i64,
-    failed_block_count: i64,
-}
-
-#[derive(Serialize)]
-struct Shown<T> {
-    #[serde(flatten)]
-    turn: db::Turn,
-    /// `display_request` stays when it is set: the request with each paste folded.
-    request: Option<String>,
-    author: MessageAuthor,
-    #[serde(flatten)]
-    more: T,
 }
 
 /// Project only verified, session-scoped authors onto the stored Council batch.
@@ -199,28 +170,62 @@ pub(crate) fn council_authors(council: &mut TurnCouncil, authors: &db::MessageAu
     }
 }
 
-/// The stored turn, with the status that every other read gives.
-fn turn_fields(mut turn: db::Turn, authors: db::MessageAuthors, more: impl Serialize) -> Value {
+/// The stored turn, with the status that every other read gives. It has no steps yet.
+fn transcript_turn(mut turn: db::Turn, authors: db::MessageAuthors) -> TranscriptTurn {
     if let Some(council) = &mut turn.council {
         council_authors(council, &authors);
     }
     let is_cancelled = turn.is_cancelled();
-    if turn.meta.status == db::TurnStatus::Interrupted && !is_cancelled {
-        // An old row of a stopped gateway also names a cancel.
-        turn.prior_outcome = None;
+    let status = match turn.meta.status {
+        db::TurnStatus::Running => TranscriptTurnStatus::Running,
+        db::TurnStatus::Done => TranscriptTurnStatus::Done,
+        db::TurnStatus::Error => TranscriptTurnStatus::Error,
+        // The store has no such status: it keeps a cancelled turn as an interrupted one.
+        db::TurnStatus::Interrupted if is_cancelled => TranscriptTurnStatus::Cancelled,
+        db::TurnStatus::Interrupted => TranscriptTurnStatus::Interrupted,
+    };
+    // An old row of a stopped gateway also names a cancel.
+    let outcome = turn.prior_outcome;
+    let outcome = outcome.filter(|_| status != TranscriptTurnStatus::Interrupted);
+    TranscriptTurn {
+        request: turn_request(&turn),
+        turn_id: turn.meta.id.into(),
+        r#type: TranscriptTurnType::Turn,
+        session_state_id: turn.session_state_id.to_string(),
+        position: turn.meta.position,
+        created_at: turn.meta.created_at,
+        status,
+        prior_outcome: outcome.map(|outcome| outcome.as_str().to_owned()),
+        display_request: turn.display_request,
+        author: Some(authors.initial),
+        request_kind: turn.meta.request_kind,
+        council: turn.council,
+        content: turn.content,
+        error: turn.error,
+        attachments: None,
+        agents: None,
+        team_clock: None,
+        revisions: Vec::new(),
+        steps: Vec::new(),
+        iteration_count: natural(turn.iteration_count),
+        duration_ms: natural(turn.duration_ms),
+        input_tokens: natural(turn.input_tokens),
+        input_regular_tokens: natural(turn.input_regular_tokens),
+        input_cache_write_tokens: natural(turn.input_cache_write_tokens),
+        input_cache_read_tokens: natural(turn.input_cache_read_tokens),
+        output_tokens: natural(turn.output_tokens),
+        output_reasoning_tokens: natural(turn.output_reasoning_tokens),
+        total_cost: turn.total_cost,
+        provider: turn.provider,
+        model: turn.model,
+        llm_selected: None,
+        llm_actual: None,
+        is_llm_fallback: false,
+        llm_routing_trace: None,
+        tokens_per_second: None,
+        meta_summary: None,
+        meta_fallback_note: None,
     }
-    let request = turn_request(&turn);
-    let mut fields = json!(Shown {
-        turn,
-        request,
-        author: authors.initial,
-        more
-    });
-    // The store has no such status: it keeps a cancelled turn as an interrupted one.
-    if is_cancelled && let Some(fields) = fields.as_object_mut() {
-        fields.insert("status".into(), TurnStatus::Cancelled.wire().into());
-    }
-    fields
 }
 
 /// Turns for `read_session`: each turn's own row with its block counts, and with
@@ -248,16 +253,17 @@ pub(super) fn history(
             let turn = turns.remove(&id)?;
             let count = counts.remove(&id).unwrap_or_default();
             let found = steps.remove(&id).unwrap_or_default();
-            let counts = Counts {
-                block_count: count.blocks,
-                failed_block_count: count.failed,
-            };
-            let fields = turn_fields(turn, authors.remove(&id).unwrap_or_default(), counts);
-            Some(TranscriptTurn {
-                id,
-                fields,
+            let turn = TranscriptTurn {
                 revisions: found.revisions,
                 steps: found.steps,
+                ..transcript_turn(turn, authors.remove(&id).unwrap_or_default())
+            };
+            Some(StoredTurn {
+                turn,
+                counts: BlockCounts {
+                    blocks: natural(count.blocks),
+                    failed: natural(count.failed),
+                },
                 calls: found.calls,
             })
         })
@@ -359,25 +365,14 @@ pub(super) fn descriptors(
         .collect()
 }
 
-/// A file that a tool of a session made, and its turn.
-#[derive(Serialize)]
-struct Artifact {
-    #[serde(flatten)]
-    file: IterationAttachment,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    origin: Option<AttachmentOrigin>,
-    turn: usize,
-    turn_id: String,
-}
-
-pub(super) fn artifacts(db: &dyn db::Store, sid: &str) -> db::Result<Vec<Value>> {
+pub(super) fn artifacts(db: &dyn db::Store, sid: &str) -> db::Result<Vec<SessionArtifact>> {
     let ordinal: BTreeMap<_, _> = db
         .session_turns_meta(sid)?
         .into_iter()
-        .enumerate()
-        .map(|(i, turn)| (turn.id, i + 1))
+        .zip(1..)
+        .map(|(turn, number)| (turn.id, number))
         .collect();
-    let mut grouped = BTreeMap::<(usize, String, String), Vec<db::AttachmentMeta>>::new();
+    let mut grouped = BTreeMap::<(u64, String, String), Vec<db::AttachmentMeta>>::new();
     for row in db.session_attachments_meta(sid)? {
         if let Some(iteration) = row.iteration_id {
             let turn = ordinal.get(&row.turn_soul_id).copied().unwrap_or_default();
@@ -396,13 +391,11 @@ pub(super) fn artifacts(db: &dyn db::Store, sid: &str) -> db::Result<Vec<Value>>
                     .cmp(&b.info.tool_call_id)
                     .then(a.info.position.cmp(&b.info.position))
             });
-            visible(group).map(move |(index, mut info)| {
-                json!(Artifact {
-                    origin: info.origin.take(),
-                    file: descriptor(&iteration, index, info),
-                    turn,
-                    turn_id: id.clone(),
-                })
+            visible(group).map(move |(index, mut info)| SessionArtifact {
+                origin: info.origin.take(),
+                file: descriptor(&iteration, index, info),
+                turn,
+                turn_id: id.as_str().into(),
             })
         })
         .collect())

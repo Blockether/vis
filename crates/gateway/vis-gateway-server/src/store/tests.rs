@@ -4185,11 +4185,6 @@ async fn usage_answers_an_emergency_summary_with_the_keys_of_the_wire() {
 async fn turn_reads_publish_scoped_authors_without_identity_details() {
     use vis_contract::turns::MessageAuthor;
 
-    #[derive(serde::Deserialize)]
-    struct TurnFields {
-        author: MessageAuthor,
-    }
-
     let home = Shadow::new();
     let (store, opened, worker) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
     opened.await.unwrap().unwrap();
@@ -4232,12 +4227,9 @@ async fn turn_reads_publish_scoped_authors_without_identity_details() {
             .await
             .unwrap();
         let author = direct.author.unwrap();
-        let fields = |index: usize| {
-            serde_json::from_value::<TurnFields>(page.rows[index].fields.clone()).unwrap()
-        };
         assert_eq!(reads[0].author.as_ref(), Some(&author));
-        assert_eq!(fields(0).author, author);
-        assert_eq!(fields(1).author, MessageAuthor::Unknown);
+        assert_eq!(page.rows[0].turn.author.as_ref(), Some(&author));
+        assert_eq!(page.rows[1].turn.author, Some(MessageAuthor::Unknown));
         let MessageAuthor::Member { label } = &author else {
             panic!("expected a known member");
         };
@@ -4247,7 +4239,7 @@ async fn turn_reads_publish_scoped_authors_without_identity_details() {
                 .bytes()
                 .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
         );
-        assert!(!page.rows[0].fields.to_string().contains(principal));
+        assert!(!json!(page.rows[0].turn).to_string().contains(principal));
         scoped.push(author);
     }
     assert_ne!(scoped[0], scoped[1]);

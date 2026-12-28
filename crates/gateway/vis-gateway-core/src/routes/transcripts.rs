@@ -3,21 +3,19 @@ use crate::{
     ApiError, Gateway, Method, Params, Request, Response,
     services::ApiFuture,
     store::{
-        ForkOutcome, StoreError, TranscriptAttachments, TranscriptFind, TranscriptQuery,
-        TranscriptTurn,
+        ForkOutcome, StoreError, StoredTurn, TranscriptAttachments, TranscriptFind, TranscriptQuery,
     },
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use std::{collections::VecDeque, fmt::Write as _};
 use vis_codec::wire::{canonical_json_len, canonical_json_str};
 use vis_contract::{
-    content::{self, Block},
+    content::Block,
     nullable::Nullable,
-    open::or_default,
     sessions::ForkPoints,
-    steps::{Step, StepRevision},
-    turns::{ForkPoint, ModelRoute, TranscriptTurnStatus, TurnList, TurnSteps},
+    steps::{SessionArtifact, Step, StepRevision},
+    turns::{ForkPoint, ModelRoute, TranscriptTurn, TranscriptTurnStatus, TurnList, TurnSteps},
 };
 
 mod activity;
@@ -106,20 +104,16 @@ fn size(row: &Value) -> usize {
     canonical_json_len(row)
 }
 
-fn keep_steps(steps: &[Step], limit: Option<usize>) -> Vec<Value> {
-    let Some(limit) = limit else {
-        return steps.iter().map(|step| json!(step)).collect();
-    };
-    let mut bytes = 0;
-    let newest = steps.iter().rev().take(limit).map(|step| json!(step));
-    let mut kept: Vec<_> = newest
-        .take_while(|row| {
-            bytes += size(row);
-            bytes <= STEP_BYTES
-        })
-        .collect();
-    kept.reverse();
-    kept
+/// Keep the newest steps: at most `limit` of them, and together at most `STEP_BYTES`.
+fn keep_steps(steps: &mut Vec<Step>, limit: usize) {
+    let mut bytes = 0_usize;
+    let newest = steps.iter().rev().take(limit);
+    let kept = newest.take_while(|step| {
+        bytes = bytes.saturating_add(size(&json!(step)));
+        bytes <= STEP_BYTES
+    });
+    let omitted = steps.len().saturating_sub(kept.count());
+    steps.drain(..omitted);
 }
 
 /// The most turns of one page for a member. A limit also bounds the bytes.
@@ -218,22 +212,29 @@ struct Window<T> {
     offset: i64,
 }
 
+/// A window of turns in the answer that opens a session. Each turn is JSON already, because its
+/// length counts toward the window.
+#[derive(Serialize)]
+pub(super) struct TranscriptPage {
+    turns: VecDeque<Value>,
+    total: i64,
+    offset: i64,
+    has_more: bool,
+}
+
 pub(super) async fn transcript_page(
     g: &Gateway,
     req: &Request,
     id: &str,
     default_limit: Option<i64>,
-) -> Result<Value, ApiError> {
+) -> Result<TranscriptPage, ApiError> {
     let page = window(g, req, id, default_limit, |turn| (size(&turn), turn)).await?;
-    // `json!` copies a value that it gets.
-    let answer = [
-        ("turns", Value::Array(page.turns.into())),
-        ("total", page.total.into()),
-        ("offset", page.offset.into()),
-        ("has_more", (page.offset > 0).into()),
-    ];
-    let answer = answer.map(|(key, value)| (key.to_owned(), value));
-    Ok(Value::Object(answer.into_iter().collect()))
+    Ok(TranscriptPage {
+        turns: page.turns,
+        total: page.total,
+        offset: page.offset,
+        has_more: page.offset > 0,
+    })
 }
 
 /// Read a window of turns. `turn` gives the length of a turn as JSON, and the turn to keep.
@@ -254,22 +255,23 @@ async fn window<T>(
         PAGE_BYTES
     };
     let limit = query.limit;
-    let page = g
-        .services()
-        .store
-        .transcript(id.to_ascii_lowercase(), query)
-        .await?;
+    let id = id.to_ascii_lowercase();
+    let page = g.services().store.transcript(id.clone(), query).await?;
     let total = page.total;
     let mut start = page.offset;
     let mut bytes = 0;
     let mut turns = VecDeque::new();
     let count = page.rows.len();
     for mut row in page.rows.into_iter().rev() {
-        if let Some(live) = live_step(g, &id.to_ascii_lowercase(), &row.id) {
-            merge_live(&mut row.revisions, StepRevision::from(&live));
-            merge_live(&mut row.steps, live);
+        if let Some(live) = live_step(g, &id, row.turn.turn_id.as_str()) {
+            merge_live(&mut row.turn.revisions, StepRevision::from(&live));
+            merge_live(&mut row.turn.steps, live);
         }
-        let (length, fields) = turn(hydrate(row).wire(iteration_limit));
+        let mut row = hydrate(row);
+        if let Some(limit) = iteration_limit {
+            keep_steps(&mut row.steps, limit);
+        }
+        let (length, fields) = turn(json!(row));
         bytes += length + 1;
         if limit.is_some() && bytes > cap && !turns.is_empty() {
             break;
@@ -589,7 +591,7 @@ fn fork_excerpt_preserves_cut_markdown() {
         .ends_with("…`")
     );
     assert!(prose(format!("Run:\n\n```\n{}\n```", "c".repeat(450))).ends_with("c…"));
-    let code = content::BlockCode::new(String::new(), "only code".into());
+    let code = vis_contract::content::BlockCode::new(String::new(), "only code".into());
     assert_eq!(fork_excerpt(&[code.into()]), None);
     let speech = Block::Speech {
         id: String::new(),
@@ -651,7 +653,7 @@ struct Forked {
 /// The files that a session made.
 #[derive(Serialize)]
 struct Artifacts {
-    artifacts: Vec<Value>,
+    artifacts: Vec<SessionArtifact>,
 }
 
 fn artifacts<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
@@ -666,64 +668,19 @@ fn artifacts<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a,
     })
 }
 
-/// What the gateway reads of the stored row of a turn. The clients get the whole row.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct TurnRow {
-    #[serde(deserialize_with = "or_default")]
-    status: Option<TranscriptTurnStatus>,
-    created_at: Option<i64>,
-    duration_ms: i64,
-    provider: Option<String>,
-    model: Option<String>,
-    input_tokens: i64,
-    output_tokens: i64,
-    input_cache_read_tokens: i64,
-    total_cost: f64,
-}
-
-/// A turn as the clients get it.
-struct Turn {
-    id: String,
-    /// The stored row with its route and footer, without the steps.
-    fields: Map<String, Value>,
-    /// Every step, also one that a window omits.
-    revisions: Vec<StepRevision>,
-    steps: Vec<Step>,
-}
-
-impl Turn {
-    fn wire(self, limit: Option<usize>) -> Value {
-        let mut fields = self.fields;
-        fields.insert("revisions".into(), json!(self.revisions));
-        let steps = keep_steps(&self.steps, limit);
-        fields.insert("steps".into(), Value::Array(steps));
-        Value::Object(fields)
-    }
-}
-
-fn hydrate(row: TranscriptTurn) -> Turn {
-    let mut stored = TurnRow::deserialize(&row.fields).unwrap_or_default();
-    let mut fields = match row.fields {
-        Value::Object(fields) => fields,
-        _ => Map::new(),
-    };
-    fields.remove("id");
-    let request = fields.remove("user_request").unwrap_or(Value::Null);
-    fields.entry("request").or_insert(request);
-    fields.insert("turn_id".into(), json!(row.id));
-    let is_running = stored.status == Some(TranscriptTurnStatus::Running);
+/// The turn with its route, its rate and its footer.
+fn hydrate(row: StoredTurn) -> TranscriptTurn {
+    let StoredTurn {
+        mut turn, calls, ..
+    } = row;
+    let is_running = turn.status == TranscriptTurnStatus::Running;
     if !is_running
-        && stored.duration_ms == 0
-        && let Some(start) = stored.created_at
-        && let Some(end) = row.calls.iter().filter_map(|call| call.finished_at).max()
-        && end > start
+        && turn.duration_ms == 0
+        && let Some(end) = calls.iter().filter_map(|call| call.finished_at).max()
     {
-        stored.duration_ms = end.saturating_sub(start);
-        fields.insert("duration_ms".into(), json!(stored.duration_ms));
+        turn.duration_ms = u64::try_from(end.saturating_sub(turn.created_at)).unwrap_or_default();
     }
-    let (elapsed, tokens) = row
-        .calls
+    let (elapsed, tokens) = calls
         .iter()
         .filter_map(|call| {
             let ms = call.llm_full_duration_ms.filter(|ms| *ms > 0)?;
@@ -733,44 +690,36 @@ fn hydrate(row: TranscriptTurn) -> Turn {
             (ms.saturating_add(a), n.saturating_add(b))
         });
     let rate = (elapsed > 0 && tokens > 0).then_some(1000.0 * tokens as f64 / elapsed as f64);
-    if let Some(rate) = rate {
-        fields.insert("tokens_per_second".into(), json!(rate));
-    }
+    turn.tokens_per_second = rate;
     // A step has only its model name: the turn takes the route of its last call.
-    let route = row.calls.last().map(|call| call.route.clone());
+    let route = calls.last().map(|call| call.route.clone());
     let route = route.unwrap_or_default();
     if !is_running {
-        let footer = meta_summary(stored, route.llm_actual.as_ref(), rate);
-        if !footer.is_empty() {
-            fields.insert("meta_summary".into(), json!(footer));
-        }
+        let footer = meta_summary(&turn, route.llm_actual.as_ref(), rate);
+        turn.meta_summary = Some(footer).filter(|footer| !footer.is_empty());
         if route.is_llm_fallback {
             let selected = route.llm_selected.as_ref().and_then(ModelRoute::label);
             let from = selected.as_deref().unwrap_or("previous model");
-            fields.insert("meta_fallback_note".into(), json!(format!("↳ from {from}")));
+            turn.meta_fallback_note = Some(format!("↳ from {from}"));
         }
     }
-    if let Value::Object(route) = json!(route) {
-        fields.extend(route);
-    }
-    Turn {
-        id: row.id,
-        fields,
-        revisions: row.revisions,
-        steps: row.steps,
-    }
+    turn.llm_selected = route.llm_selected;
+    turn.llm_actual = route.llm_actual;
+    turn.is_llm_fallback = route.is_llm_fallback;
+    turn.llm_routing_trace = route.llm_routing_trace;
+    turn
 }
 
-fn compact_count(n: i64) -> String {
+fn compact_count(n: u64) -> String {
     if n < 1000 {
         return n.to_string();
     }
     let (unit, divisor) = if n < 1_000_000 {
-        ('k', 100.0)
+        ('k', 100)
     } else {
-        ('M', 100_000.0)
+        ('M', 100_000)
     };
-    let tenth = (n as f64 / divisor).round() as i64;
+    let tenth = n.saturating_add(divisor / 2) / divisor;
     if tenth % 10 == 0 {
         format!("{}{unit}", tenth / 10)
     } else {
@@ -778,11 +727,11 @@ fn compact_count(n: i64) -> String {
     }
 }
 
-fn meta_summary(row: TurnRow, actual: Option<&ModelRoute>, rate: Option<f64>) -> String {
+fn meta_summary(row: &TranscriptTurn, actual: Option<&ModelRoute>, rate: Option<f64>) -> String {
     let mut parts = Vec::new();
     let own = ModelRoute {
-        provider: row.provider,
-        model: row.model,
+        provider: row.provider.clone(),
+        model: row.model.clone(),
     };
     let model = actual.and_then(ModelRoute::label);
     parts.extend(model.or_else(|| own.label()));
@@ -809,7 +758,7 @@ fn meta_summary(row: TurnRow, actual: Option<&ModelRoute>, rate: Option<f64>) ->
         };
         parts.push(format!("~${cost:.places$}"));
     }
-    let length = u64::try_from(row.duration_ms).ok().filter(|ms| *ms > 0);
+    let length = Some(row.duration_ms).filter(|ms| *ms > 0);
     parts.extend(length.map(duration));
     parts.join("  ·  ")
 }

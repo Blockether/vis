@@ -3738,7 +3738,7 @@ class TranscriptTurn(TypedDict):
     request_kind: RequestKind
     council: NotRequired[TurnCouncil]
     content: ContentContent
-    error: NotRequired[str | StepError]
+    error: NotRequired[StepError]
     attachments: NotRequired[list[TurnAttachment]]
     agents: NotRequired[list[AgentsAgent]]
     team_clock: NotRequired[AgentsTeamClock]
@@ -4253,6 +4253,7 @@ class SessionArtifactRow(TypedDict):
     owner: NotRequired[ViewLiveOwner]
     turn: int
     turn_id: str
+    origin: NotRequired[AttachmentOrigin]
 
 
 class SessionArtifacts(TypedDict):
