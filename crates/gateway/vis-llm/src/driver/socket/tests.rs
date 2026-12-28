@@ -1383,10 +1383,13 @@ fn paired_result_continues_the_stamped_assistant_reply() {
     let id = call.id.clone();
     let mut answer = Message::new(Role::Assistant, parts)
         .with_kind(vis_llm_providers::canonical::MessageKind::ToolCall);
-    answer.origin = Some(Route {
-        provider: "openai-codex".into(),
-        model: "gpt-6.2-sol".into(),
-    }.into());
+    answer.origin = Some(
+        Route {
+            provider: "openai-codex".into(),
+            model: "gpt-6.2-sol".into(),
+        }
+        .into(),
+    );
     answer.finish = Some(FinishReason::ToolCalls);
     history.push(answer);
     history.push(Message::new(
