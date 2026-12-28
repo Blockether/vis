@@ -31,7 +31,7 @@ use vis_engine::{
 };
 use vis_gateway_core::{
     ApiError,
-    services::{ShellCall, WorkCall},
+    services::{ShellCall, WorkAnswer, WorkCall},
 };
 use vis_guest::jail::files::Authority;
 use vis_guest::native::{CallbackCancel, HostCalls, HostFailure, HostRequest};
@@ -219,6 +219,34 @@ enum ActorCall {
     ShellRuns(String),
 }
 
+/// The answer to an [`ActorCall`].
+enum ActorAnswer {
+    Shell(Value),
+    Work(WorkAnswer),
+    Sampled,
+    /// To `ShellIdle` and `ShellRuns`.
+    Is(bool),
+}
+
+impl ActorAnswer {
+    /// What the shell gave back to its caller.
+    fn shell(self) -> Result<Value, ApiError> {
+        if let Self::Shell(value) = self {
+            Ok(value)
+        } else {
+            Err(unavailable())
+        }
+    }
+
+    fn work(self) -> Result<WorkAnswer, ApiError> {
+        if let Self::Work(answer) = self {
+            Ok(answer)
+        } else {
+            Err(unavailable())
+        }
+    }
+}
+
 struct Sdk {
     call: ActorCall,
     reply: Arc<Mutex<Reply>>,
@@ -227,7 +255,7 @@ struct Sdk {
 
 #[derive(Default)]
 struct Reply {
-    answer: Option<Result<Value, ApiError>>,
+    answer: Option<Result<ActorAnswer, ApiError>>,
     waiter: Option<Waker>,
 }
 
@@ -622,21 +650,24 @@ fn serve_sdk(
         call: None,
     };
     let result = match &sdk.call {
-        ActorCall::Shell(call) => {
-            dispatcher.sdk_shell(&caller, call.clone(), [sdk.cancelled.clone()])
+        ActorCall::Shell(call) => dispatcher
+            .sdk_shell(&caller, call.clone(), [sdk.cancelled.clone()])
+            .map(ActorAnswer::Shell),
+        ActorCall::ShellIdle => {
+            let is_idle = processes.is_none_or(NativeProcesses::is_idle);
+            Ok(ActorAnswer::Is(is_idle))
         }
-        ActorCall::ShellIdle => Ok(Value::Bool(processes.is_none_or(NativeProcesses::is_idle))),
-        ActorCall::ShellRuns(id) => dispatcher.sdk_shell_runs(&caller, id).map(Value::Bool),
+        ActorCall::ShellRuns(id) => dispatcher.sdk_shell_runs(&caller, id).map(ActorAnswer::Is),
         ActorCall::SampleShells => {
             sample(dispatcher, false);
-            Ok(Value::Null)
+            Ok(ActorAnswer::Sampled)
         }
         ActorCall::Work(call) => {
             let result = dispatcher.managed_work(&scope.session, call.clone());
             if matches!(call, WorkCall::OwnerEnded) {
                 sample(dispatcher, true);
             }
-            result
+            result.map(ActorAnswer::Work)
         }
     };
     sdk.reply
@@ -752,15 +783,15 @@ impl Session {
     /// The caller must be a live SDK principal for this exact session actor.
     /// Keep a separate actor per principal; do not share an SDK namespace.
     pub async fn sdk_shell(&self, call: ShellCall) -> Result<Value, ApiError> {
-        self.actor_call(ActorCall::Shell(call)).await
+        self.actor_call(ActorCall::Shell(call)).await?.shell()
     }
 
     /// Use the exact session actor from the host registry.
-    pub async fn managed_work(&self, call: WorkCall) -> Result<Value, ApiError> {
-        self.actor_call(ActorCall::Work(call)).await
+    pub async fn managed_work(&self, call: WorkCall) -> Result<WorkAnswer, ApiError> {
+        self.actor_call(ActorCall::Work(call)).await?.work()
     }
 
-    async fn actor_call(&self, call: ActorCall) -> Result<Value, ApiError> {
+    async fn actor_call(&self, call: ActorCall) -> Result<ActorAnswer, ApiError> {
         if self.stopped.load(Ordering::SeqCst) {
             return Err(unavailable());
         }
@@ -815,22 +846,22 @@ impl ShellActor {
     pub async fn is_idle(&self) -> bool {
         matches!(
             self.0.request(ActorCall::ShellIdle).await,
-            Ok(Value::Bool(true))
+            Ok(ActorAnswer::Is(true))
         )
     }
 
     pub async fn shell(&self, call: ShellCall) -> Result<Value, ApiError> {
-        self.0.request(ActorCall::Shell(call)).await
+        self.0.request(ActorCall::Shell(call)).await?.shell()
     }
 
     /// Whether the process with this id still runs. This reads no output.
     pub async fn runs(&self, id: &str) -> Result<bool, ApiError> {
         let answer = self.0.request(ActorCall::ShellRuns(id.to_owned())).await?;
-        Ok(answer == Value::Bool(true))
+        Ok(matches!(answer, ActorAnswer::Is(true)))
     }
 
-    pub async fn work(&self, call: WorkCall) -> Result<Value, ApiError> {
-        self.0.request(ActorCall::Work(call)).await
+    pub async fn work(&self, call: WorkCall) -> Result<WorkAnswer, ApiError> {
+        self.0.request(ActorCall::Work(call)).await?.work()
     }
 }
 
@@ -867,11 +898,14 @@ impl Dispatcher {
         ))
     }
 
-    async fn request(&self, call: ActorCall) -> Result<Value, ApiError> {
+    async fn request(&self, call: ActorCall) -> Result<ActorAnswer, ApiError> {
         Self::ask(&self.commands, call).await
     }
 
-    async fn ask(commands: &mpsc::Sender<Command>, call: ActorCall) -> Result<Value, ApiError> {
+    async fn ask(
+        commands: &mpsc::Sender<Command>,
+        call: ActorCall,
+    ) -> Result<ActorAnswer, ApiError> {
         let reply = Arc::new(Mutex::new(Reply::default()));
         let cancelled = CancelOnDrop(Signal::default());
         commands

@@ -55,7 +55,6 @@
 //   gateway.json/$defs/session_history/properties/matches/items
 //   gateway.json/$defs/session_history/properties/session
 //   gateway.json/$defs/session_history/properties/turns/items
-//   gateway.json/$defs/session_resources/properties/resources/items
 //   gateway.json/$defs/session_suggestions/items
 //   gateway.json/$defs/setting/properties/own_value
 //   gateway.json/$defs/setting_value
@@ -2799,8 +2798,26 @@ export interface RunningProcesses {
   };
 }
 
+/** A running shell of the session, under the name that the model gave it. */
+export interface SessionResource {
+  id: string;
+  kind: 'shell';
+  /** The command on one line, cut for display. */
+  label: string;
+  /** The whole command. */
+  detail: string;
+  pid: number;
+  owner: string;
+  status: 'running';
+  can_stop: boolean;
+  can_logs: boolean;
+  can_health: boolean;
+  /** Unix time in milliseconds. */
+  created_at: number;
+}
+
 export interface SessionResources {
-  resources: { [key: string]: JsonValue }[];
+  resources: SessionResource[];
 }
 
 export interface SessionResourceLogs {
@@ -2808,7 +2825,7 @@ export interface SessionResourceLogs {
 }
 
 export interface SessionResourceStop {
-  result: string;
+  result: 'stopped' | 'unknown';
   id?: string;
   message?: string;
 }

@@ -256,6 +256,27 @@ pub(super) const SHAPES: &[Shape] = &[
     shape("task", "/$defs/origin", "TaskOrigin"),
     shape("task", "/$defs/state", "TaskState"),
     gateway("task", "/$defs/task_status", "TaskStatus"),
+    gateway("task", "/$defs/task_list", "TaskList"),
+    shape("task", "/$defs/log", "TaskLog"),
+    shape("task", "/$defs/cancel", "TaskCancel"),
+    shape(
+        "task",
+        "/$defs/cancel/properties/reason",
+        "TaskCancelRefusal",
+    ),
+    gateway("task", "/$defs/task_acknowledgement", "TaskAcknowledgement"),
+    gateway("task", "/$defs/session_resource", "SessionResource"),
+    gateway("task", "/$defs/session_resources", "SessionResources"),
+    gateway(
+        "task",
+        "/$defs/session_resource_stop",
+        "SessionResourceStop",
+    ),
+    gateway(
+        "task",
+        "/$defs/session_resource_stop/properties/result",
+        "SessionResourceEnd",
+    ),
     Shape {
         ids: &[("id", "StepId")],
         ..gateway("steps", "/$defs/step", "Step")

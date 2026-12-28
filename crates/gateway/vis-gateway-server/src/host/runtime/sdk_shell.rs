@@ -4,7 +4,7 @@ use super::Installed;
 use serde_json::{Value, json};
 use vis_gateway_core::{
     ApiError, Request,
-    services::{ApiFuture, ExtensionShell, ShellCall, ShellHost, WorkCall},
+    services::{ApiFuture, ExtensionShell, ShellCall, ShellHost, WorkAnswer, WorkCall},
 };
 
 fn denied(message: &'static str) -> ApiError {
@@ -65,7 +65,7 @@ impl ShellHost for Installed {
         Box::pin(self.shell_ends.clone().notified_owned())
     }
 
-    fn work<'a>(&'a self, session: String, call: WorkCall) -> ApiFuture<'a, Value> {
+    fn work<'a>(&'a self, session: String, call: WorkCall) -> ApiFuture<'a, WorkAnswer> {
         Box::pin(async move {
             if matches!(call, WorkCall::OwnerEnded | WorkCall::WaiterEnded(_)) {
                 self.shell_context.stop(&session, call).await
@@ -112,7 +112,6 @@ mod native {
         runtime::{ShellEnv, ToolClock, jailed_scratch},
     };
     use crate::server::NativeRandom;
-    use serde::Deserialize;
     use std::{
         collections::BTreeMap,
         path::{Path, PathBuf},
@@ -120,7 +119,7 @@ mod native {
         time::{Duration, Instant},
     };
     use vis_codec::lock::Lock;
-    use vis_contract::foreign;
+    use vis_contract::task::{SessionResource, Task};
     use vis_gateway_core::Gateway;
     use vis_gateway_core::services::ShellStart;
     #[cfg(unix)]
@@ -216,24 +215,16 @@ mod native {
             now.saturating_duration_since(self.used.get()) >= ttl
         }
 
-        fn mark_origin(&self, task: &mut Value) {
-            let (Some(name), Some(fields)) = (&self.extension, task.as_object_mut()) else {
-                return;
-            };
-            let origin = fields.entry("origin").or_insert(Value::Null);
-            if let Some(fields) = origin.as_object_mut() {
-                fields.insert("extension".into(), json!(name));
-            } else if origin.is_null() {
-                *origin = json!({"extension": name});
+        fn mark_origin(&self, task: &mut Task) {
+            if let Some(name) = &self.extension {
+                task.origin.extension = Some(name.clone());
             }
         }
 
-        async fn work(&self, call: WorkCall) -> Result<Value, ApiError> {
+        async fn work(&self, call: WorkCall) -> Result<WorkAnswer, ApiError> {
             let mut answer = self.actor.work(call).await;
-            if let Ok(value) = &mut answer
-                && let Some(task) = value.get_mut("task")
-            {
-                self.mark_origin(task);
+            if let Ok(WorkAnswer::Task(status)) = &mut answer {
+                self.mark_origin(&mut status.task);
             }
             if !matches!(&answer, Err(error) if error.status == 404) {
                 self.used.set(Instant::now());
@@ -274,23 +265,6 @@ mod native {
                 self.inner.gate(access, path)
             }
         }
-    }
-
-    /// The answer to `WorkCall::Resources`. A row goes to the client as it is.
-    #[derive(Default, Deserialize)]
-    #[serde(default)]
-    struct Resources {
-        #[serde(deserialize_with = "foreign::values")]
-        resources: Vec<Value>,
-    }
-
-    #[derive(Default, Deserialize)]
-    #[serde(default)]
-    struct Resource {
-        #[serde(deserialize_with = "foreign::filled")]
-        id: Option<String>,
-        #[serde(deserialize_with = "foreign::count")]
-        created_at: Option<u64>,
     }
 
     type Source = Arc<dyn Authority + Send + Sync>;
@@ -417,35 +391,32 @@ mod native {
                 .collect()
         }
 
-        pub(super) async fn work(&self, sid: &str, call: WorkCall) -> Result<Value, ApiError> {
+        pub(super) async fn work(&self, sid: &str, call: WorkCall) -> Result<WorkAnswer, ApiError> {
             let entries = self.entries(sid);
             match &call {
                 WorkCall::Tasks => list_tasks(entries).await,
                 WorkCall::Resources | WorkCall::ResourceLogs(_) | WorkCall::ResourceStop(_) => {
-                    let mut by_alias = BTreeMap::<String, (Option<u64>, Value, Arc<Entry>)>::new();
+                    let mut by_alias = BTreeMap::<String, (SessionResource, Arc<Entry>)>::new();
                     for entry in entries {
                         let answer = entry.actor.work(WorkCall::Resources).await?;
-                        for row in foreign::view::<Resources>(answer).resources {
-                            let Resource { id, created_at } = foreign::view(&row);
-                            if let Some(alias) = id
-                                && by_alias
-                                    .get(&alias)
-                                    .is_none_or(|(saved, ..)| *saved <= created_at)
-                            {
-                                by_alias.insert(alias, (created_at, row, Arc::clone(&entry)));
+                        for row in answer.into_resources() {
+                            let saved = by_alias.get(&row.id);
+                            if saved.is_none_or(|(saved, _)| saved.created_at <= row.created_at) {
+                                by_alias.insert(row.id.clone(), (row, Arc::clone(&entry)));
                             }
                         }
                     }
                     match &call {
                         WorkCall::ResourceLogs(id) | WorkCall::ResourceStop(id) => {
                             match by_alias.remove(id) {
-                                Some((.., entry)) => entry.work(call).await,
+                                Some((_, entry)) => entry.work(call).await,
                                 None => call.offline(),
                             }
                         }
-                        _ => Ok(
-                            json!({"resources": by_alias.into_values().map(|(_, row, _)| row).collect::<Vec<_>>()}),
-                        ),
+                        _ => {
+                            let rows = by_alias.into_values().map(|(row, _)| row);
+                            Ok(WorkAnswer::resources(rows.collect()))
+                        }
                     }
                 }
                 _ => {
@@ -461,20 +432,17 @@ mod native {
         }
     }
 
-    async fn list_tasks(entries: Vec<Arc<Entry>>) -> Result<Value, ApiError> {
+    async fn list_tasks(entries: Vec<Arc<Entry>>) -> Result<WorkAnswer, ApiError> {
         let mut tasks = Vec::new();
         for entry in entries {
-            let mut answer = entry.actor.work(WorkCall::Tasks).await?;
-            let Some(rows) = answer.get_mut("tasks").and_then(Value::as_array_mut) else {
-                continue;
-            };
-            for task in &mut *rows {
+            let mut rows = entry.actor.work(WorkCall::Tasks).await?.into_tasks();
+            for task in &mut rows {
                 entry.mark_origin(task);
             }
-            tasks.append(rows);
+            tasks.append(&mut rows);
         }
-        tasks.sort_by_key(|row| row.get("started_at").and_then(Value::as_u64));
-        Ok(json!({"tasks": tasks}))
+        tasks.sort_by_key(|task| task.started_at);
+        Ok(WorkAnswer::tasks(tasks))
     }
 
     pub(super) fn confined(mut body: ShellStart) -> Result<ShellStart, ApiError> {
@@ -933,18 +901,15 @@ mod native {
         let shells = Shells::default();
         shells.0.lock().insert(key.clone(), entry.clone());
         let list = shells.work("session", WorkCall::Tasks).await.unwrap();
-        assert_eq!(list["tasks"][0]["origin"]["extension"], "tools");
-        let task = shells
-            .work(
-                "session",
-                WorkCall::Task {
-                    id: list["tasks"][0]["id"].as_str().unwrap().into(),
-                    include_record: false,
-                },
-            )
-            .await
-            .unwrap();
-        assert_eq!(task["task"]["origin"], list["tasks"][0]["origin"]);
+        let listed = list.into_tasks().remove(0);
+        assert_eq!(listed.origin.extension.as_deref(), Some("tools"));
+        let call = WorkCall::Task {
+            id: listed.id.clone(),
+            include_record: false,
+        };
+        let task = shells.work("session", call).await.unwrap();
+        let status = vis_contract::task::TaskStatus::new(listed);
+        assert_eq!(task, WorkAnswer::Task(Box::new(status)));
         let ttl = Duration::from_millis(IDLE_MS.unsigned_abs());
         let future = entry.used.get().checked_add(ttl).unwrap();
         shells.sweep_idle(future, ttl).await;

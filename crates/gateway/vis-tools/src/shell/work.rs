@@ -3,9 +3,15 @@ use super::{
     log_error, sdk_error,
 };
 use crate::Tools;
-use serde_json::{Value, json};
-use vis_contract::task::{self as contract, TaskCancelReason, TaskKind, TaskOrigin, TaskState};
-use vis_gateway_core::{ApiError, services::WorkCall};
+use vis_contract::task::{
+    self as contract, SessionResource, SessionResourceEnd, SessionResourceKind,
+    SessionResourceStatus, SessionResourceStop, TaskAcknowledgement, TaskCancel, TaskCancelReason,
+    TaskCancelRefusal, TaskKind, TaskOrigin, TaskState, TaskStatus,
+};
+use vis_gateway_core::{
+    ApiError,
+    services::{WorkAnswer, WorkCall},
+};
 
 pub(crate) fn task_label(request: &crate::ShellRequest, max: usize) -> String {
     if matches!(request.command.trim(), "exec" | "&")
@@ -35,6 +41,26 @@ pub(crate) fn task_label(request: &crate::ShellRequest, max: usize) -> String {
     command_label(&request.command, max)
 }
 
+fn instant(at: u64) -> i64 {
+    i64::try_from(at).unwrap_or(i64::MAX)
+}
+
+fn resource(task: &Task) -> SessionResource {
+    SessionResource {
+        id: task.alias.clone(),
+        kind: SessionResourceKind::Shell,
+        label: task_label(&task.request, 48),
+        detail: task.request.command.clone(),
+        pid: task.started.pid.into(),
+        owner: "foundation-core".into(),
+        status: SessionResourceStatus::Running,
+        can_stop: true,
+        can_logs: true,
+        can_health: true,
+        created_at: instant(task.started.started_at),
+    }
+}
+
 fn row(task: &Task, state: &ProcessState) -> contract::Task {
     let (ended, exit) = end_and_exit(state);
     let state = match state {
@@ -43,7 +69,6 @@ fn row(task: &Task, state: &ProcessState) -> contract::Task {
         ProcessState::Stopped { .. } => TaskState::Cancelled,
         ProcessState::Exited { .. } | ProcessState::Failed { .. } => TaskState::Failed,
     };
-    let instant = |at: u64| i64::try_from(at).unwrap_or(i64::MAX);
     contract::Task {
         id: task.id.clone(),
         session_id: task.owner.as_str().into(),
@@ -66,13 +91,25 @@ fn row(task: &Task, state: &ProcessState) -> contract::Task {
     }
 }
 
-fn lines(snapshot: &ProcessSnapshot) -> Result<Value, ApiError> {
+fn log(snapshot: &ProcessSnapshot) -> Result<WorkAnswer, ApiError> {
     let text =
         crate::shell_log::tail(&snapshot.log).map_err(|error| sdk_error(log_error(&error)))?;
-    Ok(json!(text.lines().collect::<Vec<_>>()))
+    let lines = text.lines().map(str::to_owned).collect();
+    Ok(WorkAnswer::log(Some(lines)))
 }
 
-pub(crate) fn call(tools: &Tools<'_>, session: &str, request: WorkCall) -> Result<Value, ApiError> {
+const fn refused(reason: TaskCancelRefusal) -> TaskCancel {
+    TaskCancel {
+        requested: false,
+        reason: Some(reason),
+    }
+}
+
+pub(crate) fn call(
+    tools: &Tools<'_>,
+    session: &str,
+    request: WorkCall,
+) -> Result<WorkAnswer, ApiError> {
     let Some(processes) = tools.processes else {
         return request.offline();
     };
@@ -110,7 +147,7 @@ pub(crate) fn call(tools: &Tools<'_>, session: &str, request: WorkCall) -> Resul
                     }
                 }
             }
-            failure.map_or_else(|| Ok(json!({})), Err)
+            failure.map_or(Ok(WorkAnswer::Ended), Err)
         }
         WorkCall::Tasks => {
             let tasks = rows
@@ -118,21 +155,16 @@ pub(crate) fn call(tools: &Tools<'_>, session: &str, request: WorkCall) -> Resul
                 .filter(|task| !task.ack)
                 .map(|task| state(task).map(|state| row(task, &state)))
                 .collect::<Result<Vec<_>, _>>()?;
-            Ok(json!({"tasks":tasks}))
+            Ok(WorkAnswer::tasks(tasks))
         }
         WorkCall::Resources => {
             let mut resources = std::collections::BTreeMap::new();
             for task in rows {
                 if !task.resource_stopped && matches!(state(task)?, ProcessState::Running) {
-                    resources.insert(&task.alias, json!({
-                        "id":task.alias,"kind":"shell","label":task_label(&task.request,48),
-                        "detail":task.request.command,"pid":task.started.pid,"owner":"foundation-core",
-                        "status":"running","can_stop":true,"can_logs":true,"can_health":true,
-                        "created_at":task.started.started_at,
-                    }));
+                    resources.insert(&task.alias, resource(task));
                 }
             }
-            Ok(json!({"resources":resources.into_values().collect::<Vec<_>>()}))
+            Ok(WorkAnswer::resources(resources.into_values().collect()))
         }
         WorkCall::ResourceLogs(ref id) | WorkCall::ResourceStop(ref id) => {
             for task in rows
@@ -145,13 +177,16 @@ pub(crate) fn call(tools: &Tools<'_>, session: &str, request: WorkCall) -> Resul
                     continue;
                 }
                 if matches!(request, WorkCall::ResourceLogs(_)) {
-                    return Ok(json!({"lines":lines(&snap)?}));
+                    return log(&snap);
                 }
                 if processes.cancel(&task.started.process).map_err(sdk_error)? {
                     task.cancel = Some(Canceller::Person);
                 }
                 task.resource_stopped = true;
-                return Ok(json!({"result":"stopped","id":id}));
+                return Ok(WorkAnswer::ResourceStop(SessionResourceStop {
+                    id: Some(id.clone()),
+                    ..SessionResourceStop::new(SessionResourceEnd::Stopped)
+                }));
             }
             request.offline()
         }
@@ -164,32 +199,33 @@ pub(crate) fn call(tools: &Tools<'_>, session: &str, request: WorkCall) -> Resul
             };
             let snap = snapshot(task)?;
             match request {
-                WorkCall::Task { .. } => Ok(json!({"task":row(task,&snap.state)})),
-                WorkCall::TaskLog(_) => Ok(json!({"lines":lines(&snap)?})),
+                WorkCall::Task { .. } => {
+                    let status = TaskStatus::new(row(task, &snap.state));
+                    Ok(WorkAnswer::Task(Box::new(status)))
+                }
+                WorkCall::TaskLog(_) => log(&snap),
                 WorkCall::TaskAcknowledge(_) => {
                     let ended = !running(&snap);
                     task.ack |= ended;
-                    Ok(json!({"acknowledged":ended}))
+                    Ok(WorkAnswer::Acknowledged(TaskAcknowledgement {
+                        acknowledged: ended,
+                    }))
                 }
                 // The outer arm lets only TaskCancel reach here.
                 _ => {
-                    if !running(&snap) {
-                        return Ok(json!({"requested":false,"reason":"already_ended"}));
-                    }
-                    if task.cancel.is_some() {
-                        return Ok(json!({"requested":false,"reason":"already_requested"}));
-                    }
-                    if processes.cancel(&task.started.process).map_err(sdk_error)? {
+                    let answer = if !running(&snap) {
+                        refused(TaskCancelRefusal::AlreadyEnded)
+                    } else if task.cancel.is_some() {
+                        refused(TaskCancelRefusal::AlreadyRequested)
+                    } else if processes.cancel(&task.started.process).map_err(sdk_error)? {
                         task.cancel = Some(Canceller::Person);
-                        Ok(json!({"requested":true}))
+                        TaskCancel::new(true)
+                    } else if running(&snapshot(task)?) {
+                        refused(TaskCancelRefusal::AlreadyRequested)
                     } else {
-                        let reason = if running(&snapshot(task)?) {
-                            "already_requested"
-                        } else {
-                            "already_ended"
-                        };
-                        Ok(json!({"requested":false,"reason":reason}))
-                    }
+                        refused(TaskCancelRefusal::AlreadyEnded)
+                    };
+                    Ok(WorkAnswer::Cancel(answer))
                 }
             }
         }

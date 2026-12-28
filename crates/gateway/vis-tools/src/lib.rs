@@ -399,7 +399,7 @@ impl<'a> Tools<'a> {
         &self,
         session: &str,
         call: vis_gateway_core::services::WorkCall,
-    ) -> Result<Value, vis_gateway_core::ApiError> {
+    ) -> Result<vis_gateway_core::services::WorkAnswer, vis_gateway_core::ApiError> {
         shell::work::call(self, session, call)
     }
 

@@ -1,7 +1,6 @@
 use super::{ActorCall, Command, Dispatcher};
 use crate::native::processes::{OnEnd, ResourceRegistry, ResourceRoot};
 use crate::shell::context::{Live, Samples};
-use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     sync::{
@@ -13,7 +12,7 @@ use std::{
 use vis_contract::context::{MoreShells, Shell};
 use vis_gateway_core::{
     ApiError,
-    services::{ShellUpdate, Shells, WorkCall},
+    services::{ShellUpdate, Shells, WorkAnswer, WorkCall},
 };
 
 static OWNERS: AtomicU64 = AtomicU64::new(0);
@@ -90,13 +89,13 @@ impl ShellContext {
             .collect()
     }
 
-    pub async fn owner_ended(&self, session: &str) -> Result<Value, ApiError> {
+    pub async fn owner_ended(&self, session: &str) -> Result<WorkAnswer, ApiError> {
         self.stop(session, WorkCall::OwnerEnded).await
     }
 
     /// Give each actor of the session a call that stops its tasks. Task IDs are unique in
     /// a session.
-    pub async fn stop(&self, session: &str, call: WorkCall) -> Result<Value, ApiError> {
+    pub async fn stop(&self, session: &str, call: WorkCall) -> Result<WorkAnswer, ApiError> {
         let mut failure = None;
         for owner in self.owners(session, false) {
             // A closing actor settles its own tasks before it unregisters.
@@ -106,7 +105,7 @@ impl ShellContext {
                 failure.get_or_insert(error);
             }
         }
-        failure.map_or_else(|| Ok(json!({})), Err)
+        failure.map_or(Ok(WorkAnswer::Ended), Err)
     }
 
     pub async fn sample(&self, session: &str) {
@@ -229,6 +228,7 @@ impl Session {
 
 #[cfg(test)]
 mod tests {
+    use super::super::ActorAnswer;
     use super::*;
     use std::{
         future::Future,
@@ -387,7 +387,7 @@ mod tests {
             panic!("expected a shell call");
         };
         assert!(matches!(reply.call, ActorCall::Work(WorkCall::OwnerEnded)));
-        reply.reply.lock().unwrap().answer = Some(Ok(Value::Null));
+        reply.reply.lock().unwrap().answer = Some(Ok(ActorAnswer::Work(WorkAnswer::Ended)));
         drop(reply);
         let Poll::Ready(Err(error)) = stop.as_mut().poll(&mut cx) else {
             panic!("expected the first error");

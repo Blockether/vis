@@ -18970,13 +18970,70 @@
         }
       }
     },
+    "session_resource": {
+      "type": "object",
+      "description": "A running shell of the session, under the name that the model gave it.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "const": "shell"
+        },
+        "label": {
+          "description": "The command on one line, cut for display.",
+          "type": "string"
+        },
+        "detail": {
+          "description": "The whole command.",
+          "type": "string"
+        },
+        "pid": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "owner": {
+          "type": "string"
+        },
+        "status": {
+          "const": "running"
+        },
+        "can_stop": {
+          "type": "boolean"
+        },
+        "can_logs": {
+          "type": "boolean"
+        },
+        "can_health": {
+          "type": "boolean"
+        },
+        "created_at": {
+          "description": "Unix time in milliseconds.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "label",
+        "detail",
+        "pid",
+        "owner",
+        "status",
+        "can_stop",
+        "can_logs",
+        "can_health",
+        "created_at"
+      ]
+    },
     "session_resources": {
       "type": "object",
       "properties": {
         "resources": {
           "type": "array",
           "items": {
-            "type": "object"
+            "$ref": "#/$defs/session_resource"
           }
         }
       },
@@ -19009,7 +19066,10 @@
       "type": "object",
       "properties": {
         "result": {
-          "type": "string"
+          "enum": [
+            "stopped",
+            "unknown"
+          ]
         },
         "id": {
           "type": "string"

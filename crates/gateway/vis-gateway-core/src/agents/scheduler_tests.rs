@@ -73,7 +73,11 @@ struct Scheduler {
 }
 
 impl crate::services::ShellHost for Scheduler {
-    fn work<'a>(&'a self, _: String, call: crate::services::WorkCall) -> ApiFuture<'a, Value> {
+    fn work<'a>(
+        &'a self,
+        _: String,
+        call: crate::services::WorkCall,
+    ) -> ApiFuture<'a, crate::services::WorkAnswer> {
         if call == crate::services::WorkCall::OwnerEnded {
             self.ended.fetch_add(1, Ordering::SeqCst);
             if self.cancels_at_end {
@@ -82,7 +86,7 @@ impl crate::services::ShellHost for Scheduler {
                 }
             }
         }
-        Box::pin(async { Ok(json!({})) })
+        Box::pin(async { Ok(crate::services::WorkAnswer::Ended) })
     }
 }
 

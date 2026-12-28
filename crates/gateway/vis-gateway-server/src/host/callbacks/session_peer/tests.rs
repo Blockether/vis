@@ -33,7 +33,7 @@ use vis_codec::lock::Lock;
 use vis_gateway_core::{
     Config, Ports as GatewayPorts,
     ports::{BoxFuture, Readiness, Spawner},
-    services::{ApiFuture, Events, Services, ShellHost, WorkCall},
+    services::{ApiFuture, Events, Services, ShellHost, WorkAnswer, WorkCall},
     store::{SessionFacts, Store, StoreFuture},
     testing::{CountedIds, ManualClock},
 };
@@ -374,9 +374,9 @@ async fn only_a_stop_ends_the_shell_that_the_block_awaits() {
     }
     struct Shells(mpsc::UnboundedSender<(String, WorkCall)>);
     impl ShellHost for Shells {
-        fn work<'a>(&'a self, session: String, call: WorkCall) -> ApiFuture<'a, Value> {
+        fn work<'a>(&'a self, session: String, call: WorkCall) -> ApiFuture<'a, WorkAnswer> {
             self.0.send((session, call)).unwrap();
-            Box::pin(async { Ok(json!({})) })
+            Box::pin(async { Ok(WorkAnswer::Ended) })
         }
     }
     let (work, mut stopped) = mpsc::unbounded_channel();

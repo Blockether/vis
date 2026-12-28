@@ -998,27 +998,41 @@ async fn session_queue_snapshot_is_scoped_and_replaced() {
 // A client ignores each task event up to `tasks_seq`, because the rows contain it.
 #[tokio::test]
 async fn a_task_that_starts_during_the_load_is_newer_than_the_snapshot() {
+    use vis_contract::task::{Task, TaskKind, TaskOrigin, TaskState};
     use vis_gateway_core::{
         Config, Gateway, Ports,
         ports::Readiness,
-        services::{Services, ShellHost},
+        services::{Services, ShellHost, WorkAnswer},
         testing::{CountedIds, InlineSpawner},
     };
     /// Reads the rows, then a task starts before the caller goes on.
-    struct Starts(Arc<NativeEvents>, Vec<Value>);
+    struct Starts(Arc<NativeEvents>, Vec<Task>);
     impl ShellHost for Starts {
-        fn work<'a>(&'a self, sid: String, _: WorkCall) -> ApiFuture<'a, Value> {
+        fn work<'a>(&'a self, sid: String, _: WorkCall) -> ApiFuture<'a, WorkAnswer> {
             Box::pin(async move {
                 let start = json!({"task":task("new")});
                 let start = payload(Kind::TaskStarted, start);
                 self.0.publish(&sid, start, false).await.unwrap();
-                Ok(json!({"tasks":self.1}))
+                Ok(WorkAnswer::tasks(self.1.clone()))
             })
         }
     }
-    fn task(id: &str) -> Value {
-        json!({"id":id,"session_id":"s","kind":"shell","name":"Build","state":"running",
-            "origin":{},"started_at":1,"view_ids":[],"detached":false})
+    fn task(id: &str) -> Task {
+        Task {
+            id: id.into(),
+            session_id: "s".into(),
+            kind: TaskKind::Shell,
+            name: "Build".into(),
+            label: None,
+            state: TaskState::Running,
+            origin: TaskOrigin::default(),
+            started_at: 1,
+            ended_at: None,
+            cancel_reason: None,
+            error: None,
+            view_ids: Vec::new(),
+            detached: false,
+        }
     }
     for rows in [vec![], vec![task("old")]] {
         let (native, facts, _home) = setup().await;

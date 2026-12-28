@@ -3,7 +3,7 @@ use serde_json::Value;
 use std::{path::PathBuf, sync::Arc};
 use vis_gateway_core::{
     ApiError, Request,
-    services::{ApiFuture, ShellCall, ShellHost, WorkCall},
+    services::{ApiFuture, ShellCall, ShellHost, WorkAnswer, WorkCall},
 };
 
 /// The host maps a live SDK lease to its own session actor and grant roots.
@@ -84,7 +84,7 @@ where
         self.sdk.shell(request, session, call)
     }
 
-    fn work<'a>(&'a self, session: String, call: WorkCall) -> ApiFuture<'a, Value> {
+    fn work<'a>(&'a self, session: String, call: WorkCall) -> ApiFuture<'a, WorkAnswer> {
         Box::pin(async move {
             match (self.lookup)(&session) {
                 Some(actor) if actor.session_id() == session => actor.managed_work(call).await,

@@ -846,7 +846,8 @@ fn shell_task_names_the_tool_without_exposing_its_arguments() {
         .sdk_shell(&owner, ShellCall::Start(start), [])
         .unwrap();
     let list = tools.managed_work(&owner.session, WorkCall::Tasks).unwrap();
-    assert_eq!(list["tasks"][0]["label"], "cargo");
+    let label = list.into_tasks().remove(0).label;
+    assert_eq!(label.as_deref(), Some("cargo"));
 }
 
 #[test]
@@ -866,13 +867,14 @@ fn shell_task_names_the_repl_without_exposing_its_arguments() {
         .sdk_shell(&owner, ShellCall::Start(start), [])
         .unwrap();
     let list = tools.managed_work(&owner.session, WorkCall::Tasks).unwrap();
-    assert_eq!(list["tasks"][0]["label"], "Node.js REPL");
+    let label = list.into_tasks().remove(0).label;
+    assert_eq!(label.as_deref(), Some("Node.js REPL"));
 }
 
 #[test]
 fn managed_resources_and_tasks_share_the_session_process() {
     use super::tests::{TestFile, call};
-    use vis_gateway_core::services::WorkCall;
+    use vis_gateway_core::services::{WorkAnswer, WorkCall};
     let owner = caller("owner");
     let clock = Time(AtomicU64::new(0));
     let processes = rig(&clock, b"one\r\ntwo\r\n".to_vec());
@@ -887,7 +889,7 @@ fn managed_resources_and_tasks_share_the_session_process() {
         json!({"id":"resource"}),
     );
     let id = start["id"].as_str().unwrap().to_owned();
-    let work = |request| tools.managed_work(&owner.session, request).unwrap();
+    let work = |request| json!(tools.managed_work(&owner.session, request).unwrap());
     let list = work(WorkCall::Tasks);
     assert_schema("gateway", "task_list", &list);
     assert_eq!(list["tasks"][0]["id"], id);
@@ -901,7 +903,7 @@ fn managed_resources_and_tasks_share_the_session_process() {
         tools
             .managed_work("another-session", WorkCall::Resources)
             .unwrap(),
-        json!({"resources":[]})
+        WorkAnswer::resources(Vec::new())
     );
     assert!(
         tools
@@ -940,6 +942,7 @@ fn managed_resources_and_tasks_share_the_session_process() {
 #[test]
 fn owner_ended_stops_only_its_live_shells_and_keeps_the_task() {
     use super::tests::{TestFile, call};
+    use vis_contract::task::{TaskCancelReason, TaskState};
     use vis_gateway_core::services::WorkCall;
     let owner = caller("child");
     let clock = Time(AtomicU64::new(0));
@@ -961,10 +964,11 @@ fn owner_ended_stops_only_its_live_shells_and_keeps_the_task() {
         .unwrap();
     assert!(processes.stop.load(Ordering::SeqCst));
     let list = tools.managed_work(&owner.session, WorkCall::Tasks).unwrap();
-    assert_schema("gateway", "task_list", &list);
-    assert_eq!(list["tasks"][0]["state"], "cancelled");
-    assert_eq!(list["tasks"][0]["cancel_reason"], "owner_ended");
-    assert!(list["tasks"][0]["ended_at"].is_number());
+    assert_schema("gateway", "task_list", &json!(list));
+    let task = list.clone().into_tasks().remove(0);
+    assert_eq!(task.state, TaskState::Cancelled);
+    assert_eq!(task.cancel_reason, Some(TaskCancelReason::OwnerEnded));
+    assert!(task.ended_at.is_some());
     tools
         .managed_work(&owner.session, WorkCall::OwnerEnded)
         .unwrap();

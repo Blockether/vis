@@ -927,6 +927,7 @@ fn opened_files_rank_first_in_the_file_index() {
 
 #[test]
 fn owner_ended_reaps_native_shells_and_leaves_the_leader_running() {
+    use vis_contract::task::{TaskCancelReason, TaskState};
     use vis_gateway_core::services::WorkCall;
     let root = Scratch::new();
     let ids = Ids::default();
@@ -948,22 +949,23 @@ fn owner_ended_reaps_native_shells_and_leaves_the_leader_running() {
     let deadline = Instant::now() + std::time::Duration::from_secs(5);
     loop {
         let list = tools.managed_work("child", WorkCall::Tasks).unwrap();
-        let task = &list["tasks"][0];
-        if task["state"] == "cancelled" {
-            assert_schema("gateway", "task_list", &list);
-            assert_eq!(task["cancel_reason"], "owner_ended");
-            assert!(task["ended_at"].is_number());
+        assert_schema("gateway", "task_list", &json!(list));
+        let task = list.into_tasks().remove(0);
+        if task.state == TaskState::Cancelled {
+            assert_eq!(task.cancel_reason, Some(TaskCancelReason::OwnerEnded));
+            assert!(task.ended_at.is_some());
             break;
         }
         assert!(
             Instant::now() < deadline,
-            "child shell did not stop: {list}"
+            "child shell did not stop: {task:?}"
         );
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     let leader = tools.managed_work("leader", WorkCall::Tasks).unwrap();
-    assert_eq!(leader["tasks"][0]["state"], "running");
-    assert!(leader["tasks"][0]["cancel_reason"].is_null());
+    let task = leader.into_tasks().remove(0);
+    assert_eq!(task.state, TaskState::Running);
+    assert_eq!(task.cancel_reason, None);
 }
 
 #[test]
@@ -1293,6 +1295,7 @@ fn native_grep_shows_matches_and_listings_once_in_name_order() {
 
 #[test]
 fn a_stop_ends_only_the_shells_that_the_block_awaited() {
+    use vis_contract::task::{TaskCancelReason, TaskState};
     use vis_gateway_core::services::WorkCall;
     let root = Scratch::new();
     let ids = Ids::default();
@@ -1310,23 +1313,28 @@ fn a_stop_ends_only_the_shells_that_the_block_awaited() {
             json!({"id":id}),
         );
     }
-    let rows = tools.managed_work("own", WorkCall::Tasks).unwrap();
-    let id = |n: usize| rows["tasks"][n]["id"].as_str().unwrap().to_owned();
-    let awaited = vec![id(0), "p99".to_owned()];
+    let tasks = || {
+        let list = tools.managed_work("own", WorkCall::Tasks).unwrap();
+        assert_schema("gateway", "task_list", &json!(list));
+        list.into_tasks()
+    };
+    let awaited = vec![tasks().remove(0).id, "p99".to_owned()];
     tools
         .managed_work("own", WorkCall::WaiterEnded(awaited))
         .unwrap();
     let deadline = Instant::now() + std::time::Duration::from_secs(5);
     let rows = loop {
-        let rows = tools.managed_work("own", WorkCall::Tasks).unwrap();
-        if rows["tasks"][0]["state"] == "cancelled" {
+        let rows = tasks();
+        if rows[0].state == TaskState::Cancelled {
             break rows;
         }
-        assert!(Instant::now() < deadline, "the shell did not stop: {rows}");
+        assert!(
+            Instant::now() < deadline,
+            "the shell did not stop: {rows:?}"
+        );
         std::thread::sleep(std::time::Duration::from_millis(10));
     };
-    assert_schema("gateway", "task_list", &rows);
-    assert_eq!(rows["tasks"][0]["cancel_reason"], "turn");
-    assert_eq!(rows["tasks"][1]["state"], "running");
-    assert!(rows["tasks"][1]["cancel_reason"].is_null());
+    assert_eq!(rows[0].cancel_reason, Some(TaskCancelReason::Turn));
+    assert_eq!(rows[1].state, TaskState::Running);
+    assert_eq!(rows[1].cancel_reason, None);
 }

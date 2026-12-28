@@ -29,6 +29,10 @@ use vis_contract::{
     provider::AuthStatus,
     sessions::{ModelPref, SessionRole},
     settings::{SettingScope, SettingsExtension},
+    task::{
+        SessionResource, SessionResourceEnd, SessionResourceStop, SessionResources, Task,
+        TaskAcknowledgement, TaskCancel, TaskList, TaskLog, TaskStatus,
+    },
     turns::{QueuePaused, Turn},
 };
 
@@ -709,18 +713,70 @@ pub enum WorkCall {
     TaskAcknowledge(String),
 }
 
+/// The answer to a [`WorkCall`], and the body of its route.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+#[serde(untagged)]
+pub enum WorkAnswer {
+    Resources(SessionResources),
+    ResourceStop(SessionResourceStop),
+    Tasks(TaskList),
+    Task(Box<TaskStatus>),
+    Cancel(TaskCancel),
+    Acknowledged(TaskAcknowledgement),
+    Log(TaskLog),
+    /// The answer to `OwnerEnded` and `WaiterEnded`. No route gives it.
+    Ended,
+}
+
+impl WorkAnswer {
+    pub const fn tasks(tasks: Vec<Task>) -> Self {
+        Self::Tasks(TaskList { tasks })
+    }
+
+    pub const fn resources(resources: Vec<SessionResource>) -> Self {
+        Self::Resources(SessionResources { resources })
+    }
+
+    pub const fn log(lines: Option<Vec<String>>) -> Self {
+        Self::Log(TaskLog { lines })
+    }
+
+    /// The tasks of a list. Empty for each other answer.
+    pub fn into_tasks(self) -> Vec<Task> {
+        if let Self::Tasks(list) = self {
+            list.tasks
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// The rows of a resource list. Empty for each other answer.
+    pub fn into_resources(self) -> Vec<SessionResource> {
+        if let Self::Resources(list) = self {
+            list.resources
+        } else {
+            Vec::new()
+        }
+    }
+}
+
 impl WorkCall {
     /// A valid session with no live task or resource owner.
-    pub fn offline(self) -> Result<Value, ApiError> {
+    pub fn offline(self) -> Result<WorkAnswer, ApiError> {
         match self {
-            Self::Resources => Ok(json!({"resources":[]})),
-            Self::ResourceLogs(_) => Ok(json!({"lines":null})),
-            Self::ResourceStop(id) => Ok(
-                json!({"result":"unknown","id":id,"message":"No such resource in this session."}),
-            ),
-            Self::Tasks => Ok(json!({"tasks":[]})),
-            Self::OwnerEnded | Self::WaiterEnded(_) => Ok(json!({})),
-            _ => Err(ApiError::new(404, "task-not-found", "unknown Task")),
+            Self::Resources => Ok(WorkAnswer::resources(Vec::new())),
+            Self::ResourceLogs(_) => Ok(WorkAnswer::log(None)),
+            Self::ResourceStop(id) => Ok(WorkAnswer::ResourceStop(SessionResourceStop {
+                id: Some(id),
+                message: Some("No such resource in this session.".into()),
+                ..SessionResourceStop::new(SessionResourceEnd::Unknown)
+            })),
+            Self::Tasks => Ok(WorkAnswer::tasks(Vec::new())),
+            Self::OwnerEnded | Self::WaiterEnded(_) => Ok(WorkAnswer::Ended),
+            Self::Task { .. }
+            | Self::TaskCancel(_)
+            | Self::TaskLog(_)
+            | Self::TaskAcknowledge(_) => Err(ApiError::new(404, "task-not-found", "unknown Task")),
         }
     }
 }
@@ -834,7 +890,7 @@ pub trait ShellHost: Send + Sync {
     }
 
     /// Person-facing work, after the route authorizes the gateway request.
-    fn work<'a>(&'a self, _session: String, call: WorkCall) -> ApiFuture<'a, Value> {
+    fn work<'a>(&'a self, _session: String, call: WorkCall) -> ApiFuture<'a, WorkAnswer> {
         Box::pin(async move { call.offline() })
     }
 

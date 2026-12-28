@@ -5155,12 +5155,28 @@ class RunningProcesses(TypedDict):
     other: RunningProcessesOther
 
 
+class SessionResource(TypedDict):
+    """A running shell of the session, under the name that the model gave it."""
+
+    id: str
+    kind: Literal["shell"]
+    label: str
+    detail: str
+    pid: int
+    owner: str
+    status: Literal["running"]
+    can_stop: bool
+    can_logs: bool
+    can_health: bool
+    created_at: int
+
+
 class SessionResources(TypedDict):
-    resources: list[dict[str, JSONValue]]
+    resources: list[SessionResource]
 
 
 class SessionResourceStop(TypedDict):
-    result: str
+    result: Literal["stopped", "unknown"]
     id: NotRequired[str]
     message: NotRequired[str]
 

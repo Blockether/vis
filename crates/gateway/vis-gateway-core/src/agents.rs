@@ -3036,7 +3036,7 @@ mod tests {
     fn finish_stops_shells_for_each_terminal_child_but_not_the_leader() {
         use crate::{
             ports::BoxFuture,
-            services::{ApiFuture, SessionHost, ShellHost, WorkCall},
+            services::{ApiFuture, SessionHost, ShellHost, WorkAnswer, WorkCall},
             testing::ready,
         };
         #[derive(Default)]
@@ -3050,9 +3050,9 @@ mod tests {
         #[derive(Default)]
         struct Shell(Lock<Vec<(String, WorkCall)>>);
         impl ShellHost for Shell {
-            fn work<'a>(&'a self, session: String, call: WorkCall) -> ApiFuture<'a, Value> {
+            fn work<'a>(&'a self, session: String, call: WorkCall) -> ApiFuture<'a, WorkAnswer> {
                 self.0.lock().push((session, call));
-                Box::pin(async { Ok(json!({})) })
+                Box::pin(async { Ok(WorkAnswer::Ended) })
             }
         }
         for status in AgentStatus::ALL.iter().filter(|s| s.is_terminal()) {

@@ -171,7 +171,7 @@ mod tests {
     use vis_gateway_core::{
         Config, Ports,
         ports::Readiness,
-        services::{ApiFuture, Services, ShellHost, ShellStart},
+        services::{ApiFuture, Services, ShellHost, ShellStart, WorkAnswer},
         testing::{CountedIds, InlineSpawner, ManualClock},
     };
     use vis_guest::{
@@ -203,13 +203,13 @@ mod tests {
             })
         }
 
-        fn work<'a>(&'a self, session: String, call: WorkCall) -> ApiFuture<'a, Value> {
+        fn work<'a>(&'a self, session: String, call: WorkCall) -> ApiFuture<'a, WorkAnswer> {
             assert_eq!(session, "session");
             let WorkCall::WaiterEnded(ids) = call else {
                 unreachable!()
             };
             self.stopped.send(ids).unwrap();
-            Box::pin(async { Ok(json!({})) })
+            Box::pin(async { Ok(WorkAnswer::Ended) })
         }
     }
 

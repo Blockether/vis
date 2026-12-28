@@ -479,7 +479,7 @@ impl vis_gateway_core::services::ShellHost for Host {
         &'a self,
         _: String,
         call: vis_gateway_core::services::WorkCall,
-    ) -> ApiFuture<'a, Value> {
+    ) -> ApiFuture<'a, vis_gateway_core::services::WorkAnswer> {
         Box::pin(async move {
             if call == vis_gateway_core::services::WorkCall::OwnerEnded
                 && self.hold_end.swap(false, Ordering::SeqCst)

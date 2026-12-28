@@ -14,7 +14,6 @@ use vis_codec::lock::Lock;
 use vis_contract::{
     event::{SessionCreated, SessionDeleted, TitleUpdated, TurnEnded},
     steps::StepRevision,
-    task::Task,
     turns::{QueueHold, QueuePaused, RequestKind, Turn, TurnSettledStatus},
 };
 use vis_events::{Fleet, Hub, Kind, Limits, Payload, ReadyMetadata, SequenceError};
@@ -48,13 +47,6 @@ struct TurnMetrics {
     turns_failed: u64,
     duration_ms_total: i64,
     per_session: HashMap<String, UsageTotals>,
-}
-
-/// The answer of the shells to `WorkCall::Tasks`.
-#[derive(Default, serde::Deserialize)]
-struct ShellTasks {
-    #[serde(default)]
-    tasks: Vec<Task>,
 }
 
 type QueueSnapshot = (Vec<Turn>, Option<QueueHold>);
@@ -743,14 +735,14 @@ impl Events for NativeEvents {
                         .services()
                         .shell
                         .work(sid.to_owned(), WorkCall::Tasks)
-                        .await?,
+                        .await?
+                        .into_tasks(),
                     // The attach detail gives the whole team, so a client that
                     // comes back from the background sees it again.
                     vis_gateway_core::agents::team_frame(&gateway, sid).await?,
                 ),
                 None => Default::default(),
             };
-            let ShellTasks { tasks } = serde_json::from_value(tasks).unwrap_or_default();
             self.hub.set_metadata(
                 sid,
                 ReadyMetadata {
