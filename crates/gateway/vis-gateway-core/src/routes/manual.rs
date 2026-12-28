@@ -1,4 +1,6 @@
-use crate::{ApiError, Gateway, Method, Params, Request, Response, services::ApiFuture};
+use crate::{
+    ApiError, Gateway, HeaderText, Method, Params, Request, Response, services::ApiFuture,
+};
 
 pub(super) const ROUTES: super::Area = &[
     (Method::Get, "/docs", page),
@@ -14,7 +16,7 @@ fn page<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, Resp
             return Err(missing());
         }
         if let Some(to) = moved(&path) {
-            return Ok(redirect(&to));
+            return Ok(redirect(to));
         }
         let site = g.services().site.as_ref().ok_or_else(missing)?;
         let asset = path.strip_prefix("assets/");
@@ -27,7 +29,7 @@ fn page<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, Resp
                     Some("public,max-age=31536000,immutable"),
                 )
             };
-            (path.clone(), media, cache, None)
+            (path.to_string(), media, cache, None)
         } else {
             let slug = if path.is_empty() { "index" } else { &path };
             let doc = slug.strip_suffix(".md");
@@ -40,10 +42,10 @@ fn page<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, Resp
         let bytes = site.doc(file).await?.ok_or_else(missing)?;
         if asset.is_none() {
             if let Some(target) = runtime_alias(&bytes) {
-                return Ok(redirect(target));
+                return Ok(redirect(target.to_owned()));
             }
             if let Some(slug) = markdown {
-                return Ok(redirect(&format!("/docs/{slug}")));
+                return Ok(redirect(format!("/docs/{slug}")));
             }
             if path.ends_with(".html") {
                 return Err(missing());
@@ -77,7 +79,7 @@ fn asset_media(path: &str) -> &'static str {
     }
 }
 
-fn moved(path: &str) -> Option<String> {
+fn moved(path: &str) -> Option<HeaderText> {
     let slug = path
         .strip_suffix(".md")
         .or_else(|| path.strip_suffix(".html"))
@@ -103,7 +105,7 @@ fn moved(path: &str) -> Option<String> {
             {
                 return None;
             }
-            format!("/docs/{topic}-api")
+            format!("/docs/{topic}-api").into()
         }
     })
 }
@@ -123,7 +125,7 @@ fn runtime_alias(bytes: &[u8]) -> Option<&str> {
     .then_some(target)
 }
 
-fn redirect(to: &str) -> Response {
+fn redirect(to: impl Into<HeaderText>) -> Response {
     let mut response = Response::empty(301);
     response.headers.insert("location", to);
     response

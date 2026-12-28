@@ -174,8 +174,8 @@ impl Answer {
             length,
         } = self;
         let mut reply = Response::empty(status);
+        reply.headers.insert("content-type", media);
         for (name, value) in [
-            ("content-type", media.as_str()),
             ("accept-ranges", "bytes"),
             ("x-content-type-options", "nosniff"),
             ("content-security-policy", "sandbox"),

@@ -2,13 +2,14 @@
 //! and the trajectory export.
 use super::*;
 use crate::history::Query;
+use std::borrow::Cow;
 
 fn bad(message: impl Into<String>) -> ApiError {
     ApiError::new(400, "invalid-request", message)
 }
 
 /// Decoded query pairs; a key without a value is an empty string.
-fn pairs(req: &Request) -> Vec<(String, String)> {
+fn pairs(req: &Request) -> impl Iterator<Item = (Cow<'_, str>, Cow<'_, str>)> {
     req.raw_query
         .as_deref()
         .unwrap_or_default()
@@ -21,7 +22,6 @@ fn pairs(req: &Request) -> Vec<(String, String)> {
                 crate::http::decode(value, true)?,
             ))
         })
-        .collect()
 }
 
 fn number(key: &str, value: &str) -> Result<i64, ApiError> {
@@ -34,11 +34,11 @@ fn number(key: &str, value: &str) -> Result<i64, ApiError> {
 fn query(req: &Request) -> Result<Query, ApiError> {
     let mut query = Query::default();
     for (key, value) in pairs(req) {
-        match key.as_str() {
+        match &*key {
             "turn" => query.turn = Some(number(&key, &value)?),
             "from_turn" => query.from_turn = Some(number(&key, &value)?),
             "to_turn" => query.to_turn = Some(number(&key, &value)?),
-            "search" => query.search = Some(value),
+            "search" => query.search = Some(value.into_owned()),
             _ => return Err(bad("history takes turn, from_turn, to_turn and search.")),
         }
     }
@@ -64,7 +64,7 @@ pub(super) fn text<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFu
         let sid = path_id(p, "sid");
         let (mut reference, mut from) = (None, 0);
         for (key, value) in pairs(req) {
-            match key.as_str() {
+            match &*key {
                 "ref" => reference = Some(value),
                 "from" => {
                     from = value

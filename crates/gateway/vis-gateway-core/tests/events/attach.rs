@@ -89,7 +89,7 @@ fn control_bytes(gw: &Gateway, hello: &Value, bytes: Vec<u8>, client: Option<&st
     .with_body(bytes);
     request.headers.insert("x-vis-protocol", "26");
     if let Some(client) = client {
-        request.headers.insert("x-vis-client-id", client);
+        request.headers.insert("x-vis-client-id", client.to_owned());
     }
     ready(gw.handle(request))
 }
@@ -1073,7 +1073,7 @@ fn live_close_with_artifact_keeps_explicit_null_on_all_sockets() {
         req.headers.insert("x-vis-protocol", "26");
         req.headers.insert("authorization", "Bearer test-token");
         if let Some(client) = client {
-            req.headers.insert("x-vis-client-id", client);
+            req.headers.insert("x-vis-client-id", client.to_owned());
         }
         let response = ready(gw.handle(req));
         let actual = response.status;

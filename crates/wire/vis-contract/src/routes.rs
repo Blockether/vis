@@ -29,94 +29,100 @@ pub struct Route {
 }
 
 /// Path parameters of one match, in pattern order. Values are raw (not percent-decoded).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// They stay in the path: each read walks the pattern and the path side by side.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Params<'p> {
-    pairs: Vec<(&'static str, &'p str)>,
+    pattern: &'static str,
+    path: &'p str,
 }
 
 impl<'p> Params<'p> {
     pub fn get(&self, name: &str) -> Option<&'p str> {
-        self.pairs
-            .iter()
-            .find(|(key, _)| *key == name)
-            .map(|(_, value)| *value)
+        self.iter()
+            .find_map(|(key, value)| (key == name).then_some(value))
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (&'static str, &'p str)> + '_ {
-        self.pairs.iter().copied()
+        let mut rest = self.path;
+        self.pattern.split('/').filter_map(move |segment| {
+            let from_here = rest;
+            let (given, tail) = rest.split_once('/').unwrap_or((rest, ""));
+            rest = tail;
+            let whole = segment.strip_prefix('*').map(|name| (name, from_here));
+            whole.or_else(|| segment.strip_prefix(':').map(|name| (name, given)))
+        })
     }
-}
-
-/// The answer of [`find`].
-#[derive(Clone, Debug)]
-pub enum Found<'p> {
-    /// The route and its parameters.
-    Route(&'static Route, Params<'p>),
-    /// The path is in the contract, but not with this method.
-    WrongMethod,
-    /// The path is not in the contract.
-    Missing,
 }
 
 /// Matches `pattern` against `path`. Both start with `/`.
 pub fn match_path<'p>(pattern: &'static str, path: &'p str) -> Option<Params<'p>> {
-    let mut params = Params::default();
-    let mut rest = path.strip_prefix('/')?;
-    let mut segments = pattern.strip_prefix('/')?.split('/').peekable();
-    while let Some(segment) = segments.next() {
-        if let Some(name) = segment.strip_prefix('*') {
-            params.pairs.push((name, rest));
-            return Some(params);
+    let mut given = path.strip_prefix('/')?.split('/');
+    for segment in pattern.strip_prefix('/')?.split('/') {
+        let value = given.next()?;
+        if segment.starts_with('*') {
+            return Some(Params { pattern, path });
         }
-        let (given, tail, more) = match rest.split_once('/') {
-            Some((given, tail)) => (given, tail, true),
-            None => (rest, "", false),
-        };
-        if let Some(name) = segment.strip_prefix(':') {
-            if given.is_empty() {
-                return None;
-            }
-            params.pairs.push((name, given));
-        } else if segment != given {
+        if segment != value && (value.is_empty() || !segment.starts_with(':')) {
             return None;
         }
-        match (more, segments.peek().is_some()) {
-            (true, true) => rest = tail,
-            (false, false) => return Some(params),
-            // One side has segments left.
-            _ => return None,
-        }
     }
-    None
+    given.next().is_none().then_some(Params { pattern, path })
 }
 
-/// Finds the operation for a method and a path without a query string.
-pub fn find(method: Method, path: &str) -> Found<'_> {
-    let mut path_known = false;
-    for route in ROUTES {
-        if let Some(params) = match_path(route.path, path) {
-            if route.method == method {
-                return Found::Route(route, params);
-            }
-            path_known = true;
-        }
+/// The operations of a path without a query string: the rows of the first pattern in
+/// [`ROUTES`] that matches it, one for each method. `None` for a path outside the contract.
+pub fn find(path: &str) -> Option<&'static [Route]> {
+    descend(ROUTES, 1, path.strip_prefix('/')?)
+}
+
+/// `rows` have the same first `at` bytes, so their segments at `at` are sorted: first the
+/// row that ends, then the literals by name, then the parameters, then the rest segment.
+fn descend(rows: &'static [Route], at: usize, rest: &str) -> Option<&'static [Route]> {
+    let segment = |row: &Route| {
+        let tail = row.path.get(at..).unwrap_or_default();
+        let end = tail.bytes().position(|b| b == b'/');
+        end.and_then(|end| tail.get(..end)).unwrap_or(tail)
+    };
+    let (given, tail) = match rest.split_once('/') {
+        Some((given, tail)) => (given, Some(tail)),
+        None => (rest, None),
+    };
+    // `group` holds the rows with one segment at `at`.
+    let enter = |group: &'static [Route]| {
+        let end = at.saturating_add(segment(group.first()?).len());
+        let (here, below) = group.split_at(group.partition_point(|row| row.path.len() == end));
+        tail.map_or_else(
+            || (!here.is_empty()).then_some(here),
+            |tail| descend(below, end.saturating_add(1), tail),
+        )
+    };
+    let (literal, mut open) =
+        rows.split_at(rows.partition_point(|row| !segment(row).starts_with([':', '*'])));
+    let (_, from_given) = literal.split_at(literal.partition_point(|row| segment(row) < given));
+    let (same, _) = from_given.split_at(from_given.partition_point(|row| segment(row) == given));
+    let mut found = enter(same);
+    while let (None, Some(first)) = (found, open.first()) {
+        let name = segment(first);
+        let (group, others) = open.split_at(open.partition_point(|row| segment(row) == name));
+        open = others;
+        found = if name.starts_with('*') {
+            Some(group)
+        } else if given.is_empty() {
+            None
+        } else {
+            enter(group)
+        };
     }
-    if path_known {
-        Found::WrongMethod
-    } else {
-        Found::Missing
-    }
+    found
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeSet;
 
-    fn route_path(method: Method, path: &str) -> &'static str {
-        match find(method, path) {
-            Found::Route(route, _) => route.path,
-            other => panic!("no route for {path}: {other:?}"),
-        }
+    fn route_path(path: &str) -> Option<&'static str> {
+        find(path)?.first().map(|row| row.path)
     }
 
     #[test]
@@ -133,19 +139,55 @@ mod tests {
     fn every_pattern_matches_itself_first() {
         // A pattern used as a path must find its own operation: no earlier row shadows it.
         for route in ROUTES {
-            let path = route.path.replace('*', "");
-            assert_eq!(
-                route_path(route.method, &path),
-                route.path,
-                "{}",
-                route.path
-            );
+            let rows = find(route.path).unwrap();
+            let own = |row: &Route| row.path == route.path && row.method == route.method;
+            assert!(rows.iter().any(own), "{}", route.path);
+        }
+    }
+
+    #[test]
+    fn find_answers_as_a_search_through_all_rows() {
+        let patterns: BTreeSet<_> = ROUTES.iter().map(|r| r.path).collect();
+        let mut words = vec![BTreeSet::new(); 16];
+        for pattern in &patterns {
+            for (index, segment) in pattern.split('/').enumerate() {
+                words[index].insert(segment);
+            }
+        }
+        let mut paths = BTreeSet::from(["".to_owned(), "x".into(), "/".into(), "//".into()]);
+        for pattern in patterns {
+            let segments: Vec<_> = pattern.split('/').collect();
+            for (index, segment) in segments.iter().enumerate().skip(1) {
+                // Each word that the contract has at this place, and odd values.
+                for word in words[index]
+                    .iter()
+                    .copied()
+                    .chain(["", "x", ":", "*", "a/b", "~"])
+                {
+                    let mut other = segments.clone();
+                    other[index] = word;
+                    paths.insert(other.join("/"));
+                }
+                paths.insert(segments[..index].join("/"));
+                paths.insert(format!("{}/{segment}/", segments[..index].join("/")));
+            }
+        }
+        assert!(paths.len() > 10_000, "{}", paths.len());
+        for path in &paths {
+            let first = ROUTES.iter().find(|r| match_path(r.path, path).is_some());
+            let pattern = first.map(|r| r.path);
+            let rows = find(path).unwrap_or_default();
+            assert_eq!(rows.first().map(|r| r.path), pattern, "{path}");
+            let same = |r: &&Route| Some(r.path) == pattern;
+            let all = ROUTES.iter().filter(same).count();
+            assert_eq!(rows.iter().filter(same).count(), all, "{path}");
+            assert_eq!(rows.len(), all, "{path}");
         }
     }
 
     #[test]
     fn literal_and_parameter_routes_match() {
-        assert_eq!(route_path(Method::Get, "/healthz"), "/healthz");
+        assert_eq!(route_path("/healthz"), Some("/healthz"));
         for (path, pattern, expected) in [
             (
                 "/v1/sessions/abc/turns/t1",
@@ -153,25 +195,24 @@ mod tests {
                 &[("sid", "abc"), ("tid", "t1")][..],
             ),
             ("/docs/a/b.md", "/docs/*path", &[("path", "a/b.md")]),
+            ("/docs/", "/docs/*path", &[("path", "")]),
         ] {
-            let Found::Route(route, params) = find(Method::Get, path) else {
-                panic!("no route for {path}")
-            };
-            assert_eq!(route.path, pattern, "{path}");
+            assert_eq!(route_path(path), Some(pattern), "{path}");
+            let params = match_path(pattern, path).unwrap();
+            assert!(params.iter().eq(expected.iter().copied()), "{path}");
             for &(key, value) in expected {
                 assert_eq!(params.get(key), Some(value), "{path}: {key}");
             }
+            assert_eq!(params.get("none"), None);
         }
     }
 
     #[test]
     fn method_and_path_misses_differ() {
-        assert!(matches!(
-            find(Method::Delete, "/healthz"),
-            Found::WrongMethod
-        ));
+        let rows = find("/healthz").unwrap();
+        assert!(rows.iter().all(|row| row.method != Method::Delete));
         for path in ["/nope", "/v1/sessions//turns"] {
-            assert!(matches!(find(Method::Get, path), Found::Missing), "{path}");
+            assert!(find(path).is_none(), "{path}");
         }
     }
 }

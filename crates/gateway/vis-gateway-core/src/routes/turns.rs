@@ -246,7 +246,7 @@ fn submit<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Re
 /// a submit does.
 fn edit<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let (sid, tid) = (path_id(p.clone(), "sid"), path_id(p, "tid"));
+        let (sid, tid) = (path_id(p, "sid"), path_id(p, "tid"));
         let body = r.body_json().await?;
         check_cd(r, &body)?;
         let session = session(g, &sid, || ApiError::turn_not_found(&tid)).await?;
@@ -287,7 +287,7 @@ fn cancel_current<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFutur
 }
 
 async fn run(g: &Gateway, r: &Request, p: Params<'_>, op: Operation) -> Result<Response, ApiError> {
-    let (sid, tid) = (path_id(p.clone(), "sid"), path_id(p, "tid"));
+    let (sid, tid) = (path_id(p, "sid"), path_id(p, "tid"));
     let names_turn = match op {
         Operation::Get => r.query_raw("owner_wait_ms").is_none(),
         Operation::Cancel | Operation::Delete => true,

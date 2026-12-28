@@ -7,7 +7,7 @@ use crate::{
     },
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{collections::VecDeque, fmt::Write as _};
 use vis_codec::wire::{canonical_json_len, canonical_json_str};
 use vis_contract::{
@@ -100,16 +100,12 @@ const PAGE_BYTES: usize = 2 * 1024 * 1024;
 const COMPACT_PAGE_BYTES: usize = 256 * 1024;
 const STEP_BYTES: usize = 128 * 1024;
 
-fn size(row: &Value) -> usize {
-    canonical_json_len(row)
-}
-
 /// Keep the newest steps: at most `limit` of them, and together at most `STEP_BYTES`.
 fn keep_steps(steps: &mut Vec<Step>, limit: usize) {
     let mut bytes = 0_usize;
     let newest = steps.iter().rev().take(limit);
     let kept = newest.take_while(|step| {
-        bytes = bytes.saturating_add(size(&json!(step)));
+        bytes = bytes.saturating_add(canonical_json_len(step));
         bytes <= STEP_BYTES
     });
     let omitted = steps.len().saturating_sub(kept.count());
@@ -212,11 +208,10 @@ struct Window<T> {
     offset: i64,
 }
 
-/// A window of turns in the answer that opens a session. Each turn is JSON already, because its
-/// length counts toward the window.
+/// A window of turns in the answer that opens a session.
 #[derive(Serialize)]
 pub(super) struct TranscriptPage {
-    turns: VecDeque<Value>,
+    turns: VecDeque<TranscriptTurn>,
     total: i64,
     offset: i64,
     has_more: bool,
@@ -228,7 +223,10 @@ pub(super) async fn transcript_page(
     id: &str,
     default_limit: Option<i64>,
 ) -> Result<TranscriptPage, ApiError> {
-    let page = window(g, req, id, default_limit, |turn| (size(&turn), turn)).await?;
+    let page = window(g, req, id, default_limit, |turn| {
+        (canonical_json_len(&turn), turn)
+    })
+    .await?;
     Ok(TranscriptPage {
         turns: page.turns,
         total: page.total,
@@ -243,7 +241,7 @@ async fn window<T>(
     req: &Request,
     id: &str,
     default_limit: Option<i64>,
-    turn: impl Fn(Value) -> (usize, T),
+    turn: impl Fn(TranscriptTurn) -> (usize, T),
 ) -> Result<Window<T>, ApiError> {
     if !valid_uuid(id) {
         return Err(not_found("session", id));
@@ -271,12 +269,12 @@ async fn window<T>(
         if let Some(limit) = iteration_limit {
             keep_steps(&mut row.steps, limit);
         }
-        let (length, fields) = turn(json!(row));
+        let (length, kept) = turn(row);
         bytes += length + 1;
         if limit.is_some() && bytes > cap && !turns.is_empty() {
             break;
         }
-        turns.push_front(fields);
+        turns.push_front(kept);
     }
     start += (count - turns.len()) as i64;
     Ok(Window {
@@ -360,7 +358,7 @@ pub(super) fn get_turn<'a>(
     p: Params<'a>,
 ) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let raw = path_id(p.clone(), "sid");
+        let raw = path_id(p, "sid");
         let turn = path_id(p, "tid");
         let wait = req.query_raw("owner_wait_ms");
         if let Some(wait) = &wait {
@@ -406,7 +404,7 @@ pub(super) fn get_turn<'a>(
 
 fn steps<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let sid = path_id(p.clone(), "sid");
+        let sid = path_id(p, "sid");
         let tid = path_id(p, "tid");
         let positions = positions(req)?;
         if !valid_uuid(&sid) {
@@ -646,8 +644,8 @@ pub(super) fn fork<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFu
 
 /// The new session of a fork.
 #[derive(Serialize)]
-struct Forked {
-    session: sessions::SessionView,
+struct Forked<'a> {
+    session: sessions::SessionView<'a>,
 }
 
 /// The files that a session made.

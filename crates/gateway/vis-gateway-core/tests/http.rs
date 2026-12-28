@@ -42,7 +42,7 @@ fn call(method: &str, path: &str) -> Request {
 }
 
 fn header(mut request: Request, name: &str, value: &str) -> Request {
-    request.headers.insert(name, value);
+    request.headers.insert(name.to_owned(), value.to_owned());
     request
 }
 
@@ -617,8 +617,9 @@ fn conflicting_credentials_do_not_refresh_a_lease() {
         let mut req = call("GET", "/v1/admin/status");
         req.headers
             .insert("authorization", format!("Bearer {bearer}"));
-        req.headers.insert("x-vis-gateway-secret", secret);
-        req.headers.insert("x-vis-client-id", &id);
+        req.headers
+            .insert("x-vis-gateway-secret", secret.to_owned());
+        req.headers.insert("x-vis-client-id", id.clone());
         req.headers.insert("x-vis-owner", "owner");
         req.headers.insert("x-vis-role", "admin");
         ready(gateway.handle(req))

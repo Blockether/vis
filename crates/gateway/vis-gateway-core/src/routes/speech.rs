@@ -2,7 +2,7 @@
 
 use super::common::{answer, invalid, not_found, path_id};
 use crate::{
-    ApiError, Body, Gateway, Method, Params, Request, Response,
+    ApiError, Body, Gateway, HeaderText, Method, Params, Request, Response,
     ports::{
         Audio, Inference, SpeechBatch, SpeechCatalog, SpeechEngine, SpeechModel, SpeechSession,
         SpeechWork, VoiceClip,
@@ -264,7 +264,7 @@ pub(super) async fn check_session(
 fn model_query(dir: SpeechDirection, engine: &SpeechEngine, req: Option<&Request>) -> SpeechModel {
     let voice = req
         .filter(|_| dir == SpeechDirection::Synthesize)
-        .and_then(|req| req.query_str("voice_id"));
+        .and_then(|req| req.query_owned("voice_id"));
     // An engine whose own assets are opt-in needs the same acceptance as a named voice,
     // so a client can accept terms before a download that starts without a voice.
     let license_accepted = dir == SpeechDirection::Synthesize
@@ -362,7 +362,9 @@ fn audio_response(audio: Audio) -> Response {
     let len = audio.bytes.len();
     let mut response = Response::bytes(
         200,
-        audio.media_type.as_deref().unwrap_or("audio/wav"),
+        audio
+            .media_type
+            .map_or("audio/wav".into(), HeaderText::Owned),
         audio.bytes,
     );
     response.headers.insert("content-length", len.to_string());
@@ -550,7 +552,7 @@ pub(super) fn events<'a>(
     p: Params<'a>,
 ) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let id = path_id(p.clone(), "job-id");
+        let id = path_id(p, "job-id");
         let dir = direction(req);
         // An event producer can supply snapshots before an inference host is bound.
         if g.services().inference.is_none() && g.services().events.sources().is_some() {
@@ -646,9 +648,9 @@ fn voices<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
         }
         let clip = VoiceClip {
             bytes: bytes.to_vec(),
-            name: req.query_str("name"),
-            language: req.query_str("lang"),
-            text: req.query_str("text"),
+            name: req.query_owned("name"),
+            language: req.query_owned("lang"),
+            text: req.query_owned("text"),
         };
         let voice = port.import_voice(engine.id, clip).await?;
         answer(201, ImportedVoice { voice })

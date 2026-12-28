@@ -223,7 +223,7 @@ impl Gateway {
             .await?
             .ok_or_else(|| not_found("session", sid))?;
         let (Some(filename), Some(media)) =
-            (req.query_str("filename"), req.query_str("media_type"))
+            (req.query_owned("filename"), req.query_owned("media_type"))
         else {
             return Err(invalid("filename and media_type are required"));
         };
@@ -283,6 +283,7 @@ impl Gateway {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn member_upload_gzip_takes_the_file_limit() {

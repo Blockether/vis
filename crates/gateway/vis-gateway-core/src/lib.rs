@@ -22,6 +22,8 @@ pub use routes::{VerifiedBlock, events, settings::session_setting};
 pub mod automation;
 pub mod devices;
 pub mod extensions;
+#[cfg(test)]
+mod heap_tests;
 pub mod history;
 #[cfg_attr(
     not(test),
@@ -53,22 +55,27 @@ pub mod views;
 pub mod voice_pcm;
 pub mod voice_session;
 
-pub use http::{ApiError, Body, Headers, Peer, Request, Response, byte_range};
+pub use http::{ApiError, Body, HeaderText, Headers, Peer, Request, Response, byte_range};
 // The generator uses the same gzip encoder as the gateway.
 pub use protocol::Verdict;
 pub use vis_contract::{Method, refs, relay, routes::Params};
 
 use ports::{BoxFuture, Clock, Random, Readiness, Spawner};
 use std::{
+    collections::HashMap,
     fmt,
-    sync::{Arc, OnceLock, atomic::AtomicBool},
+    sync::{Arc, LazyLock, OnceLock, atomic::AtomicBool},
 };
-use vis_codec::lock::Lock;
+use vis_codec::{etag::Sha256, lock::Lock};
 use vis_contract::{
     Route,
     gateway::{GatewayState, GatewayStatus, KeepAwake, LoadedModels, ProtocolInfo},
-    routes::{Audience, ROUTES, Security, match_path},
+    routes::{self as contract_routes, Audience, Security, match_path},
 };
+
+#[cfg(test)]
+#[global_allocator]
+static HEAP: vis_testkit::heap::Counting = vis_testkit::heap::Counting;
 
 pub const DEFAULT_HOST: &str = "127.0.0.1";
 pub const DEFAULT_PORT: u16 = 7890;
@@ -205,13 +212,16 @@ const MEMBER_ROUTES: &[(Method, &str)] = &[
     (Method::Post, "/v1/sessions/:sid/cancel-current"),
 ];
 
+/// The operations of the contract at the path of a request, one for each method.
+type Found = Option<&'static [Route]>;
+
 /// Whether the route answers everybody, also without a credential.
-fn is_open(request: &Request) -> bool {
+fn is_open(request: &Request, found: Found) -> bool {
     let path = request.path.as_str();
     let method = Method::parse(&request.method);
     path.starts_with("/v1/hooks/")
         || path.starts_with("/docs/")
-        || ROUTES.iter().any(|route| {
+        || found.into_iter().flatten().any(|route| {
             route.path == path
                 && (route.audience == Audience::Public
                     || (Some(route.method) == method && route.security == Security::Public))
@@ -406,10 +416,12 @@ impl Gateway {
             return Err(unauthorized());
         }
         let token = &self.config.token;
-        let matches =
-            |expected: &str, value: &str| !token.is_empty() && secret_eq(expected, value.trim());
-        let auth = bearer.map(|s| matches(&format!("Bearer {token}"), s));
-        let key = secret.map(|s| matches(token, s));
+        let matches = |scheme: &str, value: &str| {
+            let expected = Sha256::new().chain_update(scheme).chain_update(token);
+            !token.is_empty() && digest_eq(expected, value.trim())
+        };
+        let auth = bearer.map(|s| matches("Bearer ", s));
+        let key = secret.map(|s| matches("", s));
         if auth.is_some() && key.is_some() && (auth != Some(true) || key != Some(true)) {
             return Err(unauthorized());
         }
@@ -424,6 +436,7 @@ impl Gateway {
             cors(&request, &mut response);
             return response;
         }
+        let found = contract_routes::find(&request.path);
         let coding = request
             .headers
             .get("content-encoding")
@@ -435,11 +448,11 @@ impl Gateway {
         let is_unchecked =
             names_person(&request) && request.member().is_none() && !request.is_owner_login();
         let mut response = match coding.as_str() {
-            _ if is_unchecked && !is_open(&request) => unauthorized().response(),
-            "" | "identity" => self.admit(&mut request).await,
+            _ if is_unchecked && !is_open(&request, found) => unauthorized().response(),
+            "" | "identity" => self.admit(&mut request, found).await,
             "gzip" => {
                 request.use_gzip();
-                self.admit(&mut request).await
+                self.admit(&mut request, found).await
             }
             other => ApiError::new(
                 415,
@@ -455,14 +468,15 @@ impl Gateway {
         cors(&request, &mut response);
         coding::compress(&request, &mut response);
         if Method::parse(&request.method).is_some() {
-            let vary = response.headers.get("vary").unwrap_or("Origin");
-            if !vary
-                .split(',')
-                .any(|v| v.trim().eq_ignore_ascii_case("accept-encoding"))
-            {
-                response
-                    .headers
-                    .insert("vary", format!("Accept-Encoding, {vary}"));
+            let vary = match response.headers.get("vary") {
+                None | Some("Origin") => Some("Accept-Encoding, Origin".into()),
+                Some(vary) => (!vary
+                    .split(',')
+                    .any(|v| v.trim().eq_ignore_ascii_case("accept-encoding")))
+                .then(|| HeaderText::from(format!("Accept-Encoding, {vary}"))),
+            };
+            if let Some(vary) = vary {
+                response.headers.insert("vary", vary);
             }
         }
         response
@@ -495,7 +509,7 @@ impl Gateway {
         }
     }
 
-    async fn admit(&self, request: &mut Request) -> Response {
+    async fn admit(&self, request: &mut Request, found: Found) -> Response {
         let path = request.path.as_str();
         let method = Method::parse(&request.method);
         let hook = path.starts_with("/v1/hooks/");
@@ -505,7 +519,10 @@ impl Gateway {
             || path.starts_with("/docs")
             || media.is_some()
             || content_ticket
-            || ROUTES.iter().any(|r| r.path == path && r.protocol_exempt))
+            || found
+                .into_iter()
+                .flatten()
+                .any(|r| r.path == path && r.protocol_exempt))
         {
             let verdict = self.verdict(request);
             if !verdict.compatible() {
@@ -516,7 +533,7 @@ impl Gateway {
             Ok(proof) => proof,
             Err(error) => return error.response(),
         };
-        let open = is_open(request);
+        let open = is_open(request, found);
         let admission = if let Some(owner) = request.member() {
             // First, so no ticket and no open route changes what a member can do.
             if proof.is_some() || owner.is_empty() || owner == "local" {
@@ -561,7 +578,7 @@ impl Gateway {
             ) | (Some(Method::Post), "/v1/clients" | "/v1/admin/stop")
         ) || (method == Some(Method::Delete) && path.starts_with("/v1/clients/"));
         let mut response = if self.ready() || early {
-            self.route(request, method)
+            self.route(request, method, found)
                 .await
                 .unwrap_or_else(|e| e.response())
         } else {
@@ -573,16 +590,21 @@ impl Gateway {
         if let Some(id) = lost {
             response
                 .headers
-                .insert(contract_data::LEASE_UNKNOWN_HEADER, id);
+                .insert(contract_data::LEASE_UNKNOWN_HEADER, id.to_owned());
         }
         response
     }
 
-    async fn route(&self, request: &Request, method: Option<Method>) -> Result<Response, ApiError> {
+    async fn route(
+        &self,
+        request: &Request,
+        method: Option<Method>,
+        found: Found,
+    ) -> Result<Response, ApiError> {
         let path = request.path.as_str();
-        if let Some((pattern, params)) = ROUTES
-            .iter()
-            .find_map(|route| match_path(route.path, path).map(|p| (route.path, p)))
+        let row = found.and_then(<[Route]>::first);
+        if let Some((pattern, params)) =
+            row.and_then(|row| Some((row.path, match_path(row.path, path)?)))
         {
             if matches!(request.admission, Some(Admission::Member))
                 && !MEMBER_ROUTES
@@ -594,23 +616,19 @@ impl Gateway {
             if let Some(owner) = request.member()
                 && params.get("sid").is_some()
             {
-                routes::sessions::check_owner(self, params.clone(), owner).await?;
+                routes::sessions::check_owner(self, params, owner).await?;
             }
-            let route = ROUTES
-                .iter()
-                .find(|r| r.path == pattern && Some(r.method) == method)
+            let route = found
+                .into_iter()
+                .flatten()
+                .find(|r| Some(r.method) == method)
                 .ok_or_else(|| ApiError::new(405, "method-not-allowed", "method not allowed"))?;
             let handler = handler_for(route)
-                .or_else(|| events::producer_handler(route))
                 .ok_or_else(|| ApiError::new(501, "not-implemented", "route is not implemented"))?;
             handler(self, request, params).await
         } else {
             let stripped = path.trim_end_matches('/');
-            if stripped.len() < path.len()
-                && ROUTES
-                    .iter()
-                    .any(|r| match_path(r.path, stripped).is_some())
-            {
+            if stripped.len() < path.len() && contract_routes::find(stripped).is_some() {
                 let mut response = Response::empty(if method == Some(Method::Get) {
                     301
                 } else {
@@ -683,21 +701,26 @@ impl Gateway {
 
 /// Looks up the implemented handler for a contract operation.
 pub fn handler_for(route: &Route) -> Option<Handler> {
-    routes::AREAS
-        .iter()
-        .copied()
-        .flatten()
-        .find(|(method, path, _)| *method == route.method && *path == route.path)
-        .map(|(_, _, handler)| *handler)
+    static HANDLERS: LazyLock<HashMap<(Method, &str), Handler>> = LazyLock::new(|| {
+        let areas = routes::AREAS.iter().copied().flatten();
+        areas
+            .map(|(method, path, handler)| ((*method, *path), *handler))
+            .collect()
+    });
+    HANDLERS.get(&(route.method, route.path)).copied()
+}
+
+fn secret_eq(expected: &str, supplied: &str) -> bool {
+    digest_eq(Sha256::new().chain_update(expected), supplied)
 }
 
 /// Hash both inputs before comparison so work does not depend on a matching prefix.
-fn secret_eq(expected: &str, supplied: &str) -> bool {
-    let left = vis_codec::etag::sha256_hex(expected.as_bytes());
-    let right = vis_codec::etag::sha256_hex(supplied.as_bytes());
+fn digest_eq(expected: Sha256, supplied: &str) -> bool {
+    let left = expected.finalize();
+    let right = Sha256::digest(supplied);
     std::hint::black_box(
-        left.bytes()
-            .zip(right.bytes())
+        left.iter()
+            .zip(right)
             .fold(0, |diff, (a, b)| diff | (a ^ b)),
     ) == 0
 }
@@ -708,22 +731,28 @@ fn cors(request: &Request, response: &mut Response) {
         "access-control-allow-methods",
         "GET, POST, PUT, PATCH, DELETE, OPTIONS",
     );
+    let asked = request.headers.get("access-control-request-headers");
     headers.insert(
         "access-control-allow-headers",
-        request
-            .headers
-            .get("access-control-request-headers")
-            .unwrap_or("Authorization, Content-Type, X-Vis-Gateway-Secret"),
+        asked.map_or(
+            HeaderText::Borrowed("Authorization, Content-Type, X-Vis-Gateway-Secret"),
+            |names| names.to_owned().into(),
+        ),
     );
     headers.insert("access-control-expose-headers", "ETag, Accept-Encoding");
     headers.insert("access-control-max-age", "600");
     let origin = request.headers.get("origin");
-    headers.insert("access-control-allow-origin", origin.unwrap_or("*"));
+    headers.insert(
+        "access-control-allow-origin",
+        origin.map_or(HeaderText::Borrowed("*"), |origin| origin.to_owned().into()),
+    );
     if origin.is_some() {
         headers.insert("access-control-allow-credentials", "true");
     }
     let vary = headers
         .get("vary")
-        .map_or_else(|| "Origin".to_owned(), |value| format!("{value}, Origin"));
+        .map_or(HeaderText::Borrowed("Origin"), |value| {
+            format!("{value}, Origin").into()
+        });
     headers.insert("vary", vary);
 }

@@ -51,18 +51,18 @@ fn read<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Re
         Some("true") => true,
         _ => return Box::pin(async { Err(invalid("include_record must be true or false")) }),
     };
-    let id = path_id(p.clone(), "task-id");
+    let id = path_id(p, "task-id");
     work(g, p, WorkCall::Task { id, include_record })
 }
 fn logs<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
-    let id = path_id(p.clone(), "task-id");
+    let id = path_id(p, "task-id");
     work(g, p, WorkCall::TaskLog(id))
 }
 fn cancel<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
-    let id = path_id(p.clone(), "task-id");
+    let id = path_id(p, "task-id");
     work(g, p, WorkCall::TaskCancel(id))
 }
 fn acknowledge<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
-    let id = path_id(p.clone(), "task-id");
+    let id = path_id(p, "task-id");
     work(g, p, WorkCall::TaskAcknowledge(id))
 }

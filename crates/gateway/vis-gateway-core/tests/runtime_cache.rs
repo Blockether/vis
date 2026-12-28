@@ -52,10 +52,10 @@ fn runtime_cache_revalidates_current_availability_after_auth() {
         let mut request = Request::new("GET", "/v1/runtimes");
         request.headers.insert("X-Vis-Protocol", "26");
         if let Some(token) = token {
-            request.headers.insert("Authorization", token);
+            request.headers.insert("Authorization", token.to_owned());
         }
         if let Some(tag) = tag {
-            request.headers.insert("If-None-Match", tag);
+            request.headers.insert("If-None-Match", tag.to_owned());
         }
         ready(gateway.handle(request))
     };

@@ -119,7 +119,7 @@ route!(account_add, req => ProviderOp::AddAccount { label: label(&body(req).awai
 fn target(req: &Request, p: Params<'_>) -> Result<ProviderTarget, ApiError> {
     // A UUID needs no decoding; encoded text is never a UUID.
     let account = p.get("account-id").map(account_id).transpose()?;
-    let context = req.query_str("context_session_id");
+    let context = req.query_owned("context_session_id");
     Ok(ProviderTarget {
         account,
         context_session: context.filter(|id| !id.is_empty()),
@@ -218,7 +218,7 @@ fn auth_step(
     step: impl FnOnce(&Request, AuthBody) -> Result<SignInStep, ApiError>,
 ) -> Result<ProviderOp, ApiError> {
     let flow = std::mem::take(&mut body.flow_id);
-    let flow = flow.into_value().or_else(|| req.query_str("flow_id"));
+    let flow = flow.into_value().or_else(|| req.query_owned("flow_id"));
     Ok(ProviderOp::AuthStep {
         flow_id: flow.as_deref().and_then(nonblank).map(str::to_owned),
         step: step(req, body)?,
@@ -230,7 +230,7 @@ fn complete(req: &Request, body: AuthBody) -> Result<SignInStep, ApiError> {
     let answer = [body.redirect_url, body.api_key, body.code]
         .into_iter()
         .find_map(Sent::into_value)
-        .or_else(|| req.query_str("redirect_url"));
+        .or_else(|| req.query_owned("redirect_url"));
     let confirm = match body.confirm {
         Sent::Absent | Sent::Null => None,
         Sent::Value(word) if word == "same" => Some(SignInConfirm::Same),

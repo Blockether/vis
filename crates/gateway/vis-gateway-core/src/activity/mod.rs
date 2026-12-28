@@ -160,7 +160,7 @@ pub fn page(
             after,
             next_after,
             revision,
-            projection: json!(projection),
+            projection,
         }
     };
     let fits = |p: &ActivityPage| vis_codec::wire::canonical_json_len(&p.projection) <= BYTE_TARGET;

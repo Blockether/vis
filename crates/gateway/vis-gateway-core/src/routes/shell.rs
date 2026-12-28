@@ -40,8 +40,8 @@ async fn call(
     }
     answer(200, g.services().shell.shell(req, id, call).await?)
 }
-fn id(p: &Params<'_>) -> String {
-    path_id(p.clone(), "shell-id")
+fn id(p: Params<'_>) -> String {
+    path_id(p, "shell-id")
 }
 
 fn start<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
@@ -54,25 +54,25 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Re
     Box::pin(call(g, req, p, ShellCall::List))
 }
 fn read<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
-    let read = ShellCall::read(id(&p), req.query_raw("wait_ms").as_deref());
+    let read = ShellCall::read(id(p), req.query_raw("wait_ms").as_deref());
     Box::pin(call(g, req, p, read))
 }
 fn output<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let output = ShellCall::output(id(&p), |name| req.query_raw(name))?;
+        let output = ShellCall::output(id(p), |name| req.query_raw(name))?;
         call(g, req, p, output).await
     })
 }
 fn input<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let input = ShellCall::input(id(&p), &req.body_json().await?)
+        let input = ShellCall::input(id(p), &req.body_json().await?)
             .ok_or_else(|| invalid("Check the SDK request arguments."))?;
         call(g, req, p, input).await
     })
 }
 fn stop<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let stop = ShellCall::stop(id(&p), &req.body_json().await?)?;
+        let stop = ShellCall::stop(id(p), &req.body_json().await?)?;
         call(g, req, p, stop).await
     })
 }

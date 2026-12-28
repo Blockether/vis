@@ -18,7 +18,10 @@ use crate::{
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, BTreeSet},
+};
 use vis_contract::{
     event::NoticeLevel,
     nullable::Nullable,
@@ -145,7 +148,7 @@ fn runtimes<'a>(g: &'a Gateway, request: &'a Request, _: Params<'a>) -> ApiFutur
         let payload = RuntimeList {
             runtimes: g.services().sessions.runtimes().await?,
         };
-        let mut response = validated(request, &payload, &payload)?;
+        let mut response = validated(request, &payload)?;
         response
             .headers
             .insert("cache-control", "private, max-age=1, must-revalidate");
@@ -613,7 +616,7 @@ fn prompt<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, 
             })
         });
         let opts = PromptOptions {
-            runtime: req.query_str("runtime"),
+            runtime: req.query_owned("runtime"),
             audience: audience.transpose()?,
             interactive,
         };
@@ -778,8 +781,12 @@ pub(super) fn unread_answers(s: &SessionFacts, marks: &BTreeMap<String, i64>, li
         .map_or(0, |mark| (s.answer_count - mark).max(0))
 }
 
-fn rows(g: &Gateway, facts: &[&SessionFacts], marks: &BTreeMap<String, i64>) -> Vec<SessionView> {
-    let row = |facts: &&SessionFacts| {
+fn rows<'a>(
+    g: &Gateway,
+    facts: &[&'a SessionFacts],
+    marks: &BTreeMap<String, i64>,
+) -> Vec<SessionView<'a>> {
+    let row = |facts: &&'a SessionFacts| {
         let mut row = soul(g, facts);
         let unread = unread_answers(facts, marks, row.live);
         row.unread_answers = Some(unread);
@@ -790,10 +797,10 @@ fn rows(g: &Gateway, facts: &[&SessionFacts], marks: &BTreeMap<String, i64>) -> 
 }
 
 /// One page of the session list.
-#[derive(Clone, Serialize)]
-struct SessionPage {
-    sessions: Vec<SessionView>,
-    awaiting: Vec<SessionView>,
+#[derive(Serialize)]
+struct SessionPage<'a> {
+    sessions: Vec<SessionView<'a>>,
+    awaiting: Vec<SessionView<'a>>,
     root: Option<String>,
     total: usize,
     limit: Option<i64>,
@@ -802,7 +809,7 @@ struct SessionPage {
     has_more: bool,
     order: SessionOrder,
     #[serde(skip_serializing_if = "Option::is_none")]
-    space_sessions: Option<Vec<SessionView>>,
+    space_sessions: Option<Vec<SessionView<'a>>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     space_sessions_rest: Vec<ShelfRest>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -815,9 +822,9 @@ struct SessionPage {
 
 /// The sessions that match a search, best page first.
 #[derive(Serialize)]
-struct FoundSessions {
+struct FoundSessions<'a> {
     query: String,
-    sessions: Vec<SessionView>,
+    sessions: Vec<SessionView<'a>>,
     total: usize,
     limit: usize,
     next_cursor: Option<String>,
@@ -825,9 +832,9 @@ struct FoundSessions {
     order: SessionOrder,
 }
 
-impl SessionPage {
-    /// The page for its tag: the clock alone gives no new page.
-    fn without_times(mut self) -> Self {
+impl SessionPage<'_> {
+    /// Set each time of the page. The page for its tag has none: the clock alone gives no new page.
+    fn set_time(&mut self, now: Option<u64>) {
         let kept = self.space_sessions.iter_mut().flatten();
         for row in self
             .sessions
@@ -835,12 +842,12 @@ impl SessionPage {
             .chain(&mut self.awaiting)
             .chain(kept)
         {
-            row.server_time_ms = None;
+            row.server_time_ms = now;
         }
         if let Some(overview) = &mut self.overview {
-            overview.server_time_ms = 0;
+            let now = now.map(|now| i64::try_from(now).unwrap_or(i64::MAX));
+            overview.server_time_ms = now.unwrap_or_default();
         }
-        self
     }
 }
 
@@ -952,8 +959,8 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
         let dirty = ids(req, "dirty");
         let wanted = ids(req, "ids");
         let root = req.query_raw("root");
-        let project = req.query_str("project_id");
-        let space = req.query_str("space_id");
+        let project = req.query_owned("project_id");
+        let space = req.query_owned("space_id");
         let prefix = req.query_str("id_prefix");
         let beside = req.query_str("spaces");
         let aside = beside.as_deref() == Some("aside");
@@ -1003,7 +1010,7 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
                     && space.as_ref().is_none_or(|id| r.space_ids.contains(id))
                     && prefix
                         .as_ref()
-                        .is_none_or(|prefix| r.id.starts_with(prefix))
+                        .is_none_or(|prefix| r.id.starts_with(&**prefix))
                     && (wanted.is_empty() || wanted.contains(&r.id))
                     && match archive {
                         ArchiveFilter::Include => true,
@@ -1075,10 +1082,10 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
         let mut page = SessionPage {
             sessions: rows(g, &candidates, &marks),
             awaiting: rows(g, &awaiting, &marks),
-            root,
+            root: root.map(Cow::into_owned),
             total,
             limit,
-            after,
+            after: after.map(Cow::into_owned),
             next_cursor: next,
             has_more: more,
             order,
@@ -1116,7 +1123,10 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
             .chain(&unshelved)
             .copied();
         seed_first_sight(g, reader, visible, &marks).await;
-        validated(req, &page, &page.clone().without_times())
+        page.set_time(None);
+        let tag = tag_of(&page)?;
+        page.set_time(Some(g.ports().clock.wall_ms()));
+        Ok(tagged(req, tag, || Response::json(200, &page)))
     })
 }
 
@@ -1220,8 +1230,11 @@ fn search<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
         let project = req.query_raw("project_id").filter(|s| !s.is_empty());
         let spaces = req.query_raw("space_ids").map(|_| ids(req, "space_ids"));
         let dirty = ids(req, "dirty");
-        let query = req.query_raw("q").unwrap_or_default();
-        let channel = req.query_raw("channel").filter(|s| s != "all");
+        let query = req.query_raw("q").unwrap_or_default().into_owned();
+        let channel = req
+            .query_raw("channel")
+            .filter(|s| s != "all")
+            .map(Cow::into_owned);
         let all = g
             .services()
             .store
@@ -1241,7 +1254,7 @@ fn search<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
                 matches_root(s, root.as_deref(), &roots)
                     && project
                         .as_ref()
-                        .is_none_or(|id| s.session.project_id.as_ref() == Some(id))
+                        .is_none_or(|id| s.session.project_id.as_deref() == Some(id))
                     && spaces
                         .as_ref()
                         .is_none_or(|ids| s.session.space_ids.iter().any(|id| ids.contains(id)))

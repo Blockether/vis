@@ -87,7 +87,12 @@ pub(super) fn import<'a>(
             return Err(too_large());
         }
         let root = match root {
-            Some(root) => Some(g.services().sessions.session_root(root).await?),
+            Some(root) => Some(
+                g.services()
+                    .sessions
+                    .session_root(root.into_owned())
+                    .await?,
+            ),
             None => None,
         };
         let (facts, created) = host
@@ -96,8 +101,8 @@ pub(super) fn import<'a>(
                 limit,
                 SnapshotImport {
                     root,
-                    space_id: req.query_str("space_id"),
-                    key: req.query_str("key"),
+                    space_id: req.query_owned("space_id"),
+                    key: req.query_owned("key"),
                 },
             )
             .await?;

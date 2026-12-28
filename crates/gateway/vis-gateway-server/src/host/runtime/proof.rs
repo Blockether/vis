@@ -1162,7 +1162,7 @@ ext.expose(greet, name="greet")
         req.headers
             .insert("authorization", "Bearer extension-conflict-test");
         if !lease.is_empty() {
-            req.headers.insert("x-vis-client-id", lease);
+            req.headers.insert("x-vis-client-id", lease.to_owned());
         }
         let reply = g.handle(req).await;
         let Body::Bytes(bytes) = reply.body else {

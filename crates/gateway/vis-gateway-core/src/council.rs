@@ -4,9 +4,10 @@ pub mod artifact;
 
 use crate::{
     ApiError, Gateway, agents::is_own, secrets::Origin, services::ApiFuture, store::SessionFacts,
+    views::Sent,
 };
-use serde::Serialize;
-use serde_json::{Map, Value, json};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::{Map, Value};
 use vis_codec::{etag::sha256_hex, wire::canonical_json_str};
 use vis_contract::{
     agents::{Agent, AgentStatus},
@@ -86,7 +87,7 @@ impl Message {
     ///
     /// # Errors
     /// Names the first field that breaks the contract.
-    pub fn read(mut opts: Map<String, Value>, purpose: Purpose) -> Result<Self, ApiError> {
+    pub fn read(opts: Map<String, Value>, purpose: Purpose) -> Result<Self, ApiError> {
         const WAKE: &[&str] = &[
             "content",
             "space_id",
@@ -106,56 +107,136 @@ impl Message {
             "title",
         ];
         let is_wake = purpose == Purpose::Wake;
-        if !is_wake && (opts.contains_key("thread_id") || opts.contains_key("reply_to")) {
-            opts.remove("title");
+        let mut sent: SentMessage = sent(opts, if is_wake { WAKE } else { PUBLISH })?;
+        // An answer has the title of its thread.
+        if !is_wake && !(sent.thread_id.is_absent() && sent.reply_to.is_absent()) {
+            sent.title = Sent::Absent;
         }
-        fields(&opts, if is_wake { WAKE } else { PUBLISH })?;
-        let text = |key: &str| {
-            let text = opts
-                .get(key)
-                .map(|value| nonempty(value, key))
-                .transpose()?;
-            Ok::<_, ApiError>(text.map(str::to_owned))
-        };
-        let content = text("content")?
+        let space_id = text(sent.space_id, "space_id")?;
+        let content = text(sent.content, "content")?
             .ok_or_else(|| field_error(&[], "request", "required [\"content\"]"))?;
-        let title = text("title")?;
-        let idempotency_key = text("idempotency_key")?;
-        let activation_id = match opts.get("activation_id") {
+        let title = text(sent.title, "title")?;
+        let idempotency_key = text(sent.idempotency_key, "idempotency_key")?;
+        let activation_id = match sent.activation_id {
             _ if is_wake => Some("council-self-wake".into()),
-            None | Some(Value::Null) => None,
-            Some(_) => text("activation_id")?,
+            Sent::Null => None,
+            id @ (Sent::Absent | Sent::Wrong | Sent::Value(_)) => text(id, "activation_id")?,
         };
         Ok(Self {
             purpose,
             title,
             idempotency_key,
-            space_id: text("space_id")?,
-            thread_id: bound(&opts, "thread_id", 1, u64::MAX)?,
-            reply_to: bound(&opts, "reply_to", 1, u64::MAX)?,
-            reply_required: opts
-                .get("reply_required")
-                .map(|v| {
-                    v.as_bool()
-                        .ok_or_else(|| field_error(&[], "reply_required", "type \"boolean\""))
-                })
-                .transpose()?
-                .unwrap_or(false),
-            ping: opts.get("ping").map(read_ping).transpose()?,
+            space_id,
+            thread_id: whole(&sent.thread_id, "thread_id", 1, u64::MAX)?,
+            reply_to: whole(&sent.reply_to, "reply_to", 1, u64::MAX)?,
+            reply_required: match sent.reply_required {
+                Sent::Absent => false,
+                Sent::Value(is_required) => is_required,
+                Sent::Null | Sent::Wrong => {
+                    return Err(field_error(&[], "reply_required", "type \"boolean\""));
+                }
+            },
+            ping: sent.ping.read()?,
             ..Self::new(content, activation_id)
         })
     }
 }
 
-fn read_ping(ping: &Value) -> Result<Ping, ApiError> {
-    if ping == "all" {
-        return Ok(Ping::All);
+/// The fields of a message as its author sent them.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct SentMessage {
+    activation_id: Sent<String>,
+    content: Sent<String>,
+    space_id: Sent<String>,
+    idempotency_key: Sent<String>,
+    ping: Sent<SentPing>,
+    reply_required: Sent<bool>,
+    reply_to: Sent<i64>,
+    thread_id: Sent<i64>,
+    title: Sent<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum SentPing {
+    Word(String),
+    Sessions(Vec<Sent<String>>),
+}
+
+impl Sent<SentPing> {
+    fn read(self) -> Result<Option<Ping>, ApiError> {
+        match self {
+            Self::Absent => Ok(None),
+            Self::Value(SentPing::Word(word)) if word == "all" => Ok(Some(Ping::All)),
+            Self::Value(SentPing::Sessions(ids)) => {
+                let ids = ids
+                    .into_iter()
+                    .filter_map(|id| text(id, "ping").transpose());
+                Ok(Some(Ping::Sessions(ids.collect::<Result<_, _>>()?)))
+            }
+            Self::Value(SentPing::Word(_)) | Self::Null | Self::Wrong => {
+                Err(field_error(&[], "ping", "oneOf"))
+            }
+        }
     }
-    let ids = ping
-        .as_array()
-        .ok_or_else(|| field_error(&[], "ping", "oneOf"))?;
-    let ids = ids.iter().map(|id| nonempty(id, "ping").map(str::to_owned));
-    Ok(Ping::Sessions(ids.collect::<Result<_, _>>()?))
+}
+
+/// What a caller asks of a Council log, as it sent it.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub(crate) struct ReadRequest {
+    pub space_id: Sent<String>,
+    pub entry_id: Sent<i64>,
+    pub thread_id: Sent<i64>,
+    pub after: Sent<i64>,
+    pub limit: Sent<i64>,
+}
+
+/// The parts of a Council log that a caller can read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ReadKind {
+    Entry,
+    Entries,
+    Members,
+    Threads,
+}
+
+/// The answer to a read of a Council log.
+#[derive(Serialize)]
+#[serde(untagged)]
+pub(crate) enum ReadAnswer {
+    Entry(Box<CouncilEntry>),
+    Entries(CouncilEntryPage),
+    Members(Vec<CouncilMember>),
+    Threads(CouncilThreadPage),
+}
+
+/// Read a part of the log of one Space. The caller has the fields of `kind` only.
+pub(crate) async fn read(
+    gw: &Gateway,
+    sid: &str,
+    kind: ReadKind,
+    request: ReadRequest,
+) -> Result<ReadAnswer, ApiError> {
+    let asked = text(request.space_id, "space_id")?;
+    let entry = whole(&request.entry_id, "entry_id", 1, u64::MAX)?;
+    let thread = whole(&request.thread_id, "thread_id", 1, u64::MAX)?;
+    let after = whole(&request.after, "after", 0, u64::MAX)?.unwrap_or_default();
+    let limit = whole(&request.limit, "limit", 1, 50)?.unwrap_or(50);
+    if kind == ReadKind::Threads && thread.is_some() {
+        return Err(invalid("threads does not accept thread_id"));
+    }
+    let gid = space(gw, sid, asked.as_deref(), entry.or(thread)).await?;
+    Ok(match kind {
+        ReadKind::Entry => {
+            let id = entry.ok_or_else(|| invalid("Missing entry_id"))?;
+            ReadAnswer::Entry(Box::new(get(gw, &gid, id).await?))
+        }
+        ReadKind::Entries => ReadAnswer::Entries(entries(gw, gid, thread, after, limit).await?),
+        ReadKind::Members => ReadAnswer::Members(member_rows(gw, &gid).await?),
+        ReadKind::Threads => ReadAnswer::Threads(threads(gw, gid, after, limit).await?),
+    })
 }
 
 pub fn position(epoch: &str, session: &str, after: Option<&Value>) -> Result<i64, ApiError> {
@@ -199,40 +280,37 @@ pub(crate) fn field_error(fields: &[&str], field: &str, check: &str) -> ApiError
     invalid(format!("Invalid Council request fields: {detail}"))
 }
 
-pub(crate) fn fields(opts: &Map<String, Value>, names: &[&str]) -> Result<(), ApiError> {
+/// The fields of a request that can have the fields `names`.
+pub(crate) fn sent<T: DeserializeOwned>(
+    opts: Map<String, Value>,
+    names: &[&str],
+) -> Result<T, ApiError> {
     if opts.keys().any(|name| !names.contains(&name.as_str())) {
-        return Err(field_error(names, "request", "additionalProperties"));
+        return Err(unknown_field(names));
     }
-    if let Some(id) = opts.get("space_id") {
-        nonempty(id, "space_id")?;
-    }
-    Ok(())
+    T::deserialize(opts).map_err(|_| invalid("Expected a Council JSON object"))
 }
 
-fn nonempty<'a>(value: &'a Value, field: &str) -> Result<&'a str, ApiError> {
-    let text = value
-        .as_str()
-        .ok_or_else(|| field_error(&[], field, "type \"string\""))?;
-    if text.is_empty() {
-        return Err(field_error(&[], field, "minLength 1"));
-    }
-    Ok(text)
+pub(crate) fn unknown_field(names: &[&str]) -> ApiError {
+    field_error(names, "request", "additionalProperties")
 }
 
-pub(crate) fn bound(
-    opts: &Map<String, Value>,
-    name: &str,
-    min: u64,
-    max: u64,
-) -> Result<Option<u64>, ApiError> {
-    let Some(value) = opts.get(name) else {
-        return Ok(None);
+pub(crate) fn text(field: Sent<String>, name: &str) -> Result<Option<String>, ApiError> {
+    match field {
+        Sent::Absent => Ok(None),
+        Sent::Null | Sent::Wrong => Err(field_error(&[], name, "type \"string\"")),
+        Sent::Value(text) if text.is_empty() => Err(field_error(&[], name, "minLength 1")),
+        Sent::Value(text) => Ok(Some(text)),
+    }
+}
+
+fn whole(field: &Sent<i64>, name: &str, min: u64, max: u64) -> Result<Option<u64>, ApiError> {
+    let value = match field {
+        Sent::Absent => return Ok(None),
+        Sent::Null | Sent::Wrong => return Err(field_error(&[], name, "type \"integer\"")),
+        Sent::Value(value) => u64::try_from(*value).ok(),
     };
     let value = value
-        .as_i64()
-        .ok_or_else(|| field_error(&[], name, "type \"integer\""))?;
-    let value = u64::try_from(value)
-        .ok()
         .filter(|value| *value >= min)
         .ok_or_else(|| field_error(&[], name, &format!("minimum {min}")))?;
     if value > max {
@@ -292,10 +370,7 @@ async fn scopes_of(gw: &Gateway, facts: &SessionFacts) -> Result<Scopes, ApiErro
     }
     let mut legacy: Vec<String> = session.project_id.iter().cloned().collect();
     if let Some(root) = facts.root.as_ref().filter(|r| !r.is_empty()) {
-        let key = canonical_json_str(&json!([
-            session.owner_id.as_deref().unwrap_or("local"),
-            root
-        ]));
+        let key = canonical_json_str(&(session.owner_id.as_deref().unwrap_or("local"), root));
         legacy.push(format!("workspace:{}", sha256_hex(key.as_bytes())));
     }
     let local = |ids: Vec<String>| ids.iter().filter_map(|id| local_space(id)).collect();
@@ -864,6 +939,14 @@ fn first_title(content: &str) -> &str {
     clip(lines.find(|line| !line.is_empty()).unwrap_or(content), 256)
 }
 
+/// The pinged sessions in the fingerprint of a message.
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Selector<'a> {
+    All(&'static str),
+    Named(&'a [String]),
+}
+
 /// Store a message, then start the pinged sessions that have no turn.
 // Share one poll function with HTTP routes and host callbacks.
 #[inline(never)]
@@ -920,11 +1003,15 @@ async fn publish_inner(
     };
     let activation = message.activation_id.as_deref();
     let reply_to = message.reply_to;
-    let selector = if all { json!("all") } else { json!(targets) };
+    let selector = if all {
+        Selector::All("all")
+    } else {
+        Selector::Named(&targets)
+    };
     let fingerprint = sha256_hex(
-        canonical_json_str(&json!([
-            gid, activation, content, thread, title, selector, required, reply_to
-        ]))
+        canonical_json_str(&(
+            &gid, activation, content, &thread, title, selector, required, reply_to,
+        ))
         .as_bytes(),
     );
     if let Some(record) = store.council_replay(sid.into(), key.clone()).await? {

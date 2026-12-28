@@ -377,7 +377,7 @@ fn an_unchecked_login_is_refused_before_anything_else() {
             .headers
             .insert("authorization", "Vis-Identity aa.bb");
         for (name, value) in headers {
-            request.headers.insert(name, *value);
+            request.headers.insert(name.to_string(), value.to_string());
         }
         ready(gateway.handle(request))
     };

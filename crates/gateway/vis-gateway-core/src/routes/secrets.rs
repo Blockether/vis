@@ -76,7 +76,7 @@ async fn write_row(g: &Gateway, sid: &str, row: &SecretRow) -> Result<(), ApiErr
 
 fn store_secret<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let facts = known(g, &path_id(p.clone(), "sid")).await?;
+        let facts = known(g, &path_id(p, "sid")).await?;
         let is_member = facts.is_member();
         let sid = facts.session.id;
         let name = path_id(p, "name");
@@ -133,7 +133,7 @@ fn store_secret<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFutur
 
 fn drop_secret<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let facts = known(g, &path_id(p.clone(), "sid")).await?;
+        let facts = known(g, &path_id(p, "sid")).await?;
         let is_member = facts.is_member();
         let sid = facts.session.id;
         let name = path_id(p, "name");

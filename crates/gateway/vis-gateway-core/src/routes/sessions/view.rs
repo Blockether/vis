@@ -4,6 +4,7 @@ use super::{OpenSections, extensions, models, transcripts, views};
 use crate::{ApiError, Gateway, Request, store::SessionFacts};
 use serde::Serialize;
 use serde_json::Value;
+use std::borrow::Cow;
 use vis_contract::{
     agents::TeamCounts,
     extensions::KeybindingList,
@@ -18,23 +19,23 @@ use vis_contract::{
 
 /// The stored record of a session and its live gateway status.
 #[expect(clippy::struct_excessive_bools, reason = "each flag is a wire field")]
-#[derive(Clone, Debug, Serialize)]
-pub(in crate::routes) struct SessionView {
-    id: String,
-    runtime_id: String,
-    channel: String,
+#[derive(Debug, Serialize)]
+pub(in crate::routes) struct SessionView<'a> {
+    id: &'a str,
+    runtime_id: &'a str,
+    channel: &'a str,
     agent_name: &'static str,
-    title: Option<String>,
-    goal: Option<SessionGoal>,
-    model: Option<String>,
+    title: Option<&'a str>,
+    goal: Option<&'a SessionGoal>,
+    model: Option<&'a str>,
     created_at: i64,
-    project_id: Option<String>,
-    project_name: Option<String>,
+    project_id: Option<&'a str>,
+    project_name: Option<&'a str>,
     project_position: i64,
-    space_ids: Vec<String>,
+    space_ids: &'a [String],
     favorite_rank: Option<i64>,
     archived_at: Option<i64>,
-    origin: Option<SessionOrigin>,
+    origin: Option<&'a SessionOrigin>,
     status: SessionStatus,
     pub(super) live: bool,
     is_awaiting_input: bool,
@@ -50,9 +51,9 @@ pub(in crate::routes) struct SessionView {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) server_time_ms: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    model_pref: Option<ModelPref>,
+    model_pref: Option<Cow<'a, ModelPref>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    root: Option<String>,
+    root: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     modified_at: Option<i64>,
     #[serde(flatten)]
@@ -67,14 +68,16 @@ pub(in crate::routes) struct SessionView {
     pub(super) found: Option<Value>,
 }
 
-pub(in crate::routes) fn soul(g: &Gateway, facts: &SessionFacts) -> SessionView {
-    let mut session = facts.session.clone();
-    // An account belongs to the owner of the gateway.
-    if facts.is_member()
-        && let Some(pin) = &mut session.model_pref
-    {
-        pin.account = None;
-    }
+pub(in crate::routes) fn soul<'a>(g: &Gateway, facts: &'a SessionFacts) -> SessionView<'a> {
+    let session = &facts.session;
+    let model_pref = session.model_pref.as_ref().map(|pin| {
+        // An account belongs to the owner of the gateway.
+        if facts.is_member() && pin.account.is_some() {
+            Cow::Owned(ModelPref::new(pin.provider.clone(), pin.model.clone()))
+        } else {
+            Cow::Borrowed(pin)
+        }
+    });
     let sid = &session.id;
     let events = &g.services().events;
     let current = events.current_turn(sid);
@@ -86,21 +89,21 @@ pub(in crate::routes) fn soul(g: &Gateway, facts: &SessionFacts) -> SessionView 
     let (id, leader) = (sid.as_str().into(), sid.as_str().into());
     SessionView {
         agent: SessionAgent::new(SessionRole::Leader, id, leader, interactive),
-        id: session.id,
-        runtime_id: session.runtime_id,
-        channel: session.channel,
+        id: sid,
+        runtime_id: &session.runtime_id,
+        channel: &session.channel,
         agent_name: "Vis",
-        title: session.title,
-        goal: session.goal,
-        model: session.model,
+        title: session.title.as_deref(),
+        goal: session.goal.as_ref(),
+        model: session.model.as_deref(),
         created_at: session.created_at,
-        project_id: session.project_id,
-        project_name: session.project_name,
+        project_id: session.project_id.as_deref(),
+        project_name: session.project_name.as_deref(),
         project_position: session.project_position,
-        space_ids: session.space_ids,
+        space_ids: &session.space_ids,
         favorite_rank: session.favorite_rank,
         archived_at: session.archived_at,
-        origin: session.origin,
+        origin: session.origin.as_ref(),
         status: if current.is_some() {
             SessionStatus::Running
         } else {
@@ -116,8 +119,8 @@ pub(in crate::routes) fn soul(g: &Gateway, facts: &SessionFacts) -> SessionView 
         was_failed: facts.was_failed,
         team: facts.team,
         server_time_ms: Some(g.ports().clock.wall_ms()),
-        model_pref: session.model_pref,
-        root: facts.root.clone(),
+        model_pref,
+        root: facts.root.as_deref(),
         modified_at: (facts.turn_count > 0).then_some(facts.last_activity_ms),
         running: turn.map(Running::from).unwrap_or_default(),
         unread_answers: None,
@@ -127,7 +130,7 @@ pub(in crate::routes) fn soul(g: &Gateway, facts: &SessionFacts) -> SessionView 
 }
 
 /// The running turn, as a session shows it.
-#[derive(Clone, Debug, Default, Serialize)]
+#[derive(Debug, Default, Serialize)]
 struct Running {
     #[serde(skip_serializing_if = "Option::is_none")]
     running_request: Option<String>,
@@ -198,9 +201,9 @@ struct InputViews {
 
 /// A session with the sections that the client asked for.
 #[derive(Serialize)]
-pub(super) struct OpenSession {
+pub(super) struct OpenSession<'a> {
     #[serde(flatten)]
-    session: SessionView,
+    session: SessionView<'a>,
     #[serde(flatten)]
     sections: Sections,
     /// Only the answer to a creation has it.
@@ -208,13 +211,13 @@ pub(super) struct OpenSession {
     pub external_id: Nullable<String>,
 }
 
-pub(super) async fn open_session(
+pub(super) async fn open_session<'a>(
     g: &Gateway,
     req: &Request,
-    s: &SessionFacts,
+    s: &'a SessionFacts,
     include: &OpenSections,
     attach: Option<AttachCursor>,
-) -> Result<OpenSession, ApiError> {
+) -> Result<OpenSession<'a>, ApiError> {
     let sid = &s.session.id;
     let mut session = soul(g, s);
     let mut sections = queue_sections(g, s, include, attach);

@@ -39,6 +39,7 @@ fn path_id(params: Params<'_>, name: &str) -> String {
     let raw = params.get(name);
     raw.and_then(|raw| crate::http::decode(raw, false))
         .unwrap_or_default()
+        .into_owned()
 }
 
 /// The automation that the path names.
@@ -56,7 +57,7 @@ fn touch(row: &mut AutomationRecord, now: u64) {
 fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let db = &g.services().store;
-        let rows = match req.query_str("id") {
+        let rows = match req.query_owned("id") {
             Some(id) => db.automation_get(id).await?.into_iter().collect(),
             None => db.automations().await?,
         };
@@ -201,9 +202,9 @@ fn runs<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
             Vec::new()
         } else {
             let filter = RunFilter {
-                automation_id: req.query_str("automation_id"),
+                automation_id: req.query_owned("automation_id"),
                 status: known.flatten(),
-                session_id: req.query_str("session_id"),
+                session_id: req.query_owned("session_id"),
                 limit: Some(req.query::<i64>("limit").unwrap_or(50).clamp(1, 200)),
             };
             g.services().store.automation_runs(filter).await?

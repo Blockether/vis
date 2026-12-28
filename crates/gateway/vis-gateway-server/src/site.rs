@@ -332,7 +332,7 @@ pub(crate) async fn web_asset(
     let mut request = vis_gateway_core::Request::new(method.as_str(), path);
     for name in ["accept-encoding", "range"] {
         if let Some(value) = headers.get(name).and_then(|value| value.to_str().ok()) {
-            request.headers.insert(name, value);
+            request.headers.insert(name, value.to_owned());
         }
     }
     let mut response = tokio::task::spawn_blocking(move || {

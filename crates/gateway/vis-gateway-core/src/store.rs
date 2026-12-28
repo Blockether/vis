@@ -5,6 +5,7 @@ use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use vis_contract::{
+    activity::Projection,
     agents::{Agent, AgentCreate, AgentMoment, AgentPatch, SpawnedAgent, TeamClock},
     automations::{AutomationRecord, CallbackRecord, DueCallback, Run, RunRecord, RunStatus},
     content::Block,
@@ -246,7 +247,7 @@ pub struct ActivityPage {
     pub after: i64,
     pub next_after: Option<i64>,
     pub revision: i64,
-    pub projection: Value,
+    pub projection: Projection,
 }
 
 #[derive(Clone, Debug)]

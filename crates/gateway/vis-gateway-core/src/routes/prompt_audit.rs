@@ -181,7 +181,7 @@ fn decide<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, 
 fn resolve<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         dev(g)?;
-        let id = path_id(p.clone(), "id");
+        let id = path_id(p, "id");
         let audit = load(g, req, &path_id(p, "sid")).await?;
         let b: Asked = foreign::view(req.body_json().await?);
         let note = required(b.note, "note must say what closed the decision")?;

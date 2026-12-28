@@ -47,7 +47,7 @@ fn get(target: &str, headers: &[(&str, &str)]) -> Request {
     let mut request = Request::new("GET", target);
     request.headers.insert("x-vis-protocol", "26");
     for (name, value) in headers {
-        request.headers.insert(name, *value);
+        request.headers.insert(name.to_string(), value.to_string());
     }
     request
 }
@@ -582,7 +582,7 @@ fn sdk_topic_stream_shares_the_lease_bus_with_publish() {
             r.headers.insert("x-vis-protocol", "26");
             r.headers.insert("content-type", "application/json");
             if let Some(id) = lease {
-                r.headers.insert("x-vis-client-id", id);
+                r.headers.insert("x-vis-client-id", id.to_owned());
             }
             g.handle(r).await
         }

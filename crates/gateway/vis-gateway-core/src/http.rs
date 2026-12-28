@@ -2,10 +2,10 @@
 
 use crate::{coding, ports::BoxFuture};
 use futures_core::Stream;
-use serde::Serialize;
+use serde::{Serialize, Serializer, ser::SerializeMap};
 use serde_json::{Map, Value};
 use std::{
-    collections::BTreeMap,
+    borrow::Cow,
     fmt,
     future::poll_fn,
     pin::Pin,
@@ -22,34 +22,75 @@ pub struct Peer {
     pub jailed: bool,
 }
 
+/// Header names and values. Those that the gateway writes itself are static text.
+pub type HeaderText = Cow<'static, str>;
+
+/// The headers of a request or an answer, sorted by their lower-case name.
 #[derive(Clone, Default, PartialEq, Eq)]
-pub struct Headers(BTreeMap<String, String>);
+pub struct Headers(Vec<(HeaderText, HeaderText)>);
 
 impl fmt::Debug for Headers {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_set().entries(self.0.keys()).finish()
+        f.debug_set()
+            .entries(self.0.iter().map(|(name, _)| name))
+            .finish()
     }
 }
 
 impl Headers {
-    pub fn insert(&mut self, name: &str, value: impl Into<String>) {
-        self.0.insert(name.to_ascii_lowercase(), value.into());
+    /// An answer with the CORS and cache headers fits in one block.
+    const USUAL: usize = 12;
+
+    fn find(&self, name: &str) -> Result<usize, usize> {
+        self.0.binary_search_by(|(held, _)| {
+            let name = name.bytes().map(|b| b.to_ascii_lowercase());
+            held.bytes().cmp(name)
+        })
     }
 
-    pub fn get(&self, name: &str) -> Option<&str> {
-        if name.bytes().any(|b| b.is_ascii_uppercase()) {
-            self.0.get(&name.to_ascii_lowercase()).map(String::as_str)
-        } else {
-            self.0.get(name).map(String::as_str)
+    pub fn insert(&mut self, name: impl Into<HeaderText>, value: impl Into<HeaderText>) {
+        let mut name = name.into();
+        let value = value.into();
+        match self.find(&name) {
+            Ok(at) => {
+                if let Some((_, held)) = self.0.get_mut(at) {
+                    *held = value;
+                }
+            }
+            Err(at) => {
+                if name.bytes().any(|b| b.is_ascii_uppercase()) {
+                    name.to_mut().make_ascii_lowercase();
+                }
+                if self.0.capacity() == 0 {
+                    self.0.reserve_exact(Self::USUAL);
+                }
+                self.0.insert(at, (name, value));
+            }
         }
     }
 
+    pub fn get(&self, name: &str) -> Option<&str> {
+        let (_, value) = self.0.get(self.find(name).ok()?)?;
+        Some(value)
+    }
+
     pub fn remove(&mut self, name: &str) {
-        self.0.remove(&name.to_ascii_lowercase());
+        if let Ok(at) = self.find(name) {
+            self.0.remove(at);
+        }
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (&str, &str)> {
-        self.0.iter().map(|(k, v)| (k.as_str(), v.as_str()))
+        self.0.iter().map(|(name, value)| (&**name, &**value))
+    }
+}
+
+impl IntoIterator for Headers {
+    type Item = (HeaderText, HeaderText);
+    type IntoIter = std::vec::IntoIter<Self::Item>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
     }
 }
 
@@ -280,7 +321,7 @@ impl Request {
         Ok(bytes.iter().take(limit).copied().collect())
     }
 
-    pub fn query_raw(&self, name: &str) -> Option<String> {
+    pub fn query_raw(&self, name: &str) -> Option<Cow<'_, str>> {
         self.raw_query
             .as_deref()?
             .split('&')
@@ -292,10 +333,18 @@ impl Request {
             .and_then(|value| decode(value, true))
     }
 
-    pub fn query_str(&self, name: &str) -> Option<String> {
-        self.query_raw(name)
-            .map(|value| value.trim().to_owned())
-            .filter(|v| !v.is_empty())
+    /// The value without the white space around it. `None` when nothing is left.
+    pub fn query_str(&self, name: &str) -> Option<Cow<'_, str>> {
+        let value = match self.query_raw(name)? {
+            Cow::Borrowed(value) => Cow::Borrowed(value.trim()),
+            Cow::Owned(value) => Cow::Owned(value.trim().to_owned()),
+        };
+        (!value.is_empty()).then_some(value)
+    }
+
+    /// [`Self::query_str`] for a caller that keeps the text.
+    pub fn query_owned(&self, name: &str) -> Option<String> {
+        self.query_str(name).map(Cow::into_owned)
     }
 
     pub fn query<T: FromStr>(&self, name: &str) -> Option<T> {
@@ -432,7 +481,11 @@ fn body_taken() -> ApiError {
     )
 }
 
-pub(crate) fn decode(value: &str, plus: bool) -> Option<String> {
+/// Percent-decode one part of a target. `None` for a bad escape.
+pub(crate) fn decode(value: &str, plus: bool) -> Option<Cow<'_, str>> {
+    if !value.contains(['%', '+']) {
+        return Some(Cow::Borrowed(value));
+    }
     let mut out = Vec::with_capacity(value.len());
     let mut bytes = value.bytes();
     while let Some(b) = bytes.next() {
@@ -446,7 +499,7 @@ pub(crate) fn decode(value: &str, plus: bool) -> Option<String> {
             _ => out.push(b),
         }
     }
-    Some(String::from_utf8_lossy(&out).into_owned())
+    Some(Cow::Owned(String::from_utf8_lossy(&out).into_owned()))
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -536,7 +589,7 @@ impl Response {
         }
     }
 
-    pub fn bytes(status: u16, media: &str, bytes: Vec<u8>) -> Self {
+    pub fn bytes(status: u16, media: impl Into<HeaderText>, bytes: Vec<u8>) -> Self {
         let mut response = Self::empty(status);
         response.headers.insert("content-type", media);
         response.body = Body::Bytes(bytes);
@@ -562,10 +615,14 @@ impl Response {
         status: u16,
         value: &(impl Serialize + ?Sized),
     ) -> Result<Self, ApiError> {
-        let bytes = serde_json::to_vec(value)
-            .map_err(|_| ApiError::new(500, "internal-error", "Cannot write the response."))?;
-        Ok(Self::bytes(status, "application/json", bytes))
+        Ok(Self::bytes(status, "application/json", to_json(value)?))
     }
+}
+
+/// The JSON text of an answer.
+pub(crate) fn to_json(value: &(impl Serialize + ?Sized)) -> Result<Vec<u8>, ApiError> {
+    serde_json::to_vec(value)
+        .map_err(|_| ApiError::new(500, "internal-error", "Cannot write the response."))
 }
 
 #[derive(Clone, Debug)]
@@ -573,7 +630,7 @@ pub struct ApiError {
     pub status: u16,
     kind: &'static str,
     message: String,
-    extras: Map<String, Value>,
+    extras: Vec<(&'static str, Value)>,
     close: bool,
 }
 
@@ -593,7 +650,7 @@ impl ApiError {
             status,
             kind,
             message,
-            extras: Map::new(),
+            extras: Vec::new(),
             close: false,
         }
     }
@@ -629,15 +686,24 @@ impl ApiError {
         self.extra("is_public", Value::Bool(true))
     }
 
-    pub fn extra(mut self, key: impl Into<String>, value: impl Serialize) -> Self {
+    pub fn extra(mut self, key: &'static str, value: impl Serialize) -> Self {
         let value = serde_json::to_value(value).unwrap_or_default();
-        self.extras.insert(key.into(), value);
+        match self.extras.iter_mut().find(|(held, _)| *held == key) {
+            Some((_, held)) => *held = value,
+            None => self.extras.push((key, value)),
+        }
         self
+    }
+
+    fn extra_value(&self, key: &str) -> Option<&Value> {
+        self.extras
+            .iter()
+            .find_map(|(held, value)| (*held == key).then_some(value))
     }
 
     /// The code of a JSON-RPC peer that refused the request.
     pub(crate) fn rpc_code(&self) -> Option<i64> {
-        self.extras.get("rpc_code").and_then(Value::as_i64)
+        self.extra_value("rpc_code").and_then(Value::as_i64)
     }
 
     pub fn closing(mut self) -> Self {
@@ -647,25 +713,59 @@ impl ApiError {
 
     /// The type, the message and the other data, as the envelope has them.
     pub fn fields(&self) -> Map<String, Value> {
-        let mut error = Map::from_iter([
-            ("type".to_owned(), Value::String(self.kind.to_owned())),
-            ("message".to_owned(), Value::String(self.message.clone())),
-        ]);
-        error.extend(self.extras.clone());
-        error
+        match serde_json::to_value(Fields(self)) {
+            Ok(Value::Object(fields)) => fields,
+            _ => Map::new(),
+        }
     }
 
     pub fn envelope(&self) -> Value {
-        let error = Value::Object(self.fields());
-        Value::Object(Map::from_iter([("error".to_owned(), error)]))
+        Value::Object(Map::from_iter([(
+            "error".to_owned(),
+            Value::Object(self.fields()),
+        )]))
     }
 
     #[inline(never)]
     pub fn response(&self) -> Response {
-        let mut response = Response::json(self.status, &self.envelope());
+        let mut response = Response::json(
+            self.status,
+            &Envelope {
+                error: Fields(self),
+            },
+        );
         if self.close {
             response.headers.insert("connection", "close");
         }
         response
+    }
+}
+
+/// The body of an answer that refuses a request.
+#[derive(Serialize)]
+struct Envelope<'a> {
+    error: Fields<'a>,
+}
+
+/// The type, the message and the extras of an error. An extra with one of the first two names
+/// takes its place.
+struct Fields<'a>(&'a ApiError);
+
+impl Serialize for Fields<'_> {
+    fn serialize<S: Serializer>(&self, out: S) -> Result<S::Ok, S::Error> {
+        let error = self.0;
+        let mut map = out.serialize_map(Some(error.extras.len().saturating_add(2)))?;
+        for (name, text) in [("type", error.kind), ("message", error.message.as_str())] {
+            match error.extra_value(name) {
+                Some(value) => map.serialize_entry(name, value)?,
+                None => map.serialize_entry(name, text)?,
+            }
+        }
+        for (name, value) in &error.extras {
+            if !matches!(*name, "type" | "message") {
+                map.serialize_entry(name, value)?;
+            }
+        }
+        map.end()
     }
 }

@@ -2,15 +2,15 @@ use super::*;
 use crate::{
     Body,
     ports::BoxFuture,
-    store::{ActivityPage, ActivityQuery, Store, StoreError, StoreResult},
+    store::{ActivityPage, ActivityQuery, Store, StoreResult},
 };
 use futures_core::Stream;
 use std::{
+    borrow::Cow,
     pin::Pin,
     sync::Arc,
     task::{Context, Poll},
 };
-use vis_contract::activity::Projection;
 
 mod text;
 
@@ -45,7 +45,7 @@ async fn load(
     p: Params<'_>,
     full: bool,
 ) -> Result<(String, String, ActivityPage), ApiError> {
-    let (sid, aid) = (path_id(p.clone(), "sid"), path_id(p, "aid"));
+    let (sid, aid) = (path_id(p, "sid"), path_id(p, "aid"));
     let loaded = if valid_uuid(&sid) && valid_uuid(&aid) {
         let after = if full {
             0
@@ -57,7 +57,7 @@ async fn load(
         } else {
             integer(req, "limit")?.unwrap_or(ROW_LIMIT as i64)
         };
-        let search = if full { None } else { req.query_raw("q") };
+        let search = if full { None } else { req.query_raw("q") }.map(Cow::into_owned);
         if after < 0
             || !(1..=ROW_LIMIT as i64).contains(&limit)
             || search
@@ -90,10 +90,6 @@ async fn load(
     Ok((sid.to_ascii_lowercase(), aid.to_ascii_lowercase(), page))
 }
 
-fn rows(page: &ActivityPage) -> StoreResult<Projection> {
-    Projection::deserialize(&page.projection).map_err(|_| StoreError::Failed)
-}
-
 pub(super) fn page<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move { answer(200, load(g, req, p, false).await?.2.projection) })
 }
@@ -105,7 +101,7 @@ pub(super) fn export<'a>(
 ) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let (sid, aid, page) = load(g, req, p, true).await?;
-        let first = text::chunk(&rows(&page)?, true);
+        let first = text::chunk(&page.projection, true);
         let mut response = Response::empty(200);
         response
             .headers
@@ -177,10 +173,9 @@ impl Stream for Export {
             && page.revision == self.revision
             && page.after == after
             && page.next_after.is_none_or(|next| next > after)
-            && let Ok(rows) = rows(&page)
         {
             self.next = page.next_after;
-            return Poll::Ready(Some(text::chunk(&rows, false)));
+            return Poll::Ready(Some(text::chunk(&page.projection, false)));
         }
         Poll::Ready(Some(INCOMPLETE.to_vec()))
     }

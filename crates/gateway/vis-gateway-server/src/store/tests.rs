@@ -1238,9 +1238,8 @@ async fn m1_schema_answers_and_store_writes() {
     assert_eq!(listed["space_sessions"][0]["id"], sid);
     let response = g.handle(request("GET", &projects, Value::Null)).await;
     let mut revalidate = request("GET", &projects, Value::Null);
-    revalidate
-        .headers
-        .insert("if-none-match", response.headers.get("etag").unwrap());
+    let etag = response.headers.get("etag").unwrap().to_owned();
+    revalidate.headers.insert("if-none-match", etag);
     assert_eq!(g.handle(revalidate).await.status, 304);
     let group_path = format!("/v1/spaces/{gid}");
     let absent = call(
@@ -1399,7 +1398,7 @@ async fn session_create_rejects_bad_manifests_before_writing_and_attaches_valid_
             "/v1/sessions",
             json!({"client_extensions":manifest}),
         );
-        req.headers.insert("x-vis-client-id", client);
+        req.headers.insert("x-vis-client-id", client.to_owned());
         g.handle(req)
     };
     let valid = json!({"extensions":[{"name":"fixture","description":"Fixture extension.","alias":"fixture",
@@ -2679,7 +2678,7 @@ async fn input_receipt_stays_private_and_never_reaches_durable_rows() {
     let b = b["client_id"].as_str().unwrap();
     let owned = |method: &str, path: &str, lease: &str, body| {
         let mut req = request(method, path, body);
-        req.headers.insert("x-vis-client-id", lease);
+        req.headers.insert("x-vis-client-id", lease.to_owned());
         g.handle(req)
     };
     let root = format!("/v1/sessions/{sid}/views/input");
@@ -3148,7 +3147,7 @@ async fn sdk_input_secret_is_returned_only_by_its_handle() {
         let mut req = request(method, path, value);
         req.headers.insert("authorization", "Bearer input-test");
         if !client.is_empty() {
-            req.headers.insert("x-vis-client-id", client);
+            req.headers.insert("x-vis-client-id", client.to_owned());
         }
         let answer = g.handle(req).await;
         let Body::Bytes(bytes) = answer.body else {

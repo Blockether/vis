@@ -1,6 +1,7 @@
 use super::*;
 use crate::{
-    coding::compressed_media_type, routes::tickets, services::FileContent, store::ArtifactBytes,
+    HeaderText, coding::compressed_media_type, routes::tickets, services::FileContent,
+    store::ArtifactBytes,
 };
 use serde::Serialize;
 use vis_contract::agents::{AgentNote, AgentNoteWrite};
@@ -72,8 +73,8 @@ pub(super) fn iteration_link<'a>(
     p: Params<'a>,
 ) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let sid = path_id(p.clone(), "sid").to_ascii_lowercase();
-        let iid = path_id(p.clone(), "iid");
+        let sid = path_id(p, "sid").to_ascii_lowercase();
+        let iid = path_id(p, "iid");
         let idx = path_id(p, "idx").parse::<i64>().ok();
         if !valid_uuid(&sid) {
             return Err(not_found("session", &sid));
@@ -148,12 +149,12 @@ pub(super) fn turn_link<'a>(
     p: Params<'a>,
 ) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let raw_sid = path_id(p.clone(), "sid");
+        let raw_sid = path_id(p, "sid");
         if !valid_uuid(&raw_sid) {
             return Err(not_found("session", &raw_sid));
         }
         let sid = raw_sid.to_ascii_lowercase();
-        let tid = path_id(p.clone(), "tid").to_ascii_lowercase();
+        let tid = path_id(p, "tid").to_ascii_lowercase();
         let aid = path_id(p, "aid");
         if !valid_uuid(&tid)
             || g.services()
@@ -178,8 +179,8 @@ pub(super) fn iteration<'a>(
     p: Params<'a>,
 ) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let sid = path_id(p.clone(), "sid");
-        let iid = path_id(p.clone(), "iid");
+        let sid = path_id(p, "sid");
+        let iid = path_id(p, "iid");
         let idx = path_id(p, "idx").parse::<i64>().ok();
         let index = idx.and_then(|n| u32::try_from(n).ok());
         let ticket = tickets::presented(req);
@@ -242,7 +243,7 @@ pub(super) fn turn_list<'a>(
     p: Params<'a>,
 ) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let sid = path_id(p.clone(), "sid");
+        let sid = path_id(p, "sid");
         let tid = path_id(p, "tid");
         if !valid_uuid(&sid) {
             return Err(not_found("session", &sid));
@@ -254,7 +255,7 @@ pub(super) fn turn_list<'a>(
             .turn_attachments(
                 sid.to_ascii_lowercase(),
                 tid,
-                req.query_str("id"),
+                req.query_owned("id"),
                 descriptors,
             )
             .await?;
@@ -273,8 +274,8 @@ pub(super) fn turn_bytes<'a>(
     p: Params<'a>,
 ) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let sid = path_id(p.clone(), "sid");
-        let tid = path_id(p.clone(), "tid").to_ascii_lowercase();
+        let sid = path_id(p, "sid");
+        let tid = path_id(p, "tid").to_ascii_lowercase();
         let aid = path_id(p, "aid");
         if tickets::presented(req) {
             if !valid_uuid(&sid) || !valid_uuid(&tid) {
@@ -378,13 +379,13 @@ pub(super) fn visualization<'a>(
     p: Params<'a>,
 ) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let raw_sid = path_id(p.clone(), "sid");
+        let raw_sid = path_id(p, "sid");
         let id = sessions::lookup(g, &raw_sid)
             .await?
             .ok_or_else(|| not_found("session", &raw_sid))?
             .session
             .id;
-        let iid = path_id(p.clone(), "iid");
+        let iid = path_id(p, "iid");
         let idx = path_id(p, "idx").parse::<i64>().ok();
         let store = &g.services().store;
         let index = idx.and_then(|n| u32::try_from(n).ok());
@@ -416,13 +417,13 @@ pub(super) fn agent_note<'a>(
     p: Params<'a>,
 ) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let raw_sid = path_id(p.clone(), "sid");
+        let raw_sid = path_id(p, "sid");
         let id = sessions::lookup(g, &raw_sid)
             .await?
             .ok_or_else(|| not_found("session", &raw_sid))?
             .session
             .id;
-        let iid = path_id(p.clone(), "iid");
+        let iid = path_id(p, "iid");
         let idx = path_id(p, "idx").parse::<i64>().ok();
         let store = &g.services().store;
         let index = idx.and_then(|n| u32::try_from(n).ok());
@@ -459,11 +460,11 @@ fn send(req: &Request, artifact: ArtifactBytes) -> Response {
     let media = if artifact.media_type.trim().is_empty()
         || artifact.media_type.bytes().any(|b| !(32..127).contains(&b))
     {
-        "application/octet-stream"
+        HeaderText::Borrowed("application/octet-stream")
     } else {
-        &artifact.media_type
+        artifact.media_type.into()
     };
-    let ranges = !compressed_media_type(media);
+    let ranges = !compressed_media_type(&media);
     let len = artifact.bytes.len();
     let wanted = ranges
         .then(|| req.headers.get("range"))
@@ -516,6 +517,8 @@ fn send(req: &Request, artifact: ArtifactBytes) -> Response {
 
 #[test]
 fn accepts_bounded_visualization_selections() {
+    use serde_json::json;
+
     let mut pick = json!({"variant":1,"path":"button#play","label":"Play","comment":"Use green"});
     assert!(valid_edit(&pick));
     assert!(valid_visualization_edits(&vec![pick.clone(); 31]));

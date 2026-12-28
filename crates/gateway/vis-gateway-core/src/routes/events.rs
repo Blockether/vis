@@ -22,7 +22,7 @@ use std::{
 use vis_codec::sse;
 use vis_contract::{
     event::{Notification, Payload},
-    foreign,
+    foreign, routes,
     view::{ViewEvent, ViewEvents},
 };
 use vis_events::{JobKind, Sleep, Sse, StreamClock, StreamOptions, session_id, since_cursor};
@@ -40,9 +40,6 @@ pub(crate) const ROUTES: &[(Method, &str, Handler)] = &[
     (Method::Post, "/v1/notifications", signals::notify),
     (Method::Get, "/v1/sessions/:sid/events-since", events_since),
     (Method::Post, "/v1/events", sdk),
-];
-
-pub(crate) const PRODUCER_HANDLERS: &[(Method, &str, Handler)] = &[
     (
         Method::Get,
         "/v1/sessions/:sid/views/live/:view-id/events",
@@ -52,13 +49,6 @@ pub(crate) const PRODUCER_HANDLERS: &[(Method, &str, Handler)] = &[
     (Method::Get, "/v1/voice/jobs/:job-id/events", voice_job),
     (Method::Get, "/v1/speech/jobs/:job-id/events", speech_job),
 ];
-
-pub(crate) fn producer_handler(route: &vis_contract::Route) -> Option<Handler> {
-    PRODUCER_HANDLERS
-        .iter()
-        .find(|(method, path, _)| *method == route.method && *path == route.path)
-        .map(|(_, _, handler)| *handler)
-}
 
 pub type ByteStream = Pin<Box<dyn Stream<Item = Vec<u8>> + Send>>;
 pub type ValueStream = Pin<Box<dyn Stream<Item = Value> + Send>>;
@@ -145,7 +135,7 @@ impl StreamClock for EventClock {
     }
 }
 
-fn raw_query(request: &Request, name: &str) -> Option<String> {
+fn raw_query<'a>(request: &'a Request, name: &str) -> Option<Cow<'a, str>> {
     request
         .raw_query
         .as_deref()?
@@ -163,7 +153,7 @@ fn raw_cursor(request: &Request) -> Option<(String, i64)> {
     let target = request.query_str("sids")?;
     let (sid, after) = target
         .split_once(':')
-        .map_or((target.as_str(), None), |(sid, after)| (sid, Some(after)));
+        .map_or((&*target, None), |(sid, after)| (sid, Some(after)));
     if sid.len() != 36 || !sid.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
         return None;
     }
@@ -299,7 +289,10 @@ impl ExtensionSession<'_> {
         let mut req = Request::new("GET", path);
         req.admission = Some(crate::Admission::ExtensionRead);
         let result = self
-            .while_current(self.gateway.route(&req, Some(Method::Get)))
+            .while_current(
+                self.gateway
+                    .route(&req, Some(Method::Get), routes::find(&req.path)),
+            )
             .await?;
         self.check()?;
         result
@@ -379,7 +372,7 @@ pub fn events<'a>(
         if let Some(pattern) = raw_query(request, "topic") {
             let topic = match gw.services().events.sources() {
                 Some(source) => source.topic(request).await?,
-                None => signals::stream(gw, request, pattern).await?,
+                None => signals::stream(gw, request, pattern.into_owned()).await?,
             };
             let stream = IdleStream::new(
                 topic,

@@ -450,7 +450,7 @@ fn vault_needs_a_live_named_lease_and_refuses_caching() {
         .to_owned();
     let named = |method, path| {
         let mut req = request(method, path, json!({}));
-        req.headers.insert("x-vis-client-id", &lease);
+        req.headers.insert("x-vis-client-id", lease.clone());
         req
     };
     let res = ready(g.handle(named("POST", path)));

@@ -156,7 +156,7 @@ pub(super) fn html<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFutu
             }
         }
         export.descendants = Some(descendants);
-        let html = fill(&template, &json!(export), &chunks.markup)?;
+        let html = fill(&template, &export, &chunks.markup)?;
         Ok(Response::bytes(
             200,
             "text/html; charset=utf-8",
@@ -258,7 +258,7 @@ struct TurnFile {
 fn turn_page(mut turn: TranscriptTurn, chunks: &mut Chunks) -> TurnPage {
     let steps = std::mem::take(&mut turn.steps);
     let steps_chunk = (!steps.is_empty()).then(|| {
-        let steps = canonical_json_str(&json!(steps));
+        let steps = canonical_json_str(&steps);
         let packed = miniz_oxide::deflate::compress_to_vec(steps.as_bytes(), 6);
         chunks.push(base64_encode(&packed))
     });
@@ -280,7 +280,7 @@ fn turn_page(mut turn: TranscriptTurn, chunks: &mut Chunks) -> TurnPage {
     }
 }
 
-fn fill(template: &str, data: &Value, chunks: &str) -> Result<String, ApiError> {
+fn fill(template: &str, data: &impl Serialize, chunks: &str) -> Result<String, ApiError> {
     let bad = || {
         ApiError::new(
             500,
@@ -353,6 +353,7 @@ use markdown::markdown;
 mod tests {
     use super::*;
     use crate::store::empty_turn;
+    use serde_json::json;
     use vis_contract::{
         ids::{BlockId, StepId},
         steps::StepStatus,

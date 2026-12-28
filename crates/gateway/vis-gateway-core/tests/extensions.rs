@@ -145,7 +145,7 @@ fn call(g: &Gateway, method: &str, path: &str, lease: &str, body: Value, status:
     r.headers.insert("x-vis-protocol", "26");
     r.headers.insert("authorization", "Bearer test-token");
     if !lease.is_empty() {
-        r.headers.insert("x-vis-client-id", lease);
+        r.headers.insert("x-vis-client-id", lease.to_owned());
     }
     let reply = ready(g.handle(r));
     let Body::Bytes(bytes) = reply.body else {

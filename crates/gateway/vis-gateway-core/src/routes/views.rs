@@ -131,11 +131,11 @@ fn caller(gw: &Gateway, req: &Request) -> Result<Owner, ApiError> {
         .ok_or_else(no_caller)
 }
 
-fn scope(p: &Params<'_>) -> Result<Option<String>, ApiError> {
+fn scope(p: Params<'_>) -> Result<Option<String>, ApiError> {
     if p.get("sid").is_none() {
         return Ok(None);
     }
-    let raw = path_id(p.clone(), "sid");
+    let raw = path_id(p, "sid");
     if valid_uuid(&raw) {
         Ok(Some(raw.to_ascii_lowercase()))
     } else {
@@ -143,7 +143,7 @@ fn scope(p: &Params<'_>) -> Result<Option<String>, ApiError> {
     }
 }
 
-async fn sdk_scope(gw: &Gateway, p: &Params<'_>) -> Result<Option<String>, ApiError> {
+async fn sdk_scope(gw: &Gateway, p: Params<'_>) -> Result<Option<String>, ApiError> {
     let sid = scope(p).map_err(|_| sdk_session_not_found())?;
     if let Some(sid) = &sid
         && gw
@@ -164,10 +164,10 @@ pub(super) async fn owned_reader(
     p: Params<'_>,
 ) -> Result<Arc<dyn ViewReader>, ApiError> {
     let owner = caller(gw, req)?;
-    let sid = sdk_scope(gw, &p).await?;
+    let sid = sdk_scope(gw, p).await?;
     let entry = gw
         .views()
-        .load(gw, sid.as_deref(), &path_id(p.clone(), "view-id"))
+        .load(gw, sid.as_deref(), &path_id(p, "view-id"))
         .await?
         .filter(|e| e.is_owned(&owner))
         .ok_or_else(unknown_owner)?;
@@ -188,7 +188,7 @@ pub(super) fn list<'a>(
     p: Params<'a>,
 ) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let sid = scope(&p)?;
+        let sid = scope(p)?;
         Ok(Response::json(
             200,
             &live_list(gw, req, sid.as_deref()).await?,
@@ -224,8 +224,8 @@ pub(super) fn live_filters(
 }
 
 async fn readable(gw: &Gateway, p: Params<'_>, action: bool) -> Result<EntryRef, ApiError> {
-    let sid = scope(&p)?;
-    let id = path_id(p.clone(), "view-id");
+    let sid = scope(p)?;
+    let id = path_id(p, "view-id");
     if !(valid_uuid(&id) || (action && sid.is_some())) {
         return Err(unknown_view(&id));
     }
@@ -273,8 +273,8 @@ pub(super) fn action<'a>(
     p: Params<'a>,
 ) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let id = path_id(p.clone(), "view-id");
-        let form = scope(&p)?.and_then(|sid| gw.views().open_form_of(&sid, &id));
+        let id = path_id(p, "view-id");
+        let form = scope(p)?.and_then(|sid| gw.views().open_form_of(&sid, &id));
         if let Some(form) = form {
             let body = req.body_json().await?;
             return answer(200, gw.views().answer_form(gw, &form, body).await?);
@@ -287,8 +287,8 @@ pub(super) fn action<'a>(
 
 fn log<'a>(gw: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let sid = scope(&p)?;
-        let id = path_id(p.clone(), "view-id");
+        let sid = scope(p)?;
+        let id = path_id(p, "view-id");
         if !valid_uuid(&id) {
             return Err(unknown_view(&id));
         }
@@ -336,7 +336,7 @@ fn open_input<'a>(gw: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture
         if !is_known || !opening.is_strict() {
             return Err(bad(ARGUMENTS));
         }
-        let sid = sdk_scope(gw, &p).await?.ok_or_else(sdk_session_not_found)?;
+        let sid = sdk_scope(gw, p).await?.ok_or_else(sdk_session_not_found)?;
         let form = gw.views().open_form(gw, &sid, owner, opening, None).await?;
         answer(
             201,
@@ -349,9 +349,9 @@ fn open_input<'a>(gw: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture
 
 async fn owned_form(gw: &Gateway, req: &Request, p: Params<'_>) -> Result<Arc<Form>, ApiError> {
     let owner = caller(gw, req)?;
-    let sid = sdk_scope(gw, &p).await?.ok_or_else(sdk_session_not_found)?;
+    let sid = sdk_scope(gw, p).await?.ok_or_else(sdk_session_not_found)?;
     gw.views()
-        .owned_form(&sid, &path_id(p.clone(), "view-id"), &owner)
+        .owned_form(&sid, &path_id(p, "view-id"), &owner)
         .ok_or_else(unknown_owner)
 }
 
@@ -415,7 +415,7 @@ enum Op {
 
 impl Op {
     /// The command in an SDK request. `None` opens a view.
-    async fn read(self, req: &Request, p: &Params<'_>) -> Result<Option<Command>, ApiError> {
+    async fn read(self, req: &Request, p: Params<'_>) -> Result<Option<Command>, ApiError> {
         let body = req.body_json();
         Ok(Some(match self {
             Self::Open => return Ok(None),
@@ -461,7 +461,7 @@ impl Op {
             Self::Unwatch | Self::WatchResult => {
                 let is_cancelled = self == Self::Unwatch;
                 Command::WatchResult {
-                    id: path_id(p.clone(), "watch-id"),
+                    id: path_id(p, "watch-id"),
                     wait_ms: if is_cancelled { 0 } else { wait_ms(req)? },
                     is_cancelled,
                 }
@@ -482,12 +482,12 @@ async fn producer(
     op: Op,
 ) -> Result<Response, ApiError> {
     let owner = caller(gw, req)?;
-    let command = op.read(req, &p).await;
+    let command = op.read(req, p).await;
     let Some(command) = command.map_err(ApiError::sdk_view_refusal)? else {
         let body = req.body_json().await?;
-        return open_sdk(gw, owner, &p, body).await;
+        return open_sdk(gw, owner, p, body).await;
     };
-    let sid = sdk_scope(gw, &p).await?;
+    let sid = sdk_scope(gw, p).await?;
     let entry = gw
         .views()
         .load(gw, sid.as_deref(), &path_id(p, "view-id"))
@@ -504,7 +504,7 @@ async fn producer(
 async fn open_sdk(
     gw: &Gateway,
     owner: Owner,
-    p: &Params<'_>,
+    p: Params<'_>,
     body: Value,
 ) -> Result<Response, ApiError> {
     let opening = Opening::read(body).filter(Opening::is_strict);
@@ -576,7 +576,7 @@ pub(super) fn app_door<'a>(
     }
     Box::pin(async move {
         let body = req.body_json().await?;
-        let sid = scope(&p)?;
+        let sid = scope(p)?;
         if let Some(id) = &sid
             && gw.services().store.session_get(id.clone()).await?.is_none()
         {
@@ -584,7 +584,7 @@ pub(super) fn app_door<'a>(
         }
         let has_envelope = body.get("envelope").is_some();
         if sid.is_none() && !has_envelope {
-            return open_sdk(gw, caller(gw, req)?, &p, body).await;
+            return open_sdk(gw, caller(gw, req)?, p, body).await;
         }
         if sid.is_none() && req.is_owned_stdio() {
             return Err(public(

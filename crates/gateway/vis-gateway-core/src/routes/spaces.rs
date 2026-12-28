@@ -69,13 +69,13 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
     Box::pin(async move {
         let payload = page(
             g,
-            req.query_str("owner"),
+            req.query_owned("owner"),
             archived(req)?,
             req.query_str("limit").and_then(|s| s.parse().ok()),
             req.query_str("offset").and_then(|s| s.parse().ok()),
         )
         .await?;
-        validated(req, &payload, &payload)
+        validated(req, &payload)
     })
 }
 

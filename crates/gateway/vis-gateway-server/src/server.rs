@@ -16,6 +16,7 @@ use hyper::{
 use hyper_util::rt::TokioIo;
 use serde_json::Value;
 use std::{
+    borrow::Cow,
     collections::HashMap,
     convert::Infallible,
     future::pending,
@@ -1279,14 +1280,11 @@ fn copy_headers(from: &hyper::HeaderMap, request: &mut Request) {
         let Ok(value) = value.to_str() else {
             continue;
         };
-        if name == "accept-encoding"
-            && let Some(previous) = request.headers.get(name.as_str())
-        {
-            let both = format!("{previous}, {value}");
-            request.headers.insert(name.as_str(), both);
-        } else {
-            request.headers.insert(name.as_str(), value);
-        }
+        let previous = request.headers.get(name.as_str());
+        let value = previous
+            .filter(|_| name == "accept-encoding")
+            .map_or_else(|| value.to_owned(), |known| format!("{known}, {value}"));
+        request.headers.insert(name.as_str().to_owned(), value);
     }
 }
 
@@ -1476,7 +1474,7 @@ async fn answer(
         response.headers.insert("upgrade", "websocket");
         response
             .headers
-            .insert("sec-websocket-accept", &upgrade.accept);
+            .insert("sec-websocket-accept", upgrade.accept.clone());
         voice.attach(upgrade, gateway);
         return Ok(into_http(response));
     }
@@ -1487,7 +1485,7 @@ fn into_http(response: Response) -> HttpResponse<WireBody> {
     let mut out = HttpResponse::new(WireBody(response.body));
     *out.status_mut() = hyper::StatusCode::from_u16(response.status)
         .unwrap_or(hyper::StatusCode::INTERNAL_SERVER_ERROR);
-    for (name, value) in response.headers.iter() {
+    for (name, value) in response.headers {
         if name == "vary" {
             // Jetty sends each selector as a separate field.
             for field in value.split(',').map(str::trim) {
@@ -1497,9 +1495,14 @@ fn into_http(response: Response) -> HttpResponse<WireBody> {
             }
             continue;
         }
+        // The value moves into the answer: no copy of static or owned text.
+        let value = match value {
+            Cow::Borrowed(value) => Bytes::from_static(value.as_bytes()),
+            Cow::Owned(value) => Bytes::from(value),
+        };
         if let (Ok(name), Ok(value)) = (
-            hyper::header::HeaderName::try_from(name),
-            hyper::header::HeaderValue::try_from(value),
+            hyper::header::HeaderName::try_from(&*name),
+            hyper::header::HeaderValue::from_maybe_shared(value),
         ) {
             out.headers_mut().insert(name, value);
         }

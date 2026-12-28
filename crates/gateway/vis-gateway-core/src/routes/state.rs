@@ -78,7 +78,7 @@ async fn run(g: &Gateway, r: &Request, p: Params<'_>, op: Op) -> Result<Response
         .get("x-vis-client-id")
         .and_then(|id| g.leases.lock().owner(id, g.ports().clock.monotonic_ms()))
         .ok_or_else(|| denied("A live named SDK client lease is required"))?;
-    let owner = super::common::path_id(p.clone(), "owner");
+    let owner = super::common::path_id(p, "owner");
     let key = super::common::path_id(p, "key");
     let invalid = || {
         let message = "Check the SDK request arguments.";

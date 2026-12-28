@@ -172,15 +172,8 @@ pub(crate) fn request_accepts_gzip(request: &Request) -> bool {
 }
 
 pub(crate) fn compressed_media_type(media: &str) -> bool {
-    MEDIA.contains(
-        &media
-            .split(';')
-            .next()
-            .unwrap_or_default()
-            .trim()
-            .to_ascii_lowercase()
-            .as_str(),
-    )
+    let kind = media.split(';').next().unwrap_or_default().trim();
+    MEDIA.iter().any(|known| known.eq_ignore_ascii_case(kind))
 }
 
 /// Compress a text answer for a client that takes gzip.
@@ -234,7 +227,7 @@ mod tests {
         )
     }
 
-    fn register(gateway: &Gateway, encoding: &str, data: Vec<u8>) -> Response {
+    fn register(gateway: &Gateway, encoding: &'static str, data: Vec<u8>) -> Response {
         let mut request = Request::new("POST", "/v1/clients").with_body(data);
         request.headers.insert("content-encoding", encoding);
         request

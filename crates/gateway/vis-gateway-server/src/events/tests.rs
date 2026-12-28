@@ -246,7 +246,7 @@ async fn sdk_notices_wait_for_a_live_stream_and_never_replay() {
             }))
             .unwrap(),
         );
-        r.headers.insert("x-vis-client-id", lease);
+        r.headers.insert("x-vis-client-id", lease.to_owned());
         assert_eq!(g.handle(r).await.status, 200);
     }
     let path = format!("/v1/events?sids={sid}&replay=full");
@@ -254,7 +254,7 @@ async fn sdk_notices_wait_for_a_live_stream_and_never_replay() {
         let mut r = Request::new("GET", &path);
         r.headers
             .insert("x-vis-protocol", crate::client::PROTOCOL.to_string());
-        r.headers.insert("x-vis-client-id", lease);
+        r.headers.insert("x-vis-client-id", lease.to_owned());
         g.handle(r)
     };
     let Body::Stream(mut stream) = open().await.body else {

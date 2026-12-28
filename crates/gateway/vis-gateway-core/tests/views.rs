@@ -186,7 +186,7 @@ fn request(method: &str, path: &str, lease: &str, body: Value) -> Request {
     req.headers.insert("x-vis-protocol", "26");
     req.headers.insert("authorization", "Bearer test-token");
     if !lease.is_empty() {
-        req.headers.insert("x-vis-client-id", lease);
+        req.headers.insert("x-vis-client-id", lease.to_owned());
     }
     req
 }

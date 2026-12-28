@@ -6,7 +6,10 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, BTreeSet},
+};
 use vis_config::{
     Config, ConfigError, ConfigSources, Tier,
     settings::{
@@ -264,14 +267,16 @@ pub(super) fn request_target<'a>(
 ) -> ApiFuture<'a, Target> {
     Box::pin(async move {
         let place = Place::read(body);
-        let scope = place.scope.or_else(|| req.query_raw("scope"));
+        let scope = place
+            .scope
+            .or_else(|| req.query_raw("scope").map(Cow::into_owned));
         let scope = scope.map_or(Some(SettingScope::Global), |scope| {
             SettingScope::from_wire(&scope).filter(|scope| settings::SCOPES.contains(scope))
         });
         let scope = scope
             .ok_or_else(|| setting_error(400, "invalid-scope", "Unknown settings scope", None))?;
         let id = place.target_id.as_str().map(str::to_owned);
-        let id = id.or_else(|| req.query_str("target_id"));
+        let id = id.or_else(|| req.query_owned("target_id"));
         resolve_target(g, scope, id.as_deref(), Some(req)).await
     })
 }
@@ -1476,7 +1481,7 @@ fn batch<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, R
         let form = Batch::deserialize(&body)
             .map_err(|_| failure(400, "Supply a valid settings batch", None))?;
         let context_id = form.context_session_id;
-        let context_id = context_id.or_else(|| req.query_str("context_session_id"));
+        let context_id = context_id.or_else(|| req.query_owned("context_session_id"));
         let context = context(g, context_id.as_deref(), true).await?;
         let r = Resolved::read(g, request_target(g, req, &body).await?).await?;
         let mut ids = BTreeSet::new();
@@ -1495,7 +1500,9 @@ fn batch<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, R
             edits.extend(prepare(g, &r, edit, true).await?);
         }
         let (after, errors) = write(g, r, &edits, true).await?;
-        let channel = form.channel.or_else(|| req.query_raw("channel"));
+        let channel = form
+            .channel
+            .or_else(|| req.query_raw("channel").map(Cow::into_owned));
         answer(
             200,
             after.catalog(channel.as_deref(), context.as_ref(), &errors),

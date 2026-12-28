@@ -2,6 +2,7 @@ use crate::{
     Request, Response,
     contract_data::{MIN_CLIENT, PROTOCOL},
 };
+use std::cmp::Ordering;
 use vis_contract::gateway::{
     IncompatibleProtocol, ProtocolCompatibility, ProtocolInfo, ProtocolMismatch,
     ProtocolMismatchType, ProtocolSide, ProtocolVerdict,
@@ -19,22 +20,37 @@ pub struct Verdict<'a> {
     pub client_name: &'a str,
 }
 
-fn version_parts(value: Option<&str>) -> Option<Vec<u64>> {
+/// The numbers of a release version, for example `1.2.0-rc.1`: 1, 2 and 0.
+fn version_parts(value: Option<&str>) -> Option<impl Iterator<Item = u64> + '_> {
     let head = value?.trim().split(['-', '+']).next()?;
-    head.trim_end_matches('.')
-        .split('.')
-        .map(|s| {
-            (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
-                .then(|| s.parse::<i64>().ok().map(|n| n as u64))
-                .flatten()
+    let parts = || {
+        head.trim_end_matches('.').split('.').map(|part| {
+            let is_number = !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+            let number = part.parse::<i64>().ok().filter(|_| is_number)?;
+            u64::try_from(number).ok()
         })
-        .collect::<Option<Vec<_>>>()
-        .map(|mut parts| {
-            while parts.last() == Some(&0) {
-                parts.pop();
-            }
-            parts
-        })
+    };
+    // Each part must be a number, not only those that decide.
+    parts()
+        .all(|part| part.is_some())
+        .then(|| parts().flatten())
+}
+
+/// A missing part counts as 0.
+fn compare_versions(
+    mut left: impl Iterator<Item = u64>,
+    mut right: impl Iterator<Item = u64>,
+) -> Ordering {
+    loop {
+        let (a, b) = (left.next(), right.next());
+        if a.is_none() && b.is_none() {
+            return Ordering::Equal;
+        }
+        let order = a.unwrap_or_default().cmp(&b.unwrap_or_default());
+        if order.is_ne() {
+            return order;
+        }
+    }
 }
 
 impl<'a> Verdict<'a> {
@@ -56,14 +72,13 @@ impl<'a> Verdict<'a> {
         };
         let behind = version_parts(version)
             .zip(version_parts(client_version))
-            .and_then(|(g, c)| {
-                use std::cmp::Ordering::*;
-                match g.cmp(&c) {
-                    Greater => Some(ProtocolSide::Client),
-                    Less => Some(ProtocolSide::Gateway),
-                    Equal => None,
-                }
-            });
+            .and_then(
+                |(gateway, client)| match compare_versions(gateway, client) {
+                    Ordering::Greater => Some(ProtocolSide::Client),
+                    Ordering::Less => Some(ProtocolSide::Gateway),
+                    Ordering::Equal => None,
+                },
+            );
         Self {
             reason,
             upgrade,

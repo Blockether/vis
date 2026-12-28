@@ -2,7 +2,7 @@
 
 use crate::{
     ApiError, Gateway,
-    council::{self, Message, Ping, Purpose},
+    council::{self, Message, Ping, Purpose, ReadKind},
     services::{ApiFuture, RouteRow},
     signal::Signal,
     store::{ModelPin, SessionFacts},
@@ -1030,7 +1030,7 @@ struct Routing<'a> {
 }
 
 /// One entry of a priority list.
-#[derive(Clone, Default, Deserialize)]
+#[derive(Default, Deserialize)]
 #[serde(default)]
 struct Entry {
     #[serde(deserialize_with = "foreign::filled")]
@@ -1042,44 +1042,57 @@ struct Entry {
     account: Option<String>,
 }
 
-impl Routing<'_> {
-    fn is_custom(&self) -> bool {
-        self.mode == "custom"
-    }
+/// The models that a routing setting names, in order.
+#[derive(Debug)]
+pub(crate) struct Priority {
+    models: Cow<'static, [ModelPref]>,
+    is_custom: bool,
+    /// False also for a list whose entries name no model.
+    is_empty: bool,
 }
 
-fn priority_list(setting: &Value) -> Vec<Entry> {
-    static PRESETS: LazyLock<BTreeMap<String, Vec<Entry>>> = LazyLock::new(|| {
-        serde_json::from_slice(&vis_codec::compression::embedded(include_bytes!(
-            "model-presets.gen.json.zst"
-        )))
-        .unwrap_or_default()
-    });
-    let routing: Routing<'_> = foreign::view(setting);
-    let is_custom = routing.is_custom();
-    if let Some(custom) = routing.custom.filter(|_| is_custom) {
-        return custom;
+impl Priority {
+    pub(crate) fn of(setting: &Value) -> Self {
+        static PRESETS: LazyLock<BTreeMap<String, Vec<ModelPref>>> = LazyLock::new(|| {
+            serde_json::from_slice(&vis_codec::compression::embedded(include_bytes!(
+                "model-presets.gen.json.zst"
+            )))
+            .unwrap_or_default()
+        });
+        let routing: Routing<'_> = foreign::view(setting);
+        let is_custom = routing.mode == "custom";
+        if let Some(custom) = routing.custom.filter(|_| is_custom) {
+            let is_empty = custom.is_empty();
+            let named = |entry: Entry| {
+                Some(ModelPref {
+                    provider: entry.provider?,
+                    model: entry.model?,
+                    account: entry.account,
+                })
+            };
+            return Self {
+                models: custom.into_iter().filter_map(named).collect(),
+                is_custom,
+                is_empty,
+            };
+        }
+        let preset = routing.preset.as_deref().unwrap_or("balanced");
+        let models = PRESETS.get(preset).map_or(&[][..], Vec::as_slice);
+        Self {
+            models: Cow::Borrowed(models),
+            is_custom,
+            is_empty: models.is_empty(),
+        }
     }
-    let preset = routing.preset.as_deref().unwrap_or("balanced");
-    PRESETS.get(preset).cloned().unwrap_or_default()
-}
 
-/// The entries of a routing setting that name a model, in order.
-pub(crate) fn listed_models(setting: &Value) -> Vec<ModelPref> {
-    let list = priority_list(setting).into_iter();
-    list.filter_map(|entry| {
-        Some(ModelPref {
-            provider: entry.provider?,
-            model: entry.model?,
-            account: entry.account,
-        })
-    })
-    .collect()
+    pub(crate) fn models(&self) -> &[ModelPref] {
+        &self.models
+    }
 }
 
 /// Resolve against one project catalog and its cached limits, never a request per model.
 fn ordered_routes(
-    setting: &Value,
+    wanted: &[ModelPref],
     rows: &[RouteRow],
     ready: impl Fn(&str, Option<&str>) -> bool,
 ) -> Vec<ModelPref> {
@@ -1087,7 +1100,7 @@ fn ordered_routes(
     let mut live = Vec::new();
     // A list names one provider for many models.
     let mut checked = BTreeMap::new();
-    for entry in listed_models(setting) {
+    for entry in wanted {
         let Some(row) = rows.iter().find(|row| row.provider == entry.provider) else {
             continue;
         };
@@ -1096,16 +1109,17 @@ fn ordered_routes(
         if !is_usable || !row.models.contains(&entry.model) {
             continue;
         }
-        let ready = || ready(&entry.provider, entry.account.as_deref());
+        let account = (entry.provider.as_str(), entry.account.as_deref());
         if *checked
-            .entry((entry.provider.clone(), entry.account.clone()))
-            .or_insert_with(ready)
+            .entry(account)
+            .or_insert_with(|| ready(account.0, account.1))
         {
-            live.push(entry.clone());
+            live.push(entry);
         }
         listed.push(entry);
     }
-    if live.is_empty() { listed } else { live }
+    let usable = if live.is_empty() { listed } else { live };
+    usable.into_iter().cloned().collect()
 }
 
 async fn configured_routes(
@@ -1117,32 +1131,33 @@ async fn configured_routes(
     else {
         return Ok(None);
     };
-    if priority_list(&setting).is_empty() {
+    let wanted = Priority::of(&setting);
+    if wanted.is_empty {
         return Ok(None);
     }
-    let wanted = listed_models(&setting);
-    let rows = gw.services().routing.route_rows(sid, &wanted).await?;
-    scoped_routes(gw, &setting, &rows, sid).await
+    let routing = &gw.services().routing;
+    let rows = routing.route_rows(sid, wanted.models()).await?;
+    scoped_routes(gw, &wanted, &rows, sid).await
 }
 
 /// The routes of a session in priority order. A provider that the router or the session's
 /// project has blocked counts as unavailable (rule 6).
 pub(crate) async fn scoped_routes(
     gw: &Gateway,
-    setting: &Value,
+    wanted: &Priority,
     rows: &[RouteRow],
     sid: &str,
 ) -> Result<Option<Vec<ModelPref>>, ApiError> {
     let routing = &gw.services().routing;
     let blocked = routing.project_blocked(sid).await?;
-    let routes = ordered_routes(setting, rows, |provider, account| {
+    let routes = ordered_routes(wanted.models(), rows, |provider, account| {
         !blocked.contains(provider)
             && account.map_or_else(
                 || routing.route_available(provider),
                 |account| routing.account_available(provider, account),
             )
     });
-    if routes.is_empty() && foreign::view::<Routing<'_>>(setting).is_custom() {
+    if routes.is_empty() && wanted.is_custom {
         return Err(ApiError::new(
             503,
             "no-provider",
@@ -1842,44 +1857,21 @@ pub async fn host_council_read(
     name: &str,
     args: Value,
 ) -> Result<Value, ApiError> {
-    if !matches!(
-        name,
-        "council.read" | "council.get" | "council.members" | "council.threads"
-    ) {
-        return Err(invalid("Give a Council read operation"));
-    }
-    let opts = args
-        .as_object()
-        .ok_or_else(|| invalid("Expected a Council argument object"))?;
-    let asked = opts.get("space_id").and_then(Value::as_str);
-    let entry = council::bound(opts, "entry_id", 1, u64::MAX)?;
-    let thread = council::bound(opts, "thread_id", 1, u64::MAX)?;
-    let gid = council::space(gw, sid, asked, entry.or(thread)).await?;
-    if name == "council.get" {
-        council::fields(opts, &["entry_id", "space_id"])?;
-        let id = entry.ok_or_else(|| invalid("Missing entry_id"))?;
-        return Ok(json!(council::get(gw, &gid, id).await?));
-    }
-    if name == "council.members" {
-        council::fields(opts, &["space_id"])?;
-        return Ok(json!(council::member_rows(gw, &gid).await?));
-    }
-    let roots = name == "council.threads";
-    council::fields(
-        opts,
-        if roots {
-            &["after", "space_id", "limit"]
-        } else {
-            &["after", "thread_id", "space_id", "limit"]
-        },
-    )?;
-    let after = council::bound(opts, "after", 0, u64::MAX)?.unwrap_or(0);
-    let limit = council::bound(opts, "limit", 1, 50)?.unwrap_or(50);
-    Ok(if roots {
-        json!(council::threads(gw, gid, after, limit).await?)
-    } else {
-        json!(council::entries(gw, gid, thread, after, limit).await?)
-    })
+    let (kind, fields): (_, &[&str]) = match name {
+        "council.read" => (
+            ReadKind::Entries,
+            &["after", "thread_id", "space_id", "limit"],
+        ),
+        "council.get" => (ReadKind::Entry, &["entry_id", "space_id"]),
+        "council.members" => (ReadKind::Members, &["space_id"]),
+        "council.threads" => (ReadKind::Threads, &["after", "space_id", "limit"]),
+        _ => return Err(invalid("Give a Council read operation")),
+    };
+    let Value::Object(args) = args else {
+        return Err(invalid("Expected a Council argument object"));
+    };
+    let request = council::sent(args, fields)?;
+    Ok(json!(council::read(gw, sid, kind, request).await?))
 }
 
 /// Execute a guest Council call for a session verified by the runtime host.
@@ -1918,8 +1910,10 @@ pub async fn host_call_observed(
     }
     match name {
         "council.publish" => {
-            let opts = args.as_object().cloned().unwrap_or_default();
-            let mut message = Message::read(opts, Purpose::Talk)?;
+            let Value::Object(args) = args else {
+                return Err(invalid("Expected a Council argument object"));
+            };
+            let mut message = Message::read(args, Purpose::Talk)?;
             message.activation_id = Some(activation.into());
             Ok(json!(council::publish(gw, sid, message).await?))
         }
@@ -2493,13 +2487,14 @@ mod tests {
         let each = |model: &str| ModelPref::new("p".into(), model.into());
         let setting = json!({"mode":"custom","custom":[
             {"provider":"p","model":"astra","account":"b"}, {"provider":"p","model":"opus"}]});
+        let wanted = Priority::of(&setting);
         let row = |is_usable| RouteRow {
             provider: "p".into(),
             is_usable,
             models: vec!["astra".into(), "opus".into()],
         };
         let routes = |spent: Option<&str>, is_usable| {
-            ordered_routes(&setting, &[row(is_usable)], |_, id| {
+            ordered_routes(wanted.models(), &[row(is_usable)], |_, id| {
                 id != spent || spent.is_none()
             })
         };
@@ -2687,7 +2682,8 @@ mod tests {
                 ("balanced", "sonnet"),
                 ("cost", "sonnet"),
             ] {
-                let setting = json!({"mode":"recommended","preset":preset});
+                let wanted = Priority::of(&json!({"mode":"recommended","preset":preset}));
+                let wanted = wanted.models();
                 let current = format!("claude-{family}-5-6");
                 let previous = format!("claude-{family}-5-5");
                 for models in [
@@ -2695,11 +2691,8 @@ mod tests {
                     vec![previous.as_str()],
                 ] {
                     let fleet = crate::testing::fleet(&[(provider, &models)]);
-                    let routes = ordered_routes(
-                        &setting,
-                        &RouteRow::from_fleet(&fleet, &listed_models(&setting)),
-                        |_, _| true,
-                    );
+                    let rows = RouteRow::from_fleet(&fleet, wanted);
+                    let routes = ordered_routes(wanted, &rows, |_, _| true);
                     assert_eq!(routes[0].model, *models.last().unwrap());
                     assert_eq!(routes.len(), models.len());
                 }
@@ -2722,35 +2715,21 @@ mod tests {
             ("cost", "gpt-6-luna"),
         ] {
             let setting = json!({"mode":"recommended", "preset":preset,"custom":[]});
-            assert_eq!(
-                ordered_routes(
-                    &setting,
-                    &RouteRow::from_fleet(&fleet, &listed_models(&setting)),
-                    |_, _| true
-                )[0]
-                .model,
-                model
-            );
+            let wanted = Priority::of(&setting);
+            let rows = RouteRow::from_fleet(&fleet, wanted.models());
+            let routes = ordered_routes(wanted.models(), &rows, |_, _| true);
+            assert_eq!(routes[0].model, model);
         }
         let custom = json!({"mode":"custom","preset":"balanced","custom":[
             {"provider":"other","model":"missing"}, {"provider":"other","model":"local"},
             {"provider":"openai-codex","model":"gpt-6-luna"}]});
-        let routes = ordered_routes(
-            &custom,
-            &RouteRow::from_fleet(&fleet, &listed_models(&custom)),
-            |id, _| id != "other",
-        );
+        let wanted = Priority::of(&custom);
+        let rows = RouteRow::from_fleet(&fleet, wanted.models());
+        let routes = ordered_routes(wanted.models(), &rows, |id, _| id != "other");
         assert_eq!(routes.len(), 1);
         assert_eq!(routes[0].model, "gpt-6-luna");
-        assert_eq!(
-            ordered_routes(
-                &custom,
-                &RouteRow::from_fleet(&fleet, &listed_models(&custom)),
-                |_, _| false
-            )[0]
-            .model,
-            "local"
-        );
+        let routes = ordered_routes(wanted.models(), &rows, |_, _| false);
+        assert_eq!(routes[0].model, "local");
     }
 
     /// Rule 6: a project provider that its project's health blocks is skipped when routes
@@ -2788,15 +2767,12 @@ mod tests {
         let fleet = crate::testing::fleet(&[("project", &["m"]), ("machine", &["n"])]);
         let setting = json!({"mode":"custom","preset":"balanced","custom":[
             {"provider":"project","model":"m"}, {"provider":"machine","model":"n"}]});
+        let wanted = Priority::of(&setting);
+        let rows = RouteRow::from_fleet(&fleet, wanted.models());
         let first = |sid| {
-            ready(scoped_routes(
-                &gw,
-                &setting,
-                &RouteRow::from_fleet(&fleet, &listed_models(&setting)),
-                sid,
-            ))
-            .unwrap()
-            .unwrap()[0]
+            ready(scoped_routes(&gw, &wanted, &rows, sid))
+                .unwrap()
+                .unwrap()[0]
                 .provider
                 .clone()
         };

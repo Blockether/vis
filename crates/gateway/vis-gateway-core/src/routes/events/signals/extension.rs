@@ -192,7 +192,7 @@ impl Gateway {
             Sent::Value(_) | Sent::Null | Sent::Wrong => return Err(invalid()),
             Sent::Absent => {
                 let data = body.data.ok_or_else(invalid)?;
-                if vis_codec::wire::canonical_json_str(&data).len() > MAX_DATA {
+                if vis_codec::wire::canonical_json_len(&data) > MAX_DATA {
                     return Err(invalid());
                 }
                 data

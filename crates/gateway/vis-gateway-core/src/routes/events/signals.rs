@@ -367,7 +367,7 @@ pub(super) async fn call(g: &Gateway, request: &Request) -> Result<Response, Api
     if !g.has_named_lease(request) {
         return Err(no_caller());
     }
-    if vis_codec::wire::canonical_json_str(&data).len() > MAX_DATA {
+    if vis_codec::wire::canonical_json_len(&data) > MAX_DATA {
         return Err(refused());
     }
     let signal = g.signal(topic, data, scope);

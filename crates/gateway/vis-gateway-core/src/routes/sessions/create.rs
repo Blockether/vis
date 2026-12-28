@@ -483,8 +483,9 @@ pub(super) fn create<'a>(
         }
         if !include.0.is_empty() {
             let attach = snapshot_cursor(g, None, &include)?;
+            let external = facts.session.external_id.take();
             let mut open = open_session(g, req, &facts, &include, attach).await?;
-            open.external_id = facts.session.external_id.into();
+            open.external_id = external.into();
             return answer(201, open);
         }
         let session = facts.session;

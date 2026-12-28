@@ -9,6 +9,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
 };
@@ -532,10 +533,10 @@ fn shell_arguments() -> ApiError {
 impl ShellCall {
     /// Read one Shell route below `/v1/sessions/<sid>/`. HTTP, native workers and
     /// loose extensions all parse Shell calls here.
-    pub fn route(
+    pub fn route<'q>(
         method: &str,
         tail: &str,
-        query: impl Fn(&str) -> Option<String>,
+        query: impl Fn(&str) -> Option<Cow<'q, str>>,
         body: impl FnOnce() -> Result<Value, ApiError>,
     ) -> Result<Self, ApiError> {
         let parts: Vec<&str> = tail.split('/').collect();
@@ -559,10 +560,10 @@ impl ShellCall {
 
     /// The value of `name` in a raw `a=1&b=2` query.
     #[must_use]
-    pub fn query(raw: &str, name: &str) -> Option<String> {
+    pub fn query<'q>(raw: &'q str, name: &str) -> Option<Cow<'q, str>> {
         raw.split('&')
             .filter_map(|pair| pair.split_once('='))
-            .find_map(|(key, value)| (key == name).then(|| value.to_owned()))
+            .find_map(|(key, value)| (key == name).then_some(Cow::Borrowed(value)))
     }
 
     /// The body that starts a Shell process.
@@ -584,7 +585,10 @@ impl ShellCall {
     }
 
     /// The part of a stream from the query: `stream`, `offset` and `limit`.
-    pub fn output(id: String, query: impl Fn(&str) -> Option<String>) -> Result<Self, ApiError> {
+    pub fn output<'q>(
+        id: String,
+        query: impl Fn(&str) -> Option<Cow<'q, str>>,
+    ) -> Result<Self, ApiError> {
         let number = |name| {
             let raw = query(name);
             raw.map(|raw| raw.trim().parse::<u64>().map_err(|_| shell_arguments()))

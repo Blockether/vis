@@ -232,7 +232,7 @@ fn start<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
 
 fn session<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let sid = path_id(p.clone(), "sid");
+        let sid = path_id(p, "sid");
         let missing = || {
             ApiError::new(
                 404,

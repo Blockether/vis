@@ -160,7 +160,7 @@ fn lease<'a>(g: &Gateway, r: &'a Request) -> Result<&'a str, ApiError> {
 fn client_api<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let owner = lease(g, r)?;
-        let facts = session(g, p.clone()).await?;
+        let facts = session(g, p).await?;
         let sid = &facts.session.id;
         let registry = &g.services().client_extensions;
         let host = &g.services().extensions;

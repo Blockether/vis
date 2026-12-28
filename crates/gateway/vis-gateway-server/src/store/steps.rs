@@ -3,7 +3,6 @@
 //! steps come from those rows, with revision 1.
 
 use super::{activity, transcript::descriptors, turn_status};
-use serde::Deserialize;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
@@ -281,7 +280,7 @@ fn from_calls(
             search: None,
         };
         if let Some(page) = activity::page(db, sid, &id, query)? {
-            pages.insert(id, Projection::deserialize(page.projection)?);
+            pages.insert(id, page.projection);
         }
     }
     let mut steps: Vec<_> = calls

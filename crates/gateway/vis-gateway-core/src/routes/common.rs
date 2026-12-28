@@ -1,6 +1,8 @@
 use crate::{ApiError, Params, Request, Response, store::ArchiveFilter};
 use serde::Serialize;
 use serde_json::Value;
+use std::borrow::Cow;
+use vis_codec::etag::weak_etag_bytes;
 
 /// An acknowledgement without data.
 #[expect(
@@ -14,23 +16,33 @@ pub(super) fn answer(status: u16, data: impl Serialize) -> Result<Response, ApiE
     Response::written(status, &data)
 }
 
-/// `payload` with a tag of `parts`: what changes the answer for the client.
-pub(super) fn validated(
+/// An answer with a tag of its text.
+pub(super) fn validated(request: &Request, payload: &impl Serialize) -> Result<Response, ApiError> {
+    let body = crate::http::to_json(payload)?;
+    let tag = weak_etag_bytes(&body);
+    let answer = || Response::bytes(200, "application/json", body);
+    Ok(tagged(request, tag, answer))
+}
+
+/// The tag of an answer that has the time. `parts` is the answer without it.
+pub(super) fn tag_of(parts: &impl Serialize) -> Result<String, ApiError> {
+    Ok(weak_etag_bytes(&crate::http::to_json(parts)?))
+}
+
+/// The answer with its tag. It has no body when the client sent this tag.
+pub(super) fn tagged(
     request: &Request,
-    payload: &impl Serialize,
-    parts: &impl Serialize,
-) -> Result<Response, ApiError> {
-    let parts = serde_json::to_vec(parts)
-        .map_err(|_| ApiError::new(500, "internal-error", "Cannot write the response."))?;
-    let etag = vis_codec::etag::weak_etag_bytes(&parts);
-    let mut response = if request.headers.get("if-none-match") == Some(&etag) {
+    tag: String,
+    answer: impl FnOnce() -> Response,
+) -> Response {
+    let mut response = if request.headers.get("if-none-match") == Some(&tag) {
         Response::empty(304)
     } else {
-        Response::json(200, payload)
+        answer()
     };
-    response.headers.insert("etag", etag);
+    response.headers.insert("etag", tag);
     response.headers.insert("cache-control", "no-cache");
-    Ok(response)
+    response
 }
 
 pub(super) fn archived(request: &Request) -> Result<ArchiveFilter, ApiError> {
@@ -50,7 +62,7 @@ pub(crate) use vis_codec::id::is_uuid as valid_uuid;
 
 pub(super) fn path_id(params: Params<'_>, name: &str) -> String {
     let raw = params.get(name).unwrap_or_default();
-    crate::http::decode(raw, false).unwrap_or_else(|| raw.into())
+    crate::http::decode(raw, false).map_or_else(|| raw.into(), Cow::into_owned)
 }
 
 pub(super) fn invalid(message: &'static str) -> ApiError {

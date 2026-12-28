@@ -36,6 +36,6 @@ fn stop<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Re
     work(
         g,
         p,
-        WorkCall::ResourceStop(req.query_raw("rid").unwrap_or_default()),
+        WorkCall::ResourceStop(req.query_raw("rid").unwrap_or_default().into_owned()),
     )
 }

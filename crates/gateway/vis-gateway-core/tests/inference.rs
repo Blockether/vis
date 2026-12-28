@@ -139,7 +139,7 @@ fn request(method: &str, path: &str) -> Request {
 }
 
 fn header(mut req: Request, key: &str, val: &str) -> Request {
-    req.headers.insert(key, val);
+    req.headers.insert(key.to_owned(), val.to_owned());
     req
 }
 

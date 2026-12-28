@@ -109,7 +109,7 @@ fn browse<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
                     req,
                     None,
                     FileCall::Browse {
-                        path: req.query_str("path"),
+                        path: req.query_owned("path"),
                     },
                 )
                 .await?,
@@ -158,7 +158,14 @@ fn preview<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a,
         let reply = g
             .services()
             .files
-            .files(req, Some(sid.clone()), FileCall::Preview { path, line })
+            .files(
+                req,
+                Some(sid.clone()),
+                FileCall::Preview {
+                    path: path.into_owned(),
+                    line,
+                },
+            )
             .await?;
         let FileReply::Media(file) = reply else {
             return answer(200, reply);
@@ -255,9 +262,9 @@ fn suggest<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a,
         }
         root_required(facts.root.is_some())?;
         let call = FileCall::Suggest {
-            folder: req.query_str("folder"),
+            folder: req.query_owned("folder"),
             hidden: req.query_str("is_hidden").as_deref() == Some("true"),
-            query: req.query_str("q").unwrap_or_default(),
+            query: req.query_owned("q").unwrap_or_default(),
             limit: req.query::<i64>("limit").unwrap_or(20).clamp(1, 1000) as usize,
             now_ms: g.ports().clock.wall_ms(),
         };
@@ -301,7 +308,13 @@ fn content<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a,
         )?;
         g.services()
             .files
-            .content(req, sid, FileContent::Preview { path })
+            .content(
+                req,
+                sid,
+                FileContent::Preview {
+                    path: path.into_owned(),
+                },
+            )
             .await
     })
 }

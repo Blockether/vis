@@ -161,7 +161,7 @@ fn name(raw: &str) -> Result<String, ApiError> {
 
 fn global_only(request: &Request, body: &Value) -> Result<(), ApiError> {
     let place = settings::Place::read(body);
-    let scope = place.scope.or_else(|| request.query_str("scope"));
+    let scope = place.scope.or_else(|| request.query_owned("scope"));
     let target = !place.target_id.is_null() || request.query_str("target_id").is_some();
     if scope.is_some_and(|s| s != "global") || target {
         return Err(mcp::fault(

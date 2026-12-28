@@ -188,7 +188,8 @@ async fn automation_hook_claim_turn_and_callback_use_the_same_durable_run() {
         let mut req = Request::new("POST", &hook).with_body(body.to_vec());
         req.headers.insert("webhook-id", "delivery-1");
         req.headers.insert("webhook-timestamp", timestamp);
-        req.headers.insert("webhook-signature", signature);
+        req.headers
+            .insert("webhook-signature", signature.to_owned());
         req
     };
     assert_eq!(g.handle(request("v1,invalid")).await.status, 401);

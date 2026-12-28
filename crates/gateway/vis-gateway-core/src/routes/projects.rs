@@ -90,7 +90,9 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
     Box::pin(async move {
         // A member never names another owner.
         let member = req.member();
-        let owner = member.map(str::to_owned).or_else(|| req.query_str("owner"));
+        let owner = member
+            .map(str::to_owned)
+            .or_else(|| req.query_owned("owner"));
         let mut projects = g
             .services()
             .store
@@ -359,12 +361,11 @@ fn overview_handler<'a>(
 ) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let facts = g.services().store.session_list(Default::default()).await?;
-        let payload = overview(g, None, &facts, &sessions::ids(req, "dirty")).await?;
+        let mut payload = overview(g, None, &facts, &sessions::ids(req, "dirty")).await?;
         // The clock alone gives no new answer.
-        let parts = ProjectOverview {
-            server_time_ms: 0,
-            ..payload.clone()
-        };
-        validated(req, &payload, &parts)
+        let now = std::mem::take(&mut payload.server_time_ms);
+        let tag = tag_of(&payload)?;
+        payload.server_time_ms = now;
+        Ok(tagged(req, tag, || Response::json(200, &payload)))
     })
 }
