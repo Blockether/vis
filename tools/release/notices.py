@@ -28,11 +28,6 @@ SOURCES = (
     INFERENCE / "NOTICE",
     INFERENCE / "LICENSE-tstt",
     INFERENCE / "c/d3-headers/LICENSE",
-    INFERENCE / "zonos/LICENSE-zonos3",
-    INFERENCE / "zonos/LICENSE-ggml",
-    INFERENCE / "zonos/vendor/json-schema-validator/LICENSE",
-    INFERENCE / "zonos/vendor/lmdb/COPYRIGHT",
-    INFERENCE / "zonos/vendor/lmdb/LICENSE",
     ROOT / "crates/wire/vis-schema/NOTICE",
 )
 

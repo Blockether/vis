@@ -16,7 +16,7 @@ The gateway finds speech in the microphone stream and submits a complete utteran
 
 ### Start a conversation
 
-Use Companion in a desktop browser with local GigaAM streaming ASR on the gateway. For spoken answers, add ZONOS3-Mini or a provider engine. Each gateway supports one live voice session.
+Use Companion in a desktop browser with local GigaAM streaming ASR on the gateway. For spoken answers, add Pokka or a provider engine. Each gateway supports one live voice session.
 
 1. Open a session and choose **Start hands-free voice**.
 2. Allow microphone access if the browser asks. Voice starts without a second press. Speak when you see **Listening**.
@@ -48,16 +48,16 @@ Muting or unmuting can interrupt speech while the app rebuilds its audio path. T
 
 ### Prepare local models
 
-Read the [model and voice terms](#model-and-voice-terms) before downloading. Allow about 1 GB on the configured gateway, plus runtime files and project files.
+Read the [model and voice terms](#model-and-voice-terms) before downloading. Allow about 1.3 GB on the configured gateway, plus runtime files and project files.
 
 ```bash
 vis-agent speech models licenses
 vis-agent speech models download --gigaam
-vis-agent speech models download --zonos    # optional: spoken answers
+vis-agent speech models download --pokka    # optional: spoken answers
 vis-agent speech models status
 ```
 
-Live voice requires GigaAM and the native speech runtime. Install them before starting voice. ZONOS3-Mini is optional. The general status command checks neither live readiness nor sound quality.
+Live voice requires GigaAM and the native speech runtime. Install them before starting voice. Pokka is optional. The general status command checks neither live readiness nor sound quality.
 
 ### Model and voice terms
 
@@ -66,7 +66,7 @@ Keep attribution when redistributing modified weights or clips. Each component h
 | Component | Terms and source |
 |---|---|
 | GigaAM ASR weights | MIT. [Pinned model card](https://huggingface.co/ai-sage/GigaAM-Multilingual-v2/blob/c21483b5e185ff32f6fb2e2c801f92f4e7fbfee8/README.md) |
-| ZONOS3-Mini | Apache-2.0 weights. See [Speech](speech.md) for voice terms. |
+| Pokka | Apache-2.0 weights. It learned from [Kyutai Mimi](https://huggingface.co/kyutai/mimi) (CC-BY-4.0). Its voices are CC0, CC-BY-4.0 or Apache-2.0; `speech models licenses` lists them. No terms to accept. |
 | Code | The Vis C engine is MIT, based on tstt by SPE Labs (MIT). Weight and voice terms still apply. |
 
 ### Read and hear the answer

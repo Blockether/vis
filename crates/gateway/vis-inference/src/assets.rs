@@ -315,6 +315,7 @@ pub(crate) fn install(
     for source in gated.chain(open) {
         let http = Transfer {
             token: token.as_deref().filter(|_| source.is_token_required),
+
             #[cfg(test)]
             loopback: false,
         };
@@ -628,6 +629,14 @@ fn model_digest(dest: &Path) -> io::Result<Digest> {
         digest.update(&buffer[..n]);
     }
     Ok(digest)
+}
+
+/// Write a file so that a reader never gets a part of it.
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let pending = path.with_file_name(format!(".voice-{}", nonce()?));
+    let result = fs::write(&pending, bytes).and_then(|()| fs::rename(&pending, path));
+    let _ = fs::remove_file(pending);
+    result
 }
 
 #[cfg(test)]

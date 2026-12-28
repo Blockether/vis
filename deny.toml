@@ -105,4 +105,5 @@ unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
 # The Blockether fork of FFF (fff-search, fff-grep, fff-query-parser). docs/deps/vis-tools.md.
-allow-git = ["https://github.com/Blockether/fff"]
+# Pokka speaks; it is not on crates.io. docs/deps/vis-inference.md.
+allow-git = ["https://github.com/Blockether/fff", "https://github.com/bgub/pokka"]

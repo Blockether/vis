@@ -4,7 +4,7 @@ Full Vis loads local speech and decision engines.
 
 ## Native inference
 
-Startup skips models and downloads. Live voice needs the GigaAM, FireRedVAD and ZONOS3-Mini models. The gateway runs FireRedVAD on the microphone stream of a live session: it opens and ends utterances and stops playback when the user speaks over it.
+Startup skips models and downloads. Live voice needs the GigaAM and FireRedVAD models. Pokka or a provider engine adds spoken answers. The gateway runs FireRedVAD on the microphone stream of a live session: it opens and ends utterances and stops playback when the user speaks over it.
 
 ASR runs GigaAM Multilingual v2 (21 languages) in the Vis C engine, `crates/gateway/vis-inference-c`, linked into `vis`. It is based on tstt by SPE Labs (MIT). Files use the full-context mode, split at pauses into parts of up to 20 s. Live voice feeds 640 ms parts to the streaming mode for the text shown while a person speaks, then decodes the whole utterance again in full-context mode for the final text (Polish FLEURS: 7.6 % to 5.1 % WER). Companion live voice and files both detect the spoken language. Clients may name a language at live start. Unknown tags fall back to detection. The gateway cleans each window separately so a word repeated after a pause survives.
 
@@ -14,7 +14,6 @@ ASR runs GigaAM Multilingual v2 (21 languages) in the Vis C engine, `crates/gate
 | --- | --- | --- |
 | Speech | `<vis-home>/models` | `VIS_SPEECH_MODELS_DIR` |
 | Decisions | `<vis-home>/models/decisions/<id>/<revision>/<artifact>` | `VIS_DECISION_MODELS_DIR` |
-| Imported voice clips | `<vis-home>/voices` | `VIS_VOICES_DIR` |
 
 `vis-inference` pins `speech-manifest.json` and `decisions-manifest.json`. Decision loads check required files and `.vis-verified`. Downloads verify the pinned digest before publishing. Speech keeps one partial file per digest and resumes if the server accepts ranges. Archives report download and extraction progress. Existing model stores work offline.
 
@@ -44,7 +43,7 @@ The package builds the existing Rust dependencies, including gateway types. No g
 
 ## Check with real models
 
-In a temporary home, install pinned GigaAM and ZONOS3-Mini under `models` and place a short 16-bit PCM recording at `reference.wav`. Run:
+In a temporary home, install pinned GigaAM and Pokka under `models` and place a short 16-bit PCM recording at `reference.wav`. Run:
 
 ```sh
 VIS_INFERENCE_TEST=1 VIS_INFERENCE_TEST_HOME="$test_home" \
@@ -63,7 +62,9 @@ HTTP creates, reads and closes voice sessions. The origin-bound, one-use WebSock
 
 Admission and playback events use the event hub. SQLite stores admission receipts and snapshots recover them after restart. Restart drops leases, tickets and media. Stdio lacks the native media port.
 
-Stop discards queued PCM. The host sends the ack after `NativeInference::start_live_speech` reports worker exit. The next synth waits for it. Stop has no fixed deadline. ZONOS3-Mini speaks one sentence at a time.
+Stop discards queued PCM. The host sends the ack after `NativeInference::start_live_speech` reports worker exit. The next synth waits for it. Stop has no fixed deadline. Pokka speaks one sentence at a time and stops within one.
+
+Speech follows the language of the text. `vis_inference` reads the main language of the whole text and changes the voice only for a sentence of at least 20 letters in another language, so a term or a name keeps the voice. A text without evidence keeps the language of the last one. `tempo.rs` makes speech 10% faster and keeps its pitch.
 
 Only the voice session's active turn can accept a voice task at its next iteration. New speech waits for the task input event. Prefix speech during writing and projection repair remain partial.
 
@@ -74,7 +75,7 @@ The pinned speech manifest lists exact revisions, checksums, licenses and voice 
 | Pack | Transfer bytes | License and implementation |
 | --- | ---: | --- |
 | GigaAM Multilingual v2 INT8 | 822,842,509 | MIT; Vis C engine, file and live ASR |
-| ZONOS3-Mini | 945 MB (Q8) | Apache-2.0 weights, MIT engine (Zyphra, ggml C++ linked into `vis-inference-c`). 43 languages, 27 presets, voice cloning from a clip embedded once. |
+| Pokka 1.0 Q8 | 477 MB | Apache-2.0 weights and engine (`pokka-core`, Rust). 24 languages, 38 voices (CC0, CC-BY-4.0, Apache-2.0). Vis removed the Mimi voice encoder, so the pack cannot clone a voice. Japanese is off: it needs a reader that Vis does not ship. |
 
 Status endpoints report readiness. Curl file sampling and tar buffering can make progress jump.
 

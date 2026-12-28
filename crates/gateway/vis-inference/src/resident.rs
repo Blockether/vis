@@ -95,10 +95,10 @@ mod tests {
         assert_eq!(Limits::from_settings(None), Limits::default());
         let idle = ModelIdle::from_settings([
             ("engine_idle_d3_edge", "1 minute".into()),
-            ("engine_idle_zonos3_mini", "never".into()),
+            ("engine_idle_pokka_q8", "never".into()),
         ]);
         assert_eq!(idle.for_model("D3-Edge"), Some(Duration::from_secs(60)));
-        assert_eq!(idle.for_model("zonos3-mini"), None);
+        assert_eq!(idle.for_model("pokka-q8"), None);
         assert_eq!(idle.for_model("unconfigured"), Some(DEFAULT_IDLE));
     }
 }

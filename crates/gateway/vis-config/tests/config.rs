@@ -609,3 +609,17 @@ fn state_file_gets_the_new_names_of_older_keys() {
     );
     assert_eq!(now(next.migrate_state()), Ok(false));
 }
+
+#[test]
+fn a_timeout_of_a_removed_model_blocks_no_edit() {
+    let file = "/home/.vis/config.yml";
+    let text = "toggles: {engine_idle_zonos3_mini: 1 hour, engine_idle_pokka_q8: never}";
+    let (host, paths) = setup(&[(file, text)]);
+    let config = now(Config::read(host, paths, ConfigSources::default())).unwrap();
+    validate(&config.raw()).unwrap();
+    assert_eq!(
+        vis_config::settings::global_value(&config, "engine_idle_pokka_q8"),
+        Some(json!("never"))
+    );
+    now(config.update(Tier::State, |value| value["grep"] = json!({}))).unwrap();
+}

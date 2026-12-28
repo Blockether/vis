@@ -104,8 +104,7 @@ class Notices(unittest.TestCase):
         original = path.read_bytes()
         for name in (
             "LICENSE-tstt",
-            "zonos/vendor/lmdb/COPYRIGHT",
-            "zonos/LICENSE-ggml",
+            "NOTICE",
         ):
             text = (ROOT / "crates/gateway/vis-inference-c" / name).read_bytes()
             self.assertIn(text, original)

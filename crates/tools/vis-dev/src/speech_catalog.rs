@@ -43,7 +43,7 @@ pub(crate) fn generate(root: &Path) -> Vec<u8> {
     let manifest: Vec<Asset> = serde_json::from_slice(&source).expect("valid speech manifest");
     let mut catalog = Map::new();
     for asset in manifest {
-        if asset.id == "zonos3-mini" {
+        if asset.id == "pokka-q8" {
             let voices = asset.voices.into_iter().map(|voice| PublicVoice {
                 id: voice.id,
                 label: voice.label,
@@ -52,7 +52,7 @@ pub(crate) fn generate(root: &Path) -> Vec<u8> {
                 model: Model { status: "absent" },
             });
             let voices: Vec<PublicVoice> = voices.collect();
-            catalog.insert("zonos3-local".into(), json!(voices));
+            catalog.insert("pokka-local".into(), json!(voices));
         }
     }
     serde_json::to_vec(&catalog).expect("encode public voices")

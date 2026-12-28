@@ -187,16 +187,8 @@ fn kernel_tables(arch: &str, sme: bool) {
     }
 }
 
-fn main() {
-    // Most crates wait for this script, so the two engines build at the same time.
-    std::thread::scope(|scope| {
-        scope.spawn(zonos);
-        speech();
-    });
-}
-
 /// Builds the speech engine in `c/src` and its kernel tables.
-fn speech() {
+fn main() {
     // Cargo scans the directory recursively. A stale file entry forces a rebuild on every run.
     println!("cargo:rerun-if-changed=c/src");
     println!("cargo:rerun-if-changed=build.rs");
@@ -229,38 +221,5 @@ fn speech() {
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         println!("cargo:rustc-link-lib=m");
         println!("cargo:rustc-link-lib=pthread");
-    }
-}
-
-/// Builds the ZONOS3 C++ engine on ggml (CPU only) and links it statically.
-fn zonos() {
-    println!("cargo:rerun-if-changed=zonos");
-    let mut config = cmake::Config::new("zonos");
-    // On macOS an auto-detected sccache can exceed the socket path limit in a worker's TMPDIR.
-    // CMake still honors an explicit compiler launcher.
-    if cfg!(target_os = "macos") {
-        config.define("GGML_CCACHE", "OFF");
-    }
-    // ggml cannot build portable ARM64 kernels with the MSVC compiler.
-    if env::var("TARGET").as_deref() == Ok("aarch64-pc-windows-msvc") {
-        config.generator_toolset("ClangCL").cxxflag("/EHsc");
-    }
-    let out = config
-        .profile("Release")
-        .define("BUILD_SHARED_LIBS", "OFF")
-        .build();
-    println!("cargo:rustc-link-search=native={}/lib", out.display());
-    // GNU ld scans archives once: users before their dependencies.
-    for lib in ["vis-zonos", "zonos3-lmdb", "ggml", "ggml-cpu", "ggml-base"] {
-        println!("cargo:rustc-link-lib=static={lib}");
-    }
-    match env::var("CARGO_CFG_TARGET_OS").as_deref() {
-        Ok("macos" | "ios") => {
-            println!("cargo:rustc-link-lib=c++");
-            println!("cargo:rustc-link-lib=framework=Accelerate");
-        }
-        // ggml reads the name of the CPU from the registry.
-        Ok("windows") => println!("cargo:rustc-link-lib=advapi32"),
-        _ => println!("cargo:rustc-link-lib=stdc++"),
     }
 }

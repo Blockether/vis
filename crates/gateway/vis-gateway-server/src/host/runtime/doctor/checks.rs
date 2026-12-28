@@ -400,9 +400,9 @@ pub(super) fn speech(gateway: Option<&Get<'_>>) -> Vec<Message> {
         ),
         (
             "speech",
-            "zonos",
-            "ZONOS3-Mini speech voice",
-            "/v1/speech/model?engine=zonos3-local",
+            "pokka",
+            "Pokka speech voice",
+            "/v1/speech/model?engine=pokka-local",
         ),
     ];
     // One failed read hides every model state.
@@ -701,10 +701,10 @@ mod tests {
         assert_eq!(offline[1].message, "GigaAM ASR model: gateway unavailable");
         assert_eq!(
             offline[2].remediation.as_deref(),
-            Some("Run `vis-agent speech models download --zonos`.")
+            Some("Run `vis-agent speech models download --pokka`.")
         );
         let get = |path: &str| -> io::Result<Value> {
-            Ok(if path.contains("zonos") {
+            Ok(if path.contains("pokka") {
                 json!({"status":"ready"})
             } else {
                 json!({"status":"missing"})
@@ -727,13 +727,13 @@ mod tests {
             (
                 Level::Info,
                 Some("speech"),
-                "ZONOS3-Mini speech voice: ready in gateway".into()
+                "Pokka speech voice: ready in gateway".into()
             )
         );
         let broken = |_: &str| -> io::Result<Value> { Err(io::Error::other("503")) };
         assert_eq!(
             speech(Some(&broken))[2].message,
-            "ZONOS3-Mini speech voice: gateway unavailable"
+            "Pokka speech voice: gateway unavailable"
         );
     }
 

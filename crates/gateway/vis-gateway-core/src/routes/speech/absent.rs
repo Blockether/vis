@@ -9,7 +9,7 @@ use vis_contract::voice::SpeechVoice;
 pub(super) fn engine(req: &Request, dir: SpeechDirection) -> Result<SpeechEngine, ApiError> {
     let entries: &[(&str, &str, bool)] = match dir {
         SpeechDirection::Transcribe => &[("gigaam-local", "GigaAM (local)", false)],
-        SpeechDirection::Synthesize => &[("zonos3-local", "ZONOS3-Mini (local)", true)],
+        SpeechDirection::Synthesize => &[("pokka-local", "Pokka (local)", false)],
     };
     let id = req.query_raw("engine");
     let id = id

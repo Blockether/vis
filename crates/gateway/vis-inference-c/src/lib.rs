@@ -975,6 +975,3 @@ impl fmt::Debug for Stream {
 mod kernel_tests;
 #[cfg(test)]
 mod tests;
-
-mod zonos;
-pub use zonos::{ZONOS_FILES, Zonos};

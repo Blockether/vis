@@ -1,6 +1,6 @@
 # Speech and voices
 
-Vis transcribes recordings and reads text aloud on your gateway. It can speak in voices you add from clips.
+Vis transcribes recordings and reads text aloud on your gateway.
 Use the [Speech API](speech-api.md) or `speech` in an [extension](extension-api.md).
 
 ## Speech engines
@@ -9,7 +9,7 @@ Companion under [**Engines**](configuration.md#machine-settings).
 
 | Engine | Use | Voices |
 |---|---|---|
-| `zonos3-local` | Speech in 43 languages, Polish included, at 44.1 kHz. The 945 MB model runs several times faster than playback on a CPU. | 27 presets, plus added voices |
+| `pokka-local` | Speech in 24 languages, Polish included, at 24 kHz. The 477 MB model runs on a CPU. | 38 voices |
 | `gigaam-local` | Transcription in 21 languages, for recordings and live voice. It also installs the FireRedVAD speech detector (1 MB) that live voice uses. | None |
 
 ### Provider engines
@@ -44,7 +44,7 @@ Set these under **Engines** or in `config.yml`. Changes apply within 30 seconds.
 # Choose 1 minute, 5 minutes, 15 minutes, 1 hour or never for each model.
 engine_idle_gigaam_multilingual_v2_q8: 1 hour
 engine_idle_fireredvad_stream_q8: 5 minutes
-engine_idle_zonos3_mini: 1 hour
+engine_idle_pokka_q8: 1 hour
 speech_model_memory: 4 GB          # 2 GB, 4 GB, 8 GB, 16 GB or no limit
 speech_preload_model: false
 ```
@@ -61,25 +61,19 @@ transcription state, which starts loading installed GigaAM before recording.
 
 [Set a voice and engine](speech-api.md#speak-text) in one request. Omit either for its default.
 Short text returns audio at once. For long text, the client waits for a job. Both return mono WAV,
-at 44.1 kHz for `zonos3-local`. Each take can vary. Reuse `seed` to repeat one.
+at 24 kHz for `pokka-local`. Each take can vary. Reuse `seed` to repeat one.
 
-## Add your own voice
+## Languages and voices
 
-1. With consent, record 3 to 30 seconds of clear speech from one person without music or other voices.
-2. [Add the clip with a name](speech-api.md#add-a-voice). A transcript improves the match.
+Vis finds the language of the text and picks a voice of that language. An answer that changes its
+language changes the voice too. A single foreign word or name does not.
 
-`zonos3-local` learns from the clip. Vis derives the ID from the name for scripts and settings.
-Any client of the gateway can use voices stored in `~/.vis/voices`.
+A chosen voice reads text in its own language. Text in another language gets the first voice of that
+language. Pass `language` to skip the detection.
 
-`zonos3-local` reads an added clip once and keeps its voice print, so later speech runs at full
-speed. For a closer match, record 5 to 10 seconds of calm reading. The voice speaks every supported
-language, whatever the language of the clip.
-
-## Change or remove a voice
-
-[Change its name, language, or transcript](speech-api.md#change-a-voice) and keep its ID.
-Add audio under the same name to replace it. [Remove a voice](speech-api.md#remove-a-voice)
-to delete its recording. Only added voices can be removed.
+`pokka-local` speaks Arabic, Bengali, Cantonese, Chinese, Czech, Dutch, English, French, German, Hindi,
+Indonesian, Italian, Korean, Persian, Polish, Portuguese, Russian, Spanish, Swedish, Thai, Turkish,
+Ukrainian, Urdu and Vietnamese. It cannot learn a new voice from a clip.
 
 ## Transcribe a recording
 

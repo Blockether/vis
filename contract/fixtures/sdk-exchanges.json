@@ -121,7 +121,7 @@
                 },
                 "speech": {
                   "transport": "audio/wav",
-                  "selected": "zonos3-local",
+                  "selected": "pokka-local",
                   "engines": [
                     {
                       "voices": [
@@ -343,8 +343,8 @@
                         }
                       ],
                       "is_voice_import": true,
-                      "label": "ZONOS3-Mini (local)",
-                      "id": "zonos3-local"
+                      "label": "Pokka (local)",
+                      "id": "pokka-local"
                     }
                   ],
                   "progress": "sse",

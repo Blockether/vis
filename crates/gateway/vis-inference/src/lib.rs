@@ -37,16 +37,17 @@ mod live;
 mod live_language;
 mod live_text;
 mod llama;
+mod pokka;
 pub use live_language::DictationLanguageStore;
 mod pressure;
 mod question;
 mod readings;
 mod resident;
-mod zonos;
 pub use resident::{Limits as SpeechLimits, ModelIdle};
 mod regions;
 mod speech;
 pub use speech::Transcribed;
+mod tempo;
 mod transcriber;
 mod transcript;
 pub mod transcription;
@@ -54,7 +55,6 @@ mod tts;
 mod vad;
 pub use transcriber::{SpeechDetector, Transcriber, TranscriptionStatus};
 pub use transcript::{AsrResult, ConfidenceMethod, TimedWord, TranscriptMode, TranscriptSegment};
-mod voice;
 
 use catalog::Asset;
 use jobs::Jobs;
@@ -69,14 +69,13 @@ use vis_contract::{
     generation::{Generation, GenerationModels},
     voice::{
         ModelTerms, SpeechDirection, SpeechJob, SpeechModelState, SpeechModelStatus, SpeechVoice,
-        VoiceEdit,
     },
 };
 use vis_gateway_core::{
     ApiError,
     ports::{
         Audio, Inference, JobUpdates, LiveReadiness, LiveUpdate, LiveUpdates, LiveWork,
-        RemoteSpeech, SpeechBatch, SpeechCatalog, SpeechEngine, SpeechModel, SpeechWork, VoiceClip,
+        RemoteSpeech, SpeechBatch, SpeechCatalog, SpeechEngine, SpeechModel, SpeechWork,
         remote_engine,
     },
     services::ApiFuture,
@@ -566,7 +565,7 @@ impl Inference for NativeInference {
                     "VIS_SPEECH_TRANSCRIPTION_ENGINE",
                 ),
                 SpeechDirection::Synthesize => (
-                    &[(zonos::ENGINE, "ZONOS3-Mini (local)", true)],
+                    &[(pokka::ENGINE, "Pokka (local)", false)],
                     "VIS_SPEECH_SYNTHESIS_ENGINE",
                 ),
             };
@@ -762,31 +761,6 @@ impl Inference for NativeInference {
             }
             Ok(self.work.voices(&engine))
         })
-    }
-
-    fn import_voice(&self, _engine: String, clip: VoiceClip) -> ApiFuture<'_, SpeechVoice> {
-        let work = self.work.clone();
-        Box::pin(async move {
-            tokio::task::spawn_blocking(move || work.voices.import(&clip))
-                .await
-                .map_err(|_| failure("The voice worker failed"))?
-                .map_err(|message| ApiError::new(400, "invalid-voice-clip", &message))
-        })
-    }
-
-    fn update_voice(
-        &self,
-        _engine: String,
-        id: String,
-        changes: VoiceEdit,
-    ) -> ApiFuture<'_, Option<SpeechVoice>> {
-        let work = self.work.clone();
-        Box::pin(async move { blocking(move || work.voices.update(&id, changes)).await })
-    }
-
-    fn forget_voice(&self, _engine: String, id: String) -> ApiFuture<'_, bool> {
-        let work = self.work.clone();
-        Box::pin(async move { blocking(move || work.voices.forget(&id)).await })
     }
 
     fn voice_sample(&self, engine: String, id: String) -> ApiFuture<'_, Option<Audio>> {
@@ -1001,7 +975,7 @@ mod tests {
             )
         });
         let ids: Vec<_> = synth.engines.iter().map(|e| e.id.as_str()).collect();
-        assert_eq!(ids.first(), Some(&zonos::ENGINE));
+        assert_eq!(ids.first(), Some(&pokka::ENGINE));
         assert!(ids.contains(&"openai/gpt-4o-mini-tts"));
         assert!(asr.engines.iter().all(|e| !remote_engine(&e.id)));
         assert_eq!(audio.bytes, b"RIFF");
@@ -1037,15 +1011,15 @@ mod tests {
     }
 
     #[test]
-    fn offline_live_zonos() {
-        if std::env::var("VIS_INFERENCE_TEST_LIVE_ZONOS").as_deref() != Ok("1") {
+    fn offline_live_pokka() {
+        if std::env::var("VIS_INFERENCE_TEST_LIVE_POKKA").as_deref() != Ok("1") {
             return;
         }
         let home = env_path("VIS_INFERENCE_TEST_HOME").expect("set the test home");
         let port = NativeInference::open(&home);
         let caps = port.work.live_readiness().capabilities();
         assert!(caps.available);
-        assert_eq!(caps.engines.tts.engine, zonos::ENGINE);
+        assert_eq!(caps.engines.tts.engine, pokka::ENGINE);
         port.work
             .prepare_live(true, true)
             .expect("prepare local voice");
@@ -1071,7 +1045,7 @@ mod tests {
             .work
             .synthesize(
                 &SpeechWork {
-                    engine: crate::zonos::ENGINE.into(),
+                    engine: crate::pokka::ENGINE.into(),
                     voice: None,
                     text: "This is a local voice.".into(),
                     seed: None,
@@ -1079,7 +1053,7 @@ mod tests {
                 },
                 |_| {},
             )
-            .expect("render installed ZONOS3 model")
+            .expect("render installed Pokka model")
             .1;
         assert_eq!(&tts.bytes[..4], b"RIFF");
         assert!(tts.bytes.len() > 1024);

@@ -85,9 +85,8 @@ pub(crate) struct Pin {
 pub(crate) struct Voice {
     pub(crate) id: String,
     pub(crate) label: String,
-    pub(crate) language: Option<String>,
+    pub(crate) language: String,
     pub(crate) gender: Option<VoiceGender>,
-    pub(crate) embedding: String,
 }
 
 /// The pinned prompt-injection classifier: a model of one file.

@@ -22,7 +22,7 @@ export function voiceCapabilities(over: Partial<VoiceLiveCapabilities> = {}): Vo
       },
       tts: {
         available: true,
-        engine: 'zonos3-local',
+        engine: 'pokka-local',
         sample_rate: 24_000,
         providers: [],
         max_characters: 600,

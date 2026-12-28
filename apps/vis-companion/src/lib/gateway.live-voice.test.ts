@@ -52,7 +52,7 @@ it.each(['pl-PL', ])('detects speech independently of the device language: %s', 
 });
 
 it('omits a saved preset for voice cloning', async () => {
-  await setSpeechTtsEngine('zonos3-local');
+  await setSpeechTtsEngine('pokka-local');
   await setSpeechGatewayVoice('my-recording');
   const gateway = mockGateway({ startLiveVoice: {} });
   try {

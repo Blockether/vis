@@ -21,11 +21,11 @@ struct Empty {}
 #[tool]
 async fn speech_round_trip(cx: &CallContext, _: Empty) -> Result<Value> {
     let speech = cx.speech();
-    let voices = speech.voices(Some("zonos3-local")).await?;
+    let voices = speech.voices(Some("pokka-local")).await?;
     let audio = speech
         .speak(
             Speak::new("Cześć")
-                .engine("zonos3-local")
+                .engine("pokka-local")
                 .voice("savannah")
                 .seed(7)
                 .language("pl"),
@@ -41,15 +41,15 @@ async fn speech_round_trip(cx: &CallContext, _: Empty) -> Result<Value> {
     let added = speech
         .add_voice(
             AddVoice::new(b"RIFF".to_vec(), "Ada")
-                .engine("zonos3-local")
+                .engine("pokka-local")
                 .language("pl")
                 .transcript("Cześć"),
         )
         .await?;
     let renamed = speech
-        .update_voice(UpdateVoice::new("ada").engine("zonos3-local").name("Ada L"))
+        .update_voice(UpdateVoice::new("ada").engine("pokka-local").name("Ada L"))
         .await?;
-    let removed = speech.remove_voice("ada", Some("zonos3-local")).await?;
+    let removed = speech.remove_voice("ada", Some("pokka-local")).await?;
     Ok(json!({
         "voice": voices[0].id,
         "label": voices[0].name(),

@@ -285,7 +285,7 @@ impl LiveReadiness {
                 },
                 tts: VoiceLiveSpeech {
                     available: self.tts.is_some() || !self.tts_providers.is_empty(),
-                    engine: self.tts.unwrap_or("zonos3-local").into(),
+                    engine: self.tts.unwrap_or("pokka-local").into(),
                     sample_rate,
                     providers: self.tts_providers.clone(),
                     max_characters: 600,

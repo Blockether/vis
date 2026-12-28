@@ -331,6 +331,9 @@ function normalizeRate(raw: string | null): number {
   return SPEECH_RATES.includes(value) ? value : DEFAULT_SPEECH_RATE;
 }
 
+// These gateway voices left Vis. Their id would now be refused.
+const RETIRED_TTS_ENGINES = new Set(['supertonic-local', 'zonos3-local']);
+
 export async function getSpeechPrefs(): Promise<SpeechPrefs> {
   const [asrEngine, ttsEngine, deviceVoice, gatewayVoice, rate] = await Promise.all([
     getRaw(SPEECH_ASR_ENGINE_KEY),
@@ -339,7 +342,7 @@ export async function getSpeechPrefs(): Promise<SpeechPrefs> {
     getRaw(SPEECH_GATEWAY_VOICE_KEY),
     getRaw(SPEECH_RATE_KEY),
   ]);
-  const retired = normalizeEngine(ttsEngine) === 'supertonic-local';
+  const retired = RETIRED_TTS_ENGINES.has(normalizeEngine(ttsEngine) ?? '');
   if (retired) {
     await Promise.all([setSpeechGatewayVoice(null), setSpeechTtsEngine(null)]);
   }

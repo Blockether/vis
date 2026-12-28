@@ -1,6 +1,6 @@
 [package]
 name = "vis-inference-c"
-description = "Safe Rust bindings for the built-in C and C++ engines"
+description = "Safe Rust bindings for the built-in C engines"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,7 +9,6 @@ links = "tstt"
 
 [build-dependencies]
 cc = { version = "=1.13.0", features = ["parallel"] }
-cmake = "=0.1.58"
 
 [lints]
 workspace = true

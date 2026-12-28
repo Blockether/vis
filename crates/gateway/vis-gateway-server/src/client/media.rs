@@ -1,6 +1,5 @@
 use super::{Endpoint, argument, escaped, read};
 use hyper::{Method, body::Bytes};
-use serde::de::IgnoredAny;
 use serde_json::json;
 use std::{
     fs,
@@ -10,7 +9,7 @@ use std::{
 use vis_cli::{Arguments, Output};
 use vis_contract::{
     decisions::DecisionModels,
-    voice::{ImportedVoice, SpeechJob, SpeechModelStatus, SpeechVoices, VoiceModel},
+    voice::{SpeechJob, SpeechModelStatus, SpeechVoices, VoiceModel},
 };
 
 const MEDIA_LIMIT: usize = 64 * 1024 * 1024;
@@ -134,7 +133,7 @@ fn download(endpoint: &Endpoint, path: &str, accepted: bool) -> io::Result<()> {
 fn models(endpoint: &Endpoint, args: &Arguments, prepare: bool) -> io::Result<Output> {
     let options = [
         ("gigaam", "voice", "gigaam-local"),
-        ("zonos", "speech", "zonos3-local"),
+        ("pokka", "speech", "pokka-local"),
     ];
     let explicit = prepare && options.iter().any(|(flag, _, _)| args.flag(flag));
     use std::fmt::Write;
@@ -149,7 +148,7 @@ fn models(endpoint: &Endpoint, args: &Arguments, prepare: bool) -> io::Result<Ou
             download(endpoint, &path, accepted)?;
             let label = match *flag {
                 "gigaam" => "GigaAM ASR model",
-                _ => "ZONOS3-Mini voice cloning model",
+                _ => "Pokka voice model",
             };
             let _ = writeln!(out, "{label}...\n  ready");
         } else {
@@ -179,7 +178,6 @@ fn models(endpoint: &Endpoint, args: &Arguments, prepare: bool) -> io::Result<Ou
 }
 
 pub(super) fn execute(endpoint: &Endpoint, path: &[&str], args: &Arguments) -> io::Result<Output> {
-    let clone = "engine=zonos3-local";
     match path {
         ["decisions", "models", "status"] => decisions_status(endpoint),
         ["speech", "models", command] => models(endpoint, args, *command == "download"),
@@ -187,21 +185,16 @@ pub(super) fn execute(endpoint: &Endpoint, path: &[&str], args: &Arguments) -> i
             use std::fmt::Write;
             let mut out = String::new();
             let SpeechVoices { voices, .. } =
-                endpoint.get(&format!("/v1/speech/voices?{clone}"))?;
-            out.push_str("zonos\n");
+                endpoint.get("/v1/speech/voices?engine=pokka-local")?;
+            out.push_str("pokka\n");
             if voices.is_empty() {
                 out.push_str("  (none)\n");
             }
             for voice in voices {
                 let lang = voice.language.map(|lang| format!(" [{lang}]"));
-                let imported = if voice.is_imported == Some(true) {
-                    " (imported)"
-                } else {
-                    ""
-                };
                 let _ = writeln!(
                     out,
-                    "  {}{}{imported}  {}",
+                    "  {}{}  {}",
                     voice.id,
                     lang.unwrap_or_default(),
                     voice.label
@@ -209,34 +202,6 @@ pub(super) fn execute(endpoint: &Endpoint, path: &[&str], args: &Arguments) -> i
             }
             out.push('\n');
             Ok(Output::stdout(out))
-        }
-        ["speech", "import"] => {
-            let file = args
-                .value("file")
-                .ok_or_else(|| argument("Specify a WAV file"))?;
-            let name = args.value("name").unwrap_or(file);
-            let mut path = format!("/v1/speech/voices?{clone}&name={}", escaped(name));
-            for key in ["lang", "text"] {
-                if let Some(value) = args.value(key) {
-                    path.push_str(&format!("&{key}={}", escaped(value)));
-                }
-            }
-            let (_, response) = request(
-                endpoint,
-                Method::POST,
-                &path,
-                Some(("audio/wav", wav_upload(Some(file))?)),
-            )?;
-            let ImportedVoice { voice } = read(&response)?;
-            Ok(Output::stdout(format!("imported {}\n", voice.id)))
-        }
-        ["speech", "forget"] => {
-            let id = args
-                .value("name")
-                .ok_or_else(|| argument("Specify an imported voice"))?;
-            let path = format!("/v1/speech/voices/{}?{clone}", escaped(id));
-            endpoint.request::<IgnoredAny>(Method::DELETE, &path, None)?;
-            Ok(Output::stdout(format!("forgot {id}\n")))
         }
         ["speech", "transcribe"] => {
             let (_, response) = request(
@@ -252,7 +217,7 @@ pub(super) fn execute(endpoint: &Endpoint, path: &[&str], args: &Arguments) -> i
             )))
         }
         ["speech", "say"] => {
-            let engine = "zonos3-local";
+            let engine = "pokka-local";
             let body = json!({"text":args.value("text"), "voice":args.value("voice")});
             let (media, response) = request(
                 endpoint,
@@ -302,22 +267,22 @@ mod tests {
     #[test]
     fn only_the_accept_flag_accepts_the_terms() {
         assert_eq!(
-            model_path("speech", "zonos3-local", None, false),
-            "/v1/speech/model?engine=zonos3-local"
+            model_path("speech", "pokka-local", None, false),
+            "/v1/speech/model?engine=pokka-local"
         );
         // A voice name must not add the flag.
         assert_eq!(
             model_path(
                 "speech",
-                "zonos3-local",
+                "pokka-local",
                 Some("ryan&is_license_accepted=true"),
                 false
             ),
-            "/v1/speech/model?engine=zonos3-local&voice_id=ryan%26is_license_accepted%3Dtrue"
+            "/v1/speech/model?engine=pokka-local&voice_id=ryan%26is_license_accepted%3Dtrue"
         );
         assert_eq!(
-            model_path("speech", "zonos3-local", None, true),
-            "/v1/speech/model?engine=zonos3-local&is_license_accepted=true"
+            model_path("speech", "pokka-local", None, true),
+            "/v1/speech/model?engine=pokka-local&is_license_accepted=true"
         );
     }
 }

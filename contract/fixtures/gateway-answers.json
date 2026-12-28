@@ -240,11 +240,11 @@
         },
         "speech": {
           "transport": "audio/wav",
-          "selected": "zonos3-local",
+          "selected": "pokka-local",
           "engines": [
             {
-              "id": "zonos3-local",
-              "label": "ZONOS3-Mini (local)",
+              "id": "pokka-local",
+              "label": "Pokka (local)",
               "is_voice_import": true,
               "voices": [
                 {
@@ -1768,12 +1768,12 @@
     },
     "GET /v1/speech/model": {
       "status": "absent",
-      "engine": "zonos3-local"
+      "engine": "pokka-local"
     },
     "GET /v1/speech/voices": {
       "engine": {
-        "id": "zonos3-local",
-        "label": "ZONOS3-Mini (local)",
+        "id": "pokka-local",
+        "label": "Pokka (local)",
         "is_voice_import": true
       },
       "voices": [
@@ -2060,7 +2060,7 @@
         },
         "tts": {
           "available": true,
-          "engine": "zonos3-local",
+          "engine": "pokka-local",
           "sample_rate": 24000,
           "max_characters": 600,
           "concurrency": 1,
@@ -2399,7 +2399,7 @@
           },
           "tts": {
             "available": true,
-            "engine": "zonos3-local",
+            "engine": "pokka-local",
             "sample_rate": 24000,
             "max_characters": 600,
             "concurrency": 1,

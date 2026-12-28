@@ -222,7 +222,7 @@ fn no_engine_answers_before_reading_the_body() {
         // An unknown engine refusal lists every engine of this kind.
         let engines = &if name == "speech" {
             json!([
-                {"id": "zonos3-local", "is_voice_import": true, "label": "ZONOS3-Mini (local)"}
+                {"id": "pokka-local", "label": "Pokka (local)"}
             ])
         } else {
             json!([
@@ -265,7 +265,7 @@ fn no_engine_exposes_the_built_in_read_catalog_only() {
     let g = stub();
     for (route, engine) in [
         ("voice", "gigaam-local"),
-        ("speech", "zonos3-local"),
+        ("speech", "pokka-local"),
         ("voice/model?engine=gigaam-local", "gigaam-local"),
     ] {
         let path = if route.contains('/') {
@@ -282,13 +282,13 @@ fn no_engine_exposes_the_built_in_read_catalog_only() {
         200,
         "speech_voices",
     );
-    assert_eq!(voices["engine"]["id"], "zonos3-local");
+    assert_eq!(voices["engine"]["id"], "pokka-local");
     let rows = voices["voices"].as_array().unwrap();
     assert!(
         rows.iter()
             .all(|voice| voice["model"]["status"] == "absent")
     );
-    assert!(rows.iter().any(|voice| voice["id"] == "savannah"));
+    assert!(rows.iter().any(|voice| voice["id"] == "pl"));
     assert_eq!(
         refusal(
             &g,
@@ -967,7 +967,7 @@ impl Inference for Models {
         Box::pin(async {
             Ok(LiveReadiness {
                 asr: true,
-                tts: Some("zonos3-local"),
+                tts: Some("pokka-local"),
                 detector: true,
                 asr_providers: vec!["openai-codex/transcribe".into()],
                 ..LiveReadiness::default()

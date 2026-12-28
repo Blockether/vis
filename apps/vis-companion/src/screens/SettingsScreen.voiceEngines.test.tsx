@@ -40,7 +40,7 @@ const absent = (message: string, reasons?: string[]) =>
 
 function machine(
   listen: VoiceModel | Error = ready('gigaam-local'),
-  speak: VoiceModel | Error = ready('zonos3-local'),
+  speak: VoiceModel | Error = ready('pokka-local'),
   options: { hasAsr?: boolean; hasTts?: boolean } = {},
 ) {
   const asked: string[] = [];
@@ -62,7 +62,7 @@ function machine(
       ? []
       : [
           { id: 'optional-local', label: 'Optional (local)', voices: [] },
-          { id: 'zonos3-local', label: 'ZONOS3-Mini (local)', voices: [] },
+          { id: 'pokka-local', label: 'Pokka (local)', voices: [] },
         ];
   return {
     asked,
@@ -203,14 +203,14 @@ describe('the speech-engines band', () => {
     renderOpenBands(
       <Harness
         client={client}
-        beforePaint={(prefs) => (prefs.ttsEngine === 'zonos3-local' ? pendingPaint : undefined)}
+        beforePaint={(prefs) => (prefs.ttsEngine === 'pokka-local' ? pendingPaint : undefined)}
       />,
     );
 
     fireEvent.click(await screen.findByRole('button', { name: /Text to speech/ }));
     const engines = await screen.findByRole('group', { name: 'TTS engines' });
     const device = choice(/This device/)!;
-    const zonos = choice(/ZONOS3-Mini \(gateway\)/)!;
+    const pokka = choice(/Pokka \(gateway\)/)!;
     expect(device.getAttribute('aria-pressed')).toBe('true');
     expect(choice(/Optional \(gateway\)/)).toBeVisible();
     const deviceEngine = device.closest('[data-speech-engine="device"]') as HTMLElement;
@@ -234,13 +234,13 @@ describe('the speech-engines band', () => {
     await waitFor(() =>
       expect(screen.getByRole('button', { name: /Text to speech.*This device · Samantha/ })).toBeVisible(),
     );
-    fireEvent.click(zonos);
+    fireEvent.click(pokka);
 
-    await waitFor(async () => expect((await getSpeechPrefs()).ttsEngine).toBe('zonos3-local'));
+    await waitFor(async () => expect((await getSpeechPrefs()).ttsEngine).toBe('pokka-local'));
     // CI run 35070917117: persisted preferences do not imply a painted selection.
-    expect(zonos.getAttribute('aria-pressed')).toBe('false');
+    expect(pokka.getAttribute('aria-pressed')).toBe('false');
     releasePaint();
-    await waitFor(() => expect(zonos.getAttribute('aria-pressed')).toBe('true'));
+    await waitFor(() => expect(pokka.getAttribute('aria-pressed')).toBe('true'));
     expect(screen.getByRole('button', { name: /^Samantha/ })).toBeVisible();
   });
 
@@ -284,23 +284,23 @@ describe('the speech-engines band', () => {
   it('shows no voices for a TTS engine until its model is downloaded', async () => {
     const { client } = machine(ready('gigaam-local'), {
       status: 'absent',
-      engine: 'zonos3-local',
+      engine: 'pokka-local',
     });
     renderOpenBands(<Harness client={client} />);
 
     fireEvent.click(await screen.findByRole('button', { name: /Text to speech/ }));
     fireEvent.click(
-      await screen.findByRole('button', { name: 'Settings for ZONOS3-Mini (gateway)' }),
+      await screen.findByRole('button', { name: 'Settings for Pokka (gateway)' }),
     );
-    const engine = choice(/ZONOS3-Mini \(gateway\)/)!.closest(
-      '[data-speech-engine="zonos3-local"]',
+    const engine = choice(/Pokka \(gateway\)/)!.closest(
+      '[data-speech-engine="pokka-local"]',
     ) as HTMLElement;
     expect(
-      await within(engine).findByRole('button', { name: 'Download ZONOS3-Mini model' }),
+      await within(engine).findByRole('button', { name: 'Download Pokka model' }),
     ).toBeVisible();
     expect(within(engine).queryByRole('group', { name: 'Voices' })).toBeNull();
     expect(client.speechVoices).not.toHaveBeenCalledWith(
-      expect.objectContaining({ engine: 'zonos3-local' }),
+      expect.objectContaining({ engine: 'pokka-local' }),
     );
   });
   // Optional is OpenRAIL-M: the engine's own download needs the terms accepted up

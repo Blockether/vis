@@ -547,8 +547,6 @@ DESCRIPTION
 SUBCOMMANDS
   models          Manage local speech models.
   voices          List voices in the gateway.
-  import          Import a reference recording for voice cloning.
-  forget          Delete an imported voice.
   say             Synthesize a line in the gateway.
   transcribe      Transcribe a WAV in the gateway.
 
@@ -577,14 +575,14 @@ DESCRIPTION
 
 @@ speech models download
 USAGE
-  vis-agent speech models download [--gigaam|--zonos|--all]
+  vis-agent speech models download [--gigaam|--pokka|--all]
 
 DESCRIPTION
   Prepare gateway speech models.
 
 FLAGS
   --gigaam            Prepare GigaAM ASR (823 MB).
-  --zonos             Prepare ZONOS3-Mini voice cloning (945 MB, default Q8).
+  --pokka             Prepare the Pokka voices (477 MB).
   --accept-license    Accept the terms of a model that needs them.
   --all               Prepare every model that comes without a name.
 
@@ -605,34 +603,9 @@ USAGE
 DESCRIPTION
   List voices in the gateway.
 
-@@ speech import
-USAGE
-  vis-agent speech import <clip.wav> --name NAME [--lang en] [--text TEXT]
-
-DESCRIPTION
-  Import a reference recording for voice cloning.
-
-ARGUMENTS
-  <file>          Recording to learn from.
-
-FLAGS
-  --name NAME         Imported voice name.
-  --lang LANG         Language tag.
-  --text TEXT         What the clip says.
-
-@@ speech forget
-USAGE
-  vis-agent speech forget <name>
-
-DESCRIPTION
-  Delete an imported voice.
-
-ARGUMENTS
-  <name>          Voice id.
-
 @@ speech say
 USAGE
-  vis-agent speech say <text> [--voice ID] [--zonos] [--out FILE.wav]
+  vis-agent speech say <text> [--voice ID] [--out FILE.wav]
 
 DESCRIPTION
   Synthesize a line in the gateway.
@@ -642,7 +615,6 @@ ARGUMENTS
 
 FLAGS
   --voice VOICE       Voice id.
-  --zonos             Use ZONOS3-Mini.
   --out OUT           Output WAV path.
 
 @@ speech transcribe

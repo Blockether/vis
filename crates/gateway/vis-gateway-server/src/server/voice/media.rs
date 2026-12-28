@@ -1288,7 +1288,7 @@ mod tests {
     #[tokio::test]
     async fn the_voice_session_waits_while_its_turn_asks_the_user() {
         let sid = "00000000-0000-0000-0000-000000000001";
-        let mut media = voice(sid, Some("zonos3-local")).await;
+        let mut media = voice(sid, Some("pokka-local")).await;
         let task = Turn {
             epoch: 0,
             status: Agent::Queued,

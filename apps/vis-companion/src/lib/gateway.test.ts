@@ -2133,12 +2133,12 @@ describe('GatewayClient imported voices', () => {
         lang: 'en-GB',
         text: 'what the clip says',
       },
-      { engine: 'zonos3-local' },
+      { engine: 'pokka-local' },
     );
 
     const [call] = gateway.calls;
     expect(call?.route).toBe('importSpeechVoice');
-    expect(call?.query).toEqual({ name: 'My Own', lang: 'en-GB', text: 'what the clip says', engine: 'zonos3-local' });
+    expect(call?.query).toEqual({ name: 'My Own', lang: 'en-GB', text: 'what the clip says', engine: 'pokka-local' });
     // The BYTES travel, not a JSON envelope around them — and the clip keeps its own
     // media type, so nothing stamps `application/json` on a WAV.
     expect(call?.body).toBe(clip);
@@ -2147,17 +2147,17 @@ describe('GatewayClient imported voices', () => {
   });
 
   it('lists and forgets voices on the machine-level route', async () => {
-    const answer = { engine: { id: 'zonos3' }, voices: [] };
+    const answer = { engine: { id: 'pokka' }, voices: [] };
     const gateway = mockGateway({ speechVoices: answer, forgetSpeechVoice: answer });
     const { GatewayClient } = await import('./gateway');
     const client = new GatewayClient(conn);
 
-    await client.speechVoices({ engine: 'zonos3-local' });
-    await client.forgetSpeechVoice('my own', { engine: 'zonos3-local' });
+    await client.speechVoices({ engine: 'pokka-local' });
+    await client.forgetSpeechVoice('my own', { engine: 'pokka-local' });
 
     expect(gateway.calls).toMatchObject([
-      { route: 'speechVoices', query: { engine: 'zonos3-local' } },
-      { route: 'forgetSpeechVoice', params: { 'voice-id': 'my own' }, query: { engine: 'zonos3-local' } },
+      { route: 'speechVoices', query: { engine: 'pokka-local' } },
+      { route: 'forgetSpeechVoice', params: { 'voice-id': 'my own' }, query: { engine: 'pokka-local' } },
     ]);
   });
 });
@@ -2176,13 +2176,13 @@ describe('GatewayClient speakText', () => {
 
     const audio = await new mod.GatewayClient(conn).speakText(sid, 'Say this out loud', {
       voice: 'savannah',
-      engine: 'zonos3-local',
+      engine: 'pokka-local',
     });
 
     expect(audio.size).toBe(4);
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toBe(
-      `http://gateway.example.com:7890/v1${sid ? '/sessions/session-1' : ''}/speech?engine=zonos3-local`,
+      `http://gateway.example.com:7890/v1${sid ? '/sessions/session-1' : ''}/speech?engine=pokka-local`,
     );
     expect(init.method).toBe('POST');
     expect(JSON.parse(init.body as string)).toEqual({
@@ -2297,11 +2297,11 @@ describe('GatewayClient speech engines', () => {
     const client = new mod.GatewayClient(conn);
 
     expect((await client.voiceModel({ engine: 'gigaam-local' })).status).toBe('ready');
-    await client.speechModel({ start: true, engine: 'zonos3-local' });
+    await client.speechModel({ start: true, engine: 'pokka-local' });
 
     expect(gateway.calls.map(({ route, origin, query }) => ({ route, origin, query }))).toEqual([
       { route: 'voiceModel', origin: conn.url, query: { engine: 'gigaam-local' } },
-      { route: 'loadSpeechModel', origin: conn.url, query: { engine: 'zonos3-local' } },
+      { route: 'loadSpeechModel', origin: conn.url, query: { engine: 'pokka-local' } },
     ]);
   });
 

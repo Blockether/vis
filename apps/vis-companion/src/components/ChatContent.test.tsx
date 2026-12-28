@@ -1448,7 +1448,7 @@ describe('the attachment rail', () => {
       <AttachmentRail
         client={client}
         sid="s1"
-        attachments={['live-supertonic.wav', 'zonos.WAV', 'notes.bin'].map((filename, index) => (iterationAttachment({
+        attachments={['live-supertonic.wav', 'pokka.WAV', 'notes.bin'].map((filename, index) => (iterationAttachment({
           filename, index, iteration_id: 'i1', media_type: 'application/octet-stream',
         })))}
       />,

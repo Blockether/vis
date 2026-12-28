@@ -9,7 +9,7 @@ The gateway includes the unchanged [fastText lid.176.ftz model](https://fasttext
 | --- | --- | --- | --- | --- |
 | `gigaam-multilingual-v2-q8` | MIT | yes | the Vis assets release | automatically |
 | `fireredvad-stream-q8` | Apache-2.0 | yes | the Vis assets release | automatically with GigaAM |
-| `zonos3-mini` | Apache-2.0 | yes | the Vis assets release | automatically |
+| `pokka-q8` | Apache-2.0, voices CC0-1.0, CC-BY-4.0 and Apache-2.0 | yes, with attribution | the Vis assets release | automatically |
 | `d3-edge` | Apache-2.0 | yes | ggml-org on Hugging Face | on request |
 | `d1-omni-600M` | LFM Open License 1.0 | subject to revenue threshold | Liquid AI on Hugging Face | after license acceptance |
 | `d1-3B` | LFM Open License 1.0 | subject to revenue threshold | Liquid AI on Hugging Face | after license acceptance |
@@ -36,19 +36,20 @@ FireRedVAD Stream-VAD by FireRedTeam, Xiaohongshu (https://huggingface.co/FireRe
 - Downloaded from, in order:
   - the Vis assets release, 1 MB, 2 files - <https://github.com/Blockether/vis>
 
-## `zonos3-mini`
+## `pokka-q8`
 
-Engine `zonos3` - Apache-2.0 - commercial use permitted - hosted by Vis
+Engine `pokka` - Apache-2.0 - commercial use permitted with attribution - hosted by Vis
 
-ZONOS3-Mini by Zyphra (https://huggingface.co/Zyphra/ZONOS3-Mini), Apache-2.0 weights; GGUF files and preset speaker embeddings from the same repository. Runs in the Vis engine through the MIT ZONOS3 ggml runtime. Vis quantized the audio decoder and converted the 27 presets to raw float vectors.
+Pokka 1.0 by bgub (https://github.com/bgub/pokka), Apache-2.0 code and weights. Vis removed the Kyutai Mimi voice encoder from the model file. The model was trained on Kyutai Mimi latents (https://huggingface.co/kyutai/mimi, CC-BY-4.0). The voices come from CC0-1.0, CC-BY-4.0 and Apache-2.0 recordings; voices/ATTRIBUTION.md names each source.
 
-> ZONOS3-Mini clones a voice from a short clip. Clone only voices you have consent to use.
-
-- Source: <https://huggingface.co/Zyphra/ZONOS3-Mini/tree/2921b8821772b0bd10a04456863d21abf9d2f283>
-- Voices: savannah, wyatt, imogen, rupert, cillian, jett, morgana, sakura, thaddeus, willow, gaspard, liesel, wolfgang, ananya, arjun, ginevra, lorenzo, minjun, seoyeon, haoran, meilin, leonor, thiago, rodrigo, ximena, chaitanya, sravya
-- Installs into: `~/.vis/models/zonos3-mini-q8`
-- Downloaded from, in order:
-  - the Vis assets release, 945 MB (Q8), 31 files - <https://github.com/Blockether/vis>
+- Source: <https://huggingface.co/bgub/pokka>
+- Languages: ar, bn, cs, de, en, es, fa, fr, hi, id, it, ko, nl, pl, pt, ru, sv, th, tr, uk, ur, vi, yue, zh
+- Voices: en-us-f, en-us-f2, en-us-m, en-us-m2, en-gb-m, en-gb-f, en-gb-m2, en-gb-m3, en-au-m, en-intl-f, en-intl-m, fr, de, es, es-m, it, pt, ru, ru-f, ar, zh, ko, ko-f, hi, hi-m, cs, uk, fa, tr, id, pl, nl, vi, yue, sv, ur, th, bn
+- Voice sources and licenses (CC0-1.0, CC-BY-4.0, Apache-2.0): `voices/ATTRIBUTION.md` in the installed folder. CC-BY-4.0: <https://creativecommons.org/licenses/by/4.0/>
+- Dictionary licenses: `assets/LICENSES.md` and `assets/READINGS-LICENSES.txt` in the installed folder
+- Installs into: `~/.vis/models/pokka-q8`
+- Downloaded from:
+  - the Vis assets release, 478 MB (Q8), 54 files - <https://github.com/Blockether/vis>
 
 ## `d3-edge`
 

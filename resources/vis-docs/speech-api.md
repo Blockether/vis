@@ -29,7 +29,7 @@ Typed calls wait for jobs and return records. Generated methods send one request
 from blockether.vis import Voice, speech
 
 audio = speech.speak(
-    "The Great Wall is not one wall.", voice="savannah", engine="zonos3-local"
+    "The Great Wall is not one wall.", voice="en-us-f", engine="pokka-local"
 )
 audio.save("out/line.wav")
 ```
@@ -48,6 +48,9 @@ A `Voice` has `id`, `label`, and `engine`. Added voices set `is_imported` to tru
 Use `Voice.get` by ID and `Voice.sample` for audio.
 
 ## Add a voice
+
+The local engine `pokka-local` has fixed voices and refuses a clip. Use an engine whose entry has
+`is_voice_import`.
 
 ```python
 voice = Voice.create(

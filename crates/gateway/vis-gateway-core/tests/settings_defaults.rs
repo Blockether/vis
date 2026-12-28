@@ -86,7 +86,7 @@ fn default_settings_nest_their_toggles_and_answer_in_batches() {
     let idle_ids = [
         "engine_idle_gigaam_multilingual_v2_q8",
         "engine_idle_fireredvad_stream_q8",
-        "engine_idle_zonos3_mini",
+        "engine_idle_pokka_q8",
         "engine_idle_d3_edge",
     ];
     let batch_idle = get(&format!("/v1/settings?global_ids={}", idle_ids.join(",")));

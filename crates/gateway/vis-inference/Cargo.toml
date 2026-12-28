@@ -18,6 +18,7 @@ getrandom = "=0.3.4"
 tokio = { version = "=1.54.1", features = ["fs", "io-util", "rt", "sync"] }
 symphonia = { workspace = true, features = ["aac", "isomp4", "mp3"] }
 fasttext-pure-rs = "=0.1.0"
+pokka-core = { git = "https://github.com/bgub/pokka", rev = "6a4f6f812abaf599062b551a53387ab70b23e760" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "=0.2.191"

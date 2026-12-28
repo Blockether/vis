@@ -2,7 +2,7 @@ use crate::resident::{Limits, ModelIdle, expired};
 use crate::{AsrResult, assets::Assets};
 use std::{
     fs,
-    path::{Path, PathBuf},
+    path::Path,
     sync::{Arc, Mutex},
     time::Instant,
 };
@@ -66,8 +66,9 @@ pub(crate) struct Worker {
     batch: Mutex<()>,
     pub(crate) lexicon: crate::lexicon::Lexicon,
     pub(crate) asr: crate::Transcriber,
-    pub(crate) voices: crate::voice::Voices,
-    pub(crate) zonos: Mutex<Option<(vis_inference_c::Zonos, Instant)>>,
+    pub(crate) pokka: Mutex<Option<(crate::pokka::Pokka, Instant)>>,
+    /// The language of the last speech.
+    pub(crate) spoken: Mutex<Option<String>>,
 }
 
 impl Worker {
@@ -80,8 +81,8 @@ impl Worker {
             preloading: std::sync::atomic::AtomicBool::new(false),
             batch: Mutex::new(()),
             lexicon: crate::lexicon::Lexicon::open(home),
-            voices: crate::voice::Voices::new(home),
-            zonos: Mutex::default(),
+            pokka: Mutex::default(),
+            spoken: Mutex::default(),
         }
     }
 
@@ -162,9 +163,9 @@ impl Worker {
     pub(crate) fn sweep(&self, now: Instant, idle: &ModelIdle) {
         let pressure = crate::pressure::now();
         self.asr.sweep(now, idle, pressure);
-        if let Ok(mut slot) = self.zonos.try_lock()
+        if let Ok(mut slot) = self.pokka.try_lock()
             && slot.as_ref().is_some_and(|(_, used)| {
-                expired(now, *used, idle.for_model(crate::zonos::ASSET), pressure)
+                expired(now, *used, idle.for_model(crate::pokka::ASSET), pressure)
             })
         {
             *slot = None;
@@ -174,10 +175,10 @@ impl Worker {
     /// The `speech_models` value of `/healthz`.
     pub(crate) fn report(&self) -> LoadedModels {
         let limits = self.limits();
-        let (models, bytes) = if self.zonos.try_lock().is_ok_and(|slot| slot.is_some()) {
+        let (models, bytes) = if self.pokka.try_lock().is_ok_and(|slot| slot.is_some()) {
             (
-                vec![crate::zonos::ASSET.to_owned()],
-                model_bytes(&self.assets.dir(self.assets.entry(crate::zonos::ASSET))),
+                vec![crate::pokka::ASSET.to_owned()],
+                model_bytes(&self.assets.dir(self.assets.entry(crate::pokka::ASSET))),
             )
         } else {
             (Vec::new(), 0)
@@ -199,8 +200,8 @@ impl Worker {
             return Err("The speech model is not installed".into());
         }
         let _batch = self.batch.lock().map_err(|_| "The speech worker failed")?;
-        let spoken = if work.engine == crate::zonos::ENGINE {
-            self.zonos_synthesize(work)?
+        let spoken = if work.engine == crate::pokka::ENGINE {
+            self.pokka_synthesize(work)?
         } else {
             return Err("The model engine is not available".into());
         };
@@ -221,30 +222,17 @@ impl Worker {
         Ok(())
     }
 
-    /// An imported clip plays as its own sample.
-    fn sample_path(&self, id: &str) -> Option<PathBuf> {
-        self.voices.clip(id)
-    }
-
     pub(crate) fn sample(&self, engine: &str, id: &str) -> Result<Option<Audio>, String> {
-        if engine == crate::zonos::ENGINE {
-            return self.zonos_sample(id);
+        if engine == crate::pokka::ENGINE {
+            self.pokka_sample(id)
+        } else {
+            Ok(None)
         }
-        self.sample_path(id)
-            .map(|path| {
-                fs::read(path)
-                    .map(|bytes| Audio {
-                        bytes,
-                        media_type: Some("audio/wav".into()),
-                    })
-                    .map_err(|_| "Cannot read the sample".into())
-            })
-            .transpose()
     }
 
     pub(crate) fn voices(&self, engine: &str) -> Vec<SpeechVoice> {
         match engine {
-            crate::zonos::ENGINE => self.zonos_voices(),
+            crate::pokka::ENGINE => self.pokka_voices(),
             _ => Vec::new(),
         }
     }

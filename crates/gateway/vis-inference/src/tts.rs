@@ -1,7 +1,10 @@
 //! Live synthesis speaks one sentence at a time.
 
+use crate::pokka;
+use vis_gateway_core::ports::SpeechWork;
+
 /// Splits after `.`, `!`, `?` or `…` followed by space, and at line breaks; drops empty parts.
-fn sentences(text: &str) -> Vec<&str> {
+pub(crate) fn sentences(text: &str) -> Vec<&str> {
     let mut parts = Vec::new();
     let mut start = 0;
     let mut prev_end = false;
@@ -22,9 +25,8 @@ fn sentences(text: &str) -> Vec<&str> {
 }
 
 impl crate::speech::Worker {
-    pub(crate) fn live_tts(&self) -> Result<String, String> {
-        self.with_zonos(|_| Ok(()))?;
-        self.default_zonos_voice()
+    pub(crate) fn live_tts(&self) -> Result<(), String> {
+        self.with_pokka(|_| Ok(()))
     }
 
     /// Speaks live text sentence by sentence at `target` Hz.
@@ -35,24 +37,23 @@ impl crate::speech::Worker {
         cancelled: &dyn Fn() -> bool,
         sink: &mut dyn FnMut(&[f32]) -> bool,
     ) -> Result<(), String> {
-        self.with_zonos(|_| Ok(()))?;
-        let model = self.default_zonos_voice()?;
-        for sentence in sentences(text) {
-            if cancelled() {
-                return Ok(());
-            }
-            let spelling = self.lexicon.spelling(sentence);
-            let sentence = spelling.as_ref();
-            let samples = self.zonos_speak(&model, sentence, 7)?;
-            let pcm = crate::asr::resample_borrowed(&samples, crate::zonos::RATE, target);
+        let work = SpeechWork {
+            engine: pokka::ENGINE.into(),
+            voice: None,
+            text: text.into(),
+            seed: None,
+            language: None,
+        };
+        self.pokka_speak(&work, cancelled, &mut |sentence, samples| {
+            let pcm = crate::asr::resample_borrowed(samples, pokka::RATE, target);
             if !sink(&pcm) {
-                return Ok(());
+                return false;
             }
             if !cancelled() {
                 self.listen_back(sentence, &pcm, target);
             }
-        }
-        Ok(())
+            true
+        })
     }
 }
 

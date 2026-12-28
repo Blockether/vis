@@ -236,6 +236,9 @@ opt-level = 2
 [profile.dev.package.fdeflate]
 opt-level = 2
 
+[profile.dev.package.pokka-core]
+opt-level = 3
+
 [profile.dev.package.simd-adler32]
 opt-level = 2
 
@@ -313,6 +316,10 @@ opt-level = 3
 
 # Stored steps, requests and events pass through these three. See docs/SIZE.md.
 [profile.release.package.ruzstd]
+opt-level = 3
+
+# Speech must be faster than its playback.
+[profile.release.package.pokka-core]
 opt-level = 3
 
 [profile.release.package.serde_json]

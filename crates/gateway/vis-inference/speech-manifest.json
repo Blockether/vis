@@ -74,425 +74,624 @@
         "kind": "files",
         "files": [
           {
-            "bytes": 663150624,
-            "path": "backbone-ptq.gguf",
-            "sha256": "66fceb6d73a8c30bde80249e4112bb308380ab7f3384fa11c8e4048115e4ceec",
-            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/zonos3-backbone-ptq.gguf"
+            "bytes": 1683,
+            "path": "config.json",
+            "sha256": "fdae4ba6ff648fcf19ab3fa12643a368f14ce7aa0cdfb2a7eecb14850301c23f",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/pokka-config.json"
           },
           {
-            "bytes": 236625184,
-            "path": "zac-keep2.gguf",
-            "sha256": "5a775a3388c029bf7f39fe63afdc74007ac4723195dcb6699d0a7f0ef27d6584",
-            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/zonos3-zac-keep2-q8.gguf"
+            "bytes": 467079616,
+            "path": "model.safetensors",
+            "sha256": "1bb9ccd74e656231fb437d469d0f664678083c7d8949d7e0df2fb0f52e3b9ed5",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/pokka-model.safetensors"
           },
           {
-            "bytes": 45385728,
-            "path": "spk-encoder.gguf",
-            "sha256": "9539f340b70be246005403b9c254732e180e85e0b3c57fb1973f0d6bc6c59bdc",
-            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/zonos3-spk-encoder.gguf"
+            "bytes": 961201,
+            "path": "tokenizer-v5.json",
+            "sha256": "631b948cc618319785a833f1d210b2d4c4278e7a2690cc0d559578e771036b46",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/pokka-tokenizer-v5.json"
           },
           {
-            "bytes": 768,
-            "path": "voices/savannah.f32",
-            "sha256": "6630e4ee8256b760bbc89e4e566c0dd81f59a3c3b98afa41dc7ccd2e01e0539b",
-            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/zonos3-voice-savannah.f32"
+            "bytes": 22034,
+            "path": "frontend-pin.json",
+            "sha256": "a3079a793bba5eaf3c02d3e2b0283503d0d7a0dc83861bd37286e7e7d1cd40b1",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/pokka-frontend-pin.json"
           },
           {
-            "bytes": 768,
-            "path": "voices/wyatt.f32",
-            "sha256": "e3ebd56b3004e380f2fa272ce63d3c156cdd577cbf6cbd949a4273eda20c16af",
-            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/zonos3-voice-wyatt.f32"
+            "bytes": 1659,
+            "path": "assets/LICENSES.md",
+            "sha256": "2aced9f3ec5c13760b577ca004a8031d8acff3d08f4fc4f380eebbae7539962a",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/pokka-LICENSES.md"
           },
           {
-            "bytes": 768,
-            "path": "voices/imogen.f32",
-            "sha256": "5a829cd772e586593fd99ef6b3933b22026582180420cfa5bed3fc5894d0000b",
-            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/zonos3-voice-imogen.f32"
+            "bytes": 2691,
+            "path": "assets/READINGS-LICENSES.txt",
+            "sha256": "8b7ba498bd23943bc21c371ff73086cb40c43b8261a3012d3488975e7a368b53",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/pokka-READINGS-LICENSES.txt"
           },
           {
-            "bytes": 768,
-            "path": "voices/rupert.f32",
-            "sha256": "cdbf45f0a92f615c4ae301967939f1719d26485d1ed44b7d2077ef340ba50569",
-            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/zonos3-voice-rupert.f32"
+            "bytes": 1425942,
+            "path": "assets/en_gb.json.gz",
+            "sha256": "d428710d59953a0025471750112ba8c60f2e9c355d6127cc3341d49097242a55",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/pokka-en_gb.json.gz"
           },
           {
-            "bytes": 768,
-            "path": "voices/cillian.f32",
-            "sha256": "af23c293e612f3afb965e9db589e94817060e52cbad4b83002f7e939b6acf2a6",
-            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/zonos3-voice-cillian.f32"
+            "bytes": 1289314,
+            "path": "assets/en_pos.bin.gz",
+            "sha256": "27a7d8252ec54e0d1606bc749c2bb6ca30bd135a6b5ca90b1f0f3fdc8dd636e0",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/pokka-en_pos.bin.gz"
           },
           {
-            "bytes": 768,
-            "path": "voices/jett.f32",
-            "sha256": "887bf36217658c8b69c7ffe09b6ed43b9c3be30edc36f3861ebcabb44e634e6b",
-            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/zonos3-voice-jett.f32"
+            "bytes": 1347651,
+            "path": "assets/en_us.json.gz",
+            "sha256": "321b89f9cb51f374bee52c06d29a12af8bace6319266568d37c61185163f99b0",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/pokka-en_us.json.gz"
           },
           {
-            "bytes": 768,
-            "path": "voices/morgana.f32",
-            "sha256": "7b5e84e93ae00e468fed9631da9b4e988544f4031008d519acf87b6c5ea5b2e4",
-            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/zonos3-voice-morgana.f32"
+            "bytes": 1087353,
+            "path": "assets/fr_ipa.json.gz",
+            "sha256": "48d90776a0cbcf27e947a4a48f24c73117ae3a2aba37d53ea1568740a9e3dae9",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/pokka-fr_ipa.json.gz"
           },
           {
-            "bytes": 768,
-            "path": "voices/sakura.f32",
-            "sha256": "e96a3edde66bae7a52f10d8d9c9c848309d8a258171b10882971f0a3c083333e",
-            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/zonos3-voice-sakura.f32"
+            "bytes": 2319790,
+            "path": "assets/ru_stress.json.gz",
+            "sha256": "c90d5eb5144d828b1ba92b423ead39d18c765eef3060e3345f5afb5688539901",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/pokka-ru_stress.json.gz"
           },
           {
-            "bytes": 768,
-            "path": "voices/thaddeus.f32",
-            "sha256": "2129feaf62ccc7616ae4de9146403fafb2863c38fd05f27a14ee103ca2fe3536",
-            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/zonos3-voice-thaddeus.f32"
+            "bytes": 1803247,
+            "path": "assets/zh_phrases.json.gz",
+            "sha256": "b96fcd897a3e9c58260b51afbac017f6c9994fb1e1851205fc45f6a199a97837",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/pokka-zh_phrases.json.gz"
           },
           {
-            "bytes": 768,
-            "path": "voices/willow.f32",
-            "sha256": "41f480e6a83e23e70ad877389e78f4e930ac3c29c29d961905026c774fc4a689",
-            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/zonos3-voice-willow.f32"
+            "bytes": 25971,
+            "path": "voices/voices.json",
+            "sha256": "615dabde306764eafbd84afba8a6a74f51e4f7ad661e0b83fb7453d7155beb7d",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/pokka-voices.json"
           },
           {
-            "bytes": 768,
-            "path": "voices/gaspard.f32",
-            "sha256": "ff3686a3b550476a367b0812eef1af10b609c7a67c6934ca19e5b2c94f5fc099",
-            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/zonos3-voice-gaspard.f32"
+            "bytes": 7961,
+            "path": "voices/ATTRIBUTION.md",
+            "sha256": "17b1ce618419fe2aa438b66138e4d65997b3bfd3c0bc01f5ea571c72f81e836a",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/pokka-ATTRIBUTION.md"
           },
           {
-            "bytes": 768,
-            "path": "voices/liesel.f32",
-            "sha256": "eac1ad433c4058d6b2a3d32ffbb50299590ad79771bf77304dbe8e8af588100a",
-            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/zonos3-voice-liesel.f32"
+            "bytes": 8624,
+            "path": "voices/presets/ar.safetensors",
+            "sha256": "7cd2e8bf1fd64ee7e47c80219743727228f167bb92a3137eaad19eb292c3b87d",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/pokka-voice-ar.safetensors"
           },
           {
-            "bytes": 768,
-            "path": "voices/wolfgang.f32",
-            "sha256": "9019f6c505f5c80b77dd3f82482c96311810af007f29685a8417047266c7ff57",
-            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/zonos3-voice-wolfgang.f32"
+            "bytes": 8552,
+            "path": "voices/presets/bn.safetensors",
+            "sha256": "28af1a02da5e5cf2c6cd9dde54934e20f727be27a8957d07ad41c0701e758c4e",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/pokka-voice-bn.safetensors"
           },
           {
-            "bytes": 768,
-            "path": "voices/ananya.f32",
-            "sha256": "52b0f28bc11050f74eae9e0726f0d2e33d510ed8abf368a8a2c624a582c065df",
-            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/zonos3-voice-ananya.f32"
+            "bytes": 8600,
+            "path": "voices/presets/cs.safetensors",
+            "sha256": "5d13434450fb7aec5ecc6e247b5f42595e785e9e1e0914864de981dba593e779",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/pokka-voice-cs.safetensors"
           },
           {
-            "bytes": 768,
-            "path": "voices/arjun.f32",
-            "sha256": "af8facde2afd9f5623c400a11dcc7cb31098fc92c78899e9d2d5231fe6f975df",
-            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/zonos3-voice-arjun.f32"
+            "bytes": 8064,
+            "path": "voices/presets/de.safetensors",
+            "sha256": "ae3b7cd063d6e46017d70959df4f44ddc490850fa3519c76105e3f3490f08949",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/pokka-voice-de.safetensors"
           },
           {
-            "bytes": 768,
-            "path": "voices/ginevra.f32",
-            "sha256": "555d6305cfd7caffcde1f6e20f2107a826f89693d79178782f8786275ffde6d4",
-            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/zonos3-voice-ginevra.f32"
+            "bytes": 8608,
+            "path": "voices/presets/en-au-m.safetensors",
+            "sha256": "55945123010e36f855275dfdda94ac04ca15f609497daad2ef555a25b3fef396",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/pokka-voice-en-au-m.safetensors"
           },
           {
-            "bytes": 768,
-            "path": "voices/lorenzo.f32",
-            "sha256": "0c15e1cde5515b5be5f7dc3dceaf29dec262e761db7653111cc3d773d71d8e69",
-            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/zonos3-voice-lorenzo.f32"
+            "bytes": 8608,
+            "path": "voices/presets/en-gb-f.safetensors",
+            "sha256": "a751f195ef83bce4785d766a00def0a60134a8dc4699115de21ad01098ae3497",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/pokka-voice-en-gb-f.safetensors"
           },
           {
-            "bytes": 768,
-            "path": "voices/minjun.f32",
-            "sha256": "fcb2c8ed24a161247b02daa898a385e86c70934598ca3694af3993de558762b9",
-            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/zonos3-voice-minjun.f32"
+            "bytes": 8608,
+            "path": "voices/presets/en-gb-m.safetensors",
+            "sha256": "4c4d727291d330dc415f79d0b247a0d00ca6677477eb75eb9fc30677f5159f1f",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/pokka-voice-en-gb-m.safetensors"
           },
           {
-            "bytes": 768,
-            "path": "voices/seoyeon.f32",
-            "sha256": "ddf5d84a405676c6df3fd8657054aa7f3aa63023a58bdb119ad5c5ff00edeb05",
-            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/zonos3-voice-seoyeon.f32"
+            "bytes": 8608,
+            "path": "voices/presets/en-gb-m2.safetensors",
+            "sha256": "151a3a720d9350896836b28ef1ecafd3e61956b8bc072d43d31fbe1b6c9925b1",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/pokka-voice-en-gb-m2.safetensors"
           },
           {
-            "bytes": 768,
-            "path": "voices/haoran.f32",
-            "sha256": "33cec564c55683b6f32eaa0a348ae0553fa4e665654412afa51b8a894473aebd",
-            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/zonos3-voice-haoran.f32"
+            "bytes": 6296,
+            "path": "voices/presets/en-gb-m3.safetensors",
+            "sha256": "bf5104d9a2a7984f06797330b73848f049da648324b34b21afc5704e338b7d2c",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/pokka-voice-en-gb-m3.safetensors"
           },
           {
-            "bytes": 768,
-            "path": "voices/meilin.f32",
-            "sha256": "fa855b3606d46a236983005da0c8d79ef1c33faa7bf79683bcc05e489452792b",
-            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/zonos3-voice-meilin.f32"
+            "bytes": 8608,
+            "path": "voices/presets/en-intl-f.safetensors",
+            "sha256": "46e70765937a0d45d8a5e59133f45fec5f53676e48c603828c97f83a7b5c13b8",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/pokka-voice-en-intl-f.safetensors"
           },
           {
-            "bytes": 768,
-            "path": "voices/leonor.f32",
-            "sha256": "fdcdeca6d5d6420aa23e4fc7a53f552c12664bb03621d05a74be92ac67607f45",
-            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/zonos3-voice-leonor.f32"
+            "bytes": 8616,
+            "path": "voices/presets/en-intl-m.safetensors",
+            "sha256": "2882f57827e82754390c290779cac03889acde3407a97132f44e582796eab0b5",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/pokka-voice-en-intl-m.safetensors"
           },
           {
-            "bytes": 768,
-            "path": "voices/thiago.f32",
-            "sha256": "9484d3b9037e7a5079806ce56c463222b902b59e71aeb6a5bef9285a0ff18f1d",
-            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/zonos3-voice-thiago.f32"
+            "bytes": 8608,
+            "path": "voices/presets/en-us-f.safetensors",
+            "sha256": "be449ded6dae9556589dde9accdc56328596982e68df619246ee73a526fd2989",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/pokka-voice-en-us-f.safetensors"
           },
           {
-            "bytes": 768,
-            "path": "voices/rodrigo.f32",
-            "sha256": "319548918622a0829c84ce6f3477b300a5f98b5fd849d9ff60b0a5d6906d7671",
-            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/zonos3-voice-rodrigo.f32"
+            "bytes": 8616,
+            "path": "voices/presets/en-us-f2.safetensors",
+            "sha256": "b47676c4fb205cb32ae8b869f8787d30d54c2ded50cd62e2a0730eb6b257ab5a",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/pokka-voice-en-us-f2.safetensors"
           },
           {
-            "bytes": 768,
-            "path": "voices/ximena.f32",
-            "sha256": "35398527bf6ae3b46c36902c42d6e2ed54d0ab5da581e04e16abdad2b5719bcc",
-            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/zonos3-voice-ximena.f32"
+            "bytes": 7112,
+            "path": "voices/presets/en-us-m.safetensors",
+            "sha256": "c6087d75fbc9541d9a7697be533c83bc1f32cb2960104d879ecab9a6cdc207f5",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/pokka-voice-en-us-m.safetensors"
           },
           {
-            "bytes": 768,
-            "path": "voices/chaitanya.f32",
-            "sha256": "954a26a779a8b7955abe19b1f4809bb7551f02f93ff9e448d3a6f01b95bd4f3e",
-            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/zonos3-voice-chaitanya.f32"
+            "bytes": 8616,
+            "path": "voices/presets/en-us-m2.safetensors",
+            "sha256": "602350dde103ab48ba053445220bbbf92c23f1a3854cf4f312ee56c93b738247",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/pokka-voice-en-us-m2.safetensors"
           },
           {
-            "bytes": 768,
-            "path": "voices/sravya.f32",
-            "sha256": "cb9c4a266c6cddd9379e14f1b044d042bfb3e48cb3eb068fe054b73498453d5b",
-            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/zonos3-voice-sravya.f32"
+            "bytes": 8624,
+            "path": "voices/presets/es-m.safetensors",
+            "sha256": "9ab9640f3fac9adf05f9907c8b01f0c81a928f1fac09db6e4378f669cabfc6f1",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/pokka-voice-es-m.safetensors"
           },
           {
-            "bytes": 11358,
-            "path": "LICENSE.txt",
-            "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
-            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/zonos3-LICENSE.txt"
+            "bytes": 8624,
+            "path": "voices/presets/es.safetensors",
+            "sha256": "287ce6401fcf41cd360a6396a89200ef327c99a036b8200f37f299bf1df0113c",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/pokka-voice-es.safetensors"
+          },
+          {
+            "bytes": 8568,
+            "path": "voices/presets/fa.safetensors",
+            "sha256": "a833a0831d6aead58444c5a7dd1129a2ea5dec3543ac988719a14bff5df32ee4",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/pokka-voice-fa.safetensors"
+          },
+          {
+            "bytes": 8056,
+            "path": "voices/presets/fr.safetensors",
+            "sha256": "a58e1569d61615b6ee6ae48aa056803d665b25b8410e0bbcf7aaa403a100d006",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/pokka-voice-fr.safetensors"
+          },
+          {
+            "bytes": 8584,
+            "path": "voices/presets/hi-m.safetensors",
+            "sha256": "e64ce90eedf07c4950ccc3dd25dc087e1619e18a4f05e0ba82c3fad12e0a6d56",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/pokka-voice-hi-m.safetensors"
+          },
+          {
+            "bytes": 8592,
+            "path": "voices/presets/hi.safetensors",
+            "sha256": "143362e6ece2635639f54adcc57bd1920c9fe2497087d3bccb70d70b7a67762b",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/pokka-voice-hi.safetensors"
+          },
+          {
+            "bytes": 8600,
+            "path": "voices/presets/id.safetensors",
+            "sha256": "31543bb7c389cdcb39120674329ab41b85207ad49d97db08fb5eaae747d43d92",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/pokka-voice-id.safetensors"
+          },
+          {
+            "bytes": 8616,
+            "path": "voices/presets/it.safetensors",
+            "sha256": "679f524fe0769eb3428b3fc3ad2fe53ce3591c514bb44804a65a704597390140",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/pokka-voice-it.safetensors"
+          },
+          {
+            "bytes": 8616,
+            "path": "voices/presets/ja-f.safetensors",
+            "sha256": "5329c32d0710a25a4c457f90adb0cb001a443514fc9cad785f3f3724ceac2c0f",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/pokka-voice-ja-f.safetensors"
+          },
+          {
+            "bytes": 8624,
+            "path": "voices/presets/ja.safetensors",
+            "sha256": "8f2c217fc7eee69649d3f1cc82cb0aa01ac18f4c01e96ca7f800b06b128bdce1",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/pokka-voice-ja.safetensors"
+          },
+          {
+            "bytes": 7344,
+            "path": "voices/presets/ko-f.safetensors",
+            "sha256": "92e967f29a475d6794d9d37f1828f2fa189dc04b0da66957182defb7d3fd5459",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/pokka-voice-ko-f.safetensors"
+          },
+          {
+            "bytes": 8616,
+            "path": "voices/presets/ko.safetensors",
+            "sha256": "25680205d3c3cdc4ff418db7b933719a036a5147e675441df437c59316688881",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/pokka-voice-ko.safetensors"
+          },
+          {
+            "bytes": 8592,
+            "path": "voices/presets/nl.safetensors",
+            "sha256": "21e470b7c00ca2e3fb3f404b6dec0b0f18bc832b3d64ebe9a07fe78f78542fee",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/pokka-voice-nl.safetensors"
+          },
+          {
+            "bytes": 8592,
+            "path": "voices/presets/pl.safetensors",
+            "sha256": "94f32d073c1318cba8c482df269284af08f12d7a76bcaef3cd76ba8fc32d79fa",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/pokka-voice-pl.safetensors"
+          },
+          {
+            "bytes": 8624,
+            "path": "voices/presets/pt.safetensors",
+            "sha256": "aa40e47ef166b881b024610d92178f53052787a0915748ae0533231f1c4d0fee",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/pokka-voice-pt.safetensors"
+          },
+          {
+            "bytes": 8624,
+            "path": "voices/presets/ru-f.safetensors",
+            "sha256": "2f5ef3e780ac2237c9b8bbee7a078979db67bf267f956a0d16363f615a2fd3c6",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/pokka-voice-ru-f.safetensors"
+          },
+          {
+            "bytes": 8616,
+            "path": "voices/presets/ru.safetensors",
+            "sha256": "dfd2c49b874690cab695c092841577facddf1063d36a2c009642852f34d17783",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/pokka-voice-ru.safetensors"
+          },
+          {
+            "bytes": 8592,
+            "path": "voices/presets/sv.safetensors",
+            "sha256": "1b28c02c1fd12fdf1276fa3813e3837e4fac8ae57c21c30bf43403800e925bd9",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/pokka-voice-sv.safetensors"
+          },
+          {
+            "bytes": 8592,
+            "path": "voices/presets/th.safetensors",
+            "sha256": "faf329f46ea5a6761db492c095761f9ee17e62ce8ed97354315558c117c3a12b",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/pokka-voice-th.safetensors"
+          },
+          {
+            "bytes": 8592,
+            "path": "voices/presets/tr.safetensors",
+            "sha256": "ba19b2061113bbd51a2b43376e2fa894689860182e1cb1ccee1afc486ae7a489",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/pokka-voice-tr.safetensors"
+          },
+          {
+            "bytes": 8584,
+            "path": "voices/presets/uk.safetensors",
+            "sha256": "535c1d68a21f67aa22550fc5009871597b36f57b7b258ac15d2e036ee54f4099",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/pokka-voice-uk.safetensors"
+          },
+          {
+            "bytes": 8592,
+            "path": "voices/presets/ur.safetensors",
+            "sha256": "f74030d1a6c9b0f2addc87031c11de1fa15acb385b73e58d6ee51eb582491565",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/pokka-voice-ur.safetensors"
+          },
+          {
+            "bytes": 8088,
+            "path": "voices/presets/vi.safetensors",
+            "sha256": "76122734ab24c52a1baed597fddade3b72751a80833299bcd87c3ea4137668d3",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/pokka-voice-vi.safetensors"
+          },
+          {
+            "bytes": 8600,
+            "path": "voices/presets/yue.safetensors",
+            "sha256": "3e286f38d1dd35591308b836ae2c426315869beb2e17f8c6e98ae20e3f5286af",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/pokka-voice-yue.safetensors"
+          },
+          {
+            "bytes": 8584,
+            "path": "voices/presets/zh.safetensors",
+            "sha256": "ac9671f4f53fc58dc59d0d48b495043d9fea882678dc3a10547a15b78a501b2f",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/pokka-voice-zh.safetensors"
           }
         ]
       }
     ],
     "license": "Apache-2.0",
-    "id": "zonos3-mini",
+    "id": "pokka-q8",
     "is-redistributed": true,
-    "engine": "zonos3",
-    "source-url": "https://huggingface.co/Zyphra/ZONOS3-Mini/tree/2921b8821772b0bd10a04456863d21abf9d2f283",
+    "engine": "pokka",
+    "source-url": "https://huggingface.co/bgub/pokka",
     "is-commercial-ok": true,
-    "install-dir": "zonos3-mini-q8",
+    "install-dir": "pokka-q8",
     "requires": [
-      "backbone-ptq.gguf",
-      "zac-keep2.gguf",
-      "spk-encoder.gguf",
-      "voices/savannah.f32",
-      "voices/wyatt.f32",
-      "voices/imogen.f32",
-      "voices/rupert.f32",
-      "voices/cillian.f32",
-      "voices/jett.f32",
-      "voices/morgana.f32",
-      "voices/sakura.f32",
-      "voices/thaddeus.f32",
-      "voices/willow.f32",
-      "voices/gaspard.f32",
-      "voices/liesel.f32",
-      "voices/wolfgang.f32",
-      "voices/ananya.f32",
-      "voices/arjun.f32",
-      "voices/ginevra.f32",
-      "voices/lorenzo.f32",
-      "voices/minjun.f32",
-      "voices/seoyeon.f32",
-      "voices/haoran.f32",
-      "voices/meilin.f32",
-      "voices/leonor.f32",
-      "voices/thiago.f32",
-      "voices/rodrigo.f32",
-      "voices/ximena.f32",
-      "voices/chaitanya.f32",
-      "voices/sravya.f32",
-      "LICENSE.txt"
+      "config.json",
+      "model.safetensors",
+      "tokenizer-v5.json",
+      "frontend-pin.json",
+      "assets/LICENSES.md",
+      "assets/READINGS-LICENSES.txt",
+      "assets/en_gb.json.gz",
+      "assets/en_pos.bin.gz",
+      "assets/en_us.json.gz",
+      "assets/fr_ipa.json.gz",
+      "assets/ru_stress.json.gz",
+      "assets/zh_phrases.json.gz",
+      "voices/voices.json",
+      "voices/ATTRIBUTION.md",
+      "voices/presets/ar.safetensors",
+      "voices/presets/bn.safetensors",
+      "voices/presets/cs.safetensors",
+      "voices/presets/de.safetensors",
+      "voices/presets/en-au-m.safetensors",
+      "voices/presets/en-gb-f.safetensors",
+      "voices/presets/en-gb-m.safetensors",
+      "voices/presets/en-gb-m2.safetensors",
+      "voices/presets/en-gb-m3.safetensors",
+      "voices/presets/en-intl-f.safetensors",
+      "voices/presets/en-intl-m.safetensors",
+      "voices/presets/en-us-f.safetensors",
+      "voices/presets/en-us-f2.safetensors",
+      "voices/presets/en-us-m.safetensors",
+      "voices/presets/en-us-m2.safetensors",
+      "voices/presets/es-m.safetensors",
+      "voices/presets/es.safetensors",
+      "voices/presets/fa.safetensors",
+      "voices/presets/fr.safetensors",
+      "voices/presets/hi-m.safetensors",
+      "voices/presets/hi.safetensors",
+      "voices/presets/id.safetensors",
+      "voices/presets/it.safetensors",
+      "voices/presets/ja-f.safetensors",
+      "voices/presets/ja.safetensors",
+      "voices/presets/ko-f.safetensors",
+      "voices/presets/ko.safetensors",
+      "voices/presets/nl.safetensors",
+      "voices/presets/pl.safetensors",
+      "voices/presets/pt.safetensors",
+      "voices/presets/ru-f.safetensors",
+      "voices/presets/ru.safetensors",
+      "voices/presets/sv.safetensors",
+      "voices/presets/th.safetensors",
+      "voices/presets/tr.safetensors",
+      "voices/presets/uk.safetensors",
+      "voices/presets/ur.safetensors",
+      "voices/presets/vi.safetensors",
+      "voices/presets/yue.safetensors",
+      "voices/presets/zh.safetensors"
     ],
-    "attribution": "ZONOS3-Mini by Zyphra (https://huggingface.co/Zyphra/ZONOS3-Mini), Apache-2.0 weights; GGUF files and preset speaker embeddings from the same repository. Runs in the Vis engine through the MIT ZONOS3 ggml runtime. Vis quantized the audio decoder and converted the 27 presets to raw float vectors.",
-    "notice": "ZONOS3-Mini clones a voice from a short clip. Clone only voices you have consent to use.",
+    "attribution": "Pokka 1.0 by bgub (https://github.com/bgub/pokka), Apache-2.0 code and weights. Vis removed the Kyutai Mimi voice encoder from the model file. The model was trained on Kyutai Mimi latents (https://huggingface.co/kyutai/mimi, CC-BY-4.0). The voices come from CC0-1.0, CC-BY-4.0 and Apache-2.0 recordings; voices/ATTRIBUTION.md names each source.",
     "voices": [
       {
-        "id": "savannah",
-        "label": "Savannah",
-        "language": "en-us",
-        "gender": "female",
-        "embedding": "voices/savannah.f32"
-      },
-      {
-        "id": "wyatt",
-        "label": "Wyatt",
-        "language": "en-us",
-        "gender": "male",
-        "embedding": "voices/wyatt.f32"
-      },
-      {
-        "id": "imogen",
-        "label": "Imogen",
-        "language": "en-gb",
-        "gender": "female",
-        "embedding": "voices/imogen.f32"
-      },
-      {
-        "id": "rupert",
-        "label": "Rupert",
-        "language": "en-gb",
-        "gender": "male",
-        "embedding": "voices/rupert.f32"
-      },
-      {
-        "id": "cillian",
-        "label": "Cillian",
-        "language": "en-ie",
-        "gender": "male",
-        "embedding": "voices/cillian.f32"
-      },
-      {
-        "id": "jett",
-        "label": "Jett",
+        "id": "en-us-f",
+        "label": "English (US) - Female",
         "language": "en",
-        "gender": "male",
-        "embedding": "voices/jett.f32"
+        "gender": "female"
       },
       {
-        "id": "morgana",
-        "label": "Morgana",
+        "id": "en-us-f2",
+        "label": "English (US) - Female 2",
         "language": "en",
-        "gender": "female",
-        "embedding": "voices/morgana.f32"
+        "gender": "female"
       },
       {
-        "id": "sakura",
-        "label": "Sakura",
+        "id": "en-us-m",
+        "label": "English (US) - Male",
         "language": "en",
-        "gender": "female",
-        "embedding": "voices/sakura.f32"
+        "gender": "male"
       },
       {
-        "id": "thaddeus",
-        "label": "Thaddeus",
+        "id": "en-us-m2",
+        "label": "English (US/CA) - Male 2",
         "language": "en",
-        "gender": "male",
-        "embedding": "voices/thaddeus.f32"
+        "gender": "male"
       },
       {
-        "id": "willow",
-        "label": "Willow",
+        "id": "en-gb-m",
+        "label": "English (UK) - Male",
         "language": "en",
-        "gender": "female",
-        "embedding": "voices/willow.f32"
+        "gender": "male"
       },
       {
-        "id": "gaspard",
-        "label": "Gaspard",
+        "id": "en-gb-f",
+        "label": "English (UK) - Female",
+        "language": "en",
+        "gender": "female"
+      },
+      {
+        "id": "en-gb-m2",
+        "label": "English (UK) - Male 2",
+        "language": "en",
+        "gender": "male"
+      },
+      {
+        "id": "en-gb-m3",
+        "label": "English (UK) - Male 3",
+        "language": "en",
+        "gender": "male"
+      },
+      {
+        "id": "en-au-m",
+        "label": "English (AU) - Male",
+        "language": "en",
+        "gender": "male"
+      },
+      {
+        "id": "en-intl-f",
+        "label": "English (Intl) - Female",
+        "language": "en",
+        "gender": "female"
+      },
+      {
+        "id": "en-intl-m",
+        "label": "English (Intl) - Male",
+        "language": "en",
+        "gender": "male"
+      },
+      {
+        "id": "fr",
+        "label": "French - Female",
         "language": "fr",
-        "gender": "male",
-        "embedding": "voices/gaspard.f32"
+        "gender": "female"
       },
       {
-        "id": "liesel",
-        "label": "Liesel",
+        "id": "de",
+        "label": "German - Male",
         "language": "de",
-        "gender": "female",
-        "embedding": "voices/liesel.f32"
+        "gender": "male"
       },
       {
-        "id": "wolfgang",
-        "label": "Wolfgang",
-        "language": "de",
-        "gender": "male",
-        "embedding": "voices/wolfgang.f32"
-      },
-      {
-        "id": "ananya",
-        "label": "Ananya",
-        "language": "hi",
-        "gender": "female",
-        "embedding": "voices/ananya.f32"
-      },
-      {
-        "id": "arjun",
-        "label": "Arjun",
-        "language": "hi",
-        "gender": "male",
-        "embedding": "voices/arjun.f32"
-      },
-      {
-        "id": "ginevra",
-        "label": "Ginevra",
-        "language": "it",
-        "gender": "female",
-        "embedding": "voices/ginevra.f32"
-      },
-      {
-        "id": "lorenzo",
-        "label": "Lorenzo",
-        "language": "it",
-        "gender": "male",
-        "embedding": "voices/lorenzo.f32"
-      },
-      {
-        "id": "minjun",
-        "label": "Minjun",
-        "language": "ko",
-        "gender": "male",
-        "embedding": "voices/minjun.f32"
-      },
-      {
-        "id": "seoyeon",
-        "label": "Seoyeon",
-        "language": "ko",
-        "gender": "female",
-        "embedding": "voices/seoyeon.f32"
-      },
-      {
-        "id": "haoran",
-        "label": "Haoran",
-        "language": "zh",
-        "gender": "male",
-        "embedding": "voices/haoran.f32"
-      },
-      {
-        "id": "meilin",
-        "label": "Meilin",
-        "language": "zh",
-        "gender": "female",
-        "embedding": "voices/meilin.f32"
-      },
-      {
-        "id": "leonor",
-        "label": "Leonor",
-        "language": "pt",
-        "gender": "female",
-        "embedding": "voices/leonor.f32"
-      },
-      {
-        "id": "thiago",
-        "label": "Thiago",
-        "language": "pt",
-        "gender": "male",
-        "embedding": "voices/thiago.f32"
-      },
-      {
-        "id": "rodrigo",
-        "label": "Rodrigo",
+        "id": "es",
+        "label": "Spanish - Female",
         "language": "es",
-        "gender": "male",
-        "embedding": "voices/rodrigo.f32"
+        "gender": "female"
       },
       {
-        "id": "ximena",
-        "label": "Ximena",
+        "id": "es-m",
+        "label": "Spanish - Male",
         "language": "es",
-        "gender": "female",
-        "embedding": "voices/ximena.f32"
+        "gender": "male"
       },
       {
-        "id": "chaitanya",
-        "label": "Chaitanya",
-        "language": "te",
-        "gender": "male",
-        "embedding": "voices/chaitanya.f32"
+        "id": "it",
+        "label": "Italian - Female",
+        "language": "it",
+        "gender": "female"
       },
       {
-        "id": "sravya",
-        "label": "Sravya",
-        "language": "te",
-        "gender": "female",
-        "embedding": "voices/sravya.f32"
+        "id": "pt",
+        "label": "Portuguese - Male",
+        "language": "pt",
+        "gender": "male"
+      },
+      {
+        "id": "ru",
+        "label": "Russian - Male",
+        "language": "ru",
+        "gender": "male"
+      },
+      {
+        "id": "ru-f",
+        "label": "Russian - Female",
+        "language": "ru",
+        "gender": "female"
+      },
+      {
+        "id": "ar",
+        "label": "Arabic - Female",
+        "language": "ar",
+        "gender": "female"
+      },
+      {
+        "id": "zh",
+        "label": "Mandarin - Female",
+        "language": "zh",
+        "gender": "female"
+      },
+      {
+        "id": "ko",
+        "label": "Korean - Male",
+        "language": "ko",
+        "gender": "male"
+      },
+      {
+        "id": "ko-f",
+        "label": "Korean - Female",
+        "language": "ko",
+        "gender": "female"
+      },
+      {
+        "id": "hi",
+        "label": "Hindi - Female",
+        "language": "hi",
+        "gender": "female"
+      },
+      {
+        "id": "hi-m",
+        "label": "Hindi - Male",
+        "language": "hi",
+        "gender": "male"
+      },
+      {
+        "id": "cs",
+        "label": "Czech - Female",
+        "language": "cs",
+        "gender": "female"
+      },
+      {
+        "id": "uk",
+        "label": "Ukrainian - Female",
+        "language": "uk",
+        "gender": "female"
+      },
+      {
+        "id": "fa",
+        "label": "Persian - Female",
+        "language": "fa",
+        "gender": "female"
+      },
+      {
+        "id": "tr",
+        "label": "Turkish - Male",
+        "language": "tr",
+        "gender": "male"
+      },
+      {
+        "id": "id",
+        "label": "Indonesian - Male",
+        "language": "id",
+        "gender": "male"
+      },
+      {
+        "id": "pl",
+        "label": "Polish - Male",
+        "language": "pl",
+        "gender": "male"
+      },
+      {
+        "id": "nl",
+        "label": "Dutch - Male",
+        "language": "nl",
+        "gender": "male"
+      },
+      {
+        "id": "vi",
+        "label": "Vietnamese - Male",
+        "language": "vi",
+        "gender": "male"
+      },
+      {
+        "id": "yue",
+        "label": "Cantonese - Male",
+        "language": "yue",
+        "gender": "male"
+      },
+      {
+        "id": "sv",
+        "label": "Swedish - Male",
+        "language": "sv",
+        "gender": "male"
+      },
+      {
+        "id": "ur",
+        "label": "Urdu - Female",
+        "language": "ur",
+        "gender": "female"
+      },
+      {
+        "id": "th",
+        "label": "Thai - Female",
+        "language": "th",
+        "gender": "female"
+      },
+      {
+        "id": "bn",
+        "label": "Bengali - Female",
+        "language": "bn",
+        "gender": "female"
       }
     ]
   }

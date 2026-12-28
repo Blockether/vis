@@ -68,7 +68,7 @@ Unavailable commands exit 2 with `vis-agent: not implemented in this build` and 
 | `sessions` (lists), `sessions list`, `show`, `fork`, `delete`, `search`, `export`, `import` | Native history and gateway operations; the tables of Vis | Sessions and store |
 | `projects` (lists), `projects list`, `delete` | Native history and gateway delete | Projects and store |
 | `automations` (lists), `automations list`, `show`, `create`, `run`, `pause`, `resume`, `delete` | Native client over HTTP; see [Automations](AUTOMATION.md) | Automations |
-| `speech models status`, `download`, `licenses`; `speech voices`, `import`, `forget`, `say`, `transcribe` | Native | Batch on an inference gateway. `licenses` is local to `vis`. |
+| `speech models status`, `download`, `licenses`; `speech voices`, `say`, `transcribe` | Native | Batch on an inference gateway. `licenses` is local to `vis`. |
 | `infer` | Native | Run a local decision model through the gateway and print JSON. |
 | `decisions models status`, `download` | Native | `status` reads the gateway. `download` installs a pinned bundle locally with `vis`. |
 | `extension list`, `install`, `remove`, `sync`, `versions`, `update`, `rollback` | Native package store on macOS and Linux | Extension package host |
@@ -127,9 +127,8 @@ Vis runs speech and decision models locally. Install pinned weights before using
 
 | Task | Example |
 | --- | --- |
-| Gateway speech models | `vis speech models download --gigaam --zonos` |
+| Gateway speech models | `vis speech models download --gigaam --pokka` |
 | Gateway batch speech | `vis speech say "Hello" --out hello.wav` or `vis speech transcribe hello.wav` |
-| Cloned voices (ZONOS3-Mini) | `vis speech import clip.wav --name Example` or `vis speech forget example` |
 | Default decision model (Q8_0) | `vis decisions models download`, then `vis decisions models status` |
 | Liquid AI decision models (Q8_0) | `vis decisions models download --model d1-omni-600M --accept-license` or `vis decisions models download --model d1-3B --accept-license` |
 

@@ -292,15 +292,15 @@ impl Transcriber {
 fn readiness(ready: impl Fn(&str) -> bool) -> LiveReadiness {
     LiveReadiness {
         asr: ready(asr::ASSET) && ready(crate::vad::ASSET),
-        tts: ready(crate::zonos::ASSET).then_some(crate::zonos::ENGINE),
+        tts: ready(crate::pokka::ASSET).then_some(crate::pokka::ENGINE),
         detector: ready(crate::vad::ASSET),
         ..LiveReadiness::default()
     }
 }
 
 #[test]
-fn offline_zonos_learns_a_new_name_only_while_idle() {
-    if std::env::var("VIS_INFERENCE_TEST_LIVE_ZONOS").as_deref() != Ok("1") {
+fn offline_pokka_learns_a_new_name_only_while_idle() {
+    if std::env::var("VIS_INFERENCE_TEST_LIVE_POKKA").as_deref() != Ok("1") {
         return;
     }
     let home = crate::env_path("VIS_INFERENCE_TEST_HOME").unwrap();
@@ -309,9 +309,9 @@ fn offline_zonos_learns_a_new_name_only_while_idle() {
     worker.prepare_live(true, true).unwrap();
     let speak = |text: &str| {
         worker
-            .zonos_synthesize(&vis_gateway_core::ports::SpeechWork {
-                engine: crate::zonos::ENGINE.into(),
-                voice: Some("ginevra".into()),
+            .pokka_synthesize(&vis_gateway_core::ports::SpeechWork {
+                engine: crate::pokka::ENGINE.into(),
+                voice: Some("it".into()),
                 text: text.into(),
                 seed: Some(7),
                 language: None,
@@ -335,9 +335,9 @@ fn offline_zonos_learns_a_new_name_only_while_idle() {
 
 #[test]
 fn live_voice_requires_recognition_but_not_speech() {
-    use crate::{vad, zonos};
+    use crate::{pokka, vad};
     let fallback = readiness(|_| true);
-    assert_eq!(fallback.tts, Some(zonos::ENGINE));
+    assert_eq!(fallback.tts, Some(pokka::ENGINE));
     assert!(fallback.capabilities().available);
     assert!(!readiness(|id| id != vad::ASSET).asr);
     let silent = readiness(|id| id == asr::ASSET || id == vad::ASSET);
@@ -348,7 +348,7 @@ fn live_voice_requires_recognition_but_not_speech() {
     assert_eq!(answer.reason, None);
     assert!(!answer.engines.tts.available);
     assert!(!silent.admits(None, Some("openai-codex/speech")));
-    let deaf = readiness(|id| id == zonos::ASSET);
+    let deaf = readiness(|id| id == pokka::ASSET);
     assert!(!deaf.admits(None, None));
     assert_eq!(
         deaf.capabilities().reason.as_deref(),

@@ -469,7 +469,7 @@ mod tests {
             origin: Some("https://example.test".into()),
             readiness: LiveReadiness {
                 asr: true,
-                tts: Some("zonos3-local"),
+                tts: Some("pokka-local"),
                 detector: true,
                 ..LiveReadiness::default()
             },

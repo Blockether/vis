@@ -164,7 +164,7 @@ impl Lexicon {
         if changed && let Some(path) = &self.path {
             let names = seen.iter().copied().collect::<Vec<_>>().join("\n");
             // Speech must still work when the home directory is read-only.
-            drop(crate::voice::write_atomic(path, names.as_bytes()));
+            drop(crate::assets::write_atomic(path, names.as_bytes()));
         }
         out
     }

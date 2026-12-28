@@ -298,8 +298,8 @@
     ]
   },
   {
-    "id": "engine_idle_zonos3_mini",
-    "label": "ZONOS3 Mini idle timeout",
+    "id": "engine_idle_pokka_q8",
+    "label": "Pokka idle timeout",
     "description": "Unload this model after this much time without use. The next use loads it again.",
     "group": "engines",
     "scopes": [
