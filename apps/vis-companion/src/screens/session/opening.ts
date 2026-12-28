@@ -4,7 +4,7 @@ import { FIRST_PAINT_TURNS } from '../../lib/gateway';
 import { readerOwnsScroll } from '../../lib/reader-gesture';
 import { followEnd, heightSettler } from '../../lib/reading-position';
 import {
-  isKeyboardInputElement, isViewportRotating, shellViewportHeight, watchKeyboardInset,
+  currentSafeBottom, isKeyboardInputElement, isViewportRotating, shellViewportHeight, watchKeyboardInset,
 } from '../../lib/viewport';
 import type { SessionParts } from './model';
 import {
@@ -176,15 +176,15 @@ export function useViewportChanges({
     // The box then keeps its height, so no follow moves the lines and no clamp
     // moves them back when the keyboard falls. A live turn grew the transcript
     // under a one-time code sheet, and its close moved the lines by the keyboard.
-    // The composer gives up its safe bottom under a keyboard, so the reach is
-    // shorter by that much. Only a keyboard that rises for such a field reaches.
+    // The composer trades its safe bottom for the room it keeps over a keyboard, so the
+    // reach is shorter by the difference. Only a keyboard that rises for such a field reaches.
     let fieldOverSession = false;
     let lastInset = 0;
     const reachUnder = (inset: number) => {
       const reaches = inset > 0 && (lastInset === 0 ? fieldOverSession : viewport.hasAttribute('data-under-keyboard'));
       lastInset = inset;
       viewport.toggleAttribute('data-under-keyboard', reaches);
-      viewport.style.marginBottom = reaches ? `calc(env(safe-area-inset-bottom) - ${inset}px)` : '';
+      viewport.style.marginBottom = reaches ? `calc(env(safe-area-inset-bottom) - ${currentSafeBottom()} - ${inset}px)` : '';
     };
     const stopReaching = watchKeyboardInset(reachUnder);
     const noteKeyboardOwner = (event: FocusEvent) => {

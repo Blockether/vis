@@ -731,7 +731,7 @@ export function onViewportRotation(listener: (phase: RotationPhase) => void): ()
 /**
  * Pin the shell to iOS's visual viewport while its keyboard offsets the unchanged
  * layout viewport. Re-measure on every wake, clear styles when layouts match, and publish
- * a zero safe-bottom while the keyboard covers the home indicator.
+ * the keyboard's own safe-bottom while the keyboard covers the home indicator.
  */
 // Height currently forced onto the shell; native keyboard mode cannot be inferred from
 // `visualViewport.height` alone.
@@ -765,6 +765,9 @@ let nativeForeground = true;
 // 0 ms.
 const SAFE_BOTTOM_DEFAULT = 'env(safe-area-inset-bottom)';
 const SAFE_BOTTOM_KEYBOARD = '0px';
+// iOS Safari takes each touch in the last 16px of the page above the keyboard: it closes the
+// keyboard at once, and the page gets no event (measured on iOS 27). Send stood in that strip.
+const SAFE_BOTTOM_WEB_KEYBOARD = 'var(--layout-xl)';
 let safeBottom: string = SAFE_BOTTOM_DEFAULT;
 const safeBottomListeners = new Set<() => void>();
 
@@ -780,6 +783,11 @@ const subscribeSafeBottom = (listener: () => void): (() => void) => {
     safeBottomListeners.delete(listener);
   };
 };
+
+/** The room that the footer keeps at its bottom now, as a CSS length. */
+export function currentSafeBottom(): string {
+  return safeBottom;
+}
 
 /**
  * Inline style carrying `--safe-bottom` for a footer that sits against the
@@ -941,16 +949,17 @@ export function useVisualViewportShell(shellRef: RefObject<HTMLElement | null>):
     const nativeKeyboard = Capacitor.getPlatform() === 'ios';
     let currentBox: Box | null = null;
     const webKeyboard = !nativeKeyboard && isIosBrowser();
+    const keyboardSafeBottom = webKeyboard ? SAFE_BOTTOM_WEB_KEYBOARD : SAFE_BOTTOM_KEYBOARD;
     // Geometry is latency-sensitive: a React state update costs a render and a
     // frame after focus. Mutate only this root's inline geometry synchronously;
     // none of its thousands of descendants has to render for a keyboard frame.
     const setBox = (next: Box | null) => {
       // What the shell gives up at the bottom is exactly what the keyboard took,
-      // and portaled UI has to give up the same. `--safe-bottom` at 0 is this
+      // and portaled UI has to give up the same. `keyboardSafeBottom` is this
       // driver's own word for "the keyboard owns the bottom edge", so a wake-time
       // oversize pin - a shorter shell with no keyboard - publishes nothing.
       const inset =
-        next && safeBottom === SAFE_BOTTOM_KEYBOARD
+        next && safeBottom === keyboardSafeBottom
           ? layoutHeight(readViewportMetrics()) - next.height - next.top
           : 0;
       if (
@@ -1053,7 +1062,7 @@ export function useVisualViewportShell(shellRef: RefObject<HTMLElement | null>):
       webFullHeight = fullHeight;
       webPrepinHeight = clampShellHeight(fullHeight - keyboardHeightForPrepin(fullHeight), metrics);
       pinnedShellHeight = webPrepinHeight;
-      setSafeBottom(SAFE_BOTTOM_KEYBOARD);
+      setSafeBottom(keyboardSafeBottom);
       setBox({ height: webPrepinHeight, top: 0 });
       return true;
     };
@@ -1162,7 +1171,7 @@ export function useVisualViewportShell(shellRef: RefObject<HTMLElement | null>):
             : null;
         pinnedShellHeight = next ? next.height : null;
         // Before the box: `setBox` reads this to publish the keyboard inset.
-        setSafeBottom(covered ? SAFE_BOTTOM_KEYBOARD : SAFE_BOTTOM_DEFAULT);
+        setSafeBottom(covered ? keyboardSafeBottom : SAFE_BOTTOM_DEFAULT);
         setBox(next);
       });
     };
@@ -1416,7 +1425,7 @@ export function useVisualViewportShell(shellRef: RefObject<HTMLElement | null>):
           return false;
         keyboardExpectedAfterRotation = true;
         keyboardPinned = true;
-        setSafeBottom(SAFE_BOTTOM_KEYBOARD);
+        setSafeBottom(keyboardSafeBottom);
         pin(
           rootHeight -
             keyboardHeightForPrepin(rootHeight, rootLandscape ? 'landscape' : 'portrait'),
@@ -1442,7 +1451,7 @@ export function useVisualViewportShell(shellRef: RefObject<HTMLElement | null>):
         const fullHeight = layoutHeight(metrics);
         const predictedHeight = keyboardHeightForPrepin(fullHeight);
         keyboardPinned = true;
-        setSafeBottom(SAFE_BOTTOM_KEYBOARD);
+        setSafeBottom(keyboardSafeBottom);
         pin(fullHeight - predictedHeight);
         if (duringRotation) return true;
         // A hardware keyboard can focus the field without ever raising the
@@ -1490,7 +1499,7 @@ export function useVisualViewportShell(shellRef: RefObject<HTMLElement | null>):
         if (isPlausibleKeyboardHeight(keyboardHeight, fullHeight))
           rememberKeyboardHeight(keyboardHeight);
         keyboardPinned = true;
-        setSafeBottom(SAFE_BOTTOM_KEYBOARD);
+        setSafeBottom(keyboardSafeBottom);
         pin(fullHeight - keyboardHeight);
       };
       const onWillHide = () => {
@@ -1529,7 +1538,7 @@ export function useVisualViewportShell(shellRef: RefObject<HTMLElement | null>):
           : null;
         if (measuredHeight !== null) rememberKeyboardHeight(measuredHeight);
         keyboardPinned = true;
-        setSafeBottom(SAFE_BOTTOM_KEYBOARD);
+        setSafeBottom(keyboardSafeBottom);
         pin(fullHeight - (measuredHeight ?? keyboardHeightForPrepin(fullHeight)));
         return true;
       };

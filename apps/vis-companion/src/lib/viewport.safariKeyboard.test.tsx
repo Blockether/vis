@@ -3,7 +3,7 @@ import { act, useRef } from 'react';
 import { render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { useVisualViewportShell } from './viewport';
+import { useSafeBottomStyle, useVisualViewportShell } from './viewport';
 
 vi.mock('@capacitor/core');
 
@@ -102,6 +102,43 @@ describe('focusing a field in iOS Safari', () => {
 
     act(() => composer.focus());
     expect(shell.style.height).toBe('480px');
+  });
+});
+
+// User report: Send only closed the keyboard, with no motion. Measured in Safari on iOS 27: the
+// browser takes each touch in the last 16px of the page above the keyboard and closes the keyboard.
+// The page gets no event, so the 44px target of Send must stand above that strip.
+describe('the bottom of the page over a keyboard', () => {
+  function Footer() {
+    return <footer data-testid="footer" style={useSafeBottomStyle()} />;
+  }
+
+  it.each([
+    ['iOS Safari', 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X)', 'var(--layout-xl)'],
+    ['a browser that leaves the page its touches', 'Mozilla/5.0 (Linux; Android 16)', '0px'],
+  ])('keeps the room that %s needs', (_name, userAgent, room) => {
+    vi.stubGlobal('navigator', { ...navigator, userAgent, maxTouchPoints: 5 });
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: false,
+      media: query,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }));
+    viewport({ offsetTop: 0, pageTop: 0, scrollY: 0 });
+    Object.assign(window.visualViewport!, { height: 844 });
+    render(<><ViewportProbe /><Footer /></>);
+    const composer = screen.getByRole('textbox', { name: 'Message' });
+    const footer = screen.getByTestId('footer');
+
+    act(() => composer.focus());
+    Object.assign(window.visualViewport!, { height: 480 });
+    act(() => listeners.get('resize')?.());
+    expect(footer.style.getPropertyValue('--safe-bottom')).toBe(room);
+
+    act(() => composer.blur());
+    Object.assign(window.visualViewport!, { height: 844 });
+    act(() => listeners.get('resize')?.());
+    expect(footer.style.getPropertyValue('--safe-bottom')).toBe('env(safe-area-inset-bottom)');
   });
 });
 
