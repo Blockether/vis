@@ -121,3 +121,20 @@ it.each([
   const second = container.querySelectorAll('.markdown-list:not(li *)')[1];
   expect(getComputedStyle(second).marginTop).toBe(space);
 });
+
+// User report: a heading stood as close to the group before it as a description to its points.
+it.each(['##', '###'])('sets a group with a %s heading apart and keeps its lines close', (mark) => {
+  const style = document.createElement('style');
+  style.dataset.test = '';
+  style.textContent = [...css.matchAll(/^[^\s@}/*][^{};]*\{[^{}]*\}/gm)].map(([rule]) => rule)
+    .filter((rule) => /\.markdown-(list|heading)/.test(rule)).join('\n')
+    .replaceAll('var(--layout-hairline)', '2px').replaceAll('var(--layout-xs)', '4px')
+    .replaceAll('var(--layout-sm)', '8px').replaceAll('var(--layout-lg)', '16px');
+  document.head.append(style);
+  const { container } = render(<Markdown>{`${mark} 1. One\n\nText.\n\n- a\n\n${mark} 2. Two\n\nText.`}</Markdown>);
+  const [, second] = container.querySelectorAll('.markdown-heading');
+  const list = container.querySelector('.markdown-list')!;
+  expect(getComputedStyle(second).marginTop).toBe('16px');
+  expect(getComputedStyle(list).marginTop).toBe('2px');
+  expect(getComputedStyle(list.previousElementSibling!).marginBottom).toBe('2px');
+});

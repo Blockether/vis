@@ -429,8 +429,9 @@
   margin-bottom: 0;
 }
 
+/* A new group stands further away than the lines inside the group before it. */
 :is(p, .markdown-list, [aria-label="Table"]) + .markdown-heading {
-  margin-top: var(--layout-sm);
+  margin-top: var(--layout-lg);
 }
 
 .markdown-heading:has(+ :is(.markdown-heading, p, .markdown-list, [aria-label="Table"])) {
@@ -463,6 +464,15 @@ p:has(+ .markdown-list) {
 
 p + .markdown-list {
   margin-top: var(--layout-sm);
+}
+
+/* The description of a heading stands as close to its points as they stand to each other. */
+.markdown-heading + p:has(+ .markdown-list) {
+  margin-bottom: var(--layout-hairline);
+}
+
+.markdown-heading + p + .markdown-list {
+  margin-top: var(--layout-hairline);
 }
 
 .markdown-list > li > p:has(+ .markdown-list),
