@@ -46,6 +46,8 @@ struct Open {
     /// Blank text that starts a field; it goes out with the first other text.
     blank_thinking: String,
     blank_prose: String,
+    /// The text that grew last and its UTF-16 length, so that a delta needs no new count.
+    grown: Option<(StepTextField, u64)>,
 }
 
 impl Open {
@@ -54,6 +56,22 @@ impl Open {
             StepTextField::Thinking => &mut self.blank_thinking,
             StepTextField::AssistantProse => &mut self.blank_prose,
         }
+    }
+
+    /// The UTF-16 length of a text.
+    fn length(&self, field: StepTextField) -> u64 {
+        match self.grown {
+            Some((grown, length)) if grown == field => length,
+            _ => utf16(self.record.step.text(field)),
+        }
+    }
+
+    /// Put `tail` after the first `kept` bytes of a text. They have the UTF-16 length `offset`.
+    fn put(&mut self, field: StepTextField, kept: usize, offset: u64, tail: &str) {
+        let text = self.record.step.text_mut(field);
+        text.truncate(kept);
+        text.push_str(tail);
+        self.grown = Some((field, offset.saturating_add(utf16(tail))));
     }
 
     /// Count one change. Gives the revision before it.
@@ -126,6 +144,7 @@ impl StepViews {
             record: step.into(),
             blank_thinking: String::new(),
             blank_prose: String::new(),
+            grown: None,
         };
         open.bump(&self.runs);
         let change = self.updated(&open);
@@ -139,11 +158,10 @@ impl StepViews {
             return None;
         }
         let open = self.open.as_mut()?;
-        let held = open.record.step.text(field);
-        if !held.is_empty() {
-            let offset = utf16(held);
-            let text = format!("{held}{delta}");
-            return self.set_text(field, text, offset, delta.to_owned());
+        let held = open.record.step.text(field).len();
+        if held > 0 {
+            let offset = open.length(field);
+            return self.set_text(field, held, offset, delta.to_owned());
         }
         let start = open.blank(field);
         start.push_str(delta);
@@ -151,7 +169,7 @@ impl StepViews {
             return None;
         }
         let text = std::mem::take(start);
-        self.set_text(field, text.clone(), 0, text)
+        self.set_text(field, 0, 0, text)
     }
 
     /// Replace a text. The event has the text after the common start.
@@ -168,18 +186,18 @@ impl StepViews {
             .sum();
         let offset = utf16(text.get(..common)?);
         let tail = text.get(common..)?.to_owned();
-        self.set_text(field, text.to_owned(), offset, tail)
+        self.set_text(field, common, offset, tail)
     }
 
     fn set_text(
         &mut self,
         field: StepTextField,
-        text: String,
+        kept: usize,
         offset: u64,
         tail: String,
     ) -> Option<Change> {
         let open = self.open.as_mut()?;
-        open.record.step.set_text(field, text);
+        open.put(field, kept, offset, &tail);
         let base = open.bump(&self.runs);
         let step = &open.record.step;
         let event = StepText {
@@ -242,6 +260,7 @@ impl StepViews {
     /// Set facts of the open step that the next change of the whole step sends.
     pub fn edit(&mut self, change: impl FnOnce(&mut vis_contract::steps::Step)) {
         if let Some(open) = self.open.as_mut() {
+            open.grown = None;
             change(&mut open.record.step);
         }
     }
@@ -258,6 +277,7 @@ impl StepViews {
         open.blank_thinking.clear();
         open.blank_prose.clear();
         open.record.waiting.clear();
+        open.grown = None;
         let step = &mut open.record.step;
         let texts = [&mut step.thinking, &mut step.assistant_prose];
         let texts = texts.into_iter().flatten().filter(|text| !text.is_empty());

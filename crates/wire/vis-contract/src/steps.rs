@@ -51,11 +51,13 @@ impl Step {
         text.as_deref().unwrap_or_default()
     }
 
-    pub fn set_text(&mut self, field: StepTextField, text: String) {
-        match field {
-            StepTextField::Thinking => self.thinking = Some(text),
-            StepTextField::AssistantProse => self.assistant_prose = Some(text),
-        }
+    /// The text of a field, to change it in place. It starts empty.
+    pub fn text_mut(&mut self, field: StepTextField) -> &mut String {
+        let text = match field {
+            StepTextField::Thinking => &mut self.thinking,
+            StepTextField::AssistantProse => &mut self.assistant_prose,
+        };
+        text.get_or_insert_default()
     }
 
     /// Put one whole block in the place of the block with its index, or at the end.

@@ -1,7 +1,11 @@
 //! The heap requests for the messages of a long turn.
 
 use serde_json::json;
-use vis_engine::cache::{Checkpoint, Namespace, Target, fingerprint};
+use vis_contract::event::StepTextField;
+use vis_engine::{
+    cache::{Checkpoint, Namespace, Target, fingerprint},
+    step_view::StepViews,
+};
 use vis_llm_providers::canonical::{Content, FinishReason, Message, Role, Route, ToolCall};
 use vis_testkit::heap::{Counting, used};
 
@@ -86,4 +90,20 @@ fn a_fingerprint_keeps_no_text() {
     let messages = talk();
     let (_, heap) = used(|| messages.iter().map(fingerprint).count());
     assert!(heap.requests <= 3 * messages.len(), "{heap:?}");
+}
+
+/// A long answer arrives in thousands of pieces. A copy of the text for each piece takes
+/// seconds of the processor.
+#[test]
+fn a_piece_of_a_streamed_text_does_not_copy_the_text_before_it() {
+    let mut steps = StepViews::new("turn".into(), &[]);
+    steps.open(1, 0, Vec::new());
+    let ((), heap) = used(|| {
+        for _ in 0..1000 {
+            steps.append(StepTextField::Thinking, "a word ").unwrap();
+        }
+    });
+    let step = steps.current().unwrap();
+    assert_eq!(step.text(StepTextField::Thinking).len(), 7000);
+    assert!(heap.bytes <= 50_000, "{heap:?}");
 }

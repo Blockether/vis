@@ -171,6 +171,8 @@ pub struct LiveTurn {
     steps: Vec<StepRevision>,
     /// The open step, or the last closed one. `None` after a change that did not fit it.
     step: Option<Step>,
+    /// The text of `step` that grew last and its UTF-16 length.
+    grown: Option<(StepTextField, u64)>,
     progress: Option<TurnProgress>,
     max_step_bytes: usize,
 }
@@ -201,6 +203,7 @@ impl LiveTurn {
             is_start_truncated,
             steps: Vec::new(),
             step: None,
+            grown: None,
             progress: None,
             max_step_bytes: limits.max_step_bytes,
         }
@@ -227,9 +230,9 @@ impl LiveTurn {
         if let Payload::StepUpdated(event) = payload {
             self.updated(event.clone());
         } else if let Payload::BlockUpdated(event) = payload {
-            self.changed(Change::from(event.clone()));
+            self.changed(&Change::from(event));
         } else if let Payload::StepText(event) = payload {
-            self.changed(Change::from(event.clone()));
+            self.changed(&Change::from(event));
         } else if let Payload::TurnProgress(progress) = payload
             && !is_tick(progress)
         {
@@ -243,19 +246,20 @@ impl LiveTurn {
         }
         place(&mut self.steps, StepRevision::from(&event.step));
         self.step = Some(event.step);
+        self.grown = None;
     }
 
     /// Apply a change to the step that has its base revision.
-    fn changed(&mut self, change: Change) {
-        let (id, revision) = (change.step_id.clone(), change.revision);
-        let held = self.step.take_if(|step| step.id == id);
-        let base = change.base_revision;
-        let step = held.filter(|step| step.revision == base);
-        if let Some(step) = step.and_then(|step| change.apply(step)) {
-            place(&mut self.steps, StepRevision::from(&step));
-            self.step = Some(step);
-        } else if let Some(row) = self.steps.iter_mut().find(|row| row.id == id) {
-            row.revision = revision;
+    fn changed(&mut self, change: &Change<'_>) {
+        let held = self.step.as_mut().filter(|step| step.id == *change.step_id);
+        if let Some(step) = held
+            && !change.apply(step, &mut self.grown)
+        {
+            self.step = None;
+        }
+        let mut rows = self.steps.iter_mut();
+        if let Some(row) = rows.rfind(|row| row.id == *change.step_id) {
+            row.revision = change.revision;
         }
     }
 
@@ -276,84 +280,103 @@ impl LiveTurn {
 }
 
 /// One change of the open step, from `block.updated` or `step.text`.
-struct Change {
-    step_id: StepId,
+struct Change<'a> {
+    step_id: &'a StepId,
     base_revision: u64,
     revision: u64,
-    run: Option<TraceRun>,
-    data: ChangeData,
+    run: Option<&'a TraceRun>,
+    data: ChangeData<'a>,
 }
 
-enum ChangeData {
-    Block(Box<StepBlock>),
+enum ChangeData<'a> {
+    Block(&'a StepBlock),
     Text {
         field: StepTextField,
         offset: u64,
-        tail: String,
+        tail: &'a str,
     },
 }
 
-impl From<BlockUpdated> for Change {
-    fn from(event: BlockUpdated) -> Self {
+impl<'a> From<&'a BlockUpdated> for Change<'a> {
+    fn from(event: &'a BlockUpdated) -> Self {
         Self {
-            step_id: event.step_id,
+            step_id: &event.step_id,
             base_revision: event.base_revision,
             revision: event.revision,
-            run: event.run,
-            data: ChangeData::Block(Box::new(event.block)),
+            run: event.run.as_ref(),
+            data: ChangeData::Block(&event.block),
         }
     }
 }
 
-impl From<StepText> for Change {
-    fn from(event: StepText) -> Self {
+impl<'a> From<&'a StepText> for Change<'a> {
+    fn from(event: &'a StepText) -> Self {
         Self {
-            step_id: event.step_id,
+            step_id: &event.step_id,
             base_revision: event.base_revision,
             revision: event.revision,
-            run: event.run,
+            run: event.run.as_ref(),
             data: ChangeData::Text {
                 field: event.field,
                 offset: event.offset,
-                tail: event.text,
+                tail: &event.text,
             },
         }
     }
 }
 
-impl Change {
-    /// The step with this change, or `None` when the text does not start in the held one.
-    fn apply(self, mut step: Step) -> Option<Step> {
+impl Change<'_> {
+    /// Change the step in place. False when the step has another revision, or when the text
+    /// does not start in the held one: then the step stays as it is.
+    fn apply(&self, step: &mut Step, grown: &mut Option<(StepTextField, u64)>) -> bool {
+        if step.revision != self.base_revision {
+            return false;
+        }
         match self.data {
-            ChangeData::Block(block) => step.put_block(*block),
+            ChangeData::Block(block) => step.put_block(block.clone()),
             ChangeData::Text {
                 field,
                 offset,
                 tail,
             } => {
                 let held = step.text(field);
-                let prefix = held.get(..utf16_position(held, offset)?)?;
-                step.set_text(field, format!("{prefix}{tail}"));
+                // Most texts go to the end. The search for their place reads the whole text.
+                let last = (*grown == Some((field, offset))).then_some(held.len());
+                let Some(at) = last.or_else(|| utf16_position(held, offset)) else {
+                    return false;
+                };
+                let text = step.text_mut(field);
+                text.truncate(at);
+                text.push_str(tail);
+                let end = tail.chars().map(units).fold(offset, u64::saturating_add);
+                *grown = Some((field, end));
             }
         }
         step.revision = self.revision;
-        step.run = self.run.or(step.run);
-        Some(step)
+        if let Some(run) = self.run {
+            step.run = Some(run.clone());
+        }
+        true
     }
 }
 
+/// The width of a character in UTF-16.
+const fn units(ch: char) -> u64 {
+    if ch.len_utf16() == 1 { 1 } else { 2 }
+}
+
 fn utf16_position(text: &str, offset: u64) -> Option<usize> {
-    let mut units = 0_u64;
+    let mut before = 0_u64;
     for (byte, ch) in text.char_indices() {
-        if units == offset {
+        if before == offset {
             return Some(byte);
         }
-        units = units.saturating_add(if ch.len_utf16() == 1 { 1 } else { 2 });
-        if units > offset {
+        before = before.saturating_add(units(ch));
+        if before > offset {
             return None;
         }
     }
-    (units == offset).then_some(text.len())
+    (before == offset).then_some(text.len())
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
