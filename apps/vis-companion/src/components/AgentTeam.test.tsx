@@ -103,6 +103,9 @@ it('previews a finished reply without opening its session and skips empty result
   // User report: the left gap of the rows was wider than the right one, and the header line began late.
   expect(toggle.closest('.pl-\\(--layout-indent\\)')).toBeNull();
   expect(document.querySelector('[data-team-line] > .border-b')).toHaveClass('inset-x-0');
+  // User request: a team saved in the transcript has an upright title. Only the footer slants it.
+  expect(screen.getByText('Team')).toHaveClass('type-turn-meta', 'slant-upright');
+  expect(screen.getByText('Team')).not.toHaveClass('slant-aside');
   expect(toggle).toHaveAttribute('aria-expanded', 'false');
   expect(screen.queryByText('passed')).toBeNull();
   fireEvent.click(toggle);

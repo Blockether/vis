@@ -144,7 +144,7 @@ export function TeamDigest({ agents, open, body, onToggle, dock, clock, stages }
         }}
         className="w-auto min-h-6 rhythm-trace after:absolute after:inset-0">
         <Users className="size-(--vis-icon-row) shrink-0 text-white" />
-        <span id={label} className={`${FOOTER_TITLE} text-code-duration`}>Team</span>
+        <span id={label} className={cn(FOOTER_TITLE, 'text-code-duration', !dock && 'slant-upright')}>Team</span>
       </CollapsibleTrigger>
       {hasGraph && (
         <Button type="button" variant="plain" aria-label="Graph"
