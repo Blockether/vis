@@ -2,7 +2,16 @@
 # Bring the dev Vis of this checkout up to date. The gateway restarts only when it is down or its
 # build changed. A live Vite stays, because it shows changes itself. launchd owns both, see
 # docs/dev/DEV.md.
+# `./dev.sh --open` also copies the gateway token and opens the page.
 set -euo pipefail
+if [[ $(uname) != Darwin ]]; then
+    echo 'dev.sh: the dev instance needs launchd, so it runs only on macOS' >&2
+    exit 1
+fi
+if (($# > 1)) || [[ ${1-} != '' && $1 != --open ]]; then
+    echo 'usage: ./dev.sh [--open]' >&2
+    exit 2
+fi
 cd "$(dirname "$0")"
 
 dev=$HOME/.local/share/vis-dev-main
@@ -95,3 +104,10 @@ done
 curl --fail --silent --show-error --max-time 10 "$web_url/healthz"
 echo
 echo "Vis: $web_url"
+if [[ ${1-} == --open ]]; then
+    tr -d '\n' <"$dev/home/.vis/token" | pbcopy
+    echo 'dev.sh: the token is in the clipboard'
+    open "$web_url"
+else
+    echo 'dev.sh: --open copies the token and opens the page'
+fi
