@@ -8,6 +8,7 @@ import { NativeRecorder } from '../../components/NativeRecorder';
 import { SendIcon, StopIcon } from '../../components/icons';
 import { downloadArtifact } from '../../lib/artifact-share';
 import { keepKeyboard } from '../../lib/keyboard';
+import { useHoldPress } from '../../lib/use-hold-press';
 import { DraftEditor } from './DraftEditor';
 import type { SessionViewModel } from './model';
 
@@ -102,6 +103,9 @@ function ComposerActions({ model }: { model: SessionViewModel }) {
   const { send, cancel } = model.sessionSubmission;
   const { responseControls } = model.responseControls;
   const { activeWork } = model.sessionTeam;
+  // The composer stays focused, so iOS keeps one stable keyboard and
+  // viewport while the answer starts streaming.
+  const press = useHoldPress(() => void send(), running ? () => void send({ isNow: true }) : undefined);
 
   return (
     <>
@@ -161,17 +165,15 @@ function ComposerActions({ model }: { model: SessionViewModel }) {
           // The one filled control in the card: send is the main action.
           className="text-accent-ink enabled:hover:text-white disabled:text-muted"
           onMouseDown={keepKeyboard}
-          onClick={() => {
-            // The composer stays focused, so iOS keeps one stable keyboard and
-            // viewport while the answer starts streaming.
-            void send();
-          }}
+          {...press}
+          // Android opens a menu on a long press, which would cancel the hold.
+          onContextMenu={(event) => event.preventDefault()}
           // Native keyboard edits can precede React's change event. An
           // empty React snapshot must not block the press that reads the
           // live textarea; send() already rejects genuinely empty input.
           disabled={inVoice || voicePhase !== 'idle' || nativeBusy || isArchived}
           aria-label={running ? 'Queue message' : 'Send message'}
-          title={running ? 'Queue behind the running turn' : 'Send'}
+          title={running ? 'Queue behind the running turn. Ctrl+Enter or ⌘Enter sends it now' : 'Send'}
         >
           <SendIcon />
         </Button>

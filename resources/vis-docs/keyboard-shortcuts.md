@@ -5,6 +5,7 @@ Companion supports these keys on computers and tablets with a keyboard.
 | Keys | What they do |
 |---|---|
 | Enter | Send the message |
+| Ctrl+Enter or ⌘Enter | Send the message into the running turn, not to the queue |
 | Shift+Enter | Start a new line |
 | Up | Show your previous message in this session. Press again to go further back |
 | Down | Go forward to a newer message, and then back to the text that you typed |
@@ -13,7 +14,8 @@ Up recalls history from the first line and Down from the last. Elsewhere they mo
 History keeps 20 messages, including `/goal`. It skips other commands like `/reload` and Council
 messages.
 
-On a phone, Return adds a line and the send button sends. **Ctrl+X** lists keys at the bottom, even
+On a phone, Return adds a line and the send button sends. While a turn runs, hold the send button to
+send into that turn. **Ctrl+X** lists keys at the bottom, even
 in the message box.
 
 | Keys | What they do |

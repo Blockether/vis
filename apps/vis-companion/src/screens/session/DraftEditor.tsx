@@ -286,7 +286,7 @@ export function DraftEditor({ model }: { model: SessionViewModel }) {
               if (selectedSlash && slashText.toLowerCase() !== selectedSlash.name.toLowerCase()) {
                 completeSlash(selectedSlash);
               } else {
-                void send();
+                void send({ isNow: event.ctrlKey || event.metaKey });
               }
             }
           }}

@@ -4,7 +4,7 @@ import { referencedAttachments } from '../../lib/composer-images';
 import { draftContent, peekDraftMessage, returnToDraft } from '../../lib/draft-messages';
 import { isLayerUp } from '../../lib/edge-back';
 import { projectPath } from '../../lib/fleet';
-import { GatewayError, cachedTerminalTurn, isSettledTurnStatus } from '../../lib/gateway';
+import { GatewayError, cachedTerminalTurn, isCommandRequest, isSettledTurnStatus } from '../../lib/gateway';
 import { collapsePastePlaceholders, expandPastePlaceholders } from '../../lib/paste';
 import { isAtBottom } from '../../lib/reading-position';
 import type { Turn } from '../../lib/wire.generated';
@@ -114,7 +114,8 @@ export function useSessionSubmission({
     });
   }
 
-  async function send() {
+  /** `isNow` puts the message into the running turn at its next step instead of the queue. */
+  async function send({ isNow = false }: { isNow?: boolean } = {}) {
     // iOS may commit an autocorrection into the native textarea before React has
     // delivered the matching change event. Read the control at the press boundary
     // so the turn carries the text the operator can actually see.
@@ -237,6 +238,13 @@ export function useSessionSubmission({
         returnToDraft(draftMessageId, { ...message, attempt: { key, content, comments: commentsSent } });
         throw cause;
       });
+      if (isNow && isQueuedSubmission(turn) && runningTurnRef.current && !client.isMember && !isCommandRequest(request)) {
+        void client.markQueuedTurn(sid, turn.turn_id, 'next_iteration').catch((cause: unknown) => {
+          // A conflict says that the message already left the queue. Else it waits there.
+          if (cause instanceof GatewayError && cause.status === 409) return;
+          if (visit === intakeGenerationRef.current) setError((cause as Error).message);
+        });
+      }
       const isEnded = isRepeat && isSettledTurnStatus(turn.status);
       if (isEnded && visit === intakeGenerationRef.current) {
         setComposerNotice('Vis already had this message.');

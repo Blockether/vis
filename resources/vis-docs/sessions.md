@@ -205,6 +205,9 @@ While a turn runs, the queue icon and the count in the running line open the que
 |---|---|---|
 | Desktop or phone | **Steer all** arrow beside the count, while the queue is open | **Steer** arrow |
 
+To skip the queue with a new message, hold the send button on a phone or press **Ctrl+Enter** or
+**⌘Enter** on a keyboard.
+
 A green check marks a sent row. Choose it to make the message wait for the next turn. The running turn reads marked messages and images in queue order at its next step. Vis shows each as **You** under **Queued · sent now · iter N**, with the receiving iteration. Images survive app reloads.
 
 If the running turn ends first, sent messages start their own turns before the remaining queue. Commands starting with `/` or `!` stay queued for separate turns.
