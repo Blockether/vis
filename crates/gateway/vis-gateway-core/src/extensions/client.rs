@@ -5,7 +5,7 @@ mod validate;
 use super::Names;
 use crate::ApiError;
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     borrow::Cow,
     collections::{BTreeMap, BTreeSet, VecDeque},
@@ -15,7 +15,11 @@ use std::{
     task::{Context, Poll, Waker},
 };
 use vis_codec::lock::Lock;
-use vis_contract::foreign;
+use vis_contract::{
+    extensions::{ClientCall, ClientCalls},
+    foreign,
+    open::Object,
+};
 
 pub const RESULT_LIMIT: usize = 1_048_576;
 const PENDING_LIMIT: usize = 64;
@@ -30,7 +34,7 @@ struct Registration {
 }
 
 struct Call {
-    wire: Value,
+    wire: ClientCall,
     cell: Arc<Lock<State>>,
     response: Option<Value>,
 }
@@ -384,12 +388,13 @@ impl Registry {
         }
     }
 
-    pub fn pending(&self, sid: &str, owner: &str) -> Result<Value, ApiError> {
+    pub fn pending(&self, sid: &str, owner: &str) -> Result<ClientCalls, ApiError> {
         let mut all = self.0.lock();
         let r = owned(all.get_mut(sid), owner)?;
-        Ok(
-            json!({"calls":r.calls.values().filter(|c|c.response.is_none()).map(|c|&c.wire).collect::<Vec<_>>()}),
-        )
+        let waiting = r.calls.values().filter(|call| call.response.is_none());
+        Ok(ClientCalls {
+            calls: waiting.map(|call| call.wire.clone()).collect(),
+        })
     }
 
     /// Queue a declared symbol with a fresh call ID.
@@ -399,7 +404,7 @@ impl Registry {
         id: String,
         name: &str,
         args: Vec<Value>,
-        kwargs: Value,
+        kwargs: Object,
     ) -> Result<Pending, ApiError> {
         let sid = &binding.sid;
         let mut all = self.0.lock();
@@ -422,7 +427,12 @@ impl Registry {
         r.calls.insert(
             id.clone(),
             Call {
-                wire: json!({"id":id,"name":name,"args":args,"kwargs":kwargs}),
+                wire: ClientCall {
+                    id: id.clone(),
+                    name: name.to_owned(),
+                    args,
+                    kwargs,
+                },
                 cell: cell.clone(),
                 response: None,
             },
@@ -550,6 +560,7 @@ fn detach(r: Option<Registration>) {
 mod tests {
     use super::*;
     use crate::testing::{race, ready};
+    use serde_json::json;
     use std::sync::atomic::{AtomicU8, Ordering};
 
     fn manifest() -> Value {
@@ -581,7 +592,7 @@ mod tests {
                 register(&registry, "a");
                 let binding = registry.binding("s").unwrap();
                 let call = registry
-                    .invoke(&binding, "1".into(), "fixture.echo", vec![], json!({}))
+                    .invoke(&binding, "1".into(), "fixture.echo", vec![], Object::new())
                     .unwrap();
                 (registry, Lock::new(Some(call)), AtomicU8::new(0))
             },

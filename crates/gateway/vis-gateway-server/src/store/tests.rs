@@ -2126,9 +2126,11 @@ async fn transcript_hydrates_visible_artifacts_and_exports_markdown() {
         ..Default::default()
     };
     assert_eq!(
-        vis_gateway_core::history::read(&g, sid, Some(&marked), &query)
-            .await
-            .unwrap(),
+        json!(
+            vis_gateway_core::history::read(&g, sid, Some(&marked), &query)
+                .await
+                .unwrap()
+        ),
         turn
     );
     let error = &turn["turns"][0]["iterations"][1]["blocks"][0]["error"]["$text"];
@@ -4485,8 +4487,18 @@ async fn a_vis_yml_reference_is_a_config_secret_that_http_cannot_change() {
 }
 
 #[tokio::test]
-async fn dictation_language_survives_reopen_and_settings_edits() {
-    use vis_inference::DictationLanguageStore;
+async fn spoken_languages_survive_reopen_and_settings_edits() {
+    use vis_inference::{LanguageCount, SpokenLanguageStore, SpokenLanguages};
+    let spoken = |session: Option<&str>, counts: &[(&str, u64)]| SpokenLanguages {
+        session: session.map(str::to_owned),
+        counts: counts
+            .iter()
+            .map(|(code, count)| LanguageCount {
+                code: (*code).into(),
+                count: *count,
+            })
+            .collect(),
+    };
     let home = Shadow::new();
     let path = home.0.join("language.db").to_string_lossy().into_owned();
     let (store, opened, worker) = NativeStore::start(path.clone(), home.0.clone()).unwrap();
@@ -4505,7 +4517,7 @@ async fn dictation_language_survives_reopen_and_settings_edits() {
     let writer = store.clone();
     let session = id.clone();
     tokio::task::spawn_blocking(move || {
-        assert_eq!(writer.load_language(&session), None);
+        assert_eq!(writer.load_languages(&session), spoken(None, &[]));
         writer.save_language(&session, "pl");
         writer.save_language(&session, "pl");
         writer.save_language(&session, "en");
@@ -4527,12 +4539,14 @@ async fn dictation_language_survives_reopen_and_settings_edits() {
     opened.await.unwrap().unwrap();
     assert_eq!(store.settings_read(owner).await.unwrap(), updated);
     tokio::task::spawn_blocking(move || {
-        assert_eq!(store.load_language(&id).as_deref(), Some("en"));
-        assert_eq!(store.load_language("other").as_deref(), Some("pl"));
+        let known = store.load_languages(&id);
+        assert_eq!(known, spoken(Some("en"), &[("pl", 2), ("en", 1)]));
         store.save_language(&id, "en");
-        assert_eq!(store.load_language("other"), None);
+        assert_eq!(store.load_languages("other").usual(), None);
         store.save_language(&id, "en");
-        assert_eq!(store.load_language("other").as_deref(), Some("en"));
+        let known = store.load_languages("other");
+        assert_eq!(known, spoken(None, &[("en", 3), ("pl", 2)]));
+        assert_eq!(known.usual(), Some("en"));
     })
     .await
     .unwrap();

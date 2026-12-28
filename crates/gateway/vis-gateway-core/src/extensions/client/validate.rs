@@ -433,8 +433,6 @@ struct CallError {
 /// The attachments of an ended call.
 pub(super) fn result(v: &Value) -> Result<Vec<String>, ApiError> {
     let wrong = || invalid_manifest(None);
-    let is_within =
-        |text: &str, min: usize, max: usize| (min..=max).contains(&text.chars().count());
     let end = v.as_object().ok_or_else(wrong)?;
     let attachments = match CallEnd::deserialize(end).map_err(|_| wrong())? {
         CallEnd::Success { attachments, .. } => attachments,
@@ -456,8 +454,17 @@ pub(super) fn result(v: &Value) -> Result<Vec<String>, ApiError> {
 }
 
 fn plain(v: &Value, min: usize, max: usize, tab: bool) -> bool {
-    length(v, min, max)
-        && !v.as_str().unwrap_or_default().chars().any(|c| {
+    v.as_str().is_some_and(|text| is_plain(text, min, max, tab))
+}
+
+fn is_within(text: &str, min: usize, max: usize) -> bool {
+    (min..=max).contains(&text.chars().count())
+}
+
+/// One line without control characters.
+fn is_plain(text: &str, min: usize, max: usize, tab: bool) -> bool {
+    (min..=max).contains(&text.chars().count())
+        && !text.chars().any(|c| {
             (!tab || c != '\t')
                 && (c <= '\u{1f}' || matches!(c, '\u{7f}' | '\u{2028}' | '\u{2029}'))
         })
@@ -482,9 +489,9 @@ fn content(item: &Value) -> bool {
                 &["attachment_id", "label"],
             ),
             "progress" => (&["type", "label", "value", "total"], &["label"]),
-            "terminal" => (
-                &["type", "command", "lines", "omitted_lines", "exit"],
-                &["command", "lines"],
+            "shell" => (
+                &["type", "command", "output", "omitted_lines", "exit"],
+                &["command", "output"],
             ),
             _ => return false,
         };
@@ -525,16 +532,29 @@ fn content(item: &Value) -> bool {
             optional(m, "total", |v| matches_view("tally_total", v))
         })
         && optional(m, "command", |v| array(v, 1, 32, |v| length(v, 1, 4096)))
-        && optional(m, "lines", |v| {
-            array(v, 0, 400, |line| {
-                rules(line, &["text", "stream"], &["text", "stream"]).is_some_and(|line| {
-                    has(line, "text", |v| plain(v, 0, 4096, true))
-                        && has(line, "stream", |v| enum_(v, &["stdout", "stderr"]))
-                })
-            })
-        })
+        && optional(m, "output", shell_output)
         && optional(m, "omitted_lines", Value::is_u64)
         && optional(m, "exit", |v| v.is_i64() || v.is_u64())
+}
+
+/// The parts have at most 400 lines together.
+fn shell_output(v: &Value) -> bool {
+    let is_part = |part: &Value| {
+        rules(part, &["stream", "text"], &["stream", "text"]).is_some_and(|part| {
+            has(part, "stream", |v| enum_(v, &["stdout", "stderr"]))
+                && has(part, "text", Value::is_string)
+        })
+    };
+    let texts = v.as_array().into_iter().flatten();
+    let mut lines = texts
+        .filter_map(|part| part.get("text")?.as_str())
+        .flat_map(|text| text.split('\n'));
+    array(v, 0, 400, is_part)
+        && lines
+            .by_ref()
+            .take(400)
+            .all(|line| is_plain(line, 0, 4096, true))
+        && lines.next().is_none()
 }
 
 fn section(v: &Value, top: bool) -> bool {
@@ -566,4 +586,24 @@ fn section(v: &Value, top: bool) -> bool {
 
 pub(super) fn activity(v: &Value) -> bool {
     section(v, true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::shell_output;
+    use serde_json::json;
+
+    // The schema cannot say that the limit of lines is for all parts together.
+    #[test]
+    fn the_parts_of_a_shell_output_share_one_limit_of_lines() {
+        let lines = |count: usize| vec!["x"; count].join("\n");
+        let output = |first: usize, second: usize| json!([{"stream":"stdout","text":lines(first)},{"stream":"stderr","text":lines(second)}]);
+        assert!(shell_output(&json!([])));
+        assert!(shell_output(&output(399, 1)));
+        assert!(!shell_output(&output(400, 1)));
+        let long = |chars: usize| json!([{"stream":"stdout","text":"x".repeat(chars)}]);
+        assert!(shell_output(&long(4096)));
+        assert!(!shell_output(&long(4097)));
+        assert!(!shell_output(&json!([{"stream":"stdout","text":"a\rb"}])));
+    }
 }

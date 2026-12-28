@@ -79,6 +79,16 @@ pub struct Automation {
     pub last_run: Option<Run>,
 }
 
+/// The data of 'vis.automation.changed': the stored automations or their due work changed.
+/// 'automation_id' names the automation when only one changed.
+/// `gateway.json` `/$defs/bus_automation_changed`.
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AutomationChanged {
+    /// Bounds: `format` `uuid`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub automation_id: Option<String>,
+}
+
 /// `automations.json` `/$defs/automation_deleted`.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AutomationDeleted {
@@ -108,6 +118,19 @@ pub struct AutomationOwner {
     /// The project root of a project extension. Empty for a global extension.
     /// Bounds: `maxLength` 4096.
     pub root: String,
+}
+
+/// The data of 'vis.automation.run.\<status\>': one run of an automation got a new status. The last
+/// word of the topic is that status.
+/// `gateway.json` `/$defs/bus_automation_run`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AutomationRunChanged {
+    /// Bounds: `format` `uuid`.
+    pub automation_id: String,
+    /// Bounds: `format` `uuid`.
+    pub run_id: String,
+    pub status: RunStatus,
+    pub session_id: Option<crate::ids::SessionId>,
 }
 
 /// POST each run event to this URL, signed as Standard Webhooks with the callback secret. Without

@@ -121,13 +121,12 @@ def test_each_schema_component_has_a_live_handle():
 
 
 def _content_line_stream():
-    lines = next(
-        branch["properties"]["lines"]
+    output = next(
+        branch["properties"]["output"]
         for branch in _contracts.definition("activity", "content")["items"]["oneOf"]
-        if "lines" in branch["properties"]
-        and "stream" in branch["properties"]["lines"]["items"].get("properties", {})
+        if "output" in branch["properties"]
     )
-    return lines["items"]["properties"]["stream"]
+    return output["items"]["properties"]["stream"]
 
 
 # A type checker reads a Literal from the source, so each one stays a literal.
@@ -135,7 +134,7 @@ def _content_line_stream():
     ("literal", "rule"),
     [
         (
-            lambda: typing.get_type_hints(vis.ActivityTerminalLine)["stream"],
+            lambda: typing.get_type_hints(vis.ActivityShellLine)["stream"],
             _content_line_stream,
         ),
         (
@@ -185,11 +184,11 @@ def test_an_activity_takes_each_verdict_format_and_stream_of_the_schema(monkeypa
         ]
         == "rich"
     )
-    assert vis.ActivityTerminalLine("line", "log").stream == "log"
+    assert vis.ActivityShellLine("line", "log").stream == "log"
     with pytest.raises(ValueError, match="must be passed, failed or skipped"):
         vis.ActivityPresentation("Run", "Done", verdict="nope")
     with pytest.raises(ValueError, match="must be stdout, stderr or log"):
-        vis.ActivityTerminalLine("line", "nope")
+        vis.ActivityShellLine("line", "nope")
     with pytest.raises(ValueError, match="summary_format"):
         vis.ActivitySection("Run", "Done", summary_format="nope")
 
@@ -304,28 +303,28 @@ _BOUNDS = {
         lambda size: vis.ActivityProgress("l" * size),
         "at most {} characters",
     ),
-    "terminal line": (
-        lambda: _block("terminal", "lines", "items", "properties", "text"),
-        "maxLength",
-        lambda size: vis.ActivityTerminalLine("x" * size),
+    "shell line": (
+        lambda: _block("shell", "output"),
+        "x-vis-max-line-length",
+        lambda size: vis.ActivityShellLine("x" * size),
         "at most {} characters",
     ),
-    "terminal stages": (
-        lambda: _block("terminal", "command"),
+    "shell stages": (
+        lambda: _block("shell", "command"),
         "maxItems",
-        lambda size: vis.ActivityTerminal(("ls",) * size),
+        lambda size: vis.ActivityShell(("ls",) * size),
         "1 to {} nonempty stages",
     ),
-    "terminal stage": (
-        lambda: _block("terminal", "command", "items"),
+    "shell stage": (
+        lambda: _block("shell", "command", "items"),
         "maxLength",
-        lambda size: vis.ActivityTerminal(("x" * size,)),
+        lambda size: vis.ActivityShell(("x" * size,)),
         "nonempty stages",
     ),
-    "terminal lines": (
-        lambda: _block("terminal", "lines"),
-        "maxItems",
-        lambda size: vis.ActivityTerminal(("ls",), ("x",) * size),
+    "shell lines": (
+        lambda: _block("shell", "output"),
+        "x-vis-max-lines",
+        lambda size: vis.ActivityShell(("ls",), ("x",) * size),
         "at most {} lines",
     ),
     "headline": (

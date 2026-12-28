@@ -14,6 +14,24 @@ crate::vocab::vocabulary! {
     }
 }
 
+/// `gateway.json` `/$defs/running_processes/properties/gateway`.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct GatewayUsage {
+    /// Bounds: `minimum` 1.
+    pub pid: Option<u64>,
+    /// Bounds: `minimum` 0.
+    pub cpu_percent: Option<f64>,
+    pub rss_bytes: Option<u64>,
+}
+
+/// `gateway.json` `/$defs/running_processes/properties/other`.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct OtherUsage {
+    /// Bounds: `minimum` 0.
+    pub cpu_percent: Option<f64>,
+    pub rss_bytes: Option<u64>,
+}
+
 /// The code that failed outside a block, with its neighbours. The block has only the call.
 /// `runtime.json` `/$defs/outside_code`.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -50,6 +68,42 @@ impl OutsideCode {
             line,
         }
     }
+}
+
+/// `gateway.json` `/$defs/running_processes/properties/processes/items`.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct RunningProcess {
+    pub session_id: crate::ids::SessionId,
+    pub id: String,
+    pub label: String,
+    /// Bounds: `minimum` 1.
+    pub pid: u64,
+    pub is_tty: bool,
+    /// Bounds: `minimum` 0.
+    pub cpu_percent: Option<f64>,
+    pub rss_bytes: Option<u64>,
+}
+
+/// `gateway.json` `/$defs/running_processes`.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct RunningProcesses {
+    pub processes: Vec<RunningProcess>,
+    /// Some processes or measurements were unavailable. Do not treat missing values as zero.
+    pub partial: bool,
+    /// Bounds: `minimum` 1.
+    pub host_memory_bytes: Option<u64>,
+    /// Memory the whole system uses: what other programs and Vis hold together.
+    pub host_used_bytes: Option<u64>,
+    /// Logical CPUs. Process CPU percent counts 100 per busy CPU.
+    /// Bounds: `minimum` 1.
+    pub host_cpu_count: Option<u64>,
+    /// CPU percent of every process on the host, from the same sample as the rows.
+    /// Bounds: `minimum` 0.
+    pub host_cpu_percent: Option<f64>,
+    pub host_swap_bytes: Option<u64>,
+    pub host_swap_used_bytes: Option<u64>,
+    pub gateway: GatewayUsage,
+    pub other: OtherUsage,
 }
 
 /// A runtime that the gateway knows about.

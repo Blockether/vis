@@ -26,13 +26,13 @@ from blockether.vis.activity import ActivityReceipt as ActivityReceipt
 from blockether.vis.activity import ActivityResource as ActivityResource
 from blockether.vis.activity import ActivityRow as ActivityRow
 from blockether.vis.activity import ActivitySection as ActivitySection
+from blockether.vis.activity import ActivityShell as ActivityShell
+from blockether.vis.activity import ActivityShellLine as ActivityShellLine
 from blockether.vis.activity import ActivityStep as ActivityStep
 from blockether.vis.activity import ActivitySteps as ActivitySteps
 from blockether.vis.activity import ActivityTable as ActivityTable
 from blockether.vis.activity import ActivityTally as ActivityTally
 from blockether.vis.activity import ActivityTallySegment as ActivityTallySegment
-from blockether.vis.activity import ActivityTerminal as ActivityTerminal
-from blockether.vis.activity import ActivityTerminalLine as ActivityTerminalLine
 from blockether.vis.activity import ActivityText as ActivityText
 from blockether.vis.activity import ActivityVideo as ActivityVideo
 

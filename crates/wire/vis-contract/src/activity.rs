@@ -3,6 +3,49 @@
 
 include!("activity_gen.rs");
 
+use serde_json::{Map, Value, json};
+
+/// Give each shell block of a stored Activity the present shape. A gateway before protocol 26
+/// named it `terminal` and kept an object for each line.
+pub fn read_older(activity: &mut Value) {
+    match activity {
+        Value::Array(rows) => rows.iter_mut().for_each(read_older),
+        Value::Object(fields) => {
+            if fields.get("type").and_then(Value::as_str) == Some("terminal") {
+                read_older_shell(fields);
+            } else {
+                fields.values_mut().for_each(read_older);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn read_older_shell(fields: &mut Map<String, Value>) {
+    let Some(Value::Array(lines)) = fields.remove("lines") else {
+        return;
+    };
+    let mut parts: Vec<ContentShellOutput> = Vec::new();
+    for mut line in lines {
+        let Some(Value::String(text)) = line.get_mut("text").map(Value::take) else {
+            continue;
+        };
+        let stream = line.get("stream").and_then(Value::as_str);
+        let stream = stream
+            .and_then(ContentShellOutputStream::from_wire)
+            .unwrap_or(ContentShellOutputStream::Stdout);
+        match parts.last_mut() {
+            Some(part) if part.stream == stream => {
+                part.text.push('\n');
+                part.text.push_str(&text);
+            }
+            _ => parts.push(ContentShellOutput { stream, text }),
+        }
+    }
+    fields.insert("type".into(), "shell".into());
+    fields.insert("output".into(), json!(parts));
+}
+
 impl Counts {
     /// Add `change` rows of `state`. An idle row has no count.
     pub const fn amount(&mut self, state: State, change: i64) {
@@ -47,7 +90,7 @@ pub struct RowRecord {
     pub id: String,
     pub sequence: i64,
     pub state: State,
-    pub value: serde_json::Value,
+    pub value: Value,
 }
 
 impl Projection {
@@ -97,5 +140,52 @@ impl Row {
             presentation: None,
             handle_id: None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{calls::StoredCall, steps::Step};
+
+    /// Transcripts of version 1.10 have these blocks. Without the older shape a command would lose
+    /// its whole Activity.
+    #[test]
+    fn a_stored_terminal_reads_as_a_shell_block() {
+        let row = |block: Value| {
+            json!({"state":"succeeded","counts":{"running":0,"succeeded":1,"failed":0,"cancelled":0},
+                "rows":[{"id":"call-1","sequence":1,"operation":"bash","presenter":"shell",
+                "signal":"external","state":"succeeded","summary":"make","resources":[],"evidence":[],
+                "presentation":{"headline":"make","summary":"","content":[block]}}]})
+        };
+        let old = row(
+            json!({"type":"terminal","command":["make"],"exit":2,"lines":[
+            {"text":"a","stream":"stdout"},{"text":"","stream":"stdout"},
+            {"text":"bad","stream":"stderr"},{"text":"b","stream":"stdout"}]}),
+        );
+        let new = row(json!({"type":"shell","command":["make"],"exit":2,"output":[
+            {"stream":"stdout","text":"a\n"},{"stream":"stderr","text":"bad"},
+            {"stream":"stdout","text":"b"}]}));
+
+        let calls = json!([{"src":"make","activity":old}]).to_string();
+        let calls = StoredCall::read_all(calls.as_bytes()).unwrap();
+        assert_eq!(json!(calls[0].activity), new);
+
+        let step = json!({"id":"t:1","position":1,"revision":1,"status":"done","blocks":[
+            {"id":"t:1:0","index":0,"status":"done","activity":old}]});
+        let step = Step::from_json(step.to_string().as_bytes())
+            .unwrap()
+            .unwrap();
+        assert_eq!(json!(step.blocks[0].activity), new);
+    }
+
+    #[test]
+    fn a_stored_terminal_without_output_has_no_parts() {
+        let mut block = json!({"type":"terminal","command":["make"],"lines":[]});
+        read_older(&mut block);
+        assert_eq!(
+            block,
+            json!({"type":"shell","command":["make"],"output":[]})
+        );
     }
 }

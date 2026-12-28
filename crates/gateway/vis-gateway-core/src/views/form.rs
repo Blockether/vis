@@ -23,8 +23,8 @@ use vis_contract::{
     event::{Payload, ViewClosed, ViewOpened},
     open::Object,
     view::{
-        InputAnswer, InputOrigin, InputReason, InputResult, InputView, OperatorAction,
-        OperatorActionSubmit, ViewOutcome, ViewRefusal,
+        InputAnswer, InputCreated, InputOrigin, InputReason, InputResult, InputView,
+        OperatorAction, OperatorActionSubmit, ViewOutcome, ViewRefusal,
     },
 };
 
@@ -166,10 +166,12 @@ impl ViewRegistry {
         sid: &'a str,
         owner: Owner,
         body: Value,
-    ) -> ApiFuture<'a, Value> {
+    ) -> ApiFuture<'a, InputCreated> {
         Box::pin(async move {
             let form = self.open_form(gw, sid, owner, fields(body), None).await?;
-            Ok(json!({"request_id":form.id()}))
+            Ok(InputCreated {
+                request_id: form.id().to_owned(),
+            })
         })
     }
 

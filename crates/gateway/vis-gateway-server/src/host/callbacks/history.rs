@@ -1,12 +1,16 @@
 //! The read-only history callbacks of an active session worker:
 //! `read_session` returns an index with text handles, `read_text` reads one.
+use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
     collections::VecDeque,
     sync::Mutex,
     time::{Duration, Instant},
 };
-use vis_gateway_core::{ApiError, Gateway, history::Query};
+use vis_gateway_core::{
+    ApiError, Gateway,
+    history::{History, Query},
+};
 use vis_guest::{HostArguments, runtime::ToolBinding};
 
 pub(super) const TOOL: &str = "session.read_session";
@@ -133,12 +137,25 @@ fn replies() -> std::sync::MutexGuard<'static, VecDeque<Kept>> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// What the model gets for a reply that `read_text` reads part by part.
+#[derive(Serialize)]
+struct KeptReply {
+    #[serde(rename = "$reply")]
+    reply: KeptText,
+}
+
+#[derive(Serialize)]
+struct KeptText {
+    r#ref: String,
+    chars: usize,
+}
+
 /// A reply too large for one tool result becomes a handle that `read_text` reads.
-fn keep(gw: &Gateway, actor: &str, reply: Value, bytes: usize) -> Result<Value, ApiError> {
-    let json = serde_json::to_string(&reply)
+fn keep(gw: &Gateway, actor: &str, reply: &History, bytes: usize) -> Result<Value, ApiError> {
+    let json = serde_json::to_string(reply)
         .map_err(|e| ApiError::new(500, "internal-error", e.to_string()))?;
     if json.len() <= bytes {
-        return Ok(reply);
+        return Ok(json!(reply));
     }
     let token =
         gw.ports().random.uuid().ok_or_else(|| {
@@ -156,8 +173,12 @@ fn keep(gw: &Gateway, actor: &str, reply: Value, bytes: usize) -> Result<Value, 
         at: Instant::now(),
         json,
     });
-    let reference = format!("r:{token}");
-    Ok(json!({"$reply": {"ref": reference, "chars": chars}}))
+    Ok(json!(KeptReply {
+        reply: KeptText {
+            r#ref: format!("r:{token}"),
+            chars,
+        },
+    }))
 }
 
 pub(super) async fn read(
@@ -172,7 +193,7 @@ pub(super) async fn read(
     let reply = vis_gateway_core::history::read(gw, actor, id.as_deref(), &query).await?;
     // A tool reply has its own byte limit, even when sent as a blob.
     let bytes = vis_guest::native::session_peer::wire::Limits::default().tool_result_bytes;
-    keep(gw, actor, reply, bytes)
+    keep(gw, actor, &reply, bytes)
 }
 
 pub(super) async fn read_text(
@@ -213,7 +234,7 @@ pub(super) async fn read_text(
                     "This reply is no longer kept. Call read_session again.",
                 )
             })?;
-        return Ok(vis_gateway_core::history::part(&row.json, from));
+        return Ok(json!(vis_gateway_core::history::part(&row.json, from)));
     }
     // A handle names no session; the reply it came from does.
     let target = fields
@@ -221,7 +242,8 @@ pub(super) async fn read_text(
         .and_then(Value::as_str)
         .unwrap_or(actor)
         .to_owned();
-    vis_gateway_core::history::read_text(gw, actor, &target, &reference, from).await
+    let text = vis_gateway_core::history::read_text(gw, actor, &target, &reference, from).await?;
+    Ok(json!(text))
 }
 
 #[cfg(test)]

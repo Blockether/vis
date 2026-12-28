@@ -7,11 +7,15 @@ use std::{
     task::{Context, Poll, Waker},
 };
 use vis_codec::sse::{self, Decoder, Item};
-use vis_contract::event::{SessionCreated, SessionDeleted, TitleUpdated};
-use vis_contract::view::{ViewEvent, ViewEventKind, ViewEvents};
+use vis_contract::{
+    automations::AutomationChanged,
+    event::{SessionCreated, SessionDeleted, TitleUpdated},
+    view::{ViewEvent, ViewEventKind, ViewEvents},
+};
 use vis_events::{Kind, Payload};
 use vis_gateway_core::{
     Body, Config, Gateway, Ports, Request, Response,
+    automation::AutomationSignal,
     ports::Readiness,
     testing::{CountedIds, InlineSpawner, ManualClock, ready},
 };
@@ -726,7 +730,7 @@ fn extension_signal_checks_peer_session_call_and_owner() {
     )
     .unwrap()["id"]
         .clone();
-    gateway.publish_automation_signal("vis.automation.changed", json!({}));
+    gateway.publish_automation_signal(&AutomationSignal::Changed(AutomationChanged::default()));
     let signal = extension_signal(&gateway, owned, json!({"op":"poll","id":system})).unwrap();
     assert_eq!(signal["signal"]["topic"], "vis.automation.changed");
     assert_eq!(

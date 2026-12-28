@@ -1,8 +1,9 @@
 //! Start an installed extension callback without a model turn.
 
 use crate::{services::ApiFuture, store::SessionFacts};
+use serde::Serialize;
 use serde_json::{Value, json};
-use vis_contract::automations::{AutomationOwner, AutomationRecord, RunRecord};
+use vis_contract::automations::{AutomationOwner, AutomationRecord, RunRecord, RunTriggerKind};
 
 const TIMEOUT_MS: u64 = 10_800_000;
 
@@ -12,6 +13,28 @@ pub struct AutomationActivation<'a> {
     pub idempotency_key: String,
     pub timeout_ms: u64,
     pub payload: Value,
+}
+
+/// What the callback of the extension gets.
+#[derive(Serialize)]
+struct Payload<'a> {
+    automation: Automation<'a>,
+    run: Triggered<'a>,
+    session_id: &'a str,
+}
+
+#[derive(Serialize)]
+struct Automation<'a> {
+    id: &'a str,
+    name: &'a str,
+    key: &'a str,
+}
+
+#[derive(Serialize)]
+struct Triggered<'a> {
+    id: &'a str,
+    trigger_kind: RunTriggerKind,
+    request: Option<&'a str>,
 }
 
 impl std::fmt::Debug for AutomationActivation<'_> {
@@ -38,10 +61,18 @@ impl<'a> AutomationActivation<'a> {
             ),
             idempotency_key: format!("automation-{}", run.id),
             timeout_ms: TIMEOUT_MS,
-            payload: json!({
-                "automation": {"id": row.id, "name": name, "key": owner.key},
-                "run": {"id": run.id, "trigger_kind": trigger, "request": record.request},
-                "session_id": session,
+            payload: json!(Payload {
+                automation: Automation {
+                    id: &row.id,
+                    name,
+                    key: &owner.key,
+                },
+                run: Triggered {
+                    id: &run.id,
+                    trigger_kind: run.trigger,
+                    request: record.request.as_deref(),
+                },
+                session_id: session,
             }),
         }
     }

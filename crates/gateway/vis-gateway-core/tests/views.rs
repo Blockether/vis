@@ -1291,8 +1291,7 @@ fn an_input_takes_one_of_two_answers() {
             let gw = setup_store(Arc::new(ManualClock::new(10_000)), Arc::new(ViewSession));
             let body = json!({"title":"Name","timeout_ms":0,"nodes":[{"id":"name","type":"plaintext","label":"Name"}]});
             let opened = ready(gw.views().open_input(&gw, SID, Owner::Guest, body)).unwrap();
-            let id = opened["request_id"].as_str().unwrap().to_owned();
-            (gw, id, AtomicU64::new(0))
+            (gw, opened.request_id, AtomicU64::new(0))
         },
         submit,
         submit,

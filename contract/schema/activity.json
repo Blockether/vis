@@ -907,7 +907,7 @@
             "additionalProperties": false,
             "properties": {
               "type": {
-                "const": "terminal"
+                "const": "shell"
               },
               "command": {
                 "type": "array",
@@ -919,29 +919,31 @@
                   "maxLength": 4096
                 }
               },
-              "lines": {
+              "output": {
+                "description": "What the command printed, in order. Lines of one stream that follow each other are one part, with a line feed between them.",
                 "type": "array",
                 "maxItems": 400,
+                "x-vis-max-lines": 400,
+                "x-vis-max-line-length": 4096,
                 "items": {
                   "type": "object",
                   "additionalProperties": false,
                   "properties": {
-                    "text": {
-                      "type": "string",
-                      "maxLength": 4096,
-                      "pattern": "^[^\\u0000-\\u0008\\u000a-\\u001f\\u007f\\u2028\\u2029]*$"
-                    },
                     "stream": {
                       "type": "string",
                       "enum": [
                         "stdout",
                         "stderr"
                       ]
+                    },
+                    "text": {
+                      "type": "string",
+                      "pattern": "^[^\\u0000-\\u0008\\u000b-\\u001f\\u007f\\u2028\\u2029]*$"
                     }
                   },
                   "required": [
-                    "text",
-                    "stream"
+                    "stream",
+                    "text"
                   ]
                 }
               },
@@ -956,7 +958,7 @@
             "required": [
               "type",
               "command",
-              "lines"
+              "output"
             ]
           }
         ]

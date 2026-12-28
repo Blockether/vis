@@ -10,14 +10,18 @@ use crate::{
     store::{SessionFacts, StepCall, TranscriptTurn},
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{collections::BTreeMap, ops::Range};
 use vis_contract::{
-    ids::SessionId,
+    history::{
+        HistoryBlock, HistoryIndex, HistoryIteration, HistoryMatch, HistoryMatchPart,
+        HistoryMatches, HistoryRouting, HistorySession, HistoryShell, HistoryText, HistoryTurn,
+        HistoryUsage, TextAddress, TextHandle,
+    },
     nullable::Nullable,
     open::or_default,
     steps::{Step, StepStatus},
-    turns::{ModelRoute, RequestKind, TurnCouncil},
+    turns::{ModelRoute, RequestKind, TranscriptTurnStatus, TurnCouncil},
 };
 
 /// Characters of a text that come with its handle.
@@ -46,21 +50,30 @@ fn bad(message: impl Into<String>) -> ApiError {
     ApiError::new(400, "invalid-request", message)
 }
 
+/// What `read` gives: `gateway.json` `session_history`.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum History {
+    Index(HistoryIndex),
+    Matches(HistoryMatches),
+}
+
 /// The index, or the matches of `query.search`, of the session `target` names.
 pub async fn read(
     g: &Gateway,
     actor: &str,
     target: Option<&str>,
     query: &Query,
-) -> Result<Value, ApiError> {
+) -> Result<History, ApiError> {
     let sid = crate::agents::resolve(g, actor, target.unwrap_or(actor)).await?;
     let facts = session(g, actor, &sid).await?;
     let turns = range(query, facts.turn_count)?;
     if let Some(words) = query.search.as_deref() {
-        return search(g, &facts, turns, words).await;
+        return search(g, &facts, turns, words).await.map(History::Matches);
     }
     let selected = query.turn.is_some() || query.from_turn.is_some() || query.to_turn.is_some();
-    index(g, &facts, turns, selected).await
+    let index = index(g, &facts, turns, selected).await?;
+    Ok(History::Index(index))
 }
 
 /// The session `sid`, for a reader of the same owner. A session of another
@@ -216,10 +229,14 @@ impl Address {
 
 /// A handle to `text`, which `address` reads in full. `chars` overrides the
 /// length when the full text is longer than `text`, as a retained log is.
-fn handle(address: &Address, text: &str, chars: Option<u64>) -> Value {
-    let preview: String = text.chars().take(PREVIEW).collect();
-    let chars = chars.unwrap_or_else(|| text.chars().count() as u64);
-    json!({"$text": {"ref": address.encode(), "chars": chars, "preview": preview}})
+fn handle(address: &Address, text: &str, chars: Option<u64>) -> TextHandle {
+    TextHandle {
+        text: TextAddress {
+            r#ref: address.encode(),
+            chars: chars.unwrap_or_else(|| text.chars().count() as u64),
+            preview: text.chars().take(PREVIEW).collect(),
+        },
+    }
 }
 
 /// What a history shows of a stored turn beside its steps. A field of another shape is absent.
@@ -233,19 +250,19 @@ struct Saved {
     #[serde(deserialize_with = "or_default")]
     duration_ms: Option<i64>,
     #[serde(deserialize_with = "or_default")]
-    input_tokens: i64,
+    input_tokens: u64,
     #[serde(deserialize_with = "or_default")]
-    output_tokens: i64,
+    output_tokens: u64,
     #[serde(deserialize_with = "or_default")]
-    input_cache_read_tokens: i64,
+    input_cache_read_tokens: u64,
     #[serde(deserialize_with = "or_default")]
     total_cost: f64,
     #[serde(deserialize_with = "or_default")]
-    iteration_count: i64,
+    iteration_count: u64,
     #[serde(deserialize_with = "or_default")]
-    block_count: i64,
+    block_count: u64,
     #[serde(deserialize_with = "or_default")]
-    failed_block_count: i64,
+    failed_block_count: u64,
     #[serde(deserialize_with = "or_default")]
     request_kind: Option<RequestKind>,
     #[serde(deserialize_with = "or_default")]
@@ -261,7 +278,7 @@ struct Saved {
 }
 
 /// The words of a stored turn. An older gateway used other ones.
-#[derive(Clone, Copy, Default, Deserialize, Serialize)]
+#[derive(Clone, Copy, Default, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum Status {
     #[serde(alias = "completed")]
@@ -272,6 +289,18 @@ enum Status {
     Interrupted,
     #[default]
     Running,
+}
+
+impl From<Status> for TranscriptTurnStatus {
+    fn from(status: Status) -> Self {
+        match status {
+            Status::Done => Self::Done,
+            Status::Error => Self::Error,
+            Status::Cancelled => Self::Cancelled,
+            Status::Interrupted => Self::Interrupted,
+            Status::Running => Self::Running,
+        }
+    }
 }
 
 /// The words of one block of an answer.
@@ -321,11 +350,13 @@ impl Saved {
 }
 
 /// A history has the words of the stored turns, where a failure is an error.
-const fn step_status(status: StepStatus) -> &'static str {
-    if matches!(status, StepStatus::Failed) {
-        "error"
-    } else {
-        status.wire()
+const fn step_status(status: StepStatus) -> TranscriptTurnStatus {
+    match status {
+        StepStatus::Running => TranscriptTurnStatus::Running,
+        StepStatus::Done => TranscriptTurnStatus::Done,
+        StepStatus::Failed => TranscriptTurnStatus::Error,
+        StepStatus::Cancelled => TranscriptTurnStatus::Cancelled,
+        StepStatus::Interrupted => TranscriptTurnStatus::Interrupted,
     }
 }
 
@@ -363,15 +394,24 @@ async fn logs(
 }
 
 /// A process a block started: its alias, how it ended and its output.
-fn shell_row(log: &HistoryLog, end: &ShellEnd) -> Value {
+fn shell_row(log: &HistoryLog, end: &ShellEnd) -> HistoryShell {
     let address = Address::Log {
         name: log.name.clone(),
     };
-    json!({"name": log.label, "state": end.state, "exit": end.exit,
-        "output": handle(&address, &log.preview, Some(log.chars))})
+    HistoryShell {
+        name: log.label.clone(),
+        state: end.state,
+        exit: end.exit,
+        output: handle(&address, &log.preview, Some(log.chars)),
+    }
 }
 
-fn iteration_row(turn: i64, it: &Step, calls: &[StepCall], logs: &[HistoryLog]) -> Value {
+fn iteration_row(
+    turn: i64,
+    it: &Step,
+    calls: &[StepCall],
+    logs: &[HistoryLog],
+) -> HistoryIteration {
     let step = signed(it.position);
     let call = calls.iter().rfind(|call| call.position == it.position);
     let iteration_id = call.map(|call| call.iteration_id.as_str());
@@ -384,7 +424,7 @@ fn iteration_row(turn: i64, it: &Step, calls: &[StepCall], logs: &[HistoryLog]) 
             HistoryLogKind::Shell(_) | HistoryLogKind::Runtime => log.step == Some(step),
         })
         .collect();
-    let blocks: Vec<Value> = (1..)
+    let blocks = (1..)
         .zip(&it.blocks)
         .map(|(block, form)| {
             let at = |part: &str| Address::Block {
@@ -411,7 +451,7 @@ fn iteration_row(turn: i64, it: &Step, calls: &[StepCall], logs: &[HistoryLog]) 
                     },
                 )
             });
-            let shells: Vec<Value> = mine
+            let shells = mine
                 .iter()
                 .filter(|log| log.block == Some(block))
                 .filter_map(|log| match &log.kind {
@@ -421,26 +461,35 @@ fn iteration_row(turn: i64, it: &Step, calls: &[StepCall], logs: &[HistoryLog]) 
                 .collect();
             let code = form.code.value().map_or("", String::as_str);
             let error = form.error.as_deref();
-            json!({"position": block, "duration_ms": form.duration_ms,
-                "code": handle(&at("code"), code, None),
-                "stdout": stdout,
-                "error": error.map(|text| handle(&at("error"), text, None)),
-                "shells": shells})
+            HistoryBlock {
+                position: block,
+                duration_ms: form.duration_ms.map(signed),
+                code: handle(&at("code"), code, None),
+                stdout,
+                error: error.map(|text| handle(&at("error"), text, None)),
+                shells,
+            }
         })
         .collect();
-    let routing: Vec<_> = mine
+    let routing: Vec<HistoryRouting> = mine
         .iter()
         .filter_map(|log| match &log.kind {
-            HistoryLogKind::Routing(failure) => Some(failure),
+            HistoryLogKind::Routing(failure) => Some(failure.clone()),
             HistoryLogKind::Shell(_) | HistoryLogKind::Runtime => None,
         })
         .collect();
-    json!({"position": step, "status": step_status(it.status), "model": model(it, call),
-        "duration_ms": it.duration_ms, "blocks": blocks, "routing": routing})
+    HistoryIteration {
+        position: step,
+        status: step_status(it.status),
+        model: model(it, call),
+        duration_ms: it.duration_ms.map(signed),
+        blocks,
+        routing,
+    }
 }
 
 /// One turn. With `logs`, its iterations and blocks come too.
-fn turn_row(row: &TranscriptTurn, logs: Option<&[HistoryLog]>) -> Value {
+fn turn_row(row: &TranscriptTurn, logs: Option<&[HistoryLog]>) -> HistoryTurn {
     let saved = Saved::read(row);
     let position = saved.position;
     let at = |part: &str| Address::Turn {
@@ -448,11 +497,11 @@ fn turn_row(row: &TranscriptTurn, logs: Option<&[HistoryLog]>) -> Value {
         part: part.to_owned(),
     };
     let answer = saved.answer();
-    json!(TurnRow {
+    HistoryTurn {
         position,
-        status: saved.status,
+        status: saved.status.into(),
         duration_ms: saved.duration_ms,
-        usage: TurnUsage {
+        usage: HistoryUsage {
             input_tokens: saved.input_tokens,
             output_tokens: saved.output_tokens,
             cache_read_tokens: saved.input_cache_read_tokens,
@@ -477,34 +526,7 @@ fn turn_row(row: &TranscriptTurn, logs: Option<&[HistoryLog]>) -> Value {
             (Some(RequestKind::Council), None) => Nullable::Null,
             _ => Nullable::Absent,
         },
-    })
-}
-
-#[derive(Serialize)]
-struct TurnRow {
-    position: i64,
-    status: Status,
-    duration_ms: Option<i64>,
-    usage: TurnUsage,
-    iteration_count: i64,
-    block_count: i64,
-    failed_block_count: i64,
-    request: Value,
-    answer: Option<Value>,
-    error: Option<Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    iterations: Option<Vec<Value>>,
-    /// The session that sent a Council turn.
-    #[serde(skip_serializing_if = "Nullable::is_absent")]
-    author: Nullable<SessionId>,
-}
-
-#[derive(Serialize)]
-struct TurnUsage {
-    input_tokens: i64,
-    output_tokens: i64,
-    cache_read_tokens: i64,
-    cost: f64,
+    }
 }
 
 /// The session and its turns in `turns`. A selected range of at most `DETAIL`
@@ -514,9 +536,9 @@ async fn index(
     facts: &SessionFacts,
     turns: Range<i64>,
     selected: bool,
-) -> Result<Value, ApiError> {
+) -> Result<HistoryIndex, ApiError> {
     let s = &facts.session;
-    let rows: Vec<Value> = if selected && turns.end - turns.start <= DETAIL {
+    let turns = if selected && turns.end - turns.start <= DETAIL {
         let detail = load(g, &s.id, turns, true).await?;
         let logs = logs(g, &s.id, &detail).await;
         let none = Vec::new();
@@ -528,44 +550,49 @@ async fn index(
         let rows = load(g, &s.id, turns, false).await?;
         rows.iter().map(|row| turn_row(row, None)).collect()
     };
-    Ok(
-        json!({"session": {"id": s.id, "title": s.title, "channel": s.channel, "model": s.model,
-        "created_at": s.created_at, "turn_count": facts.turn_count},
-        "turns": rows}),
-    )
+    Ok(HistoryIndex {
+        session: HistorySession {
+            id: s.id.as_str().into(),
+            title: s.title.clone(),
+            channel: s.channel.clone(),
+            model: s.model.clone(),
+            created_at: s.created_at,
+            turn_count: facts.turn_count.unsigned_abs(),
+        },
+        turns,
+    })
 }
 
 struct Search {
     words: Vec<String>,
     score: usize,
-    count: usize,
-    rows: Vec<Match>,
-}
-
-/// One line that has the most words of a search.
-#[derive(Serialize)]
-struct Match {
-    #[serde(flatten)]
-    place: Place,
-    line: usize,
-    text: String,
-    source: Value,
+    count: u64,
+    rows: Vec<HistoryMatch>,
 }
 
 /// Where a text of a session is.
-#[derive(Clone, Copy, Serialize)]
-#[serde(untagged)]
-enum Place {
-    Turn {
-        turn: i64,
-        part: &'static str,
-    },
-    Block {
-        turn: i64,
-        iteration: i64,
-        block: i64,
-        part: &'static str,
-    },
+#[derive(Clone, Copy)]
+struct Place {
+    turn: i64,
+    /// The iteration and the block of the text.
+    block: Option<(i64, i64)>,
+    part: HistoryMatchPart,
+}
+
+impl Place {
+    fn address(self) -> Address {
+        let Self { turn, block, part } = self;
+        let part = part.wire().to_owned();
+        match block {
+            Some((iteration, block)) => Address::Block {
+                turn,
+                iteration,
+                block,
+                part,
+            },
+            None => Address::Turn { turn, part },
+        }
+    }
 }
 
 impl Search {
@@ -584,9 +611,9 @@ impl Search {
         }
     }
 
-    fn text(&mut self, place: Place, address: &Address, text: &str) {
+    fn text(&mut self, place: Place, text: &str) {
         let mut source = None;
-        for (number, line) in text.lines().enumerate() {
+        for (number, line) in (1..).zip(text.lines()) {
             let mut rest = line;
             while !rest.is_empty() {
                 let cut = rest.char_indices().nth(LINE).map_or(rest.len(), |(i, _)| i);
@@ -609,13 +636,18 @@ impl Search {
                 self.count += 1;
                 if self.rows.len() < MATCHES {
                     let source = source
-                        .get_or_insert_with(|| handle(address, text, None))
+                        .get_or_insert_with(|| handle(&place.address(), text, None))
                         .clone();
-                    self.rows.push(Match {
-                        place,
-                        line: number + 1,
-                        text: piece.trim().into(),
-                        source,
+                    self.rows.push(HistoryMatch {
+                        iteration: place.block.map(|(iteration, _)| iteration),
+                        block: place.block.map(|(_, block)| block),
+                        ..HistoryMatch::new(
+                            place.turn,
+                            place.part,
+                            number,
+                            piece.trim().into(),
+                            source,
+                        )
                     });
                 }
             }
@@ -627,38 +659,24 @@ impl Search {
         let saved = Saved::read(row);
         let turn = saved.position;
         for (part, text) in [
-            ("request", saved.request()),
-            ("answer", &saved.answer()),
-            ("error", saved.error().unwrap_or_default()),
+            (HistoryMatchPart::Request, saved.request()),
+            (HistoryMatchPart::Answer, &saved.answer()),
+            (HistoryMatchPart::Error, saved.error().unwrap_or_default()),
         ] {
-            let address = Address::Turn {
-                turn,
-                part: part.to_owned(),
-            };
-            self.text(Place::Turn { turn, part }, &address, text);
+            let block = None;
+            self.text(Place { turn, block, part }, text);
         }
         for it in &row.steps {
             let iteration = signed(it.position);
             for (block, form) in (1..).zip(&it.blocks) {
                 for (part, text) in [
-                    ("code", form.code.value()),
-                    ("stdout", form.stdout.as_ref()),
-                    ("error", form.error.as_ref()),
+                    (HistoryMatchPart::Code, form.code.value()),
+                    (HistoryMatchPart::Stdout, form.stdout.as_ref()),
+                    (HistoryMatchPart::Error, form.error.as_ref()),
                 ] {
                     let Some(text) = text else { continue };
-                    let address = Address::Block {
-                        turn,
-                        iteration,
-                        block,
-                        part: part.to_owned(),
-                    };
-                    let place = Place::Block {
-                        turn,
-                        iteration,
-                        block,
-                        part,
-                    };
-                    self.text(place, &address, text);
+                    let block = Some((iteration, block));
+                    self.text(Place { turn, block, part }, text);
                 }
             }
         }
@@ -670,7 +688,7 @@ async fn search(
     facts: &SessionFacts,
     turns: Range<i64>,
     query: &str,
-) -> Result<Value, ApiError> {
+) -> Result<HistoryMatches, ApiError> {
     if !query.chars().any(char::is_alphanumeric) {
         return Err(bad("search must have at least one word."));
     }
@@ -690,10 +708,14 @@ async fn search(
         }
         at = end;
     }
-    Ok(
-        json!({"session_id": sid, "words": hits.words, "matched_words": hits.score,
-        "turns_scanned": scanned, "count": hits.count, "matches": hits.rows}),
-    )
+    Ok(HistoryMatches {
+        session_id: sid.as_str().into(),
+        words: hits.words,
+        matched_words: hits.score as u64,
+        turns_scanned: scanned.unsigned_abs(),
+        count: hits.count,
+        matches: hits.rows,
+    })
 }
 
 /// One part of the text behind `reference` in the session `target` names, from
@@ -708,7 +730,7 @@ pub async fn read_text(
     target: &str,
     reference: &str,
     from: usize,
-) -> Result<Value, ApiError> {
+) -> Result<HistoryText, ApiError> {
     let address = Address::decode(reference)?;
     // Reading a handle takes the same access as read().
     let sid = crate::agents::resolve(g, actor, target).await?;
@@ -772,7 +794,7 @@ pub async fn read_text(
 }
 
 /// The characters of `text` from `from` whose JSON fits `PART_BYTES`.
-pub fn part(text: &str, from: usize) -> Value {
+pub fn part(text: &str, from: usize) -> HistoryText {
     let start = text.char_indices().nth(from).map_or(text.len(), |(i, _)| i);
     let rest = text.get(start..).unwrap_or_default();
     let mut bytes = 0;
@@ -790,13 +812,16 @@ pub fn part(text: &str, from: usize) -> Value {
         }
         count += 1;
     }
-    let next = (end < rest.len()).then_some(from + count);
-    json!({"text": rest.get(..end).unwrap_or_default(), "next": next})
+    HistoryText {
+        text: rest.get(..end).unwrap_or_default().to_owned(),
+        next: (end < rest.len()).then_some((from + count) as u64),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn query(turn: Option<i64>, from: Option<i64>, to: Option<i64>) -> Query {
         Query {
@@ -830,9 +855,9 @@ mod tests {
         let mut from = 0;
         loop {
             let piece = part(&text, from);
-            assert!(piece.to_string().len() <= PART_BYTES + 64);
-            read.push_str(piece["text"].as_str().unwrap());
-            match piece["next"].as_u64() {
+            assert!(json!(piece).to_string().len() <= PART_BYTES + 64);
+            read.push_str(&piece.text);
+            match piece.next {
                 Some(next) => from = usize::try_from(next).unwrap(),
                 None => break,
             }
@@ -892,6 +917,7 @@ mod tests {
             ),
             None,
         );
+        let row = json!(row);
         assert_eq!(row["status"], "error");
         assert_eq!(row["duration_ms"], 5);
         assert_eq!(row["usage"]["cost"], 0.5);
@@ -901,6 +927,7 @@ mod tests {
         assert_eq!(row["error"]["$text"]["preview"], "Broken.");
         assert_eq!(row["author"], "s9");
         let empty = turn_row(&turn(json!({"error": null})), None);
+        let empty = json!(empty);
         assert_eq!(empty["status"], "running");
         assert!(empty["duration_ms"].is_null() && empty["error"].is_null());
         assert!(empty["answer"].is_null() && empty.get("author").is_none());
@@ -910,9 +937,9 @@ mod tests {
     fn short_texts_are_whole_in_the_preview() {
         let address = Address::Log { name: "n".into() };
         let short = handle(&address, "héllo", None);
-        assert_eq!(short["$text"]["chars"], 5);
-        assert_eq!(short["$text"]["preview"], "héllo");
+        assert_eq!(short.text.chars, 5);
+        assert_eq!(short.text.preview, "héllo");
         let long = handle(&address, &"x".repeat(500), None);
-        assert_eq!(long["$text"]["preview"].as_str().unwrap().len(), PREVIEW);
+        assert_eq!(long.text.preview.len(), PREVIEW);
     }
 }

@@ -654,17 +654,16 @@ async fn client_grant_revocation_rejects_later_calls_in_the_same_eval() {
         send(&bridge, &tx, 1, "fixture.echo", json!({}));
         assert!(matches!(event(&mut rx).await, Event::Park(1, true)));
         let pending = registry.pending("session", "original").unwrap();
-        let call = &pending["calls"][0];
-        assert_eq!(call["name"], "fixture.echo");
-        let id = call["id"].as_str().unwrap();
-        registry.result("session", "original", id, json!({"status":"success","result":42}), vec![]).unwrap();
+        let call = &pending.calls[0];
+        assert_eq!(call.name, "fixture.echo");
+        registry.result("session", "original", &call.id, json!({"status":"success","result":42}), vec![]).unwrap();
         assert_eq!(finish(&mut rx).await.1.unwrap(), json!(42));
         registry.detach_owned("session", "original").unwrap();
         register("replacement");
         send(&bridge, &tx, 2, "fixture.echo", json!({}));
         assert!(matches!(event(&mut rx).await, Event::Park(2, false)));
         assert_eq!(finish(&mut rx).await.1.unwrap_err().status, 403);
-        assert_eq!(registry.pending("session", "replacement").unwrap()["calls"], json!([]));
+        assert!(registry.pending("session", "replacement").unwrap().calls.is_empty());
     }.await;
 }
 

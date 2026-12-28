@@ -30,8 +30,8 @@ use vis_events::{JobKind, Sleep, Sse, StreamClock, StreamOptions, session_id, si
 mod attach;
 mod signals;
 
-pub use signals::ExtensionSignalOwner;
 pub(crate) use signals::Subscriptions;
+pub use signals::{ExtensionSignalOwner, Notice};
 
 pub(crate) const ROUTES: &[(Method, &str, Handler)] = &[
     (Method::Get, "/v1/attach", attach::open),

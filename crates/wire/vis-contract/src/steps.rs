@@ -76,7 +76,10 @@ impl Step {
     /// Read a step that an older gateway stored. A field that does not have the present shape
     /// is left out, so that one bad field never hides the step.
     #[must_use]
-    pub fn read(value: Value) -> Option<Self> {
+    pub fn read(mut value: Value) -> Option<Self> {
+        if let Some(Value::Array(blocks)) = value.get_mut("blocks") {
+            blocks.iter_mut().for_each(read_older_block);
+        }
         if let Ok(step) = <Self as serde::Deserialize>::deserialize(&value) {
             return Some(step);
         }
@@ -94,10 +97,17 @@ impl Step {
     }
 }
 
+fn read_older_block(block: &mut Value) {
+    if let Some(activity) = block.get_mut("activity") {
+        crate::activity::read_older(activity);
+    }
+}
+
 impl StepBlock {
     /// Read a block that an older gateway stored, as `Step::read`.
     #[must_use]
-    pub fn read(value: Value) -> Option<Self> {
+    pub fn read(mut value: Value) -> Option<Self> {
+        read_older_block(&mut value);
         if let Ok(block) = <Self as serde::Deserialize>::deserialize(&value) {
             return Some(block);
         }

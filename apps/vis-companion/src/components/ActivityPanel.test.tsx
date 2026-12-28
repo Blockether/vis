@@ -82,13 +82,13 @@ it.each(['grep', 'find'])('shows the %s command as typed', (tool) => {
     ...activity.rows[0], operation: 'bash', presenter: 'shell', summary: command,
     presentation: {
       headline: command, summary: '',
-      content: [{ type: 'terminal', command: [command], lines: [] }],
+      content: [{ type: 'shell', command: [command], output: [] }],
     },
   }];
   paintActivity({ activity });
   const head = screen.getByRole('button', { name: new RegExp(tool + ' -i MixedCase') });
   fireEvent.click(head);
-  expect(screen.getByRole('group', { name: 'Terminal' })).toHaveTextContent(command);
+  expect(screen.getByRole('group', { name: 'Shell' })).toHaveTextContent(command);
 });
 
 it('shows the original commands and arguments inside a Shell group', () => {
@@ -104,7 +104,7 @@ it('shows the original commands and arguments inside a Shell group', () => {
     state: 'succeeded', summary: command.join(' '), duration_ms: [335, 1300, 136000, 78][index],
     presentation: {
       headline: command.join(' '), summary: '',
-      content: [{ type: 'terminal', command, lines: [] }],
+      content: [{ type: 'shell', command, output: [] }],
     },
   }));
   paintActivity({ activity });
@@ -128,7 +128,7 @@ it('keeps chained shell commands short, with one rail and a clock before the tim
     summary: command, duration_ms: 50500,
     presentation: {
       headline: command, summary: '',
-      content: [{ type: 'terminal', command: [command], lines: [{ text: 'Cancelled', stream: 'stdout' }] }],
+      content: [{ type: 'shell', command: [command], output: [{ stream: 'stdout', text: 'Cancelled' }] }],
     },
   }];
   activity.counts = { running: 0, succeeded: 1, failed: 0, cancelled: 0 };
@@ -142,33 +142,32 @@ it('keeps chained shell commands short, with one rail and a clock before the tim
   // The time takes the size of its own row, like the counts beside it.
   expect(time.className).not.toMatch(/\btype-/);
   fireEvent.click(head);
-  const terminal = screen.getByRole('group', { name: 'Terminal' });
-  expect(terminal).not.toHaveClass('border-l');
-  expect(terminal.closest('[data-activity-chronology]')).toHaveClass('before:border-l');
-  expect(within(terminal).getByText('Cancelled')).toBeVisible();
-  expect(terminal.querySelector('details')).toBeNull();
-  expect(within(terminal).getByText(command)).toBeVisible();
+  const shell = screen.getByRole('group', { name: 'Shell' });
+  expect(shell).not.toHaveClass('border-l');
+  expect(shell.closest('[data-activity-chronology]')).toHaveClass('before:border-l');
+  expect(within(shell).getByText('Cancelled')).toBeVisible();
+  expect(shell.querySelector('details')).toBeNull();
+  expect(within(shell).getByText(command)).toBeVisible();
 });
 
-// A terminal block shows the command by stage and its output, stderr apart. The head
+// A shell block shows the command by stage and its output, stderr apart. The head
 // carries the outcome after an arrow and the working directory as an aside.
-it('paints a Bash terminal block with its outcome, aside and live tail', () => {
+it('paints a shell block with its outcome, aside and live tail', () => {
   const activity = activityProjection();
-  const terminal = {
-    type: 'terminal' as const,
+  const shell = {
+    type: 'shell' as const,
     command: ['npm test', '&& npm run lint'],
-    lines: [
-      { text: 'one', stream: 'stdout' as const },
-      { text: 'two', stream: 'stdout' as const },
-      { text: 'warning: slow', stream: 'stderr' as const },
-      { text: '41 passed', stream: 'stdout' as const },
+    output: [
+      { stream: 'stdout' as const, text: 'one\ntwo' },
+      { stream: 'stderr' as const, text: 'warning: slow' },
+      { stream: 'stdout' as const, text: '41 passed' },
     ],
     omitted_lines: 3,
     exit: 0,
   };
   const row = {
     ...activity.rows[0],
-    id: 'terminal',
+    id: 'shell',
     operation: 'bash',
     presenter: 'shell' as const,
     state: 'succeeded' as const,
@@ -178,7 +177,7 @@ it('paints a Bash terminal block with its outcome, aside and live tail', () => {
       summary: '',
       outcome: '41 passed',
       aside: '~/vis · exit 0',
-      content: [terminal],
+      content: [shell],
     },
   };
   activity.rows = [row];
@@ -186,20 +185,20 @@ it('paints a Bash terminal block with its outcome, aside and live tail', () => {
   paintActivity({ activity });
   expect(document.querySelector('[data-activity-outcome]')).toHaveTextContent('41 passed');
   expect(document.querySelector('[data-activity-aside]')).toHaveTextContent('~/vis · exit 0');
-  expect(document.querySelector('[data-activity-terminal]')).toBeNull();
+  expect(document.querySelector('[data-activity-shell]')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: /npm test && npm run lint/ }));
-  const block = screen.getByRole('group', { name: 'Terminal' });
+  const block = screen.getByRole('group', { name: 'Shell' });
   // A phone hides the aside in the head line, so the open step repeats it first.
   expect(document.querySelector('[data-activity-aside-body]')).toHaveTextContent('~/vis · exit 0');
   expect(within(block).getByText('41 passed')).toBeVisible();
   expect(within(block).getByText('npm test')).toBeVisible();
   expect(within(block).getByText('Output')).toHaveClass('border-t');
-  const stages = block.querySelectorAll('[data-terminal-stage]');
+  const stages = block.querySelectorAll('[data-shell-stage]');
   expect(stages[0]).toBeVisible();
   expect([...stages].map((stage) => stage.textContent)).toEqual(['$ npm test', '&& npm run lint']);
   expect(within(block).getByText('… 3 earlier lines')).toBeVisible();
   expect(within(block).getByText('warning: slow')).toHaveAttribute(
-    'data-terminal-stream',
+    'data-shell-stream',
     'stderr',
   );
 
@@ -208,9 +207,9 @@ it('paints a Bash terminal block with its outcome, aside and live tail', () => {
   activity.rows = [{ ...row, state: 'running' as const }];
   activity.counts = { running: 1, succeeded: 0, failed: 0, cancelled: 0 };
   paintActivity({ activity });
-  const tail = screen.getByRole('group', { name: 'Terminal' });
-  expect(tail.querySelectorAll('[data-terminal-stage]')).toHaveLength(0);
-  const lines = [...tail.querySelectorAll('[data-terminal-stream]')];
+  const tail = screen.getByRole('group', { name: 'Shell' });
+  expect(tail.querySelectorAll('[data-shell-stage]')).toHaveLength(0);
+  const lines = [...tail.querySelectorAll('[data-shell-stream]')];
   expect(lines.map((line) => line.textContent)).toEqual(['two', 'warning: slow', '41 passed']);
 });
 

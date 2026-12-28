@@ -1,5 +1,5 @@
 use super::*;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     sync::{
         Arc,
@@ -8,6 +8,7 @@ use std::{
     },
     task::{Context, Poll, Waker},
 };
+use vis_contract::runtime::{RunningProcess, RunningProcesses};
 use vis_gateway_core::{
     Body, Config, Gateway, Ports, Request, Response,
     ports::Readiness,
@@ -26,19 +27,32 @@ impl ShellHost for Host {
         let scans = self.scans.clone();
         let release = self.release.take();
         Box::pin(async move {
-            Ok(self.cache.read(move || {
-                scans.fetch_add(1, Ordering::SeqCst);
-                if let Some(release) = release {
-                    release.recv_timeout(Duration::from_secs(5)).unwrap();
-                }
-                let rows: Vec<_> = (0..256).map(|id| json!({
-                    "session_id": format!("s{}",id/4),"id":format!("p{id}"),"label":"test", "pid":id+10,
-                    "is_tty":false,"cpu_percent":0.5,"rss_bytes":1024,
-                })).collect();
-                ResourceReport::new(&json!({"processes":rows,"partial":false,"host_memory_bytes":1024,"host_used_bytes":512,"host_cpu_count":8,"host_cpu_percent":120.5,"host_swap_bytes":0,"host_swap_used_bytes":0,
-                    "gateway":{"pid":1,"cpu_percent":1,"rss_bytes":123},
-                    "other":{"cpu_percent":0,"rss_bytes":0}}))
-            }).await)
+            Ok(self
+                .cache
+                .read(move || {
+                    scans.fetch_add(1, Ordering::SeqCst);
+                    if let Some(release) = release {
+                        release.recv_timeout(Duration::from_secs(5)).unwrap();
+                    }
+                    let rows = (0..256).map(|id| RunningProcess {
+                        session_id: format!("s{}", id / 4).as_str().into(),
+                        id: format!("p{id}"),
+                        label: "test".into(),
+                        pid: id + 10,
+                        is_tty: false,
+                        cpu_percent: Some(0.5),
+                        rss_bytes: Some(1024),
+                    });
+                    ResourceReport::new(&RunningProcesses {
+                        processes: rows.collect(),
+                        host_memory_bytes: Some(1024),
+                        host_used_bytes: Some(512),
+                        host_cpu_count: Some(8),
+                        host_cpu_percent: Some(120.5),
+                        ..RunningProcesses::default()
+                    })
+                })
+                .await)
         })
     }
 }

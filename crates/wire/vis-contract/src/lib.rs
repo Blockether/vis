@@ -30,6 +30,7 @@ pub mod extensions;
 pub mod foreign;
 pub mod gateway;
 pub mod generation;
+pub mod history;
 pub mod ids;
 pub mod language;
 

@@ -223,7 +223,7 @@ it during the call. The tool result stays intact.
 | `activity.Activity`, `activity.ActivityPresentation`, `activity.ActivitySection`, `activity.ActivityBlock` | Declarations, presentations, and blocks. |
 | `activity.ActivityText`, `activity.ActivityHeading`, `activity.ActivityMarkdown`, `activity.ActivityCode`, `activity.ActivityDiff`, `activity.ActivityTable` | Text and structured output. |
 | `activity.ActivityFile`, `activity.ActivityImage`, `activity.ActivityVideo`, `activity.ActivityAudio` | Files and media. |
-| `activity.ActivityProgress`, `activity.ActivityTerminal`, `activity.ActivityTerminalLine`, `activity.ActivityTally`, `activity.ActivityTallySegment` | Progress, terminal output, and counts. |
+| `activity.ActivityProgress`, `activity.ActivityShell`, `activity.ActivityShellLine`, `activity.ActivityTally`, `activity.ActivityTallySegment` | Progress, shell output, and counts. |
 | `activity.ActivityCompare`, `activity.ActivityCompareRow`, `activity.ActivitySteps`, `activity.ActivityStep`, `activity.ActivityBadge`, `activity.ActivityBadgeItem` | Comparisons, steps, and badges. |
 
 | Use | Record or option |

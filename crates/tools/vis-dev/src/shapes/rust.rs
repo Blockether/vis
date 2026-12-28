@@ -577,7 +577,8 @@ fn taken(field: &Field, is_mixed: bool) -> String {
 }
 
 fn ident(field: &Field) -> String {
-    raw(&plain(&field.name))
+    // `$text` becomes `text`.
+    raw(plain(&field.name).trim_start_matches('_'))
 }
 
 fn raw(name: &str) -> String {

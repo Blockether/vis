@@ -1,6 +1,6 @@
 //! Native delivery over the provider HTTP port. No credential is logged.
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::json;
 use std::{
     borrow::Cow,
     path::PathBuf,
@@ -11,6 +11,7 @@ use vis_codec::lock::Lock;
 use vis_contract::{foreign, relay::Push};
 use vis_gateway_core::{
     Gateway,
+    automation::AutomationSignal,
     devices::{Alert, Device, PushSender, Verdict, usable_relay},
     services::ApiFuture,
 };
@@ -213,9 +214,9 @@ impl std::fmt::Debug for NativeCallbacks {
 }
 
 impl vis_gateway_core::automation::AutomationIo for NativeCallbacks {
-    fn signal(&self, topic: &str, payload: Value) {
+    fn signal(&self, signal: &AutomationSignal) {
         if let Some(gateway) = self.gateway.lock().upgrade() {
-            gateway.publish_automation_signal(topic, payload);
+            gateway.publish_automation_signal(signal);
         }
     }
 

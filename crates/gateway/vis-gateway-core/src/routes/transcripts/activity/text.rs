@@ -60,14 +60,14 @@ fn content(block: &Content) -> String {
                 format!("{}: {value}/{total}", progress.label)
             }
         },
-        Content::Terminal(terminal) => {
-            let mut out = format!("$ {}", terminal.command.join(" "));
-            if let Some(missed) = terminal.omitted_lines.filter(|n| *n > 0) {
+        Content::Shell(shell) => {
+            let mut out = format!("$ {}", shell.command.join(" "));
+            if let Some(missed) = shell.omitted_lines.filter(|n| *n > 0) {
                 out.push_str(&format!("\n… {missed} earlier lines"));
             }
-            for line in &terminal.lines {
+            for part in &shell.output {
                 out.push('\n');
-                out.push_str(&line.text);
+                out.push_str(&part.text);
             }
             out
         }

@@ -15,6 +15,14 @@ use vis_contract::view::{
 /// The longest message of a validator.
 const MESSAGE_CHARS: usize = 500;
 
+/// Whether the app still waits for the answer to its `validate` event.
+#[derive(Serialize)]
+pub(super) struct Verdict<'a> {
+    view_id: &'a str,
+    is_open: bool,
+    is_accepted: bool,
+}
+
 /// A submission after its step.
 #[derive(Serialize)]
 struct Moved<'a> {
@@ -40,7 +48,12 @@ struct Replied<'a> {
 
 impl ViewRegistry {
     /// The answer of the app to a `validate` event.
-    pub(super) fn validate(&self, gw: &Gateway, entry: &Entry, verdict: ViewValidation) -> Value {
+    pub(super) fn validate<'a>(
+        &self,
+        gw: &Gateway,
+        entry: &'a Entry,
+        verdict: ViewValidation,
+    ) -> Verdict<'a> {
         let is_open = self.current(entry) && entry.is_open();
         let (is_stale, seq) = (entry.is_stale(), entry.sequence());
         let now = gw.ports().clock.monotonic_ms();
@@ -65,7 +78,11 @@ impl ViewRegistry {
         if is_accepted {
             entry.feed.signal.notify();
         }
-        json!({"view_id":entry.id(),"is_open":is_open,"is_accepted":is_accepted})
+        Verdict {
+            view_id: entry.id(),
+            is_open,
+            is_accepted,
+        }
     }
 
     pub(super) async fn submission(

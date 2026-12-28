@@ -301,7 +301,7 @@ pub(super) async fn call_observed(
         id,
         name,
         args.args,
-        args.kwargs.unwrap_or_default().into(),
+        args.kwargs.unwrap_or_default(),
     )?;
     let mut pending = std::pin::pin!(pending);
     let observed = std::future::poll_fn(|cx| {

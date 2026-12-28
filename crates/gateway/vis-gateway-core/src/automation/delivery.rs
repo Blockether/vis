@@ -5,9 +5,11 @@ use crate::{
     devices::{Alert, AlertData, answer_banner},
     services::ApiFuture,
 };
-use serde_json::{Value, json};
+use serde::Serialize;
+use serde_json::json;
 use vis_contract::automations::{
-    AutomationRecord, CallbackRecord, CallbackStatus, DueCallback, Run, RunEvent, RunStatus,
+    AutomationChanged, AutomationRecord, AutomationRunChanged, CallbackRecord, CallbackStatus,
+    DueCallback, Run, RunEvent, RunStatus,
 };
 
 pub trait AutomationIo: Send + Sync {
@@ -19,24 +21,42 @@ pub trait AutomationIo: Send + Sync {
         signature: Option<String>,
         payload: String,
     ) -> ApiFuture<'_, Option<u16>>;
-    fn signal(&self, _topic: &str, _payload: Value) {}
+    fn signal(&self, _signal: &AutomationSignal) {}
+}
+
+/// What subscribers of `vis.automation.*` get.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(untagged)]
+pub enum AutomationSignal {
+    Run(AutomationRunChanged),
+    Changed(AutomationChanged),
+}
+
+impl AutomationSignal {
+    pub fn topic(&self) -> String {
+        match self {
+            Self::Run(run) => format!("vis.automation.run.{}", run.status.wire()),
+            Self::Changed(_) => "vis.automation.changed".to_owned(),
+        }
+    }
 }
 
 pub(super) fn status(g: &Gateway, run: &Run) {
     if let Some(io) = &g.services().automation_io {
-        io.signal(
-            &format!("vis.automation.run.{}", run.status.wire()),
-            json!({"automation_id":run.automation_id,"run_id":run.id,"status":run.status,"session_id":run.session_id}),
-        );
+        io.signal(&AutomationSignal::Run(AutomationRunChanged {
+            automation_id: run.automation_id.clone(),
+            run_id: run.id.clone(),
+            status: run.status,
+            session_id: run.session_id.clone(),
+        }));
     }
 }
 
 pub(crate) fn changed(g: &Gateway, automation_id: &str) {
     if let Some(io) = &g.services().automation_io {
-        io.signal(
-            "vis.automation.changed",
-            json!({"automation_id":automation_id}),
-        );
+        io.signal(&AutomationSignal::Changed(AutomationChanged {
+            automation_id: Some(automation_id.to_owned()),
+        }));
     }
 }
 

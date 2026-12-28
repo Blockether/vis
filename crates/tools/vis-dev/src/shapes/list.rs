@@ -1031,6 +1031,78 @@ pub(super) const SHAPES: &[Shape] = &[
     gateway("sessions", "/$defs/attach_selector", "AttachSelector"),
     gateway("gateway", "/$defs/protocol_side", "ProtocolSide"),
     gateway("sessions", "/$defs/session_fork_turns", "ForkPoints"),
+    Shape {
+        ids: &[("id", "SessionId")],
+        ..gateway("history", "/$defs/history_session", "HistorySession")
+    },
+    Shape {
+        ids: &[("author", "SessionId")],
+        ..gateway("history", "/$defs/history_turn", "HistoryTurn")
+    },
+    Shape {
+        ids: &[("session_id", "SessionId")],
+        ..gateway("history", "/$defs/history_matches", "HistoryMatches")
+    },
+    gateway("history", "/$defs/history_index", "HistoryIndex"),
+    gateway("history", "/$defs/history_usage", "HistoryUsage"),
+    gateway("history", "/$defs/history_iteration", "HistoryIteration"),
+    gateway("history", "/$defs/history_block", "HistoryBlock"),
+    gateway("history", "/$defs/history_shell", "HistoryShell"),
+    gateway("history", "/$defs/history_routing", "HistoryRouting"),
+    gateway("history", "/$defs/history_match", "HistoryMatch"),
+    gateway("history", "/$defs/history_text", "HistoryText"),
+    gateway("history", "/$defs/history_text_handle", "TextHandle"),
+    gateway(
+        "history",
+        "/$defs/history_text_handle/properties/$text",
+        "TextAddress",
+    ),
+    gateway(
+        "history",
+        "/$defs/history_shell/properties/state",
+        "HistoryShellState",
+    ),
+    gateway("extensions", "/$defs/client_calls", "ClientCalls"),
+    gateway(
+        "extensions",
+        "/$defs/client_calls/properties/calls/items",
+        "ClientCall",
+    ),
+    Shape {
+        derives: &["Default"],
+        ..gateway("runtime", "/$defs/running_processes", "RunningProcesses")
+    },
+    gateway(
+        "runtime",
+        "/$defs/running_processes/properties/processes/items",
+        "RunningProcess",
+    ),
+    Shape {
+        derives: &["Default"],
+        ..gateway(
+            "runtime",
+            "/$defs/running_processes/properties/gateway",
+            "GatewayUsage",
+        )
+    },
+    Shape {
+        derives: &["Default"],
+        ..gateway(
+            "runtime",
+            "/$defs/running_processes/properties/other",
+            "OtherUsage",
+        )
+    },
+    gateway(
+        "automations",
+        "/$defs/bus_automation_changed",
+        "AutomationChanged",
+    ),
+    gateway(
+        "automations",
+        "/$defs/bus_automation_run",
+        "AutomationRunChanged",
+    ),
     gateway("extensions", "/$defs/keybinding", "KeybindingRow"),
     gateway("extensions", "/$defs/keybinding_list", "KeybindingList"),
     gateway(

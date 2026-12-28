@@ -165,14 +165,8 @@ pub struct Form {
 
 /// Give `block` what a call shows before it runs: its code and its id.
 pub(crate) fn call_block(block: &mut StepBlock, id: &str, source: &str, language: Option<&str>) {
-    let shown = source.trim_end();
     block.code = Nullable::Value(source.to_owned());
     block.block_kind = Some(BlockKind::Code);
-    block.render_segments = Nullable::Value(if blank(shown) {
-        json!([])
-    } else {
-        json!([{"kind":"code","source":shown}])
-    });
     block.tool_call_id = Some(id).filter(|id| !id.is_empty()).map(str::to_owned);
     let language = language.filter(|value| !blank(value));
     block.display_language = language.map(str::to_owned);

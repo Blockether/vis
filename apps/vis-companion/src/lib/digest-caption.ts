@@ -39,8 +39,8 @@ function fileCommand(command: string) {
 export function operationIcon(row: ActivityRow | undefined) {
   if (!row) return 'terminal';
   if (row.presenter === 'shell') {
-    const terminal = row.presentation?.content.find((block) => block.type === 'terminal');
-    const command = shellStart(terminal?.command[0] || row.presentation?.headline || row.summary);
+    const shell = row.presentation?.content.find((block) => block.type === 'shell');
+    const command = shellStart(shell?.command[0] || row.presentation?.headline || row.summary);
     const kind = fileCommand(command);
     if (kind) return kind;
   }

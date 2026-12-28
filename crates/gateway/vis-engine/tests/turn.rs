@@ -1615,10 +1615,6 @@ fn runtime_label_reaches_running_events_and_the_saved_form() {
             assert_eq!(payload["block_kind"], expected["block_kind"]);
             assert_eq!(payload["scope"], "t1/i1/f1");
             assert!(payload.get("tool_call_id").is_some());
-            assert_eq!(
-                payload["render_segments"],
-                json!([{"kind":"code","source":"set"}])
-            );
             check_language(&payload);
             assert_eq!(payload["display_code"], "set\n");
             if payload["status"] != "running" {
@@ -1647,7 +1643,6 @@ fn runtime_label_reaches_running_events_and_the_saved_form() {
         assert_eq!(form["tag"], "observation");
         assert_eq!(form["tool_call_id"], "block");
         assert_eq!(form["llm_model"], "model");
-        assert!(form.get("render_segments").is_none());
         check_language(&form);
         assert_eq!(form["display_code"], "set\n");
         assert!(form.get("is_repaired").is_none());

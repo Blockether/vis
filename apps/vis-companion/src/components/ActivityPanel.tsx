@@ -513,24 +513,24 @@ function activityContentRuns(content: ActivityContent[number][]): ActivityConten
  */
 const ACTIVITY_TEXT_INSET = 'px-(--layout-md)';
 
-const TERMINAL_STAGE = /^(&&|\|\||\||;)\s*([\s\S]*)$/;
+const SHELL_STAGE = /^(&&|\|\||\||;)\s*([\s\S]*)$/;
 /** Output lines that a closed, running Shell step shows under its head. */
-const ACTIVITY_TERMINAL_TAIL = 3;
+const ACTIVITY_SHELL_TAIL = 3;
 
-type ActivityTerminalBlock = Extract<ActivityContent[number], { type: 'terminal' }>;
+type ActivityShellBlock = Extract<ActivityContent[number], { type: 'shell' }>;
 
 // The head is the command itself, on one line. Only the width of the row cuts it.
 function commandPreview(command: string) {
   return command.trim().replace(/\s*\n\s*/g, ' ') || 'shell command';
 }
 
-function TerminalCommand({ command }: Pick<ActivityTerminalBlock, 'command'>) {
+function ShellCommand({ command }: Pick<ActivityShellBlock, 'command'>) {
   const stages = keyed(command, (stage) => stage).map(({ item: stage, key }, index) => {
-    const match = index > 0 ? TERMINAL_STAGE.exec(stage) : null;
+    const match = index > 0 ? SHELL_STAGE.exec(stage) : null;
     return (
       <div
         key={key}
-        data-terminal-stage
+        data-shell-stage
         className={`whitespace-pre-wrap [overflow-wrap:anywhere] text-code-foreground ${index > 0 ? 'pl-(--layout-marker)' : ''}`}
       >
         {index === 0 ? (
@@ -564,30 +564,36 @@ function TerminalCommand({ command }: Pick<ActivityTerminalBlock, 'command'>) {
  * operator first. Standard error uses the error ink. With `tail`, show only the last
  * `tail` output lines, one row each, as a running step's live view.
  */
-function ActivityTerminal({ block, tail }: { block: ActivityTerminalBlock; tail?: number }) {
-  const lines = tail === undefined ? block.lines : block.lines.slice(-tail);
+function ActivityShell({ block, tail }: { block: ActivityShellBlock; tail?: number }) {
+  // The whole output wraps, so each part is one element. A cut line needs an element of its own.
+  const parts =
+    tail === undefined
+      ? block.output
+      : block.output
+          .flatMap(({ stream, text }) => text.split('\n').map((line) => ({ stream, text: line })))
+          .slice(-tail);
   const row = tail === undefined ? 'whitespace-pre-wrap break-words' : 'truncate whitespace-pre';
   return (
     <div
-      data-activity-terminal
+      data-activity-shell
       role="group"
-      aria-label="Terminal"
+      aria-label="Shell"
       className="max-w-full overflow-x-auto overscroll-x-contain py-(--layout-hairline) face-app type-trace-caption rhythm-tab"
     >
-      {tail === undefined && <TerminalCommand command={block.command} />}
-      {tail === undefined && block.command.length > 0 && (lines.length > 0 || Boolean(block.omitted_lines)) && (
+      {tail === undefined && <ShellCommand command={block.command} />}
+      {tail === undefined && block.command.length > 0 && (parts.length > 0 || Boolean(block.omitted_lines)) && (
         <div className="mb-(--layout-xs) mt-(--layout-sm) border-t border-edge-strong pt-(--layout-sm) emphasis-heading text-dialog-hint">Output</div>
       )}
       {tail === undefined && Boolean(block.omitted_lines) && (
         <div className="text-dialog-hint">… {block.omitted_lines} earlier lines</div>
       )}
-      {lines.map((line, index) => (
+      {parts.map(({ stream, text }, index) => (
         <div
           key={index}
-          data-terminal-stream={line.stream}
-          className={`${row} ${line.stream === 'stderr' ? 'text-code-error' : 'text-code-result'}`}
+          data-shell-stream={stream}
+          className={`${row} ${stream === 'stderr' ? 'text-code-error' : 'text-code-result'}`}
         >
-          {line.text || '\u00a0'}
+          {/(^|\n)$/.test(text) ? `${text}\u00a0` : text}
         </div>
       ))}
     </div>
@@ -595,7 +601,7 @@ function ActivityTerminal({ block, tail }: { block: ActivityTerminalBlock; tail?
 }
 function runIdentity([block]: ActivityContent[number][]) {
   if ('attachment_id' in block) return block.attachment_id;
-  if (block.type === 'terminal') return JSON.stringify(block.command);
+  if (block.type === 'shell') return JSON.stringify(block.command);
   if (block.type === 'heading') return block.text;
   if (block.type === 'table') return JSON.stringify(block.columns);
   return block.type;
@@ -719,8 +725,8 @@ function ActivityBody({ content, running, isRich = false }: { content: ActivityC
                 </table>
               </div>
             );
-          case 'terminal':
-            return <ActivityTerminal key={key} block={block} />;
+          case 'shell':
+            return <ActivityShell key={key} block={block} />;
           case 'progress':
             return (
               <div key={key} className={`${ACTIVITY_TEXT_INSET} type-trace-caption text-dialog-hint`}>
@@ -868,7 +874,7 @@ function stepTone(row: ActivityRow): 'running' | 'error' | 'warn' | 'ok' | 'idle
   if (row.state === 'cancelled') return 'warn';
   if (row.state === 'failed' || verdict === 'failed') return 'error';
   // A command with an exit code ended, whatever the code. One without it was stopped or still runs.
-  const ended = row.presentation?.content.some((block) => block.type === 'terminal' && block.exit !== undefined);
+  const ended = row.presentation?.content.some((block) => block.type === 'shell' && block.exit !== undefined);
   const settled = row.presenter !== 'shell' || verdict === 'passed' || ended;
   return row.state === 'succeeded' && settled ? 'ok' : 'idle';
 }
@@ -983,14 +989,14 @@ function stepDetails(row: ActivityRow, depth: number, groupLabel?: string) {
   const caption = firstTally ? '' : presentation?.summary || presentation?.outcome || '';
   const captionIsOutcome = Boolean(caption) && !presentation?.summary;
   const aside = presentation?.aside;
-  const terminal = content?.find(
-    (block): block is ActivityTerminalBlock => block.type === 'terminal',
+  const shell = content?.find(
+    (block): block is ActivityShellBlock => block.type === 'shell',
   );
   // The group already has a heading. Its rows need the arguments that
   // distinguish repeated invocations. Let the available width limit the line.
   const groupedShell = row.presenter === 'shell' && groupLabel !== undefined;
   const lead = groupedShell
-    ? terminal?.command.join(' ') || headline
+    ? shell?.command.join(' ') || headline
     : row.presenter === 'shell'
       ? commandPreview(headline)
       : row.operation === 'grep' || row.operation === 'search'
@@ -1052,7 +1058,7 @@ function stepDetails(row: ActivityRow, depth: number, groupLabel?: string) {
     nested, running, cancelled, presentation, headline, error,
     firstTally, content, sections, testRun, rich,
     singleTest: !nested && groupLabel === undefined && isTestRun(row),
-    tone, caption, captionIsOutcome, aside, terminal,
+    tone, caption, captionIsOutcome, aside, shell,
     groupedShell, lead, linkedSummary, commandError, delta, duration,
     children, hasChildren, Headline, diffs, patch, outcome,
     touched, object, showsOutcome, showsFiles, openable, argumentOnly, labelGivesWay,
@@ -1379,7 +1385,7 @@ function ActivityStep({
   // head line alone: the mark and the tone say how it went, and a press shows the rest.
   const [open, setOpen] = useState(false);
   const step = stepDetails(row, depth, groupLabel);
-  const { rich, commandError, caption, firstTally, testRun, running, terminal } = step;
+  const { rich, commandError, caption, firstTally, testRun, running, shell } = step;
   const toggle = () => {
     setOpen(!open);
     onToggle?.(!open);
@@ -1397,8 +1403,8 @@ function ActivityStep({
           </div>
         )}
       </div>
-      {!open && running && terminal && terminal.lines.length > 0 && (
-        <ActivityTerminal block={terminal} tail={ACTIVITY_TERMINAL_TAIL} />
+      {!open && running && shell && shell.output.length > 0 && (
+        <ActivityShell block={shell} tail={ACTIVITY_SHELL_TAIL} />
       )}
       {open && (
         <div className={`overflow-clip ${transcriptEnterClass}`}>

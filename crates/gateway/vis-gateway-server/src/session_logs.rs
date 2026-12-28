@@ -9,10 +9,13 @@ use std::{
     io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
 };
-use vis_contract::open::{Object, or_default};
+use vis_contract::{
+    history::HistoryRouting,
+    open::{Object, or_default},
+};
 use vis_gateway_core::{
     ApiError,
-    services::{HistoryLog, HistoryLogKind, LogQuery, RoutingFailure, ShellEnd},
+    services::{HistoryLog, HistoryLogKind, LogQuery, ShellEnd},
 };
 use vis_store::logs::{ROUTING, is_date, safe_name};
 
@@ -284,9 +287,9 @@ struct RoutingEvent {
 }
 
 /// One routing failure of an iteration: what failed, where it went and why.
-fn routing_row(event: Object) -> Option<RoutingFailure> {
+fn routing_row(event: Object) -> Option<HistoryRouting> {
     let event = RoutingEvent::deserialize(Value::Object(event)).ok()?;
-    Some(RoutingFailure {
+    Some(HistoryRouting {
         kind: event.kind.strip_prefix("llm.routing/")?.to_owned(),
         from_model: event.from_model.or(event.model),
         to_model: event.to_model,
@@ -296,7 +299,7 @@ fn routing_row(event: Object) -> Option<RoutingFailure> {
 }
 
 /// The routing failures of the turns `turns`, by iteration id.
-fn routing_rows(root: &Path, sid: &str, turns: &[String]) -> Vec<(String, String, RoutingFailure)> {
+fn routing_rows(root: &Path, sid: &str, turns: &[String]) -> Vec<(String, String, HistoryRouting)> {
     let mut found = Vec::new();
     for path in vis_store::logs::routing_files(root, sid) {
         let Ok(text) = fs::read_to_string(&path) else {
@@ -562,7 +565,7 @@ mod tests {
         assert_eq!(routing[0].1.to_model.as_deref(), Some("kimi-k2"));
         assert_eq!(routing[0].1.kind, "provider-fallback");
         let ended = HistoryLogKind::Shell(ShellEnd {
-            state: Some("exited".into()),
+            state: Some(vis_contract::history::HistoryShellState::Exited),
             exit: Some(101),
             is_silent: false,
         });

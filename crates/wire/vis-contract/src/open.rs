@@ -64,6 +64,10 @@ pub(crate) fn fitting<T: DeserializeOwned>(
     fields: Map<String, Value>,
     needed: &[&str],
 ) -> Option<T> {
+    // One read is enough when an older shape was all that did not fit.
+    if let Ok(whole) = T::deserialize(&fields) {
+        return Some(whole);
+    }
     let (mut kept, others): (Map<_, _>, Map<_, _>) = fields
         .into_iter()
         .partition(|(key, _)| needed.contains(&key.as_str()));

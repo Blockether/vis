@@ -9507,7 +9507,6 @@
         "op": {
           "type": "string"
         },
-        "render_segments": {},
         "result_kind": {
           "type": "string"
         },
@@ -13876,10 +13875,12 @@
                 "pattern": "^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)*$"
               },
               "args": {
-                "type": "array"
+                "type": "array",
+                "items": {}
               },
               "kwargs": {
-                "type": "object"
+                "type": "object",
+                "additionalProperties": true
               }
             },
             "required": [
@@ -18830,7 +18831,8 @@
                 "type": "string"
               },
               "pid": {
-                "type": "integer"
+                "type": "integer",
+                "minimum": 1
               },
               "is_tty": {
                 "type": "boolean"
@@ -18839,13 +18841,15 @@
                 "type": [
                   "number",
                   "null"
-                ]
+                ],
+                "minimum": 0
               },
               "rss_bytes": {
                 "type": [
                   "integer",
                   "null"
-                ]
+                ],
+                "minimum": 0
               }
             }
           }
@@ -18912,7 +18916,8 @@
               "type": [
                 "integer",
                 "null"
-              ]
+              ],
+              "minimum": 1
             },
             "cpu_percent": {
               "type": [
@@ -21815,16 +21820,380 @@
     },
     "session_history": {
       "description": "The index of a session, or the matches of `search`. Long texts are handles; read them with `GET /v1/sessions/:sid/history/text`.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/history_index"
+        },
+        {
+          "$ref": "#/$defs/history_matches"
+        }
+      ]
+    },
+    "history_index": {
       "type": "object",
+      "description": "A session and the turns that the call selects.",
+      "additionalProperties": false,
       "properties": {
         "session": {
-          "type": "object"
+          "$ref": "#/$defs/history_session"
         },
         "turns": {
           "type": "array",
           "items": {
-            "type": "object"
+            "$ref": "#/$defs/history_turn"
           }
+        }
+      },
+      "required": [
+        "session",
+        "turns"
+      ]
+    },
+    "history_session": {
+      "type": "object",
+      "description": "The session of a history.",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "channel": {
+          "type": "string"
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "created_at": {
+          "description": "Milliseconds since 1970.",
+          "type": "integer"
+        },
+        "turn_count": {
+          "description": "All turns of the session, also the ones that the call did not select.",
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "channel",
+        "model",
+        "created_at",
+        "turn_count"
+      ]
+    },
+    "history_turn": {
+      "type": "object",
+      "description": "One turn of a history.",
+      "additionalProperties": false,
+      "properties": {
+        "position": {
+          "description": "Turns count from 1.",
+          "type": "integer"
+        },
+        "status": {
+          "$ref": "#/$defs/transcript_turn/properties/status"
+        },
+        "duration_ms": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "usage": {
+          "$ref": "#/$defs/history_usage"
+        },
+        "iteration_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "block_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "failed_block_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "request": {
+          "$ref": "#/$defs/history_text_handle"
+        },
+        "answer": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/history_text_handle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "error": {
+          "description": "Why the turn failed.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/history_text_handle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "iterations": {
+          "description": "Only for one turn, or for a range of at most 10 turns.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/history_iteration"
+          }
+        },
+        "author": {
+          "description": "The session that sent a Council turn. Other turns have no author.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "position",
+        "status",
+        "duration_ms",
+        "usage",
+        "iteration_count",
+        "block_count",
+        "failed_block_count",
+        "request",
+        "answer",
+        "error"
+      ]
+    },
+    "history_usage": {
+      "type": "object",
+      "description": "The tokens and the cost of one turn.",
+      "additionalProperties": false,
+      "properties": {
+        "input_tokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "output_tokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cache_read_tokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cost": {
+          "description": "US dollars.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "input_tokens",
+        "output_tokens",
+        "cache_read_tokens",
+        "cost"
+      ]
+    },
+    "history_iteration": {
+      "type": "object",
+      "description": "One step of a turn.",
+      "additionalProperties": false,
+      "properties": {
+        "position": {
+          "type": "integer"
+        },
+        "status": {
+          "$ref": "#/$defs/transcript_turn/properties/status"
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "duration_ms": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "blocks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/history_block"
+          }
+        },
+        "routing": {
+          "description": "Failures only. It is empty when the first model answered.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/history_routing"
+          }
+        }
+      },
+      "required": [
+        "position",
+        "status",
+        "model",
+        "duration_ms",
+        "blocks",
+        "routing"
+      ]
+    },
+    "history_block": {
+      "type": "object",
+      "description": "One block of code.",
+      "additionalProperties": false,
+      "properties": {
+        "position": {
+          "description": "Blocks count from 1.",
+          "type": "integer"
+        },
+        "duration_ms": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "code": {
+          "$ref": "#/$defs/history_text_handle"
+        },
+        "stdout": {
+          "description": "The whole output while it is kept, or else the text in the transcript.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/history_text_handle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "error": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/history_text_handle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "shells": {
+          "description": "The processes that this block started.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/history_shell"
+          }
+        }
+      },
+      "required": [
+        "position",
+        "duration_ms",
+        "code",
+        "stdout",
+        "error",
+        "shells"
+      ]
+    },
+    "history_shell": {
+      "type": "object",
+      "description": "A process that a block started.",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "description": "The alias, such as `bash-1`.",
+          "type": "string"
+        },
+        "state": {
+          "description": "Null: the process still runs, or nothing kept its end.",
+          "enum": [
+            "exited",
+            "stopped",
+            "timed_out",
+            "failed",
+            null
+          ]
+        },
+        "exit": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "output": {
+          "$ref": "#/$defs/history_text_handle"
+        }
+      },
+      "required": [
+        "name",
+        "state",
+        "exit",
+        "output"
+      ]
+    },
+    "history_routing": {
+      "type": "object",
+      "description": "A model that failed, and the one that took its place.",
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "description": "`provider-retry`, `provider-fallback` or `model-fallback`.",
+          "type": "string"
+        },
+        "from_model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "to_model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "kind",
+        "from_model",
+        "to_model",
+        "reason",
+        "error"
+      ]
+    },
+    "history_matches": {
+      "type": "object",
+      "description": "The lines that have the most words of a search.",
+      "additionalProperties": false,
+      "properties": {
+        "session_id": {
+          "type": "string",
+          "minLength": 1
         },
         "words": {
           "type": "array",
@@ -21833,21 +22202,78 @@
           }
         },
         "matched_words": {
-          "type": "integer"
+          "description": "The most words that one line has. `matches` holds the lines with that many.",
+          "type": "integer",
+          "minimum": 0
         },
         "turns_scanned": {
-          "type": "integer"
+          "type": "integer",
+          "minimum": 0
         },
         "count": {
-          "type": "integer"
+          "description": "All matches. `matches` can hold fewer.",
+          "type": "integer",
+          "minimum": 0
         },
         "matches": {
           "type": "array",
           "items": {
-            "type": "object"
+            "$ref": "#/$defs/history_match"
           }
         }
-      }
+      },
+      "required": [
+        "session_id",
+        "words",
+        "matched_words",
+        "turns_scanned",
+        "count",
+        "matches"
+      ]
+    },
+    "history_match": {
+      "type": "object",
+      "description": "One line of a history.",
+      "additionalProperties": false,
+      "properties": {
+        "turn": {
+          "type": "integer"
+        },
+        "iteration": {
+          "description": "Set for a match in a block.",
+          "type": "integer"
+        },
+        "block": {
+          "description": "Set for a match in a block.",
+          "type": "integer"
+        },
+        "part": {
+          "enum": [
+            "request",
+            "answer",
+            "code",
+            "stdout",
+            "error"
+          ]
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "text": {
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/history_text_handle"
+        }
+      },
+      "required": [
+        "turn",
+        "part",
+        "line",
+        "text",
+        "source"
+      ]
     },
     "history_text": {
       "description": "One part of a text handle.",

@@ -3510,15 +3510,15 @@ class ActivityContentVariantItem15(TypedDict):
     total: NotRequired[float]
 
 
-class ActivityContentVariantItem16LinesItem(TypedDict):
-    text: str
+class ActivityContentVariantItem16OutputItem(TypedDict):
     stream: Literal["stdout", "stderr"]
+    text: str
 
 
 class ActivityContentVariantItem16(TypedDict):
-    type: Literal["terminal"]
+    type: Literal["shell"]
     command: list[str]
-    lines: list[ActivityContentVariantItem16LinesItem]
+    output: list[ActivityContentVariantItem16OutputItem]
     omitted_lines: NotRequired[int]
     exit: NotRequired[int]
 
@@ -3675,7 +3675,6 @@ class StepBlock(TypedDict):
     scope: NotRequired[str]
     started_at: NotRequired[int]
     op: NotRequired[str]
-    render_segments: NotRequired[JSONValue]
     result_kind: NotRequired[str]
     result_detail: NotRequired[FaultDetail]
     tag: NotRequired[str]
@@ -4556,18 +4555,129 @@ class PromptAuditSend(TypedDict):
     turn_id: str
 
 
-class SessionHistory(TypedDict):
-    """The index of a session, or the matches of `search`. Long texts are handles; read
-    them with `GET /v1/sessions/:sid/history/text`.
-    """
+class HistorySession(TypedDict):
+    """The session of a history."""
 
-    session: NotRequired[dict[str, JSONValue]]
-    turns: NotRequired[list[dict[str, JSONValue]]]
-    words: NotRequired[list[str]]
-    matched_words: NotRequired[int]
-    turns_scanned: NotRequired[int]
-    count: NotRequired[int]
-    matches: NotRequired[list[dict[str, JSONValue]]]
+    id: str
+    title: str | None
+    channel: str
+    model: str | None
+    created_at: int
+    turn_count: int
+
+
+class HistoryUsage(TypedDict):
+    """The tokens and the cost of one turn."""
+
+    input_tokens: int
+    output_tokens: int
+    cache_read_tokens: int
+    cost: float
+
+
+class HistoryTextHandleText(TypedDict):
+    ref: str
+    chars: int
+    preview: str
+
+
+HistoryTextHandle = TypedDict(
+    "HistoryTextHandle",
+    {
+        "$text": "HistoryTextHandleText",
+    },
+)
+
+
+class HistoryShell(TypedDict):
+    """A process that a block started."""
+
+    name: str
+    state: Literal["exited", "stopped", "timed_out", "failed"] | None
+    exit: int | None
+    output: HistoryTextHandle
+
+
+class HistoryBlock(TypedDict):
+    """One block of code."""
+
+    position: int
+    duration_ms: int | None
+    code: HistoryTextHandle
+    stdout: HistoryTextHandle | None
+    error: HistoryTextHandle | None
+    shells: list[HistoryShell]
+
+
+class HistoryRouting(TypedDict):
+    """A model that failed, and the one that took its place."""
+
+    kind: str
+    from_model: str | None
+    to_model: str | None
+    reason: str | None
+    error: str | None
+
+
+class HistoryIteration(TypedDict):
+    """One step of a turn."""
+
+    position: int
+    status: Literal["running", "done", "error", "interrupted", "cancelled"]
+    model: str | None
+    duration_ms: int | None
+    blocks: list[HistoryBlock]
+    routing: list[HistoryRouting]
+
+
+class HistoryTurn(TypedDict):
+    """One turn of a history."""
+
+    position: int
+    status: Literal["running", "done", "error", "interrupted", "cancelled"]
+    duration_ms: int | None
+    usage: HistoryUsage
+    iteration_count: int
+    block_count: int
+    failed_block_count: int
+    request: HistoryTextHandle
+    answer: HistoryTextHandle | None
+    error: HistoryTextHandle | None
+    iterations: NotRequired[list[HistoryIteration]]
+    author: NotRequired[str | None]
+
+
+class HistoryIndex(TypedDict):
+    """A session and the turns that the call selects."""
+
+    session: HistorySession
+    turns: list[HistoryTurn]
+
+
+class HistoryMatch(TypedDict):
+    """One line of a history."""
+
+    turn: int
+    iteration: NotRequired[int]
+    block: NotRequired[int]
+    part: Literal["request", "answer", "code", "stdout", "error"]
+    line: int
+    text: str
+    source: HistoryTextHandle
+
+
+class HistoryMatches(TypedDict):
+    """The lines that have the most words of a search."""
+
+    session_id: str
+    words: list[str]
+    matched_words: int
+    turns_scanned: int
+    count: int
+    matches: list[HistoryMatch]
+
+
+SessionHistory: TypeAlias = HistoryIndex | HistoryMatches
 
 
 class HistoryText(TypedDict):

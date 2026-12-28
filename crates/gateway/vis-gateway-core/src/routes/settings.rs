@@ -4,12 +4,15 @@ use crate::{
     services::{ApiFuture, HostSettings, SettingTarget},
     store::{SettingChanges, SettingOwner, StoreError},
 };
-use serde::Deserialize;
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use vis_config::{
     Config, ConfigError, ConfigSources, Tier,
-    settings::{self, ACCESS, AccessField, AccessRow, Layer, RevisionInput, ToggleRow, Values},
+    settings::{
+        self, ACCESS, AccessField, AccessRow, Layer, RevisionInput, RevisionTarget, ToggleRow,
+        Values,
+    },
     validate, validate_setting_value,
 };
 use vis_contract::{
@@ -18,8 +21,8 @@ use vis_contract::{
     open::or_default,
     projects::Project,
     settings::{
-        ProjectExtensions, Setting, SettingAction, SettingLevel, SettingOverride, SettingPreview,
-        SettingScope, SettingSource, SettingType, Settings, SettingsExtension,
+        PreviewPlayed, ProjectExtensions, Setting, SettingAction, SettingLevel, SettingOverride,
+        SettingPreview, SettingScope, SettingSource, SettingType, Settings, SettingsExtension,
         SettingsExtensionOrigin, SettingsExtensionStatus, SettingsGroup,
     },
 };
@@ -67,8 +70,14 @@ impl Target {
         owners
     }
 
-    fn identity(&self) -> Value {
-        json!({"scope":self.scope,"target_id":self.id,"label":self.label,"root":self.root,"project_id":self.project.as_ref().map(|p| &p.0)})
+    fn identity(&self) -> RevisionTarget<'_> {
+        RevisionTarget {
+            scope: self.scope,
+            target_id: self.id.as_deref(),
+            label: &self.label,
+            root: self.root.as_deref(),
+            project_id: self.project.as_ref().map(|(id, _)| id.as_str()),
+        }
     }
     fn lineage(&self) -> Vec<SettingLevel> {
         let level = |scope, target_id, label: &str| SettingLevel {
@@ -649,7 +658,7 @@ impl Resolved {
             let revision = settings::revision(
                 RevisionInput {
                     scope: target.scope,
-                    target: &target.identity(),
+                    target: target.identity(),
                     toggles: &toggles,
                     access: &access,
                     agent: name(&agent.value).as_deref(),
@@ -945,7 +954,7 @@ async fn read_items(
     } else {
         None
     };
-    let items: serde_json::Map<String, Value> = keys
+    let items = keys
         .into_iter()
         .map(|(id, is_global)| {
             let resolved = if is_global || global_scope {
@@ -966,13 +975,36 @@ async fn read_items(
                 ))
             };
             let row = match item {
-                Ok(row) => json!({"setting":row}),
-                Err(error) => json!({"status":error.status,"error":error.envelope().get("error")}),
+                Ok(setting) => SettingItem::Found {
+                    setting: Box::new(setting),
+                },
+                Err(error) => SettingItem::Refused {
+                    status: error.status,
+                    error: error.fields(),
+                },
             };
             (id.to_owned(), row)
         })
         .collect();
-    answer(200, json!({"items":items}))
+    answer(200, SettingItems { items })
+}
+
+/// The settings that a client asked for by id: `gateway.json` `settings_items`.
+#[derive(Serialize)]
+struct SettingItems {
+    items: BTreeMap<String, SettingItem>,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum SettingItem {
+    Found {
+        setting: Box<Setting>,
+    },
+    Refused {
+        status: u16,
+        error: Map<String, Value>,
+    },
 }
 
 fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {
@@ -1408,15 +1440,14 @@ fn write<'a>(
 fn set<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let supplied = req.body_json().await?;
-        let mut body = json!({});
-        for key in ["id", "action", "value", "is_locked"] {
-            if let Some(value) = req.query_raw(key) {
-                body[key] = json!(value);
-            }
+        let asked = ["id", "action", "value", "is_locked"].into_iter();
+        let asked = asked.filter_map(|key| Some((key.to_owned(), req.query_raw(key)?.into())));
+        let mut body: Map<String, Value> = asked.collect();
+        // The body wins over the query.
+        if let Value::Object(fields) = supplied {
+            body.extend(fields);
         }
-        if let (Some(fields), Some(target)) = (supplied.as_object(), body.as_object_mut()) {
-            target.extend(fields.clone());
-        }
+        let body = Value::Object(body);
         let r = Resolved::read(g, request_target(g, req, &body).await?).await?;
         let edit = Edit::deserialize(body)
             .map_err(|_| failure(400, "Invalid setting action or value", None))?;
@@ -1490,7 +1521,7 @@ fn preview<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a,
         }
         let sessions = &g.services().sessions;
         let played = sessions.preview_setting(id, slot, value).await?;
-        answer(200, json!({"is_played":played}))
+        answer(200, PreviewPlayed { is_played: played })
     })
 }
 

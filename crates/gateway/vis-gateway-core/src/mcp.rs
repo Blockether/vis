@@ -1,7 +1,7 @@
 //! MCP inventory and the host boundary. Credentials are not public inventory.
 
 use crate::{ApiError, services::ApiFuture, store::SettingOwner};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::{
     borrow::Cow,
@@ -898,9 +898,10 @@ impl Registry {
             .ok_or_else(unavailable)?;
         let visible = |tool: &Value| visible_to(tool, if app { "app" } else { "model" });
         if method == "tools/list" {
-            return Ok(
-                json!({"tools":conn.catalog().tools.iter().filter(|tool|visible(tool)).collect::<Vec<_>>()}),
-            );
+            let tools = conn.catalog().tools.iter().filter(|tool| visible(tool));
+            return Ok(json!(ToolList {
+                tools: tools.collect(),
+            }));
         }
         if method == "tools/call" {
             let ToolCall { name, .. } = foreign::view(&params);
@@ -930,7 +931,10 @@ impl Registry {
         }
         let params = if app && method == "tools/call" {
             let ToolCall { name, arguments } = foreign::view(&params);
-            json!({"name":name,"arguments":arguments.unwrap_or_default()})
+            json!(AppCall {
+                name,
+                arguments: arguments.unwrap_or_default(),
+            })
         } else {
             params
         };
@@ -987,6 +991,19 @@ struct ProbedTool<'a> {
     name: Option<Cow<'a, str>>,
     #[serde(borrow, deserialize_with = "foreign::word")]
     description: Option<Cow<'a, str>>,
+}
+
+/// The tools that an app or the model can call, as the server describes them.
+#[derive(Serialize)]
+struct ToolList<'a> {
+    tools: Vec<&'a Value>,
+}
+
+/// The parameters of `tools/call` that an app can send. Vis drops the others.
+#[derive(Serialize)]
+struct AppCall<'a> {
+    name: Option<Cow<'a, str>>,
+    arguments: Map<String, Value>,
 }
 
 /// The parameters of `tools/call` that Vis checks for an app.

@@ -39,17 +39,17 @@ const activitySteps = CONTENT_SHAPES.find((shape) => shape.properties.type.const
 const activityBadges = CONTENT_SHAPES.find((shape) => shape.properties.type.const === 'badge')?.properties.badges;
 if (!activitySteps || !activityBadges) throw new Error('The activity schema needs steps and badges.');
 const CONTENT_LIMITS = { steps: activitySteps, badge: activityBadges };
-type TerminalSchema = {
+type ShellSchema = {
   properties: {
     command: { maxItems: number; items: { maxLength: number } };
-    lines: { maxItems: number; items: { properties: { text: { maxLength: number } } } };
+    output: { 'x-vis-max-lines': number; 'x-vis-max-line-length': number };
   };
 };
-const TERMINAL_LIMIT = (
+const SHELL_LIMIT = (
   CONTENT_SHAPES as unknown as Array<{
     properties: { type: { const?: string } };
   }>
-).find((shape) => shape.properties.type.const === 'terminal') as unknown as TerminalSchema;
+).find((shape) => shape.properties.type.const === 'shell') as unknown as ShellSchema;
 
 type RowSchema = {
   properties: Record<string, { items?: { $ref: string } }>;
@@ -286,22 +286,33 @@ export const ACTIVITY_TEXT_FORMATS = activitySchema.$defs.text_format
   .enum as readonly ActivityTextFormat[];
 
 
-function validTerminalLine(value: unknown): boolean {
-  const line = record(value);
-  return (
-    !!line &&
-    hasExactKeys(line, ['text', 'stream']) &&
-    typeof line.text === 'string' &&
-    [...line.text].length <= TERMINAL_LIMIT.properties.lines.items.properties.text.maxLength &&
-    !/[\u0000-\u0008\u000a-\u001f\u007f\u2028\u2029]/.test(line.text) &&
-    (line.stream === 'stdout' || line.stream === 'stderr')
-  );
+/** The parts have a limit of lines together. */
+function validShellOutput(value: unknown): boolean {
+  if (!Array.isArray(value)) return false;
+  const limit = SHELL_LIMIT.properties.output;
+  let count = 0;
+  return value.every((item) => {
+    const part = record(item);
+    if (
+      !part ||
+      !hasExactKeys(part, ['stream', 'text']) ||
+      typeof part.text !== 'string' ||
+      /[\u0000-\u0008\u000b-\u001f\u007f\u2028\u2029]/.test(part.text) ||
+      (part.stream !== 'stdout' && part.stream !== 'stderr')
+    )
+      return false;
+    const lines = part.text.split('\n');
+    count += lines.length;
+    const most = limit['x-vis-max-line-length'];
+    // A line has at most as many characters as UTF-16 units.
+    return count <= limit['x-vis-max-lines'] && lines.every((line) => line.length <= most || [...line].length <= most);
+  });
 }
 
-function validTerminal(b: Record<string, unknown>): boolean {
-  const { command, lines } = TERMINAL_LIMIT.properties;
+function validShell(b: Record<string, unknown>): boolean {
+  const { command } = SHELL_LIMIT.properties;
   return (
-    hasExactKeys(b, ['type', 'command', 'lines'], ['omitted_lines', 'exit']) &&
+    hasExactKeys(b, ['type', 'command', 'output'], ['omitted_lines', 'exit']) &&
     Array.isArray(b.command) &&
     b.command.length > 0 &&
     b.command.length <= command.maxItems &&
@@ -309,9 +320,7 @@ function validTerminal(b: Record<string, unknown>): boolean {
       (stage) =>
         typeof stage === 'string' && stage !== '' && [...stage].length <= command.items.maxLength,
     ) &&
-    Array.isArray(b.lines) &&
-    b.lines.length <= lines.maxItems &&
-    b.lines.every(validTerminalLine) &&
+    validShellOutput(b.output) &&
     (b.omitted_lines === undefined ||
       (Number.isInteger(b.omitted_lines) && (b.omitted_lines as number) >= 0)) &&
     (b.exit === undefined || Number.isInteger(b.exit))
@@ -424,8 +433,8 @@ function activityContentFromWire(value: unknown): ActivityContent[number][] | nu
             return null;
         }
         break;
-      case 'terminal':
-        if (!validTerminal(b)) return null;
+      case 'shell':
+        if (!validShell(b)) return null;
         break;
       default:
         return null;
@@ -592,11 +601,11 @@ export function activityCopyText(activity: ActivityProjection): string {
     if (block.type === 'badge') return block.badges.map((badge) => badge.label).join(' · ');
     if (block.type === 'table')
       return [block.columns, ...block.rows].map((row) => row.join('\t')).join('\n');
-    if (block.type === 'terminal')
+    if (block.type === 'shell')
       return [
         `$ ${block.command.join(' ')}`,
         ...(block.omitted_lines ? [`… ${block.omitted_lines} earlier lines`] : []),
-        ...block.lines.map((line) => line.text),
+        ...block.output.map((part) => part.text),
       ].join('\n');
     if (block.type === 'progress')
       return `${block.label}${block.value === undefined ? '' : `: ${block.value}/${block.total}`}`;

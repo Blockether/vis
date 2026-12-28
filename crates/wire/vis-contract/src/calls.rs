@@ -116,8 +116,6 @@ pub struct StoredCall {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub op: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub render_segments: Option<open::Any>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub result_kind: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub silent: Option<bool>,
@@ -169,6 +167,9 @@ impl StoredCall {
             let message = fields.get("message").and_then(Value::as_str);
             let text = message.map_or_else(|| error.to_string(), str::to_owned);
             *error = text.into();
+        }
+        if let Some(activity) = row.get_mut("activity") {
+            crate::activity::read_older(activity);
         }
         let saved = row
             .get("activity")

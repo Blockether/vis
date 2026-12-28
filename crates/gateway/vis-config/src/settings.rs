@@ -1,7 +1,7 @@
 //! Resolve typed setting rows without file or store access.
 
 use crate::{Config, Tier, validate, validate_setting_value};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -651,11 +651,31 @@ impl AccessRow {
     }
 }
 
+/// Whose settings a revision is about.
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct RevisionTarget<'a> {
+    pub scope: SettingScope,
+    pub target_id: Option<&'a str>,
+    pub label: &'a str,
+    pub root: Option<&'a str>,
+    pub project_id: Option<&'a str>,
+}
+
+/// What the hash of a revision covers.
+#[derive(Serialize)]
+struct Hashed<'a> {
+    target: RevisionTarget<'a>,
+    toggles: Vec<Value>,
+    access: Vec<Setting>,
+    agent: Option<&'a str>,
+    machine: Option<&'a str>,
+}
+
 /// What a revision covers.
 #[derive(Clone, Copy, Debug)]
 pub struct RevisionInput<'a> {
     pub scope: SettingScope,
-    pub target: &'a Value,
+    pub target: RevisionTarget<'a>,
     pub toggles: &'a [ToggleRow],
     pub access: &'a [AccessRow],
     pub agent: Option<&'a str>,
@@ -666,7 +686,13 @@ pub fn revision(input: RevisionInput<'_>, key: &[u8; 32]) -> String {
     let RevisionInput { scope, agent, .. } = input;
     let toggles = input.toggles.iter().map(|r| r.revision_data(scope, key));
     let access = input.access.iter().map(|r| r.wire(scope));
-    let input = json!({"target":input.target,"toggles":toggles.collect::<Vec<_>>(),"access":access.collect::<Vec<_>>(),"agent":agent,"machine":input.machine});
+    let input = json!(Hashed {
+        target: input.target,
+        toggles: toggles.collect(),
+        access: access.collect(),
+        agent,
+        machine: input.machine,
+    });
     vis_codec::etag::sha256_hex(vis_codec::wire::ordered_json_str(&input).as_bytes())
 }
 

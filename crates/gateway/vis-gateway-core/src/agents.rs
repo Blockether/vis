@@ -308,9 +308,17 @@ impl Team {
 pub enum Command {
     Spawn,
     Run,
-    Timeline,
     Answer,
     Record,
+}
+
+/// What a subagent operation answers.
+#[derive(Clone, Debug, Serialize)]
+#[serde(untagged)]
+pub enum Done {
+    Spawned(Box<Agent>),
+    Started(Vec<SubagentTask>),
+    Rows([Box<AgentRecord>; 1]),
 }
 
 fn conflict(kind: &'static str, message: impl Into<String>) -> ApiError {
@@ -1330,7 +1338,11 @@ fn answer_text(blocks: &[Block]) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join("\n"))
 }
 
-async fn timeline(gw: &Gateway, actor: &str, reference: &str) -> Result<AgentTimeline, ApiError> {
+pub async fn timeline(
+    gw: &Gateway,
+    actor: &str,
+    reference: &str,
+) -> Result<AgentTimeline, ApiError> {
     let store = &gw.services().store;
     let child = resolve(gw, actor, reference).await?;
     let row = store
@@ -1433,7 +1445,7 @@ pub fn operation<'a>(
     actor: &'a str,
     operation: Command,
     args: Value,
-) -> ApiFuture<'a, Value> {
+) -> ApiFuture<'a, Done> {
     Box::pin(async move {
         let store = &gw.services().store;
         let parent = store
@@ -1441,11 +1453,10 @@ pub fn operation<'a>(
             .await?
             .ok_or_else(|| unknown("Unknown session"))?;
         Ok(match operation {
-            Command::Timeline => json!(timeline(gw, actor, needed(&args, "session_id")?).await?),
-            Command::Run => json!(run(gw, &parent, args).await?),
+            Command::Run => Done::Started(run(gw, &parent, args).await?),
             Command::Spawn => {
                 let row = spawn(gw, &parent, read_spawn(args, false)?, None).await?;
-                json!(agent_view(gw, &row).await?)
+                Done::Spawned(Box::new(agent_view(gw, &row).await?))
             }
             Command::Answer => {
                 allowed_fields(&args, &["session_id", "text"])?;
@@ -1454,12 +1465,12 @@ pub fn operation<'a>(
                 if !reply_request(gw, actor, row.session_id.as_str(), text).await? {
                     return Err(invalid("That subagent has no open question"));
                 }
-                json!([record(gw, &row).await?])
+                Done::Rows([Box::new(record(gw, &row).await?)])
             }
             Command::Record => {
                 allowed_fields(&args, &["session_id"])?;
                 let row = controlled(gw, actor, needed(&args, "session_id")?).await?;
-                json!([record(gw, &row).await?])
+                Done::Rows([Box::new(record(gw, &row).await?)])
             }
         })
     })
@@ -1903,7 +1914,7 @@ pub async fn host_call_observed(
         _ => None,
     };
     if let Some(command) = command {
-        return operation(gw, sid, command, args).await;
+        return Ok(json!(operation(gw, sid, command, args).await?));
     }
     match name {
         "council.publish" => {

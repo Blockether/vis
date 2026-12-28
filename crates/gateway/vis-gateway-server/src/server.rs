@@ -790,7 +790,7 @@ pub(crate) async fn build_gateway(
     if config.kind == BuildKind::Dev {
         inference.record_to(home.join("dictation-debug"));
     }
-    inference.bind_dictation_languages((*store).clone());
+    inference.bind_spoken_languages((*store).clone());
     inference.bind_remote(speech);
     spawn(Box::pin(model_settings(
         Arc::downgrade(&inference),

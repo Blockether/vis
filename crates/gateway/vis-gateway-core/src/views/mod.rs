@@ -921,6 +921,15 @@ fn save<'a>(store: &'a dyn Store, row: &ViewRecord) -> ApiFuture<'a, ()> {
     Box::pin(async move { Ok(saved.await?) })
 }
 
+/// An app that its owner archived.
+#[derive(Serialize)]
+struct Archived<'a> {
+    view_id: &'a str,
+    is_open: bool,
+    is_closed: bool,
+    is_archived: bool,
+}
+
 fn status(entry: &Entry) -> ViewStatus {
     let result = entry.result();
     let mut status = ViewStatus::new(entry.id.clone(), result.is_none());
@@ -1163,7 +1172,7 @@ impl ViewRegistry {
         })
     }
 
-    fn archive<'a>(&'a self, gw: &'a Gateway, entry: &'a Entry) -> ApiFuture<'a, Value> {
+    fn archive<'a>(&'a self, gw: &'a Gateway, entry: &'a Entry) -> ApiFuture<'a, Archived<'a>> {
         Box::pin(async move {
             if !entry.is_app() {
                 return Err(invalid_patch("archive is only for an app"));
@@ -1176,7 +1185,12 @@ impl ViewRegistry {
                 save(&*gw.services().store, &row)
             };
             saved.await?;
-            Ok(json!({"view_id":entry.id(),"is_open":false,"is_closed":true,"is_archived":true}))
+            Ok(Archived {
+                view_id: entry.id(),
+                is_open: false,
+                is_closed: true,
+                is_archived: true,
+            })
         })
     }
 

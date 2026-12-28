@@ -1,21 +1,21 @@
 //! The Activity rows of the built-in verbs. A file or search row is quiet: the digest
 //! counts it by its signal, and a client draws it as `verb · object`. A command row
-//! shows its terminal, as the shell gallery of the contract does.
+//! shows its shell block, as the shell gallery of the contract does.
 
 use crate::{Error, listing::Listing, page::Replay, search};
 use serde_json::Value;
 use vis_contract::{
     activity::{
-        ContentTerminal, ContentTerminalLines, ContentTerminalLinesStream, Evidence, Fallback,
+        ContentShell, ContentShellOutput, ContentShellOutputStream, Evidence, Fallback,
         Presentation, Presenter, Projection, Resource, Row, Signal, State, Verdict,
     },
     foreign,
     shell::{ShellResult, ShellStatus},
 };
 
-/// Most terminal lines that a command row keeps, by the Activity schema.
-const TERMINAL_LINES: usize = 400;
-/// Most characters of one terminal line, by the Activity schema.
+/// Most output lines that a command row keeps, by the Activity schema.
+const OUTPUT_LINES: usize = 400;
+/// Most characters of one output line, by the Activity schema.
 const LINE_CHARS: usize = 4096;
 
 /// The row of one `show`, `edit` or `grep` call, or `None` for another verb.
@@ -63,8 +63,8 @@ pub(crate) fn shell(result: &ShellResult, output: &str) -> Row {
     let command = result.command.trim();
     let verb = crate::shell::powershell::VERB;
     let head = command.lines().next().unwrap_or(verb);
-    let out: Vec<&str> = output.lines().collect();
-    let omitted = out.len().saturating_sub(TERMINAL_LINES);
+    let omitted = output.lines().count().saturating_sub(OUTPUT_LINES);
+    let shown: Vec<String> = output.lines().skip(omitted).map(clean).collect();
     let mut typed: Vec<String> = command
         .lines()
         .filter(|line| !line.trim().is_empty())
@@ -73,16 +73,16 @@ pub(crate) fn shell(result: &ShellResult, output: &str) -> Row {
     if typed.is_empty() {
         typed.push(verb.into());
     }
-    let terminal = ContentTerminal {
+    let shell = ContentShell {
         command: typed,
-        lines: out
-            .iter()
-            .skip(omitted)
-            .map(|line| ContentTerminalLines {
-                text: clean(line),
-                stream: ContentTerminalLinesStream::Stdout,
-            })
-            .collect(),
+        output: if shown.is_empty() {
+            Vec::new()
+        } else {
+            vec![ContentShellOutput {
+                stream: ContentShellOutputStream::Stdout,
+                text: shown.join("\n"),
+            }]
+        },
         omitted_lines: u64::try_from(omitted).ok().filter(|count| *count > 0),
         exit: result.exit,
     };
@@ -100,9 +100,9 @@ pub(crate) fn shell(result: &ShellResult, output: &str) -> Row {
         fallback: None,
         presentation: Some(Presentation {
             // A nonzero exit is not a failed call: `rg` with no match or `test -f` exit 1 on
-            // purpose. The terminal shows the code; the row gets no failure mark.
+            // purpose. The block shows the code; the row gets no failure mark.
             verdict: (result.exit == Some(0)).then_some(Verdict::Passed),
-            ..Presentation::new(clean(head), String::new(), vec![terminal.into()])
+            ..Presentation::new(clean(head), String::new(), vec![shell.into()])
         }),
         ..quiet(verb, Signal::External, "Ran", command)
     }
@@ -189,14 +189,38 @@ mod tests {
         assert_eq!(row.state, State::Succeeded);
         let shown = row.presentation.clone().unwrap();
         assert_eq!((shown.verdict, shown.outcome), (None, None));
-        let [Content::Terminal(terminal)] = shown.content.as_slice() else {
-            panic!("a command shows one terminal");
+        let [Content::Shell(block)] = shown.content.as_slice() else {
+            panic!("a command shows one shell block");
         };
-        assert_eq!(terminal.exit, Some(1));
+        assert_eq!(block.exit, Some(1));
         assert_eq!(projection(vec![row]).unwrap().counts.failed, 0);
         let passed = shell(&ended("git status", 0), "");
         assert_eq!(passed.state, State::Succeeded);
         assert_eq!(passed.presentation.unwrap().verdict, Some(Verdict::Passed));
+    }
+
+    #[test]
+    fn a_command_keeps_its_last_lines_as_one_text() {
+        let run = crate::shell_tests::result("job-1", "seq", ShellStatus::Exited);
+        let shown = |output: &str| {
+            let content = shell(&run, output).presentation.unwrap().content;
+            let [Content::Shell(block)] = content.as_slice() else {
+                panic!("a command shows one shell block");
+            };
+            block.clone()
+        };
+        let long: Vec<String> = (1..=OUTPUT_LINES + 2).map(|n| n.to_string()).collect();
+        let block = shown(&long.join("\n"));
+        assert_eq!(block.omitted_lines, Some(2));
+        assert_eq!(
+            block.output,
+            [ContentShellOutput {
+                stream: ContentShellOutputStream::Stdout,
+                text: long[2..].join("\n"),
+            }]
+        );
+        assert_eq!(shown("a\n\nb\n").output[0].text, "a\n\nb");
+        assert_eq!(shown("").output, []);
     }
 
     #[test]

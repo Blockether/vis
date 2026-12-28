@@ -9,6 +9,7 @@ pub(crate) use usage::session_usage;
 use view::open_session;
 pub(super) use view::{SessionView, soul};
 
+use super::events::Notice;
 use super::{common::*, extensions, models, projects, spaces, transcripts, views};
 use crate::{
     ApiError, Gateway, Method, Params, Request, Response,
@@ -16,9 +17,10 @@ use crate::{
     store::{ArchiveFilter, SessionFacts, SessionLookup, SessionPatch, Space},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use vis_contract::{
+    event::NoticeLevel,
     nullable::Nullable,
     open::or_default,
     projects::ProjectOverview,
@@ -116,12 +118,11 @@ pub(super) async fn warn_names(
     warnings: Vec<(String, String)>,
 ) -> Result<(), ApiError> {
     for (extension, text) in warnings {
-        g.extension_notice(
-            &extension,
-            Some(sid),
-            json!({"text": text, "level": "warn", "title": "Extension parameter name"}),
-        )
-        .await?;
+        let notice = Notice {
+            title: Some("Extension parameter name".into()),
+            ..Notice::new(text, NoticeLevel::Warn)
+        };
+        g.extension_notice(&extension, Some(sid), notice).await?;
     }
     Ok(())
 }

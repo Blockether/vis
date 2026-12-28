@@ -354,9 +354,6 @@ fn block(
         scope: call.scope,
         started_at: call.started_at,
         op: call.op,
-        render_segments: call
-            .render_segments
-            .map_or(Nullable::Absent, Nullable::Value),
         result_kind: call.result_kind,
         result_detail: call.result_detail,
         tag: call.tag,

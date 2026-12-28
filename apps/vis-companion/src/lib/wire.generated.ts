@@ -49,14 +49,10 @@
 //   gateway.json/$defs/sdk_view_update/oneOf/0/properties/nodes/items
 //   gateway.json/$defs/sdk_view_update/oneOf/1/properties/ops/items/anyOf/1/properties/node_spec
 //   gateway.json/$defs/session/properties/response_controls/properties/detail
-//   gateway.json/$defs/session_history/properties/matches/items
-//   gateway.json/$defs/session_history/properties/session
-//   gateway.json/$defs/session_history/properties/turns/items
 //   gateway.json/$defs/session_suggestions/items
 //   gateway.json/$defs/setting/properties/own_value
 //   gateway.json/$defs/setting_value
 //   gateway.json/$defs/setting_value/items
-//   gateway.json/$defs/step_block/properties/render_segments
 //   gateway.json/$defs/step_error/properties/data
 //   gateway.json/$defs/transcript_turn/properties/llm_routing_trace/anyOf/0/items
 //   gateway.json/$defs/turn/properties/llm_routing_trace/anyOf/0/items
@@ -148,7 +144,6 @@ export interface StepBlock {
   scope?: string;
   started_at?: number;
   op?: string;
-  render_segments?: JsonValue;
   result_kind?: string;
   result_detail?: FaultDetail;
   /** user-slash for a slash command, user-bash for a command of the user, else observation. */
@@ -3563,14 +3558,122 @@ export interface HistoryTextHandle {
 }
 
 /** The index of a session, or the matches of `search`. */
-export interface SessionHistory {
-  session?: { [key: string]: JsonValue };
-  turns?: { [key: string]: JsonValue }[];
-  words?: string[];
-  matched_words?: number;
-  turns_scanned?: number;
-  count?: number;
-  matches?: { [key: string]: JsonValue }[];
+export type SessionHistory = HistoryIndex | HistoryMatches;
+
+/** A session and the turns that the call selects. */
+export interface HistoryIndex {
+  session: HistorySession;
+  turns: HistoryTurn[];
+}
+
+/** The session of a history. */
+export interface HistorySession {
+  id: string;
+  title: string | null;
+  channel: string;
+  model: string | null;
+  /** Milliseconds since 1970. */
+  created_at: number;
+  /** All turns of the session, also the ones that the call did not select. */
+  turn_count: number;
+}
+
+/** One turn of a history. */
+export interface HistoryTurn {
+  /** Turns count from 1. */
+  position: number;
+  status: 'running' | 'done' | 'error' | 'interrupted' | 'cancelled';
+  duration_ms: number | null;
+  usage: HistoryUsage;
+  iteration_count: number;
+  block_count: number;
+  failed_block_count: number;
+  request: HistoryTextHandle;
+  answer: HistoryTextHandle | null;
+  /** Why the turn failed. */
+  error: HistoryTextHandle | null;
+  /** Only for one turn, or for a range of at most 10 turns. */
+  iterations?: HistoryIteration[];
+  /** The session that sent a Council turn. */
+  author?: string | null;
+}
+
+/** The tokens and the cost of one turn. */
+export interface HistoryUsage {
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens: number;
+  /** US dollars. */
+  cost: number;
+}
+
+/** One step of a turn. */
+export interface HistoryIteration {
+  position: number;
+  status: 'running' | 'done' | 'error' | 'interrupted' | 'cancelled';
+  model: string | null;
+  duration_ms: number | null;
+  blocks: HistoryBlock[];
+  /** Failures only. */
+  routing: HistoryRouting[];
+}
+
+/** One block of code. */
+export interface HistoryBlock {
+  /** Blocks count from 1. */
+  position: number;
+  duration_ms: number | null;
+  code: HistoryTextHandle;
+  /** The whole output while it is kept, or else the text in the transcript. */
+  stdout: HistoryTextHandle | null;
+  error: HistoryTextHandle | null;
+  /** The processes that this block started. */
+  shells: HistoryShell[];
+}
+
+/** A process that a block started. */
+export interface HistoryShell {
+  /** The alias, such as `bash-1`. */
+  name: string;
+  /** Null: the process still runs, or nothing kept its end. */
+  state: 'exited' | 'stopped' | 'timed_out' | 'failed' | null;
+  exit: number | null;
+  output: HistoryTextHandle;
+}
+
+/** A model that failed, and the one that took its place. */
+export interface HistoryRouting {
+  /** `provider-retry`, `provider-fallback` or `model-fallback`. */
+  kind: string;
+  from_model: string | null;
+  to_model: string | null;
+  reason: string | null;
+  error: string | null;
+}
+
+/** The lines that have the most words of a search. */
+export interface HistoryMatches {
+  session_id: string;
+  words: string[];
+  /** The most words that one line has. */
+  matched_words: number;
+  turns_scanned: number;
+  /** All matches. */
+  count: number;
+  matches: HistoryMatch[];
+}
+
+/** One line of a history. */
+export interface HistoryMatch {
+  turn: number;
+  /** Set for a match in a block. */
+  iteration?: number;
+  /** Set for a match in a block. */
+  block?: number;
+  part: 'request' | 'answer' | 'code' | 'stdout' | 'error';
+  line: number;
+  text: string;
+  source: HistoryTextHandle;
 }
 
 /** One part of a text handle. */
@@ -5344,11 +5447,12 @@ export type ActivityContent = (
       total?: number;
     }
   | {
-      type: 'terminal';
+      type: 'shell';
       command: string[];
-      lines: {
-        text: string;
+      /** What the command printed, in order. */
+      output: {
         stream: 'stdout' | 'stderr';
+        text: string;
       }[];
       omitted_lines?: number;
       exit?: number;

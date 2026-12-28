@@ -7,6 +7,7 @@ use vis_contract::automations::{
     RunTriggerKind, Target, TargetPersistent, TargetTemporary,
 };
 use vis_contract::ids::TurnId;
+use vis_gateway_core::automation::AutomationSignal;
 use vis_gateway_core::{
     automation::{AutomationIo, Scheduler, deliver_due, webhook},
     turns::{Call, Operation, Submission, Turns},
@@ -110,8 +111,8 @@ impl AutomationIo for Callback {
         let status = if calls.len() == 1 { 503 } else { 204 };
         Box::pin(async move { Ok(Some(status)) })
     }
-    fn signal(&self, topic: &str, _: Value) {
-        self.topics.lock().push(topic.into());
+    fn signal(&self, signal: &AutomationSignal) {
+        self.topics.lock().push(signal.topic());
     }
 }
 

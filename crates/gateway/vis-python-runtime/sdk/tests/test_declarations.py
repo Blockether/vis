@@ -73,12 +73,12 @@ def test_declarations_refuse_untyped_children(field):
         ("ActivityFile", {"attachment_id": "attachment-1", "label": "File"}),
         ("ActivityProgress", {"label": "Building"}),
         ("ActivityProgress", {"label": "Building", "value": 1, "total": 2}),
-        ("ActivityTerminal", {"command": ["npm test"]}),
+        ("ActivityShell", {"command": ["npm test"]}),
         (
-            "ActivityTerminal",
+            "ActivityShell",
             {
                 "command": ["cd app", "&& npm test", "| tail -8"],
-                "lines": ["ok\tdone", activity.ActivityTerminalLine("bad", "stderr")],
+                "lines": ["ok\tdone", activity.ActivityShellLine("bad", "stderr")],
                 "omitted_lines": 3,
                 "exit": 1,
             },
@@ -110,13 +110,13 @@ def test_activity_blocks_are_immutable_and_match_canonical_schema(class_name, kw
         ("ActivityProgress", {"label": "Work", "value": 3, "total": 2}),
         ("ActivityProgress", {"label": "Work", "value": float("nan"), "total": 2}),
         ("ActivityTable", {"columns": ["a"], "rows": [["a", "b"]]}),
-        ("ActivityTerminal", {"command": []}),
-        ("ActivityTerminal", {"command": [""]}),
-        ("ActivityTerminal", {"command": ["ls"], "lines": ["a\nb"]}),
-        ("ActivityTerminal", {"command": ["ls"], "lines": ["\x1b[31mred"]}),
-        ("ActivityTerminal", {"command": ["ls"], "omitted_lines": -1}),
-        ("ActivityTerminal", {"command": ["ls"], "exit": True}),
-        ("ActivityTerminalLine", {"text": "x", "stream": "stdin"}),
+        ("ActivityShell", {"command": []}),
+        ("ActivityShell", {"command": [""]}),
+        ("ActivityShell", {"command": ["ls"], "lines": ["a\nb"]}),
+        ("ActivityShell", {"command": ["ls"], "lines": ["\x1b[31mred"]}),
+        ("ActivityShell", {"command": ["ls"], "omitted_lines": -1}),
+        ("ActivityShell", {"command": ["ls"], "exit": True}),
+        ("ActivityShellLine", {"text": "x", "stream": "stdin"}),
     ],
 )
 def test_invalid_activity_blocks_are_refused(class_name, kwargs):
@@ -152,14 +152,23 @@ def test_activity_presentation_outcome_and_aside_match_canonical_schema():
     view = activity.ActivityPresentation(
         "npm test",
         "",
-        (activity.ActivityTerminal(("npm test",), ("41 passed",), exit=0),),
+        (
+            activity.ActivityShell(
+                ("npm test",),
+                ("41 passed", "done", activity.ActivityShellLine("slow", "stderr")),
+                exit=0,
+            ),
+        ),
         outcome="41 passed",
         aside="~/vis",
     )
     wire = view.to_wire()
     assert wire["outcome"] == "41 passed"
     assert wire["aside"] == "~/vis"
-    assert wire["content"][0]["lines"] == [{"text": "41 passed", "stream": "stdout"}]
+    assert wire["content"][0]["output"] == [
+        {"stream": "stdout", "text": "41 passed\ndone"},
+        {"stream": "stderr", "text": "slow"},
+    ]
     assert _contracts.validate("activity", "presentation", wire) == wire
     for kwargs in ({"outcome": "a\nb"}, {"aside": ""}, {"aside": "x" * 129}):
         with pytest.raises(ValueError):

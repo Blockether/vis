@@ -28,6 +28,8 @@ use vis_codec::{
     future::wait_at_most,
     signal::{Signal, first},
 };
+use vis_contract::history::HistoryShellState;
+use vis_gateway_core::services::ShellEnd;
 use vis_guest::native::exit;
 pub use workers::track_workers;
 pub(in crate::native) use workers::workers;
@@ -652,19 +654,25 @@ fn drop_empty_files(files: &[PathBuf]) {
 /// Write how a process ended next to its log: `{"state": ..., "exit": ..., "is_silent": ...}`.
 /// The log of a silent process goes, so this file is all that stays of it.
 fn record_exit(path: &std::path::Path, state: &ProcessState, is_silent: bool) {
-    let (name, exit) = match state {
+    let (state, exit) = match state {
         ProcessState::Running => return,
-        ProcessState::Exited { exit, .. } => ("exited", Some(*exit)),
+        ProcessState::Exited { exit, .. } => (HistoryShellState::Exited, Some(*exit)),
         ProcessState::Stopped {
             exit,
             timed_out: true,
             ..
-        } => ("timed_out", *exit),
-        ProcessState::Stopped { exit, .. } => ("stopped", *exit),
-        ProcessState::Failed { .. } => ("failed", None),
+        } => (HistoryShellState::TimedOut, *exit),
+        ProcessState::Stopped { exit, .. } => (HistoryShellState::Stopped, *exit),
+        ProcessState::Failed { .. } => (HistoryShellState::Failed, None),
     };
-    let row = serde_json::json!({"state": name, "exit": exit, "is_silent": is_silent});
-    let _ = std::fs::write(path, row.to_string());
+    let end = ShellEnd {
+        state: Some(state),
+        exit: exit.map(Into::into),
+        is_silent,
+    };
+    if let Ok(row) = serde_json::to_vec(&end) {
+        let _ = std::fs::write(path, row);
+    }
 }
 
 /// A terminal bridge moves typed input at this pace.

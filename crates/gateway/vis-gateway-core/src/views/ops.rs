@@ -235,31 +235,48 @@ impl Op {
                 Value::Object(op)
             }
             Self::Thread(ThreadOp { node_id, change }) => {
-                json!({"op":"thread","node_id":node_id,"thread":change})
+                let thread = change;
+                json!(ViewOp::Thread { node_id, thread })
             }
-            Self::AddNode { node, after } => {
-                let mut op = Map::new();
-                op.insert("op".into(), "add-node".into());
-                op.insert("node_spec".into(), node);
-                if let Some(after) = after.given() {
-                    op.insert("after".into(), after.into());
-                }
-                Value::Object(op)
-            }
-            Self::RemoveNode(id) => json!({"op":"remove-node","node_id":id}),
-            Self::Submission(row) => json!({"op":"submission","submission":row}),
-            Self::Shortcuts(rows) => json!({"op":"shortcuts","shortcuts":rows}),
-            Self::AgentNote(text) => json!({"op":"agent-note","text":text}),
-            Self::Log(line) => json!(Tagged { line, op: "log" }),
+            Self::AddNode { node, after } => json!(ViewOp::AddNode {
+                node_spec: node,
+                after,
+            }),
+            Self::RemoveNode(node_id) => json!(ViewOp::RemoveNode { node_id }),
+            Self::Submission(submission) => json!(ViewOp::Submission { submission }),
+            Self::Shortcuts(shortcuts) => json!(ViewOp::Shortcuts { shortcuts }),
+            Self::AgentNote(text) => json!(ViewOp::AgentNote { text }),
+            Self::Log(line) => json!(ViewOp::Log(line)),
         }
     }
 }
 
+/// An operation on a thread or on the view itself, as clients read it.
 #[derive(Serialize)]
-struct Tagged<T> {
-    #[serde(flatten)]
-    line: T,
-    op: &'static str,
+#[serde(tag = "op", rename_all = "kebab-case")]
+enum ViewOp {
+    Thread {
+        node_id: String,
+        thread: ThreadChange,
+    },
+    AddNode {
+        node_spec: Value,
+        #[serde(skip_serializing_if = "Nullable::is_absent")]
+        after: Nullable<String>,
+    },
+    RemoveNode {
+        node_id: String,
+    },
+    Submission {
+        submission: Submission,
+    },
+    Shortcuts {
+        shortcuts: Vec<Shortcut>,
+    },
+    AgentNote {
+        text: String,
+    },
+    Log(LogOp),
 }
 
 fn read<T: DeserializeOwned>(row: Value) -> Option<T> {

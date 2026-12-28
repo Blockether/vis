@@ -7,7 +7,7 @@ use crate::{
     council::{self, Message, Purpose},
     services::ApiFuture,
 };
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 use vis_contract::council::CouncilSource;
 
 pub(super) const ROUTES: &[(Method, &str, Handler)] = &[
@@ -211,23 +211,16 @@ fn subagents<'a>(
         let child = path_id(params.clone(), "child-id");
         let sid = path_id(params, "sid");
         let command = match request.path.rsplit('/').next().unwrap_or_default() {
-            "timeline" => Command::Timeline,
+            "timeline" => return answer(200, agents::timeline(gw, &sid, &child).await?),
             "answer" => Command::Answer,
             "run" => Command::Run,
             _ => Command::Spawn,
         };
-        let args = if command == Command::Timeline {
-            json!({"session_id":child})
-        } else {
-            request.body_json().await?
-        };
+        let args = request.body_json().await?;
         if !args.is_object() {
             return Err(council::invalid("Expected an agents JSON object"));
         }
-        Ok(Response::json(
-            200,
-            &agents::operation(gw, &sid, command, args).await?,
-        ))
+        answer(200, agents::operation(gw, &sid, command, args).await?)
     })
 }
 

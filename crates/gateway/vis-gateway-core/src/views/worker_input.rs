@@ -34,6 +34,18 @@ struct Question {
     values: Object,
 }
 
+/// The delivery of an open question to the worker.
+#[derive(Serialize)]
+struct Asked<'a> {
+    validation: &'a Question,
+}
+
+/// The receipt for the answer of the worker.
+#[derive(Serialize)]
+struct Validated {
+    is_validated: bool,
+}
+
 struct Pending {
     question: Question,
     issued: bool,
@@ -183,7 +195,7 @@ impl WorkerReceipt {
         };
         pending.verdict = Some(message);
         self.0.signal.notify();
-        Ok(json!({"is_validated":true}))
+        Ok(json!(Validated { is_validated: true }))
     }
 
     pub async fn close(&self, gw: &Gateway, force: bool) -> Result<bool, ApiError> {
@@ -294,7 +306,9 @@ impl Input {
         let pending = round.pending.as_mut().filter(|pending| !pending.issued)?;
         pending.issued = true;
         Some(InputDelivery {
-            value: json!({"validation":pending.question}),
+            value: json!(Asked {
+                validation: &pending.question,
+            }),
             masked: self.masked(&pending.question.values),
             handles: vec![],
         })

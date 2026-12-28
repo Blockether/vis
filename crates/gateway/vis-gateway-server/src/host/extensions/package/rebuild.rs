@@ -10,6 +10,8 @@ use std::{
     collections::BTreeSet,
     sync::{Mutex, PoisonError, Weak},
 };
+use vis_contract::{event::NoticeLevel, sessions::Reach};
+use vis_gateway_core::events::Notice;
 
 /// One store of one runtime in one Vis home.
 type Want = (PathBuf, PathBuf, String, PathBuf);
@@ -79,13 +81,11 @@ async fn finish(gateway: &Weak<vis_gateway_core::Gateway>, lines: &[String]) {
     let text = lines.join("\n");
     log(&text);
     if let Some(text) = failure_notice(lines) {
-        let _ = gw
-            .extension_notice(
-                "vis",
-                None,
-                json!({"text": text, "level": "warn", "scope": "global"}),
-            )
-            .await;
+        let notice = Notice {
+            scope: Some(Reach::Global),
+            ..Notice::new(text, NoticeLevel::Warn)
+        };
+        let _ = gw.extension_notice("vis", None, notice).await;
     }
     let _ = vis_gateway_core::extensions::reload(
         &gw,

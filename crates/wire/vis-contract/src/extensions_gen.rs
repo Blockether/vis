@@ -33,6 +33,25 @@ pub struct BusSignal {
     pub published_at: u64,
 }
 
+/// `gateway.json` `/$defs/client_calls/properties/calls/items`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ClientCall {
+    /// Bounds: `minLength` 1, `maxLength` 128.
+    pub id: String,
+    /// Bounds: `minLength` 1, `maxLength` 128, `pattern`
+    /// `^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)*$`.
+    pub name: String,
+    pub args: Vec<crate::open::Any>,
+    pub kwargs: crate::open::Object,
+}
+
+/// `gateway.json` `/$defs/client_calls`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ClientCalls {
+    /// Bounds: `maxItems` 64.
+    pub calls: Vec<ClientCall>,
+}
+
 /// `gateway.json` `/$defs/sdk_event_receipt`.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct EventReceipt {

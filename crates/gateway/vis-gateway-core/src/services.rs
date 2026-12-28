@@ -26,9 +26,10 @@ use vis_contract::{
     event::Payload,
     foreign,
     gateway::GatewayMetrics,
+    history::{HistoryRouting, HistoryShellState},
     open::or_default,
     provider::AuthStatus,
-    runtime::RuntimeDescriptor,
+    runtime::{RunningProcesses, RuntimeDescriptor},
     sessions::{ModelPref, SessionRole},
     settings::{SettingScope, SettingsExtension},
     task::{
@@ -382,29 +383,20 @@ pub(crate) fn verified_blocks_unavailable() -> ApiError {
 /// What a log is, and what is known besides its text.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum HistoryLogKind {
-    Routing(RoutingFailure),
+    Routing(HistoryRouting),
     Shell(ShellEnd),
     /// The output of a block.
     #[default]
     Runtime,
 }
 
-/// A model that failed, and the one that took its place.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
-pub struct RoutingFailure {
-    pub kind: String,
-    pub from_model: Option<String>,
-    pub to_model: Option<String>,
-    pub reason: Option<String>,
-    pub error: Option<String>,
-}
-
-/// How a shell process ended. Without a field, nothing kept it.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+/// How a shell process ended, as the `.exit` file beside its log keeps it. Without a field,
+/// nothing kept it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct ShellEnd {
     #[serde(deserialize_with = "or_default")]
-    pub state: Option<String>,
+    pub state: Option<HistoryShellState>,
     #[serde(deserialize_with = "or_default")]
     pub exit: Option<i64>,
     /// It printed nothing, so it has no log.
@@ -834,8 +826,8 @@ pub struct ResourceReport {
 }
 
 impl ResourceReport {
-    pub fn new(value: &Value) -> Self {
-        let json = vis_codec::wire::canonical_json_str(value).into_bytes();
+    pub fn new(processes: &RunningProcesses) -> Self {
+        let json = serde_json::to_vec(processes).unwrap_or_default();
         let gzip =
             (json.len() >= crate::coding::MIN_COMPRESS).then(|| crate::coding::gzip(&json).into());
         Self {
@@ -845,11 +837,10 @@ impl ResourceReport {
     }
 
     pub fn unavailable() -> Self {
-        Self::new(
-            &json!({"partial":true,"processes":[],"host_memory_bytes":null,"host_used_bytes":null,"host_cpu_count":null,"host_cpu_percent":null,"host_swap_bytes":null,"host_swap_used_bytes":null,
-            "gateway":{"pid":null,"cpu_percent":null,"rss_bytes":null},
-            "other":{"cpu_percent":null,"rss_bytes":null}}),
-        )
+        Self::new(&RunningProcesses {
+            partial: true,
+            ..RunningProcesses::default()
+        })
     }
 
     pub(crate) fn response(&self, request: &Request) -> Response {

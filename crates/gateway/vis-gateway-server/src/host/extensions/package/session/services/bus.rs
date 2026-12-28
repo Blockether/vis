@@ -20,7 +20,7 @@ use vis_codec::{
 };
 use vis_gateway_core::{
     ApiError, Gateway,
-    events::ExtensionSignalOwner,
+    events::{ExtensionSignalOwner, Notice},
     services::{ExtensionShell, ProviderOp, ProviderTarget, ShellCall},
 };
 use vis_guest::native::{CallbackCancel, HostFailure};
@@ -80,7 +80,13 @@ impl Binding {
                 Ok(Value::Bool(detached))
             }
             Door::SdkRequest => Ok(sdk_response(self.sdk(gateway, request, payload).await)),
-            Door::Notify => gateway.extension_notice(&self.name, scope, payload).await,
+            Door::Notify => match Notice::of_extension(&payload) {
+                Ok(notice) => {
+                    let sent = gateway.extension_notice(&self.name, scope, notice).await;
+                    sent.map(|()| Value::Null)
+                }
+                Err(error) => Err(error),
+            },
             Door::ModelList => model_list(gateway, payload).await,
             Door::AttachmentUpload => self.upload(gateway, payload).await,
             Door::Publish => self.signal(gateway, request, true, payload).await,

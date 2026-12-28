@@ -1,5 +1,6 @@
 use serde_json::{Value, json};
 use std::sync::{Arc, atomic::Ordering};
+use vis_contract::open::Object;
 use vis_contract::{agents::Agent, extensions::KeybindingResult, sessions::SlashCommand};
 use vis_gateway_core::{
     Body, Config, Gateway, Ports, Request,
@@ -369,7 +370,7 @@ fn lease_owns_manifest_and_result_and_disconnect_wakes_pending_call() {
             CALL.into(),
             "fixture.echo",
             vec![json!("hello")],
-            json!({}),
+            Object::new(),
         )
         .unwrap();
     let listing = call(&g, "GET", &calls, &a, Value::Null, 200);
@@ -408,7 +409,7 @@ fn lease_owns_manifest_and_result_and_disconnect_wakes_pending_call() {
             "new-call".into(),
             "fixture.echo",
             vec![],
-            json!({}),
+            Object::new(),
         )
         .unwrap();
     ready(g.release_lease_resources(vec![a]));

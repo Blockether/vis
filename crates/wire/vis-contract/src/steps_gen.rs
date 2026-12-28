@@ -187,8 +187,6 @@ pub struct StepBlock {
     pub started_at: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub op: Option<String>,
-    #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
-    pub render_segments: crate::nullable::Nullable<crate::open::Any>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub result_kind: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -227,7 +225,6 @@ impl StepBlock {
             scope: None,
             started_at: None,
             op: None,
-            render_segments: crate::nullable::Nullable::Absent,
             result_kind: None,
             result_detail: None,
             tag: None,

@@ -212,7 +212,7 @@
           "argument_key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         },
         {
-          "id": "copy-terminal",
+          "id": "copy-shell",
           "sequence": 6,
           "operation": "bash",
           "presenter": "shell",
@@ -229,20 +229,20 @@
             "outcome": "Tests: 41 passed",
             "content": [
               {
-                "type": "terminal",
+                "type": "shell",
                 "command": [
                   "cd apps/web",
                   "&& npm test",
                   "| tail -3"
                 ],
-                "lines": [
+                "output": [
                   {
-                    "text": "Tests: 41 passed",
-                    "stream": "stdout"
+                    "stream": "stdout",
+                    "text": "Tests: 41 passed"
                   },
                   {
-                    "text": "warning: slow test",
-                    "stream": "stderr"
+                    "stream": "stderr",
+                    "text": "warning: slow test"
                   }
                 ],
                 "omitted_lines": 12,

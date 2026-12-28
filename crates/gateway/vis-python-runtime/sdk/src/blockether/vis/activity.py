@@ -13,6 +13,8 @@ import json
 import math
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, fields
+from itertools import groupby
+from operator import attrgetter
 from typing import Any, ClassVar, Literal, Self, TypeAlias, cast
 
 from blockether.vis._contracts import (
@@ -40,8 +42,8 @@ __all__ = [
     "ActivityVideo",
     "ActivityAudio",
     "ActivityProgress",
-    "ActivityTerminalLine",
-    "ActivityTerminal",
+    "ActivityShellLine",
+    "ActivityShell",
     "ActivityTallySegment",
     "ActivityTally",
     "ActivityCompareRow",
@@ -639,32 +641,28 @@ def _activity_line(
 
 
 @dataclass(frozen=True, slots=True)
-class ActivityTerminalLine:
-    """One output line of an ActivityTerminal. Vis shows ``"stderr"`` lines as errors."""
+class ActivityShellLine:
+    """One output line of an ActivityShell. Vis shows ``"stderr"`` lines as errors."""
 
     text: str
     stream: _ActivityStream = "stdout"
 
     def __post_init__(self) -> None:
-        rules = _activity_block("terminal")["lines"]["items"]["properties"]
+        rules = _activity_block("shell")["output"]
         _activity_line(
             self.text,
-            rules["text"]["maxLength"],
-            "Activity terminal line",
+            rules["x-vis-max-line-length"],
+            "Activity shell line",
             is_tab_allowed=True,
         )
-        streams = rules["stream"]["enum"]
+        streams = rules["items"]["properties"]["stream"]["enum"]
         if self.stream not in streams:
-            raise ValueError(f"Activity terminal stream must be {_one_of(streams)}")
-
-    def to_wire(self) -> dict[str, Any]:
-        """Return a fresh terminal line in contract form."""
-        return {"text": self.text, "stream": self.stream}
+            raise ValueError(f"Activity shell stream must be {_one_of(streams)}")
 
 
 @dataclass(frozen=True, slots=True)
-class ActivityTerminal(_ActivityBlock):
-    """A command and its output, shown like a terminal.
+class ActivityShell(_ActivityBlock):
+    """A command and its output.
 
     ``command`` holds one or more stages. Start each later stage with its operator, for
     example ``("cd app", "&& npm test", "| tail -8")``. Vis highlights the operators.
@@ -674,10 +672,10 @@ class ActivityTerminal(_ActivityBlock):
     """
 
     command: tuple[str, ...]
-    lines: tuple[ActivityTerminalLine, ...] = ()
+    lines: tuple[ActivityShellLine, ...] = ()
     omitted_lines: int | None = None
     exit: int | None = None
-    type: ClassVar[str] = "terminal"
+    type: ClassVar[str] = "shell"
 
     def __post_init__(self) -> None:
         rules = _activity_block(self.type)
@@ -692,37 +690,36 @@ class ActivityTerminal(_ActivityBlock):
             )
         ):
             raise ValueError(
-                f"Activity terminal command requires {stages['minItems']} to "
+                f"Activity shell command requires {stages['minItems']} to "
                 f"{stages['maxItems']} nonempty stages"
             )
-        line_limit = rules["lines"]["maxItems"]
+        line_limit = rules["output"]["x-vis-max-lines"]
         if not isinstance(self.lines, (tuple, list)) or len(self.lines) > line_limit:
-            raise ValueError(
-                f"Activity terminal lines must be at most {line_limit} lines"
-            )
+            raise ValueError(f"Activity shell lines must be at most {line_limit} lines")
         lines = tuple(
-            ActivityTerminalLine(line) if isinstance(line, str) else line
+            ActivityShellLine(line) if isinstance(line, str) else line
             for line in self.lines
         )
-        if any(not isinstance(line, ActivityTerminalLine) for line in lines):
-            raise TypeError(
-                "Activity terminal lines must be text or ActivityTerminalLine"
-            )
+        if any(not isinstance(line, ActivityShellLine) for line in lines):
+            raise TypeError("Activity shell lines must be text or ActivityShellLine")
         object.__setattr__(self, "command", tuple(self.command))
         object.__setattr__(self, "lines", lines)
         if self.omitted_lines is not None and (
             type(self.omitted_lines) is not int or self.omitted_lines < 0
         ):
-            raise ValueError("Activity terminal omitted_lines must be a count")
+            raise ValueError("Activity shell omitted_lines must be a count")
         if self.exit is not None and type(self.exit) is not int:
-            raise ValueError("Activity terminal exit must be an integer")
+            raise ValueError("Activity shell exit must be an integer")
 
     def to_wire(self) -> dict[str, Any]:
-        """Return the wire dict of this terminal activity."""
-        value = {
+        """Return the wire dict of this shell activity. Each part has the lines of one stream."""
+        value: dict[str, Any] = {
             "type": self.type,
             "command": list(self.command),
-            "lines": [line.to_wire() for line in self.lines],
+            "output": [
+                {"stream": stream, "text": "\n".join(line.text for line in lines)}
+                for stream, lines in groupby(self.lines, key=attrgetter("stream"))
+            ],
         }
         if self.omitted_lines is not None:
             value["omitted_lines"] = self.omitted_lines
@@ -1004,7 +1001,7 @@ ActivityBlock: TypeAlias = (
     | ActivityVideo
     | ActivityAudio
     | ActivityProgress
-    | ActivityTerminal
+    | ActivityShell
     | ActivityTally
     | ActivityCompare
     | ActivitySteps

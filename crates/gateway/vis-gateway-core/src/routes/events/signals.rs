@@ -8,12 +8,13 @@ use super::{
 };
 use crate::{
     ApiError, Gateway, Params, Request, Response,
+    automation::AutomationSignal,
     services::ApiFuture,
     views::{Sent, strict},
 };
 use futures_core::Stream;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, VecDeque},
     future::poll_fn,
@@ -157,12 +158,10 @@ impl Gateway {
     }
 
     /// Publish an automation signal from the host, not from an SDK caller.
-    pub fn publish_automation_signal(&self, topic: &str, data: Value) {
-        if !topic.starts_with("vis.automation.") || !valid_topic(topic, false) {
-            return;
-        }
+    pub fn publish_automation_signal(&self, signal: &AutomationSignal) {
         self.subscriptions.sweep();
-        let signal = self.signal(topic, data, Reach::Global);
+        let topic = &signal.topic();
+        let signal = self.signal(topic, json!(signal), Reach::Global);
         for row in self.subscriptions.0.lock().values_mut() {
             if row.scope != Some(Reach::Session) && matches(&row.topic, topic) {
                 row.deliver(signal.clone());
@@ -405,7 +404,8 @@ pub(super) fn notify<'a>(g: &'a Gateway, r: &'a Request, _: Params<'a>) -> ApiFu
         let text = optional(obj, "text", usize::MAX)?.ok_or_else(invalid)?;
         let level = optional(obj, "level", usize::MAX)?;
         let level = level.and_then(NoticeLevel::from_wire).ok_or_else(invalid)?;
-        let scope = optional(obj, "scope", usize::MAX)?.map(reach).transpose()?;
+        let scope = optional(obj, "scope", usize::MAX)?;
+        let notice = Notice::read(obj, text, level, scope)?;
         let raw = optional(obj, "session", usize::MAX)?;
         let session = session(g, raw).await?;
         let owner = g
@@ -413,7 +413,7 @@ pub(super) fn notify<'a>(g: &'a Gateway, r: &'a Request, _: Params<'a>) -> ApiFu
             .lock()
             .owner(id, g.ports().clock.monotonic_ms())
             .unwrap_or_default();
-        publish_notice(g, &owner, session.as_deref(), scope, level, text, obj).await?;
+        publish_notice(g, &owner, session.as_deref(), notice).await?;
         answer(200, Empty {})
     })
 }
@@ -424,17 +424,67 @@ impl Gateway {
         &self,
         owner: &str,
         session: Option<&str>,
-        body: Value,
-    ) -> Result<Value, ApiError> {
+        notice: Notice,
+    ) -> Result<(), ApiError> {
+        publish_notice(self, owner, session, notice).await
+    }
+}
+
+/// A notice before Vis knows its sessions.
+#[derive(Clone, Debug)]
+pub struct Notice {
+    pub text: String,
+    pub level: NoticeLevel,
+    pub scope: Option<Reach>,
+    pub title: Option<String>,
+    /// A later notice with the same id takes the place of this one.
+    pub notice_id: Option<String>,
+    pub duration_ms: Option<u64>,
+}
+
+impl Notice {
+    pub const fn new(text: String, level: NoticeLevel) -> Self {
+        Self {
+            text,
+            level,
+            scope: None,
+            title: None,
+            notice_id: None,
+            duration_ms: None,
+        }
+    }
+
+    /// The notice of an extension. An unknown level is `info`.
+    pub fn of_extension(body: &Value) -> Result<Self, ApiError> {
         let obj = body.as_object().ok_or_else(invalid)?;
         let word = |key| obj.get(key).and_then(Value::as_str);
         let text = word("text").ok_or_else(invalid)?;
         let level = word("level").and_then(NoticeLevel::from_wire);
-        let level = level.unwrap_or(NoticeLevel::Info);
-        let scope = word("scope").filter(|s| !s.is_empty());
-        let scope = scope.map(reach).transpose()?;
-        publish_notice(self, owner, session, scope, level, text, obj).await?;
-        Ok(Value::Null)
+        let scope = word("scope").filter(|scope| !scope.is_empty());
+        Self::read(obj, text, level.unwrap_or(NoticeLevel::Info), scope)
+    }
+
+    fn read(
+        obj: &serde_json::Map<String, Value>,
+        text: &str,
+        level: NoticeLevel,
+        scope: Option<&str>,
+    ) -> Result<Self, ApiError> {
+        let title = optional(obj, "title", 120)?.map(str::trim);
+        let title = title.filter(|title| !title.is_empty());
+        let duration = |value: &Value| {
+            let value = value.as_u64();
+            value
+                .filter(|ms| (1000..=60_000).contains(ms))
+                .ok_or_else(invalid)
+        };
+        Ok(Self {
+            scope: scope.map(reach).transpose()?,
+            title: title.map(str::to_owned),
+            notice_id: optional(obj, "notice_id", 128)?.map(str::to_owned),
+            duration_ms: obj.get("duration_ms").map(duration).transpose()?,
+            ..Self::new(text.to_owned(), level)
+        })
     }
 }
 
@@ -446,12 +496,9 @@ async fn publish_notice(
     g: &Gateway,
     owner: &str,
     session: Option<&str>,
-    scope: Option<Reach>,
-    level: NoticeLevel,
-    text: &str,
-    obj: &serde_json::Map<String, Value>,
+    notice: Notice,
 ) -> Result<(), ApiError> {
-    let scope = scope.unwrap_or(if session.is_some() {
+    let scope = notice.scope.unwrap_or(if session.is_some() {
         Reach::Session
     } else {
         Reach::Global
@@ -459,29 +506,17 @@ async fn publish_notice(
     if scope == Reach::Session && session.is_none() {
         return Err(refused());
     }
-    let title = optional(obj, "title", 120)?
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-    let notice = optional(obj, "notice_id", 128)?;
-    let duration = obj
-        .get("duration_ms")
-        .map(|v| {
-            v.as_u64()
-                .filter(|n| (1000..=60_000).contains(n))
-                .ok_or_else(invalid)
-        })
-        .transpose()?;
-    if !text.trim().is_empty() {
-        let notice = notice
-            .map(str::to_owned)
+    if !notice.text.trim().is_empty() {
+        let id = notice
+            .notice_id
             .or_else(|| g.ports().random.uuid())
             .ok_or_else(|| ApiError::new(500, "internal-error", "Cannot allocate a notice id."))?;
         let notice = Notification {
-            notice_id: Some(notice),
+            notice_id: Some(id),
             extension: Some(owner.to_owned()),
-            title: title.map(str::to_owned),
-            duration_ms: duration,
-            ..Notification::new(text.to_owned(), level, scope)
+            title: notice.title,
+            duration_ms: notice.duration_ms,
+            ..Notification::new(notice.text, notice.level, scope)
         };
         let stamp = g.ports().clock.wall_ms();
         let events = &g.services().events;
