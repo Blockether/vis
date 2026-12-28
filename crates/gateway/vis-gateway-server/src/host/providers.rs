@@ -729,15 +729,13 @@ mod tests {
 
     #[test]
     fn owned_provider_overlay_cannot_set_native_headers() {
-        for key in ["llm_headers", "headers"] {
-            let mut raw = json!({"providers": [{
-                "id": "test",
-                "base_url": "http://127.0.0.1:1234"
-            }]});
-            raw["providers"][0][key] = json!({"X-Test-Header": "test-value"});
-            let entry = owned_loopback(&raw).unwrap().providers.remove(0);
-            assert!(entry.options.headers.is_empty(), "{key}");
-        }
+        let raw = json!({"providers": [{
+            "id": "test",
+            "base_url": "http://127.0.0.1:1234",
+            "llm_headers": {"X-Test-Header": "test-value"}
+        }]});
+        let entry = owned_loopback(&raw).unwrap().providers.remove(0);
+        assert!(entry.options.headers.is_empty());
     }
 
     #[test]

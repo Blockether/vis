@@ -58,7 +58,7 @@ Ports are `Send + Sync`, owners are `Arc`, flags and counters are atomics, and a
   - `Scopes` of the providers: `table`, `absent`
   - `ModelDriver`: `rows`, `config`, `live`
   - views: `entries` or `watches`, then the `record` of a view, then its `deltas` or its feed
-  - provider routes: `catalog_at` or `usage`, then the locks of `ModelDriver`
+  - provider routes: `usage`, then the locks of `ModelDriver`
 - Values that change together share one lock. Check a state and change it under the same guard: `Runs` holds the turns of the host and its drain state.
 - A change with an event holds the session lock of `NativeEvents` for both.
 - A reader that loads a session keeps its `LoadedSession` until the subscription exists.
