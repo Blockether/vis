@@ -731,6 +731,21 @@ tstt_model *tstt_load_ex(const char *path, int flags) {
 }
 tstt_model *tstt_load(const char *path) { return tstt_load_ex(path, 0); }
 
+#ifdef TSTT_HAVE_MMAP
+/* Asks for a range of the file without waiting: the disk then works on many ranges at once. */
+static void read_ahead(int fd, uint64_t offset, size_t n) {
+    if (!n) return; /* 0 means up to the end of the file for posix_fadvise */
+#if defined(__APPLE__)
+    struct radvisory ra = {(off_t)offset, (int)n};
+    fcntl(fd, F_RDADVISE, &ra);
+#elif defined(POSIX_FADV_WILLNEED)
+    posix_fadvise(fd, (off_t)offset, (off_t)n, POSIX_FADV_WILLNEED);
+#else
+    (void)fd; (void)offset; (void)n;
+#endif
+}
+#endif
+
 #if defined(TSTT_HAVE_MMAP) && (defined(__APPLE__) || defined(__linux__))
 /* A page fault brings in 16 KB of a cold file, a large pread runs at the full speed of the disk. */
 static size_t prefetch_file(const uint8_t *base, int fd, size_t size) {
@@ -765,6 +780,14 @@ size_t tstt_prefetch(const tstt_model *m) {
 #if defined(TSTT_HAVE_MMAP) && (defined(__APPLE__) || defined(__linux__))
     if (!m || !m->mapped) return 0;
     if (!m->panels) return prefetch_file(m->base, m->fd, m->size);
+#ifdef TSTT_GIGAAM
+    /* The small parts of the model are far apart: ask for them first, so the disk reads them beside the panels. */
+    for (int i = 0; i < m->n_tensors; i++) {
+        const tdir_t *t = &m->dir[i];
+        if (!panels_hold(m, t->offset)) read_ahead(m->fd, t->offset, (size_t)t->nbytes);
+        if (t->scale_nbytes) read_ahead(m->fd, t->scale_offset, (size_t)t->scale_nbytes);
+    }
+#endif
     size_t got = prefetch_file(m->panels, m->panels_fd, m->size);
 #ifdef TSTT_GIGAAM
     /* Of the model itself only what the panels do not stand for: the small tensors and the scales. */

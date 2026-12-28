@@ -1165,6 +1165,8 @@ int tstt_panels_use(tstt_model *m, const char *path) {
     const int fd = open(path, O_RDONLY | O_CLOEXEC);
     if (fd < 0) return -1;
     struct stat st;
+    /* The head below reads the scales of every matrix: ask for all of them at once. */
+    for (int i = 0; i < n; i++) read_ahead(m->fd, (uint64_t)((const uint8_t *)w[i]->s - m->base), sizeof(float) * (size_t)w[i]->N);
     giga_panels_t got, want = giga_panels_head(m, w, n);
     if (fstat(fd, &st) != 0 || (uint64_t)st.st_size != m->size || pread(fd, &got, sizeof got, 0) != (ssize_t)sizeof got ||
         memcmp(&got, &want, sizeof got) != 0) {
