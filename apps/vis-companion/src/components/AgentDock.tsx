@@ -25,7 +25,7 @@ export function TeamPhase({ phase, iteration, startedAt, wait, busy, queue }: {
   const now = useClock(startedAt !== undefined || !!wait || !!busy);
   const detail = wait ? providerWaitDetail(wait, now) : busy ? blockBusyDetail(busy, now) : null;
   return (
-    <div data-live-phase className={`min-w-0 select-none border border-b-0 border-field-edge edge-inner ${FOOTER_TITLE} text-code-duration`}>
+    <div data-live-phase className={`min-w-0 select-none border-b border-edge max-sm:bg-ink sm:border sm:border-b-0 sm:border-field-edge edge-inner ${FOOTER_TITLE} text-code-duration`}>
       <div className="flex footer-row-height items-center gap-(--layout-gap)">
         <span aria-hidden="true" className="shimmer-text truncate text-white">{phase}...</span>
         <PhaseMeta queue={queue} iteration={iteration} time={startedAt === undefined ? null : formatAgentTime(Math.max(0, now - startedAt))} />
@@ -87,7 +87,7 @@ export function AgentDock({ agents, sid, runningTurnId, leader, clocks, renderPh
   const dock = (
     <section
       aria-label="Subagents of this turn"
-      className={mix ? "w-full border border-b-0 border-field-edge face-app type-team text-white" : "mb-(--layout-compact) border border-field-edge bg-panel face-app type-team text-white"}
+      className={mix ? "w-full border-b border-edge max-sm:bg-ink sm:border sm:border-b-0 sm:border-field-edge face-app type-team text-white" : "border-b border-edge bg-panel sm:mb-(--layout-compact) sm:border sm:border-field-edge face-app type-team text-white"}
       data-agent-dock
     >
       {/* The fold control lies under the whole line, so the timeline control can stand inside it. */}

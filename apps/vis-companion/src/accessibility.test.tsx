@@ -73,22 +73,23 @@ it('gives the search row, the project options and the machine switch the reach o
   expect(trigger('src/components/SessionNavigator.tsx', 'MACHINE_TAB_CLASS =')).toContain('min-h-(--vis-touch-target)');
 });
 
-// Regression, user report: the bands above the composer had a paler frame than the composer.
-it('gives the composer and the bands that join it one frame', () => {
+// User decision: on a phone the composer and the bands above it reach both edges, without a frame.
+// A wider screen gives them one frame.
+it('frames the composer and its bands only from the sm width up', () => {
   const frames: Array<[string, RegExp]> = [
-    ['src/screens/session/ComposerCard.tsx', /data-composer-card className="([^"]*)"/],
     ['src/screens/session/SessionFooter.tsx', /data-live-phase className="([^"]*)"/],
     ['src/components/AgentDock.tsx', /data-live-phase className=\{`([^`]*)`/],
     ['src/components/AgentDock.tsx', /className=\{mix \? "([^"]*)"/],
     ['src/components/QueuedTurnsTray.tsx', /data-chip-frame className="([^"]*)"/],
-    ['src/components/ComposerSuggestions.tsx', /const FRAME =\s*'([^']*)'/],
   ];
   for (const [file, mark] of frames) {
     const frame = mark.exec(read(file))?.[1].split(' ');
-    expect(frame, file).toContain('border-field-edge');
-    // The composer gives the shared bottom edge, so a band never doubles it.
-    if (!file.endsWith('ComposerCard.tsx')) expect(frame, file).toContain('border-b-0');
+    expect(frame, file).toEqual(expect.arrayContaining(['border-b', 'border-edge', 'sm:border', 'sm:border-field-edge']));
+    expect(frame, file).not.toContain('border');
   }
+  const card = /data-composer-card className="([^"]*)"/.exec(read('src/screens/session/ComposerCard.tsx'))?.[1];
+  expect(card?.split(' ')).toEqual(expect.arrayContaining(['sm:border', 'sm:border-field-edge']));
+  expect(card).not.toMatch(/(^| )border/);
 });
 
 function Opener({ kind }: { kind: 'dialog' | 'popover' }) {

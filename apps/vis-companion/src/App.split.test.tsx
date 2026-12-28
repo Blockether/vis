@@ -192,7 +192,7 @@ describe('a desk keeps the list beside the conversation', () => {
     expect(panel.parentElement).toHaveClass('edge-end');
     expect(hide.parentElement).toHaveClass('edge-start');
     const composer = screen.getByLabelText('Message Vis').closest('footer');
-    expect(composer).toHaveClass('edge-start', 'edge-end');
+    expect(composer).toHaveClass('sm:edge-start', 'sm:edge-end');
     const usage = screen.getByRole('button', { name: 'Usage' }).closest('footer');
     expect(usage).toHaveClass('edge-start', 'edge-end');
     // User report: the app name stands on the top line, left of the search.

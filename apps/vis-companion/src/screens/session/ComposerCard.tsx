@@ -21,7 +21,7 @@ function ComposerNotice({ model }: { model: SessionViewModel }) {
       {(composerNotice ||
         (securePage && voiceModel?.status === 'downloading') ||
         (voiceRequested && voiceModel?.status !== 'ready')) && (
-        <div className="pointer-events-none absolute bottom-full left-0 mb-(--layout-sm) flex max-w-full items-center gap-(--layout-xs) whitespace-pre-line border border-dialog-edge bg-panel px-(--layout-sm) py-(--layout-hairline) face-app type-session-badge text-dialog-hint transition-[opacity,transform,translate,scale,rotate] duration-150 starting:translate-y-1 starting:opacity-0 motion-reduce:transition-none">
+        <div className="pointer-events-none absolute bottom-full left-0 mb-(--layout-sm) flex max-w-full items-center max-sm:left-(--layout-edge) max-sm:max-w-[calc(100%-2*var(--layout-edge))] gap-(--layout-xs) whitespace-pre-line border border-dialog-edge bg-panel px-(--layout-sm) py-(--layout-hairline) face-app type-session-badge text-dialog-hint transition-[opacity,transform,translate,scale,rotate] duration-150 starting:translate-y-1 starting:opacity-0 motion-reduce:transition-none">
           {composerNotice ? (
             <>
               <span className="min-w-0 break-words">{composerNotice}</span>
@@ -191,10 +191,9 @@ export function ComposerCard({ model }: { model: SessionViewModel }) {
 
   return (
     <>
-      {/* The composer card: the draft and its controls. Its own ground and frame set
-        it apart from the transcript; focus lights the frame. The queue and the
-        completion lists join its top edge, so its top corners go square under them. */}
-      <div data-composer-card className="relative border border-field-edge bg-input transition-colors">
+      {/* The draft and its controls: from edge to edge on a phone, in a frame on a wider
+        screen. Its own ground sets it apart from the transcript. The completion lists join its top edge. */}
+      <div data-composer-card className="relative bg-input transition-colors sm:border sm:border-field-edge">
         <ComposerSuggestions
           kind="files"
           items={fileMatches}
@@ -223,7 +222,7 @@ export function ComposerCard({ model }: { model: SessionViewModel }) {
           {/* The draft on top; attach and voice on the left under it, then the
           model, stop and send on the right. One gutter at the sides, 8px above and below.
           A full-width rule parts the draft from the controls. */}
-          <div className="flex flex-col gap-(--layout-compact) edge-inner py-(--layout-compact) sm:gap-(--layout-gap) sm:py-(--layout-sm)">
+          <div className="flex flex-col gap-(--layout-compact) edge-inner py-(--layout-sm) sm:gap-(--layout-gap)">
             <DraftEditor model={model} />
 
             <ComposerActions model={model} />

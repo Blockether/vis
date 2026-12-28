@@ -20,12 +20,12 @@ describe('PhaseStatus above the queue', () => {
   const band = (queued: unknown[]) => render(<PhaseStatus model={model(queued)} joined={false} />)
     .container.querySelector('[data-live-phase]');
 
-  it('tops the queue card with the same frame and inset', () => {
-    expect(band([{}])).toHaveClass('border', 'border-b-0', 'border-field-edge', 'edge-inner');
+  it('tops the queue with the same line and inset', () => {
+    expect(band([{}])).toHaveClass('border-b', 'border-edge', 'sm:border', 'sm:border-b-0', 'sm:border-field-edge', 'edge-inner');
   });
 
-  it('joins the composer with the same frame when nothing is queued', () => {
-    expect(band([])).toHaveClass('border', 'border-b-0', 'border-field-edge', 'py-(--layout-sm)', 'edge-inner');
+  it('joins the composer with the same line when nothing is queued', () => {
+    expect(band([])).toHaveClass('border-b', 'border-edge', 'sm:border', 'sm:border-b-0', 'sm:border-field-edge', 'py-(--layout-sm)', 'edge-inner');
   });
 });
 

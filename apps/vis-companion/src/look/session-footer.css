@@ -1,13 +1,4 @@
 .look-session-footer footer {
   display: flex;
   flex-direction: column;
-
-  [data-agent-dock] {
-    box-shadow: none;
-    border-bottom: 0;
-    margin-bottom: 0;
-  }
-  [data-live-phase], [data-agent-dock] {
-    border-color: var(--vis-color-line);
-  }
 }

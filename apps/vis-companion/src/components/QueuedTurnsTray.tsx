@@ -157,7 +157,7 @@ export function QueuedTurnsTray({
         // stay mounted at zero height, so the closing motion shows and the pictures stay loaded.
         // With its own header, only the list folds. The key swaps the two forms without a motion.
         <CollapsibleContent key={inPhaseLine ? 'line' : 'header'} open={isShown} isKept growsUp hidden={false}>
-        <div data-chip-frame className="@container overflow-clip border border-b-0 border-field-edge bg-panel">
+        <div data-chip-frame className="@container overflow-clip border-b border-edge bg-panel sm:border sm:border-b-0 sm:border-field-edge">
           {!inPhaseLine && <div data-digest-row className={`relative flex footer-row-height items-center gap-(--layout-gap) edge-inner face-app type-team ${open ? 'border-b border-edge' : ''}`}>
             <CollapsibleTrigger variant="chronology" size="lg" inlineChevron open={open} onOpenChange={setOpen}
               aria-label="Queued" aria-controls={listId} data-step-digest className="w-auto min-h-6 rhythm-trace after:absolute after:inset-0">

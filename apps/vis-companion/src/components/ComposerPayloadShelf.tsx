@@ -20,7 +20,7 @@ export type ComposerPayloadCommands = {
 };
 
 const shelfRow =
-  'flex gap-(--layout-compact) overflow-x-auto overscroll-x-contain px-(--layout-compact) py-(--layout-xs) [scrollbar-width:thin]';
+  'flex gap-(--layout-compact) overflow-x-auto overscroll-x-contain max-sm:edge-inner sm:px-(--layout-compact) py-(--layout-xs) [scrollbar-width:thin]';
 const shelfItem =
   'flex min-h-8.5 min-w-0 shrink-0 items-center gap-(--layout-compact) overflow-hidden bg-code px-(--layout-hairline) py-(--layout-pixel) face-app type-composer-detail text-dialog-foreground';
 

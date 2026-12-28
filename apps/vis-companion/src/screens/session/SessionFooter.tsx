@@ -41,8 +41,7 @@ export function PhaseStatus({ model, joined, queue }: { model: SessionViewModel;
   };
   if (joined) return <TeamPhase {...props} />;
   return (
-    // The queue or composer supplies the shared bottom edge.
-    <div data-live-phase className="w-full min-w-0 border border-b-0 border-field-edge edge-inner py-(--layout-sm)">
+    <div data-live-phase className="w-full min-w-0 border-b border-edge max-sm:bg-ink sm:border sm:border-b-0 sm:border-field-edge edge-inner py-(--layout-sm)">
       <TurnPhaseLine docked {...props} />
     </div>
   );
@@ -121,7 +120,7 @@ function SessionComposer({ model }: { model: SessionViewModel }) {
       {/* Keep the draft mounted while the footer replaces the input controls. */}
       <div className={isArchived ? 'hidden' : 'contents'} hidden={isArchived}>
         {isVoicePanelShown && (
-          <div className="mb-(--layout-compact) empty:hidden">
+          <div className="empty:hidden max-sm:border-b max-sm:border-edge max-sm:bg-ink max-sm:edge-inner max-sm:py-(--layout-compact) sm:mb-(--layout-compact)">
             <LiveVoicePanel
               key={`${client.base}:${sid}`}
               client={client}
@@ -183,11 +182,10 @@ export function SessionFooter({ model }: { model: SessionViewModel }) {
         the caret and the queued turns survive a look at what the session made. */}
       <footer
         style={safeBottomStyle}
-        className={`relative z-10 shrink-0 ${isArchived && !isSubagent ? 'bg-panel-2' : 'bg-ink'} ${isSubagent || isArchived ? 'pb-layout-bottom pl-(--layout-safe-left) pr-(--layout-safe-right)' : 'border-t border-edge pt-(--layout-sm) pb-layout-bottom-extra edge-start edge-end'} ${artifactsOpen ? 'hidden' : ''}`}
+        className={`relative z-10 shrink-0 ${isSubagent ? 'border-edge bg-ink pb-layout-bottom max-sm:has-data-live-phase:border-t max-sm:has-data-agent-dock:border-t sm:pl-(--layout-safe-left) sm:pr-(--layout-safe-right)' : isArchived ? 'bg-panel-2 pb-layout-bottom pl-(--layout-safe-left) pr-(--layout-safe-right)' : 'border-t border-edge bg-input pb-layout-bottom sm:bg-ink sm:pt-(--layout-sm) sm:pb-layout-bottom-extra sm:edge-start sm:edge-end'} ${artifactsOpen ? 'hidden' : ''}`}
       >
-        {/* The composer fills the footer edge to edge and top to bottom. The footer's
-          top line is its one border; focus shows as an accent line inside it. It takes the
-          footer's ground, so the card, the footer and the buttons read as one surface. */}
+        {/* On a phone the composer and the bands above it fill the footer edge to edge: the
+          footer draws the top line, and each band the line below it. A wider screen frames them. */}
         {/* Anchored to the footer's top edge, so it always clears the queue
           tray and composer no matter how tall they grow. Hidden while a
           completion list occupies the same strip. */}
