@@ -9,7 +9,7 @@ Companion under [**Engines**](configuration.md#machine-settings).
 
 | Engine | Use | Voices |
 |---|---|---|
-| `pokka-local` | Speech in 24 languages, Polish included, at 24 kHz. The 477 MB model runs on a CPU. | 38 voices |
+| `pokka-local` | Speech in 24 languages, Polish included, at 24 kHz. The 455 MB model runs on a CPU. | 38 voices |
 | `gigaam-local` | Transcription in 21 languages, for recordings and live voice. It also installs the FireRedVAD speech detector (1 MB) that live voice uses. | None |
 
 ### Provider engines

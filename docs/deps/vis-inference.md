@@ -5,7 +5,7 @@
 | `vis-gateway-core` | Inference port and typed refusals | Core has no inference dependency |
 | `vis-codec` | Verify chunks of a model against its pin | Shared gateway SHA-256 |
 | `vis-inference-c` | Built-in engines | [Size](vis-inference-c.md) |
-| `pokka-core` (git, pinned commit) | Speak answers in 24 languages with the Pokka model. Pure Rust, Apache-2.0, no eSpeak and no GPL. It is not on crates.io. | Rust only, CPU build without the GPU backends; the 477 MB of weights download on request |
+| `pokka-core` (git, pinned commit) | Turn text into tokens for the Pokka model: numbers, readings and sentence cuts in 24 languages. `vis-inference-c` computes the speech. Pure Rust, Apache-2.0, no eSpeak and no GPL. It is not on crates.io. | Rust only, CPU build without the GPU backends; the 455 MB of model files download on request |
 | `fasttext-pure-rs` | Read fastText labels for dictation, pronunciation and the voice of an answer | Rust inference code and 938,013 bytes of embedded weights |
 | `symphonia` | Decode MP3 and AAC in M4A for local transcription | Adds two Rust codecs and the MP4 reader. No external tools or weights. |
 | `vis-contract` | Speech, voice and model types of the gateway API | Already in `vis-gateway-core` |

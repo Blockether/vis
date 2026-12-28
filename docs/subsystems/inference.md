@@ -62,7 +62,7 @@ HTTP creates, reads and closes voice sessions. The origin-bound, one-use WebSock
 
 Admission and playback events use the event hub. SQLite stores admission receipts and snapshots recover them after restart. Restart drops leases, tickets and media. Stdio lacks the native media port.
 
-Stop discards queued PCM. The host sends the ack after `NativeInference::start_live_speech` reports worker exit. The next synth waits for it. Stop has no fixed deadline. Pokka speaks one sentence at a time and stops within one.
+Stop discards queued PCM. The host sends the ack after `NativeInference::start_live_speech` reports worker exit. The next synth waits for it. Stop has no fixed deadline. The first sentence of Pokka goes out in pieces while the engine computes it; later sentences are computed beside each other and go out in order. Up to four readings share one model and the fast cores, and more wait in line. Live recognition goes before speech.
 
 Speech follows the language of the text. `vis_inference` reads the main language of the whole text and changes the voice only for a sentence of at least 20 letters in another language, so a term or a name keeps the voice. A text without evidence keeps the language of the last one. `tempo.rs` makes speech 10% faster and keeps its pitch.
 
@@ -75,7 +75,7 @@ The pinned speech manifest lists exact revisions, checksums, licenses and voice 
 | Pack | Transfer bytes | License and implementation |
 | --- | ---: | --- |
 | GigaAM Multilingual v2 INT8 | 822,842,509 | MIT; Vis C engine, file and live ASR |
-| Pokka 1.0 Q8 | 477 MB | Apache-2.0 weights and engine (`pokka-core`, Rust). 24 languages, 38 voices (CC0, CC-BY-4.0, Apache-2.0). Vis removed the Mimi voice encoder, so the pack cannot clone a voice. Japanese is off: it needs a reader that Vis does not ship. |
+| Pokka 1.0 Q8 | 455 MB | Apache-2.0 weights as a `.tstt` file for the C engine in `vis-inference-c`; `tools/convert_pokka.py` makes it. `pokka-core` (Rust) only turns text into tokens. 24 languages, 38 voices (CC0, CC-BY-4.0, Apache-2.0). Vis removed the Mimi voice encoder, so the pack cannot clone a voice. Japanese is off: it needs a reader that Vis does not ship. |
 
 Status endpoints report readiness. Curl file sampling and tar buffering can make progress jump.
 
