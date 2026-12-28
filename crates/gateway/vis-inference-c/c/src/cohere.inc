@@ -914,14 +914,7 @@ static int cohere_transcribe_state(const tstt_model *m, tstt_state *st, const fl
     cohere_layout_t lo;
     const int lr = cohere_plan(m, n_samples, st->nthreads, &lo);
     if (lr <= 0) return lr;
-    if (lo.total > st->arena_cap) {
-        if (st->arena_ext) return -1;
-        uint8_t *p = (uint8_t *)malloc(lo.total + 64);
-        if (!p) return -1;
-        free(st->arena);
-        st->arena = p;
-        st->arena_cap = lo.total;
-    }
+    if (arena_reserve(st, lo.total + (st->arena_ext ? 0 : 64))) return -1;
     uint8_t *ap = (uint8_t *)(((uintptr_t)st->arena + 63) & ~(uintptr_t)63);
 #ifdef TSTT_POISON_ARENA
     memset(ap, 0xff, lo.total);

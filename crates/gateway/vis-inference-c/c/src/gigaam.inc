@@ -216,7 +216,7 @@ static int giga_load(tstt_model *m, int flags) {
 /* ------------------------------------------------------------------ work memory */
 typedef struct {
     int L, Tm, T2, F2, T3, Tp;
-    size_t n[24];
+    size_t n[24], at[24]; /* floats and byte offset of each buffer */
     size_t total;
 } giga_plan_t;
 enum { GB_X, GB_MEL, GB_A1, GB_COL, GB_A2, GB_A3, GB_DW, GB_P1, GB_H, GB_RES, GB_QN, GB_BY, GB_HID, GB_QK, GB_VG, GB_O,
@@ -267,9 +267,22 @@ static int giga_plan(const tstt_model *m, int n_samples, int nthreads, giga_plan
     p->n[GB_EP] = T3 * (size_t)g->J;
     p->n[GB_MISC] = 16 * (size_t)g->H + 4 * (size_t)g->J + 2 * (size_t)(g->head[1].V > g->head[0].V ? g->head[1].V : g->head[0].V) + 8 +
                     dmax;
-    size_t t = 0;
-    for (int i = 0; i < GB_N; i++) t += (p->n[i] * sizeof(float) + 63) & ~(size_t)63;
-    p->total = t;
+    /* X and MISC live for the whole reading. The front end, the encoder and the fusion with the decoder run one after
+     * the other and hand over only X, so their buffers share one space. */
+    static const uint8_t part[GB_N] = {
+        [GB_MEL] = 1, [GB_A1] = 1, [GB_COL] = 1, [GB_A2] = 1, [GB_A3] = 1, [GB_DW] = 1, [GB_P1] = 1,
+        [GB_H] = 2, [GB_RES] = 2, [GB_QN] = 2, [GB_BY] = 2, [GB_HID] = 2, [GB_QK] = 2, [GB_VG] = 2, [GB_O] = 2,
+        [GB_CT] = 2, [GB_Y] = 2, [GB_SC] = 2, [GB_LH] = 3, [GB_ENC] = 3, [GB_EP] = 3};
+    size_t end[4] = {0};
+    for (int s = 0; s < 4; s++) {
+        if (s) end[s] = end[0];
+        for (int i = 0; i < GB_N; i++) {
+            if (part[i] != s) continue;
+            p->at[i] = end[s];
+            end[s] += (p->n[i] * sizeof(float) + 63) & ~(size_t)63;
+        }
+        if (end[s] > p->total) p->total = end[s];
+    }
     return 1;
 }
 static size_t giga_arena_bytes(const tstt_model *m, int n_samples, int threads) {
@@ -662,17 +675,10 @@ static int giga_transcribe_state(const tstt_model *m, tstt_state *st, const floa
     giga_plan_t pl;
     const int lr = giga_plan(m, n_samples, st->nthreads, &pl);
     if (lr <= 0) return lr;
-    if (pl.total + 64 > st->arena_cap) {
-        if (st->arena_ext) return -1;
-        uint8_t *p = (uint8_t *)malloc(pl.total + 64);
-        if (!p) return -1;
-        free(st->arena);
-        st->arena = p;
-        st->arena_cap = pl.total + 64;
-    }
+    if (arena_reserve(st, pl.total + 64)) return -1;
     uint8_t *ap = (uint8_t *)(((uintptr_t)st->arena + 63) & ~(uintptr_t)63);
     float *B[GB_N];
-    for (int i = 0; i < GB_N; i++) { B[i] = (float *)ap; ap += (pl.n[i] * sizeof(float) + 63) & ~(size_t)63; }
+    for (int i = 0; i < GB_N; i++) B[i] = (float *)(ap + pl.at[i]);
     st->err = 0;
     const int Tm = pl.Tm, T2 = pl.T2, T3 = pl.T3, Tp = pl.Tp;
     tstt_pool *pool = st->ctx.pool;

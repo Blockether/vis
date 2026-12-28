@@ -721,12 +721,55 @@ tstt_state *tstt_state_new(const tstt_model *m) {
     st->nthreads = 1;
     return st;
 }
+/* The work memory comes from the system and not from malloc: freed blocks of this size stay with the process on macOS. */
+static uint8_t *arena_new(size_t bytes) {
+#if defined(TSTT_HAVE_MMAP) && defined(MAP_ANON)
+    void *p = mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    return p == MAP_FAILED ? NULL : (uint8_t *)p;
+#else
+    return (uint8_t *)malloc(bytes);
+#endif
+}
+static void arena_free(tstt_state *st) {
+    if (st->arena && !st->arena_ext) {
+#if defined(TSTT_HAVE_MMAP) && defined(MAP_ANON)
+        munmap(st->arena, st->arena_cap);
+#else
+        free(st->arena);
+#endif
+    }
+    st->arena = NULL;
+    st->arena_cap = 0;
+}
+/* Gives a reading at least `bytes` of work memory with undefined content. Nonzero when there is none. */
+static int arena_reserve(tstt_state *st, size_t bytes) {
+    if (bytes > st->arena_cap) {
+        if (st->arena_ext) return -1; /* the fixed arena of the caller is too small */
+        arena_free(st);
+        if (!(st->arena = arena_new(bytes))) return -1;
+        st->arena_cap = bytes;
+        return 0;
+    }
+#if defined(TSTT_HAVE_MMAP) && defined(MADV_FREE_REUSE)
+    if (!st->arena_ext) madvise(st->arena, st->arena_cap, MADV_FREE_REUSE);
+#endif
+    return 0;
+}
+/* After a reading the system may take the pages back. The address range stays for the next one. */
+static void arena_rest(tstt_state *st) {
+    if (!st || !st->arena || st->arena_ext) return;
+#if defined(TSTT_HAVE_MMAP) && defined(MADV_FREE_REUSABLE)
+    madvise(st->arena, st->arena_cap, MADV_FREE_REUSABLE);
+#elif defined(TSTT_HAVE_MMAP) && defined(MADV_FREE)
+    madvise(st->arena, st->arena_cap, MADV_FREE);
+#endif
+}
 void tstt_state_free(tstt_state *st) {
     if (!st) return;
     tstt_state_set_threads(st, 1);
     tstt_qbuf_free(&st->ctx.qb);
     tstt_qbuf_free(&st->ctx.qa);
-    if (!st->arena_ext) free(st->arena);
+    arena_free(st);
     free(st->pc_q);
     free(st->pc_s);
     free(st->pc_sum);
@@ -738,7 +781,7 @@ void tstt_state_free(tstt_state *st) {
 int tstt_state_set_arena(tstt_state *st, void *buf, size_t cap) {
     if (!st) return -1;
     if (buf && ((uintptr_t)buf & 63)) return -1;
-    if (!st->arena_ext) free(st->arena);
+    arena_free(st);
     st->arena = (uint8_t *)buf;
     st->arena_cap = buf ? cap : 0;
     st->arena_ext = buf != NULL;
@@ -1519,13 +1562,7 @@ static int transcribe_audio(const tstt_model *m, tstt_state *st, const float *au
     layout_t lo;
     const int lr = calc_layout(m, n_samples, st->nthreads, st->pc_T, want_dump, &lo);
     if (lr <= 0) return lr;
-    if (lo.total > st->arena_cap) {
-        if (st->arena_ext) return -1; /* caller-provided fixed arena is too small */
-        free(st->arena);
-        st->arena_cap = 0;
-        if (!(st->arena = (uint8_t *)malloc(lo.total))) return -1;
-        st->arena_cap = lo.total;
-    }
+    if (arena_reserve(st, lo.total)) return -1;
     uint8_t *arena = st->arena;
 #ifdef TSTT_POISON_ARENA
     memset(arena, 0xff, lo.total);
@@ -1660,6 +1697,7 @@ static int transcribe_audio(const tstt_model *m, tstt_state *st, const float *au
 static int transcribe_impl(const tstt_model *m, tstt_state *st, const float *audio, int n_samples, tstt_output primary, tstt_output latin) {
     void *mark = tstt_caller_begin();
     const int len = transcribe_audio(m, st, audio, n_samples, primary, latin);
+    arena_rest(st);
     tstt_caller_end(mark);
     return len;
 }
