@@ -29,7 +29,7 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
-use serde_json::Value;
+use serde::{Deserialize, Serialize};
 
 use vis_dev::openapi;
 
@@ -41,33 +41,147 @@ const RUNTIME_SECTION: &str = "Runtime manuals";
 
 type Result<T> = std::result::Result<T, String>;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 struct Toc {
     level: u8,
     id: String,
     text: String,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 struct Page {
     slug: String,
     title: String,
     label: Option<String>,
     section: Option<String>,
     group: Option<String>,
-    blurb: String,
+    #[serde(rename = "intro?")]
     intro: bool,
+    blurb: String,
     md: String,
     html: String,
     toc: Vec<Toc>,
+    #[serde(rename = "runtime?", skip_serializing_if = "std::ops::Not::not")]
     runtime: bool,
+}
+
+/// `site.json` in `resources/vis-docs`.
+#[derive(Deserialize)]
+struct SiteFile {
+    site: SiteInfo,
+    nav: Vec<Module>,
+}
+
+#[derive(Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+struct SiteInfo {
+    #[serde(default)]
+    title: String,
+    repo: Option<String>,
+    /// The Extension Center link of the public site.
+    extension_center: Option<ExtensionCenter>,
+    /// The headings of the quickstart that the navigation shows, with their labels.
+    #[serde(default)]
+    quickstart_links: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+struct ExtensionCenter {
+    /// The section that the link ends.
+    section: String,
+    title: String,
+}
+
+/// A section of the navigation, with groups or with pages.
+#[derive(Deserialize)]
+#[serde(rename_all = "kebab-case")]
+struct Module {
+    section: Option<String>,
+    #[serde(default)]
+    is_intro: bool,
+    groups: Option<Vec<Group>>,
+    pages: Option<Vec<PageRow>>,
+}
+
+#[derive(Deserialize)]
+struct Group {
+    group: Option<String>,
+    pages: Vec<PageRow>,
+}
+
+#[derive(Deserialize)]
+struct PageRow {
+    /// The name of the Markdown file without its extension.
+    page: String,
+    title: Option<String>,
+    label: Option<String>,
+    #[serde(default)]
+    blurb: String,
+}
+
+/// What the manual reads from the `vis-runtime.json` of a package.
+#[derive(Deserialize)]
+struct Descriptor {
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    version: String,
+    display_name: Option<String>,
+    docs: Option<PackageDocs>,
+}
+
+#[derive(Deserialize)]
+struct PackageDocs {
+    #[serde(default)]
+    pages: Vec<ManualPage>,
+}
+
+#[derive(Deserialize)]
+struct ManualPage {
+    slug: String,
+    path: String,
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    blurb: String,
+    label: Option<String>,
+    #[serde(default)]
+    aliases: Vec<String>,
+}
+
+/// `assets/search.json`.
+#[derive(Serialize)]
+struct SearchFile {
+    pages: Vec<SearchRow>,
+}
+
+/// One section of a page.
+#[derive(Serialize)]
+struct SearchRow {
+    title: String,
+    section: String,
+    heading: String,
+    href: String,
+    text: String,
+}
+
+/// The Markdown of the pages for a session.
+#[derive(Serialize)]
+struct Guides<'a> {
+    pages: Vec<Guide<'a>>,
+}
+
+#[derive(Serialize)]
+struct Guide<'a> {
+    name: &'a str,
+    title: &'a str,
+    section: &'a str,
+    md: &'a str,
 }
 
 #[derive(Debug)]
 struct Site {
-    info: Value,
-    title: String,
-    repo: Option<String>,
+    info: SiteInfo,
     pages: Vec<Page>,
     aliases: BTreeMap<String, String>,
 }
@@ -126,7 +240,7 @@ fn run(root: &Path, args: &[&str]) -> Result<()> {
         write_site(&options.out, &options.docs, &site, &source)?;
     }
     if let Some(path) = &options.source_json {
-        write_file(path, source_json(&site).as_bytes())?;
+        write_file(path, source_json(&site)?.as_bytes())?;
     }
     println!(
         "Manual: {} pages in {}",
@@ -188,10 +302,6 @@ fn manual_id(root: &Path) -> Result<String> {
 
 fn read_text(path: &Path) -> Result<String> {
     fs::read_to_string(path).map_err(|error| format!("Cannot read {}: {error}", path.display()))
-}
-
-fn string(value: &Value, key: &str) -> Option<String> {
-    value.get(key).and_then(Value::as_str).map(str::to_owned)
 }
 
 // Text helpers that match the page contract of the manual.
@@ -384,51 +494,30 @@ fn first_h1(markdown: &str) -> Option<String> {
 // Collect the pages.
 
 fn collect(docs: &Path, packages: Option<&Path>) -> Result<Site> {
-    let site_json: Value = serde_json::from_str(&read_text(&docs.join("site.json"))?)
+    let SiteFile { site: info, nav } = serde_json::from_str(&read_text(&docs.join("site.json"))?)
         .map_err(|error| format!("Malformed site.json: {error}"))?;
-    let info = site_json
-        .get("site")
-        .ok_or_else(|| "site.json has no site".to_owned())?;
-    let nav = site_json
-        .get("nav")
-        .and_then(Value::as_array)
-        .ok_or_else(|| "site.json has no nav".to_owned())?;
     let mut pages = Vec::new();
     for module in nav {
-        let section = string(module, "section");
-        let intro = module
-            .get("is-intro")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        let groups: Vec<(Option<String>, &Value)> = match module.get("groups") {
-            Some(Value::Array(groups)) => groups
-                .iter()
-                .map(|group| (string(group, "group"), group))
-                .collect(),
-            _ => vec![(None, module)],
-        };
-        for (group, holder) in groups {
-            let rows = holder
-                .get("pages")
-                .and_then(Value::as_array)
-                .ok_or_else(|| "A site.json module or group has no pages".to_owned())?;
+        let alone = module.pages.map(|pages| vec![Group { group: None, pages }]);
+        let groups = module.groups.or(alone);
+        for Group { group, pages: rows } in groups.ok_or("A site.json module has no pages")? {
             for row in rows {
-                let slug = string(row, "page")
-                    .ok_or_else(|| "A site.json page has no page name".to_owned())?;
+                let slug = row.page;
                 let markdown = read_text(&docs.join(format!("{slug}.md")))?;
                 let (html, toc) =
                     anchors_toc(&to_html_with(&markdown, RawHtml::Keep, &str::to_owned));
-                let title = string(row, "title")
+                let title = row
+                    .title
                     .or_else(|| first_h1(&markdown))
                     .unwrap_or_else(|| slug.clone());
                 pages.push(Page {
                     slug,
                     title,
-                    label: string(row, "label"),
-                    section: section.clone(),
+                    label: row.label,
+                    section: module.section.clone(),
                     group: group.clone(),
-                    blurb: string(row, "blurb").unwrap_or_default(),
-                    intro,
+                    blurb: row.blurb,
+                    intro: module.is_intro,
                     md: markdown,
                     html,
                     toc,
@@ -471,9 +560,7 @@ fn collect(docs: &Path, packages: Option<&Path>) -> Result<Site> {
         aliases = runtime_aliases;
     }
     Ok(Site {
-        info: info.clone(),
-        title: string(info, "title").unwrap_or_default(),
-        repo: string(info, "repo"),
+        info,
         pages,
         aliases,
     })
@@ -589,42 +676,28 @@ fn runtime_pages(
     let mut pages = Vec::new();
     let mut alias_rows: Vec<(String, String)> = Vec::new();
     for dir in package_dirs(packages)? {
-        let descriptor: Value = serde_json::from_str(&read_text(&dir.join("vis-runtime.json"))?)
-            .map_err(|error| format!("Malformed package descriptor: {error}"))?;
-        let Some(rows) = descriptor
-            .get("docs")
-            .and_then(|docs| docs.get("pages"))
-            .and_then(Value::as_array)
-        else {
+        let descriptor: Descriptor =
+            serde_json::from_str(&read_text(&dir.join("vis-runtime.json"))?)
+                .map_err(|error| format!("Malformed package descriptor: {error}"))?;
+        let Some(docs) = descriptor.docs else {
             continue;
         };
-        let id = string(&descriptor, "id").unwrap_or_default();
-        let version = string(&descriptor, "version").unwrap_or_default();
-        let display = string(&descriptor, "display_name").unwrap_or_else(|| id.clone());
+        let Descriptor { id, version, .. } = descriptor;
+        let display = descriptor.display_name.as_ref().unwrap_or(&id);
         let group = format!("{display} ({id} {version})");
         let mut left = PACKAGE_LIMIT;
         let mut local = Vec::new();
-        for row in rows {
-            let slug = string(row, "slug").ok_or("A manual page has no slug")?;
-            let path = string(row, "path").ok_or("A manual page has no path")?;
-            let markdown = read_page(&dir, &path, PAGE_LIMIT.min(left))?;
+        for row in docs.pages {
+            let markdown = read_page(&dir, &row.path, PAGE_LIMIT.min(left))?;
             left = left.saturating_sub(u64::try_from(markdown.len()).unwrap_or(u64::MAX));
             let (_, toc) = anchors_toc(&to_html_with(&markdown, RawHtml::Escape, &str::to_owned));
             local.push(RuntimeRow {
-                handle: format!("runtime.{id}.{slug}"),
-                slug,
-                title: string(row, "title").unwrap_or_default(),
-                blurb: string(row, "blurb").unwrap_or_default(),
-                label: string(row, "label"),
-                aliases: row
-                    .get("aliases")
-                    .and_then(Value::as_array)
-                    .map(|rows| {
-                        rows.iter()
-                            .filter_map(|alias| alias.as_str().map(str::to_owned))
-                            .collect()
-                    })
-                    .unwrap_or_default(),
+                handle: format!("runtime.{id}.{}", row.slug),
+                slug: row.slug,
+                title: row.title,
+                blurb: row.blurb,
+                label: row.label,
+                aliases: row.aliases,
                 markdown,
                 anchors: toc.into_iter().map(|row| row.id).collect(),
             });
@@ -790,23 +863,14 @@ fn rewrite_assets(html: &str, mode: Mode) -> String {
     out
 }
 
-/// The Extension Center link: the section that it ends and its title.
-fn extension_center(site: &Site) -> Option<(&str, &str)> {
-    let center = site.info.get("extension-center")?;
-    Some((
-        center.get("section")?.as_str()?,
-        center.get("title")?.as_str()?,
-    ))
-}
-
-fn quickstart_links(out: &mut String, page: &Page, mode: Mode, links: &Value) {
+fn quickstart_links(out: &mut String, page: &Page, mode: Mode, links: &BTreeMap<String, String>) {
     let href = mode.href(&page.slug);
     for heading in &page.toc {
-        if let Some(label) = string(links, &heading.id) {
+        if let Some(label) = links.get(&heading.id) {
             out.push_str(&format!(
                 "<a data-step href=\"{href}#{}\">{}</a>",
                 heading.id,
-                esc(&label)
+                esc(label)
             ));
         }
     }
@@ -889,9 +953,8 @@ fn nav_html(site: &Site, active: &str, mode: Mode) -> String {
                 );
             }
             for page in run {
-                if page.slug == "quickstart"
-                    && let Some(links) = site.info.get("quickstart-links")
-                {
+                let links = &site.info.quickstart_links;
+                if page.slug == "quickstart" && !links.is_empty() {
                     quickstart_links(&mut out, page, mode, links);
                     continue;
                 }
@@ -904,7 +967,10 @@ fn nav_html(site: &Site, active: &str, mode: Mode) -> String {
         // The catalog exists only on the public site. Its link ends the
         // section that `extension-center` names.
         if mode == Mode::Public
-            && let Some((center, title)) = extension_center(site)
+            && let Some(ExtensionCenter {
+                section: center,
+                title,
+            }) = &site.info.extension_center
             && section == Some(center)
         {
             let _ = write!(out, "<a href=\"/extensions/\">{}</a>", esc(title));
@@ -955,7 +1021,7 @@ fn page_html(site: &Site, chrome: &Chrome, page: &Page) -> String {
     let mode = chrome.mode;
     let asset = |rel: &str| mode.asset(rel);
     let href = |slug: &str| mode.href(slug);
-    let site_title = esc(&site.title);
+    let site_title = esc(&site.info.title);
     let mut out = String::with_capacity(
         page.html
             .len()
@@ -999,7 +1065,7 @@ fn page_html(site: &Site, chrome: &Chrome, page: &Page) -> String {
         asset("logo.png")
     );
     if mode == Mode::Public
-        && let Some((_, title)) = extension_center(site)
+        && let Some(ExtensionCenter { title, .. }) = &site.info.extension_center
     {
         let label = esc(title);
         let _ = write!(
@@ -1024,7 +1090,7 @@ fn page_html(site: &Site, chrome: &Chrome, page: &Page) -> String {
     );
     out.push_str("<div class=\"search-results\" hidden></div>");
     out.push_str("</search>");
-    if let Some(repo) = &site.repo {
+    if let Some(repo) = &site.info.repo {
         let _ = write!(
             out,
             "<a class=\"gh\" href=\"{}\" title=\"GitHub\" aria-label=\"GitHub\" target=\"_blank\" rel=\"noopener\">{GITHUB_ICON}</a>",
@@ -1049,7 +1115,7 @@ fn page_html(site: &Site, chrome: &Chrome, page: &Page) -> String {
         asset("blockether.png")
     );
     out.push_str("<span class=\"spacer\"></span>");
-    if let (false, Some(repo)) = (page.runtime, &site.repo) {
+    if let (false, Some(repo)) = (page.runtime, &site.info.repo) {
         let _ = write!(out, "<a href=\"{}\">Edit on GitHub ↗</a>", esc(repo));
     }
     out.push_str("</div>");
@@ -1086,7 +1152,7 @@ fn search_text(html: &str) -> String {
     trim_space(&collapse_space(&stripped)).to_owned()
 }
 
-fn search_rows(site: &Site, mode: Mode) -> Vec<[(&'static str, String); 5]> {
+fn search_rows(site: &Site, mode: Mode) -> Vec<SearchRow> {
     let mut rows = Vec::new();
     for page in &site.pages {
         let marks = headings(&page.html, true);
@@ -1109,80 +1175,40 @@ fn search_rows(site: &Site, mode: Mode) -> Vec<[(&'static str, String); 5]> {
                 }
                 None => String::new(),
             };
-            rows.push([
-                ("title", page.title.clone()),
-                ("section", section.clone()),
-                ("heading", heading),
-                ("href", target),
-                ("text", text),
-            ]);
+            rows.push(SearchRow {
+                title: page.title.clone(),
+                section: section.clone(),
+                heading,
+                href: target,
+                text,
+            });
         }
     }
     rows
 }
 
-/// Write a JSON string: escape `/` and every character outside printable ASCII.
-fn json_string(text: &str, out: &mut String) {
-    out.push('"');
-    for c in text.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '/' => out.push_str("\\/"),
-            '\u{8}' => out.push_str("\\b"),
-            '\u{c}' => out.push_str("\\f"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            ' '..='~' => out.push(c),
-            _ => {
-                let mut units = [0u16; 2];
-                for unit in c.encode_utf16(&mut units) {
-                    let _ = write!(out, "\\u{unit:04x}");
-                }
-            }
-        }
-    }
-    out.push('"');
+fn search_json(site: &Site, mode: Mode) -> Result<String> {
+    json_text(&SearchFile {
+        pages: search_rows(site, mode),
+    })
 }
 
-fn search_json(site: &Site, mode: Mode) -> String {
-    let mut out = String::from("{\"pages\":[");
-    for (index, row) in search_rows(site, mode).iter().enumerate() {
-        if index > 0 {
-            out.push(',');
-        }
-        out.push('{');
-        for (field, (key, value)) in row.iter().enumerate() {
-            if field > 0 {
-                out.push(',');
-            }
-            json_string(key, &mut out);
-            out.push(':');
-            json_string(value, &mut out);
-        }
-        out.push('}');
-    }
-    out.push_str("]}");
-    out
+fn json_text(file: &impl Serialize) -> Result<String> {
+    serde_json::to_string(file).map_err(|error| format!("Cannot write JSON: {error}"))
 }
 
 /// The Markdown of each page for `apropos` and `doc` in a session. The name is
 /// the page slug, or `runtime.<id>.<slug>` for a runtime manual page.
-fn guides_json(site: &Site) -> String {
-    let pages: Vec<Value> = site
-        .pages
-        .iter()
-        .map(|page| {
-            serde_json::json!({
-                "name": page.slug,
-                "title": page.title,
-                "section": page.section.clone().unwrap_or_default(),
-                "md": page.md,
-            })
-        })
-        .collect();
-    serde_json::json!({ "pages": pages }).to_string()
+fn guides_json(site: &Site) -> Result<String> {
+    let pages = site.pages.iter().map(|page| Guide {
+        name: &page.slug,
+        title: &page.title,
+        section: page.section.as_deref().unwrap_or_default(),
+        md: &page.md,
+    });
+    json_text(&Guides {
+        pages: pages.collect(),
+    })
 }
 
 // Output.
@@ -1243,11 +1269,11 @@ fn write_site(out: &Path, docs: &Path, site: &Site, source: &str) -> Result<()> 
     copy_tree(&assets, &out.join("assets"))?;
     write_file(
         &out.join("assets/search.json"),
-        search_json(site, mode).as_bytes(),
+        search_json(site, mode)?.as_bytes(),
     )?;
     write_file(
         &out.join("assets/guides.json"),
-        guides_json(site).as_bytes(),
+        guides_json(site)?.as_bytes(),
     )?;
     for page in &site.pages {
         write_file(
@@ -1277,7 +1303,7 @@ fn write_public(root: &Path, out: &Path, docs: &Path, site: &Site) -> Result<()>
     copy_tree(&docs.join("assets"), &out.join("assets"))?;
     write_file(
         &out.join("assets/search.json"),
-        search_json(site, Mode::Public).as_bytes(),
+        search_json(site, Mode::Public)?.as_bytes(),
     )?;
     // The public site has no gateway, so it publishes the gateway contract itself.
     let openapi = openapi::generate(root, &openapi::read_schema(root, "gateway"));
@@ -1299,49 +1325,27 @@ fn write_public(root: &Path, out: &Path, docs: &Path, site: &Site) -> Result<()>
     Ok(())
 }
 
-/// The page list for `build.mjs`: `{site, pages, aliases}`.
-fn source_json(site: &Site) -> String {
-    let pages: Vec<Value> = site
-        .pages
-        .iter()
-        .map(|page| {
-            let toc: Vec<Value> = page
-                .toc
-                .iter()
-                .map(|row| serde_json::json!({"level": row.level, "id": row.id, "text": row.text}))
-                .collect();
-            let mut row = serde_json::json!({
-                "slug": page.slug,
-                "title": page.title,
-                "label": page.label,
-                "section": page.section,
-                "group": page.group,
-                "intro?": page.intro,
-                "blurb": page.blurb,
-                "md": page.md,
-                "html": page.html,
-                "toc": toc,
-            });
-            if page.runtime
-                && let Some(fields) = row.as_object_mut()
-            {
-                fields.insert("runtime?".into(), Value::Bool(true));
-            }
-            row
-        })
-        .collect();
-    let mut document = serde_json::json!({"site": site.info, "pages": pages});
-    if !site.aliases.is_empty()
-        && let Some(fields) = document.as_object_mut()
-    {
-        fields.insert("aliases".into(), serde_json::json!(site.aliases));
-    }
-    document.to_string()
+/// The page list for `build.mjs`.
+#[derive(Serialize)]
+struct Source<'a> {
+    site: &'a SiteInfo,
+    pages: &'a [Page],
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    aliases: &'a BTreeMap<String, String>,
+}
+
+fn source_json(site: &Site) -> Result<String> {
+    json_text(&Source {
+        site: &site.info,
+        pages: &site.pages,
+        aliases: &site.aliases,
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::Value;
 
     fn page(slug: &str, markdown: &str) -> Page {
         let (html, toc) = anchors_toc(&to_html_with(markdown, RawHtml::Keep, &str::to_owned));
@@ -1387,14 +1391,12 @@ mod tests {
     #[test]
     fn guides_carry_the_markdown_of_each_page() {
         let site = Site {
-            info: Value::Null,
-            title: "Vis".to_owned(),
-            repo: None,
+            info: SiteInfo::default(),
             pages: vec![page("tasks", "# Tasks\n\nLead.\n")],
             aliases: BTreeMap::new(),
         };
         assert_eq!(
-            serde_json::from_str::<Value>(&guides_json(&site)).unwrap(),
+            serde_json::from_str::<Value>(&guides_json(&site).unwrap()).unwrap(),
             serde_json::json!({"pages":[
                 {"name":"tasks","title":"Tasks","section":"Guides","md":"# Tasks\n\nLead.\n"}
             ]})
@@ -1404,9 +1406,7 @@ mod tests {
     #[test]
     fn search_has_one_row_for_each_section() {
         let site = Site {
-            info: Value::Null,
-            title: "Vis".to_owned(),
-            repo: None,
+            info: SiteInfo::default(),
             pages: vec![page(
                 "tasks",
                 "# Tasks\n\nLead / one.\n\n## When to use\n\nCafé.\n",
@@ -1414,10 +1414,10 @@ mod tests {
             aliases: BTreeMap::new(),
         };
         assert_eq!(
-            search_json(&site, Mode::Gateway),
+            search_json(&site, Mode::Gateway).unwrap(),
             "{\"pages\":[\
-             {\"title\":\"Tasks\",\"section\":\"Guides\",\"heading\":\"\",\"href\":\"\\/docs\\/tasks\",\"text\":\"Tasks Lead \\/ one.\"},\
-             {\"title\":\"Tasks\",\"section\":\"Guides\",\"heading\":\"When to use\",\"href\":\"\\/docs\\/tasks#when-to-use\",\"text\":\"When to use Caf\\u00e9.\"}]}"
+             {\"title\":\"Tasks\",\"section\":\"Guides\",\"heading\":\"\",\"href\":\"/docs/tasks\",\"text\":\"Tasks Lead / one.\"},\
+             {\"title\":\"Tasks\",\"section\":\"Guides\",\"heading\":\"When to use\",\"href\":\"/docs/tasks#when-to-use\",\"text\":\"When to use Café.\"}]}"
         );
     }
 
@@ -1442,9 +1442,10 @@ mod tests {
     #[test]
     fn public_pages_link_assets_and_the_extension_center() {
         let site = Site {
-            info: serde_json::json!({"extension-center": {"section": "Guides", "title": "Extension Center"}}),
-            title: "Vis".to_owned(),
-            repo: None,
+            info: serde_json::from_str(
+                r#"{"extension-center": {"section": "Guides", "title": "Extension Center"}}"#,
+            )
+            .unwrap(),
             pages: vec![page("tasks", "# Tasks\n\nSee [x](tasks.md#a).\n")],
             aliases: BTreeMap::new(),
         };
@@ -1460,7 +1461,8 @@ mod tests {
         assert!(html.contains("<a href=\"tasks.html#a\">x</a>"));
         assert!(html.contains("<script src=\"assets/prism.min.js\" defer></script>"));
         assert!(!html.contains("<style>") && !html.contains("<script>"));
-        let source: Value = serde_json::from_str(&source_json(&site)).expect("source JSON");
+        let source: Value =
+            serde_json::from_str(&source_json(&site).unwrap()).expect("source JSON");
         let row = &source["pages"][0];
         assert_eq!(
             source["site"]["extension-center"]["title"],
