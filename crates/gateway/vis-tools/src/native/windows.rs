@@ -17,7 +17,9 @@ use std::{
     time::Instant,
 };
 use vis_contract::shell::{LaunchOp, Rlimit};
-use vis_guest::jail::{Sealed, WindowsJail, WindowsProcess, WindowsStdio, files::Authority};
+use vis_guest::jail::{
+    LaunchStep, Sealed, WindowsJail, WindowsProcess, WindowsStdio, files::Authority,
+};
 use vis_guest::native::{ControlPipes, exit};
 use vis_guest::native::{
     LaunchPurpose, LaunchStdio, PackageTool, StopScope, WorkerProcess, package_reply,
@@ -1361,13 +1363,13 @@ fn check_handle_values(values: &[i32]) -> Result<(), Error> {
     Ok(())
 }
 
-/// Map checked launch steps to `visjail_launch_op` as `(kind, target, value, hard)`.
+/// Map checked launch steps to the steps of the jail.
 /// Windows has no current limit to read, so a limit must be a number. A
 /// resource keeps its Linux number; the provider refuses what it cannot apply.
-fn windows_launch_ops(ops: &[LaunchOp]) -> Result<Vec<(i32, i32, i64, i64)>, Error> {
+fn windows_launch_ops(ops: &[LaunchOp]) -> Result<Vec<LaunchStep>, Error> {
     ops.iter()
         .map(|op| {
-            Ok(match *op {
+            let (kind, target, value, hard) = match *op {
                 LaunchOp::Setpgid {} => (1, 0, 0, 0),
                 LaunchOp::Umask { value: mask } => (2, 0, i64::from(mask), 0),
                 LaunchOp::Nice { value: step } => (5, 0, i64::from(step), 0),
@@ -1406,7 +1408,8 @@ fn windows_launch_ops(ops: &[LaunchOp]) -> Result<Vec<(i32, i32, i64, i64)>, Err
                     }
                     (3, target, soft, hard)
                 }
-            })
+            };
+            Ok(LaunchStep::new(kind, target, value, hard))
         })
         .collect()
 }
@@ -1539,11 +1542,11 @@ mod tests {
         assert_eq!(
             steps,
             [
-                (1, 0, 0, 0),
-                (2, 0, 0o22, 0),
-                (5, 0, 3, 0),
-                (4, 15, 0, 0),
-                (3, 7, 256, 256)
+                LaunchStep::new(1, 0, 0, 0),
+                LaunchStep::new(2, 0, 0o22, 0),
+                LaunchStep::new(5, 0, 3, 0),
+                LaunchStep::new(4, 15, 0, 0),
+                LaunchStep::new(3, 7, 256, 256)
             ]
         );
         let unlimited = LaunchOp::Setrlimit {

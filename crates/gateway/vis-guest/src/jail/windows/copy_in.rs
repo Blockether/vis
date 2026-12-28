@@ -8,6 +8,7 @@ mod tests;
 pub use stream::{WindowsProcess, WindowsStream};
 
 use self::ffi::Symbols;
+use crate::jail::launch::{LaunchStep, PassedFd};
 use std::{
     collections::BTreeMap,
     ffi::{CString, OsStr},
@@ -319,8 +320,7 @@ impl WindowsJail<Sealed> {
         self.spawn_with(command, stdio, &[], &[])
     }
 
-    /// Spawn with launch steps and handles through ABI 2. A step is
-    /// `(kind, target, value, hard)` of `visjail_launch_op`. A handle pair is
+    /// Spawn with launch steps and handles through ABI 2. A handle pair is
     /// a gateway handle and the handle value the child must see; the provider
     /// refuses a value it cannot give. The handles stay open through the call.
     /// Without steps or handles this is [`Self::spawn`] and also works on ABI 1.
@@ -328,7 +328,7 @@ impl WindowsJail<Sealed> {
         &mut self,
         command: &Command,
         stdio: WindowsStdio,
-        steps: &[(i32, i32, i64, i64)],
+        steps: &[LaunchStep],
         handles: &[(BorrowedHandle<'_>, i32)],
     ) -> io::Result<WindowsProcess> {
         self.inner.require_open()?;
@@ -340,7 +340,7 @@ impl WindowsJail<Sealed> {
                 "The Windows jail provider is ABI 1; launch_ops and pass_fds need ABI 2.",
             ));
         } else {
-            Some(launch_arrays(steps, handles)?)
+            Some((steps, passed(handles)?))
         };
         let program = Path::new(command.get_program());
         if !program.is_absolute() {
@@ -368,7 +368,7 @@ impl WindowsJail<Sealed> {
     fn spawn_native(
         &self,
         request: &SpawnRequest,
-        launch: Option<&(Vec<ffi::LaunchOp>, Vec<ffi::PassFd>)>,
+        launch: Option<&(&[LaunchStep], Vec<PassedFd>)>,
     ) -> io::Result<[i32; 4]> {
         let args_len = i32::try_from(request.args.len()).map_err(io::Error::other)?;
         let env_len = i32::try_from(request.env.len()).map_err(io::Error::other)?;
@@ -623,32 +623,19 @@ struct SpawnRequest {
     columns: i32,
 }
 
-/// Launch steps and handle maps in the `visjail.h` layouts.
-fn launch_arrays(
-    steps: &[(i32, i32, i64, i64)],
-    handles: &[(BorrowedHandle<'_>, i32)],
-) -> io::Result<(Vec<ffi::LaunchOp>, Vec<ffi::PassFd>)> {
-    let ops = steps
-        .iter()
-        .map(|&(kind, target, value, hard)| ffi::LaunchOp {
-            kind,
-            target,
-            value,
-            hard,
-        })
-        .collect();
-    let fds = handles
+/// Handle pairs in the `visjail.h` layout.
+fn passed(handles: &[(BorrowedHandle<'_>, i32)]) -> io::Result<Vec<PassedFd>> {
+    handles
         .iter()
         .map(|(source, target)| {
             let source = i32::try_from(source.as_raw_handle() as isize)
                 .map_err(|_| invalid("A passed handle value does not fit the jail ABI"))?;
-            Ok(ffi::PassFd {
+            Ok(PassedFd {
                 source,
                 target: *target,
             })
         })
-        .collect::<io::Result<Vec<_>>>()?;
-    Ok((ops, fds))
+        .collect()
 }
 
 /// The provider's stdio mode, rows and columns for `stdio`.

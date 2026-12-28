@@ -1,5 +1,6 @@
 //! Load the pinned jail C ABI from a verified staged resource.
 
+use super::launch::{LaunchStep, PassedFd};
 use crate::native::blocked_env;
 use serde::Deserialize;
 use std::{
@@ -61,8 +62,8 @@ pub(super) struct LaunchPolicy {
     pub prefix: Vec<std::ffi::OsString>,
     pub proxy_port: u16,
     pub inbound_port: u16,
-    pub ops: Vec<RawOp>,
-    pub fds: Vec<RawFd>,
+    pub ops: Vec<LaunchStep>,
+    pub fds: Vec<PassedFd>,
     #[cfg(target_os = "linux")]
     pub(super) mode: LaunchMode,
 }
@@ -74,24 +75,6 @@ pub(super) enum LaunchMode {
     Namespace,
     Principal,
     Leaf,
-}
-
-/// `visjail_launch_op` from ABI 2.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) struct RawOp {
-    kind: c_int,
-    target: c_int,
-    value: i64,
-    hard: i64,
-}
-
-/// `visjail_fd` from ABI 2.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) struct RawFd {
-    source_fd: c_int,
-    target_fd: c_int,
 }
 
 impl LaunchPolicy {
@@ -118,20 +101,15 @@ impl LaunchPolicy {
                     LaunchOp::ResetSignal(signal) => (4, signal, 0, 0),
                     LaunchOp::Nice(step) => (5, 0, i64::from(step), 0),
                 };
-                Ok(RawOp {
-                    kind,
-                    target,
-                    value,
-                    hard,
-                })
+                Ok(LaunchStep::new(kind, target, value, hard))
             })
             .collect::<io::Result<_>>()?;
         self.fds = profile
             .pass_fds
             .iter()
-            .map(|fd| RawFd {
-                source_fd: fd.source,
-                target_fd: fd.target,
+            .map(|fd| PassedFd {
+                source: fd.source,
+                target: fd.target,
             })
             .collect();
         Ok(self)
@@ -147,9 +125,9 @@ impl LaunchPolicy {
         {
             return Err(invalid("Background programs require a dedicated namespace"));
         }
-        self.fds.push(RawFd {
-            source_fd: writer,
-            target_fd: 3,
+        self.fds.push(PassedFd {
+            source: writer,
+            target: 3,
         });
         self.mode = LaunchMode::Principal;
         Ok(())
@@ -194,9 +172,9 @@ type SpawnV2 = unsafe extern "C" fn(
     c_int,
     c_int,
     c_int,
-    *const RawOp,
+    *const LaunchStep,
     c_int,
-    *const RawFd,
+    *const PassedFd,
     c_int,
     *mut c_int,
     *mut c_char,
@@ -947,43 +925,18 @@ mod tests {
         assert_eq!(
             launch.ops,
             [
-                RawOp {
-                    kind: 1,
-                    target: 0,
-                    value: 0,
-                    hard: 0
-                },
-                RawOp {
-                    kind: 2,
-                    target: 0,
-                    value: 0o077,
-                    hard: 0
-                },
-                RawOp {
-                    kind: 3,
-                    target: 4,
-                    value: 0,
-                    hard: 10
-                },
-                RawOp {
-                    kind: 4,
-                    target: 13,
-                    value: 0,
-                    hard: 0
-                },
-                RawOp {
-                    kind: 5,
-                    target: 0,
-                    value: 5,
-                    hard: 0
-                },
+                LaunchStep::new(1, 0, 0, 0),
+                LaunchStep::new(2, 0, 0o077, 0),
+                LaunchStep::new(3, 4, 0, 10),
+                LaunchStep::new(4, 13, 0, 0),
+                LaunchStep::new(5, 0, 5, 0),
             ]
         );
         assert_eq!(
             launch.fds,
-            [RawFd {
-                source_fd: 9,
-                target_fd: 3
+            [PassedFd {
+                source: 9,
+                target: 3
             }]
         );
         let many = Profile {

@@ -1,5 +1,6 @@
 //! The Windows exports of the pinned visjail.h, ABI 1 or 2.
 
+use crate::jail::launch::{LaunchStep, PassedFd};
 use serde::Deserialize;
 use std::{
     ffi::{CStr, c_char, c_int, c_void},
@@ -142,24 +143,6 @@ type Spawn = unsafe extern "C" fn(
     c_int,
 ) -> c_int;
 
-/// `visjail_launch_op` from the pinned visjail.h.
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub(super) struct LaunchOp {
-    pub kind: c_int,
-    pub target: c_int,
-    pub value: i64,
-    pub hard: i64,
-}
-
-/// `visjail_fd` from the pinned visjail.h. On Windows both are handle values.
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub(super) struct PassFd {
-    pub source: c_int,
-    pub target: c_int,
-}
-
 type SpawnV2 = unsafe extern "C" fn(
     *const c_char,
     c_int,
@@ -172,9 +155,9 @@ type SpawnV2 = unsafe extern "C" fn(
     c_int,
     c_int,
     c_int,
-    *const LaunchOp,
+    *const LaunchStep,
     c_int,
-    *const PassFd,
+    *const PassedFd,
     c_int,
     *mut c_int,
     ErrorBuffer,
