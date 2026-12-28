@@ -81,6 +81,8 @@ describe('authentication error recovery', () => {
     // User request: a much smaller card in caption type, over the full width.
     expect(card).toHaveClass('type-caption');
     expect(card).not.toHaveClass('w-fit');
+    // User request: no warning icon.
+    expect(card.querySelector('svg')).toBeNull();
     fireEvent.click(view.getByRole('button', { name: 'Sign in' }));
     expect(manage).toHaveBeenCalledExactlyOnceWith('anthropic-coding-plan');
     view.rerender(

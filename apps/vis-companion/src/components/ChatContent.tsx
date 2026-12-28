@@ -3279,61 +3279,55 @@ export function ErrorBlockCard({ block }: { block: ErrorBlock }) {
     <section
       role="alert"
       aria-labelledby={headingId}
-      className="my-(--layout-md) flex items-start gap-(--layout-compact) border-l border-warn-edge bg-warn-surface px-(--layout-sm) py-(--layout-xs) face-app type-caption text-answer-foreground"
+      className="my-(--layout-md) border-l border-warn-edge bg-warn-surface px-(--layout-sm) py-(--layout-xs) face-app type-caption text-answer-foreground"
     >
-      <span aria-hidden="true" className="flex h-[1lh] shrink-0 items-center text-err">
-        <AlertIcon className={iconSize.mark} />
-      </span>
-      {/* One column: each part starts under the title. */}
-      <div className="min-w-0 flex-1">
-        <h3 id={headingId} className="emphasis-heading text-err">
-          {title}
-        </h3>
-        {explanation && (
-          <p className="break-words">{explanation}</p>
-        )}
+      <h3 id={headingId} className="emphasis-heading text-err">
+        {title}
+      </h3>
+      {explanation && (
+        <p className="break-words">{explanation}</p>
+      )}
 
-        {nextStep && (
-          <p className="break-words emphasis-label">{nextStep}</p>
-        )}
+      {nextStep && (
+        <p className="break-words emphasis-label">{nextStep}</p>
+      )}
 
-        {block.kind === 'auth' && manageProviders && (
-          <div className="my-(--layout-xs)">
-            <Button variant="default" size="sm" onClick={() => manageProviders(provider)}>
-              Sign in
-            </Button>
-          </div>
-        )}
+      {block.kind === 'auth' && manageProviders && (
+        <div className="my-(--layout-xs)">
+          <Button variant="default" size="sm" onClick={() => manageProviders(provider)}>
+            Sign in
+          </Button>
+        </div>
+      )}
 
-        {facts.length > 0 && (
-          <dl className="flex flex-wrap gap-x-(--layout-md)">
-            {facts.map(({ label, value, isError }) => (
-              <div key={label} className="min-w-0">
-                <dt className="inline emphasis-heading">{label}:</dt>{' '}
-                <dd className={`inline break-words ${isError ? 'text-err' : ''}`}>{value}</dd>
-              </div>
+      {facts.length > 0 && (
+        <dl className="flex flex-wrap gap-x-(--layout-md)">
+          {facts.map(({ label, value, isError }) => (
+            <div key={label} className="min-w-0">
+              <dt className="inline emphasis-heading">{label}:</dt>{' '}
+              <dd className={`inline break-words ${isError ? 'text-err' : ''}`}>{value}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+
+      {attempts.length > 0 && (
+        <div className="mt-(--layout-xs)">
+          <p className="emphasis-heading">Providers tried:</p>
+          <ul className="grid">
+            {attempts.map((attempt, index) => (
+              <li key={`${index}-${attempt}`} className="break-words">{attempt}</li>
             ))}
-          </dl>
-        )}
+          </ul>
+        </div>
+      )}
 
-        {attempts.length > 0 && (
-          <div className="mt-(--layout-xs)">
-            <p className="emphasis-heading">Providers tried:</p>
-            <ul className="grid">
-              {attempts.map((attempt, index) => (
-                <li key={`${index}-${attempt}`} className="break-words">{attempt}</li>
-              ))}
-            </ul>
-          </div>
-        )}
-
-        {body && (
-          <div className="mt-(--layout-xs)">
-            <p className="emphasis-heading">Provider response:</p>
-            <pre className="max-h-40 overflow-y-auto whitespace-pre-wrap break-words">{body}</pre>
-          </div>
-        )}
-      </div>
+      {body && (
+        <div className="mt-(--layout-xs)">
+          <p className="emphasis-heading">Provider response:</p>
+          <pre className="max-h-40 overflow-y-auto whitespace-pre-wrap break-words">{body}</pre>
+        </div>
+      )}
     </section>
   );
 }
