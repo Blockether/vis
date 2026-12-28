@@ -111,5 +111,9 @@ it('gives the icon controls of every bar one size and one gap', () => {
     expect(buttonVariants({ variant }), variant).toContain('size-(--vis-icon-action)');
   }
   expect(buttonVariants({ variant: 'ghost', size: 'icon' })).toContain('[&_svg]:size-(--vis-icon-action)');
-  expect(readFileSync('src/layout.css', 'utf8')).toContain('--layout-icon-gap: var(--vis-action-gap);');
+  const css = readFileSync('src/layout.css', 'utf8');
+  expect(css).toContain('--layout-icon-gap: var(--vis-action-gap);');
+  // User report: the left icons of the preview bar stood further apart than the right ones.
+  const ownGap = css.split('@utility ').slice(1).filter((rule) => rule.includes('--layout-icon-gap:')).map((rule) => rule.split(' ')[0]);
+  expect(ownGap).toEqual(['crop-tools']);
 });
