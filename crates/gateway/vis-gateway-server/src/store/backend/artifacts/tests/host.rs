@@ -486,10 +486,8 @@ async fn direct_project_grants_do_not_share_same_root_histories() {
                 std::fs::write(nested.join(".note"), b"").unwrap();
                 let extra = root.join(".hidden/extra");
                 std::fs::hard_link(&file, &extra).unwrap();
-                assert!(matches!(
-                    requests.file_suggestions(clients.client(0), id, &read, "NtE"),
-                    Err(vis_store::Error::Closed)
-                ));
+                assert_eq!(suggest(&mut requests, "NtE"), ["nested/note"]);
+                assert_eq!(suggest(&mut requests, "pha"), ["alpha.txt"]);
                 std::fs::remove_file(&extra).unwrap();
                 let excluded = root.join(
                     r"skip

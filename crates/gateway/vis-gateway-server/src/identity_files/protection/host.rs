@@ -191,6 +191,7 @@ impl<V: Vault, F: Fn(&str) -> Result<V, StoreError>> crate::client_proof::site::
             crate::client_proof::authority::picker::Access {
                 approval,
                 protected: vec![self.root.clone(), self.home.clone()],
+                reserved: crate::host::runtime::member::picker_roots(),
             },
             lock,
         ))

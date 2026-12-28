@@ -311,6 +311,11 @@ impl<R: Approved> Authority<R> {
         operation(&self.lock()?.registry)
     }
 
+    #[cfg(test)]
+    pub(crate) fn test_registry(&self, operation: impl FnOnce(&mut R)) {
+        operation(&mut self.lock().unwrap().registry);
+    }
+
     /// One operation of the live owner, under the lock of every login change.
     pub(crate) fn administer<T>(
         &self,

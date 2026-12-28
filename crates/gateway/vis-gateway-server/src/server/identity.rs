@@ -70,6 +70,12 @@ pub(super) fn prepare(
     if let Some(root) = PORTAL.lock().as_ref().and_then(|p| p.identity_root()) {
         places.push(root.canonicalize()?);
     }
+    if let Some(temp) = crate::runtime_dir::prepare()? {
+        let runtime = temp
+            .parent()
+            .ok_or_else(|| io::Error::other("Missing private runtime directory"))?;
+        places.push(runtime.to_owned());
+    }
     places.sort();
     places.dedup();
     PROTECTED.set(places);
@@ -317,6 +323,11 @@ impl Login {
                         .await
                 })
             }))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_access(&self) -> Option<Access> {
+        self.access()
     }
 
     fn access(&self) -> Option<crate::client_proof::authority::picker::Access> {
@@ -574,6 +585,53 @@ pub(crate) async fn probe(
         parts.headers,
         body.to_bytes().to_vec(),
     )
+}
+
+/// Send a picker request through the regular HTTP listener, not the identity probe.
+#[cfg(test)]
+pub(crate) async fn probe_picker(
+    gateway: std::sync::Arc<vis_gateway_core::Gateway>,
+    request: HttpRequest<http_body_util::Full<hyper::body::Bytes>>,
+) -> (u16, Vec<u8>) {
+    use hyper_util::rt::TokioIo;
+    use tokio::{
+        net::{TcpListener, TcpStream},
+        sync::watch,
+    };
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let client = TcpStream::connect(listener.local_addr().unwrap())
+        .await
+        .unwrap();
+    let (socket, peer) = listener.accept().await.unwrap();
+    let (requested, stop) = watch::channel(false);
+    let server = tokio::spawn(super::connection(
+        socket,
+        peer,
+        gateway,
+        None,
+        stop,
+        requested.clone(),
+        Default::default(),
+        true,
+    ));
+    let (mut client, connection) = hyper::client::conn::http1::handshake(TokioIo::new(client))
+        .await
+        .unwrap();
+    let driver = tokio::spawn(connection);
+    let response = client.send_request(request).await.unwrap();
+    let status = response.status().as_u16();
+    let bytes = response
+        .into_body()
+        .collect()
+        .await
+        .unwrap()
+        .to_bytes()
+        .to_vec();
+    drop(client);
+    driver.await.unwrap().unwrap();
+    server.await.unwrap();
+    (status, bytes)
 }
 
 #[cfg(test)]

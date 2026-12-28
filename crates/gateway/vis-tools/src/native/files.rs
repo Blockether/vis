@@ -895,14 +895,40 @@ pub enum DirectoryCandidate {
     MultipleLinks(String),
 }
 
-/// Count every raw entry against the caller's shared scan budget.
-/// Callers must still check confinement and authorization before disclosing names.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+impl DirectoryCandidate {
+    /// Stream possible directories, retaining only selections made by the caller.
+    /// The caller must verify that each selection is a permitted directory.
+    pub fn select_directories<T>(
+        root: &File,
+        limit: usize,
+        mut select: impl FnMut(&str) -> Option<T>,
+    ) -> io::Result<Vec<T>> {
+        let mut selected = Vec::new();
+        for entry in candidate_stream(root)? {
+            let entry = entry?;
+            if !matches!(entry.file_type(), FileType::Directory | FileType::Unknown) {
+                continue;
+            }
+            let Ok(name) = entry.file_name().to_str() else {
+                continue;
+            };
+            if name.starts_with('.') {
+                continue;
+            }
+            if let Some(value) = select(name) {
+                if selected.len() == limit {
+                    return Err(io::ErrorKind::InvalidData.into());
+                }
+                selected.push(value);
+            }
+        }
+        Ok(selected)
+    }
+}
+
 #[cfg(unix)]
-pub fn directory_candidates(
-    root: &File,
-    remaining: &mut usize,
-) -> io::Result<Vec<DirectoryCandidate>> {
-    let mut names = Vec::new();
+fn candidate_stream(root: &File) -> io::Result<Dir> {
     // Dir::read_from copies O_PATH on Linux. Get a readable stream for this
     // exact directory without resolving its name again.
     let stream = fs::openat(
@@ -911,7 +937,18 @@ pub fn directory_candidates(
         OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
         Mode::empty(),
     )?;
-    for entry in Dir::new(stream)? {
+    Ok(Dir::new(stream)?)
+}
+
+/// Count every raw entry against the caller's shared scan budget.
+/// Callers must still check confinement and authorization before disclosing names.
+#[cfg(unix)]
+pub fn directory_candidates(
+    root: &File,
+    remaining: &mut usize,
+) -> io::Result<Vec<DirectoryCandidate>> {
+    let mut names = Vec::new();
+    for entry in candidate_stream(root)? {
         *remaining = remaining.checked_sub(1).ok_or(io::ErrorKind::InvalidData)?;
         let entry = entry?;
         let name = entry.file_name();

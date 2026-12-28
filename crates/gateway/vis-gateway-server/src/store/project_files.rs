@@ -643,14 +643,8 @@ fn scan_names(root: &File, query: &NameQuery, hold: bool) -> Result<Scan> {
                 }
                 DirectoryCandidate::Directory(name) => (name, true),
                 DirectoryCandidate::Regular(name) => (name, false),
-                // A link outside this tree can disappear without changing any
-                // scanned directory. Do not prepare suggestions from that set.
-                DirectoryCandidate::MultipleLinks(name) => {
-                    if matches!(query, NameQuery::Suggest(_)) && visible_component(&name) {
-                        return Err(Error::Closed);
-                    }
-                    continue;
-                }
+                // An unreadable entry is absent for both search and completion.
+                DirectoryCandidate::MultipleLinks(_) => continue,
             };
             if !visible_component(&name) {
                 continue;

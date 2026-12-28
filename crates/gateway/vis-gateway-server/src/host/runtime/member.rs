@@ -36,6 +36,20 @@ pub(crate) fn reserve(area: &Path) -> io::Result<()> {
     let missing = || io::Error::from(io::ErrorKind::InvalidInput);
     let parent = canonicalize(area.parent().ok_or_else(missing)?)?;
     let area = parent.join(area.file_name().ok_or_else(missing)?);
+    #[cfg(all(
+        feature = "identity-bootstrap",
+        any(target_os = "macos", target_os = "linux")
+    ))]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        // Never publish a reservation without a handle that survives a rename.
+        if let Err(error) = std::fs::DirBuilder::new().mode(0o700).create(&area)
+            && error.kind() != io::ErrorKind::AlreadyExists
+        {
+            return Err(error);
+        }
+        reservations::remember(&area, &area)?;
+    }
     let names = disk_names(&area);
     let mut areas = AREAS.lock();
     match areas.iter_mut().find(|known| known.path == area) {
@@ -44,6 +58,47 @@ pub(crate) fn reserve(area: &Path) -> io::Result<()> {
         None => areas.push(Reserved { path: area, names }),
     }
     Ok(())
+}
+
+// Keep the directory itself private across renames for the life of this gateway.
+#[cfg(all(
+    feature = "identity-bootstrap",
+    any(target_os = "macos", target_os = "linux")
+))]
+static PRIVATE_DIRS: Lock<BTreeMap<(u64, u64), std::fs::File>> = Lock::new(BTreeMap::new());
+
+#[cfg(all(
+    feature = "identity-bootstrap",
+    any(target_os = "macos", target_os = "linux")
+))]
+mod reservations;
+
+#[cfg(all(
+    feature = "identity-bootstrap",
+    any(target_os = "macos", target_os = "linux")
+))]
+pub(crate) fn outside_private(
+    chain: &[vis_gateway_core::DirectoryId],
+    attach: Option<&std::fs::File>,
+) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let mut dirs = PRIVATE_DIRS.lock();
+    dirs.retain(|_, dir| !dir.metadata().is_ok_and(|m| m.nlink() == 0));
+    !chain.iter().any(|id| {
+        u64::try_from(id.object).map_or(true, |ino| dirs.contains_key(&(id.filesystem, ino)))
+    }) && attach.is_none_or(|target| {
+        dirs.values()
+            .all(|dir| crate::store::project_admin::separate(dir, target).is_ok())
+    })
+}
+
+/// Host-owned workspace reservations, including paths vacated by a move.
+#[cfg(all(
+    feature = "identity-bootstrap",
+    any(target_os = "macos", target_os = "linux")
+))]
+pub(crate) fn picker_roots() -> Vec<PathBuf> {
+    AREAS.lock().iter().map(|area| area.path.clone()).collect()
 }
 
 /// The one owner of each member project. A session of another owner gets nothing there.
@@ -180,6 +235,20 @@ pub(crate) fn bind(root: &Path, owner: &str) -> io::Result<()> {
         .any(|(place, held)| held != owner && (place.starts_with(root) || root.starts_with(place)));
     if is_taken {
         return Err(not_real());
+    }
+    #[cfg(all(
+        feature = "identity-bootstrap",
+        any(target_os = "macos", target_os = "linux")
+    ))]
+    {
+        let area = AREAS
+            .lock()
+            .iter()
+            .find(|a| root.starts_with(&a.path))
+            .ok_or_else(not_real)?
+            .path
+            .clone();
+        reservations::remember(&area, root)?;
     }
     places.insert(root.to_owned(), owner.to_owned());
     Ok(())
@@ -392,6 +461,48 @@ pub(crate) fn check_test_backend() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(all(
+        feature = "identity-bootstrap",
+        any(target_os = "macos", target_os = "linux")
+    ))]
+    #[test]
+    fn cold_reservation_rejects_replaced_private_folders() {
+        const INPUT: &str = "VIS_TEST_COLD_AREA";
+        if let Some(path) = std::env::var_os(INPUT) {
+            assert_eq!(
+                reserve(Path::new(&path)).is_ok(),
+                std::env::var_os("VIS_TEST_UNCHANGED").is_some()
+            );
+            return;
+        }
+        let area = Area::new("cold-reservations");
+        let people = area.at("people");
+        reserve(&people).unwrap();
+        let files = area.at("people/bob/files");
+        bind(&files, "cold-workspace-owner").unwrap();
+        end("cold-workspace-owner");
+        let restart = |unchanged| {
+            let mut cmd = std::process::Command::new(std::env::current_exe().unwrap());
+            cmd.arg("cold_reservation_rejects_replaced_private_folders")
+                .env(INPUT, &people)
+                .env_remove("VIS_TEST_UNCHANGED");
+            if unchanged {
+                cmd.env("VIS_TEST_UNCHANGED", "1");
+            }
+            assert!(cmd.status().unwrap().success());
+        };
+        restart(true);
+        for path in [&files, &people] {
+            let moved = area.at("relocated");
+            fs::rename(path, &moved).unwrap();
+            fs::create_dir(path).unwrap();
+            restart(false);
+            fs::remove_dir(path).unwrap();
+            fs::rename(&moved, path).unwrap();
+        }
+        restart(true);
+    }
 
     #[test]
     fn a_runtime_around_the_state_starts_no_member() {

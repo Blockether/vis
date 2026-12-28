@@ -62,6 +62,7 @@ type Shares = Arc<Lock<HashMap<(IdentityId, String), Share>>>;
 
 /// A fresh approval cannot release bytes prepared under a previous one.
 pub(crate) struct FilePermit {
+    caller: Caller,
     shares: Shares,
     key: (IdentityId, String),
     approval: Arc<u64>,
@@ -69,6 +70,19 @@ pub(crate) struct FilePermit {
 
 impl FilePermit {
     pub(crate) fn deliver<T>(&self, value: T) -> Option<T> {
+        // The response can wait in HTTP after the last store check. A new login
+        // must not release a response prepared for an expired or revoked login.
+        let caller = &self.caller;
+        let parties = caller.people.parties(caller.target).ok()?;
+        caller
+            .authority
+            .interactive(&caller.credential, caller.target, &parties, |_| {
+                self.if_shared(value)
+            })
+            .ok()?
+    }
+
+    fn if_shared<T>(&self, value: T) -> Option<T> {
         crate::host::hand_over(|| {
             let shares = self.shares.lock();
             let active = shares.get(&self.key)?.files.as_ref()?;
@@ -552,11 +566,13 @@ impl Projects {
                 // Also when the request has ended, the next read waits for this one.
                 let _turn = turn;
                 let permit = FilePermit {
+                    caller,
                     shares,
                     key,
                     approval,
                 };
-                permit.deliver(()).ok_or(vis_store::Error::Closed)?;
+                permit.if_shared(()).ok_or(vis_store::Error::Closed)?;
+                let caller = &permit.caller;
                 let project = &permit.key.1;
                 // An archived project is closed, as it is for sessions.
                 let root = requests.shareable(project)?;
@@ -566,7 +582,7 @@ impl Projects {
                 let root = requests.shareable(project)?;
                 check(&folders, project, root.as_deref())?;
                 caller.check(&mut requests, project, &pin)?;
-                permit.deliver(()).ok_or(vis_store::Error::Closed)?;
+                permit.if_shared(()).ok_or(vis_store::Error::Closed)?;
                 Ok((reply, permit))
             })
             .await

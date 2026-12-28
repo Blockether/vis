@@ -319,6 +319,11 @@ impl Roster {
         rows
     }
 
+    #[cfg(test)]
+    pub(crate) fn test_role(&mut self, id: IdentityId, role: Role) {
+        self.people.get_mut(&id).unwrap().role = role;
+    }
+
     pub fn person(&self, id: IdentityId) -> Result<Person, Invalid> {
         self.people.get(&id).copied().ok_or(Invalid)
     }

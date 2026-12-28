@@ -428,15 +428,20 @@ fn text(bytes: Vec<u8>) -> String {
     String::from_utf8(bytes).unwrap()
 }
 
-/// Stop the portal, if any, and start it again from disk.
-fn restart(host: &Host) {
+/// Stop the portal, if any, and reopen its state from disk.
+fn reopened(
+    host: &Host,
+) -> Site<Installed<impl Fn(&str) -> Result<&'static Memory, StoreError> + use<>>> {
     crate::server::identity::close();
-    let items = host.vault.0.lock();
-    let items = items.iter().map(|(k, v)| (*k, v.clone())).collect();
-    let vault = Memory(vis_codec::lock::Lock::new(items));
-    let vault: &'static Memory = Box::leak(Box::new(vault));
+    let vault: &'static Memory = Box::leak(Box::new(Memory(vis_codec::lock::Lock::new(
+        host.vault.0.lock().clone(),
+    ))));
     let installed = Installed::new(&host.root, &host.home, move |_: &str| Ok(vault));
-    crate::server::identity::install(Box::new(Site::open(installed, &host.root).unwrap()));
+    Site::open(installed, &host.root).unwrap()
+}
+
+fn restart(host: &Host) {
+    crate::server::identity::install(Box::new(reopened(host)));
 }
 
 /// A gateway restart that must succeed.
@@ -840,8 +845,277 @@ async fn each_person_keeps_a_private_personal_after_restart() {
     }
 }
 
+// The private directory registry belongs to one gateway process, including moved roots.
+fn isolated_picker(name: &str) -> bool {
+    const CHILD: &str = "VIS_TEST_PRIVATE_PICKER";
+    if std::env::var(CHILD).as_deref() == Ok(name) {
+        return true;
+    }
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .env(CHILD, name)
+        .arg(name)
+        .output()
+        .unwrap();
+    let report = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && report.contains("1 passed"),
+        "{report} {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    false
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn host_folders_http_rechecks_roles_and_protects_external_workspaces() {
+    if !isolated_picker("host_folders_http_rechecks_roles_and_protects_external_workspaces") {
+        return;
+    }
+    use crate::server::{self, identity};
+    use http_body_util::Full;
+    use serde_json::json;
+    use std::{os::unix::fs::MetadataExt, sync::Arc, time::Instant};
+    use vis_gateway_core::{
+        Config, Request, membership::Role, ports::Readiness, services::FileCall,
+    };
+
+    let _turn = identity::alone().await;
+    let (host, secret, gateway) = remote("site-host-folders");
+    let (owner, device) = (Key::new(Kind::Human, 7), Key::new(Kind::Client, 40));
+    {
+        let mut site = Site::open(installed(&host), &host.root).unwrap();
+        claim(&mut site, gateway, &secret, (&owner, &device, &owner)).unwrap();
+    }
+    let mut options = crate::Options::new(&Default::default(), &Default::default()).unwrap();
+    options.home = host.home.clone();
+    let (store, opened, worker) =
+        crate::store::NativeStore::start(":memory:".into(), host.home.clone()).unwrap();
+    opened.await.unwrap().unwrap();
+    let (http, events, store) = server::build_gateway(
+        Config {
+            force_token: true,
+            ..Default::default()
+        },
+        &options,
+        store,
+        Arc::new(server::NativeClock(Instant::now())),
+        false,
+        None,
+    )
+    .await
+    .unwrap();
+    http.set_readiness(Readiness::Ready);
+    restart(&host);
+    let ticket = login(&device).await.unwrap();
+    let request = |path: &str, body: Option<serde_json::Value>| {
+        let mut req = hyper::Request::builder()
+            .method(if body.is_some() { "POST" } else { "GET" })
+            .uri(path)
+            .header("host", "gateway")
+            .header("x-vis-protocol", "26")
+            .header("authorization", &ticket);
+        if body.is_some() {
+            req = req.header("content-type", "application/json");
+        }
+        identity::probe_picker(
+            http.clone(),
+            req.body(Full::new(hyper::body::Bytes::from(
+                body.map(|b| b.to_string()).unwrap_or_default(),
+            )))
+            .unwrap(),
+        )
+    };
+    let list = |path: &Path| request(&format!("/v1/fs?path={}", path.display()), None);
+    let mkdir = |path: &Path| {
+        request(
+            "/v1/fs/actions/mkdir",
+            Some(json!({"path":path,"name":"made"})),
+        )
+    };
+    let (active_login, existing) = {
+        let mut headers = hyper::HeaderMap::new();
+        headers.insert("host", "gateway".parse().unwrap());
+        headers.insert("authorization", ticket.parse().unwrap());
+        let login = identity::Login::read(&headers).unwrap();
+        let pending = login.clone().restrict(Request::new("GET", "/v1/fs"));
+        (login, pending)
+    };
+    let work = host.dir.join("work");
+    let parent = work.join("projects");
+    let public = parent.join("public");
+    let private = parent.join("reserved");
+    let alias = parent.join("alternate");
+    let pending = work.join("future");
+    fs::create_dir_all(&pending).unwrap();
+    crate::host::runtime::member::reserve(&pending.join("workspace")).unwrap();
+    fs::create_dir_all(&public).unwrap();
+    fs::create_dir_all(private.join("files")).unwrap();
+    std::os::unix::fs::symlink(&private, &alias).unwrap();
+    crate::host::runtime::member::reserve(&private).unwrap();
+    let grant = host.root.join("host.json");
+    let original = fs::read(&grant).unwrap();
+    let write_grant = |bytes: &[u8]| {
+        let mut file = fs::OpenOptions::new().write(true).open(&grant).unwrap();
+        file.lock().unwrap();
+        file.set_len(0).unwrap();
+        std::io::Write::write_all(&mut file, bytes).unwrap();
+    };
+    let approve = |scope: &str, root: &Path| {
+        let mut data: serde_json::Value = serde_json::from_slice(&original).unwrap();
+        let meta = fs::metadata(root).unwrap();
+        data["folders"] = json!([{"gateway":hex(gateway.as_bytes()),"human":hex(owner.id.as_bytes()),"client":hex(device.id.as_bytes()),"scope":scope,"root":root,"device":meta.dev(),"inode":meta.ino()}]);
+        write_grant(&serde_json::to_vec(&data).unwrap());
+    };
+
+    assert_eq!(list(&public).await.0, 403, "no grant");
+    approve("scoped", &work);
+    assert_eq!(list(&public).await.0, 200);
+    restart(&host);
+    assert_eq!(list(&public).await.0, 200, "grant after restart");
+    write_grant(&original);
+    assert_eq!(list(&public).await.0, 403, "revoked live");
+    restart(&host);
+    assert_eq!(list(&public).await.0, 403, "still revoked after restart");
+    approve("full", &work);
+    let mut site = reopened(&host);
+    let authority = site.state().unwrap().authority.clone();
+    identity::install(Box::new(site));
+    assert_eq!(
+        list(&public).await.0,
+        200,
+        "exact grant on the verified owner"
+    );
+    for role in [Role::Admin, Role::Member, Role::Guest] {
+        authority.test_registry(|roster| roster.test_role(owner.id, role));
+        assert!(matches!(
+            active_login.entrant().await,
+            Some(crate::client_proof::portal::Entrant::Member(_))
+        ));
+        assert_eq!(
+            list(&public).await.0,
+            401,
+            "non-owner without a seat: {role:?}"
+        );
+        assert!(
+            existing
+                .pick_host_folder(FileCall::Browse { path: None })
+                .await
+                .is_err(),
+            "dispatch rechecks {role:?}"
+        );
+        assert!(
+            existing.check_host_folder(public.to_str()).await.is_err(),
+            "attach rechecks {role:?}"
+        );
+    }
+    authority.test_registry(|roster| roster.test_role(owner.id, Role::Owner));
+    assert_eq!(list(&public).await.0, 200);
+    for scope in ["scoped", "full"] {
+        approve(scope, &work);
+        let (status, body) = list(&parent).await;
+        assert_eq!(status, 200);
+        let listing: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(
+            listing["entries"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|row| row["name"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            ["public"],
+            "{scope} hides private names without an exclude"
+        );
+        for path in [&private, &private.join("files"), &alias] {
+            assert_eq!(list(path).await.0, 403, "{scope} {path:?}");
+        }
+        for path in [&parent, &private, &private.join("files"), &alias, &pending] {
+            assert_eq!(mkdir(path).await.0, 403, "{scope} {path:?}");
+            assert!(existing.check_host_folder(path.to_str()).await.is_err());
+            assert!(!path.join("made").exists());
+        }
+        existing.check_host_folder(public.to_str()).await.unwrap();
+        // This reservation preceded creation of the workspace's contents.
+        let future = pending.join("workspace");
+        fs::create_dir_all(future.join("files")).unwrap();
+        let relocated = public.join("relocated");
+        fs::rename(&future, &relocated).unwrap();
+        assert_eq!(list(&relocated).await.0, 403, "{scope} late workspace");
+        assert!(existing.check_host_folder(public.to_str()).await.is_err());
+        fs::rename(&relocated, &future).unwrap();
+        let moved = public.join("moved");
+        fs::rename(&private, &moved).unwrap();
+        assert_eq!(list(&moved).await.0, 403, "{scope} moved workspace");
+        assert_eq!(list(&moved.join("files")).await.0, 403);
+        assert!(existing.check_host_folder(public.to_str()).await.is_err());
+        assert!(existing.check_host_folder(moved.to_str()).await.is_err());
+        let staging = work.join("staging");
+        fs::rename(&moved, &staging).unwrap();
+        let access = active_login.test_access().unwrap();
+        let create = FileCall::CreateFolder {
+            path: public.display().to_string(),
+            name: "late".into(),
+        };
+        let result = access.pick(create, || {
+            fs::rename(&staging, &moved).unwrap();
+            Ok(())
+        });
+        assert!(
+            result.is_err() && !public.join("late").exists(),
+            "move before mkdir"
+        );
+        fs::rename(&moved, &private).unwrap();
+    }
+    let crowded = work.join("crowded");
+    fs::create_dir(&crowded).unwrap();
+    for i in 0..4094 {
+        fs::create_dir(crowded.join(format!("visible-{i}"))).unwrap();
+    }
+    let (status, body) = list(&crowded).await;
+    assert_eq!(status, 200, "listing at the old raw limit");
+    let names = |body: &[u8]| {
+        let listing: serde_json::Value = serde_json::from_slice(body).unwrap();
+        let mut names = listing["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["name"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>();
+        names.sort_unstable();
+        names
+    };
+    let before = names(&body);
+    assert_eq!(before.len(), 4094);
+    let hidden = crowded.join("reserved");
+    fs::rename(&private, &hidden).unwrap();
+    let (status, body) = list(&crowded).await;
+    assert_eq!(
+        status, 200,
+        "a private directory must not consume the visible limit"
+    );
+    assert_eq!(names(&body), before);
+    for name in ["visible-4094", "visible-4095"] {
+        fs::create_dir(crowded.join(name)).unwrap();
+    }
+    let (status, body) = list(&crowded).await;
+    assert_eq!(status, 200);
+    assert_eq!(names(&body).len(), 4096);
+    fs::create_dir(crowded.join("visible-4096")).unwrap();
+    assert_eq!(list(&crowded).await.0, 403, "visible limit still applies");
+    fs::rename(&hidden, &private).unwrap();
+    assert_eq!(mkdir(&public).await.0, 201);
+    approve("full", &private);
+    assert_eq!(list(&public).await.0, 403, "do not publish a private home");
+    identity::close();
+    drop(http);
+    drop(events);
+    drop(store);
+    worker.join().unwrap();
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn the_owner_adds_a_phone_that_never_holds_the_key_of_the_person() {
+    if !isolated_picker("the_owner_adds_a_phone_that_never_holds_the_key_of_the_person") {
+        return;
+    }
     let _turn = crate::server::identity::alone().await;
     use serde_json::json;
     let (host, secret, gateway) = remote("site-device");
@@ -1780,6 +2054,14 @@ async fn a_member_reads_only_a_shared_project_until_it_is_withdrawn() {
         );
     }
 
+    // A name outside the readable set cannot change an unrelated suggestion.
+    let suggest = || post(files[1].0, &bob_auth, files[1].1.clone());
+    let before = suggest().await.unwrap();
+    let alias = folder.join("unrelated.txt");
+    std::fs::hard_link(disk.join("outside.md"), &alias).unwrap();
+    assert_eq!(suggest().await, Some(before));
+    std::fs::remove_file(alias).unwrap();
+
     // The result is ready but the HTTP transport has not taken it yet.
     let download = || {
         hyper::Request::post("/v1/identity/projects/files/download")
@@ -1841,6 +2123,20 @@ async fn a_member_reads_only_a_shared_project_until_it_is_withdrawn() {
         .await
         .unwrap();
     assert!(delayed.await.is_empty());
+
+    let logged_out = crate::server::identity::prepared_body(download()).await;
+    post("logout", &bob_auth, json!({})).await.unwrap();
+    let member = login(&laptop).await.unwrap();
+    let bob_auth = [("authorization", member.as_str())];
+    assert!(
+        logged_out.await.is_empty(),
+        "a new login cannot release an old body"
+    );
+    assert!(
+        post(files[3].0, &bob_auth, files[3].1.clone())
+            .await
+            .is_some()
+    );
 
     // The record cannot be deleted: the owner sees an error, and access still ends.
     let records = || {
