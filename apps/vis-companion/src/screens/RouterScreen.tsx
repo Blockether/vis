@@ -6,14 +6,14 @@ import type { ProviderAccount, RouterProvider, ModelPref } from '../lib/wire.gen
 import { Alert } from '@/components/ui/alert';
 import { DialogContent, Dialog } from '@/components/ui/dialog';
 import { Popover, PopoverContent } from '@/components/ui/popover';
-import { ButtonBase } from '@/components/ui/button';
+import { Button, ButtonBase } from '@/components/ui/button';
 import { CollapsibleContent } from '@/components/ui/collapsible';
 import { SearchInput } from '@/components/ui/search-input';
 import { Item } from '@/components/ui/item';
 import { LevelSlider } from '@/components/ui/level-slider';
 import { Text } from '@/components/ui/text';
 import { cn } from '@/lib/utils';
-import { CheckIcon, FastIcon, ModalityIcon, PlusIcon, ReasoningIcon, VerbosityIcon } from '../components/icons';
+import { CheckIcon, CloseIcon, FastIcon, ModalityIcon, PlusIcon, ReasoningIcon, VerbosityIcon } from '../components/icons';
 import type { ChoiceControl } from '../components/ComposerResponseControls';
 import { Marked } from '../components/SearchResultRows';
 import { ProviderMark } from '../components/ProviderMark';
@@ -188,8 +188,12 @@ function usePicker({ client, sid, onClose, onPicked, onChoose, onManageProvider,
     onClose();
     onManageProvider(provider?.id);
   };
-  const choose = (provider: RouterProvider, model: string) =>
-    isBlocked(provider) ? manage(provider) : void pick(provider, model);
+  // A pick from the search also opens its provider, for when the search is cleared.
+  const choose = (provider: RouterProvider, model: string) => {
+    if (isBlocked(provider)) return manage(provider);
+    setExpanded(provider.id);
+    void pick(provider, model);
+  };
   const hasModels = canPick && rows.some((provider) => provider.models.length > 0);
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const matches = rows.flatMap((provider) =>
@@ -277,6 +281,12 @@ function AnchoredPicker({ picker, options }: { picker: PickerView; options: Prop
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           onKeyDown={onSearchKey}
+          actions={(
+            // A pick keeps the panel open, so it needs a way out that a finger can see.
+            <Button nativeClick variant="ghost" size="icon" aria-label="Close model picker" title="Close" onClick={onClose}>
+              <CloseIcon />
+            </Button>
+          )}
         />
         <div className="picker-body">
           <nav aria-label="Providers" className="picker-column">
@@ -561,7 +571,11 @@ function useModelSelection({ client, sid, pin, onChoose, onPicked, onClose }: Pi
   // The session's project decides the providers that only projects register (#410).
   const fleet = useProviderFleet(client, sid);
   const [pinned, setPref] = useState<ModelPref | null>(null);
-  const pref = onChoose ? null : pin === undefined ? pinned : pin;
+  // The pick on its way to the gateway. It shows at once, and the answer replaces it.
+  const [wanted, setWanted] = useState<ModelPref | null>(null);
+  const waiting = useRef<{ provider: string; model: string; account?: string } | null>(null);
+  const isSaving = useRef(false);
+  const pref = onChoose ? null : wanted ?? (pin === undefined ? pinned : pin);
   const [picking, setPicking] = useState<string | null>(null);
   const loadPref = useCallback(
     async (signal?: AbortSignal) => {
@@ -603,21 +617,33 @@ function useModelSelection({ client, sid, pin, onChoose, onPicked, onClose }: Pi
 
   // `account` only when the person picked one; the gateway router picks otherwise.
   // A refused pick shows its error; the picker never tries another account.
+  // A session pick keeps the picker open: the levels under the models belong to the same choice.
+  // Picks save one after the other and only the newest waits, so the session ends on the last one.
   async function pick(provider: RouterProvider, model: string, account?: string) {
     if (onChoose) return choose({ provider: provider.id, model }, `${provider.id}:${model}`);
     if (!sid) return;
-    setPicking(rowKey(provider.id, model, account));
+    waiting.current = { provider: provider.id, model, account };
+    setWanted(waiting.current);
+    if (isSaving.current) return;
+    isSaving.current = true;
+    while (waiting.current) {
+      const next = waiting.current;
+      waiting.current = null;
+      await save(sid, next);
+    }
+    isSaving.current = false;
+    setWanted(null);
+  }
+
+  async function save(session: string, { provider, model, account }: { provider: string; model: string; account?: string }) {
     try {
-      const next = await client.setSessionModel(sid, provider.id, model, account);
-      setPref(next);
-      if (next) {
-        if (onPicked) onPicked(next);
-      }
-      onClose();
+      const saved = await client.setSessionModel(session, provider, model, account);
+      fleet.setErr(null);
+      setPref(saved);
+      if (saved) onPicked?.(saved);
     } catch (e) {
       fleet.setErr((e as Error).message);
     }
-    setPicking(null);
   }
 
   return { fleet, pref, pick, picking };

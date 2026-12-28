@@ -269,6 +269,50 @@ describe('the model search crosses every signed-in provider', () => {
     );
   });
 
+  // Reported: a pick closed the picker, so the levels had to be set before the model.
+  it('stays open after a pick, marks it at once, and closes with its button', async () => {
+    const other = routerProvider({ id: 'zai', label: 'Z.ai', models: ['glm-6', 'glm-5'], is_default: true,
+      status: { is_authenticated: true, auth_state: 'verified' } });
+    cleanup();
+    const client = new GatewayClient({ id: 'stay', url: 'https://stay.example', token: 't' } as GatewayConn);
+    vi.spyOn(client, 'router').mockResolvedValue([other]);
+    const answers: (() => void)[] = [];
+    const set = vi.spyOn(client, 'setSessionModel').mockImplementation((_sid, provider, model) =>
+      new Promise((resolve) => { answers.push(() => resolve({ provider, model })); }));
+    const onClose = vi.fn();
+    const onPicked = vi.fn();
+    render(<ProviderRouterDialog client={client} sid="s1" pin={{ provider: 'zai', model: 'glm-6' }}
+      onClose={onClose} onPicked={onPicked} anchor={document.body} />);
+    const list = within(await screen.findByRole('list', { name: 'Z.ai models' }));
+    const chosen = () => list.getByRole('button', { pressed: true }).textContent;
+    fireEvent.click(list.getByTitle('glm-5'));
+    expect(chosen()).toContain('5');
+    // A second pick waits for the first, so the session ends on the last one.
+    fireEvent.click(list.getByTitle('glm-6'));
+    expect(chosen()).toContain('6');
+    expect(set).toHaveBeenCalledOnce();
+    answers[0]!();
+    await waitFor(() => expect(set).toHaveBeenCalledTimes(2));
+    answers[1]!();
+    await waitFor(() => expect(onPicked).toHaveBeenLastCalledWith({ provider: 'zai', model: 'glm-6' }));
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Close model picker' }));
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it('stays open and shows the error of a refused pick', async () => {
+    cleanup();
+    const client = new GatewayClient({ id: 'refuse', url: 'https://refuse.example', token: 't' } as GatewayConn);
+    vi.spyOn(client, 'router').mockResolvedValue([routerProvider({ id: 'zai', label: 'Z.ai', models: ['glm-6', 'glm-5'],
+      status: { is_authenticated: true, auth_state: 'verified' } })]);
+    vi.spyOn(client, 'setSessionModel').mockRejectedValue(new Error('No such model'));
+    render(<ProviderRouterDialog client={client} sid="s1" pin={{ provider: 'zai', model: 'glm-6' }} onClose={noop} anchor={document.body} />);
+    const list = within(await screen.findByRole('list', { name: 'Z.ai models' }));
+    fireEvent.click(list.getByTitle('glm-5'));
+    expect(await screen.findByText('No such model')).toBeTruthy();
+    expect(list.getByRole('button', { pressed: true })).toHaveTextContent('6');
+  });
+
   it('clears the query on Escape and keeps the picker open', () => {
     cleanup();
     const onClose = vi.fn();
@@ -404,7 +448,7 @@ describe('the picker pins a model on a chosen account', () => {
     fireEvent.click(screen.getByTitle('openai-codex@private/gpt-5'));
     expect(set).toHaveBeenCalledWith('s1', 'openai-codex', 'gpt-5', priv);
     fireEvent.click(screen.getByTitle('gpt-5'));
-    expect(set).toHaveBeenLastCalledWith('s1', 'openai-codex', 'gpt-5', undefined);
+    await waitFor(() => expect(set).toHaveBeenLastCalledWith('s1', 'openai-codex', 'gpt-5', undefined));
   });
 
   it('marks the pinned account and offers no Auto', async () => {
