@@ -2472,7 +2472,7 @@ function DeliveredMessage({
 const requestBand = 'min-w-0 rounded-none bleed-band py-(--layout-sm) text-you-message-foreground';
 const requestArticle = `${requestBand} bg-code mt-(--layout-lg)`;
 // One line high, also with the taller time button of a phone, so the text of each message begins at the same place.
-const requestHeader = 'mb-(--layout-hairline) flex h-[1lh] items-center justify-start gap-(--layout-gap) face-app type-turn-meta emphasis-strong text-code-syntax-number';
+const requestHeader = 'mb-(--layout-md) flex h-[1lh] items-center justify-start gap-(--layout-gap) face-app type-turn-meta emphasis-strong text-code-syntax-number';
 const requestText = `block break-words type-request ${PROSE}`;
 
 /**
@@ -3282,112 +3282,112 @@ export function ErrorBlockCard({ block }: { block: ErrorBlock }) {
     <section
       role="alert"
       aria-labelledby={headingId}
-      className="my-(--layout-md) border-l border-warn-edge bg-warn-surface text-answer-foreground"
+      className="my-(--layout-md) flex items-start gap-(--layout-control) border-l border-warn-edge bg-warn-surface p-(--layout-md) text-answer-foreground"
     >
-      <div className="flex items-start gap-(--layout-control) px-(--layout-md) py-(--layout-md)">
-        <span aria-hidden="true" className="mt-(--layout-hairline) shrink-0 text-err">
-          <AlertIcon />
-        </span>
-        <div className="min-w-0">
-          <h3 id={headingId} className="type-trace-copy emphasis-heading text-err">
-            {title}
-          </h3>
-          {explanation && (
-            <p className={`${PROSE} mt-(--layout-xs) type-trace-copy text-answer-foreground`}>{explanation}</p>
-          )}
-        </div>
+      <span aria-hidden="true" className="mt-(--layout-hairline) shrink-0 text-err">
+        <AlertIcon />
+      </span>
+      {/* One column: each part starts under the title. */}
+      <div className="min-w-0 flex-1">
+        <h3 id={headingId} className="type-trace-copy emphasis-heading text-err">
+          {title}
+        </h3>
+        {explanation && (
+          <p className={`${PROSE} mt-(--layout-xs) type-trace-copy text-answer-foreground`}>{explanation}</p>
+        )}
+
+        {nextStep && (
+          <p className={`${PROSE} mt-(--layout-xs) type-trace-copy emphasis-label text-answer-foreground`}>{nextStep}</p>
+        )}
+
+        {block.kind === 'auth' && manageProviders && (
+          <div className="mt-(--layout-control)">
+            <Button variant="default" size="sm" onClick={() => manageProviders(provider)}>
+              Sign in
+            </Button>
+          </div>
+        )}
+
+        {hasFacts && (
+          <dl className="flex flex-wrap gap-x-(--layout-xl) gap-y-(--layout-xs) mt-(--layout-control) face-app type-trace-caption">
+            {status && (
+              <div>
+                <dt className="inline text-dialog-hint">HTTP</dt>{' '}
+                <dd className="inline emphasis-heading text-err">{status}</dd>
+              </div>
+            )}
+            {provider && (
+              <div>
+                <dt className="inline text-dialog-hint">{providerLabel}</dt>{' '}
+                <dd className="inline">{provider}</dd>
+              </div>
+            )}
+            {requestId && (
+              <div className="min-w-0">
+                <dt className="inline text-dialog-hint">Request</dt>{' '}
+                <dd className="inline break-all">{requestId}</dd>
+              </div>
+            )}
+            {logId && (
+              <div className="min-w-0">
+                <dt className="inline text-dialog-hint">Log id</dt>{' '}
+                <dd className="inline break-all">{logId}</dd>
+              </div>
+            )}
+          </dl>
+        )}
+
+        {hasDiagnostics && (
+          <div className="mt-(--layout-xs)">
+            <CollapsibleTrigger
+              open={diagnosticsOpen}
+              variant="caption"
+              inlineChevron
+              className="px-0"
+              data-search-toggle
+              onClick={() => setDiagnosticsOpen((open) => !open)}
+            >
+              Diagnostics
+            </CollapsibleTrigger>
+            <CollapsibleContent open={diagnosticsOpen}>
+              <div className="space-y-(--layout-sm) pt-(--layout-xs) face-app type-trace-caption text-dialog-hint">
+                {code && (
+                  <p>
+                    Error code <span className="text-err">{code}</span>
+                  </p>
+                )}
+                {attempts.length > 0 && (
+                  <div>
+                    <p className="emphasis-heading casing-heading spacing-label">Providers tried</p>
+                    <ul className="mt-(--layout-xs) grid gap-(--layout-hairline)">
+                      {attempts.map((attempt, index) => (
+                        <li
+                          key={`${index}-${attempt}`}
+                          className="break-words text-answer-foreground"
+                        >
+                          {attempt}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                {body && (
+                  <div>
+                    <p className="emphasis-heading casing-heading spacing-label">Provider response</p>
+                    <pre className="mt-(--layout-xs) whitespace-pre-wrap break-words text-answer-foreground">
+                      {body}
+                    </pre>
+                  </div>
+                )}
+              </div>
+            </CollapsibleContent>
+          </div>
+        )}
       </div>
-
-      {nextStep && (
-        <div className="border-t border-edge px-(--layout-md) py-(--layout-control)">
-          <p className={`${PROSE} type-trace-copy emphasis-label text-answer-foreground`}>{nextStep}</p>
-        </div>
-      )}
-
-      {block.kind === 'auth' && manageProviders && (
-        <div className="px-(--layout-md) pb-(--layout-md)">
-          <Button variant="default" size="sm" onClick={() => manageProviders(provider)}>
-            Sign in
-          </Button>
-        </div>
-      )}
-
-      {hasFacts && (
-        <dl className="flex flex-wrap gap-x-(--layout-xl) gap-y-(--layout-xs) border-t border-edge px-(--layout-md) py-(--layout-sm) face-app type-trace-caption">
-          {status && (
-            <div>
-              <dt className="inline text-dialog-hint">HTTP</dt>{' '}
-              <dd className="inline emphasis-heading text-err">{status}</dd>
-            </div>
-          )}
-          {provider && (
-            <div>
-              <dt className="inline text-dialog-hint">{providerLabel}</dt>{' '}
-              <dd className="inline">{provider}</dd>
-            </div>
-          )}
-          {requestId && (
-            <div className="min-w-0">
-              <dt className="inline text-dialog-hint">Request</dt>{' '}
-              <dd className="inline break-all">{requestId}</dd>
-            </div>
-          )}
-          {logId && (
-            <div className="min-w-0">
-              <dt className="inline text-dialog-hint">Log id</dt>{' '}
-              <dd className="inline break-all">{logId}</dd>
-            </div>
-          )}
-        </dl>
-      )}
-
-      {hasDiagnostics && (
-        <div className="border-t border-edge px-(--layout-xs)">
-          <CollapsibleTrigger
-            open={diagnosticsOpen}
-            variant="caption"
-            data-search-toggle
-            onClick={() => setDiagnosticsOpen((open) => !open)}
-          >
-            Diagnostics
-          </CollapsibleTrigger>
-          <CollapsibleContent open={diagnosticsOpen}>
-            <div className="space-y-(--layout-sm) px-(--layout-sm) pb-(--layout-md) face-app type-trace-caption text-dialog-hint">
-              {code && (
-                <p>
-                  Error code <span className="text-err">{code}</span>
-                </p>
-              )}
-              {attempts.length > 0 && (
-                <div>
-                  <p className="emphasis-heading casing-heading spacing-label">Providers tried</p>
-                  <ul className="mt-(--layout-xs) grid gap-(--layout-hairline)">
-                    {attempts.map((attempt, index) => (
-                      <li
-                        key={`${index}-${attempt}`}
-                        className="break-words text-answer-foreground"
-                      >
-                        {attempt}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-              {body && (
-                <div>
-                  <p className="emphasis-heading casing-heading spacing-label">Provider response</p>
-                  <pre className="mt-(--layout-xs) whitespace-pre-wrap break-words text-answer-foreground">
-                    {body}
-                  </pre>
-                </div>
-              )}
-            </div>
-          </CollapsibleContent>
-        </div>
-      )}
     </section>
   );
 }
+
 function BlockResult({ block }: { block: ContentBlock }) {
   switch (block.type) {
     case 'tool': {
@@ -4691,7 +4691,7 @@ function AssistantHeading({ turn, startedAt, agentName = 'Vis', client, cancelle
   const compact = useMediaMatch(NARROW_SCREEN);
   return (
     <div
-      className={`mb-(--layout-hairline) ${turn.request_kind === 'council' ? 'max-sm:mb-0' : ''} flex min-h-6 sm:flex-wrap items-center justify-start gap-(--layout-gap) face-app type-turn-meta emphasis-strong ${cancelled ? 'text-dialog-hint' : 'text-vis-role'}`}
+      className={`mb-(--layout-md) ${turn.request_kind === 'council' ? 'max-sm:mb-0' : ''} flex min-h-6 sm:flex-wrap items-center justify-start gap-(--layout-gap) face-app type-turn-meta emphasis-strong ${cancelled ? 'text-dialog-hint' : 'text-vis-role'}`}
     >
       <span className="min-w-0 truncate">{agentName}</span>
       {turn.request_kind === 'council' && (

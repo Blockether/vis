@@ -67,6 +67,12 @@ describe('authentication error recovery', () => {
         <ErrorBlockCard block={block} />
       </ProviderSettingsContext.Provider>,
     );
+    // User report: the card was cut into strips, and their text started at three different places.
+    const card = view.getByRole('alert');
+    expect(card.querySelector('.border-t')).toBeNull();
+    const column = view.getByRole('heading').parentElement!;
+    expect(column).toContainElement(view.getByText('Provider'));
+    expect(column).toContainElement(view.getByRole('button', { name: 'Diagnostics' }));
     fireEvent.click(view.getByRole('button', { name: 'Sign in' }));
     expect(manage).toHaveBeenCalledExactlyOnceWith('anthropic-coding-plan');
     view.rerender(
@@ -150,9 +156,9 @@ it('puts copy in the request header and copy and fork icons under the answer', a
     // User request: the gap above a request equals the smaller gap above its reply.
     expect(request).toHaveClass('mt-(--layout-lg)');
     expect(request).not.toHaveClass('mouse:mt-(--layout-double-line)');
-    // Follow-up: the gap between a header and its text was still too big, also with a mouse.
-    expect(requestHeader).toHaveClass('h-[1lh]', 'mb-(--layout-hairline)');
-    expect(answerHeader).toHaveClass('min-h-6', 'mb-(--layout-hairline)');
+    // User request: text and an error card start at the same distance from the header, the larger one.
+    expect(requestHeader).toHaveClass('h-[1lh]', 'mb-(--layout-md)');
+    expect(answerHeader).toHaveClass('min-h-6', 'mb-(--layout-md)');
     expect(requestHeader).not.toHaveClass('mouse:min-h-7');
     expect(request.querySelector('[data-search-text]')).toHaveClass('type-request');
     expect(answer.querySelector('.bg-answer')).toHaveClass('type-answer');

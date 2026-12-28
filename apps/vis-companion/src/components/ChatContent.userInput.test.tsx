@@ -127,7 +127,7 @@ describe('a queued message delivered into the turn', () => {
       const sent = container.querySelector('[data-transcript-message]')!.firstElementChild!;
       const queued = bands(container)[0].firstElementChild!;
       expect(queued.className).toBe(sent.className);
-      expect(sent).toHaveClass('h-[1lh]', 'mb-(--layout-hairline)');
+      expect(sent).toHaveClass('h-[1lh]', 'mb-(--layout-md)');
       const copies = [sent, queued].map((header) => header.querySelector('[data-slot="copy-button"]')!);
       for (const copy of copies) expect(copy).toHaveClass('[&_svg]:size-(--vis-icon-mark)');
       await act(async () => { fireEvent.click(copies[1]); });
