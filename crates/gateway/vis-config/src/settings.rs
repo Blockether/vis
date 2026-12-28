@@ -558,44 +558,46 @@ impl ToggleRow {
         row
     }
 
-    fn revision_data(&self, scope: SettingScope, key: &[u8; 32]) -> Value {
+    fn revision_data(&self, scope: SettingScope, key: &[u8; 32]) -> HashedToggle<'_> {
         let s = &self.spec;
         let v = &self.resolved;
-        let digest = |v: &Value| {
-            if s.is_secret {
-                v.as_str().map_or_else(
-                    || v.clone(),
-                    |text| Value::from(vis_codec::etag::hmac_sha256_hex(key, &[text.as_bytes()])),
-                )
-            } else {
-                v.clone()
+        let digest = |value: &Value| match value.as_str() {
+            Some(text) if s.is_secret => {
+                vis_codec::etag::hmac_sha256_hex(key, &[text.as_bytes()]).into()
             }
+            _ => value.clone(),
         };
-        let mut row = json!({"id":s.id,"label":s.label,"type":s.kind,"scopes":s.scopes,"owner":s.owner,"inheritance":s.inheritance,"is_persist":true,"is_experimental":s.is_experimental,"is_settings":s.is_settings,"default":s.default,"scope":scope,"source":v.source,"is_override":v.own.is_some(),"value":digest(&v.value),"inherited_value":digest(&v.inherited),"inherited_source":v.inherited_source,"own_value":v.own.as_ref().map(digest)});
         let mut channels = s.channels.clone();
         if let Some(channels) = &mut channels {
             channels.sort();
         }
-        for (k, value) in [
-            ("description", s.description.as_ref().map(|v| json!(v))),
-            ("parent", s.parent.as_ref().map(|v| json!(v))),
-            ("group", s.group.as_ref().map(|v| json!(v))),
-            ("editor", s.editor.map(|v| json!(v))),
-            ("choices", s.choices.as_ref().map(|v| json!(v))),
-            (
-                "editor_options",
-                s.editor_options.as_ref().map(|v| json!(v)),
-            ),
-            ("channels", channels.map(|v| json!(v))),
-            ("is_secret", s.is_secret.then(|| json!(true))),
-        ] {
-            if let Some(value) = value
-                && let Some(row) = row.as_object_mut()
-            {
-                row.insert(k.into(), value);
-            }
+        HashedToggle {
+            id: &s.id,
+            label: &s.label,
+            kind: s.kind,
+            scopes: &s.scopes,
+            owner: &s.owner,
+            inheritance: s.inheritance,
+            is_persist: true,
+            is_experimental: s.is_experimental,
+            is_settings: s.is_settings,
+            default: &s.default,
+            scope,
+            source: v.source,
+            is_override: v.own.is_some(),
+            value: digest(&v.value),
+            inherited_value: digest(&v.inherited),
+            inherited_source: v.inherited_source,
+            own_value: v.own.as_ref().map(digest),
+            description: s.description.as_deref(),
+            parent: s.parent.as_deref(),
+            group: s.group.as_deref(),
+            editor: s.editor,
+            choices: s.choices.as_deref(),
+            editor_options: s.editor_options.as_ref(),
+            channels,
+            is_secret: s.is_secret,
         }
-        row
     }
 }
 
@@ -661,11 +663,55 @@ pub struct RevisionTarget<'a> {
     pub project_id: Option<&'a str>,
 }
 
+/// A toggle in the hash of a revision. The field order is a part of the hash.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is a field of the hash"
+)]
+#[derive(Serialize)]
+struct HashedToggle<'a> {
+    id: &'a str,
+    label: &'a str,
+    #[serde(rename = "type")]
+    kind: SettingType,
+    scopes: &'a [SettingScope],
+    owner: &'a str,
+    inheritance: SettingInheritance,
+    is_persist: bool,
+    is_experimental: bool,
+    is_settings: bool,
+    default: &'a Value,
+    scope: SettingScope,
+    source: SettingSource,
+    is_override: bool,
+    /// A secret text is a keyed digest here.
+    value: Value,
+    inherited_value: Value,
+    inherited_source: SettingSource,
+    own_value: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    description: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    parent: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    group: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    editor: Option<SettingEditor>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    choices: Option<&'a [String]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    editor_options: Option<&'a PresetsOptions>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    channels: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    is_secret: bool,
+}
+
 /// What the hash of a revision covers.
 #[derive(Serialize)]
 struct Hashed<'a> {
     target: RevisionTarget<'a>,
-    toggles: Vec<Value>,
+    toggles: Vec<HashedToggle<'a>>,
     access: Vec<Setting>,
     agent: Option<&'a str>,
     machine: Option<&'a str>,
@@ -820,6 +866,54 @@ pub fn machine_name(config: &Config) -> Setting {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_text_of_a_revision_keeps_its_bytes() {
+        let text = |spec: Value, own: Option<Value>| {
+            let spec = SettingSpec::extension(&spec, "fixture", false).unwrap();
+            let resolved = ResolvedValue {
+                value: own.clone().unwrap_or_else(|| spec.default.clone()),
+                source: SettingSource::Global,
+                own,
+                inherited: spec.default.clone(),
+                inherited_source: SettingSource::Default,
+            };
+            let row = ToggleRow { spec, resolved };
+            json!(row.revision_data(SettingScope::Session, &[7; 32])).to_string()
+        };
+        assert_eq!(
+            text(json!({"id":"a","label":"A","default":false}), None),
+            concat!(
+                r#"{"id":"a","label":"A","type":"boolean","scopes":["global"],"owner":"fixture","#,
+                r#""inheritance":"override","is_persist":true,"is_experimental":false,"#,
+                r#""is_settings":true,"default":false,"scope":"session","source":"global","#,
+                r#""is_override":false,"value":false,"inherited_value":false,"#,
+                r#""inherited_source":"default","own_value":null}"#
+            )
+        );
+        let secret = json!({"id":"b","label":"B","type":"string","default":"x","is_secret":true,
+            "description":"D","parent":"a","group":"g","editor":"presets",
+            "choices":["x","y"],"channels":["stable","beta"],"editor_options":
+            {"slots":[{"id":"finish","label":"Finish"}],"builtin":[]}});
+        assert_eq!(
+            text(secret, Some(json!("y"))),
+            concat!(
+                r#"{"id":"b","label":"B","type":"string","scopes":["global"],"owner":"fixture","#,
+                r#""inheritance":"override","is_persist":true,"is_experimental":false,"#,
+                r#""is_settings":true,"default":"x","scope":"session","source":"global","#,
+                r#""is_override":true,"value":"#,
+                r#""35af49c403c756bc8ba08a2b9e690844739b6043961bd14f3b5ffe811bafa603","#,
+                r#""inherited_value":"#,
+                r#""5b29e7ebdee0465c31c16b2fca787e1588ec74bd4c3e9f479103b2392c677d06","#,
+                r#""inherited_source":"default","own_value":"#,
+                r#""35af49c403c756bc8ba08a2b9e690844739b6043961bd14f3b5ffe811bafa603","#,
+                r#""description":"D","parent":"a","group":"g","editor":"presets","#,
+                r#""choices":["x","y"],"editor_options":{"slots":[{"id":"finish","#,
+                r#""label":"Finish"}],"builtin":[]},"channels":["beta","stable"],"#,
+                r#""is_secret":true}"#
+            )
+        );
+    }
 
     #[test]
     fn a_package_row_that_the_contract_refuses_is_no_setting() {
