@@ -170,6 +170,12 @@ fn forward_progress(owner: Option<&str>, tracks: impl FnOnce() -> bool) -> bool 
     crate::turns::has_access(owner) && tracks()
 }
 
+/// What a session without access still says: that a turn ended, without its content.
+fn bare_end(payload: &Payload) -> Option<Payload> {
+    let end = payload.turn_end()?;
+    Some(TurnEnded::new(end.turn_id.clone(), end.status).into())
+}
+
 impl NativeEvents {
     pub(crate) fn new(store: Arc<dyn EventStore>, clock: Arc<dyn Clock>) -> Self {
         let limits = Limits {
@@ -387,16 +393,16 @@ impl NativeEvents {
                 return Ok(None);
             }
             // The hub must retire the old turn even while the project is closed.
-            if !crate::host::project_work::accepts(sid, epoch)
-                || !owner
-                    .as_ref()
-                    .is_ok_and(|row| crate::turns::has_access(row.as_deref()))
-            {
-                let Some(end) = payload.turn_end() else {
-                    return Ok(None);
-                };
-                payload = TurnEnded::new(end.turn_id.clone(), end.status).into();
-            }
+            let has_access = |row: &Option<String>| crate::turns::has_access(row.as_deref());
+            let is_open = crate::host::project_work::accepts(sid, epoch);
+            let shown = if is_open && owner.as_ref().is_ok_and(has_access) {
+                Some(payload)
+            } else {
+                bare_end(&payload)
+            };
+            let Some(payload) = shown else {
+                return Ok(None);
+            };
             let progress = tracker.and_then(|_| vis_gateway_core::agents::progress(&payload));
             self.admit(sid, payload, is_kept, is_member)?;
             Ok(Some(progress))
@@ -442,25 +448,42 @@ impl NativeEvents {
 
     /// Publish the end of a session, then drop what the host keeps of it.
     async fn end_session(&self, sid: &str) {
-        let deleted = Arc::new(Payload::SessionDeleted(SessionDeleted {}));
         let lock = self.lock(sid);
         let _guard = lock.lock().await;
         if let Ok(owner) = self.member_row(sid).await {
-            crate::host::hand_over(|| {
-                if crate::turns::has_access(owner.as_deref()) {
-                    let _ = self.admit(sid, deleted.clone(), false, owner.is_some());
-                    if owner.is_none() {
-                        let now = self.clock.wall_ms();
-                        let _ = self.hub.publish_fleet(Some(sid), now, deleted);
-                    }
-                }
-            });
+            crate::host::hand_over(|| self.admit_deletion(sid, owner.as_deref()));
         }
         self.members.lock().remove(sid);
         self.hub.forget(sid);
         self.queues.lock().remove(sid);
         self.clear_running_turn(sid);
         self.clear_session_metrics(sid);
+    }
+
+    /// The caller holds the lock of the session and hands over in one step.
+    fn admit_deletion(&self, sid: &str, owner: Option<&str>) {
+        if !crate::turns::has_access(owner) {
+            return;
+        }
+        let deleted = Arc::new(Payload::SessionDeleted(SessionDeleted {}));
+        let _ = self.admit(sid, deleted.clone(), false, owner.is_some());
+        if owner.is_none() {
+            let now = self.clock.wall_ms();
+            let _ = self.hub.publish_fleet(Some(sid), now, deleted);
+        }
+    }
+
+    /// The caller holds the lock of the session and hands over in one step.
+    fn admit_end(
+        &self,
+        sid: &str,
+        end: TurnEnded,
+        owner: Option<&str>,
+    ) -> Result<(), SequenceError> {
+        if !crate::turns::has_access(owner) {
+            return Ok(());
+        }
+        self.admit(sid, Payload::from(end), true, owner.is_some())
     }
 
     /// The caller holds the lock of the session. The fleet stream and the phones
@@ -518,12 +541,7 @@ impl NativeEvents {
             let Ok(owner) = self.member_row(&sid).await else {
                 continue;
             };
-            let sent = crate::host::hand_over(|| {
-                if !crate::turns::has_access(owner.as_deref()) {
-                    return Ok(());
-                }
-                self.admit(&sid, Payload::from(end), true, owner.is_some())
-            });
+            let sent = crate::host::hand_over(|| self.admit_end(&sid, end, owner.as_deref()));
             if let Err(error) = sent {
                 glog!(session = sid; "Cannot publish the end of turn {tid}: {error:?}");
             }
@@ -595,22 +613,20 @@ impl Events for NativeEvents {
             let Ok(owner) = self.member_row(sid).await else {
                 return Ok(());
             };
+            let apply = || steps.lock().activity(new.position, new.index, new.activity);
             let change = crate::host::hand_over(|| {
-                if !crate::host::project_work::accepts(sid, epoch)
-                    || !crate::turns::has_access(owner.as_deref())
-                {
-                    return None;
-                }
-                steps.lock().activity(new.position, new.index, new.activity)
+                let accepts = crate::host::project_work::accepts(sid, epoch)
+                    && crate::turns::has_access(owner.as_deref());
+                accepts.then(apply).flatten()
             });
-            if let Some(change) = change {
-                self.publish_locked(order, sid, change.event, true, epoch, |_| true)
-                    .await
-                    .map_err(|_| {
-                        ApiError::new(500, "internal-error", "The event sequence is unavailable.")
-                    })?;
-            }
-            Ok(())
+            let Some(change) = change else {
+                return Ok(());
+            };
+            let failed =
+                || ApiError::new(500, "internal-error", "The event sequence is unavailable.");
+            self.publish_locked(order, sid, change.event, true, epoch, |_| true)
+                .await
+                .map_err(|_| failed())
         })
     }
 
