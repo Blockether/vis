@@ -21,8 +21,11 @@ use std::{
     borrow::Cow,
     collections::{BTreeMap, HashSet},
 };
-use vis_contract::foreign::{
-    count, flag, given, list, maybe, object, present, read, rows, text, values, view, word,
+use vis_contract::{
+    foreign::{
+        count, flag, given, list, maybe, object, present, read, rows, text, values, view, word,
+    },
+    open::fields_of,
 };
 
 type Object = Map<String, Value>;
@@ -329,15 +332,6 @@ fn section<'a>(body: &'a mut Object, key: &str) -> &'a mut Object {
     value.as_object_mut().expect("an object")
 }
 
-/// The fields of a typed part, for the open map of a request body. The options of the user
-/// can replace each of them.
-pub(crate) fn open(fields: impl Serialize) -> Object {
-    match serde_json::to_value(fields) {
-        Ok(Value::Object(fields)) => fields,
-        _ => Object::new(),
-    }
-}
-
 /// Set a field of a request body, when there is a value for it.
 fn optional(body: &mut Object, key: &str, value: Option<impl Into<Value>>) {
     if let Some(value) = value {
@@ -497,7 +491,7 @@ fn tools(request: &CanonicalRequest, body: &mut Object, style: ApiStyle, strip_a
             ToolRow::Plain(tool)
         }
     });
-    body.extend(open(ToolFields {
+    body.extend(fields_of(ToolFields {
         tools: tools.collect(),
         tool_choice: Choice::of(&request.tool_choice, style),
     }));
@@ -536,7 +530,7 @@ fn merge_extra(body: &mut Object, facts: &ProviderFacts, excluded: &[&str]) {
     clippy::expect_used,
     reason = "a body has only text keys and no failing serializer"
 )]
-pub(crate) fn json_bytes(body: &impl Serialize) -> Vec<u8> {
+pub fn json_bytes(body: &impl Serialize) -> Vec<u8> {
     serde_json::to_vec(body).expect("a JSON request body")
 }
 

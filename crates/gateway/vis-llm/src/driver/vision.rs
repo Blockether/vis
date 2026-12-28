@@ -1,10 +1,26 @@
 //! Describe images out of band without moving the conversation to the helper.
 use super::*;
+use serde::Serialize;
 use vis_codec::etag::sha256_hex;
 use vis_llm_providers::canonical::{Message, Role, Usage};
 
 const MAX_BYTES: usize = 16 * 1024;
 const UNAVAILABLE: &str = "[Image unavailable: no description. Do not infer its contents.]";
+
+/// The log of a description that failed.
+#[derive(Serialize)]
+struct Failed {
+    caption_failure: String,
+}
+
+/// The log of a description: the model that wrote it and its cost.
+#[derive(Serialize)]
+struct Caption<'a> {
+    caption_usage: Option<&'a Usage>,
+    caption_model: &'a str,
+    caption_provider: &'a str,
+    caption_cost_usd: Option<f64>,
+}
 
 #[derive(Default)]
 pub(super) struct Descriptions {
@@ -350,14 +366,14 @@ impl ModelDriver {
                 if let Some(parent) = parent
                     && self.0.observer.traffic_detail().is_some()
                 {
-                    let reason = match observed {
+                    let caption_failure = match observed {
                         Ok(Err(failure)) => format!("{:?}", failure.class.category),
                         _ => "timeout".to_owned(),
                     };
                     self.0.observer.traffic(
                         &parent.run,
                         parent.iteration,
-                        serde_json::json!({"caption_failure":reason}),
+                        serde_json::json!(Failed { caption_failure }),
                     );
                 }
                 continue;
@@ -377,9 +393,11 @@ impl ModelDriver {
                     .zip(reply.usage.as_ref())
                     .and_then(|(rates, usage)| crate::pricing::price(rates, usage))
                     .map(crate::pricing::Breakdown::total);
-                let stats = serde_json::json!({
-                    "caption_usage":reply.usage, "caption_model":pick.model,
-                    "caption_provider":pick.provider, "caption_cost_usd":cost
+                let stats = serde_json::json!(Caption {
+                    caption_usage: reply.usage.as_ref(),
+                    caption_model: &pick.model,
+                    caption_provider: &pick.provider,
+                    caption_cost_usd: cost,
                 });
                 self.0
                     .observer

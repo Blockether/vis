@@ -364,7 +364,7 @@ fn shape(request: &CanonicalRequest, facts: &ProviderFacts) -> Object {
         ("messages".to_owned(), Value::Array(content)),
     ]);
     let thinking = facts.anthropic_thinking.as_ref();
-    body.extend(open(Settings {
+    body.extend(fields_of(Settings {
         max_tokens: request.max_tokens.unwrap_or(DEFAULT_MAX_TOKENS),
         stream: stream_requested(request, facts).then_some(true),
         thinking: thinking.map(|thinking| match thinking {

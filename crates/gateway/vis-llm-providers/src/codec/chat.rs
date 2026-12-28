@@ -238,7 +238,7 @@ pub fn build_request_with_history(
     ]);
     let is_stream = stream_requested(request, facts);
     let has_new_limit = facts.completion_token_limit;
-    body.extend(open(Settings {
+    body.extend(fields_of(Settings {
         reasoning_effort: request.reasoning_effort.as_deref(),
         max_completion_tokens: request.max_tokens.filter(|_| has_new_limit),
         max_tokens: request.max_tokens.filter(|_| !has_new_limit),

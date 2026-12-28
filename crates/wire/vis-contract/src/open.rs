@@ -1,12 +1,20 @@
 //! JSON that the contract leaves open, and the readers of the generated unions.
 
-use serde::{Deserialize, Deserializer, de::DeserializeOwned};
+use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
 
 /// Any JSON. Only a place that the contract leaves open has this type.
 pub type Any = Value;
 /// An object whose keys the contract does not know.
 pub type Object = Map<String, Value>;
+
+/// The fields of a typed row, for a place that the contract leaves open.
+pub fn fields_of(row: impl Serialize) -> Object {
+    match serde_json::to_value(row) {
+        Ok(Value::Object(fields)) => fields,
+        _ => Object::new(),
+    }
+}
 
 /// A field that its variant must have.
 pub(crate) fn needed<T>(value: Option<T>, name: &str) -> Result<T, String> {

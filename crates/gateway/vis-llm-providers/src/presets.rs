@@ -1,13 +1,12 @@
 //! Preset data from the Vis picker and provider table.
-use crate::{
-    canonical::CacheTtl,
-    codec::{ProviderFacts, open},
-    ports::Headers,
-};
+use crate::{canonical::CacheTtl, codec::ProviderFacts, ports::Headers};
 use serde::Serialize;
 use serde_json::{Map, Value};
-use vis_contract::provider::{
-    Billing, PresetApiStyle, ProviderAuthKind, ProviderPreset, ProviderPresets, RouterAuthKind,
+use vis_contract::{
+    open::fields_of,
+    provider::{
+        Billing, PresetApiStyle, ProviderAuthKind, ProviderPreset, ProviderPresets, RouterAuthKind,
+    },
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -883,7 +882,7 @@ impl Preset {
             ..ProviderFacts::default()
         };
         if self.id == "lmstudio" {
-            facts.extra_body = open(Sampling {
+            facts.extra_body = fields_of(Sampling {
                 temperature: 0.6,
                 top_p: 0.95,
                 top_k: 20,

@@ -1,7 +1,8 @@
 //! Resolve reasoning controls after the router selects a model and API style.
-use crate::{catalog::Model, codec::open, presets::ApiStyle};
+use crate::{catalog::Model, presets::ApiStyle};
 use serde::Serialize;
 use serde_json::{Map, Value};
+use vis_contract::open::fields_of;
 
 const RUNGS: [&str; 7] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
 
@@ -178,7 +179,7 @@ pub fn controls(
     if model.reasoning != Some(true) {
         return Map::new();
     }
-    open(resolve(provider, style, model, level, effort, display))
+    fields_of(resolve(provider, style, model, level, effort, display))
 }
 
 fn resolve(

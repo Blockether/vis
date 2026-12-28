@@ -393,7 +393,7 @@ fn request_parts(
         ("input".to_owned(), Value::Array(input)),
     ]);
     let stream = codex || stream_requested(request, facts);
-    body.extend(open(Settings {
+    body.extend(fields_of(Settings {
         instructions: instructions.filter(|s| !s.trim().is_empty()),
         stream: stream.then_some(true),
         codex: codex.then_some(CODEX_DEFAULTS),
@@ -702,7 +702,7 @@ impl CodexSocketRequest {
             .and_then(|(cursor, start)| Some((cursor, self.input.get(start..)?)));
         let input = next.map_or(self.input.as_slice(), |(_, suffix)| suffix);
         let previous_response_id = next.map(|(cursor, _)| cursor.response_id.as_str());
-        body.extend(open(Create {
+        body.extend(fields_of(Create {
             stream: true,
             previous_response_id,
         }));

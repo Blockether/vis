@@ -3,8 +3,8 @@
 use super::Routes;
 use crate::Definition;
 use crate::transport::{Body, before};
-use serde::Deserialize;
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::borrow::Cow;
 use vis_codec::base64::{base64_decode, base64_encode};
 use vis_contract::{
@@ -16,7 +16,10 @@ use vis_gateway_core::{
     ports::{Audio, RemoteSpeech, SpeechEngine, SpeechWork},
     services::ApiFuture,
 };
-use vis_llm_providers::ports::{Headers, HttpRequest, Method};
+use vis_llm_providers::{
+    codec::json_bytes,
+    ports::{Headers, HttpRequest, Method},
+};
 
 const TIMEOUT_MS: u64 = 120_000;
 const MAX_AUDIO_BYTES: usize = 32 * 1024 * 1024;
@@ -129,6 +132,69 @@ fn wav_rate(wav: &[u8]) -> Option<u32> {
     Some(u32::from_le_bytes(wav.get(24..28)?.try_into().ok()?))
 }
 
+/// The body of a transcription at DashScope. The field order is the order on the wire.
+#[derive(Serialize)]
+struct Transcribe<'a> {
+    model: &'a str,
+    input: Dictation,
+    parameters: AudioFormat<'a>,
+}
+
+#[derive(Serialize)]
+struct Dictation {
+    messages: [Spoke; 1],
+}
+
+#[derive(Serialize)]
+struct Spoke {
+    role: &'static str,
+    content: [Clip; 1],
+}
+
+#[derive(Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum Clip {
+    InputAudio { input_audio: AudioData },
+}
+
+/// The recording as a data URL.
+#[derive(Serialize)]
+struct AudioData {
+    data: String,
+}
+
+#[derive(Serialize)]
+struct AudioFormat<'a> {
+    format: &'static str,
+    /// The API wants the rate as a text.
+    sample_rate: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    language_hints: Option<[&'a str; 1]>,
+}
+
+/// The body of a request for speech. The field order is the order on the wire.
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Synthesize<'a> {
+    DashScope {
+        model: &'a str,
+        input: Script<'a>,
+    },
+    OpenAi {
+        model: &'a str,
+        input: &'a str,
+        voice: &'static str,
+        response_format: &'static str,
+    },
+}
+
+#[derive(Serialize)]
+struct Script<'a> {
+    text: &'a str,
+    voice: &'static str,
+    format: &'static str,
+}
+
 fn transcribe_request(
     api: Api,
     model: &str,
@@ -167,23 +233,28 @@ fn transcribe_request(
             body: multipart(&[], wav),
         },
         Api::DashScope => {
-            let mut parameters = json!({"format": "wav",
-                "sample_rate": wav_rate(wav).unwrap_or(16_000).to_string()});
-            if let Some(language) = primary
-                && let Some(fields) = parameters.as_object_mut()
-            {
-                fields.insert("language_hints".into(), json!([language]));
-            }
-            let audio = format!("data:audio/wav;base64,{}", base64_encode(wav));
-            let body = json!({"model": model,
-                "input": {"messages": [{"role": "user", "content": [
-                    {"type": "input_audio", "input_audio": {"data": audio}}]}]},
-                "parameters": parameters});
+            let data = format!("data:audio/wav;base64,{}", base64_encode(wav));
+            let body = Transcribe {
+                model,
+                input: Dictation {
+                    messages: [Spoke {
+                        role: "user",
+                        content: [Clip::InputAudio {
+                            input_audio: AudioData { data },
+                        }],
+                    }],
+                },
+                parameters: AudioFormat {
+                    format: "wav",
+                    sample_rate: wav_rate(wav).unwrap_or(16_000).to_string(),
+                    language_hints: primary.map(|language| [language]),
+                },
+            };
             HttpRequest {
                 method: Method::Post,
                 url: format!("{base}/api/v1/services/aigc/multimodal-generation/generation"),
                 headers: with_type(headers, "application/json"),
-                body: body.to_string().into_bytes(),
+                body: json_bytes(&body),
             }
         }
     }
@@ -200,18 +271,30 @@ fn synthesize_request(
     let (url, body) = match api {
         Api::DashScope => (
             format!("{base}/api/v1/services/audio/tts/SpeechSynthesizer"),
-            json!({"model": model, "input": {"text": text, "voice": "longanlingxin", "format": "wav"}}),
+            Synthesize::DashScope {
+                model,
+                input: Script {
+                    text,
+                    voice: "longanlingxin",
+                    format: "wav",
+                },
+            },
         ),
         Api::OpenAi | Api::ChatGpt => (
             format!("{base}/audio/speech"),
-            json!({"model": model, "input": text, "voice": "alloy", "response_format": "wav"}),
+            Synthesize::OpenAi {
+                model,
+                input: text,
+                voice: "alloy",
+                response_format: "wav",
+            },
         ),
     };
     HttpRequest {
         method: Method::Post,
         url,
         headers: with_type(headers, "application/json"),
-        body: body.to_string().into_bytes(),
+        body: json_bytes(&body),
     }
 }
 
@@ -590,13 +673,12 @@ mod tests {
             "https://token-plan.ap-southeast-1.maas.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation"
         );
         assert_eq!(request.headers["content-type"], "application/json");
-        let body: Value = serde_json::from_slice(&request.body).unwrap();
-        assert_eq!(body["parameters"]["sample_rate"], "24000");
-        assert_eq!(body["parameters"]["language_hints"], json!(["de"]));
-        let data = body["input"]["messages"][0]["content"][0]["input_audio"]["data"]
-            .as_str()
-            .unwrap();
-        assert!(data.starts_with("data:audio/wav;base64,UklGR"));
+        let audio = base64_encode(&wav(24_000));
+        assert!(audio.starts_with("UklGR"));
+        let start = r#"{"model":"qwen-audio-3.0-asr-flash","input":{"messages":[{"role":"user","content":[{"type":"input_audio","input_audio":{"data":"data:audio/wav;base64,"#;
+        let end = r#""}}]}]},"parameters":{"format":"wav","sample_rate":"24000","language_hints":["de"]}}"#;
+        let body = String::from_utf8(request.body).unwrap();
+        assert_eq!(body, format!("{start}{audio}{end}"));
     }
 
     #[test]
@@ -609,9 +691,10 @@ mod tests {
             "Cześć",
         );
         assert_eq!(openai.url, "https://api.openai.com/v1/audio/speech");
-        let body: Value = serde_json::from_slice(&openai.body).unwrap();
-        assert_eq!(body["response_format"], "wav");
-        assert_eq!(body["input"], "Cześć");
+        assert_eq!(
+            String::from_utf8(openai.body).unwrap(),
+            r#"{"model":"gpt-4o-mini-tts","input":"Cześć","voice":"alloy","response_format":"wav"}"#
+        );
         let qwen = synthesize_request(
             Api::DashScope,
             "qwen-audio-3.0-tts-plus",
@@ -623,8 +706,10 @@ mod tests {
             qwen.url,
             "https://h/api/v1/services/audio/tts/SpeechSynthesizer"
         );
-        let body: Value = serde_json::from_slice(&qwen.body).unwrap();
-        assert_eq!(body["input"]["format"], "wav");
+        assert_eq!(
+            String::from_utf8(qwen.body).unwrap(),
+            r#"{"model":"qwen-audio-3.0-tts-plus","input":{"text":"Hi","voice":"longanlingxin","format":"wav"}}"#
+        );
     }
 
     #[test]

@@ -245,7 +245,7 @@ fn function_tools(request: &CanonicalRequest, body: &mut Object) {
         ToolChoice::Required => (CallMode::Any, None),
         ToolChoice::Named(name) => (CallMode::Any, Some([name.as_str()])),
     };
-    body.extend(open(ToolFields {
+    body.extend(fields_of(ToolFields {
         tools: [Functions {
             function_declarations: tools.collect(),
         }],
