@@ -215,18 +215,14 @@
          "summary": "",
          "content": [
           {
-           "type": "terminal",
+           "type": "shell",
            "command": [
             "cargo test -p queue"
            ],
-           "lines": [
+           "output": [
             {
-             "text": "test requeue_counts ... FAILED",
-             "stream": "stdout"
-            },
-            {
-             "text": "error: test failed, to rerun pass `-p queue --lib`",
-             "stream": "stdout"
+             "stream": "stdout",
+             "text": "test requeue_counts ... FAILED\nerror: test failed, to rerun pass `-p queue --lib`"
             }
            ],
            "exit": 101
@@ -663,14 +659,14 @@
          "summary": "",
          "content": [
           {
-           "type": "terminal",
+           "type": "shell",
            "command": [
             "cargo test -p queue"
            ],
-           "lines": [
+           "output": [
             {
-             "text": "test result: ok. 14 passed; 0 failed",
-             "stream": "stdout"
+             "stream": "stdout",
+             "text": "test result: ok. 14 passed; 0 failed"
             }
            ],
            "exit": 0
@@ -901,18 +897,14 @@
          "summary": "",
          "content": [
           {
-           "type": "terminal",
+           "type": "shell",
            "command": [
             "cargo test -p queue"
            ],
-           "lines": [
+           "output": [
             {
-             "text": "test requeue_counts ... FAILED",
-             "stream": "stdout"
-            },
-            {
-             "text": "error: test failed, to rerun pass `-p queue --lib`",
-             "stream": "stdout"
+             "stream": "stdout",
+             "text": "test requeue_counts ... FAILED\nerror: test failed, to rerun pass `-p queue --lib`"
             }
            ],
            "exit": 101
@@ -968,18 +960,14 @@
          "summary": "",
          "content": [
           {
-           "type": "terminal",
+           "type": "shell",
            "command": [
             "cargo test --workspace"
            ],
-           "lines": [
+           "output": [
             {
-             "text": "Compiling vis-queue v0.1.0",
-             "stream": "stdout"
-            },
-            {
-             "text": "Running unittests src/lib.rs",
-             "stream": "stdout"
+             "stream": "stdout",
+             "text": "Compiling vis-queue v0.1.0\nRunning unittests src/lib.rs"
             }
            ]
           }
