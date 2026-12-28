@@ -116,12 +116,10 @@ impl Present for ReplResult {
     fn text(&self) -> String {
         let mut text = self.output.clone();
         for part in [&self.value, &self.error] {
-            if !part.is_empty() {
-                if !text.is_empty() && !text.ends_with('\n') {
-                    text.push('\n');
-                }
-                text.push_str(part);
+            if !part.is_empty() && !text.is_empty() && !text.ends_with('\n') {
+                text.push('\n');
             }
+            text.push_str(part);
         }
         for repair in &self.repairs {
             text.push_str("\n↳ repaired: ");
