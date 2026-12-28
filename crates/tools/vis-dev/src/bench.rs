@@ -32,10 +32,12 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use gateway::{Gateway, Setup};
-use http::{Client, Events, at};
+use http::{Client, Events, StepText, Submitted};
 use provider::{ANSWER, HOLD, Provider, TOOL, TOOL_ANSWER};
 
 /// The default runtime of the distribution, read once at start.
@@ -47,12 +49,19 @@ fn runtime_id() -> &'static str {
 
 fn read_runtime(root: &Path) -> io::Result<()> {
     let path = root.join("contract/engine/resources/META-INF/vis/distribution.json");
-    let value: Value = serde_json::from_slice(&fs::read(path)?).map_err(io::Error::other)?;
-    let id = at(&value, "runtime")
-        .as_str()
-        .ok_or_else(|| io::Error::other("distribution.json has no runtime"))?;
-    let _ = RUNTIME.set(id.to_owned());
+    let _ = RUNTIME.set(read_file::<Distribution>(&path)?.runtime);
     Ok(())
+}
+
+/// What a measurement reads from `distribution.json`.
+#[derive(Deserialize)]
+struct Distribution {
+    runtime: String,
+}
+
+fn read_file<T: DeserializeOwned>(path: &Path) -> io::Result<T> {
+    serde_json::from_slice(&fs::read(path)?)
+        .map_err(|error| io::Error::other(format!("{}: {error}", path.display())))
 }
 
 const USAGE: &str = "usage: vis-bench store|run|load|load-compare [options]";
@@ -165,6 +174,30 @@ fn temp_home(label: &str) -> io::Result<PathBuf> {
     base.canonicalize()
 }
 
+/// How much data a scenario had.
+#[derive(Clone, Copy, Debug, Default, Serialize)]
+struct Size {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sessions: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    events: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    bytes: Option<usize>,
+}
+
+/// The result of one scenario, in milliseconds.
+#[derive(Clone, Debug, Default, Serialize)]
+struct Row {
+    /// The number of samples.
+    n: usize,
+    p50: f64,
+    p95: f64,
+    min: f64,
+    max: f64,
+    #[serde(flatten)]
+    size: Size,
+}
+
 /// Samples of one scenario, in milliseconds.
 #[derive(Debug, Default)]
 struct Samples(Vec<f64>);
@@ -181,7 +214,7 @@ impl Samples {
         Ok(value)
     }
 
-    fn stats(&self) -> Value {
+    fn stats(&self, size: Size) -> Row {
         let mut sorted = self.0.clone();
         sorted.sort_by(f64::total_cmp);
         let p95 = sorted
@@ -200,9 +233,14 @@ impl Samples {
             Some(low) if sorted.len().is_multiple_of(2) => f64::midpoint(*low, high),
             _ => high,
         };
-        json!({"n": sorted.len(), "p50": round(p50), "p95": round(p95),
-               "min": round(sorted.first().copied().unwrap_or(0.0)),
-               "max": round(sorted.last().copied().unwrap_or(0.0))})
+        Row {
+            n: sorted.len(),
+            p50: round(p50),
+            p95: round(p95),
+            min: round(sorted.first().copied().unwrap_or(0.0)),
+            max: round(sorted.last().copied().unwrap_or(0.0)),
+            size,
+        }
     }
 }
 
@@ -210,16 +248,52 @@ fn round(value: f64) -> f64 {
     (value * 1000.0).round() / 1000.0
 }
 
-#[derive(Debug, Default)]
-struct Report(BTreeMap<String, Value>);
+#[derive(Debug, Default, Serialize)]
+struct Report(BTreeMap<String, Row>);
+
+/// The file of `--json`.
+#[derive(Debug, Serialize)]
+struct Output<'a> {
+    binary: &'a Path,
+    build: String,
+    host: String,
+    quick: bool,
+    results: Report,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    comparison: Option<compare::Comparison>,
+}
+
+/// `tools/bench/thresholds.json`.
+#[derive(Debug, Deserialize)]
+struct Limits {
+    p50_ms: BTreeMap<String, f64>,
+    /// Larger ratios for a slowdown that a change makes on purpose.
+    #[serde(default)]
+    ratio: BTreeMap<String, f64>,
+}
+
+/// The file `bench-store.json` of a store home.
+#[derive(Debug, Deserialize, Serialize)]
+struct Manifest {
+    sessions: usize,
+    histories: Vec<History>,
+}
+
+/// A long history of a store home.
+#[derive(Debug, Deserialize, Serialize)]
+struct History {
+    sid: String,
+    /// The number of events that `--events` asked for.
+    events: u64,
+    /// The last event.
+    seq: u64,
+    turns: u64,
+}
 
 impl Report {
-    fn put(&mut self, name: &str, samples: &Samples, note: &Value) {
-        let mut row = samples.stats();
-        if let (Some(row), Some(note)) = (row.as_object_mut(), note.as_object()) {
-            row.extend(note.clone());
-        }
-        say(format_args!("{name:<34} {row}"));
+    fn put(&mut self, name: &str, samples: &Samples, size: Size) {
+        let row = samples.stats(size);
+        say(format_args!("{name:<34} {}", json!(row)));
         self.0.insert(name.to_owned(), row);
     }
 }
@@ -235,19 +309,19 @@ fn wanted(options: &Options, group: &str) -> bool {
 }
 
 fn run_all(options: &Options) -> io::Result<()> {
-    let report = measure(options, &options.vis)?;
-    let mut output = json!({
-        "binary": options.vis,
-        "build": build_id(&options.vis),
-        "host": format!("{}-{}", std::env::consts::ARCH, std::env::consts::OS),
-        "quick": options.quick,
-        "results": report.0,
-    });
-    let absolute = options
-        .check
+    let limits = options.check.as_deref().map(read_file).transpose()?;
+    let mut output = Output {
+        binary: &options.vis,
+        build: build_id(&options.vis),
+        host: format!("{}-{}", std::env::consts::ARCH, std::env::consts::OS),
+        quick: options.quick,
+        results: measure(options, &options.vis)?,
+        comparison: None,
+    };
+    let absolute = limits
         .as_ref()
-        .map_or(Ok(()), |path| check(path, &output));
-    let relative = match (&options.baseline, &options.check) {
+        .map_or(Ok(()), |limits| check(limits, &output.results));
+    let relative = match (&options.baseline, &limits) {
         (Some(baseline), Some(limits)) if absolute.is_ok() => {
             compare::run(options, baseline, limits, &mut output)
         }
@@ -316,10 +390,35 @@ fn cold(setup: &Setup, reps: usize, report: &mut Report) -> io::Result<()> {
         gateway.stop();
         let _ = fs::remove_dir_all(&home);
     }
-    report.put("cold.listening", &listening, &json!({}));
-    report.put("cold.healthz", &healthy, &json!({}));
-    report.put("cold.ready", &ready, &json!({}));
+    report.put("cold.listening", &listening, Size::default());
+    report.put("cold.healthz", &healthy, Size::default());
+    report.put("cold.ready", &ready, Size::default());
     Ok(())
+}
+
+/// The answer to a new session.
+#[derive(Deserialize)]
+struct Created {
+    id: String,
+}
+
+/// What a measurement reads of a session with `include=resume`.
+#[derive(Deserialize)]
+struct Resume {
+    attach: Attach,
+}
+
+#[derive(Deserialize)]
+struct Attach {
+    /// The last event.
+    cursor: u64,
+}
+
+/// What a measurement reads of the event `turn.completed`.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Completed {
+    content: Value,
 }
 
 fn create_session(client: &mut Client, root: &Path) -> io::Result<String> {
@@ -327,18 +426,13 @@ fn create_session(client: &mut Client, root: &Path) -> io::Result<String> {
     let reply = client
         .call("POST", "/v1/sessions", Some(&body))?
         .ok("create session")?;
-    at(&reply.json()?, "id")
-        .as_str()
-        .map(str::to_owned)
-        .ok_or_else(|| io::Error::other("the new session has no id"))
+    Ok(reply.read::<Created>()?.id)
 }
 
 fn session_cursor(client: &mut Client, sid: &str) -> io::Result<u64> {
     let reply = client.call("GET", &format!("/v1/sessions/{sid}?include=resume"), None)?;
-    let row = reply.ok("session cursor")?.json()?;
-    at(at(&row, "attach"), "cursor")
-        .as_u64()
-        .ok_or_else(|| io::Error::other("the session has no attach cursor"))
+    let row: Resume = reply.ok("session cursor")?.read()?;
+    Ok(row.attach.cursor)
 }
 
 fn session_events(gateway: &Gateway, client: &mut Client, sid: &str) -> io::Result<Events> {
@@ -366,23 +460,24 @@ fn turn(
             Some(&json!({"request": prompt})),
         )?
         .ok("submit turn")?;
-    let id = at(&reply.json()?, "turn_id")
-        .as_str()
-        .unwrap_or_default()
-        .to_owned();
+    let id = reply.read::<Submitted>()?.turn_id;
     let mut first = None;
     loop {
         let event = events.next()?;
-        if at(&event.data, "turn_id").as_str() != Some(&id) {
+        if event.head().turn_id.as_deref() != Some(&*id) {
             continue;
         }
         let kind = event.kind();
-        if first.is_none() && kind == "step.text" && at(&event.data, "field") == "assistant_prose" {
+        if first.is_none()
+            && kind == "step.text"
+            && event.view::<StepText<'_>>().field == "assistant_prose"
+        {
             first = Some(began.elapsed());
         }
         if kind == "turn.completed" {
             let total = began.elapsed();
-            if !at(&event.data, "content").to_string().contains(answer) {
+            let Completed { content } = event.view();
+            if !content.to_string().contains(answer) {
                 return Err(io::Error::other(format!(
                     "unexpected answer: {}",
                     event.data
@@ -391,7 +486,7 @@ fn turn(
             return Ok((first.unwrap_or(total), total));
         }
         if matches!(
-            kind,
+            &*kind,
             "turn.failed" | "turn.cancelled" | "turn.interrupted" | "turn.suspended"
         ) {
             return Err(io::Error::other(format!("{kind}: {}", event.data)));
@@ -411,13 +506,13 @@ fn warm(
     // The first session pays one-time work; time it on its own.
     let mut first = Samples::default();
     let sid = first.time(|| create_session(&mut client, &root))?;
-    report.put("session.create.first", &first, &json!({}));
+    report.put("session.create.first", &first, Size::default());
     if wanted(options, "session") {
         let mut create = Samples::default();
         for _ in 0..reps {
             create.time(|| create_session(&mut client, &root))?;
         }
-        report.put("session.create", &create, &json!({}));
+        report.put("session.create", &create, Size::default());
     }
     if wanted(options, "turn") {
         turns(gateway, &mut client, &root, &sid, reps, report)?;
@@ -436,7 +531,7 @@ fn warm(
             for _ in 0..reps.saturating_mul(5) {
                 samples.time(|| client.call("GET", &path, None)?.ok(name))?;
             }
-            report.put(name, &samples, &json!({}));
+            report.put(name, &samples, Size::default());
         }
     }
     Ok(())
@@ -459,8 +554,8 @@ fn turns(
         ttft.add(first);
         total.add(done);
     }
-    report.put("turn.first_in_session.ttft", &ttft, &json!({}));
-    report.put("turn.first_in_session.total", &total, &json!({}));
+    report.put("turn.first_in_session.ttft", &ttft, Size::default());
+    report.put("turn.first_in_session.total", &total, Size::default());
     let mut tool = Samples::default();
     for index in 0..reps.min(5) {
         let sid = create_session(client, root)?;
@@ -468,7 +563,7 @@ fn turns(
         let prompt = format!("{TOOL} Print six times seven, session {index}.");
         tool.add(turn(client, &mut events, &sid, &prompt, TOOL_ANSWER)?.1);
     }
-    report.put("turn.tool.first_in_session", &tool, &json!({}));
+    report.put("turn.tool.first_in_session", &tool, Size::default());
     let mut events = session_events(gateway, client, sid)?;
     let (mut ttft, mut total) = (Samples::default(), Samples::default());
     for index in 0..reps.saturating_mul(2) {
@@ -482,15 +577,15 @@ fn turns(
         ttft.add(first);
         total.add(done);
     }
-    report.put("turn.text.ttft", &ttft, &json!({}));
-    report.put("turn.text.total", &total, &json!({}));
+    report.put("turn.text.ttft", &ttft, Size::default());
+    report.put("turn.text.total", &total, Size::default());
     let mut tool = Samples::default();
     for index in 0..reps {
         let prompt = format!("{TOOL} Print six times seven, call {index}.");
         let (_, done) = turn(client, &mut events, sid, &prompt, TOOL_ANSWER)?;
         tool.add(done);
     }
-    report.put("turn.tool.total", &tool, &json!({}));
+    report.put("turn.tool.total", &tool, Size::default());
     Ok(())
 }
 
@@ -520,12 +615,7 @@ fn queue(
     for index in 0..reps {
         let body = json!({"request": format!("Queued {index}.")});
         let reply = add.time(|| client.call("POST", &path, Some(&body))?.ok("queue turn"))?;
-        queued.push(
-            at(&reply.json()?, "turn_id")
-                .as_str()
-                .unwrap_or_default()
-                .to_owned(),
-        );
+        queued.push(reply.read::<Submitted>()?.turn_id);
     }
     for _ in 0..reps {
         list.time(|| {
@@ -547,15 +637,15 @@ fn queue(
     while done < 2 {
         let event = events.next()?;
         if matches!(
-            event.kind(),
+            &*event.kind(),
             "turn.completed" | "turn.failed" | "turn.cancelled" | "turn.interrupted"
         ) {
             done = done.saturating_add(1);
         }
     }
-    report.put("queue.add", &add, &json!({}));
-    report.put("queue.list", &list, &json!({}));
-    report.put("queue.delete", &remove, &json!({}));
+    report.put("queue.add", &add, Size::default());
+    report.put("queue.list", &list, Size::default());
+    report.put("queue.delete", &remove, Size::default());
     Ok(())
 }
 
@@ -566,8 +656,11 @@ fn big(
     reps: usize,
     report: &mut Report,
 ) -> io::Result<()> {
-    let manifest: Value =
-        serde_json::from_slice(&fs::read(store.join(STORE_FILE))?).map_err(io::Error::other)?;
+    let manifest: Manifest = read_file(&store.join(STORE_FILE))?;
+    let size = Size {
+        sessions: Some(manifest.sessions),
+        ..Size::default()
+    };
     let home = temp_home("big")?;
     fs::remove_dir_all(&home)?;
     gateway::clone_tree(store, &home)?;
@@ -575,26 +668,15 @@ fn big(
     let (mut healthy, mut ready) = (Samples::default(), Samples::default());
     healthy.add(gateway.healthy);
     ready.add(gateway.ready);
-    report.put(
-        "big.cold.healthz",
-        &healthy,
-        &json!({"sessions": at(&manifest, "sessions")}),
-    );
-    report.put(
-        "big.cold.ready",
-        &ready,
-        &json!({"sessions": at(&manifest, "sessions")}),
-    );
+    report.put("big.cold.healthz", &healthy, size);
+    report.put("big.cold.ready", &ready, size);
     let result = (|| {
         let mut client = gateway.client();
         if wanted(options, "big") || wanted(options, "list") {
             big_lists(&mut client, reps, report)?;
         }
         if wanted(options, "big") || wanted(options, "attach") {
-            let histories = at(&manifest, "histories")
-                .as_array()
-                .map_or(&[][..], Vec::as_slice);
-            for row in histories {
+            for row in &manifest.histories {
                 big_history(&gateway, &mut client, row, options, reps, report)?;
             }
         }
@@ -615,12 +697,12 @@ fn big_lists(client: &mut Client, reps: usize, report: &mut Report) -> io::Resul
         ("big.sessions.list_all", "/v1/sessions"),
     ] {
         let mut samples = Samples::default();
-        let mut bytes = 0;
+        let mut size = Size::default();
         for _ in 0..reps {
             let reply = samples.time(|| client.call("GET", path, None)?.ok(name))?;
-            bytes = reply.body.len();
+            size.bytes = Some(reply.body.len());
         }
-        report.put(name, &samples, &json!({"bytes": bytes}));
+        report.put(name, &samples, size);
     }
     Ok(())
 }
@@ -629,14 +711,12 @@ fn big_lists(client: &mut Client, reps: usize, report: &mut Report) -> io::Resul
 fn big_history(
     gateway: &Gateway,
     client: &mut Client,
-    row: &Value,
+    row: &History,
     options: &Options,
     reps: usize,
     report: &mut Report,
 ) -> io::Result<()> {
-    let (Some(sid), Some(events)) = (at(row, "sid").as_str(), at(row, "events").as_u64()) else {
-        return Ok(());
-    };
+    let (sid, events) = (row.sid.as_str(), row.events);
     if options.quick && events > 20_000 {
         return Ok(());
     }
@@ -647,7 +727,7 @@ fn big_history(
         let prompt = "Say that the benchmark is complete.";
         total.add(turn(client, &mut stream, sid, prompt, ANSWER)?.1);
     }
-    report.put(&format!("big.turn.{events}"), &total, &json!({}));
+    report.put(&format!("big.turn.{events}"), &total, Size::default());
     Ok(())
 }
 
@@ -668,10 +748,7 @@ fn attach(
             .client()
             .stream("/v1/attach?fleet=true&app_patches=elided&app_opens=summary")?;
         let ready = stream.until(|event| event.kind() == "stream.ready")?;
-        let control = format!(
-            "/v1/attach/{}",
-            at(&ready.data, "stream_id").as_str().unwrap_or_default()
-        );
+        let control = format!("/v1/attach/{}", ready.head().stream_id.unwrap_or_default());
         let body = json!({"attach": [{"session_id": sid, "attach_id": 1}]});
         let began = Instant::now();
         client.call("POST", &control, Some(&body))?.ok("attach")?;
@@ -703,47 +780,36 @@ fn attach(
         n if n >= 1_000 => format!("{}k", n / 1_000),
         n => n.to_string(),
     };
-    report.put(
-        &format!("attach.{label}.attached"),
-        &attached,
-        &json!({"events": events}),
-    );
-    report.put(
-        &format!("attach.{label}.transcript10"),
-        &transcript,
-        &json!({"events": events, "bytes": page}),
-    );
-    report.put(
-        &format!("attach.{label}.turns_all"),
-        &turns,
-        &json!({"events": events, "bytes": all}),
-    );
+    for (name, samples, bytes) in [
+        ("attached", &attached, None),
+        ("transcript10", &transcript, Some(page)),
+        ("turns_all", &turns, Some(all)),
+    ] {
+        let size = Size {
+            events: Some(events),
+            bytes,
+            ..Size::default()
+        };
+        report.put(&format!("attach.{label}.{name}"), samples, size);
+    }
     Ok(())
 }
 
 /// Fail when a p50 is above its limit. The limits are loose on purpose:
 /// they find a large regression, not noise on a shared runner.
-fn check(path: &Path, output: &Value) -> io::Result<()> {
-    let limits: Value = serde_json::from_slice(&fs::read(path)?).map_err(io::Error::other)?;
+fn check(limits: &Limits, report: &Report) -> io::Result<()> {
     let mut failed = Vec::new();
-    for (name, limit) in at(&limits, "p50_ms").as_object().into_iter().flatten() {
-        let Some(row) = at(output, "results").get(name) else {
-            failed.push(format!("{name}: no result"));
-            continue;
-        };
-        let (value, limit) = (
-            at(row, "p50").as_f64().unwrap_or(0.0),
-            limit.as_f64().unwrap_or(0.0),
-        );
-        if value > limit {
-            failed.push(format!("{name}: p50 {value} ms > {limit} ms"));
+    for (name, limit) in &limits.p50_ms {
+        match report.0.get(name) {
+            None => failed.push(format!("{name}: no result")),
+            Some(row) if row.p50 > *limit => {
+                failed.push(format!("{name}: p50 {} ms > {limit} ms", row.p50));
+            }
+            Some(_) => {}
         }
     }
     if failed.is_empty() {
-        say(format_args!(
-            "bench: every p50 is in its limit ({})",
-            path.display()
-        ));
+        say(format_args!("bench: every p50 is in its limit"));
         Ok(())
     } else {
         Err(io::Error::other(format!(
@@ -789,17 +855,18 @@ fn make_store(options: &Options) -> io::Result<()> {
     Ok(())
 }
 
-fn fill(gateway: &Gateway, options: &Options) -> io::Result<Value> {
+fn fill(gateway: &Gateway, options: &Options) -> io::Result<Manifest> {
     let mut client = gateway.client();
     let root = gateway.root();
     let mut histories = Vec::new();
-    for &target in &options.events {
+    for &events_wanted in &options.events {
+        let target = u64::try_from(events_wanted).unwrap_or(u64::MAX);
         let sid = create_session(&mut client, &root)?;
         let mut events = session_events(gateway, &mut client, &sid)?;
         let mut seq = 0;
         let mut turns = 0_u64;
         let began = Instant::now();
-        while seq < u64::try_from(target).unwrap_or(u64::MAX) {
+        while seq < target {
             // One tool turn in ten, as in a real session.
             let (prompt, answer) = if turns % 10 == 9 {
                 (
@@ -817,7 +884,12 @@ fn fill(gateway: &Gateway, options: &Options) -> io::Result<Value> {
             "history {sid}: {turns} turns, {seq} events, {:?}",
             began.elapsed()
         ));
-        histories.push(json!({"sid": sid, "events": target, "seq": seq, "turns": turns}));
+        histories.push(History {
+            sid,
+            events: target,
+            seq,
+            turns,
+        });
     }
     let began = Instant::now();
     for index in 0..options.sessions.saturating_sub(histories.len()) {
@@ -826,5 +898,8 @@ fn fill(gateway: &Gateway, options: &Options) -> io::Result<Value> {
             say(format_args!("sessions: {index} in {:?}", began.elapsed()));
         }
     }
-    Ok(json!({"sessions": options.sessions, "histories": histories}))
+    Ok(Manifest {
+        sessions: options.sessions,
+        histories,
+    })
 }

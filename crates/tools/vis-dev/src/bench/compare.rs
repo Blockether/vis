@@ -4,14 +4,12 @@
 //! still be noise: a metric fails only when a second comparison confirms it.
 
 use std::collections::BTreeMap;
-use std::fs;
 use std::io;
 use std::path::Path;
 
-use serde_json::{Value, json};
+use serde::Serialize;
 
-use super::{Options, Report, build_id, measure, round, say};
-use crate::bench::http::at;
+use super::{Limits, Options, Output, Report, build_id, measure, round, say};
 
 /// Runs of each binary in one comparison.
 const ROUNDS: usize = 3;
@@ -20,26 +18,22 @@ const RATIO: f64 = 1.5;
 /// Ignore a smaller difference: the timer and the scheduler cause it.
 const FLOOR_MS: f64 = 0.5;
 
-#[derive(Debug)]
-struct Limits {
-    p50_ms: BTreeMap<String, f64>,
-    /// Larger ratios for a slowdown that a change makes on purpose.
-    ratio: BTreeMap<String, f64>,
+/// The older gateway in the output, with the pairs of each comparison.
+#[derive(Debug, Serialize)]
+pub(super) struct Comparison {
+    build: String,
+    runs: Vec<BTreeMap<String, Change>>,
+}
+
+/// The best p50 of each binary, in milliseconds.
+#[derive(Debug, Serialize)]
+struct Change {
+    old: f64,
+    new: f64,
+    ratio: f64,
 }
 
 impl Limits {
-    fn parse(value: &Value) -> Self {
-        let map = |key| {
-            let rows = at(value, key).as_object().into_iter().flatten();
-            rows.filter_map(|(name, limit)| Some((name.clone(), limit.as_f64()?)))
-                .collect()
-        };
-        Self {
-            p50_ms: map("p50_ms"),
-            ratio: map("ratio"),
-        }
-    }
-
     fn slower(&self, name: &str, pair: Pair) -> bool {
         let ratio = self.ratio.get(name).copied().unwrap_or(RATIO);
         pair.new > pair.old * ratio && pair.new - pair.old > FLOOR_MS
@@ -67,7 +61,7 @@ enum Stop {
 fn best(reports: &[Report], name: &str) -> Option<f64> {
     reports
         .iter()
-        .filter_map(|report| at(report.0.get(name)?, "p50").as_f64())
+        .filter_map(|report| Some(report.0.get(name)?.p50))
         .min_by(f64::total_cmp)
 }
 
@@ -108,30 +102,27 @@ fn slower(limits: &Limits, pairs: &Pairs) -> Vec<String> {
         .collect()
 }
 
-fn rows(pairs: &Pairs) -> Value {
-    pairs
-        .iter()
-        .map(|(name, pair)| {
-            let row =
-                json!({"old": pair.old, "new": pair.new, "ratio": round(pair.new / pair.old)});
-            (name.clone(), row)
-        })
-        .collect::<serde_json::Map<_, _>>()
-        .into()
+fn changes(pairs: &Pairs) -> BTreeMap<String, Change> {
+    let change = |pair: &Pair| Change {
+        old: pair.old,
+        new: pair.new,
+        ratio: round(pair.new / pair.old),
+    };
+    let rows = pairs.iter();
+    rows.map(|(name, pair)| (name.clone(), change(pair)))
+        .collect()
 }
 
 pub(super) fn run(
     options: &Options,
     baseline: &Path,
-    limits: &Path,
-    output: &mut Value,
+    limits: &Limits,
+    output: &mut Output<'_>,
 ) -> io::Result<()> {
-    let limits: Value = serde_json::from_slice(&fs::read(limits)?).map_err(io::Error::other)?;
-    let limits = Limits::parse(&limits);
     let mut comparisons = Vec::new();
     let mut failed: Option<Vec<String>> = None;
     for _ in 0..2 {
-        let found = match rounds(options, baseline, &limits) {
+        let found = match rounds(options, baseline, limits) {
             Ok(found) => found,
             Err(Stop::Newer(error)) => return Err(error),
             Err(Stop::Older(error)) => {
@@ -150,8 +141,8 @@ pub(super) fn run(
                 pair.new / pair.old
             ));
         }
-        comparisons.push(rows(&found));
-        let now = slower(&limits, &found);
+        comparisons.push(changes(&found));
+        let now = slower(limits, &found);
         let both = match failed {
             Some(before) => now.into_iter().filter(|n| before.contains(n)).collect(),
             None => now,
@@ -162,12 +153,10 @@ pub(super) fn run(
             break;
         }
     }
-    if let Some(output) = output.as_object_mut() {
-        output.insert(
-            "comparison".into(),
-            json!({"build": build_id(baseline), "runs": comparisons}),
-        );
-    }
+    output.comparison = Some(Comparison {
+        build: build_id(baseline),
+        runs: comparisons,
+    });
     let failed = failed.unwrap_or_default();
     if failed.is_empty() {
         say(format_args!("bench: not slower than the older gateway"));
@@ -183,18 +172,22 @@ pub(super) fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bench::Row;
 
     fn limits() -> Limits {
-        Limits::parse(&json!({
-            "p50_ms": {"read": 50, "turn": 300, "gone": 5},
-            "ratio": {"turn": 3.0}
-        }))
+        let text = r#"{"about": "Limits.", "p50_ms": {"read": 50, "turn": 300, "gone": 5},
+            "ratio": {"turn": 3.0}}"#;
+        serde_json::from_str(text).unwrap()
     }
 
     fn report(read: f64, turn: f64) -> Report {
+        let row = |p50| Row {
+            p50,
+            ..Row::default()
+        };
         Report(BTreeMap::from([
-            ("read".to_owned(), json!({"p50": read})),
-            ("turn".to_owned(), json!({"p50": turn})),
+            ("read".to_owned(), row(read)),
+            ("turn".to_owned(), row(turn)),
         ]))
     }
 

@@ -12,14 +12,15 @@ use std::process::{Child, Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use serde_json::{Value, json};
+use serde::Deserialize;
+use serde_json::json;
 
 use super::gateway::{self, Gateway, Setup};
-use super::http::{Client, Events, at};
-use super::{Options, build_id, create_session, say, session_events, temp_home};
+use super::http::{Client, Events, StepText, Submitted};
+use super::{Options, build_id, create_session, read_file, say, session_events, temp_home};
 use machine::Reading;
 use model::{Counts, Model, Plan, Requests, micros, stamps};
-use results::Metrics;
+use results::{Cells, Metrics, Run};
 
 /// Change it when the workload changes, so that old results are not compared.
 const VERSION: u64 = 1;
@@ -396,20 +397,17 @@ impl Bench<'_> {
                 &format!("/v1/sessions/{}/turns", session.id),
                 Some(&json!({"request": plan.prompt(number)})),
             )?
-            .ok("submit turn")?
-            .json()?;
-        let id = at(&reply, "turn_id").clone();
+            .ok("submit turn")?;
+        let id = reply.read::<Submitted>()?.turn_id;
         let mut texts = Texts::default();
         loop {
             let event = session.events.next()?;
             let now = micros(self.model.epoch);
-            if at(&event.data, "turn_id") != &id {
+            if event.head().turn_id.as_deref() != Some(&*id) {
                 continue;
             }
-            match event.kind() {
-                "step.text" => {
-                    texts.add(at(&event.data, "text").as_str().unwrap_or_default(), now);
-                }
+            match &*event.kind() {
+                "step.text" => texts.add(&event.view::<StepText<'_>>().text, now),
                 "turn.completed" => {
                     let end = Instant::now();
                     return Ok(Turn::new(texts, begin, &self.model.requests(number), end));
@@ -612,29 +610,43 @@ fn metrics(samples: Samples, seen: &Seen) -> Metrics {
     metrics
 }
 
+/// The store times of one log line of the gateway.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct StoreLine {
+    work: StoreJobs,
+    reads: StoreJobs,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct StoreJobs {
+    jobs: f64,
+    wait_ms: f64,
+    wait_max_ms: f64,
+    run_ms: f64,
+    run_max_ms: f64,
+}
+
 /// Add the store times that the gateway logged in the window: the mean and the longest.
 fn store_times(metrics: &mut Metrics, log: &str) {
-    let lines: Vec<Value> = log
+    let lines: Vec<StoreLine> = log
         .lines()
         .filter_map(|line| serde_json::from_str(line.split_once("Store jobs ")?.1).ok())
         .collect();
-    for kind in ["work", "reads"] {
-        let values = |key| {
-            lines
-                .iter()
-                .filter_map(move |line| at(at(line, kind), key).as_f64())
-        };
-        let jobs: f64 = values("jobs").sum();
+    let work: Vec<_> = lines.iter().map(|line| &line.work).collect();
+    let reads: Vec<_> = lines.iter().map(|line| &line.reads).collect();
+    for (kind, lines) in [("work", work), ("reads", reads)] {
+        let jobs: f64 = lines.iter().map(|line| line.jobs).sum();
         if jobs == 0.0 {
             continue;
         }
         metrics.insert(format!("store.{kind}.jobs"), jobs);
-        for (name, sum, max) in [
-            ("wait", "wait_ms", "wait_max_ms"),
-            ("run", "run_ms", "run_max_ms"),
-        ] {
-            let mean = values(sum).sum::<f64>() / jobs;
-            let most = values(max).fold(0.0, f64::max);
+        let wait: Vec<_> = lines.iter().map(|l| (l.wait_ms, l.wait_max_ms)).collect();
+        let run: Vec<_> = lines.iter().map(|l| (l.run_ms, l.run_max_ms)).collect();
+        for (name, times) in [("wait", wait), ("run", run)] {
+            let mean = times.iter().map(|(sum, _)| sum).sum::<f64>() / jobs;
+            let most = times.iter().map(|(_, max)| *max).fold(0.0, f64::max);
             metrics.insert(format!("store.{kind}.{name}_ms.mean"), results::round(mean));
             metrics.insert(format!("store.{kind}.{name}_ms.max"), results::round(most));
         }
@@ -728,8 +740,8 @@ fn repeat(
             machine::wait_for_quiet(limit, QUIET_WAIT);
             let (metrics, foreign) = bench.cell(cell, &mut sessions, length, random)?;
             let valid = foreign <= limit;
-            let rows = side.found.entry(cell.name()).or_default();
-            rows.push(results::row(valid, foreign, &metrics));
+            let cell = side.found.entry(cell.name()).or_default();
+            cell.runs.push(results::row(valid, foreign, metrics));
             if valid {
                 break;
             }
@@ -764,8 +776,7 @@ struct Side {
     setup: Setup,
     home: PathBuf,
     sessions: Vec<String>,
-    /// The repeats of each cell.
-    found: BTreeMap<String, Vec<Value>>,
+    found: Cells,
     /// The load average before each repeat.
     loads: Vec<f64>,
 }
@@ -798,42 +809,35 @@ impl Side {
 
     /// Whether a cell has too few valid repeats and can still get more.
     fn needs(&self, cell: Cell, repeats: usize) -> bool {
-        let Some(runs) = self.found.get(&cell.name()) else {
-            return true;
-        };
-        let valid = runs.iter().filter(|run| at(run, "valid") == true).count();
-        valid < repeats && runs.len() < MOST_RUNS
+        self.found
+            .get(&cell.name())
+            .is_none_or(|cell| cell.valid().count() < repeats && cell.runs.len() < MOST_RUNS)
     }
 
-    fn json(&self, options: &Options) -> Value {
-        let cells: BTreeMap<_, _> = self
-            .found
-            .iter()
-            .map(|(name, runs)| (name, json!({"runs": runs})))
-            .collect();
+    fn result(self, options: &Options) -> Run {
         let binary = &self.setup.binary;
         let profile = binary.parent().and_then(Path::file_name);
         let commit = options
             .commit
             .clone()
             .unwrap_or_else(|| command_text("git", &["describe", "--always", "--dirty"]));
-        json!({
-            "version": VERSION,
-            "machine": machine(),
-            "seed": options.seed,
-            "window_ms": u64::try_from(options.load.window().as_millis()).unwrap_or(0),
-            "build": build_id(binary),
-            "profile": profile.map(|name| name.to_string_lossy()),
-            "commit": commit,
-            "date": command_text("date", &["-u", "+%Y-%m-%dT%H:%MZ"]),
-            "load_before": self.loads,
-            "cells": cells,
-        })
+        Run {
+            version: VERSION,
+            machine: machine(),
+            seed: options.seed,
+            window_ms: u64::try_from(options.load.window().as_millis()).unwrap_or(0),
+            build: build_id(binary),
+            profile: profile.map(|name| name.to_string_lossy().into_owned()),
+            commit,
+            date: command_text("date", &["-u", "+%Y-%m-%dT%H:%MZ"]),
+            load_before: self.loads,
+            cells: self.found,
+        }
     }
 }
 
 /// Measure `binaries` in turns, so that a slow minute of the computer slows all of them.
-fn measure(options: &Options, binaries: &[PathBuf]) -> io::Result<Vec<Value>> {
+fn measure(options: &Options, binaries: &[PathBuf]) -> io::Result<Vec<Run>> {
     let mut cells = cells(options.load);
     cells.retain(|cell| options.only.is_empty() || options.only.contains(&cell.name()));
     let model = Model::start()?;
@@ -868,7 +872,8 @@ fn measure(options: &Options, binaries: &[PathBuf]) -> io::Result<Vec<Value>> {
     for side in &sides {
         fs::remove_dir_all(&side.home)?;
     }
-    Ok(sides.iter().map(|side| side.json(options)).collect())
+    let results = sides.into_iter().map(|side| side.result(options));
+    Ok(results.collect())
 }
 
 pub(super) fn run(options: &Options) -> io::Result<()> {
@@ -878,11 +883,14 @@ pub(super) fn run(options: &Options) -> io::Result<()> {
     for run in &runs {
         say(format_args!("{}", results::table(run)));
     }
-    let new = runs.first().unwrap_or(&Value::Null);
+    let mut runs = runs.iter();
+    let Some(new) = runs.next() else {
+        return Ok(());
+    };
     if let Some(path) = &options.json {
         write(path, new)?;
     }
-    if let Some(old) = runs.get(1) {
+    if let Some(old) = runs.next() {
         if let Some(path) = &options.json {
             write(&path.with_extension("baseline.json"), old)?;
         }
@@ -891,7 +899,7 @@ pub(super) fn run(options: &Options) -> io::Result<()> {
     Ok(())
 }
 
-fn write(path: &Path, run: &Value) -> io::Result<()> {
+fn write(path: &Path, run: &Run) -> io::Result<()> {
     // One line for each cell keeps the file small and its diffs readable.
     let mut text = serde_json::to_string(run)
         .map_err(io::Error::other)?
@@ -907,10 +915,7 @@ pub(super) fn compare(paths: &[&str]) -> io::Result<()> {
             "usage: vis-bench load-compare <old.json> <new.json>",
         ));
     };
-    let (old, new) = (
-        results::read(Path::new(old))?,
-        results::read(Path::new(new))?,
-    );
+    let (old, new) = (read_file(Path::new(old))?, read_file(Path::new(new))?);
     say(format_args!("{}", results::compare(&old, &new)?));
     Ok(())
 }

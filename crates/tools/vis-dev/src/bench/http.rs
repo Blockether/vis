@@ -5,7 +5,10 @@ use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::time::Duration;
 
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use serde_json::Value;
+use std::borrow::Cow;
 
 const WAIT: Duration = Duration::from_secs(120);
 
@@ -17,7 +20,7 @@ pub(crate) struct Reply {
 }
 
 impl Reply {
-    pub(crate) fn json(&self) -> io::Result<Value> {
+    pub(crate) fn read<T: DeserializeOwned>(&self) -> io::Result<T> {
         serde_json::from_slice(&self.body).map_err(io::Error::other)
     }
 
@@ -256,6 +259,12 @@ impl<R: BufRead> Read for Body<R> {
     }
 }
 
+/// The answer to a new turn.
+#[derive(Debug, Deserialize)]
+pub(crate) struct Submitted {
+    pub(crate) turn_id: String,
+}
+
 /// The `key` field of a JSON object, or null.
 pub(crate) fn at<'a>(value: &'a Value, key: &str) -> &'a Value {
     value.get(key).unwrap_or(&Value::Null)
@@ -264,17 +273,48 @@ pub(crate) fn at<'a>(value: &'a Value, key: &str) -> &'a Value {
 /// One server-sent event: the `event:` name (empty if none) and the parsed `data:`.
 #[derive(Debug)]
 pub(crate) struct Event {
-    pub(crate) name: String,
+    name: String,
     pub(crate) data: Value,
 }
 
+/// The type and the owner of an event. Not each event has them.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub(crate) struct Head<'a> {
+    #[serde(rename = "type", borrow)]
+    kind: Option<Cow<'a, str>>,
+    #[serde(borrow)]
+    pub(crate) turn_id: Option<Cow<'a, str>>,
+    #[serde(borrow)]
+    pub(crate) stream_id: Option<Cow<'a, str>>,
+}
+
+/// What a measurement reads of the event `step.text`.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub(crate) struct StepText<'a> {
+    #[serde(borrow)]
+    pub(crate) field: Cow<'a, str>,
+    #[serde(borrow)]
+    pub(crate) text: Cow<'a, str>,
+}
+
 impl Event {
+    /// The fields of `T`, or the default when the data has another shape.
+    pub(crate) fn view<'a, T: Deserialize<'a> + Default>(&'a self) -> T {
+        T::deserialize(&self.data).unwrap_or_default()
+    }
+
+    pub(crate) fn head(&self) -> Head<'_> {
+        self.view()
+    }
+
     /// The event type: the `event:` name, or the `type` field of the data.
-    pub(crate) fn kind(&self) -> &str {
+    pub(crate) fn kind(&self) -> Cow<'_, str> {
         if self.name.is_empty() {
-            at(&self.data, "type").as_str().unwrap_or_default()
+            self.head().kind.unwrap_or_default()
         } else {
-            &self.name
+            Cow::Borrowed(&self.name)
         }
     }
 }
