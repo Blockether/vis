@@ -1,5 +1,5 @@
 //! Provider credentials and short-lived provider tokens never enter a grant.
-use super::{Config, Host, Post, Response, Unavailable, Value, environment, json, text, var};
+use super::{Config, Host, Post, Response, Unavailable, Value, environment, json, var};
 use base64::{
     Engine,
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
@@ -9,7 +9,9 @@ use ring::{
     rand::SystemRandom,
     signature::{self, EcdsaKeyPair, RsaKeyPair},
 };
+use serde::Deserialize;
 use std::cell::RefCell;
+use vis_contract::foreign;
 
 const OAUTH: &str = "https://oauth2.googleapis.com/token";
 fn der(s: &str) -> Option<Vec<u8>> {
@@ -22,6 +24,57 @@ fn der(s: &str) -> Option<Vec<u8>> {
         .decode(raw.split_whitespace().collect::<String>())
         .ok()?;
     (!bytes.is_empty()).then_some(bytes)
+}
+
+/// The key file of a Google service account.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct ServiceAccount {
+    #[serde(deserialize_with = "foreign::trimmed")]
+    project_id: Option<String>,
+    #[serde(deserialize_with = "foreign::trimmed")]
+    client_email: Option<String>,
+    #[serde(deserialize_with = "foreign::trimmed")]
+    private_key: Option<String>,
+}
+
+/// The answer of the authorization server of Google.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Access {
+    #[serde(deserialize_with = "foreign::trimmed")]
+    access_token: Option<String>,
+}
+
+/// The refusal of Apple.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct AppleAnswer {
+    #[serde(deserialize_with = "foreign::filled")]
+    reason: Option<String>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct GoogleAnswer {
+    #[serde(deserialize_with = "foreign::object")]
+    error: GoogleError,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct GoogleError {
+    #[serde(deserialize_with = "foreign::rows")]
+    details: Vec<GoogleDetail>,
+    #[serde(deserialize_with = "foreign::filled")]
+    status: Option<String>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct GoogleDetail {
+    #[serde(rename = "errorCode", deserialize_with = "foreign::filled")]
+    error_code: Option<String>,
 }
 
 fn encoded(v: &Value) -> String {
@@ -52,16 +105,11 @@ impl Provider {
                 key: der(var(env, "APNS_KEY_P8")?)?,
             })
         } else {
-            let account: Value = serde_json::from_str(var(env, "FCM_SERVICE_ACCOUNT")?).ok()?;
-            let project = text(account.get("project_id")?);
-            let email = text(account.get("client_email")?);
-            if project.is_empty() || email.is_empty() {
-                return None;
-            }
+            let account: ServiceAccount = foreign::read(var(env, "FCM_SERVICE_ACCOUNT")?).ok()?;
             Some(Self::Google {
-                project: project.into(),
-                email: email.into(),
-                key: der(text(account.get("private_key")?))?,
+                project: account.project_id?,
+                email: account.client_email?,
+                key: der(&account.private_key?)?,
             })
         }
     }
@@ -146,12 +194,8 @@ impl Provider {
                 if !(200..300).contains(&status) {
                     return Err(Unavailable);
                 }
-                let reply: Value = serde_json::from_str(&body).map_err(|_| Unavailable)?;
-                let access = text(reply.get("access_token").ok_or(Unavailable)?);
-                if access.is_empty() {
-                    return Err(Unavailable);
-                }
-                format!("Bearer {access}")
+                let reply: Access = foreign::read(&body).map_err(|_| Unavailable)?;
+                format!("Bearer {}", reply.access_token.ok_or(Unavailable)?)
             }
         };
         slot.replace(Some(Token {
@@ -180,7 +224,7 @@ pub(super) struct Tokens {
 pub(super) struct Delivery<'a> {
     pub provider: Provider,
     pub token: &'a str,
-    pub collapse: &'a str,
+    pub collapse: Option<&'a str>,
     pub payload: String,
     pub cache: &'a Tokens,
     pub now: u64,
@@ -210,10 +254,9 @@ impl Delivery<'_> {
                 reason: "transport-error".into(),
             };
         };
-        let v: Value = serde_json::from_str(&body).unwrap_or_default();
         Outcome {
             status,
-            reason: self.reason(&v),
+            reason: self.reason(&body),
         }
     }
 
@@ -227,18 +270,10 @@ impl Delivery<'_> {
                 headers.insert("apns-topic".into(), topic.clone());
                 headers.insert("apns-push-type".into(), "alert".into());
                 headers.insert("apns-priority".into(), "10".into());
-                if !self.collapse.is_empty() {
-                    headers.insert(
-                        "apns-collapse-id".into(),
-                        self.collapse
-                            .get(
-                                ..self
-                                    .collapse
-                                    .floor_char_boundary(self.collapse.len().min(64)),
-                            )
-                            .unwrap_or_default()
-                            .into(),
-                    );
+                if let Some(id) = self.collapse {
+                    let end = id.floor_char_boundary(id.len().min(64));
+                    let id = id.get(..end).unwrap_or_default();
+                    headers.insert("apns-collapse-id".into(), id.into());
                 }
                 let domain = if env == "sandbox" {
                     "api.sandbox.push.apple.com"
@@ -258,16 +293,22 @@ impl Delivery<'_> {
         }
     }
 
-    fn reason(&self, v: &Value) -> String {
-        match self.provider {
-            Provider::Apple { .. } => v.get("reason"),
-            Provider::Google { .. } => v
-                .pointer("/error/details/0/errorCode")
-                .or_else(|| v.pointer("/error/status")),
-        }
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned()
+    fn reason(&self, body: &str) -> String {
+        let reason = match self.provider {
+            Provider::Apple { .. } => {
+                foreign::read::<AppleAnswer>(body)
+                    .unwrap_or_default()
+                    .reason
+            }
+            Provider::Google { .. } => {
+                let GoogleError { details, status } = foreign::read::<GoogleAnswer>(body)
+                    .unwrap_or_default()
+                    .error;
+                let first = details.into_iter().next();
+                first.and_then(|detail| detail.error_code).or(status)
+            }
+        };
+        reason.unwrap_or_default()
     }
 
     async fn attempt(&self, host: &impl Host, env: &str) -> Outcome {

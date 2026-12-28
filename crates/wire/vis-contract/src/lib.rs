@@ -31,11 +31,7 @@ pub mod foreign;
 pub mod ids;
 pub mod language;
 
-/// Companion push routes, separate from the gateway's API.
-pub mod relay {
-    pub const GRANTS: &str = "/v1/grants";
-    pub const PUSH: &str = "/v1/push";
-}
+pub mod relay;
 
 mod limits_gen;
 pub mod mcp;

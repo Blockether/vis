@@ -98,14 +98,44 @@ mod payload;
 mod providers;
 use grant::Grant;
 use providers::{Delivery, Provider, Tokens};
-use vis_contract::{Method, relay};
+use vis_contract::{
+    Method, foreign,
+    relay::{self, Push},
+};
 
-fn text(v: &Value) -> &str {
-    v.as_str().unwrap_or_default().trim()
+/// The text without the spaces around it, when it is more than spaces.
+fn filled(text: &str) -> Option<&str> {
+    Some(text.trim()).filter(|text| !text.is_empty())
 }
 
 fn var<'a>(env: &'a Config, key: &str) -> Option<&'a str> {
-    env.get(key).map(|s| s.trim()).filter(|s| !s.is_empty())
+    env.get(key).and_then(|text| filled(text))
+}
+
+/// What an app sends to get a grant for its device.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct GrantRequest {
+    #[serde(deserialize_with = "platform")]
+    platform: Option<String>,
+    #[serde(deserialize_with = "foreign::trimmed")]
+    device_token: Option<String>,
+    #[serde(deserialize_with = "foreign::trimmed")]
+    environment: Option<String>,
+}
+
+/// The platform that the app names. Another type gives an empty name, which the relay refuses.
+fn platform<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<String>, D::Error> {
+    let given = foreign::given(from)?.filter(|given| !given.is_null() && given != "");
+    Ok(given.map(|given| given.as_str().unwrap_or_default().trim().to_owned()))
+}
+
+/// The grant of a push that has no `Authorization` header.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct GrantInBody {
+    #[serde(deserialize_with = "foreign::trimmed")]
+    grant: Option<String>,
 }
 
 fn number(env: &Config, key: &str, default: u32) -> u32 {
@@ -197,17 +227,16 @@ impl Request {
             .authorization
             .split_once(' ')
             .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("bearer"))
-            .map(|(_, value)| value.trim())
-            .filter(|v| !v.is_empty());
-        let presented = header.unwrap_or_else(|| body.get("grant").map(text).unwrap_or_default());
-        if presented.is_empty() {
+            .and_then(|(_, value)| filled(value));
+        let in_body = || foreign::view::<GrantInBody>(body).grant;
+        let Some(presented) = header.map(str::to_owned).or_else(in_body) else {
             return Err(fail(
                 401,
                 "no_grant",
                 "an Authorization: Bearer <grant> header is required",
             ));
-        }
-        let Some(grant) = Grant::open(presented, keys, self.now) else {
+        };
+        let Some(grant) = Grant::open(&presented, keys, self.now) else {
             return Err(fail(
                 404,
                 "unknown_grant",
@@ -269,7 +298,8 @@ impl Relay {
             Ok(grant) => grant,
             Err(response) => return response,
         };
-        self.push(host, env, req.now, grant, &body).await
+        let push = foreign::view(&body);
+        self.push(host, env, req.now, grant, &push).await
     }
     async fn push(
         &self,
@@ -277,10 +307,10 @@ impl Relay {
         env: &Config,
         now: u64,
         grant: Grant,
-        body: &Value,
+        push: &Push<'_>,
     ) -> Response {
         let apple = grant.platform != "android";
-        let Some(payload) = payload::notification(body, (!apple).then_some(&grant.token)) else {
+        let Some(payload) = payload::notification(push, (!apple).then_some(&grant.token)) else {
             return fail(400, "bad_request", "title or body is required");
         };
         match host.allow(Limit::Device, grant.fingerprint()).await {
@@ -309,7 +339,7 @@ impl Relay {
         Delivery {
             provider,
             token: &grant.token,
-            collapse: text(&body["collapse_id"]),
+            collapse: push.collapse_id.as_deref().and_then(filled),
             payload,
             cache: &self.tokens,
             now,
@@ -323,12 +353,13 @@ fn mint(req: &Request, env: &Config, body: &Value, key: &str) -> Response {
     if !body.is_object() {
         return fail(400, "bad_request", "a JSON object body is required");
     }
-    let platform = if body["platform"].is_null() || body["platform"] == "" {
-        "ios"
-    } else {
-        text(&body["platform"])
-    };
-    if !matches!(platform, "ios" | "ipados" | "android") {
+    let GrantRequest {
+        platform,
+        device_token,
+        environment: asked,
+    } = foreign::view(body);
+    let platform = platform.unwrap_or_else(|| "ios".into());
+    if !matches!(platform.as_str(), "ios" | "ipados" | "android") {
         return fail(
             400,
             "bad_request",
@@ -336,9 +367,9 @@ fn mint(req: &Request, env: &Config, body: &Value, key: &str) -> Response {
         );
     }
     let grant = Grant {
-        token: text(&body["device_token"]).into(),
-        platform: platform.into(),
-        environment: environment(text(&body["environment"])).into(),
+        token: device_token.unwrap_or_default(),
+        platform: platform.clone(),
+        environment: environment(asked.as_deref().unwrap_or_default()).into(),
         expires: req.now.saturating_add(
             u64::from(number(env, "GRANT_TTL_DAYS", 90)).saturating_mul(86_400_000),
         ),
@@ -359,5 +390,33 @@ fn mint(req: &Request, env: &Config, body: &Value, key: &str) -> Response {
             "grant": sealed, "relay_url": req.origin, "platform": platform,
             "environment": grant.environment, "expires_at": grant.expires,
         }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_an_absent_platform_means_an_iphone() {
+        let request = Request {
+            method: "POST".into(),
+            path: relay::GRANTS.into(),
+            origin: "https://relay.test".into(),
+            address: "192.0.2.1".into(),
+            authorization: String::new(),
+            length: None,
+            now: 0,
+        };
+        let status = |platform: Value| {
+            let body = json!({"device_token":"ab".repeat(32),"platform":platform});
+            mint(&request, &Config::new(), &body, "a key for the test").status
+        };
+        for platform in [json!(null), json!(""), json!("ios"), json!(" ipados ")] {
+            assert_eq!(status(platform), 201);
+        }
+        for platform in [json!(" "), json!("web"), json!(5), json!({}), json!(true)] {
+            assert_eq!(status(platform), 400);
+        }
     }
 }

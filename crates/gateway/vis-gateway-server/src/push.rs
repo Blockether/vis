@@ -1,5 +1,5 @@
 //! Native delivery over the provider HTTP port. No credential is logged.
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     borrow::Cow,
@@ -8,10 +8,10 @@ use std::{
     time::Duration,
 };
 use vis_codec::lock::Lock;
-use vis_contract::foreign;
+use vis_contract::{foreign, relay::Push};
 use vis_gateway_core::{
     Gateway,
-    devices::{Alert, AlertData, Device, PushSender, Verdict, usable_relay},
+    devices::{Alert, Device, PushSender, Verdict, usable_relay},
     services::ApiFuture,
 };
 use vis_llm::native::NativeHttp;
@@ -25,19 +25,6 @@ mod mobile;
 pub(crate) mod web;
 
 pub const DEFAULT_RELAY: &str = "https://vis.relay.blockether.com";
-
-/// The body of a push over the relay.
-#[derive(Serialize)]
-struct RelayPush<'a> {
-    title: &'a str,
-    body: &'a str,
-    data: &'a AlertData,
-    is_mutable: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    thread_id: Option<Cow<'a, str>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    collapse_id: Option<Cow<'a, str>>,
-}
 
 /// The answer of Apple or Google, or the error of the relay itself.
 #[derive(Default, Deserialize)]
@@ -95,14 +82,15 @@ impl NativePush {
     }
 
     async fn relay(&self, url: &str, grant: &str, alert: &Alert) -> Verdict {
-        let payload = json!(RelayPush {
-            title: &alert.title,
-            body: &alert.body,
+        let push = Push {
+            title: Cow::Borrowed(&alert.title),
+            body: Cow::Borrowed(&alert.body),
             data: &alert.data,
             is_mutable: true,
+            badge: None,
             thread_id: alert.thread_id(),
             collapse_id: alert.collapse_id(),
-        });
+        };
         let headers = Headers::from([
             ("authorization".into(), format!("Bearer {grant}")),
             ("content-type".into(), "application/json".into()),
@@ -111,7 +99,7 @@ impl NativePush {
             method: Method::Post,
             url: format!("{url}{}", vis_gateway_core::relay::PUSH),
             headers,
-            body: payload.to_string().into_bytes(),
+            body: json!(push).to_string().into_bytes(),
         };
         let first = self.post(request.clone(), grant).await;
         if matches!(first.status, 0 | 502 | 503 | 504) {
