@@ -1,3 +1,6 @@
+//! The `providers` commands. The gateway can be newer than this client: a word that the contract of
+//! this build does not have reads as absent, and a word that is only shown stays text.
+
 use super::*;
 use serde::Serialize;
 #[cfg(unix)]
@@ -7,7 +10,13 @@ use std::{
     fmt::Write as _,
     io::{BufRead, IsTerminal, Read as _},
 };
-use vis_contract::open::or_default;
+use vis_contract::{
+    open::or_default,
+    provider::{
+        AuthState, CallbackMode, RateLimits, SignInFlowFields, SignInKind, SignInPurpose,
+        SignInStatus,
+    },
+};
 
 /// The part of a provider or of a preset that the commands show.
 #[derive(Deserialize)]
@@ -27,40 +36,14 @@ struct Presets {
     presets: Vec<Named>,
 }
 
-#[derive(Clone, Copy, Default, Eq, PartialEq, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-enum AuthState {
-    Verified,
-    Rejected,
-    Degraded,
-    #[default]
-    #[serde(other)]
-    Unverified,
-}
-
-impl AuthState {
-    const fn wire(self) -> &'static str {
-        match self {
-            Self::Verified => "verified",
-            Self::Rejected => "rejected",
-            Self::Degraded => "degraded",
-            Self::Unverified => "unverified",
-        }
-    }
-}
-
 /// The part of a provider status that has a place of its own in the output.
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct Status {
     #[serde(deserialize_with = "or_default")]
-    auth_state: AuthState,
+    auth_state: Option<AuthState>,
     #[serde(deserialize_with = "or_default")]
     is_authenticated: bool,
-    #[serde(deserialize_with = "or_default")]
-    source: Option<String>,
-    #[serde(deserialize_with = "or_default")]
-    account_type: Option<String>,
     #[serde(deserialize_with = "or_default")]
     error: Option<String>,
 }
@@ -79,24 +62,18 @@ struct Record {
     state: AuthState,
     authenticated: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    source: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    account_type: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
 }
 
 impl Record {
     fn new(id: &str, label: &str, status: Status) -> Self {
-        let state = status.auth_state;
+        let state = status.auth_state.unwrap_or(AuthState::Unverified);
         Self {
             provider: id.to_owned(),
             label: label.to_owned(),
             state,
             authenticated: state == AuthState::Verified
                 || (state != AuthState::Rejected && status.is_authenticated),
-            source: status.source,
-            account_type: status.account_type,
             error: status.error,
         }
     }
@@ -109,6 +86,7 @@ impl Record {
             AuthState::Degraded => "usable; live check unavailable",
             AuthState::Unverified if self.authenticated => "saved, not verified",
             AuthState::Unverified => "not verified",
+            AuthState::SignedOut => "not signed in",
         }
     }
 
@@ -133,17 +111,10 @@ struct ReportAnswer {
 struct Report {
     status: String,
     #[serde(default, rename = "static")]
-    catalog: Rates,
+    catalog: RateLimits,
     #[serde(default)]
     dynamic: Quotas,
     error: Option<Problem>,
-}
-
-/// The rates of the model catalog, each a minute.
-#[derive(Default, Deserialize)]
-struct Rates {
-    rpm: Option<u64>,
-    tpm: Option<u64>,
 }
 
 #[derive(Default, Deserialize)]
@@ -181,43 +152,29 @@ struct Window {
     resets_at: Option<i64>,
 }
 
-#[derive(Eq, PartialEq, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-enum FlowKind {
-    Pkce,
-    Device,
-    ApiKey,
-    #[serde(other)]
-    Other,
-}
-
 /// The part of a sign-in flow that the command reads.
 #[derive(Deserialize)]
 struct Flow {
     flow_id: String,
-    kind: FlowKind,
+    #[serde(default, deserialize_with = "or_default")]
+    kind: Option<SignInKind>,
     url: Option<String>,
     user_code: Option<String>,
     interval_ms: Option<u64>,
-    callback_mode: Option<String>,
-    purpose: Option<String>,
+    #[serde(default, deserialize_with = "or_default")]
+    callback_mode: Option<CallbackMode>,
+    #[serde(default, deserialize_with = "or_default")]
+    purpose: Option<SignInPurpose>,
     /// More inputs of an API key flow, such as an optional AccessKey pair.
     #[serde(default)]
-    fields: Vec<Input>,
-}
-
-#[derive(Deserialize)]
-struct Input {
-    id: String,
-    label: String,
-    #[serde(default)]
-    optional: bool,
+    fields: Vec<SignInFlowFields>,
 }
 
 /// How a sign-in step ended.
 #[derive(Deserialize)]
 struct Verdict {
-    status: String,
+    #[serde(default, deserialize_with = "or_default")]
+    status: Option<SignInStatus>,
 }
 
 /// `Available providers:` and one `id  label` line for each provider, as Vis prints them.
@@ -297,7 +254,7 @@ pub(super) fn execute(globals: &Globals, op: &str, args: &Arguments) -> io::Resu
             "logout" if args.flag("console") => {
                 let Verdict { status } =
                     send(&endpoint, id, "logout", Method::POST, Some(console()))?;
-                let text = if status == "logged-out" {
+                let text = if status == Some(SignInStatus::LoggedOut) {
                     "Disconnected the Alibaba Cloud account. The API key stays."
                 } else {
                     "No Alibaba Cloud account was connected."
@@ -405,7 +362,7 @@ fn status_value(value: &Value) -> String {
 
 /// A row of the `providers list` table.
 fn list_row(endpoint: &Endpoint, record: &Record, base: Option<&str>) -> Vec<String> {
-    let Rates { rpm, tpm } = limit_report(endpoint, &record.provider).catalog;
+    let RateLimits { rpm, tpm } = limit_report(endpoint, &record.provider).catalog;
     let number = |rate: Option<u64>| rate.map_or_else(|| "-".to_owned(), |n| n.to_string());
     vec![
         record.provider.clone(),
@@ -512,7 +469,7 @@ fn limit_row(row: &Quota) -> String {
 /// The limit lines of `providers status` and `providers limits`.
 fn limit_lines(report: &Report, out: &mut String) {
     let _ = writeln!(out, "  Limits status: {}", report.status);
-    let Rates { rpm, tpm } = report.catalog;
+    let RateLimits { rpm, tpm } = report.catalog;
     for (rate, name) in [(rpm, "RPM"), (tpm, "TPM")] {
         if let Some(rate) = rate {
             let _ = writeln!(out, "  Catalog {name}:    {rate}");
@@ -573,9 +530,9 @@ fn poll(
         if Instant::now() >= expires {
             return Err(argument("Provider sign-in expired."));
         }
-        match call("auth/poll", json!({"flow_id":key}))?.status.as_str() {
-            "ok" => return Ok(()),
-            "pending" => {}
+        match call("auth/poll", json!({"flow_id":key}))?.status {
+            Some(SignInStatus::Ok) => return Ok(()),
+            Some(SignInStatus::Pending) => {}
             _ => return Err(argument("Provider sign-in failed.")),
         }
     }
@@ -597,7 +554,7 @@ fn login(endpoint: &Endpoint, id: &str, label: &str, cloud: bool) -> io::Result<
         if let Some(url) = &flow.url {
             println!("Open this URL in your browser: {url}");
         }
-        if flow.kind == FlowKind::Device {
+        if flow.kind == Some(SignInKind::Device) {
             let code = flow
                 .user_code
                 .as_ref()
@@ -607,15 +564,15 @@ fn login(endpoint: &Endpoint, id: &str, label: &str, cloud: bool) -> io::Result<
             return poll(&call, key, Duration::from_millis(delay));
         }
         // The gateway receives the Alibaba Cloud callback itself when its port is free.
-        if flow.purpose.as_deref() == Some("console")
-            && flow.callback_mode.as_deref() == Some("loopback")
+        if flow.purpose == Some(SignInPurpose::Console)
+            && flow.callback_mode == Some(CallbackMode::Loopback)
         {
             return poll(&call, key, Duration::from_secs(1));
         }
         let (prompt, field) = match flow.kind {
-            FlowKind::Pkce => ("Paste the redirect URL: ", "redirect_url"),
-            FlowKind::ApiKey => ("Enter the API key: ", "api_key"),
-            FlowKind::Device | FlowKind::Other => {
+            Some(SignInKind::Pkce) => ("Paste the redirect URL: ", "redirect_url"),
+            Some(SignInKind::ApiKey) => ("Enter the API key: ", "api_key"),
+            Some(SignInKind::Device) | None => {
                 return Err(argument("The provider sign-in mode is not supported."));
             }
         };
@@ -640,7 +597,7 @@ fn login(endpoint: &Endpoint, id: &str, label: &str, cloud: bool) -> io::Result<
                 body.insert(input.id.clone(), json!(value.trim()));
             }
         }
-        if call("auth/complete", Value::Object(body))?.status == "ok" {
+        if call("auth/complete", Value::Object(body))?.status == Some(SignInStatus::Ok) {
             Ok(())
         } else {
             Err(argument("Provider sign-in failed."))
@@ -699,8 +656,7 @@ fn secret_input(prompt: &str) -> io::Result<String> {
 mod tests {
     use super::*;
     use vis_contract::provider::{
-        LimitKind, LimitPrecision, LimitRow, LimitScope, LimitSource, LimitsReport, RateLimits,
-        ReportStatus,
+        LimitKind, LimitPrecision, LimitRow, LimitScope, LimitSource, LimitsReport, ReportStatus,
     };
 
     /// The provider list and limit lines in the words and order of Vis.
@@ -790,5 +746,16 @@ mod tests {
         );
         let rejected = json!({"is_authenticated":true,"auth_state":"rejected"});
         assert_eq!(record(rejected)["authenticated"], false);
+        let newer = json!({"is_authenticated":true,"auth_state":"a word of a newer gateway"});
+        assert_eq!(record(newer)["state"], "unverified");
+    }
+
+    #[test]
+    fn a_sign_in_of_a_newer_gateway_still_reads() {
+        let flow = json!({"flow_id":"f","kind":"new","callback_mode":"new","purpose":"new"});
+        let flow = Flow::deserialize(flow).unwrap();
+        assert!(flow.kind.is_none() && flow.callback_mode.is_none() && flow.purpose.is_none());
+        let verdict = Verdict::deserialize(json!({"status":"new"})).unwrap();
+        assert_eq!(verdict.status, None);
     }
 }
