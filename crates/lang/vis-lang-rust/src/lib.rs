@@ -32,8 +32,8 @@ use serde_json::json;
 
 use vis_extension::Extension;
 
-fn encoded<T: serde::Serialize>(result: T) -> vis_extension::Result<serde_json::Value> {
-    vis_extension::encode_result(result).map(vis_lang::present)
+fn encoded(result: impl vis_lang::Present) -> vis_extension::Result<serde_json::Value> {
+    vis_extension::encode_result(vis_lang::present(result))
 }
 
 pub fn extension() -> Extension {

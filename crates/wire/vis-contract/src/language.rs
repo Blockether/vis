@@ -14,8 +14,9 @@ macro_rules! shape {
     };
 }
 
+// The worst comes first in the order. The doc comment is a part of each tool declaration.
 /// How bad a finding is.
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[cfg_attr(feature = "manifest", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum Level {

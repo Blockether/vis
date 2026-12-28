@@ -121,7 +121,7 @@ impl Tool for ReplRefreshTool {
     fn call<'a>(&'a self, cx: &'a CallContext, given: Value) -> HandlerFuture<'a> {
         Box::pin(async move {
             let args: RefreshArgs = vis_extension::decode_args(given)?;
-            crate::encoded(repl::refresh(cx, &args.cwd, args.restart).await?)
+            vis_extension::encode_result(repl::refresh(cx, &args.cwd, args.restart).await?)
         })
     }
 }

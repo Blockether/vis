@@ -12,10 +12,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use serde::Serialize;
 use serde_json::{Value, json};
 use vis_extension::{CallContext, Error, Result};
-use vis_lang::project_root;
+use vis_lang::{Present, project_root};
 
 use crate::{
     answer::{Checked, Evaluated, Formatted, Linted, Repl, ReplStatus, Tested, read},
@@ -335,8 +334,8 @@ fn home() -> PathBuf {
         .unwrap_or_default()
 }
 
-fn encode<T: Serialize>(value: T) -> Result<Value> {
-    vis_extension::encode_result(value)
+fn encode(result: impl Present) -> Result<Value> {
+    vis_extension::encode_result(vis_lang::present(result))
 }
 
 #[cfg(test)]

@@ -81,7 +81,7 @@ impl Tool for Method {
                 .await?
                 .ok_or_else(|| fault("Missing session root"))?;
             if self.0 == "format" {
-                return encode_result(format::run(cx, &base, &given).await?).map(vis_lang::present);
+                return encoded(format::run(cx, &base, &given).await?);
             }
             let args = Args::deserialize(&given).unwrap_or_default();
             let cwd = args.cwd.as_str();
@@ -103,21 +103,17 @@ impl Tool for Method {
                     vis_lang::project_root(&start, &["package.json", ".git"])
                 };
                 if self.0 == "check" {
-                    return encode_result(check::run(cx, &root, &args).await?)
-                        .map(vis_lang::present);
+                    return encoded(check::run(cx, &root, &args).await?);
                 }
                 let selected = runtime::select(&root, &args.runtime)?;
-                return encode_result(runner::tests(cx, &root, &given, selected).await?)
-                    .map(vis_lang::present);
+                return encoded(runner::tests(cx, &root, &given, selected).await?);
             }
             let root = base.join(cwd).real()?;
             let op = repl::Op::of(self.0).ok_or(Error::BadArguments)?;
             if op == repl::Op::Eval && args.code.is_some() {
                 repl::warm(cx, &root).await;
             }
-            repl::call(cx, op, &root, &args)
-                .await
-                .map(vis_lang::present)
+            repl::call(cx, op, &root, &args).await
         })
     }
     /// The method row of this tool in `declaration.json`.
@@ -141,6 +137,9 @@ impl Tool for Method {
             .map(Value::Object)
             .ok_or_else(|| fault(format!("declaration.json does not declare {}", self.0)))
     }
+}
+fn encoded(result: impl vis_lang::Present) -> Result<Value> {
+    encode_result(vis_lang::present(result))
 }
 fn fault(message: impl Into<String>) -> Error {
     Error::fault("javascript", message, None)

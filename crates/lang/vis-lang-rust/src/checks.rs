@@ -281,21 +281,19 @@ fn changed_lines(differences: &str) -> (u64, u64) {
 const SHOWN_DIFFERENCES: usize = 4_000;
 
 /// A preview shows the lines, like `cargo fmt --check`: whose lines they are decides what to do.
-fn show_differences(mut value: Value, differences: &str) -> Value {
+fn show_differences(text: &mut String, differences: &str) {
     let differences = differences.trim_end();
-    if !differences.is_empty()
-        && let Some(Value::String(text)) = value.get_mut("text")
-    {
-        text.push('\n');
-        let end = differences.char_indices().nth(SHOWN_DIFFERENCES);
-        text.push_str(end.map_or(differences, |(at, _)| {
-            differences.get(..at).unwrap_or_default()
-        }));
-        if end.is_some() {
-            text.push_str("\n… more differences. Give one file in paths to see its lines.");
-        }
+    if differences.is_empty() {
+        return;
     }
-    value
+    text.push('\n');
+    let end = differences.char_indices().nth(SHOWN_DIFFERENCES);
+    text.push_str(end.map_or(differences, |(at, _)| {
+        differences.get(..at).unwrap_or_default()
+    }));
+    if end.is_some() {
+        text.push_str("\n… more differences. Give one file in paths to see its lines.");
+    }
 }
 
 /// The differences of one file, as `rustfmt --check` prints them.
@@ -402,7 +400,9 @@ impl Tool for FormatTool {
                     apply_edits(&edits, args.dry, &mut result)?;
                 }
             }
-            crate::encoded(result).map(|value| show_differences(value, &differences))
+            let mut shown = vis_lang::present(result);
+            show_differences(&mut shown.text, &differences);
+            vis_extension::encode_result(shown)
         })
     }
 }
@@ -527,9 +527,10 @@ mod tests {
 
     #[test]
     fn a_preview_shows_the_lines_that_would_change() {
-        let shown = |text: &str| {
-            let value = show_differences(json!({"text": "1 file would change"}), text);
-            value["text"].as_str().unwrap().to_owned()
+        let shown = |differences: &str| {
+            let mut text = "1 file would change".to_owned();
+            show_differences(&mut text, differences);
+            text
         };
         assert_eq!(shown(""), "1 file would change");
         let lines = "Diff in src/lib.rs:4:\n-fn a(){}\n+fn a() {}\n";

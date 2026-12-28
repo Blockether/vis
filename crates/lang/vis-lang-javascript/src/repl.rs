@@ -1,6 +1,6 @@
 //! One live shell per project in the session worker. Never hold a call across tools.
 use crate::{
-    Args, check, fault, json,
+    Args, check, encoded, fault, json,
     runtime::{self, Profile},
 };
 use serde::{Deserialize, Serialize};
@@ -14,7 +14,7 @@ use std::{
 };
 use tokio::{sync::Mutex, time::sleep};
 use vis_extension::{
-    CallContext, Error, Result, encode_result,
+    CallContext, Error, Result,
     services::{ShellHandle, ShellTask},
 };
 use vis_lang::{ReplResult, ReplSession};
@@ -317,7 +317,7 @@ fn running(ready: &Ready) -> String {
 }
 
 fn session(id: String, state: &str, command: Vec<String>, detail: String) -> Result<Value> {
-    encode_result(ReplSession {
+    encoded(ReplSession {
         language: "javascript".into(),
         directory: id.clone(),
         id,
@@ -576,7 +576,7 @@ async fn eval(cx: &CallContext, live: &mut Live, args: &Args, id: String) -> Res
     } else {
         res.exc
     };
-    encode_result(ReplResult {
+    encoded(ReplResult {
         language: "javascript".into(),
         id,
         value: res.value,
@@ -596,16 +596,10 @@ mod tests {
     #[test]
     fn sessions_keep_their_state_in_the_printable_result() {
         for state in ["warming", "ready", "busy", "stopped"] {
-            let raw = session("project".into(), state, Vec::new(), state.into()).unwrap();
-            assert_eq!(raw["state"], state);
-            assert_eq!(raw["is_running"], state != "stopped");
-            let printed = vis_lang::present(raw);
-            assert_eq!(printed["state"], state);
-            assert!(
-                printed["text"]
-                    .as_str()
-                    .is_some_and(|text| !text.is_empty())
-            );
+            let shown = session("project".into(), state, Vec::new(), state.into()).unwrap();
+            assert_eq!(shown["state"], state);
+            assert_eq!(shown["is_running"], state != "stopped");
+            assert_eq!(shown["text"], format!("javascript · {state}"));
         }
     }
 }

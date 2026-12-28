@@ -144,7 +144,7 @@ impl Tool for FormatTool {
                     ruff::format_files(cx, &files, &root, dry).await?
                 }
             };
-            vis_extension::encode_result(result).map(vis_lang::present)
+            vis_extension::encode_result(vis_lang::present(result))
         })
     }
 
@@ -209,7 +209,7 @@ impl Tool for CheckTool {
                 .await;
                 crate::typecheck::combine(lint?, types?)
             };
-            vis_extension::encode_result(result).map(vis_lang::present)
+            vis_extension::encode_result(vis_lang::present(result))
         })
     }
 
@@ -323,14 +323,12 @@ impl Tool for RunTestsTool {
                     )
                 }
             });
-            let mut shown = vis_lang::present(vis_extension::encode_result(result)?);
-            if let Some(hint) = hint
-                && let Some(Value::String(text)) = shown.get_mut("text")
-            {
-                text.push('\n');
-                text.push_str(&hint);
+            let mut shown = vis_lang::present(result);
+            if let Some(hint) = hint {
+                shown.text.push('\n');
+                shown.text.push_str(&hint);
             }
-            Ok(shown)
+            vis_extension::encode_result(shown)
         })
     }
 
@@ -378,7 +376,7 @@ impl Tool for ReplStartTool {
         Box::pin(async move {
             let args: ReplStartArgs = vis_extension::decode_args(given)?;
             let result: ReplSession = repl::start(cx, &args.cwd, args.upgrade).await?;
-            vis_extension::encode_result(result).map(vis_lang::present)
+            vis_extension::encode_result(vis_lang::present(result))
         })
     }
 
@@ -409,7 +407,7 @@ impl Tool for ReplStatusTool {
         Box::pin(async move {
             let args: DirectoryArgs = vis_extension::decode_args(given)?;
             let result: ReplSession = repl::status(cx, &args.cwd).await?;
-            vis_extension::encode_result(result).map(vis_lang::present)
+            vis_extension::encode_result(vis_lang::present(result))
         })
     }
 
@@ -440,7 +438,7 @@ impl Tool for ReplStopTool {
         Box::pin(async move {
             let args: DirectoryArgs = vis_extension::decode_args(given)?;
             let result: ReplSession = repl::stop(cx, &args.cwd).await?;
-            vis_extension::encode_result(result).map(vis_lang::present)
+            vis_extension::encode_result(vis_lang::present(result))
         })
     }
 
@@ -486,7 +484,7 @@ impl Tool for ReplRefreshTool {
             let args: RefreshArgs = vis_extension::decode_args(given)?;
             let timeout = seconds(args.timeout)?;
             let result = repl::refresh(cx, &args.cwd, &args.modules.0, timeout).await?;
-            vis_extension::encode_result(result).map(vis_lang::present)
+            vis_extension::encode_result(vis_lang::present(result))
         })
     }
 
@@ -533,7 +531,7 @@ impl Tool for ReplEvalTool {
             let args: EvalArgs = vis_extension::decode_args(given)?;
             let timeout = seconds(args.timeout)?;
             let result: ReplResult = repl::eval(cx, &args.cwd, &args.code, timeout).await?;
-            vis_extension::encode_result(result).map(vis_lang::present)
+            vis_extension::encode_result(vis_lang::present(result))
         })
     }
 

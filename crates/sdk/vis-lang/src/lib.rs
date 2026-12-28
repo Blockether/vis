@@ -43,7 +43,7 @@ pub use edits::{FileEdit, apply_edits, count_lines};
 pub use join::{join, join_all};
 #[cfg(feature = "manifest")]
 pub use manifest::tool_row;
-pub use present::{elapsed_label, present, time_reply};
+pub use present::{Present, Presented, elapsed_label, present, time_reply};
 pub use project::{IGNORED_DIRECTORIES, OneOrMany, project_root, real_path, source_files};
 pub use repl::{abbreviate_home, tail_lines};
 pub use results::*;

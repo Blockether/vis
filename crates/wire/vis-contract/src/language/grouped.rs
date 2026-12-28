@@ -14,7 +14,7 @@ pub trait Finding: Sized {
 #[serde(bound(deserialize = "T: Deserialize<'de>, S: Deserialize<'de>"))]
 pub struct Group<T, S> {
     #[serde(flatten)]
-    first: T,
+    pub first: T,
     #[serde(skip_serializing_if = "Option::is_none")]
     count: Option<usize>,
     #[serde(
@@ -22,17 +22,12 @@ pub struct Group<T, S> {
         default,
         bound(deserialize = "S: Deserialize<'de>")
     )]
-    also: Vec<S>,
+    pub also: Vec<S>,
 }
 
-pub fn serialize<T: Finding + Serialize, S: Serializer>(
-    rows: &[T],
-    serializer: S,
-) -> Result<S::Ok, S::Error>
-where
-    T::Site: Serialize,
-{
-    let mut groups = Vec::new();
+/// Each finding once, in input order, with the other places that have it too.
+pub fn group<T: Finding>(rows: &[T]) -> Vec<Group<&T, T::Site>> {
+    let mut groups: Vec<Group<&T, T::Site>> = Vec::new();
     let mut indices = BTreeMap::new();
     for (position, row) in rows.iter().enumerate() {
         let next = groups.len();
@@ -48,7 +43,17 @@ where
             group.count = Some(group.also.len().saturating_add(1));
         }
     }
-    groups.serialize(serializer)
+    groups
+}
+
+pub fn serialize<T: Finding + Serialize, S: Serializer>(
+    rows: &[T],
+    serializer: S,
+) -> Result<S::Ok, S::Error>
+where
+    T::Site: Serialize,
+{
+    group(rows).serialize(serializer)
 }
 
 pub fn deserialize<'de, T: Finding + Deserialize<'de>, D: Deserializer<'de>>(

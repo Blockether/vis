@@ -12,7 +12,7 @@ use std::{
     path::Path,
 };
 use vis_extension::{CallContext, Error, ExtensionArgs, HandlerFuture, Tool};
-use vis_lang::run;
+use vis_lang::{Present, run};
 
 #[derive(Debug, Default, Deserialize, ExtensionArgs)]
 struct WorkspaceArgs {
@@ -38,6 +38,35 @@ struct Member {
     test_paths: Vec<String>,
     features: Vec<String>,
     dependencies: Vec<String>,
+}
+
+impl Member {
+    fn line(&self) -> String {
+        let (shown, left) = self.test_paths.split_at(self.test_paths.len().min(6));
+        let mut line = self.name.clone();
+        for (i, path) in shown.iter().enumerate() {
+            line.push_str(if i == 0 { "  " } else { ", " });
+            line.push_str(path);
+        }
+        if !left.is_empty() {
+            line.push_str(&format!(", … {} more test_paths", left.len()));
+        }
+        line
+    }
+}
+
+impl Present for Workspace {
+    fn text(&self) -> String {
+        if self.packages.is_empty() {
+            return format!("{}: no packages", self.root);
+        }
+        let (shown, left) = self.packages.split_at(self.packages.len().min(12));
+        let mut lines: Vec<_> = shown.iter().map(Member::line).collect();
+        if !left.is_empty() {
+            lines.push(format!("… {} more in result[\"packages\"]", left.len()));
+        }
+        lines.join("\n")
+    }
 }
 
 pub(crate) const METADATA: [&str; 6] = [
@@ -311,6 +340,47 @@ impl Imports {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_workspace_shows_each_package_with_its_test_paths() {
+        let shown = |packages: Vec<(&str, usize)>| {
+            let member = |(name, paths): (&str, usize)| Member {
+                name: name.into(),
+                manifest: format!("/repo/{name}/Cargo.toml"),
+                edition: "2024".into(),
+                libraries: vec![name.into()],
+                test_paths: (0..paths).map(|at| format!("{name}/{at}.rs")).collect(),
+                features: vec![],
+                dependencies: vec!["serde".into()],
+            };
+            let answer = crate::encoded(Workspace {
+                root: "/repo".into(),
+                target_directory: "/repo/target".into(),
+                compiler: "rustc 1.90.0".into(),
+                packages: packages.into_iter().map(member).collect(),
+            });
+            answer.unwrap()
+        };
+        let answer = shown(vec![("core", 1), ("tool", 0), ("many", 8)]);
+        assert_eq!(
+            answer["text"],
+            "core  core/0.rs\ntool\nmany  many/0.rs, many/1.rs, many/2.rs, many/3.rs, \
+             many/4.rs, many/5.rs, … 2 more test_paths"
+        );
+        let keys: Vec<_> = answer.as_object().unwrap().keys().collect();
+        assert_eq!(
+            keys,
+            ["root", "target_directory", "compiler", "packages", "text"]
+        );
+        assert_eq!(answer["packages"][2]["test_paths"][7], "many/7.rs");
+        assert_eq!(shown(vec![])["text"], "/repo: no packages");
+        let text = shown(vec![("a", 6); 14])["text"].to_string();
+        assert_eq!(text.matches("a/5.rs").count(), 12);
+        assert!(
+            text.ends_with(r#"a/5.rs\n… 2 more in result[\"packages\"]""#),
+            "{text}"
+        );
+    }
 
     #[test]
     fn listing_test_targets_needs_no_registry_or_dependency_graph() {
