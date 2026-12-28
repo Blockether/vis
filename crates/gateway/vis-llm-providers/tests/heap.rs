@@ -1,9 +1,12 @@
 //! A turn sends its whole history again at each step. The encoders write it straight from the
 //! messages, so a longer history must not need more heap requests.
 use serde_json::json;
+use vis_contract::config::DefaultModels;
 use vis_llm_providers::{
     canonical::*,
+    catalog::Model,
     codec::{ProviderFacts, chat, gemini, messages, responses},
+    router::{Provider, RoutePolicy, candidates},
 };
 use vis_testkit::heap::{Counting, used};
 
@@ -73,4 +76,26 @@ fn a_long_history_takes_no_more_heap_requests_than_a_short_one() {
             "{provider}: {short:?} {long:?}"
         );
     }
+}
+
+/// Each step of a turn orders all routes, and a fleet can have hundreds of models.
+#[test]
+fn an_order_of_all_routes_copies_no_name() {
+    let models: Vec<_> = (0..60)
+        .map(|m| Model::from_name(format!("model-{m}")))
+        .collect();
+    let fleet: Vec<_> = (0..8)
+        .map(|p| Provider {
+            id: format!("provider-{p}"),
+            models: models.clone().into(),
+            reachable: true,
+            available: true,
+            accounts: vec!["second".into()],
+            ..Provider::default()
+        })
+        .collect();
+    let defaults = DefaultModels::default();
+    let (order, heap) = used(|| candidates(&fleet, &defaults, &RoutePolicy::default()));
+    assert_eq!(order.len(), 8 * 60 * 2);
+    assert!(heap.requests <= 16, "{heap:?}");
 }

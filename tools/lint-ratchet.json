@@ -271,7 +271,7 @@
     "clippy::option_if_let_else": {
       "vis-config": 1,
       "vis-dev": 1,
-      "vis-engine": 2,
+      "vis-engine": 1,
       "vis-events": 1,
       "vis-gateway-core": 13,
       "vis-gateway-server": 17,
@@ -660,7 +660,7 @@
     "clippy::option_if_let_else": {
       "vis-config": 1,
       "vis-dev": 1,
-      "vis-engine": 2,
+      "vis-engine": 1,
       "vis-events": 1,
       "vis-gateway-core": 13,
       "vis-gateway-server": 17,
@@ -1050,7 +1050,7 @@
     "clippy::option_if_let_else": {
       "vis-config": 1,
       "vis-dev": 1,
-      "vis-engine": 2,
+      "vis-engine": 1,
       "vis-events": 1,
       "vis-gateway-core": 13,
       "vis-gateway-server": 17,

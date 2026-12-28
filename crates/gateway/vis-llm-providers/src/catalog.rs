@@ -191,7 +191,7 @@ impl Model {
         if !self.output_modalities.is_empty() && !self.output_modalities.contains("text") {
             return false;
         }
-        let lower = self.name.to_ascii_lowercase();
+        let lower = lower(&self.name);
         !lower.split(['-', '_', '.', '/', ':']).any(|token| {
             let token = token.trim_end_matches(|c: char| c.is_ascii_digit());
             matches!(
@@ -219,7 +219,7 @@ impl Model {
     }
 
     pub fn visible(&self, preset: Preset) -> bool {
-        let name = self.name.to_ascii_lowercase();
+        let name = lower(&self.name);
         if !self.chat_capable() {
             return false;
         }
@@ -230,7 +230,7 @@ impl Model {
             return true;
         }
         if curated(preset) {
-            return preset.defaults.contains(&name.as_str());
+            return preset.defaults.contains(&&*name);
         }
         if self.deprecated || name.contains("-preview") || name.contains(":preview") {
             return false;
@@ -337,6 +337,15 @@ impl Model {
 }
 
 /// These subscriptions offer only their curated defaults, even after a live refresh.
+/// A route choice asks this of each model, and nearly all names are in lower case.
+fn lower(name: &str) -> Cow<'_, str> {
+    if name.bytes().any(|byte| byte.is_ascii_uppercase()) {
+        name.to_ascii_lowercase().into()
+    } else {
+        name.into()
+    }
+}
+
 fn curated(preset: Preset) -> bool {
     preset.catalog == CatalogSource::Codex || preset.id == "anthropic-coding-plan"
 }
