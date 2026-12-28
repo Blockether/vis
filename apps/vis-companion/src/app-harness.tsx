@@ -121,7 +121,7 @@ export function renderApp({
     const entry = byOrigin.get(origin);
     if (!entry) return answer({});
     const machine = entry.machine;
-    if (machine.requireFirstToken && route !== 'health' && !call.headers.get('authorization')) {
+    if (machine.requireFirstToken && route !== 'health' && route !== 'identitySigner' && !call.headers.get('authorization')) {
       return Response.json({ error: { type: 'unauthorized', message: 'Token required' } }, { status: 401 });
     }
     const sections = new Set(query.include?.split(','));

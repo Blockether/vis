@@ -1,6 +1,8 @@
 import { hidesSession, hidesProject, useRemovals } from './sessions/background-delete';
 import { PeopleButton } from '../components/PeopleButton';
-import { SharedSpaceChatButton } from '../components/SharedSpaceChat';
+import { Users } from 'lucide-react';
+import { iconSize } from '@/components/ui/classes';
+import type { SharedSpace } from '../lib/identity-chat';
 import { ExportChoices } from '../components/SessionExportMenu';
 import { SessionImport } from '../components/SessionImport';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -128,6 +130,9 @@ export type Props = {
    * fork made in the transcript rather than through the list. `null` while nothing
    * is open — and on a phone, where the transcript replaces the list.
    */
+  sharedSpaces?: SharedSpace[];
+  spaceId?: string | null;
+  onOpenSpace?: (id: string) => void;
   openSession?: { conn: GatewayConn; sid: string; fresh?: boolean } | null;
   /**
    * Whether this screen is the one on the glass. It stays MOUNTED behind an open
@@ -556,6 +561,18 @@ function ProjectsList({ view }: { view: SessionsView }) {
       {!isDesk && onSearch && <SearchRow onPress={onSearch} />}
       {/* Starred sessions stand over every project, under the verb that starts one. */}
       {sessions !== null && <PinnedSessions rows={pinned} context={rowContext} />}
+      {!!view.props.sharedSpaces?.length && !view.props.share && (
+        <nav aria-label="Shared Spaces" className="flex flex-col">
+          <h2 className="edge-start py-(--layout-sm) text-muted">Shared Spaces</h2>
+          {view.props.sharedSpaces.map(space => (
+            <Button key={space.id} variant="ghost" aria-current={space.id === view.props.spaceId ? 'page' : undefined}
+              className="w-full justify-start gap-(--layout-sm) edge-start aria-current:bg-panel-2"
+              onClick={() => view.props.onOpenSpace?.(space.id)}>
+              <Users aria-hidden className={iconSize.action} /><bdi className="truncate">{space.name}</bdi>
+            </Button>
+          ))}
+        </nav>
+      )}
       {sessions !== null && sections.filter(({ machine }) => !clientFor(machine.conn).isMember).map(({ machine, groups, reading }) => (
         <MachineSpaces
           key={machineKey(machine.conn)}
@@ -644,7 +661,6 @@ function MachineBar({ view }: { view: SessionsView }) {
           </span>
         )}
         {picked && <PeopleButton url={picked.conn.url} />}
-        {picked && clientFor(picked.conn).isSignedIn && <SharedSpaceChatButton key={picked.conn.id} />}
         {machineActions}
       </div>
     </div>
