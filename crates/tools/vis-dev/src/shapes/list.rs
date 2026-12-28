@@ -304,6 +304,12 @@ pub(super) const SHAPES: &[Shape] = &[
             "ExtensionUsage",
         )
     },
+    shape("gateway", "/$defs/emergency_summary", "EmergencySummary"),
+    shape(
+        "gateway",
+        "/$defs/emergency_summary/properties/tokens",
+        "SummaryTokens",
+    ),
     shape("gateway", "/$defs/session_goal", "SessionGoal"),
     shape("gateway", "/$defs/session_origin/anyOf/1", "SessionOrigin"),
     shape(

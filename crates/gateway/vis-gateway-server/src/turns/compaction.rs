@@ -609,12 +609,7 @@ impl TurnPolicy {
     /// the turn stay those of the calls the user sees.
     async fn charge(&self, request: &CallRequest, route: Route, usage: Usage) {
         let rates = self.host.0.factories.pricing(&route);
-        let call = usage::SideCall::new(
-            i64::try_from(self.host.wall_ms()).unwrap_or(i64::MAX),
-            route,
-            usage,
-            rates.as_ref(),
-        );
+        let call = usage::SideCall::new(self.host.wall_ms(), route, usage, rates.as_ref());
         self.state
             .lock()
             .await

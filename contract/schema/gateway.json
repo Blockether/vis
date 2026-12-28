@@ -18114,6 +18114,73 @@
         "usage"
       ]
     },
+    "emergency_summary": {
+      "type": "object",
+      "description": "A model call that summarized earlier work, because the input reached the threshold or the provider refused it as too long. Its cost is in the cost of the session. Its tokens are only here.",
+      "properties": {
+        "created_at": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Unix milliseconds."
+        },
+        "provider": {
+          "type": "string",
+          "minLength": 1
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tokens": {
+          "type": "object",
+          "description": "The tokens of the summary call. A kind without tokens is absent, but not input and output.",
+          "properties": {
+            "input": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "All input, also the cached part."
+            },
+            "output": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "cached": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "The input that came from a provider cache."
+            },
+            "cache_created": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "The input that the provider wrote to its cache."
+            },
+            "reasoning": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "input",
+            "output"
+          ]
+        },
+        "cost_usd": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "Null when the price of the model is not known."
+        }
+      },
+      "required": [
+        "created_at",
+        "provider",
+        "model",
+        "tokens",
+        "cost_usd"
+      ]
+    },
     "request_health": {
       "type": "object",
       "description": "The input of the last measured model call against its budget. The gateway can add diagnostic fields.",
@@ -18291,6 +18358,13 @@
           "type": "integer",
           "minimum": 0,
           "description": "How many roots have a guidance file with a token estimate."
+        },
+        "emergency_summaries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/emergency_summary"
+          },
+          "description": "The summary calls before this model call. Absent without one."
         }
       },
       "required": [

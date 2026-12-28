@@ -5248,6 +5248,31 @@ class RequestHealthRootsItem(TypedDict):
     ]
 
 
+class EmergencySummaryTokens(TypedDict):
+    """The tokens of the summary call. A kind without tokens is absent, but not input
+    and output.
+    """
+
+    input: int
+    output: int
+    cached: NotRequired[int]
+    cache_created: NotRequired[int]
+    reasoning: NotRequired[int]
+
+
+class EmergencySummary(TypedDict):
+    """A model call that summarized earlier work, because the input reached the
+    threshold or the provider refused it as too long. Its cost is in the cost of the
+    session. Its tokens are only here.
+    """
+
+    created_at: int
+    provider: str
+    model: str
+    tokens: EmergencySummaryTokens
+    cost_usd: float | None
+
+
 class RequestHealth(TypedDict):
     """The input of the last measured model call against its budget. The gateway can
     add diagnostic fields.
@@ -5280,6 +5305,7 @@ class RequestHealth(TypedDict):
     roots: NotRequired[list[RequestHealthRootsItem]]
     root_count: NotRequired[int]
     estimated_root_count: NotRequired[int]
+    emergency_summaries: NotRequired[list[EmergencySummary]]
 
 
 class SessionUsageUsageSubagents(TypedDict):

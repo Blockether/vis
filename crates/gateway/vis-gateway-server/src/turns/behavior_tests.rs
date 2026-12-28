@@ -4349,7 +4349,7 @@ fn emergency_summary_is_charged_beside_the_measured_request() {
         let summary = &health.details["emergency_summaries"][0];
         assert_eq!(summary["tokens"]["input"], 400);
         assert_eq!(summary["tokens"]["output"], 20);
-        assert_eq!(summary["cost-usd"], 0.0015);
+        assert_eq!(summary["cost_usd"], 0.0015);
         assert_eq!(summary["model"], "test-model");
     });
 }

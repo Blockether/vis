@@ -4127,6 +4127,62 @@ async fn utilization_uses_latest_measured_input_and_preserves_cache_details() {
     worker.join().unwrap();
 }
 
+/// The usage answer had the keys `created-at` and `cost-usd` of the stored row.
+#[tokio::test]
+async fn usage_answers_an_emergency_summary_with_the_keys_of_the_wire() {
+    let home = Shadow::new();
+    let (store, opened, worker) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
+    opened.await.unwrap().unwrap();
+    let store = Arc::new(store);
+    let sid = store
+        .call(|w| {
+            let sid = w.db.session_create(&db::NewSession {
+                root: "/work".into(),
+                ..Default::default()
+            })?;
+            let turn_id = w.db.turn_create(&db::NewTurn {
+                session_id: sid.clone(),
+                ..Default::default()
+            })?;
+            // The text that databases have.
+            let health = r#"{"model_input_limit":100,"emergency_summaries":[{"cost-usd":0.0015,"created-at":7,"model":"m","provider":"p","tokens":{"input":400,"output":20}}]}"#;
+            w.db.iteration_append(&db::NewIteration {
+                turn_id,
+                tokens: Some(db::Tokens {
+                    input: Some(25),
+                    ..Default::default()
+                }),
+                request_health: Some(serde_json::from_str(health)?),
+                ..Default::default()
+            })?;
+            Ok(sid)
+        })
+        .await
+        .unwrap();
+    let g = Gateway::with_services(
+        Config::default(),
+        Ports {
+            clock: Arc::new(ManualClock::default()),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
+        },
+        Readiness::Ready,
+        Services {
+            store: store.clone(),
+            ..Default::default()
+        },
+    );
+    let path = format!("/v1/sessions/{sid}/usage");
+    let usage = call(&g, "GET", &path, Value::Null, 200, Some("session_usage")).await;
+    assert_eq!(
+        usage["usage"]["health"]["emergency_summaries"],
+        json!([{"created_at":7,"provider":"p","model":"m","cost_usd":0.0015,
+            "tokens":{"input":400,"output":20}}])
+    );
+    drop((g, store));
+    worker.join().unwrap();
+}
+
 #[tokio::test]
 async fn turn_reads_publish_scoped_authors_without_identity_details() {
     use vis_contract::gateway::MessageAuthor;

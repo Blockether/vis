@@ -2574,6 +2574,27 @@ export interface SessionUsage {
     | null;
 }
 
+/** A model call that summarized earlier work, because the input reached the threshold or the provider refused it as too long. */
+export interface EmergencySummary {
+  /** Unix milliseconds. */
+  created_at: number;
+  provider: string;
+  model: string;
+  /** The tokens of the summary call. */
+  tokens: {
+    /** All input, also the cached part. */
+    input: number;
+    output: number;
+    /** The input that came from a provider cache. */
+    cached?: number;
+    /** The input that the provider wrote to its cache. */
+    cache_created?: number;
+    reasoning?: number;
+  };
+  /** Null when the price of the model is not known. */
+  cost_usd: number | null;
+}
+
 /** The input of the last measured model call against its budget. */
 export interface RequestHealth {
   /** The input that the provider reported. */
@@ -2634,6 +2655,8 @@ export interface RequestHealth {
   root_count?: number;
   /** How many roots have a guidance file with a token estimate. */
   estimated_root_count?: number;
+  /** The summary calls before this model call. */
+  emergency_summaries?: EmergencySummary[];
 }
 
 export type TaskBaseline = {

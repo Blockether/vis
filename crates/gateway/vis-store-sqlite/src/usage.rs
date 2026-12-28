@@ -56,20 +56,17 @@ fn stats(r: &Row<'_>) -> rusqlite::Result<TurnStats> {
     })
 }
 
-fn warm_fields(warms: Vec<Value>) -> Vec<Value> {
-    warms
-        .into_iter()
-        .map(|mut warm| {
-            if let Some(fields) = warm.as_object_mut() {
-                for (stored, wire) in [("created-at", "created_at"), ("cost-usd", "cost_usd")] {
-                    if let Some(value) = fields.remove(stored) {
-                        fields.insert(wire.into(), value);
-                    }
-                }
+/// The calls beside a measured request, with the keys of the wire. A stored cache warm has
+/// `created-at` and `cost-usd`, and so has an emergency summary of an older gateway.
+fn side_calls(mut calls: Vec<Value>) -> Value {
+    for fields in calls.iter_mut().filter_map(Value::as_object_mut) {
+        for (stored, wire) in [("created-at", "created_at"), ("cost-usd", "cost_usd")] {
+            if let Some(value) = fields.remove(stored) {
+                fields.insert(wire.into(), value);
             }
-            warm
-        })
-        .collect()
+        }
+    }
+    calls.into()
 }
 
 fn health_details(db: &Connection, details: Option<&Value>) -> Result<BTreeMap<String, Value>> {
@@ -79,9 +76,13 @@ fn health_details(db: &Connection, details: Option<&Value>) -> Result<BTreeMap<S
         .unwrap_or_default()
         .into_iter()
         .collect();
-    if let Some(Value::Array(warms)) = details.remove("cache-warms") {
-        let warms = warm_fields(warms);
-        details.insert("cache_warms".into(), Value::Array(warms));
+    for (stored, wire) in [
+        ("cache-warms", "cache_warms"),
+        ("emergency_summaries", "emergency_summaries"),
+    ] {
+        if let Some(Value::Array(calls)) = details.remove(stored) {
+            details.insert(wire.into(), side_calls(calls));
+        }
     }
     if let Some(Value::String(digest)) = details.remove("roots-digest") {
         let roots = one(
@@ -265,6 +266,7 @@ impl UsageStore for SqliteStore {
 mod tests {
     use super::*;
     use rusqlite::StatementStatus::VmStep;
+    use vis_contract::gateway::{EmergencySummary, SummaryTokens};
 
     #[test]
     fn failed_turn_keeps_request_details_and_excludes_warms_from_cost() {
@@ -314,6 +316,28 @@ mod tests {
             details["cache_warms"],
             serde_json::json!([{"cost_usd": 0.125, "created_at": 42}])
         );
+    }
+
+    /// Databases have both texts. The keys of the wire type are the keys of the new one.
+    #[test]
+    fn an_emergency_summary_reads_in_its_old_and_its_new_text() {
+        let store = SqliteStore::memory().unwrap();
+        let stored = r#"{"emergency_summaries":[
+            {"cost-usd":0.0015,"created-at":7,"model":"m","provider":"p","tokens":{"input":400,"output":20}},
+            {"cost_usd":0.0015,"created_at":7,"model":"m","provider":"p","tokens":{"input":400,"output":20}}]}"#;
+        let stored: Value = serde_json::from_str(stored).unwrap();
+        let details = store.read(|db| health_details(db, Some(&stored))).unwrap();
+        let summaries: Vec<EmergencySummary> =
+            serde_json::from_value(details["emergency_summaries"].clone()).unwrap();
+        let summary = EmergencySummary {
+            created_at: 7,
+            provider: "p".into(),
+            model: "m".into(),
+            tokens: SummaryTokens::new(400, 20),
+            cost_usd: Some(0.0015),
+        };
+        assert_eq!(summaries, [summary.clone(), summary.clone()]);
+        assert_eq!(serde_json::json!(summary), stored["emergency_summaries"][1]);
     }
 
     #[test]
