@@ -13,7 +13,7 @@ use std::{
 };
 use tokio::net::TcpListener;
 use vis_contract::{
-    config::{ConfiguredModel, ConfiguredProvider, Tags},
+    config::{ConfiguredModel, ConfiguredProvider, DefaultModels},
     provider::{AuthStatus, LimitsReport, PricingSource},
 };
 use vis_gateway_core::{
@@ -32,7 +32,7 @@ use vis_llm_providers::{
 #[derive(Clone, Debug, Default)]
 pub struct ProviderConfig {
     pub providers: Vec<ConfiguredProvider>,
-    pub tags: Tags,
+    pub default_models: DefaultModels,
     pub suppressed: Vec<String>,
     /// `provider_accounts` from `state.yml`: account order and labels.
     pub accounts: crate::native::accounts::AccountOrder,
@@ -403,7 +403,7 @@ fn model(entry: &ConfiguredModel) -> Model {
 pub(crate) fn configured(config: &ProviderConfig) -> Configured {
     Configured {
         providers: config.providers.iter().map(Definition::from).collect(),
-        tags: config.tags.clone(),
+        default_models: config.default_models.clone(),
     }
 }
 

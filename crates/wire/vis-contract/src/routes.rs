@@ -7,7 +7,8 @@
 pub use crate::routes_gen::ROUTES;
 use serde::{Deserialize, Serialize};
 
-/// HTTP method of a gateway route. The contract writes it in lower case.
+/// An HTTP method, of a gateway route and of a request to another server. The contract writes it
+/// in lower case.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(rename_all = "lowercase")]
 pub enum Method {

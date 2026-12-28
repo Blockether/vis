@@ -298,9 +298,11 @@ fn fleet(config: &ProviderConfig, gateway: Option<&Get<'_>>) -> BTreeMap<String,
 /// Check that each router root in the configuration names a provider the picker shows.
 pub(super) fn providers(config: &ProviderConfig, gateway: Option<&Get<'_>>) -> Vec<Message> {
     let named = |text: &Option<String>| text.as_deref().and_then(provider_id);
-    let tags = &config.tags;
-    let default = named(&tags.default_provider).map(|id| ("default", id, &tags.default_model));
-    let fallback = named(&tags.fallback_provider).map(|id| ("fallback", id, &tags.fallback_model));
+    let defaults = &config.default_models;
+    let default =
+        named(&defaults.default_provider).map(|id| ("default", id, &defaults.default_model));
+    let fallback =
+        named(&defaults.fallback_provider).map(|id| ("fallback", id, &defaults.fallback_model));
     let roles: Vec<_> = default.into_iter().chain(fallback).collect();
     if roles.is_empty() {
         return vec![];

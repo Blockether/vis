@@ -1,7 +1,7 @@
 use serde_json::json;
 use std::borrow::Cow;
 use vis_contract::{
-    config::Tags,
+    config::DefaultModels,
     provider::{
         AuthState, AuthStatus, LimitsReport, ReportError, ReportErrorData, ReportStatus,
         ResetCreditsStatus,
@@ -167,7 +167,7 @@ fn qualified_model_and_literal_slash_keep_the_correct_route() {
         provider("openrouter", &["first", "openai/two"]),
         provider("mistral", &["other"]),
     ];
-    let tags = Tags {
+    let defaults = DefaultModels {
         default_provider: Some("openrouter".into()),
         default_model: Some("openai/two".into()),
         fallback_provider: Some("mistral".into()),
@@ -178,13 +178,13 @@ fn qualified_model_and_literal_slash_keep_the_correct_route() {
         account: None,
         model: "openai/two".into(),
     };
-    assert_eq!(selections(&fleet, &tags).0.as_ref(), Some(&pick));
-    let ordered = candidates(&fleet, &tags, &RoutePolicy::default());
+    assert_eq!(selections(&fleet, &defaults).0.as_ref(), Some(&pick));
+    let ordered = candidates(&fleet, &defaults, &RoutePolicy::default());
     assert_eq!(ordered[0], pick);
     assert_eq!(ordered[1].provider, "mistral");
     let ordered = candidates(
         &fleet,
-        &tags,
+        &defaults,
         &RoutePolicy {
             fallback: Some(false),
             pin: Some(&pick),
@@ -194,11 +194,11 @@ fn qualified_model_and_literal_slash_keep_the_correct_route() {
     assert_eq!(ordered, vec![pick]);
     let (main, fallback) = selections(
         &fleet,
-        &Tags {
+        &DefaultModels {
             default_provider: Some("openrouter".into()),
             default_model: Some("openai/one".into()),
             fallback_provider: Some("openai".into()),
-            ..Tags::default()
+            ..DefaultModels::default()
         },
     );
     assert_eq!(main.unwrap().provider, "openai");
@@ -213,7 +213,7 @@ fn custom_models_need_no_capability_declaration_to_offer_tools() {
     let registered = provider("openai", &["unknown"]);
     let ordered = candidates(
         &[custom, registered],
-        &Tags::default(),
+        &DefaultModels::default(),
         &RoutePolicy {
             needs_tools: true,
             ..RoutePolicy::default()
@@ -603,7 +603,7 @@ fn subagent_models_run_in_priority_order_and_nothing_else() {
     let models = [pick("c", "three"), pick("a", "one")];
     let ordered = candidates(
         &fleet,
-        &Tags::default(),
+        &DefaultModels::default(),
         &RoutePolicy {
             pin: Some(&models[0]),
             models: &models,
@@ -753,7 +753,7 @@ fn codex_lists_only_its_three_chat_models() {
     assert_eq!(row["model_details"].as_array().unwrap().len(), 3);
 
     // The chat router must not fall back to a crossed-out Codex model.
-    let routed = candidates(&[fleet], &Tags::default(), &RoutePolicy::default());
+    let routed = candidates(&[fleet], &DefaultModels::default(), &RoutePolicy::default());
     assert_eq!(
         routed,
         ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6-luna"].map(|model| Pick {
@@ -778,7 +778,7 @@ fn candidates_try_the_same_model_on_the_next_account_first() {
     let mut codex = provider("p", &["astra", "opus"]);
     codex.accounts = vec!["b".into()];
     let fleet = [codex, provider("q", &["other"])];
-    let ordered = candidates(&fleet, &Tags::default(), &RoutePolicy::default());
+    let ordered = candidates(&fleet, &DefaultModels::default(), &RoutePolicy::default());
     assert_eq!(
         ordered,
         [
@@ -791,14 +791,14 @@ fn candidates_try_the_same_model_on_the_next_account_first() {
     );
 
     // A priority entry without an account lists every account of its model.
-    let tags = Tags {
+    let defaults = DefaultModels {
         default_provider: Some("q".into()),
-        ..Tags::default()
+        ..DefaultModels::default()
     };
     let models = [route("p", None, "opus"), route("q", None, "other")];
     let listed = candidates(
         &fleet,
-        &tags,
+        &defaults,
         &RoutePolicy {
             models: &models,
             ..RoutePolicy::default()
@@ -821,7 +821,7 @@ fn candidates_try_the_same_model_on_the_next_account_first() {
     ];
     let kept = candidates(
         &fleet,
-        &tags,
+        &defaults,
         &RoutePolicy {
             models: &sticky,
             ..RoutePolicy::default()
@@ -842,7 +842,7 @@ fn candidates_try_the_same_model_on_the_next_account_first() {
     let pin = route("p", Some("b"), "opus");
     let pinned = candidates(
         &fleet,
-        &Tags::default(),
+        &DefaultModels::default(),
         &RoutePolicy {
             pin: Some(&pin),
             ..RoutePolicy::default()
@@ -851,7 +851,7 @@ fn candidates_try_the_same_model_on_the_next_account_first() {
     assert_eq!(pinned[..2], [pin.clone(), route("p", None, "opus")]);
     let only = candidates(
         &fleet,
-        &Tags::default(),
+        &DefaultModels::default(),
         &RoutePolicy {
             pin: Some(&pin),
             fallback: Some(false),

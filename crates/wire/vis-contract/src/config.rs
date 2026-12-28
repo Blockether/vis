@@ -12,8 +12,8 @@ mod provider;
 use crate::open::{Object, or_default};
 pub use mcp::{McpAuth, McpClientDocument, McpGrant, McpRemote, McpServer, McpStdio, McpTransport};
 pub use provider::{
-    ConfiguredModel, ConfiguredProvider, ModelOptions, NetworkTimeouts, ProviderOptions, Tags,
-    configured_rates,
+    ConfiguredModel, ConfiguredProvider, DefaultModels, ModelOptions, NetworkTimeouts,
+    ProviderOptions, configured_rates,
 };
 use serde::{
     Deserialize, Deserializer,

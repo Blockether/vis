@@ -8,7 +8,7 @@ use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
 };
 use vis_contract::{
-    config::Tags,
+    config::DefaultModels,
     foreign::{count, view},
     provider::{AuthState, AuthStatus, LimitsReport, ProviderAccount},
 };
@@ -109,16 +109,17 @@ fn tagged<'a, 'f>(
     })
 }
 
-pub fn selections(fleet: &[Provider], tags: &Tags) -> (Option<Pick>, Option<Pick>) {
+pub fn selections(fleet: &[Provider], defaults: &DefaultModels) -> (Option<Pick>, Option<Pick>) {
     let tagged = |provider: &Option<String>, model: &Option<String>, primary| {
         tagged(provider.as_deref(), model.as_deref(), fleet, primary)
     };
-    let primary = tagged(&tags.default_provider, &tags.default_model, true);
-    let fallback = tagged(&tags.fallback_provider, &tags.fallback_model, false).filter(|pick| {
-        !primary
-            .as_ref()
-            .is_some_and(|p| p.provider == pick.provider)
-    });
+    let primary = tagged(&defaults.default_provider, &defaults.default_model, true);
+    let fallback =
+        tagged(&defaults.fallback_provider, &defaults.fallback_model, false).filter(|pick| {
+            !primary
+                .as_ref()
+                .is_some_and(|p| p.provider == pick.provider)
+        });
     (primary, fallback)
 }
 
@@ -138,8 +139,12 @@ pub struct RoutePolicy<'a> {
     pub models: &'a [Pick],
 }
 
-pub fn candidates(fleet: &[Provider], tags: &Tags, policy: &RoutePolicy<'_>) -> Vec<Pick> {
-    let (primary, fallback) = selections(fleet, tags);
+pub fn candidates(
+    fleet: &[Provider],
+    defaults: &DefaultModels,
+    policy: &RoutePolicy<'_>,
+) -> Vec<Pick> {
+    let (primary, fallback) = selections(fleet, defaults);
     let first = policy.pin.or(primary.as_ref());
     let mut ranked = Vec::new();
     for (pi, p) in fleet.iter().enumerate() {

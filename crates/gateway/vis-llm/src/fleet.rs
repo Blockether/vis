@@ -1,5 +1,5 @@
 use serde_json::{Map, Value};
-use vis_contract::config::{NetworkTimeouts, Tags};
+use vis_contract::config::{DefaultModels, NetworkTimeouts};
 use vis_llm_providers::{
     catalog::{Catalog, Model},
     codec::ProviderFacts,
@@ -11,7 +11,7 @@ use vis_llm_providers::{
 #[derive(Clone, Debug, Default)]
 pub struct Configured {
     pub providers: Vec<Definition>,
-    pub tags: Tags,
+    pub default_models: DefaultModels,
 }
 
 impl Configured {

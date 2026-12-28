@@ -121,7 +121,7 @@ fn vision_routes(
 ) -> Vec<Pick> {
     let mut helpers = router::candidates(
         fleet,
-        &config.tags,
+        &config.default_models,
         &RoutePolicy {
             needs_vision: true,
             models: allowed,
@@ -200,7 +200,7 @@ impl ModelDriver {
         }
         let primary = pin
             .cloned()
-            .or_else(|| router::selections(fleet, &config.tags).0)?;
+            .or_else(|| router::selections(fleet, &config.default_models).0)?;
         let model = find_model(fleet, &primary)?;
         if model
             .vision

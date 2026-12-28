@@ -134,7 +134,7 @@ fn map<'de, D: Deserializer<'de>>(from: D) -> Result<Map<String, Value>, D::Erro
 /// The models that Vis takes when nobody names one: the default, and the one after an outage.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(default)]
-pub struct Tags {
+pub struct DefaultModels {
     #[serde(deserialize_with = "string")]
     pub default_provider: Option<String>,
     /// The name of a model, or `provider/model`.

@@ -1,7 +1,7 @@
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 use vis_contract::{
-    config::{ConfiguredProvider, Tags},
+    config::{ConfiguredProvider, DefaultModels},
     foreign,
 };
 
@@ -12,20 +12,20 @@ pub struct ProviderConfig {
     #[serde(deserialize_with = "providers")]
     pub providers: Vec<ConfiguredProvider>,
     #[serde(flatten)]
-    pub tags: Tags,
+    pub default_models: DefaultModels,
 }
 
 impl ProviderConfig {
     pub(crate) fn reasoning_defaults(&self, provider: Option<&str>) -> [Option<String>; 2] {
         let wanted = provider
             .or_else(|| {
-                self.tags
+                self.default_models
                     .default_model
                     .as_deref()?
                     .split_once('/')
                     .map(|(p, _)| p)
             })
-            .or(self.tags.default_provider.as_deref());
+            .or(self.default_models.default_provider.as_deref());
         wanted
             .and_then(|id| self.providers.iter().find(|p| p.id == id))
             .or_else(|| {
@@ -75,8 +75,11 @@ mod tests {
         });
         let typed = serde_json::from_value::<ProviderConfig>(expected.clone()).unwrap();
         assert_eq!(ProviderConfig::read(&expected), typed);
-        assert_eq!(typed.tags.default_model.as_deref(), Some("test/simple"));
-        assert_eq!(typed.tags.fallback_provider, None);
+        assert_eq!(
+            typed.default_models.default_model.as_deref(),
+            Some("test/simple")
+        );
+        assert_eq!(typed.default_models.fallback_provider, None);
         assert_eq!(
             typed.providers[0].options.responses_path.as_deref(),
             Some("/own")

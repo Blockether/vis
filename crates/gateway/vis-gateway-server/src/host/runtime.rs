@@ -483,7 +483,11 @@ impl Installed {
                     && input.model.is_none()
                     && input.model_pref.is_none()
                     && default_needs_extensions(
-                        config.providers().tags.default_provider.as_deref(),
+                        config
+                            .providers()
+                            .default_models
+                            .default_provider
+                            .as_deref(),
                     ))
         {
             let (installed, extensions, _) = super::extensions::Installed::load_report(
@@ -509,18 +513,22 @@ impl Installed {
             }
             if input.model.is_none() && input.model_pref.is_none() {
                 let config = config.providers();
-                let provider = config.tags.default_provider.as_deref().or_else(|| {
-                    installed.provider_ids().find(|id| {
-                        installed
-                            .provider(id)
-                            .is_some_and(|row| Offer::read(row).is_managed == Some(true))
-                            || config.providers.iter().any(|entry| entry.id == *id)
-                    })
-                });
+                let provider = config
+                    .default_models
+                    .default_provider
+                    .as_deref()
+                    .or_else(|| {
+                        installed.provider_ids().find(|id| {
+                            installed
+                                .provider(id)
+                                .is_some_and(|row| Offer::read(row).is_managed == Some(true))
+                                || config.providers.iter().any(|entry| entry.id == *id)
+                        })
+                    });
                 if let Some(provider) = provider
                     && let Some(row) = installed.provider(provider)
                     && let Some(model) = config
-                        .tags
+                        .default_models
                         .default_model
                         .clone()
                         .or_else(|| Offer::read(row).preset.default_models.into_iter().next())
