@@ -36,6 +36,8 @@ pub(super) enum Form {
     Tagged {
         tag: String,
         variants: Vec<Variant>,
+        /// Each field name of the variants once.
+        fields: Vec<Joined>,
     },
     /// Values of different JSON types.
     Either(Vec<Branch>),
@@ -61,6 +63,13 @@ impl Variant {
     pub(super) fn is_struct(&self) -> bool {
         self.fields.iter().any(|field| !field.is_required)
     }
+}
+
+/// A field of one or more variants.
+pub(super) struct Joined {
+    pub field: Field,
+    /// Only the word of the object says whether the field has this type.
+    pub is_mixed: bool,
 }
 
 pub(super) struct Branch {
@@ -403,7 +412,7 @@ impl<'a> Types<'a> {
         {
             let (rows, _) = rows(at, schema, union)?;
             match self.tag(&rows)? {
-                Some(tag) => self.tagged(tag, &rows)?,
+                Some(tag) => self.tagged(at, tag, &rows)?,
                 None => self.either(at, &rows)?,
             }
         } else {
@@ -450,6 +459,11 @@ impl<'a> Types<'a> {
         };
         let required = required(at, schema)?;
         let is_missing = |name: &&str| !properties.contains_key(*name);
+        if let Some(name) = names_in_rules(schema).into_iter().find(is_missing) {
+            return at.refuse(format_args!(
+                "a rule names {name:?}, which is not a property"
+            ));
+        }
         if let Some(name) = required.iter().copied().find(is_missing) {
             return at.refuse(format_args!("required {name:?} is not a property"));
         }
@@ -542,7 +556,7 @@ impl<'a> Types<'a> {
         Ok(None)
     }
 
-    fn tagged(&mut self, tag: String, rows: &[At]) -> Result<Form> {
+    fn tagged(&mut self, union: &At, tag: String, rows: &[At]) -> Result<Form> {
         let mut variants = Vec::new();
         for row in rows {
             let at = self.documents.resolved(row)?;
@@ -550,6 +564,11 @@ impl<'a> Types<'a> {
             let schema = self.documents.object(&at)?;
             let (doc, is_open) = (note(schema), is_open(&at, schema)?);
             let field = at.child("properties").child(&tag);
+            for place in [&at, &self.documents.resolved(&field)?] {
+                if has_null(self.documents.object(place)?) {
+                    return place.refuse("null is no form of a union with a word");
+                }
+            }
             for word in words(self.documents, &field)?.unwrap_or_default() {
                 variants.push(Variant {
                     wire: word.wire,
@@ -559,7 +578,12 @@ impl<'a> Types<'a> {
                 });
             }
         }
-        Ok(Form::Tagged { tag, variants })
+        let fields = fields_of_all(union, &variants)?;
+        Ok(Form::Tagged {
+            tag,
+            variants,
+            fields,
+        })
     }
 
     fn either(&mut self, at: &At, rows: &[At]) -> Result<Form> {
@@ -692,6 +716,76 @@ fn spelled(words: &[Word]) -> Vec<&str> {
     let mut words: Vec<&str> = words.iter().map(|word| word.wire.as_str()).collect();
     words.sort_unstable();
     words
+}
+
+/// Each field name of the variants once.
+///
+/// A variant that allows other keys can hold the name of another variant's field with any value.
+/// So the type of such a field counts only where the variant has the field.
+fn fields_of_all(union: &At, variants: &[Variant]) -> Result<Vec<Joined>> {
+    let mut rows: Vec<Joined> = Vec::new();
+    for field in variants.iter().flat_map(|variant| &variant.fields) {
+        let row = rows.iter_mut().find(|row| row.field.name == field.name);
+        let Some(row) = row else {
+            let has = |variant: &Variant| variant.fields.iter().any(|own| own.name == field.name);
+            let is_loose = variants
+                .iter()
+                .any(|variant| variant.is_open && !has(variant));
+            rows.push(Joined {
+                field: field.clone(),
+                is_mixed: is_loose && field.kind != Kind::Any,
+            });
+            continue;
+        };
+        row.is_mixed |= row.field.kind != field.kind;
+        if row.field.is_nullable != field.is_nullable {
+            return union.refuse(format_args!(
+                "only one form of this union allows null for {:?}",
+                field.name
+            ));
+        }
+    }
+    let null = rows
+        .iter()
+        .find(|row| row.is_mixed && row.field.is_nullable);
+    if let Some(Joined { field, .. }) = null {
+        return union.refuse(format_args!(
+            "{:?} can be null, but its type depends on the form",
+            field.name
+        ));
+    }
+    Ok(rows)
+}
+
+/// The fields that the rules between fields name.
+fn names_in_rules(schema: &Map<String, Value>) -> BTreeSet<&str> {
+    fn add<'a>(rule: &'a Value, found: &mut BTreeSet<&'a str>) {
+        let Some(rule) = rule.as_object() else {
+            return;
+        };
+        let rows = rule.get("required").and_then(Value::as_array);
+        found.extend(rows.into_iter().flatten().filter_map(Value::as_str));
+        let fields = rule.get("properties").and_then(Value::as_object);
+        found.extend(fields.into_iter().flat_map(Map::keys).map(String::as_str));
+        found.extend(names_in_rules(rule));
+    }
+    let mut found = BTreeSet::new();
+    let rows = ["allOf", "anyOf", "oneOf"]
+        .iter()
+        .filter_map(|key| schema.get(*key)?.as_array());
+    let parts = ["not", "if", "then", "else"]
+        .iter()
+        .filter_map(|key| schema.get(*key));
+    for rule in rows.flatten().chain(parts) {
+        add(rule, &mut found);
+    }
+    let needs = schema.get("dependentRequired").and_then(Value::as_object);
+    for (name, others) in needs.into_iter().flatten() {
+        found.insert(name);
+        let others = others.as_array().into_iter().flatten();
+        found.extend(others.filter_map(Value::as_str));
+    }
+    found
 }
 
 /// The rows of a union without null, and whether null is one.
@@ -875,6 +969,10 @@ fn joined(documents: &Documents, here: &At, rows: &[Value]) -> Result<Option<Vec
         else {
             return Ok(None);
         };
+        let place = documents.resolved(&here.child(&index.to_string()))?;
+        if has_null(documents.object(&place)?) {
+            return place.refuse("null in a part of a union is not supported. Give it a part");
+        }
         if let ([word], Some(_)) = (words.as_mut_slice(), row.get("const")) {
             let text = row.get("description").or_else(|| row.get("title"));
             let text = text.and_then(Value::as_str);
@@ -954,7 +1052,10 @@ fn bounds(at: &At, schema: &Map<String, Value>) -> Result<Vec<String>> {
         let Some(name) = name.as_object() else {
             return at.child("propertyNames").refuse("this is not a schema");
         };
-        let rows = bounds(&at.child("propertyNames"), name)?;
+        let mut rows = bounds(&at.child("propertyNames"), name)?;
+        for key in ["$ref", "enum"] {
+            rows.extend(name.get(key).map(|value| format!("`{key}` `{value}`")));
+        }
         found.extend(rows.into_iter().map(|row| format!("each key {row}")));
     }
     Ok(found)

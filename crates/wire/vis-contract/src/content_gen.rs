@@ -297,12 +297,12 @@ enum BlockWord {
 struct BlockFields {
     r#type: BlockWord,
     id: Option<String>,
-    phase: Option<BlockConversationPhase>,
-    text: Option<String>,
-    markdown: Option<String>,
-    reason: Option<BlockSilenceReason>,
-    language: Option<String>,
-    tool: Option<String>,
+    phase: Option<serde_json::Value>,
+    text: Option<serde_json::Value>,
+    markdown: Option<serde_json::Value>,
+    reason: Option<serde_json::Value>,
+    language: Option<serde_json::Value>,
+    tool: Option<serde_json::Value>,
     status: Option<serde_json::Value>,
     #[serde(default)]
     input: crate::nullable::Nullable<crate::open::Any>,
@@ -310,74 +310,74 @@ struct BlockFields {
     output: crate::nullable::Nullable<crate::open::Any>,
     #[serde(default)]
     error: crate::nullable::Nullable<crate::open::Any>,
-    visibility: Option<BlockReasoningVisibility>,
-    code: Option<String>,
-    message: Option<String>,
-    retryable: Option<bool>,
-    kind: Option<String>,
-    title: Option<String>,
-    explanation: Option<String>,
-    next_step: Option<String>,
-    provider: Option<String>,
-    request_id: Option<String>,
-    log_id: Option<String>,
-    body: Option<String>,
-    attempts: Option<Vec<BlockErrorAttempts>>,
-    attachment_id: Option<String>,
-    name: Option<String>,
-    media_type: Option<String>,
+    visibility: Option<serde_json::Value>,
+    code: Option<serde_json::Value>,
+    message: Option<serde_json::Value>,
+    retryable: Option<serde_json::Value>,
+    kind: Option<serde_json::Value>,
+    title: Option<serde_json::Value>,
+    explanation: Option<serde_json::Value>,
+    next_step: Option<serde_json::Value>,
+    provider: Option<serde_json::Value>,
+    request_id: Option<serde_json::Value>,
+    log_id: Option<serde_json::Value>,
+    body: Option<serde_json::Value>,
+    attempts: Option<serde_json::Value>,
+    attachment_id: Option<serde_json::Value>,
+    name: Option<serde_json::Value>,
+    media_type: Option<serde_json::Value>,
 }
 
 impl BlockFields {
     fn into_conversation(self) -> Result<Block, String> {
         Ok(Block::Conversation {
             id: crate::open::needed(self.id, "id")?,
-            phase: crate::open::needed(self.phase, "phase")?,
-            text: crate::open::needed(self.text, "text")?,
+            phase: crate::open::needed_field(self.phase, "phase")?,
+            text: crate::open::needed_field(self.text, "text")?,
         })
     }
 
     fn into_visual(self) -> Result<Block, String> {
         Ok(Block::Visual {
             id: crate::open::needed(self.id, "id")?,
-            markdown: crate::open::needed(self.markdown, "markdown")?,
+            markdown: crate::open::needed_field(self.markdown, "markdown")?,
         })
     }
 
     fn into_silence(self) -> Result<Block, String> {
         Ok(Block::Silence {
             id: crate::open::needed(self.id, "id")?,
-            reason: crate::open::needed(self.reason, "reason")?,
+            reason: crate::open::needed_field(self.reason, "reason")?,
         })
     }
 
     fn into_prose(self) -> Result<Block, String> {
         Ok(Block::Prose {
             id: crate::open::needed(self.id, "id")?,
-            markdown: crate::open::needed(self.markdown, "markdown")?,
+            markdown: crate::open::needed_field(self.markdown, "markdown")?,
         })
     }
 
     fn into_speech(self) -> Result<Block, String> {
         Ok(Block::Speech {
             id: crate::open::needed(self.id, "id")?,
-            text: crate::open::needed(self.text, "text")?,
+            text: crate::open::needed_field(self.text, "text")?,
         })
     }
 
     fn into_code(self) -> Result<Block, String> {
         Ok(Block::Code(BlockCode {
             id: crate::open::needed(self.id, "id")?,
-            text: crate::open::needed(self.text, "text")?,
-            language: self.language,
+            text: crate::open::needed_field(self.text, "text")?,
+            language: crate::open::field(self.language, "language")?,
         }))
     }
 
     fn into_tool(self) -> Result<Block, String> {
         Ok(Block::Tool(BlockTool {
             id: crate::open::needed(self.id, "id")?,
-            tool: crate::open::needed(self.tool, "tool")?,
-            status: crate::open::needed(crate::open::field(self.status, "status")?, "status")?,
+            tool: crate::open::needed_field(self.tool, "tool")?,
+            status: crate::open::needed_field(self.status, "status")?,
             input: self.input,
             output: self.output,
             error: self.error,
@@ -387,44 +387,44 @@ impl BlockFields {
     fn into_reasoning(self) -> Result<Block, String> {
         Ok(Block::Reasoning(BlockReasoning {
             id: crate::open::needed(self.id, "id")?,
-            text: crate::open::needed(self.text, "text")?,
-            visibility: self.visibility,
+            text: crate::open::needed_field(self.text, "text")?,
+            visibility: crate::open::field(self.visibility, "visibility")?,
         }))
     }
 
     fn into_error(self) -> Result<Block, String> {
         Ok(Block::Error(BlockError {
             id: crate::open::needed(self.id, "id")?,
-            code: crate::open::needed(self.code, "code")?,
-            message: crate::open::needed(self.message, "message")?,
-            retryable: self.retryable,
-            kind: self.kind,
-            title: self.title,
-            explanation: self.explanation,
-            next_step: self.next_step,
+            code: crate::open::needed_field(self.code, "code")?,
+            message: crate::open::needed_field(self.message, "message")?,
+            retryable: crate::open::field(self.retryable, "retryable")?,
+            kind: crate::open::field(self.kind, "kind")?,
+            title: crate::open::field(self.title, "title")?,
+            explanation: crate::open::field(self.explanation, "explanation")?,
+            next_step: crate::open::field(self.next_step, "next_step")?,
             status: crate::open::field(self.status, "status")?,
-            provider: self.provider,
-            request_id: self.request_id,
-            log_id: self.log_id,
-            body: self.body,
-            attempts: self.attempts,
+            provider: crate::open::field(self.provider, "provider")?,
+            request_id: crate::open::field(self.request_id, "request_id")?,
+            log_id: crate::open::field(self.log_id, "log_id")?,
+            body: crate::open::field(self.body, "body")?,
+            attempts: crate::open::field(self.attempts, "attempts")?,
         }))
     }
 
     fn into_attachment(self) -> Result<Block, String> {
         Ok(Block::Attachment {
             id: crate::open::needed(self.id, "id")?,
-            attachment_id: crate::open::needed(self.attachment_id, "attachment_id")?,
-            name: crate::open::needed(self.name, "name")?,
-            media_type: crate::open::needed(self.media_type, "media_type")?,
+            attachment_id: crate::open::needed_field(self.attachment_id, "attachment_id")?,
+            name: crate::open::needed_field(self.name, "name")?,
+            media_type: crate::open::needed_field(self.media_type, "media_type")?,
         })
     }
 
     fn into_notice(self) -> Result<Block, String> {
         Ok(Block::Notice {
             id: crate::open::needed(self.id, "id")?,
-            code: crate::open::needed(self.code, "code")?,
-            message: crate::open::needed(self.message, "message")?,
+            code: crate::open::needed_field(self.code, "code")?,
+            message: crate::open::needed_field(self.message, "message")?,
         })
     }
 }

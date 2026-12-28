@@ -218,6 +218,23 @@ fn a_tagged_union_has_a_variant_for_each_word() {
     }
 }
 
+/// The object `a` allows other keys, so its `note` can be anything. That must not refuse the object.
+#[test]
+fn a_field_of_another_form_has_no_type_in_an_open_form() {
+    let text = json!({"type": "string"});
+    let form = |word: &str, name: &str, is_open: bool| {
+        json!({"type": "object", "additionalProperties": is_open, "required": ["kind"],
+            "properties": {"kind": {"const": word}, name: text}})
+    };
+    let fields = |is_open| {
+        probe(json!({"oneOf": [form("a", "count", is_open), form("b", "note", false)]})).unwrap()
+    };
+    let closed = "    count: Option<String>,\n    note: Option<String>,\n}";
+    let open = "    count: Option<String>,\n    note: Option<serde_json::Value>,\n}";
+    assert!(fields(false).contains(closed), "{}", fields(false));
+    assert!(fields(true).contains(open), "{}", fields(true));
+}
+
 #[test]
 fn a_union_of_json_types_has_a_branch_for_each() {
     let object = json!({"type": "object", "properties": {"message": {"type": "string"}}});
@@ -317,6 +334,48 @@ fn an_unknown_form_is_refused_with_its_place() {
     );
 }
 
+/// A type would lose the null of one form without a word about it.
+#[test]
+fn a_null_that_a_union_would_lose_is_refused() {
+    let form = |word: &str, note: Value| {
+        json!({"type": "object", "additionalProperties": false, "required": ["kind"],
+            "properties": {"kind": {"const": word}, "note": note}})
+    };
+    let text = json!({"type": "string"});
+    let text_or_null = json!({"type": ["string", "null"]});
+    let mut nullable = form("a", text.clone());
+    nullable["type"] = json!(["object", "null"]);
+    let mut open = form("b", text.clone());
+    open["additionalProperties"] = json!(true);
+    open["properties"].as_object_mut().unwrap().remove("note");
+    for (rows, at, reason) in [
+        (
+            json!([nullable, form("b", text.clone())]),
+            "/oneOf/0",
+            "null is no form",
+        ),
+        (
+            json!([form("a", text_or_null.clone()), form("b", text)]),
+            "",
+            "only one form of this union allows null",
+        ),
+        (
+            json!([form("a", text_or_null), open]),
+            "",
+            "\"note\" can be null, but",
+        ),
+        (
+            json!([{"const": "a"}, {"enum": ["b", null]}]),
+            "/oneOf/1",
+            "null in a part of a union",
+        ),
+    ] {
+        let error = probe(json!({"oneOf": rows})).unwrap_err();
+        let place = format!("task.json/$defs/probe/properties/value{at}: {reason}");
+        assert!(error.starts_with(&place), "{error}");
+    }
+}
+
 #[test]
 fn an_unknown_form_of_an_object_is_refused_with_its_place() {
     let set = |key: &'static str, value: Value| {
@@ -337,6 +396,9 @@ fn an_unknown_form_of_an_object_is_refused_with_its_place() {
     }
     for (key, value) in [
         ("required", json!(["nothing"])),
+        ("not", json!({"required": ["nothing"]})),
+        ("if", json!({"properties": {"nothing": {"const": 1}}})),
+        ("dependentRequired", json!({"turn": ["nothing"]})),
         ("type", json!("array")),
         ("properties", json!({"turn": {"type": "decimal"}})),
     ] {

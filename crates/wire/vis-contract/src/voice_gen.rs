@@ -610,19 +610,13 @@ impl VoiceEventFields {
 
     fn into_utterance_started(self) -> Result<VoiceEvent, String> {
         Ok(VoiceEvent::UtteranceStarted {
-            utterance_id: crate::open::needed(
-                crate::open::field(self.utterance_id, "utterance_id")?,
-                "utterance_id",
-            )?,
+            utterance_id: crate::open::needed_field(self.utterance_id, "utterance_id")?,
         })
     }
 
     fn into_transcript(self) -> Result<VoiceEvent, String> {
         Ok(VoiceEvent::Transcript {
-            utterance_id: crate::open::needed(
-                crate::open::field(self.utterance_id, "utterance_id")?,
-                "utterance_id",
-            )?,
+            utterance_id: crate::open::needed_field(self.utterance_id, "utterance_id")?,
             revision: crate::open::needed(self.revision, "revision")?,
             text: crate::open::needed(self.text, "text")?,
             r#final: crate::open::needed(self.r#final, "final")?,
@@ -631,23 +625,17 @@ impl VoiceEventFields {
 
     fn into_utterance_admitted(self) -> Result<VoiceEvent, String> {
         Ok(VoiceEvent::UtteranceAdmitted {
-            utterance_id: crate::open::needed(
-                crate::open::field(self.utterance_id, "utterance_id")?,
-                "utterance_id",
-            )?,
+            utterance_id: crate::open::needed_field(self.utterance_id, "utterance_id")?,
             turn_id: crate::open::needed(self.turn_id, "turn_id")?,
             idempotency_key: crate::open::needed(self.idempotency_key, "idempotency_key")?,
-            status: crate::open::needed(crate::open::field(self.status, "status")?, "status")?,
+            status: crate::open::needed_field(self.status, "status")?,
         })
     }
 
     fn into_utterance_rejected(self) -> Result<VoiceEvent, String> {
         Ok(VoiceEvent::UtteranceRejected {
-            utterance_id: crate::open::needed(
-                crate::open::field(self.utterance_id, "utterance_id")?,
-                "utterance_id",
-            )?,
-            reason: crate::open::needed(crate::open::field(self.reason, "reason")?, "reason")?,
+            utterance_id: crate::open::needed_field(self.utterance_id, "utterance_id")?,
+            reason: crate::open::needed_field(self.reason, "reason")?,
         })
     }
 
@@ -678,7 +666,7 @@ impl VoiceEventFields {
 
     fn into_session_closed(self) -> Result<VoiceEvent, String> {
         Ok(VoiceEvent::SessionClosed {
-            reason: crate::open::needed(crate::open::field(self.reason, "reason")?, "reason")?,
+            reason: crate::open::needed_field(self.reason, "reason")?,
         })
     }
 
@@ -692,7 +680,7 @@ impl VoiceEventFields {
 
     fn into_task_cancellation(self) -> Result<VoiceEvent, String> {
         Ok(VoiceEvent::TaskCancellation(VoiceEventTaskCancellation {
-            status: crate::open::needed(crate::open::field(self.status, "status")?, "status")?,
+            status: crate::open::needed_field(self.status, "status")?,
             message: crate::open::needed(self.message, "message")?,
             turn_id: self.turn_id,
         }))

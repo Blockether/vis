@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
     model::{At, title},
-    types::{Branch, Field, Form, Item, Json, Kind, Variant, Word, floats, plain},
+    types::{Branch, Field, Form, Item, Joined, Json, Kind, Variant, Word, floats, plain},
 };
 
 const DERIVES: &[&str] = &["Clone", "Copy", "Debug", "Default", "Eq", "PartialEq"];
@@ -68,7 +68,11 @@ impl Printer {
             match &item.form {
                 Form::Words(_) => {}
                 Form::Structure { fields, is_open } => self.structure(item, fields, *is_open),
-                Form::Tagged { tag, variants } => self.tagged(item, tag, variants),
+                Form::Tagged {
+                    tag,
+                    variants,
+                    fields,
+                } => self.tagged(item, tag, variants, fields),
                 Form::Either(branches) => self.either(item, branches),
             }
         }
@@ -172,7 +176,7 @@ impl Printer {
         self.line(&format!("        }}{close}"));
     }
 
-    fn tagged(&mut self, item: &Item, tag: &str, variants: &[Variant]) {
+    fn tagged(&mut self, item: &Item, tag: &str, variants: &[Variant], fields: &[Joined]) {
         let Item { name, module, .. } = item;
         self.out.push('\n');
         self.about(item, "");
@@ -215,9 +219,8 @@ impl Printer {
             self.variant_struct(item, variant);
         }
         self.tag_words(name, variants);
-        let fields = joined(variants);
-        self.fields_of_all(item, tag, &fields);
-        self.read_variants(name, tag, variants, &fields);
+        self.fields_of_all(item, tag, fields);
+        self.read_variants(name, tag, variants, fields);
     }
 
     /// The fields of a variant that can leave some out, with a constructor.
@@ -545,41 +548,21 @@ const fn form_of(json: Json) -> &'static str {
     }
 }
 
-/// A field of one or more variants.
-struct Joined {
-    field: Field,
-    /// The variants give the name different types.
-    is_mixed: bool,
-}
-
-/// Each field name of the variants once.
-fn joined(variants: &[Variant]) -> Vec<Joined> {
-    let mut rows: Vec<Joined> = Vec::new();
-    for field in variants.iter().flat_map(|variant| &variant.fields) {
-        if let Some(row) = rows.iter_mut().find(|row| row.field.name == field.name) {
-            row.is_mixed |= row.field.kind != field.kind;
-            row.field.is_nullable |= field.is_nullable;
-        } else {
-            rows.push(Joined {
-                field: field.clone(),
-                is_mixed: false,
-            });
-        }
-    }
-    rows
-}
-
 /// The longest arguments of a call that `rustfmt` keeps on one line.
 const CALL: usize = 60;
 
 /// The code that takes one field of a variant out of the fields of all variants.
 fn taken(field: &Field, is_mixed: bool) -> String {
     let name = ident(field);
-    let value = if is_mixed {
-        format!("crate::open::field(self.{name}, {:?})?", field.name)
-    } else {
-        format!("self.{name}")
-    };
+    if is_mixed {
+        let reader = if field.is_required {
+            "needed_field"
+        } else {
+            "field"
+        };
+        return format!("crate::open::{reader}(self.{name}, {:?})?", field.name);
+    }
+    let value = format!("self.{name}");
     let value = match (field.is_required, field.is_nullable) {
         (true, false) => value,
         (true, true) => format!("{value}.given()"),

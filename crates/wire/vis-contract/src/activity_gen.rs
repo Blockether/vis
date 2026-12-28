@@ -403,7 +403,7 @@ impl ContentFields {
 
     fn into_compare(self) -> Result<Content, String> {
         Ok(Content::Compare {
-            rows: crate::open::needed(crate::open::field(self.rows, "rows")?, "rows")?,
+            rows: crate::open::needed_field(self.rows, "rows")?,
         })
     }
 
@@ -429,7 +429,7 @@ impl ContentFields {
     fn into_table(self) -> Result<Content, String> {
         Ok(Content::Table(ContentTable {
             columns: crate::open::needed(self.columns, "columns")?,
-            rows: crate::open::needed(crate::open::field(self.rows, "rows")?, "rows")?,
+            rows: crate::open::needed_field(self.rows, "rows")?,
             paths: self.paths,
         }))
     }

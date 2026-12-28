@@ -22,6 +22,14 @@ pub(crate) fn field<T: DeserializeOwned>(
     value.map_err(|error| format!("field `{name}`: {error}"))
 }
 
+/// The same for a field that its variant must have.
+pub(crate) fn needed_field<T: DeserializeOwned>(
+    value: Option<Value>,
+    name: &str,
+) -> Result<T, String> {
+    needed(field(value, name)?, name)
+}
+
 pub(crate) fn exact<T: DeserializeOwned>(value: Value) -> Result<T, String> {
     serde_json::from_value(value).map_err(|error| error.to_string())
 }

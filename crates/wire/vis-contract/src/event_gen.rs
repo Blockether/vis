@@ -1280,14 +1280,14 @@ impl ViewClosedFields {
     fn into_input(self) -> Result<ViewClosed, String> {
         Ok(ViewClosed::Input {
             view_id: crate::open::needed(self.view_id, "view_id")?,
-            result: crate::open::needed(crate::open::field(self.result, "result")?, "result")?,
+            result: crate::open::needed_field(self.result, "result")?,
         })
     }
 
     fn into_live(self) -> Result<ViewClosed, String> {
         Ok(ViewClosed::Live(ViewClosedLive {
             view_id: crate::open::needed(self.view_id, "view_id")?,
-            result: crate::open::needed(crate::open::field(self.result, "result")?, "result")?,
+            result: crate::open::needed_field(self.result, "result")?,
             record_turn_id: self.record_turn_id,
         }))
     }
@@ -1342,14 +1342,14 @@ impl ViewOpenedFields {
     fn into_input(self) -> Result<ViewOpened, String> {
         Ok(ViewOpened::Input {
             view_id: crate::open::needed(self.view_id, "view_id")?,
-            view: crate::open::needed(crate::open::field(self.view, "view")?, "view")?,
+            view: crate::open::needed_field(self.view, "view")?,
         })
     }
 
     fn into_live(self) -> Result<ViewOpened, String> {
         Ok(ViewOpened::Live {
             view_id: crate::open::needed(self.view_id, "view_id")?,
-            view: crate::open::needed(crate::open::field(self.view, "view")?, "view")?,
+            view: crate::open::needed_field(self.view, "view")?,
         })
     }
 }
