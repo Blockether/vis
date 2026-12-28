@@ -18,12 +18,12 @@ use std::{
 };
 use vis_contract::shell::{LaunchOp, Rlimit};
 use vis_guest::jail::{
-    LaunchStep, Sealed, WindowsJail, WindowsProcess, WindowsStdio, files::Authority,
+    LaunchStep, PackageTool, Sealed, WindowsJail, WindowsProcess, WindowsStdio, files::Authority,
+    package_reply,
 };
 use vis_guest::native::{ControlPipes, exit};
 use vis_guest::native::{
-    LaunchPurpose, LaunchStdio, PackageTool, StopScope, WorkerProcess, package_reply,
-    windows_python_jail_error,
+    LaunchPurpose, LaunchStdio, StopScope, WorkerProcess, windows_python_jail_error,
 };
 use vis_policy::{Egress, Profile};
 

@@ -40,6 +40,16 @@ mod launch;
 ))]
 pub use launch::LaunchStep;
 #[cfg(all(
+    any(target_os = "macos", target_os = "linux", windows),
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+mod package_tool;
+#[cfg(all(
+    any(target_os = "macos", target_os = "linux", windows),
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+pub use package_tool::{PackageTool, package_reply};
+#[cfg(all(
     target_os = "linux",
     any(target_arch = "x86_64", target_arch = "aarch64")
 ))]

@@ -186,8 +186,8 @@
       "11a9a1b33c0e9ede5f874230752b1472aba9ae29c895dfeec1da691aa7f8f296": 1
     },
     "crates/gateway/vis-guest/src/native.rs": {
-      "03be4eefab016d0d407fae58ecfc7163eaf5ecdc3d425f551c804a316c952910": 1,
-      "b5f84126502b3642476e8e1b0d4fe2de55a2e1c8532f51c904b4499dcc5690a5": 1
+      "55ae712a7681c5a0106556a6c312ae3b0002b7c3570daecbb6e2dbf7525600c1": 1,
+      "9b239fb3a63290c1b546bdf61d611f63317c6ae5c8d5e90141c7317398684f57": 1
     },
     "crates/gateway/vis-guest/src/native/environment.rs": {
       "3e3c57f456cc76292ce16cac8f93ba5f5a551d07422049d357d1b2e2da31c339": 1
@@ -255,9 +255,9 @@
     },
     "crates/gateway/vis-tools/src/native/windows.rs": {
       "045617068259fbc9f0c35e0d3ddf23d6d49c7ebf4150f223eb95cf29c8607021": 1,
+      "2b58c200dc6427904ed6ab35ce921530f96934142503d502aecee63616165fe4": 1,
       "8233c8ac58078dcdde2fa37f6f731f9d1bbf9b2e9d7fce793a2b9820cf816d11": 1,
       "90c63639a2d6c6f965a645cbf6c02b063f4afa949c2c3c021cbd5218d9bf0d87": 1,
-      "9b239fb3a63290c1b546bdf61d611f63317c6ae5c8d5e90141c7317398684f57": 1,
       "ccfc27fa145bbdb81677b2a169c2b4e21821cde0fa903c36c8feb6aa2d756e22": 1,
       "cff54915c13e00c88ff7bc19d3c8f06e03f99a2d25c5fc82ff46caf89ceb810c": 1
     },

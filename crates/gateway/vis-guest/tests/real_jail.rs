@@ -983,9 +983,8 @@ fn linux_jail_stops_a_confined_tree() {
     ignore = "needs the pinned macOS jail release resources"
 )]
 fn confined_package_tool_runs_one_request_and_limits_its_reply() {
-    use vis_guest::native::{
-        CommandPaths, Package, PackageEnvironment, PackageOperation, PackageTool, Target,
-    };
+    use vis_guest::jail::PackageTool;
+    use vis_guest::native::{CommandPaths, Package, PackageEnvironment, PackageOperation, Target};
 
     let temp = Temp::new();
     let root = &temp.0;

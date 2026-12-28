@@ -1101,8 +1101,8 @@ mod tests {
     #[ignore = "Set VIS_GATEWAY_RESOURCES to use the native jail"]
     fn launches_system_toy_in_the_package_jail() {
         use crate::host::runtime::ScratchDir;
-        use vis_guest::jail::{Jail, Launcher};
-        use vis_guest::native::{CommandPaths, PackageOperation, PackageTool};
+        use vis_guest::jail::{Jail, Launcher, PackageTool};
+        use vis_guest::native::{CommandPaths, PackageOperation};
         let (_, directory) = crate::host::runtime::scratch::create("vis-test-toy-jail-").unwrap();
         let scratch = ScratchDir(directory);
         let root = scratch.0.join("package");

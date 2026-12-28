@@ -579,7 +579,7 @@ fn discovery_orders_short_numeric_versions_with_semver() {
 #[test]
 fn a_package_tool_reply_gives_its_answer_or_its_refusal() {
     let read = |reply: &str| {
-        vis_guest::native::package_reply(reply.as_bytes(), std::process::ExitStatus::default())
+        vis_guest::jail::package_reply(reply.as_bytes(), std::process::ExitStatus::default())
     };
     assert_eq!(read(r#"{"ok":true,"id":7}"#).unwrap()["id"], 7);
     let refused = "The package tool refused the operation. Check its error reply.";

@@ -47,9 +47,10 @@ use std::{
 use vis_cli::{Arguments, Globals, Output};
 use vis_config::{Config, ConfigPaths, ConfigSources};
 use vis_gateway_core::ports::Random;
+use vis_guest::jail::PackageTool;
 #[cfg(unix)]
 use vis_guest::jail::{Jail, Launcher};
-use vis_guest::native::{CommandPaths, Package, PackageOperation, PackageTool};
+use vis_guest::native::{CommandPaths, Package, PackageOperation};
 use vis_guest::runtime::{
     Role,
     package::PackageOperation as Operation,

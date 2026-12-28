@@ -3,9 +3,8 @@
 mod leaf;
 
 use super::abi::{Jail, LaunchPolicy, Started, invalid};
-use crate::native::{
-    ControlPipes, LaunchPurpose, LaunchStdio, PackageTool, StopScope, WorkerProcess, exit, package_reply,
-};
+use super::package_tool::{PackageTool, package_reply};
+use crate::native::{ControlPipes, LaunchPurpose, LaunchStdio, StopScope, WorkerProcess, exit};
 use rustix::{
     event::{PollFd, PollFlags, Timespec, poll},
     io::Errno,
