@@ -811,6 +811,40 @@ fn a_retired_worker_closes_only_its_inline_views() {
     }
 }
 
+/// The text for the model is only in the answer to the owner. A person sees the full end.
+#[test]
+fn a_close_gives_the_owner_its_text_for_the_model() {
+    let g = setup();
+    let sid = "00000000-0000-4000-8000-000000000001";
+    let host = Arc::new(());
+    let worker = WorkerViews::new(&host, true);
+    let live = |payload| ready(worker.live(&g, sid, "sample", payload)).unwrap().0;
+    let open = || {
+        let node = json!({"id":"title","type":"heading","text":"Test"});
+        live(json!({"op":"open","view":{"title":"View","placement":"inline","nodes":[node]}}))
+    };
+    let opened = open();
+    let id = &opened["view_id"];
+    let cursor = g.services().events.cursor(sid);
+    let ending = json!({"summary":"Scanned","model_result":"12 files, no findings."});
+    let closed = live(json!({"op":"close","view_id":id,"ending":ending}));
+    assert_schema("gateway", "sdk_view_status", &closed);
+    assert_eq!(closed["result"], "12 files, no findings.");
+    let page = g.services().events.hub().raw_since(sid, cursor, 1);
+    let shown = page.events.iter().find(|e| e["type"] == "view.close");
+    assert_eq!(shown.unwrap()["result"]["summary"], "Scanned");
+    let state = live(json!({"op":"state","view_id":id}));
+    assert_eq!(state["result"]["summary"], "Scanned");
+
+    // A person stopped the view first. The owner must learn that.
+    let opened = open();
+    let id = opened["view_id"].as_str().unwrap();
+    let stop = format!("/v1/sessions/{sid}/views/{id}/actions");
+    call(&g, "POST", &stop, "", json!({"action":"interrupt"}), 200);
+    let closed = live(json!({"op":"close","view_id":id,"ending":ending}));
+    assert_eq!(closed["result"]["is_from_human"], true);
+}
+
 #[test]
 fn a_worker_input_delivers_each_verdict_once_and_leaves_no_public_secret() {
     let clock = Arc::new(ManualClock::new(10_000));

@@ -803,7 +803,7 @@ async fn a_revoked_callback_cannot_close_a_view_after_loading_it() {
         let (release, gate) = tokio::sync::oneshot::channel();
         store.gate.replace(Some(gate));
         let (tx, mut rx) = mpsc::unbounded_channel();
-        let close = json!({"view_id":id,"operation":"close"});
+        let close = json!({"view_id":id,"operation":"close","options":{"ending":{"model_result":"Done."}}});
         send(&bridge, &tx, 1, "session.app_operation", close.clone());
         tokio::time::timeout(Duration::from_secs(2), store.entered.notified()).await.unwrap();
         active.store(false, Ordering::SeqCst);
@@ -811,7 +811,8 @@ async fn a_revoked_callback_cannot_close_a_view_after_loading_it() {
         assert_eq!(finish(&mut rx).await.1.unwrap_err().status, 409);
         assert!(views.1.lock().is_empty());
         assert!(store.row.lock().as_ref().unwrap().result.is_none());
-        assert_eq!(gw.views().guest_app_operation(&gw, ("session", "activation"), "gen", close, &|_| {}, &|| Ok(())).await.unwrap()["is_open"], false);
+        let closed = gw.views().guest_app_operation(&gw, ("session", "activation"), "gen", close, &|_| {}, &|| Ok(())).await.unwrap();
+        assert_eq!((&closed["is_open"], &closed["result"]), (&json!(false), &json!("Done.")));
     }.await;
 }
 

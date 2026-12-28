@@ -190,6 +190,8 @@ pub(crate) struct Ending {
     pub(super) error: Option<String>,
     pub(super) artifact_id: Option<String>,
     pub(super) note: Option<String>,
+    /// What the owner gets from its close instead of the full result. A person never sees it.
+    pub(super) model_result: Option<String>,
 }
 
 impl Ending {
@@ -200,6 +202,7 @@ impl Ending {
             error: None,
             artifact_id: None,
             note: None,
+            model_result: None,
         }
     }
 
@@ -219,6 +222,7 @@ impl Ending {
             summary: Sent<String>,
             error: Sent<String>,
             artifact_id: Sent<String>,
+            model_result: Sent<String>,
             note: Sent<String>,
         }
         let body: Body = fields(row);
@@ -227,6 +231,7 @@ impl Ending {
             summary: body.summary.into_value(),
             error: body.error.into_value(),
             artifact_id: body.artifact_id.into_value(),
+            model_result: body.model_result.into_value(),
             ..ViewClose::default()
         })?;
         let note = filled(body.note.into_value());
@@ -246,6 +251,7 @@ impl TryFrom<ViewClose> for Ending {
             error: filled(close.error),
             artifact_id: filled(close.artifact_id),
             note: None,
+            model_result: filled(close.model_result),
         })
     }
 }

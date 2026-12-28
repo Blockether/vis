@@ -82,7 +82,12 @@ impl ViewRegistry {
             }
             Some("close") => {
                 let ending = Ending::read(options.ending)?;
-                self.close(gw, &entry, ending, false).await?;
+                let closed = self.close(gw, &entry, ending, false).await?;
+                let mut state = entry.state();
+                if let Some(result) = state.get_mut("result") {
+                    *result = json!(closed.result);
+                }
+                return Ok(state);
             }
             _ => return Err(invalid()),
         }

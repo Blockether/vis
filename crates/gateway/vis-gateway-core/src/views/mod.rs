@@ -1099,10 +1099,11 @@ impl ViewRegistry {
         &'a self,
         gw: &'a Gateway,
         entry: &'a Entry,
-        ending: Ending,
+        mut ending: Ending,
         is_from_human: bool,
     ) -> ApiFuture<'a, ViewStatus> {
         Box::pin(async move {
+            let model_result = ending.model_result.take().map(ViewEnding::Text);
             let Some((result, saved)) = entry.close(gw, ending, is_from_human) else {
                 return Ok(status(entry));
             };
@@ -1110,7 +1111,9 @@ impl ViewRegistry {
             entry.feed.clear_validations(u64::MAX);
             saved.await?;
             publish_closed(gw, entry, result).await?;
-            Ok(status(entry))
+            let mut status = status(entry);
+            status.result = model_result.or(status.result);
+            Ok(status)
         })
     }
 
