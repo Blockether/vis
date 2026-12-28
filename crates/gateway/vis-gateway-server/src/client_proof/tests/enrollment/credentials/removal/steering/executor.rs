@@ -107,7 +107,9 @@ impl ProviderStream for Reply {
         }))))
     }
 }
-use crate::client_proof::session::steering::delivery::{Delivery, Receiver, Reply as Delivered};
+use crate::client_proof::session::steering::delivery::{
+    Delivery, Receiver, Reply as Delivered, Route,
+};
 struct Inbox<'a> {
     request: Send<'a>,
     sender: IdentityId,
@@ -218,27 +220,51 @@ pub(super) async fn exercise(
             calls: Cell::new(0),
         };
         let wrong = Issuer::new(&|_| None, publish, host.base);
+        let route = |origin: &Origin| Route {
+            sender: user.target.human,
+            origin: origin.clone(),
+            epoch: std::num::NonZeroU64::new(generation.get()).unwrap(),
+            model: model(),
+            receiver: &inbox,
+        };
+        assert!(wrong.configure(desk, owner, vec![route(origin)]).is_err());
+        assert!(host.configure(desk, user, vec![route(origin)]).is_err());
+        if text == "direct" {
+            let space_only = host
+                .configure(desk, owner, vec![route(base.origin)])
+                .unwrap();
+            assert!(space_only.authorize(desk, user, request).is_err());
+            let mut stale = route(origin);
+            stale.epoch = std::num::NonZeroU64::MAX;
+            assert!(host.configure(desk, owner, vec![stale]).is_err());
+        } else if text == "fenced" {
+            let direct_only = host
+                .configure(desk, owner, vec![route(&Origin::Direct)])
+                .unwrap();
+            assert!(direct_only.authorize(desk, user, request).is_err());
+        }
         assert!(
-            wrong
-                .authorize(desk, user, request, model(), &inbox)
+            host.configure(desk, owner, vec![route(origin), route(origin)])
                 .is_err()
         );
+        let old = host.configure(desk, owner, vec![route(origin)]).unwrap();
+        let prior = old.authorize(desk, user, request).unwrap();
+        let routes = host.configure(desk, owner, vec![route(origin)]).unwrap();
+        assert!(old.authorize(desk, user, request).is_err());
+        assert!(desk.execute(user, &prior).await.is_err());
         assert!(
-            host.authorize(
-                desk,
-                user,
-                Send {
-                    text: "substitution",
-                    ..request
-                },
-                model(),
-                &inbox
-            )
-            .is_err()
+            routes
+                .authorize(
+                    desk,
+                    user,
+                    Send {
+                        text: "substitution",
+                        ..request
+                    }
+                )
+                .is_err()
         );
-        let permit = host
-            .authorize(desk, user, request, model(), &inbox)
-            .unwrap();
+        let permit = routes.authorize(desk, user, request).unwrap();
         assert!(desk.execute(phone, &permit).await.is_err());
         let mut future = Box::pin(desk.execute(user, &permit));
         let polls = || probe.polls.load(Ordering::SeqCst);

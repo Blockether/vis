@@ -70,6 +70,37 @@ impl Seat {
     }
 }
 
+pub(super) struct Root {
+    path: std::path::PathBuf,
+    file: std::fs::File,
+    stamp: [u8; 32],
+}
+impl Root {
+    fn open(path: &std::path::Path) -> Result<Self, Invalid> {
+        use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+        let file = std::fs::File::options()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+            .open(path)
+            .map_err(|_| Invalid)?;
+        let meta = file.metadata().map_err(|_| Invalid)?;
+        let stamp = Sha256::new()
+            .chain_update(b"vis:steering-root\0")
+            .chain_update(meta.dev().to_be_bytes())
+            .chain_update(meta.ino().to_be_bytes())
+            .finalize();
+        Ok(Self {
+            path: path.to_owned(),
+            file,
+            stamp,
+        })
+    }
+    fn current(&self) -> bool {
+        self.path.canonicalize().is_ok_and(|path| path == self.path)
+            && Self::open(&self.path).is_ok_and(|root| root.stamp == self.stamp)
+    }
+}
+
 pub(super) struct Live<'s, 'a, R> {
     access: &'s Access<'a, R>,
     registry: &'s R,
@@ -91,10 +122,23 @@ impl<R: Admissions> Access<'_, R> {
             .verified_seat(self.sessions.store, gateway, human, row)?
             .ok_or(Invalid)
     }
+    pub(super) fn root_current(&self) -> bool {
+        self.personal.is_some() || self.root.get().is_some_and(Root::current)
+    }
     fn leader(&self, registry: &R) -> Result<Seat, Invalid> {
         let leader = self.seat(registry, self.owner.human)?;
         let store = self.sessions.store;
         let binding = &leader.binding;
+        let separate = |path: &std::path::Path| {
+            if let Some(protected) = &self.protected {
+                let root = std::fs::File::open(path).map_err(|_| Invalid)?;
+                if !protected.separate(&root) {
+                    return Err(Invalid);
+                }
+            }
+            Ok(())
+        };
+        separate(self.host.base)?;
         if let Some(pin) = self.personal {
             let membership = Membership {
                 role: leader.person.role,
@@ -123,13 +167,20 @@ impl<R: Admissions> Access<'_, R> {
             }
             let root = binding.private_root(store, &self.id).map_err(|_| Invalid)?;
             let path = std::path::Path::new(&root);
-            if !path.is_dir()
-                || path.canonicalize().map_err(|_| Invalid)? != path
+            let pinned = if let Some(current) = self.root.get() {
+                current
+            } else {
+                let candidate = Root::open(path)?;
+                self.root.get_or_init(|| candidate)
+            };
+            if pinned.path != path
+                || !pinned.current()
                 || member::owns(path)
-                || !member::outside_private(
-                    &[],
-                    Some(&std::fs::File::open(path).map_err(|_| Invalid)?),
-                )
+                || !member::outside_private(&[], Some(&pinned.file))
+                || self
+                    .protected
+                    .as_ref()
+                    .is_some_and(|p| !p.separate(&pinned.file))
             {
                 return Err(Invalid);
             }
@@ -195,6 +246,7 @@ impl<'s, 'a, R: Admissions> Live<'s, 'a, R> {
             participant: participant.person.admission,
             bindings: Sha256::new()
                 .chain_update(b"vis:steering-admissions\0")
+                .chain_update(self.root.get().map_or([0; 32], |root| root.stamp))
                 .chain_update(self.leader.stamp())
                 .chain_update(participant.stamp())
                 .finalize(),

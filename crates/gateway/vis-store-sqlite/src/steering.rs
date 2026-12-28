@@ -16,7 +16,7 @@ use std::{
 };
 use vis_codec::etag::Sha256;
 
-const FILE: &str = "steering.sqlite";
+pub const FILE: &str = "steering.sqlite";
 const SCHEMA: &str = "CREATE TABLE steering (
     id INTEGER PRIMARY KEY CHECK(id=1),
     scope BLOB NOT NULL CHECK(length(scope)=32),
@@ -480,8 +480,33 @@ pub fn empty_seal(scope: [u8; 32]) -> [u8; 32] {
     seal(scope, ROOT, INITIAL)
 }
 
-// Run inside the same transaction that uses the snapshot. Reject any additional
-// object, including triggers or indexes, and do not infer a schema from the file.
+// Check the open VFS handle, not just two independent path lookups. A
+// Unix VFS without this operation cannot safely dispatch steering work.
+fn attached(db: &Connection) -> Result<()> {
+    #[cfg(unix)]
+    {
+        use rusqlite::ffi;
+        let mut moved: std::ffi::c_int = 1;
+        // SAFETY: the live connection owns the handle. HAS_MOVED writes one
+        // int synchronously, and the database name is a static C string.
+        let rc = unsafe {
+            ffi::sqlite3_file_control(
+                db.handle(),
+                c"main".as_ptr(),
+                ffi::SQLITE_FCNTL_HAS_MOVED,
+                (&raw mut moved).cast(),
+            )
+        };
+        if rc != ffi::SQLITE_OK || moved != 0 {
+            return Err(denied());
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = db;
+    Ok(())
+}
+
+// Reject any additional object, including triggers or indexes.
 fn check_schema(db: &Connection) -> Result<()> {
     let mut query = db.prepare("SELECT type,name,tbl_name,sql FROM main.sqlite_schema")?;
     let mut rows = query.query([])?;
@@ -540,14 +565,29 @@ impl std::fmt::Debug for Ledger {
 
 impl Ledger {
     pub fn open(dir: &Path, scope: [u8; 32], anchor: impl Anchor + 'static) -> Result<Self> {
-        let mut db = crate::private::open(dir, FILE)?;
+        Self::attach(crate::private::open(dir, FILE)?, scope, anchor, true)
+    }
+
+    /// A restart must not recreate a missing file or schema, even when the
+    /// private anchor still holds the initial seal.
+    pub fn existing(dir: &Path, scope: [u8; 32], anchor: impl Anchor + 'static) -> Result<Self> {
+        Self::attach(crate::private::existing(dir, FILE)?, scope, anchor, false)
+    }
+
+    fn attach(
+        mut db: Connection,
+        scope: [u8; 32],
+        anchor: impl Anchor + 'static,
+        initialize: bool,
+    ) -> Result<Self> {
+        attached(&db)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         if !tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM main.sqlite_schema)",
             [],
             |row| row.get::<_, bool>(0),
         )? {
-            if !anchor.current(empty_seal(scope)) {
+            if !initialize || !anchor.current(empty_seal(scope)) {
                 return Err(denied());
             }
             tx.execute_batch(SCHEMA)?;
@@ -557,12 +597,17 @@ impl Ledger {
             )?;
         }
         load(&tx, scope, &anchor)?;
+        attached(&tx)?;
         tx.commit()?;
         Ok(Self {
             db,
             scope,
             anchor: Box::new(anchor),
         })
+    }
+
+    pub fn still_attached(&self) -> bool {
+        attached(&self.db).is_ok()
     }
 
     pub fn scope(&self) -> [u8; 32] {
@@ -577,7 +622,7 @@ impl Ledger {
         current: impl Fn() -> bool,
         change: impl FnOnce(&mut State) -> Option<T>,
     ) -> Result<T> {
-        self.update_guarded(current, || None, change)
+        self.update_guarded(current, || None, |state, _| change(state))
     }
 
     /// Check a one-shot decision deadline immediately before the irreversible
@@ -586,7 +631,7 @@ impl Ledger {
         &mut self,
         current: impl Fn() -> bool,
         expired: impl FnOnce() -> Option<&'i Invitation>,
-        change: impl FnOnce(&mut State) -> Option<T>,
+        change: impl FnOnce(&mut State, &dyn Fn() -> bool) -> Option<T>,
     ) -> Result<T> {
         let tx = self
             .db
@@ -595,11 +640,15 @@ impl Ledger {
         if !current() {
             return Err(denied());
         }
-        let output = change(&mut state).ok_or_else(denied)?;
+        attached(&tx)?;
+        // Repeat at the actual synchronous handoff, after any wait for a
+        // vault or other pin. Check the leased VFS handle last.
+        let live = || self.anchor.current(prior) && current() && attached(&tx).is_ok();
+        let output = change(&mut state, &live).ok_or_else(denied)?;
         let mut after = Snapshot::default();
         serde_json::to_writer(&mut after, &state)?;
         if before == after.0 {
-            if !current() || !self.anchor.current(prior) || expired().is_some() {
+            if !live() || expired().is_some() {
                 return Err(denied());
             }
             tx.rollback()?;
@@ -635,10 +684,12 @@ impl Ledger {
             serde_json::to_writer(&mut after, &original)?;
             next = stage(&after.0)?;
         }
+        attached(&tx)?;
         if !self.anchor.advance(prior, next) || !current() {
             return Err(denied());
         }
         tx.commit()?;
+        attached(&self.db)?;
         if late.is_some() {
             return Err(denied());
         }

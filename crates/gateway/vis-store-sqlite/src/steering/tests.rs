@@ -184,6 +184,60 @@ impl Anchor for Slot {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn reject_moved_sqlite_handle_before_dispatch() {
+    let (dir, _, mut ledger) = fixture();
+    let file = dir.0.join(FILE);
+    let saved = dir.0.join("original");
+    std::fs::rename(&file, &saved).unwrap();
+    std::fs::copy(&saved, &file).unwrap();
+    let mut dispatched = false;
+    let result = ledger.update(
+        || true,
+        |_| {
+            dispatched = true;
+            Some(())
+        },
+    );
+    assert!(!dispatched);
+    assert!(result.is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn reject_moved_sqlite_handle_after_handoff_wait() {
+    let (dir, _, mut ledger) = fixture();
+    let mut dispatched = false;
+    let result = ledger.update_guarded(
+        || true,
+        || None,
+        |_, live| {
+            assert!(live());
+            let path = dir.0.join(FILE);
+            let saved = dir.0.join("original");
+            std::fs::rename(&path, &saved).unwrap();
+            std::fs::copy(&saved, &path).unwrap();
+            dispatched = live();
+            Some(())
+        },
+    );
+    assert!(!dispatched);
+    assert!(result.is_err());
+}
+
+#[test]
+fn reopen_never_bootstraps_a_missing_ledger_or_schema() {
+    let dir = Directory::new();
+    let open = || Ledger::existing(&dir.0, SCOPE, Slot::new(SCOPE));
+    assert!(open().is_err());
+    assert!(!dir.0.join(FILE).exists());
+    drop(crate::private::open(&dir.0, FILE).unwrap());
+    assert!(open().is_err());
+    drop(Ledger::open(&dir.0, SCOPE, Slot::new(SCOPE)).unwrap());
+    assert!(open().is_ok());
+}
+
 fn fixture() -> (Directory, Slot, Ledger) {
     let dir = Directory::new();
     let slot = Slot::new(SCOPE);
@@ -560,7 +614,7 @@ fn invitation_deadline_decides_before_anchor_advance_only() {
             .update_guarded(
                 || true,
                 || (!valid.get()).then_some(&offer),
-                |s| {
+                |s, _| {
                     s.grants.push(s.invitations.pop()?.proposed);
                     valid.set(false);
                     Some(())
@@ -581,7 +635,7 @@ fn invitation_deadline_decides_before_anchor_advance_only() {
         .update_guarded(
             || true,
             || (slot.advances() != count).then_some(&offer),
-            set_revision,
+            |state, _| set_revision(state),
         )
         .unwrap();
     drop(ledger);

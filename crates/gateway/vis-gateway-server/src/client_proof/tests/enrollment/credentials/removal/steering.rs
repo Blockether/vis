@@ -7,6 +7,7 @@ use crate::client_proof::session::steering::scope_key;
 use crate::client_proof::session::steering::{
     Current, Desk, Origin, Revocation, Right, Scope, Send, Stop,
 };
+use crate::identity_files::bootstrap::SteeringStorage;
 use std::cell::Cell;
 use vis_codec::id::SharedSpaceId;
 use vis_store_sqlite::steering::Phase;
@@ -103,10 +104,14 @@ fn isolated(
         root: path,
     });
     let key = scope_key(leader.target, &id, personal);
-    let db = dir.join("personal-ledger");
+    let db = dir.canonicalize().unwrap().join("personal-ledger");
     private(&db);
-    let slot = db.join("slot");
-    fs::write(&slot, empty_seal(key)).unwrap();
+    let anchor = dir.canonicalize().unwrap().join("host-trust");
+    private(&anchor);
+    let storage = || SteeringStorage::open(&db, &anchor, gateway, key);
+    assert!(storage().is_err());
+    SteeringStorage::provision(&db, &anchor, gateway, key).unwrap();
+    assert!(SteeringStorage::provision(&db, &anchor, gateway, key).is_err());
     let consent = Consent::default();
     let host = Issuer::new(
         &|_| {
@@ -124,7 +129,7 @@ fn isolated(
             &id,
             personal,
             &host,
-            Ledger::open(&db, key, Slot(slot.clone())).unwrap(),
+            storage().map_err(|_| Invalid)?,
             std::num::NonZeroU64::MIN,
         )
     };
@@ -134,6 +139,26 @@ fn isolated(
     share(&mut desk, leader, visitor, Origin::Direct, &Right::SHARED);
     desk.check(visitor, &id, &Origin::Direct, Right::Read)
         .unwrap();
+    assert!(open().is_err());
+    drop(desk);
+    let file = db.join(vis_store_sqlite::steering::FILE);
+    let prior = fs::read(&file).unwrap();
+    let mut desk = open().unwrap();
+    desk.check(visitor, &id, &Origin::Direct, Right::Read)
+        .unwrap();
+    revoke(&mut desk, leader, peer, Revocation::Session).unwrap();
+    drop(desk);
+    let latest = fs::read(&file).unwrap();
+    fs::write(&file, prior).unwrap();
+    assert!(open().is_err());
+    assert!(SteeringStorage::provision(&db, &anchor, gateway, key).is_err());
+    fs::write(&file, latest).unwrap();
+    let mut desk = open().unwrap();
+    assert!(
+        desk.check(visitor, &id, &Origin::Direct, Right::Read)
+            .is_err()
+    );
+    share(&mut desk, leader, visitor, Origin::Direct, &Right::SHARED);
     let moved = root.with_file_name("moved");
     fs::rename(&root, &moved).unwrap();
     private(&root);
@@ -174,7 +199,8 @@ pub(super) async fn exercise<'a>(
     let ledger = || Ledger::open(dir, key, Slot(slot.clone())).unwrap();
     let first = std::num::NonZeroU64::MIN;
     let executor = Cell::new(first);
-    let open = |epoch| Desk::open(sessions, &owner, id, None, policy, ledger(), epoch);
+    let storage = || SteeringStorage::fixture(ledger());
+    let open = |epoch| Desk::open(sessions, &owner, id, None, policy, storage(), epoch);
     let reopen = || open(executor.get()).unwrap();
     let folder = dir.canonicalize().unwrap().join("private");
     assert!(!crate::host::runtime::member::owns(&folder));
@@ -183,8 +209,8 @@ pub(super) async fn exercise<'a>(
         Some(&std::fs::File::open(&folder).unwrap())
     ));
     let mut desk = reopen();
-    assert!(Desk::open(sessions, &user, id, None, policy, ledger(), first).is_err());
-    assert!(Desk::open(sessions, &owner, other, None, policy, ledger(), first).is_err());
+    assert!(Desk::open(sessions, &user, id, None, policy, storage(), first).is_err());
+    assert!(Desk::open(sessions, &owner, other, None, policy, storage(), first).is_err());
     assert_ne!(
         key,
         scope_key(
@@ -269,6 +295,13 @@ pub(super) async fn exercise<'a>(
         .unwrap();
     assert!(desk.respond(&user, &latest, Decision::Accept).is_err());
     desk.check(&user, id, &direct, Right::Read).unwrap();
+    let saved = dir.join("saved-root");
+    std::fs::rename(&folder, &saved).unwrap();
+    std::fs::create_dir(&folder).unwrap();
+    assert!(desk.check(&user, id, &direct, Right::Read).is_err());
+    assert!(reopen().check(&user, id, &direct, Right::Read).is_err());
+    std::fs::remove_dir(&folder).unwrap();
+    std::fs::rename(saved, &folder).unwrap();
     let change = propose(&mut desk, &owner, person, direct.clone(), &[Right::Approve]);
     desk.check(&user, id, &direct, Right::Read).unwrap();
     assert!(desk.check(&user, id, &direct, Right::Approve).is_err());
@@ -558,7 +591,7 @@ pub(super) async fn exercise<'a>(
             &second_id,
             None,
             &second_policy,
-            ledger,
+            SteeringStorage::fixture(ledger),
             first,
         )
         .unwrap();
@@ -993,7 +1026,7 @@ pub(super) async fn exercise<'a>(
             id,
             None,
             policy,
-            ledger(),
+            storage(),
             executor.get(),
         )
         .unwrap();
@@ -1071,7 +1104,7 @@ pub(super) async fn exercise<'a>(
             &parent,
             None,
             policy,
-            Ledger::open(&nested, scope, Slot(seal)).unwrap(),
+            SteeringStorage::fixture(Ledger::open(&nested, scope, Slot(seal)).unwrap()),
             first
         )
         .is_err()

@@ -4,6 +4,14 @@ use rusqlite::{Connection, OpenFlags};
 use std::path::Path;
 
 pub(crate) fn open(directory: &Path, file: &'static str) -> Result<Connection> {
+    connect(directory, file, OpenFlags::SQLITE_OPEN_CREATE)
+}
+
+pub(crate) fn existing(directory: &Path, file: &'static str) -> Result<Connection> {
+    connect(directory, file, OpenFlags::empty())
+}
+
+fn connect(directory: &Path, file: &'static str, mode: OpenFlags) -> Result<Connection> {
     if !directory.is_absolute() || !directory.symlink_metadata()?.is_dir() {
         return Err(Error::Invalid("Expected a private Council directory"));
     }
@@ -13,9 +21,7 @@ pub(crate) fn open(directory: &Path, file: &'static str) -> Result<Connection> {
     }
     let db = Connection::open_with_flags(
         directory.join(file),
-        OpenFlags::SQLITE_OPEN_READ_WRITE
-            | OpenFlags::SQLITE_OPEN_CREATE
-            | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        OpenFlags::SQLITE_OPEN_READ_WRITE | mode | OpenFlags::SQLITE_OPEN_NOFOLLOW,
     )?;
     db.execute_batch(
         "PRAGMA trusted_schema=OFF;

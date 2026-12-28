@@ -12,6 +12,7 @@ use vis_engine::{
 use vis_gateway_core::Gateway;
 use vis_llm_providers::canonical::{CanonicalRequest, Content, FinishReason, Role, ToolChoice};
 
+#[derive(Clone, Copy)]
 pub(crate) struct Model<'a> {
     pub gateway: &'a Arc<Gateway>,
     pub guard: &'a vis_injection_guard::Guard,

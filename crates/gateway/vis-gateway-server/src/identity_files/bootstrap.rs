@@ -11,7 +11,6 @@ use zeroize::Zeroizing;
 
 pub mod headless;
 mod registry;
-pub(crate) use registry::OwnerPins;
 #[cfg(test)]
 pub(crate) use registry::managed;
 pub use registry::personal;
@@ -20,6 +19,7 @@ pub use registry::{
     Migration, Permission, ProtectionChange, ProtectionGrant, ProtectionHost, SessionPins, Startup,
     StoragePlan, verify_genesis,
 };
+pub(crate) use registry::{OwnerPins, SteeringRoots, SteeringStorage};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Installation {

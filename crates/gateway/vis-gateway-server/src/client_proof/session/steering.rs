@@ -7,6 +7,7 @@ mod membership;
 use super::{IdentityId, Invalid, Sessions, Target, session};
 use crate::client_proof::authority::Client;
 use crate::host::project_work;
+use crate::identity_files::bootstrap::{SteeringRoots, SteeringStorage};
 pub(crate) use membership::Admissions;
 use membership::Live;
 use std::num::NonZeroU64;
@@ -120,6 +121,8 @@ struct Access<'a, R> {
     id: String,
     personal: Option<session::PersonalPin<'a>>,
     host: &'a delivery::Host<'a>,
+    protected: Option<SteeringRoots>,
+    root: std::sync::OnceLock<membership::Root>,
 }
 
 /// Held by the executor, never reconstructed from an operation ID.
@@ -172,9 +175,10 @@ impl<'a, R: Admissions> Desk<'a, R> {
         id: &str,
         personal: Option<session::PersonalPin<'a>>,
         host: &'a delivery::Host<'a>,
-        ledger: Ledger,
+        storage: SteeringStorage,
         executor: NonZeroU64,
     ) -> Result<Self, Invalid> {
+        let (ledger, protected) = storage.into_parts();
         if ledger.scope() != scope_key(owner.target, id, personal) {
             return Err(Invalid);
         }
@@ -185,6 +189,8 @@ impl<'a, R: Admissions> Desk<'a, R> {
                 id: id.into(),
                 personal,
                 host,
+                protected,
+                root: Default::default(),
             },
             ledger,
             project_epoch: project_work::generation(id),
@@ -245,21 +251,20 @@ impl<'a, R: Admissions> Desk<'a, R> {
                         return Err(Invalid);
                     }
                     let live = Live::new(access, registry, target)?;
-                    if !proof.current() {
+                    let current = || proof.current() && access.root_current();
+                    if !current() {
                         return Err(Invalid);
                     }
                     let committed = self
                         .ledger
-                        .update_guarded(
-                            || proof.current(),
-                            expired,
-                            |state| {
-                                state.enter_project(self.executor, boot, self.project_epoch)?;
-                                commit(&live, state, target.human, &|| proof.current()).ok()
-                            },
-                        )
+                        .update_guarded(current, expired, |state, leased| {
+                            state.enter_project(self.executor, boot, self.project_epoch)?;
+                            commit(&live, state, target.human, leased).ok()
+                        })
                         .map_err(|_| Invalid)?;
-                    finish(committed, &live, &|| proof.current())
+                    finish(committed, &live, &|| {
+                        current() && self.ledger.still_attached()
+                    })
                 })
             },
         )
@@ -448,7 +453,7 @@ impl<'a, R: Admissions> Desk<'a, R> {
                 }
                 self.ledger
                     .update(
-                        || true,
+                        || self.access.root_current(),
                         |state| {
                             state.enter_project(self.executor, boot, self.project_epoch)?;
                             let stale = state

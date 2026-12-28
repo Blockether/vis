@@ -32,6 +32,7 @@ mod owner;
 pub mod personal;
 mod session_pins;
 pub use anchor::{AdmissionAnchor, CredentialAnchor};
+pub(crate) use anchor::{SteeringRoots, SteeringStorage};
 pub use change::{Permission, ProtectionChange, ProtectionGrant, ProtectionHost};
 pub use client_log::ClientLog;
 pub use evidence::{Evidence, verify as verify_genesis};
