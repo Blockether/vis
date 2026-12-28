@@ -435,7 +435,7 @@ def test_systemone_sends_multimedia_decision_requests(body: DecisionRequest):
         "model": model,
         "routing": {"model": model, "model_ref": model, "precision": "int8"},
         "answers": {},
-        "usage": {},
+        "usage": {"input_tokens": 3, "output_tokens": 0},
     }
     _contracts.validate("gateway", "decision_answer", answer)
 
