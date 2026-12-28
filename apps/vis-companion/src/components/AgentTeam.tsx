@@ -135,7 +135,7 @@ export function TeamDigest({ agents, open, body, onToggle, dock, clock, stages }
   const time = teamClockTime(clock, now);
   return (
     <div data-digest-row data-team-line className={`@container/team relative isolate flex ${dock ? 'edge-inner footer-row-height' : 'py-(--layout-fixed-7) mouse:py-(--layout-fixed-5)'} min-w-0 items-center gap-x-(--layout-gap) ${dock && open ? 'border-b border-edge-strong' : ''}`}>
-      {!dock && open && <span aria-hidden="true" className="pointer-events-none absolute left-(--layout-indent) right-0 bottom-0 border-b border-edge-strong" />}
+      {!dock && open && <span aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 border-b border-edge-strong" />}
       <CollapsibleTrigger variant="chronology" size="lg" open={open} inlineChevron
         aria-controls={body} aria-labelledby={`${label} ${tally}`} data-step-digest
         onClick={() => {
@@ -655,7 +655,7 @@ const DOCK_TREE = {
   note: 'edge-inner py-(--layout-sm) type-trace-copy!',
   list: 'type-trace-copy',
 };
-const FLOW_TREE = { body: 'py-(--layout-sm)', inset: '', note: 'py-(--layout-sm)', list: '' };
+const FLOW_TREE = { body: 'py-(--layout-sm)', inset: '', note: 'px-(--layout-md) py-(--layout-sm)', list: '' };
 
 function TeamTree({ rows, leader, now, onSelect, dock, stageControl }: TableProps) {
   const mode = useContext(TeamArrows);
@@ -1052,7 +1052,7 @@ export function TurnAgents({ agents, onOpen, leader, clock, placement = 'transcr
           </span>
         </div>
       )}
-      {/* Rows start under `TEAM`: past the chevron and its gap, less the own inset of a wide row. A phone
+      {/* In `mix`, rows have the same inset on both sides. Else rows start under `TEAM`: past the chevron and its gap, less the own inset of a wide row. A phone
           chart cancels the inset on the left only; on the right it ends with the line. */}
       <CollapsibleContent ref={fold} id={body} open={isOpen} className={layout.body} onOpened={settle}>
         {table}
@@ -1064,7 +1064,7 @@ export function TurnAgents({ agents, onOpen, leader, clock, placement = 'transcr
 function teamLayout(mix: boolean, framed: boolean) {
   return {
     section: mix ? "w-full mb-(--layout-xs) face-app type-team text-white" : framed ? "border border-edge-strong bg-panel face-app type-team text-white" : "my-(--layout-lg) face-app type-team text-white",
-    body: mix ? "pl-(--layout-indent)" : framed ? "border-t border-edge-strong px-(--layout-md) sm:px-0" : "pl-(--layout-indent) [&_[data-team-chart]]:mr-0",
+    body: mix ? "" : framed ? "border-t border-edge-strong px-(--layout-md) sm:px-0" : "pl-(--layout-indent) [&_[data-team-chart]]:mr-0",
   };
 }
 

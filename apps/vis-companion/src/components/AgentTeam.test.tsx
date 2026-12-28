@@ -100,7 +100,9 @@ it('previews a finished reply without opening its session and skips empty result
   expect(icon.nextElementSibling).toHaveTextContent('Review');
   expect(icon.closest('[data-slot="tooltip-trigger"], [title]')).toBeNull();
   expect(toggle.closest('li')).toHaveClass('px-(--layout-md)');
-  expect(toggle.closest('.pl-\\(--layout-indent\\)')).not.toBeNull();
+  // User report: the left gap of the rows was wider than the right one, and the header line began late.
+  expect(toggle.closest('.pl-\\(--layout-indent\\)')).toBeNull();
+  expect(document.querySelector('[data-team-line] > .border-b')).toHaveClass('inset-x-0');
   expect(toggle).toHaveAttribute('aria-expanded', 'false');
   expect(screen.queryByText('passed')).toBeNull();
   fireEvent.click(toggle);
