@@ -1030,7 +1030,7 @@ impl std::fmt::Debug for VoiceTicket {
 /// A request-scoped host adapter pairs a successful ticket claim with the
 /// socket upgrade when it gets HTTP 101. Never upgrade on claim alone.
 pub trait VoiceMedia: Send + Sync {
-    fn start(&self, request: LiveStart) -> ApiFuture<'_, Value>;
+    fn start(&self, request: LiveStart) -> ApiFuture<'_, vis_contract::voice::VoiceLiveStart>;
     fn snapshot(
         &self,
         session: String,

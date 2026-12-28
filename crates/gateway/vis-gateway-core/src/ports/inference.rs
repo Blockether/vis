@@ -2,13 +2,14 @@
 
 use crate::{ApiError, services::ApiFuture};
 use futures_core::Stream;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::{Value, json};
 use std::pin::Pin;
 use vis_contract::{
     gateway::DecisionModelResidency,
     voice::{
         SpeechDirection, SpeechJob, SpeechModelState, SpeechModelStatus, SpeechVoice, VoiceEdit,
+        VoiceLimits,
     },
 };
 
@@ -207,13 +208,6 @@ impl From<DecisionRefusal> for ApiError {
     }
 }
 
-/// The live voice limits that the engines need.
-#[derive(Default, Deserialize)]
-struct AudioLimits {
-    sample_rate: u64,
-    max_utterance_ms: u64,
-}
-
 #[derive(Serialize)]
 struct LiveEngines {
     available: bool,
@@ -243,7 +237,7 @@ impl LiveReadiness {
         clippy::expect_used,
         reason = "the contract JSON is embedded at build time"
     )]
-    pub fn limits() -> Value {
+    pub fn limits() -> VoiceLimits {
         serde_json::from_str(crate::contract_data::VOICE_LIMITS)
             .expect("voice limits from contract")
     }
@@ -251,12 +245,9 @@ impl LiveReadiness {
     /// Use the same capabilities in the capability reply, admission and media stream.
     pub fn capabilities(&self) -> Value {
         let tts = self.tts;
-        let limits: Value = Self::limits();
-        let AudioLimits {
-            sample_rate: rate,
-            max_utterance_ms,
-        } = AudioLimits::deserialize(&limits).unwrap_or_default();
-        let max_samples = rate * max_utterance_ms / 1000;
+        let limits = Self::limits();
+        let rate = limits.sample_rate;
+        let max_samples = rate * limits.max_utterance_ms / 1000;
         let asr = self.asr || (self.detector && !self.asr_providers.is_empty());
         let speaks = tts.is_some() || !self.tts_providers.is_empty();
         let available = asr && speaks;

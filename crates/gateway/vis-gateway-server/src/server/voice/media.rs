@@ -35,8 +35,9 @@ use vis_contract::{
     voice::{
         EventOutputInterruptedAbort as Abort, EventTaskCancellationStatus,
         EventUtteranceAdmittedStatus as Admitted, EventUtteranceRejectedReason as Rejection,
-        VoiceEvent, VoiceEventTaskCancellation, VoiceReceipt, VoiceState, VoiceStateAgent as Agent,
-        VoiceStateCapture as Capture, VoiceStateOutput as Speech, VoiceStateUtterance as Utterance,
+        VoiceEvent, VoiceEventTaskCancellation, VoiceLimits, VoiceReceipt, VoiceState,
+        VoiceStateAgent as Agent, VoiceStateCapture as Capture, VoiceStateOutput as Speech,
+        VoiceStateUtterance as Utterance,
     },
 };
 use vis_events::Event as Published;
@@ -87,7 +88,7 @@ struct Pending {
 }
 
 impl Input {
-    fn new(commands: mpsc::Sender<(u32, LiveWork)>, limits: &Value) -> Self {
+    fn new(commands: mpsc::Sender<(u32, LiveWork)>, limits: &VoiceLimits) -> Self {
         Self {
             received: 0,
             detector: None,
@@ -1118,7 +1119,7 @@ pub(super) async fn run(
     let ready = VoiceEvent::SessionReady {
         state: lease.state(),
         capabilities: object(&lease.capabilities),
-        limits: object(&lease.limits),
+        limits: object(&json!(lease.limits)),
     };
     if prepared && send(&mut write, &ready).await.is_ok() {
         loop {
@@ -1269,7 +1270,7 @@ mod tests {
             },
         };
         let row = registry.start(start).await.unwrap();
-        let id = row["voice_session_id"].as_str().unwrap();
+        let id = row.voice_session_id.as_str();
         let lease = registry.get(sid, id).unwrap();
         let ports = Ports {
             clock: Arc::new(ManualClock::new(1)),

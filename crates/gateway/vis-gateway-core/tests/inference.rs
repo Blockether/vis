@@ -16,7 +16,7 @@ use std::{
 use vis_codec::lock::Lock;
 use vis_contract::voice::{
     SpeechDirection, SpeechJob, SpeechModelState, SpeechModelStatus, SpeechPhase, SpeechVoice,
-    VoiceEdit,
+    VoiceEdit, VoiceLiveStart,
 };
 use vis_gateway_core::{
     Body, Config, Gateway, Ports, Request, Response,
@@ -1213,17 +1213,16 @@ fn voice_state() -> Value {
 }
 
 impl VoiceMedia for Media {
-    fn start(&self, req: LiveStart) -> ApiFuture<'_, Value> {
+    fn start(&self, req: LiveStart) -> ApiFuture<'_, VoiceLiveStart> {
         Box::pin(async move {
             assert_eq!(req.origin.as_deref(), Some("https://companion.example"));
             assert_eq!(req.session, SID);
             assert!(req.readiness.asr && req.readiness.tts.is_some());
             let caps = self.caps.lock();
-            Ok(
-                json!({"voice_session_id": VID, "client_id": req.body["client_id"],
+            let started = json!({"voice_session_id": VID, "client_id": req.body["client_id"],
                 "media_path": scoped(&format!("voice/live/{VID}/media")), "ticket":"test-ticket",
-                "state": voice_state(), "limits": caps["limits"], "capabilities": *caps}),
-            )
+                "state": voice_state(), "limits": caps["limits"], "capabilities": *caps});
+            Ok(serde_json::from_value(started).unwrap())
         })
     }
     fn snapshot(

@@ -106,7 +106,7 @@ fn dictation<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'
             .voice_media
             .as_deref()
             .ok_or_else(|| ApiError::new(503, "engine-unavailable", "Local ASR unavailable"))?;
-        let data = host
+        let started = host
             .start(LiveStart {
                 session: session.id,
                 body: json!({"dictation":true, "title":session.title}),
@@ -114,8 +114,10 @@ fn dictation<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'
                 readiness: LiveReadiness::default(),
             })
             .await?;
-        let started: DictationStart = serde_json::from_value(data)
-            .map_err(|_| ApiError::new(500, "engine-error", "Cannot start the dictation."))?;
+        let started = DictationStart {
+            media_path: started.media_path,
+            ticket: started.ticket,
+        };
         let mut response = answer(201, started)?;
         response.headers.insert("cache-control", "no-store");
         Ok(response)
@@ -211,7 +213,7 @@ fn start<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
         }) else {
             return Err(refusal(425, "engines_not_ready"));
         };
-        let data = host
+        let started = host
             .start(LiveStart {
                 session: session.id,
                 body,
@@ -219,7 +221,7 @@ fn start<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
                 readiness,
             })
             .await?;
-        let mut response = Response::json(201, &data);
+        let mut response = answer(201, started)?;
         response.headers.insert("cache-control", "no-store");
         Ok(response)
     })

@@ -12,7 +12,7 @@ use ring::{
     hmac,
 };
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     borrow::Cow,
     collections::BTreeMap,
@@ -27,7 +27,10 @@ use vis_codec::lock::Lock;
 use vis_codec::{base64::base64_encode, id::is_uuid};
 use vis_contract::{
     foreign,
-    voice::{VoiceReceipt, VoiceSnapshot, VoiceState, VoiceStateCapture, VoiceStateUtterance},
+    voice::{
+        VoiceLimits, VoiceLiveStart, VoiceReceipt, VoiceSnapshot, VoiceState, VoiceStateCapture,
+        VoiceStateUtterance,
+    },
 };
 use vis_gateway_core::{
     ApiError, Gateway,
@@ -62,7 +65,8 @@ struct Start<'a> {
     #[serde(deserialize_with = "foreign::flag")]
     muted: Option<bool>,
     /// The answer repeats it. A dictation has none.
-    client_id: Value,
+    #[serde(borrow, deserialize_with = "foreign::text")]
+    client_id: Cow<'a, str>,
     #[serde(borrow, deserialize_with = "foreign::word")]
     asr_engine: Option<Cow<'a, str>>,
     #[serde(borrow, deserialize_with = "foreign::word")]
@@ -93,7 +97,7 @@ struct Lease {
     state: Lock<VoiceState>,
     receipts: Lock<BTreeMap<u32, VoiceReceipt>>,
     capabilities: Value,
-    limits: Value,
+    limits: VoiceLimits,
     /// Recognizer language; `None` detects it.
     language: Option<String>,
     /// Provider engines the client chose; `None` uses the local one.
@@ -241,7 +245,7 @@ fn refusal(status: u16, code: &'static str) -> ApiError {
 }
 
 impl VoiceMedia for Registry {
-    fn start(&self, request: LiveStart) -> ApiFuture<'_, Value> {
+    fn start(&self, request: LiveStart) -> ApiFuture<'_, VoiceLiveStart> {
         Box::pin(async move {
             self.prune();
             let mut rows = self.sessions.lock();
@@ -291,10 +295,15 @@ impl VoiceMedia for Registry {
                 tts_engine: provider_engine(start.tts_engine),
                 language: asr_language(&start.language),
             };
-            let created = json!({"voice_session_id": id, "client_id": start.client_id,
-                "media_path": format!("{PATH_PREFIX}{}{PATH_MARKER}{id}/media", lease.sid),
-                "ticket": ticket, "state": lease.state(), "limits": lease.limits,
-                "capabilities": lease.capabilities});
+            let created = VoiceLiveStart {
+                voice_session_id: id.as_str().into(),
+                client_id: start.client_id.into_owned(),
+                media_path: format!("{PATH_PREFIX}{}{PATH_MARKER}{id}/media", lease.sid),
+                ticket,
+                state: lease.state(),
+                limits: lease.limits,
+                capabilities: Some(lease.capabilities.clone()),
+            };
             rows.insert(id, Arc::new(lease));
             Ok(created)
         })
@@ -413,6 +422,7 @@ impl Upgrade {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     use vis_gateway_core::ports::LiveReadiness;
 
     #[test]
@@ -436,8 +446,8 @@ mod tests {
                 })
                 .await
                 .unwrap();
-            let id = row["voice_session_id"].as_str().unwrap();
-            assert!(registry.close("session".into(), id.into()).await.unwrap());
+            let id = row.voice_session_id.as_str().into();
+            assert!(registry.close("session".into(), id).await.unwrap());
         }
     }
 
@@ -456,12 +466,13 @@ mod tests {
             },
         };
         let row = registry.start(start()).await.unwrap();
-        assert_eq!(row["capabilities"]["enabled"], true);
-        assert_eq!(row["capabilities"]["available"], true);
-        assert_eq!(row["capabilities"]["engines"]["asr"]["sample_rate"], 24_000);
-        assert_eq!(row["capabilities"]["limits"], row["limits"]);
-        let voice = row["voice_session_id"].as_str().unwrap().to_owned();
-        let raw = row["ticket"].as_str().unwrap();
+        let capabilities = row.capabilities.unwrap();
+        assert_eq!(capabilities["enabled"], true);
+        assert_eq!(capabilities["available"], true);
+        assert_eq!(capabilities["engines"]["asr"]["sample_rate"], 24_000);
+        assert_eq!(capabilities["limits"], json!(row.limits));
+        let voice = row.voice_session_id.as_str().to_owned();
+        let raw = row.ticket.as_str();
         assert_eq!(registry.start(start()).await.unwrap_err().status, 409);
         let ticket = |session: &str, origin: Option<&str>, raw: &str| VoiceTicket {
             session: session.into(),

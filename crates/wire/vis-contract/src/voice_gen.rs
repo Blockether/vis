@@ -713,6 +713,77 @@ impl TryFrom<VoiceEventFields> for VoiceEvent {
     }
 }
 
+/// The bounds of a live voice session. Each client reads them from the gateway.
+/// `gateway.json` `/$defs/voice_live_limits`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct VoiceLimits {
+    /// Bounds: `minimum` 1.
+    pub sample_rate: u64,
+    /// Bounds: `minimum` 1.
+    pub frame_ms: u64,
+    /// Bounds: `minimum` 1.
+    pub frame_samples: u64,
+    /// Bounds: `minimum` 1.
+    pub header_bytes: u64,
+    /// Bounds: `minimum` 1.
+    pub input_buffer_ms: u64,
+    /// Bounds: `minimum` 1.
+    pub output_credit_ms: u64,
+    /// Bounds: `minimum` 1.
+    pub preroll_ms: u64,
+    /// Bounds: `minimum` 1.
+    pub max_utterance_ms: u64,
+    /// Bounds: `minimum` 1.
+    pub endpoint_silence_ms: u64,
+    /// Bounds: `minimum` 1.
+    pub min_speech_ms: u64,
+    /// Bounds: `minimum` 1.
+    pub lease_ms: u64,
+    /// Bounds: `minimum` 1.
+    pub heartbeat_ms: u64,
+    /// Bounds: `minimum` 1.
+    pub ticket_ms: u64,
+    /// Bounds: `minimum` 1.
+    pub max_control_bytes: u64,
+    /// Bounds: `minimum` 1.
+    pub max_sessions: u64,
+    /// Bounds: `minimum` 1.
+    pub max_pending_utterances: u64,
+    /// Bounds: `minimum` 1.
+    pub max_pending_segments: u64,
+    /// Bounds: `minimum` 1.
+    pub max_projection_chars: u64,
+    /// Bounds: `minimum` 1.
+    pub max_speech_segment_chars: u64,
+    /// Bounds: `minimum` 1.
+    pub max_speech_segments: u64,
+    /// Bounds: `minimum` 1.
+    pub max_admissions: u64,
+    /// Bounds: `minimum` 1.
+    pub max_retained_sessions: u64,
+    /// Bounds: `minimum` 1.
+    pub retention_ms: u64,
+    /// Bounds: `minimum` 1.
+    pub max_pending_inputs: u64,
+}
+
+/// The answer to a live voice start. ticket opens media_path one time.
+/// `gateway.json` `/$defs/voice_live_start`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct VoiceLiveStart {
+    /// Bounds: `format` `uuid`.
+    pub voice_session_id: crate::ids::VoiceSessionId,
+    /// Bounds: `minLength` 1.
+    pub client_id: String,
+    /// Bounds: `minLength` 1.
+    pub media_path: String,
+    /// Bounds: `minLength` 1.
+    pub ticket: String,
+    pub state: VoiceState,
+    pub limits: VoiceLimits,
+    pub capabilities: Option<crate::open::Any>,
+}
+
 /// `gateway.json` `/$defs/voice_model`.
 /// Other keys are allowed. This type drops them.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]

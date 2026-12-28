@@ -1,9 +1,8 @@
 //! Finds utterances in the microphone stream. The detector gives the speech probability of each 10 ms;
 //! this module decides where an utterance starts and ends.
 
-use serde::Deserialize;
-use serde_json::Value;
 use std::collections::VecDeque;
+use vis_contract::voice::VoiceLimits;
 use vis_gateway_core::voice_pcm::FRAME_SAMPLES;
 
 /// Smoothed probability that counts as speech: the FireRedVAD default.
@@ -22,17 +21,7 @@ pub(super) enum Event {
     End,
 }
 
-/// The part of the wire limits that finds an utterance.
-#[derive(Deserialize)]
-struct Wire {
-    sample_rate: u64,
-    preroll_ms: u64,
-    min_speech_ms: u64,
-    endpoint_silence_ms: u64,
-    max_utterance_ms: u64,
-}
-
-/// Wire limits from `contract/schema/voice.json`, in samples.
+/// The limits of the contract that find an utterance, in samples.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Limits {
     preroll: usize,
@@ -46,8 +35,7 @@ impl Limits {
         clippy::expect_used,
         reason = "the limits are compiled in from the contract and a test reads them"
     )]
-    pub(super) fn from_contract(limits: &Value) -> Self {
-        let limits = Wire::deserialize(limits).expect("voice limits");
+    pub(super) fn from_contract(limits: &VoiceLimits) -> Self {
         let samples = |ms: u64| {
             let samples = limits.sample_rate.saturating_mul(ms) / 1000;
             usize::try_from(samples).expect("voice limit fits")
