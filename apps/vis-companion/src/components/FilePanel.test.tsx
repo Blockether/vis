@@ -226,7 +226,8 @@ describe("FilePanel", () => {
     expect(body).not.toHaveClass("face-app", "type-badge");
     expect(document.querySelector('[data-line="2"] > span')).not.toHaveClass("border-r");
     // User report: a darker pixel stood where the rules of the tabs cross the lines of the bar.
-    expect(tabs[0].parentElement).toHaveClass("border-accent");
+    expect(tabs[0]).toHaveClass("bg-accent");
+    expect(tabs[0].parentElement).toHaveClass("border-edge-strong");
     expect(tabs[1].parentElement).toHaveClass("border-edge-strong");
   });
 
@@ -243,9 +244,19 @@ describe("FilePanel", () => {
     expect(onSelect).toHaveBeenCalledWith(NOTES);
     // User report: the cross of a tab was too big and touched the name.
     expect(screen.getByRole("button", { name: "Close NOTES.md" })).toHaveClass("[&_svg]:size-(--vis-icon-chip)", "mx-(--layout-compact)");
-    // User report: the open file did not stand out. Its whole tab wears the accent.
-    expect(screen.getByRole("tab", { name: "app.ts" }).parentElement).toHaveClass("bg-accent", "text-accent-foreground");
-    expect(screen.getByRole("tab", { name: "NOTES.md" }).parentElement).not.toHaveClass("bg-accent");
+    // User report: the open file did not stand out. Its name wears the accent.
+    const open = screen.getByRole("tab", { name: "app.ts" });
+    expect(open).toHaveClass("bg-accent", "text-accent-foreground");
+    expect(screen.getByRole("tab", { name: "NOTES.md" })).not.toHaveClass("bg-accent");
+    // User report: the cross stands beside the fill in its own ink. The edge of the fill is its rule.
+    expect(open.parentElement).toHaveClass("text-dialog-hint");
+    expect(open.parentElement).not.toHaveClass("bg-accent");
+    expect(screen.getByRole("button", { name: "Close app.ts" }).previousElementSibling).toBe(open);
+    // User report: a tab and a chip of the message box have the same text and icon.
+    for (const tab of screen.getAllByRole("tab")) {
+      expect(tab).toHaveClass("type-control-caption", "emphasis-heading");
+      expect(tab.querySelector("svg")).toHaveClass("size-(--vis-icon-chip)");
+    }
     // A thin rule stands before each cross.
     for (const name of ["Close NOTES.md", "Close files"])
       expect(screen.getByRole("button", { name }).previousElementSibling).toHaveAttribute("data-close-rule");

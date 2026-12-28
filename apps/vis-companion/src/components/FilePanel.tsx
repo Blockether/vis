@@ -319,10 +319,8 @@ export function FilePanel({
                   key={file.path}
                   ref={isSelected ? selectedTab : null}
                   className={cn(
-                    "group flex max-w-44 shrink-0 items-center border-r",
-                    isSelected
-                      ? "border-accent bg-accent text-accent-foreground"
-                      : "border-edge-strong text-dialog-hint hover:text-white",
+                    "group flex max-w-44 shrink-0 items-center border-r border-edge-strong text-dialog-hint",
+                    !isSelected && "hover:text-white",
                   )}
                 >
                   <Button
@@ -332,28 +330,29 @@ export function FilePanel({
                     aria-selected={isSelected}
                     tabIndex={isSelected ? 0 : -1}
                     title={homeifyPath(file.path)}
-                    className="flex h-full min-w-0 items-center gap-(--layout-xs) pl-(--layout-edge) pr-(--layout-compact) face-app type-caption focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent-edge"
+                    className={cn(
+                      "flex h-full min-w-0 items-center gap-(--layout-xs) pl-(--layout-edge) pr-(--layout-sm) face-app type-control-caption emphasis-heading focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent-edge",
+                      isSelected && "bg-accent text-accent-foreground",
+                    )}
                     onClick={() => onSelect(file.path)}
                   >
-                    <FileTypeIcon path={file.path} className="size-(--vis-icon-mark)" />
+                    <FileTypeIcon path={file.path} className="size-(--vis-icon-chip)" />
                     <span className="min-w-0 truncate">{name}</span>
                   </Button>
-                  <span
-                    data-close-rule
-                    aria-hidden="true"
-                    className={cn(
-                      "h-3 w-px shrink-0 bg-current/40",
-                      !isSelected && "mouse:opacity-0 mouse:group-hover:opacity-100 mouse:group-focus-within:opacity-100",
-                    )}
-                  />
+                  {/* The edge of the fill already divides the open tab from its cross. */}
+                  {!isSelected && (
+                    <span
+                      data-close-rule
+                      aria-hidden="true"
+                      className="h-3 w-px shrink-0 bg-current/40 mouse:opacity-0 mouse:group-hover:opacity-100 mouse:group-focus-within:opacity-100"
+                    />
+                  )}
                   <CloseButton
                     size="sm"
                     aria-label={`Close ${name}`}
                     className={cn(
                       "mx-(--layout-compact) [&_svg]:size-(--vis-icon-chip)",
-                      isSelected
-                        ? "text-current enabled:hover:text-current"
-                        : "mouse:opacity-0 mouse:group-hover:opacity-100 mouse:focus-visible:opacity-100",
+                      !isSelected && "mouse:opacity-0 mouse:group-hover:opacity-100 mouse:focus-visible:opacity-100",
                     )}
                     onClick={() => onCloseFile(file.path)}
                   />
