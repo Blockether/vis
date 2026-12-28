@@ -1,5 +1,5 @@
 use super::{
-    common::{invalid, not_found, path_id},
+    common::{answer, invalid, not_found, path_id},
     providers, sessions,
 };
 use crate::{
@@ -8,9 +8,14 @@ use crate::{
     store::ModelPin,
     views::{Sent, fields},
 };
-use serde::Deserialize;
-use serde_json::{Value, json};
-use vis_contract::{foreign, sessions::ModelPref};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::BTreeMap;
+use vis_contract::{
+    foreign,
+    sessions::{ModelPref, SessionModel},
+    settings::Setting,
+};
 
 pub(super) const ROUTES: super::Area = &[
     (Method::Get, "/v1/models", providers::catalog),
@@ -75,12 +80,10 @@ fn patch<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
             });
             host.session_pin(found.session.id.clone(), pin.clone())
                 .await?;
-            json!(pin)
+            pin
         };
-        Ok(Response::json(
-            200,
-            &json!({"model":model,"default":preview_default(g, &found).await?}),
-        ))
+        let default = preview_default(g, &found).await?;
+        answer(200, SessionModel { model, default })
     })
 }
 
@@ -96,17 +99,27 @@ async fn default_provider(
     })
 }
 
+fn route(pin: ModelPin) -> ModelPref {
+    ModelPref::new(pin.provider, pin.model)
+}
+
+/// The response settings of a new session and what its model can do.
+#[derive(Serialize)]
+pub(super) struct ResponseControls {
+    settings: BTreeMap<String, Setting>,
+    /// The catalog row of the model, as the router gives it.
+    detail: Option<Value>,
+}
+
 /// The route the next turn takes. It names the account when the session stays on one,
 /// so clients show the account the session runs on.
 async fn preview_default(
     g: &Gateway,
     facts: &crate::store::SessionFacts,
-) -> Result<Value, ApiError> {
+) -> Result<Option<ModelPref>, ApiError> {
     if let Some(sticky) = crate::agents::session_routes(g, &facts.session.id).await? {
-        let Some(first) = sticky.routes.into_iter().next() else {
-            return Ok(Value::Null);
-        };
-        return Ok(json!(ModelPref {
+        let first = sticky.routes.into_iter().next();
+        return Ok(first.map(|first| ModelPref {
             account: sticky.account,
             ..first
         }));
@@ -117,16 +130,16 @@ async fn preview_default(
             .await?
             != Some(Value::Bool(false))
     {
-        return Ok(json!(next));
+        return Ok(Some(route(next)));
     }
-    Ok(json!(configured))
+    Ok(configured.map(route))
 }
 
 /// Use the same cached project catalog to choose the route and describe its controls.
 async fn creation_snapshot(
     g: &Gateway,
     facts: &crate::store::SessionFacts,
-) -> Result<(Value, Value), ApiError> {
+) -> Result<(SessionModel, ResponseControls), ApiError> {
     let settings = super::settings::creation_settings(g, facts).await?;
     let router = &g.services().routing;
     let fleet = router
@@ -147,15 +160,21 @@ async fn creation_snapshot(
         } else {
             configured
         };
-        next.map(|pin| ModelPref::new(pin.provider, pin.model))
+        next.map(route)
     };
     let detail = match (&facts.session.model_pref, &default) {
         (Some(pref), _) => model_detail(&fleet, &pref.provider, &pref.model),
         (None, Some(pin)) => model_detail(&fleet, &pin.provider, &pin.model),
         (None, None) => None,
     };
-    let controls = json!({"settings":settings.controls,"detail":detail});
-    let model = json!({"model":facts.session.model_pref,"default":default});
+    let controls = ResponseControls {
+        settings: settings.controls,
+        detail: detail.cloned(),
+    };
+    let model = SessionModel {
+        model: facts.session.model_pref.clone(),
+        default,
+    };
     Ok((model, controls))
 }
 
@@ -173,17 +192,14 @@ pub(super) async fn model_snapshot(
     g: &Gateway,
     facts: &crate::store::SessionFacts,
     creating: bool,
-    fields: &mut serde_json::Map<String, Value>,
-) -> Result<(), ApiError> {
-    let model = if creating {
+) -> Result<(SessionModel, Option<ResponseControls>), ApiError> {
+    if creating {
         let (model, controls) = creation_snapshot(g, facts).await?;
-        fields.insert("response_controls".into(), controls);
-        model
-    } else {
-        json!({"model":facts.session.model_pref,"default":preview_default(g, facts).await?})
-    };
-    fields.insert("model_settings".into(), model);
-    Ok(())
+        return Ok((model, Some(controls)));
+    }
+    let model = facts.session.model_pref.clone();
+    let default = preview_default(g, facts).await?;
+    Ok((SessionModel { model, default }, None))
 }
 
 /// The account of a pin: null, or the id of an account that the provider row lists.
@@ -222,7 +238,7 @@ pub(super) async fn pin_account(
             "unknown-account",
             "The provider has no account with this id.",
         )
-        .extra("provider_id", json!(provider)))
+        .extra("provider_id", provider))
     }
 }
 

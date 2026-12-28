@@ -132,6 +132,13 @@ impl PresetsOptions {
     }
 }
 
+/// `gateway.json` `/$defs/setting_preview_result`.
+/// Other keys are allowed. This type drops them.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PreviewPlayed {
+    pub is_played: bool,
+}
+
 /// Project extensions of the context session. Only Machine settings show them.
 /// `gateway.json` `/$defs/settings/properties/project_extensions`.
 /// Other keys are allowed. This type drops them.

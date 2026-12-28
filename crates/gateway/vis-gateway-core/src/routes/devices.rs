@@ -6,9 +6,9 @@ use crate::{
     views::{Sent, fields},
 };
 use serde::Deserialize;
-use serde_json::json;
-use vis_contract::push::{
-    DeviceDelivery, DeviceList, DeviceRegistered, DeviceTest, MachineOrder, PushStatus,
+use vis_contract::{
+    push::{DeviceDelivery, DeviceList, DeviceRegistered, DeviceTest, MachineOrder, PushStatus},
+    sessions::Removed,
 };
 
 pub(super) const ROUTES: super::Area = &[
@@ -88,7 +88,7 @@ fn test<'a>(g: &'a Gateway, _: &'a Request, _: Params<'a>) -> ApiFuture<'a, Resp
     Box::pin(async move {
         let push = status(g).await?;
         let Some(host) = host(g).ok().filter(|_| push.is_available) else {
-            return Err(unavailable().extra("push", json!(push)));
+            return Err(unavailable().extra("push", push));
         };
         let alert = Alert {
             title: "Vis".into(),
@@ -140,7 +140,7 @@ fn remove<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, Re
             Ok(host) => host.remove(id).await?,
             Err(_) => false,
         };
-        answer(200, json!({"is_removed": is_removed}))
+        answer(200, Removed { is_removed })
     })
 }
 

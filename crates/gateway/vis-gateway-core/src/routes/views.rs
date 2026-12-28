@@ -1,7 +1,7 @@
 //! Session View routes. Resolve the scope before using any View state.
 
 use super::{
-    common::{answer, not_found, path_id, valid_uuid},
+    common::{Empty, answer, not_found, path_id, valid_uuid},
     events::{self, no_caller, nonnegative_sdk_query},
 };
 use crate::{
@@ -18,7 +18,8 @@ use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::sync::Arc;
 use vis_contract::view::{
-    AppScope, LiveView, Placement, SubmissionStep, ViewClose, ViewReply, ViewValidation, ViewWatch,
+    AppScope, InputCreated, LiveView, Placement, SubmissionStep, ViewClose, ViewReply,
+    ViewValidation, ViewWatch,
 };
 
 pub(super) const ROUTES: &[(Method, &str, Handler)] = &[
@@ -337,7 +338,12 @@ fn open_input<'a>(gw: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture
         }
         let sid = sdk_scope(gw, &p).await?.ok_or_else(sdk_session_not_found)?;
         let form = gw.views().open_form(gw, &sid, owner, opening, None).await?;
-        answer(201, json!({"request_id":form.id()}))
+        answer(
+            201,
+            InputCreated {
+                request_id: form.id().into(),
+            },
+        )
     })
 }
 
@@ -349,11 +355,17 @@ async fn owned_form(gw: &Gateway, req: &Request, p: Params<'_>) -> Result<Arc<Fo
         .ok_or_else(unknown_owner)
 }
 
+/// The answer to an input form. It is null while the form waits.
+#[derive(Serialize)]
+struct Given<T> {
+    answer: Option<T>,
+}
+
 fn read_input<'a>(gw: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let form = owned_form(gw, req, p).await?;
         let given = gw.views().form_answer(gw, &form, wait_ms(req)?).await;
-        answer(200, json!({"answer":given}))
+        answer(200, Given { answer: given })
     })
 }
 
@@ -361,7 +373,7 @@ fn cancel_input<'a>(gw: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFutu
     Box::pin(async move {
         let form = owned_form(gw, req, p).await?;
         gw.views().interrupt_form(gw, &form).await?;
-        answer(200, json!({}))
+        answer(200, Empty {})
     })
 }
 

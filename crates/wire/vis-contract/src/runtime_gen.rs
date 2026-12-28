@@ -6,6 +6,12 @@ crate::vocab::vocabulary! {
     BlockKind {
         Code => "code",
     }
+    /// Whether the runtime saves its session state.
+    /// `runtime.json` `/$defs/runtime_descriptor/properties/persistence`.
+    RuntimeDescriptorPersistence {
+        Persistent => "persistent",
+        Ephemeral => "ephemeral",
+    }
 }
 
 /// The code that failed outside a block, with its neighbours. The block has only the call.
@@ -44,4 +50,36 @@ impl OutsideCode {
             line,
         }
     }
+}
+
+/// A runtime that the gateway knows about.
+/// `runtime.json` `/$defs/runtime_descriptor`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct RuntimeDescriptor {
+    /// The ID of a session runtime. A session keeps its runtime for its lifetime.
+    /// Bounds: `maxLength` 40, `pattern` `^[a-z][a-z0-9-]{0,39}$`, a rule in `not`.
+    pub id: String,
+    /// Bounds: `minLength` 1.
+    pub display_name: String,
+    /// The language label from the runtime descriptor. Without a label, show plain text.
+    /// Bounds: `minLength` 1.
+    pub language: String,
+    /// The version of the runtime package.
+    /// Bounds: `minLength` 1.
+    pub version: String,
+    /// The version of the protocol between the runtime and its host.
+    /// Bounds: `minimum` 1.
+    pub guest_protocol: u64,
+    /// The name of the tool that runs code in this runtime.
+    /// Bounds: `minLength` 1.
+    pub tool_name: String,
+    pub persistence: RuntimeDescriptorPersistence,
+    /// Whether this gateway can start a session with this runtime.
+    pub available: bool,
+}
+
+/// `gateway.json` `/$defs/runtime_list`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct RuntimeList {
+    pub runtimes: Vec<RuntimeDescriptor>,
 }

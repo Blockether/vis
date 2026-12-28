@@ -6,6 +6,7 @@ use crate::{
     services::{Events, Services},
     testing::{CountedIds, InlineSpawner, ManualClock, ready},
 };
+use serde_json::{Value, json};
 use std::{
     future::{Future, poll_fn},
     sync::atomic::{AtomicUsize, Ordering},

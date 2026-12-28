@@ -59,7 +59,6 @@ pub use protocol::Verdict;
 pub use vis_contract::{Method, refs, relay, routes::Params};
 
 use ports::{BoxFuture, Clock, Random, Readiness, Spawner};
-use serde_json::{Value, json};
 use std::{
     fmt,
     sync::{Arc, OnceLock, atomic::AtomicBool},
@@ -67,6 +66,7 @@ use std::{
 use vis_codec::lock::Lock;
 use vis_contract::{
     Route,
+    gateway::{GatewayState, GatewayStatus, KeepAwake, LoadedModels, ProtocolInfo},
     routes::{Audience, ROUTES, Security, match_path},
 };
 
@@ -141,45 +141,6 @@ impl fmt::Debug for Ports {
 pub type Handler =
     for<'a> fn(&'a Gateway, &'a Request, Params<'a>) -> BoxFuture<'a, Result<Response, ApiError>>;
 
-/// State of this gateway's idle sleep assertion, not the configured policy.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum AwakeStatus {
-    Inactive,
-    Active,
-    Unavailable,
-}
-
-/// The state of the gateway, as the health and administration routes give it.
-#[derive(serde::Serialize)]
-struct Status<'a> {
-    status: &'static str,
-    id: &'a str,
-    protocol: Value,
-    pid: Option<u32>,
-    host: &'a str,
-    port: u16,
-    db: Option<&'a str>,
-    require_token: bool,
-    managed: bool,
-    clients: usize,
-    client_leases: usize,
-    sse_clients: usize,
-    client_registrations_total: u64,
-    client_releases_total: u64,
-    client_replacements_total: u64,
-    client_leases_reaped_total: u64,
-    keep_awake: AwakeStatus,
-    running_turns: usize,
-    speech_models: Value,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    machine_name: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    extensions: Option<Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    secret_match: Option<bool>,
-}
-
 #[derive(Debug)]
 pub struct Gateway {
     block_instance: Arc<()>,
@@ -191,7 +152,7 @@ pub struct Gateway {
     id: String,
     started_at: u64,
     readiness: Lock<Readiness>,
-    awake: Lock<AwakeStatus>,
+    awake: Lock<KeepAwake>,
     leases: Lock<leases::Leases>,
     subscriptions: routes::events::Subscriptions,
     views: Arc<views::ViewRegistry>,
@@ -301,7 +262,7 @@ impl Gateway {
             id,
             started_at,
             readiness: Lock::new(readiness),
-            awake: Lock::new(AwakeStatus::Inactive),
+            awake: Lock::new(KeepAwake::Inactive),
             leases: Lock::default(),
             subscriptions: Default::default(),
             views: Arc::new(views::ViewRegistry::default()),
@@ -384,12 +345,15 @@ impl Gateway {
         self.readiness.get() == Readiness::Ready
     }
 
-    pub fn protocol(&self) -> Value {
-        protocol::handshake(
-            self.config.version.as_deref(),
-            self.config.build.as_deref(),
-            self.config.kind == BuildKind::Dev,
-        )
+    pub fn protocol(&self) -> ProtocolInfo {
+        ProtocolInfo {
+            build: self.config.build.clone(),
+            min_client: contract_data::MIN_CLIENT,
+            min_gateway: contract_data::MIN_GATEWAY,
+            protocol: contract_data::PROTOCOL,
+            version: self.config.version.clone().unwrap_or_default(),
+            dev: self.config.kind == BuildKind::Dev,
+        }
     }
 
     pub fn verdict<'a>(&'a self, request: &'a Request) -> Verdict<'a> {
@@ -659,11 +623,11 @@ impl Gateway {
         }
     }
 
-    pub fn set_awake_status(&self, status: AwakeStatus) {
+    pub fn set_awake_status(&self, status: KeepAwake) {
         self.awake.set(status);
     }
 
-    async fn status(&self) -> Status<'_> {
+    async fn status(&self) -> GatewayStatus {
         let service = &self.services.configuration;
         let mut paths = service.paths.clone();
         paths.root = None;
@@ -679,30 +643,34 @@ impl Gateway {
         let running_turns = self.services.turns.status_running_count();
         let leases = self.leases.lock();
         let inference = self.services.inference.as_ref();
-        Status {
-            status: "running",
-            id: &self.id,
+        let count = |n: usize| u64::try_from(n).unwrap_or(u64::MAX);
+        GatewayStatus {
+            status: GatewayState::Running,
+            id: self.id.clone(),
             protocol: self.protocol(),
-            pid: self.config.pid,
-            host: &self.config.host,
-            port: self.config.port,
-            db: self.config.db.as_deref(),
+            pid: self.config.pid.map(u64::from),
+            host: self.config.host.clone(),
+            port: self.config.port.into(),
+            db: self.config.db.clone(),
             require_token: self.requires_token(),
             managed: self.config.managed,
-            clients: leases.len() + sse,
-            client_leases: leases.len(),
-            sse_clients: sse,
+            clients: count(leases.len().saturating_add(sse)),
+            client_leases: count(leases.len()),
+            sse_clients: count(sse),
             client_registrations_total: leases.registrations,
             client_releases_total: leases.releases,
             client_replacements_total: leases.replacements,
             client_leases_reaped_total: leases.reaped,
             keep_awake: self.awake.get(),
-            running_turns,
+            running_turns: count(running_turns),
             speech_models: inference
                 .and_then(|port| port.speech_models())
-                .unwrap_or_else(|| json!({"models": [], "bytes": 0, "limit_bytes": 4294967296u64})),
+                .unwrap_or_else(|| LoadedModels {
+                    models: Vec::new(),
+                    bytes: 0,
+                    limit_bytes: 1 << 32,
+                }),
             machine_name: name.or_else(|| self.config.machine_name.clone()),
-            extensions: None,
             secret_match: None,
         }
     }

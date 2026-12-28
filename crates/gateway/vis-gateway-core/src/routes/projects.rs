@@ -6,7 +6,6 @@ use crate::{
     views::{Sent, fields},
 };
 use serde::{Deserialize, Serialize};
-use serde_json::json;
 use std::collections::BTreeSet;
 use vis_contract::projects::{
     ProjectDeleted, ProjectOverview, ProjectSessionsMoved, ProjectSummary,
@@ -360,10 +359,12 @@ fn overview_handler<'a>(
 ) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let facts = g.services().store.session_list(Default::default()).await?;
-        let mut overview = overview(g, None, &facts, &sessions::ids(req, "dirty")).await?;
-        let payload = json!(overview);
+        let payload = overview(g, None, &facts, &sessions::ids(req, "dirty")).await?;
         // The clock alone gives no new answer.
-        overview.server_time_ms = 0;
-        Ok(validated(req, &payload, &json!(overview)))
+        let parts = ProjectOverview {
+            server_time_ms: 0,
+            ..payload.clone()
+        };
+        validated(req, &payload, &parts)
     })
 }

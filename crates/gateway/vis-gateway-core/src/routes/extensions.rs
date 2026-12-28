@@ -2,7 +2,7 @@
 
 use super::{
     Area,
-    common::{answer, not_found, path_id},
+    common::{Empty, answer, not_found, path_id},
     sessions, settings,
 };
 use crate::{
@@ -13,8 +13,13 @@ use crate::{
     views::Sent,
 };
 use serde::Deserialize;
-use serde_json::{Value, json};
-use vis_contract::{extensions::ExtensionReload, foreign, settings::SettingScope};
+use serde_json::Value;
+use vis_contract::{
+    extensions::ExtensionReload,
+    foreign,
+    sessions::{AppLaunched, AppLauncher, AppLaunchers},
+    settings::SettingScope,
+};
 
 pub(super) const ROUTES: Area = &[
     (Method::Post, "/v1/extensions/reload", reload),
@@ -52,10 +57,6 @@ pub(super) const ROUTES: Area = &[
     ),
 ];
 
-fn ok(v: Value) -> Response {
-    Response::json(200, &v)
-}
-
 async fn session(g: &Gateway, p: Params<'_>) -> Result<SessionFacts, ApiError> {
     let raw = path_id(p, "sid");
     sessions::lookup(g, &raw)
@@ -89,15 +90,18 @@ fn app_launchers<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture
         if !apps.is_empty() {
             g.views().restore_session_apps(g, sid).await?;
         }
-        let mut rows = Vec::new();
-        for app in apps {
+        let row = |app| {
             let view = g.views().launched_app(sid, &app);
-            rows.push(
-                json!({"extension": app.extension, "key": app.key, "title": app.title,
-                "icon": app.icon, "view_id": view.map(|(id, _)| id)}),
-            );
-        }
-        Ok(ok(json!({"apps": rows})))
+            AppLauncher {
+                view_id: view.map(|(id, _)| id),
+                extension: app.extension,
+                key: app.key,
+                title: app.title,
+                icon: app.icon,
+            }
+        };
+        let apps = apps.into_iter().map(row).collect();
+        answer(200, AppLaunchers { apps })
     })
 }
 
@@ -116,7 +120,12 @@ fn launch_app<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a
         g.views().restore_session_apps(g, sid).await?;
         let old = g.views().launched_app(sid, &app);
         if let Some((id, true)) = &old {
-            return Ok(ok(json!({"view_id": id})));
+            return answer(
+                200,
+                AppLaunched {
+                    view_id: id.clone(),
+                },
+            );
         }
         let call = crate::views::ViewReload {
             session: Some(sid.clone()),
@@ -128,7 +137,7 @@ fn launch_app<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a
         if g.services().views.reconnect(call).await?
             && let Some((id, true)) = g.views().launched_app(sid, &app)
         {
-            return Ok(ok(json!({"view_id": id})));
+            return answer(200, AppLaunched { view_id: id });
         }
         Err(ApiError::new(
             409,
@@ -156,7 +165,7 @@ fn client_api<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a
         let registry = &g.services().client_extensions;
         let host = &g.services().extensions;
         match r.method.as_str() {
-            "GET" => return registry.pending(sid, owner).map(ok),
+            "GET" => return answer(200, registry.pending(sid, owner)?),
             "DELETE" => registry.detach_owned(sid, owner)?,
             "PUT" => {
                 let ensure_idle = || {
@@ -206,7 +215,7 @@ fn client_api<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a
                 }
             }
         }
-        Ok(ok(json!({})))
+        answer(200, Empty {})
     })
 }
 
@@ -242,7 +251,7 @@ fn keybindings<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'
             })?;
         host.keybinding(&facts, &binding)
             .await?
-            .map(ok)
+            .map(|result| Response::json(200, &result))
             .ok_or_else(|| {
                 ApiError::new(404, "keybinding-not-found", "no such run key binding")
                     .extra("extension", binding.extension.as_str())

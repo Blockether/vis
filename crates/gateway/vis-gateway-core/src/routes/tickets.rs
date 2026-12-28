@@ -1,7 +1,6 @@
 use crate::{ApiError, Gateway, Request, Response, secret_eq};
-use serde_json::json;
 use vis_codec::{base64::base64_encode, etag::hmac_sha256};
-use vis_contract::routes::match_path;
+use vis_contract::{routes::match_path, turns::AttachmentLink};
 
 pub(super) const FILE: &str = "/v1/sessions/:sid/fs/file/content";
 pub(super) const ITERATION: &str = "/v1/sessions/:sid/iterations/:iid/attachments/:idx";
@@ -123,9 +122,10 @@ pub(super) fn attachment_link(
     })?;
     super::common::answer(
         200,
-        json!({
-            "content_url": format!("{path}?expires={expires}&ticket={mac}"), "expires_at": expires,
-        }),
+        AttachmentLink {
+            content_url: format!("{path}?expires={expires}&ticket={mac}"),
+            expires_at: expires,
+        },
     )
 }
 

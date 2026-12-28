@@ -3,15 +3,17 @@
 use super::{OpenSections, extensions, models, transcripts, views};
 use crate::{ApiError, Gateway, Request, store::SessionFacts};
 use serde::Serialize;
-use serde_json::{Map, Value, json};
+use serde_json::Value;
 use vis_contract::{
     agents::TeamCounts,
+    extensions::KeybindingList,
     nullable::Nullable,
     sessions::{
-        AttachCursor, ModelPref, SessionAgent, SessionGoal, SessionOrigin, SessionRole,
-        SessionStatus,
+        AttachCursor, ModelPref, SessionAgent, SessionGoal, SessionModel, SessionOrigin,
+        SessionResume, SessionRole, SessionStatus, SlashCatalog,
     },
     turns::{RequestKind, Turn, TurnCouncil},
+    view::InputView,
 };
 
 /// The stored record of a session and its live gateway status.
@@ -161,13 +163,46 @@ impl From<Turn> for Running {
     }
 }
 
+/// The sections that a client asked for.
+#[derive(Default, Serialize)]
+struct Sections {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    transcript: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    live_views: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    input_views: Option<InputViews>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    model_settings: Option<SessionModel>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    response_controls: Option<models::ResponseControls>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    slashes: Option<SlashCatalog>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    keybindings: Option<KeybindingList>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    resume: Option<SessionResume>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    queued_turns: Option<Vec<Turn>>,
+    #[serde(skip_serializing_if = "Nullable::is_absent")]
+    queue_paused: Nullable<vis_contract::turns::QueuePaused>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    attach: Option<AttachCursor>,
+}
+
+/// The open input forms of a session.
+#[derive(Serialize)]
+struct InputViews {
+    requests: Vec<InputView>,
+}
+
 /// A session with the sections that the client asked for.
 #[derive(Serialize)]
 pub(super) struct OpenSession {
     #[serde(flatten)]
     session: SessionView,
     #[serde(flatten)]
-    sections: Map<String, Value>,
+    sections: Sections,
     /// Only the answer to a creation has it.
     #[serde(skip_serializing_if = "Nullable::is_absent")]
     pub external_id: Nullable<String>,
@@ -186,27 +221,27 @@ pub(super) async fn open_session(
     agent_context(g, &mut session.agent).await?;
     if include.has("transcript") {
         let page = transcripts::transcript_page(g, req, sid, Some(20)).await?;
-        sections.insert("transcript".into(), page);
+        sections.transcript = Some(page);
     }
     if include.has("live_views") {
-        let views = views::live_list(g, req, Some(sid)).await?;
-        sections.insert("live_views".into(), views);
+        sections.live_views = Some(views::live_list(g, req, Some(sid)).await?);
     }
     if include.has("model") {
-        models::model_snapshot(g, s, req.method == "POST", &mut sections).await?;
+        let (model, controls) = models::model_snapshot(g, s, req.method == "POST").await?;
+        sections.model_settings = Some(model);
+        sections.response_controls = controls;
     }
     if include.has("slashes") {
         let channel = extensions::slash_channel(req)?;
-        let slashes = crate::turns::slashes::catalog(g, s, channel).await?;
-        sections.insert("slashes".into(), slashes);
+        sections.slashes = Some(crate::turns::slashes::catalog(g, s, channel).await?);
     }
     if include.has("keybindings") {
-        let keys = g.services().extensions.keybindings(s).await?;
-        sections.insert("keybindings".into(), json!({"keybindings":keys}));
+        let keybindings = g.services().extensions.keybindings(s).await?;
+        sections.keybindings = Some(KeybindingList { keybindings });
     }
     if include.has("input_views") {
-        let requests = json!({"requests":g.views().inputs(sid)});
-        sections.insert("input_views".into(), requests);
+        let requests = g.views().inputs(sid);
+        sections.input_views = Some(InputViews { requests });
     }
     Ok(OpenSession {
         session,
@@ -220,28 +255,29 @@ fn queue_sections(
     s: &SessionFacts,
     include: &OpenSections,
     attach: Option<AttachCursor>,
-) -> Map<String, Value> {
-    let mut fields = Map::new();
+) -> Sections {
+    let mut sections = Sections::default();
     if include.has("queued") || include.has("resume") {
         let sid = &s.session.id;
         let events = &g.services().events;
         let queued = events.queued(sid);
         let paused = events.queue_paused(sid);
         if include.has("resume") {
-            let cursor = attach.as_ref().map(|attach| attach.cursor);
-            let running = events.running_client(sid);
-            let resume = json!({"root":s.root,"cursor":cursor,"queued_turns":queued,"running_client_id":running,"queue_paused":paused});
-            fields.insert("resume".into(), resume);
+            sections.resume = Some(SessionResume {
+                cursor: attach.as_ref().map_or(0, |attach| attach.cursor),
+                queued_turns: queued.clone(),
+                queue_paused: paused.clone(),
+                running_client_id: events.running_client(sid),
+                root: s.root.clone(),
+            });
         }
         if include.has("queued") {
-            fields.insert("queued_turns".into(), json!(queued));
-            fields.insert("queue_paused".into(), json!(paused));
+            sections.queued_turns = Some(queued);
+            sections.queue_paused = paused.into();
         }
     }
-    if let Some(attach) = attach {
-        fields.insert("attach".into(), json!(attach));
-    }
-    fields
+    sections.attach = attach;
+    sections
 }
 
 /// A child session names its parent, leader and team, so its header leads back.
@@ -263,6 +299,7 @@ async fn agent_context(g: &Gateway, agent: &mut SessionAgent) -> Result<(), ApiE
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     use vis_contract::agents::{Agent, AgentStatus};
 
     struct Child;

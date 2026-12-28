@@ -123,14 +123,14 @@ pub(super) async fn control(
     host: &NativeTurns,
     sid: String,
     body: Value,
-) -> Result<Value, ApiError> {
+) -> Result<Option<SessionGoal>, ApiError> {
     let invalid = |_| ApiError::new(400, "invalid-request", "action must be pause or clear");
     let GoalControl { action: control } = serde_json::from_value(body).map_err(invalid)?;
     let changed = change(host, &sid, None, |old, now| {
         next(Ok(Command::Control(control)), old, now)
     });
     let goal = changed.await.map_err(run_error)?;
-    goal.map(|goal| json!(goal))
+    goal.map(|goal| goal.map(|goal| goal.0))
         .map_err(|GoalError(message)| ApiError::new(409, "goal-state", message))
 }
 

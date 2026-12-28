@@ -65,11 +65,54 @@ crate::vocab::vocabulary! {
     }
 }
 
+/// `gateway.json` `/$defs/session_app_launched`.
+/// Other keys are allowed. This type drops them.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AppLaunched {
+    pub view_id: String,
+}
+
+/// `gateway.json` `/$defs/session_app_launchers/properties/apps/items`.
+/// Other keys are allowed. This type drops them.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AppLauncher {
+    pub extension: String,
+    pub key: String,
+    pub title: String,
+    pub icon: Option<String>,
+    pub view_id: Option<String>,
+}
+
+/// `gateway.json` `/$defs/session_app_launchers`.
+/// Other keys are allowed. This type drops them.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AppLaunchers {
+    pub apps: Vec<AppLauncher>,
+}
+
+/// `gateway.json` `/$defs/attach_response`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AttachAnswer {
+    pub attached: Vec<AttachSelector>,
+    pub detached: Vec<String>,
+    pub missing: Vec<String>,
+}
+
 /// `gateway.json` `/$defs/session_attach_cursor`.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AttachCursor {
     pub epoch: String,
     pub cursor: u64,
+}
+
+/// `gateway.json` `/$defs/attach_selector`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AttachSelector {
+    /// Bounds: `format` `uuid`, `pattern`
+    /// `^[A-Fa-f0-9]{8}-[A-Fa-f0-9]{4}-[A-Fa-f0-9]{4}-[A-Fa-f0-9]{4}-[A-Fa-f0-9]{12}$`.
+    pub session_id: crate::ids::SessionId,
+    /// Bounds: `minimum` 1, `maximum` 9007199254740991.
+    pub attach_id: u64,
 }
 
 /// The running turn at attach: its start, the revision of every step, and the open step. open_step
@@ -111,6 +154,13 @@ impl AttachTranscript {
     }
 }
 
+/// `gateway.json` `/$defs/session_fork_turns`.
+/// Other keys are allowed. This type drops them.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ForkPoints {
+    pub turns: Vec<crate::turns::ForkPoint>,
+}
+
 /// `gateway.json` `/$defs/goal_transition`.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct GoalTransition {
@@ -142,14 +192,16 @@ impl GoalTransition {
     }
 }
 
-/// `gateway.json` `/$defs/session/properties/model_pref/anyOf/1`.
+/// A provider and model pair of a session.
+/// `gateway.json` `/$defs/model_pref`.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ModelPref {
     /// Bounds: `minLength` 1.
     pub provider: String,
     /// Bounds: `minLength` 1.
     pub model: String,
-    /// The pinned account. Absent: the router picks the account of the provider.
+    /// The account of the provider. In a pin, absent: the router picks it. In a default, absent:
+    /// the primary account.
     /// Bounds: `pattern` `^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub account: Option<String>,
@@ -165,6 +217,13 @@ impl ModelPref {
             account: None,
         }
     }
+}
+
+/// `gateway.json` `/$defs/removed`.
+/// Other keys are allowed. This type drops them.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Removed {
+    pub is_removed: bool,
 }
 
 /// The agent context of the session: a leader, or a subagent with its task.
@@ -221,6 +280,14 @@ impl SessionAgent {
             status: None,
         }
     }
+}
+
+/// `gateway.json` `/$defs/session_alert`.
+/// Other keys are allowed. This type drops them.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SessionAlert {
+    pub title: String,
+    pub body: String,
 }
 
 /// `gateway.json` `/$defs/session_archive`.
@@ -333,6 +400,23 @@ pub struct SessionGoal {
     pub iterations_used: u64,
 }
 
+/// `gateway.json` `/$defs/session_goals`.
+/// Other keys are allowed. This type drops them.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SessionGoals {
+    /// The latest goals of the session, oldest first. The last one is the present goal.
+    /// Bounds: `maxItems` 50.
+    pub goals: Vec<SessionGoal>,
+}
+
+/// `gateway.json` `/$defs/session_model`.
+/// Other keys are allowed. This type drops them.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SessionModel {
+    pub model: Option<ModelPref>,
+    pub default: Option<ModelPref>,
+}
+
 /// The program that created the session. session_id is the session bound to the extension, absent
 /// for a global extension.
 /// `gateway.json` `/$defs/session_origin/anyOf/1`.
@@ -370,6 +454,18 @@ pub struct SessionRead {
     pub is_unread: bool,
 }
 
+/// `gateway.json` `/$defs/session/properties/resume`.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SessionResume {
+    pub cursor: u64,
+    pub queued_turns: Vec<crate::turns::Turn>,
+    pub queue_paused: Option<crate::turns::QueuePaused>,
+    pub running_client_id: Option<String>,
+    /// The root folder of the session. Absent when the session has no root.
+    /// Bounds: `minLength` 1.
+    pub root: Option<String>,
+}
+
 /// The sessions of one Space that a session list with `shelf_limit` does not send. An archived
 /// session counts only in `sessions`.
 /// `gateway.json` `/$defs/session_shelf_rest`.
@@ -388,4 +484,37 @@ pub struct ShelfRest {
     pub unread: u64,
     /// The sessions with an unread answer whose newest turn stopped or failed.
     pub stopped: u64,
+}
+
+/// `gateway.json` `/$defs/session_slashes`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SlashCatalog {
+    pub commands: Vec<SlashCommand>,
+}
+
+/// `gateway.json` `/$defs/session_slashes/properties/commands/items`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SlashCommand {
+    /// Bounds: `minLength` 1.
+    pub name: String,
+    pub doc: String,
+    /// The arguments of the command.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub usage: Option<String>,
+    /// Clients keep the command in the prompt history.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub saveable: Option<bool>,
+}
+
+impl SlashCommand {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(name: String, doc: String) -> Self {
+        Self {
+            name,
+            doc,
+            usage: None,
+            saveable: None,
+        }
+    }
 }

@@ -11,7 +11,7 @@ use crate::{
     store::{ArchiveFilter, ModelPin, NewSession, SessionCreation, StoreError},
 };
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 use vis_contract::{
     nullable::Nullable,
     open::or_default,
@@ -318,7 +318,7 @@ fn sources(value: &Value) -> Result<Option<Vec<String>>, ApiError> {
         "Unknown configuration source: {}. Use global or project.",
         unknown.join(", ")
     );
-    Err(ApiError::new(400, "config/unknown-source", message).extra("sources", json!(unknown)))
+    Err(ApiError::new(400, "config/unknown-source", message).extra("sources", unknown))
 }
 
 fn pin(provider: &Value, model: &Value) -> Result<Option<ModelPin>, ApiError> {
@@ -371,8 +371,7 @@ fn runtime_id(value: &Value) -> Result<Option<String>, ApiError> {
                 && s.bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b"-_. /".contains(&b)) =>
         {
-            // The wire error quotes the ID with the JSON writer, which escapes `/`.
-            value.to_string().replace('/', "\\/")
+            value.to_string()
         }
         _ => "[REDACTED]".to_owned(),
     };

@@ -19,7 +19,6 @@
 //   gateway.json/$defs/client_calls/properties/calls/items/properties/kwargs
 //   gateway.json/$defs/client_extensions/properties/extensions/items/properties/symbols/items/properties/activity
 //   gateway.json/$defs/client_extensions/properties/extensions/items/properties/symbols/items/properties/contract
-//   gateway.json/$defs/client_lease/properties/extensions/properties/packages/items
 //   gateway.json/$defs/decision_request/properties/questions/additionalProperties/oneOf/0/properties/instructions
 //   gateway.json/$defs/decision_request/properties/questions/additionalProperties/oneOf/0/properties/instructions/items
 //   gateway.json/$defs/decision_request/properties/questions/additionalProperties/oneOf/1/properties/instructions
@@ -1226,14 +1225,7 @@ export interface Session {
   team: SessionTeam;
   agent: SessionAgent;
   server_time_ms: number;
-  model_pref?:
-    | {
-        provider: string;
-        model: string;
-        /** The pinned account. */
-        account?: string;
-      }
-    | null;
+  model_pref?: ModelPref | null;
   modified_at?: number;
   running_request?: string;
   running_request_kind?: RequestKind;
@@ -1526,13 +1518,6 @@ export interface GatewayMetrics {
   extension_workers: number;
   /** Live extension worker processes in the kept scopes. */
   extension_processes: number;
-  heap_used_bytes: number;
-  process_rss_bytes: number;
-  heap_committed_bytes: number;
-  heap_max_bytes: number;
-  gc_count_total: number;
-  gc_time_ms_total: number;
-  thread_count: number;
   gateway_client_leases: number;
   gateway_sse_clients: number;
   gateway_client_registrations_total: number;
@@ -1540,21 +1525,15 @@ export interface GatewayMetrics {
   gateway_client_replacements_total: number;
   gateway_client_leases_reaped_total: number;
   gateway_client_dead_reaped_total: number;
-  gateway_client_duplicates_reaped_total: number;
   cost_total: number;
-  env_memory_pressure: boolean;
-  per_session: { [key: string]: {
-    turns: number;
-    tokens_input: number;
-    tokens_output: number;
-    cost_total: number;
-  } };
-  auth_refresh: {
-    window_ms: number;
-    max_per_window: number;
-    refreshes_in_window: { [key: string]: number };
-    breaker_open: string[];
-  };
+  per_session: { [key: string]: SessionMetrics };
+}
+
+export interface SessionMetrics {
+  turns: number;
+  tokens_input: number;
+  tokens_output: number;
+  cost_total: number;
 }
 
 export type SpeechAudioNotReady = ErrorResponse & {
@@ -2170,7 +2149,8 @@ export interface SettingPreviewResult {
 export type TurnOpenStatus = 'queued' | 'streaming';
 
 export interface ProtocolCompatibility {
-  behind: number | null;
+  /** The side with the older version. */
+  behind: ProtocolSide | null;
   client_min_gateway: number | null;
   client_name: string;
   client_protocol: number | null;
@@ -2179,18 +2159,22 @@ export interface ProtocolCompatibility {
   gateway_protocol: number;
   gateway_version: string;
   is_compatible: boolean;
-  reason: string;
-  upgrade: string | null;
+  reason: 'ok' | 'unknown' | 'client-too-old' | 'gateway-too-old';
+  /** The side to update before the two can talk. */
+  upgrade: ProtocolSide | null;
 }
+
+export type ProtocolSide = 'client' | 'gateway';
 
 export interface IncompatibleProtocol {
   error: {
     type: 'incompatible_protocol';
     message: string;
+    is_public: true;
     title: string;
     remedy: string[];
   };
-  protocol: Handshake;
+  protocol: ProtocolInfo;
   compatibility: ProtocolCompatibility;
 }
 
@@ -2764,8 +2748,8 @@ export interface SessionWrapped {
 }
 
 export interface SessionModel {
-  model: SessionModelPair;
-  default: SessionModelPair;
+  model: ModelPref | null;
+  default: ModelPref | null;
 }
 
 export interface RunningProcesses {
@@ -2836,6 +2820,8 @@ export interface SessionSlashes {
   commands: {
     name: string;
     doc: string;
+    /** The arguments of the command. */
+    usage?: string;
     /** Clients keep the command in the prompt history. */
     saveable?: boolean;
   }[];
@@ -2990,16 +2976,16 @@ export interface SpaceDeleted {
 export interface Capabilities {
   version: number;
   protocol: ProtocolInfo;
-  addresses?: string[];
-  compatibility?: ProtocolCompatibility;
+  addresses: string[];
+  compatibility: ProtocolCompatibility;
   /** True when the turn read route accepts the optional owner_wait_ms parameter. */
-  owner_turn_wait?: boolean;
+  owner_turn_wait: boolean;
   /** True when the gateway can register client extensions in the session creation request. */
-  session_create_client_extensions?: boolean;
+  session_create_client_extensions: boolean;
   /** True when the gateway accepts a runtime ID on session creation. */
-  session_runtime_selection?: boolean;
+  session_runtime_selection: boolean;
   /** The session event this gateway sends after it stores attachment measures, words, or a terminal transcription status. */
-  attachment_update_event?: 'turn.attachment_updated';
+  attachment_update_event: 'turn.attachment_updated';
   features: {
     chat: {
       enabled: boolean;
@@ -3132,17 +3118,42 @@ export interface AttachmentCapabilities {
   max_audio_bytes: number;
 }
 
-/** The gateway status map. */
+/** The state of the gateway. */
 export interface GatewayStatus {
-  status?: 'running' | 'stopped';
-  id?: string | null;
-  pid?: number | null;
-  port?: number | null;
+  /** `ok` only in a health answer. */
+  status: 'ok' | 'running' | 'stopped';
+  id: string;
   protocol: ProtocolInfo;
-  keep_awake?: 'active' | 'inactive' | 'unavailable';
-  running_turns?: number;
-  sse_clients?: number;
-  managed?: boolean;
+  pid: number | null;
+  host: string;
+  port: number;
+  db: string | null;
+  require_token: boolean;
+  managed: boolean;
+  clients: number;
+  client_leases: number;
+  sse_clients: number;
+  client_registrations_total: number;
+  client_releases_total: number;
+  client_replacements_total: number;
+  client_leases_reaped_total: number;
+  keep_awake: KeepAwake;
+  running_turns: number;
+  speech_models: SpeechModels;
+  machine_name?: string;
+  /** Only in a health answer: the token of the request is the token of the gateway. */
+  secret_match?: boolean;
+}
+
+/** Whether the gateway keeps its machine awake. */
+export type KeepAwake = 'active' | 'inactive' | 'unavailable';
+
+/** The speech models in memory. */
+export interface SpeechModels {
+  models: string[];
+  bytes: number;
+  /** The memory that the models can use. */
+  limit_bytes: number;
 }
 
 export interface GatewayStop {
@@ -3160,15 +3171,11 @@ export interface GatewayDrain {
 export interface ClientLease {
   client_id: string;
   status: GatewayStatus;
-  extensions?: {
-    packages: JsonValue[];
-    stage: string;
-  };
 }
 
 export interface ClientRelease {
   released: boolean;
-  status?: GatewayStatus;
+  status: GatewayStatus;
 }
 
 export interface MachineOrder {
@@ -3983,10 +3990,10 @@ export interface McpTest {
   name: string;
   is_connected: boolean;
   /** The server answered with an OAuth Bearer challenge: save it, then sign in. */
-  needs_auth?: boolean;
+  needs_auth: boolean;
   tools: {
     name: string;
-    description?: string | null;
+    description: string | null;
   }[];
 }
 
@@ -4539,15 +4546,13 @@ export interface ProtocolInfo {
   dev: boolean;
 }
 
-/** A provider and model pair, or null when the session follows the router default. */
-export type SessionModelPair =
-  | {
-      provider: string;
-      model: string;
-      /** In `model`, the pinned account; absent, the router picks it. */
-      account?: string;
-    }
-  | null;
+/** A provider and model pair of a session. */
+export interface ModelPref {
+  provider: string;
+  model: string;
+  /** The account of the provider. */
+  account?: string;
+}
 
 /** The bounds of a live voice session. */
 export interface VoiceLiveLimits {
@@ -5438,13 +5443,6 @@ export interface AgentsResult {
 
 /** Choose the role by the result that you need: facts, changed files, or a pass or fail with findings. */
 export type AgentsRole = 'research' | 'implement' | 'verify';
-
-export interface AgentsModelPair {
-  provider: string;
-  model: string;
-  /** The pinned account. */
-  account?: string;
-}
 
 export interface AgentsAgent {
   /** The task id of the child under its parent: a1 for the first task, a2 for the next. */

@@ -6,7 +6,7 @@ use crate::{
     views::{Sent, fields},
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 pub(super) const ROUTES: super::Area = &[
     (Method::Get, "/v1/spaces", list),
@@ -23,12 +23,12 @@ fn color(value: &Value) -> Result<SpaceColor, ApiError> {
         .and_then(SpaceColor::from_wire)
         .ok_or_else(|| {
             invalid("color must be one of the closed Space palette tokens")
-                .extra("colors", json!(SpaceColor::ALL))
+                .extra("colors", SpaceColor::ALL)
         })
 }
 
 /// One window of the Spaces.
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub(super) struct Page {
     pub spaces: Vec<Space>,
     total: usize,
@@ -75,8 +75,7 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
             req.query_str("offset").and_then(|s| s.parse().ok()),
         )
         .await?;
-        let payload = json!(payload);
-        Ok(validated(req, &payload, &payload))
+        validated(req, &payload, &payload)
     })
 }
 

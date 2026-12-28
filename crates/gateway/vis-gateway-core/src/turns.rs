@@ -4,6 +4,7 @@ use serde_json::Value;
 use vis_contract::{
     council::{CouncilEntry, CouncilOrigin},
     nullable::Nullable,
+    sessions::SessionGoal,
     turns::{Turn, TurnStatus},
 };
 
@@ -13,7 +14,7 @@ pub mod slashes;
 pub use message::{Previews, QueueEdit, Submission};
 
 /// Configured default when the host does not supply an override.
-pub const DEFAULT_CONCURRENCY_LIMIT: usize = 50;
+pub const DEFAULT_CONCURRENCY_LIMIT: u32 = 50;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Operation {
@@ -206,7 +207,7 @@ pub trait Turns: Send + Sync {
     }
 
     /// Pause or clear the goal of a session at once, also while a turn runs.
-    fn control_goal(&self, _session: String, _body: Value) -> ApiFuture<'_, Value> {
+    fn control_goal(&self, _session: String, _body: Value) -> ApiFuture<'_, Option<SessionGoal>> {
         Box::pin(async {
             Err(ApiError::new(
                 503,
@@ -217,7 +218,7 @@ pub trait Turns: Send + Sync {
     }
 
     /// The goals of a session, oldest first. The last one is the present goal.
-    fn goals(&self, _session: String) -> ApiFuture<'_, Vec<Value>> {
+    fn goals(&self, _session: String) -> ApiFuture<'_, Vec<SessionGoal>> {
         Box::pin(async { Ok(Vec::new()) })
     }
 

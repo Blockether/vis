@@ -378,7 +378,7 @@ mod tests {
         let mint = |authenticated| {
             let mut req = Request::new("POST", "/v1/web/launches");
             req.headers
-                .insert("x-vis-protocol", g.protocol()["protocol"].to_string());
+                .insert("x-vis-protocol", g.protocol().protocol.to_string());
             if authenticated {
                 req.headers.insert("x-vis-gateway-secret", "private");
             }

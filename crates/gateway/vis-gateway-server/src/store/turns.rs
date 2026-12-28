@@ -6,6 +6,7 @@ use vis_contract::{
     calls::StoredCall,
     content::Block,
     foreign,
+    sessions::SessionGoal,
     steps::{IterationAttachment, StepError, StepStatus, StepUserInput},
     turns::{QueueHold, RequestFile, RequestKind, TurnSettledStatus as Settled, TurnUtilization},
 };
@@ -1048,7 +1049,7 @@ impl NativeStore {
     }
 
     /// The goals of the session, oldest first. The last one is the present goal.
-    pub(crate) fn session_goals(&self, sid: String) -> StoreFuture<'_, Vec<Value>> {
+    pub(crate) fn session_goals(&self, sid: String) -> StoreFuture<'_, Vec<SessionGoal>> {
         self.read_now(move |r| r.db.session_goals(&sid))
     }
 

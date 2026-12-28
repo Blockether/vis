@@ -103,7 +103,7 @@ impl Uploads {
                 "invalid-upload",
                 "attachment upload is missing or expired",
             )
-            .extra("upload_ids", json!(missing)));
+            .extra("upload_ids", missing));
         }
         for file in files {
             if let Some(row) = file.upload_id.as_deref().and_then(upload) {
@@ -128,7 +128,11 @@ pub(super) fn stage<'a>(
 impl Gateway {
     /// Stage bytes for one session. The caller must authorize the session first.
     /// Only the query and body are used. This does not dispatch a new route.
-    pub async fn stage_session_upload(&self, sid: &str, req: &Request) -> Result<Value, ApiError> {
+    pub async fn stage_session_upload(
+        &self,
+        sid: &str,
+        req: &Request,
+    ) -> Result<vis_contract::turns::Upload, ApiError> {
         let session = sessions::lookup(self, sid)
             .await?
             .ok_or_else(|| not_found("session", sid))?;
@@ -177,7 +181,10 @@ impl Gateway {
             at: self.ports().clock.monotonic_ms(),
             bytes,
         });
-        Ok(json!({"upload_id":id,"size":size}))
+        Ok(vis_contract::turns::Upload {
+            upload_id: id,
+            size: i64::try_from(size).unwrap_or(i64::MAX),
+        })
     }
 }
 

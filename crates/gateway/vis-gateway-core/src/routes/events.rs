@@ -11,7 +11,7 @@ use miniz_oxide::{
     deflate::{core::CompressorOxide, stream::deflate},
 };
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     borrow::Cow,
     collections::VecDeque,

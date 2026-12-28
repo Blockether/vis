@@ -3,6 +3,7 @@ use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
+use vis_contract::runtime::RuntimeDescriptor;
 use vis_gateway_core::{
     Body, Config, Gateway, Ports, Request,
     ports::Readiness,
@@ -13,13 +14,16 @@ use vis_gateway_core::{
 struct Host(AtomicBool);
 
 impl SessionHost for Host {
-    fn runtimes(&self) -> ApiFuture<'_, Vec<Value>> {
+    fn runtimes(&self) -> ApiFuture<'_, Vec<RuntimeDescriptor>> {
         Box::pin(async {
-            Ok(vec![json!({
-                "id": "example", "display_name": "Example", "language": "example",
-                "version": "1.0.0", "guest_protocol": 1, "tool_name": "eval",
-                "persistence": "persistent", "available": self.0.load(Ordering::SeqCst)
-            })])
+            Ok(vec![
+                serde_json::from_value(json!({
+                    "id": "example", "display_name": "Example", "language": "example",
+                    "version": "1.0.0", "guest_protocol": 1, "tool_name": "eval",
+                    "persistence": "persistent", "available": self.0.load(Ordering::SeqCst)
+                }))
+                .unwrap(),
+            ])
         })
     }
 }

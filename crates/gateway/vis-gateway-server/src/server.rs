@@ -33,10 +33,11 @@ use tokio::{
     task::JoinSet,
 };
 use vis_codec::lock::Lock;
+use vis_contract::runtime::RuntimeDescriptor;
 use vis_gateway_core::{
     Body, BuildKind, Config, DEFAULT_HOST, Gateway, Peer, Ports, Request, Response,
     ports::{BoxFuture, Clock, Random, Readiness, Spawner},
-    services::{ApiFuture, Services, SessionHost},
+    services::{ApiFuture, ExtensionCounts, Services, SessionHost},
 };
 
 // The build stops when the state of the gateway cannot be shared between threads.
@@ -315,10 +316,10 @@ impl SessionHost for NativeSessionHost {
         ),
         all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
     ))]
-    fn gauges(&self) -> Vec<(&'static str, usize)> {
+    fn extension_counts(&self) -> ExtensionCounts {
         self.runtime
             .as_ref()
-            .map(|runtime| runtime.gauges())
+            .map(|runtime| runtime.extension_counts())
             .unwrap_or_default()
     }
 
@@ -363,7 +364,7 @@ impl SessionHost for NativeSessionHost {
         ),
         all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
     ))]
-    fn runtimes(&self) -> ApiFuture<'_, Vec<Value>> {
+    fn runtimes(&self) -> ApiFuture<'_, Vec<RuntimeDescriptor>> {
         Box::pin(async {
             Ok(match &self.runtime {
                 Some(host) => host.runtimes().await,

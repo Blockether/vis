@@ -8,7 +8,9 @@ use crate::{
     secrets::{SecretError, SecretRow, Source},
     services::ApiFuture,
 };
-use serde_json::{Value, json};
+use serde::Serialize;
+use serde_json::Value;
+use vis_contract::secrets::SecretList;
 
 pub(super) const ROUTES: super::Area = &[
     (Method::Delete, "/v1/secrets/:name/cache", forget),
@@ -49,7 +51,7 @@ fn list<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, Resp
     Box::pin(async move {
         let sid = known(g, &path_id(p, "sid")).await?.session.id;
         let secrets = g.with_secrets(&sid, |secrets| secrets.list(&sid)).await?;
-        answer(200, json!({"secrets": secrets}))
+        answer(200, SecretList { secrets })
     })
 }
 
@@ -125,7 +127,7 @@ fn store_secret<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFutur
             created_at: now,
         };
         write_row(g, &sid, &row).await?;
-        answer(200, json!(row.info()))
+        answer(200, row.info())
     })
 }
 
@@ -146,7 +148,7 @@ fn drop_secret<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'
             .await?
             .map_err(refused)?;
         if !own && !global {
-            return answer(200, json!(false));
+            return answer(200, false);
         }
         let owner = own.then_some(sid);
         let store = &g.services().store;
@@ -156,7 +158,7 @@ fn drop_secret<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'
         let gone = gone?;
         // Only now: a failed write must not uncover the value.
         drop(change.repeat(|secrets| secrets.delete(owner.as_deref(), &name)));
-        answer(200, json!(gone))
+        answer(200, gone)
     })
 }
 
@@ -193,6 +195,12 @@ fn reveal<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, 
     secret(g, req, p, true)
 }
 
+/// The answer about a secret handle: its value, or whether it was there.
+#[derive(Serialize)]
+struct Held<T> {
+    value: T,
+}
+
 fn secret<'a>(
     g: &'a Gateway,
     req: &'a Request,
@@ -214,7 +222,7 @@ fn secret<'a>(
         }
         let handle = path_id(p, "name");
         let host = &g.services().providers;
-        let value = if reveal {
+        let response = if reveal {
             let body = req.body_json().await?;
             if !body.as_object().is_some_and(serde_json::Map::is_empty) {
                 return Err(invalid("The body must be an empty object."));
@@ -223,11 +231,12 @@ fn secret<'a>(
                 Some(value) => Some(value),
                 None => host.reveal_secret(handle).await?,
             };
-            json!({"value":value})
+            answer(200, Held { value })
         } else {
-            json!({"value":g.views().forget_secret(&handle) || host.forget_secret(handle).await?})
+            let value = g.views().forget_secret(&handle) || host.forget_secret(handle).await?;
+            answer(200, Held { value })
         };
-        let mut response = Response::json(200, &value);
+        let mut response = response?;
         response.headers.insert("cache-control", "no-store");
         Ok(response)
     })

@@ -2,6 +2,7 @@
 
 use super::*;
 use std::future::Future;
+use vis_contract::sessions::SlashCommand;
 use vis_gateway_core::{ApiError, extensions::CommandCall, store::SessionFacts, turns::slashes};
 
 /// One command call. A hung call must not hold its slash command turn.
@@ -12,7 +13,7 @@ const COMMAND_SECONDS: u64 = 90;
 pub(super) struct Command {
     worker: Arc<Worker>,
     target: String,
-    row: Value,
+    row: SlashCommand,
 }
 
 impl Extensions {
@@ -39,10 +40,12 @@ impl Extensions {
             {
                 continue;
             }
-            let row = json!(manifest::SlashCommand {
+            let row = SlashCommand {
                 name: name.clone(),
-                ..entry.clone()
-            });
+                doc: entry.doc.clone().unwrap_or_default(),
+                usage: entry.usage.clone(),
+                saveable: entry.saveable,
+            };
             self.commands.insert(
                 name,
                 Command {
@@ -54,7 +57,7 @@ impl Extensions {
         }
     }
 
-    pub(in crate::host) fn command_rows(&self) -> Vec<Value> {
+    pub(in crate::host) fn command_rows(&self) -> Vec<SlashCommand> {
         self.commands
             .values()
             .map(|command| command.row.clone())

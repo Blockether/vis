@@ -1,7 +1,7 @@
 //! MCP inventory and the host boundary. Credentials are not public inventory.
 
 use crate::{ApiError, services::ApiFuture, store::SettingOwner};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::{
     borrow::Cow,
@@ -16,7 +16,8 @@ use vis_contract::{
     config::McpServer,
     foreign,
     mcp::{
-        McpAuthFlow, McpAuthStatus, McpCallbackMode, McpServerRow, McpServerStatus, McpTokenStatus,
+        McpAuthCancelled, McpAuthFlow, McpAuthStatus, McpCallbackMode, McpServerRow,
+        McpServerStatus, McpTest, McpTestTool, McpTokenStatus,
     },
     settings::SettingScope,
 };
@@ -237,7 +238,10 @@ pub trait Host: Send + Sync {
     fn oauth_flow(&self, id: String, action: oauth::Action) -> ApiFuture<'_, oauth::Answer> {
         Box::pin(async move {
             match action {
-                oauth::Action::Cancel => Ok(oauth::Answer::Cancelled { flow_id: id }),
+                oauth::Action::Cancel => Ok(oauth::Answer::Cancelled(McpAuthCancelled {
+                    flow_id: id,
+                    is_cancelled: true,
+                })),
                 _ => Err(oauth::not_found()),
             }
         })
@@ -662,20 +666,24 @@ impl Registry {
         close(link).await;
     }
 
-    pub async fn probe(&self, def: Definition) -> Result<Value, ApiError> {
+    pub async fn probe(&self, def: Definition) -> Result<McpTest, ApiError> {
         self.probe_for(SettingOwner::Global, def).await
     }
 
-    pub async fn probe_for(&self, owner: SettingOwner, def: Definition) -> Result<Value, ApiError> {
+    pub async fn probe_for(
+        &self,
+        owner: SettingOwner,
+        def: Definition,
+    ) -> Result<McpTest, ApiError> {
         let name = def.name.clone();
         let connection = self.host.connect_for(owner, def).await?;
         let catalog = connection.catalog();
-        let tools: Vec<_> = catalog
-            .tools
-            .iter()
-            .map(|tool| json!(foreign::view::<ProbedTool<'_>>(tool)))
-            .collect();
-        let reply = json!({"name":name,"is_connected":!catalog.needs_auth,"needs_auth":catalog.needs_auth,"tools":tools});
+        let reply = McpTest {
+            name,
+            is_connected: !catalog.needs_auth,
+            needs_auth: catalog.needs_auth,
+            tools: catalog.tools.iter().map(probed).collect(),
+        };
         let _ = connection.close().await;
         Ok(reply)
     }
@@ -963,8 +971,16 @@ pub fn visible_to(tool: &Value, audience: &str) -> bool {
     visibility.is_empty() || visibility.iter().any(|v| v == audience)
 }
 
-/// A tool in the answer of a probe.
-#[derive(Default, Deserialize, Serialize)]
+fn probed(tool: &Value) -> McpTestTool {
+    let ProbedTool { name, description } = foreign::view(tool);
+    McpTestTool {
+        name: name.map_or_else(String::new, Cow::into_owned),
+        description: description.map(Cow::into_owned),
+    }
+}
+
+/// A tool of a server that Vis tests.
+#[derive(Default, Deserialize)]
 #[serde(default)]
 struct ProbedTool<'a> {
     #[serde(borrow, deserialize_with = "foreign::word")]

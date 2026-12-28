@@ -777,6 +777,14 @@ pub struct VoiceLiveCapabilities {
     pub profile: VoiceLiveProfile,
 }
 
+/// The answer to a live voice close.
+/// `gateway.json` `/$defs/voice_live_closed`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct VoiceLiveClosed {
+    /// Bounds: only `true`.
+    pub closed: bool,
+}
+
 /// `gateway.json` `/$defs/voice_live_engines`.
 /// Other keys are allowed. This type drops them.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]

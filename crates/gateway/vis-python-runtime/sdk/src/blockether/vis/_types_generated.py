@@ -1859,18 +1859,11 @@ class Health(TypedDict):
     secret_match: NotRequired[bool]
 
 
-class GatewayMetricsPerSessionValue(TypedDict):
+class SessionMetrics(TypedDict):
     turns: int
     tokens_input: int
     tokens_output: int
     cost_total: float
-
-
-class GatewayMetricsAuthRefresh(TypedDict):
-    window_ms: int
-    max_per_window: int
-    refreshes_in_window: dict[str, int]
-    breaker_open: list[str]
 
 
 class GatewayMetrics(TypedDict):
@@ -1890,13 +1883,6 @@ class GatewayMetrics(TypedDict):
     extension_scopes: int
     extension_workers: int
     extension_processes: int
-    heap_used_bytes: int
-    process_rss_bytes: int
-    heap_committed_bytes: int
-    heap_max_bytes: int
-    gc_count_total: int
-    gc_time_ms_total: int
-    thread_count: int
     gateway_client_leases: int
     gateway_sse_clients: int
     gateway_client_registrations_total: int
@@ -1904,11 +1890,8 @@ class GatewayMetrics(TypedDict):
     gateway_client_replacements_total: int
     gateway_client_leases_reaped_total: int
     gateway_client_dead_reaped_total: int
-    gateway_client_duplicates_reaped_total: int
     cost_total: float
-    env_memory_pressure: bool
-    per_session: dict[str, GatewayMetricsPerSessionValue]
-    auth_refresh: GatewayMetricsAuthRefresh
+    per_session: dict[str, SessionMetrics]
 
 
 class OpenapiDocument(TypedDict):
@@ -1917,18 +1900,41 @@ class OpenapiDocument(TypedDict):
     paths: dict[str, JSONValue]
 
 
-class GatewayStatus(TypedDict):
-    """The gateway status map. The engine adds fields."""
+KeepAwake: TypeAlias = Literal["active", "inactive", "unavailable"]
 
-    status: NotRequired[Literal["running", "stopped"]]
-    id: NotRequired[str | None]
-    pid: NotRequired[int | None]
-    port: NotRequired[int | None]
+
+class SpeechModels(TypedDict):
+    """The speech models in memory."""
+
+    models: list[str]
+    bytes: int
+    limit_bytes: int
+
+
+class GatewayStatus(TypedDict):
+    """The state of the gateway."""
+
+    status: Literal["ok", "running", "stopped"]
+    id: str
     protocol: ProtocolInfo
-    keep_awake: NotRequired[Literal["active", "inactive", "unavailable"]]
-    running_turns: NotRequired[int]
-    sse_clients: NotRequired[int]
-    managed: NotRequired[bool]
+    pid: int | None
+    host: str
+    port: int
+    db: str | None
+    require_token: bool
+    managed: bool
+    clients: int
+    client_leases: int
+    sse_clients: int
+    client_registrations_total: int
+    client_releases_total: int
+    client_replacements_total: int
+    client_leases_reaped_total: int
+    keep_awake: KeepAwake
+    running_turns: int
+    speech_models: SpeechModels
+    machine_name: NotRequired[str]
+    secret_match: NotRequired[bool]
 
 
 class GatewayStop(TypedDict):
@@ -2049,8 +2055,11 @@ class ViewOutcome(TypedDict):
     errors: NotRequired[dict[str, str]]
 
 
+ProtocolSide: TypeAlias = Literal["client", "gateway"]
+
+
 class ProtocolCompatibility(TypedDict):
-    behind: int | None
+    behind: None | ProtocolSide
     client_min_gateway: int | None
     client_name: str
     client_protocol: int | None
@@ -2059,8 +2068,8 @@ class ProtocolCompatibility(TypedDict):
     gateway_protocol: int
     gateway_version: str
     is_compatible: bool
-    reason: str
-    upgrade: str | None
+    reason: Literal["ok", "unknown", "client-too-old", "gateway-too-old"]
+    upgrade: None | ProtocolSide
 
 
 class CapabilitiesFeaturesChat(TypedDict):
@@ -2210,12 +2219,12 @@ class CapabilitiesFeatures(TypedDict):
 class Capabilities(TypedDict):
     version: int
     protocol: ProtocolInfo
-    addresses: NotRequired[list[str]]
-    compatibility: NotRequired[ProtocolCompatibility]
-    owner_turn_wait: NotRequired[bool]
-    session_create_client_extensions: NotRequired[bool]
-    session_runtime_selection: NotRequired[bool]
-    attachment_update_event: NotRequired[Literal["turn.attachment_updated"]]
+    addresses: list[str]
+    compatibility: ProtocolCompatibility
+    owner_turn_wait: bool
+    session_create_client_extensions: bool
+    session_runtime_selection: bool
+    attachment_update_event: Literal["turn.attachment_updated"]
     features: CapabilitiesFeatures
 
 
@@ -2245,20 +2254,14 @@ class RuntimeList(TypedDict):
     runtimes: list[RuntimeRuntimeDescriptor]
 
 
-class ClientLeaseExtensions(TypedDict):
-    packages: list[JSONValue]
-    stage: str
-
-
 class ClientLease(TypedDict):
     client_id: str
     status: GatewayStatus
-    extensions: NotRequired[ClientLeaseExtensions]
 
 
 class ClientRelease(TypedDict):
     released: bool
-    status: NotRequired[GatewayStatus]
+    status: GatewayStatus
 
 
 class Device(TypedDict):
@@ -2424,13 +2427,13 @@ class McpTokenStatus(TypedDict):
 
 class McpTestToolsItem(TypedDict):
     name: str
-    description: NotRequired[str | None]
+    description: str | None
 
 
 class McpTest(TypedDict):
     name: str
     is_connected: bool
-    needs_auth: NotRequired[bool]
+    needs_auth: bool
     tools: list[McpTestToolsItem]
 
 
@@ -2758,7 +2761,9 @@ class SessionAgent(TypedDict):
     ]
 
 
-class AgentsModelPair(TypedDict):
+class ModelPref(TypedDict):
+    """A provider and model pair of a session."""
+
     provider: str
     model: str
     account: NotRequired[str]
@@ -3771,18 +3776,9 @@ class ViewRequests(TypedDict):
     requests: list[dict[str, JSONValue]]
 
 
-class SessionModelPairVariant2(TypedDict):
-    provider: str
-    model: str
-    account: NotRequired[str]
-
-
-SessionModelPair: TypeAlias = None | SessionModelPairVariant2
-
-
 class SessionModelRecord(TypedDict):
-    model: SessionModelPair
-    default: SessionModelPair
+    model: None | ModelPref
+    default: None | ModelPref
 
 
 SettingSource: TypeAlias = Literal["default", "global", "project", "group", "session"]
@@ -3883,6 +3879,7 @@ class SessionResponseControls(TypedDict):
 class SessionSlashesCommandsItem(TypedDict):
     name: str
     doc: str
+    usage: NotRequired[str]
     saveable: NotRequired[bool]
 
 
@@ -3971,7 +3968,7 @@ class SessionRecord(TypedDict):
     team: SessionTeam
     agent: SessionAgent
     server_time_ms: int
-    model_pref: NotRequired[None | AgentsModelPair]
+    model_pref: NotRequired[None | ModelPref]
     modified_at: NotRequired[int]
     running_request: NotRequired[str]
     running_request_kind: NotRequired[RequestKind]

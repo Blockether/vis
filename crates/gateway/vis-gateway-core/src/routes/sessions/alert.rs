@@ -6,10 +6,11 @@ use crate::{
     store::{TranscriptAttachments, TranscriptQuery},
 };
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 use vis_contract::{
     content::{self, Block},
     foreign,
+    sessions::SessionAlert,
 };
 
 /// The part of a turn that an alert shows.
@@ -34,7 +35,7 @@ pub(super) fn route<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFut
                 form.map(|form| form.title.as_str()),
                 form.and_then(|form| form.description.as_deref()),
             );
-            return answer(200, json!({"title":title,"body":body}));
+            return answer(200, SessionAlert { title, body });
         }
         let page = g
             .services()
@@ -56,6 +57,6 @@ pub(super) fn route<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFut
             .and_then(|turn| Block::read_all(turn.content))
             .map(|blocks| content::text(&blocks));
         let (title, body) = answer_banner(facts.session.title.as_deref(), prose.as_deref(), false);
-        answer(200, json!({"title":title,"body":body}))
+        answer(200, SessionAlert { title, body })
     })
 }

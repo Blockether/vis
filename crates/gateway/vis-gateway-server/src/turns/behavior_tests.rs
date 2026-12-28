@@ -3840,9 +3840,12 @@ fn a_released_session_answers_turn_retries_from_durable_receipts() {
         assert!(!h.turns.0.sessions.lock().contains_key(&sid));
         assert!(h.gateway.events().head(&sid).is_none());
         assert!(
-            !h.gateway.services().events.metrics()["per_session"]
-                .as_object()
-                .is_some_and(|rows| rows.contains_key(&sid))
+            !h.gateway
+                .services()
+                .events
+                .metrics()
+                .per_session
+                .contains_key(&sid)
         );
         let again = h.submit(&sid, request).await;
         assert_eq!(again["turn_id"], tid);
@@ -4073,9 +4076,12 @@ fn idle_reaping_preserves_a_watched_session_then_repairs_from_the_store() {
         assert!(h.gateway.events().head(&sid).is_none());
         assert!(!h.turns.0.sessions.lock().contains_key(&sid));
         assert!(
-            !h.gateway.services().events.metrics()["per_session"]
-                .as_object()
-                .is_some_and(|rows| rows.contains_key(&sid))
+            !h.gateway
+                .services()
+                .events
+                .metrics()
+                .per_session
+                .contains_key(&sid)
         );
 
         let mut reconnected = h

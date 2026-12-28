@@ -61,14 +61,13 @@ use vis_contract::{
     calls::Unfinished,
     config::Sandbox,
     context::{Environment, VersionControlKind},
-    foreign,
-};
-#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-use vis_contract::{
     event::{NoticeLevel, Notification, Payload},
     extensions::ReloadedScope,
+    foreign,
+    runtime::{RuntimeDescriptor, RuntimeDescriptorPersistence},
     sessions::Reach,
 };
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 use vis_engine::{
     context::{Root, RootMode, RootSource, SessionContext, WorkerAccess},
     driver::{Cancel, Invocation, Run, Tools},
@@ -79,7 +78,7 @@ use vis_gateway_core::{
     ApiError,
     extensions::ProviderDeclaration,
     ports::{Clock, Random},
-    services::Configuration,
+    services::{Configuration, ExtensionCounts},
     store::{ModelPin, NewSession, SessionFacts, Store},
 };
 use vis_guest::jail::files::{Authority, Identity};
@@ -261,14 +260,14 @@ impl Installed {
     }
 
     /// Live resources for `/metrics`.
-    pub(crate) fn gauges(&self) -> Vec<(&'static str, usize)> {
+    pub(crate) fn extension_counts(&self) -> ExtensionCounts {
         let (scopes, workers, processes) = self.extension_scopes.counts();
-        vec![
-            ("env_cache_size", self.retained.idle()),
-            ("extension_scopes", scopes),
-            ("extension_workers", workers),
-            ("extension_processes", processes),
-        ]
+        ExtensionCounts {
+            kept_guests: self.retained.idle(),
+            scopes,
+            workers,
+            processes,
+        }
     }
 
     pub(crate) fn start_shell_retention(self: &Arc<Self>) {
@@ -382,21 +381,29 @@ impl Installed {
         })
     }
 
-    pub(crate) async fn runtimes(&self) -> Vec<Value> {
+    pub(crate) async fn runtimes(&self) -> Vec<RuntimeDescriptor> {
         let mut rows = BTreeMap::new();
         for package in self.packages.iter().filter(|p| can_run(p)) {
             let desc = package.descriptor();
-            if let Some(session) = &desc.session {
-                let persistent = matches!(&session.state, package::State::Stored { .. });
+            if let Some(session) = &desc.session
+                && let Some(protocol) = desc.protocol_for(Role::Session)
+            {
                 // Report this package only, never its new-session fallback or probe errors.
                 let available = self.resources.is_some()
                     && interpreter::bind_scope(Arc::clone(package), &self.home)
                         .await
                         .is_ok();
-                rows.insert(
-                    desc.id.clone(),
-                    public_descriptor(desc, &session.tool.name, persistent, available),
-                );
+                let row = RuntimeDescriptor {
+                    id: desc.id.clone(),
+                    display_name: desc.display_name.clone(),
+                    language: desc.language.clone(),
+                    version: desc.version.clone(),
+                    guest_protocol: protocol.into(),
+                    tool_name: session.tool.name.clone(),
+                    persistence: persistence(&session.state),
+                    available,
+                };
+                rows.insert(desc.id.clone(), row);
             }
         }
         rows.into_values().collect()
@@ -902,10 +909,11 @@ fn runtime_unavailable(id: &str) -> ApiError {
     .extra("runtime_id", id)
 }
 
-fn public_descriptor(d: &Descriptor, tool_name: &str, persistent: bool, available: bool) -> Value {
-    json!({"id":d.id,"display_name":d.display_name,"language":d.language,"version":d.version,
-        "guest_protocol":d.protocol_for(Role::Session),"tool_name":tool_name,
-        "persistence":if persistent { "persistent" } else { "ephemeral" },"available":available})
+const fn persistence(state: &package::State) -> RuntimeDescriptorPersistence {
+    match state {
+        package::State::Stored { .. } => RuntimeDescriptorPersistence::Persistent,
+        package::State::Ephemeral { .. } => RuntimeDescriptorPersistence::Ephemeral,
+    }
 }
 
 /// The session setting `bash` of each session, kept until the configuration changes.
@@ -3456,7 +3464,7 @@ impl vis_tools::native::Environment for ShellEnv {
         &self,
         _: &vis_tools::Caller,
         _: &Path,
-    ) -> Result<std::collections::BTreeMap<String, String>, vis_tools::Error> {
+    ) -> Result<BTreeMap<String, String>, vis_tools::Error> {
         #[cfg(windows)]
         {
             let home = self.home.to_string_lossy().into_owned();

@@ -10,7 +10,7 @@ pub(super) const ROUTES: super::Area = &[
 
 use super::common::answer;
 use crate::{
-    ApiError, Gateway, Params, Request, Response, Status,
+    ApiError, Gateway, Params, Request, Response,
     contract_data::*,
     http::decode,
     leases,
@@ -18,19 +18,32 @@ use crate::{
     views::{Sent, fields},
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
+use vis_contract::{
+    gateway::{
+        AttachmentCapabilities, AttachmentCapabilitiesTransport, ClientLease, ClientRelease,
+        ProtocolCompatibility, ProtocolInfo, ProxyStatus,
+    },
+    push::PushStatus,
+};
 
 fn proxy<'a>(
-    g: &'a Gateway,
+    _: &'a Gateway,
     _: &'a Request,
     _: Params<'a>,
 ) -> BoxFuture<'a, Result<Response, ApiError>> {
+    // A proxy of the machine is not built in yet, so no domain has one.
     Box::pin(async move {
-        let data = match &g.services().site {
-            Some(host) => host.proxy().await?,
-            None => None,
-        }.unwrap_or_else(|| json!({"is_enabled":false,"port":null,"allowed_domains":[],"denied_domains":[],"ports":[]}));
-        Ok(Response::json(200, &data))
+        answer(
+            200,
+            ProxyStatus {
+                is_enabled: false,
+                port: None,
+                allowed_domains: Vec::new(),
+                denied_domains: Vec::new(),
+                ports: Vec::new(),
+            },
+        )
     })
 }
 
@@ -43,12 +56,33 @@ struct ClientBody {
     name: Sent<String>,
 }
 
+/// What this gateway can do.
+#[expect(clippy::struct_excessive_bools, reason = "each flag is a wire field")]
 #[derive(Serialize)]
-struct ClientLease<'a> {
-    client_id: &'a str,
-    status: Status<'a>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    extensions: Option<Value>,
+struct Capabilities<'a> {
+    version: u8,
+    protocol: ProtocolInfo,
+    compatibility: ProtocolCompatibility,
+    addresses: &'a [String],
+    session_runtime_selection: bool,
+    session_create_client_extensions: bool,
+    owner_turn_wait: bool,
+    attachment_update_event: &'static str,
+    features: Features,
+}
+
+#[derive(Serialize)]
+struct Features {
+    chat: Chat,
+    attachments: AttachmentCapabilities,
+    voice: Value,
+    speech: Value,
+    push: PushStatus,
+}
+
+#[derive(Serialize)]
+struct Chat {
+    enabled: bool,
 }
 
 pub(super) fn register<'a>(
@@ -94,11 +128,10 @@ pub(super) fn register<'a>(
         gateway.release_lease_resources(effects.removed).await;
         answer(
             200,
-            json!(ClientLease {
-                client_id: &id,
+            ClientLease {
+                client_id: id,
                 status: gateway.status().await,
-                extensions: gateway.ready().then(super::extensions),
-            }),
+            },
         )
     })
 }
@@ -124,10 +157,13 @@ pub(super) fn release<'a>(
         let id = decode(raw, false).unwrap_or_else(|| raw.into());
         let effects = gateway.leases.lock().step(leases::Input::Release(&id));
         gateway.release_lease_resources(effects.removed).await;
-        Ok(Response::json(
+        answer(
             200,
-            &json!({"released": true, "status": gateway.status().await}),
-        ))
+            ClientRelease {
+                released: true,
+                status: gateway.status().await,
+            },
+        )
     })
 }
 
@@ -140,23 +176,30 @@ pub(super) fn capabilities<'a>(
         use vis_contract::voice::SpeechDirection;
         let voice = super::speech::caps(gateway, SpeechDirection::Transcribe).await;
         let speech = super::speech::caps(gateway, SpeechDirection::Synthesize).await;
-        Ok(Response::json(
+        answer(
             200,
-            &json!({
-                "version": 1, "protocol": gateway.protocol(), "compatibility": gateway.verdict(request).wire(),
-                "addresses": gateway.config.addresses,
-                "session_runtime_selection": true, "session_create_client_extensions": true,
-                "owner_turn_wait": true, "attachment_update_event": "turn.attachment_updated",
-                "features": {
-                    "chat": {"enabled": true}, "attachments": attachments(),
-                    "voice": voice, "speech": speech, "push": super::devices::status(gateway).await?,
-                }
-            }),
-        ))
+            Capabilities {
+                version: 1,
+                protocol: gateway.protocol(),
+                compatibility: gateway.verdict(request).wire(),
+                addresses: &gateway.config.addresses,
+                session_runtime_selection: true,
+                session_create_client_extensions: true,
+                owner_turn_wait: true,
+                attachment_update_event: "turn.attachment_updated",
+                features: Features {
+                    chat: Chat { enabled: true },
+                    attachments: attachments(),
+                    voice,
+                    speech,
+                    push: super::devices::status(gateway).await?,
+                },
+            },
+        )
     })
 }
 
-fn attachments() -> Value {
+fn attachments() -> AttachmentCapabilities {
     let audio = [
         "audio/aac",
         "audio/aiff",
@@ -199,7 +242,16 @@ fn attachments() -> Value {
         "text/x-markdown",
         "text/x-tsv",
     ];
-    json!({"enabled": true, "transport": "inline-base64", "media_types": ([types.as_slice(), &video, &audio].concat()),
-        "video_media_types": video, "audio_media_types": audio, "max_files": MAX_FILES,
-        "max_file_bytes": MAX_FILE_BYTES, "max_video_bytes": MAX_VIDEO_BYTES, "max_audio_bytes": MAX_AUDIO_BYTES})
+    let texts = |list: &[&str]| list.iter().map(|&media| media.into()).collect();
+    AttachmentCapabilities {
+        enabled: true,
+        transport: AttachmentCapabilitiesTransport::InlineBase64,
+        media_types: texts(&[types.as_slice(), &video, &audio].concat()),
+        video_media_types: Some(texts(&video)),
+        audio_media_types: Some(texts(&audio)),
+        max_files: MAX_FILES,
+        max_file_bytes: MAX_FILE_BYTES,
+        max_video_bytes: MAX_VIDEO_BYTES,
+        max_audio_bytes: MAX_AUDIO_BYTES,
+    }
 }

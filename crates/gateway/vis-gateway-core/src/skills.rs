@@ -7,8 +7,11 @@
 //! between two requests.
 
 use crate::{ApiError, Gateway, store::SessionFacts, turns::Submission};
-use serde_json::{Value, json};
-use vis_contract::settings::{SettingInheritance, SettingType};
+use serde_json::Value;
+use vis_contract::{
+    sessions::SlashCommand,
+    settings::{SettingInheritance, SettingType},
+};
 
 /// The prefix of the setting ID of a skill switch.
 pub const SETTING_PREFIX: &str = "skills_";
@@ -133,10 +136,15 @@ pub async fn switched(
 }
 
 /// The slash rows of the skills, `/skill:<name>`.
-pub fn slash_rows(skills: &[Skill]) -> Vec<Value> {
+pub fn slash_rows(skills: &[Skill]) -> Vec<SlashCommand> {
     skills
         .iter()
-        .map(|skill| json!({"name":format!("{SLASH}{}", skill.name),"doc":clip(&skill.description, 140)}))
+        .map(|skill| {
+            SlashCommand::new(
+                format!("{SLASH}{}", skill.name),
+                clip(&skill.description, 140),
+            )
+        })
         .collect()
 }
 

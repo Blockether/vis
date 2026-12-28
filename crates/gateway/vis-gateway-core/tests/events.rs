@@ -652,7 +652,8 @@ fn extension_signal(
     payload: Value,
 ) -> Result<Value, vis_gateway_core::ApiError> {
     let publish = payload.get("topic").is_some();
-    let result = ready(gateway.extension_signal(signal_owner(who), publish, payload.clone()));
+    let result = ready(gateway.extension_signal(signal_owner(who), publish, payload.clone()))
+        .map(|reply| json!(reply));
     if let Ok(result) = &result {
         let def = if publish {
             "bus-publish_service"
@@ -748,7 +749,7 @@ fn extension_call_close_wakes_its_pending_poll_and_frees_the_cap() {
     let owner = ("example", "peer", Some("call"), None);
     let open = || json!({"op":"open","pattern":"task.#"});
     let last = (0..64)
-        .map(|_| ready(gateway.extension_signal(signal_owner(owner), false, open())).unwrap())
+        .map(|_| extension_signal(&gateway, owner, open()).unwrap())
         .last()
         .unwrap();
     assert!(extension_signal(&gateway, owner, open()).is_err());
@@ -764,7 +765,7 @@ fn extension_call_close_wakes_its_pending_poll_and_frees_the_cap() {
             .is_pending()
     );
     gateway.close_extension_signals("peer", Some("call"));
-    assert_eq!(ready(pending).unwrap()["signal"], Value::Null);
+    assert_eq!(json!(ready(pending).unwrap())["signal"], Value::Null);
     assert!(extension_signal(&gateway, owner, open()).is_ok());
 }
 
@@ -781,6 +782,7 @@ fn a_closed_extension_call_stops_delivery_before_host_cleanup() {
         false,
         json!({"op":"open","pattern":"tool.*"}),
     ))
+    .map(|reply| json!(reply))
     .unwrap();
     let sender = ("example", "peer-b", None, None);
     let data = || json!({"topic":"tool.signal","data":{},"scope":"global"});

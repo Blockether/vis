@@ -156,8 +156,8 @@ fn decide<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, 
         let key = required(b.key, "key must name a part key")?;
         let part = audit.part(&variant, &key).ok_or_else(|| {
             ApiError::new(400, "unknown-part", "This audit has no such part.")
-                .extra("variant", json!(variant))
-                .extra("key", json!(key))
+                .extra("variant", &variant)
+                .extra("key", &key)
         })?;
         let row = Decision {
             id: crate::council::call_id(g)?,
@@ -188,7 +188,7 @@ fn resolve<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a,
         let rows = audit.decisions().into_iter();
         let Some(mut row) = rows.into_iter().find(|row| row.id == id) else {
             return Err(ApiError::new(404, "unknown-decision", "Unknown decision.")
-                .extra("decision_id", json!(id))
+                .extra("decision_id", id)
                 .public("Unknown decision."));
         };
         let write = json!(audit::Resolve {

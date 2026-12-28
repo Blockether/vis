@@ -38,9 +38,9 @@ fn default_settings_nest_their_toggles_and_answer_in_batches() {
     assert_eq!(batch["items"]["Invalid"]["status"], 400);
     let settings = get("/v1/settings");
     for (state, expected) in [
-        (vis_gateway_core::AwakeStatus::Inactive, "inactive"),
-        (vis_gateway_core::AwakeStatus::Active, "active"),
-        (vis_gateway_core::AwakeStatus::Unavailable, "unavailable"),
+        (vis_contract::gateway::KeepAwake::Inactive, "inactive"),
+        (vis_contract::gateway::KeepAwake::Active, "active"),
+        (vis_contract::gateway::KeepAwake::Unavailable, "unavailable"),
     ] {
         gateway.set_awake_status(state);
         let status = get("/v1/admin/status");

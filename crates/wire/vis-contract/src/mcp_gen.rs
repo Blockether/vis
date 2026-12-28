@@ -33,6 +33,14 @@ crate::vocab::vocabulary! {
     }
 }
 
+/// `gateway.json` `/$defs/mcp_auth_cancelled`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct McpAuthCancelled {
+    pub flow_id: String,
+    /// Bounds: only `true`.
+    pub is_cancelled: bool,
+}
+
 /// The wire view of one MCP sign-in flow.
 /// `gateway.json` `/$defs/mcp_auth_flow`.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -47,6 +55,14 @@ pub struct McpAuthFlow {
     pub status: McpAuthStatus,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+}
+
+/// `gateway.json` `/$defs/mcp_deleted`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct McpDeleted {
+    pub name: String,
+    /// Bounds: only `true`.
+    pub is_deleted: bool,
 }
 
 /// One sanitized MCP inventory row.
@@ -142,6 +158,23 @@ impl McpServerRow {
             is_override: None,
         }
     }
+}
+
+/// `gateway.json` `/$defs/mcp_test`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct McpTest {
+    pub name: String,
+    pub is_connected: bool,
+    /// The server answered with an OAuth Bearer challenge: save it, then sign in.
+    pub needs_auth: bool,
+    pub tools: Vec<McpTestTool>,
+}
+
+/// `gateway.json` `/$defs/mcp_test/properties/tools/items`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct McpTestTool {
+    pub name: String,
+    pub description: Option<String>,
 }
 
 /// The non-secret view of the stored OAuth tokens of one MCP server.

@@ -98,7 +98,7 @@ impl extensions::Host for NativeExtensions {
         &'a self,
         facts: &'a SessionFacts,
         _: extensions::Channel,
-    ) -> ApiFuture<'a, Vec<serde_json::Value>> {
+    ) -> ApiFuture<'a, Vec<vis_contract::sessions::SlashCommand>> {
         Box::pin(self.runtime.command_rows(facts))
     }
 

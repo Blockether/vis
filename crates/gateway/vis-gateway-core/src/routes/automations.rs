@@ -4,7 +4,7 @@ use crate::{
     services::ApiFuture,
 };
 use serde::Serialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 use vis_contract::automations::{
     Automation, AutomationDeleted, AutomationList, AutomationRecord, RunList, RunStatus,
     RunTriggerKind, SecretKind, Target, WebhookReason, WebhookResult, WebhookStatus,
@@ -64,7 +64,7 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
         for row in rows {
             automations.push(describe(g, row).await?);
         }
-        Ok(Response::json(200, &json!(AutomationList { automations })))
+        Ok(Response::json(200, &AutomationList { automations }))
     })
 }
 
@@ -91,7 +91,7 @@ fn create<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
         let row = AutomationRecord::new(auto::id(g)?, definition, now);
         db.automation_put(row.clone()).await?;
         auto::changed(g, &row.id);
-        Ok(Response::json(200, &json!(auto::answer(row, now, None))))
+        Ok(Response::json(200, &auto::answer(row, now, None)))
     })
 }
 
@@ -123,7 +123,7 @@ fn patch<'a>(g: &'a Gateway, req: &'a Request, params: Params<'a>) -> ApiFuture<
         touch(&mut row, now);
         g.services().store.automation_put(row.clone()).await?;
         auto::changed(g, &row.id);
-        Ok(Response::json(200, &json!(describe(g, row).await?)))
+        Ok(Response::json(200, &describe(g, row).await?))
     })
 }
 
@@ -138,7 +138,7 @@ fn delete<'a>(g: &'a Gateway, _: &'a Request, params: Params<'a>) -> ApiFuture<'
             id,
             is_deleted: true,
         };
-        Ok(Response::json(200, &json!(deleted)))
+        Ok(Response::json(200, &deleted))
     })
 }
 
@@ -152,7 +152,7 @@ fn run_now<'a>(g: &'a Gateway, req: &'a Request, params: Params<'a>) -> ApiFutur
         let run = auto::claim(g, &row, kind, key, prompt, None, false).await?;
         let run =
             run.ok_or_else(|| ApiError::new(409, "automation-error", "Cannot claim the run"))?;
-        Ok(Response::json(200, &json!(run)))
+        Ok(Response::json(200, &run))
     })
 }
 
@@ -188,7 +188,7 @@ fn create_secret<'a>(
         *place = Some(secret.clone());
         touch(&mut row, auto::now(g));
         g.services().store.automation_put(row).await?;
-        Ok(Response::json(200, &json!(SecretCreated { kind, secret })))
+        Ok(Response::json(200, &SecretCreated { kind, secret }))
     })
 }
 
@@ -209,7 +209,7 @@ fn runs<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
             g.services().store.automation_runs(filter).await?
         };
         let runs = records.into_iter().map(|record| record.run).collect();
-        Ok(Response::json(200, &json!(RunList { runs })))
+        Ok(Response::json(200, &RunList { runs }))
     })
 }
 
@@ -218,7 +218,7 @@ fn run<'a>(g: &'a Gateway, _: &'a Request, params: Params<'a>) -> ApiFuture<'a, 
         let id = path_id(params, "run-id");
         let record = g.services().store.automation_run(id).await?;
         let record = record.ok_or_else(|| auto::not_found("Automation run"))?;
-        Ok(Response::json(200, &json!(record.run)))
+        Ok(Response::json(200, &record.run))
     })
 }
 
@@ -312,5 +312,5 @@ fn hook_reply(
         run_id,
         reason,
     };
-    Response::json(code, &json!(result))
+    Response::json(code, &result)
 }

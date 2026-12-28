@@ -16,8 +16,12 @@ use std::{
 };
 use tokio::{net::TcpListener, task::JoinHandle, time::timeout};
 use vis_codec::lock::Lock;
-use vis_contract::config::{McpAuth, McpClientDocument};
-use vis_contract::mcp::{McpAuthFlow, McpAuthKind, McpAuthStatus, McpCallbackMode, McpTokenStatus};
+use vis_contract::{
+    config::{McpAuth, McpClientDocument},
+    mcp::{
+        McpAuthCancelled, McpAuthFlow, McpAuthKind, McpAuthStatus, McpCallbackMode, McpTokenStatus,
+    },
+};
 use vis_gateway_core::{
     ApiError,
     mcp::{
@@ -924,7 +928,10 @@ impl Login {
         match action {
             Action::Cancel => {
                 self.flows.lock().remove(id);
-                Ok(Answer::Cancelled { flow_id: id.into() })
+                Ok(Answer::Cancelled(McpAuthCancelled {
+                    flow_id: id.into(),
+                    is_cancelled: true,
+                }))
             }
             Action::Poll => self
                 .flows

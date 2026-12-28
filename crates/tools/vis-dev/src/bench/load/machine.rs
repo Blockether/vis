@@ -302,11 +302,18 @@ mod tests {
     fn a_reading_counts_the_work_of_this_process() {
         let pid = std::process::id();
         let start = Reading::take(pid);
+        // A busy machine gives this process less than its share, so work until it counts.
         let begin = Instant::now();
-        while begin.elapsed().as_millis() < 300 {
-            std::hint::black_box(begin);
-        }
-        let used = Reading::take(pid).since(&start);
+        let used = loop {
+            let round = Instant::now();
+            while round.elapsed().as_millis() < 300 {
+                std::hint::black_box(round);
+            }
+            let used = Reading::take(pid).since(&start);
+            if used.gateway > 0.2 || begin.elapsed().as_secs() >= 20 {
+                break used;
+            }
+        };
         assert!(used.gateway > 0.2, "{used:?}");
         assert!(used.groups.values().sum::<f64>() > 0.2, "{used:?}");
     }

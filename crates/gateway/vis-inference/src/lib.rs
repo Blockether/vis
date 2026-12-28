@@ -58,7 +58,6 @@ mod voice;
 
 use catalog::Asset;
 use jobs::Jobs;
-use serde_json::Value;
 use std::{
     io,
     path::{Path, PathBuf},
@@ -615,7 +614,7 @@ impl Inference for NativeInference {
         })
     }
 
-    fn speech_models(&self) -> Option<Value> {
+    fn speech_models(&self) -> Option<vis_contract::gateway::LoadedModels> {
         Some(self.work.report())
     }
 
@@ -799,7 +798,7 @@ impl Inference for NativeInference {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     /// A download of an opt-in model that is not on disk yet takes on new terms; every
     /// other asset downloads on its own.

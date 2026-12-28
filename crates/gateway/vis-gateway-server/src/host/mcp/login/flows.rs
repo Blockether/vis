@@ -1,6 +1,7 @@
 //! Sign-in flows against a fake authorization server and MCP server. No network.
 
 use super::*;
+use serde_json::json;
 use std::{
     collections::VecDeque,
     pin::Pin,
@@ -262,7 +263,7 @@ async fn opaque_colon_delimited_tokens_survive_sign_in() {
     );
     let server = def(json!({"client_id":"fixed"}));
     let (_, done) = sign_in(&login, &transport, server.clone()).await;
-    assert_eq!(done.unwrap().wire()["status"], "ok");
+    assert_eq!(json!(done.unwrap())["status"], "ok");
     assert_eq!(
         login
             .bearer(&SettingOwner::Global, &server, None)
@@ -295,7 +296,7 @@ async fn a_dpop_sign_in_binds_its_token_and_refreshes_with_a_proof() {
     );
     let def = def(json!({"client_id":"fixed"}));
     let (_, done) = sign_in(&login, &transport, def.clone()).await;
-    assert_eq!(done.unwrap().wire()["status"], "ok");
+    assert_eq!(json!(done.unwrap())["status"], "ok");
     let row = saved(&login).await;
     assert_eq!(row["token_type"], "DPoP");
     let jwk = serde_json::from_value(row["dpop"]["jwk"].clone()).unwrap();
@@ -350,7 +351,7 @@ async fn a_bearer_answer_to_a_dpop_request_keeps_no_key() {
     );
     let def = def(json!({"client_id":"fixed","dpop":true}));
     let (_, done) = sign_in(&login, &transport, def.clone()).await;
-    assert_eq!(done.unwrap().wire()["status"], "ok");
+    assert_eq!(json!(done.unwrap())["status"], "ok");
     assert!(fake.at(TOKEN)[0].headers.contains_key("dpop"));
     let row = saved(&login).await;
     assert_eq!(row["token_type"], "Bearer");
@@ -440,7 +441,7 @@ async fn a_server_that_reads_client_documents_gets_the_vis_document() {
     fake.token(200, vec![], json!({"access_token":"t1"}));
     let (params, done) = sign_in(&login, &transport, def(json!({}))).await;
     assert_eq!(params["client_id"], CLIENT_DOCUMENT);
-    assert_eq!(done.unwrap().wire()["status"], "ok");
+    assert_eq!(json!(done.unwrap())["status"], "ok");
     assert_eq!(fake.at(TOKEN)[0].fields()["client_id"], CLIENT_DOCUMENT);
     // A configured document is used as it is.
     let custom = "https://example.test/client.json";

@@ -1,7 +1,8 @@
 //! The package host supplies the owner, peer, session and active call.
 
 use super::*;
-use vis_contract::foreign;
+use serde::Serialize;
+use vis_contract::{extensions::EventReceipt, foreign};
 
 const MAX_STREAMS: usize = 64;
 
@@ -49,6 +50,16 @@ pub struct ExtensionSignalOwner<'a> {
     pub closed: Option<WeakSignal>,
 }
 
+/// The answer to a signal operation of an extension.
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+pub enum SignalReply {
+    Opened { id: String },
+    Received(Received),
+    Closed { is_closed: bool },
+    Delivered(EventReceipt),
+}
+
 impl Gateway {
     /// Serve a package worker's signal operation. The host, not the payload,
     /// supplies the scope and the worker's active call. A legacy peer uses None
@@ -58,7 +69,7 @@ impl Gateway {
         caller: ExtensionSignalOwner<'_>,
         publish: bool,
         body: Value,
-    ) -> Result<Value, ApiError> {
+    ) -> Result<SignalReply, ApiError> {
         let ExtensionSignalOwner {
             name,
             peer,
@@ -120,7 +131,7 @@ impl Gateway {
                         waiters: Vec::new(),
                     },
                 );
-                Ok(json!({"id": id}))
+                Ok(SignalReply::Opened { id })
             }
             SignalOp::Poll { id, wait_ms } => {
                 if id.is_empty() || wait_ms > 60_000 {
@@ -130,10 +141,8 @@ impl Gateway {
                     return Err(not_owned());
                 }
                 // A poll that started before close returns no signal.
-                match self.subscriptions.read(self, &id, &owned, wait_ms).await {
-                    Ok(reply) => Ok(reply),
-                    Err(_) => Ok(json!({"signal": null})),
-                }
+                let read = self.subscriptions.read(self, &id, &owned, wait_ms).await;
+                Ok(SignalReply::Received(read.unwrap_or_default()))
             }
             SignalOp::Close { id } => {
                 if id.is_empty() {
@@ -144,7 +153,7 @@ impl Gateway {
                     return Err(not_owned());
                 }
                 rows.remove(&id);
-                Ok(json!({"is_closed": true}))
+                Ok(SignalReply::Closed { is_closed: true })
             }
         }
     }
@@ -162,7 +171,7 @@ impl Gateway {
         name: &str,
         session: Option<&str>,
         body: Value,
-    ) -> Result<Value, ApiError> {
+    ) -> Result<SignalReply, ApiError> {
         let body: Publication = strict(body).map_err(|_| invalid())?;
         let topic = body.topic.as_str();
         if !valid_topic(topic, false) {
@@ -202,7 +211,7 @@ impl Gateway {
                 delivered += 1;
             }
         }
-        Ok(json!({"delivered": delivered}))
+        Ok(SignalReply::Delivered(EventReceipt { delivered }))
     }
 }
 

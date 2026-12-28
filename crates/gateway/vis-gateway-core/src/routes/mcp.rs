@@ -1,6 +1,10 @@
 //! MCP management and scoped application requests.
 
-use super::{Area, common::path_id, settings};
+use super::{
+    Area,
+    common::{answer, path_id},
+    settings,
+};
 use crate::{
     ApiError, Gateway, Method, Params, Request, Response,
     mcp::{self, Definition, Registry, Written, oauth::Action},
@@ -8,9 +12,9 @@ use crate::{
     store::SettingOwner,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 use vis_contract::{
-    mcp::{McpCallbackMode, McpServerRow},
+    mcp::{McpCallbackMode, McpDeleted, McpServerRow},
     open::{Object, or_default},
     settings::SettingScope,
 };
@@ -141,10 +145,6 @@ pub(super) const ROUTES: Area = &[
     (Method::Post, "/v1/sessions/:sid/mcp-apps/rpc", app),
 ];
 
-fn ok(row: Value) -> Response {
-    Response::json(200, &row)
-}
-
 fn invalid(message: &'static str) -> ApiError {
     mcp::fault(400, "mcp/invalid-request", message)
 }
@@ -257,13 +257,16 @@ fn inventory<'a>(g: &'a Gateway, r: &'a Request, _: Params<'a>) -> ApiFuture<'a,
         for (owner, def) in registry.effective(&s.owners).await?.values() {
             rows.push(s.row(registry, owner, def).await?);
         }
-        Ok(ok(json!(Inventory {
-            servers: rows,
-            target: (s.kind != SettingScope::Global).then_some(InventoryTarget {
-                scope: s.kind,
-                target_id: s.id,
-            }),
-        })))
+        answer(
+            200,
+            Inventory {
+                servers: rows,
+                target: (s.kind != SettingScope::Global).then_some(InventoryTarget {
+                    scope: s.kind,
+                    target_id: s.id,
+                }),
+            },
+        )
     })
 }
 
@@ -305,7 +308,13 @@ fn manage<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Re
                 ));
             }
             registry.write(current.clone(), name.clone(), None).await?;
-            return Ok(ok(json!({"name":name,"is_deleted":true})));
+            return answer(
+                200,
+                McpDeleted {
+                    name,
+                    is_deleted: true,
+                },
+            );
         }
         if let Some(enabled) = candidate {
             if !global {
@@ -322,14 +331,14 @@ fn manage<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Re
                 registry
                     .reconcile_session(&scope.owners, &owner, &def)
                     .await;
-                return Ok(ok(json!(scope.row(registry, &owner, &def).await?)));
+                return answer(200, scope.row(registry, &owner, &def).await?);
             }
             let mut def = own.ok_or_else(mcp::unknown)?;
             def.spec.enabled = Some(enabled);
             registry
                 .write(current.clone(), name, Some(def.spec.clone()))
                 .await?;
-            return Ok(ok(json!(scope.row(registry, current, &def).await?)));
+            return answer(200, scope.row(registry, current, &def).await?);
         }
         let before = own.as_ref().filter(|d| !global || d.managed);
         let def = Definition {
@@ -338,7 +347,7 @@ fn manage<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Re
             managed: true,
         };
         if test {
-            return registry.probe_for(current.clone(), def).await.map(ok);
+            return answer(200, registry.probe_for(current.clone(), def).await?);
         }
         registry
             .write(current.clone(), name, Some(def.spec.clone()))
@@ -360,7 +369,7 @@ fn manage<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Re
                 .reconcile_session(&scope.owners, current, &def)
                 .await;
         }
-        Ok(ok(json!(scope.row(registry, current, &def).await?)))
+        answer(200, scope.row(registry, current, &def).await?)
     })
 }
 
@@ -382,7 +391,7 @@ fn lifecycle<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a,
         }
         let owners = std::slice::from_ref(&owner);
         let row = public_row(registry, owners, &owner, &def).await?;
-        Ok(ok(json!(row)))
+        answer(200, row)
     })
 }
 
@@ -433,7 +442,7 @@ fn authentication<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFutur
                     }
                     owner.clone()
                 };
-                return Ok(ok(json!(registry.forget_for(owner, name).await?)));
+                return answer(200, registry.forget_for(owner, name).await?);
             }
             let (owner, def) = def
                 .filter(|(_, d)| registry.enabled(&s.owners, d))
@@ -448,7 +457,7 @@ fn authentication<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFutur
                 ));
             }
             let mode = form.callback_mode()?;
-            return Ok(ok(json!(registry.begin_oauth(owner, def, mode).await?)));
+            return answer(200, registry.begin_oauth(owner, def, mode).await?);
         }
         global_only(r, &body)?;
         let id = form.flow_id.as_deref().map(str::trim);
@@ -467,9 +476,22 @@ fn authentication<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFutur
             }
         };
         let id = id.ok_or_else(|| invalid("flow_id is required"))?;
-        let answer = registry.oauth_flow(id.into(), action).await?;
-        Ok(ok(answer.wire()))
+        answer(200, registry.oauth_flow(id.into(), action).await?)
     })
+}
+
+/// The answer to a request of a hosted app: the raw result, or a JSON-RPC error.
+#[derive(Serialize)]
+#[serde(rename_all = "lowercase")]
+enum AppReply {
+    Result(Value),
+    Error(RpcFault),
+}
+
+#[derive(Serialize)]
+struct RpcFault {
+    code: i64,
+    message: String,
 }
 
 fn app<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
@@ -486,7 +508,7 @@ fn app<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Respo
         let server = Some(form.server).filter(|s| !s.trim().is_empty());
         let server = server.ok_or_else(missing)?;
         let method = form.method.ok_or_else(missing)?;
-        let answer = async {
+        let result = async {
             mcp::require_method(&method, true)?;
             let sid = path_id(p, "sid");
             let scope = settings::target(g, SettingScope::Session, Some(&sid)).await?;
@@ -503,12 +525,14 @@ fn app<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Respo
                 .await
         }
         .await;
-        Ok(ok(match answer {
-            Ok(value) => json!({"result":value}),
-            Err(e) => {
-                json!({"error":{"code":e.fields().get("rpc_code").and_then(Value::as_i64).unwrap_or(-32000),"message":e.message()}})
-            }
-        }))
+        let reply = match result {
+            Ok(result) => AppReply::Result(result),
+            Err(e) => AppReply::Error(RpcFault {
+                code: e.rpc_code().unwrap_or(-32_000),
+                message: e.message().into(),
+            }),
+        };
+        answer(200, reply)
     })
 }
 

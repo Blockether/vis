@@ -6,6 +6,11 @@ crate::vocab::vocabulary! {
         Global => "global",
         Project => "project",
     }
+    /// `gateway.json` `/$defs/keybinding_run_result/properties/status`.
+    KeybindingResultStatus {
+        Ok => "ok",
+        Error => "error",
+    }
 }
 
 /// One signal that a subscriber gets. Delivery is in the gateway process, in publish order for each
@@ -28,6 +33,12 @@ pub struct BusSignal {
     pub published_at: u64,
 }
 
+/// `gateway.json` `/$defs/sdk_event_receipt`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct EventReceipt {
+    pub delivered: u64,
+}
+
 /// `gateway.json` `/$defs/extension_reload`.
 /// Other keys are allowed. This type drops them.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -37,6 +48,89 @@ pub struct ExtensionReload {
     pub reload_id: String,
     pub failed: u64,
     pub scopes: Vec<ReloadedScope>,
+}
+
+/// The TUI key bindings of the extensions of one session, in extension order, then declaration
+/// order.
+/// `gateway.json` `/$defs/keybinding_list`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct KeybindingList {
+    pub keybindings: Vec<KeybindingRow>,
+}
+
+/// The result of one run binding. The function returns it, or the gateway reports its failure.
+/// `gateway.json` `/$defs/keybinding_run_result`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct KeybindingResult {
+    pub status: KeybindingResultStatus,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
+}
+
+impl KeybindingResult {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(status: KeybindingResultStatus) -> Self {
+        Self {
+            status,
+            title: None,
+            body: None,
+        }
+    }
+}
+
+/// One TUI key binding that an extension declares: the key after C-x runs a slash command, a
+/// built-in TUI verb or an extension function.
+/// Bounds: a rule in `oneOf`.
+/// `gateway.json` `/$defs/keybinding`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct KeybindingRow {
+    /// One printable ASCII character from ! to ~, the key after C-x.
+    /// Bounds: `pattern` `^[!-~]$`.
+    pub key: String,
+    /// A slash command line. The TUI runs it as if the person typed it and pressed Enter.
+    /// Bounds: `pattern` `^/`, `minLength` 2, `maxLength` 200.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    /// A built-in TUI verb id in kebab case, such as new-session. The verb moves to this key.
+    /// Bounds: `pattern` `^[a-z0-9]+(-[a-z0-9]+)*$`, `maxLength` 64.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub action: Option<String>,
+    /// The key runs a function of the extension in the gateway. Run it with POST
+    /// /v1/sessions/:sid/keybindings/run.
+    /// Bounds: only `true`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub run: Option<bool>,
+    /// The hydra and palette label. Required with command and run.
+    /// Bounds: `minLength` 1, `maxLength` 40.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// The hydra heading. A command or run binding uses Extensions when it gives none.
+    /// Bounds: `minLength` 1, `maxLength` 24.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    /// The name of the extension that declares the binding.
+    /// Bounds: `minLength` 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub extension: Option<String>,
+}
+
+impl KeybindingRow {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(key: String) -> Self {
+        Self {
+            key,
+            command: None,
+            action: None,
+            run: None,
+            label: None,
+            group: None,
+            extension: None,
+        }
+    }
 }
 
 /// `gateway.json` `/$defs/extension_reload/properties/scopes/items`.

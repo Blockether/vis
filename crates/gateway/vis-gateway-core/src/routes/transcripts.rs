@@ -7,7 +7,7 @@ use crate::{
         TranscriptTurn,
     },
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::{collections::VecDeque, fmt::Write as _};
 use vis_codec::wire::{canonical_json_len, canonical_json_str};
@@ -15,8 +15,9 @@ use vis_contract::{
     content::{self, Block},
     nullable::Nullable,
     open::or_default,
+    sessions::ForkPoints,
     steps::{Step, StepRevision},
-    turns::{ForkPoint, ModelRoute, TranscriptTurnStatus},
+    turns::{ForkPoint, ModelRoute, TranscriptTurnStatus, TurnList, TurnSteps},
 };
 
 mod activity;
@@ -338,12 +339,15 @@ pub(super) fn list_turns<'a>(
             let events = &g.services().events;
             return answer(
                 200,
-                json!({"turns":events.queued(&id),"queue_paused":events.queue_paused(&id)}),
+                TurnList {
+                    turns: events.queued(&id),
+                    queue_paused: events.queue_paused(&id).into(),
+                },
             );
         }
         answer(
             200,
-            json!({"turns":g.services().store.session_turns(id).await?}),
+            TurnList::new(g.services().store.session_turns(id).await?),
         )
     })
 }
@@ -425,7 +429,11 @@ fn steps<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
         }
         answer(
             200,
-            json!({"turn_id":turn,"revisions":revisions,"steps":steps}),
+            TurnSteps {
+                turn_id: turn.into(),
+                revisions,
+                steps,
+            },
         )
     })
 }
@@ -488,8 +496,8 @@ pub(super) fn fork_points<'a>(
             .store
             .session_turns(id.to_ascii_lowercase())
             .await?;
-        let points: Vec<_> = turns.into_iter().map(fork_point).collect();
-        answer(200, json!({"turns":points}))
+        let turns = turns.into_iter().map(fork_point).collect();
+        answer(200, ForkPoints { turns })
     })
 }
 
@@ -611,7 +619,10 @@ pub(super) fn fork<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFu
             .await
             .map_err(|_| fail())?
         {
-            ForkOutcome::Created(facts) => answer(200, json!({"session":sessions::soul(g,&facts)})),
+            ForkOutcome::Created(facts) => {
+                let session = sessions::soul(g, &facts);
+                answer(200, Forked { session })
+            }
             ForkOutcome::RuntimeUnavailable => Err(ApiError::new(
                 503,
                 "runtime-unavailable",
@@ -631,16 +642,27 @@ pub(super) fn fork<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFu
     })
 }
 
+/// The new session of a fork.
+#[derive(Serialize)]
+struct Forked {
+    session: sessions::SessionView,
+}
+
+/// The files that a session made.
+#[derive(Serialize)]
+struct Artifacts {
+    artifacts: Vec<Value>,
+}
+
 fn artifacts<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let id = path_id(p, "sid");
         if !valid_uuid(&id) {
             return Err(not_found("session", &id));
         }
-        answer(
-            200,
-            json!({"artifacts":g.services().store.session_artifacts(id.to_ascii_lowercase()).await?}),
-        )
+        let store = &g.services().store;
+        let artifacts = store.session_artifacts(id.to_ascii_lowercase()).await?;
+        answer(200, Artifacts { artifacts })
     })
 }
 

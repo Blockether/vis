@@ -214,7 +214,24 @@ export function deviceRow(fields: Partial<Device> = {}): Device {
 export function gatewayStatus(fields: Partial<GatewayStatus> = {}): GatewayStatus {
   return {
     status: 'running',
+    id: 'gateway',
     protocol: { build: null, min_client: 26, min_gateway: 26, protocol: 26, version: 'dev', dev: true },
+    pid: 1,
+    host: '127.0.0.1',
+    port: 7890,
+    db: null,
+    require_token: false,
+    managed: false,
+    clients: 0,
+    client_leases: 0,
+    sse_clients: 0,
+    client_registrations_total: 0,
+    client_releases_total: 0,
+    client_replacements_total: 0,
+    client_leases_reaped_total: 0,
+    keep_awake: 'inactive',
+    running_turns: 0,
+    speech_models: { models: [], bytes: 0, limit_bytes: 0 },
     ...fields,
   };
 }

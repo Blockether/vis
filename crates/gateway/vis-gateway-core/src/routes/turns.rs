@@ -7,9 +7,9 @@ use crate::{
     turns::{Call, Operation, Query, QueueEdit, Submission},
 };
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::borrow::Cow;
-use vis_contract::foreign;
+use vis_contract::{foreign, sessions::SessionGoals};
 
 pub(super) const ROUTES: super::Area = &[
     (Method::Get, "/v1/sessions/:sid/turns", list),
@@ -39,7 +39,7 @@ async fn session_id(g: &Gateway, p: Params<'_>) -> Result<String, ApiError> {
 fn goals<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let goals = g.services().turns.goals(session_id(g, p).await?).await?;
-        Ok(Response::json(200, &json!({"goals":goals})))
+        answer(200, SessionGoals { goals })
     })
 }
 
@@ -47,7 +47,7 @@ fn control_goal<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<
     Box::pin(async move {
         let (sid, body) = (session_id(g, p).await?, r.body_json().await?);
         let goal = g.services().turns.control_goal(sid, body).await?;
-        Ok(Response::json(200, &goal))
+        answer(200, goal)
     })
 }
 

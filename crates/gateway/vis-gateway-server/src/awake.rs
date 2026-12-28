@@ -3,7 +3,8 @@ use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
-use vis_gateway_core::{AwakeStatus, Gateway};
+use vis_contract::gateway::KeepAwake;
+use vis_gateway_core::Gateway;
 
 fn requested(mode: &str, turns: usize, automation: bool) -> bool {
     match mode {
@@ -48,22 +49,22 @@ struct Awake {
 }
 
 impl Awake {
-    async fn set(&mut self, needed: bool) -> AwakeStatus {
+    async fn set(&mut self, needed: bool) -> KeepAwake {
         use tokio::time::Instant;
         if !needed {
             *self = Self::default();
-            return AwakeStatus::Inactive;
+            return KeepAwake::Inactive;
         }
         #[cfg(target_os = "linux")]
         let active = self.hold.as_mut().is_some_and(platform::Hold::alive);
         #[cfg(not(target_os = "linux"))]
         let active = self.hold.is_some();
         if active {
-            return AwakeStatus::Active;
+            return KeepAwake::Active;
         }
         self.hold = None;
         if self.retry.is_some_and(|at| at > Instant::now()) {
-            return AwakeStatus::Unavailable;
+            return KeepAwake::Unavailable;
         }
         #[cfg(target_os = "linux")]
         let acquire = platform::Hold::acquire();
@@ -72,13 +73,13 @@ impl Awake {
         self.hold = acquire.await;
         if self.hold.is_some() {
             self.retry = None;
-            AwakeStatus::Active
+            KeepAwake::Active
         } else {
             if self.retry.is_none() {
                 glog!("Cannot prevent idle sleep on this host. Retrying in 30 seconds.");
             }
             self.retry = Instant::now().checked_add(std::time::Duration::from_secs(30));
-            AwakeStatus::Unavailable
+            KeepAwake::Unavailable
         }
     }
 }
@@ -297,13 +298,13 @@ mod tests {
     #[tokio::test]
     async fn a_running_automation_holds_one_assertion_and_releases_it() {
         let mut awake = Awake::default();
-        assert_eq!(awake.set(true).await, AwakeStatus::Active);
+        assert_eq!(awake.set(true).await, KeepAwake::Active);
         #[cfg(target_os = "macos")]
         let id = awake.hold.as_ref().unwrap().0;
-        assert_eq!(awake.set(true).await, AwakeStatus::Active);
+        assert_eq!(awake.set(true).await, KeepAwake::Active);
         #[cfg(target_os = "macos")]
         assert_eq!(awake.hold.as_ref().unwrap().0, id);
-        assert_eq!(awake.set(false).await, AwakeStatus::Inactive);
+        assert_eq!(awake.set(false).await, KeepAwake::Inactive);
         assert!(awake.hold.is_none());
     }
 }

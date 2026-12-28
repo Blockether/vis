@@ -85,6 +85,25 @@ crate::vocab::vocabulary! {
     }
 }
 
+/// The answer of GET /v1/sessions/:sid/turns/:tid/attachments/:aid/link. A media element cannot
+/// send the gateway token, so it opens content_url. The route answers 404 attachment-not-found for
+/// an unknown attachment.
+/// `gateway.json` `/$defs/turn_attachment_link`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AttachmentLink {
+    /// The address of GET /v1/sessions/:sid/turns/:tid/attachments/:aid for this attachment,
+    /// relative to the gateway origin. Its expires and ticket query parameters authorize the
+    /// request without a bearer token. The ticket names this session, this turn and this attachment
+    /// only. The route answers Range requests. A wrong ticket gets 401 invalid-ticket, and a ticket
+    /// after expires_at gets 401 ticket-expired.
+    /// Bounds: `pattern`
+    /// `^/v1/sessions/[^/?#]+/turns/[^/?#]+/attachments/[^/?#]+\?expires=[0-9]+&ticket=[A-Za-z0-9_-]+$`.
+    pub content_url: String,
+    /// Epoch milliseconds after which the ticket in content_url is refused. Ask the link route
+    /// again for a new address.
+    pub expires_at: u64,
+}
+
 /// Where a copied Council file came from. The sending client supplies it: a label, never proof of
 /// authorship.
 /// `gateway.json` `/$defs/attachment_origin`.
@@ -698,6 +717,16 @@ impl TurnList {
     }
 }
 
+/// Whole steps of a turn, live or stored, by position. revisions lists every step of the turn.
+/// `gateway.json` `/$defs/turn_steps`.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TurnSteps {
+    /// Bounds: `minLength` 1.
+    pub turn_id: crate::ids::TurnId,
+    pub revisions: Vec<crate::steps::StepRevision>,
+    pub steps: Vec<crate::steps::Step>,
+}
+
 /// The tokens of all model calls of a turn.
 /// `gateway.json` `/$defs/turn_tokens`.
 /// Other keys are allowed. This type drops them.
@@ -778,4 +807,13 @@ impl TurnUtilization {
             prompt_cache: None,
         }
     }
+}
+
+/// `gateway.json` `/$defs/upload`.
+/// Other keys are allowed. This type drops them.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Upload {
+    /// Bounds: `minLength` 1.
+    pub upload_id: String,
+    pub size: i64,
 }

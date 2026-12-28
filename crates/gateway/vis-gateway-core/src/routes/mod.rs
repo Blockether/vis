@@ -42,7 +42,6 @@ pub(crate) mod voice;
 pub(crate) mod web;
 
 use crate::{Handler, Method};
-use serde_json::{Value, json};
 
 type Area = &'static [(Method, &'static str, Handler)];
 
@@ -83,8 +82,3 @@ pub(super) const AREAS: &[Area] = &[
     voice::ROUTES,
     web::ROUTES,
 ];
-
-// stand-in: extension startup facts from the guest host.
-fn extensions() -> Value {
-    json!({"stage": "ready", "packages": [], "loaded": 0, "failed": 0, "failures": []})
-}

@@ -13043,27 +13043,7 @@
               "type": "null"
             },
             {
-              "type": "object",
-              "additionalProperties": false,
-              "properties": {
-                "provider": {
-                  "type": "string",
-                  "minLength": 1
-                },
-                "model": {
-                  "type": "string",
-                  "minLength": 1
-                },
-                "account": {
-                  "type": "string",
-                  "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
-                  "description": "The pinned account. Absent: the router picks the account of the provider."
-                }
-              },
-              "required": [
-                "provider",
-                "model"
-              ]
+              "$ref": "#/$defs/model_pref"
             }
           ]
         },
@@ -14171,164 +14151,108 @@
       "type": "object",
       "properties": {
         "turns_total": {
-          "type": "integer"
+          "type": "integer",
+          "minimum": 0
         },
         "turns_failed": {
-          "type": "integer"
+          "type": "integer",
+          "minimum": 0
         },
         "tokens_input": {
-          "type": "integer"
+          "type": "integer",
+          "minimum": 0
         },
         "tokens_output": {
-          "type": "integer"
+          "type": "integer",
+          "minimum": 0
         },
         "duration_ms_total": {
-          "type": "integer"
+          "type": "integer",
+          "minimum": 0
         },
         "sessions_tracked": {
-          "type": "integer"
+          "type": "integer",
+          "minimum": 0
         },
         "turns_running": {
-          "type": "integer"
+          "type": "integer",
+          "minimum": 0
         },
         "turns_executing": {
-          "type": "integer"
+          "type": "integer",
+          "minimum": 0
         },
         "turns_waiting": {
-          "type": "integer"
+          "type": "integer",
+          "minimum": 0
         },
         "turns_queued": {
-          "type": "integer"
+          "type": "integer",
+          "minimum": 0
         },
         "turn_concurrency_limit": {
-          "type": "integer"
+          "type": "integer",
+          "minimum": 0
         },
         "replay_events_retained": {
-          "type": "integer"
+          "type": "integer",
+          "minimum": 0
         },
         "env_cache_size": {
-          "type": "integer"
+          "type": "integer",
+          "minimum": 0
         },
         "extension_scopes": {
           "type": "integer",
-          "description": "Kept extension scopes: one per session or project that loaded extensions."
+          "description": "Kept extension scopes: one per session or project that loaded extensions.",
+          "minimum": 0
         },
         "extension_workers": {
           "type": "integer",
-          "description": "Live extension workers in the kept scopes. Each lane of a shared process counts as one."
+          "description": "Live extension workers in the kept scopes. Each lane of a shared process counts as one.",
+          "minimum": 0
         },
         "extension_processes": {
           "type": "integer",
-          "description": "Live extension worker processes in the kept scopes. A shared process counts once."
-        },
-        "heap_used_bytes": {
-          "type": "integer"
-        },
-        "process_rss_bytes": {
-          "type": "integer"
-        },
-        "heap_committed_bytes": {
-          "type": "integer"
-        },
-        "heap_max_bytes": {
-          "type": "integer"
-        },
-        "gc_count_total": {
-          "type": "integer"
-        },
-        "gc_time_ms_total": {
-          "type": "integer"
-        },
-        "thread_count": {
-          "type": "integer"
+          "description": "Live extension worker processes in the kept scopes. A shared process counts once.",
+          "minimum": 0
         },
         "gateway_client_leases": {
-          "type": "integer"
+          "type": "integer",
+          "minimum": 0
         },
         "gateway_sse_clients": {
-          "type": "integer"
+          "type": "integer",
+          "minimum": 0
         },
         "gateway_client_registrations_total": {
-          "type": "integer"
+          "type": "integer",
+          "minimum": 0
         },
         "gateway_client_releases_total": {
-          "type": "integer"
+          "type": "integer",
+          "minimum": 0
         },
         "gateway_client_replacements_total": {
-          "type": "integer"
+          "type": "integer",
+          "minimum": 0
         },
         "gateway_client_leases_reaped_total": {
-          "type": "integer"
+          "type": "integer",
+          "minimum": 0
         },
         "gateway_client_dead_reaped_total": {
-          "type": "integer"
-        },
-        "gateway_client_duplicates_reaped_total": {
-          "type": "integer"
+          "type": "integer",
+          "minimum": 0
         },
         "cost_total": {
           "type": "number"
         },
-        "env_memory_pressure": {
-          "type": "boolean"
-        },
         "per_session": {
           "type": "object",
           "additionalProperties": {
-            "type": "object",
-            "properties": {
-              "turns": {
-                "type": "integer"
-              },
-              "tokens_input": {
-                "type": "integer"
-              },
-              "tokens_output": {
-                "type": "integer"
-              },
-              "cost_total": {
-                "type": "number"
-              }
-            },
-            "required": [
-              "turns",
-              "tokens_input",
-              "tokens_output",
-              "cost_total"
-            ],
-            "additionalProperties": false
+            "$ref": "#/$defs/session_metrics"
           }
-        },
-        "auth_refresh": {
-          "type": "object",
-          "properties": {
-            "window_ms": {
-              "type": "integer"
-            },
-            "max_per_window": {
-              "type": "integer"
-            },
-            "refreshes_in_window": {
-              "type": "object",
-              "additionalProperties": {
-                "type": "integer"
-              }
-            },
-            "breaker_open": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              },
-              "uniqueItems": true
-            }
-          },
-          "required": [
-            "window_ms",
-            "max_per_window",
-            "refreshes_in_window",
-            "breaker_open"
-          ],
-          "additionalProperties": false
         }
       },
       "required": [
@@ -14348,13 +14272,6 @@
         "extension_scopes",
         "extension_workers",
         "extension_processes",
-        "heap_used_bytes",
-        "process_rss_bytes",
-        "heap_committed_bytes",
-        "heap_max_bytes",
-        "gc_count_total",
-        "gc_time_ms_total",
-        "thread_count",
         "gateway_client_leases",
         "gateway_sse_clients",
         "gateway_client_registrations_total",
@@ -14362,11 +14279,35 @@
         "gateway_client_replacements_total",
         "gateway_client_leases_reaped_total",
         "gateway_client_dead_reaped_total",
-        "gateway_client_duplicates_reaped_total",
         "cost_total",
-        "env_memory_pressure",
-        "per_session",
-        "auth_refresh"
+        "per_session"
+      ],
+      "additionalProperties": false
+    },
+    "session_metrics": {
+      "type": "object",
+      "properties": {
+        "turns": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "tokens_input": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "tokens_output": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cost_total": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "turns",
+        "tokens_input",
+        "tokens_output",
+        "cost_total"
       ],
       "additionalProperties": false
     },
@@ -16616,9 +16557,14 @@
       "type": "object",
       "properties": {
         "behind": {
-          "type": [
-            "integer",
-            "null"
+          "description": "The side with the older version.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/protocol_side"
+            }
           ]
         },
         "client_min_gateway": {
@@ -16655,12 +16601,22 @@
           "type": "boolean"
         },
         "reason": {
-          "type": "string"
+          "enum": [
+            "ok",
+            "unknown",
+            "client-too-old",
+            "gateway-too-old"
+          ]
         },
         "upgrade": {
-          "type": [
-            "string",
-            "null"
+          "description": "The side to update before the two can talk.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/protocol_side"
+            }
           ]
         }
       },
@@ -16678,6 +16634,12 @@
         "upgrade"
       ]
     },
+    "protocol_side": {
+      "enum": [
+        "client",
+        "gateway"
+      ]
+    },
     "incompatible_protocol": {
       "type": "object",
       "properties": {
@@ -16689,6 +16651,9 @@
             },
             "message": {
               "type": "string"
+            },
+            "is_public": {
+              "const": true
             },
             "title": {
               "type": "string"
@@ -16703,12 +16668,13 @@
           "required": [
             "type",
             "message",
+            "is_public",
             "title",
             "remedy"
           ]
         },
         "protocol": {
-          "$ref": "#/$defs/handshake"
+          "$ref": "#/$defs/protocol_info"
         },
         "compatibility": {
           "$ref": "#/$defs/protocol_compatibility"
@@ -18798,10 +18764,24 @@
       "type": "object",
       "properties": {
         "model": {
-          "$ref": "#/$defs/session_model_pair"
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/model_pref"
+            }
+          ]
         },
         "default": {
-          "$ref": "#/$defs/session_model_pair"
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/model_pref"
+            }
+          ]
         }
       },
       "required": [
@@ -19103,6 +19083,10 @@
               "doc": {
                 "type": "string"
               },
+              "usage": {
+                "type": "string",
+                "description": "The arguments of the command."
+              },
               "saveable": {
                 "type": "boolean",
                 "description": "Clients keep the command in the prompt history."
@@ -19111,13 +19095,15 @@
             "required": [
               "name",
               "doc"
-            ]
+            ],
+            "additionalProperties": false
           }
         }
       },
       "required": [
         "commands"
-      ]
+      ],
+      "additionalProperties": false
     },
     "session_suggestions": {
       "type": "array",
@@ -19784,6 +19770,12 @@
       "required": [
         "version",
         "protocol",
+        "addresses",
+        "compatibility",
+        "owner_turn_wait",
+        "session_create_client_extensions",
+        "session_runtime_selection",
+        "attachment_update_event",
         "features"
       ]
     },
@@ -20304,67 +20296,150 @@
     },
     "gateway_status": {
       "type": "object",
-      "description": "The gateway status map. The engine adds fields.",
+      "description": "The state of the gateway.",
       "properties": {
         "status": {
           "enum": [
+            "ok",
             "running",
             "stopped"
-          ]
+          ],
+          "description": "`ok` only in a health answer."
         },
         "id": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "pid": {
-          "anyOf": [
-            {
-              "type": "integer"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "port": {
-          "anyOf": [
-            {
-              "type": "integer"
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "type": "string"
         },
         "protocol": {
           "$ref": "#/$defs/protocol_info"
         },
-        "keep_awake": {
-          "type": "string",
-          "enum": [
-            "active",
-            "inactive",
-            "unavailable"
+        "pid": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "host": {
+          "type": "string"
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "db": {
+          "type": [
+            "string",
+            "null"
           ]
         },
-        "running_turns": {
-          "type": "integer"
-        },
-        "sse_clients": {
-          "type": "integer"
+        "require_token": {
+          "type": "boolean"
         },
         "managed": {
           "type": "boolean"
+        },
+        "clients": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "client_leases": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "sse_clients": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "client_registrations_total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "client_releases_total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "client_replacements_total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "client_leases_reaped_total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "keep_awake": {
+          "$ref": "#/$defs/keep_awake"
+        },
+        "running_turns": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "speech_models": {
+          "$ref": "#/$defs/speech_models"
+        },
+        "machine_name": {
+          "type": "string"
+        },
+        "secret_match": {
+          "type": "boolean",
+          "description": "Only in a health answer: the token of the request is the token of the gateway."
         }
       },
       "required": [
-        "protocol"
+        "status",
+        "id",
+        "protocol",
+        "pid",
+        "host",
+        "port",
+        "db",
+        "require_token",
+        "managed",
+        "clients",
+        "client_leases",
+        "sse_clients",
+        "client_registrations_total",
+        "client_releases_total",
+        "client_replacements_total",
+        "client_leases_reaped_total",
+        "keep_awake",
+        "running_turns",
+        "speech_models"
+      ]
+    },
+    "keep_awake": {
+      "enum": [
+        "active",
+        "inactive",
+        "unavailable"
+      ],
+      "description": "Whether the gateway keeps its machine awake."
+    },
+    "speech_models": {
+      "type": "object",
+      "description": "The speech models in memory.",
+      "additionalProperties": false,
+      "properties": {
+        "models": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "limit_bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The memory that the models can use."
+        }
+      },
+      "required": [
+        "models",
+        "bytes",
+        "limit_bytes"
       ]
     },
     "gateway_stop": {
@@ -20412,21 +20487,6 @@
         },
         "status": {
           "$ref": "#/$defs/gateway_status"
-        },
-        "extensions": {
-          "type": "object",
-          "properties": {
-            "packages": {
-              "type": "array"
-            },
-            "stage": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "packages",
-            "stage"
-          ]
         }
       },
       "required": [
@@ -20445,7 +20505,8 @@
         }
       },
       "required": [
-        "released"
+        "released",
+        "status"
       ]
     },
     "machine_order": {
@@ -23165,7 +23226,8 @@
               }
             },
             "required": [
-              "name"
+              "name",
+              "description"
             ],
             "additionalProperties": false
           }
@@ -23174,6 +23236,7 @@
       "required": [
         "name",
         "is_connected",
+        "needs_auth",
         "tools"
       ],
       "additionalProperties": false
@@ -25033,35 +25096,28 @@
       ],
       "description": "The protocol numbers and build of the gateway."
     },
-    "session_model_pair": {
-      "description": "A provider and model pair, or null when the session follows the router default.",
-      "anyOf": [
-        {
-          "type": "null"
+    "model_pref": {
+      "type": "object",
+      "description": "A provider and model pair of a session.",
+      "additionalProperties": false,
+      "properties": {
+        "provider": {
+          "type": "string",
+          "minLength": 1
         },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "provider": {
-              "type": "string",
-              "minLength": 1
-            },
-            "model": {
-              "type": "string",
-              "minLength": 1
-            },
-            "account": {
-              "type": "string",
-              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
-              "description": "In `model`, the pinned account; absent, the router picks it. In `default`, the account the session stays on; absent, the primary account."
-            }
-          },
-          "required": [
-            "provider",
-            "model"
-          ]
+        "model": {
+          "type": "string",
+          "minLength": 1
+        },
+        "account": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "description": "The account of the provider. In a pin, absent: the router picks it. In a default, absent: the primary account."
         }
+      },
+      "required": [
+        "provider",
+        "model"
       ]
     },
     "voice_live_limits": {

@@ -10,6 +10,7 @@ use vis_contract::{
     },
     content::Block,
     council::{CouncilEntry, CouncilOrigin, CouncilThread},
+    sessions::SessionGoal,
     usage::StoredHealth,
 };
 
@@ -82,7 +83,7 @@ pub trait SessionStore {
         ended: Option<&Value>,
     ) -> Result<bool>;
     /// The latest goals of the session, oldest first. The last one is the present goal.
-    fn session_goals(&self, id: &str) -> Result<Vec<Value>>;
+    fn session_goals(&self, id: &str) -> Result<Vec<SessionGoal>>;
     /// Replace the previous writer after taking exclusive session ownership.
     fn session_claim_checkpoint(
         &self,

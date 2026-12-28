@@ -456,14 +456,16 @@ fn protocol_verdict_reports_both_versions_and_release_order() {
         },
         Readiness::Ready,
     );
-    for key in ["protocol", "min_client", "min_gateway"] {
-        assert_eq!(gateway.protocol()[key], 26, "{key}");
-    }
+    let protocol = gateway.protocol();
+    assert_eq!(
+        [protocol.protocol, protocol.min_client, protocol.min_gateway],
+        [26; 3]
+    );
     for (protocol, minimum, reason, upgrade, status) in [
-        ("", "26", "unknown", "client", 426),
-        ("25", "99", "client-too-old", "client", 426),
-        ("27", "", "gateway-too-old", "gateway", 426),
-        ("26", " 26 ", "ok", "", 200),
+        ("", "26", "unknown", Some("client"), 426),
+        ("25", "99", "client-too-old", Some("client"), 426),
+        ("27", "", "gateway-too-old", Some("gateway"), 426),
+        ("26", " 26 ", "ok", None, 200),
     ] {
         let mut request = Request::new("GET", "/v1/admin/status");
         for (k, v) in [
@@ -475,9 +477,9 @@ fn protocol_verdict_reports_both_versions_and_release_order() {
             request.headers.insert(k, v);
         }
         let verdict = gateway.verdict(&request);
-        assert_eq!(verdict.reason, reason);
-        assert_eq!(verdict.upgrade.unwrap_or_default(), upgrade);
-        assert_eq!(verdict.behind, Some("client"));
+        assert_eq!(json!(verdict.reason), reason);
+        assert_eq!(json!(verdict.upgrade), json!(upgrade));
+        assert_eq!(json!(verdict.behind), "client");
         let response = ready(gateway.handle(request));
         assert_eq!(response.status, status);
         if status == 426 {
@@ -529,10 +531,6 @@ fn readiness_precedes_router_but_allows_lifecycle() {
     assert_eq!(
         ready(gateway.handle(Request::new("GET", "/readyz"))).status,
         200
-    );
-    assert_eq!(
-        data(&ready(gateway.handle(call("GET", "/v1/admin/status"))))["extensions"]["stage"],
-        "ready"
     );
 }
 

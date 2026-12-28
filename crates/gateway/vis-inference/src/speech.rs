@@ -1,13 +1,15 @@
 use crate::resident::{Limits, ModelIdle, expired};
 use crate::{AsrResult, assets::Assets};
-use serde_json::{Value, json};
 use std::{
     fs,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::Instant,
 };
-use vis_contract::voice::{SpeechJobSpeechSpans, SpeechSegment, SpeechVoice};
+use vis_contract::{
+    gateway::LoadedModels,
+    voice::{SpeechJobSpeechSpans, SpeechSegment, SpeechVoice},
+};
 use vis_gateway_core::ports::{Audio, SpeechWork};
 
 /// The words of a recording, as a job answers them.
@@ -170,21 +172,21 @@ impl Worker {
     }
 
     /// The `speech_models` value of `/healthz`.
-    pub(crate) fn report(&self) -> Value {
+    pub(crate) fn report(&self) -> LoadedModels {
         let limits = self.limits();
         let (models, bytes) = if self.zonos.try_lock().is_ok_and(|slot| slot.is_some()) {
             (
-                vec![crate::zonos::ASSET],
+                vec![crate::zonos::ASSET.to_owned()],
                 model_bytes(&self.assets.dir(self.assets.entry(crate::zonos::ASSET))),
             )
         } else {
             (Vec::new(), 0)
         };
-        json!({
-            "models": models,
-            "bytes": bytes,
-            "limit_bytes": limits.memory.unwrap_or(0),
-        })
+        LoadedModels {
+            models,
+            bytes,
+            limit_bytes: limits.memory.unwrap_or(0),
+        }
     }
 
     pub(crate) fn synthesize(
@@ -430,6 +432,7 @@ pub(crate) fn wav_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn text_only_recognition_has_no_synthetic_segments_or_speech_spans() {

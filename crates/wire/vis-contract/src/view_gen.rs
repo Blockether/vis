@@ -344,6 +344,13 @@ impl InputAnswer {
     }
 }
 
+/// `gateway.json` `/$defs/sdk_input_created`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct InputCreated {
+    /// Bounds: `minLength` 1.
+    pub request_id: String,
+}
+
 /// The session that asks. A form from a subagent session also names its parent: the leader session,
 /// which shows the form.
 /// `view.json` `/$defs/input_origin`.

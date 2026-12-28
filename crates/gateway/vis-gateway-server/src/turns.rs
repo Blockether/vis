@@ -11,7 +11,7 @@ use vis_contract::{
     foreign,
     nullable::Nullable,
     provider::Pricing,
-    sessions::SessionRole,
+    sessions::{SessionGoal, SessionRole},
     steps::{IterationAttachment, StepRevision, StepUserInput},
     turns::{RequestFile, TurnCost, TurnEditAction, TurnList, TurnSettledStatus as Settled},
     usage::{HealthRoot, StoredHealth},
@@ -1659,11 +1659,11 @@ impl Turns for NativeTurns {
             .is_some_and(|run| run.inspection.restricted())
     }
 
-    fn control_goal(&self, sid: String, body: Value) -> ApiFuture<'_, Value> {
+    fn control_goal(&self, sid: String, body: Value) -> ApiFuture<'_, Option<SessionGoal>> {
         Box::pin(goals::control(self, sid, body))
     }
 
-    fn goals(&self, sid: String) -> ApiFuture<'_, Vec<Value>> {
+    fn goals(&self, sid: String) -> ApiFuture<'_, Vec<SessionGoal>> {
         Box::pin(async move { Ok(self.0.store.session_goals(sid).await?) })
     }
 

@@ -124,7 +124,7 @@ import type {
   SessionGoal,
   SessionGoals,
   SessionModel,
-  SessionModelPair,
+  ModelPref,
   SessionModelUpdatedPayload,
   SessionRead,
   SessionSearch as WireSessionSearch,
@@ -4089,8 +4089,8 @@ export class GatewayClient {
    * fills this before a session is ever opened; the cached list is the fallback
    * for a seed evicted from the snapshot store.
    */
-  cachedSessionModel(sid: string): SessionModelPair {
-    const seeded = readSnapshot<NonNullable<SessionModelPair>>(this.snapshotKey('model', sid));
+  cachedSessionModel(sid: string): ModelPref | null {
+    const seeded = readSnapshot<ModelPref>(this.snapshotKey('model', sid));
     if (seeded) return seeded;
     return this.cachedSessions()?.find((row) => row.id === sid)?.model_pref ?? null;
   }
@@ -4105,7 +4105,7 @@ export class GatewayClient {
       if (!row?.id) continue;
       const key = this.snapshotKey('model', row.id);
       const pref = row.model_pref ?? null;
-      if (pref || readSnapshot<NonNullable<SessionModelPair>>(key)) writeSnapshot(key, pref);
+      if (pref || readSnapshot<ModelPref>(key)) writeSnapshot(key, pref);
     }
   }
 
@@ -4127,14 +4127,14 @@ export class GatewayClient {
     }), signal);
   }
 
-  noteSessionDefaultModel(sid: string, pref: SessionModelPair): SessionModelPair {
+  noteSessionDefaultModel(sid: string, pref: ModelPref | null): ModelPref | null {
     const key = this.snapshotKey('model-default', sid);
     const fallback = pref?.model ? pref : null;
-    if (fallback || readSnapshot<NonNullable<SessionModelPair>>(key)) writeSnapshot(key, fallback);
+    if (fallback || readSnapshot<ModelPref>(key)) writeSnapshot(key, fallback);
     return fallback ?? this.cachedDefaultModel();
   }
 
-  async sessionModel(sid: string, signal?: AbortSignal): Promise<SessionModelPair> {
+  async sessionModel(sid: string, signal?: AbortSignal): Promise<ModelPref | null> {
     return (await this.readSessionModel(sid, signal))?.model ?? null;
   }
 
@@ -4151,7 +4151,7 @@ export class GatewayClient {
    * cleared pref as empty strings), so store `null` — the chip then falls back
    * to the gateway default instead of rendering an empty pin.
    */
-  noteSessionModel(sid: string, pref: SessionModelUpdatedPayload | null): SessionModelPair {
+  noteSessionModel(sid: string, pref: SessionModelUpdatedPayload | null): ModelPref | null {
     const provider = pref?.provider?.trim();
     const model = pref?.model?.trim();
     const account = pref?.account?.trim();
@@ -4161,8 +4161,8 @@ export class GatewayClient {
   }
 
   // A new session may have a project route. Never flash the gateway route while it loads.
-  cachedDefaultModel(sid?: string): SessionModelPair {
-    return readSnapshot<NonNullable<SessionModelPair>>(this.snapshotKey('model-default', sid));
+  cachedDefaultModel(sid?: string): ModelPref | null {
+    return readSnapshot<ModelPref>(this.snapshotKey('model-default', sid));
   }
 
   /**
@@ -4179,7 +4179,7 @@ export class GatewayClient {
    * provider on a cold daemon — seconds. Hence the snapshot: the chip names the
    * model at once and this answer only ever corrects it.
    */
-  async defaultModel(signal?: AbortSignal, sid?: string): Promise<SessionModelPair> {
+  async defaultModel(signal?: AbortSignal, sid?: string): Promise<ModelPref | null> {
     // A guest gets no model settings, so these reads have nothing to ask.
     if (this.isMember) return null;
     if (sid) {
@@ -4205,8 +4205,8 @@ export class GatewayClient {
     provider: string,
     model: string,
     account?: string,
-  ): Promise<SessionModelPair> {
-    const response = await this.request<{ model?: NonNullable<SessionModelPair> }>(
+  ): Promise<ModelPref | null> {
+    const response = await this.request<{ model?: ModelPref }>(
       'PATCH',
       `/v1/sessions/${encodeURIComponent(sid)}/model`,
       account ? { provider, model, account } : { provider, model },

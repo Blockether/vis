@@ -319,7 +319,7 @@ async fn call(
     };
     request
         .headers
-        .insert("x-vis-protocol", g.protocol()["protocol"].to_string());
+        .insert("x-vis-protocol", g.protocol().protocol.to_string());
     if let Some(session) = caller {
         request = request.with_agent_session(session);
     }
@@ -435,7 +435,7 @@ fn socket_headers_do_not_set_audit_provenance() {
             .into_bytes(),
         );
         req.headers
-            .insert("x-vis-protocol", g.protocol()["protocol"].to_string());
+            .insert("x-vis-protocol", g.protocol().protocol.to_string());
         req.headers.insert("x-vis-caller", "agent");
         req.headers.insert("x-vis-caller-session", session);
         let reply = vis_gateway_core::testing::ready(g.handle(req));
@@ -525,7 +525,7 @@ fn as_caller(
         Request::new(method, &path).with_body(serde_json::to_vec(&payload).expect("a body"));
     request
         .headers
-        .insert("x-vis-protocol", g.protocol()["protocol"].to_string());
+        .insert("x-vis-protocol", g.protocol().protocol.to_string());
     vis_gateway_core::testing::ready(g.handle(request.with_agent_session(caller)))
 }
 

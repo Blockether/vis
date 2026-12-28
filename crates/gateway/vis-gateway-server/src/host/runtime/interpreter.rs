@@ -779,6 +779,7 @@ fn abi(package: &Package) -> Option<String> {
 mod tests {
     use super::*;
     use serde_json::json;
+    use vis_contract::runtime::RuntimeDescriptor;
 
     const TOY: Kind<'static> = Kind::External {
         id: "Toy",
@@ -909,8 +910,8 @@ mod tests {
         host.resources_error = None;
         let rows = host.runtimes().await;
         assert!(!json!(rows).to_string().contains(home.to_str().unwrap()));
-        let available = |rows: &[Value], id: &str| {
-            rows.iter().find(|row| row["id"] == id).unwrap()["available"] == true
+        let available = |rows: &[RuntimeDescriptor], id: &str| {
+            rows.iter().find(|row| row.id == id).unwrap().available
         };
         assert!(available(&rows, PORTABLE));
         assert!(!available(&rows, SYSTEM));
@@ -928,12 +929,7 @@ mod tests {
         assert!(bound.interpreter().is_some());
         assert!(available(&host.runtimes().await, SYSTEM));
         host.resources = None;
-        assert!(
-            host.runtimes()
-                .await
-                .iter()
-                .all(|row| row["available"] == false)
-        );
+        assert!(host.runtimes().await.iter().all(|row| !row.available));
         drop(host);
         worker.join().unwrap();
         let mut upgraded = probe;

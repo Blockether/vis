@@ -130,7 +130,7 @@ fn stored_result<'de, D: Deserializer<'de>>(row: D) -> Result<Option<ViewEnding>
     Ok(result.map(|ending| ending.unwrap_or_else(|_| ViewEnding::Text("closed".into()))))
 }
 
-#[derive(Clone, Debug, serde::Serialize)]
+#[derive(Clone, Debug)]
 pub struct AppLauncher {
     pub extension: String,
     pub key: String,

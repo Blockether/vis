@@ -25,8 +25,10 @@ use vis_contract::{
     context::{MoreShells, Shell},
     event::Payload,
     foreign,
+    gateway::GatewayMetrics,
     open::or_default,
     provider::AuthStatus,
+    runtime::RuntimeDescriptor,
     sessions::{ModelPref, SessionRole},
     settings::{SettingScope, SettingsExtension},
     task::{
@@ -200,7 +202,7 @@ pub trait Routing: Send + Sync {
                 "unknown-provider",
                 "Select a provider configured on this gateway.",
             )
-            .extra("provider_id", json!(pin.provider)))
+            .extra("provider_id", pin.provider))
         })
     }
 
@@ -227,8 +229,11 @@ pub struct BlockActivity {
 /// Running work, cursors and event delivery use one event hub.
 pub trait Events: Send + Sync {
     fn hub(&self) -> &vis_events::Hub;
-    fn metrics(&self) -> serde_json::Map<String, Value> {
-        serde_json::Map::new()
+    fn metrics(&self) -> GatewayMetrics {
+        GatewayMetrics {
+            turn_concurrency_limit: crate::turns::DEFAULT_CONCURRENCY_LIMIT.into(),
+            ..GatewayMetrics::default()
+        }
     }
     fn sources(&self) -> Option<Arc<dyn Sources>> {
         None
@@ -455,7 +460,7 @@ pub trait SessionHost: Send + Sync {
         })
     }
 
-    fn runtimes(&self) -> ApiFuture<'_, Vec<Value>> {
+    fn runtimes(&self) -> ApiFuture<'_, Vec<RuntimeDescriptor>> {
         Box::pin(async { Ok(Vec::new()) })
     }
 
@@ -555,13 +560,23 @@ pub trait SessionHost: Send + Sync {
     }
 
     /// Live session resources for `/metrics`, such as extension workers.
-    fn gauges(&self) -> Vec<(&'static str, usize)> {
-        Vec::new()
+    fn extension_counts(&self) -> ExtensionCounts {
+        ExtensionCounts::default()
     }
 
     fn release_leases(&self, _ids: Vec<String>) -> BoxFuture<'_, ()> {
         Box::pin(async {})
     }
+}
+
+/// What the host keeps for its extensions and sessions.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ExtensionCounts {
+    /// Guests without a turn that stay for the next one.
+    pub kept_guests: usize,
+    pub scopes: usize,
+    pub workers: usize,
+    pub processes: usize,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1338,11 +1353,6 @@ pub trait PromptAuditStore: Send + Sync {
 
 /// Installed site files are supplied by the host. A missing file falls through.
 pub trait SiteHost: Send + Sync {
-    /// A snapshot of an already authorized proxy listener. Never opens a connection.
-    fn proxy(&self) -> ApiFuture<'_, Option<Value>> {
-        Box::pin(async { Ok(None) })
-    }
-
     fn doc(&self, _relative: String) -> ApiFuture<'_, Option<Vec<u8>>> {
         Box::pin(async { Ok(None) })
     }

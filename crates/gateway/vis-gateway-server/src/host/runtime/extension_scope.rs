@@ -8,7 +8,9 @@ use crate::host::extensions::{
 use std::collections::BTreeSet;
 use tokio::sync::Notify;
 use vis_codec::future::BoxFuture;
-use vis_contract::{context::Extensions, extensions::ReloadedScope, view::SessionSurface};
+use vis_contract::{
+    context::Extensions, extensions::ReloadedScope, sessions::SlashCommand, view::SessionSurface,
+};
 use vis_gateway_core::{
     services::ApiFuture,
     store::SettingOwner,
@@ -561,7 +563,7 @@ impl Installed {
     pub(in crate::host) async fn command_rows(
         &self,
         facts: &SessionFacts,
-    ) -> Result<Vec<Value>, ApiError> {
+    ) -> Result<Vec<SlashCommand>, ApiError> {
         Ok(self
             .command_scope(facts)
             .await?

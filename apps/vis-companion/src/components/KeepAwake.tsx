@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { GatewayClient } from '../lib/gateway';
-import type { GatewayStatus } from '../lib/wire.generated';
+import type { KeepAwake as KeepAwakeState } from '../lib/wire.generated';
 import { HelpIcon, KeepAwakeIcon } from './icons';
 import { ButtonBase } from './ui/button';
 import { Popover, PopoverContent } from './ui/popover';
@@ -14,12 +14,12 @@ const states = { active: 'Active', inactive: 'Inactive', unavailable: 'Unavailab
 const label = 'Keep computer awake';
 
 /** The last state per gateway. A new screen mounts a new control; it shows this until it reads again. */
-const lastStatus = new Map<string, GatewayStatus['keep_awake']>();
+const lastStatus = new Map<string, KeepAwakeState>();
 
 export function KeepAwake({ client, compact }: { client: GatewayClient; compact?: boolean }) {
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState<string>();
-  const [status, setStatus] = useState<GatewayStatus['keep_awake']>(() => lastStatus.get(client.base));
+  const [status, setStatus] = useState(() => lastStatus.get(client.base));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [about, setAbout] = useState<string>();
@@ -52,13 +52,7 @@ export function KeepAwake({ client, compact }: { client: GatewayClient; compact?
       if (document.hidden) return schedule();
       void client.status(signal).catch(() => null).then((result) => {
         if (signal.aborted) return;
-        if (result && !result.keep_awake) {
-          setOpen(false);
-          lastStatus.delete(client.base);
-          setStatus(undefined);
-          return;
-        }
-        if (result?.keep_awake) lastStatus.set(client.base, result.keep_awake);
+        if (result) lastStatus.set(client.base, result.keep_awake);
         setStatus(result?.keep_awake);
         schedule();
       });

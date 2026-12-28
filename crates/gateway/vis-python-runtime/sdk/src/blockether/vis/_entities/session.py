@@ -14,9 +14,9 @@ from blockether.vis._entities._data import field
 from blockether.vis._ops import Entity, Maker, operation
 from blockether.vis._wire import _LazyModule
 from blockether.vis.types import (
-    AgentsModelPair,
     Event,
     JSONValue,
+    ModelPref,
     QueuePausedMarker,
     Response,
     RuntimeDescriptor,
@@ -149,9 +149,7 @@ class Session(Entity):
     server_time_ms: int | None = field(
         "server_time_ms", "The session server time ms.", None
     )
-    model_pref: None | AgentsModelPair = field(
-        "model_pref", "The session model pref.", None
-    )
+    model_pref: None | ModelPref = field("model_pref", "The session model pref.", None)
     root: str | None = field("root", "The session root directory.", None)
     modified_at: int | None = field("modified_at", "The session modified at.", None)
     running_request: str | None = field(

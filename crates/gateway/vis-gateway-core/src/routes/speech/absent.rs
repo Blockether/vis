@@ -1,6 +1,6 @@
 use super::{
     Request, Response, SpeechDirection, SpeechEngine, SpeechModelState, SpeechModelStatus,
-    SpeechVoices, answer, json, keyword, model_of, name, noun, public_engine,
+    SpeechVoices, answer, keyword, model_of, name, noun, public_engine,
 };
 use crate::ApiError;
 use std::collections::BTreeMap;
@@ -34,13 +34,11 @@ pub(super) fn engine(req: &Request, dir: SpeechDirection) -> Result<SpeechEngine
             )
             .extra(
                 "engines",
-                json!(
-                    entries
-                        .iter()
-                        .map(descriptor)
-                        .map(|row| public_engine(&row))
-                        .collect::<Vec<_>>()
-                ),
+                entries
+                    .iter()
+                    .map(descriptor)
+                    .map(|row| public_engine(&row))
+                    .collect::<Vec<_>>(),
             )
         })
 }

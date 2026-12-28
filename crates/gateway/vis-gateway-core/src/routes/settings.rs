@@ -98,7 +98,7 @@ fn setting_error(
     id: Option<&str>,
 ) -> ApiError {
     ApiError::new(status, kind, message)
-        .extra("id", json!(id))
+        .extra("id", id)
         .extra("field_errors", Value::Null)
 }
 fn failure(status: u16, message: impl Into<String>, id: Option<&str>) -> ApiError {
@@ -986,11 +986,11 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
         let r = Resolved::read(g, request_target(g, req, &Value::Null).await?).await?;
         answer(
             200,
-            json!(r.catalog(
+            r.catalog(
                 req.query_raw("channel").as_deref(),
                 context.as_ref(),
                 &BTreeMap::new(),
-            )),
+            ),
         )
     })
 }
@@ -1425,7 +1425,7 @@ fn set<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Res
         let id = edit.id.as_str();
         let mut row = after.get(id, None).ok_or_else(|| unknown(id))?;
         row.change_error = errors.remove(id);
-        answer(200, json!(row))
+        answer(200, row)
     })
 }
 
@@ -1469,7 +1469,7 @@ fn batch<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, R
         let channel = form.channel.or_else(|| req.query_raw("channel"));
         answer(
             200,
-            json!(after.catalog(channel.as_deref(), context.as_ref(), &errors)),
+            after.catalog(channel.as_deref(), context.as_ref(), &errors),
         )
     })
 }

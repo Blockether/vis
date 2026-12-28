@@ -491,8 +491,11 @@ fn upgrades_generation_54_cancelled_goals_to_cleared() {
     SqliteStore::open(&temp.0).unwrap().close();
     let db = Connection::open(temp.0.join("store.db")).unwrap();
     let objective = r#"Send {"status":"cancelled"}"#;
-    let goal = serde_json::json!({"objective":objective,"revision":4,"status":"cancelled","history":[
-        {"status":"paused","reason":"turn_cancelled"},{"status":"cancelled","reason":"cancel_command"}]});
+    let goal = serde_json::json!({"id":"goal","objective":objective,"revision":4,"status":"cancelled",
+        "iteration_budget":null,"iterations_used":1,"tokens_used":2,"time_used_ms":3,"version":1,
+        "created_at":1,"updated_at":2,"history":[
+            {"status":"paused","reason":"turn_cancelled","changed_at":1,"actor":"gateway"},
+            {"status":"cancelled","reason":"cancel_command","changed_at":2,"actor":"user"}]});
     db.execute(
         "INSERT INTO session_soul(id,owner_id,created_at,claimed_at,goal) VALUES('one','local',1,1,?1)",
         [goal.to_string()],
@@ -508,10 +511,8 @@ fn upgrades_generation_54_cancelled_goals_to_cleared() {
     assert_eq!(goal["objective"], objective);
     assert_eq!(goal["status"], "cleared");
     assert_eq!(goal["history"][0]["reason"], "turn_cancelled");
-    assert_eq!(
-        goal["history"][1],
-        serde_json::json!({"status":"cleared","reason":"clear_command"})
-    );
+    assert_eq!(goal["history"][1]["status"], "cleared");
+    assert_eq!(goal["history"][1]["reason"], "clear_command");
     // The next goal moves this one to the history, once.
     let old = goal.clone();
     goal["objective"] = "Next".into();
@@ -520,7 +521,10 @@ fn upgrades_generation_54_cancelled_goals_to_cleared() {
         let next = store.session_compare_goal("one", 4, &goal, Some(&old));
         assert_eq!(next.unwrap(), saved);
     }
-    assert_eq!(store.session_goals("one").unwrap(), [old, goal]);
+    assert_eq!(
+        serde_json::json!(store.session_goals("one").unwrap()),
+        serde_json::json!([old, goal])
+    );
     assert!(store.session_goals("none").unwrap().is_empty());
     store.close();
 }

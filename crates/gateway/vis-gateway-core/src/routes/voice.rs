@@ -12,7 +12,10 @@ use crate::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use vis_contract::{routes::match_path, voice::DictationStart};
+use vis_contract::{
+    routes::match_path,
+    voice::{DictationStart, VoiceLiveClosed},
+};
 
 pub(crate) const MEDIA_PATH: &str = "/v1/sessions/:sid/voice/live/:vid/media";
 const MEDIA_PROTOCOL: &str = "vis-voice.v1";
@@ -249,10 +252,10 @@ fn session<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a,
             if !host.close(sid, id).await? {
                 return Err(missing());
             }
-            return Ok(Response::json(200, &json!({"closed": true})));
+            return answer(200, VoiceLiveClosed { closed: true });
         }
         let snapshot = host.snapshot(sid, id).await?.ok_or_else(missing)?;
-        Ok(Response::json(200, &json!(snapshot)))
+        Ok(Response::json(200, &snapshot))
     })
 }
 

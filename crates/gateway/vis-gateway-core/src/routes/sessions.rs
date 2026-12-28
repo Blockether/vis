@@ -6,8 +6,8 @@ mod view;
 mod working_tree;
 
 pub(crate) use usage::session_usage;
-pub(super) use view::soul;
-use view::{SessionView, open_session};
+use view::open_session;
+pub(super) use view::{SessionView, soul};
 
 use super::{common::*, extensions, models, projects, spaces, transcripts, views};
 use crate::{
@@ -22,6 +22,7 @@ use vis_contract::{
     nullable::Nullable,
     open::or_default,
     projects::ProjectOverview,
+    runtime::RuntimeList,
     sessions::{
         AttachCursor, SessionArchive, SessionBlock, SessionOrder, SessionRead, SessionRole,
         ShelfRest,
@@ -140,8 +141,10 @@ fn prewarm(g: &Gateway, s: &SessionFacts) {
 
 fn runtimes<'a>(g: &'a Gateway, request: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let payload = json!({"runtimes": g.services().sessions.runtimes().await?});
-        let mut response = validated(request, &payload, &payload);
+        let payload = RuntimeList {
+            runtimes: g.services().sessions.runtimes().await?,
+        };
+        let mut response = validated(request, &payload, &payload)?;
         response
             .headers
             .insert("cache-control", "private, max-age=1, must-revalidate");
@@ -786,7 +789,7 @@ fn rows(g: &Gateway, facts: &[&SessionFacts], marks: &BTreeMap<String, i64>) -> 
 }
 
 /// One page of the session list.
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 struct SessionPage {
     sessions: Vec<SessionView>,
     awaiting: Vec<SessionView>,
@@ -807,6 +810,18 @@ struct SessionPage {
     spaces: Option<Vec<Space>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     space_page: Option<spaces::Page>,
+}
+
+/// The sessions that match a search, best page first.
+#[derive(Serialize)]
+struct FoundSessions {
+    query: String,
+    sessions: Vec<SessionView>,
+    total: usize,
+    limit: usize,
+    next_cursor: Option<String>,
+    has_more: bool,
+    order: SessionOrder,
 }
 
 impl SessionPage {
@@ -1100,8 +1115,7 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
             .chain(&unshelved)
             .copied();
         seed_first_sight(g, reader, visible, &marks).await;
-        let payload = json!(page);
-        Ok(validated(req, &payload, &json!(page.without_times())))
+        validated(req, &page, &page.clone().without_times())
     })
 }
 
@@ -1281,8 +1295,15 @@ fn search<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
         seed_first_sight(g, "local", candidates, &marks).await;
         answer(
             200,
-            json!({"query":query,"sessions":listed,
-            "total":total,"limit":limit,"next_cursor":next,"has_more":more,"order":order}),
+            FoundSessions {
+                query,
+                sessions: listed,
+                total,
+                limit,
+                next_cursor: next,
+                has_more: more,
+                order,
+            },
         )
     })
 }

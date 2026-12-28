@@ -2,8 +2,8 @@
 
 use super::fault;
 use crate::ApiError;
-use serde_json::{Value, json};
-use vis_contract::mcp::{McpAuthFlow, McpCallbackMode, McpTokenStatus};
+use serde::Serialize;
+use vis_contract::mcp::{McpAuthCancelled, McpAuthFlow, McpCallbackMode, McpTokenStatus};
 
 pub enum Action {
     Poll,
@@ -30,19 +30,11 @@ pub fn not_found() -> ApiError {
 }
 
 /// The answer of a flow action.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
 pub enum Answer {
     Flow(McpAuthFlow),
-    Cancelled { flow_id: String },
-}
-
-impl Answer {
-    pub fn wire(&self) -> Value {
-        match self {
-            Self::Flow(flow) => json!(flow),
-            Self::Cancelled { flow_id } => json!({"flow_id":flow_id,"is_cancelled":true}),
-        }
-    }
+    Cancelled(McpAuthCancelled),
 }
 
 pub fn signed_out(name: &str) -> McpTokenStatus {

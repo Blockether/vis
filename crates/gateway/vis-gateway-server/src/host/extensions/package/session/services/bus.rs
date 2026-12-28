@@ -8,7 +8,7 @@ use crate::{
     },
 };
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::sync::{
     Arc, Mutex, PoisonError, Weak,
     atomic::{AtomicBool, Ordering},
@@ -92,7 +92,8 @@ impl Binding {
     async fn upload(&self, gateway: &Gateway, payload: Value) -> Result<Value, ApiError> {
         let sid = self.session()?;
         let upload = shaped::<Upload>(payload).ok_or_else(invalid)?.request()?;
-        gateway.stage_session_upload(sid, &upload).await
+        let saved = gateway.stage_session_upload(sid, &upload).await?;
+        Ok(json!(saved))
     }
 
     async fn signal(
@@ -109,7 +110,8 @@ impl Binding {
             call: request.call.as_ref().map(|id| id.0.as_str()),
             closed: Some(request.closed.clone()),
         };
-        gateway.extension_signal(owner, publish, payload).await
+        let reply = gateway.extension_signal(owner, publish, payload).await?;
+        Ok(json!(reply))
     }
 
     /// Run a gateway request of the SDK, if a worker can send it.
@@ -157,7 +159,7 @@ impl Binding {
         }
         let upload = call.into_upload(sid)?;
         let row = gateway.stage_session_upload(sid, &upload).await?;
-        Ok((201, row))
+        Ok((201, json!(row)))
     }
 }
 

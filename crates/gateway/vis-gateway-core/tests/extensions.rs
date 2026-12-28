@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 use std::sync::{Arc, atomic::Ordering};
-use vis_contract::agents::Agent;
+use vis_contract::{agents::Agent, extensions::KeybindingResult, sessions::SlashCommand};
 use vis_gateway_core::{
     Body, Config, Gateway, Ports, Request,
     extensions::{Channel, Host, Keybinding, Reload, ReloadTarget, client},
@@ -63,21 +63,26 @@ impl Store for Sessions {
 
 struct Extensions;
 impl Host for Extensions {
-    fn commands<'a>(&'a self, facts: &'a SessionFacts, _: Channel) -> ApiFuture<'a, Vec<Value>> {
+    fn commands<'a>(
+        &'a self,
+        facts: &'a SessionFacts,
+        _: Channel,
+    ) -> ApiFuture<'a, Vec<SlashCommand>> {
         Box::pin(async move {
             assert_eq!(facts.session.runtime_id, "future-runtime");
-            Ok(vec![json!({"name":"/echo","doc":"Echo text."})])
+            Ok(vec![SlashCommand::new("/echo".into(), "Echo text.".into())])
         })
     }
     fn keybinding<'a>(
         &'a self,
         _: &'a SessionFacts,
         b: &'a Keybinding,
-    ) -> ApiFuture<'a, Option<Value>> {
+    ) -> ApiFuture<'a, Option<KeybindingResult>> {
         Box::pin(async move {
             Ok(
-                (b.extension == "fixture" && b.group == "Extensions" && b.key == "x")
-                    .then(|| json!({"status":"ok","title":"Echo"})),
+                (b.extension == "fixture" && b.group == "Extensions" && b.key == "x").then(|| {
+                    serde_json::from_value(json!({"status":"ok","title":"Echo"})).unwrap()
+                }),
             )
         })
     }

@@ -309,7 +309,7 @@ fn replay_one_use_and_expiry_against_web_launches() {
                     let mut request = Request::new("POST", "/v1/web/launches");
                     request
                         .headers
-                        .insert("x-vis-protocol", gateway.protocol()["protocol"].to_string());
+                        .insert("x-vis-protocol", gateway.protocol().protocol.to_string());
                     request.headers.insert("x-vis-gateway-secret", "fixture");
                     let response = ready(gateway.handle(request));
                     let Body::Bytes(bytes) = response.body else {

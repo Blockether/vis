@@ -2,6 +2,7 @@
 
 use crate::{coding, ports::BoxFuture};
 use futures_core::Stream;
+use serde::Serialize;
 use serde_json::{Map, Value};
 use std::{
     collections::BTreeMap,
@@ -13,7 +14,7 @@ use std::{
     task::{Context, Poll},
 };
 use vis_codec::lock::Lock;
-use vis_codec::wire::{canonical_json_str, parse_json};
+use vis_codec::wire::parse_json;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Peer {
@@ -540,13 +541,19 @@ impl Response {
         response
     }
 
-    #[inline(never)]
-    pub fn json(status: u16, value: &Value) -> Self {
-        Self::bytes(
-            status,
-            "application/json",
-            canonical_json_str(value).into_bytes(),
-        )
+    /// Write `value` as JSON, without a copy of it as a tree first.
+    pub fn json(status: u16, value: &(impl Serialize + ?Sized)) -> Self {
+        Self::written(status, value).unwrap_or_else(|error| error.response())
+    }
+
+    /// `json`, with the error of a value that JSON cannot hold.
+    pub(crate) fn written(
+        status: u16,
+        value: &(impl Serialize + ?Sized),
+    ) -> Result<Self, ApiError> {
+        let bytes = serde_json::to_vec(value)
+            .map_err(|_| ApiError::new(500, "internal-error", "Cannot write the response."))?;
+        Ok(Self::bytes(status, "application/json", bytes))
     }
 }
 
@@ -611,9 +618,15 @@ impl ApiError {
         self.extra("is_public", Value::Bool(true))
     }
 
-    pub fn extra(mut self, key: impl Into<String>, value: impl Into<Value>) -> Self {
-        self.extras.insert(key.into(), value.into());
+    pub fn extra(mut self, key: impl Into<String>, value: impl Serialize) -> Self {
+        let value = serde_json::to_value(value).unwrap_or_default();
+        self.extras.insert(key.into(), value);
         self
+    }
+
+    /// The code of a JSON-RPC peer that refused the request.
+    pub(crate) fn rpc_code(&self) -> Option<i64> {
+        self.extras.get("rpc_code").and_then(Value::as_i64)
     }
 
     pub fn closing(mut self) -> Self {

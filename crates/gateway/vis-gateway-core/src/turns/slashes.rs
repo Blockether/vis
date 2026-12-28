@@ -5,10 +5,10 @@ use crate::{
     extensions::{Channel, Reload},
     store::SessionFacts,
 };
-use serde::Deserialize;
-use serde_json::{Value, json};
-use std::borrow::Cow;
-use vis_contract::{event::TurnProgress, foreign};
+use vis_contract::{
+    event::TurnProgress,
+    sessions::{SlashCatalog, SlashCommand},
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Command {
@@ -65,25 +65,27 @@ pub async fn catalog(
     g: &Gateway,
     facts: &SessionFacts,
     channel: Channel,
-) -> Result<Value, ApiError> {
+) -> Result<SlashCatalog, ApiError> {
     let mut commands = Vec::new();
+    let command = |name: &str, doc: &str| SlashCommand::new(name.into(), doc.into());
     if channel == Channel::Web {
-        for (name, doc) in [
-            (
+        commands.extend([
+            command(
                 "/new-session",
                 "Create and open a new session. Optional text starts its first turn.",
             ),
-            ("/sessions", "Return to the session list."),
-        ] {
-            commands.push(json!({"name":name,"doc":doc}));
-        }
+            command("/sessions", "Return to the session list."),
+        ]);
     }
     if g.services().turns.host_commands() {
         commands.extend([
-            json!({"name":"/cd", "doc":"Show or change the session's filesystem root (the directory vis works in)."}),
-            json!({"name":"/goal", "saveable":true,"doc":"Set a goal that Vis works on until it is done. /goal pause, /goal resume and /goal clear control it. --budget N limits its iterations."}),
-            json!({"name":"/rename", "doc":"Rename this session's title."}),
-            json!({"name":"/reload", "doc":"Reload configuration and context, and the extensions that changed; --all loads every extension again."}),
+            command("/cd", "Show or change the session's filesystem root (the directory vis works in)."),
+            SlashCommand {
+                saveable: Some(true),
+                ..command("/goal", "Set a goal that Vis works on until it is done. /goal pause, /goal resume and /goal clear control it. --budget N limits its iterations.")
+            },
+            command("/rename", "Rename this session's title."),
+            command("/reload", "Reload configuration and context, and the extensions that changed; --all loads every extension again."),
         ]);
     }
     // A skill read fault must not hide the other commands.
@@ -91,22 +93,11 @@ pub async fn catalog(
     let skills = crate::skills::slash_rows(&skills);
     let rows = g.services().extensions.commands(facts, channel).await?;
     for row in skills.into_iter().chain(rows) {
-        if !commands.iter().any(|known| name(known) == name(&row)) {
+        if !commands.iter().any(|known| known.name == row.name) {
             commands.push(row);
         }
     }
-    Ok(json!({"commands":commands}))
-}
-
-/// The name in a command row. The rest goes to the clients as its owner wrote it.
-fn name(row: &Value) -> Cow<'_, str> {
-    #[derive(Default, Deserialize)]
-    #[serde(default)]
-    struct Named<'a> {
-        #[serde(borrow, deserialize_with = "foreign::text")]
-        name: Cow<'a, str>,
-    }
-    foreign::view::<Named<'_>>(row).name
+    Ok(SlashCatalog { commands })
 }
 
 pub async fn read(
@@ -119,8 +110,11 @@ pub async fn read(
         return Ok(format!("**Usage: {}**", command.name()));
     }
     let reply = match command {
-        Command::Slashes => catalog(g, facts, Channel::Web).await?,
-        Command::Usage => json!(crate::routes::session_usage(g, &facts.session.id).await?),
+        Command::Slashes => serde_json::to_string_pretty(&catalog(g, facts, Channel::Web).await?),
+        Command::Usage => {
+            let usage = crate::routes::session_usage(g, &facts.session.id).await?;
+            serde_json::to_string_pretty(&usage)
+        }
         _ => {
             return Err(ApiError::new(
                 400,
@@ -129,7 +123,7 @@ pub async fn read(
             ));
         }
     };
-    let json = serde_json::to_string_pretty(&reply)
+    let json = reply
         .map_err(|_| ApiError::new(500, "internal-error", "Cannot display the command result."))?;
     // Indent each line so a value containing a fence cannot end its block.
     Ok(json
@@ -228,6 +222,7 @@ fn seconds(ms: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     // Regression, user report (paraphrased): the reload answer looked ugly. It is one
     // short table, as the person chose from the pictures.

@@ -9,6 +9,7 @@ use vis_contract::{
     decisions::{
         DecisionAnswer, DecisionModelResidency, DecisionResult, DecisionRouting, DecisionUsage,
     },
+    gateway::LoadedModels,
     generation::{Generation, GenerationModels},
     voice::{
         SpeechDirection, SpeechJob, SpeechModelState, SpeechModelStatus, SpeechVoice, VoiceEdit,
@@ -429,7 +430,7 @@ pub trait Inference: Send + Sync {
     }
 
     /// The loaded speech models for `/healthz`. `None` keeps the fixed answer.
-    fn speech_models(&self) -> Option<Value> {
+    fn speech_models(&self) -> Option<LoadedModels> {
         None
     }
 

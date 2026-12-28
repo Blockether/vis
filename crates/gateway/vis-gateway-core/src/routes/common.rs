@@ -1,23 +1,28 @@
 use crate::{ApiError, Params, Request, Response, store::ArchiveFilter};
 use serde::Serialize;
 use serde_json::Value;
-use std::any::Any;
 
-pub(super) fn answer(status: u16, data: impl Serialize + 'static) -> Result<Response, ApiError> {
-    // Write a value as it is. `to_value` copies it first.
-    if let Some(value) = (&data as &dyn Any).downcast_ref() {
-        return Ok(Response::json(status, value));
-    }
-    Ok(Response::json(
-        status,
-        &serde_json::to_value(data)
-            .map_err(|_| ApiError::new(500, "internal-error", "Cannot write the response."))?,
-    ))
+/// An acknowledgement without data.
+#[expect(
+    clippy::empty_structs_with_brackets,
+    reason = "a unit struct writes null, not an empty object"
+)]
+#[derive(Serialize)]
+pub(super) struct Empty {}
+
+pub(super) fn answer(status: u16, data: impl Serialize) -> Result<Response, ApiError> {
+    Response::written(status, &data)
 }
 
-pub(super) fn validated(request: &Request, payload: &Value, parts: &Value) -> Response {
-    let etag =
-        vis_codec::etag::weak_etag_bytes(vis_codec::wire::canonical_json_str(parts).as_bytes());
+/// `payload` with a tag of `parts`: what changes the answer for the client.
+pub(super) fn validated(
+    request: &Request,
+    payload: &impl Serialize,
+    parts: &impl Serialize,
+) -> Result<Response, ApiError> {
+    let parts = serde_json::to_vec(parts)
+        .map_err(|_| ApiError::new(500, "internal-error", "Cannot write the response."))?;
+    let etag = vis_codec::etag::weak_etag_bytes(&parts);
     let mut response = if request.headers.get("if-none-match") == Some(&etag) {
         Response::empty(304)
     } else {
@@ -25,7 +30,7 @@ pub(super) fn validated(request: &Request, payload: &Value, parts: &Value) -> Re
     };
     response.headers.insert("etag", etag);
     response.headers.insert("cache-control", "no-cache");
-    response
+    Ok(response)
 }
 
 pub(super) fn archived(request: &Request) -> Result<ArchiveFilter, ApiError> {

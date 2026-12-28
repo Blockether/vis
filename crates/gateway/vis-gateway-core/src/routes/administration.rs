@@ -5,7 +5,7 @@ use crate::{
     views::{Sent, fields},
 };
 use serde::Deserialize;
-use serde_json::json;
+use vis_contract::gateway::GatewayStop;
 
 pub(super) const ROUTES: super::Area = &[
     (Method::Get, "/v1/admin/status", status),
@@ -18,11 +18,7 @@ pub(super) fn status<'a>(
     _: &'a Request,
     _: Params<'a>,
 ) -> BoxFuture<'a, Result<Response, ApiError>> {
-    Box::pin(async move {
-        let mut status = gateway.status().await;
-        status.extensions = gateway.ready().then(super::extensions);
-        answer(200, json!(status))
-    })
+    Box::pin(async move { answer(200, gateway.status().await) })
 }
 
 fn stop<'a>(
@@ -32,10 +28,14 @@ fn stop<'a>(
 ) -> BoxFuture<'a, Result<Response, ApiError>> {
     Box::pin(async move {
         // The native host schedules shutdown after it sends this response.
-        Ok(Response::json(
+        let status = gateway.status().await;
+        answer(
             200,
-            &json!({"stopping": true, "status": gateway.status().await}),
-        ))
+            GatewayStop {
+                stopping: true,
+                status,
+            },
+        )
     })
 }
 
@@ -74,6 +74,6 @@ fn drain<'a>(
                 grace_ms.into_value().unwrap_or(10_000),
             )
             .await?;
-        Ok(Response::json(200, &json!(result)))
+        answer(200, result)
     })
 }

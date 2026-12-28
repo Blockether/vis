@@ -2,6 +2,7 @@ use super::*;
 use crate::{
     coding::compressed_media_type, routes::tickets, services::FileContent, store::ArtifactBytes,
 };
+use serde::Serialize;
 use vis_contract::agents::{AgentNote, AgentNoteWrite};
 
 /// What these routes read of a stored file. The clients get the whole row.
@@ -56,7 +57,7 @@ fn iteration_error(
 ) -> ApiError {
     ApiError::new(status, code, message)
         .extra("iteration_id", iid)
-        .extra("index", json!(idx))
+        .extra("index", idx)
 }
 
 fn turn_error(tid: &str, aid: &str) -> ApiError {
@@ -229,6 +230,12 @@ pub(super) fn iteration<'a>(
     })
 }
 
+/// The attachments of a turn.
+#[derive(Serialize)]
+struct Attachments {
+    attachments: Vec<Value>,
+}
+
 pub(super) fn turn_list<'a>(
     g: &'a Gateway,
     req: &'a Request,
@@ -251,7 +258,12 @@ pub(super) fn turn_list<'a>(
                 descriptors,
             )
             .await?;
-        answer(200, json!({"attachments":found.unwrap_or_default()}))
+        answer(
+            200,
+            Attachments {
+                attachments: found.unwrap_or_default(),
+            },
+        )
     })
 }
 
@@ -438,7 +450,7 @@ pub(super) fn agent_note<'a>(
             id: file.id,
             agent_note: note,
         };
-        answer(200, json!(note))
+        answer(200, note)
     })
 }
 

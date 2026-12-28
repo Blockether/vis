@@ -1,6 +1,7 @@
 use super::*;
 use crate::views::Sent;
 use std::collections::HashSet;
+use vis_contract::sessions::{AttachAnswer, AttachSelector};
 use vis_events::{
     ATTACH_CONTROL_BODY_BYTES, ATTACH_MAX_SESSIONS, ATTACH_MAX_WIRE_INTEGER, AttachError,
     AttachRequest,
@@ -185,7 +186,10 @@ pub(super) fn control<'a>(
                 missing.push(sid);
                 continue;
             }
-            attached.push(json!({"session_id":sid,"attach_id":id}));
+            attached.push(AttachSelector {
+                session_id: sid.as_str().into(),
+                attach_id: id,
+            });
             if !retry {
                 announce(gw, permit.generation(sid, id)).await;
             }
@@ -193,10 +197,14 @@ pub(super) fn control<'a>(
         if !permit.is_open() {
             return Err(closed());
         }
-        Ok(Response::json(
+        answer(
             200,
-            &json!({"attached":attached,"detached":detached,"missing":missing}),
-        ))
+            AttachAnswer {
+                attached,
+                detached,
+                missing,
+            },
+        )
     })
 }
 

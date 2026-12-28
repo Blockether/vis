@@ -1,18 +1,17 @@
 use crate::{
-    ApiError, Request, Response,
-    contract_data::{MIN_CLIENT, MIN_GATEWAY, PROTOCOL},
+    Request, Response,
+    contract_data::{MIN_CLIENT, PROTOCOL},
 };
-use serde_json::{Value, json};
-
-pub(crate) fn handshake(version: Option<&str>, build: Option<&str>, dev: bool) -> Value {
-    json!({"protocol": PROTOCOL, "min_client": MIN_CLIENT, "min_gateway": MIN_GATEWAY, "version": version, "build": build, "dev": dev})
-}
+use vis_contract::gateway::{
+    IncompatibleProtocol, ProtocolCompatibility, ProtocolInfo, ProtocolMismatch,
+    ProtocolMismatchType, ProtocolSide, ProtocolVerdict,
+};
 
 #[derive(Debug)]
 pub struct Verdict<'a> {
-    pub reason: &'static str,
-    pub upgrade: Option<&'static str>,
-    pub behind: Option<&'static str>,
+    pub reason: ProtocolVerdict,
+    pub upgrade: Option<ProtocolSide>,
+    pub behind: Option<ProtocolSide>,
     pub gateway_version: Option<&'a str>,
     pub client_protocol: Option<i64>,
     pub client_min_gateway: Option<i64>,
@@ -46,20 +45,22 @@ impl<'a> Verdict<'a> {
         let client_min_gateway = number("x-vis-min-gateway-protocol").or(client_protocol);
         let client_version = text("x-vis-client-version");
         let (reason, upgrade) = match client_protocol {
-            None => ("unknown", Some("client")),
-            Some(pr) if pr < MIN_CLIENT => ("client-too-old", Some("client")),
-            Some(_) if client_min_gateway.is_some_and(|pr| PROTOCOL < pr) => {
-                ("gateway-too-old", Some("gateway"))
+            None => (ProtocolVerdict::Unknown, Some(ProtocolSide::Client)),
+            Some(pr) if pr < MIN_CLIENT => {
+                (ProtocolVerdict::ClientTooOld, Some(ProtocolSide::Client))
             }
-            _ => ("ok", None),
+            Some(_) if client_min_gateway.is_some_and(|pr| PROTOCOL < pr) => {
+                (ProtocolVerdict::GatewayTooOld, Some(ProtocolSide::Gateway))
+            }
+            _ => (ProtocolVerdict::Ok, None),
         };
         let behind = version_parts(version)
             .zip(version_parts(client_version))
             .and_then(|(g, c)| {
                 use std::cmp::Ordering::*;
                 match g.cmp(&c) {
-                    Greater => Some("client"),
-                    Less => Some("gateway"),
+                    Greater => Some(ProtocolSide::Client),
+                    Less => Some(ProtocolSide::Gateway),
                     Equal => None,
                 }
             });
@@ -76,25 +77,33 @@ impl<'a> Verdict<'a> {
     }
 
     pub fn compatible(&self) -> bool {
-        self.reason == "ok"
+        self.reason == ProtocolVerdict::Ok
     }
 
-    pub fn wire(&self) -> Value {
-        json!({"is_compatible": self.compatible(), "reason": self.reason, "upgrade": self.upgrade,
-               "behind": self.behind, "gateway_protocol": PROTOCOL, "gateway_min_client": MIN_CLIENT,
-               "gateway_version": self.gateway_version, "client_protocol": self.client_protocol,
-               "client_min_gateway": self.client_min_gateway, "client_version": self.client_version,
-               "client_name": self.client_name})
+    pub fn wire(&self) -> ProtocolCompatibility {
+        ProtocolCompatibility {
+            behind: self.behind,
+            client_min_gateway: self.client_min_gateway,
+            client_name: self.client_name.into(),
+            client_protocol: self.client_protocol,
+            client_version: self.client_version.map(Into::into),
+            gateway_min_client: MIN_CLIENT,
+            gateway_protocol: PROTOCOL,
+            gateway_version: self.gateway_version.unwrap_or_default().into(),
+            is_compatible: self.compatible(),
+            reason: self.reason,
+            upgrade: self.upgrade,
+        }
     }
 
-    pub(crate) fn refusal(&self, protocol: Value) -> Response {
+    pub(crate) fn refusal(&self, protocol: ProtocolInfo) -> Response {
         let name = self.client_name;
         let client_remedy = [
             "Update Vis on this device to the version running the gateway.",
             "Reload the app (or restart the TUI) once the update lands.",
         ];
         let (title, summary, remedy) = match self.reason {
-            "client-too-old" => (
+            ProtocolVerdict::ClientTooOld => (
                 "Update this client",
                 format!(
                     "The gateway speaks protocol {PROTOCOL} and no longer serves clients below protocol {MIN_CLIENT}. This {name} speaks protocol {}.",
@@ -102,7 +111,7 @@ impl<'a> Verdict<'a> {
                 ),
                 client_remedy,
             ),
-            "gateway-too-old" => (
+            ProtocolVerdict::GatewayTooOld => (
                 "Update the gateway",
                 format!(
                     "This {name} needs gateway protocol {} or newer, but the gateway speaks protocol {PROTOCOL}.",
@@ -113,7 +122,7 @@ impl<'a> Verdict<'a> {
                     "Restart it: vis-agent gateway stop && vis-agent gateway start",
                 ],
             ),
-            _ => (
+            ProtocolVerdict::Ok | ProtocolVerdict::Unknown => (
                 "Missing or invalid Vis protocol",
                 format!(
                     "This {name} sent no valid X-Vis-Protocol header. The gateway speaks protocol {PROTOCOL}. In a Vis session, use the functions bound in your runtime instead of calling the gateway over HTTP."
@@ -124,13 +133,17 @@ impl<'a> Verdict<'a> {
                 ],
             ),
         };
-        let message = format!("{title} — {summary}");
-        let error = ApiError::new(426, "incompatible_protocol", "Protocol mismatch")
-            .public(message)
-            .extra("title", title)
-            .extra("remedy", json!(remedy))
-            .fields();
-        let body = json!({"error": error, "protocol": protocol, "compatibility": self.wire()});
-        Response::json(426, &body)
+        let refusal = IncompatibleProtocol {
+            error: ProtocolMismatch {
+                r#type: ProtocolMismatchType::IncompatibleProtocol,
+                message: format!("{title} — {summary}"),
+                is_public: true,
+                title: title.into(),
+                remedy: remedy.map(Into::into).into(),
+            },
+            protocol,
+            compatibility: self.wire(),
+        };
+        Response::json(426, &refusal)
     }
 }

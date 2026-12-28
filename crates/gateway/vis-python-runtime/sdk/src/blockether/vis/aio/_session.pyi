@@ -3,9 +3,9 @@
 
 from blockether.vis import aio as _aio
 from blockether.vis._agent import AsyncTurn
-from blockether.vis._entities.session import AgentsModelPair
 from blockether.vis._entities.session import Event
 from blockether.vis._entities.session import JSONValue
+from blockether.vis._entities.session import ModelPref
 from blockether.vis._entities.session import Page
 from blockether.vis._entities.session import PathLike
 from blockether.vis._entities.session import QueuePausedMarker
@@ -126,7 +126,7 @@ class Session(Entity):
     @property
     def model_name(self) -> str | None: ...
     @property
-    def model_pref(self) -> None | AgentsModelPair: ...
+    def model_pref(self) -> None | ModelPref: ...
     @property
     def modified_at(self) -> int | None: ...
     @classmethod

@@ -1,9 +1,8 @@
 //! Native event publication and fleet state.
 
 use crate::store::NativeStore;
-use serde_json::{Value, json};
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     sync::{
         Arc, Weak,
         atomic::{AtomicUsize, Ordering},
@@ -13,6 +12,7 @@ use tokio::sync::{Mutex, MutexGuard, Semaphore, SemaphorePermit};
 use vis_codec::lock::Lock;
 use vis_contract::{
     event::{SessionCreated, SessionDeleted, TitleUpdated, TurnEnded},
+    gateway::{GatewayMetrics, SessionMetrics},
     steps::StepRevision,
     turns::{QueueHold, QueuePaused, RequestKind, Turn, TurnSettledStatus},
 };
@@ -24,29 +24,28 @@ use vis_gateway_core::{
     store::{SessionFacts, Store, StoreFuture},
 };
 
-#[derive(Default, serde::Serialize)]
-struct UsageTotals {
-    turns: u64,
-    tokens_input: i64,
-    tokens_output: i64,
-    cost_total: f64,
+/// Adds one turn to the counts.
+fn add_turn(row: &mut SessionMetrics, input: u64, output: u64, cost: f64) {
+    row.turns = row.turns.saturating_add(1);
+    row.tokens_input = row.tokens_input.saturating_add(input);
+    row.tokens_output = row.tokens_output.saturating_add(output);
+    row.cost_total += cost;
 }
 
-impl UsageTotals {
-    fn add(&mut self, input: i64, output: i64, cost: f64) {
-        self.turns += 1;
-        self.tokens_input += input;
-        self.tokens_output += output;
-        self.cost_total += cost;
-    }
+fn positive(count: Option<i64>) -> u64 {
+    count.map_or(0, |n| u64::try_from(n).unwrap_or(0))
+}
+
+fn count(items: usize) -> u64 {
+    u64::try_from(items).unwrap_or(u64::MAX)
 }
 
 #[derive(Default)]
 struct TurnMetrics {
-    totals: UsageTotals,
+    totals: SessionMetrics,
     turns_failed: u64,
-    duration_ms_total: i64,
-    per_session: HashMap<String, UsageTotals>,
+    duration_ms_total: u64,
+    per_session: BTreeMap<String, SessionMetrics>,
 }
 
 type QueueSnapshot = (Vec<Turn>, Option<QueueHold>);
@@ -64,9 +63,11 @@ impl TurnSlots {
         let limit = raw
             .and_then(|s| s.trim().parse::<i32>().ok())
             .filter(|n| *n > 0)
-            .map_or(vis_gateway_core::turns::DEFAULT_CONCURRENCY_LIMIT, |n| {
-                n as usize
-            });
+            .map_or(
+                vis_gateway_core::turns::DEFAULT_CONCURRENCY_LIMIT,
+                i32::unsigned_abs,
+            );
+        let limit = usize::try_from(limit).unwrap_or(usize::MAX);
         Self {
             permits: Semaphore::new(limit),
             members: Semaphore::new((limit / 2).max(1)),
@@ -213,25 +214,23 @@ impl NativeEvents {
     pub(crate) fn record_turn(&self, sid: &str, finish: &vis_store::FinishTurn) {
         use vis_store::TurnStatus;
         let tokens = finish.tokens.as_ref();
-        let input = tokens.and_then(|t| t.input).unwrap_or_default();
-        let output = tokens.and_then(|t| t.output).unwrap_or_default();
+        let input = positive(tokens.and_then(|t| t.input));
+        let output = positive(tokens.and_then(|t| t.output));
         let cost = finish
             .cost
             .as_ref()
             .and_then(|c| c.total_cost)
             .unwrap_or_default();
         let mut metrics = self.metrics.lock();
-        metrics.totals.add(input, output, cost);
-        metrics
-            .per_session
-            .entry(sid.to_owned())
-            .or_default()
-            .add(input, output, cost);
+        add_turn(&mut metrics.totals, input, output, cost);
+        let row = metrics.per_session.entry(sid.to_owned()).or_default();
+        add_turn(row, input, output, cost);
         metrics.turns_failed += u64::from(matches!(
             finish.status,
             Some(TurnStatus::Error | TurnStatus::Interrupted)
         ));
-        metrics.duration_ms_total += finish.duration_ms.unwrap_or_default();
+        let duration = positive(finish.duration_ms);
+        metrics.duration_ms_total = metrics.duration_ms_total.saturating_add(duration);
     }
 
     pub(crate) fn touch_session(&self, sid: &str) {
@@ -561,39 +560,32 @@ impl NativeEvents {
 }
 
 impl Events for NativeEvents {
-    fn metrics(&self) -> serde_json::Map<String, Value> {
+    fn metrics(&self) -> GatewayMetrics {
         let m = self.metrics.lock();
         let (sessions, replay) = self.hub.retention_counts();
-        let queued: usize = self
+        let queued = self
             .queues
             .lock()
             .values()
             .map(|(turns, _)| turns.len())
             .sum();
-        [
-            ("sessions_tracked", json!(sessions)),
-            ("replay_events_retained", json!(replay)),
-            ("turns_queued", json!(queued)),
-            ("turn_concurrency_limit", json!(self.turn_slots.limit)),
-            (
-                "turns_executing",
-                json!(self.turn_slots.limit - self.turn_slots.permits.available_permits()),
-            ),
-            (
-                "turns_waiting",
-                json!(self.turn_slots.waiting.load(Ordering::SeqCst)),
-            ),
-            ("turns_total", json!(m.totals.turns)),
-            ("tokens_input", json!(m.totals.tokens_input)),
-            ("tokens_output", json!(m.totals.tokens_output)),
-            ("cost_total", json!(m.totals.cost_total)),
-            ("turns_failed", json!(m.turns_failed)),
-            ("duration_ms_total", json!(m.duration_ms_total)),
-            ("per_session", json!(m.per_session)),
-        ]
-        .into_iter()
-        .map(|(key, value)| (key.to_owned(), value))
-        .collect()
+        let slots = &self.turn_slots;
+        GatewayMetrics {
+            sessions_tracked: count(sessions),
+            replay_events_retained: count(replay),
+            turns_queued: count(queued),
+            turn_concurrency_limit: count(slots.limit),
+            turns_executing: count(slots.limit - slots.permits.available_permits()),
+            turns_waiting: count(slots.waiting.load(Ordering::SeqCst)),
+            turns_total: m.totals.turns,
+            tokens_input: m.totals.tokens_input,
+            tokens_output: m.totals.tokens_output,
+            cost_total: m.totals.cost_total,
+            turns_failed: m.turns_failed,
+            duration_ms_total: m.duration_ms_total,
+            per_session: m.per_session.clone(),
+            ..GatewayMetrics::default()
+        }
     }
 
     fn block_activity<'a>(&'a self, sid: &'a str, new: BlockActivity) -> ApiFuture<'a, ()> {

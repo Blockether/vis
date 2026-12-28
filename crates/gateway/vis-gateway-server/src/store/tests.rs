@@ -862,7 +862,7 @@ async fn m1_schema_answers_and_store_writes() {
             json!({
                 "type": "invalid-runtime",
                 "is_public": true,
-                "message": format!("Invalid runtime ID: {}. Use 1 to 40 lowercase letters, digits or hyphens. Start with a letter.", id.to_string().replace('/', "\\/"))
+                "message": format!("Invalid runtime ID: {}. Use 1 to 40 lowercase letters, digits or hyphens. Start with a letter.", id)
             })
         );
     }

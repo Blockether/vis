@@ -32,3 +32,9 @@ pub struct SecretInfo {
     /// Unix milliseconds.
     pub created_at: u64,
 }
+
+/// `gateway.json` `/$defs/secret_list`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SecretList {
+    pub secrets: Vec<SecretInfo>,
+}

@@ -466,7 +466,7 @@ impl SessionStore for SqliteStore {
         })
     }
 
-    fn session_goals(&self, id: &str) -> vis_store::Result<Vec<Value>> {
+    fn session_goals(&self, id: &str) -> vis_store::Result<Vec<SessionGoal>> {
         self.read(|db| {
             let mut goals = rows(
                 db,
@@ -474,7 +474,7 @@ impl SessionStore for SqliteStore {
                    UNION ALL SELECT goal,0,position FROM session_past_goal WHERE session_soul_id=?1)
                  ORDER BY is_present DESC,position DESC LIMIT ?2",
                 params![id, PAST_GOALS],
-                map_goal,
+                row_goal,
             )?;
             goals.reverse();
             Ok(goals.into_iter().flatten().collect())

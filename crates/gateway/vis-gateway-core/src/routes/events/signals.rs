@@ -2,15 +2,18 @@
 mod extension;
 pub use extension::ExtensionSignalOwner;
 
-use super::{ByteStream, no_caller, raw_query};
+use super::{
+    super::common::{Empty, answer},
+    ByteStream, no_caller, raw_query,
+};
 use crate::{
     ApiError, Gateway, Params, Request, Response,
     services::ApiFuture,
     views::{Sent, strict},
 };
 use futures_core::Stream;
-use serde::Deserialize;
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::{
     collections::{BTreeMap, VecDeque},
     future::poll_fn,
@@ -21,7 +24,7 @@ use std::{
 use vis_codec::{lock::Lock, signal::WeakSignal};
 use vis_contract::{
     event::{NoticeLevel, Notification, Payload},
-    extensions::BusSignal,
+    extensions::{BusSignal, EventReceipt},
     sessions::Reach,
 };
 
@@ -95,6 +98,12 @@ impl Row {
 
 #[derive(Debug, Default)]
 pub(crate) struct Subscriptions(Arc<Lock<BTreeMap<String, Row>>>);
+/// The next signal of a subscription, or null after the wait.
+#[derive(Debug, Default, Serialize)]
+pub struct Received {
+    signal: Option<Arc<BusSignal>>,
+}
+
 impl Subscriptions {
     pub(crate) fn release(&self, ids: &[String]) {
         self.0
@@ -110,7 +119,7 @@ impl Subscriptions {
         id: &str,
         owned: &(dyn Fn(&Row) -> bool + Sync),
         ms: u64,
-    ) -> Result<Value, ApiError> {
+    ) -> Result<Received, ApiError> {
         let clock = &g.ports().clock;
         let mut sleep = clock.sleep(ms);
         let waiter = Arc::new(Waiter::default());
@@ -121,9 +130,9 @@ impl Subscriptions {
                 return Poll::Ready(Err(missing()));
             };
             if !row.queue.is_empty() || ms == 0 || sleep.as_mut().poll(cx).is_ready() {
-                return Poll::Ready(Ok(
-                    json!({"signal":row.queue.pop_front().map(Arc::unwrap_or_clone)}),
-                ));
+                return Poll::Ready(Ok(Received {
+                    signal: row.queue.pop_front(),
+                }));
             }
             *waiter.lock() = Some(cx.waker().clone());
             if std::mem::take(&mut first) {
@@ -374,7 +383,7 @@ pub(super) async fn call(g: &Gateway, request: &Request) -> Result<Response, Api
             delivered += 1;
         }
     }
-    Ok(Response::json(200, &json!({"delivered":delivered})))
+    answer(200, EventReceipt { delivered })
 }
 
 pub(super) fn notify<'a>(g: &'a Gateway, r: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {
@@ -405,7 +414,7 @@ pub(super) fn notify<'a>(g: &'a Gateway, r: &'a Request, _: Params<'a>) -> ApiFu
             .owner(id, g.ports().clock.monotonic_ms())
             .unwrap_or_default();
         publish_notice(g, &owner, session.as_deref(), scope, level, text, obj).await?;
-        Ok(Response::json(200, &json!({})))
+        answer(200, Empty {})
     })
 }
 
@@ -499,6 +508,8 @@ async fn publish_notice(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
     #[test]
     fn a_signal_reach_keeps_its_text() {
         assert_eq!(

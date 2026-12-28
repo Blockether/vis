@@ -1,5 +1,6 @@
 use super::*;
 use crate::{server::NativeRandom, store::NativeStore};
+use serde_json::{Value, json};
 use std::{
     fs,
     path::PathBuf,
@@ -365,24 +366,24 @@ async fn metrics_count_finished_turns_and_their_persisted_usage() {
     use vis_store::{FinishTurn, Tokens, TurnCost, TurnStatus};
     let (native, facts, _home) = setup().await;
     let sid = &facts.session.id;
-    assert_eq!(native.metrics()["turns_total"], 0);
-    assert_eq!(native.metrics()["sessions_tracked"], 0);
-    assert_eq!(native.metrics()["replay_events_retained"], 0);
+    assert_eq!(native.metrics().turns_total, 0);
+    assert_eq!(native.metrics().sessions_tracked, 0);
+    assert_eq!(native.metrics().replay_events_retained, 0);
     let started = payload(Kind::TurnStarted, json!({"turn_id":"t"}));
     let notice = json!({"text":"Saved.","level":"info","scope":"session"});
     let notice = payload(Kind::Notification, notice);
     for (event, stored) in [(started, true), (notice, false)] {
         native.publish(sid, event, stored).await.unwrap();
     }
-    assert_eq!(native.metrics()["sessions_tracked"], 1);
-    assert_eq!(native.metrics()["replay_events_retained"], 1);
+    assert_eq!(native.metrics().sessions_tracked, 1);
+    assert_eq!(native.metrics().replay_events_retained, 1);
     native.set_queue(sid, vec![turn(sid, "queued")], None);
-    assert_eq!(native.metrics()["turns_queued"], 1);
+    assert_eq!(native.metrics().turns_queued, 1);
     native.set_queue(sid, vec![], None);
-    assert_eq!(native.metrics()["turns_queued"], 0);
+    assert_eq!(native.metrics().turns_queued, 0);
     native.hub.forget(sid);
-    assert_eq!(native.metrics()["sessions_tracked"], 0);
-    assert_eq!(native.metrics()["replay_events_retained"], 0);
+    assert_eq!(native.metrics().sessions_tracked, 0);
+    assert_eq!(native.metrics().replay_events_retained, 0);
     native.record_turn(
         sid,
         &FinishTurn {
@@ -408,12 +409,12 @@ async fn metrics_count_finished_turns_and_their_persisted_usage() {
         },
     );
     let metrics = native.metrics();
-    assert_eq!(metrics["turns_total"], 2);
-    assert_eq!(metrics["turns_failed"], 1);
-    assert_eq!(metrics["duration_ms_total"], 30);
-    assert_eq!(metrics["cost_total"], 0.25);
+    assert_eq!(metrics.turns_total, 2);
+    assert_eq!(metrics.turns_failed, 1);
+    assert_eq!(metrics.duration_ms_total, 30);
+    assert_eq!(json!(metrics.cost_total), 0.25);
     assert_eq!(
-        metrics["per_session"][sid],
+        json!(metrics.per_session[sid]),
         json!({"turns":2,"tokens_input":12,"tokens_output":4,"cost_total":0.25})
     );
 }
@@ -432,10 +433,9 @@ async fn deletion_reclaims_session_usage_and_keeps_fleet_totals() {
         native.deleted(std::slice::from_ref(&sid)).await;
     }
     let metrics = native.metrics();
-    let rows = metrics["per_session"].as_object().unwrap();
-    assert_eq!(metrics["turns_total"], 164);
-    assert_eq!(metrics["sessions_tracked"], 0);
-    assert!(rows.is_empty());
+    assert_eq!(metrics.turns_total, 164);
+    assert_eq!(metrics.sessions_tracked, 0);
+    assert!(metrics.per_session.is_empty());
 }
 
 #[tokio::test]
@@ -477,8 +477,8 @@ async fn session_release_drops_usage_but_keeps_a_running_turn() {
     publish(Kind::TurnStarted, start).await.unwrap();
     native.clear_session_metrics(sid);
     assert!(!native.release_session(sid));
-    assert!(native.metrics()["per_session"][sid].is_null());
-    assert_eq!(native.metrics()["turns_total"], 1);
+    assert!(!native.metrics().per_session.contains_key(sid));
+    assert_eq!(native.metrics().turns_total, 1);
     let end = json!({"turn_id":"t","status":"completed"});
     publish(Kind::TurnCompleted, end).await.unwrap();
     assert!(native.release_session(sid));

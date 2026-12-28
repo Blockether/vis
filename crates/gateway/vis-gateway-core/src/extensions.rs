@@ -6,7 +6,8 @@ use serde_json::Value;
 use std::sync::Arc;
 use vis_contract::{
     event::{ExtensionsReloaded, Payload},
-    extensions::ReloadedScope,
+    extensions::{KeybindingResult, KeybindingRow, ReloadedScope},
+    sessions::SlashCommand,
 };
 
 pub mod capabilities;
@@ -159,7 +160,7 @@ pub trait Host: Send + Sync {
         &'a self,
         _session: &'a SessionFacts,
         _channel: Channel,
-    ) -> ApiFuture<'a, Vec<Value>> {
+    ) -> ApiFuture<'a, Vec<SlashCommand>> {
         Box::pin(async { Ok(Vec::new()) })
     }
     fn resolve_command<'a>(
@@ -171,14 +172,14 @@ pub trait Host: Send + Sync {
     ) -> ApiFuture<'a, Option<CommandCall>> {
         Box::pin(async { Ok(None) })
     }
-    fn keybindings<'a>(&'a self, _session: &'a SessionFacts) -> ApiFuture<'a, Vec<Value>> {
+    fn keybindings<'a>(&'a self, _session: &'a SessionFacts) -> ApiFuture<'a, Vec<KeybindingRow>> {
         Box::pin(async { Ok(Vec::new()) })
     }
     fn keybinding<'a>(
         &'a self,
         _session: &'a SessionFacts,
         _binding: &'a Keybinding,
-    ) -> ApiFuture<'a, Option<Value>> {
+    ) -> ApiFuture<'a, Option<KeybindingResult>> {
         Box::pin(async { Ok(None) })
     }
     fn reload(&self, _target: ReloadTarget) -> ApiFuture<'_, Reload> {

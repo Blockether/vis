@@ -31,6 +31,6 @@ def test_a_route_and_a_pin_may_name_an_account():
     route = {"provider": "openai-codex", "model": "gpt-5", "account": ACCOUNT}
     value = {"mode": "custom", "preset": "balanced", "custom": [route]}
     assert _contracts.problems("gateway", "models_value", value) == []
-    assert _contracts.problems("gateway", "session_model_pair", route) == []
+    assert _contracts.problems("gateway", "model_pref", route) == []
     write = {"provider": "openai-codex", "model": "gpt-5", "account": ACCOUNT}
     assert _contracts.problems("gateway", "session_model_write", write) == []

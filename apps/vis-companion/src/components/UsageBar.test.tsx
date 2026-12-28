@@ -7,7 +7,7 @@ import { UsageBar } from './UsageBar';
 
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
-function setup(supported = true, note?: string, compact = false) {
+function setup(note?: string, compact = false) {
   const client = new GatewayClient({ url: 'http://usage.example.com' });
   const provider = routerProvider({
     id: 'openai-codex', label: 'Codex', is_managed: false, models: [],
@@ -30,7 +30,7 @@ function setup(supported = true, note?: string, compact = false) {
     ...provider, id: 'openrouter', label: 'OpenRouter',
     limits: providerReport({ limits: [limitRow({ label: 'Credits', is_unlimited: true })] }),
   }]);
-  const status = vi.spyOn(client, 'status').mockResolvedValue(gatewayStatus(supported ? { keep_awake: 'inactive' } : {}));
+  const status = vi.spyOn(client, 'status').mockResolvedValue(gatewayStatus());
   const setting = vi.spyOn(client, 'setting').mockResolvedValue({ id: 'keep_awake', type: 'enum', label: 'Keep computer awake', description: 'On prevents idle sleep while the gateway runs. Agent does so only during turns and automations. Off allows normal sleep. The screen can still turn off.', value: 'off' });
   const save = vi.spyOn(client, 'setSetting').mockImplementation(async (id, _, value) => {
     const row = { id, type: 'enum' as const, label: 'Keep computer awake', value };
@@ -43,7 +43,7 @@ function setup(supported = true, note?: string, compact = false) {
 }
 
 it('keeps the bar free of alerts and dates the last known reading in the panel', async () => {
-  setup(true, 'Showing the last known usage; the refresh failed.');
+  setup('Showing the last known usage; the refresh failed.');
   await screen.findByText('40%');
   const usage = screen.getByRole('button', { name: 'Usage' });
   expect(usage.querySelector('svg')).toBeNull();
@@ -54,7 +54,7 @@ it('keeps the bar free of alerts and dates the last known reading in the panel',
 
 it('keeps a visible phone reading current after the panel closes', async () => {
   vi.useFakeTimers();
-  const { router } = setup(true, undefined, true);
+  const { router } = setup(undefined, true);
   const usage = screen.getByRole('button', { name: 'Usage' });
   expect(router).not.toHaveBeenCalled();
   fireEvent.click(usage);
@@ -130,12 +130,6 @@ it('keeps the sleep control while a new screen mounts it', async () => {
   status.mockReturnValue(new Promise(() => {}));
   render(<UsageBar client={new GatewayClient({ url: 'http://usage.example.com' })} sessionId="other" onManage={vi.fn()} />);
   expect(screen.getByRole('button', { name: 'Keep computer awake' })).toBeTruthy();
-});
-
-it('omits the sleep control when the gateway has no sleep support', async () => {
-  setup(false);
-  await screen.findByText('40%');
-  expect(screen.queryByLabelText('Keep computer awake')).toBeNull();
 });
 
 it('controls sleep from the footer and distinguishes mode from the system hold', async () => {

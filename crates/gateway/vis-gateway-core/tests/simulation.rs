@@ -43,7 +43,7 @@ fn register(g: &Gateway, body: Vec<u8>) -> String {
         Request::new("POST", "/v1/clients").with_body_reader(Box::pin(async move { Ok(body) }));
     request
         .headers
-        .insert("x-vis-protocol", g.protocol()["protocol"].to_string());
+        .insert("x-vis-protocol", g.protocol().protocol.to_string());
     request.headers.insert("x-vis-gateway-secret", "fixture");
     let response = ready(g.handle(request));
     assert_eq!(response.status, 200);

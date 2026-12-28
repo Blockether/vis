@@ -57,9 +57,6 @@ const RECORDS: &[&str] = &[
     "Turn",
 ];
 
-/// A copy of this definition, word for word, has its type.
-const MODEL_PAIR: (&str, &str) = ("agents", "/$defs/model_pair");
-
 /// The keys that `Event.from_wire` keeps out of `Event.data`.
 const ENVELOPE: &[&str] = &["type", "session_id", "seq", "cursor", "turn_id"];
 const VIEW_FIELDS: &[&str] = &["kind", "view_id", "view", "patch", "result", "first_seq"];
@@ -388,14 +385,6 @@ impl<'a> Printer<'a> {
 
     /// The name of the class for the object `node`. The first use writes the class.
     fn record(&mut self, title: &str, node: &Rc<Schema<'a>>) -> Result<String> {
-        let pair = At::new(MODEL_PAIR.0, MODEL_PAIR.1);
-        let documents = self.reader.documents;
-        if node.at != pair
-            && documents.value(&node.at)? == documents.value(&pair)?
-            && node.is_same(&*self.reader.schema(&pair)?)
-        {
-            return self.named(&pair);
-        }
         if self.has_typed_extra(node, &format!("{title}Value"))? {
             return node.at.refuse("extra keys with a type beside fields");
         }
