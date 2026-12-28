@@ -3,10 +3,7 @@ use crate::liquid_prompt::render;
 use serde_json::{Map, Value, json};
 use std::path::Path;
 use vis_gateway_core::ports::{DecisionRefusal, LocalDecision, QuestionKind};
-use vis_inference_c::{
-    d1::{self, Model, Question},
-    decision::Kind,
-};
+use vis_inference_c::d1::{self, Model, Question};
 const MAX_REQUEST: usize = 8 * 1024 * 1024;
 fn refusal(error: d1::Error) -> DecisionRefusal {
     match error {
@@ -20,13 +17,6 @@ fn refusal(error: d1::Error) -> DecisionRefusal {
             max_input_tokens: 16384,
         },
         d1::Error::Inference => DecisionRefusal::Unavailable("D1 evaluation failed".into()),
-    }
-}
-pub(crate) const fn native(kind: QuestionKind) -> Kind {
-    match kind {
-        QuestionKind::Choice => Kind::Choice,
-        QuestionKind::Score => Kind::Score,
-        QuestionKind::Noul => Kind::Noul,
     }
 }
 pub(crate) struct Runner {
@@ -65,7 +55,7 @@ impl Runner {
             .iter()
             .zip(&prompts)
             .map(|(q, prompt)| Question {
-                kind: native(q.kind),
+                kind: crate::question::native(q.kind),
                 parts: &prompt.parts,
                 labels: &prompt.labels,
                 count: prompt.keys.len(),

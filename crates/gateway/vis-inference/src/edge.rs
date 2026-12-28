@@ -55,7 +55,7 @@ impl Runner {
             .iter()
             .zip(&prompts)
             .map(|(q, prompt)| Question {
-                kind: crate::liquid::native(q.kind),
+                kind: crate::question::native(q.kind),
                 parts: &prompt.parts,
                 count: prompt.keys.len(),
             })
