@@ -1,4 +1,4 @@
-//! Private linked-room selection only. No chat listener or HTTP entry point.
+//! Private Space selection only. No chat listener or HTTP entry point.
 use super::{
     Desk,
     chat::{self, Room},
@@ -31,16 +31,31 @@ impl Selection {
 // A synchronous handoff holds the same guard as withdrawal and shutdown.
 #[derive(Default)]
 pub(super) struct Fences(std::collections::BTreeMap<(String, Option<i64>), Gate>);
+#[derive(PartialEq, Eq)]
+enum Source {
+    Direct(String),
+    Linked(String),
+}
 struct Gate {
-    session: String,
+    source: Source,
+    people: Vec<IdentityId>,
     live: Weak<Lock<bool>>,
 }
 impl Fences {
-    fn register(&mut self, room: &Room, id: Option<i64>) -> Result<Arc<Lock<bool>>, Invalid> {
+    fn register(
+        &mut self,
+        room: &chat::Channel,
+        id: Option<i64>,
+    ) -> Result<Arc<Lock<bool>>, Invalid> {
+        let source = match (&room.local, &room.link) {
+            (Some(local), None) => Source::Direct(local.clone()),
+            (None, Some(link)) => Source::Linked(link.session.clone()),
+            _ => return Err(Invalid),
+        };
         self.0.retain(|_, g| g.live.strong_count() > 0);
         let key = (room.space.as_str().to_owned(), id);
         if let Some(gate) = self.0.get(&key) {
-            if gate.session != room.session {
+            if gate.source != source || gate.people != room.people {
                 return Err(Invalid);
             }
             if let Some(live) = gate.live.upgrade() {
@@ -51,15 +66,22 @@ impl Fences {
         self.0.insert(
             key,
             Gate {
-                session: room.session.clone(),
+                source,
+                people: room.people.clone(),
                 live: Arc::downgrade(&live),
             },
         );
         Ok(live)
     }
     pub(super) fn retire(&mut self, session: &str) {
+        self.drain(|g| matches!(&g.source,Source::Linked(id) if id==session));
+    }
+    pub(super) fn forget(&mut self, person: IdentityId) {
+        self.drain(|g| g.people.contains(&person));
+    }
+    fn drain(&mut self, retire: impl Fn(&Gate) -> bool) {
         self.0.retain(|_, g| {
-            if g.session != session {
+            if !retire(g) {
                 return true;
             }
             if let Some(live) = g.live.upgrade() {
@@ -95,46 +117,65 @@ impl Drop for Fences {
     }
 }
 
+pub(crate) struct Pin<'a> {
+    _message: Guard<'a, bool>,
+    _local: Option<vis_store_sqlite::steering::SpacePin<'a>>,
+}
 pub(crate) struct Access {
+    local: Option<vis_store_sqlite::steering::SpaceLease>,
     main: SqliteStore,
-    room: Room,
+    room: chat::Channel,
     login: Login,
-    admissions: [Stamp; 2],
-    audience: [Stamp; 2],
+    admissions: Vec<Stamp>,
     epoch: u64,
     gate: Arc<Lock<bool>>,
 }
 impl Access {
-    pub(crate) fn audience(&self) -> &[Stamp; 2] {
-        &self.audience
+    pub(crate) fn audience(&self) -> &[Stamp] {
+        &self.room.audience
     }
-    pub(crate) fn people(&self) -> [IdentityId; 2] {
-        self.room.people
+    pub(crate) fn people(&self) -> &[IdentityId] {
+        &self.room.people
     }
     pub(crate) fn space(&self) -> &SharedSpaceId {
         &self.room.space
     }
     pub(crate) fn alive(&self) -> bool {
-        *self.gate.lock() && self.live()
+        self.hold().is_ok()
     }
     fn live(&self) -> bool {
-        crate::host::project_work::accepts(&self.room.session, self.epoch)
+        self.room
+            .link
+            .as_ref()
+            .is_none_or(|link| crate::host::project_work::accepts(&link.session, self.epoch))
             && self.room.live(&self.main)
     }
     // Called with authority and project fences held. Never take them recursively.
     pub(crate) fn pin(
         &self,
-        admissions: [Stamp; 2],
+        admissions: &[Stamp],
         sender: Option<&Credential>,
-    ) -> Result<Guard<'_, bool>, Invalid> {
+    ) -> Result<Pin<'_>, Invalid> {
         if self.admissions != admissions || sender.is_some_and(|c| !self.login.matches(c)) {
             return Err(Invalid);
         }
+        self.hold()
+    }
+    fn hold(&self) -> Result<Pin<'_>, Invalid> {
         let guard = self.gate.lock();
+        let local = self
+            .local
+            .as_ref()
+            .map(|l| l.pin())
+            .transpose()
+            .map_err(|_| Invalid)?;
         if !*guard || !self.live() {
             return Err(Invalid);
         }
-        Ok(guard)
+        Ok(Pin {
+            _message: guard,
+            _local: local,
+        })
     }
 }
 fn stamps(room: &Room, admissions: [Stamp; 2]) -> [Stamp; 2] {
@@ -147,6 +188,48 @@ fn stamps(room: &Room, admissions: [Stamp; 2]) -> [Stamp; 2] {
     })
 }
 impl Desk {
+    // Serialize the audience change with all synchronous handoffs for this
+    // local Space. Regranting access must not revive an old selection.
+    pub(super) fn change_direct(
+        &mut self,
+        local: &str,
+        owner: &Stamp,
+        person: IdentityId,
+        admission: &Stamp,
+        allow: bool,
+    ) -> vis_store_sqlite::Result<()> {
+        self.steering
+            .drain(|g| matches!(&g.source,Source::Direct(id) if id==local));
+        if allow {
+            self.spaces
+                .direct_grant(local, owner, person.as_bytes(), admission)
+        } else {
+            self.spaces
+                .direct_revoke(local, owner, person.as_bytes(), admission)
+        }
+    }
+    #[cfg(test)]
+    pub(crate) fn share_fixture(
+        &mut self,
+        local: &str,
+        person: IdentityId,
+        admission: Stamp,
+    ) -> SharedSpaceId {
+        self.change_direct(local, &[0; 32], person, &admission, true)
+            .unwrap();
+        self.spaces
+            .direct_rooms()
+            .unwrap()
+            .into_iter()
+            .find(|room| room.local == local)
+            .unwrap()
+            .space
+    }
+    #[cfg(test)]
+    pub(crate) fn unshare_fixture(&mut self, local: &str, person: IdentityId, admission: Stamp) {
+        self.change_direct(local, &[0; 32], person, &admission, false)
+            .unwrap();
+    }
     #[cfg(test)]
     pub(crate) fn post_fixture(
         &mut self,
@@ -187,16 +270,22 @@ impl Desk {
         self.chat.invalidate();
         self.withdraw_file(space, &author, id).unwrap();
     }
-    /// A message number is meaningful only in this exact joined room. Never
-    /// accept a personal attachment reference, supplied audience or file bytes.
+    /// Direct Space sharing is the default. A denied selection never tries a link.
     pub(crate) fn select_for_session<R: Admissions>(
         &mut self,
         client: &Client<'_, R>,
         space: &SharedSpaceId,
         message: Option<i64>,
     ) -> Result<Selection, Invalid> {
-        let gateway = self.host.id();
-        if client.target.gateway != gateway || message.is_some_and(|id| id <= 0) {
+        self.select(client, space, message, None)
+    }
+    pub(crate) fn select_linked<R: Admissions>(
+        &mut self,
+        client: &Client<'_, R>,
+        space: &SharedSpaceId,
+        message: Option<i64>,
+    ) -> Result<Selection, Invalid> {
+        if client.target.gateway != self.host.id() {
             return Err(Invalid);
         }
         let mut ids = self.links().filter(|(sid, person)| {
@@ -212,11 +301,19 @@ impl Desk {
         if room.space != *space {
             return Err(Invalid);
         }
-        let index = room
-            .people
-            .iter()
-            .position(|p| *p == client.target.human)
-            .ok_or(Invalid)?;
+        self.select(client, space, message, Some(room))
+    }
+    fn select<R: Admissions>(
+        &mut self,
+        client: &Client<'_, R>,
+        space: &SharedSpaceId,
+        message: Option<i64>,
+        link: Option<Room>,
+    ) -> Result<Selection, Invalid> {
+        let gateway = self.host.id();
+        if client.target.gateway != gateway || message.is_some_and(|id| id <= 0) {
+            return Err(Invalid);
+        }
         client.authority.interactive_registry(
             client.credential,
             client.target,
@@ -229,8 +326,48 @@ impl Desk {
                     }
                     Ok(person.admission)
                 };
-                let admissions = [admission(room.people[0])?, admission(room.people[1])?];
-                let audience = stamps(&room, admissions);
+                let room = if let Some(link) = link {
+                    let audience = stamps(
+                        &link,
+                        [admission(link.people[0])?, admission(link.people[1])?],
+                    );
+                    chat::Channel {
+                        local: None,
+                        name: String::new(),
+                        people: link.people.to_vec(),
+                        audience: audience.to_vec(),
+                        space: link.space.clone(),
+                        link: Some(link),
+                    }
+                } else {
+                    let mut channels = self.direct(
+                        registry,
+                        client.target.human,
+                        Some(&space.as_str().to_owned()),
+                    )?;
+                    if channels.len() != 1 {
+                        return Err(Invalid);
+                    }
+                    channels.pop().ok_or(Invalid)?
+                };
+                let local = room
+                    .local
+                    .as_deref()
+                    .map(|id| vis_store_sqlite::steering::SpaceLease::capture(&self.main, id))
+                    .transpose()
+                    .map_err(|_| Invalid)?;
+                let admissions = room
+                    .people
+                    .iter()
+                    .copied()
+                    .map(admission)
+                    .collect::<Result<Vec<_>, _>>()?;
+                let index = room
+                    .people
+                    .iter()
+                    .position(|p| *p == client.target.human)
+                    .ok_or(Invalid)?;
+                let audience = &room.audience;
                 let file = if let Some(id) = message {
                     let author = &audience[index];
                     let rows = self
@@ -248,13 +385,15 @@ impl Desk {
                         .spaces
                         .chat_open(space, author, id)
                         .map_err(|_| Invalid)?;
-                    if self
-                        .spaces
-                        .chat_open(space, &audience[1 - index], id)
-                        .map_err(|_| Invalid)?
-                        != selected
-                    {
-                        return Err(Invalid);
+                    for viewer in audience.iter().filter(|v| *v != author) {
+                        if self
+                            .spaces
+                            .chat_open(space, viewer, id)
+                            .map_err(|_| Invalid)?
+                            != selected
+                        {
+                            return Err(Invalid);
+                        }
                     }
                     Some((id, selected))
                 } else {
@@ -262,12 +401,15 @@ impl Desk {
                 };
                 let gate = self.steering.register(&room, message)?;
                 let access = Access {
+                    local,
                     main: self.main.share(),
-                    epoch: crate::host::project_work::generation(&room.session),
+                    epoch: room
+                        .link
+                        .as_ref()
+                        .map_or(0, |l| crate::host::project_work::generation(&l.session)),
                     room,
                     login: client.credential.login(),
                     admissions,
-                    audience,
                     gate,
                 };
                 crate::host::hand_over(|| {
@@ -288,7 +430,8 @@ mod tests {
         fences.0.insert(
             (space.as_str().into(), Some(7)),
             Gate {
-                session: session.into(),
+                source: Source::Linked(session.into()),
+                people: Vec::new(),
                 live: Arc::downgrade(&live),
             },
         );

@@ -193,6 +193,10 @@ impl<R: Admissions> Desk<'_, R> {
             .iter()
             .position(|id| *id == client.target.human)
             .ok_or(Invalid)?;
+        let owner = people
+            .iter()
+            .position(|id| *id == self.access.owner.human)
+            .ok_or(Invalid)?;
         let origin = Origin::Space(access.space().clone());
         let epoch = self.live(client, |live, _, person| {
             let _guard = live.pin_chat(&access, Some(client.credential))?;
@@ -208,8 +212,8 @@ impl<R: Admissions> Desk<'_, R> {
                 stamp: audience[index],
             },
             owner: Member {
-                human: people[1 - index],
-                stamp: audience[1 - index],
+                human: people[owner],
+                stamp: audience[owner],
             },
             audience,
         };
@@ -346,7 +350,7 @@ impl<'s> Send<'s> {
         &self,
         live: &super::Live<'_, '_, R>,
         sender: Option<&Client<'_, R>>,
-    ) -> Result<Option<vis_codec::lock::Guard<'s, bool>>, Invalid> {
+    ) -> Result<Option<chat::Pin<'s>>, Invalid> {
         self.mention
             .and_then(|m| m.chat.as_deref())
             .map(|c| live.pin_chat(c, sender.map(|s| s.credential)))

@@ -216,14 +216,20 @@ impl<'s, 'a, R: Admissions> Live<'s, 'a, R> {
         &self,
         access: &'p crate::store::project_admin::note_share::desk::chat_steering::Access,
         sender: Option<&crate::client_proof::credentials::Credential>,
-    ) -> Result<vis_codec::lock::Guard<'p, bool>, Invalid> {
-        let [a, b] = access.people();
-        let admission = |id| {
-            self.registry
-                .admission(self.owner.gateway, id)
-                .map(|(p, _)| p.admission)
-        };
-        access.pin([admission(a)?, admission(b)?], sender)
+    ) -> Result<crate::store::project_admin::note_share::desk::chat_steering::Pin<'p>, Invalid>
+    {
+        let admissions = access
+            .people()
+            .iter()
+            .map(|id| {
+                let (person, _) = self.registry.admission(self.owner.gateway, *id)?;
+                if person.role == Role::Guest {
+                    return Err(Invalid);
+                }
+                Ok(person.admission)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        access.pin(&admissions, sender)
     }
     pub(super) fn author_row(&self) -> Result<&str, Invalid> {
         self.participant

@@ -8,6 +8,7 @@ mod tests;
 use crate::{Error, Result, credentials::Anchor};
 use rusqlite::{Connection, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::{
     collections::{BTreeMap, VecDeque},
     io,
@@ -15,6 +16,37 @@ use std::{
     path::Path,
 };
 use vis_codec::etag::Sha256;
+
+/// Live selections do not survive restart. Navigation changes drain the
+/// current handoff before writing and invalidate even on uncertain failure.
+#[derive(Debug)]
+pub struct SpaceLease {
+    gate: Arc<Mutex<u64>>,
+    epoch: u64,
+}
+#[derive(Debug)]
+pub struct SpacePin<'a> {
+    _guard: MutexGuard<'a, u64>,
+}
+impl SpaceLease {
+    pub fn capture(store: &crate::SqliteStore, id: &str) -> Result<Self> {
+        let gate = store.space_gate(id)?;
+        let epoch = *gate.lock().map_err(|_| denied())?;
+        Ok(Self { gate, epoch })
+    }
+    pub fn pin(&self) -> Result<SpacePin<'_>> {
+        let guard = self.gate.lock().map_err(|_| denied())?;
+        if *guard != self.epoch {
+            return Err(denied());
+        }
+        Ok(SpacePin { _guard: guard })
+    }
+}
+pub(crate) fn changing(gate: &Mutex<u64>) -> Result<SpacePin<'_>> {
+    let mut guard = gate.lock().map_err(|_| denied())?;
+    *guard = guard.checked_add(1).ok_or_else(denied)?;
+    Ok(SpacePin { _guard: guard })
+}
 
 pub const FILE: &str = "steering.sqlite";
 const SCHEMA: &str = "CREATE TABLE steering (

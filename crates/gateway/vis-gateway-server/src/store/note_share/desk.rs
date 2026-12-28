@@ -554,6 +554,7 @@ impl Desk {
     /// Drop every link of a removed person.
     pub(crate) fn forget(&mut self, person: IdentityId) -> Result<()> {
         self.chat.invalidate();
+        self.steering.forget(person);
         self.links.retain(|session, link| {
             if link.seat.person.id() != person {
                 return true;
