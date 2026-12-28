@@ -1102,7 +1102,7 @@ mod tests {
     fn launches_system_toy_in_the_package_jail() {
         use crate::host::runtime::ScratchDir;
         use vis_guest::jail::{Jail, Launcher, PackageTool};
-        use vis_guest::native::{CommandPaths, PackageOperation};
+        use vis_guest::native::{CommandPaths, PackageToolCommand};
         let (_, directory) = crate::host::runtime::scratch::create("vis-test-toy-jail-").unwrap();
         let scratch = ScratchDir(directory);
         let root = scratch.0.join("package");
@@ -1146,7 +1146,7 @@ fn main() {
         let reply = launcher
             .run_package_tool(PackageTool {
                 package: &package,
-                operation: PackageOperation::Inspect,
+                command: PackageToolCommand::Inspect,
                 paths: CommandPaths::default(),
                 request: &Default::default(),
                 profile: vis_policy::Profile::default(),

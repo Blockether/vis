@@ -7,8 +7,8 @@ use crate::native::{
 use crate::runtime::{
     Descriptor,
     package::{
-        Commands, DescriptorError, MAX_DESCRIPTOR_BYTES, PackageOperation as Operation,
-        parse_descriptor, segment, valid_id,
+        Commands, DescriptorError, MAX_DESCRIPTOR_BYTES, PackageOperation, parse_descriptor,
+        segment, valid_id,
     },
 };
 use std::{
@@ -22,9 +22,9 @@ use std::{
 
 pub(crate) const NAME: &str = "vis-runtime.json";
 
-/// The one-shot command appended to the package tool argv.
+/// What one call of the package tool does: the last word of its argv.
 #[derive(Clone, Copy, Debug)]
-pub enum PackageOperation {
+pub enum PackageToolCommand {
     Inspect,
     Files,
     Prepare,
@@ -286,9 +286,9 @@ impl Package {
             .unwrap_or_default();
         for operation in &unavailable {
             match operation {
-                Operation::Tool => commands.package = None,
-                Operation::Session => commands.session = None,
-                Operation::Extension => commands.extension = None,
+                PackageOperation::Tool => commands.package = None,
+                PackageOperation::Session => commands.session = None,
+                PackageOperation::Extension => commands.extension = None,
             }
         }
         let package = Self {
@@ -380,21 +380,25 @@ impl Package {
             .collect()
     }
 
-    pub fn operation_unavailable(&self, operation: Operation) -> bool {
+    pub fn operation_unavailable(&self, operation: PackageOperation) -> bool {
         self.argv(operation).is_none()
     }
 
-    fn argv(&self, operation: Operation) -> Option<&[String]> {
+    fn argv(&self, operation: PackageOperation) -> Option<&[String]> {
         match operation {
-            Operation::Tool => self.commands.package.as_deref(),
-            Operation::Session => self.commands.session.as_deref(),
-            Operation::Extension => self.commands.extension.as_deref(),
+            PackageOperation::Tool => self.commands.package.as_deref(),
+            PackageOperation::Session => self.commands.session.as_deref(),
+            PackageOperation::Extension => self.commands.extension.as_deref(),
         }
     }
 
     /// Construct argv directly. The caller still selects a confined launcher
     /// and applies its own environment, directory, and grant policy.
-    pub fn command(&self, operation: Operation, paths: CommandPaths<'_>) -> io::Result<Command> {
+    pub fn command(
+        &self,
+        operation: PackageOperation,
+        paths: CommandPaths<'_>,
+    ) -> io::Result<Command> {
         let Some(argv) = self.argv(operation) else {
             return Err(io::Error::new(
                 io::ErrorKind::Unsupported,
@@ -445,19 +449,19 @@ impl Package {
             .ok_or_else(|| bad("Resolve the runtime's system interpreter before launch."))
     }
 
-    /// Select a one-shot operation. The host still owns the request, jail and reply limits.
+    /// One call of the package tool. The host still owns the request, jail and reply limits.
     pub fn package_command(
         &self,
-        operation: PackageOperation,
+        command: PackageToolCommand,
         paths: CommandPaths<'_>,
     ) -> io::Result<Command> {
-        let mut command = self.command(Operation::Tool, paths)?;
-        command.current_dir(&self.root).arg(match operation {
-            PackageOperation::Inspect => "inspect",
-            PackageOperation::Files => "files",
-            PackageOperation::Prepare => "prepare",
+        let mut tool = self.command(PackageOperation::Tool, paths)?;
+        tool.current_dir(&self.root).arg(match command {
+            PackageToolCommand::Inspect => "inspect",
+            PackageToolCommand::Files => "files",
+            PackageToolCommand::Prepare => "prepare",
         });
-        Ok(command)
+        Ok(tool)
     }
 
     /// Use only values that the host approves for this package and launch.

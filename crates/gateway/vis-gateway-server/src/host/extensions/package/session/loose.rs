@@ -428,7 +428,7 @@ pub(in crate::host) async fn names(
     names: &mut vis_gateway_core::extensions::Names,
 ) -> io::Result<()> {
     if runtime.descriptor().discovery.is_none()
-        || runtime.operation_unavailable(Operation::Extension)
+        || runtime.operation_unavailable(PackageOperation::Extension)
     {
         return Ok(());
     }

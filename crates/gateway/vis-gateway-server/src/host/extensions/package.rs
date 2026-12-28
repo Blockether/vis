@@ -50,10 +50,10 @@ use vis_gateway_core::ports::Random;
 use vis_guest::jail::PackageTool;
 #[cfg(unix)]
 use vis_guest::jail::{Jail, Launcher};
-use vis_guest::native::{CommandPaths, Package, PackageOperation};
+use vis_guest::native::{CommandPaths, Package, PackageToolCommand};
 use vis_guest::runtime::{
     Role,
-    package::PackageOperation as Operation,
+    package::PackageOperation,
     package_tool::{self, PreparedArtifact},
 };
 use vis_policy::{Egress, Policy, Rule};
@@ -1454,7 +1454,7 @@ impl InstallHost<'_> {
         );
         #[cfg(windows)]
         let launcher = Jail::load(self.resources, &scratch.0)?;
-        let run = |op, request: Value, read: &Path, writes: Vec<PathBuf>| {
+        let run = |command, request: Value, read: &Path, writes: Vec<PathBuf>| {
             let environment = runtime.environment(&scratch.0, &scratch.0, |_| None);
             let mut policy = Policy {
                 enabled: true,
@@ -1470,7 +1470,7 @@ impl InstallHost<'_> {
                 .ok_or_else(|| bad("The OS jail is required."))?;
             let tool = PackageTool {
                 package: runtime,
-                operation: op,
+                command,
                 paths: CommandPaths {
                     scratch_dir: Some(&scratch.0),
                     package_dir: Some(read),
@@ -1488,11 +1488,11 @@ impl InstallHost<'_> {
             #[cfg(windows)]
             vis_tools::native::run_package_tool(&launcher, tool)
         };
-        if runtime.operation_unavailable(Operation::Tool) {
+        if runtime.operation_unavailable(PackageOperation::Tool) {
             return Err(bad("The runtime package tool is not available."));
         }
         let inspected: package_tool::InspectResult = serde_json::from_value(run(
-            PackageOperation::Inspect,
+            PackageToolCommand::Inspect,
             json!({"root":text(source)?,"declaration":declaration.json,"implementation":implementation}),
             source,
             vec![],
@@ -1501,7 +1501,7 @@ impl InstallHost<'_> {
             return Err(bad("The runtime found problems with the package."));
         }
         let files: package_tool::FilesResult = serde_json::from_value(run(
-            PackageOperation::Files,
+            PackageToolCommand::Files,
             json!({"root":text(source)?,"implementation":implementation}),
             source,
             vec![],
@@ -1569,7 +1569,7 @@ impl InstallHost<'_> {
                 let out = create_dir(&scratch.0.join("out"))?;
                 let cache = create_dir(&scratch.0.join("cache"))?;
                 let reply: package_tool::PrepareResult = serde_json::from_value(run(
-                    PackageOperation::Prepare,
+                    PackageToolCommand::Prepare,
                     json!({"snapshot":text(&prepared_root)?,"out_dir":text(&out)?,"cache_dir":text(&cache)?,"implementation":implementation}),
                     &prepared_root,
                     vec![out.clone(), cache],

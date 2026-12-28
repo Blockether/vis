@@ -984,7 +984,9 @@ fn linux_jail_stops_a_confined_tree() {
 )]
 fn confined_package_tool_runs_one_request_and_limits_its_reply() {
     use vis_guest::jail::PackageTool;
-    use vis_guest::native::{CommandPaths, Package, PackageEnvironment, PackageOperation, Target};
+    use vis_guest::native::{
+        CommandPaths, Package, PackageEnvironment, PackageToolCommand, Target,
+    };
 
     let temp = Temp::new();
     let root = &temp.0;
@@ -1028,10 +1030,10 @@ esac
     );
     let input = serde_json::json!({"root":package_root,"implementation":"toy"});
     let environment = PackageEnvironment::default();
-    let call = |operation, output_limit, timeout| {
+    let call = |command, output_limit, timeout| {
         launcher.run_package_tool(PackageTool {
             package: &package,
-            operation,
+            command,
             paths: CommandPaths::default(),
             request: input.as_object().unwrap(),
             profile: Profile::default(),
@@ -1041,28 +1043,32 @@ esac
         })
     };
     let timeout = Duration::from_secs(5);
-    let reply = call(PackageOperation::Files, 1024, timeout).unwrap();
+    let reply = call(PackageToolCommand::Files, 1024, timeout).unwrap();
     assert_eq!(
         reply,
         serde_json::json!({"ok":true,"paths":["bin/example"]})
     );
     assert!(!package_root.join("bin/new").exists());
     assert_eq!(
-        call(PackageOperation::Files, 10, timeout)
+        call(PackageToolCommand::Files, 10, timeout)
             .unwrap_err()
             .kind(),
         io::ErrorKind::InvalidData
     );
     assert_eq!(
-        call(PackageOperation::Inspect, 1024, timeout)
+        call(PackageToolCommand::Inspect, 1024, timeout)
             .unwrap_err()
             .to_string(),
         "Not available."
     );
     assert_eq!(
-        call(PackageOperation::Prepare, 1024, Duration::from_millis(250))
-            .unwrap_err()
-            .kind(),
+        call(
+            PackageToolCommand::Prepare,
+            1024,
+            Duration::from_millis(250)
+        )
+        .unwrap_err()
+        .kind(),
         io::ErrorKind::TimedOut
     );
 }

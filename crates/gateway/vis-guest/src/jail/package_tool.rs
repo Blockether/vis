@@ -1,16 +1,16 @@
 //! One call of a package tool in the jail, and the reply that the tool gives.
 
-use crate::native::{CommandPaths, Package, PackageEnvironment, PackageOperation};
+use crate::native::{CommandPaths, Package, PackageEnvironment, PackageToolCommand};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use std::{fmt, io, process::ExitStatus, time::Instant};
 use vis_policy::Profile;
 
-/// One package tool operation that the host validated. The tool reads one JSON
+/// One call of the package tool that the host validated. The tool reads one JSON
 /// request line and writes one JSON reply. The deadline covers I/O and exit.
 pub struct PackageTool<'a> {
     pub package: &'a Package,
-    pub operation: PackageOperation,
+    pub command: PackageToolCommand,
     pub paths: CommandPaths<'a>,
     pub request: &'a Map<String, Value>,
     pub profile: Profile,
@@ -22,7 +22,7 @@ pub struct PackageTool<'a> {
 impl fmt::Debug for PackageTool<'_> {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         out.debug_struct("PackageTool")
-            .field("operation", &self.operation)
+            .field("command", &self.command)
             .finish_non_exhaustive()
     }
 }

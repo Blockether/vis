@@ -399,7 +399,7 @@ fn staged(
     Ok(out)
 }
 
-/// Run one package tool operation in a new jail context with no network.
+/// Run one call of a package tool in a new jail context with no network.
 pub fn run_package_tool(jail: &Jail, tool: PackageTool<'_>) -> io::Result<serde_json::Value> {
     if tool.output_limit == 0 {
         return Err(io::Error::new(
@@ -412,7 +412,7 @@ pub fn run_package_tool(jail: &Jail, tool: PackageTool<'_>) -> io::Result<serde_
         return Err(timeout());
     }
     offline(&tool.profile)?;
-    let mut command = tool.package.package_command(tool.operation, tool.paths)?;
+    let mut command = tool.package.package_command(tool.command, tool.paths)?;
     tool.environment.apply(&mut command);
     let mut read = tool.profile.read_only.clone();
     read.push(tool.package.root().to_owned());

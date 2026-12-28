@@ -737,7 +737,7 @@ struct Reviewed {
 
 fn can_extend(runtime: &Package) -> bool {
     runtime.descriptor().roles.contains(&Role::Extension)
-        && !runtime.operation_unavailable(Operation::Extension)
+        && !runtime.operation_unavailable(PackageOperation::Extension)
 }
 
 fn scan_reviewed(
