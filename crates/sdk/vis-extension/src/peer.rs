@@ -10,7 +10,7 @@ use std::{
 };
 
 use serde::{Serialize, de::DeserializeOwned};
-use serde_json::{Value, json};
+use serde_json::Value;
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     runtime::Builder,
@@ -19,10 +19,11 @@ use tokio::{
 };
 
 use crate::{
-    Error, Extension, Result,
+    Error, Extension, Result, encode_result,
     frame::{self, Frame, Reader, Writer},
-    wire::{self, CallId, Kind, Object, Request},
+    wire::{self, CallId, HostCall, Kind, Object, Outgoing, Request},
 };
+use vis_contract::worker::{CALL_OWNED_BUS, CALL_OWNED_INPUT, Capabilities, PROTOCOL_VERSION};
 
 const MAX_CALLS: usize = 32;
 const MAX_PENDING: usize = 128;
@@ -79,7 +80,7 @@ impl CallContext {
     ) -> Result<T> {
         self.check_cancelled()?;
         let payload = serde_json::to_value(payload).map_err(|_| Error::BadArguments)?;
-        let (pending, reply) = self.peer.host_call(&self.id, service, &payload)?;
+        let (pending, reply) = self.peer.host_call(&self.id, service, payload)?;
         let result = tokio::select! {
             biased;
             () = self.cancelled() => Err(Error::Cancelled),
@@ -126,10 +127,6 @@ impl Peer {
         })
     }
 
-    fn send(&self, value: &Value) -> Result<()> {
-        self.enqueue(Output::Control(frame::encode(value)?))
-    }
-
     fn respond(&self, id: u64, result: Result<Value>) -> Result<()> {
         let response = wire::response(id, result);
         let bytes = frame::encode(&response)
@@ -141,7 +138,7 @@ impl Peer {
         &self,
         call: &CallId,
         service: &str,
-        payload: &Value,
+        payload: Value,
     ) -> Result<(Pending<'_>, oneshot::Receiver<Result<Value>>)> {
         let mut pending = self.pending.borrow_mut();
         if pending.len() >= MAX_PENDING {
@@ -153,7 +150,13 @@ impl Peer {
             .checked_add(1)
             .filter(|id| *id <= wire::MAX_ID)
             .ok_or(Error::Protocol("Host call IDs are exhausted."))?;
-        self.send(&json!({"id": id, "op": "host_call", "call": call, "service": service, "payload": payload}))?;
+        self.enqueue(Output::Control(frame::encode(&Outgoing::HostCall {
+            id,
+            op: HostCall::HostCall,
+            call,
+            service,
+            payload,
+        })?))?;
         let (tx, rx) = oneshot::channel();
         pending.insert(id, tx);
         self.last.set(id);
@@ -250,13 +253,14 @@ impl Connection {
                 role,
                 limits,
             } if self.limits.is_none()
-                && protocol_version == wire::VERSION
+                && protocol_version == PROTOCOL_VERSION
                 && role == "extension" =>
             {
                 self.limits = Some(Rc::new(limits));
-                Ok(
-                    json!({"protocol_version": wire::VERSION, "capabilities": ["call_owned_input", "call_owned_bus"]}),
-                )
+                encode_result(Capabilities {
+                    protocol_version: PROTOCOL_VERSION,
+                    capabilities: vec![CALL_OWNED_INPUT.into(), CALL_OWNED_BUS.into()],
+                })
             }
             Request::Bind {
                 package_dir,
@@ -270,7 +274,7 @@ impl Connection {
             {
                 let bound = self.extension.bind(&declaration)?;
                 self.bound = true;
-                Ok(bound)
+                encode_result(bound)
             }
             Request::Cancel { call } if call.valid() => {
                 if let Some(cancelled) = self.peer.calls.borrow().get(&call) {

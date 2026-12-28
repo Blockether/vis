@@ -1,8 +1,14 @@
 //! Generate a declaration on the developer's machine, never at install time.
 
 use schemars::{JsonSchema, generate::SchemaSettings};
-use serde_json::{Value, json};
-use std::{collections::BTreeMap, ffi::OsStr, fs, path::Path};
+use serde::Serialize;
+use serde_json::Value;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ffi::OsStr,
+    fs,
+    path::Path,
+};
 
 use crate::{Error, Extension, Result};
 
@@ -50,49 +56,79 @@ pub fn tool_declaration<A: ExtensionArgs, T: JsonSchema>(id: &str, doc: &str) ->
     for (name, field) in fields.into_iter().flatten() {
         parameters.push(parameter(name, field, arguments.get("required"))?);
     }
-    Ok(json!({"id": id, "doc": doc, "parameters": parameters, "result": result}))
+    crate::encode_result(ToolRow {
+        id,
+        doc,
+        parameters,
+        result,
+    })
 }
 
-fn parameter(name: &str, field: &Value, required: Option<&Value>) -> Result<Value> {
+/// A tool of a declaration.
+#[derive(Serialize)]
+struct ToolRow<'a> {
+    id: &'a str,
+    doc: &'a str,
+    parameters: Vec<Parameter<'a>>,
+    result: Value,
+}
+
+/// An argument of a tool. The last three come from its JSON Schema as they are.
+#[derive(Serialize)]
+struct Parameter<'a> {
+    name: &'a str,
+    required: bool,
+    #[serde(rename = "type")]
+    kind: JsonTypes<'a>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    doc: Option<&'a Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    aliases: Option<&'a Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    default: Option<&'a Value>,
+}
+
+/// One JSON type, or a list of them.
+#[derive(Serialize)]
+#[serde(untagged)]
+enum JsonTypes<'a> {
+    One(&'a str),
+    Many(BTreeSet<&'a str>),
+}
+
+fn parameter<'a>(
+    name: &'a str,
+    field: &'a Value,
+    required: Option<&Value>,
+) -> Result<Parameter<'a>> {
     if let Some(problem) = vis_contract::naming::duration_parameter(name) {
         return Err(Error::Declaration(problem));
     }
-    let mut types = std::collections::BTreeSet::new();
+    let mut types = BTreeSet::new();
     json_types(field, &mut types);
     if types.is_empty() {
         return Err(Error::Declaration(format!(
             "Cannot lower parameter {name} to JSON types."
         )));
     }
-    let kind = if types.len() == 1 {
-        json!(types.first())
-    } else {
-        json!(types)
+    let kind = match types.first() {
+        Some(kind) if types.len() == 1 => JsonTypes::One(kind),
+        _ => JsonTypes::Many(types),
     };
     let required = required
         .and_then(Value::as_array)
         .is_some_and(|rows| rows.iter().any(|row| row == name));
-    let mut row = serde_json::Map::from_iter([
-        ("name".into(), json!(name)),
-        ("required".into(), json!(required)),
-        ("type".into(), kind),
-    ]);
-    for (source, dest) in [
-        ("description", "doc"),
-        ("x-vis-aliases", "aliases"),
-        ("default", "default"),
-    ] {
-        if let Some(value) = field
-            .get(source)
-            .filter(|_| source != "default" || !required)
-        {
-            row.insert(dest.into(), value.clone());
-        }
-    }
-    Ok(Value::Object(row))
+    Ok(Parameter {
+        name,
+        required,
+        kind,
+        doc: field.get("description"),
+        aliases: field.get("x-vis-aliases"),
+        default: field.get("default").filter(|_| !required),
+    })
 }
 
-fn json_types<'a>(field: &'a Value, types: &mut std::collections::BTreeSet<&'a str>) {
+fn json_types<'a>(field: &'a Value, types: &mut BTreeSet<&'a str>) {
     if let Some(kind) = field.get("type").and_then(Value::as_str) {
         types.insert(kind);
     } else if let Some(kinds) = field.get("type").and_then(Value::as_array) {
@@ -115,6 +151,32 @@ fn json_types<'a>(field: &'a Value, types: &mut std::collections::BTreeSet<&'a s
             "null", "boolean", "integer", "number", "string", "array", "object",
         ]);
     }
+}
+
+/// What the SDK adds to the metadata of a package.
+#[derive(Serialize)]
+struct Supplied<'a> {
+    tools: Vec<Value>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    groups: Vec<GroupRow>,
+    #[serde(rename = "$defs", skip_serializing_if = "serde_json::Map::is_empty")]
+    definitions: serde_json::Map<String, Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    prompt: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    context: Option<ContextRow>,
+}
+
+#[derive(Serialize)]
+struct GroupRow {
+    namespace: &'static str,
+    methods: Vec<Value>,
+}
+
+/// The callback that answers the context of a turn.
+#[derive(Serialize)]
+struct ContextRow {
+    handler: &'static str,
 }
 
 /// Merge tool rows, the prompt and the context callback into caller-supplied
@@ -140,12 +202,45 @@ pub fn declaration(extension: &Extension, mut metadata: Value) -> Result<Value> 
         None => serde_json::Map::new(),
         _ => return Err(Error::Declaration("Use a $defs object.".into())),
     };
+    let (tools, groups) = tool_rows(extension, &mut definitions)?;
+    if definitions.len() > 128 {
+        return Err(Error::Declaration(
+            "Use no more than 128 result definitions.".into(),
+        ));
+    }
+    if extension.prompt.is_none() && !map.contains_key("prompt") && !extension.tools.is_empty() {
+        return Err(Error::Declaration(
+            "An extension with tools needs a prompt.".into(),
+        ));
+    }
+    let supplied = Supplied {
+        tools,
+        groups,
+        definitions,
+        prompt: extension.prompt.as_deref(),
+        context: extension
+            .context
+            .is_some()
+            .then_some(ContextRow { handler: "context" }),
+    };
+    if let Value::Object(supplied) = crate::encode_result(supplied)? {
+        map.extend(supplied);
+    }
+    metadata.sort_all_objects();
+    Ok(metadata)
+}
+
+/// The tools without and with a namespace. The definitions of their results move to the package.
+fn tool_rows(
+    extension: &Extension,
+    definitions: &mut serde_json::Map<String, Value>,
+) -> Result<(Vec<Value>, Vec<GroupRow>)> {
     let mut tools = Vec::new();
     let mut groups = BTreeMap::<_, Vec<_>>::new();
     for (index, tool) in extension.tools.values().enumerate() {
         let mut row = tool.declaration()?;
         if let Some(result) = row.get_mut("result") {
-            collect_definitions(index, result, &mut definitions)?;
+            collect_definitions(index, result, definitions)?;
         }
         if let Some(namespace) = tool.namespace() {
             groups.entry(namespace).or_default().push(row);
@@ -153,43 +248,11 @@ pub fn declaration(extension: &Extension, mut metadata: Value) -> Result<Value> 
             tools.push(row);
         }
     }
-    map.insert("tools".into(), json!(tools));
-    if !groups.is_empty() {
-        let groups: Vec<_> = groups
-            .into_iter()
-            .map(|(namespace, methods)| json!({"namespace": namespace, "methods": methods}))
-            .collect();
-        map.insert("groups".into(), json!(groups));
-    }
-    if !definitions.is_empty() {
-        if definitions.len() > 128 {
-            return Err(Error::Declaration(
-                "Use no more than 128 result definitions.".into(),
-            ));
-        }
-        map.insert("$defs".into(), Value::Object(definitions));
-    }
-    add_prompt_and_context(extension, map)?;
-    metadata.sort_all_objects();
-    Ok(metadata)
-}
-
-fn add_prompt_and_context(
-    extension: &Extension,
-    map: &mut serde_json::Map<String, Value>,
-) -> Result<()> {
-    if let Some(prompt) = &extension.prompt {
-        map.insert("prompt".into(), json!(prompt));
-    }
-    if extension.context.is_some() {
-        map.insert("context".into(), json!({"handler": "context"}));
-    }
-    if !map.contains_key("prompt") && !extension.tools.is_empty() {
-        return Err(Error::Declaration(
-            "An extension with tools needs a prompt.".into(),
-        ));
-    }
-    Ok(())
+    let groups = groups
+        .into_iter()
+        .map(|(namespace, methods)| GroupRow { namespace, methods })
+        .collect();
+    Ok((tools, groups))
 }
 
 // A result is embedded in an extension document, so its local definitions become
@@ -239,7 +302,7 @@ fn relocate_refs(value: &mut Value, names: &BTreeMap<String, String>) {
             {
                 let (name, tail) = local.split_at(local.find('/').unwrap_or(local.len()));
                 if let Some(key) = names.get(name) {
-                    *reference = json!(format!("#/$defs/{key}{tail}"));
+                    *reference = format!("#/$defs/{key}{tail}").into();
                 }
             }
             for child in row.values_mut() {

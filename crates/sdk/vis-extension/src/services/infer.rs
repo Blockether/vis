@@ -1,9 +1,9 @@
 //! Local decision scores. Model selection applies to one call, not the session.
 
 use super::gateway::request;
-use crate::{CallContext, Error, Result, base64};
+use crate::{CallContext, Error, Result, base64, encode_result};
 use serde::Serialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 use vis_contract::decisions::DecisionModels;
 pub use vis_contract::decisions::{
     DecisionAnswer, DecisionModel as InstalledDecisionModel, DecisionResult, DecisionRouting,
@@ -30,6 +30,36 @@ pub enum DecisionTask {
     Interruption,
     Completion,
     Questions(Value),
+}
+
+/// The body of `POST /v1/systemone`: a preset task, or questions of its own.
+#[derive(Serialize)]
+struct DecisionBody {
+    model: DecisionModel,
+    state: Value,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    images: Vec<String>,
+    /// At most one recording.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    files: Option<[String; 1]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    criteria: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    questions: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    task: Option<Preset>,
+}
+
+/// A task that the gateway knows by name.
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Preset {
+    Intent,
+    Relevance,
+    Interruption,
+    Completion,
+    Routing,
+    ToolSelection,
 }
 
 /// Defaults to D3 Edge for text or JSON and D1 Omni for media.
@@ -85,7 +115,7 @@ impl Infer {
         self
     }
 
-    fn body(self) -> Result<Value> {
+    fn body(self) -> Result<DecisionBody> {
         let model = self
             .model
             .unwrap_or(if self.images.is_empty() && self.audio.is_none() {
@@ -99,35 +129,31 @@ impl Infer {
         {
             return Err(Error::BadArguments);
         }
-        let mut body = serde_json::Map::new();
-        body.insert("model".into(), json!(model));
-        body.insert("state".into(), self.state);
-        if !self.images.is_empty() {
-            body.insert("images".into(), Value::from(self.images));
-        }
-        if let Some(audio) = self.audio {
-            body.insert("files".into(), json!([audio]));
-        }
-        let task = match self.task {
-            DecisionTask::Intent => "intent",
-            DecisionTask::Relevance => "relevance",
-            DecisionTask::Interruption => "interruption",
-            DecisionTask::Completion => "completion",
+        let mut body = DecisionBody {
+            model,
+            state: self.state,
+            images: self.images,
+            files: self.audio.map(|audio| [audio]),
+            criteria: None,
+            questions: None,
+            task: None,
+        };
+        match self.task {
+            DecisionTask::Intent => body.task = Some(Preset::Intent),
+            DecisionTask::Relevance => body.task = Some(Preset::Relevance),
+            DecisionTask::Interruption => body.task = Some(Preset::Interruption),
+            DecisionTask::Completion => body.task = Some(Preset::Completion),
             DecisionTask::Routing(names) => {
-                body.insert("criteria".into(), Value::from(names));
-                "routing"
+                body.criteria = Some(names);
+                body.task = Some(Preset::Routing);
             }
             DecisionTask::ToolSelection(names) => {
-                body.insert("criteria".into(), Value::from(names));
-                "tool_selection"
+                body.criteria = Some(names);
+                body.task = Some(Preset::ToolSelection);
             }
-            DecisionTask::Questions(questions) => {
-                body.insert("questions".into(), questions);
-                return Ok(Value::Object(body));
-            }
-        };
-        body.insert("task".into(), Value::from(task));
-        Ok(Value::Object(body))
+            DecisionTask::Questions(questions) => body.questions = Some(questions),
+        }
+        Ok(body)
     }
 }
 
@@ -139,7 +165,7 @@ impl CallContext {
             "POST",
             "/v1/systemone".into(),
             None,
-            Some(input.body()?),
+            Some(encode_result(input.body()?)?),
         )
         .await?;
         serde_json::from_value(reply).map_err(|_| Error::InvalidResult)

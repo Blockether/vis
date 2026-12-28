@@ -1,9 +1,8 @@
-use serde::Deserialize;
-use serde_json::{Map, Value, json};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 
 use crate::{Error, Fault, Result};
 
-pub(crate) const VERSION: u64 = 1;
 pub(crate) const MAX_ID: u64 = (1 << 53) - 1;
 const NAME_CHARS: usize = 256;
 const MESSAGE_CHARS: usize = 4096;
@@ -16,7 +15,7 @@ fn valid_name(value: &str) -> bool {
     !value.trim().is_empty() && value.chars().count() <= NAME_CHARS
 }
 
-#[derive(Clone, Debug, Deserialize, serde::Serialize, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, Hash)]
 #[serde(untagged)]
 pub(crate) enum CallId {
     Text(String),
@@ -36,7 +35,7 @@ impl CallId {
 #[serde(rename_all = "snake_case", tag = "op", deny_unknown_fields)]
 pub(crate) enum Request {
     Hello {
-        protocol_version: u64,
+        protocol_version: u8,
         role: String,
         limits: Object,
     },
@@ -93,10 +92,41 @@ pub(crate) fn reply(frame: &mut Object) -> Result<Result<Value>> {
     Err(Error::Protocol("Invalid reply envelope."))
 }
 
-pub(crate) fn response(id: u64, result: Result<Value>) -> Value {
+/// What this worker sends to the host.
+#[derive(Serialize)]
+#[serde(untagged)]
+pub(crate) enum Outgoing<'a> {
+    Value {
+        id: u64,
+        value: Value,
+    },
+    Error {
+        id: u64,
+        error: Fault,
+    },
+    HostCall {
+        id: u64,
+        op: HostCall,
+        call: &'a CallId,
+        service: &'a str,
+        payload: Value,
+    },
+}
+
+/// The operation that a worker can ask of the host.
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum HostCall {
+    HostCall,
+}
+
+pub(crate) fn response(id: u64, result: Result<Value>) -> Outgoing<'static> {
     match result {
-        Ok(value) => json!({"id": id, "value": value}),
-        Err(error) => json!({"id": id, "error": outgoing_fault(error)}),
+        Ok(value) => Outgoing::Value { id, value },
+        Err(error) => Outgoing::Error {
+            id,
+            error: outgoing_fault(error),
+        },
     }
 }
 
@@ -124,9 +154,10 @@ fn outgoing_fault(error: Error) -> Fault {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn sent_fault(error: Error) -> Fault {
-        let mut frame = response(7, Err(error));
+        let mut frame = json!(response(7, Err(error)));
         let row = frame.as_object_mut().unwrap();
         assert_eq!(take_id(row).unwrap(), 7);
         let Err(Error::Remote(fault)) = reply(row).expect("valid fault envelope") else {

@@ -64,5 +64,6 @@ pub mod view;
 mod vocab;
 pub mod voice;
 pub mod web;
+pub mod worker;
 
 pub use routes::{Found, Method, Params, Route, find};

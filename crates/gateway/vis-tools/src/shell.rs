@@ -1232,13 +1232,13 @@ fn by_id_operation(
         Some("get") => {
             let task = named(tools, caller, options)?;
             let (clock, adapter) = wall_and_processes(tools)?;
-            Ok(match adapter.snapshot(&task.started.process) {
-                Ok(snap) => {
+            Ok(adapter.snapshot(&task.started.process).map_or_else(
+                |_| json!(Described::of(&task, LostShell::of(&task))),
+                |snap| {
                     let result = stage(&task, &snap, clock, ShellStage::Run);
                     json!(Described::of(&task, result))
-                }
-                Err(_) => json!(Described::of(&task, LostShell::of(&task))),
-            })
+                },
+            ))
         }
         Some("remove") => remove(tools, &named(tools, caller, options)?).map(Value::Bool),
         _ => Err(Error::tool("Name a shell operation: list, get or remove.")),

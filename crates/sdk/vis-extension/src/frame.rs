@@ -2,6 +2,7 @@
 
 use std::io;
 
+use serde::Serialize;
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 
@@ -106,11 +107,11 @@ impl<W: AsyncWrite + Unpin> Writer<W> {
     }
 }
 
-pub(crate) fn encode(value: &Value) -> io::Result<Vec<u8>> {
-    if !value.is_object() {
+pub(crate) fn encode(frame: &impl Serialize) -> io::Result<Vec<u8>> {
+    let mut bytes = serde_json::to_vec(frame)?;
+    if bytes.first() != Some(&b'{') {
         return Err(invalid("A control frame must be a JSON object."));
     }
-    let mut bytes = serde_json::to_vec(value)?;
     if bytes.len() >= CONTROL_BYTES {
         return Err(invalid("The control frame exceeds the pipe limit."));
     }

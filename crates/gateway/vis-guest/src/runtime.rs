@@ -6,6 +6,9 @@ use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use vis_codec::future::BoxFuture;
 use vis_contract::runtime::ToolParameter;
+pub use vis_contract::worker::{
+    Bound, CALL_OWNED_BUS, CALL_OWNED_INPUT, Capabilities, PROTOCOL_VERSION,
+};
 
 pub mod file_text;
 pub mod package;
@@ -14,13 +17,10 @@ pub mod services;
 pub mod session_peer;
 pub use package::{Descriptor, Role};
 pub type Object = Map<String, Value>;
-pub const PROTOCOL_VERSION: u8 = 1;
 /// Concurrent requests from one extension worker to the host.
 pub const MAX_PENDING_HOST_CALLS: usize = 128;
 pub const PACKAGES: &str = "packages";
-pub const CALL_OWNED_BUS: &str = "call_owned_bus";
 pub const GATEWAY_STREAM: &str = "gateway-stream";
-pub const CALL_OWNED_INPUT: &str = "call_owned_input";
 pub const DISCOVER: &str = "discover";
 pub const VIEW_EVENTS: &str = "view_events";
 pub const INPUT_VALIDATORS: &str = "input_validators";
@@ -128,19 +128,6 @@ pub struct Hello {
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct Capabilities {
-    pub protocol_version: u8,
-    pub capabilities: Vec<String>,
-}
-
-impl Capabilities {
-    pub fn supports(&self, capability: &str) -> bool {
-        self.capabilities.iter().any(|name| name == capability)
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
 pub struct Discover {
     pub package_dir: String,
     pub entry: String,
@@ -178,14 +165,6 @@ pub struct Bind {
     pub source_dir: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub access_requests: Option<bool>,
-}
-
-#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct Bound {
-    pub bound: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub grants: Option<Vec<Object>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]

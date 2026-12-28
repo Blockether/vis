@@ -31,8 +31,9 @@ use std::{
     rc::Rc,
 };
 
-use serde::{Serialize, de::DeserializeOwned};
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::Value;
+use vis_contract::worker::Bound;
 
 pub use error::{Error, Fault, Result};
 mod host_exec;
@@ -175,23 +176,16 @@ impl Extension {
         Ok(())
     }
 
-    fn bind(&self, declaration: &serde_json::Map<String, Value>) -> Result<Value> {
-        let mut declared: Vec<_> =
-            declaration_rows(declaration.get("tools").unwrap_or(&Value::Null), None).collect();
-        for group in declaration
-            .get("groups")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-        {
-            let namespace = group
-                .get("namespace")
-                .and_then(Value::as_str)
-                .ok_or_else(|| Error::Declaration("Expected a tool namespace.".into()))?;
-            declared.extend(declaration_rows(
-                group.get("methods").unwrap_or(&Value::Null),
-                Some(namespace),
-            ));
+    fn bind(&self, declaration: &serde_json::Map<String, Value>) -> Result<Bound> {
+        let Declared {
+            tools,
+            groups,
+            hooks,
+        } = Declared::deserialize(declaration)
+            .map_err(|error| Error::Declaration(format!("Check the declaration: {error}")))?;
+        let mut declared: Vec<String> = tools.into_iter().map(|row| row.id).collect();
+        for Group { namespace, methods } in groups {
+            declared.extend(methods.iter().map(|row| target(Some(&namespace), &row.id)));
         }
         declared.sort_unstable();
         if !self.tools.keys().eq(&declared) {
@@ -201,8 +195,7 @@ impl Extension {
                 None,
             ));
         }
-        let mut hooks: Vec<_> =
-            declaration_rows(declaration.get("hooks").unwrap_or(&Value::Null), None).collect();
+        let mut hooks: Vec<String> = hooks.into_iter().map(|row| row.id).collect();
         hooks.sort_unstable();
         if !self.hooks.keys().eq(&hooks) {
             return Err(Error::fault(
@@ -216,20 +209,33 @@ impl Extension {
         if self.context.is_some() {
             bound.push("context".into());
         }
-        Ok(json!({"bound": bound}))
+        Ok(Bound {
+            bound,
+            grants: None,
+        })
     }
 }
 
-fn declaration_rows<'a>(
-    rows: &'a Value,
-    namespace: Option<&'a str>,
-) -> impl Iterator<Item = String> + 'a {
-    rows.as_array().into_iter().flatten().map(move |row| {
-        target(
-            namespace,
-            row.get("id").and_then(Value::as_str).unwrap_or_default(),
-        )
-    })
+/// The names that a declaration binds. The host reads its other keys.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Declared {
+    tools: Vec<Row>,
+    groups: Vec<Group>,
+    hooks: Vec<Row>,
+}
+
+#[derive(Deserialize)]
+struct Group {
+    namespace: String,
+    #[serde(default)]
+    methods: Vec<Row>,
+}
+
+/// A tool or a hook.
+#[derive(Deserialize)]
+struct Row {
+    id: String,
 }
 
 fn target(namespace: Option<&str>, id: &str) -> String {

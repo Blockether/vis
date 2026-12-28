@@ -58,6 +58,19 @@ pub struct ShellStart {
     pub launch_ops: Vec<LaunchOp>,
 }
 
+/// Write to the stdin of a Shell process: `POST /v1/sessions/:sid/shell/:shell-id/input`.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ShellInput {
+    pub text: String,
+    /// Append a newline, except when a pipe closes with empty text.
+    #[serde(default = "yes")]
+    pub is_enter: bool,
+    /// Close the pipe after the text. A terminal ignores it.
+    #[serde(default)]
+    pub is_last: bool,
+}
+
 /// The most launch steps of one start.
 pub const MAX_LAUNCH_OPS: usize = 16;
 
@@ -226,6 +239,29 @@ mod tests {
         fields.sort_unstable();
         assert_eq!(fields, keys);
         assert_eq!(request["required"], json!(["command"]));
+    }
+
+    #[test]
+    fn input_has_the_contract_keys_and_defaults() {
+        let schema: Value =
+            serde_json::from_str(include_str!("../../../../contract/schema/gateway.json")).unwrap();
+        let input = &schema["$defs"]["sdk_shell_input"];
+        let short: ShellInput = serde_json::from_value(json!({"text":"y"})).unwrap();
+        assert!(short.is_enter && !short.is_last);
+        let sent = json!(short);
+        let keys = |value: &Value| {
+            let mut keys: Vec<_> = value.as_object().unwrap().keys().cloned().collect();
+            keys.sort_unstable();
+            keys
+        };
+        assert_eq!(keys(&sent), keys(&input["properties"]));
+        for wrong in [
+            json!({"text":"y","is_enter":null}),
+            json!({"text":"y","data":"z"}),
+            json!({"is_last":true}),
+        ] {
+            assert!(serde_json::from_value::<ShellInput>(wrong).is_err());
+        }
     }
 
     #[test]

@@ -162,14 +162,9 @@ pub(crate) fn call(
             let task = find(tools, caller, &id, false)?;
             Ok(json!(read_text(tools, &task, &range).map_err(sdk_error)?))
         }
-        ShellCall::Input {
-            id,
-            text,
-            is_enter,
-            is_last,
-        } => {
+        ShellCall::Input { id, input } => {
             let task = find(tools, caller, &id, false)?;
-            let input = Input::text(&text, is_enter, is_last, &task);
+            let input = Input::text(&input.text, input.is_enter, input.is_last, &task);
             let sent = send(tools, &task, input).map_err(sdk_error)?;
             Ok(json!(ShellResult { id, ..sent }))
         }

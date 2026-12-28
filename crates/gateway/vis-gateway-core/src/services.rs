@@ -19,7 +19,7 @@ pub use provider::{
     NewProvider, ProviderOp, ProviderTarget, ResetAsk, SignInConfirm, SignInStep, ThinkingEdit,
     ThinkingSetting,
 };
-pub use vis_contract::shell::{ShellRange, ShellStart, ShellStream};
+pub use vis_contract::shell::{ShellInput, ShellRange, ShellStart, ShellStream};
 use vis_contract::{
     config::Sandbox,
     context::{MoreShells, Shell},
@@ -575,23 +575,10 @@ pub struct ExtensionCounts {
 pub enum ShellCall {
     Start(ShellStart),
     List,
-    Read {
-        id: String,
-        wait_ms: u64,
-    },
-    Output {
-        id: String,
-        range: ShellRange,
-    },
-    Input {
-        id: String,
-        text: String,
-        is_enter: bool,
-        is_last: bool,
-    },
-    Stop {
-        id: String,
-    },
+    Read { id: String, wait_ms: u64 },
+    Output { id: String, range: ShellRange },
+    Input { id: String, input: ShellInput },
+    Stop { id: String },
 }
 
 const SHELL_ARGUMENTS: &str = "Check the SDK request arguments.";
@@ -684,20 +671,11 @@ impl ShellCall {
     /// Parse SDK shell input, shared by HTTP and extension bridges.
     #[must_use]
     pub fn input(id: String, body: &Value) -> Option<Self> {
-        let fields = body.as_object()?;
-        let flag = |name, default| fields.get(name).map_or(Some(default), Value::as_bool);
-        if fields
-            .keys()
-            .any(|key| !matches!(key.as_str(), "text" | "is_enter" | "is_last"))
-        {
-            return None;
-        }
-        Some(Self::Input {
-            id,
-            text: fields.get("text")?.as_str()?.into(),
-            is_enter: flag("is_enter", true)?,
-            is_last: flag("is_last", false)?,
-        })
+        // Serde also fills a struct from an array.
+        let input = body
+            .as_object()
+            .and_then(|fields| ShellInput::deserialize(fields).ok())?;
+        Some(Self::Input { id, input })
     }
 }
 

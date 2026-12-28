@@ -4,16 +4,15 @@
 //! it waits up to ten seconds, then gives a task that keeps running.
 
 use super::gateway::request;
-use crate::{CallContext, Error, Result};
+use crate::{CallContext, Error, Result, encode_result};
 use serde::Deserialize;
-use serde_json::json;
 use std::{
     future::{Future, IntoFuture, poll_fn},
     pin::Pin,
     task::Poll,
     time::{Duration, Instant},
 };
-use vis_contract::shell::{ShellStart, ShellStatus, ShellStream, ShellText, Stdin};
+use vis_contract::shell::{ShellInput, ShellStart, ShellStatus, ShellStream, ShellText, Stdin};
 
 /// How long an awaited command waits before it gives a running task.
 pub const DEFAULT_WAIT: Duration = Duration::from_secs(10);
@@ -318,7 +317,11 @@ impl ShellTask<'_> {
 
     /// Write text to stdin exactly as given, with no newline. `eof` closes stdin.
     pub async fn send(&self, text: impl Into<String>, eof: bool) -> Result<()> {
-        let body = json!({"text": text.into(), "is_enter": false, "is_last": eof});
+        let body = encode_result(ShellInput {
+            text: text.into(),
+            is_enter: false,
+            is_last: eof,
+        })?;
         request(
             self.cx,
             "POST",

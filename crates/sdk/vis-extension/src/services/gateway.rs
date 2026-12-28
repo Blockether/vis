@@ -1,8 +1,21 @@
 //! JSON transport shared by the typed gateway services.
 
 use crate::{CallContext, Error, Result};
-use serde::Deserialize;
-use serde_json::{Map, Value, json};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::borrow::Cow;
+use vis_contract::foreign;
+
+/// The payload of the host service `gateway-request`.
+#[derive(Serialize)]
+struct GatewayRequest<'a> {
+    method: &'a str,
+    route: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    query: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    body: Option<Value>,
+}
 
 pub(super) async fn request(
     cx: &CallContext,
@@ -11,18 +24,13 @@ pub(super) async fn request(
     query: Option<String>,
     body: Option<Value>,
 ) -> Result<Value> {
-    let mut request = Map::new();
-    request.insert("method".into(), json!(method));
-    request.insert("route".into(), json!(route));
-    if let Some(query) = query {
-        request.insert("query".into(), Value::String(query));
-    }
-    if let Some(body) = body {
-        request.insert("body".into(), body);
-    }
-    let reply: GatewayReply = cx
-        .host_call("gateway-request", Value::Object(request))
-        .await?;
+    let request = GatewayRequest {
+        method,
+        route,
+        query,
+        body,
+    };
+    let reply: GatewayReply = cx.host_call("gateway-request", request).await?;
     reply.json()
 }
 
@@ -31,6 +39,20 @@ struct GatewayReply {
     status: u16,
     #[serde(default)]
     content: String,
+}
+
+/// What a refusal of the gateway or of a provider says.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Refusal<'a> {
+    #[serde(borrow, deserialize_with = "foreign::word")]
+    code: Option<Cow<'a, str>>,
+    #[serde(borrow, deserialize_with = "foreign::word")]
+    reason: Option<Cow<'a, str>>,
+    #[serde(borrow, rename = "type", deserialize_with = "foreign::word")]
+    kind: Option<Cow<'a, str>>,
+    #[serde(borrow, deserialize_with = "foreign::word")]
+    message: Option<Cow<'a, str>>,
 }
 
 #[cfg(test)]
@@ -56,15 +78,14 @@ impl GatewayReply {
         if (200..300).contains(&self.status) {
             return Ok(body);
         }
-        let error = body.get("error").unwrap_or(&body);
-        let text = |key: &str| error.get(key).and_then(Value::as_str).map(str::to_owned);
-        Err(Error::fault(
-            text("code")
-                .or_else(|| text("reason"))
-                .or_else(|| text("type"))
-                .unwrap_or_else(|| format!("http-{}", self.status)),
-            text("message").unwrap_or_else(|| format!("The gateway answered {}.", self.status)),
-            Some(body),
-        ))
+        let status = self.status;
+        let refusal: Refusal<'_> = foreign::view(body.get("error").unwrap_or(&body));
+        let code = refusal.code.or(refusal.reason).or(refusal.kind);
+        let code = code.map_or_else(|| format!("http-{status}"), Cow::into_owned);
+        let message = refusal.message.map_or_else(
+            || format!("The gateway answered {status}."),
+            Cow::into_owned,
+        );
+        Err(Error::fault(code, message, Some(body)))
     }
 }
