@@ -168,6 +168,23 @@ async fn session(
     session.ok_or_else(missing)
 }
 
+// Queued commands do not carry the device's live folder approval.
+fn check_cd(r: &Request, body: &Value) -> Result<(), ApiError> {
+    if r.is_remote_host()
+        && let Some(request) = body.get("request").and_then(Value::as_str)
+        && let Some((crate::turns::slashes::Command::Cd, path)) =
+            crate::turns::slashes::parse(request)
+        && !path.is_empty()
+    {
+        return Err(ApiError::new(
+            403,
+            "host/folders-closed",
+            "Use the project picker to change folders.",
+        ));
+    }
+    Ok(())
+}
+
 fn submit<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let sid = path_id(p, "sid");
@@ -175,6 +192,7 @@ fn submit<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Re
         if r.member().is_some() {
             check_member_message(&body)?;
         }
+        check_cd(r, &body)?;
         let session = session(g, &sid, || not_found("session", &sid)).await?;
         if session.session.archived_at.is_some() {
             let error = ApiError::new(409, "session-archived", "session is archived");
@@ -214,6 +232,7 @@ fn edit<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Resp
     Box::pin(async move {
         let (sid, tid) = (path_id(p.clone(), "sid"), path_id(p, "tid"));
         let body = r.body_json().await?;
+        check_cd(r, &body)?;
         let session = session(g, &sid, || ApiError::turn_not_found(&tid)).await?;
         check_start_limits(&body)?;
         let mut edit =

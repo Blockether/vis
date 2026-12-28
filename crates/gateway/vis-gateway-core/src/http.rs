@@ -9,7 +9,7 @@ use std::{
     future::poll_fn,
     pin::Pin,
     str::FromStr,
-    sync::OnceLock,
+    sync::{Arc, OnceLock},
     task::{Context, Poll},
 };
 use vis_codec::lock::Lock;
@@ -84,6 +84,12 @@ enum Login {
     Member(String),
 }
 
+type HostCheck =
+    Arc<dyn Fn(Option<String>) -> BoxFuture<'static, Result<(), ApiError>> + Send + Sync>;
+type HostPicker = Arc<
+    dyn Fn(crate::services::FileCall) -> BoxFuture<'static, Result<Value, ApiError>> + Send + Sync,
+>;
+
 pub struct Request {
     pub method: String,
     pub path: String,
@@ -93,6 +99,8 @@ pub struct Request {
     owned_stdio: bool,
     agent_session: Option<String>,
     login: Login,
+    host_check: Option<HostCheck>,
+    host_picker: Option<HostPicker>,
     pub(super) admission: Option<crate::Admission>,
     body: InputBody,
     gzip: bool,
@@ -124,12 +132,50 @@ impl Request {
             owned_stdio: false,
             agent_session: None,
             login: Login::Unchecked,
+            host_check: None,
+            host_picker: None,
             admission: None,
             body: InputBody::Absent,
             gzip: false,
             decoded: OnceLock::new(),
             json_refusal: OnceLock::new(),
         }
+    }
+
+    /// Only the serving host may install these checks. Never infer them from headers.
+    pub fn with_host_check(mut self, check: HostCheck) -> Self {
+        self.host_check = Some(check);
+        self
+    }
+
+    pub fn with_host_picker(mut self, picker: HostPicker) -> Self {
+        self.host_picker = Some(picker);
+        self
+    }
+
+    pub fn is_remote_host(&self) -> bool {
+        self.host_check.is_some()
+    }
+
+    pub async fn check_host_folder(&self, root: Option<&str>) -> Result<(), ApiError> {
+        match &self.host_check {
+            Some(check) => check(root.map(str::to_owned)).await,
+            None => Ok(()),
+        }
+    }
+
+    pub async fn pick_host_folder(
+        &self,
+        call: crate::services::FileCall,
+    ) -> Result<Value, ApiError> {
+        let picker = self.host_picker.as_ref().ok_or_else(|| {
+            ApiError::new(
+                403,
+                "host/folders-closed",
+                "Host folders are not available.",
+            )
+        })?;
+        picker(call).await
     }
 
     /// Marks a trusted in-process exchange. Never use this for socket input.

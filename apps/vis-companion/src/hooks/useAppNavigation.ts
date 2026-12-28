@@ -390,6 +390,7 @@ export function useAppNavigation(launch: WebLaunch | null, dictation: Dictation 
       const origin = await client.session(sid);
       const created = await client.createSession({
         root: sessionRoot(origin),
+        projectId: origin.project_id,
         idempotencyKey: `companion:${randomUuid()}`,
       });
       setNewHere({ isBusy: false, error: null });

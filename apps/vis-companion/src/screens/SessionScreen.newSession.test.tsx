@@ -9,6 +9,7 @@ import { renderSessionScreen, sessionFixture } from './session-screen-harness';
 const inNotes = () =>
   sessionFixture({
     space_ids: ['g-receipts'],
+    project_id: 'p-notes',
     root: '/Users/dev/notes',
   });
 
@@ -55,10 +56,11 @@ describe('/new-session', () => {
     await runNewSession('/new-session Fix the login');
 
     await waitFor(() => expect(onOpenSession).toHaveBeenCalledWith('created', true));
-    // Start the session in the project root without a group.
+    // Select the project without a Space; the root is only a legacy fallback.
     expect(createSession).toHaveBeenCalledWith({
       channel: 'web',
       root: '/Users/dev/notes',
+      projectId: 'p-notes',
       idempotencyKey: expect.any(String),
     });
     expect(submitTurn).toHaveBeenCalledWith('created', 'Fix the login', {
@@ -107,6 +109,7 @@ describe('/new-session', () => {
     expect(createSession).toHaveBeenCalledWith({
       channel: 'web',
       root: '/Users/dev/notes',
+      projectId: 'p-notes',
       idempotencyKey: expect.any(String),
     });
   });

@@ -115,6 +115,8 @@ pub struct NewSession {
     pub owner: Option<String>,
     pub root: Option<String>,
     pub project_id: Option<String>,
+    /// Before writing, require this project to still have the root passed to prepare.
+    pub require_project_root: bool,
     pub space_ids: Vec<String>,
     pub channel: Option<String>,
     pub runtime_id: Option<String>,

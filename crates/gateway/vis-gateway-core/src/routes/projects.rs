@@ -59,13 +59,14 @@ fn changed(text: Sent<String>, message: &'static str) -> Result<Option<String>, 
     filled(text).ok_or_else(|| invalid(message)).map(Some)
 }
 
-pub(super) async fn ensure_for(
+async fn ensure_for(
     g: &Gateway,
+    req: &Request,
     root: String,
     name: Option<String>,
     owner: Option<String>,
 ) -> Result<Project, ApiError> {
-    let root = project_root(g, root).await?;
+    let root = project_root(g, req, root).await?;
     let name = name.unwrap_or_else(|| {
         root.rsplit('/')
             .find(|s| !s.is_empty())
@@ -81,7 +82,7 @@ fn ensure<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
         let root = filled(body.root).ok_or_else(|| invalid("root must be a non-blank string"))?;
         answer(
             200,
-            ensure_for(g, root, filled(body.name), filled(body.owner_id)).await?,
+            ensure_for(g, req, root, filled(body.name), filled(body.owner_id)).await?,
         )
     })
 }
@@ -89,15 +90,20 @@ fn ensure<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
 fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         // A member never names another owner.
-        let owner = req
-            .member()
-            .map(str::to_owned)
-            .or_else(|| req.query_str("owner"));
-        let projects = g
+        let member = req.member();
+        let owner = member.map(str::to_owned).or_else(|| req.query_str("owner"));
+        let mut projects = g
             .services()
             .store
             .project_list(owner.clone(), archived(req)?)
             .await?;
+        // The owner filter selects rows, not permission to see their folders.
+        let viewer = member.unwrap_or("local");
+        for project in &mut projects {
+            if project.owner_id != viewer {
+                project.root = None;
+            }
+        }
         let spaces = if req.query_raw("include").as_deref() == Some("spaces") {
             let store = &g.services().store;
             Some(store.space_list(owner, ArchiveFilter::Include).await?)
@@ -113,7 +119,7 @@ fn create<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
         let body: ProjectBody = fields(req.body_json().await?);
         let name = filled(body.name).ok_or_else(|| invalid("name must be a non-blank string"))?;
         let root = match filled(body.root) {
-            Some(root) => Some(project_root(g, root).await?),
+            Some(root) => Some(project_root(g, req, root).await?),
             None => None,
         };
         let project = g
@@ -130,7 +136,9 @@ fn create<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
     })
 }
 
-async fn project_root(g: &Gateway, root: String) -> Result<String, ApiError> {
+async fn project_root(g: &Gateway, req: &Request, root: String) -> Result<String, ApiError> {
+    // The host trims the path before opening it. Check that same path.
+    req.check_host_folder(Some(root.trim())).await?;
     let message = format!("Not a directory: {root}");
     g.services()
         .sessions
@@ -149,7 +157,7 @@ fn patch<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
         let body: ProjectBody = fields(req.body_json().await?);
         let name = changed(body.name, "name must be a non-blank string")?;
         let root = match changed(body.root, "root must be a non-blank string")? {
-            Some(root) => Some(project_root(g, root).await?),
+            Some(root) => Some(project_root(g, req, root).await?),
             None => None,
         };
         let patch = ProjectPatch {

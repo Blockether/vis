@@ -174,7 +174,7 @@ export type ProjectGroupReading = {
 export type ProjectCreation = {
   state: { at: string | null; label: string } | null;
   /** `spaceId` starts the session inside that Space, not loose in the project. */
-  start: (conn: GatewayConn, root: string, spaceId?: string) => Promise<void>;
+  start: (conn: GatewayConn, root: string, spaceId?: string, projectId?: string | null) => Promise<void>;
   /** Import a session file into `root` and, if given, `spaceId`. */
   importSnapshot: (conn: GatewayConn, root: string, spaceId?: string) => void;
 };

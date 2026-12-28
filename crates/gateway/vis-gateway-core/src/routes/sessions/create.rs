@@ -169,17 +169,53 @@ impl CreateRequest {
         Ok(self)
     }
 
-    /// Check that the project and the Spaces exist.
-    async fn place(&mut self, g: &Gateway) -> Result<(), ApiError> {
-        if let Some(id) = &self.project_id
-            && g.services().store.project_get(id.clone()).await?.is_none()
+    /// Resolve a known project without treating its stored folder as a new host input.
+    async fn place(&mut self, g: &Gateway, req: &Request) -> Result<Option<String>, ApiError> {
+        let store = &g.services().store;
+        let owner = self.owner.as_deref().unwrap_or("local");
+        let mut project_id = self.project_id.clone();
+        if req.is_remote_host()
+            && project_id.is_none()
+            && let Some(root) = &self.root
         {
-            return Err(not_found("project", id));
+            // Older clients send the project's path instead of its id. This lookup
+            // compares stored text and does not resolve any filesystem aliases.
+            project_id = store
+                .project_id_by_root(Some(owner.into()), root.clone())
+                .await?;
+        }
+        let mut stored_root = None;
+        if let Some(id) = project_id {
+            let project = store
+                .project_get(id.clone())
+                .await?
+                .filter(|project| project.owner_id == owner);
+            let project = match project {
+                Some(project) => Some(project),
+                None if self.project_id.is_none() => None,
+                None => return Err(not_found("project", &id)),
+            };
+            if let Some(project) = project {
+                if self.root.is_none() && project.root.is_none() {
+                    return Err(create_error("A session in a project needs a folder."));
+                }
+                if req.is_remote_host()
+                    && self.owner.is_none()
+                    && (self.root.is_none() || self.root == project.root)
+                {
+                    stored_root = project.root;
+                    self.project_id = Some(id);
+                }
+            }
+        }
+        if stored_root.is_none() && (self.root.is_some() || self.project_id.is_none()) {
+            req.check_host_folder(self.root.as_deref().map(str::trim))
+                .await?;
         }
         for id in &mut self.space_ids {
             *id = spaces::existing(g, id).await?;
         }
-        Ok(())
+        Ok(stored_root)
     }
 
     /// The model that the client pins, with its account.
@@ -197,11 +233,17 @@ impl CreateRequest {
         }))
     }
 
-    async fn session(self, g: &Gateway) -> Result<NewSession, ApiError> {
-        let root = match self.root {
-            Some(root) => Some(g.services().sessions.session_root(root).await?),
-            None => None,
+    async fn session(
+        self,
+        g: &Gateway,
+        stored_root: Option<String>,
+    ) -> Result<NewSession, ApiError> {
+        let root = match (&stored_root, self.root) {
+            (Some(root), _) => Some(root.clone()),
+            (None, Some(root)) => Some(g.services().sessions.session_root(root).await?),
+            (None, None) => None,
         };
+        let project_id = self.project_id.clone();
         let new = NewSession {
             owner: self.owner,
             model_pref: self.pin,
@@ -232,6 +274,12 @@ impl CreateRequest {
                 error
             }
         })?;
+        if stored_root.is_some() {
+            if new.root != stored_root || new.project_id != project_id {
+                return Err(project_changed());
+            }
+            new.require_project_root = true;
+        }
         if new.model.is_none() {
             // Without a reachable provider the first turn picks the model.
             new.model = match g.services().routing.default_model().await {
@@ -242,6 +290,14 @@ impl CreateRequest {
         }
         Ok(new)
     }
+}
+
+fn project_changed() -> ApiError {
+    ApiError::new(
+        409,
+        "session/project-changed",
+        "The project folder changed. Try again.",
+    )
 }
 
 fn sources(value: &Value) -> Result<Option<Vec<String>>, ApiError> {
@@ -384,9 +440,11 @@ pub(super) fn create<'a>(
             }
             None => None,
         };
-        if replay.is_none() {
-            input.place(g).await?;
-        }
+        let stored_root = if replay.is_none() {
+            input.place(g, req).await?
+        } else {
+            None
+        };
         let model = input.model(g).await?;
         let registration = registration(g, req, input.client_extensions.as_ref())?;
         let created = if let Some(facts) = replay {
@@ -395,12 +453,14 @@ pub(super) fn create<'a>(
                 is_new: false,
             }
         } else {
-            let new = input.session(g).await?;
+            let new = input.session(g, stored_root).await?;
             if registration.is_some() && !g.has_named_lease(req) {
                 return Err(lease_error());
             }
             let is_member = new.is_member();
+            let require_project_root = new.require_project_root;
             match store.session_create(new).await {
+                Err(StoreError::Conflict) if require_project_root => return Err(project_changed()),
                 // The store refuses one more session of a member.
                 Err(StoreError::Conflict) if is_member => {
                     return Err(ApiError::new(

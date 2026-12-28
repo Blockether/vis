@@ -132,6 +132,15 @@ pub(super) fn target<'a>(
     scope: SettingScope,
     id: Option<&'a str>,
 ) -> ApiFuture<'a, Target> {
+    resolve_target(g, scope, id, None)
+}
+
+fn resolve_target<'a>(
+    g: &'a Gateway,
+    scope: SettingScope,
+    id: Option<&'a str>,
+    request: Option<&'a Request>,
+) -> ApiFuture<'a, Target> {
     Box::pin(async move {
         let id = id.map(str::trim).filter(|s| !s.is_empty());
         let mut result = Target {
@@ -165,6 +174,12 @@ pub(super) fn target<'a>(
                 None
             };
             if project.is_none() {
+                if let Some(request) = request {
+                    if request.is_remote_host() && valid_uuid(id) {
+                        return Err(absent());
+                    }
+                    request.check_host_folder(Some(id)).await?;
+                }
                 let root = g.services().sessions.canonical_root(id.into()).await?;
                 project = store.project_by_root(None, root).await?;
             }
@@ -237,7 +252,7 @@ pub(super) fn request_target<'a>(
             .ok_or_else(|| setting_error(400, "invalid-scope", "Unknown settings scope", None))?;
         let id = place.target_id.as_str().map(str::to_owned);
         let id = id.or_else(|| req.query_str("target_id"));
-        target(g, scope, id.as_deref()).await
+        resolve_target(g, scope, id.as_deref(), Some(req)).await
     })
 }
 

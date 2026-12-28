@@ -7,7 +7,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use vis_contract::automations::{
     Automation, AutomationDeleted, AutomationList, AutomationRecord, RunList, RunStatus,
-    RunTriggerKind, SecretKind, WebhookReason, WebhookResult, WebhookStatus,
+    RunTriggerKind, SecretKind, Target, WebhookReason, WebhookResult, WebhookStatus,
 };
 
 pub(super) const ROUTES: super::Area = &[
@@ -68,6 +68,13 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
     })
 }
 
+async fn check_target(req: &Request, target: &Target) -> Result<(), ApiError> {
+    if matches!(target, Target::Session { .. }) {
+        return Ok(());
+    }
+    req.check_host_folder(target.root().map(str::trim)).await
+}
+
 fn create<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let db = &g.services().store;
@@ -80,6 +87,7 @@ fn create<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
         }
         let now = auto::now(g);
         let definition = auto::definition(&body(req).await?, now)?;
+        check_target(req, &definition.target).await?;
         let row = AutomationRecord::new(auto::id(g)?, definition, now);
         db.automation_put(row.clone()).await?;
         auto::changed(g, &row.id);
@@ -106,7 +114,12 @@ fn patch<'a>(g: &'a Gateway, req: &'a Request, params: Params<'a>) -> ApiFuture<
             ));
         }
         let now = auto::now(g);
-        row.definition = auto::patched(&row.definition, input, now)?;
+        let updated = auto::patched(&row.definition, input, now)?;
+        // Turning off a stored automation does not need authority to use its folder.
+        if updated.enabled || updated.target != row.definition.target {
+            check_target(req, &updated.target).await?;
+        }
+        row.definition = updated;
         touch(&mut row, now);
         g.services().store.automation_put(row.clone()).await?;
         auto::changed(g, &row.id);
@@ -129,9 +142,10 @@ fn delete<'a>(g: &'a Gateway, _: &'a Request, params: Params<'a>) -> ApiFuture<'
     })
 }
 
-fn run_now<'a>(g: &'a Gateway, _: &'a Request, params: Params<'a>) -> ApiFuture<'a, Response> {
+fn run_now<'a>(g: &'a Gateway, req: &'a Request, params: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let row = named(g, params).await?;
+        check_target(req, &row.definition.target).await?;
         let kind = RunTriggerKind::Manual;
         let key = format!("{}:{}", kind.wire(), auto::id(g)?);
         let prompt = Some(row.definition.prompt.clone());

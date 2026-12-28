@@ -487,6 +487,23 @@ impl Installed {
             }
             input.extensions = Some(Vec::new());
         }
+        #[cfg(all(
+            feature = "identity-bootstrap",
+            any(target_os = "linux", target_os = "macos")
+        ))]
+        if !is_member
+            && let Some(root) = input
+                .root
+                .as_deref()
+                .or(self.configuration.paths.root.as_deref())
+            && !crate::server::identity::project_allowed(Path::new(root))
+        {
+            return Err(ApiError::new(
+                403,
+                "host/folders-closed",
+                "Host folders are not available.",
+            ));
+        }
         // Refuse before anything reads the folder.
         #[cfg(feature = "identity-bootstrap")]
         if !is_member

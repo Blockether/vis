@@ -4,6 +4,41 @@ use super::*;
 
 mod reload_stress;
 
+#[cfg(all(
+    feature = "identity-bootstrap",
+    any(target_os = "linux", target_os = "macos")
+))]
+#[tokio::test]
+async fn a_legacy_target_is_checked_before_preparing_its_runtime() {
+    const CHILD: &str = "VIS_TEST_LEGACY_TARGET";
+    if env::var_os(CHILD).is_none() {
+        let result = std::process::Command::new(env::current_exe().unwrap())
+            .env(CHILD, "1")
+            .arg("a_legacy_target_is_checked_before_preparing_its_runtime")
+            .status()
+            .unwrap();
+        assert!(result.success());
+        return;
+    }
+    let temp = Scratch(env::temp_dir().join(NativeRandom.uuid().unwrap()));
+    fs::create_dir_all(&temp.0).unwrap();
+    let home = temp.0.canonicalize().unwrap();
+    let (store, opened, worker) = NativeStore::start(":memory:".into(), home.clone()).unwrap();
+    opened.await.unwrap().unwrap();
+    let host = Installed::discover(home.clone(), Default::default(), store).await;
+    crate::server::identity::test_protect(home.clone());
+    let error = host
+        .prepare_session(NewSession {
+            root: Some(home.display().to_string()),
+            ..Default::default()
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(error.kind(), "host/folders-closed");
+    drop(host);
+    worker.join().unwrap();
+}
+
 #[tokio::test]
 async fn a_direct_block_rejects_stale_project_facts_before_selecting_a_worker() {
     use crate::host::project_work::Fence;
@@ -66,6 +101,13 @@ async fn project_block_facts(store: &NativeStore) -> (String, SessionFacts) {
 
     let project = store
         .project_create(NewProject {
+            root: Some(
+                env::temp_dir()
+                    .canonicalize()
+                    .unwrap()
+                    .display()
+                    .to_string(),
+            ),
             name: "Project".into(),
             ..Default::default()
         })

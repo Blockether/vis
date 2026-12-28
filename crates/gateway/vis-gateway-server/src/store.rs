@@ -225,9 +225,9 @@ impl Worker {
         Ok(Some(SessionFacts { root, ..now }))
     }
 
-    /// Check the owner of a new session before a write. A member starts only
-    /// in the folder of an own project.
-    fn check_place(&self, input: &NewSession) -> db::Result<()> {
+    /// Resolve a new session's folder before a write. Only an unfiled session can
+    /// default to the gateway directory. A member starts in an own project's folder.
+    fn session_place(&self, input: &NewSession) -> db::Result<Option<String>> {
         let owner = input.owner.as_deref().unwrap_or(MAIN_OWNER);
         let project = match input.project_id.as_deref() {
             Some(id) => self.db.project_get(id)?,
@@ -236,8 +236,19 @@ impl Worker {
         if project.as_ref().is_some_and(|p| p.owner_id != owner) {
             return Err(db::Error::Invalid("Session and project owners differ."));
         }
+        if input.require_project_root
+            && !project
+                .as_ref()
+                .is_some_and(|project| project.root.is_some() && project.root == input.root)
+        {
+            return Err(db::Error::Conflict(vis_store::Conflict::Constraint));
+        }
         if owner == MAIN_OWNER {
-            return Ok(());
+            let root = input.root.clone().or_else(|| project.and_then(|p| p.root));
+            if input.project_id.is_some() && root.is_none() {
+                return Err(db::Error::Invalid("A session in a project needs a folder."));
+            }
+            return Ok(root);
         }
         let root = project
             .filter(|project| project.archived_at.is_none())
@@ -253,7 +264,7 @@ impl Worker {
                 return Err(db::Error::Invalid("Session and Space owners differ."));
             }
         }
-        Ok(())
+        Ok(Some(root))
     }
 
     /// Refuse a folder of a member for the gateway owner. The member writes the files
@@ -515,8 +526,18 @@ impl NativeStore {
     ) -> StoreFuture<'_, T> {
         typed(self.dispatch(|reply| {
             let queued = metrics::queued();
+            #[cfg(all(
+                feature = "identity-bootstrap",
+                any(target_os = "macos", target_os = "linux")
+            ))]
+            let verify = crate::server::identity::writer();
             let work: Work = Box::new(move |worker| {
                 let _run = queued.start(false, place);
+                #[cfg(all(
+                    feature = "identity-bootstrap",
+                    any(target_os = "macos", target_os = "linux")
+                ))]
+                let _authority = verify()?;
                 Ok(Box::new(work(worker).map_err(|e| job_error(e, place))?))
             });
             Job::Work(work, reply, self.direct.jobs.ticket())
@@ -712,6 +733,15 @@ fn current_dir() -> String {
     )
 )]
 fn check_apart(owner: Option<&str>, root: Option<&str>) -> db::Result<()> {
+    #[cfg(all(
+        feature = "identity-bootstrap",
+        any(target_os = "macos", target_os = "linux")
+    ))]
+    if owner.is_none_or(|owner| owner == MAIN_OWNER)
+        && root.is_some_and(|path| !crate::server::identity::project_allowed(Path::new(path)))
+    {
+        return Err(db::Error::Invalid("This project folder is unavailable."));
+    }
     #[cfg(feature = "identity-bootstrap")]
     if owner.is_none_or(|owner| owner == MAIN_OWNER)
         && root.is_some_and(|root| crate::host::runtime::member::names(Path::new(root)))
@@ -756,7 +786,7 @@ fn open_session(
 fn visible_root(owner: Option<&str>, root: Option<String>) -> Option<String> {
     #[cfg(feature = "identity-bootstrap")]
     if owner.is_none_or(|owner| owner == MAIN_OWNER) {
-        return root.filter(|root| !crate::host::runtime::member::names(Path::new(root)));
+        return root.filter(|root| check_apart(owner, Some(root)).is_ok());
     }
     #[cfg(not(feature = "identity-bootstrap"))]
     let _ = owner;
@@ -1528,17 +1558,13 @@ impl Store for NativeStore {
                     is_new: false,
                 });
             }
-            w.check_place(&input)?;
+            let root = w.session_place(&input)?;
             // The store thread makes one session at a time, so nobody passes the limit.
             if let Some(member) = owner.as_deref().filter(|_| input.is_member())
                 && w.db.session_count(member)? >= MEMBER_SESSIONS
             {
                 return Err(db::Error::Conflict(vis_store::Conflict::Constraint));
             }
-            let root = input.root.or_else(|| {
-                let project = input.project_id.as_deref()?;
-                w.db.project_get(project).ok()??.root
-            });
             let should_file = input.project_id.is_none() && root.is_some();
             let root = root.unwrap_or_else(current_dir);
             w.keep_apart(owner.as_deref().unwrap_or(MAIN_OWNER), Some(&root))?;
@@ -1952,6 +1978,57 @@ fn failed_note_writes_expire_cached_rows_and_reads_retry() {
     assert!(views.app_notes(sid).is_err());
     fs::write(path, b"[]").unwrap();
     assert!(views.app_notes(sid).unwrap().1.is_empty());
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn session_create_refuses_a_project_root_changed_since_prepare() {
+    let home = tests::Shadow::new();
+    let first = home.0.join("first");
+    let second = home.0.join("second");
+    fs::create_dir(&first).unwrap();
+    fs::create_dir(&second).unwrap();
+    let (store, opened, worker) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
+    opened.await.unwrap().unwrap();
+    let project = store
+        .project_create(NewProject {
+            name: "Project".into(),
+            root: Some(first.to_string_lossy().into_owned()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let prepared = NewSession {
+        project_id: Some(project.id.clone()),
+        root: project.root,
+        require_project_root: true,
+        ..Default::default()
+    };
+    store
+        .project_patch(
+            project.id.clone(),
+            ProjectPatch {
+                root: Some(second.to_string_lossy().into_owned()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        store.session_create(prepared).await,
+        Err(StoreError::Conflict)
+    ));
+    assert_eq!(
+        store
+            .project_get(project.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .session_count,
+        0
+    );
+    drop(store);
+    worker.join().unwrap();
 }
 
 #[cfg(test)]

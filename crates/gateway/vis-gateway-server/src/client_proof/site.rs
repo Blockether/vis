@@ -37,6 +37,18 @@ use zeroize::Zeroizing;
 
 /// The protected installation record. Every call reads the live state.
 pub(crate) trait Installation {
+    fn folders(
+        &self,
+        _target: Target,
+    ) -> Result<
+        (
+            crate::client_proof::authority::picker::Access,
+            std::fs::File,
+        ),
+        Invalid,
+    > {
+        Err(Invalid)
+    }
     fn gateway(&self) -> Result<Genesis, Invalid>;
     fn owner(&self) -> Result<Option<[u8; 32]>, Invalid>;
     /// Only a comparison. It never consumes the invitation.
@@ -92,10 +104,10 @@ struct Pending {
 }
 
 pub(crate) struct Site<I> {
-    installation: I,
+    pub(super) installation: I,
     /// Fixed for the installation. Anonymous calls must not open the vault.
     gateway: IdentityId,
-    root: PathBuf,
+    pub(super) root: PathBuf,
     pending: Option<Pending>,
     pub(super) state: Option<State>,
     logins: VecDeque<Login>,

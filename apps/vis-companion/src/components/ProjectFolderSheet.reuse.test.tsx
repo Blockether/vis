@@ -133,7 +133,7 @@ describe('the location field', () => {
     expect(client.browse.mock.calls.length).toBe(reads);
   });
 
-  it('drops the denied path error when Backspace returns to the cached home list', async () => {
+  it('drops the denied path error when Backspace reads home again', async () => {
     const { client } = sheet({ startAt: null });
     await screen.findByRole('button', { name: /^code/ });
     client.browse.mockRejectedValueOnce(new Error('Access denied'));
@@ -141,7 +141,8 @@ describe('the location field', () => {
     await screen.findByText('Access denied');
     await userEvent.type(field(), '{Backspace}');
     expect(screen.queryByText('Access denied')).toBeNull();
-    expect(screen.getByRole('button', { name: /^code/ })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /^code/ })).toBeInTheDocument();
+    expect(client.browse).toHaveBeenCalledTimes(3);
   });
 
   it('stops Backspace at the home crumb after clearing a filter', async () => {
@@ -356,14 +357,15 @@ describe('folder listings belong to one open sheet and client', () => {
     expect(screen.queryByRole('button', { name: /tools/ })).toBeNull();
   });
 
-  it('still shows a parent immediately within one opening, then drops denied rows and target', async () => {
+  it('does not show an old parent listing while checking access again', async () => {
     const { client } = sheet();
     await userEvent.click(await screen.findByRole('button', { name: /^vis/ }));
     await screen.findByRole('button', { name: /^src/ });
     let deny!: (error: Error) => void;
     client.browse.mockImplementationOnce(() => new Promise((_, reject) => { deny = reject; }));
     await userEvent.click(screen.getByRole('button', { name: 'code' }));
-    expect(screen.getByRole('button', { name: /tools/ })).toBeVisible();
+    expect(screen.queryByRole('button', { name: /tools/ })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Use project' })).toBeDisabled();
     await waitFor(() => expect(client.browse).toHaveBeenCalledTimes(3));
     deny(new Error('Access denied'));
     await screen.findByText('Access denied');

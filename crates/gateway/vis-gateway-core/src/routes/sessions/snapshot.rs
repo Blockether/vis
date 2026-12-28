@@ -64,6 +64,8 @@ pub(super) fn import<'a>(
     _: Params<'a>,
 ) -> ApiFuture<'a, Response> {
     Box::pin(async move {
+        let root = req.query_str("root");
+        req.check_host_folder(root.as_deref()).await?;
         let host = g.services().snapshots.as_ref().ok_or_else(unavailable)?;
         let limit = size_limit(g).await;
         let too_large = || {
@@ -84,7 +86,6 @@ pub(super) fn import<'a>(
         if bytes.len() > limit {
             return Err(too_large());
         }
-        let root = req.query_str("root");
         let root = match root {
             Some(root) => Some(g.services().sessions.session_root(root).await?),
             None => None,

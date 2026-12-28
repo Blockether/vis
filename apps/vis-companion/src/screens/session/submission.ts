@@ -198,6 +198,7 @@ export function useSessionSubmission({
           const created = await client.createSession({
             channel: 'web',
             root: projectPath(origin) || undefined,
+            ...(origin.project_id && { projectId: origin.project_id }),
             idempotencyKey: attempt.createKey,
           });
           createdId = created.id;

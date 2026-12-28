@@ -33,7 +33,7 @@ import { Popover, PopoverContent } from '@/components/ui/popover';
 import type { MenuPosition } from '../lib/anchored-menu';
 import { SearchInput } from './ui/search-input';
 import { FolderPlusIcon, ProjectsIcon } from './icons';
-import type { GatewayClient } from '../lib/gateway';
+import { GatewayError, type GatewayClient } from '../lib/gateway';
 import { shellHost } from '../lib/host';
 import type { FsEntry, FsListing } from '@/lib/wire.generated';
 import { cn } from '@/lib/utils';
@@ -88,80 +88,64 @@ function entryMeta(entry: FsEntry): string | undefined {
 /** How soon a listing with folders still waiting for macOS is read again. */
 export const PENDING_RETRY_MS = 3000;
 
-function folderKey(path: string) {
-  return path.replace(/(.)\/+$/, '$1');
-}
-
-// The client can outlive a permission change. Only remember folders while
-// this sheet is open so going back is fast without exposing a prior listing.
 type FolderClient = Pick<GatewayClient, 'browse'> & Partial<Pick<GatewayClient, 'createDirectory'>>;
 
+function foldersClosed(cause: unknown): boolean {
+  return cause instanceof GatewayError && cause.status === 403 &&
+    (cause.body as { error?: { type?: string } } | undefined)?.error?.type === 'host/folders-closed';
+}
+
+const FOLDERS_CLOSED = 'Folder access is closed for this device or path. Ask the host operator to grant access, then try again.';
+
+type FolderRead = { wanted: string; listing: FsListing | null; error: string | null };
+
 function useFolderListing(client: FolderClient, wanted: string, isTyping: boolean) {
-  const [folders, setFolders] = useState(() => new Map<string, FsListing>());
-  const [read, setRead] = useState<FsListing | null>(null);
-  // The folder read fresh in THIS opening; a remembered listing still gets one read.
-  const [freshFor, setFreshFor] = useState<string | null>(null);
-  const [failure, setFailure] = useState<{ path: string; message: string } | null>(null);
-  const [busy, setBusy] = useState(false);
-  const remembered = folders.get(folderKey(wanted));
-  const listing = remembered ?? read;
-  // `~/vis/` names the very folder already on screen, so the fetch is skipped and the
-  // rows never move.
-  const settled =
-    listing !== null && (wanted === listing.path || wanted === homeify(listing.path, listing.home));
-  const isFresh = settled && freshFor === listing.path;
-  const delay = isTyping && !remembered ? 180 : 0;
+  const [read, setRead] = useState<FolderRead>({ wanted, listing: null, error: null });
+  const [retry, setRetry] = useState(0);
+  // Even within one opening, a previously read path can now be closed.
+  const current = read.wanted === wanted ? read : { wanted, listing: null, error: null };
+  if (current !== read) setRead(current);
+
+  const delay = isTyping ? 180 : 0;
   useEffect(() => {
-    if (isFresh) return;
     const controller = new AbortController();
-    const timer = window.setTimeout(() => {
-      setBusy(true);
-      void client
-        .browse(wanted, controller.signal)
-        .then((rows) => {
-          if (controller.signal.aborted) return;
-          if (!rows || typeof rows.path !== 'string' || !rows.path || typeof rows.home !== 'string' || !Array.isArray(rows.entries)) {
-            throw new Error('Invalid folder listing');
-          }
-          setFolders(previous => {
-            const next = new Map(previous);
-            for (const key of [wanted, rows.path, homeify(rows.path, rows.home)]) {
-              next.set(folderKey(key), rows);
-            }
-            return next;
-          });
-          setRead(rows);
-          setFreshFor(rows.path);
-          setFailure(null);
-        })
-        .catch((cause: unknown) => {
-          if (controller.signal.aborted) return;
-          // A failed refresh invalidates cached aliases. A new path can be
-          // denied while the current home listing is still valid.
-          setFolders(previous => previous.has(folderKey(wanted)) ? new Map() : previous);
-          setRead(null);
-          setFreshFor(null);
-          setFailure({ path: wanted, message: (cause as Error).message });
-        })
-        .finally(() => {
-          if (!controller.signal.aborted) setBusy(false);
-        });
-    }, delay);
+    let timer: number;
+    async function readFolders() {
+      setRead({ wanted, listing: null, error: null });
+      try {
+        const rows = await client.browse(wanted, controller.signal);
+        if (controller.signal.aborted) return;
+        if (!rows || typeof rows.path !== 'string' || !rows.path || typeof rows.home !== 'string' || !Array.isArray(rows.entries)) {
+          setRead({ wanted, listing: null, error: 'Invalid folder listing' });
+          return;
+        }
+        setRead({ wanted, listing: rows, error: null });
+        // Retry folders held by a macOS privacy prompt until they answer.
+        if (rows.entries.some((entry) => entry.access === 'pending')) {
+          timer = window.setTimeout(readFolders, PENDING_RETRY_MS);
+        }
+      } catch (cause) {
+        if (controller.signal.aborted) return;
+        setRead({ wanted, listing: null, error: foldersClosed(cause) ? FOLDERS_CLOSED : (cause as Error).message });
+      }
+    }
+    timer = window.setTimeout(readFolders, delay);
     return () => {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [client, wanted, isFresh, delay]);
-  // A folder that macOS holds for a privacy prompt answers once a person allows it,
-  // so a listing with pending rows is read again until none is left.
-  const isPending = isFresh && !!listing?.entries.some((entry) => entry.access === 'pending');
-  useEffect(() => {
-    if (!isPending) return;
-    const timer = window.setTimeout(() => setFreshFor(null), PENDING_RETRY_MS);
-    return () => window.clearTimeout(timer);
-  }, [isPending]);
-  const error = failure?.path === wanted ? failure.message : null;
-  return { listing, settled, busy, error };
+  }, [client, wanted, delay, retry]);
+
+  return {
+    listing: current.listing,
+    readError: current.error,
+    deny: () => setRead((previous) => previous.wanted === wanted
+      ? { wanted, listing: null, error: FOLDERS_CLOSED } : previous),
+    retryRead: () => {
+      setRead({ wanted, listing: null, error: null });
+      setRetry((previous) => previous + 1);
+    },
+  };
 }
 
 /** What the sheet is for, as its band, its way out and its commit verbs say it. */
@@ -223,9 +207,12 @@ function FolderBrowser({
   // One read path for both kinds of text: the directory being listed is a value, and a
   // typed path just moves it. A filter keystroke must not re-ask the gateway.
   const wanted = typedSplit ? typedSplit.dir : dir;
-  const { listing, settled, busy, error: readError } = useFolderListing(client, wanted, typedSplit !== null);
+  const { listing, readError, deny, retryRead } = useFolderListing(client, wanted, typedSplit !== null);
   const [chooseError, setError] = useState<string | null>(null);
-  const error = chooseError ?? readError;
+  const settled = listing !== null;
+  const busy = !listing && !readError;
+  const error = readError ?? chooseError;
+  const retry = readError === FOLDERS_CLOSED ? retryRead : undefined;
 
   const {
     home, here, crumbs, shown, rows, repos, others, places, isPlacesShown,
@@ -244,11 +231,12 @@ function FolderBrowser({
         // Closing the sheet or switching clients detaches this opening's field.
         if (fieldRef.current) await onChoose(path);
       } catch (cause) {
-        setError((cause as Error).message);
+        if (foldersClosed(cause)) deny();
+        else setError((cause as Error).message);
         setSaving(false);
       }
     },
-    [onChoose],
+    [onChoose, deny],
   );
 
   const commit = () => {
@@ -350,7 +338,7 @@ function FolderBrowser({
       {/* The last row drops its rule so it cannot double the footer's top edge. */}
       <FolderResults {...{
         holdField, error, busy, listing, label, isPlacesShown, places, home, enter, repos, row, others,
-        rows, query,
+        rows, query, retry,
       }} />
 
       {/* The commit stands in the panel's own footer, outside the scrolling list, so it
@@ -542,7 +530,7 @@ function FolderSearch({
 
 function FolderResults({
   holdField, error, busy, listing, label, isPlacesShown, places, home, enter, repos, row, others,
-  rows, query,
+  rows, query, retry,
 }: {
   holdField: (event: MouseEvent<HTMLDivElement>) => void;
   error: string | null;
@@ -558,6 +546,7 @@ function FolderResults({
   others: FsEntry[];
   rows: FsEntry[];
   query: string;
+  retry?: () => void;
 }) {
   return (
     <div
@@ -567,7 +556,10 @@ function FolderResults({
       onMouseDown={holdField}
     >
       {error ? (
-        <Text as="p" variant="description" ink="inherit" className={`py-(--layout-md) text-err ${SHEET_EDGE}`}>{error}</Text>
+        <div className={`py-(--layout-md) ${SHEET_EDGE}`}>
+          <Text as="p" role="alert" variant="description" ink="inherit" className="text-err">{error}</Text>
+          {retry && <Button size="inline" variant="outline" onClick={retry}>Try again</Button>}
+        </div>
       ) : busy && !listing ? (
         <DropdownMenuNote>
           <Spinner variant="accent" />

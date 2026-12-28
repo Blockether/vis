@@ -108,14 +108,14 @@ export function useProjectUpdates(
   const createSession = useCallback(
     // `spaceId`: the reader asked on a SPACE's band, so the session is minted inside
     // that Space and the new row appears at the top of the band they started it in.
-    async (on: GatewayConn, root: string, spaceId?: string) => {
+    async (on: GatewayConn, root: string, spaceId?: string, projectId?: string | null) => {
       const client = clientFor(on);
       const at = creationKey(client.base, root, spaceId);
       setCreateError(null);
       try {
         const idempotencyKey = createAttempt(createKeysRef.current, at);
         setCreating({ at, label: 'Creating...' });
-        const session = await client.createSession({ root, spaceId, idempotencyKey });
+        const session = await client.createSession({ root, projectId, spaceId, idempotencyKey });
         createKeysRef.current.delete(at);
         // Open before refreshing the fleet. The full list walk is background work,
         // while the session the reader just requested is their immediate destination.
@@ -367,7 +367,7 @@ export function useSessionCommands(
   const canChange = !!openSession && !clientFor(openSession.conn).isMember;
   useCommands({
     'new-session':
-      !!openSession && !!openRoot && (() => createSession(openSession.conn, openRoot, onlySpace)),
+      !!openSession && !!openRoot && (() => createSession(openSession.conn, openRoot, onlySpace, row?.project_id)),
     'import-session':
       canChange && !!openRoot && (() => importSnapshot(openSession.conn, openRoot, onlySpace)),
     'fork-session': canChange && !!row && row.turn_count > 0 && (() => forkSession(row, openSession.conn)),

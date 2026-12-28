@@ -2351,6 +2351,8 @@ export class GatewayClient {
       /^\/v1\/(?:providers\/[^/]+|mcp\/servers\/[^/]+)\/auth\/(?:start|complete|poll|cancel)$/.test(
         path,
       );
+    // A folder listing belongs to the grant checked by this request, not the URL.
+    const freshFolders = method === 'GET' && (path === '/v1/fs' || path.startsWith('/v1/fs?'));
     // OAuth uses the paired gateway's HTTP(S) transport, like other app requests. The gateway
     // decides about the token: a reverse proxy can add it on the server side (#441).
     if (oauth && !['http:', 'https:'].includes(new URL(this.base).protocol)) {
@@ -2402,7 +2404,7 @@ export class GatewayClient {
           signal: trySignal,
           ...(oauth ? { redirect: 'error' as const } : {}),
           // Chromium holds a GET until an equal one ends, unless it skips the cache.
-          ...(oauth || !isFirst ? { cache: 'no-store' as const } : {}),
+          ...(oauth || freshFolders || !isFirst ? { cache: 'no-store' as const } : {}),
         });
         res = await raceAbort(
           urgent && method === 'GET' ? firstAnswer(send, attemptSignal) : send(attemptSignal),
@@ -5538,6 +5540,7 @@ export class GatewayClient {
    * Start a session. `spaceId` starts it INSIDE that Space, so a reader who
    * asked for it on a Space's band sees the new row there and not loose in the
    * project (the gateway files it as it mints the soul).
+   * In owner identity mode, `projectId` selects a saved project instead of `root`.
    *
    * `idempotencyKey` makes a retry safe: the gateway answers a repeated key with the
    * session that the first request made, also when that request is still running.
@@ -5546,6 +5549,7 @@ export class GatewayClient {
     title?: string;
     channel?: string;
     root?: string;
+    projectId?: string | null;
     spaceId?: string;
     sources?: SessionCreateRequest['sources'];
     extensions?: readonly string[];
@@ -5560,13 +5564,16 @@ export class GatewayClient {
         idempotency_key: opts.idempotencyKey,
       } satisfies Partial<Record<keyof SessionCreateRequest, unknown>>);
     }
+    // Only the gateway may resolve the root of an existing project in identity mode.
+    const projectId = this.isSignedIn ? opts.projectId || undefined : undefined;
     const session = await this.request<SessionCreated & {
       model_settings: SessionModel;
       response_controls?: CreationControls;
     }>('POST', '/v1/sessions?include=model', {
       title: opts.title,
       channel: opts.channel ?? 'web',
-      root: opts.root,
+      root: projectId ? undefined : opts.root,
+      project_id: projectId,
       space_ids: opts.spaceId ? [opts.spaceId] : undefined,
       sources: opts.sources,
       extensions: opts.extensions,

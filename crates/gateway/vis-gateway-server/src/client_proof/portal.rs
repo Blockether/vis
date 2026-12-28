@@ -43,7 +43,7 @@ fn unhex<const N: usize>(text: &str) -> Option<[u8; N]> {
     Some(out)
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     use std::fmt::Write;
     bytes.iter().fold(String::new(), |mut out, byte| {
         let _ = write!(out, "{byte:02x}");
@@ -80,6 +80,15 @@ pub(crate) enum Entrant {
 }
 
 pub(crate) trait Portal: Send {
+    fn identity_root(&self) -> Option<&std::path::Path> {
+        None
+    }
+    fn folders(
+        &self,
+        _bearer: &Bearer,
+    ) -> Result<(super::authority::picker::Access, std::fs::File), Invalid> {
+        Err(Invalid)
+    }
     fn call(
         &mut self,
         operation: &str,
@@ -334,6 +343,22 @@ impl<I: Installation + Send> Portal for Site<I> {
         self.end_work = Some(end_work);
     }
 
+    fn identity_root(&self) -> Option<&std::path::Path> {
+        Some(&self.root)
+    }
+    fn folders(
+        &self,
+        bearer: &Bearer,
+    ) -> Result<(super::authority::picker::Access, std::fs::File), Invalid> {
+        let (state, target, _) = self.resume(&bearer.client, &bearer.ticket)?;
+        let person = state
+            .authority
+            .registry(|roster| roster.person(target.human))?;
+        if person.role != Role::Owner {
+            return Err(Invalid);
+        }
+        self.installation.folders(target)
+    }
     fn enter(&self, bearer: &Bearer) -> Result<Entrant, Invalid> {
         let (state, target, _) = self.resume(&bearer.client, &bearer.ticket)?;
         let person = state

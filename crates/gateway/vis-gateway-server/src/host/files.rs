@@ -206,7 +206,7 @@ impl FileHost for SessionFiles {
 
     fn files<'a>(
         &'a self,
-        _: &'a Request,
+        request: &'a Request,
         sid: Option<String>,
         call: FileCall,
     ) -> ApiFuture<'a, Value> {
@@ -215,6 +215,9 @@ impl FileHost for SessionFiles {
                 call,
                 FileCall::Browse { .. } | FileCall::CreateFolder { .. }
             ) {
+                if request.is_remote_host() {
+                    return request.pick_host_folder(call).await;
+                }
                 return self.picker().await?.pick(call).await;
             }
             let sid = sid.ok_or_else(unavailable)?;

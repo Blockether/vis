@@ -469,6 +469,7 @@ fn patch<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
         let record = record.ok_or_else(unknown)?;
         let updated = match edit.change()? {
             Change::Root(root) => {
+                req.check_host_folder(Some(&root)).await?;
                 // The record is enough: a session must be able to leave a folder that it
                 // cannot open any more. The store checks the new folder.
                 working_tree::change_root(g, record, &root).await?
@@ -929,7 +930,10 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
                 // A member asks nothing about the disk of the gateway.
                 let root = match &owner {
                     Some(_) => raw.clone(),
-                    None => g.services().sessions.canonical_root(raw.clone()).await?,
+                    None => {
+                        req.check_host_folder(Some(raw.trim())).await?;
+                        g.services().sessions.canonical_root(raw.clone()).await?
+                    }
                 };
                 Some(
                     g.services()

@@ -908,7 +908,7 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
             crate::store::backend::Backend::Sqlite(dir) => Some(dir.into()),
             crate::store::backend::Backend::SqliteMemory => None,
         };
-        identity::prepare(&options.home, main)?
+        identity::prepare(&options.home, main, &options.token_file)?
     };
     // Without a login nobody can tell the owner from a member.
     #[cfg(all(
@@ -1123,7 +1123,7 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
             _ = tasks.join_next(), if !tasks.is_empty() => (),
             accepted = accept(&listeners) => match accepted {
                 Ok((socket, peer)) => { tasks.spawn(connection(socket, peer, gateway.clone(), registry.clone(), stop.subscribe(), requested.clone(),
-                    voice.clone(),
+                    voice.clone(), has_identity,
                 )); }
                 Err(error) if matches!(error.kind(), io::ErrorKind::Interrupted | io::ErrorKind::ConnectionAborted | io::ErrorKind::ConnectionReset) => (),
                 Err(error) => return Err(error),
@@ -1252,6 +1252,7 @@ async fn connection(
     mut stop: watch::Receiver<bool>,
     requested: watch::Sender<bool>,
     voice: Arc<voice::Registry>,
+    has_identity: bool,
 ) {
     // stand-in: native jail lookup supplies jailed and denies a jailed socket before HTTP.
     let peer = Peer {
@@ -1268,6 +1269,7 @@ async fn connection(
                 registry.clone(),
                 requested.clone(),
                 voice.clone(),
+                has_identity,
             )
         }),
     );
@@ -1343,6 +1345,7 @@ async fn answer(
     registry: Option<Arc<Registry>>,
     requested: watch::Sender<bool>,
     voice: Arc<voice::Registry>,
+    has_identity: bool,
 ) -> Result<HttpResponse<WireBody>, hyper::Error> {
     if matches!(*raw.method(), hyper::Method::GET | hyper::Method::HEAD)
         && let Some(response) =
@@ -1407,7 +1410,7 @@ async fn answer(
     {
         use crate::client_proof::portal::Entrant;
         match entrant {
-            Entrant::Owner => request = request.with_owner_login(),
+            Entrant::Owner => request = sent.clone().restrict(request.with_owner_login()),
             Entrant::Member(_) => {
                 // Without a row the core refuses each route, also the open ones.
                 let row = sent.seat().await.unwrap_or_default();
@@ -1415,6 +1418,17 @@ async fn answer(
             }
         }
         login = Some((sent, entrant));
+    }
+    if has_identity && !request.is_remote_host() {
+        request = request.with_host_check(Arc::new(|_| {
+            Box::pin(async {
+                Err(vis_gateway_core::ApiError::new(
+                    403,
+                    "host/folders-closed",
+                    "Host folders are not available.",
+                ))
+            })
+        }));
     }
     // The login can end while the body arrives.
     let mut recheck: Option<LoginCheck> = None;
@@ -1449,7 +1463,13 @@ async fn answer(
             }
         }
     });
-    let response = gateway.handle(request).await;
+    let response = gateway.handle(request);
+    #[cfg(all(
+        feature = "identity-bootstrap",
+        any(target_os = "macos", target_os = "linux")
+    ))]
+    let response = identity::with_folders(response);
+    let response = response.await;
     #[cfg(all(
         feature = "identity-bootstrap",
         any(target_os = "macos", target_os = "linux")

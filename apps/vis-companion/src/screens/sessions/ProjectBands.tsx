@@ -540,7 +540,7 @@ export function ProjectHeader({ view }: { view: ProjectView }) {
           aria-label={`New session in ${project}`}
           disabled={creating?.at === creationKey(base, root)}
           aria-busy={creating?.at === creationKey(base, root) || undefined}
-          onClick={() => void onNewSession(conn, root)}
+          onClick={() => void onNewSession(conn, root, undefined, group.projectId)}
         >
           {creating?.at === creationKey(base, root)
             ? <LoadingIcon className="size-(--vis-icon-action)" />

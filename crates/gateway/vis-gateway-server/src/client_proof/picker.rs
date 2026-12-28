@@ -5,7 +5,10 @@ use crate::client_proof::enrollment::ClientPurpose;
 use std::{path::PathBuf, sync::Arc};
 #[path = "picker_paths.rs"]
 mod paths;
-pub(crate) use paths::{BoundFolder, Directory};
+pub(crate) use paths::{
+    BoundFolder, Directory,
+    host::{Access, Approval},
+};
 use vis_crypto::IdentityId;
 use vis_gateway_core::membership::Role;
 

@@ -482,15 +482,15 @@ function useLayout(
       />
     ) : null;
   // A new session starts in the project the picked machine moved in last.
-  const newSessionRoot =
-    scopeMachine && !scopeMachine.error ? (machineProject(scopeMachine)?.path ?? null) : null;
+  const currentProject = scopeMachine && !scopeMachine.error ? machineProject(scopeMachine) : null;
+  const newSessionRoot = currentProject?.path;
   const newSessionRow =
     newSessionRoot && scopeMachine ? (
       <NewSessionRow
         where={newSessionRoot.split('/').filter(Boolean).pop() ?? newSessionRoot}
         isBusy={creating?.at === creationKey(clientFor(scopeMachine.conn).base, newSessionRoot)}
         disabled={creating !== null}
-        onPress={() => void createSession(scopeMachine.conn, newSessionRoot)}
+        onPress={() => void createSession(scopeMachine.conn, newSessionRoot, undefined, currentProject?.projectId)}
       />
     ) : null;
   // The folder browser's machine, read from the fleet on each render, so its known
@@ -654,12 +654,15 @@ function ProjectFolder({ view }: { view: SessionsView }) {
   const { load } = view.pollReader;
   const { folderMachine } = view.layout;
   if (!projectFolder || !folderMachine) return null;
+  const { conn } = folderMachine;
+  const client = clientFor(conn);
+  if (client.isMember) return null;
   return (
     <ProjectFolderSheet
       label={machineLabel(projectFolder.conn)}
       mode={projectFolder.project ? 'move' : 'add'}
       at={projectFolder.at}
-      client={clientFor(projectFolder.conn)}
+      client={client}
       // A move opens beside the project's own folder; an add, beside the current one.
       startAt={projectFolder.fromHome ? null : projectFolder.project?.root ?? machineProject(folderMachine)?.path ?? null}
       knownRoots={
@@ -671,9 +674,9 @@ function ProjectFolder({ view }: { view: SessionsView }) {
       }
       onCancel={() => setProjectFolder(null)}
       onChoose={async (root: string) => {
-        const { conn, project } = projectFolder;
-        if (project) await clientFor(conn).updateProject(project.projectId, { root });
-        else await clientFor(conn).ensureProject(root);
+        const { project } = projectFolder;
+        if (project) await client.updateProject(project.projectId, { root });
+        else await client.ensureProject(root);
         await load();
         setProjectFolder(null);
       }}

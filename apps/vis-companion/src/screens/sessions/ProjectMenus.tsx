@@ -459,10 +459,10 @@ function SpaceActionsMenu({ view, step }: { view: ProjectView; step: Extract<Men
         <ProjectList
           client={getClient(conn)}
           isDisabled={({ root }) => creating?.at === creationKey(base, root, band.id)}
-          onSelect={({ root }) => {
+          onSelect={({ id, root }) => {
             setMenu(null);
             if (step.to === 'import') importSnapshot(conn, root, band.id);
-            else void onNewSession(conn, root, band.id);
+            else void onNewSession(conn, root, band.id, id);
           }}
         />
       </>

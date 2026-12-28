@@ -418,6 +418,59 @@ async fn settings_and_automations_of_the_owner_leave_a_member_alone() {
 }
 
 #[tokio::test]
+async fn a_project_without_a_root_does_not_inherit_the_gateway_directory() {
+    let home = Shadow::new();
+    let path = home.0.join("vis.mdb");
+    let (store, opened, worker) =
+        NativeStore::start(path.to_string_lossy().into_owned(), home.0.clone()).unwrap();
+    assert_eq!(opened.await.unwrap(), Ok(()));
+    let project = store
+        .project_create(db::NewProject {
+            name: "Project without a folder".into(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert!(project.root.is_none());
+
+    let missing_root = store
+        .session_create(NewSession {
+            project_id: Some(project.id.clone()),
+            ..Default::default()
+        })
+        .await;
+    assert!(
+        missing_root.is_err(),
+        "project inherited the gateway directory"
+    );
+    assert!(
+        store
+            .session_list(Default::default())
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
+    let explicit = home.0.to_string_lossy().into_owned();
+    let filed = store
+        .session_create(NewSession {
+            project_id: Some(project.id.clone()),
+            root: Some(explicit.clone()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(filed.facts.root, Some(explicit));
+    assert_eq!(filed.facts.session.project_id, Some(project.id));
+
+    let unfiled = store.session_create(NewSession::default()).await.unwrap();
+    assert_eq!(unfiled.facts.root, Some(current_dir()));
+    assert!(unfiled.facts.session.project_id.is_none());
+    drop(store);
+    worker.join().unwrap();
+}
+
+#[tokio::test]
 async fn a_member_session_starts_only_in_an_own_project() {
     let home = Shadow::new();
     let path = home.0.join("vis.mdb");
@@ -1147,6 +1200,37 @@ async fn a_member_reads_only_own_projects_and_sessions() {
         check("owner", "", &text, &["Bob"]);
     }
     assert_eq!(leaks, Vec::<String>::new());
+
+    for (path, member, id, root, visible) in [
+        ("/v1/projects".to_owned(), false, &alices, &roots[0], true),
+        (
+            "/v1/projects?owner=local".to_owned(),
+            false,
+            &alices,
+            &roots[0],
+            true,
+        ),
+        ("/v1/projects".to_owned(), true, &bobs, &roots[1], true),
+        (
+            "/v1/projects?owner=local".to_owned(),
+            true,
+            &bobs,
+            &roots[1],
+            true,
+        ),
+        (
+            format!("/v1/projects?owner={bob}"),
+            false,
+            &bobs,
+            &roots[1],
+            false,
+        ),
+    ] {
+        let (status, text) = ask("GET", &path, member).await;
+        assert_eq!(status, 200, "{path} {text}");
+        assert!(text.contains(id), "{path} {text}");
+        assert_eq!(text.contains(root), visible, "{path} {text}");
+    }
     drop((g, store));
     worker.join().unwrap();
 }

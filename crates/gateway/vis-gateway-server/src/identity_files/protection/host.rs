@@ -3,6 +3,7 @@
 //! the pre-provisioned gateway slot (0700), outside the gateway data home.
 //! A trusted installer writes host.json (0600) only after checking for prior
 //! ownership and remote enrollment. The host protects this state from rollback.
+//! Edit host.json in place under an exclusive file lock. Do not replace it.
 //! Configure the launcher only for a prepared host. A missing grant or pins
 //! cannot turn that host into a normal unconfigured installation.
 //! Example for a signed Mac host (use a unique installation ID and private group):
@@ -43,6 +44,8 @@ struct Grant {
     allow_first_use: bool,
     mode: Mode,
     owner: Option<PathBuf>,
+    #[serde(default)]
+    folders: Vec<crate::client_proof::authority::picker::Approval>,
 }
 
 #[derive(Deserialize)]
@@ -54,16 +57,22 @@ enum Mode {
 
 impl Grant {
     fn read(files: &LocalFiles) -> Result<Self, StoreError> {
+        Self::locked(files).map(|(grant, _)| grant)
+    }
+
+    fn locked(files: &LocalFiles) -> Result<(Self, std::fs::File), StoreError> {
         let file = open_at(files.dir.as_raw_fd(), c"host.json", READ).map_err(|_| Unreadable)?;
+        file.try_lock_shared().map_err(|_| Unreadable)?;
         private(&file, false)?;
         let mut bytes = Vec::new();
-        file.take(8193)
+        (&file)
+            .take(8193)
             .read_to_end(&mut bytes)
             .map_err(|_| Unreadable)?;
         if bytes.len() > 8192 {
             return Err(Corrupt);
         }
-        serde_json::from_slice(&bytes).map_err(|_| Corrupt)
+        Ok((serde_json::from_slice(&bytes).map_err(|_| Corrupt)?, file))
     }
 
     fn check(&self, root: &Path, home: &Path) -> Result<(), StoreError> {
@@ -155,6 +164,37 @@ impl<V: Vault, F: Fn(&str) -> Result<V, StoreError>> Installed<F> {
 impl<V: Vault, F: Fn(&str) -> Result<V, StoreError>> crate::client_proof::site::Installation
     for Installed<F>
 {
+    fn folders(
+        &self,
+        target: crate::client_proof::enrollment::Target,
+    ) -> Result<
+        (
+            crate::client_proof::authority::picker::Access,
+            std::fs::File,
+        ),
+        vis_crypto::jws::Invalid,
+    > {
+        use vis_crypto::jws::Invalid;
+        let files = LocalFiles::open(&self.root, Custodian::Gateway).map_err(|_| Invalid)?;
+        let (grant, lock) = Grant::locked(&files).map_err(|_| Invalid)?;
+        grant.check(&self.root, &self.home).map_err(|_| Invalid)?;
+        let mut matches = grant.folders.into_iter().filter(|row| {
+            row.gateway == crate::client_proof::portal::hex(target.gateway.as_bytes())
+                && row.human == crate::client_proof::portal::hex(target.human.as_bytes())
+                && row.client == crate::client_proof::portal::hex(target.client.as_bytes())
+        });
+        let approval = matches.next().ok_or(Invalid)?;
+        if matches.next().is_some() || !matches!(grant.mode, Mode::Remote) {
+            return Err(Invalid);
+        }
+        Ok((
+            crate::client_proof::authority::picker::Access {
+                approval,
+                protected: vec![self.root.clone(), self.home.clone()],
+            },
+            lock,
+        ))
+    }
     fn gateway(&self) -> Result<vis_crypto::genesis::Genesis, vis_crypto::jws::Invalid> {
         self.with(|host| host.gateway_genesis(&self.home))
     }

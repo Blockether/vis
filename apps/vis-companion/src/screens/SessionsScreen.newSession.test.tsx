@@ -42,6 +42,56 @@ it('keeps the list out of the page selection, but not its fields', async () => {
   expect(screen.getByRole('region', { name: 'Sessions' })).toHaveClass('select-none', '[&_input]:select-text');
 });
 
+it('reads folders under the current token when an open picker loses access', async () => {
+  const root = '/Users/dev';
+  let granted = false;
+  const view = renderSessionsScreen({ machines: [{ ...alpha()[0], routes: {
+    browse: ({ init }) => granted || new Headers(init?.headers).get('Authorization') === 'Bearer t'
+      ? { path: root, home: root, parent: '/Users', entries: [
+        { name: 'private', path: `${root}/private`, entry_count: 1, is_repo: false },
+      ] }
+      : new Response(JSON.stringify({ error: { type: 'host/folders-closed', message: 'Closed' } }), { status: 403 }),
+  } }] });
+  restore = view.restore;
+  await screen.findByText('First');
+  await userEvent.click(screen.getByRole('button', { name: 'New project on alpha' }));
+  await screen.findByRole('button', { name: /^private/ });
+  view.setConns([{ ...view.conns[0], token: 'new-token' }]);
+  expect(screen.queryByRole('button', { name: /^private/ })).toBeNull();
+  expect(await screen.findByRole('alert')).toHaveTextContent('Ask the host operator to grant access');
+  expect(screen.getByRole('button', { name: 'Use project' })).toBeDisabled();
+  granted = true;
+  await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  expect(await screen.findByRole('button', { name: /^private/ })).toBeVisible();
+  expect(view.requests.filter(({ route }) => route === 'browse').map(({ init }) => [
+    new Headers(init?.headers).get('Authorization'), init?.cache,
+  ])).toEqual([['Bearer t', 'no-store'], ['Bearer new-token', 'no-store'], ['Bearer new-token', 'no-store']]);
+});
+
+it('starts sessions in the saved project by id as a signed-in owner', async () => {
+  const conn = { url: location.origin, label: 'alpha' };
+  localStorage.setItem('vis.identity.gateway', 'owner-test');
+  localStorage.setItem('vis.identity.role', 'owner');
+  const view = renderSessionsScreen({ at: [conn], machines: [{ ...alpha()[0], projects: [
+    projectTally({ root: '/Users/dev/project', project_id: 'p1', name: '' }),
+  ] }] });
+  restore = view.restore;
+  try {
+    await screen.findByText('First');
+    await userEvent.click(screen.getByRole('button', { name: 'New session' }));
+    await startSession();
+    const writes = view.requests.filter(isCreate);
+    expect(writes).toHaveLength(2);
+    for (const { body } of writes) {
+      expect(body).toHaveProperty('project_id', 'p1');
+      expect(body).not.toHaveProperty('root');
+    }
+  } finally {
+    localStorage.removeItem('vis.identity.gateway');
+    localStorage.removeItem('vis.identity.role');
+  }
+});
+
 describe('where "New session" lives', () => {
   // Reported (paraphrased: on a phone, starting a session through the ⋮ menu is awful):
   // the list opens with a New session row, and each project carries its own plus.

@@ -960,6 +960,85 @@ async fn the_owner_adds_a_phone_that_never_holds_the_key_of_the_person() {
     let phone_auth = [("authorization", phone_login.as_str())];
     let list = post("device/list", &auth, json!({})).await.unwrap();
     assert_eq!(list["devices"].as_array().unwrap().len(), 2);
+    use vis_gateway_core::{Request, services::FileCall};
+    let picker = |ticket: &str| {
+        let mut headers = hyper::HeaderMap::new();
+        headers.insert("host", "gateway".parse().unwrap());
+        headers.insert("authorization", ticket.parse().unwrap());
+        crate::server::identity::Login::read(&headers)
+            .unwrap()
+            .restrict(Request::new("GET", "/v1/fs"))
+    };
+    let browse = || FileCall::Browse { path: None };
+    let device = picker(&phone_login);
+    assert!(device.pick_host_folder(browse()).await.is_err());
+    let work = host.dir.join("work");
+    fs::create_dir(&work).unwrap();
+    fs::create_dir(work.join("available")).unwrap();
+    std::os::unix::fs::symlink(&host.home, work.join("alias")).unwrap();
+    let grant = host.root.join("host.json");
+    let original = fs::read(&grant).unwrap();
+    let approve = |scope: &str, root: &Path| {
+        let mut data: serde_json::Value = serde_json::from_slice(&original).unwrap();
+        let meta = fs::metadata(root).unwrap();
+        use std::os::unix::fs::MetadataExt;
+        data["folders"] = json!([{"gateway":hex(gateway.as_bytes()), "human":hex(alice.id.as_bytes()), "client":hex(phone.id.as_bytes()),"scope":scope,"root":root,"device":meta.dev(),"inode":meta.ino()}]);
+        fs::write(&grant, serde_json::to_vec(&data).unwrap()).unwrap();
+    };
+    approve("scoped", &work);
+    let listing = device
+        .pick_host_folder(FileCall::Browse {
+            path: Some("~".into()),
+        })
+        .await
+        .unwrap();
+    assert_eq!(listing["entries"].as_array().unwrap().len(), 1);
+    assert_eq!(listing["entries"][0]["name"], "available");
+    assert!(picker(&owner).pick_host_folder(browse()).await.is_err());
+    device.check_host_folder(work.to_str()).await.unwrap();
+    assert!(device.check_host_folder(host.owner.to_str()).await.is_err());
+    let create = |path: &Path| FileCall::CreateFolder {
+        path: path.display().to_string(),
+        name: "created".into(),
+    };
+    device.pick_host_folder(create(&work)).await.unwrap();
+    assert!(work.join("created").is_dir());
+    approve("full", &work);
+    device.check_host_folder(host.owner.to_str()).await.unwrap();
+    for path in [&host.dir, &host.home, &host.root, &work.join("alias")] {
+        assert!(device.check_host_folder(path.to_str()).await.is_err());
+        assert!(device.pick_host_folder(create(path)).await.is_err());
+        assert!(!path.join("created").exists());
+    }
+    use vis_gateway_core::store::Store as _;
+    let (writer, opened, thread) =
+        crate::store::NativeStore::start(":memory:".into(), host.home.clone()).unwrap();
+    opened.await.unwrap().unwrap();
+    let write = || writer.project_ensure(None, work.display().to_string(), "Approved".into());
+    crate::server::identity::with_folders(async {
+        device.check_host_folder(work.to_str()).await.unwrap();
+        fs::write(&grant, &original).unwrap();
+        assert!(write().await.is_err(), "revoked before write");
+    })
+    .await;
+    approve("scoped", &work);
+    crate::server::identity::with_folders(async {
+        device.check_host_folder(work.to_str()).await.unwrap();
+        let operator = fs::File::open(&grant).unwrap();
+        let dispatch = crate::server::identity::writer()().unwrap();
+        assert!(operator.try_lock().is_err(), "approval must cover dispatch");
+        drop(dispatch);
+        operator.try_lock().unwrap();
+        assert!(device.check_host_folder(work.to_str()).await.is_err());
+        drop(operator);
+        write().await.unwrap();
+    })
+    .await;
+    drop(writer);
+    thread.join().unwrap();
+    fs::write(&grant, &original).unwrap();
+    assert!(device.pick_host_folder(browse()).await.is_err());
+    approve("scoped", &work);
     // Only the key of the person ends a device. The list gives the text to sign.
     let ending = |key: &Key| {
         let (client, gateway) = (hex(key.id.as_bytes()), hex(gateway.as_bytes()));
@@ -1002,6 +1081,7 @@ async fn the_owner_adds_a_phone_that_never_holds_the_key_of_the_person() {
         let link = issued["link"].as_str().unwrap();
         assert!(join(link, &carol, &phone, None).await.is_none());
         assert!(post("session", &phone_auth, json!({})).await.is_none());
+        assert!(device.pick_host_folder(browse()).await.is_err());
         assert!(login(&phone).await.is_none());
         assert!(login(&desktop).await.is_some());
         assert!(login(&laptop).await.is_some());

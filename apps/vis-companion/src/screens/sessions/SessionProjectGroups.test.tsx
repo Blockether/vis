@@ -718,7 +718,7 @@ describe('ProjectGroup groups', () => {
     await user.type(await menu.findByLabelText('Search projects'), 'brid');
     expect(menu.queryByRole('button', { name: STORY_NEWER_PROJECT.name })).toBeNull();
     await user.click(await menu.findByRole('button', { name: 'bridge' }));
-    expect(creation.start).toHaveBeenCalledExactlyOnceWith(conn, '/work/bridge', empty.id);
+    expect(creation.start).toHaveBeenCalledExactlyOnceWith(conn, '/work/bridge', empty.id, 'project-bridge');
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
@@ -889,7 +889,7 @@ describe('ProjectGroup groups', () => {
         expect(heading).toHaveAttribute('aria-expanded', 'true');
         await user.click(within(menu).getByText('New session…'));
         await user.click(await within(sheet('Spaces')).findByRole('button', { name: STORY_NEWER_PROJECT.name }));
-        await waitFor(() => expect(creation.start).toHaveBeenCalledWith(conn, ROOT, WALLET));
+        await waitFor(() => expect(creation.start).toHaveBeenCalledWith(conn, ROOT, WALLET, STORY_NEWER_PROJECT.projectId));
       },
     );
 

@@ -86,8 +86,11 @@ impl Requests<'_> {
                     && row.archived_at.is_none()
                     && row.owner_id == crate::store::MAIN_OWNER
             })
-            .map(|row| row.root)
-            .ok_or(vis_store::Error::Closed)
+            .map(|row| {
+                self.0.keep_apart(&row.owner_id, row.root.as_deref())?;
+                Ok(row.root)
+            })
+            .unwrap_or(Err(vis_store::Error::Closed))
     }
 
     /// The one project of a member. A closed one stays closed.

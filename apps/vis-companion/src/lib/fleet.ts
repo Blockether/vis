@@ -835,6 +835,7 @@ function projectName(name: string, root: string): string {
 export interface MachineProject {
   /** The repo root a new session starts in. */
   path: string;
+  projectId: string | null;
   /** Its last segment — the name a human uses for the project. */
   label: string;
   /** When that project last moved, or `null` when nothing is recorded. */
@@ -854,20 +855,21 @@ export interface MachineProject {
  * the menu offers browsing instead of naming a project that does not exist.
  */
 export function machineProject(machine: FleetMachine | null): MachineProject | null {
-  let counted: { root: string; whenMs: number } | null = null;
+  let counted: { root: string; projectId: string | null; whenMs: number } | null = null;
   for (const project of machine?.overview?.projects ?? []) {
     if (!project.root) continue;
     const whenMs = project.last_activity_ms;
-    if (!counted || whenMs > counted.whenMs) counted = { root: project.root, whenMs };
+    if (!counted || whenMs > counted.whenMs) counted = { root: project.root, projectId: project.project_id ?? null, whenMs };
   }
   if (counted)
     return {
       path: counted.root,
+      projectId: counted.projectId,
       label: counted.root.split('/').filter(Boolean).pop() ?? counted.root,
       when: counted.whenMs > 0 ? new Date(counted.whenMs).toISOString() : null,
     };
   const sessions = machine?.sessions ?? [];
-  let best: { path: string; whenMs: number; when: string | null } | null = null;
+  let best: { path: string; projectId: string | null; whenMs: number; when: string | null } | null = null;
   for (const session of sessions) {
     const path = projectPath(session);
     if (!path) continue;
@@ -875,6 +877,7 @@ export function machineProject(machine: FleetMachine | null): MachineProject | n
     if (!best || whenMs > best.whenMs)
       best = {
         path,
+        projectId: session.project_id ?? null,
         whenMs,
         when: whenMs > 0 ? new Date(whenMs).toISOString() : null,
       };
@@ -882,6 +885,7 @@ export function machineProject(machine: FleetMachine | null): MachineProject | n
   if (!best) return null;
   return {
     path: best.path,
+    projectId: best.projectId,
     label: best.path.split('/').filter(Boolean).pop() ?? best.path,
     when: best.when,
   };

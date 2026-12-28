@@ -11,6 +11,9 @@ use std::{
 };
 use vis_gateway_core::{DirectoryId, HostScope, PathAction};
 
+#[path = "picker_host.rs"]
+pub(crate) mod host;
+
 fn id(file: &File) -> Result<DirectoryId, Invalid> {
     let meta = file.metadata().map_err(|_| Invalid)?;
     if !meta.is_dir() || meta.nlink() == 0 {

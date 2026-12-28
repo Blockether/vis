@@ -26,6 +26,20 @@ const LIMIT: usize = 384 * 1024;
 // A process runs one gateway. No holder waits while it has the lock.
 static PORTAL: Lock<Option<Box<dyn Portal>>> = Lock::new(None);
 
+// One serving gateway per process. Keep this fence through shutdown.
+static PROTECTED: Lock<Vec<PathBuf>> = Lock::new(Vec::new());
+
+#[cfg(test)]
+pub(crate) fn test_protect(root: PathBuf) {
+    PROTECTED.set(vec![root]);
+}
+
+pub(crate) fn project_allowed(path: &Path) -> bool {
+    let roots = PROTECTED.lock().clone();
+    roots.is_empty()
+        || crate::client_proof::authority::picker::Access::separate(path, &roots).is_ok()
+}
+
 pub(crate) fn install(portal: Box<dyn Portal>) {
     PORTAL.set(Some(portal));
 }
@@ -38,12 +52,27 @@ pub(super) struct Opening {
 
 /// Lock the Council directory before the store opens. `main` is the directory
 /// of the main store. A gateway without a portal prepares nothing.
-pub(super) fn prepare(home: &Path, main: Option<PathBuf>) -> io::Result<Option<Opening>> {
+pub(super) fn prepare(
+    home: &Path,
+    main: Option<PathBuf>,
+    token: &Path,
+) -> io::Result<Option<Opening>> {
     use std::os::unix::fs::DirBuilderExt;
     if PORTAL.lock().is_none() {
         return Ok(None);
     }
     let main = main.ok_or_else(|| io::Error::other("Identity needs a store on disk"))?;
+    let mut places = vec![home.canonicalize()?, main.clone()];
+    let key = token.canonicalize()?;
+    if let Some(parent) = key.parent() {
+        places.push(parent.to_owned());
+    }
+    if let Some(root) = PORTAL.lock().as_ref().and_then(|p| p.identity_root()) {
+        places.push(root.canonicalize()?);
+    }
+    places.sort();
+    places.dedup();
+    PROTECTED.set(places);
     let council = home.join("council");
     match std::fs::DirBuilder::new().mode(0o700).create(&council) {
         Err(error) if error.kind() != io::ErrorKind::AlreadyExists => return Err(error),
@@ -107,7 +136,16 @@ pub(super) async fn attach(
     addresses: Vec<String>,
     gateway: &std::sync::Arc<vis_gateway_core::Gateway>,
 ) -> io::Result<()> {
-    let Opening { prepared, places } = opening;
+    let Opening {
+        prepared,
+        mut places,
+    } = opening;
+    let main = places.main.canonicalize()?;
+    let mut roots = PROTECTED.lock().clone();
+    roots.retain(|p| p != &places.main);
+    roots.push(main.clone());
+    PROTECTED.set(roots);
+    places.main = main;
     let (projects, admin) = prepared
         .finish(store.clone())
         .await
@@ -184,7 +222,140 @@ const CHECK: std::time::Duration = std::time::Duration::from_secs(if cfg!(test) 
 /// How long one check of a login may take.
 const ANSWER: std::time::Duration = std::time::Duration::from_secs(5);
 
+use crate::client_proof::authority::picker::Access;
+use std::sync::Arc;
+
+struct Receipt {
+    login: Login,
+    grant: Access,
+    root: String,
+    directory: vis_gateway_core::DirectoryId,
+}
+
+tokio::task_local! {
+    static RECEIPTS: Lock<Vec<Arc<Receipt>>>;
+}
+
+pub(crate) async fn with_folders<T>(run: impl std::future::Future<Output = T>) -> T {
+    RECEIPTS.scope(Lock::new(Vec::new()), run).await
+}
+
+type Permit = (
+    vis_codec::lock::Guard<'static, Option<Box<dyn Portal>>>,
+    Vec<std::fs::File>,
+);
+
+/// Move the approvals to the worker. Checking only at submission misses a queued revoke.
+pub(crate) fn writer()
+-> impl FnOnce() -> Result<Option<Permit>, vis_gateway_core::store::StoreError> {
+    let receipts = RECEIPTS
+        .try_with(|list| list.lock().clone())
+        .unwrap_or_default();
+    move || {
+        if receipts.is_empty() {
+            return Ok(None);
+        }
+        let portal = PORTAL.lock();
+        let mut locks = Vec::new();
+        for receipt in receipts {
+            let (access, lock) = receipt
+                .login
+                .access_from(portal.as_deref())
+                .ok_or(vis_gateway_core::store::StoreError::Failed)?;
+            locks.push(lock);
+            if access != receipt.grant
+                || receipt.grant.attach(&receipt.root).ok() != Some(receipt.directory)
+            {
+                return Err(vis_gateway_core::store::StoreError::Failed);
+            }
+        }
+        Ok(Some((portal, locks)))
+    }
+}
+
 impl Login {
+    pub(crate) fn restrict(self, request: vis_gateway_core::Request) -> vis_gateway_core::Request {
+        use std::sync::Arc;
+        let owner = self.clone();
+        request
+            .with_host_check(Arc::new(move |root| {
+                let login = owner.clone();
+                Box::pin(async move {
+                    let sender = login.clone();
+                    let receipt = login
+                        .folder(move |grant| {
+                            let root = root.ok_or(vis_crypto::jws::Invalid)?;
+                            let directory = grant.attach(&root)?;
+                            Ok(Arc::new(Receipt {
+                                login: sender,
+                                grant: grant.clone(),
+                                root,
+                                directory,
+                            }))
+                        })
+                        .await?;
+                    let _ = RECEIPTS.try_with(|list| list.lock().push(receipt));
+                    Ok(())
+                })
+            }))
+            .with_host_picker(Arc::new(move |call| {
+                let login = self.clone();
+                let check = login.clone();
+                Box::pin(async move {
+                    login
+                        .folder(move |grant| {
+                            grant.pick(call, || {
+                                let portal = PORTAL.lock();
+                                let (access, lock) = check
+                                    .access_from(portal.as_deref())
+                                    .ok_or(vis_crypto::jws::Invalid)?;
+                                (&access == grant)
+                                    .then_some((portal, lock))
+                                    .ok_or(vis_crypto::jws::Invalid)
+                            })
+                        })
+                        .await
+                })
+            }))
+    }
+
+    fn access(&self) -> Option<crate::client_proof::authority::picker::Access> {
+        self.access_from(PORTAL.lock().as_deref())
+            .map(|(grant, _)| grant)
+    }
+    fn access_from(&self, portal: Option<&dyn Portal>) -> Option<(Access, std::fs::File)> {
+        let (mut grant, lock) = portal?.folders(&self.0).ok()?;
+        grant.protected.extend(PROTECTED.lock().iter().cloned());
+        grant.protected.sort();
+        grant.protected.dedup();
+        Some((grant, lock))
+    }
+
+    async fn folder<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(
+            &crate::client_proof::authority::picker::Access,
+        ) -> Result<T, vis_crypto::jws::Invalid>
+        + Send
+        + 'static,
+    ) -> Result<T, vis_gateway_core::ApiError> {
+        let login = self.clone();
+        crate::host::spawn_blocking(move || {
+            let access = login.access()?;
+            let result = work(&access).ok()?;
+            (login.access() == Some(access)).then_some(result)
+        })
+        .await
+        .ok()
+        .flatten()
+        .ok_or_else(|| {
+            vis_gateway_core::ApiError::new(
+                403,
+                "host/folders-closed",
+                "Host folders are not available.",
+            )
+        })
+    }
     /// The only login of a request from the same origin. It is not checked yet.
     pub(crate) fn read(headers: &hyper::HeaderMap) -> Option<Self> {
         let mut logins = headers.get_all("authorization").iter();
@@ -674,6 +845,10 @@ mod tests {
 
     /// The status of an owner route. Waits until the store is open.
     fn owner_status(port: u16, login: Option<&str>) -> u16 {
+        get_status(port, login, "/v1/settings")
+    }
+
+    fn get_status(port: u16, login: Option<&str>, path: &str) -> u16 {
         use std::io::{Read, Write};
         let login = login.map_or_else(String::new, |l| format!("authorization: {l}\r\n"));
         for _ in 0..200 {
@@ -682,7 +857,7 @@ mod tests {
             stream.set_read_timeout(wait).unwrap();
             write!(
                 stream,
-                "GET /v1/settings HTTP/1.1\r\nhost: 127.0.0.1:{port}\r\nx-vis-protocol: 26\r\n{login}connection: close\r\n\r\n"
+                "GET {path} HTTP/1.1\r\nhost: 127.0.0.1:{port}\r\nx-vis-protocol: 26\r\n{login}connection: close\r\n\r\n"
             )
             .unwrap();
             let mut answer = Vec::new();
@@ -714,15 +889,35 @@ mod tests {
             let mut options =
                 crate::Options::new(&Default::default(), &Default::default()).unwrap();
             assert!(!options.force_token);
+            options.db = "state/vis.mdb".into();
+            options.db_default = false;
             options.port = 0;
             options.host = "127.0.0.1".into();
             {
                 use vis_store::SessionStore as _;
                 let home = std::env::current_dir().unwrap();
-                let db = vis_store_sqlite::SqliteStore::open(home.join("vis.mdb")).unwrap();
+                let db = vis_store_sqlite::SqliteStore::open(home.join("state/vis.mdb")).unwrap();
+                let project = home.join("work");
+                std::fs::create_dir(&project).unwrap();
+                let alias = home.join("alias");
+                std::os::unix::fs::symlink(home.join("state"), &alias).unwrap();
+                for (name, root) in [
+                    ("parent", home.clone()),
+                    ("private", home.join("state")),
+                    ("alias-id", alias),
+                ] {
+                    let old = db
+                        .session_create(&vis_store::NewSession {
+                            root: root.to_string_lossy().into_owned(),
+                            claimed: Some(true),
+                            ..Default::default()
+                        })
+                        .unwrap();
+                    std::fs::write(name, old).unwrap();
+                }
                 let id = db
                     .session_create(&vis_store::NewSession {
-                        root: home.to_string_lossy().into_owned(),
+                        root: project.to_string_lossy().into_owned(),
                         claimed: Some(true),
                         ..Default::default()
                     })
@@ -738,13 +933,14 @@ mod tests {
         for entry in ["identity", "owner", "member", "ordinary"] {
             let (_, dir) = crate::host::runtime::scratch::create("vis-entry-").unwrap();
             let dir = dir.canonicalize().unwrap();
+            std::fs::create_dir(dir.join("state")).unwrap();
             let name = "server::identity::tests::a_gateway_with_identity_gives_nobody_the_rights_of_the_owner_without_a_login";
             let child = Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", name, "--nocapture"])
                 .env_clear()
                 .current_dir(&dir)
                 .env("HOME", &dir)
-                .env("VIS_HOME", &dir)
+                .env("VIS_HOME", dir.join("state"))
                 .env("TMPDIR", &dir)
                 .env(ENTRY, entry)
                 .stdin(Stdio::null())
@@ -762,12 +958,28 @@ mod tests {
                 .unwrap();
             // Keep reading, so that a full pipe never stops the gateway.
             let reader = std::thread::spawn(move || lines.for_each(drop));
-            let token = std::fs::read_to_string(child.1.join("gateway.token")).unwrap();
+            let token = std::fs::read_to_string(child.1.join("state/gateway.token")).unwrap();
             statuses.push((
                 owner_status(port, None),
                 owner_status(port, Some(&format!("Bearer {}", token.trim()))),
                 owner_status(port, Some(&login)),
             ));
+            let proof = format!("Bearer {}", token.trim());
+            let expected = if entry == "ordinary" { 200 } else { 403 };
+            assert_eq!(
+                get_status(port, Some(&proof), "/v1/fs"),
+                expected,
+                "{entry}"
+            );
+            for name in ["session", "parent", "private", "alias-id"] {
+                let sid = std::fs::read_to_string(child.1.join(name)).unwrap();
+                let status = get_status(port, Some(&proof), &format!("/v1/sessions/{sid}"));
+                assert_eq!(
+                    status == 200,
+                    entry == "ordinary" || name == "session",
+                    "{entry} {name} {status}"
+                );
+            }
             if entry == "owner" {
                 let after = after_the_login(port, &login, &Path::new(&child.1).join("ended"));
                 assert_eq!(after, (200, true, 401));

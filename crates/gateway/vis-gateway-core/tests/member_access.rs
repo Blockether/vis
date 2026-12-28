@@ -1,10 +1,17 @@
 //! What a request with the login of a person can reach.
 use std::sync::Arc;
-use vis_contract::routes::ROUTES;
+use vis_contract::{
+    automations::{AutomationRecord, Definition},
+    routes::ROUTES,
+};
 use vis_gateway_core::{
     ApiError, Body, Config, Gateway, Ports, Request,
     ports::Readiness,
-    services::Services,
+    services::{ApiFuture, Services, SessionHost},
+    store::{
+        ModelPin, NewSession, Project, SessionCreation, SessionFacts, SessionRecord, Store,
+        StoreFuture,
+    },
     testing::{CountedIds, InlineSpawner, ManualClock, ready},
 };
 
@@ -33,6 +40,282 @@ fn open_gateway() -> Gateway {
         Readiness::Ready,
         Services::default(),
     )
+}
+
+struct ProjectStore {
+    root: Option<&'static str>,
+}
+
+impl Store for ProjectStore {
+    fn project_id_by_root(
+        &self,
+        owner: Option<String>,
+        root: String,
+    ) -> StoreFuture<'_, Option<String>> {
+        Box::pin(async move {
+            Ok(
+                (owner.as_deref() == Some("local") && self.root == Some(root.as_str()))
+                    .then(|| ID.into()),
+            )
+        })
+    }
+
+    fn session_create(&self, session: NewSession) -> StoreFuture<'_, SessionCreation> {
+        Box::pin(async move {
+            assert_eq!(session.project_id.as_deref(), Some(ID));
+            assert_eq!(session.root.as_deref(), self.root);
+            assert!(session.require_project_root);
+            let mut facts = self.session_record(ID.into()).await?.unwrap();
+            facts.session.runtime_id = session.runtime_id.unwrap();
+            Ok(SessionCreation {
+                facts,
+                is_new: false,
+            })
+        })
+    }
+
+    fn session_record(&self, id: String) -> StoreFuture<'_, Option<SessionFacts>> {
+        Box::pin(async move {
+            let session: SessionRecord = serde_json::from_value(serde_json::json!({
+                "id": id, "type": "vis", "channel": "api", "runtime_id": "test",
+                "version": 0, "created_at": 0, "project_position": 0, "space_ids": []
+            }))
+            .unwrap();
+            Ok(Some(SessionFacts {
+                project_epoch: 0,
+                session,
+                root: self.root.map(str::to_owned),
+                last_activity_ms: 0,
+                answer_count: 0,
+                turn_count: 0,
+                is_claimed: false,
+                was_failed: false,
+                was_interrupted: false,
+                team: Default::default(),
+            }))
+        })
+    }
+
+    fn automations(&self) -> StoreFuture<'_, Vec<AutomationRecord>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    fn automation_get(&self, id: String) -> StoreFuture<'_, Option<AutomationRecord>> {
+        Box::pin(async move {
+            let definition = Definition::read(
+                serde_json::json!({
+                    "prompt": "Check", "target": {"mode": "new"},
+                    "triggers": [{"kind": "every", "seconds": 60}]
+                }),
+                "Check".into(),
+                true,
+            );
+            Ok(Some(AutomationRecord::new(id, definition, 0)))
+        })
+    }
+
+    fn project_get(&self, id: String) -> StoreFuture<'_, Option<Project>> {
+        Box::pin(async move {
+            Ok((id == ID).then(|| Project {
+                id,
+                owner_id: "local".into(),
+                name: "Project".into(),
+                color: None,
+                position: 0,
+                session_count: 0,
+                created_at: 0,
+                archived_at: None,
+                root: self.root.map(str::to_owned),
+            }))
+        })
+    }
+}
+
+impl SessionHost for ProjectStore {
+    fn prepare(&self, mut session: NewSession) -> ApiFuture<'_, NewSession> {
+        Box::pin(async move {
+            assert_eq!(session.project_id.as_deref(), Some(ID));
+            assert_eq!(session.root.as_deref(), self.root);
+            session.runtime_id = Some("project-runtime".into());
+            session.model = Some(ModelPin {
+                provider: "test".into(),
+                model: "test".into(),
+            });
+            Ok(session)
+        })
+    }
+}
+
+fn project_gateway(root: Option<&'static str>) -> Gateway {
+    Gateway::with_services(
+        Config::default(),
+        Ports {
+            clock: Arc::new(ManualClock::default()),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
+        },
+        Readiness::Ready,
+        Services {
+            store: Arc::new(ProjectStore { root }),
+            sessions: Arc::new(ProjectStore { root }),
+            ..Services::default()
+        },
+    )
+}
+
+fn json_request(method: &str, target: &str, body: serde_json::Value) -> Request {
+    let mut request = Request::new(method, target).with_body(body.to_string().into_bytes());
+    request.headers.insert("x-vis-protocol", "26");
+    request.headers.insert("content-type", "application/json");
+    request
+}
+
+#[test]
+fn a_session_in_a_rootless_project_needs_an_explicit_folder() {
+    let gateway = project_gateway(None);
+    let request = json_request(
+        "POST",
+        "/v1/sessions",
+        serde_json::json!({"project_id": ID}),
+    );
+    let result = ready(gateway.handle(request));
+    assert_eq!(result.status, 400);
+    let Body::Bytes(body) = result.body else {
+        panic!("expected a JSON error");
+    };
+    assert!(String::from_utf8(body).unwrap().contains("needs a folder"));
+}
+
+fn deny_host_folders(request: Request) -> Request {
+    request.with_host_check(Arc::new(|_| {
+        Box::pin(async { Err(ApiError::new(403, "test-host-denied", "No host folders")) })
+    }))
+}
+
+#[test]
+fn external_roots_require_remote_host_authority() {
+    use serde_json::json;
+    let gateway = project_gateway(Some("/known"));
+    for (method, target, body) in [
+        (
+            "POST",
+            "/v1/projects/actions/ensure".into(),
+            json!({"root": "/outside"}),
+        ),
+        (
+            "POST",
+            "/v1/projects".into(),
+            json!({"root": "/outside", "name": "x"}),
+        ),
+        (
+            "PATCH",
+            format!("/v1/projects/{ID}"),
+            json!({"root": "/outside"}),
+        ),
+        ("POST", "/v1/sessions".into(), json!({"root": "/outside"})),
+        (
+            "POST",
+            "/v1/sessions".into(),
+            json!({"project_id": ID, "root": "/outside"}),
+        ),
+        ("POST", "/v1/sessions".into(), json!({})),
+        ("GET", "/v1/sessions?root=%2Foutside".into(), json!(null)),
+        (
+            "GET",
+            "/v1/settings?scope=project&target_id=%2Foutside".into(),
+            json!(null),
+        ),
+        (
+            "POST",
+            "/v1/sessions/actions/import?root=%2Foutside".into(),
+            json!(null),
+        ),
+        ("POST", "/v1/sessions/actions/import".into(), json!(null)),
+        (
+            "PATCH",
+            format!("/v1/sessions/{ID}"),
+            json!({"root": "/outside"}),
+        ),
+        (
+            "POST",
+            "/v1/automations".into(),
+            json!({
+                "name": "Check", "prompt": "Check", "target": {"mode": "new", "root": "/outside"},
+                "triggers": [{"kind": "every", "seconds": 60}]
+            }),
+        ),
+        (
+            "PATCH",
+            format!("/v1/automations/{ID}"),
+            json!({"target": {"mode": "new", "root": "/outside"}}),
+        ),
+        ("POST", format!("/v1/automations/{ID}/run"), json!(null)),
+    ] {
+        let request = deny_host_folders(json_request(method, &target, body));
+        let result = ready(gateway.handle(request));
+        assert_eq!(result.status, 403, "{method} {target}");
+    }
+}
+
+#[test]
+fn host_authority_checks_the_same_folder_the_host_will_open() {
+    let gateway = project_gateway(Some("/known"));
+    let request = json_request(
+        "POST",
+        "/v1/projects/actions/ensure",
+        serde_json::json!({"root": "/known "}),
+    )
+    .with_host_check(Arc::new(|root| {
+        Box::pin(async move {
+            assert_eq!(root.as_deref(), Some("/known"));
+            Err(ApiError::new(403, "test-host-denied", "No host folders"))
+        })
+    }));
+    assert_eq!(ready(gateway.handle(request)).status, 403);
+}
+
+#[test]
+fn remote_session_create_uses_the_known_project_without_an_external_root() {
+    use serde_json::json;
+    let gateway = project_gateway(Some("/known"));
+    for body in [
+        json!({"project_id": ID}),
+        json!({"project_id": ID, "root": "/known"}),
+        json!({"root": "/known"}),
+    ] {
+        let request = deny_host_folders(json_request("POST", "/v1/sessions", body));
+        let result = ready(gateway.handle(request));
+        assert_eq!(result.status, 201);
+        let Body::Bytes(body) = result.body else {
+            panic!("expected a JSON response");
+        };
+        let reply: vis_contract::sessions::SessionCreated = serde_json::from_slice(&body).unwrap();
+        assert_eq!(reply.runtime_id.as_deref(), Some("project-runtime"));
+    }
+}
+
+#[test]
+fn changing_the_root_with_a_turn_requires_remote_host_authority() {
+    use serde_json::json;
+    let gateway = project_gateway(Some("/known"));
+    for (method, endpoint) in [
+        ("POST", format!("/v1/sessions/{ID}/turns")),
+        ("PATCH", format!("/v1/sessions/{ID}/turns/{ID}")),
+    ] {
+        let request = deny_host_folders(json_request(
+            method,
+            &endpoint,
+            json!({"request": " /cd /outside"}),
+        ));
+        assert_eq!(ready(gateway.handle(request)).status, 403, "{method}");
+        let allowed = json_request(method, &endpoint, json!({"request":"/cd /approved"}))
+            .with_host_check(Arc::new(|_| Box::pin(async { Ok(()) })));
+        assert_eq!(
+            ready(gateway.handle(allowed)).status,
+            403,
+            "queued {method}"
+        );
+    }
 }
 
 /// A path of the route with an id in place of each parameter.
