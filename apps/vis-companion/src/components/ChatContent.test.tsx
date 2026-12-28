@@ -81,6 +81,7 @@ describe('authentication error recovery', () => {
     // User request: a much smaller card in caption type, over the full width.
     expect(card).toHaveClass('type-caption');
     expect(card).not.toHaveClass('w-fit');
+    expect(card).toHaveClass('mt-(--layout-sm)');
     // User request: no warning icon.
     expect(card.querySelector('svg')).toBeNull();
     fireEvent.click(view.getByRole('button', { name: 'Sign in' }));
@@ -175,9 +176,9 @@ it('puts copy in the request header and copy and fork icons under the answer', a
     // User request: the gap above a request equals the smaller gap above its reply.
     expect(request).toHaveClass('mt-(--layout-lg)');
     expect(request).not.toHaveClass('mouse:mt-(--layout-double-line)');
-    // User request: text and an error card start at the same distance from the header, the larger one.
-    expect(requestHeader).toHaveClass('h-[1lh]', 'mb-(--layout-md)');
-    expect(answerHeader).toHaveClass('min-h-6', 'mb-(--layout-md)');
+    // User request: text, thinking and an error card start at the same distance from the header, 8px.
+    expect(requestHeader).toHaveClass('h-[1lh]', 'mb-(--layout-sm)');
+    expect(answerHeader).toHaveClass('min-h-6', 'mb-(--layout-sm)');
     expect(requestHeader).not.toHaveClass('mouse:min-h-7');
     expect(request.querySelector('[data-search-text]')).toHaveClass('type-request');
     expect(answer.querySelector('.bg-answer')).toHaveClass('type-answer');
@@ -1994,11 +1995,29 @@ describe('steps between progress notes', () => {
     ['Checking routes, then tests', 'Checking routes, then tests'],
     ['Checking routes, then reviewing every remaining test across all supported platforms.', 'Checking routes'],
     ['Checking 1,000 routes, then reviewing every remaining test across all supported platforms.', 'Checking 1,000 routes'],
+    // User request: a thinking caption ends at its first full stop.
+    ['Checking the routes. Then I read the tests.', 'Checking the routes.'],
+    ['Is it v1.2 or e.g. a fork? Read the log.', 'Is it v1.2 or e.g. a fork?'],
   ])('shortens only long thinking captions at a comma: %s', (thinking, title) => {
     const view = render(<StepTrace whole steps={storySteps([{ id: 'solo', thinking, blocks: [] }])} />);
     const button = view.getByRole('button', { name: 'Expand steps: ' + title });
     fireEvent.click(button);
     expect(view.container).toHaveTextContent(thinking);
+  });
+
+  it('does not end a thinking caption at a list number', () => {
+    const view = render(<StepTrace whole steps={storySteps([{ id: 'solo', thinking: '1. Check the file. 2. Run it.', blocks: [] }])} />);
+    expect(view.getByRole('button', { name: 'Expand steps: 1. Check the file.' })).toBeVisible();
+  });
+
+  // User report: thinking right under `Vis` stood lower than text, by the padding of its own row.
+  it('pulls a digest that opens the turn up to the line where text starts', () => {
+    const step = { id: 'solo', thinking: 'Plan it.', blocks: [] };
+    const view = render(<StepTrace whole steps={storySteps([step])} />);
+    const section = () => view.container.querySelector('[data-digest-row]')!.closest('section')!;
+    expect(section()).toHaveClass('first:-mt-(--layout-control)');
+    view.rerender(<StepTrace whole steps={storySteps([{ ...step, assistant_prose: 'A note.' }])} />);
+    expect(section()).not.toHaveClass('first:-mt-(--layout-control)');
   });
 
   it('uses the first nonblank summary line and leaves the rest folded', () => {

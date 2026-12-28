@@ -2472,7 +2472,7 @@ function DeliveredMessage({
 const requestBand = 'min-w-0 rounded-none bleed-band py-(--layout-sm) text-you-message-foreground';
 const requestArticle = `${requestBand} bg-code mt-(--layout-lg)`;
 // One line high, also with the taller time button of a phone, so the text of each message begins at the same place.
-const requestHeader = 'mb-(--layout-md) flex h-[1lh] items-center justify-start gap-(--layout-gap) face-app type-turn-meta emphasis-strong text-code-syntax-number';
+const requestHeader = 'mb-(--layout-sm) flex h-[1lh] items-center justify-start gap-(--layout-gap) face-app type-turn-meta emphasis-strong text-code-syntax-number';
 const requestText = `block break-words type-request ${PROSE}`;
 
 /**
@@ -2690,7 +2690,7 @@ function TraceMedia({ client, sid, strayViews, railAttachments, openApps, showSt
 function traceSectionClass({ segment, digest, isOpen, beforeDigest, enters }:
   Pick<TraceSegmentProps, 'segment' | 'beforeDigest'> & { digest: boolean; isOpen: boolean; enters: boolean }) {
   // The code band leaves the column, and a skipped paint clips it: the section bleeds too.
-  return `relative flow-root min-w-0 bleed ${digest && !segment.head.prose && !segment.head.userInput.length ? 'not-first:-mt-(--layout-md)' : ''} ${digest && !isOpen && beforeDigest ? '-mb-(--layout-xs)' : ''} ${enters ? transcriptEnterClass : ''}`;
+  return `relative flow-root min-w-0 bleed ${digest && !segment.head.prose && !segment.head.userInput.length ? 'first:-mt-(--layout-control) not-first:-mt-(--layout-md)' : ''} ${digest && !isOpen && beforeDigest ? '-mb-(--layout-xs)' : ''} ${enters ? transcriptEnterClass : ''}`;
 }
 
 /** Nothing stands above the digest row of this segment. */
@@ -3279,7 +3279,7 @@ export function ErrorBlockCard({ block }: { block: ErrorBlock }) {
     <section
       role="alert"
       aria-labelledby={headingId}
-      className="my-(--layout-md) border-l border-warn-edge bg-warn-surface px-(--layout-sm) py-(--layout-xs) face-app type-caption text-answer-foreground"
+      className="mt-(--layout-sm) mb-(--layout-md) border-l border-warn-edge bg-warn-surface px-(--layout-sm) py-(--layout-xs) face-app type-caption text-answer-foreground"
     >
       <h3 id={headingId} className="emphasis-heading text-err">
         {title}
@@ -4635,7 +4635,7 @@ function AssistantHeading({ turn, startedAt, agentName = 'Vis', client, cancelle
   const compact = useMediaMatch(NARROW_SCREEN);
   return (
     <div
-      className={`mb-(--layout-md) ${turn.request_kind === 'council' ? 'max-sm:mb-0' : ''} flex min-h-6 sm:flex-wrap items-center justify-start gap-(--layout-gap) face-app type-turn-meta emphasis-strong ${cancelled ? 'text-dialog-hint' : 'text-vis-role'}`}
+      className={`mb-(--layout-sm) ${turn.request_kind === 'council' ? 'max-sm:mb-0' : ''} flex min-h-6 sm:flex-wrap items-center justify-start gap-(--layout-gap) face-app type-turn-meta emphasis-strong ${cancelled ? 'text-dialog-hint' : 'text-vis-role'}`}
     >
       <span className="min-w-0 truncate">{agentName}</span>
       {turn.request_kind === 'council' && (
