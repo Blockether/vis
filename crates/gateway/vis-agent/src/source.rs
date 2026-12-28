@@ -4,7 +4,7 @@
 //! Folder layout: `<dir>/<tag>/<asset>`. `<dir>/latest` holds the latest release
 //! tag, and `<dir>/installer/native-beta` the newest published beta tag.
 use crate::{http::Http, paths::Env, track};
-use serde_json::Value;
+use serde::Deserialize;
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -192,8 +192,7 @@ impl Source {
                 http.text(&url, TEXT_LIMIT)
                     .ok()
                     .flatten()
-                    .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-                    .map(|value| published_tags(&value))
+                    .and_then(|text| published_tags(&text).ok())
                     .unwrap_or_default()
             }
         }
@@ -210,8 +209,7 @@ impl Source {
                 let text = http
                     .text(&url, TEXT_LIMIT)?
                     .ok_or_else(|| io::Error::other("GitHub does not list the beta tags now"))?;
-                let value: Value = serde_json::from_str(&text).map_err(io::Error::other)?;
-                Ok(ref_tags(&value))
+                ref_tags(&text).map_err(io::Error::other)
             }
         }
     }
@@ -223,32 +221,47 @@ fn read_tag(path: &Path) -> io::Result<String> {
         .map_err(|error| io::Error::other(format!("cannot read {}: {error}", path.display())))
 }
 
+/// A row of the GitHub release list.
+#[derive(Deserialize)]
+struct Release {
+    tag_name: String,
+    #[serde(default)]
+    draft: bool,
+}
+
+/// A row of a GitHub `matching-refs` answer.
+#[derive(Deserialize)]
+struct GitRef {
+    #[serde(rename = "ref")]
+    name: String,
+}
+
 /// The tags of the releases that are not drafts, from the GitHub release list.
-fn published_tags(value: &Value) -> Vec<String> {
-    let releases = value.as_array().map(Vec::as_slice).unwrap_or_default();
-    releases
-        .iter()
-        .filter(|release| release.get("draft") != Some(&Value::Bool(true)))
-        .filter_map(|release| release.get("tag_name")?.as_str().map(str::to_owned))
-        .collect()
+fn published_tags(text: &str) -> serde_json::Result<Vec<String>> {
+    let releases: Vec<Release> = serde_json::from_str(text)?;
+    let published = releases.into_iter().filter(|release| !release.draft);
+    Ok(published.map(|release| release.tag_name).collect())
 }
 
 /// The tag names from a GitHub `matching-refs` answer.
-fn ref_tags(value: &Value) -> Vec<String> {
-    let refs = value.as_array().map(Vec::as_slice).unwrap_or_default();
-    refs.iter()
-        .filter_map(|row| {
-            row.get("ref")?
-                .as_str()?
-                .strip_prefix("refs/tags/")
-                .map(str::to_owned)
-        })
-        .collect()
+fn ref_tags(text: &str) -> serde_json::Result<Vec<String>> {
+    let refs: Vec<GitRef> = serde_json::from_str(text)?;
+    let names = refs.iter().map(|row| row.name.strip_prefix("refs/tags/"));
+    Ok(names.flatten().map(str::to_owned).collect())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn github_lists_give_tags_without_drafts() {
+        let releases = r#"[{"tag_name":"v2","draft":true,"id":2},{"tag_name":"v1","draft":false}]"#;
+        assert_eq!(published_tags(releases).unwrap(), ["v1"]);
+        let refs = r#"[{"ref":"refs/tags/beta-1a","node_id":"x"},{"ref":"refs/heads/main"}]"#;
+        assert_eq!(ref_tags(refs).unwrap(), ["beta-1a"]);
+        assert!(ref_tags(r#"{"message":"rate limited"}"#).is_err());
+    }
 
     #[test]
     fn slugs() {

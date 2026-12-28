@@ -13,7 +13,7 @@ use crate::{
     track::{self, Selection, Stamp, Track, Wanted},
     ui::{Ctx, fail, fail1},
 };
-use serde_json::Value;
+use serde::Deserialize;
 use std::{
     collections::BTreeMap,
     fs,
@@ -275,24 +275,49 @@ fn bad_bundle(text: &str) -> io::Error {
     ])
 }
 
+/// The `manifest.json` of a bundle, from `tools/release/release`.
+#[derive(Deserialize)]
+struct BundleManifest {
+    target: String,
+    edition: String,
+    version: String,
+    commit: String,
+    /// A local test build has no inference.
+    inference_stub: bool,
+    files: Option<Vec<BundleFile>>,
+}
+
+#[derive(Deserialize)]
+struct BundleFile {
+    file: String,
+    bytes: u64,
+    sha256: String,
+}
+
+/// What the installer reads of a `vis-runtime.json`.
+#[derive(Deserialize)]
+struct PackageIdentity {
+    id: String,
+    version: String,
+}
+
 /// Each file of the manifest has its size and SHA-256, and no other file is present.
-fn check_files(bundle: &Path, manifest: &Value, files: &[String]) -> io::Result<()> {
+fn check_files(bundle: &Path, manifest: &BundleManifest, files: &[String]) -> io::Result<()> {
     let listed = manifest
-        .get("files")
-        .and_then(Value::as_array)
+        .files
+        .as_deref()
         .ok_or_else(|| bad_bundle("manifest lists no files"))?;
     let mut expected = std::collections::BTreeSet::new();
-    for row in listed {
-        let name = row.get("file").and_then(Value::as_str).unwrap_or_default();
-        let bytes = row.get("bytes").and_then(Value::as_u64).unwrap_or(u64::MAX);
-        let sha256 = row
-            .get("sha256")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
+    for BundleFile {
+        file: name,
+        bytes,
+        sha256,
+    } in listed
+    {
         let rel = archive::safe_relative(name)
             .ok_or_else(|| bad_bundle(&format!("lists an invalid path {name}")))?;
         if !expected.insert(name.to_owned())
-            || !file_digest_matches(&bundle.join(rel), bytes, sha256).unwrap_or(false)
+            || !file_digest_matches(&bundle.join(rel), *bytes, sha256).unwrap_or(false)
         {
             return Err(bad_bundle(&format!("has an invalid file: {name}")));
         }
@@ -322,25 +347,15 @@ pub(crate) fn check_bundle(
     extension: &str,
 ) -> io::Result<Stamp> {
     let bad = bad_bundle;
-    let manifest: Value = serde_json::from_slice(
+    let manifest: BundleManifest = serde_json::from_slice(
         &fs::read(bundle.join(paths::MANIFEST)).map_err(|_| bad("has no manifest.json"))?,
     )
     .map_err(|_| bad("has an invalid manifest.json"))?;
-    let field = |name: &str| {
-        manifest
-            .get(name)
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned()
-    };
-    let (version, commit) = (field("version"), field("commit"));
-    if !track::version_valid(&version) || !track::commit_valid(&commit) {
+    let (version, commit) = (&manifest.version, &manifest.commit);
+    if !track::version_valid(version) || !track::commit_valid(commit) {
         return Err(bad("has an invalid version or commit"));
     }
-    if field("target") != target
-        || field("edition") != edition
-        || manifest.get("inference_stub") != Some(&Value::Bool(false))
-    {
+    if manifest.target != target || manifest.edition != edition || manifest.inference_stub {
         return Err(bad(
             "is for another platform or edition, or is a local test build",
         ));
@@ -352,7 +367,7 @@ pub(crate) fn check_bundle(
     let stamp = Stamp::parse(
         &fs::read_to_string(bundle.join(paths::STAMP)).map_err(|_| bad("has no build stamp"))?,
     )
-    .filter(|stamp| stamp.version == version && stamp.commit == commit)
+    .filter(|stamp| stamp.version == *version && stamp.commit == *commit)
     .ok_or_else(|| bad("build stamp disagrees with its manifest"))?;
     if !bundle.join(paths::engine_file()).is_file() {
         return Err(bad("has no engine"));
@@ -453,7 +468,7 @@ pub(crate) fn smoke(ctx: &Ctx, bundle: &Path, version: &str) -> io::Result<()> {
     Ok(())
 }
 
-fn descriptor(path: &Path) -> io::Result<Value> {
+fn identity(path: &Path) -> io::Result<PackageIdentity> {
     let mut text = String::new();
     fs::File::open(path)?
         .take(65_536)
@@ -487,15 +502,13 @@ fn install_runtime(store: &Path, id: &str, package: &Path) -> io::Result<()> {
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let meta = descriptor(&package.join("vis-runtime.json")).map_err(|_| {
+    let found = identity(&package.join("vis-runtime.json")).map_err(|_| {
         fail1(format!(
             "missing runtime package descriptor in {}",
             package.display()
         ))
     })?;
-    if meta.get("id").and_then(Value::as_str) != Some(id)
-        || meta.get("version").and_then(Value::as_str) != Some(&version)
-    {
+    if found.id != id || found.version != version {
         return Err(fail1(format!(
             "invalid runtime package identity in {}",
             package.display()
@@ -901,7 +914,7 @@ mod tests {
     const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 
     fn manifest(files: &[(&str, &[u8])], version: &str, edition: &str, target: &str) -> String {
-        let rows: Vec<Value> = files
+        let rows: Vec<serde_json::Value> = files
             .iter()
             .map(|(name, data)| {
                 serde_json::json!({"file": name, "bytes": data.len(), "sha256": sums::sha256_reader(*data).unwrap()})
