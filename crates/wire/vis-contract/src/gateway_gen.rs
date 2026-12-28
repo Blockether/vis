@@ -15,6 +15,11 @@ crate::vocab::vocabulary! {
         Loading => "loading",
         Ready => "ready",
     }
+    /// `gateway.json` `/$defs/extension_reload/properties/scopes/items/properties/scope`.
+    ExtensionLayer {
+        Global => "global",
+        Project => "project",
+    }
     /// `gateway.json` `/$defs/goal_status`.
     GoalStatus {
         Active => "active",
@@ -367,6 +372,26 @@ impl AttachmentPreview {
     }
 }
 
+/// One signal that a subscriber gets. Delivery is in the gateway process, in publish order for each
+/// subscriber.
+/// `gateway.json` `/$defs/bus_signal`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct BusSignal {
+    /// The topic of a signal: words of a-z, 0-9, '_' and '-', joined with '.'. Each extension has
+    /// its own topics. The first word 'vis' is for the signals of Vis: only the gateway publishes
+    /// them.
+    /// Bounds: `minLength` 1, `maxLength` 200, `pattern`
+    /// `^[a-z0-9][a-z0-9_-]*(\.[a-z0-9][a-z0-9_-]*)*$`.
+    pub topic: String,
+    /// The JSON data that the publisher gave.
+    pub data: Option<crate::open::Any>,
+    /// The subscribers that get a signal. 'global': each subscriber of the extension, in all
+    /// sessions and in the global app. 'session': only the subscribers in the session of the
+    /// publisher.
+    pub scope: Reach,
+    pub published_at: u64,
+}
+
 /// `gateway.json` `/$defs/decision_model`.
 /// Other keys are allowed. This type drops them.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -439,6 +464,17 @@ pub struct DecisionModels {
 pub struct DictationStart {
     pub media_path: String,
     pub ticket: String,
+}
+
+/// `gateway.json` `/$defs/extension_reload`.
+/// Other keys are allowed. This type drops them.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ExtensionReload {
+    pub loaded: u64,
+    /// Bounds: `minLength` 1.
+    pub reload_id: String,
+    pub failed: u64,
+    pub scopes: Vec<ReloadedScope>,
 }
 
 /// Usage of extension children at all depths.
@@ -1103,6 +1139,17 @@ impl QueuePaused {
             at: None,
         }
     }
+}
+
+/// `gateway.json` `/$defs/extension_reload/properties/scopes/items`.
+/// Other keys are allowed. This type drops them.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ReloadedScope {
+    pub scope: ExtensionLayer,
+    pub dirs: Vec<String>,
+    pub loaded: u64,
+    pub failed: u64,
+    pub extensions: Vec<String>,
 }
 
 /// A secret without its value.

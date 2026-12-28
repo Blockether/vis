@@ -4,7 +4,10 @@ use crate::{ApiError, automation::AutomationRunner, services::ApiFuture, store::
 use serde::Deserialize;
 use serde_json::Value;
 use std::sync::Arc;
-use vis_contract::event::{ExtensionsReloaded, Payload};
+use vis_contract::{
+    event::{ExtensionsReloaded, Payload},
+    gateway::ReloadedScope,
+};
 
 pub mod capabilities;
 pub mod client;
@@ -81,7 +84,16 @@ impl Keybinding {
 pub struct Reload {
     pub loaded: u64,
     pub failed: u64,
-    pub scopes: Vec<Value>,
+    pub scopes: Vec<ReloadedScope>,
+}
+
+impl Reload {
+    /// Add a scope to the list and to both totals.
+    pub fn add(&mut self, scope: ReloadedScope) {
+        self.loaded = self.loaded.saturating_add(scope.loaded);
+        self.failed = self.failed.saturating_add(scope.failed);
+        self.scopes.push(scope);
+    }
 }
 
 /// Public operations on an approved provider binding. Credential callbacks are

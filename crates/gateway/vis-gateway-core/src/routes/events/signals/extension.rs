@@ -189,8 +189,7 @@ impl Gateway {
                 data
             }
         };
-        let signal = Arc::new(json!({"topic": topic, "data": data, "scope": scope,
-            "published_at": self.ports().clock.wall_ms()}));
+        let signal = self.signal(topic, data, scope);
         let mut delivered = 0;
         for row in self.subscriptions.0.lock().values_mut() {
             if !row.owner.closed()

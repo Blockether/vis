@@ -17,7 +17,7 @@ use vis_codec::sse;
 use vis_contract::{
     nullable::Nullable,
     voice::{
-        ImportedVoice, SpeechDirection, SpeechJob, SpeechModelState, SpeechModelStatus,
+        Forgotten, ImportedVoice, SpeechDirection, SpeechJob, SpeechModelState, SpeechModelStatus,
         SpeechVoices, SynthesisEngine, VoiceEdit, VoiceEngine, VoiceModel,
     },
 };
@@ -507,7 +507,7 @@ pub(super) fn job<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFut
             if let Some(port) = g.services().inference.as_deref() {
                 port.forget_speech_job(id).await?;
             }
-            return Ok(Response::json(200, &json!({"is_forgotten": true})));
+            return answer(200, Forgotten { is_forgotten: true });
         }
         let row = row
             .filter(|row| owns(row, dir))
@@ -682,7 +682,7 @@ fn voice<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
             if !port.forget_voice(engine.id, id).await? {
                 return Err(missing());
             }
-            Ok(Response::json(200, &json!({"is_forgotten": true})))
+            answer(200, Forgotten { is_forgotten: true })
         }
     })
 }

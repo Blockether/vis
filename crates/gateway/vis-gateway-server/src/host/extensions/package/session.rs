@@ -38,7 +38,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{Arc, atomic::Ordering},
 };
-use vis_contract::{activity::Projection, open::or_default};
+use vis_contract::{activity::Projection, gateway::ExtensionLayer, open::or_default};
 #[cfg(unix)]
 use vis_guest::native::LaunchPurpose;
 use vis_guest::native::PackageRuntime;
@@ -420,12 +420,21 @@ fn check_installed_bind(decl: &Manifest, bound: &Bound) -> io::Result<Vec<grants
 }
 
 /// The extension folder that a package comes from. Its text goes into the key of a
-/// state directory and into a reload report.
+/// state directory.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
 pub(in crate::host) enum PackageLayer {
     Global,
     Project,
+}
+
+impl From<PackageLayer> for ExtensionLayer {
+    fn from(layer: PackageLayer) -> Self {
+        match layer {
+            PackageLayer::Global => Self::Global,
+            PackageLayer::Project => Self::Project,
+        }
+    }
 }
 
 impl PackageLayer {

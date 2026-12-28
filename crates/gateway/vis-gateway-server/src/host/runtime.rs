@@ -57,7 +57,7 @@ use vis_contract::{
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 use vis_contract::{
     event::{Notification, Payload},
-    gateway::{NoticeLevel, Reach},
+    gateway::{NoticeLevel, Reach, ReloadedScope},
 };
 use vis_engine::{
     context::{Root, RootMode, RootSource, SessionContext, WorkerAccess},
@@ -323,9 +323,13 @@ impl Installed {
                 }
                 let owner_root = root.as_deref().filter(|_| scope == PackageLayer::Project);
                 self.sync_automations(owner_root, catalog, complete).await?;
-                report.loaded += loaded.len() as u64;
-                report.failed += failed_count as u64;
-                report.scopes.push(json!({"scope":scope,"dirs":[path],"loaded":loaded.len(),"failed":failed_count,"extensions":loaded}));
+                report.add(ReloadedScope {
+                    scope: scope.into(),
+                    dirs: vec![path.to_string_lossy().into_owned()],
+                    loaded: loaded.len() as u64,
+                    failed: failed_count as u64,
+                    extensions: loaded,
+                });
             }
             crate::host::prompt_watch::bump();
             Ok(report)

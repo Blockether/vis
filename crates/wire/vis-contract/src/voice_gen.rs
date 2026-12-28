@@ -86,6 +86,13 @@ crate::vocab::vocabulary! {
     }
 }
 
+/// `gateway.json` `/$defs/forgotten`.
+/// Other keys are allowed. This type drops them.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Forgotten {
+    pub is_forgotten: bool,
+}
+
 /// `gateway.json` `/$defs/speech_voice`.
 /// Other keys are allowed. This type drops them.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]

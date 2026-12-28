@@ -190,18 +190,6 @@ pub async fn reload(g: &Gateway, sid: &str, args: &str) -> Result<String, ApiErr
     Ok(reload_report(&report, args == "--all", took))
 }
 
-/// The extensions of one scope after a reload.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct ScopeReport<'a> {
-    #[serde(borrow, deserialize_with = "foreign::text")]
-    scope: Cow<'a, str>,
-    #[serde(deserialize_with = "foreign::count")]
-    loaded: Option<u64>,
-    #[serde(deserialize_with = "foreign::count")]
-    failed: Option<u64>,
-}
-
 /// One short table: a row for each extension scope, then the configuration and the
 /// prompt inputs that the reload reads again.
 fn reload_report(report: &Reload, all: bool, took_ms: u64) -> String {
@@ -217,12 +205,11 @@ fn reload_report(report: &Reload, all: bool, took_ms: u64) -> String {
     let _ = write!(body, " · {}", seconds(took_ms));
     body.push_str("\n\n| Part | State |\n| --- | --- |");
     for scope in &report.scopes {
-        let scope: ScopeReport<'_> = foreign::view(scope);
-        let mut state = format!("{} loaded", scope.loaded.unwrap_or_default());
-        if let Some(n) = scope.failed.filter(|n| *n != 0) {
-            let _ = write!(state, ", {n} failed");
+        let mut state = format!("{} loaded", scope.loaded);
+        if scope.failed != 0 {
+            let _ = write!(state, ", {} failed", scope.failed);
         }
-        let _ = write!(body, "\n| Extensions, {} | {state} |", scope.scope);
+        let _ = write!(body, "\n| Extensions, {} | {state} |", scope.scope.wire());
     }
     body.push_str("\n| Configuration | read again |");
     body.push_str("\n| Skills and guidance | read again |");
@@ -246,14 +233,13 @@ mod tests {
     // short table, as the person chose from the pictures.
     #[test]
     fn reload_report_is_one_short_table() {
-        let report = Reload {
-            loaded: 10,
-            failed: 1,
-            scopes: vec![
-                json!({"scope":"global","loaded":0,"failed":0,"extensions":[]}),
-                json!({"scope":"project","loaded":10,"failed":1,"extensions":["gh"]}),
-            ],
-        };
+        let mut report = Reload::default();
+        for scope in [
+            json!({"scope":"global","dirs":[],"loaded":0,"failed":0,"extensions":[]}),
+            json!({"scope":"project","dirs":[],"loaded":10,"failed":1,"extensions":["gh"]}),
+        ] {
+            report.add(serde_json::from_value(scope).unwrap());
+        }
         assert_eq!(
             reload_report(&report, false, 1432),
             "**Reloaded 10 extensions** · 1 failed · 1.4 s\n\n| Part | State |\n| --- | --- |\n| Extensions, global | 0 loaded |\n| Extensions, project | 10 loaded, 1 failed |\n| Configuration | read again |\n| Skills and guidance | read again |"

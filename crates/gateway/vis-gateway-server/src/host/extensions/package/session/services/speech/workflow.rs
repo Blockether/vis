@@ -13,7 +13,8 @@ use vis_codec::base64::{base64_decode, base64_encode};
 use vis_contract::{
     nullable::Nullable,
     voice::{
-        ImportedVoice, SpeechJob, SpeechModelState, SpeechModelStatus, SpeechVoices, VoiceEdit,
+        Forgotten, ImportedVoice, SpeechJob, SpeechModelState, SpeechModelStatus, SpeechVoices,
+        VoiceEdit,
     },
 };
 use vis_gateway_core::{Body, Gateway, Request, Response};
@@ -115,12 +116,6 @@ impl<'a> From<&'a Options> for SpeechBody<'a> {
             text: &opts.text,
         }
     }
-}
-
-/// The answer to the removal of a voice.
-#[derive(Deserialize)]
-struct Forgotten {
-    is_forgotten: bool,
 }
 
 fn query(path: &str, fields: &[(&str, Option<&str>)]) -> String {

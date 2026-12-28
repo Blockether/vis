@@ -21,7 +21,7 @@ use std::{
 use vis_codec::{lock::Lock, signal::WeakSignal};
 use vis_contract::{
     event::{Notification, Payload},
-    gateway::{NoticeLevel, Reach},
+    gateway::{BusSignal, NoticeLevel, Reach},
 };
 
 const BACKLOG: usize = 1000;
@@ -64,7 +64,7 @@ struct Row {
     topic: String,
     scope: Option<Reach>,
     session: Option<String>,
-    queue: VecDeque<Arc<Value>>,
+    queue: VecDeque<Arc<BusSignal>>,
     dropped: usize,
     waiters: Vec<Weak<Waiter>>,
 }
@@ -82,7 +82,7 @@ impl Row {
             }
         }
     }
-    fn deliver(&mut self, signal: Arc<Value>) {
+    fn deliver(&mut self, signal: Arc<BusSignal>) {
         if self.queue.len() < BACKLOG {
             self.queue.push_back(signal);
         } else {
@@ -136,16 +136,23 @@ impl Subscriptions {
 }
 
 impl Gateway {
+    /// The signal that each subscriber gets.
+    fn signal(&self, topic: &str, data: Value, scope: Reach) -> Arc<BusSignal> {
+        Arc::new(BusSignal {
+            topic: topic.into(),
+            data: Some(data),
+            scope,
+            published_at: self.ports().clock.wall_ms(),
+        })
+    }
+
     /// Publish an automation signal from the host, not from an SDK caller.
     pub fn publish_automation_signal(&self, topic: &str, data: Value) {
         if !topic.starts_with("vis.automation.") || !valid_topic(topic, false) {
             return;
         }
         self.subscriptions.sweep();
-        let signal = Arc::new(json!({
-            "topic": topic, "data": data, "scope": Reach::Global,
-            "published_at": self.ports().clock.wall_ms(),
-        }));
+        let signal = self.signal(topic, data, Reach::Global);
         for row in self.subscriptions.0.lock().values_mut() {
             if row.scope != Some(Reach::Session) && matches(&row.topic, topic) {
                 row.deliver(signal.clone());
@@ -300,7 +307,7 @@ impl Stream for TopicStream {
             return Poll::Ready(None);
         }
         if let Some(signal) = row.queue.pop_front() {
-            let frame = vis_codec::sse::encode_signal_frame(&signal.to_string()).ok();
+            let frame = vis_codec::sse::encode_signal_frame(&json!(signal).to_string()).ok();
             return Poll::Ready(frame);
         }
         *self.waiter.lock() = Some(cx.waker().clone());
@@ -354,9 +361,7 @@ pub(super) async fn call(g: &Gateway, request: &Request) -> Result<Response, Api
     if vis_codec::wire::canonical_json_str(&data).len() > MAX_DATA {
         return Err(refused());
     }
-    let signal = Arc::new(
-        json!({"topic":topic,"data":data,"scope":scope,"published_at":g.ports().clock.wall_ms()}),
-    );
+    let signal = g.signal(topic, data, scope);
     let mut delivered = 0;
     for row in g.subscriptions.0.lock().values_mut() {
         if row.owner.lease(lease)

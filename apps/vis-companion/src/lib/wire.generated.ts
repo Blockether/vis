@@ -4125,7 +4125,7 @@ export type BusTopic = string;
 export type BusPattern = string;
 
 /** The subscribers that get a signal. */
-export type BusScope = 'global' | 'session';
+export type BusScope = Reach;
 
 /** Who gets it. */
 export type Reach = 'session' | 'global';

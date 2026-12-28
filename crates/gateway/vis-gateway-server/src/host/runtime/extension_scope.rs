@@ -8,7 +8,7 @@ use crate::host::extensions::{
 use std::collections::BTreeSet;
 use tokio::sync::Notify;
 use vis_codec::future::BoxFuture;
-use vis_contract::view::SessionSurface;
+use vis_contract::{gateway::ReloadedScope, view::SessionSurface};
 use vis_gateway_core::{
     services::ApiFuture,
     store::SettingOwner,
@@ -93,6 +93,7 @@ impl Catalog {
                 .iter()
                 .map(|row| &row.name)
                 .filter(|name| self.workers.project_names.contains(*name) == project)
+                .cloned()
                 .collect();
             let failed = self
                 .failed
@@ -106,13 +107,13 @@ impl Catalog {
                         == project
                 })
                 .count();
-            report.loaded = report
-                .loaded
-                .saturating_add(u64::try_from(names.len()).unwrap_or(u64::MAX));
-            report.failed = report
-                .failed
-                .saturating_add(u64::try_from(failed).unwrap_or(u64::MAX));
-            report.scopes.push(json!({"scope":scope, "dirs":[path], "loaded":names.len(), "failed":failed, "extensions":names}));
+            report.add(ReloadedScope {
+                scope: scope.into(),
+                dirs: vec![path.to_string_lossy().into_owned()],
+                loaded: u64::try_from(names.len()).unwrap_or(u64::MAX),
+                failed: u64::try_from(failed).unwrap_or(u64::MAX),
+                extensions: names,
+            });
         }
         report
     }

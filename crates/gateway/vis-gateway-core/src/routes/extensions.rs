@@ -2,7 +2,7 @@
 
 use super::{
     Area,
-    common::{not_found, path_id},
+    common::{answer, not_found, path_id},
     sessions, settings,
 };
 use crate::{
@@ -14,7 +14,7 @@ use crate::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use vis_contract::{foreign, settings::SettingScope};
+use vis_contract::{foreign, gateway::ExtensionReload, settings::SettingScope};
 
 pub(super) const ROUTES: Area = &[
     (Method::Post, "/v1/extensions/reload", reload),
@@ -276,9 +276,15 @@ fn reload<'a>(g: &'a Gateway, r: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
         } else {
             crate::extensions::ReloadTarget::Catalog(t.root)
         };
-        let (id, loaded) = crate::extensions::reload(g, target).await?;
-        Ok(ok(
-            json!({"loaded":loaded.loaded,"failed":loaded.failed,"scopes":loaded.scopes,"reload_id":id}),
-        ))
+        let (reload_id, report) = crate::extensions::reload(g, target).await?;
+        answer(
+            200,
+            ExtensionReload {
+                loaded: report.loaded,
+                reload_id,
+                failed: report.failed,
+                scopes: report.scopes,
+            },
+        )
     })
 }

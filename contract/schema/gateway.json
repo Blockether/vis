@@ -23678,12 +23678,8 @@
       "pattern": "^(#|(\\*|[a-z0-9][a-z0-9_-]*)(\\.(\\*|[a-z0-9][a-z0-9_-]*))*(\\.#)?)$"
     },
     "bus_scope": {
-      "type": "string",
       "description": "The subscribers that get a signal. 'global': each subscriber of the extension, in all sessions and in the global app. 'session': only the subscribers in the session of the publisher.",
-      "enum": [
-        "global",
-        "session"
-      ]
+      "$ref": "#/$defs/reach"
     },
     "reach": {
       "description": "Who gets it. `session`: only this session. `global`: every session.",

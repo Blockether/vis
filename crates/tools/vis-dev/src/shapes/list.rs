@@ -537,6 +537,22 @@ pub(super) const SHAPES: &[Shape] = &[
     shape("gateway", "/$defs/web_launch", "WebLaunch"),
     shape("gateway", "/$defs/web_launch_grant", "WebLaunchGrant"),
     shape("gateway", "/$defs/dictation_start", "DictationStart"),
+    shape("gateway", "/$defs/bus_signal", "BusSignal"),
+    shape("gateway", "/$defs/extension_reload", "ExtensionReload"),
+    shape(
+        "gateway",
+        "/$defs/extension_reload/properties/scopes/items",
+        "ReloadedScope",
+    ),
+    shape(
+        "gateway",
+        "/$defs/extension_reload/properties/scopes/items/properties/scope",
+        "ExtensionLayer",
+    ),
+    Shape {
+        module: "voice",
+        ..shape("gateway", "/$defs/forgotten", "Forgotten")
+    },
     shape(
         "gateway",
         "/$defs/transcript_turn/properties/status",
