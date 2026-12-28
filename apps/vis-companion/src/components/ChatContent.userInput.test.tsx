@@ -79,7 +79,7 @@ it('shows files inline beside a command and a folded paste', () => {
 });
 
 // A queued message the human sent with `→` (PLAN-queue-send-now, Task 4) lands at the
-// start of a step. The trace paints it like a `You` request with `(Queued)` in its header (#330),
+// start of a step. The trace paints it like a `You` request with `(from queue)` in its header (#330),
 // on both the live bubble and the replayed transcript.
 describe('a queued message delivered into the turn', () => {
   const iterations: StoryStep[] = [
@@ -94,17 +94,23 @@ describe('a queued message delivered into the turn', () => {
   const bands = (container: HTMLElement) =>
     Array.from(container.querySelectorAll('[data-transcript-user-input]'));
 
-  // User request: only `(Queued)` at the right end, left of the time.
-  it('says (Queued) before the time that the message reached the turn', () => {
+  // User request: `(from queue) | 11:45` at the right end, with stripes above and below the band.
+  it('says (from queue) and a rule before the time that the message reached the turn', () => {
     const started_at = new Date(2026, 0, 5, 11, 45).getTime();
     const { container, rerender } = render(<StepTrace steps={storySteps([{ ...iterations[1], started_at }])} whole />);
     const stamp = () => bands(container)[0].querySelector('[data-queued-stamp]')!;
     expect(stamp()).toHaveClass('ml-auto');
-    expect(stamp().textContent).toMatch(/^\(Queued\)\s*11:45/);
+    expect(stamp().textContent).toMatch(/^\(from queue\)\s*11:45/);
+    expect(stamp().querySelector('[data-queue-rule]')).toBeInTheDocument();
+    // The space above the header and below the text is the same.
+    expect(bands(container)[0]).toHaveClass('striped-ends', 'my-(--layout-sm)', 'py-(--layout-md)');
+    expect(bands(container)[0].className).not.toMatch(/(^| )(py-\(--layout-sm\)|m[tb]-)/);
+    expect(bands(container)[0].firstElementChild).toHaveClass('h-[1lh]');
     expect(bands(container)[0]).not.toHaveTextContent(/sent now|iter/);
     // A step from an old store can lack its time.
     rerender(<StepTrace steps={storySteps([iterations[1]])} whole />);
-    expect(stamp().textContent).toBe('(Queued)');
+    expect(stamp().textContent).toBe('(from queue)');
+    expect(stamp().querySelector('[data-queue-rule]')).toBeNull();
   });
 
   it('paints the message above the reasoning of the step it reached', () => {
@@ -113,7 +119,7 @@ describe('a queued message delivered into the turn', () => {
     const [band] = bands(container);
     // User report: `You` sat on its own row below `Queued`; it leads the header row.
     expect(band).toHaveClass('bg-code', 'rounded-none', 'bleed-band');
-    expect(band?.firstElementChild).toHaveTextContent(/^You\(Queued\)$/);
+    expect(band?.firstElementChild).toHaveTextContent(/^You\(from queue\)$/);
     expect(band?.querySelectorAll('[data-message-author]')).toHaveLength(1);
     expect(band?.querySelectorAll(':scope > div')).toHaveLength(2);
     expect(band?.textContent).toContain('Also check the lint config.');

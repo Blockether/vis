@@ -278,6 +278,19 @@
   }
 }
 
+/* Diagonal stripes along the top and the bottom edge of a band. */
+@utility striped-ends {
+  --stripe: var(--stripe-ink, color-mix(in srgb, var(--color-accent-ink) 55%, transparent));
+  background-image:
+    repeating-linear-gradient(135deg, var(--stripe) 0 3px, transparent 3px 6px),
+    repeating-linear-gradient(135deg, var(--stripe) 0 3px, transparent 3px 6px);
+  background-position: top, bottom;
+  background-repeat: no-repeat;
+  background-size: 100% 4px;
+  /* These pages have no third ink. */
+  :where([data-theme='paper'], [data-theme='high-contrast-dark']) & { --stripe-ink: var(--vis-color-fg); }
+}
+
 @utility shimmer-text {
   @media (prefers-reduced-motion: no-preference) {
     --shimmer-dim: color-mix(in srgb, black 45%, transparent);

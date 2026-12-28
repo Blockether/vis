@@ -2472,14 +2472,14 @@ function DeliveredMessage({
   );
 }
 
-const requestBand = 'min-w-0 rounded-none bg-code bleed-band py-(--layout-sm) text-you-message-foreground';
-const requestArticle = `${requestBand} mt-(--layout-lg)`;
+const requestBand = 'min-w-0 rounded-none bg-code bleed-band text-you-message-foreground';
+const requestArticle = `${requestBand} py-(--layout-sm) mt-(--layout-lg)`;
 const requestText = `block break-words type-request ${PROSE}`;
 
 /**
  * Queued messages the human sent with `→` while this turn ran. They landed at the
  * start of a step, so they paint above that step's reasoning. They look like the
- * request bubble, under one header: the author, then `(Queued)` and the time that
+ * request bubble, under one header: the author, then `(from queue)` and the time that
  * the step began.
  */
 function DeliveredUserInputBand({
@@ -2497,11 +2497,13 @@ function DeliveredUserInputBand({
   const only = authors.every((author) => author === authors[0]) ? authors[0] : undefined;
   const compact = useMediaMatch(NARROW_SCREEN);
   return (
-    <div className={`${requestBand} mb-(--layout-xs)`} data-search-side="request" data-transcript-user-input>
-      <div className="mb-(--layout-hairline) flex min-h-6 items-center gap-(--layout-gap) face-app type-turn-meta emphasis-strong">
+    <div className={`${requestBand} striped-ends my-(--layout-sm) py-(--layout-md)`} data-search-side="request" data-transcript-user-input>
+      {/* One line high, also with the taller time button of a phone: the space above the header equals the space below the text. */}
+      <div className="mb-(--layout-hairline) flex h-[1lh] items-center gap-(--layout-gap) face-app type-turn-meta emphasis-strong">
         {only && <span className="text-code-syntax-number" data-message-author>{only}</span>}
         <span className="ml-auto flex items-center gap-(--layout-gap) emphasis-regular text-dialog-hint" data-queued-stamp>
-          <span>(Queued)</span>
+          <span>(from queue)</span>
+          {deliveredAt != null && <span aria-hidden="true" className="h-3.5 border-l border-field-edge" data-queue-rule />}
           <TurnStamp compact={compact} createdAt={deliveredAt} />
         </span>
       </div>
