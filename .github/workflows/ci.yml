@@ -57,8 +57,16 @@ jobs:
       # `identity_pairing` test models for the future federation. Do not remove them
       # as dead code.
       - run: cargo test --locked --workspace --exclude vis-agent --no-fail-fast
-      # No product build has these features yet, so the step above builds none of this code:
-      # logins, members, federation and identity files.
+  # No product build has these features yet, so `rust-tests` builds none of this code: logins,
+  # members, federation and identity files. The features need a second build of the gateway.
+  member-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CARGO_PROFILE_TEST_DEBUG: 0
+    steps:
+      - uses: actions/checkout@v6
+      - uses: Swatinem/rust-cache@v2
       - run: >-
           cargo test --locked -p vis-crypto -p vis-store-sqlite -p vis-gateway-server
           --features vis-crypto/recovery,vis-store-sqlite/authority,vis-gateway-server/identity-bootstrap
