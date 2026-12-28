@@ -3,6 +3,7 @@ import { designPrompt, previewEdits, PreviewEdits, VisualizationPrompt } from '.
 import { useBackLayer } from '../lib/edge-back';
 import { fetchArtifact } from '../lib/artifact-fetch';
 import { visualizationPage } from '../lib/visualization';
+import { rememberVisualizationHeight, visualizationHeight } from '../lib/visualization-height';
 
 import { VisualizationComment } from './VisualizationComment';
 import { isVisualPick, type VisualPick } from '../lib/visualization-selection';
@@ -16,7 +17,12 @@ import { VisualizationControls } from './VisualizationControls';
 
 const emptyView: VisualControls = { variants: [], active: 0, groups: [] };
 
-export function VisualizationPreview({ url, failed, open, source, retry }: {
+/** A height that holds this long is the real one, not a page that still draws. */
+const SETTLED_MS = 500;
+
+export function VisualizationPreview({ url, failed, open, source, retry, heightKey }: {
+  /** Names these bytes for good. The object URL changes with each load. */
+  heightKey?: string;
   retry?: () => void;
   source: string;
   url: string | null;
@@ -36,15 +42,15 @@ export function VisualizationPreview({ url, failed, open, source, retry }: {
   }, [failed, retry, hub]);
   return (
     <div className="min-w-0">
-      {failed || !url ? (
+      {failed ? (
         <Text as="p" variant="description" className="p-(--layout-md)">
-          {failed ? 'Cannot load visualization.' : 'Loading visualization…'}
-          {failed && retry && (
+          Cannot load visualization.
+          {retry && (
             <Button variant="link" size="sm" aria-label="Retry visualization" onClick={retry}>Retry</Button>
           )}
         </Text>
       ) : (
-        <Visualization key={url} expand={open} source={source} name="Visualization" url={url} />
+        <Visualization key={url} heightKey={heightKey} expand={open} source={source} name="Visualization" url={url} />
       )}
     </div>
   );
@@ -52,10 +58,12 @@ export function VisualizationPreview({ url, failed, open, source, retry }: {
 
 const frameLayout = (fill: boolean) => fill ? 'shrink-0' : 'max-h-[75dvh]';
 
-export function Visualization({ name, url, source = name, fill = false, expand, onClose }: {
+export function Visualization({ name, url, source = name, fill = false, expand, onClose, heightKey }: {
   name: string;
   source?: string;
-  url: string;
+  /** Null while the bytes load. The box already keeps their room. */
+  url: string | null;
+  heightKey?: string;
   fill?: boolean;
   expand?: () => void;
   onClose?: () => void;
@@ -73,11 +81,16 @@ export function Visualization({ name, url, source = name, fill = false, expand, 
   const [editor, setEditor] = useState<{path: string; frame: HTMLIFrameElement; box: {left: number; top: number; bottom: number}}>();
   const current = picks.find(pick => pick.path === editor?.path);
   const viewport = useSandboxViewport();
-  const [height, setHeight] = useState(320);
+  const [known] = useState(() => fill ? undefined : visualizationHeight(heightKey));
+  const [height, setHeight] = useState(known ?? 320);
   useBackLayer(picking ? () => setPicking(false) : null);
 
   useEffect(() => {
+    if (!url) return;
     let alive = true;
+    let settling: ReturnType<typeof setTimeout> | undefined;
+    // A page that still draws reports a short height first. Hold the known one until then.
+    let held = known ?? 0;
     void fetchArtifact(url)
       .then((response) => response.text())
       .then((html) => {
@@ -92,14 +105,23 @@ export function Visualization({ name, url, source = name, fill = false, expand, 
         setControls(event.data.visualControls);
       }
       const next = event.data?.visualHeight;
-      if (Number.isFinite(next)) setHeight(Math.max(80, Math.min(fill ? 12000 : 720, Math.ceil(next))));
+      if (!Number.isFinite(next)) return;
+      const measured = Math.max(80, Math.min(fill ? 12000 : 720, Math.ceil(next)));
+      if (measured >= held) setHeight(measured);
+      clearTimeout(settling);
+      settling = setTimeout(() => {
+        held = 0;
+        setHeight(measured);
+        if (heightKey && !fill) rememberVisualizationHeight(heightKey, measured);
+      }, SETTLED_MS);
     };
     window.addEventListener('message', receive);
     return () => {
       alive = false;
+      clearTimeout(settling);
       window.removeEventListener('message', receive);
     };
-  }, [url, fill]);
+  }, [url, fill, heightKey, known]);
 
   // In Chrome emulation a tap can land on the scaled frame itself. Clicks
   // handled inside its document never bubble to this element.
@@ -155,24 +177,26 @@ export function Visualization({ name, url, source = name, fill = false, expand, 
   useEffect(() => () => setEditor(undefined), [picking, variant]);
 
   if (page === '') return <p role="alert">Could not load preview.</p>;
-  return page ? (
+  return page || !fill ? (
     <div className={fill ? 'flex min-h-0 flex-1 flex-col items-center overflow-hidden bg-ink pb-(--layout-safe-bottom)' : 'contents'}>
       <div className={fill ? 'flex min-h-0 w-full flex-1 flex-col overflow-auto overscroll-contain' : 'contents'}>
         <div
+          data-visualization-box
           className={`relative w-full overflow-clip ${frameLayout(fill)}`}
           style={{ height }}
         >
-          <iframe
+          {page ? <iframe
             ref={frame}
             title={name}
             sandbox="allow-scripts"
             referrerPolicy="no-referrer"
-            loading="lazy"
+            // An unknown height is measured now, while the box is still far from the screen.
+            loading={known === undefined ? 'eager' : 'lazy'}
             srcDoc={page}
             style={viewport}
             data-scaled-visualization={viewport ? true : undefined}
             className="absolute left-0 top-0 block size-full border-0"
-          />
+          /> : <Text as="p" variant="description" className="p-(--layout-md)">Loading visualization…</Text>}
         </div>
       </div>
       {editor && current && (

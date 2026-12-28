@@ -525,12 +525,13 @@ export const DocPreview = memo(function DocPreview({
   const open = useCallback(() => setOpened(true), [setOpened]);
 
   const visual = latest?.iteration_id && isVisualization(name, mime);
+  const shown = versions?.[shownAt] ?? latest;
   const revisionLine = revision ? `v${revision}` : '';
 
   const content = (
     <>
       {visual ? (
-        <VisualizationPreview retry={onNeeded} source={name} url={url} failed={failed} open={open} />
+        <VisualizationPreview heightKey={shown && `${shown.iteration_id}:${shown.index ?? 0}`} retry={onNeeded} source={name} url={url} failed={failed} open={open} />
       ) : (
         <Item onClick={open} title={name} aria-label={`Open ${name}`}>
           <span className="shrink-0 border border-edge-strong px-(--layout-compact) type-document-badge text-warn">
