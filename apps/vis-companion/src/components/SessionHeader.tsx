@@ -345,7 +345,7 @@ export function SessionHeader({
         )}
       </div>
       {menu && (
-        <DropdownMenu open onOpenChange={closeMenu}><DropdownMenuContent label="Session actions" at={menu} className="border border-edge py-(--layout-xs)">
+        <DropdownMenu open onOpenChange={closeMenu}><DropdownMenuContent label="Session actions" at={menu}>
           <SessionMenuLinks {...{ commands, closeMenu, setRenaming, apps }} />
           <SessionMenuArtifacts {...{ model, produced, closeMenu, commands, shortId, copy, copySessionId }} />
           <SessionMenuActions {...{ commands, kebab, openMenu, closeMenu, deleteArmed, setDeleteArmed }} />

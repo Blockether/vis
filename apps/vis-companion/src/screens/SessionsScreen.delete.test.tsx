@@ -174,7 +174,8 @@ describe('deleting a project asks inside its own menu', () => {
     const confirm = within(sheet).getByRole('button', { name: 'Delete' });
     expect(confirm).not.toHaveClass('enabled:hover:bg-err-surface');
     expect(confirm).toHaveClass('enabled:hover:text-err');
-    expect(confirm.parentElement).toHaveClass('py-(--layout-sm)');
+    // The menu surface has the padding, the same for each menu.
+    expect(confirm.closest('.bg-menu')).toHaveClass('py-(--layout-md)', 'border', 'border-edge');
     expect(screen.getAllByRole('dialog')).toEqual([sheet]);
     expect(view.requests.some(({ route }) => route?.startsWith('delete'))).toBe(false);
 

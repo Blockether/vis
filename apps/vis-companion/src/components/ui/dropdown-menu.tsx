@@ -28,7 +28,6 @@ import {
   dropdownMenuLabelText,
   dropdownMenuLabelVariants,
 } from './dropdown-menu-variants';
-import { COMPACT_MENU } from './menu-sizes';
 import { Popover, PopoverContent } from './popover';
 import { showOption, useAnchoredLayer } from './use-anchored-layer';
 
@@ -463,7 +462,7 @@ export function DropdownMenuBack({ onSelect, disabled, menuItem }: {
         disabled={disabled}
         onSelect={onSelect}
       />
-      <DropdownMenuSeparator className={COMPACT_MENU.separator} />
+      <DropdownMenuSeparator />
     </>
   );
 }

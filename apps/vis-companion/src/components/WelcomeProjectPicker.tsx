@@ -83,7 +83,7 @@ export function WelcomeProjectPicker({ client, session, onChange }: {
           }}>
           <ProjectList client={client} error={error} isCurrent={current} isDisabled={() => saving}
             onLoad={setProjects} onSelect={(p) => current(p) ? close() : void select(p)} />
-          <DropdownMenuSeparator className={COMPACT_MENU.separator} />
+          <DropdownMenuSeparator />
           <DropdownMenuItem className={COMPACT_MENU.item} title="New project" icon={<PlusIcon />}
             disabled={saving} onSelect={() => setPanel('add')} />
           <DropdownMenuItem className={COMPACT_MENU.item} title="Don't work in a project"

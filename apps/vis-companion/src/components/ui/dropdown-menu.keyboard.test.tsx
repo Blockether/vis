@@ -29,7 +29,7 @@ describe('a menu above the phone keyboard', () => {
   // to the keyboard even though there was ample room beneath the heading.
   it('stays beside its heading when the form fits between it and the keyboard', () => {
     const { dialog, update } = panel({ top: 224, left: 12 });
-    expect(dialog).toHaveClass('bg-menu', 'border-0', 'rounded-none');
+    expect(dialog).toHaveClass('bg-menu', 'border', 'border-edge', 'py-(--layout-md)', 'rounded-none');
     keyboard.inset = 300;
     update();
     expect(dialog).toHaveStyle({ '--menu-top': '224px' });

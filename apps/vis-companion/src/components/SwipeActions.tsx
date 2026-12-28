@@ -258,7 +258,7 @@ function RowActionMenu({
             {menuActions.map((action, index) => (
               <Fragment key={action.key}>
                 {index > 0 && (menuActions[index - 1].menuGroup ?? 0) !== (action.menuGroup ?? 0) && (
-                  <DropdownMenuSeparator className={compact ? COMPACT_MENU.separator : undefined} />
+                  <DropdownMenuSeparator />
                 )}
                 <DropdownMenuItem
                   size={compact ? 'sm' : 'default'}

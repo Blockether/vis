@@ -317,7 +317,7 @@ function ArchivedItems({ view }: { view: ProjectView }) {
   if (!isSessionRevealed && !hasArchive) return null;
   return (
     <>
-      <DropdownMenuSeparator className={COMPACT_MENU.separator} />
+      <DropdownMenuSeparator />
       <DropdownMenuItem {...projectItem}
         title={isSessionRevealed ? 'Hide archived sessions' : 'Show archived sessions'}
         icon={<ArchiveIcon className="size-(--vis-icon-row)" />}
@@ -345,7 +345,7 @@ function ProjectMenu({ view }: { view: ProjectView }) {
     <>
       <DropdownMenuItem {...projectItem} title="Manage project" icon={<ProjectsIcon />} isNavigation
         onSelect={() => goTo({ kind: 'manage' })} />
-      <DropdownMenuSeparator className={COMPACT_MENU.separator} />
+      <DropdownMenuSeparator />
       {listed.length > 0 && (
         <DropdownMenuItem {...projectItem}
           title="Select sessions"
@@ -363,7 +363,7 @@ function ProjectMenu({ view }: { view: ProjectView }) {
       />
       <ArchivedItems view={view} />
       {(projectActions || canArchive) && (
-        <DropdownMenuSeparator className={COMPACT_MENU.separator} />
+        <DropdownMenuSeparator />
       )}
       {canArchive && (
         <DropdownMenuItem {...projectItem}

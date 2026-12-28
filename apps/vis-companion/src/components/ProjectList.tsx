@@ -57,7 +57,7 @@ export function ProjectList({ client, error, isCurrent, isDisabled, onLoad, onSe
     <>
       <SearchInput autoFocus aria-label="Search projects" placeholder="Search projects"
         value={query} onChange={(event) => setQuery(event.target.value)} onClear={() => setQuery('')} />
-      <DropdownMenuSeparator className={COMPACT_MENU.separator} />
+      <DropdownMenuSeparator />
       <div className="flex min-h-0 flex-col overflow-y-auto overscroll-contain">
         {failure && <DropdownMenuNote role="alert">{failure}</DropdownMenuNote>}
         {!failure && !matches && <DropdownMenuNote>Loading projects…</DropdownMenuNote>}
