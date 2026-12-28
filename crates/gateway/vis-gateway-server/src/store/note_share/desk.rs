@@ -124,6 +124,8 @@ fn reader<'a>(main: &'a SqliteStore, owner: HumanId, row: &'a Row<'_>) -> Assign
 /// invitations and reviews end when the gateway stops.
 #[path = "chat.rs"]
 pub(crate) mod chat;
+#[path = "chat_answer.rs"]
+pub(crate) mod chat_answer;
 #[path = "chat_steering.rs"]
 #[cfg_attr(
     not(test),

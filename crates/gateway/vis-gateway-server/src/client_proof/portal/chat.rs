@@ -103,12 +103,13 @@ impl<I: Installation> Site<I> {
                 Some(work) => work.await?,
                 None => "local".into(),
             };
-            let (value, permit) = council
+            let (answer, permit) = council
                 .run(caller, None, move |desk, _, client| {
                     desk.chat(client, &row, &names, action)
                 })
                 .await?;
-            Ok((value, Delivery(delivery, permit)))
+            let text = serde_json::to_vec(&answer).map_err(|_| Invalid)?;
+            Ok((text, Delivery(delivery, permit)))
         })))
     }
 }

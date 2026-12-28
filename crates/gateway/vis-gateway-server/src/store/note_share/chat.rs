@@ -1,9 +1,11 @@
 //! Person-to-person files on joined Spaces. A review keeps no copy of private bytes.
-use super::Desk;
+use super::{
+    Desk,
+    chat_answer::{self as answer, Answer},
+};
 use crate::client_proof::{authority::Client, credentials::Login, roster::Roster};
 use crate::host::project_work;
 use serde::Deserialize;
-use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     sync::Arc,
@@ -227,7 +229,7 @@ impl Desk {
         row: &str,
         names: &BTreeMap<Stamp, String>,
         action: Action,
-    ) -> Result<(Value, Permit)> {
+    ) -> Result<(Answer, Permit)> {
         self.chat
             .reviews
             .retain(|_, r| r.at.elapsed() < Duration::from_secs(300));
@@ -323,9 +325,24 @@ impl Desk {
                             }
                             let admission = roster.person(id)?.admission;
                             people.push((id, admission));
-                            rows.push(json!({"id":hex(id.as_bytes()),"name":label(&id),"admission":approval(local,id,&admission),"shared":shared.as_ref().is_some_and(|r|r.grants.iter().any(|g|g.person==*id.as_bytes() && g.admission==admission))}));
+                            let is_shared = shared.as_ref().is_some_and(|room| {
+                                let mut grants = room.grants.iter();
+                                grants.any(|grant| {
+                                    grant.person == *id.as_bytes() && grant.admission == admission
+                                })
+                            });
+                            rows.push(answer::Candidate {
+                                id: hex(id.as_bytes()),
+                                name: label(&id),
+                                admission: approval(local, id, &admission),
+                                shared: is_shared,
+                            });
                         }
-                        json!({"name":name,"people":rows,"archived":local_space.archived_at.is_some()})
+                        Answer::Access(answer::Access {
+                            name,
+                            people: rows,
+                            archived: local_space.archived_at.is_some(),
+                        })
                     }
                     Action::Grant(grant, allow) => {
                         let (id, _) = roster
@@ -350,7 +367,7 @@ impl Desk {
                         self.chat.invalidate();
                         self.change_direct(&grant.local, &owner, id, &admission, *allow)
                             .map_err(|_| Invalid)?;
-                        json!({"ok":true})
+                        Answer::Granted { ok: true }
                     }
                     _ => return Err(Invalid),
                 };
@@ -388,13 +405,17 @@ impl Desk {
                 }
             }
             let value = if let Some((_, id)) = receipt {
-                json!({"id":id})
+                Answer::Posted { id }
             } else if matches!(action, Action::List) {
                 let spaces: Vec<_> = rooms
                     .iter()
-                    .map(|r| json!({"id":r.space.as_str(),"name":r.name,"publish":publish}))
+                    .map(|room| answer::Space {
+                        id: room.space.as_str().to_owned(),
+                        name: room.name.clone(),
+                        publish,
+                    })
                     .collect();
-                json!({"spaces":spaces})
+                Answer::Spaces { spaces }
             } else {
                 let [room] = rooms.as_slice() else {
                     return Err(Invalid);
@@ -449,28 +470,36 @@ impl Desk {
                             }
                             self.spaces.chat_write(space, &post).map_err(closed)
                         })?;
-                        json!({"id":id})
+                        Answer::Posted { id }
                     }
                     Action::History(_, after) => {
                         let rows = self
                             .spaces
                             .chat_history(space, &author, after)
                             .map_err(closed)?;
-                        let messages:Vec<_>=rows.iter().take(50).map(|m|{
-                            let mut value=json!({"id":m.id,"sender":m.sender,"sent_at":m.sent_at,"mine":m.mine});
-                            if let Some(text)=&m.text{value["text"]=json!(text);value["mentions"]=json!(m.mentions);} if let Some(f)=&m.file {value["file"]=json!({"name":f.name,"size":f.size,"media_type":f.media_type});} value
-                        }).collect();
-                        let participants:Vec<_>=room.people.iter().map(|id|json!({"id":hex(id.as_bytes()),"name":label(id),"mine":*id==me})).collect();
-                        json!({"messages":messages,"more":rows.len()>50,"people":participants,"audience":audience_id})
+                        let more = rows.len() > 50;
+                        let people = room.people.iter().map(|id| answer::Participant {
+                            id: hex(id.as_bytes()),
+                            name: label(id),
+                            mine: *id == me,
+                        });
+                        Answer::History(answer::History {
+                            messages: rows.into_iter().take(50).map(Into::into).collect(),
+                            more,
+                            people: people.collect(),
+                            audience: audience_id,
+                        })
                     }
                     Action::Open(_, id) => {
                         let file = self.spaces.chat_open(space, &author, id).map_err(closed)?;
-                        json!({"data":vis_codec::base64::base64_encode(&file.bytes)})
+                        Answer::Opened {
+                            data: vis_codec::base64::base64_encode(&file.bytes),
+                        }
                     }
                     Action::Withdraw(_, id) => {
                         self.chat.invalidate();
                         self.withdraw_file(space, &author, id).map_err(closed)?;
-                        json!({"withdrawn":true})
+                        Answer::Withdrawn { withdrawn: true }
                     }
                     Action::Review(source) => {
                         let epoch = project_work::generation(&source.session);
@@ -502,7 +531,14 @@ impl Desk {
                                 hash: file_hash(&file),
                             },
                         );
-                        json!({"ticket":hex(&key),"space":space.as_str(),"name":file.name,"size":file.bytes.len(),"media_type":file.media_type,"audience":room.people.iter().map(label).collect::<Vec<_>>()})
+                        Answer::Review(answer::Review {
+                            ticket: hex(&key),
+                            space: space.as_str().to_owned(),
+                            size: file.bytes.len(),
+                            name: file.name,
+                            media_type: file.media_type,
+                            audience: room.people.iter().map(label).collect(),
+                        })
                     }
                     Action::Send(key) => {
                         let review = self.chat.reviews.get(&key).ok_or(Invalid)?;
@@ -537,7 +573,7 @@ impl Desk {
                             self.spaces.chat_post(space, &post).map_err(closed)
                         })?;
                         self.chat.reviews.remove(&key);
-                        json!({"id":id})
+                        Answer::Posted { id }
                     }
                 }
             };

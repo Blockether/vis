@@ -528,15 +528,16 @@ where
     // The portal is released here. Later work never holds it.
     let mut chat = None;
     let mut permit = None;
-    let value = match result {
-        Some(Ok(Reply::Chat(work))) => work.await.map(|(value, approval)| {
+    let text = |value: serde_json::Value| value.to_string().into_bytes();
+    let answer = match result {
+        Some(Ok(Reply::Chat(work))) => work.await.map(|(answer, approval)| {
             chat = Some(approval);
-            value
+            answer
         }),
-        Some(Ok(Reply::Ready(value))) => Ok(value),
+        Some(Ok(Reply::Ready(value))) => Ok(text(value)),
         Some(Ok(Reply::File(work))) => work.await.map(|(value, approval)| {
             permit = Some(approval);
-            value
+            text(value)
         }),
         // A closed connection must not stop a change halfway.
         Some(Ok(Reply::Later(work))) => {
@@ -544,14 +545,14 @@ where
             super::spawn(Box::pin(async move {
                 let _ = done.send(work.await);
             }));
-            finished.await.unwrap_or(Err(vis_crypto::jws::Invalid))
+            let value = finished.await.unwrap_or(Err(vis_crypto::jws::Invalid));
+            value.map(text)
         }
         _ => return denied(),
     };
-    let Ok(value) = value else {
+    let Ok(bytes) = answer else {
         return denied();
     };
-    let bytes = value.to_string().into_bytes();
     let body = match permit {
         None if chat.is_some() => {
             let mut pending = Some(bytes);

@@ -68,7 +68,8 @@ pub(crate) type Later = vis_codec::future::BoxFuture<'static, Result<Value, Inva
 
 pub(crate) enum Reply {
     Ready(Value),
-    Chat(vis_codec::future::BoxFuture<'static, Result<(Value, chat::Delivery), Invalid>>),
+    /// The answer as JSON text, and the check that comes before its delivery.
+    Chat(vis_codec::future::BoxFuture<'static, Result<(Vec<u8>, chat::Delivery), Invalid>>),
     Later(Later),
     File(vis_codec::future::BoxFuture<'static, Result<(Value, FilePermit), Invalid>>),
 }
