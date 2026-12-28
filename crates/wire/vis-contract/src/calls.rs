@@ -25,6 +25,31 @@ pub struct SavedHistory {
     pub id: String,
 }
 
+/// A request that only kept the prompt cache warm, in `cache-warms` of the request health of a
+/// saved model call. An older row can have fewer fields.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct CacheWarm {
+    pub created_at: Option<i64>,
+    pub model: Option<String>,
+    pub provider: Option<String>,
+    pub tokens: WarmTokens,
+    /// `None` when nobody knows the price. It is written as null.
+    pub cost_usd: Option<f64>,
+}
+
+/// The tokens of a [`CacheWarm`]. These keys have an underscore.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WarmTokens {
+    pub input: Option<u64>,
+    pub output: Option<u64>,
+    pub cached: Option<u64>,
+    pub cache_created: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reasoning: Option<u64>,
+}
+
 /// One tool call of a saved model call. Every field can be absent, because older gateways and
 /// imports write fewer.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -163,6 +188,38 @@ mod tests {
 
     fn read(rows: &Value) -> Vec<StoredCall> {
         StoredCall::read_all(rows.to_string().as_bytes()).unwrap()
+    }
+
+    /// Databases have these rows. A renamed key would lose their cost.
+    #[test]
+    fn a_cache_warm_keeps_its_stored_keys() {
+        let stored = r#"{"created-at":2,"model":"m","provider":"p","tokens":{"input":2,"output":1,"cached":3,"cache_created":4},"cost-usd":null}"#;
+        let mut warm = CacheWarm {
+            created_at: Some(2),
+            model: Some("m".into()),
+            provider: Some("p".into()),
+            tokens: WarmTokens {
+                input: Some(2),
+                output: Some(1),
+                cached: Some(3),
+                cache_created: Some(4),
+                reasoning: None,
+            },
+            cost_usd: None,
+        };
+        assert_eq!(serde_json::from_str::<CacheWarm>(stored).unwrap(), warm);
+        assert_eq!(serde_json::to_string(&warm).unwrap(), stored);
+        (warm.tokens.reasoning, warm.cost_usd) = (Some(5), Some(0.25));
+        assert_eq!(
+            json!(warm),
+            json!({"created-at":2,"model":"m","provider":"p","cost-usd":0.25,
+                "tokens":{"input":2,"output":1,"cached":3,"cache_created":4,"reasoning":5}})
+        );
+        let old: CacheWarm = serde_json::from_str(r#"{"cost-usd":0.01}"#).unwrap();
+        assert_eq!(
+            (old.cost_usd, old.tokens),
+            (Some(0.01), WarmTokens::default())
+        );
     }
 
     #[test]

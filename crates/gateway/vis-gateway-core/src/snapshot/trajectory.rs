@@ -1,7 +1,8 @@
 //! Project stored session history into ATIF without a host dependency.
 use crate::{ApiError, store::Session};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::{Value, json};
+pub use vis_contract::calls::CacheWarm;
 use vis_contract::{calls::StoredCall, content::Block};
 
 #[derive(Debug)]
@@ -62,26 +63,6 @@ pub struct File {
     pub filename: Option<String>,
     pub media_type: String,
     pub size_bytes: i64,
-}
-
-/// A request that only kept the prompt cache warm, as the request health of a model call has it.
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub struct CacheWarm {
-    created_at: Option<i64>,
-    provider: Option<String>,
-    model: Option<String>,
-    cost_usd: Option<f64>,
-    #[serde(default)]
-    tokens: WarmTokens,
-}
-
-#[derive(Debug, Default, Deserialize)]
-struct WarmTokens {
-    input: Option<u64>,
-    output: Option<u64>,
-    cached: Option<u64>,
-    cache_created: Option<u64>,
 }
 
 /// A finished trajectory: the ATIF file of a session.
@@ -359,8 +340,8 @@ impl<'a> Trajectory<'a> {
         answer: Option<&str>,
     ) -> Result<(), ApiError> {
         for warm in &call.warms {
-            let step = warm.step(self.steps.len() + 1);
-            self.cost += warm.cost().unwrap_or_default();
+            let step = warm_step(warm, self.steps.len() + 1);
+            self.cost += warm_cost(warm).unwrap_or_default();
             budget.step(&mut self.steps, json!(step))?;
         }
         if self.provider.is_none() {
@@ -465,36 +446,34 @@ impl Document {
     }
 }
 
-impl CacheWarm {
-    fn cost(&self) -> Option<f64> {
-        self.cost_usd
-            .filter(|cost| cost.is_finite() && *cost >= 0.0)
-    }
+fn warm_cost(warm: &CacheWarm) -> Option<f64> {
+    warm.cost_usd
+        .filter(|cost| cost.is_finite() && *cost >= 0.0)
+}
 
-    fn step(&self, id: usize) -> WarmStep<'_> {
-        WarmStep {
-            step_id: id,
-            source: Source::Agent,
-            message: "",
-            extra: WarmExtra {
-                is_cache_warm: true,
-                provider: self.provider.as_deref(),
-            },
-            timestamp: self.created_at.map(iso_timestamp),
-            model_name: self.model.as_deref(),
-            metrics: WarmMetrics {
-                prompt_tokens: self.tokens.input,
-                completion_tokens: self.tokens.output,
-                cached_tokens: self.tokens.cached,
-                extra: self
-                    .tokens
-                    .cache_created
-                    .map(|cache_creation_tokens| CacheCreated {
-                        cache_creation_tokens,
-                    }),
-                cost_usd: self.cost(),
-            },
-        }
+fn warm_step(warm: &CacheWarm, id: usize) -> WarmStep<'_> {
+    let tokens = &warm.tokens;
+    WarmStep {
+        step_id: id,
+        source: Source::Agent,
+        message: "",
+        extra: WarmExtra {
+            is_cache_warm: true,
+            provider: warm.provider.as_deref(),
+        },
+        timestamp: warm.created_at.map(iso_timestamp),
+        model_name: warm.model.as_deref(),
+        metrics: WarmMetrics {
+            prompt_tokens: tokens.input,
+            completion_tokens: tokens.output,
+            cached_tokens: tokens.cached,
+            extra: tokens
+                .cache_created
+                .map(|cache_creation_tokens| CacheCreated {
+                    cache_creation_tokens,
+                }),
+            cost_usd: warm_cost(warm),
+        },
     }
 }
 

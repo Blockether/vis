@@ -1,11 +1,13 @@
 //! Keep a refreshable prompt cache alive while a session waits.
 
 use crate::pricing::{self, Breakdown};
-use serde::Serialize;
 use serde_json::{Value, json};
 use std::sync::{Arc, Weak};
 use vis_codec::lock::Lock;
-use vis_contract::provider::Pricing;
+use vis_contract::{
+    calls::{CacheWarm, WarmTokens},
+    provider::Pricing,
+};
 use vis_engine::driver::Cancel;
 use vis_llm_providers::{
     canonical::{CacheTtl, Route, Usage},
@@ -24,29 +26,23 @@ pub struct WarmCost {
     pub cost: Option<Breakdown>,
 }
 
-/// The tokens of one warm call in the saved row of a turn.
-#[derive(Serialize)]
-struct WarmTokens {
-    input: u64,
-    output: u64,
-    cached: u64,
-    cache_created: u64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    reasoning: Option<u64>,
-}
-
 impl WarmCost {
+    /// The row in the request health of the model call.
     pub fn fields(&self) -> Value {
         let usage = &self.usage;
-        let tokens = WarmTokens {
-            input: usage.input,
-            output: usage.output,
-            cached: usage.cache_read,
-            cache_created: usage.cache_write,
-            reasoning: Some(usage.reasoning).filter(|tokens| *tokens != 0),
-        };
-        json!({"created-at":self.started_at,"model":self.route.model,"provider":self.route.provider,
-            "tokens":tokens,"cost-usd":self.cost.map(Breakdown::total)})
+        json!(CacheWarm {
+            created_at: Some(self.started_at),
+            model: Some(self.route.model.clone()),
+            provider: Some(self.route.provider.clone()),
+            tokens: WarmTokens {
+                input: Some(usage.input),
+                output: Some(usage.output),
+                cached: Some(usage.cache_read),
+                cache_created: Some(usage.cache_write),
+                reasoning: Some(usage.reasoning).filter(|tokens| *tokens != 0),
+            },
+            cost_usd: self.cost.map(Breakdown::total),
+        })
     }
 }
 
