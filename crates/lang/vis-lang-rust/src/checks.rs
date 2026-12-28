@@ -13,8 +13,7 @@ use std::{
 use tokio::sync::Semaphore;
 use vis_extension::{CallContext, Error, ExtensionArgs, HandlerFuture, Tool};
 use vis_lang::{
-    Diagnostic, FileEdit, FormatResult, Level, LintResult, OneOrMany, ToolRun, join_all,
-    line_changes, run,
+    Diagnostic, FormatResult, Level, LintResult, OneOrMany, ToolRun, join_all, line_changes, run,
 };
 
 pub(crate) async fn directory(cx: &CallContext, cwd: &str) -> Result<PathBuf, Error> {
@@ -95,6 +94,12 @@ struct Target<'a> {
     path: PathBuf,
     written: Option<SystemTime>,
     before: String,
+}
+
+struct FileEdit {
+    path: PathBuf,
+    before: String,
+    after: String,
 }
 
 fn apply_edits(edits: Vec<FileEdit>, dry: bool) -> Result<bool, Error> {

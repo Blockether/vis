@@ -51,7 +51,7 @@ fn writes_explicit_files_by_default_and_previews_with_dry() {
             panic!("expected a file target");
         };
         let mut result = FormatResult::default();
-        let files = vec![FileEdit {
+        let files = vec![Change {
             path: paths[0].clone(),
             before: fs::read_to_string(&file).unwrap(),
             after: "let a = 1;\n".into(),

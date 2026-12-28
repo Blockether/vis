@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use tokio::sync::Semaphore;
 use vis_extension::{CallContext, Error, Result};
-use vis_lang::{FileEdit, FormatResult, OneOrMany, ToolRun, join_all, line_changes};
+use vis_lang::{FormatResult, OneOrMany, ToolRun, join_all, line_changes};
 
 use crate::{check, fault, json::Manifest, runtime};
 
@@ -263,12 +263,12 @@ pub(crate) async fn run(cx: &CallContext, base: &Path, args: &Value) -> Result<F
                 let before = vis_lang::fs::read_to_string(&path)?;
                 let formatted = invoke(cx, &path, &before).await?;
                 let after = formatted.out;
-                let edit = FileEdit {
+                let change = Change {
                     path,
                     before,
                     after,
                 };
-                Ok((edit, formatted.command))
+                Ok((change, formatted.command))
             });
             let (files, commands): (Vec<_>, Vec<_>) = done.await?.into_iter().unzip();
             if is_single {
@@ -340,10 +340,16 @@ async fn invoke(cx: &CallContext, file: &Path, input: &str) -> Result<ToolRun> {
     Ok(output)
 }
 
+struct Change {
+    path: PathBuf,
+    before: String,
+    after: String,
+}
+
 fn finish_files(
     cwd: &Path,
     dry: bool,
-    files: Vec<FileEdit>,
+    files: Vec<Change>,
     result: &mut FormatResult,
 ) -> Result<()> {
     if !dry {
@@ -358,7 +364,7 @@ fn finish_files(
             }
         }
     }
-    for FileEdit {
+    for Change {
         path,
         before,
         after,

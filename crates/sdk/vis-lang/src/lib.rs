@@ -37,7 +37,7 @@ mod repl;
 pub mod results;
 mod run;
 
-pub use changes::{FileEdit, line_changes};
+pub use changes::line_changes;
 pub use join::{join, join_all};
 #[cfg(feature = "manifest")]
 pub use manifest::tool_row;
