@@ -19,11 +19,12 @@ const RESPONSE_CONTROL_SETTINGS = new Set<string>([...SCOPED_RESPONSE_CONTROL_SE
 
 type CycleControl = 'verbosity' | 'codex_fast_mode';
 
-/** The level writes of one session: one on its way, and the newest level after it. */
-type ReasoningWrites = {
+/** The writes of one slider in one session: one on its way, and the newest pick after it. */
+type SliderWrites = {
   target: { scope: 'session'; target_id: string };
-  next?: { setting: Setting; value: string };
+  next?: SliderPick;
 };
+type SliderPick = { setting: Setting; value: string; receive: (saved: Setting) => void };
 
 /**
  * The rung of `options` that a turn sends for `wanted`, as Svar picks it: `wanted`
@@ -161,7 +162,7 @@ export function useResponseSettings({
     creation?.settings.reasoning_level ?? client.cachedSetting('reasoning_level', settingsTarget),
   );
   const [pendingReasoning, setPendingReasoning] = useState<{ target: typeof settingsTarget; level: string | null }>();
-  const reasoningWrites = useRef<ReasoningWrites>(undefined);
+  const sliderWrites = useRef(new Map<'reasoning' | CycleControl, SliderWrites>());
   const reasoningBusy = pendingReasoning?.target === settingsTarget;
   const pendingLevel = reasoningBusy ? pendingReasoning.level : null;
   // With simplified thinking modes off, the chip lists the model's exact levels and
@@ -307,34 +308,43 @@ export function useResponseSettings({
     else writes.delete(id);
   }
 
-  // The slider can name a new level while the last one is on its way. The writes go one
+  // A slider can name a new level while the last one is on its way. The writes go one
   // after the other, and only the newest level waits, so the gateway ends on the last pick.
-  async function chooseReasoning(setting: Setting, value: string) {
+  async function chooseLevel(
+    slider: 'reasoning' | CycleControl,
+    pick: SliderPick,
+    show: (value: string | null) => void,
+  ) {
     // Optimistic: the slider shows the pick at once, and the gateway's answer replaces it.
-    setPendingReasoning({ target: settingsTarget, level: value });
-    const running = reasoningWrites.current;
+    show(pick.value);
+    const running = sliderWrites.current.get(slider);
     if (running?.target === settingsTarget) {
-      running.next = { setting, value };
+      running.next = pick;
       return;
     }
-    const writes: ReasoningWrites = { target: settingsTarget, next: { setting, value } };
-    reasoningWrites.current = writes;
+    const writes: SliderWrites = { target: settingsTarget, next: pick };
+    sliderWrites.current.set(slider, writes);
     while (writes.next) {
-      const { setting: { id }, value: level } = writes.next;
+      const { setting: { id }, value, receive } = writes.next;
       writes.next = undefined;
       try {
-        const saved = await client.setSetting(id, 'value', level, settingsTarget);
+        const saved = await client.setSetting(id, 'value', value, settingsTarget);
         if (activeSettingsTarget.current !== settingsTarget) continue;
-        if (id === 'reasoning_effort') setReasoningEffort(saved);
-        else setReasoning(saved);
+        receive(saved);
         clearSettingNotice(id);
       } catch (e) {
         if (activeSettingsTarget.current === settingsTarget)
           setComposerNotice({ settingId: id, message: (e as Error).message });
       }
     }
-    if (reasoningWrites.current === writes) reasoningWrites.current = undefined;
-    if (activeSettingsTarget.current === settingsTarget) setPendingReasoning(undefined);
+    if (sliderWrites.current.get(slider) === writes) sliderWrites.current.delete(slider);
+    if (activeSettingsTarget.current === settingsTarget) show(null);
+  }
+
+  function chooseReasoning(setting: Setting, value: string) {
+    const receive = setting.id === 'reasoning_effort' ? setReasoningEffort : setReasoning;
+    return chooseLevel('reasoning', { setting, value, receive }, (level) =>
+      setPendingReasoning(level === null ? undefined : { target: settingsTarget, level }));
   }
 
   // Simplified thinking modes have three levels, so a tap steps to the next one.
@@ -383,19 +393,11 @@ export function useResponseSettings({
     });
   }
 
-  // The picker's foot names the exact value, so a tap ends in the value it shows.
-  async function chooseResponseValue(setting: Setting, value: string, receive: (toggle: Setting) => void) {
-    try {
-      const saved = await client.setSetting(setting.id, 'value', value, settingsTarget);
-      if (activeSettingsTarget.current === settingsTarget) {
-        receive(saved);
-        clearSettingNotice(setting.id);
-      }
-    } catch (e) {
-      if (activeSettingsTarget.current === settingsTarget) {
-        setComposerNotice({ settingId: setting.id, message: (e as Error).message });
-      }
-    }
+  function chooseResponseValue(id: CycleControl, setting: Setting, value: string, receive: (toggle: Setting) => void) {
+    return chooseLevel(id, { setting, value, receive }, (level) =>
+      setPendingCycles((current) => ({
+        ...current, [id]: level === null ? undefined : { target: settingsTarget, value: level },
+      })));
   }
 
   return {

@@ -1,5 +1,5 @@
-/* The level slider: a rising ramp of fine bars, lit up to the thumb. One registered number
-   moves the light and the thumb together, so a release glides both to the level. */
+/* The level slider: a row that fills with light up to the chosen level. One registered number
+   moves the light and its edge together, so a release glides both to the level. */
 @property --level-at {
   syntax: '<number>';
   inherits: true;
@@ -7,21 +7,20 @@
 }
 
 @utility level-slider {
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-end;
-  /* Whole bars only: the last one ends where the ramp, its stop and its word end. */
-  width: calc(round(down, 100% - 2px, 4px) + 2px);
+  position: relative;
+  overflow: hidden;
   min-width: 0;
-  min-height: var(--vis-touch-target);
-
-  /* The ramp and its ends are 36px. The rest of the touch target lies over the name. */
-  margin-top: min(0px, --spacing(9) - var(--vis-touch-target));
+  height: --spacing(9);
+  background: var(--color-panel);
   cursor: grab;
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
-  transition: --level-at 320ms cubic-bezier(0.3, 1.4, 0.5, 1);
+  transition: --level-at 260ms cubic-bezier(0.2, 0.9, 0.3, 1);
+
+  @variant mouse {
+    height: --spacing(8);
+  }
 
   &[data-dragging] {
     cursor: grabbing;
@@ -30,80 +29,47 @@
 
   &[aria-disabled] {
     cursor: default;
-    opacity: 0.6;
   }
 }
 
-@utility level-slider-track {
-  position: relative;
-  width: 100%;
-  height: --spacing(5);
-}
-
-@utility level-slider-ramp {
-  position: absolute;
-  inset: 0 0 var(--layout-compact);
-  overflow: hidden;
-  background: var(--color-edge-strong);
-  clip-path: polygon(0 72%, 100% 0, 100% 100%, 0 100%);
-  mask-image: repeating-linear-gradient(90deg, black 0 2px, transparent 2px 4px);
-}
-
-/* The colour belongs to the place on the ramp: cool at the light end, hot at the deep one. */
+/* The colour belongs to the place in the row: cool at the light end, hot at the deep one. */
 @utility level-slider-fill {
   position: absolute;
   inset: 0;
-  overflow: hidden;
   background: linear-gradient(90deg in oklch, var(--vis-color-link-fg), var(--vis-color-err));
+  opacity: 0.3;
   clip-path: inset(0 calc((1 - var(--level-at)) * 100%) 0 0);
-
-  /* Light runs up the lit part. Only a transform moves, so it stays off the main thread. */
-  &::after {
-    position: absolute;
-    inset: 0;
-    content: '';
-    background: linear-gradient(90deg, transparent 30%, color-mix(in oklab, var(--vis-color-bg) 75%, transparent) 50%, transparent 70%);
-    transform: translateX(-100%);
-    animation: var(--animate-level-flow);
-  }
 }
 
+/* The last 3px of the light, at full strength. */
+@utility level-slider-edge {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg in oklch, var(--vis-color-link-fg), var(--vis-color-err));
+  clip-path: inset(0 calc((1 - var(--level-at)) * 100%) 0 calc(var(--level-at) * 100% - 3px));
+}
+
+/* A tick ends where the share of its level ends, as the edge does. */
 @utility level-slider-stop {
   position: absolute;
   bottom: 0;
-  width: 2px;
-  height: 2px;
-  background: var(--color-edge-strong);
-  transition: background-color 160ms;
-
-  &[data-reached] {
-    background: var(--vis-color-fg);
-  }
+  width: 1px;
+  height: 4px;
+  translate: -100%;
+  background: var(--color-muted);
 }
 
-@utility level-slider-thumb {
+@utility level-slider-word {
+  transition: margin 260ms cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+
+@utility level-slider-words {
   position: absolute;
-  inset-block: calc(var(--layout-hairline) * -1) var(--layout-xs);
-  left: calc(var(--level-at) * 100%);
-  width: 4px;
-  /* Flush with the ramp at both ends, centered in the middle. The stops do the same. */
-  translate: calc(var(--level-at) * -100%);
-  background: var(--vis-color-fg);
-  outline: 2px solid var(--color-panel);
-  transition: scale 160ms;
-
-  [data-dragging] & {
-    scale: 1.5 1.15;
-  }
-}
-
-@theme {
-  --animate-level-flow: level-flow 2600ms cubic-bezier(0.4, 0, 0.2, 1) infinite;
-
-  @keyframes level-flow {
-    60%,
-    100% {
-      transform: translateX(100%);
-    }
-  }
+  inset: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--layout-md);
+  padding-inline: var(--layout-gutter);
+  color: var(--vis-color-fg);
+  pointer-events: none;
 }

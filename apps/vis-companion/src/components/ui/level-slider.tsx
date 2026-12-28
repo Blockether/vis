@@ -1,8 +1,8 @@
-import { useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
+import { useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import { selectionHaptic } from '@/lib/host';
 import { cn } from '@/lib/utils';
 
-/** Pull a position toward its nearest level: the thumb rests on a level and leaves it with force. */
+/** Pull a position toward its nearest level: the edge rests on a level and leaves it with force. */
 function magnet(at: number): number {
   const level = Math.round(at);
   const off = (at - level) * 2;
@@ -10,34 +10,39 @@ function magnet(at: number): number {
 }
 
 /**
- * One value of an ordered list, dragged along a rising ramp. The name and the level stand over
- * the ramp, clear of the finger; its ends say what a move buys. The thumb follows the finger,
- * sticks at each level, and saves once, when the finger leaves.
+ * One value of an ordered list as a whole row that fills with light. Each level owns an equal
+ * share of the row, and the light ends where the share of the level ends. The edge follows the
+ * finger, sticks at each level, and saves once, when the finger leaves.
  */
-export function LevelSlider({ label, icon, levels, value, disabled = false, onPick, className }: {
+export function LevelSlider({ label, icon, levels, value, hint, onPick, className }: {
   label: string;
-  /** The mark before the name. */
+  /** The mark before the level. */
   icon?: ReactNode;
   /** Every level, lightest first. */
   levels: readonly string[];
   value: string;
-  disabled?: boolean;
+  /** What a level gives, in two or three words. */
+  hint?: (level: string) => string | undefined;
   onPick: (value: string) => void;
   className?: string;
 }) {
-  const track = useRef<HTMLDivElement>(null);
   const [drag, setDrag] = useState<number | null>(null);
   const last = levels.length - 1;
   const saved = levels.indexOf(value);
   const level = drag === null ? saved : Math.round(drag);
   const shown = levels[level] ?? value;
-  const isLocked = disabled || last < 1;
-  const at = last < 1 ? 1 : Math.max(0, drag === null ? saved : magnet(drag)) / last;
+  const isLocked = last < 1;
+  const at = ((drag === null ? saved : magnet(drag)) + 1) / levels.length;
+  // The edge must not cross a word. Near the start it pushes the name to its right; near the
+  // end the hint moves into the light, to its left.
+  const end = (level + 1) / levels.length;
+  const nameShift = end > 0 && end <= 0.2 ? `calc(${end * 100}% - 28px)` : undefined;
+  const hintShift = end > 0.7 && end < 1 ? `calc(${(1 - end) * 100}% + 8px)` : undefined;
 
   function read(event: PointerEvent): number {
-    const box = track.current!.getBoundingClientRect();
+    const box = event.currentTarget.getBoundingClientRect();
     const share = box.width ? (event.clientX - box.left) / box.width : 0;
-    return Math.min(1, Math.max(0, share)) * last;
+    return Math.min(last, Math.max(0, share * levels.length - 0.5));
   }
 
   function move(event: PointerEvent) {
@@ -61,63 +66,50 @@ export function LevelSlider({ label, icon, levels, value, disabled = false, onPi
   }
 
   return (
-    <div className={cn('flex min-w-0 flex-col gap-(--layout-xs)', className)}>
-      <div aria-hidden="true" className="flex min-w-0 items-center gap-(--layout-gap)">
+    <div
+      role="slider"
+      tabIndex={isLocked ? -1 : 0}
+      aria-label={label}
+      title={label}
+      aria-disabled={isLocked || undefined}
+      aria-valuemin={0}
+      aria-valuemax={Math.max(0, last)}
+      aria-valuenow={Math.max(0, level)}
+      aria-valuetext={shown}
+      data-dragging={drag !== null || undefined}
+      style={{ '--level-at': at } as CSSProperties}
+      className={cn('level-slider app-focus-ring', className)}
+      onKeyDown={onKeyDown}
+      onPointerDown={(event) => {
+        if (isLocked || event.button !== 0) return;
+        event.currentTarget.setPointerCapture?.(event.pointerId);
+        move(event);
+      }}
+      onPointerMove={(event) => drag !== null && move(event)}
+      onPointerUp={(event) => {
+        if (drag === null) return;
+        setDrag(null);
+        pick(Math.round(read(event)));
+      }}
+      onPointerCancel={() => setDrag(null)}
+      onLostPointerCapture={() => setDrag(null)}
+    >
+      <span aria-hidden="true" className="level-slider-fill" />
+      {/* The edge stands on the tick of the chosen level. */}
+      {levels.slice(1).map((name, index) => index !== level && (
+        <span
+          key={name}
+          aria-hidden="true"
+          className="level-slider-stop"
+          style={{ left: `${((index + 1) / levels.length) * 100}%` }}
+        />
+      ))}
+      <span aria-hidden="true" className="level-slider-edge" />
+      <span aria-hidden="true" className="level-slider-words">
         {icon}
-        <span className="truncate text-muted">{label}</span>
-        <span className="shrink-0 capitalize text-fg emphasis-label">{shown}</span>
-      </div>
-      <div
-        role="slider"
-        tabIndex={isLocked ? -1 : 0}
-        aria-label={label}
-        aria-disabled={isLocked || undefined}
-        aria-valuemin={0}
-        aria-valuemax={Math.max(0, last)}
-        aria-valuenow={Math.max(0, level)}
-        aria-valuetext={shown}
-        data-dragging={drag !== null || undefined}
-        style={{ '--level-at': at } as CSSProperties}
-        className="level-slider app-focus-ring"
-        onKeyDown={onKeyDown}
-        onPointerDown={(event) => {
-          if (isLocked || event.button !== 0) return;
-          event.currentTarget.setPointerCapture?.(event.pointerId);
-          move(event);
-        }}
-        onPointerMove={(event) => drag !== null && move(event)}
-        onPointerUp={(event) => {
-          if (drag === null) return;
-          setDrag(null);
-          pick(Math.round(read(event)));
-        }}
-        onPointerCancel={() => setDrag(null)}
-        onLostPointerCapture={() => setDrag(null)}
-      >
-        <div ref={track} className="level-slider-track">
-          <div aria-hidden="true" className="level-slider-ramp"><div className="level-slider-fill" /></div>
-          {levels.map((name, index) => {
-            const place = last < 1 ? 100 : (index / last) * 100;
-            return (
-              <span
-                key={name}
-                aria-hidden="true"
-                data-reached={index <= level || undefined}
-                className="level-slider-stop"
-                // Flush with the ramp at both ends, so the end stops stand on the edge of their words.
-                style={{ left: `${place}%`, translate: `${-place}%` }}
-              />
-            );
-          })}
-          <span aria-hidden="true" className="level-slider-thumb" />
-        </div>
-        {last > 0 && (
-          <div aria-hidden="true" className="flex w-full justify-between type-caption text-muted">
-            <span>Faster</span>
-            <span>Smarter</span>
-          </div>
-        )}
-      </div>
+        <span className="level-slider-word shrink-0 capitalize type-composer-copy emphasis-label" style={{ marginLeft: nameShift }}>{shown}</span>
+        <span className="level-slider-word ml-auto truncate" style={{ marginRight: hintShift }}>{hint?.(shown)}</span>
+      </span>
     </div>
   );
 }

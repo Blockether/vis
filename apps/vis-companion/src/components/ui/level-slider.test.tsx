@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { LevelSlider } from './level-slider';
 
@@ -7,9 +7,9 @@ const LEVELS = ['quick', 'balanced', 'deep'];
 
 function open(value = 'balanced', levels = LEVELS) {
   const onPick = vi.fn();
-  render(<LevelSlider label="Effort" levels={levels} value={value} onPick={onPick} />);
+  render(<LevelSlider label="Effort" levels={levels} value={value} hint={(level) => (level === 'deep' ? 'Hard problems' : undefined)} onPick={onPick} />);
   const slider = screen.getByRole('slider', { name: 'Effort' });
-  vi.spyOn(slider.querySelector('.level-slider-track')!, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 200, 24));
+  vi.spyOn(slider, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 200, 24));
   return { slider, onPick };
 }
 
@@ -18,28 +18,37 @@ it('follows the finger, names the nearest level and saves once at the end', () =
   fireEvent.pointerDown(slider, { clientX: 100, button: 0, pointerId: 1 });
   fireEvent.pointerMove(slider, { clientX: 30, pointerId: 1 });
   expect(slider).toHaveAttribute('aria-valuetext', 'quick');
-  fireEvent.pointerMove(slider, { clientX: 170, pointerId: 1 });
+  fireEvent.pointerMove(slider, { clientX: 150, pointerId: 1 });
   expect(slider).toHaveAttribute('aria-valuetext', 'deep');
-  // Between two levels the thumb leans to the nearest, but does not stand on it yet.
+  // Between two levels the edge leans to the nearest, but does not stand on it yet.
   const at = Number(slider.style.getPropertyValue('--level-at'));
-  expect(at).toBeGreaterThan(0.85);
+  expect(at).toBeGreaterThan(0.9);
   expect(at).toBeLessThan(1);
   expect(onPick).not.toHaveBeenCalled();
   fireEvent.pointerUp(slider, { clientX: 170, pointerId: 1 });
   expect(onPick).toHaveBeenCalledExactlyOnceWith('deep');
 });
 
-it('names the level over the ramp and what each end buys', () => {
-  open('deep');
-  expect(screen.getByText('Effort').nextElementSibling).toHaveTextContent('deep');
-  expect(screen.getByText('Faster').nextElementSibling).toHaveTextContent('Smarter');
+it('names the level and what it gives inside the row', () => {
+  const { slider } = open('deep');
+  expect(slider).toHaveTextContent('deepHard problems');
 });
 
-// Reported: the end stops stuck out past the ramp and the words under them.
-it('keeps the end stops flush with the ends of the ramp', () => {
-  const { slider } = open();
-  const stops = [...slider.querySelectorAll<HTMLElement>('.level-slider-stop')];
-  expect(stops.map(({ style }) => [style.left, style.translate])).toEqual([['0%', '0%'], ['50%', '-50%'], ['100%', '-100%']]);
+// Reported twice: marks under the slider did not line up with it.
+it('ends the light of a level where its tick was, and draws no tick beside the edge', () => {
+  const read = (level: string) => {
+    cleanup();
+    const { slider } = open(level);
+    const ticks = [...slider.querySelectorAll<HTMLElement>('.level-slider-stop')].map(({ style }) => parseFloat(style.left) / 100);
+    return { ticks, end: Number(slider.style.getPropertyValue('--level-at')) };
+  };
+  const [quick, balanced, deep] = LEVELS.map(read);
+  expect(deep!.ticks).toHaveLength(2);
+  expect(deep!.end).toBe(1);
+  expect(quick!.end).toBeCloseTo(deep!.ticks[0]!, 4);
+  expect(balanced!.end).toBeCloseTo(deep!.ticks[1]!, 4);
+  expect(quick!.ticks).toEqual([deep!.ticks[1]]);
+  expect(balanced!.ticks).toEqual([deep!.ticks[0]]);
 });
 
 it('goes back when the system takes the finger away', () => {

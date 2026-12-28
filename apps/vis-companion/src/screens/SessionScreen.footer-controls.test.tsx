@@ -66,21 +66,25 @@ function knob(label: string) {
 function knobValue(label: string) {
   const group = knob(label);
   if (!group) return null;
-  const slider = within(group).queryByRole('slider');
-  return slider ? slider.getAttribute('aria-valuetext')
-    : within(group).queryByRole('button', { pressed: true })?.textContent ?? null;
+  return within(group).getByRole('slider').getAttribute('aria-valuetext');
 }
 
-async function pick(user: User, label: string, value: string) {
-  const group = await waitFor(() => {
-    const found = knob(label);
-    expect(found).not.toBeNull();
-    return found!;
+/** Drag the slider of a knob to `value`, as a finger does. */
+async function pick(label: string, value: string) {
+  const slider = await waitFor(() => within(knob(label)!).getByRole('slider'));
+  const count = Number(slider.getAttribute('aria-valuemax')) + 1;
+  vi.spyOn(slider, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, count * 10, 36));
+  const centers = Array.from({ length: count }, (_, index) => index * 10 + 5);
+  fireEvent.pointerDown(slider, { clientX: centers[0], button: 0, pointerId: 1 });
+  const clientX = centers.find((x) => {
+    fireEvent.pointerMove(slider, { clientX: x, pointerId: 1 });
+    return slider.getAttribute('aria-valuetext') === value;
   });
-  await user.click(within(group).getByRole('button', { name: value }));
+  expect(clientX).toBeDefined();
+  fireEvent.pointerUp(slider, { clientX, pointerId: 1 });
 }
 
-/** Move the reasoning slider with a key. */
+/** Move a slider with a key. */
 async function slide(label: string, key: string) {
   const slider = await waitFor(() => within(knob(label)!).getByRole('slider'));
   fireEvent.keyDown(slider, { key });
@@ -203,7 +207,7 @@ describe('composer response controls', () => {
     expect(order).toEqual(['Reasoning effort', 'Speed', 'Verbosity']);
     expect(screen.queryByRole('button', { name: /^(reasoning effort|verbosity|speed) —/i })).toBeNull();
 
-    await pick(user, 'Verbosity', 'medium');
+    await pick('Verbosity', 'medium');
     expect(setSetting).toHaveBeenCalledWith('verbosity', 'value', 'medium', SESSION_TARGET);
     await waitFor(() => expect(knobValue('Verbosity')).toBe('medium'));
   });
@@ -228,11 +232,41 @@ describe('composer response controls', () => {
 
     await openPicker(user);
     for (const value of ['fast', 'ultrafast', 'normal']) {
-      await pick(user, 'Speed', value);
+      await pick('Speed', value);
       await waitFor(() => expect(knobValue('Speed')).toBe(value));
     }
     expect(setSetting).toHaveBeenCalledTimes(3);
     expect(setSetting).toHaveBeenLastCalledWith(speed.id, 'value', 'normal', SESSION_TARGET);
+  });
+
+  // A slider that waits for the gateway jumps back when the finger leaves it.
+  it('shows a speed pick at once, and saves the last of three quick picks', async () => {
+    const user = userEvent.setup();
+    const codex = { provider: 'openai-codex', model: 'gpt-6-astra' };
+    const speed = toggle('codex_fast_mode', 'Speed', 'normal', ['normal', 'fast', 'ultrafast']);
+    const answers: (() => void)[] = [];
+    const setSetting = vi.fn((_id: string, _action: string, value: string) =>
+      new Promise((resolve) => { answers.push(() => resolve({ ...speed, value })); }));
+    renderSessionScreen({
+      client: {
+        cachedSessionModel: () => codex,
+        sessionModel: () => Promise.resolve(codex),
+        cachedSetting: (id: string) => (id === speed.id ? speed : null),
+        setting: (id: string) => Promise.resolve(id === speed.id ? speed : null),
+        setSetting,
+      },
+    });
+    await openPicker(user);
+    for (const value of ['fast', 'normal', 'ultrafast']) {
+      await pick('Speed', value);
+      expect(knobValue('Speed')).toBe(value);
+    }
+    expect(setSetting).toHaveBeenCalledTimes(1);
+    await act(async () => answers[0]!());
+    expect(knobValue('Speed')).toBe('ultrafast');
+    await act(async () => answers[1]!());
+    expect(knobValue('Speed')).toBe('ultrafast');
+    expect(setSetting.mock.calls.map(([, , value]) => value)).toEqual(['fast', 'ultrafast']);
   });
 
   it.each([
@@ -260,13 +294,13 @@ describe('composer response controls', () => {
     });
 
     await openPicker(user);
-    await pick(user, label, choices[1]);
+    await pick(label, choices[1]);
     expect(setSetting).toHaveBeenCalledWith(id, 'value', choices[1], SESSION_TARGET);
     await act(async () => { refuse(new Error('Setting refused.')); });
     expect(knobValue(label)).toBe(choices[0]);
     expect(screen.getByText('Setting refused.')).toBeInTheDocument();
 
-    await pick(user, label, choices[1]);
+    await pick(label, choices[1]);
     await act(async () => { confirm({ ...setting, value: choices[2] }); });
     expect(knobValue(label)).toBe(choices[2]);
   });
@@ -287,7 +321,7 @@ describe('composer response controls', () => {
       },
     });
     await openPicker(user);
-    await pick(user, 'Speed', 'fast');
+    await pick('Speed', 'fast');
 
     view.rerenderSession('s2');
     await act(async () => { confirm({ ...setting, value: 'fast' }); });
@@ -322,7 +356,7 @@ describe('composer response controls', () => {
       let fail!: (error: Error) => void;
       const { view } = renderWithSwitch(() => new Promise((_, reject) => { fail = reject; }));
       await openPicker(user);
-      await pick(user, 'Speed', 'fast');
+      await pick('Speed', 'fast');
       view.rerenderSession('s2');
       await act(async () => fail(new Error('The store operation failed.')));
       expect(screen.queryByText('The store operation failed.')).not.toBeInTheDocument();
@@ -342,7 +376,7 @@ describe('composer response controls', () => {
       renderWithSwitch(setSetting);
 
       await openPicker(user);
-      await pick(user, 'Speed', 'fast');
+      await pick('Speed', 'fast');
       expect(knobValue('Speed')).toBe('fast');
 
       await act(async () => fail(new Error('Gateway refused the setting')));
@@ -356,9 +390,9 @@ describe('composer response controls', () => {
         .mockResolvedValue({ ...fast, enabled: true });
       renderWithSwitch(save);
       await openPicker(user);
-      await pick(user, 'Speed', 'fast');
+      await pick('Speed', 'fast');
       expect(await screen.findByText('Storage is full.')).toBeInTheDocument();
-      await pick(user, 'Speed', 'fast');
+      await pick('Speed', 'fast');
       await waitFor(() => expect(screen.queryByText('Storage is full.')).not.toBeInTheDocument());
     });
 
@@ -367,7 +401,7 @@ describe('composer response controls', () => {
       const save = vi.fn().mockRejectedValue(new Error('Storage is full.'));
       renderWithSwitch(save);
       await openPicker(user);
-      await pick(user, 'Speed', 'fast');
+      await pick('Speed', 'fast');
       expect(await screen.findByText('Storage is full.')).toBeInTheDocument();
       await user.keyboard('{Escape}');
       await user.click(screen.getByRole('button', { name: 'Dismiss notice' }));
@@ -387,11 +421,11 @@ describe('composer response controls', () => {
       const gateway = new GatewayClient({ url: 'http://gateway.example.com' });
       const { settingReads } = renderWithSwitch(gateway.setSetting.bind(gateway));
       await openPicker(user);
-      await pick(user, 'Speed', 'fast');
+      await pick('Speed', 'fast');
       await waitFor(() => expect(knobValue('Speed')).toBe('fast'));
       settingReads.mockClear();
 
-      await pick(user, 'Speed', 'normal');
+      await pick('Speed', 'normal');
       await act(async () => {});
 
       expect(settingReads).not.toHaveBeenCalled();
@@ -607,7 +641,7 @@ describe('composer response controls', () => {
       for (const [index, [level, next]] of [['low', 'medium'], ['medium', 'high'], ['high', 'low']].entries()) {
         await openPicker(user);
         await waitFor(() => expect(knobValue('Verbosity')).toBe(level));
-        await pick(user, 'Verbosity', next!);
+        await pick('Verbosity', next!);
         await waitFor(() => expect(knobValue('Verbosity')).toBe(next));
         await user.keyboard('{Escape}');
         await user.type(screen.getByRole('textbox', { name: 'Message Vis' }), `answer ${index}`);
@@ -881,7 +915,7 @@ describe('composer response controls', () => {
     await openPicker(user);
     await waitFor(() => expect(knobValue('Verbosity')).toBe('low'));
     if (recovery === 'wake') expect(settingsReads()).toHaveLength(settingsBeforeRecovery + 1);
-    await pick(user, 'Verbosity', 'medium');
+    await pick('Verbosity', 'medium');
     await waitFor(() => expect(knobValue('Verbosity')).toBe('medium'));
     // A later failed refresh must retain the recovered, chosen value.
     gateway.invalidateRouter();

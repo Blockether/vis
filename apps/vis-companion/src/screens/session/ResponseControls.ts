@@ -89,7 +89,7 @@ export function buildPickerKnobs({
     choices: isSwitch ? ['normal', 'fast'] : codexSpeedAvailable.choices ?? [],
     busy: Boolean(speedCycle),
     choose: async (value) => {
-      if (!isSwitch) return chooseResponseValue(codexSpeedAvailable, value, setCodexSpeed);
+      if (!isSwitch) return chooseResponseValue('codex_fast_mode', codexSpeedAvailable, value, setCodexSpeed);
       const on = codexSpeedAvailable.enabled ?? false;
       if ((value === 'fast') !== on) await flipSwitch(codexSpeedAvailable, on, setCodexSpeed);
     },
@@ -100,7 +100,7 @@ export function buildPickerKnobs({
     value: verbosityValue,
     choices: verbosityAvailable.choices ?? [],
     busy: Boolean(verbosityCycle),
-    choose: (value) => chooseResponseValue(verbosityAvailable, value, setVerbosity),
+    choose: (value) => chooseResponseValue('verbosity', verbosityAvailable, value, setVerbosity),
   } : null;
   const pickerKnobs = [
     ...(codexSpeedAvailable ? [speedKnob!] : []),

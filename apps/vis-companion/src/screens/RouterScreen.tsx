@@ -54,10 +54,22 @@ interface Props {
   knobs?: PickerKnob[];
 }
 
-/** One next-turn setting in the panel's foot: every value side by side. */
+/** One next-turn setting in the panel's foot: a slider from the lightest value. */
 export type PickerKnob = ChoiceControl & { id: 'speed' | 'verbosity' };
 
-const KNOB_ICONS = { speed: FastIcon, verbosity: VerbosityIcon };
+/** The mark of each slider, and what each level gives. A level without words shows only its name. */
+const KNOBS: Record<'reasoning' | PickerKnob['id'], { icon: typeof FastIcon; hints: Record<string, string> }> = {
+  reasoning: {
+    icon: ReasoningIcon,
+    hints: {
+      quick: 'Answers fast', balanced: 'Speed and care', deep: 'Hard problems',
+      none: 'No thinking', minimal: 'A glance', low: 'Answers fast', medium: 'Speed and care',
+      high: 'Hard problems', xhigh: 'Long problems', max: 'Takes its time',
+    },
+  },
+  speed: { icon: FastIcon, hints: { normal: 'Standard speed', fast: 'Faster replies', ultrafast: 'Fastest replies' } },
+  verbosity: { icon: VerbosityIcon, hints: { low: 'Short answers', medium: 'Some detail', high: 'Full detail' } },
+};
 
 /** Width of the anchored panel; the class in `AnchoredPicker` paints the same. */
 const ANCHORED_WIDTH = 680;
@@ -218,7 +230,8 @@ function AnchoredPicker({ picker, options }: { picker: PickerView; options: Prop
           setExpanded(provider.id);
         }}
         className={cn(
-          'app-focus-ring mx-auto my-(--layout-hairline) flex size-9 shrink-0 items-center justify-center text-fg hover:text-accent-ink aria-pressed:text-accent-ink',
+          // Most logos are pictures, so a text color cannot mark the open one: the others step back.
+          'app-focus-ring mx-auto my-(--layout-hairline) flex size-9 shrink-0 items-center justify-center text-fg opacity-50 transition-opacity hover:opacity-100 aria-pressed:opacity-100 *:transition-[scale] aria-pressed:*:scale-125',
           blocked && BLOCKED,
         )}
       >
@@ -235,7 +248,7 @@ function AnchoredPicker({ picker, options }: { picker: PickerView; options: Prop
         at={at}
         // A fixed height: a switch of provider moves no row. A phone stacks the knobs in the
         // foot and has taller logos, so it needs more.
-        className="h-[min(22rem,70vh)] max-sm:h-[min(25rem,70vh)] w-[min(42.5rem,calc(100vw-24px))] type-detail text-fg"
+        className="h-[min(22rem,70vh)] max-sm:h-[min(24rem,70vh)] w-[min(42.5rem,calc(100vw-24px))] type-detail text-fg"
       >
         {/* Search covers every provider, so it spans both columns, and the rule between
             the columns runs up through it. */}
@@ -477,42 +490,32 @@ export function ProviderRouterDialog(props: Props) {
 }
 
 function ModelControls({ reasoning, knobs = [] }: Pick<Props, 'reasoning' | 'knobs'>) {
-  const levels = reasoning?.choices.length ? reasoning : null;
-  if (!levels && !knobs.length) return null;
+  const sliders = [
+    ...(reasoning?.choices.length ? [{ ...reasoning, id: 'reasoning' as const }] : []),
+    ...knobs.filter(({ choices }) => choices.length > 0),
+  ];
+  if (!sliders.length) return null;
   return (
-    <div className="flex shrink-0 flex-wrap items-center gap-x-(--layout-xxl) gap-y-(--layout-xs) border-t border-edge px-(--layout-gutter) pt-(--layout-sm) pb-(--layout-xs)">
-      {/* Reasoning is a rank, so it is a slider; the other knobs are a choice of words. */}
-      {levels && (
-        <div role="group" aria-label={levels.label} className="min-w-72 flex-1 max-sm:min-w-full">
-          <LevelSlider
-            icon={<ReasoningIcon className="size-(--vis-icon-row) shrink-0 text-muted" />}
-            label={levels.label}
-            levels={levels.choices}
-            value={levels.value}
-            onPick={(value) => void levels.choose(value)}
-          />
-        </div>
-      )}
-      {knobs.map((knob) => {
-        const Icon = KNOB_ICONS[knob.id];
+    <div className="flex shrink-0 flex-wrap">
+      {sliders.map(({ id, label, choices, value, choose }, index) => {
+        const { icon: Icon, hints } = KNOBS[id];
         return (
-          <div key={knob.id} role="group" aria-label={knob.label} className="flex shrink-0 items-center gap-(--layout-gap)">
-            <Icon className="size-(--vis-icon-row) text-muted" />
-            <span className="text-muted max-sm:sr-only">{knob.label}</span>
-            <div className="flex gap-(--layout-hairline)">
-              {knob.choices.map((choice) => (
-                <ButtonBase
-                  key={choice}
-                  type="button"
-                  disabled={knob.busy}
-                  aria-pressed={choice === knob.value}
-                  onClick={() => void knob.choose(choice)}
-                  className="app-focus-ring h-7 px-(--layout-control) capitalize text-muted hover:bg-hover/60 aria-pressed:bg-hover aria-pressed:text-fg disabled:opacity-60"
-                >
-                  {choice}
-                </ButtonBase>
-              ))}
-            </div>
+          // Two sliders share a row on a desktop. Of three, reasoning takes a row of its own.
+          <div key={id} role="group" aria-label={label}
+            className={cn(
+              'min-w-0 flex-1 border-t border-edge max-sm:basis-full',
+              // A real basis, or the second slider fits beside the first one at no width.
+              sliders.length > 2 && (index === 0 ? 'basis-full' : 'basis-1/3'),
+              index > 0 && index === sliders.length - 1 && 'sm:border-l',
+            )}>
+            <LevelSlider
+              label={label}
+              icon={<Icon className="size-(--vis-icon-row) shrink-0" />}
+              levels={choices}
+              value={value}
+              hint={(level) => hints[level]}
+              onPick={(picked) => void choose(picked)}
+            />
           </div>
         );
       })}
