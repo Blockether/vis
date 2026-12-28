@@ -3296,6 +3296,10 @@ fn jailed_path(home: &Path) -> String {
 /// names the proxy, and it keeps the proxy open while the shell lives.
 struct ShellEnv {
     home: PathBuf,
+    #[cfg_attr(
+        windows,
+        expect(dead_code, reason = "a command there gets no variable of the gateway")
+    )]
     is_member: bool,
     proxy: Vec<(String, String)>,
     _keep: Option<Arc<dyn std::any::Any + Send + Sync>>,
