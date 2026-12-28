@@ -1,4 +1,4 @@
-//! Durable file messages. The gateway authenticates live admissions and space
+//! Durable space chat messages. The gateway authenticates live admissions and space
 //! membership on every call; these rows constrain them to the reviewed audience.
 
 use super::Spaces;
@@ -23,6 +23,14 @@ CREATE TABLE IF NOT EXISTS space_chat_audience (
     stamp BLOB NOT NULL CHECK(length(stamp)=32),
     PRIMARY KEY(space, stamp, message),
     FOREIGN KEY(space, message) REFERENCES space_chat(space, id)
+) STRICT, WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS space_chat_text (
+    space BLOB NOT NULL,
+    message INTEGER NOT NULL,
+    body TEXT NOT NULL,
+    mentions TEXT NOT NULL,
+    PRIMARY KEY(space, message),
+    FOREIGN KEY(space, message) REFERENCES space_chat(space, id)
 ) STRICT, WITHOUT ROWID;";
 
 /// The exact reviewed admissions. Include the author's stamp for author reads.
@@ -46,12 +54,39 @@ pub struct Post {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TextPost {
+    pub key: [u8; 32],
+    pub author: [u8; 32],
+    pub sender: String,
+    pub audience: Audience,
+    pub sent_at: i64,
+    pub text: String,
+    pub mentions: Vec<String>,
+}
+
+struct Append<'a> {
+    key: &'a [u8; 32],
+    author: &'a [u8; 32],
+    sender: &'a str,
+    audience: &'a [[u8; 32]],
+    sent_at: i64,
+    content: Content<'a>,
+}
+
+enum Content<'a> {
+    File(&'a File),
+    Text(&'a str, &'a [String]),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Message {
     pub id: i64,
     pub sender: String,
     pub mine: bool,
     pub sent_at: i64,
     pub file: Option<Metadata>,
+    pub text: Option<String>,
+    pub mentions: Vec<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -99,17 +134,54 @@ impl Spaces {
     /// Append to a space of this gateway. The first use of a retry key wins,
     /// including after withdrawal.
     pub fn chat_post(&mut self, space: &SharedSpaceId, post: &Post) -> Result<i64> {
+        self.chat_append(
+            space,
+            Append {
+                key: &post.key,
+                author: &post.author,
+                sender: &post.sender,
+                audience: &post.audience,
+                sent_at: post.sent_at,
+                content: Content::File(&post.file),
+            },
+        )
+    }
+
+    /// Append text with the same sequence and retry keys as files.
+    pub fn chat_write(&mut self, space: &SharedSpaceId, post: &TextPost) -> Result<i64> {
+        self.chat_append(
+            space,
+            Append {
+                key: &post.key,
+                author: &post.author,
+                sender: &post.sender,
+                audience: &post.audience,
+                sent_at: post.sent_at,
+                content: Content::Text(&post.text, &post.mentions),
+            },
+        )
+    }
+
+    fn chat_append(&mut self, space: &SharedSpaceId, post: Append<'_>) -> Result<i64> {
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let space = space.to_bytes();
-        if let Some(id) = receipt(&tx, &self.gateway, &space, &post.author, &post.key)? {
+        if let Some(id) = receipt(&tx, &self.gateway, &space, post.author, post.key)? {
             tx.commit()?;
             return Ok(id);
         }
-        if !post.audience.contains(&post.author) {
+        if !post.audience.contains(post.author) {
             return Err(denied());
         }
+        let (name, media_type, bytes) = match post.content {
+            Content::File(file) => (
+                Some(file.name.as_str()),
+                Some(file.media_type.as_str()),
+                Some(file.bytes.as_slice()),
+            ),
+            Content::Text(..) => (None, None, None),
+        };
         let id = tx
             .query_row(
                 "INSERT INTO space_chat(space,id,request_key,author,sender,sent_at,name,media_type,bytes)
@@ -118,17 +190,23 @@ impl Spaces {
                  RETURNING id",
                 params![
                     self.gateway, space, post.key, post.author, post.sender, post.sent_at,
-                    post.file.name, post.file.media_type, post.file.bytes,
+                    name, media_type, bytes,
                 ],
                 |row| row.get(0),
             )
             .optional()?
             .ok_or_else(denied)?;
+        if let Content::Text(body, mentions) = post.content {
+            tx.execute(
+                "INSERT INTO space_chat_text(space,message,body,mentions) VALUES (?1,?2,?3,?4)",
+                params![space, id, body, serde_json::to_string(mentions)?],
+            )?;
+        }
         {
             let mut insert = tx.prepare(
                 "INSERT INTO space_chat_audience(space,message,stamp) VALUES (?1,?2,?3)",
             )?;
-            for stamp in &post.audience {
+            for stamp in post.audience {
                 insert.execute(params![space, id, stamp])?;
             }
         }
@@ -144,9 +222,11 @@ impl Spaces {
         after: i64,
     ) -> Result<Vec<Message>> {
         let mut query = self.db.prepare(
-            "SELECT m.id,m.sender,m.author=?3,m.sent_at,m.name,m.media_type,length(m.bytes)
+            "SELECT m.id,m.sender,m.author=?3,m.sent_at,m.name,m.media_type,length(m.bytes),
+                    t.body,t.mentions
              FROM space_chat_audience a JOIN space_chat m ON m.space=a.space AND m.id=a.message
              JOIN space s ON s.id=a.space
+             LEFT JOIN space_chat_text t ON t.space=m.space AND t.message=m.id
              WHERE s.gateway=?1 AND a.space=?2 AND a.stamp=?3 AND a.message>?4
              ORDER BY a.message LIMIT 51",
         )?;
@@ -161,12 +241,26 @@ impl Spaces {
                     }),
                     None => None,
                 };
+                let mentions = row
+                    .get::<_, Option<String>>(8)?
+                    .map(|json| serde_json::from_str(&json))
+                    .transpose()
+                    .map_err(|error| {
+                        rusqlite::Error::FromSqlConversionFailure(
+                            8,
+                            rusqlite::types::Type::Text,
+                            Box::new(error),
+                        )
+                    })?
+                    .unwrap_or_default();
                 Ok(Message {
                     id: row.get(0)?,
                     sender: row.get(1)?,
                     mine: row.get(2)?,
                     sent_at: row.get(3)?,
                     file,
+                    text: row.get(7)?,
+                    mentions,
                 })
             },
         )?;
@@ -205,7 +299,8 @@ impl Spaces {
         if self.db.execute(
             "UPDATE space_chat SET name=NULL,media_type=NULL,bytes=NULL
              WHERE space=?2 AND author=?3 AND id=?4
-               AND EXISTS(SELECT 1 FROM space WHERE gateway=?1 AND id=?2)",
+               AND EXISTS(SELECT 1 FROM space WHERE gateway=?1 AND id=?2)
+               AND NOT EXISTS(SELECT 1 FROM space_chat_text WHERE space=?2 AND message=?4)",
             params![self.gateway, space.to_bytes(), author, id],
         )? == 0
         {

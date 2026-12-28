@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react';
+import { ShareSpaceDialog } from '../../components/ShareSpaceDialog';
+import { readerAt, ROLE } from '../../lib/identity-transport';
 import {
   DropdownMenu,
   DropdownMenuBack,
@@ -18,6 +20,7 @@ import {
   SelectIcon,
   ProjectsIcon,
   SettingsIcon,
+  ShareIcon,
   TrashIcon,
   UploadIcon,
 } from '../../components/icons';
@@ -411,7 +414,13 @@ function RemoveProjectMenu({ view }: { view: ProjectView }) {
   );
 }
 
-function SpaceActionsMenu({ view, step }: { view: ProjectView; step: Extract<MenuStep, { kind: 'space' | 'delete' | 'colour' | 'pick-project' }> }) {
+type OpenSpaceShare = (local: string) => void;
+
+function SpaceActionsMenu({ view, step, openSpaceShare }: {
+  view: ProjectView;
+  step: Extract<MenuStep, { kind: 'space' | 'delete' | 'colour' | 'pick-project' }>;
+  openSpaceShare?: OpenSpaceShare;
+}) {
   const { conn, getClient, creating, onNewSession, importSnapshot, base } = view.projectSource;
   const { spacesRead, setSpaceArchive } = view.spacePages;
   const { setSpaces } = view.spacePages;
@@ -527,6 +536,11 @@ function SpaceActionsMenu({ view, step }: { view: ProjectView; step: Extract<Men
           onSelect={() => goTo({ kind: 'pick-project', id: band.id, to: 'import' })}
         />
       )}
+      {openSpaceShare && <DropdownMenuItem
+        title="Share Space"
+        icon={<ShareIcon className="size-(--vis-icon-row)" />}
+        onSelect={() => { setMenu(null); openSpaceShare(band.id); }}
+      />}
       <DropdownMenuItem
         title="Rename Space"
         icon={<PencilIcon className="size-(--vis-icon-row)" />}
@@ -575,7 +589,9 @@ function SpaceActionsMenu({ view, step }: { view: ProjectView; step: Extract<Men
   );
 }
 
-function ProjectMenuItems({ view, step }: { view: ProjectView; step: MenuStep }) {
+function ProjectMenuItems({ view, step, openSpaceShare }: {
+  view: ProjectView; step: MenuStep; openSpaceShare?: OpenSpaceShare;
+}) {
   switch (step.kind) {
     case 'bulk':
     case 'bulk-move':
@@ -593,17 +609,24 @@ function ProjectMenuItems({ view, step }: { view: ProjectView; step: MenuStep })
     case 'drop-project':
       return <RemoveProjectMenu view={view} />;
     default:
-      return <SpaceActionsMenu view={view} step={step} />;
+      return <SpaceActionsMenu view={view} step={step} openSpaceShare={openSpaceShare} />;
   }
 }
 
 export function ProjectActionsMenu({ view }: { view: ProjectView }) {
-  const { project } = view.projectSource;
+  const { project, base } = view.projectSource;
   const { bands } = view.spaceBands;
   const { menu, setMenu, bulkMenu } = view.spaceActionsMenu;
-  if (!menu) return null;
-  return (
-    <DropdownMenu open onOpenChange={() => setMenu(null)}>
+  const reader = readerAt(base);
+  const owner = reader && localStorage.getItem(ROLE) === 'owner' ? reader : null;
+  const [sharing, setSharing] = useState<{ local: string; owner: string }>();
+  const openSpaceShare: OpenSpaceShare | undefined = owner
+    ? (local) => setSharing({ local, owner }) : undefined;
+  return (<>
+    {sharing && sharing.owner === owner && <ShareSpaceDialog
+      key={`${owner}:${sharing.local}`} local={sharing.local} owner={sharing.owner} onClose={() => setSharing(undefined)}
+    />}
+    {menu && <DropdownMenu open onOpenChange={() => setMenu(null)}>
       <DropdownMenuContent
         label={
           bulkMenu ? (bulkMenu.section === null ? 'Sessions' : bands.find((band) => band.id === bulkMenu.section)?.name ?? 'Space')
@@ -613,8 +636,8 @@ export function ProjectActionsMenu({ view }: { view: ProjectView }) {
         }
         at={menu.at}
       >
-        <ProjectMenuItems view={view} step={menu.step} />
+        <ProjectMenuItems view={view} step={menu.step} openSpaceShare={openSpaceShare} />
       </DropdownMenuContent>
-    </DropdownMenu>
-  );
+    </DropdownMenu>}
+  </>);
 }

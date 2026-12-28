@@ -2684,6 +2684,96 @@ async fn a_member_sends_one_file_that_only_the_owner_links_and_opens() {
         post("chat/list", &bob_auth, json!({})).await.unwrap(),
         json!({"spaces":[]})
     );
+    let local = store
+        .call(|mut requests| Ok(requests.db().space_create(None, "Design", None)?.id))
+        .await
+        .unwrap();
+    let target = json!({"local":local});
+    assert!(
+        post("chat/access", &bob_auth, target.clone())
+            .await
+            .is_none()
+    );
+    let access = post("chat/access", &auth, target.clone()).await.unwrap();
+    let person = &access["people"][0];
+    assert_eq!(person["shared"], false);
+    let grant = async || {
+        let access = post("chat/access", &auth, target.clone()).await.unwrap();
+        let person = &access["people"][0];
+        json!({"local":local,"person":person["id"],"admission":person["admission"]})
+    };
+    let archive = async |archived| {
+        let local = local.clone();
+        store
+            .call(move |mut requests| {
+                Ok(requests
+                    .db()
+                    .space_update(
+                        &local,
+                        &vis_store::SpacePatch {
+                            archived: Some(archived),
+                            ..Default::default()
+                        },
+                    )?
+                    .is_some())
+            })
+            .await
+            .unwrap()
+    };
+    let original = grant().await;
+    assert!(post("chat/share", &bob_auth, grant().await).await.is_none());
+    post("chat/share", &auth, grant().await).await.unwrap();
+    let direct = post("chat/list", &bob_auth, json!({})).await.unwrap();
+    assert_eq!(direct["spaces"][0]["name"], "Design");
+    let space = &direct["spaces"][0]["id"];
+    assert_ne!(space, &local);
+    let history = json!({"space":space});
+    assert_eq!(
+        post("chat/history", &bob_auth, history.clone())
+            .await
+            .unwrap()["messages"],
+        json!([])
+    );
+    post("chat/unshare", &auth, grant().await).await.unwrap();
+    assert!(
+        post("chat/history", &bob_auth, history.clone())
+            .await
+            .is_none()
+    );
+    let stale = post("chat/share", &auth, original).await;
+    post("chat/share", &auth, grant().await).await.unwrap();
+    let page = post("chat/history", &bob_auth, history.clone())
+        .await
+        .unwrap();
+    let send = json!({"space":space,"text":"Hi Alice","audience":page["audience"],"request":"d954a1e2-743b-4ab9-9285-104b75193d42","mentions":[page["people"][0]["id"]]});
+    let id = post("chat/write", &bob_auth, send.clone()).await.unwrap();
+    assert_eq!(
+        post("chat/write", &bob_auth, send.clone()).await.unwrap(),
+        id
+    );
+    let page = post("chat/history", &auth, history.clone()).await.unwrap();
+    assert_eq!(page["messages"].as_array().unwrap().len(), 1);
+    let message = &page["messages"][0];
+    assert_eq!(message["text"], "Hi Alice");
+    assert_eq!(message["mine"], false);
+    assert_eq!(message["sender"], page["people"][1]["name"]);
+    assert_eq!(message["mentions"][0], page["people"][0]["name"]);
+    assert!(archive(true).await);
+    assert!(
+        post("chat/history", &bob_auth, history.clone())
+            .await
+            .is_none()
+    );
+    post("chat/unshare", &auth, grant().await).await.unwrap();
+    assert!(archive(false).await);
+    assert!(stale.is_none());
+    post("chat/share", &auth, grant().await).await.unwrap();
+    assert!(post("chat/write", &bob_auth, send).await.is_none());
+    assert_eq!(
+        post("chat/history", &bob_auth, history).await.unwrap()["messages"],
+        json!([])
+    );
+    post("chat/unshare", &auth, grant().await).await.unwrap();
     // Bob invites. Only Alice can answer, and nobody reads without a login.
     assert!(post("council", &[], json!({})).await.is_none());
     assert!(post("council/check", &auth, one.clone()).await.is_none());

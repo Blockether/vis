@@ -47,6 +47,9 @@ impl<I: Installation> Site<I> {
                 Action::List
             }
             "review" => Action::Review(read(body)?),
+            "access" => Action::Access(read(body)?),
+            "share" | "unshare" => Action::Grant(read(body)?, op == "share"),
+            "write" => Action::Write(read(body)?),
             "send" => Action::Send(unhex(&read::<SendFile>(body)?.ticket).ok_or(Invalid)?),
             "history" => {
                 let History { space, after } = read(body)?;

@@ -25,6 +25,9 @@ pub(crate) struct Source {
 }
 pub(crate) enum Action {
     List,
+    Access(Local),
+    Grant(Grant, bool),
+    Write(Write),
     Review(Source),
     Send(Stamp),
     History(String, i64),
@@ -36,7 +39,7 @@ struct Review {
     at: Instant,
     login: Login,
     source: Source,
-    audience: [Stamp; 2],
+    audience: Vec<Stamp>,
     author: Stamp,
     hash: Stamp,
     epoch: u64,
@@ -44,7 +47,8 @@ struct Review {
 #[derive(Default)]
 pub(super) struct Chat {
     reviews: BTreeMap<Stamp, Review>,
-    version: Arc<Lock<u64>>,
+    access_epoch: Option<Stamp>,
+    pub(super) version: Arc<Lock<u64>>,
 }
 impl Chat {
     pub(super) fn invalidate(&self) {
@@ -54,7 +58,7 @@ impl Chat {
 }
 pub(crate) struct Permit {
     main: vis_store_sqlite::SqliteStore,
-    rooms: Vec<Room>,
+    rooms: Vec<Channel>,
     version: Arc<Lock<u64>>,
     at: u64,
     people: Vec<(IdentityId, Stamp)>,
@@ -73,7 +77,7 @@ impl Permit {
         })
     }
 }
-fn digest(fields: &[&[u8]]) -> Stamp {
+pub(super) fn digest(fields: &[&[u8]]) -> Stamp {
     let mut hash = ring::digest::Context::new(&ring::digest::SHA256);
     for field in fields {
         hash.update(&field.len().to_le_bytes());
@@ -86,19 +90,19 @@ fn digest(fields: &[&[u8]]) -> Stamp {
 fn hex(bytes: &[u8]) -> String {
     crate::client_proof::portal::hex(bytes)
 }
-struct Room {
-    personal: vis_store_sqlite::SqliteStore,
-    member: vis_store_sqlite::ownership::session::Binding,
-    project: String,
-    root: String,
-    session: String,
-    linked: Vec<(String, u64, super::Approval)>,
-    space: SharedSpaceId,
-    people: [IdentityId; 2],
-    generations: [u64; 2],
+pub(super) struct Room {
+    pub(super) personal: vis_store_sqlite::SqliteStore,
+    pub(super) member: vis_store_sqlite::ownership::session::Binding,
+    pub(super) project: String,
+    pub(super) root: String,
+    pub(super) session: String,
+    pub(super) linked: Vec<(String, u64, super::Approval)>,
+    pub(super) space: SharedSpaceId,
+    pub(super) people: [IdentityId; 2],
+    pub(super) generations: [u64; 2],
 }
 impl Room {
-    fn live(&self, main: &vis_store_sqlite::SqliteStore) -> bool {
+    pub(super) fn live(&self, main: &vis_store_sqlite::SqliteStore) -> bool {
         use vis_store_sqlite::ownership::session::{CouncilProject, PersonalPin};
         let pin = CouncilProject::Personal(PersonalPin {
             project: &self.project,
@@ -122,9 +126,6 @@ impl Room {
                     .unwrap_or(false)
         })
     }
-    fn author(&self, me: IdentityId, roster: &Roster) -> std::result::Result<Stamp, Invalid> {
-        Ok(self.stamps(roster)?[self.people.iter().position(|id| *id == me).ok_or(Invalid)?])
-    }
     fn stamps(&self, roster: &Roster) -> std::result::Result<[Stamp; 2], Invalid> {
         let stamp = |i: usize| {
             let id = self.people[i];
@@ -139,7 +140,11 @@ impl Room {
     }
 }
 impl Desk {
-    fn room(&mut self, client: &Client<'_, Roster>, session: &str) -> Result<Room> {
+    pub(super) fn room(
+        &mut self,
+        client: &Client<'_, impl super::Approved>,
+        session: &str,
+    ) -> Result<Room> {
         self.joined(client, session)?;
         let link = self.links.get(session).ok_or(Error::Closed)?;
         let connection = link.connection.as_ref().ok_or(Error::Closed)?;
@@ -234,30 +239,150 @@ impl Desk {
                 hex(&id.as_bytes()[..5])
             )
         };
-        let mut rooms = Vec::new();
+        let mut links = Vec::new();
         let wanted = match &action {
-            Action::List => None,
+            Action::List | Action::Access(_) | Action::Grant(_, _) => None,
+            Action::Write(input) => Some(&input.space),
             Action::Review(source) => Some(&source.space),
             Action::Send(key) => self.chat.reviews.get(key).map(|r| &r.source.space),
             Action::History(id, _) | Action::Withdraw(id, _) | Action::Open(id, _) => Some(id),
         };
+        let wanted = wanted.cloned();
         let keys: Vec<_> = self
             .links()
             .filter(|(_, person)| me == self.owner.id() || me == person.id())
-            .filter(|(sid, _)| wanted.is_none_or(|id| self.space(sid).as_ref().ok() == Some(id)))
+            .filter(|(sid, _)| {
+                wanted
+                    .as_ref()
+                    .is_none_or(|id| self.space(sid).as_ref().ok() == Some(id))
+            })
             .map(|(sid, _)| sid.to_owned())
             .collect();
         for key in keys {
             if let Ok(room) = self.room(client, &key) {
-                rooms.push(room);
+                links.push(room);
             }
         }
         let work = |roster: &Roster| {
             let publish = roster.person(me)?.role != vis_gateway_core::membership::Role::Guest;
+            let mut people = Vec::new();
+            let mut rooms = self.direct(roster, me, wanted.as_ref())?;
+            for link in links {
+                let name = format!(
+                    "{} · {}",
+                    label(&link.people[usize::from(me == link.people[0])]),
+                    link.space.as_str().chars().take(8).collect::<String>()
+                );
+                rooms.push(Channel {
+                    space: link.space.clone(),
+                    name,
+                    local: None,
+                    people: link.people.to_vec(),
+                    audience: link.stamps(roster)?.to_vec(),
+                    link: Some(link),
+                });
+            }
+            if let Action::Access(_) | Action::Grant(_, _) = &action {
+                if me != self.owner.id()
+                    || roster.person(me)?.role != vis_gateway_core::membership::Role::Owner
+                {
+                    return Err(Invalid);
+                }
+                let owner = roster.person(me)?.admission;
+                // A confirmation applies only to this desk and this grant revision.
+                let mut next = [0; 32];
+                getrandom::fill(&mut next).map_err(|_| Invalid)?;
+                let current = *self.chat.access_epoch.get_or_insert(next);
+                let approval = |local: &str, id: IdentityId, admission: &Stamp| {
+                    hex(&digest(&[
+                        &current,
+                        local.as_bytes(),
+                        id.as_bytes(),
+                        admission,
+                    ]))
+                };
+                let value = match &action {
+                    Action::Access(Local { local }) => {
+                        let local_space = self
+                            .main
+                            .space_get(local)
+                            .map_err(|_| Invalid)?
+                            .filter(|s| s.owner_id == super::MAIN_OWNER)
+                            .ok_or(Invalid)?;
+                        let name = local_space.name;
+                        let shared = self
+                            .spaces
+                            .direct_rooms()
+                            .map_err(|_| Invalid)?
+                            .into_iter()
+                            .find(|r| r.local == *local && r.owner == owner);
+                        let mut rows = Vec::new();
+                        for (id, _) in roster.people() {
+                            if id == me {
+                                continue;
+                            }
+                            let admission = roster.person(id)?.admission;
+                            people.push((id, admission));
+                            rows.push(json!({"id":hex(id.as_bytes()),"name":label(&id),"admission":approval(local,id,&admission),"shared":shared.as_ref().is_some_and(|r|r.grants.iter().any(|g|g.person==*id.as_bytes() && g.admission==admission))}));
+                        }
+                        json!({"name":name,"people":rows,"archived":local_space.archived_at.is_some()})
+                    }
+                    Action::Grant(grant, allow) => {
+                        let (id, _) = roster
+                            .people()
+                            .into_iter()
+                            .find(|(id, _)| *id != me && hex(id.as_bytes()) == grant.person)
+                            .ok_or(Invalid)?;
+                        let admission = roster.person(id)?.admission;
+                        if approval(&grant.local, id, &admission) != grant.admission
+                            || !self
+                                .main
+                                .space_get(&grant.local)
+                                .map_err(|_| Invalid)?
+                                .is_some_and(|s| {
+                                    s.owner_id == super::MAIN_OWNER
+                                        && (!*allow || s.archived_at.is_none())
+                                })
+                        {
+                            return Err(Invalid);
+                        }
+                        self.chat.access_epoch = Some(next);
+                        self.chat.invalidate();
+                        if *allow {
+                            self.spaces.direct_grant(
+                                &grant.local,
+                                &owner,
+                                id.as_bytes(),
+                                &admission,
+                            )
+                        } else {
+                            self.spaces.direct_revoke(
+                                &grant.local,
+                                &owner,
+                                id.as_bytes(),
+                                &admission,
+                            )
+                        }
+                        .map_err(|_| Invalid)?;
+                        json!({"ok":true})
+                    }
+                    _ => return Err(Invalid),
+                };
+                return Ok((
+                    value,
+                    Permit {
+                        main: self.main.share(),
+                        rooms: Vec::new(),
+                        version: self.chat.version.clone(),
+                        at: *self.chat.version.lock(),
+                        people,
+                    },
+                ));
+            }
             let mut receipt = None;
             if let Action::Send(key) = &action {
                 for room in &rooms {
-                    let author = room.author(me, roster)?;
+                    let author = room.author(me)?;
                     if let Some(id) = self
                         .spaces
                         .chat_receipt(&room.space, &author, key)
@@ -271,27 +396,75 @@ impl Desk {
                     rooms.retain(|r| r.space == *space);
                 }
             }
-            let mut people = Vec::new();
             for room in &rooms {
-                for id in room.people {
+                for &id in &room.people {
                     people.push((id, roster.person(id)?.admission));
                 }
             }
             let value = if let Some((_, id)) = receipt {
                 json!({"id":id})
             } else if matches!(action, Action::List) {
-                let spaces:Vec<_>=rooms.iter().map(|r|json!({"id":r.space.as_str(),"name":format!("{} · {}",label(&r.people[usize::from(me==r.people[0])]),r.space.as_str().chars().take(8).collect::<String>()),"publish":publish})).collect();
+                let spaces: Vec<_> = rooms
+                    .iter()
+                    .map(|r| json!({"id":r.space.as_str(),"name":r.name,"publish":publish}))
+                    .collect();
                 json!({"spaces":spaces})
             } else {
                 let [room] = rooms.as_slice() else {
                     return Err(Invalid);
                 };
-                let audience = room.stamps(roster)?;
-                let author = room.author(me, roster)?;
+                let audience = room.audience.clone();
+                let audience_id = hex(&digest(&[&audience.concat()]));
+                let author = room.author(me)?;
                 let space = &room.space;
                 let closed = |_| Invalid;
                 match action {
-                    Action::List => return Err(Invalid),
+                    Action::List | Action::Access(_) | Action::Grant(_, _) => return Err(Invalid),
+                    Action::Write(input) => {
+                        if !publish
+                            || input.audience != audience_id
+                            || input.text.trim().is_empty()
+                            || input.text.chars().count() > 4096
+                            || input.mentions.len() > 32
+                            || input.request.len() != 36
+                            || !input
+                                .request
+                                .bytes()
+                                .all(|b| b.is_ascii_hexdigit() || b == b'-')
+                        {
+                            return Err(Invalid);
+                        }
+                        let mut mentions = Vec::new();
+                        for id in input.mentions {
+                            let person = room
+                                .people
+                                .iter()
+                                .find(|p| **p != me && hex(p.as_bytes()) == id)
+                                .ok_or(Invalid)?;
+                            let name = label(person);
+                            if mentions.contains(&name) {
+                                return Err(Invalid);
+                            }
+                            mentions.push(name);
+                        }
+                        let post = vis_store_sqlite::spaces::chat::TextPost {
+                            key: digest(&[b"chat-text", &author, input.request.as_bytes()]),
+                            author,
+                            sender: label(&me),
+                            audience,
+                            sent_at: i64::try_from(crate::server::wall_ms())
+                                .map_err(|_| Invalid)?,
+                            text: input.text,
+                            mentions,
+                        };
+                        let id = crate::host::hand_over(|| {
+                            if !room.live(&self.main) {
+                                return Err(Invalid);
+                            }
+                            self.spaces.chat_write(space, &post).map_err(closed)
+                        })?;
+                        json!({"id":id})
+                    }
                     Action::History(_, after) => {
                         let rows = self
                             .spaces
@@ -299,9 +472,10 @@ impl Desk {
                             .map_err(closed)?;
                         let messages:Vec<_>=rows.iter().take(50).map(|m|{
                             let mut value=json!({"id":m.id,"sender":m.sender,"sent_at":m.sent_at,"mine":m.mine});
-                            if let Some(f)=&m.file {value["file"]=json!({"name":f.name,"size":f.size,"media_type":f.media_type});} value
+                            if let Some(text)=&m.text{value["text"]=json!(text);value["mentions"]=json!(m.mentions);} if let Some(f)=&m.file {value["file"]=json!({"name":f.name,"size":f.size,"media_type":f.media_type});} value
                         }).collect();
-                        json!({"messages":messages,"more":rows.len()>50})
+                        let participants:Vec<_>=room.people.iter().map(|id|json!({"id":hex(id.as_bytes()),"name":label(id),"mine":*id==me})).collect();
+                        json!({"messages":messages,"more":rows.len()>50,"people":participants,"audience":audience_id})
                     }
                     Action::Open(_, id) => {
                         let file = self.spaces.chat_open(space, &author, id).map_err(closed)?;
@@ -344,7 +518,7 @@ impl Desk {
                                 hash: file_hash(&file),
                             },
                         );
-                        json!({"ticket":hex(&key),"space":space.as_str(),"name":file.name,"size":file.bytes.len(),"media_type":file.media_type,"audience":room.people.each_ref().map(label)})
+                        json!({"ticket":hex(&key),"space":space.as_str(),"name":file.name,"size":file.bytes.len(),"media_type":file.media_type,"audience":room.people.iter().map(label).collect::<Vec<_>>()})
                     }
                     Action::Send(key) => {
                         let review = self.chat.reviews.get(&key).ok_or(Invalid)?;
@@ -365,7 +539,7 @@ impl Desk {
                             key,
                             author,
                             sender: label(&me),
-                            audience: audience.to_vec(),
+                            audience,
                             sent_at: i64::try_from(crate::server::wall_ms())
                                 .map_err(|_| Invalid)?,
                             file,
@@ -411,4 +585,116 @@ fn file_hash(file: &File) -> Stamp {
         file.media_type.as_bytes(),
         &file.bytes,
     ])
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Local {
+    local: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Grant {
+    local: String,
+    person: String,
+    admission: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Write {
+    space: String,
+    text: String,
+    mentions: Vec<String>,
+    audience: String,
+    request: String,
+}
+
+/// The private Space names a chat, never a set of readable sessions.
+struct Channel {
+    link: Option<Room>,
+    local: Option<String>,
+    name: String,
+    people: Vec<IdentityId>,
+    audience: Vec<Stamp>,
+    space: SharedSpaceId,
+}
+fn local_name(main: &vis_store_sqlite::SqliteStore, id: &str) -> Option<String> {
+    main.space_get(id)
+        .ok()
+        .flatten()
+        .filter(|s| s.owner_id == super::MAIN_OWNER && s.archived_at.is_none())
+        .map(|s| s.name)
+}
+impl Channel {
+    fn live(&self, main: &vis_store_sqlite::SqliteStore) -> bool {
+        match (&self.link, &self.local) {
+            (Some(link), None) => link.live(main),
+            (None, Some(local)) => local_name(main, local).as_ref() == Some(&self.name),
+            _ => false,
+        }
+    }
+    fn author(&self, me: IdentityId) -> std::result::Result<Stamp, Invalid> {
+        self.people
+            .iter()
+            .position(|id| *id == me)
+            .and_then(|i| self.audience.get(i).copied())
+            .ok_or(Invalid)
+    }
+}
+impl Desk {
+    fn direct(
+        &self,
+        roster: &Roster,
+        me: IdentityId,
+        wanted: Option<&String>,
+    ) -> std::result::Result<Vec<Channel>, Invalid> {
+        let owner = self.owner.id();
+        let mut channels = Vec::new();
+        let members = roster.people();
+        for room in self.spaces.direct_rooms().map_err(|_| Invalid)? {
+            if wanted.is_some_and(|id| id != room.space.as_str())
+                || room.owner != roster.person(owner)?.admission
+            {
+                continue;
+            }
+            let mut people = vec![owner];
+            let mut audience = vec![digest(&[
+                b"owner",
+                owner.as_bytes(),
+                &room.owner,
+                room.space.as_str().as_bytes(),
+            ])];
+            for grant in room.grants {
+                let Some(&(person, _)) = members
+                    .iter()
+                    .find(|(id, _)| *id.as_bytes() == grant.person)
+                else {
+                    continue;
+                };
+                if person != owner && roster.person(person)?.admission == grant.admission {
+                    people.push(person);
+                    audience.push(digest(&[
+                        b"person",
+                        person.as_bytes(),
+                        &grant.admission,
+                        &grant.nonce,
+                    ]));
+                }
+            }
+            if people.len() < 2 || !people.contains(&me) {
+                continue;
+            }
+            let Some(name) = local_name(&self.main, &room.local) else {
+                continue;
+            };
+            channels.push(Channel {
+                link: None,
+                local: Some(room.local),
+                name,
+                people,
+                audience,
+                space: room.space,
+            });
+        }
+        Ok(channels)
+    }
 }

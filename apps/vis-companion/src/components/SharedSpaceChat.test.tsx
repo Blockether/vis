@@ -83,7 +83,7 @@ it('takes a stored file from a failed turn, reconfirms the changed audience, the
         return { ...file, space: 'team', ticket: `ticket-${reviews - 1}`, audience: reviews === 2 ? ['Bob', 'Alice'] : ['Bob', 'Eve'] };
       case 'send': return reviews === 2 ? reply(403, { message: 'private refusal detail' }) : { id: sender.id };
       case 'history': return (body as { after?: number }).after === 1
-        ? { messages: [{ ...sender, file }], more: false } : { messages: [older], more: true };
+        ? chatPage([{ ...sender, file }]) : chatPage([older], true);
       default: throw new Error('Unexpected request');
     }
   });
@@ -128,7 +128,7 @@ it('retries an uncertain send with the same ticket after a gateway restart', asy
       case 'send':
         receipt = { id: sender.id };
         throw new TypeError('Network interrupted');
-      case 'history': return { messages: [{ ...sender, file }], more: false };
+      case 'history': return chatPage([{ ...sender, file }]);
       default: throw new Error('Unexpected request');
     }
   });
@@ -147,7 +147,7 @@ it('retries an uncertain send with the same ticket after a gateway restart', asy
     identityChat: ({ headers, params, body }) => {
       if (headers.get('authorization') !== login) return reply(403);
       if (params.action === 'send' && (body as { ticket?: string }).ticket === 'reviewed-ticket') return receipt;
-      if (params.action === 'history') return { messages: [{ ...sender, file }], more: false };
+      if (params.action === 'history') return chatPage([{ ...sender, file }]);
       throw new Error('Unexpected request');
     },
   });
@@ -176,7 +176,7 @@ it('resumes the same ticket after closing in flight and reloading, without sendi
         first = false;
         attempted = init.signal ?? undefined;
         return new Promise(() => {});
-      case 'history': return { messages: [{ ...sender, file }], more: false };
+      case 'history': return chatPage([{ ...sender, file }]);
       default: throw new Error('Unexpected request');
     }
   });
@@ -274,7 +274,7 @@ it('opens existing chat as a read-only recipient, safely renders bytes, and refr
   const server = gateway(({ params }) => {
     switch (params.action) {
       case 'list': return { spaces: [reader] };
-      case 'history': return { messages: [{ ...sender, mine: false, file: withdrawn ? undefined : file }], more: false };
+      case 'history': return chatPage([{ ...sender, mine: false, file: withdrawn ? undefined : file }]);
       case 'open': return withdrawn ? reply(403) : { data: btoa('<b>hi</b') };
       default: throw new Error('Unexpected request');
     }
@@ -289,6 +289,7 @@ it('opens existing chat as a read-only recipient, safely renders bytes, and refr
   fireEvent.click(await screen.findByRole('button', { name: 'Read only' }));
   fireEvent.click(await screen.findByRole('button', { name: 'Preview memo.txt' }));
   expect(await screen.findByText('<b>hi</b')).toBeVisible();
+  expect(screen.queryByRole('textbox', { name: 'Message' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Withdraw…' })).toBeNull();
   withdrawn = true;
   click('Download memo.txt');
@@ -310,7 +311,7 @@ it('confirms withdrawal, keeps the trace, and discards a late open response', as
   const server = gateway(({ params, init }) => {
     switch (params.action) {
       case 'list': return { spaces: [scope] };
-      case 'history': return { messages: [withdrawn ? deleted : { ...sender, file }], more: false };
+      case 'history': return chatPage([withdrawn ? deleted : { ...sender, file }]);
       case 'open':
         opened = init.signal;
         return new Promise(resolve => { finish = resolve; });
@@ -334,6 +335,128 @@ it('confirms withdrawal, keeps the trace, and discards a late open response', as
   expect(download).not.toHaveBeenCalled();
   expect(server.to('identityChat').slice(-2).map(({ params, body }) => [params.action, body]))
     .toEqual([['withdraw', { space: 'team', id: 2 }], ['history', { space: 'team' }]]);
+});
+
+it('shows a direct Space invitation in open chat and file pickers when Bob returns', async () => {
+  let shared = false;
+  gateway(({ params }) => {
+    if (params.action === 'list') return { spaces: shared ? [scope] : [] };
+    throw new Error('Unexpected request');
+  });
+  render(<SharedSpaceChatButton />);
+  click('Shared Space chat');
+  await screen.findByText('No Shared Spaces.');
+  await openShare();
+  await screen.findByText('No Shared Spaces where you can share a file.');
+  shared = true;
+  fireEvent(window, new Event('focus'));
+  expect(await screen.findByRole('button', { name: 'Team room' })).toBeVisible();
+  expect(await screen.findByRole('button', { name: 'Review for Team room' })).toBeVisible();
+  shared = false;
+  fireEvent(window, new Event('online'));
+  expect(await screen.findByText('No Shared Spaces.')).toBeVisible();
+  expect(await screen.findByText('No Shared Spaces where you can share a file.')).toBeVisible();
+});
+
+const people = [
+  { id: 'alice', name: 'Alice', mine: false },
+  { id: 'bob', name: 'Bob', mine: true },
+];
+
+const chatPage = (messages: object[], more = false) => ({ messages, more, people, audience: 'reviewed' });
+
+async function openTeamChat() {
+  render(<SharedSpaceChatButton />);
+  click('Shared Space chat');
+  fireEvent.click(await screen.findByRole('button', { name: 'Team room' }));
+  return screen.findByRole('textbox', { name: 'Message' });
+}
+
+it('writes plain text with selected participants and reuses the request on an unknown outcome', async () => {
+  let writes = 0;
+  const server = gateway(({ params }) => {
+    switch (params.action) {
+      case 'list': return { spaces: [scope] };
+      case 'history': return { people, audience: 'reviewed', more: false, messages: writes > 1
+        ? [{ ...sender, text: '<b>Hi</b>\nBye', mentions: ['Alice (at send time)'] }] : [] };
+      case 'write': return ++writes === 1 ? reply(502, {}) : { id: sender.id };
+      default: throw new Error('Unexpected request');
+    }
+  });
+  const input = await openTeamChat();
+  fireEvent.change(input, { target: { value: '<b>Hi</b>\nBye' } });
+  click('Add @mentions');
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Alice' }));
+  click('Send message');
+  expect(await screen.findByRole('alert')).toHaveTextContent('delivery is unknown');
+  expect(input).toBeDisabled();
+  click('Retry message');
+  expect(await screen.findByText(/<b>Hi<\/b>/, { selector: 'p' })).toHaveTextContent('Bye');
+  expect(screen.getByText('@Alice (at send time)')).toBeVisible();
+  expect(screen.getByText('Bob')).toBeVisible();
+  expect(screen.getByText('You')).toBeVisible();
+  expect(screen.queryByText('File withdrawn')).toBeNull();
+  const [first, retry] = server.to('identityChat').filter(call => call.params.action === 'write');
+  expect(first?.body).toEqual({ space: 'team', text: '<b>Hi</b>\nBye', mentions: ['alice'],
+    audience: 'reviewed', request: expect.stringMatching(/^[\da-f-]{36}$/) });
+  expect(retry?.body).toEqual(first?.body);
+  expect(input).toHaveValue('');
+});
+
+it('blocks a draft on audience change until the new audience is reviewed, then allows no mentions', async () => {
+  let changed = false;
+  const server = gateway(({ params }) => {
+    switch (params.action) {
+      case 'list': return { spaces: [scope] };
+      case 'history': return { people: changed ? [people[1], { id: 'eve', name: 'Eve', mine: false }] : people,
+        audience: changed ? 'changed' : 'reviewed', more: false, messages: [] };
+      case 'write': return { id: 2 };
+      default: throw new Error('Unexpected request');
+    }
+  });
+  const input = await openTeamChat();
+  fireEvent.change(input, { target: { value: 'Hello' } });
+  click('Add @mentions');
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Alice' }));
+  changed = true;
+  fireEvent(window, new Event('online'));
+  expect(await screen.findByRole('alert')).toHaveTextContent('The audience changed');
+  expect(button('Send message')).toBeDisabled();
+  expect(server.to('identityChat').some(call => call.params.action === 'write')).toBe(false);
+  click('Use this audience');
+  expect(screen.queryByRole('checkbox', { name: 'Alice' })).toBeNull();
+  expect(screen.getByRole('checkbox', { name: 'Eve' })).not.toBeChecked();
+  click('Send message');
+  await act(async () => {});
+  expect(server.to('identityChat').find(call => call.params.action === 'write')?.body)
+    .toMatchObject({ space: 'team', text: 'Hello', mentions: [], audience: 'changed' });
+});
+
+it('limits messages to 4096 characters and keeps a refused draft for explicit review', async () => {
+  let audience = 'reviewed';
+  const server = gateway(({ params }) => {
+    switch (params.action) {
+      case 'list': return { spaces: [scope] };
+      case 'history': return { ...chatPage([]), audience };
+      case 'write':
+        audience = 'changed';
+        return reply(409, {});
+      default: throw new Error('Unexpected request');
+    }
+  });
+  const input = await openTeamChat();
+  const longText = 'x'.repeat(4096);
+  fireEvent.change(input, { target: { value: `${longText}x` } });
+  expect(screen.getByRole('alert')).toHaveTextContent('characters');
+  expect(button('Send message')).toBeDisabled();
+  fireEvent.change(input, { target: { value: longText } });
+  click('Send message');
+  await vi.waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('The audience changed'));
+  expect(input).toHaveValue(longText);
+  expect(button('Send message')).toBeDisabled();
+  expect(screen.queryByRole('button', { name: 'Retry message' })).toBeNull();
+  expect(server.to('identityChat').filter(call => call.params.action === 'write').map(call => call.body))
+    .toEqual([expect.objectContaining({ text: longText, audience: 'reviewed' })]);
 });
 
 it('never sends a chat request without a signed-in identity', async () => {

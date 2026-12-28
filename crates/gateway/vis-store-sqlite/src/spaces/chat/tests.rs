@@ -49,6 +49,8 @@ fn chat_survives_restart_with_exact_file_and_original_audience() {
                 media_type: original.file.media_type.clone(),
                 size: 3,
             }),
+            text: None,
+            mentions: vec![],
         }]
     );
     assert_eq!(store.chat_open(&space, &READER, id).unwrap(), original.file);
@@ -102,7 +104,9 @@ fn withdrawal_removes_file_and_replay_cannot_restore_it() {
                 sender: "Bob".into(),
                 mine,
                 sent_at: 123,
-                file: None
+                file: None,
+                text: None,
+                mentions: vec![],
             }]
         );
     }
@@ -255,4 +259,118 @@ fn failed_audience_insert_rolls_back_whole_post() {
     post.audience.pop();
     let id = store.chat_post(&space, &post).unwrap();
     assert_eq!(store.chat_open(&space, &READER, id).unwrap(), post.file);
+}
+
+fn text_post() -> TextPost {
+    TextPost {
+        key: [1; 32],
+        author: AUTHOR,
+        sender: "Bob".into(),
+        audience: vec![AUTHOR, READER],
+        sent_at: 4,
+        text: "Hi @Alice!\nSee the file above.".into(),
+        mentions: vec!["Alice".into(), "Zoë, Jr.".into()],
+    }
+}
+
+#[test]
+fn text_and_file_share_order_receipts_and_audience_rules() {
+    let dir = Directory::new();
+    let mut store = Spaces::open(&dir.0, "home").unwrap();
+    let space = store.create().unwrap();
+    let other = store.create().unwrap();
+    let file_id = store.chat_post(&space, &post(0, 123)).unwrap();
+    let text = text_post();
+    let mut retry = text.clone();
+    retry.audience = vec![READER];
+    assert!(store.chat_write(&space, &retry).is_err());
+    retry.audience = vec![AUTHOR, READER, READER];
+    assert!(store.chat_write(&space, &retry).is_err());
+    let id = store.chat_write(&space, &text).unwrap();
+    assert_eq!(id, file_id + 1);
+    assert_eq!(store.chat_post(&space, &post(1, 200)).unwrap(), id);
+    let tail_id = store.chat_post(&space, &post(2, 0)).unwrap();
+    assert_eq!(tail_id, id + 1);
+    store.chat_withdraw(&space, &AUTHOR, file_id).unwrap();
+    drop(store);
+
+    let mut store = Spaces::open(&dir.0, "home").unwrap();
+    retry.text.clear();
+    retry.mentions.clear();
+    retry.sender = "Changed".into();
+    retry.audience = vec![AUTHOR, OUTSIDER];
+    assert_eq!(store.chat_write(&space, &retry).unwrap(), id);
+    assert_eq!(
+        store.chat_receipt(&space, &AUTHOR, &text.key).unwrap(),
+        Some(id)
+    );
+    assert_eq!(
+        store.chat_receipt(&space, &READER, &text.key).unwrap(),
+        None
+    );
+    assert!(store.chat_open(&space, &READER, id).is_err());
+    assert!(store.chat_withdraw(&space, &AUTHOR, id).is_err());
+    let rows = store.chat_history(&space, &READER, 0).unwrap();
+    assert_eq!(
+        rows.iter().map(|message| message.id).collect::<Vec<_>>(),
+        [file_id, id, tail_id]
+    );
+    assert!(rows[0].file.is_none());
+    assert!(rows[0].text.is_none());
+    assert!(rows[0].mentions.is_empty());
+    assert_eq!(
+        rows[1],
+        Message {
+            id,
+            sender: text.sender.clone(),
+            mine: false,
+            sent_at: text.sent_at,
+            file: None,
+            text: Some(text.text.clone()),
+            mentions: text.mentions.clone(),
+        }
+    );
+    assert!(store.chat_history(&space, &AUTHOR, file_id).unwrap()[0].mine);
+    for stamp in [OUTSIDER, READMITTED] {
+        assert!(store.chat_history(&space, &stamp, 0).unwrap().is_empty());
+    }
+    assert!(store.chat_history(&other, &READER, 0).unwrap().is_empty());
+    assert!(store.chat_write(&other, &text).is_err());
+    let mut other_gateway = Spaces::open(&dir.0, "other").unwrap();
+    assert!(
+        other_gateway
+            .chat_history(&space, &READER, 0)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(other_gateway.chat_write(&space, &text).is_err());
+}
+
+#[test]
+fn old_file_only_schema_accepts_text_after_reopen() {
+    let dir = Directory::new();
+    let mut store = Spaces::open(&dir.0, "home").unwrap();
+    let space = store.create().unwrap();
+    let file = post(0, 123);
+    let file_id = store.chat_post(&space, &file).unwrap();
+    // The original schema has only the message and audience tables.
+    store
+        .db
+        .execute_batch("DROP TABLE IF EXISTS space_chat_text")
+        .unwrap();
+    drop(store);
+
+    let mut store = Spaces::open(&dir.0, "home").unwrap();
+    assert_eq!(
+        store.chat_open(&space, &READER, file_id).unwrap(),
+        file.file
+    );
+    let mut text = text_post();
+    text.mentions.clear();
+    let text_id = store.chat_write(&space, &text).unwrap();
+    assert_eq!(text_id, file_id + 1);
+    let rows = store.chat_history(&space, &READER, 0).unwrap();
+    assert!(rows[0].text.is_none());
+    assert_eq!(rows[1].text.as_deref(), Some(text.text.as_str()));
+    assert!(rows[1].mentions.is_empty());
 }
