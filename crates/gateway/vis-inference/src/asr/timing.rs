@@ -25,7 +25,7 @@ pub(super) fn from_tokens(
     let duration = seconds(samples, RATE);
     let time = |index: usize| {
         let token = tokens.get(index).ok_or(Error::Decode)?;
-        Ok(token.time_ms as f64 / 1000.)
+        Ok(std::time::Duration::from_millis(token.time_ms).as_secs_f64())
     };
     let mut words = Vec::new();
     let mut i = 0;

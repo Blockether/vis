@@ -274,12 +274,12 @@ impl Transcriber {
             .feed(&samples)
             .map_err(|e| e.to_string())?
             .to_owned();
-        preview.next += pcm.len();
+        preview.next = preview.next.saturating_add(pcm.len());
         while preview.checkpoints.len() > 1
             && preview
                 .checkpoints
                 .front()
-                .is_some_and(|(offset, _)| offset + CHECKPOINT_SAMPLES < preview.next)
+                .is_some_and(|(offset, _)| offset.saturating_add(CHECKPOINT_SAMPLES) < preview.next)
         {
             preview.checkpoints.pop_front();
         }

@@ -235,13 +235,6 @@ impl Worker {
     }
 }
 
-fn u16le(bytes: &[u8]) -> u16 {
-    bytes.first_chunk().map_or(0, |b| u16::from_le_bytes(*b))
-}
-fn u32le(bytes: &[u8]) -> u32 {
-    bytes.first_chunk().map_or(0, |b| u32::from_le_bytes(*b))
-}
-
 fn recording_samples(bytes: &[u8]) -> Result<Vec<f32>, String> {
     if bytes.starts_with(b"RIFF") {
         let (rate, pcm) = mono(bytes).ok_or("The WAV must contain 16-bit PCM samples")?;
@@ -325,43 +318,32 @@ pub(crate) fn mono(bytes: &[u8]) -> Option<(u32, Vec<f32>)> {
                 .iter()
                 .map(|sample| i32::from(i16::from_le_bytes(*sample)))
                 .sum();
-            (sum / i32::from(channels)) as f32 / 32768.0
+            let mean = sum.checked_div(i32::from(channels));
+            f32::from(mean.and_then(|n| i16::try_from(n).ok()).unwrap_or(0)) / 32768.0
         })
         .collect();
     Some((rate, pcm))
 }
 
 pub(crate) fn pcm_wave(bytes: &[u8]) -> Option<(u32, u16, &[u8])> {
-    if bytes.len() < 44
-        || &bytes[..4] != b"RIFF"
-        || &bytes[8..12] != b"WAVE"
-        || usize::try_from(u32le(&bytes[4..])).ok() != bytes.len().checked_sub(8)
-    {
+    let (head, mut rest) = bytes.split_first_chunk::<12>()?;
+    let [b'R', b'I', b'F', b'F', a, b, c, d, b'W', b'A', b'V', b'E'] = *head else {
+        return None;
+    };
+    let size = usize::try_from(u32::from_le_bytes([a, b, c, d])).ok();
+    if bytes.len() < 44 || size != bytes.len().checked_sub(8) {
         return None;
     }
-    let mut rest = &bytes[12..];
     let mut block = None;
-    while rest.len() >= 8 {
-        let size = usize::try_from(u32le(&rest[4..])).ok()?;
-        let padded = size.checked_add(size % 2).and_then(|n| n.checked_add(8))?;
-        if padded > rest.len() {
-            return None;
-        }
-        let data = &rest[8..8 + size];
-        match &rest[..4] {
-            b"fmt " if data.len() >= 16 => {
-                let channels = u16le(&data[2..]);
-                let rate = u32le(&data[4..]);
-                if u16le(data) != 1
-                    || !matches!(channels, 1 | 2)
-                    || !(8000..=192000).contains(&rate)
-                    || u16le(&data[14..]) != 16
-                    || u16le(&data[12..]) != channels * 2
-                    || u32le(&data[8..]) != rate * u32::from(channels) * 2
-                {
-                    return None;
+    while let Some((&[k0, k1, k2, k3, s0, s1, s2, s3], body)) = rest.split_first_chunk::<8>() {
+        let size = usize::try_from(u32::from_le_bytes([s0, s1, s2, s3])).ok()?;
+        let data = body.get(..size)?;
+        rest = body.get(size.checked_add(size % 2)?..)?;
+        match &[k0, k1, k2, k3] {
+            b"fmt " => {
+                if let Some(format) = data.first_chunk() {
+                    block = Some(pcm_format(format)?);
                 }
-                block = Some((rate, channels));
             }
             b"data" => {
                 let (rate, channels) = block?;
@@ -370,9 +352,40 @@ pub(crate) fn pcm_wave(bytes: &[u8]) -> Option<(u32, u16, &[u8])> {
             }
             _ => {}
         }
-        rest = &rest[padded..];
     }
     None
+}
+
+/// The rate and the channels of 16-bit PCM. Other formats give `None`.
+fn pcm_format(format: &[u8; 16]) -> Option<(u32, u16)> {
+    let &[
+        t0,
+        t1,
+        c0,
+        c1,
+        r0,
+        r1,
+        r2,
+        r3,
+        b0,
+        b1,
+        b2,
+        b3,
+        a0,
+        a1,
+        w0,
+        w1,
+    ] = format;
+    let channels = u16::from_le_bytes([c0, c1]);
+    let rate = u32::from_le_bytes([r0, r1, r2, r3]);
+    let frame = channels.checked_mul(2)?;
+    let known = u16::from_le_bytes([t0, t1]) == 1
+        && matches!(channels, 1 | 2)
+        && (8000..=192000).contains(&rate)
+        && u16::from_le_bytes([w0, w1]) == 16
+        && u16::from_le_bytes([a0, a1]) == frame
+        && Some(u32::from_le_bytes([b0, b1, b2, b3])) == rate.checked_mul(u32::from(frame));
+    known.then_some((rate, channels))
 }
 
 pub(crate) fn wav(rate: u32, samples: &[f32]) -> Result<Audio, String> {
@@ -394,7 +407,7 @@ pub(crate) fn wav_with(
         .ok_or("The audio sample rate is too large")?;
     let mut wav = Vec::with_capacity(bytes as usize + 44);
     wav.extend_from_slice(b"RIFF");
-    wav.extend_from_slice(&(bytes + 36).to_le_bytes());
+    wav.extend_from_slice(&bytes.saturating_add(36).to_le_bytes());
     wav.extend_from_slice(b"WAVEfmt ");
     wav.extend_from_slice(&16u32.to_le_bytes());
     wav.extend_from_slice(&1u16.to_le_bytes());

@@ -89,7 +89,11 @@ struct Timed {
 }
 
 fn ms(seconds: f64) -> u64 {
-    (seconds * 1000.0).round() as u64
+    // Half a millisecond more, because the whole part is taken.
+    std::time::Duration::try_from_secs_f64(seconds + 0.0005)
+        .ok()
+        .and_then(|time| u64::try_from(time.as_millis()).ok())
+        .unwrap_or(0)
 }
 
 impl Transcript {

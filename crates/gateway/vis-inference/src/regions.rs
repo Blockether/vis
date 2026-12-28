@@ -33,7 +33,7 @@ impl Regions {
         // Quiet files need one gain across all blocks. The decoder always sees the original audio.
         let mut peak = 0.0_f32;
         for start in (0..len).step_by(BLOCK) {
-            let block = pcm.read(start..(start + BLOCK).min(len))?;
+            let block = pcm.read(start..start.saturating_add(BLOCK).min(len))?;
             peak = block.iter().fold(peak, |v, x| v.max(x.abs()));
             if peak >= 0.1 {
                 break;
@@ -44,7 +44,7 @@ impl Regions {
         let mut scores = Vec::new();
         let mut offset = 0;
         for start in (0..len).step_by(BLOCK) {
-            let end = (start + BLOCK).min(len);
+            let end = start.saturating_add(BLOCK).min(len);
             let block = pcm.read(start..end)?;
             if peak > 0. && peak < 0.1 {
                 let raised = block.iter().map(|x| (x / peak) * 0.1).collect::<Vec<_>>();
@@ -55,10 +55,11 @@ impl Regions {
             regions.append_votes(&scores, offset, !file);
             // A vote spans five frames. Carry the last four across reads.
             let consumed = scores.len().saturating_sub(4);
-            offset += consumed * VAD_HOP;
+            offset = consumed.saturating_mul(VAD_HOP).saturating_add(offset);
             scores.drain(..consumed);
             if file {
-                progress((end as u64 * 20 / len as u64) as u32);
+                let percent = end.saturating_mul(20).checked_div(len);
+                progress(percent.and_then(|n| u32::try_from(n).ok()).unwrap_or(20));
             }
         }
         Ok(regions)
@@ -80,7 +81,7 @@ impl Regions {
             }
             if speech {
                 self.voiced = self.voiced.saturating_add(VAD_HOP);
-                let start = offset + i * VAD_HOP;
+                let start = i.saturating_mul(VAD_HOP).saturating_add(offset);
                 extend(
                     &mut self.spans,
                     start..start.saturating_add(4 * VAD_HOP + VAD_WINDOW),

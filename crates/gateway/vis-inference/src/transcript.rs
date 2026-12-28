@@ -58,6 +58,28 @@ pub(crate) fn text(words: &[TimedWord]) -> String {
         .to_owned()
 }
 
+fn ends_sentence(word: &TimedWord) -> bool {
+    word.text
+        .trim_end_matches(['\'', '"', '”', '’', ')'])
+        .ends_with(['.', '!', '?', '…'])
+}
+
+/// The first line of the words, and the words after it. A line ends at a sentence, at a pause, or when it is long.
+fn split_line(words: &[TimedWord]) -> Option<(&[TimedWord], &[TimedWord])> {
+    let first = words.first()?;
+    let end = words
+        .array_windows()
+        .zip(1..)
+        .find(|([word, next], size)| {
+            ends_sentence(word)
+                || next.start_seconds - word.end_seconds > 0.8
+                || *size >= 24
+                || word.end_seconds - first.start_seconds > 12.0
+        })
+        .map_or(words.len(), |(_, size)| size);
+    words.split_at_checked(end)
+}
+
 impl AsrResult {
     pub fn text_only(text: String) -> Self {
         Self {
@@ -78,41 +100,18 @@ impl AsrResult {
 
     /// Group words on the original recording clock, in seconds.
     pub fn segments(&self) -> Vec<TranscriptSegment> {
-        let words = &self.words;
         let mut out = Vec::new();
-        let mut start = 0;
-        let mut push = |line: &[TimedWord]| {
+        let mut rest = self.words.as_slice();
+        while let Some((line, next)) = split_line(rest) {
             out.push(TranscriptSegment {
                 text: text(line),
-                start_seconds: line[0].start_seconds,
+                start_seconds: line.first().map_or(0.0, |word| word.start_seconds),
                 end_seconds: line
                     .iter()
                     .map(|w| w.end_seconds)
                     .fold(f64::NEG_INFINITY, f64::max),
             });
-        };
-        for (i, word) in words.iter().enumerate() {
-            if i > start {
-                let end = words[i - 1].end_seconds;
-                if word.start_seconds - end > 0.8
-                    || i - start >= 24
-                    || end - words[start].start_seconds > 12.0
-                {
-                    push(&words[start..i]);
-                    start = i;
-                }
-            }
-            if word
-                .text
-                .trim_end_matches(['\'', '"', '”', '’', ')'])
-                .ends_with(['.', '!', '?', '…'])
-            {
-                push(&words[start..=i]);
-                start = i + 1;
-            }
-        }
-        if start < words.len() {
-            push(&words[start..]);
+            rest = next;
         }
         out
     }

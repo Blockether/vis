@@ -313,9 +313,9 @@ fn before_short_tail(pcm: &[f32]) -> Option<&[f32]> {
     if !(2300 * MS..=6000 * MS).contains(&pcm.len()) {
         return None;
     }
-    let frame = 20 * MS;
+    let frame = 20 * MS; // 320 samples
     let energy = |part: &[f32]| part.iter().map(|x| x * x).sum::<f32>();
-    let quiet = energy(pcm) * 0.01 * frame as f32 / pcm.len() as f32;
+    let quiet = energy(pcm) * 0.01 / (pcm.len() as f32 / 320.);
     let mut run = 0_u32;
     for (i, part) in pcm.chunks_exact(frame).enumerate() {
         run = if energy(part) <= quiet {
