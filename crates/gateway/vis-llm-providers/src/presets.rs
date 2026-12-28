@@ -176,13 +176,9 @@ pub fn effective_base<'a>(
     }
 }
 
-mod registry_order;
-
-/// The preset IDs in gateway registry order.
-pub fn registered_ids() -> Vec<&'static str> {
-    let mut ids = PRESETS.iter().map(|p| p.id).collect::<Vec<_>>();
-    ids.sort_unstable_by_key(|id| registry_order::keyword_key(id));
-    ids
+/// The preset IDs in the order of the list.
+pub fn registered_ids() -> impl Iterator<Item = &'static str> {
+    PRESETS.iter().map(|preset| preset.id)
 }
 
 /// The providers that a person can add.

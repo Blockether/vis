@@ -1313,7 +1313,7 @@ async fn a_console_refresh_on_one_plan_keeps_the_other_plan_signed_in() {
 }
 
 #[tokio::test]
-async fn provider_metadata_keeps_the_registry_and_picker_orders_separate() {
+async fn the_catalog_and_the_picker_list_the_providers_in_one_order() {
     let home = tempfile::tempdir().unwrap();
     let hub = native_providers(
         ProviderConfig {
@@ -1327,11 +1327,10 @@ async fn provider_metadata_keeps_the_registry_and_picker_orders_separate() {
     let catalog = get(ProviderOp::Catalog, fleet()).await.unwrap();
     assert_schema("gateway", "models_catalog", &catalog);
     let providers = catalog["providers"].as_array().unwrap();
-    assert_eq!(providers.len(), PRESETS.len());
-    assert_eq!(providers[0], json!({"id":"openai-codex","doc":null}));
-    assert_eq!(providers[1]["id"], "minimax-coding-plan");
-    assert_eq!(providers[2]["id"], "opencode-go");
-    assert_eq!(providers[3]["id"], "alibaba-coding-plan");
+    let rows = PRESETS
+        .iter()
+        .map(|preset| json!({"id":preset.id,"doc":null}));
+    assert_eq!(*providers, rows.collect::<Vec<_>>());
     assert_eq!(catalog["models"], json!([]));
 
     let presets = get(ProviderOp::Presets, fleet()).await.unwrap();

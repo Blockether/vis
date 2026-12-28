@@ -602,7 +602,6 @@ impl Routes {
     fn catalog(&self) -> Value {
         // Built-in provider registrations have no :provider/doc.
         let all: Vec<_> = presets::registered_ids()
-            .into_iter()
             .map(|id| json!({"id":id,"doc":null}))
             .collect();
         let primary = self.primary();

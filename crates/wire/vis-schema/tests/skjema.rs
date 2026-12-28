@@ -29,7 +29,6 @@ fn exact_skjema_error_data() {
 
 #[test]
 fn error_order_and_number_wording() {
-    // Use JSON input order, not the order of the reference's hash trie.
     let schema = serde_json::json!({"patternProperties": {
         "a*": {"type": "integer"}, "aaa*": {"maximum": 20}
     }});
@@ -38,19 +37,19 @@ fn error_order_and_number_wording() {
     assert_eq!(
         found[0],
         [
-            "/aaaa",
-            "/patternProperties/aaa*/maximum",
-            "maximum",
-            "31 is greater than the maximum 20"
+            "/aaa",
+            "/patternProperties/a*/type",
+            "type",
+            "expected integer, got string"
         ]
     );
     assert_eq!(
         found[1],
         [
-            "/aaa",
-            "/patternProperties/a*/type",
-            "type",
-            "expected integer, got string"
+            "/aaaa",
+            "/patternProperties/aaa*/maximum",
+            "maximum",
+            "31 is greater than the maximum 20"
         ]
     );
 

@@ -219,7 +219,6 @@ impl Outbound {
                     fields.shift_remove("patch");
                     fields.insert("is_elided".into(), json!(true));
                     fields.insert("last_seq".into(), json!(seq));
-                    crate::event::hash_map_order(fields);
                 }
             }
             Kind::BlockUpdated => {
@@ -287,7 +286,6 @@ fn keep_changed(event: &mut Value, previous: &Rows) {
     rows.retain(|row| previous.get(&*row_id(row)) != Some(row));
     if let Some(fields) = event.as_object_mut() {
         fields.insert("row_ids".into(), json!(ids));
-        crate::event::hash_map_order(fields);
     }
 }
 

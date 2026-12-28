@@ -106,7 +106,6 @@ fn fields(payload: &impl Serialize) -> Fields {
 pub(crate) fn frame(kind: Kind, payload: &impl Serialize) -> Value {
     let mut frame = fields(payload);
     frame.insert("type".into(), json!(kind));
-    hash_map_order(&mut frame);
     Value::Object(frame)
 }
 
@@ -121,7 +120,6 @@ pub(crate) fn fleet_frame(sid: Option<&str>, seq: u64, ts: u64, payload: &Payloa
     frame.insert("seq".into(), json!(seq));
     frame.insert("ts".into(), json!(ts));
     frame.insert("scope".into(), json!("fleet"));
-    hash_map_order(&mut frame);
     Value::Object(frame)
 }
 
@@ -134,7 +132,6 @@ impl Event {
         wire.insert("ts".into(), json!(ts));
         wire.insert("session_id".into(), json!(sid));
         wire.insert("type".into(), json!(kind));
-        hash_map_order(&mut wire);
         Self {
             wire: Value::Object(wire),
             envelope: Envelope {
@@ -231,41 +228,6 @@ pub(crate) fn ready_frame(sid: &str, ready: &SubscriptionReady) -> Value {
     let mut ready = frame(Kind::SubscriptionReady, ready);
     if let Some(fields) = ready.as_object_mut() {
         fields.insert("session_id".into(), json!(sid));
-        hash_map_order(fields);
     }
     ready
-}
-
-// A stored string map becomes a hash trie after eight entries. Its sequence
-// walks five-bit hash groups from the least significant group first. Equal
-// hashes keep admission order. Frames keep this wire order.
-pub(crate) fn hash_map_order(fields: &mut Fields) {
-    if fields.len() <= 8 {
-        return;
-    }
-    let mut entries: Vec<_> = std::mem::take(fields).into_iter().collect();
-    entries.sort_by_cached_key(|(name, _)| {
-        let hash = name
-            .encode_utf16()
-            .fold(0u32, |h, c| h.wrapping_mul(31).wrapping_add(c.into()));
-        let mut h = if hash == 0 {
-            0
-        } else {
-            let k = hash
-                .wrapping_mul(0xcc9e2d51)
-                .rotate_left(15)
-                .wrapping_mul(0x1b873593);
-            let mut h = k.rotate_left(13).wrapping_mul(5).wrapping_add(0xe6546b64) ^ 4;
-            h = (h ^ (h >> 16)).wrapping_mul(0x85ebca6b);
-            h = (h ^ (h >> 13)).wrapping_mul(0xc2b2ae35);
-            h ^ (h >> 16)
-        };
-        let mut order = 0u64;
-        for _ in 0..7 {
-            order = (order << 5) | u64::from(h & 31);
-            h >>= 5;
-        }
-        order
-    });
-    fields.extend(entries);
 }

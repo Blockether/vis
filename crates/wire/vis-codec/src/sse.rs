@@ -157,21 +157,6 @@ fn session_frame(event: &Value) -> Result<Vec<u8>, Error> {
 
 fn repair_marker(event: &Value) -> Value {
     const ROUTING: [&str; 5] = ["session_id", "turn_id", "step_id", "view_id", "scope"];
-    // The stored map switches to hash order above eight keys. There
-    // are no hash collisions among these fixed field names.
-    const HASH_ORDER: [&str; 11] = [
-        "seq",
-        "ts",
-        "schema",
-        "event_type",
-        "view_id",
-        "scope",
-        "type",
-        "reason",
-        "session_id",
-        "turn_id",
-        "step_id",
-    ];
     let mut marker: Map<_, _> = ROUTING
         .into_iter()
         .filter_map(|key| event.get(key).map(|v| (key.into(), v.clone())))
@@ -200,12 +185,6 @@ fn repair_marker(event: &Value) -> Value {
         event.get("type").cloned().unwrap_or_default(),
     );
     marker.insert("reason".into(), Value::from("frame_size"));
-    if marker.len() > 8 {
-        marker = HASH_ORDER
-            .into_iter()
-            .filter_map(|key| marker.shift_remove(key).map(|v| (key.into(), v)))
-            .collect();
-    }
     Value::Object(marker)
 }
 

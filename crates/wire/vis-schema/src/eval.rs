@@ -368,7 +368,7 @@ impl<'a> Eval<'a, '_> {
         let props = schema.get("properties").and_then(Value::as_object);
         let additional = schema.get("additionalProperties");
         let patterns = members(schema, "patternProperties").collect::<Vec<_>>();
-        for (i, (key, value)) in ordered(obj).enumerate() {
+        for (i, (key, value)) in obj.iter().enumerate() {
             let mut covered = false;
             if let Some(s) = props.and_then(|m| m.get(key)) {
                 covered = true;
@@ -416,7 +416,7 @@ impl<'a> Eval<'a, '_> {
         if policy.draft >= 6
             && let Some(s) = schema.get("propertyNames")
         {
-            for (key, _) in ordered(obj) {
+            for key in obj.keys() {
                 out.child(self.at(
                     At::new("propertyNames").member(key),
                     s,
@@ -519,7 +519,7 @@ impl<'a> Eval<'a, '_> {
         policy: Policy,
     ) -> Result<(), Problem> {
         if let (Some(s), Some(obj)) = (schema.get("unevaluatedProperties"), input.as_object()) {
-            for (i, (key, value)) in ordered(obj).enumerate() {
+            for (i, (key, value)) in obj.iter().enumerate() {
                 if out.seen.insert(i) {
                     out.child(self.at(
                         At::new("unevaluatedProperties").member(key),
@@ -763,45 +763,7 @@ fn kind(v: &Value) -> &'static str {
 }
 
 fn members<'a>(s: &'a Value, key: &str) -> impl Iterator<Item = (&'a String, &'a Value)> {
-    s.get(key)
-        .and_then(Value::as_object)
-        .into_iter()
-        .flat_map(ordered)
-}
-
-// The schema reader keeps objects in a hash trie and walks its entries
-// in trie order. Reproduce that order before applying the ten-error limit.
-fn ordered(obj: &Map<String, Value>) -> impl Iterator<Item = (&String, &Value)> {
-    let mut entries: Vec<_> = obj
-        .iter()
-        .enumerate()
-        .map(|(i, (key, value))| ((key_rank(key), i), (key, value)))
-        .collect();
-    entries.sort_unstable_by_key(|e| e.0);
-    entries.into_iter().map(|(_, entry)| entry)
-}
-
-fn key_rank(key: &str) -> u32 {
-    let u = key
-        .encode_utf16()
-        .fold(0_u32, |h, c| h.wrapping_mul(31).wrapping_add(u32::from(c)));
-    if u == 0 {
-        return 0;
-    }
-    let k = u
-        .wrapping_mul(0xcc9e2d51)
-        .rotate_left(15)
-        .wrapping_mul(0x1b873593);
-    let h = k.rotate_left(13).wrapping_mul(5).wrapping_add(0xe6546b64) ^ 4;
-    let h = (h ^ (h >> 16)).wrapping_mul(0x85ebca6b);
-    let h = (h ^ (h >> 13)).wrapping_mul(0xc2b2ae35);
-    let mut h = h ^ (h >> 16);
-    let mut rank = 0;
-    for _ in 0..6 {
-        rank = (rank << 5) | (h & 31);
-        h >>= 5;
-    }
-    (rank << 2) | h
+    s.get(key).and_then(Value::as_object).into_iter().flatten()
 }
 
 pub(crate) fn quoted(text: &str) -> String {

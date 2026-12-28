@@ -223,8 +223,8 @@ fn sse_repair_markers_keep_routing_identity() {
     let event = json!({"seq":43,"ts":1,"type":"view.patch","session_id":"s1","turn_id":large,"view_id":large});
     let repaired = sse::encode_frame(&event).unwrap();
     assert_eq!(
-        sse_event(&repaired.bytes).data,
-        r#"{"seq":43,"ts":1,"schema":1,"event_type":"view.patch","type":"event.elided","reason":"frame_size","session_id":"s1"}"#
+        wire::parse_json(&sse_event(&repaired.bytes).data).unwrap(),
+        json!({"seq":43,"ts":1,"schema":1,"event_type":"view.patch","type":"event.elided","reason":"frame_size","session_id":"s1"})
     );
     let irreducible = json!({"seq":43,"type":"view.patch","session_id":large});
     assert_eq!(
