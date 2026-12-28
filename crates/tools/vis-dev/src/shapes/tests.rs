@@ -145,6 +145,7 @@ fn a_known_form_gives_its_type() {
         (json!({"type": "number"}), "f64"),
         (json!({"type": "boolean"}), "bool"),
         (json!({"const": true}), "bool"),
+        (json!({"const": false}), "bool"),
         (json!({"type": "object"}), "crate::open::Object"),
         (
             json!({"type": "array", "items": {"type": ["integer", "null"]}}),

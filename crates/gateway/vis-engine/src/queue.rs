@@ -1,7 +1,6 @@
 //! Turn admission and the session queue. Hosts own durable commits and launch.
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, VecDeque},
     sync::Arc,
@@ -15,8 +14,8 @@ use vis_contract::{
     nullable::Nullable,
     steps::StepUserInput,
     turns::{
-        AttachmentPreview, QueueHold, QueuePauseReason, RequestKind, TurnEditAction, TurnEditHold,
-        TurnRole,
+        AttachmentPreview, QueueHold, QueuePauseReason, QueueSendNow, RequestKind, TurnCancel,
+        TurnCancelStatus, TurnEditAction, TurnEditHold, TurnRole, TurnSkipReason, TurnSkipped,
     },
 };
 use vis_gateway_core::{
@@ -354,9 +353,9 @@ impl QueueError {
                 .extra(
                     "turn_status",
                     if status == Status::Streaming {
-                        json!("running")
+                        "running"
                     } else {
-                        json!(status)
+                        status.wire()
                     },
                 ),
             Self::NotOwner => ApiError::new(
@@ -432,17 +431,16 @@ impl Delivery {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SendNow {
-    pub marked: Vec<String>,
-    pub skipped: Vec<(String, &'static str)>,
+    pub answer: QueueSendNow,
     pub events: Vec<Payload>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Cancellation {
     pub http_status: u16,
-    pub response: Value,
+    pub response: TurnCancel,
     pub turn_to_signal: Option<String>,
     pub events: Vec<Payload>,
 }
@@ -861,26 +859,38 @@ impl SessionQueue {
     /// Mark every queued turn for the next iteration, except commands, the
     /// turns a cancel fenced off and the rows a client holds for editing.
     pub fn send_now(&mut self, now: u64) -> SendNow {
-        let mut result = SendNow::default();
+        let mut answer = QueueSendNow {
+            marked: Vec::new(),
+            skipped: Vec::new(),
+        };
+        let mut events = Vec::new();
         for id in &self.queue {
             let Some(turn) = self.turns.get_mut(id) else {
                 continue;
             };
-            if command_request(&turn.input.request) {
-                result.skipped.push((id.clone(), "not_steerable"));
+            let reason = if command_request(&turn.input.request) {
+                Some(TurnSkipReason::NotSteerable)
             } else if self.cancel_floor.is_some_and(|floor| turn.epoch < floor) {
-                result.skipped.push((id.clone(), "held_by_cancel"));
+                Some(TurnSkipReason::HeldByCancel)
             } else if turn.edit_held(now) {
-                result.skipped.push((id.clone(), "held_by_edit"));
+                Some(TurnSkipReason::HeldByEdit)
             } else {
-                result.marked.push(id.clone());
+                None
+            };
+            if let Some(reason) = reason {
+                answer.skipped.push(TurnSkipped {
+                    turn_id: id.clone().into(),
+                    reason,
+                });
+            } else {
+                answer.marked.push(id.clone());
                 if turn.deliver != Some(Deliver::NextIteration) {
                     turn.deliver = Some(Deliver::NextIteration);
-                    result.events.push(turn.edited());
+                    events.push(turn.edited());
                 }
             }
         }
-        result
+        SendNow { answer, events }
     }
 
     /// Check the same delivery rules as `take_marked` without consuming input.
@@ -949,7 +959,7 @@ impl SessionQueue {
         if self.running() != Some(id) {
             return Ok(Cancellation {
                 http_status: 200,
-                response: json!({"accepted":false,"reason":"not_running","turn_id":id,"turn_status":turn.status}),
+                response: TurnCancel::not_running(id.into(), turn.status),
                 turn_to_signal: None,
                 events: Vec::new(),
             });
@@ -960,7 +970,7 @@ impl SessionQueue {
         }
         Ok(Cancellation {
             http_status: 202,
-            response: json!({"status":"cancelling","turn_id":id}),
+            response: TurnCancel::of(TurnCancelStatus::Cancelling, Some(id.into())),
             turn_to_signal: Some(id.into()),
             events,
         })
@@ -971,7 +981,7 @@ impl SessionQueue {
         let Some(id) = self.running().map(str::to_owned) else {
             return Ok(Cancellation {
                 http_status: 200,
-                response: json!({"accepted":false,"reason":"no_running_turn"}),
+                response: TurnCancel::no_running_turn(),
                 turn_to_signal: None,
                 events: Vec::new(),
             });
@@ -1143,6 +1153,7 @@ impl SessionQueue {
 #[cfg(test)]
 mod staged_tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn moving_keeps_the_author_but_replacing_text_uses_the_editor() {

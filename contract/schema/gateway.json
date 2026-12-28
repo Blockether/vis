@@ -7167,8 +7167,8 @@
           "response_schema": "turn_cancel",
           "statuses": {
             "200": {
-              "schema": "turn_cancel_refusal",
-              "description": "The turn is not running and the gateway did not accept the cancellation."
+              "schema": "turn_cancel",
+              "description": "The turn is not running: the gateway did not accept the cancellation, or it ended a turn that had lost its run."
             },
             "202": {
               "schema": "turn_cancel_success",
@@ -17297,21 +17297,18 @@
     },
     "turn_cancel_success": {
       "type": "object",
+      "description": "The stop of a turn, or the end of a queued one.",
       "properties": {
         "status": {
+          "description": "cancelling: the running turn got the request. cancelled: the turn had lost its run and ended now. deleted: the queued turn left the queue.",
           "enum": [
             "cancelling",
+            "cancelled",
             "deleted"
           ]
         },
         "turn_id": {
           "type": "string"
-        },
-        "also_cancelled": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
         }
       },
       "required": [
@@ -17334,7 +17331,7 @@
           "type": "string"
         },
         "turn_status": {
-          "type": "string"
+          "$ref": "#/$defs/turn_status"
         }
       },
       "required": [

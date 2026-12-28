@@ -41,6 +41,19 @@ crate::vocab::vocabulary! {
         User => "user",
         Tool => "tool",
     }
+    /// `gateway.json` `/$defs/turn_cancel_refusal/properties/reason`.
+    TurnCancelRefusal {
+        NoRunningTurn => "no_running_turn",
+        NotRunning => "not_running",
+    }
+    /// cancelling: the running turn got the request. cancelled: the turn had lost its run and ended
+    /// now. deleted: the queued turn left the queue.
+    /// `gateway.json` `/$defs/turn_cancel_success/properties/status`.
+    TurnCancelStatus {
+        Cancelling => "cancelling",
+        Cancelled => "cancelled",
+        Deleted => "deleted",
+    }
     /// When a queued message goes to the model: as its own turn after the running one, or in the
     /// next step of the running one.
     /// `gateway.json` `/$defs/turn_delivery`.
@@ -70,6 +83,12 @@ crate::vocab::vocabulary! {
         Interrupted => "interrupted",
         Suspended => "suspended",
         Sent => "sent",
+    }
+    /// `gateway.json` `/$defs/queue_send_now/properties/skipped/items/properties/reason`.
+    TurnSkipReason {
+        NotSteerable => "not_steerable",
+        HeldByCancel => "held_by_cancel",
+        HeldByEdit => "held_by_edit",
     }
     /// The state of a turn: it waits or runs, or it settled.
     /// `gateway.json` `/$defs/turn_status`.
@@ -289,6 +308,14 @@ impl QueuePaused {
     }
 }
 
+/// `gateway.json` `/$defs/queue_send_now`.
+/// Other keys are allowed. This type drops them.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct QueueSendNow {
+    pub marked: Vec<String>,
+    pub skipped: Vec<TurnSkipped>,
+}
+
 /// One turn of a session as the turn routes answer it.
 /// `gateway.json` `/$defs/turn`.
 /// Other keys are allowed. This type drops them.
@@ -494,6 +521,52 @@ pub struct TurnAttachment {
     pub owner: Option<crate::view::LiveOwner>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub origin: Option<AttachmentOrigin>,
+}
+
+/// `gateway.json` `/$defs/turn_cancel_refusal`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TurnCancelRefused {
+    /// Bounds: only `false`.
+    pub accepted: bool,
+    pub reason: TurnCancelRefusal,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub turn_id: Option<crate::ids::TurnId>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub turn_status: Option<TurnStatus>,
+}
+
+impl TurnCancelRefused {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(accepted: bool, reason: TurnCancelRefusal) -> Self {
+        Self {
+            accepted,
+            reason,
+            turn_id: None,
+            turn_status: None,
+        }
+    }
+}
+
+/// The stop of a turn, or the end of a queued one.
+/// `gateway.json` `/$defs/turn_cancel_success`.
+/// Other keys are allowed. This type drops them.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TurnCancelled {
+    pub status: TurnCancelStatus,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub turn_id: Option<crate::ids::TurnId>,
+}
+
+impl TurnCancelled {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(status: TurnCancelStatus) -> Self {
+        Self {
+            status,
+            turn_id: None,
+        }
+    }
 }
 
 /// A saved app draft that a turn adds.
@@ -715,6 +788,20 @@ impl TurnList {
             queue_paused: crate::nullable::Nullable::Absent,
         }
     }
+}
+
+/// `gateway.json` `/$defs/turn_queue_step`.
+/// Other keys are allowed. This type drops them.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TurnQueueStep {
+    pub turn: Option<Turn>,
+}
+
+/// `gateway.json` `/$defs/queue_send_now/properties/skipped/items`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TurnSkipped {
+    pub turn_id: crate::ids::TurnId,
+    pub reason: TurnSkipReason,
 }
 
 /// Whole steps of a turn, live or stored, by position. revisions lists every step of the turn.

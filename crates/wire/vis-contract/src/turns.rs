@@ -7,6 +7,44 @@ use crate::{event::TurnFile, foreign, open::fitting};
 use serde_json::Value;
 use std::borrow::Cow;
 
+/// What the cancel of a turn answers: `turn_cancel` in `gateway.json`. It is written by hand,
+/// because no word tells the two objects apart.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
+#[serde(untagged)]
+pub enum TurnCancel {
+    Cancelled(TurnCancelled),
+    Refused(TurnCancelRefused),
+}
+
+impl TurnCancel {
+    #[must_use]
+    pub const fn of(status: TurnCancelStatus, turn_id: Option<crate::ids::TurnId>) -> Self {
+        Self::Cancelled(TurnCancelled { status, turn_id })
+    }
+
+    /// The session runs no turn.
+    #[must_use]
+    pub const fn no_running_turn() -> Self {
+        Self::Refused(TurnCancelRefused {
+            accepted: false,
+            reason: TurnCancelRefusal::NoRunningTurn,
+            turn_id: None,
+            turn_status: None,
+        })
+    }
+
+    /// The turn waits or has ended.
+    #[must_use]
+    pub const fn not_running(turn_id: crate::ids::TurnId, status: TurnStatus) -> Self {
+        Self::Refused(TurnCancelRefused {
+            accepted: false,
+            reason: TurnCancelRefusal::NotRunning,
+            turn_id: Some(turn_id),
+            turn_status: Some(status),
+        })
+    }
+}
+
 /// A file of a turn request, with its bytes. The queue keeps it until the turn starts.
 #[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize)]
 pub struct RequestFile {
@@ -132,6 +170,31 @@ impl<'de> serde::Deserialize<'de> for QueueHold {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Clients tell the answers apart by their keys.
+    #[test]
+    fn a_cancel_answer_keeps_its_keys() {
+        let text = |answer: TurnCancel| serde_json::to_string(&answer).unwrap();
+        assert_eq!(
+            text(TurnCancel::no_running_turn()),
+            r#"{"accepted":false,"reason":"no_running_turn"}"#
+        );
+        assert_eq!(
+            text(TurnCancel::not_running("t".into(), TurnStatus::Queued)),
+            r#"{"accepted":false,"reason":"not_running","turn_id":"t","turn_status":"queued"}"#
+        );
+        assert_eq!(
+            text(TurnCancel::of(
+                TurnCancelStatus::Cancelled,
+                Some("t".into())
+            )),
+            r#"{"status":"cancelled","turn_id":"t"}"#
+        );
+        assert_eq!(
+            text(TurnCancel::of(TurnCancelStatus::Deleted, None)),
+            r#"{"status":"deleted"}"#
+        );
+    }
 
     /// An older gateway saved only the reason, and one saved a plain `true`.
     #[test]

@@ -2335,17 +2335,18 @@ export interface TurnQueueStep {
 
 export type TurnCancel = TurnCancelSuccess | TurnCancelRefusal;
 
+/** The stop of a turn, or the end of a queued one. */
 export interface TurnCancelSuccess {
-  status: 'cancelling' | 'deleted';
+  /** cancelling: the running turn got the request. */
+  status: 'cancelling' | 'cancelled' | 'deleted';
   turn_id?: string;
-  also_cancelled?: string[];
 }
 
 export interface TurnCancelRefusal {
   accepted: false;
   reason: 'no_running_turn' | 'not_running';
   turn_id?: string;
-  turn_status?: string;
+  turn_status?: TurnStatus;
 }
 
 export interface TaskAcknowledgement {

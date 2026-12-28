@@ -1,6 +1,6 @@
 //! One local turn owner per session. The store thread owns all SQLite calls.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use vis_codec::lock::Lock;
 use vis_contract::{
@@ -13,7 +13,10 @@ use vis_contract::{
     provider::Pricing,
     sessions::{SessionGoal, SessionRole},
     steps::{IterationAttachment, StepRevision, StepUserInput},
-    turns::{RequestFile, TurnCost, TurnEditAction, TurnList, TurnSettledStatus as Settled},
+    turns::{
+        QueueSendNow, RequestFile, TurnCancel, TurnCancelStatus, TurnCost, TurnEditAction,
+        TurnList, TurnQueueStep, TurnSettledStatus as Settled,
+    },
     usage::{HealthRoot, StoredHealth},
 };
 use vis_llm::pricing as cost;
@@ -2013,7 +2016,7 @@ impl NativeTurns {
                 }
                 turn = read().await?;
             }
-            return Ok(Response::json(200, &json!(turn)));
+            return Ok(Response::json(200, &turn));
         }
     }
 
@@ -2139,7 +2142,7 @@ impl NativeTurns {
             seq: Some(start.unwrap_or_default().saturating_sub(1)),
             ..turn
         };
-        Response::json(status, &json!(turn))
+        Response::json(status, &turn)
     }
 
     async fn execute(&self, call: Call) -> Result<Response, ApiError> {
@@ -2185,7 +2188,7 @@ impl NativeTurns {
                 } else {
                     TurnList::new(self.turns(&slot, &queue, &sid).await?)
                 };
-                return Ok(Response::json(200, &json!(list)));
+                return Ok(Response::json(200, &list));
             }
             Operation::Get => {
                 let turn = self.detail(&slot, &sid, &tid).await?;
@@ -2193,7 +2196,7 @@ impl NativeTurns {
                 if query.owner_wait_ms.is_some() && is_open(&turn) {
                     return Ok(Response::empty(204));
                 }
-                return Ok(Response::json(200, &json!(turn)));
+                return Ok(Response::json(200, &turn));
             }
             Operation::Submit(mut input) => {
                 input.automation = query.automation;
@@ -2254,10 +2257,7 @@ impl NativeTurns {
                 let actual = queue.running().unwrap_or(&tid).to_owned();
                 let result = match &op {
                     Operation::CancelActiveChild if actual.is_empty() => {
-                        return Ok(Response::json(
-                            200,
-                            &json!({"accepted":false,"reason":"no_running_turn"}),
-                        ));
+                        return Ok(Response::json(200, &TurnCancel::no_running_turn()));
                     }
                     Operation::CancelActiveChild => queue.cancel_turn(&actual, now),
                     Operation::CancelCurrent(key) => queue.cancel_current(key, now),
@@ -2280,15 +2280,14 @@ impl NativeTurns {
                                 run_id: run_id.into_string(),
                             };
                             if self.settle_lost_turn(run, Settled::Cancelled).await {
-                                return Ok(Response::json(
-                                    200,
-                                    &json!({"status":"cancelled","turn_id":tid}),
-                                ));
+                                let ended =
+                                    TurnCancel::of(TurnCancelStatus::Cancelled, Some(tid.into()));
+                                return Ok(Response::json(200, &ended));
                             }
                         }
                         return Ok(Response::json(
                             200,
-                            &json!({"accepted":false,"reason":"not_running","turn_id":tid,"turn_status":status}),
+                            &TurnCancel::not_running(tid.into(), status),
                         ));
                     }
                     r => r.map_err(|e| e.api_error(&actual))?,
@@ -2296,14 +2295,14 @@ impl NativeTurns {
                 signal = result.turn_to_signal;
                 effects.events = result.events;
                 status = result.http_status;
-                let mut response = result.response;
+                let mut answer = result.response;
+                // The caller named the turn itself.
                 if op == Operation::Cancel
-                    && status == 202
-                    && let Some(fields) = response.as_object_mut()
+                    && let TurnCancel::Cancelled(cancelled) = &mut answer
                 {
-                    fields.remove("turn_id");
+                    cancelled.turn_id = None;
                 }
-                Reply::Other(response)
+                Reply::Cancel(answer)
             }
             Operation::Edit(mut edit) => {
                 if let Some(request) = &edit.request {
@@ -2321,16 +2320,16 @@ impl NativeTurns {
                     effects.events.extend(next.events);
                     effects.launch = next.launch;
                 }
-                let row = queue.get(&tid);
-                row.map_or(Reply::Other(Value::Null), |row| {
-                    Reply::Turn(Box::new(row.wire()))
-                })
+                let row = queue
+                    .get(&tid)
+                    .ok_or_else(|| ApiError::turn_not_found(&tid))?;
+                Reply::Turn(Box::new(row.wire()))
             }
             Operation::Delete => {
                 effects
                     .events
                     .push(self.queue_result(&sid, &tid, queue.delete(&tid)).await?);
-                Reply::Other(json!({"status":"deleted"}))
+                Reply::Cancel(TurnCancel::of(TurnCancelStatus::Deleted, None))
             }
             op @ (Operation::Drain | Operation::Resume) => {
                 effects = if op == Operation::Drain {
@@ -2339,14 +2338,14 @@ impl NativeTurns {
                     queue.resume(now, false)
                 };
                 let launched = effects.launch.as_deref().and_then(|id| queue.get(id));
-                Reply::Other(json!({"turn":launched.map(Turn::wire)}))
+                Reply::Step(Box::new(TurnQueueStep {
+                    turn: launched.map(Turn::wire),
+                }))
             }
             Operation::SendNow => {
                 let sent = queue.send_now(now);
                 effects.events = sent.events;
-                Reply::Other(
-                    json!({"marked":sent.marked,"skipped":sent.skipped.into_iter().map(|(id,reason)|json!({"turn_id":id,"reason":reason})).collect::<Vec<_>>()}),
-                )
+                Reply::Sent(sent.answer)
             }
         };
         // A queued turn that cannot be saved is not accepted.
@@ -2395,7 +2394,7 @@ impl NativeTurns {
         if let Some(started) = started {
             let _ = started.await;
         }
-        Ok(Response::json(status, &reply.wire()))
+        Ok(Response::json(status, &reply))
     }
 }
 
@@ -2408,18 +2407,13 @@ fn member_removed() -> ApiError {
 }
 
 /// What a change of the queue answers: the turn that it is about, or a receipt.
+#[derive(Serialize)]
+#[serde(untagged)]
 enum Reply {
     Turn(Box<vis_contract::turns::Turn>),
-    Other(Value),
-}
-
-impl Reply {
-    fn wire(self) -> Value {
-        match self {
-            Self::Turn(turn) => json!(turn),
-            Self::Other(receipt) => receipt,
-        }
-    }
+    Cancel(TurnCancel),
+    Step(Box<TurnQueueStep>),
+    Sent(QueueSendNow),
 }
 
 impl driver::Journal for NativeTurns {

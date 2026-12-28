@@ -149,8 +149,11 @@ fn queue_marks_moves_and_holds_a_sent_receipt() {
     let edit = QueueEdit::read(json!({"queue_position":1})).unwrap();
     q.edit("b", edit, 42).unwrap().iter().for_each(wire_event);
     let sent = q.send_now(42);
-    assert_eq!(sent.marked, ["b", "a"]);
-    assert_eq!(sent.skipped, [("c".into(), "not_steerable")]);
+    assert_schema("gateway", "queue_send_now", &json!(sent.answer));
+    assert_eq!(
+        json!(sent.answer),
+        json!({"marked":["b","a"],"skipped":[{"turn_id":"c","reason":"not_steerable"}]})
+    );
     sent.events.iter().for_each(wire_event);
     assert!(q.send_now(42).events.is_empty());
     assert_eq!(
@@ -218,8 +221,10 @@ fn a_held_queued_turn_waits_for_its_editor_alone() {
 
     // The held row keeps its place while the next row runs.
     let marked = q.send_now(210);
-    assert_eq!(marked.marked, ["b"]);
-    assert_eq!(marked.skipped, [("a".into(), "held_by_edit")]);
+    assert_eq!(
+        json!(marked.answer),
+        json!({"marked":["b"],"skipped":[{"turn_id":"a","reason":"held_by_edit"}]})
+    );
     let (deliveries, _) = q.take_marked("r", 2, 220);
     assert_eq!(
         deliveries

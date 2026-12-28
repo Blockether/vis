@@ -267,10 +267,10 @@ impl<'a> Types<'a> {
 
     /// The type that `type` says.
     fn typed(&mut self, at: &At, schema: &Map<String, Value>, seen: &mut Vec<At>) -> Result<Read> {
-        if schema.get("const") == Some(&Value::Bool(true)) {
+        if let Some(word) = schema.get("const").and_then(Value::as_bool) {
             only(at, schema, &["const", "type"])?;
             let mut read = Read::of(Kind::Bool);
-            read.bounds.push("only `true`".to_owned());
+            read.bounds.push(format!("only `{word}`"));
             return Ok(read);
         }
         if let Some(number) = schema.get("const").and_then(Value::as_u64)

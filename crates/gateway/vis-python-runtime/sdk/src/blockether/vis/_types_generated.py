@@ -4274,16 +4274,17 @@ class SessionBlock(TypedDict):
 
 
 class TurnCancelSuccess(TypedDict):
-    status: Literal["cancelling", "deleted"]
+    """The stop of a turn, or the end of a queued one."""
+
+    status: Literal["cancelling", "cancelled", "deleted"]
     turn_id: NotRequired[str]
-    also_cancelled: NotRequired[list[str]]
 
 
 class TurnCancelRefusal(TypedDict):
     accepted: Literal[False]
     reason: Literal["no_running_turn", "not_running"]
     turn_id: NotRequired[str]
-    turn_status: NotRequired[str]
+    turn_status: NotRequired[TurnStatus]
 
 
 TurnCancel: TypeAlias = TurnCancelSuccess | TurnCancelRefusal

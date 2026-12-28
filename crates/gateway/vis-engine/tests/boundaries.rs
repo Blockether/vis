@@ -295,7 +295,7 @@ fn cancel_handler_has_distinct_refusal_and_accepted_wire_forms() {
     let mut queue = SessionQueue::new("s".into());
     let absent = queue.cancel_current("key", 100).unwrap();
     assert_eq!(absent.http_status, 200);
-    assert_schema("gateway", "turn_cancel_refusal", &absent.response);
+    assert_schema("gateway", "turn_cancel_refusal", &json!(absent.response));
     let submit = |id: &str| queue::Admission {
         turn_id: id.into(),
         now: 42,
@@ -309,14 +309,14 @@ fn cancel_handler_has_distinct_refusal_and_accepted_wire_forms() {
         Err(queue::QueueError::NotOwner)
     );
     let refused = queue.cancel_turn("q", 100).unwrap();
-    assert_schema("gateway", "turn_cancel_refusal", &refused.response);
+    assert_schema("gateway", "turn_cancel_refusal", &json!(refused.response));
     let accepted = queue.cancel_current("r", 100).unwrap();
     assert_eq!(accepted.http_status, 202);
     assert_eq!(queue.get("r").unwrap().cancelling_at, Some(100));
     queue.cancel_current("r", 101).unwrap();
     assert_eq!(queue.get("r").unwrap().cancelling_at, Some(100));
     assert_eq!(accepted.turn_to_signal.as_deref(), Some("r"));
-    assert_schema("gateway", "turn_cancel_success", &accepted.response);
+    assert_schema("gateway", "turn_cancel_success", &json!(accepted.response));
     assert_eq!(json!(accepted.events[0])["reason"], "cancelled");
 }
 
