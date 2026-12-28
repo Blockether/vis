@@ -205,7 +205,13 @@ fn append_coverage(text: &mut String, coverage: &CoverageResult) {
             GapKind::Branch => true,
             GapKind::Expression => coverage.unit == "lines",
         };
-        let (parts, whole): (Vec<_>, Vec<_>) = file.gaps.iter().partition(is_part);
+        let (mut parts, whole): (Vec<_>, Vec<_>) = file.gaps.iter().partition(is_part);
+        // `if a {` ran in part, because the next line never ran. That line already says it.
+        parts.retain(|part| {
+            whole
+                .iter()
+                .all(|gap| gap.line != part.line.saturating_add(1))
+        });
         let said = [("never ran", whole), ("ran in part", parts)];
         let said = said.iter().filter_map(|(what, gaps)| {
             let places = places(gaps)?;
@@ -250,7 +256,7 @@ fn append_unmeasured(text: &mut String, files: &[String]) {
     let count = u32::try_from(files.len()).unwrap_or(u32::MAX);
     let named: Vec<_> = files.iter().take(FILES).map(String::as_str).collect();
     text.push_str(&format!(
-        "\nNot measured: {}. This run did not load them, or the project leaves them out: {}",
+        "\nNot measured: {} that this run did not load or that the project leaves out: {}",
         plural(count, "source file"),
         named.join(", ")
     ));

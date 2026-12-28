@@ -349,9 +349,11 @@ fn coverage_shows_its_share_and_the_least_covered_files() {
     );
     assert_eq!(answer["coverage"]["files"][0]["covered"], 1);
     // A line that ran in part is a gap too, also in a file whose lines all ran.
-    let mut whole = file("whole.rs", 9, &[(4, 4), (4, 4), (6, 6)]);
+    let mut whole = file("whole.rs", 9, &[(4, 4), (4, 4), (5, 5), (6, 6)]);
     whole.gaps[0].kind = GapKind::Branch;
     whole.gaps[1].kind = GapKind::Expression;
+    // Line 5 leads to line 6, so only line 6 shows.
+    whole.gaps[2].kind = GapKind::Branch;
     let mut part = CoverageResult::of("rust", "lines", vec![whole], String::new());
     part.is_partial = true;
     part.unmeasured = (0..6).map(|at| format!("{at}.rs")).collect();
@@ -364,7 +366,7 @@ fn coverage_shows_its_share_and_the_least_covered_files() {
         "1 passed · 840ms\n\
          Coverage by the selected tests: 100.0% of lines (9/9), 50.0% of branches (1/2)\n\
          100.0% whole.rs never ran: 6; ran in part: 4\n\
-         Not measured: 6 source files. This run did not load them, or the project leaves them out: \
+         Not measured: 6 source files that this run did not load or that the project leaves out: \
          0.rs, 1.rs, 2.rs, 3.rs, 4.rs\n\
          … 1 more files in result[\"coverage\"][\"unmeasured\"]"
     );

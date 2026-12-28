@@ -187,9 +187,11 @@ const SIDE_FOLDERS: &[&str] = &[
     "benchmarks",
     "doc",
     "docs",
+    "e2e",
     "example",
     "examples",
     "fixtures",
+    "fuzz",
     "third_party",
     "vendor",
 ];

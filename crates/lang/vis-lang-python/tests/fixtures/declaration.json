@@ -168,6 +168,19 @@
         "unit": {
           "description": "What the tool counts: lines, or expressions.",
           "type": "string"
+        },
+        "unmeasured": {
+          "default": [],
+          "description": "Source files that the run did not measure. The counts leave them out.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "is_partial": {
+          "default": false,
+          "description": "Whether the call selected some of the tests. Others can cover the gaps.",
+          "type": "boolean"
         }
       },
       "required": [
@@ -178,7 +191,9 @@
         "files",
         "report",
         "branches_covered",
-        "branches_total"
+        "branches_total",
+        "unmeasured",
+        "is_partial"
       ],
       "type": "object"
     },

@@ -419,6 +419,15 @@
           "type": "integer",
           "minimum": 0
         },
+        "unmeasured": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "is_partial": {
+          "type": "boolean"
+        },
         "percent": {
           "type": "number",
           "minimum": 0,

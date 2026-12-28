@@ -237,24 +237,19 @@ fn is_setting(path: &str) -> bool {
 /// Whether the text has more than types and exports of other files.
 fn has_code(text: &str) -> bool {
     text.lines().any(|line| {
+        let line = line.trim_start();
+        if line.starts_with(['*', '/']) {
+            return false;
+        }
         let mut words = line.split(|part: char| !part.is_alphanumeric() && part != '_');
         let word = words.find(|word| !matches!(*word, "" | "export" | "default" | "async"));
-        matches!(
-            word,
-            Some(
-                "function"
-                    | "class"
-                    | "abstract"
-                    | "const"
-                    | "let"
-                    | "var"
-                    | "enum"
-                    | "module"
-                    | "exports"
-                    | "if"
-                    | "for"
-            )
-        )
+        match word {
+            // `const Path extends string` is a parameter of a type.
+            Some("const" | "let" | "var") => !line.contains(" extends "),
+            Some("function" | "class" | "abstract" | "enum") => true,
+            Some("module" | "exports") => line.contains('='),
+            _ => false,
+        }
     })
 }
 
@@ -1736,6 +1731,8 @@ TypeError: boom
             "export interface A {\n  a: number\n}",
             "export * from './a'",
             "type A = 'const'",
+            "/**\n * class of a thing\n */",
+            "type B<\n  const Path extends string = ''\n> = Path",
         ] {
             assert!(!has_code(text), "{text}");
         }
