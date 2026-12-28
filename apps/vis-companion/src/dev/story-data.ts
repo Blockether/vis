@@ -1575,7 +1575,6 @@ export const STORY_RESPONSE_CONTROL_VALUES = {
     title: 'anthropic-coding-plan/claude-opus-5',
   },
   reasoning: { label: 'Reasoning', value: 'high', choices: ['low', 'medium', 'high'] },
-  verbosity: { label: 'Verbosity', value: 'medium' },
   speed: { label: 'Speed', value: 'ultrafast' },
 } as const;
 

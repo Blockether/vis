@@ -21,15 +21,15 @@ it('reads session and global composer controls with one request', async () => {
   const global = { id: 'simplified_thinking_modes', type: 'boolean', enabled: false };
   const gateway = mockGateway({ settings: { items: {
     reasoning_level: { setting: toggle },
-    verbosity: { status: 404, error: { type: 'not-found' } },
+    codex_fast_mode: { status: 404, error: { type: 'not-found' } },
     simplified_thinking_modes: { setting: global },
   } } });
   const client = new GatewayClient({ url });
   const target = { scope: 'session', target_id: session.id } as const;
-  expect(await client.settingsItems(['reasoning_level', 'verbosity'], ['simplified_thinking_modes'], target))
+  expect(await client.settingsItems(['reasoning_level', 'codex_fast_mode'], ['simplified_thinking_modes'], target))
     .toEqual({ reasoning_level: toggle, simplified_thinking_modes: global });
   expect(gateway.calls.map(({ route, query }) => ({ route, query }))).toEqual([{ route: 'settings', query: {
-    ids: 'reasoning_level,verbosity', global_ids: 'simplified_thinking_modes', scope: 'session', target_id: session.id,
+    ids: 'reasoning_level,codex_fast_mode', global_ids: 'simplified_thinking_modes', scope: 'session', target_id: session.id,
   } }]);
   expect(client.cachedSetting(global.id)).toEqual(global);
   expect(client.cachedSetting(toggle.id, target)).toEqual(toggle);

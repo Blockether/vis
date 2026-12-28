@@ -229,13 +229,6 @@
           "$comment": "The speed acts only on OpenAI Codex, so other sessions do not see it (#333)."
         },
         {
-          "const": "cycle-verbosity",
-          "title": "length",
-          "description": "Make answers shorter or longer",
-          "x-vis-key": "l",
-          "x-vis-group": "model"
-        },
-        {
           "const": "providers",
           "title": "providers",
           "description": "Add model providers and sign in",

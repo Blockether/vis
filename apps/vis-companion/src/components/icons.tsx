@@ -64,7 +64,6 @@ import {
   Music,
   BookOpen,
   SquareKanban,
-  AlignLeft,
   File,
   FileArchive,
   FileBraces,
@@ -844,14 +843,6 @@ export function LivePanelIcon({ className }: { className?: string }) {
 /** REASONING EFFORT — a brain. The slider beside it already draws the rank. */
 export function ReasoningIcon({ className }: { className?: string }) {
   return <Mark icon={Brain} className={className} />;
-}
-
-/**
- * VERBOSITY — lines of prose, ragged right: how MUCH the answer says. Bars stand
- * up and lines lie down, so the two level chips never read as one mark repeated.
- */
-export function VerbosityIcon({ className }: { className?: string }) {
-  return <Mark icon={AlignLeft} className={className} />;
 }
 
 /**

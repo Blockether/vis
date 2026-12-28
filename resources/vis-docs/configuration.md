@@ -1052,7 +1052,7 @@ from their project.
 | Change | Timing |
 | --- | --- |
 | Paths and access | Use guided editors or edit files with a text editor. Changes apply next turn. |
-| Reasoning, verbosity, speed | Captured at message submission. Running and queued responses keep their values. |
+| Reasoning, speed | Captured at message submission. Running and queued responses keep their values. |
 | Skills and MCP | Next lookup or call, even for known names. External calls in progress can finish. |
 | Skill off globally or locally | Removes it from discovery, `doc()`, prompt inventories, and slash commands. The agent keeps text it read. Filesystem rules still apply. |
 

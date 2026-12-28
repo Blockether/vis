@@ -13,7 +13,6 @@ const LEVELS: Record<string, [levels: string[], value: string]> = {
   first: [RUNGS, 'none'], strong: [RUNGS, 'xhigh'],
 };
 const speed: PickerKnob = { id: 'speed', label: 'Speed', value: 'fast', choices: ['normal', 'fast', 'ultrafast'], busy: false, choose: noop };
-const verbosity: PickerKnob = { id: 'verbosity', label: 'Verbosity', value: 'low', choices: ['low', 'medium', 'high'], busy: false, choose: noop };
 
 /** The fleet with the Codex quota spent: its logo stands last, in gray. */
 const fleet = STORY_FLEET_PROVIDERS.map((provider): RouterProvider => provider.id !== 'openai-codex' ? provider : {
@@ -42,7 +41,7 @@ export function ModelPickerScene({ state, ready }: { state: string; ready: () =>
       {anchor && (
         <ProviderRouterDialog client={client} sid={STORY_SESSION.id} onClose={noop} onManageProvider={noop}
           pin={{ provider: 'anthropic', model: 'claude-opus-5-5' }} anchor={anchor}
-          reasoning={reasoning} knobs={RUNGS === levels ? [speed] : state === 'quick' ? [speed, verbosity] : []} />
+          reasoning={reasoning} knobs={RUNGS === levels || state === 'quick' ? [speed] : []} />
       )}
     </main>
   );

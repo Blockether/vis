@@ -8,11 +8,11 @@ import type { SessionParts } from './model';
 export function buildResponseControls({
   modelPreferences: { modelPref, setRouterAnchor, openRouter },
   responseSettings: {
-    defaultPref, modelFleet, verbosityCycle, speedCycle, reasoningBusy, setVerbosity, setCodexSpeed,
+    defaultPref, modelFleet, speedCycle, reasoningBusy, setCodexSpeed,
     flipSwitch, chooseReasoning, cycleReasoning, cycleResponseControl,
   },
   modelOptions: {
-    codexSpeedAvailable, selectedModel, modelProvider, reasoningPick, reasoningLevel, verbosityAvailable,
+    codexSpeedAvailable, selectedModel, modelProvider, reasoningPick, reasoningLevel,
   },
 }: Pick<SessionParts, 'modelPreferences' | 'responseSettings' | 'modelOptions'>) {
   // provider@label/model when the provider has several accounts: the account the session runs on.
@@ -20,10 +20,6 @@ export function buildResponseControls({
   const speedValue = speedCycle?.value ?? (typeof codexSpeedAvailable?.value === 'string'
     ? codexSpeedAvailable.value
     : codexSpeedAvailable?.enabled ? 'fast' : 'normal');
-  const verbosityValue = verbosityCycle?.value ?? (typeof verbosityAvailable?.value === 'string'
-    ? verbosityAvailable.value
-    : 'default');
-  const hasVerbosity = !!verbosityAvailable?.choices?.length;
   const responseControls: ComposerResponseControlsModel = {
     model: {
       value: modelLabel ?? 'model',
@@ -49,15 +45,6 @@ export function buildResponseControls({
             busy: reasoningBusy,
             choose: (value: string) => chooseReasoning(reasoningPick.setting, value),
           },
-    verbosity:
-      verbosityAvailable && hasVerbosity
-        ? {
-            label: verbosityAvailable.label,
-            value: verbosityValue,
-            busy: Boolean(verbosityCycle),
-            cycle: () => cycleResponseControl('verbosity', verbosityAvailable, setVerbosity),
-          }
-        : undefined,
     speed: codexSpeedAvailable
       ? {
           label: 'Speed',
@@ -70,16 +57,15 @@ export function buildResponseControls({
       : undefined,
   };
 
-  return { modelLabel, speedValue, verbosityValue, hasVerbosity, responseControls };
+  return { modelLabel, speedValue, responseControls };
 }
 
 export function buildPickerKnobs({
   responseSettings: {
-    verbosityCycle, speedCycle, setVerbosity, setCodexSpeed, flipSwitch,
-    chooseResponseValue, simplifiedThinking,
+    speedCycle, setCodexSpeed, flipSwitch, chooseResponseValue,
   },
-  modelOptions: { codexSpeedAvailable, verbosityAvailable },
-  responseControls: { speedValue, verbosityValue, hasVerbosity },
+  modelOptions: { codexSpeedAvailable },
+  responseControls: { speedValue },
 }: Pick<SessionParts, 'responseSettings' | 'modelOptions' | 'responseControls'>) {
   const isSwitch = codexSpeedAvailable?.type === 'boolean';
   const speedKnob: PickerKnob | null = codexSpeedAvailable ? {
@@ -94,21 +80,7 @@ export function buildPickerKnobs({
       if ((value === 'fast') !== on) await flipSwitch(codexSpeedAvailable, on, setCodexSpeed);
     },
   } : null;
-  // With exact levels the low-to-high row is the thinking of the model. A second one, for the
-  // length of the answer, reads as the same thing.
-  const isExact = simplifiedThinking?.enabled === false;
-  const verbosityKnob: PickerKnob | null = verbosityAvailable && hasVerbosity && !isExact ? {
-    id: 'verbosity',
-    label: verbosityAvailable.label,
-    value: verbosityValue,
-    choices: verbosityAvailable.choices ?? [],
-    busy: Boolean(verbosityCycle),
-    choose: (value) => chooseResponseValue('verbosity', verbosityAvailable, value, setVerbosity),
-  } : null;
-  const pickerKnobs = [
-    ...(speedKnob ? [speedKnob] : []),
-    ...(verbosityKnob ? [verbosityKnob] : []),
-  ];
+  const pickerKnobs = speedKnob ? [speedKnob] : [];
 
   return { pickerKnobs };
 }

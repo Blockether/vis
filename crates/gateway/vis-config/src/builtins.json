@@ -368,25 +368,6 @@
     ]
   },
   {
-    "id": "verbosity",
-    "label": "Verbosity",
-    "description": "Answer-length hint passed to models whose wire accepts one.",
-    "group": "provider",
-    "scopes": [
-      "global",
-      "project",
-      "session"
-    ],
-    "type": "enum",
-    "default": "low",
-    "is_settings": false,
-    "choices": [
-      "low",
-      "medium",
-      "high"
-    ]
-  },
-  {
     "id": "codex_fast_mode",
     "label": "Speed",
     "description": "Set the response speed for OpenAI Codex turns.",

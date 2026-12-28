@@ -8,7 +8,6 @@ import type { SessionParts } from './model';
 /** The settings that the composer's response controls read. */
 const SCOPED_RESPONSE_CONTROL_SETTINGS = [
   'reasoning_level',
-  'verbosity',
   'codex_fast_mode',
   'reasoning_effort',
 ] as const;
@@ -17,7 +16,7 @@ const GLOBAL_RESPONSE_CONTROL_SETTINGS = ['simplified_thinking_modes'] as const;
 
 const RESPONSE_CONTROL_SETTINGS = new Set<string>([...SCOPED_RESPONSE_CONTROL_SETTINGS, ...GLOBAL_RESPONSE_CONTROL_SETTINGS]);
 
-type CycleControl = 'verbosity' | 'codex_fast_mode';
+type CycleControl = 'codex_fast_mode';
 
 /** The writes of one slider in one session: one on its way, and the newest pick after it. */
 type SliderWrites = {
@@ -154,7 +153,6 @@ export function useResponseSettings({
     target: typeof settingsTarget;
     value: string | undefined;
   }>>>({});
-  const verbosityCycle = pendingCycles.verbosity?.target === settingsTarget ? pendingCycles.verbosity : undefined;
   const speedCycle = pendingCycles.codex_fast_mode?.target === settingsTarget ? pendingCycles.codex_fast_mode : undefined;
   const [settingsOpen, setSettingsOpen] = useState(false);
   const creation = useMemo(() => fresh ? client.cachedCreationControls(sid) : null, [client, fresh, sid]);
@@ -173,9 +171,6 @@ export function useResponseSettings({
   // Only the gateway sets simplified thinking modes, so a session reads the global row.
   const [simplifiedThinking, setSimplifiedThinking] = useState<Setting | null>(() =>
     creation?.settings.simplified_thinking_modes ?? client.cachedSetting('simplified_thinking_modes'),
-  );
-  const [verbosity, setVerbosity] = useState<Setting | null>(() =>
-    creation?.settings.verbosity ?? client.cachedSetting('verbosity', settingsTarget),
   );
   const [codexSpeed, setCodexSpeed] = useState<Setting | null>(() =>
     creation?.settings.codex_fast_mode ?? client.cachedSetting('codex_fast_mode', settingsTarget),
@@ -221,7 +216,6 @@ export function useResponseSettings({
             if (signal.aborted) return;
             for (const [id, receive] of [
               ['reasoning_level', setReasoning],
-              ['verbosity', setVerbosity],
               ['codex_fast_mode', setCodexSpeed],
               ['reasoning_effort', setReasoningEffort],
               ['simplified_thinking_modes', setSimplifiedThinking],
@@ -401,9 +395,9 @@ export function useResponseSettings({
   }
 
   return {
-    defaultPref, setDefaultPref, modelFleet, settingsTarget, verbosityCycle, speedCycle, settingsOpen,
+    defaultPref, setDefaultPref, modelFleet, settingsTarget, speedCycle, settingsOpen,
     setSettingsOpen, creation, reasoning, reasoningBusy, pendingLevel, reasoningEffort, simplifiedThinking,
-    verbosity, setVerbosity, codexSpeed, setCodexSpeed, flipSwitch,
+    codexSpeed, setCodexSpeed, flipSwitch,
     chooseReasoning, cycleReasoning, cycleResponseControl, chooseResponseValue,
   };
 }
@@ -412,7 +406,7 @@ export function buildModelOptions({
   modelPreferences: { modelPref },
   responseSettings: {
     defaultPref, modelFleet, creation, reasoning, pendingLevel, reasoningEffort, simplifiedThinking,
-    verbosity, codexSpeed,
+    codexSpeed,
   },
 }: Pick<SessionParts, 'modelPreferences' | 'responseSettings'>) {
   const activeProvider = modelPref?.provider ?? defaultPref?.provider;
@@ -434,10 +428,8 @@ export function buildModelOptions({
   // point of the swap.
   const reasoningPick = reasoningChoices(modelInfo, reasoning, reasoningEffort, simplifiedThinking);
   const reasoningLevel = pendingLevel ?? reasoningPick?.current ?? 'default';
-  const verbosityAvailable = modelInfo?.verbosity_style != null ? verbosity : null;
 
   return {
     activeProvider, codexSpeedAvailable, selectedModel, modelProvider, reasoningPick, reasoningLevel,
-    verbosityAvailable,
   };
 }

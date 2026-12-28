@@ -15,7 +15,6 @@ describe('composer response controls', () => {
     render(<ComposerResponseControls controls={{
       model: { title: 'Model', value: 'model', choose },
       reasoning: cycle,
-      verbosity: { ...cycle, label: 'Verbosity' },
       speed: { ...cycle, label: 'Speed' },
     }} />);
     const [model] = screen.getAllByRole('button');

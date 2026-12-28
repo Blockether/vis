@@ -900,7 +900,6 @@ async fn m1_schema_answers_and_store_writes() {
     for id in [
         "reasoning_level",
         "reasoning_effort",
-        "verbosity",
         "codex_fast_mode",
         "simplified_thinking_modes",
     ] {

@@ -13,7 +13,7 @@ import { Item } from '@/components/ui/item';
 import { LevelSlider } from '@/components/ui/level-slider';
 import { Text } from '@/components/ui/text';
 import { cn } from '@/lib/utils';
-import { CheckIcon, FastIcon, ModalityIcon, PlusIcon, ReasoningIcon, VerbosityIcon } from '../components/icons';
+import { CheckIcon, FastIcon, ModalityIcon, PlusIcon, ReasoningIcon } from '../components/icons';
 import type { ChoiceControl } from '../components/ComposerResponseControls';
 import { Marked } from '../components/SearchResultRows';
 import { ProviderMark } from '../components/ProviderMark';
@@ -58,7 +58,7 @@ interface Props {
 }
 
 /** One next-turn setting in the panel's foot: a slider from the lightest value. */
-export type PickerKnob = ChoiceControl & { id: 'speed' | 'verbosity' };
+export type PickerKnob = ChoiceControl & { id: 'speed' };
 
 /** The mark of each slider, and what each level gives. A level without words shows only its name. */
 const KNOBS: Record<'reasoning' | PickerKnob['id'], { icon: typeof FastIcon; hints: Record<string, string> }> = {
@@ -71,7 +71,6 @@ const KNOBS: Record<'reasoning' | PickerKnob['id'], { icon: typeof FastIcon; hin
     },
   },
   speed: { icon: FastIcon, hints: { normal: 'Standard speed', fast: 'Faster replies', ultrafast: 'Fastest replies' } },
-  verbosity: { icon: VerbosityIcon, hints: { low: 'Short answers', medium: 'Some detail', high: 'Full detail' } },
 };
 
 /** Width of the anchored panel; the class in `AnchoredPicker` paints the same. */

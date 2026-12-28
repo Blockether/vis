@@ -300,7 +300,7 @@ async fn settings_and_automations_of_the_owner_leave_a_member_alone() {
     std::fs::create_dir(&folder).unwrap();
     std::fs::write(
         folder.join("vis.yml"),
-        "toggles: {verbosity: high}\njail: {secrets_retention_days: 1}\n",
+        "toggles: {bash: false}\njail: {secrets_retention_days: 1}\n",
     )
     .unwrap();
     let root = folder.to_string_lossy().into_owned();
@@ -326,12 +326,12 @@ async fn settings_and_automations_of_the_owner_leave_a_member_alone() {
         .unwrap();
 
     // The file in the project changes the owner's session, never the member's.
-    let verbosity = async |sid: &String| {
-        let path = format!("/v1/settings?ids=verbosity&scope=session&target_id={sid}");
+    let bash = async |sid: &String| {
+        let path = format!("/v1/settings?ids=bash&scope=session&target_id={sid}");
         let rows = call(&g, "GET", &path, Value::Null, 200, None).await;
-        rows["items"]["verbosity"]["setting"]["value"].clone()
+        rows["items"]["bash"]["setting"]["enabled"].clone()
     };
-    let seen = (verbosity(&alice).await, verbosity(&bobs).await);
+    let seen = (bash(&alice).await, bash(&bobs).await);
     let status = async |scope: &str, id: &String| {
         let path = format!("/v1/settings?scope={scope}&target_id={id}");
         g.handle(request("GET", &path, Value::Null)).await.status
@@ -358,7 +358,7 @@ async fn settings_and_automations_of_the_owner_leave_a_member_alone() {
     assert_eq!(
         (seen, personal, runs),
         (
-            (json!("high"), json!("low")),
+            (json!(false), json!(true)),
             404,
             vec![json!("completed"), json!("failed")]
         )

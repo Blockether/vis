@@ -348,14 +348,12 @@ pub(super) async fn creation_settings(
                 }
                 continue;
             }
-            "reasoning_level" | "reasoning_effort" | "verbosity" | "codex_fast_mode" => {
-                ToggleRow::resolve(
-                    inputs.with_default(&scope, spec.clone()),
-                    &layers,
-                    layers.len().saturating_sub(1),
-                )
-                .wire(SettingScope::Session)
-            }
+            "reasoning_level" | "reasoning_effort" | "codex_fast_mode" => ToggleRow::resolve(
+                inputs.with_default(&scope, spec.clone()),
+                &layers,
+                layers.len().saturating_sub(1),
+            )
+            .wire(SettingScope::Session),
             _ => continue,
         };
         result.controls.insert(id.into(), row);

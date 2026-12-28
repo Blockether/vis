@@ -174,11 +174,7 @@ describe('composer response controls', () => {
       'balanced',
       'deep',
     ]);
-    const verbosity = toggle('verbosity', 'Verbosity', 'low', ['low', 'medium', 'high']);
     const fast = { id: 'codex_fast_mode', label: 'Fast mode', type: 'boolean', enabled: false };
-    const setSetting = vi.fn((id: string) =>
-      Promise.resolve(id === 'verbosity' ? { ...verbosity, value: 'medium' } : fast),
-    );
     const fleet = [routerProvider('openai-codex')];
     renderSessionScreen({
       client: {
@@ -187,40 +183,34 @@ describe('composer response controls', () => {
         cachedRouter: () => fleet,
         router: () => Promise.resolve(fleet),
         cachedSetting: (id: string) =>
-          id === 'reasoning_level' ? reasoning : id === 'verbosity' ? verbosity : id === 'codex_fast_mode' ? fast : null,
+          id === 'reasoning_level' ? reasoning : id === 'codex_fast_mode' ? fast : null,
         setting: (id: string) =>
           Promise.resolve(
-            id === 'reasoning_level' ? reasoning : id === 'verbosity' ? verbosity : id === 'codex_fast_mode' ? fast : null,
+            id === 'reasoning_level' ? reasoning : id === 'codex_fast_mode' ? fast : null,
           ),
-        setSetting,
       },
     });
 
     const dialog = await openPicker(user);
     await waitFor(() => expect(knobValue('Speed')).toBe('normal'));
     expect(knobValue('Reasoning effort')).toBe('balanced');
-    expect(knobValue('Verbosity')).toBe('low');
+    // User request: no slider for the length of the answer.
+    expect(knob('Verbosity')).toBeNull();
     const order = within(dialog)
       .getAllByRole('group')
       .map((group) => group.getAttribute('aria-label'))
-      .filter((name) => ['Reasoning effort', 'Verbosity', 'Speed'].includes(name ?? ''));
-    expect(order).toEqual(['Reasoning effort', 'Speed', 'Verbosity']);
-    expect(screen.queryByRole('button', { name: /^(reasoning effort|verbosity|speed) —/i })).toBeNull();
-
-    await pick('Verbosity', 'medium');
-    expect(setSetting).toHaveBeenCalledWith('verbosity', 'value', 'medium', SESSION_TARGET);
-    await waitFor(() => expect(knobValue('Verbosity')).toBe('medium'));
+      .filter((name) => ['Reasoning effort', 'Speed'].includes(name ?? ''));
+    expect(order).toEqual(['Reasoning effort', 'Speed']);
+    expect(screen.queryByRole('button', { name: /^(reasoning effort|speed) —/i })).toBeNull();
   });
 
-  // User request: with simplified thinking off, the picker offers the exact thinking levels, and
-  // no second low-to-high row for the length of the answer.
-  it('shows the exact levels without the answer length while simplified thinking is off', async () => {
+  // User request: with simplified thinking off, the picker offers the exact thinking levels.
+  it('shows the exact levels while simplified thinking is off', async () => {
     const user = userEvent.setup();
     const levels = ['low', 'medium', 'high', 'xhigh'];
     const settings: Record<string, unknown> = {
       reasoning_level: toggle('reasoning_level', 'Reasoning effort', 'balanced', ['quick', 'balanced', 'deep']),
       reasoning_effort: toggle('reasoning_effort', 'Thinking level', 'xhigh', levels),
-      verbosity: toggle('verbosity', 'Verbosity', 'low', ['low', 'medium', 'high']),
       codex_fast_mode: { id: 'codex_fast_mode', label: 'Fast mode', type: 'boolean', enabled: false },
       simplified_thinking_modes: { id: 'simplified_thinking_modes', label: 'Simplified', type: 'boolean', enabled: false },
     };
@@ -659,78 +649,6 @@ describe('composer response controls', () => {
     expect(options?.turnFeatures).toBeUndefined();
   });
 
-  // Picker knobs edit the session; cached UI values must not override submission snapshots.
-  it.each(['custom-responses'])(
-    'shows chosen Astra verbosity for %s without resending it on immediate or queued turns',
-    async (provider) => {
-      const user = userEvent.setup();
-      const pref = { provider, model: 'gpt-6-astra' };
-      let verbosity = toggle('verbosity', 'Verbosity', 'low', ['low', 'medium', 'high']);
-      const submitTurn = turnSubmitter();
-      const fleet = [routerProvider(provider)];
-      renderSessionScreen({
-        client: {
-          cachedSessionModel: () => pref,
-          sessionModel: () => Promise.resolve(pref),
-          cachedRouter: () => fleet,
-          router: () => Promise.resolve(fleet),
-          cachedSetting: (id: string) => (id === 'verbosity' ? verbosity : null),
-          setting: (id: string) => Promise.resolve(id === 'verbosity' ? verbosity : null),
-          setSetting: vi.fn(async (_id: string, _action: string, value: string) => {
-            verbosity = { ...verbosity, value };
-            return verbosity;
-          }),
-          submitTurn,
-        },
-      });
-      for (const [index, [level, next]] of [['low', 'medium'], ['medium', 'high'], ['high', 'low']].entries()) {
-        await openPicker(user);
-        await waitFor(() => expect(knobValue('Verbosity')).toBe(level));
-        await pick('Verbosity', next!);
-        await waitFor(() => expect(knobValue('Verbosity')).toBe(next));
-        await user.keyboard('{Escape}');
-        await user.type(screen.getByRole('textbox', { name: 'Message Vis' }), `answer ${index}`);
-        await user.click(
-          screen.getByRole('button', { name: index ? 'Queue message' : 'Send message' }),
-        );
-        await waitFor(() => expect(submitTurn).toHaveBeenCalledTimes(index + 1));
-        expect(submitTurn.mock.calls[index]?.[2]?.extraBody).toBeUndefined();
-      }
-    },
-  );
-
-  it(
-    'hides verbosity and omits its request field without the wire capability, even on Codex',
-    async () => {
-      const user = userEvent.setup();
-      const pref = { provider: 'openai-codex', model: 'gpt-6-astra' };
-      const verbosity = toggle('verbosity', 'Verbosity', 'high', ['low', 'medium', 'high']);
-      const fleet = [
-        routerProvider(pref.provider, {
-          model_details: [{ ...astra, verbosity_style: null }],
-        }),
-      ];
-      const submitTurn = turnSubmitter();
-      renderSessionScreen({
-        client: {
-          cachedSessionModel: () => pref,
-          sessionModel: () => Promise.resolve(pref),
-          cachedRouter: () => fleet,
-          router: () => Promise.resolve(fleet),
-          cachedSetting: (id: string) => (id === 'verbosity' ? verbosity : null),
-          setting: (id: string) => Promise.resolve(id === 'verbosity' ? verbosity : null),
-          submitTurn,
-        },
-      });
-      expect(screen.queryByRole('button', { name: /verbosity/i })).not.toBeInTheDocument();
-      await user.type(screen.getByRole('textbox', { name: 'Message Vis' }), 'hello');
-      await user.click(screen.getByRole('button', { name: 'Send message' }));
-      await waitFor(() => expect(submitTurn).toHaveBeenCalledOnce());
-      expect(submitTurn.mock.calls[0]?.[2]?.extraBody).toBeUndefined();
-      expect(screen.queryByRole('button', { name: /verbosity/i })).not.toBeInTheDocument();
-    },
-  );
-
   it('never flashes the gateway route while a new session resolves its own model', async () => {
     const gateway = new GatewayClient({ url: 'http://fresh-model.example.com' });
     const fleet = [routerProvider('openrouter')];
@@ -761,7 +679,6 @@ describe('composer response controls', () => {
         settings: {
           reasoning_level: toggle('reasoning_level', 'Reasoning effort', 'balanced', ['quick', 'balanced', 'deep']),
           reasoning_effort: toggle('reasoning_effort', 'Thinking', 'medium', ['low', 'medium']),
-          verbosity: toggle('verbosity', 'Verbosity', 'low', ['low', 'medium', 'high']),
           codex_fast_mode: toggle('codex_fast_mode', 'Speed', 'normal', ['normal', 'fast', 'ultrafast']),
           simplified_thinking_modes: { id: 'simplified_thinking_modes', type: 'boolean', enabled: true },
         },
@@ -786,7 +703,6 @@ describe('composer response controls', () => {
       .toHaveAttribute('title', 'openai-codex/gpt-6.3-astra');
     await openPicker(user);
     expect(knobValue('Reasoning effort')).toBe('balanced');
-    expect(knobValue('Verbosity')).toBe('low');
     expect(knobValue('Speed')).toBe('normal');
     expect(settingsItems).not.toHaveBeenCalled();
   });
@@ -833,7 +749,6 @@ describe('composer response controls', () => {
   it('uses the session model, not the global default, and follows model changes', async () => {
     const user = userEvent.setup();
     const hub = subscriptionHub();
-    const verbosity = toggle('verbosity', 'Verbosity', 'high', ['low', 'medium', 'high']);
     const defaultPref = { provider: 'openai-codex', model: 'gpt-6-astra' };
     const sessionPref = { provider: 'github-copilot', model: 'claude-opus-5' };
     const fleet = [
@@ -857,8 +772,6 @@ describe('composer response controls', () => {
         defaultModel: () => Promise.resolve(defaultPref),
         cachedRouter: () => fleet,
         router: () => Promise.resolve(fleet),
-        cachedSetting: (id: string) => (id === 'verbosity' ? verbosity : null),
-        setting: (id: string) => Promise.resolve(id === 'verbosity' ? verbosity : null),
         submitTurn,
       },
       subscriptions: hub,
@@ -879,10 +792,6 @@ describe('composer response controls', () => {
           `${sessionPref.provider}/${model}`,
         ),
       );
-      const expected = model === 'gpt-6-astra' ? { text: { verbosity: 'high' } } : undefined;
-      await openPicker(user);
-      await waitFor(() => expect(knobValue('Verbosity') === 'high').toBe(Boolean(expected)));
-      await user.keyboard('{Escape}');
       await user.type(screen.getByRole('textbox', { name: 'Message Vis' }), `answer ${index}`);
       await user.click(
         screen.getByRole('button', { name: index ? 'Queue message' : 'Send message' }),
@@ -902,7 +811,7 @@ describe('composer response controls', () => {
     const user = userEvent.setup();
     const pref = { provider: 'github-copilot', model: 'gpt-6-astra' };
     const fleet = [routerProvider(pref.provider)];
-    let verbosity = toggle('verbosity', 'Verbosity', 'low', ['low', 'medium', 'high']);
+    let level = toggle('reasoning_level', 'Reasoning effort', 'quick', ['quick', 'balanced', 'deep']);
     let offline = true;
     const read = (route: typeof failed, answer: () => object) => () => {
       if (offline && route === failed) throw new TypeError('Network unavailable');
@@ -910,11 +819,11 @@ describe('composer response controls', () => {
     };
     const http = mockGateway({
       router: read('router', () => ({ providers: fleet })),
-      settings: read('settings', () => ({ items: { verbosity: { setting: verbosity } } })),
+      settings: read('settings', () => ({ items: { reasoning_level: { setting: level } } })),
       setSetting: ({ body }) => {
-        expect(body).toMatchObject({ id: 'verbosity', action: 'value' });
-        verbosity = { ...verbosity, value: 'medium' };
-        return verbosity;
+        expect(body).toMatchObject({ id: 'reasoning_level', action: 'value' });
+        level = { ...level, value: 'balanced' };
+        return level;
       },
     });
     const gateway = new GatewayClient({ url: `http://gateway.example.com/${recovery}` });
@@ -958,10 +867,10 @@ describe('composer response controls', () => {
       }
     });
     await openPicker(user);
-    await waitFor(() => expect(knobValue('Verbosity')).toBe('low'));
+    await waitFor(() => expect(knobValue('Reasoning effort')).toBe('light'));
     if (recovery === 'wake') expect(settingsReads()).toHaveLength(settingsBeforeRecovery + 1);
-    await pick('Verbosity', 'medium');
-    await waitFor(() => expect(knobValue('Verbosity')).toBe('medium'));
+    await pick('Reasoning effort', 'balanced');
+    await waitFor(() => expect(knobValue('Reasoning effort')).toBe('balanced'));
     // A later failed refresh must retain the recovered, chosen value.
     gateway.invalidateRouter();
     offline = true;
@@ -969,7 +878,7 @@ describe('composer response controls', () => {
     act(() => window.dispatchEvent(new Event('online')));
     await waitFor(() => expect(http.to(failed).length).toBeGreaterThan(attempts));
     await openPicker(user);
-    expect(knobValue('Verbosity')).toBe('medium');
+    expect(knobValue('Reasoning effort')).toBe('balanced');
     await user.keyboard('{Escape}');
     await user.type(screen.getByRole('textbox', { name: 'Message Vis' }), 'hello');
     await user.click(screen.getByRole('button', { name: 'Send message' }));
@@ -983,10 +892,10 @@ describe('composer response controls', () => {
     const user = userEvent.setup();
     const pref = { provider: 'github-copilot', model: 'gpt-6-astra' };
     const fleet = [routerProvider(pref.provider)];
-    const verbosity = toggle('verbosity', 'Verbosity', 'low', ['low', 'medium', 'high']);
-    const http = mockGateway({ router: { providers: fleet }, settings: { items: { verbosity: { setting: verbosity } } } });
+    const level = toggle('reasoning_level', 'Reasoning effort', 'quick', ['quick', 'balanced', 'deep']);
+    const http = mockGateway({ router: { providers: fleet }, settings: { items: { reasoning_level: { setting: level } } } });
     const gateway = new GatewayClient({ url: 'http://gateway.example.com/first-connect' });
-    const verbosityReads = () => http.to('settings').length;
+    const settingsReadCount = () => http.to('settings').length;
     const connectionListeners = new Set<(connected: boolean) => void>();
     const emit = (connected: boolean) =>
       act(() => {
@@ -1013,14 +922,14 @@ describe('composer response controls', () => {
       },
     });
     await openPicker(user);
-    await waitFor(() => expect(knobValue('Verbosity')).toBe('low'));
-    expect(verbosityReads()).toBe(1);
+    await waitFor(() => expect(knobValue('Reasoning effort')).toBe('light'));
+    expect(settingsReadCount()).toBe(1);
     emit(true);
     await act(async () => {});
-    expect(verbosityReads()).toBe(1);
+    expect(settingsReadCount()).toBe(1);
     emit(false);
     emit(true);
-    await waitFor(() => expect(verbosityReads()).toBe(2));
+    await waitFor(() => expect(settingsReadCount()).toBe(2));
   });
 
   // Regression, issue #311: a project `.vis/config.yml` overlay sets the session's own
@@ -1060,30 +969,6 @@ describe('composer response controls', () => {
     const picker = within(await openPicker(userEvent.setup()));
     const models = within(await picker.findByRole('list', { name: /models$/ }));
     expect(models.getByRole('button', { pressed: true })).toHaveTextContent('GPT-6 Luna');
-  });
-  it('enables verbosity when an uncached fleet arrives for the default model', async () => {
-    const user = userEvent.setup();
-    let resolveRouter!: (fleet: RouterProvider[]) => void;
-    const router = new Promise<RouterProvider[]>((resolve) => {
-      resolveRouter = resolve;
-    });
-    const pref = { provider: 'github-copilot', model: 'gpt-6-astra' };
-    const verbosity = toggle('verbosity', 'Verbosity', 'high', ['low', 'medium', 'high']);
-    renderSessionScreen({
-      client: {
-        cachedDefaultModel: () => pref,
-        defaultModel: () => Promise.resolve(pref),
-        router: () => router,
-        cachedSetting: (id: string) => (id === 'verbosity' ? verbosity : null),
-        setting: (id: string) => Promise.resolve(id === 'verbosity' ? verbosity : null),
-      },
-    });
-    await openPicker(user);
-    expect(knob('Verbosity')).toBeNull();
-    await act(async () => {
-      resolveRouter([routerProvider(pref.provider)]);
-    });
-    await waitFor(() => expect(knobValue('Verbosity')).toBe('high'));
   });
   it('does not let an initial model read overwrite a newer gateway model event', async () => {
     const user = userEvent.setup();
