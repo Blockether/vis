@@ -13,7 +13,7 @@ use vis_contract::{
     config::{ConfiguredModel, ConfiguredProvider, DefaultModels, ModelOptions, ProviderOptions},
     event::{Kind, Payload},
     gateway::TurnSettledStatus as Status,
-    provider::{AuthState, AuthStatus},
+    provider::{AuthState, AuthStatus, SignInPurpose},
 };
 use vis_engine::{
     driver::{
@@ -23,7 +23,10 @@ use vis_engine::{
     queue::{Admission, Previews, SessionQueue, validate_submission},
     transcript::{ToolResult, text_message},
 };
-use vis_gateway_core::services::{ApiFuture, Probe, ProviderOp};
+use vis_gateway_core::services::{
+    ApiFuture, NewProvider, Probe, ProviderOp, ProviderTarget, ResetAsk, SignInStep, ThinkingEdit,
+    ThinkingSetting,
+};
 use vis_llm::native::{ConfigChange, HostHooks, NativeOptions, ProviderConfig, native_providers};
 use vis_llm_providers::{
     canonical::{CanonicalRequest, FinalResponse, Message, Role, ToolDefinition},
@@ -701,41 +704,40 @@ async fn native_routes_validate_with_the_same_fleet_and_credential_state() {
         options,
     );
     let id = "route-test";
-    let request = |op, input, schema| {
+    let request = |op, schema| {
         let routes = &hub.routes;
         async move {
             let response = routes
-                .provider(op, Some(id.into()), None, input)
+                .provider(op, ProviderTarget::primary(id))
                 .await
                 .unwrap();
             assert_schema("gateway", schema, &response);
             response
         }
     };
-    request(ProviderOp::Presets, Value::Null, "provider_presets").await;
+    request(ProviderOp::Presets, "provider_presets").await;
     request(
-        ProviderOp::Add,
-        json!({"id":"lmstudio","base_url":script.base}),
+        ProviderOp::Add(NewProvider {
+            id: "lmstudio".into(),
+            base_url: Some(script.base.clone()),
+            api_style: None,
+            models: Vec::new(),
+        }),
         "router_fleet",
     )
     .await;
-    let start = request(ProviderOp::AuthStart, Value::Null, "provider_auth").await;
-    request(
-        ProviderOp::AuthComplete,
-        json!({"flow_id":start["flow_id"],"input":"example-key"}),
-        "provider_auth",
-    )
-    .await;
-    let status = request(ProviderOp::Status, Value::Null, "provider_status").await;
+    let start = request(ProviderOp::AuthStart(None), "provider_auth").await;
+    request(complete(&start, "example-key"), "provider_auth").await;
+    let status = request(ProviderOp::Status, "provider_status").await;
     assert_eq!(status["status"]["auth_state"], "verified");
-    let catalog = request(ProviderOp::Catalog, Value::Null, "models_catalog").await;
+    let catalog = request(ProviderOp::Catalog, "models_catalog").await;
     let listed = catalog["models"]
         .as_array()
         .unwrap()
         .iter()
         .find(|row| row["provider"] == id && row["name"] == "script-chat")
         .unwrap();
-    let limits = request(ProviderOp::Limits, Value::Null, "provider_limits").await;
+    let limits = request(ProviderOp::Limits, "provider_limits").await;
     assert_eq!(limits["report"]["status"], "unknown-provider");
     assert_eq!(
         limits["report"]["dynamic"]["note"],
@@ -743,8 +745,11 @@ async fn native_routes_validate_with_the_same_fleet_and_credential_state() {
     );
     assert_eq!(listed["limits"]["dynamic"], limits["report"]["dynamic"]);
     request(
-        ProviderOp::Select,
-        json!({"role":"thinking","provider":id,"setting":"reasoning_level","value":"high"}),
+        ProviderOp::Select(ThinkingEdit {
+            provider: id.into(),
+            setting: ThinkingSetting::Level,
+            value: Some("high".into()),
+        }),
         "router_fleet",
     )
     .await;
@@ -763,10 +768,10 @@ async fn native_routes_validate_with_the_same_fleet_and_credential_state() {
         false
     );
     assert!(!fleet.to_string().contains("example-key"));
-    request(ProviderOp::Logout, Value::Null, "provider_auth").await;
-    let status = request(ProviderOp::Status, Value::Null, "provider_status").await;
+    request(ProviderOp::Logout(None), "provider_auth").await;
+    let status = request(ProviderOp::Status, "provider_status").await;
     assert_eq!(status["status"]["is_authenticated"], false);
-    request(ProviderOp::Remove, Value::Null, "router_fleet").await;
+    request(ProviderOp::Remove, "router_fleet").await;
     assert_eq!(
         hub.driver
             .fleet()
@@ -780,7 +785,7 @@ async fn native_routes_validate_with_the_same_fleet_and_credential_state() {
         [
             ConfigChange::Add(_),
             ConfigChange::Key(_, Some(_)),
-            ConfigChange::Reasoning(_, _, _),
+            ConfigChange::Thinking(_),
             ConfigChange::Key(_, None),
             ConfigChange::Remove(_)
         ]
@@ -882,7 +887,7 @@ async fn alibaba_retries_a_transient_quota_read_once() {
     );
     let limits = hub
         .routes
-        .provider(ProviderOp::Limits, Some(id.into()), None, Value::Null)
+        .provider(ProviderOp::Limits, ProviderTarget::primary(id))
         .await
         .unwrap();
     assert_eq!(limits["report"]["status"], "ok", "{limits}");
@@ -937,7 +942,7 @@ async fn alibaba_config_access_key_reads_the_plan_quota_and_the_prompt_asks_only
     );
     let routes = &hub.routes;
     let start = routes
-        .provider(ProviderOp::AuthStart, Some(id.into()), None, Value::Null)
+        .provider(ProviderOp::AuthStart(None), ProviderTarget::primary(id))
         .await
         .unwrap();
     assert_schema("gateway", "provider_auth", &start);
@@ -946,16 +951,11 @@ async fn alibaba_config_access_key_reads_the_plan_quota_and_the_prompt_asks_only
     // API key prompt asks for the key alone.
     assert!(start.get("fields").is_none(), "{start}");
     routes
-        .provider(
-            ProviderOp::AuthComplete,
-            Some(id.into()),
-            None,
-            json!({"flow_id":start["flow_id"],"input":"sk-test"}),
-        )
+        .provider(complete(&start, "sk-test"), ProviderTarget::primary(id))
         .await
         .unwrap();
     let limits = routes
-        .provider(ProviderOp::Limits, Some(id.into()), None, Value::Null)
+        .provider(ProviderOp::Limits, ProviderTarget::primary(id))
         .await
         .unwrap();
     assert_schema("gateway", "provider_limits", &limits);
@@ -1009,7 +1009,7 @@ async fn alibaba_config_access_key_reads_the_plan_quota_and_the_prompt_asks_only
     let fleet = hub.routing.snapshot(Probe::None).await.unwrap();
     assert!(!fleet.to_string().contains("secret-value"));
     routes
-        .provider(ProviderOp::Logout, Some(id.into()), None, Value::Null)
+        .provider(ProviderOp::Logout(None), ProviderTarget::primary(id))
         .await
         .unwrap();
     let saved: Vec<_> = changes
@@ -1060,6 +1060,25 @@ fn alibaba_hub<H: vis_llm_providers::ports::HttpPort + 'static>(
     )
 }
 
+/// The next step of the sign-in that `start` answered.
+fn step(start: &Value, step: SignInStep) -> ProviderOp {
+    ProviderOp::AuthStep {
+        flow_id: start["flow_id"].as_str().map(str::to_owned),
+        step,
+    }
+}
+
+fn complete(start: &Value, input: &str) -> ProviderOp {
+    let input = Some(input.into());
+    step(
+        start,
+        SignInStep::Complete {
+            input,
+            confirm: None,
+        },
+    )
+}
+
 /// The international console sign-in file, shared by both Alibaba plans.
 fn console_intl(home: &std::path::Path) -> std::path::PathBuf {
     let path = vis_llm::native::accounts::dir(home, "alibaba-cloud").join("intl.json");
@@ -1094,18 +1113,12 @@ async fn alibaba_cloud_sign_in_reads_the_plan_quota_without_an_access_key() {
     let id = "alibaba-coding-plan";
     let hub = alibaba_hub(home.path(), id, http.clone());
     let routes = &hub.routes;
-    let call = |op, input: Value| routes.provider(op, Some(id.into()), None, input);
+    let call = |op| routes.provider(op, ProviderTarget::primary(id));
+    let console = Some(SignInPurpose::Console);
 
-    let status = call(ProviderOp::Status, Value::Null).await.unwrap();
+    let status = call(ProviderOp::Status).await.unwrap();
     assert_eq!(status["status"]["console"], "available");
-    assert!(
-        call(ProviderOp::AuthStart, json!({"purpose":"other"}))
-            .await
-            .is_err()
-    );
-    let start = call(ProviderOp::AuthStart, json!({"purpose":"console"}))
-        .await
-        .unwrap();
+    let start = call(ProviderOp::AuthStart(console)).await.unwrap();
     assert_schema("gateway", "provider_auth", &start);
     assert_eq!(start["kind"], "pkce");
     assert_eq!(start["purpose"], "console");
@@ -1121,26 +1134,14 @@ async fn alibaba_cloud_sign_in_reads_the_plan_quota_without_an_access_key() {
         .find_map(|pair| pair.strip_prefix("state="))
         .unwrap();
     let wrong = format!("http://127.0.0.1:12345/oauth/callback?code=c-1&state={state}x");
-    assert!(
-        call(
-            ProviderOp::AuthComplete,
-            json!({"flow_id":start["flow_id"],"input":wrong})
-        )
-        .await
-        .is_err()
-    );
+    assert!(call(complete(&start, &wrong)).await.is_err());
     let back = format!("http://127.0.0.1:12345/oauth/callback?code=c-1&state={state}");
-    call(
-        ProviderOp::AuthComplete,
-        json!({"flow_id":start["flow_id"],"input":back}),
-    )
-    .await
-    .unwrap();
+    call(complete(&start, &back)).await.unwrap();
     assert!(console_intl(home.path()).exists());
-    let status = call(ProviderOp::Status, Value::Null).await.unwrap();
+    let status = call(ProviderOp::Status).await.unwrap();
     assert_eq!(status["status"]["console"], "linked");
 
-    let limits = call(ProviderOp::Limits, Value::Null).await.unwrap();
+    let limits = call(ProviderOp::Limits).await.unwrap();
     assert_schema("gateway", "provider_limits", &limits);
     assert_eq!(limits["report"]["status"], "ok");
     assert_eq!(
@@ -1171,16 +1172,14 @@ async fn alibaba_cloud_sign_in_reads_the_plan_quota_without_an_access_key() {
         assert_eq!(token.headers["x-acs-security-token"], "sts-token-0001");
     }
 
-    let out = call(ProviderOp::Logout, json!({"purpose":"console"}))
-        .await
-        .unwrap();
+    let out = call(ProviderOp::Logout(console)).await.unwrap();
     assert_eq!(out["status"], "logged-out");
     assert!(!console_intl(home.path()).exists());
     let revoke = http.seen.lock().iter().any(|r| {
         r.url.ends_with("/v1/revoke") && String::from_utf8_lossy(&r.body).contains("token=rt-1")
     });
     assert!(revoke);
-    let status = call(ProviderOp::Status, Value::Null).await.unwrap();
+    let status = call(ProviderOp::Status).await.unwrap();
     assert_eq!(status["status"]["console"], "available");
 }
 
@@ -1206,7 +1205,7 @@ async fn a_revoked_alibaba_cloud_sign_in_asks_to_connect_again() {
     let hub = alibaba_hub(home.path(), id, http.clone());
     let limits = hub
         .routes
-        .provider(ProviderOp::Limits, Some(id.into()), None, Value::Null)
+        .provider(ProviderOp::Limits, ProviderTarget::primary(id))
         .await
         .unwrap();
     assert_eq!(limits["report"]["status"], "unauthenticated");
@@ -1300,13 +1299,13 @@ async fn a_console_refresh_on_one_plan_keeps_the_other_plan_signed_in() {
     for id in ["alibaba-coding-plan", "alibaba-token-plan"] {
         let limits = hub
             .routes
-            .provider(ProviderOp::Limits, Some(id.into()), None, Value::Null)
+            .provider(ProviderOp::Limits, ProviderTarget::primary(id))
             .await
             .unwrap();
         assert_eq!(limits["report"]["status"], "ok", "{id}: {limits}");
         let status = hub
             .routes
-            .provider(ProviderOp::Status, Some(id.into()), None, Value::Null)
+            .provider(ProviderOp::Status, ProviderTarget::primary(id))
             .await
             .unwrap();
         assert_eq!(status["status"]["console"], "linked", "{id}");
@@ -1323,8 +1322,9 @@ async fn provider_metadata_keeps_the_registry_and_picker_orders_separate() {
         },
         NativeOptions::new(home.path().to_path_buf()),
     );
-    let get = |op, id| hub.routes.provider(op, id, None, Value::Null);
-    let catalog = get(ProviderOp::Catalog, None).await.unwrap();
+    let get = |op, target| hub.routes.provider(op, target);
+    let fleet = ProviderTarget::default;
+    let catalog = get(ProviderOp::Catalog, fleet()).await.unwrap();
     assert_schema("gateway", "models_catalog", &catalog);
     let providers = catalog["providers"].as_array().unwrap();
     assert_eq!(providers.len(), PRESETS.len());
@@ -1334,7 +1334,7 @@ async fn provider_metadata_keeps_the_registry_and_picker_orders_separate() {
     assert_eq!(providers[3]["id"], "alibaba-coding-plan");
     assert_eq!(catalog["models"], json!([]));
 
-    let presets = get(ProviderOp::Presets, None).await.unwrap();
+    let presets = get(ProviderOp::Presets, fleet()).await.unwrap();
     assert_schema("gateway", "provider_presets", &presets);
     let presets = presets["presets"].as_array().unwrap();
     assert_eq!(presets[0]["id"], "openai");
@@ -1353,7 +1353,11 @@ async fn provider_metadata_keeps_the_registry_and_picker_orders_separate() {
         ])
     );
 
-    let missing = get(ProviderOp::ResetCredits, Some("unregistered".into()))
+    let reset = ProviderOp::ResetCredits(ResetAsk {
+        account_id: None,
+        idempotency_key: None,
+    });
+    let missing = get(reset, ProviderTarget::primary("unregistered"))
         .await
         .unwrap_err();
     assert_eq!(missing.status, 404);
@@ -1374,7 +1378,7 @@ async fn provider_metadata_keeps_the_registry_and_picker_orders_separate() {
     assert_eq!(missing.status, 400);
     assert_eq!(missing.envelope()["error"]["is_public"], true);
 
-    let limits = get(ProviderOp::Limits, Some("unregistered".into()))
+    let limits = get(ProviderOp::Limits, ProviderTarget::primary("unregistered"))
         .await
         .unwrap();
     assert_schema("gateway", "provider_limits", &limits);
@@ -1384,7 +1388,7 @@ async fn provider_metadata_keeps_the_registry_and_picker_orders_separate() {
         json!({"limits":[],"note":"Provider is not registered."})
     );
 
-    let local = get(ProviderOp::Limits, Some("ollama".into()))
+    let local = get(ProviderOp::Limits, ProviderTarget::primary("ollama"))
         .await
         .unwrap();
     assert_schema("gateway", "provider_limits", &local);
@@ -1424,7 +1428,7 @@ async fn codex_catalog_and_picker_hide_crossed_out_models() {
     );
     let catalog = hub
         .routes
-        .provider(ProviderOp::Catalog, None, None, Value::Null)
+        .provider(ProviderOp::Catalog, ProviderTarget::default())
         .await
         .unwrap();
     assert_schema("gateway", "models_catalog", &catalog);
@@ -1546,10 +1550,11 @@ async fn account_routes_add_sign_in_read_and_sign_out_one_account() {
         options,
         http.clone(),
     );
-    let call = |op, input: Value| hub.routes.provider(op, Some(id.into()), None, input);
-    let added = call(ProviderOp::AddAccount, json!({"label":"private"}))
-        .await
-        .unwrap();
+    let call = |op| hub.routes.provider(op, ProviderTarget::primary(id));
+    let add = |label: &str| ProviderOp::AddAccount {
+        label: label.into(),
+    };
+    let added = call(add("private")).await.unwrap();
     assert_schema("gateway", "provider_account", &added);
     assert_eq!(added["is_primary"], false);
     assert_eq!(added["status"]["auth_state"], "signed_out");
@@ -1558,58 +1563,36 @@ async fn account_routes_add_sign_in_read_and_sign_out_one_account() {
         changes.0.lock().last(),
         Some(ConfigChange::Accounts(kind, rows)) if kind == id && rows.len() == 2 && rows[1].account == account
     ));
-    for (label, status) in [("private", 400), ("a/b", 400), (" ", 400)] {
-        let err = call(ProviderOp::AddAccount, json!({"label":label}))
-            .await
-            .unwrap_err();
-        assert_eq!(err.status, status, "{label}");
-    }
+    let twice = call(add("private")).await.unwrap_err();
+    assert_eq!(twice.status, 400);
     let err = hub
         .routes
-        .provider(
-            ProviderOp::AddAccount,
-            Some("nope".into()),
-            None,
-            json!({"label":"x"}),
-        )
+        .provider(add("x"), ProviderTarget::primary("nope"))
         .await
         .unwrap_err();
     assert_eq!(err.status, 404);
-    let on = |extra: Value| {
-        let mut input = extra;
-        input["account"] = json!(account);
-        input
+    let named = |account: &str| ProviderTarget {
+        account: Some(account.into()),
+        ..ProviderTarget::primary(id)
     };
-    let status = call(ProviderOp::Status, on(json!({}))).await.unwrap();
+    let on = |op| hub.routes.provider(op, named(&account));
+    let status = on(ProviderOp::Status).await.unwrap();
     assert_schema("gateway", "provider_status", &status);
     assert_eq!(status["status"]["auth_state"], "signed_out");
-    let unknown = call(
-        ProviderOp::Status,
-        json!({"account":"00000000-0000-4000-8000-000000000000"}),
-    )
-    .await
-    .unwrap_err();
+    let unknown = named("00000000-0000-4000-8000-000000000000");
+    let unknown = hub.routes.provider(ProviderOp::Status, unknown);
+    let unknown = unknown.await.unwrap_err();
     assert_eq!(unknown.status, 404);
 
     // A flow of the primary is unknown on the account path.
-    let primary = call(ProviderOp::AuthStart, Value::Null).await.unwrap();
-    let err = call(
-        ProviderOp::AuthPoll,
-        on(json!({"flow_id":primary["flow_id"]})),
-    )
-    .await
-    .unwrap_err();
+    let primary = call(ProviderOp::AuthStart(None)).await.unwrap();
+    let err = on(step(&primary, SignInStep::Poll)).await.unwrap_err();
     assert_eq!(err.status, 404);
 
-    let start = call(ProviderOp::AuthStart, on(json!({}))).await.unwrap();
+    let start = on(ProviderOp::AuthStart(None)).await.unwrap();
     assert_schema("gateway", "provider_auth", &start);
     assert_eq!(start["kind"], "api-key");
-    let done = call(
-        ProviderOp::AuthComplete,
-        on(json!({"flow_id":start["flow_id"],"input":"two"})),
-    )
-    .await
-    .unwrap();
+    let done = on(complete(&start, "two")).await.unwrap();
     assert_eq!(done["status"], "ok");
     let file = vis_llm::native::accounts::file(home.path(), id, &account);
     assert!(fs::read_to_string(&file).unwrap().contains("two"));
@@ -1635,13 +1618,13 @@ async fn account_routes_add_sign_in_read_and_sign_out_one_account() {
     assert_eq!(accounts[1]["label"], "private");
     assert_eq!(accounts[1]["status"]["is_authenticated"], true, "{row}");
 
-    let limits = call(ProviderOp::Limits, on(json!({}))).await.unwrap();
+    let limits = on(ProviderOp::Limits).await.unwrap();
     assert_schema("gateway", "provider_limits", &limits);
-    let out = call(ProviderOp::Logout, on(json!({}))).await.unwrap();
+    let out = on(ProviderOp::Logout(None)).await.unwrap();
     assert_eq!(out["status"], "logged-out");
     assert!(!file.exists());
-    let status = call(ProviderOp::Status, on(json!({}))).await.unwrap();
+    let status = on(ProviderOp::Status).await.unwrap();
     assert_eq!(status["status"]["auth_state"], "signed_out");
-    let primary = call(ProviderOp::Status, Value::Null).await.unwrap();
+    let primary = call(ProviderOp::Status).await.unwrap();
     assert_eq!(primary["status"]["is_authenticated"], true, "{primary}");
 }

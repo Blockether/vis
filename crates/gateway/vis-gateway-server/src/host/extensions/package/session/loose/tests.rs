@@ -429,18 +429,12 @@ async fn prove_metadata() {
     use vis_gateway_core::{
         Gateway, Ports,
         ports::Readiness,
-        services::{ApiFuture, ProviderOp, ProviderRoutes, Services},
+        services::{ApiFuture, ProviderOp, ProviderRoutes, ProviderTarget, Services},
     };
 
     struct Catalog;
     impl ProviderRoutes for Catalog {
-        fn provider(
-            &self,
-            op: ProviderOp,
-            _: Option<String>,
-            _: Option<String>,
-            _: Value,
-        ) -> ApiFuture<'_, Value> {
+        fn provider(&self, op: ProviderOp, _: ProviderTarget) -> ApiFuture<'_, Value> {
             assert_eq!(op, ProviderOp::Catalog);
             Box::pin(async {
                 Ok(json!({"models":[

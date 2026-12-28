@@ -1,11 +1,15 @@
-use super::common::{invalid, path_id, with_account};
+use super::common::{invalid, path_id};
 use crate::{
     ApiError, Gateway, Method, Params, Request, Response,
-    services::{ApiFuture, ProviderOp},
-    views::{Sent, fields},
+    services::{
+        ApiFuture, NewProvider, ProviderOp, ProviderTarget, ResetAsk, SignInConfirm, SignInStep,
+        ThinkingEdit, ThinkingSetting,
+    },
+    views::{Sent, fields, nonblank},
 };
-use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde::{Deserialize, de::DeserializeOwned};
+use serde_json::Value;
+use vis_contract::provider::SignInPurpose;
 
 pub(super) const ROUTES: super::Area = &[
     (Method::Get, "/v1/provider-presets", presets),
@@ -82,72 +86,49 @@ pub(super) const ROUTES: super::Area = &[
 ];
 
 macro_rules! route {
-    ($name:ident, $op:ident) => {
+    ($name:ident, $req:ident => $op:expr) => {
         pub(super) fn $name<'a>(
             g: &'a Gateway,
-            req: &'a Request,
+            $req: &'a Request,
             p: Params<'a>,
         ) -> ApiFuture<'a, Response> {
-            dispatch(g, req, p, ProviderOp::$op)
+            Box::pin(async move {
+                let target = target($req, p)?;
+                let op = $op;
+                let value = g.services().providers.provider(op, target).await?;
+                Ok(Response::json(200, &value))
+            })
         }
     };
 }
-route!(presets, Presets);
-route!(add, Add);
-route!(remove, Remove);
-route!(auth_start, AuthStart);
-route!(auth_complete, AuthComplete);
-route!(auth_poll, AuthPoll);
-route!(auth_cancel, AuthCancel);
-route!(limits, Limits);
-route!(logout, Logout);
-route!(reset, ResetCredits);
-route!(status, Status);
-route!(catalog, Catalog);
-route!(select, Select);
-route!(account_add, AddAccount);
+route!(presets, req => ProviderOp::Presets);
+route!(add, req => ProviderOp::Add(new_provider(body(req).await?)?));
+route!(remove, req => ProviderOp::Remove);
+route!(auth_start, req => ProviderOp::AuthStart(purpose(body(req).await?)?));
+route!(auth_complete, req => auth_step(req, body(req).await?, complete)?);
+route!(auth_poll, req => auth_step(req, body(req).await?, |_, _| Ok(SignInStep::Poll))?);
+route!(auth_cancel, req => auth_step(req, body(req).await?, |_, _| Ok(SignInStep::Cancel))?);
+route!(limits, req => ProviderOp::Limits);
+route!(logout, req => ProviderOp::Logout(purpose(body(req).await?)?));
+route!(reset, req => ProviderOp::ResetCredits(reset_ask(&body(req).await?)));
+route!(status, req => ProviderOp::Status);
+route!(catalog, req => ProviderOp::Catalog);
+route!(select, req => ProviderOp::Select(thinking_edit(&body(req).await?)?));
+route!(account_add, req => ProviderOp::AddAccount { label: label(&body(req).await?)? });
 
-fn dispatch<'a>(
-    g: &'a Gateway,
-    req: &'a Request,
-    p: Params<'a>,
-    op: ProviderOp,
-) -> ApiFuture<'a, Response> {
-    Box::pin(async move {
-        // A UUID needs no decoding; encoded text is never a UUID.
-        let account = p.get("account-id").map(account_id).transpose()?;
-        let provider = p.get("provider-id").map(|_| path_id(p, "provider-id"));
-        let input = match op {
-            ProviderOp::AddAccount => json!({"label": label(fields(req.body_json().await?))?}),
-            ProviderOp::Add => new_provider(fields(req.body_json().await?))?,
-            ProviderOp::AuthComplete => auth_answer(req, fields(req.body_json().await?))?,
-            ProviderOp::AuthPoll | ProviderOp::AuthCancel => {
-                let body: AuthBody = fields(req.body_json().await?);
-                json!({"flow_id": flow(req, body.flow_id)})
-            }
-            ProviderOp::ResetCredits => {
-                let body: ResetBody = fields(req.body_json().await?);
-                json!({"account_id": body.account_id, "idempotency_key": body.idempotency_key})
-            }
-            ProviderOp::Select => router_patch(fields(req.body_json().await?))?,
-            ProviderOp::AuthStart | ProviderOp::Logout => {
-                let body: PurposeBody = fields(req.body_json().await?);
-                let purpose = body.purpose;
-                purpose.map_or(Value::Null, |purpose| json!({"purpose": purpose}))
-            }
-            _ => Value::Null,
-        };
-        let input = with_account(input, account);
-        let context = req
-            .query_str("context_session_id")
-            .filter(|id| !id.is_empty());
-        let value = g
-            .services()
-            .providers
-            .provider(op, provider, context, input)
-            .await?;
-        Ok(Response::json(200, &value))
+fn target(req: &Request, p: Params<'_>) -> Result<ProviderTarget, ApiError> {
+    // A UUID needs no decoding; encoded text is never a UUID.
+    let account = p.get("account-id").map(account_id).transpose()?;
+    let context = req.query_str("context_session_id");
+    Ok(ProviderTarget {
+        account,
+        context_session: context.filter(|id| !id.is_empty()),
+        provider: p.get("provider-id").map(|_| path_id(p, "provider-id")),
     })
+}
+
+async fn body<T: Default + DeserializeOwned>(req: &Request) -> Result<T, ApiError> {
+    Ok(fields(req.body_json().await?))
 }
 
 #[derive(Default, Deserialize)]
@@ -161,10 +142,8 @@ struct LabelBody {
 struct ProviderBody {
     id: Sent<String>,
     base_url: Sent<String>,
-    #[serde(deserialize_with = "given")]
-    api_style: Option<Value>,
-    #[serde(deserialize_with = "given")]
-    models: Option<Value>,
+    api_style: Sent<String>,
+    models: Sent<Vec<Value>>,
 }
 
 /// One step of a sign-in. The answer of the person has the name that its page shows.
@@ -181,14 +160,14 @@ struct AuthBody {
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct ResetBody {
-    account_id: Value,
-    idempotency_key: Value,
+    account_id: Sent<String>,
+    idempotency_key: Sent<String>,
 }
 
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct PurposeBody {
-    purpose: Option<Value>,
+    purpose: Sent<String>,
 }
 
 #[derive(Default, Deserialize)]
@@ -196,67 +175,79 @@ struct PurposeBody {
 struct RouterBody {
     role: Sent<String>,
     provider: Sent<String>,
-    setting: Value,
-    value: Value,
+    setting: Sent<String>,
+    value: Sent<String>,
 }
 
-/// A value that the provider host checks. Null is not absent.
-fn given<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<Value>, D::Error> {
-    Value::deserialize(from).map(Some)
-}
-
-fn new_provider(body: ProviderBody) -> Result<Value, ApiError> {
+fn new_provider(body: ProviderBody) -> Result<NewProvider, ApiError> {
     let id = body.id.text();
     let id = id.ok_or_else(|| invalid("id must be a non-blank provider id"))?;
     let base = body.base_url.text().map(|url| url.trim_end_matches('/'));
-    Ok(json!(NewProvider {
-        id,
-        base_url: base.filter(|url| !url.is_empty()),
-        api_style: body.api_style,
-        models: body.models,
-    }))
+    Ok(NewProvider {
+        id: id.into(),
+        base_url: base.and_then(nonblank).map(str::to_owned),
+        api_style: body.api_style.text().map(str::to_owned),
+        models: model_ids(&body.models.into_value().unwrap_or_default()),
+    })
 }
 
-/// A provider to add, as the host reads it.
-#[derive(Serialize)]
-struct NewProvider<'a> {
-    id: &'a str,
-    base_url: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    api_style: Option<Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    models: Option<Value>,
+/// The model ids of a list. One wrong id makes the whole list wrong, and it names none.
+fn model_ids(models: &[Value]) -> Vec<String> {
+    let ids = models.iter().map(|model| {
+        let id = model.as_str().and_then(nonblank)?;
+        (!id.contains(char::is_whitespace)).then(|| id.to_owned())
+    });
+    ids.collect::<Option<_>>().unwrap_or_default()
 }
 
-fn flow(req: &Request, sent: Sent<String>) -> Option<String> {
-    sent.into_value().or_else(|| req.query_str("flow_id"))
+/// What a sign-in or a sign-out is for.
+fn purpose(body: PurposeBody) -> Result<Option<SignInPurpose>, ApiError> {
+    let purpose = match body.purpose {
+        Sent::Absent | Sent::Null => return Ok(None),
+        Sent::Value(word) => SignInPurpose::from_wire(&word),
+        Sent::Wrong => None,
+    };
+    let wrong = || ApiError::new(400, "invalid-input", "purpose must be \"console\".");
+    purpose.map(Some).ok_or_else(wrong)
+}
+
+/// The next step of the flow that the body or the query names.
+fn auth_step(
+    req: &Request,
+    mut body: AuthBody,
+    step: impl FnOnce(&Request, AuthBody) -> Result<SignInStep, ApiError>,
+) -> Result<ProviderOp, ApiError> {
+    let flow = std::mem::take(&mut body.flow_id);
+    let flow = flow.into_value().or_else(|| req.query_str("flow_id"));
+    Ok(ProviderOp::AuthStep {
+        flow_id: flow.as_deref().and_then(nonblank).map(str::to_owned),
+        step: step(req, body)?,
+    })
 }
 
 /// The end of a sign-in, with the pasted answer.
-fn auth_answer(req: &Request, body: AuthBody) -> Result<Value, ApiError> {
+fn complete(req: &Request, body: AuthBody) -> Result<SignInStep, ApiError> {
     let answer = [body.redirect_url, body.api_key, body.code]
         .into_iter()
         .find_map(Sent::into_value)
         .or_else(|| req.query_str("redirect_url"));
     let confirm = match body.confirm {
         Sent::Absent | Sent::Null => None,
-        Sent::Value(confirm) if matches!(confirm.as_str(), "same" | "new") => Some(confirm),
+        Sent::Value(word) if word == "same" => Some(SignInConfirm::Same),
+        Sent::Value(word) if word == "new" => Some(SignInConfirm::New),
         Sent::Value(_) | Sent::Wrong => return Err(invalid("confirm must be same or new")),
     };
-    Ok(json!(AuthAnswer {
-        flow_id: flow(req, body.flow_id),
-        input: answer,
+    Ok(SignInStep::Complete {
+        input: answer.as_deref().and_then(nonblank).map(str::to_owned),
         confirm,
-    }))
+    })
 }
 
-/// The end of a sign-in, as the provider host reads it.
-#[derive(Serialize)]
-struct AuthAnswer {
-    flow_id: Option<String>,
-    input: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    confirm: Option<String>,
+fn reset_ask(body: &ResetBody) -> ResetAsk {
+    ResetAsk {
+        account_id: body.account_id.text().map(str::to_owned),
+        idempotency_key: body.idempotency_key.text().map(str::to_owned),
+    }
 }
 
 /// A Vis account id: a lowercase UUID. Any other text names no account.
@@ -274,7 +265,7 @@ fn account_id(id: &str) -> Result<String, ApiError> {
 
 /// An account label: up to 64 characters, not blank, without `/` or `@`,
 /// so pin text `provider@label/model` stays plain.
-fn label(body: LabelBody) -> Result<String, ApiError> {
+fn label(body: &LabelBody) -> Result<String, ApiError> {
     body.label
         .text()
         .filter(|s| s.chars().count() <= 64 && !s.contains(['/', '@']))
@@ -282,13 +273,20 @@ fn label(body: LabelBody) -> Result<String, ApiError> {
         .ok_or_else(|| invalid("label must be 1 to 64 characters without / or @"))
 }
 
-fn router_patch(body: RouterBody) -> Result<Value, ApiError> {
+fn thinking_edit(body: &RouterBody) -> Result<ThinkingEdit, ApiError> {
     if body.role.value().map(String::as_str) != Some("thinking") {
         return Err(invalid("Use model_routing in settings to choose models."));
     }
     let provider = body.provider.text();
     let provider = provider.ok_or_else(|| invalid("provider must be a non-blank string"))?;
-    Ok(
-        json!({"role": "thinking", "provider": provider, "setting": body.setting, "value": body.value}),
-    )
+    let setting = match body.setting.text() {
+        Some("reasoning_level" | "reasoning-level") => ThinkingSetting::Level,
+        Some("reasoning_effort" | "reasoning-effort") => ThinkingSetting::Effort,
+        _ => return Err(invalid("Unknown thinking setting.")),
+    };
+    Ok(ThinkingEdit {
+        provider: provider.into(),
+        setting,
+        value: body.value.text().map(str::to_owned),
+    })
 }

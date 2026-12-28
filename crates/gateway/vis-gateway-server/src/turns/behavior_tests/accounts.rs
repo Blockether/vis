@@ -3,7 +3,7 @@
 use super::*;
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicU64, Ordering};
-use vis_gateway_core::services::{ProviderOp, ProviderRoutes};
+use vis_gateway_core::services::{ProviderOp, ProviderRoutes, ProviderTarget, SignInStep};
 use vis_llm::{
     Account, Configured, CredentialError, Credentials, Definition, ModelDriver, Resolved,
 };
@@ -203,22 +203,19 @@ impl Routing for Host {
     }
 }
 impl ProviderRoutes for Host {
-    fn provider(
-        &self,
-        op: ProviderOp,
-        _: Option<String>,
-        _: Option<String>,
-        input: Value,
-    ) -> ApiFuture<'_, Value> {
+    fn provider(&self, op: ProviderOp, target: ProviderTarget) -> ApiFuture<'_, Value> {
         Box::pin(async move {
             match op {
-                ProviderOp::AddAccount => {
-                    *self.1.added.lock() = input["label"].as_str().map(Into::into);
-                    Ok(json!({"account":B,"label":input["label"]}))
+                ProviderOp::AddAccount { label } => {
+                    *self.1.added.lock() = Some(label.clone());
+                    Ok(json!({"account":B,"label":label}))
                 }
-                ProviderOp::AuthStart => Ok(json!({"flow_id":"flow","account":input["account"]})),
-                ProviderOp::AuthComplete => {
-                    let account = input["account"].as_str().unwrap_or_default().to_owned();
+                ProviderOp::AuthStart(_) => Ok(json!({"flow_id":"flow","account":target.account})),
+                ProviderOp::AuthStep {
+                    step: SignInStep::Complete { .. },
+                    ..
+                } => {
+                    let account = target.account.unwrap_or_default();
                     self.1.signed_in.lock().push(account);
                     Ok(json!({"is_authenticated":true}))
                 }

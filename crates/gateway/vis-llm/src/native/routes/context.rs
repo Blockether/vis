@@ -1,5 +1,4 @@
 //! Keep a project authorization flow bound to the registration that started it.
-use super::input::Step;
 use super::*;
 use serde::Deserializer;
 use std::{
@@ -11,7 +10,10 @@ use vis_contract::{
     foreign::{count, flag, integer, object, text, trimmed, words},
     provider::{LimitRow, SignInAnswer, SignInFlow, SignInKind, SignInStatus},
 };
-use vis_gateway_core::extensions::{ProviderBindings, ProviderCallback, ProviderDeclaration};
+use vis_gateway_core::{
+    extensions::{ProviderBindings, ProviderCallback, ProviderDeclaration},
+    services::SignInStep,
+};
 
 #[derive(Clone)]
 pub(super) struct Flow {
@@ -24,15 +26,13 @@ pub(super) struct Flow {
 impl Routes {
     pub(super) async fn project_operation(
         &self,
-        op: ProviderOp,
+        op: &ProviderOp,
         id: &str,
         context: Option<&str>,
-        input: &Value,
     ) -> Result<Option<Value>, ApiError> {
         match op {
-            ProviderOp::AuthCancel | ProviderOp::AuthComplete | ProviderOp::AuthPoll => {
-                let step: Step = foreign::view(input);
-                let Some(key) = &step.flow_id else {
+            ProviderOp::AuthStep { flow_id, step } => {
+                let Some(key) = flow_id else {
                     return Ok(None);
                 };
                 let flow = {
@@ -40,7 +40,7 @@ impl Routes {
                     flows.retain(|_, flow| flow.expires > self.time.wall_ms());
                     // A follow-up uses the worker of the flow, not the query context.
                     if flows.get(key).is_some_and(|flow| flow.owner == id) {
-                        if op == ProviderOp::AuthCancel {
+                        if *step == SignInStep::Cancel {
                             flows.remove(key)
                         } else {
                             flows.get(key).cloned()
@@ -52,28 +52,26 @@ impl Routes {
                 let Some(flow) = flow else {
                     return Ok(None);
                 };
-                let mut input = input.clone();
-                set_flow(&mut input, flow.upstream_id);
-                flow.adapter
-                    .provider(op, Some(flow.owner), None, input)
-                    .await
-                    .map(Some)
+                let op = ProviderOp::AuthStep {
+                    flow_id: Some(flow.upstream_id),
+                    step: step.clone(),
+                };
+                let target = ProviderTarget::primary(flow.owner);
+                flow.adapter.provider(op, target).await.map(Some)
             }
             ProviderOp::Status
             | ProviderOp::Limits
-            | ProviderOp::Logout
-            | ProviderOp::AuthStart => {
+            | ProviderOp::Logout(_)
+            | ProviderOp::AuthStart(_) => {
                 let Some(context) = context else {
                     return Ok(None);
                 };
                 let Some(adapter) = self.hooks.project_provider(context, id).await? else {
                     return Ok(None);
                 };
-                if op != ProviderOp::AuthStart {
-                    return adapter
-                        .provider(op, Some(id.into()), None, input.clone())
-                        .await
-                        .map(Some);
+                let target = ProviderTarget::primary(id);
+                if !matches!(op, ProviderOp::AuthStart(_)) {
+                    return adapter.provider(op.clone(), target).await.map(Some);
                 }
                 let _guard = self.mutation.lock().await;
                 {
@@ -94,9 +92,8 @@ impl Routes {
                     )
                 };
                 let key = random_tag().map_err(|_| unavailable())?;
-                let mut result = adapter
-                    .provider(op, Some(id.into()), None, Value::Null)
-                    .await?;
+                let start = ProviderOp::AuthStart(None);
+                let mut result = adapter.provider(start, target).await?;
                 let started: Started = foreign::view(&result);
                 let upstream_id = started.flow_id.ok_or_else(unavailable)?;
                 let now = self.time.wall_ms();
@@ -111,18 +108,13 @@ impl Routes {
                         expires,
                     },
                 );
-                set_flow(&mut result, key);
+                if let Some(fields) = result.as_object_mut() {
+                    fields.insert("flow_id".into(), Value::String(key));
+                }
                 Ok(Some(result))
             }
             _ => Ok(None),
         }
-    }
-}
-
-/// Name the flow in the input or the answer of an adapter. Its other keys are open.
-fn set_flow(body: &mut Value, id: String) {
-    if let Some(fields) = body.as_object_mut() {
-        fields.insert("flow_id".into(), Value::String(id));
     }
 }
 
@@ -300,13 +292,7 @@ impl BoundProvider {
 }
 
 impl ProviderRoutes for BoundProvider {
-    fn provider(
-        &self,
-        op: ProviderOp,
-        _: Option<String>,
-        _: Option<String>,
-        _: Value,
-    ) -> ApiFuture<'_, Value> {
+    fn provider(&self, op: ProviderOp, _: ProviderTarget) -> ApiFuture<'_, Value> {
         Box::pin(async move {
             let unsupported = || {
                 ApiError::new(
@@ -316,7 +302,11 @@ impl ProviderRoutes for BoundProvider {
                 )
             };
             let id = &self.id;
-            if op == ProviderOp::AuthCancel {
+            if let ProviderOp::AuthStep {
+                step: SignInStep::Cancel,
+                ..
+            } = op
+            {
                 self.auth.lock().cancel();
                 return Ok(json!(SignInAnswer::new(SignInStatus::Cancelled)));
             }
@@ -346,7 +336,7 @@ impl ProviderRoutes for BoundProvider {
                     };
                     json!({"report":bound_limits(id, result.as_ref(), now_ms())})
                 }
-                ProviderOp::AuthStart if bound(ProviderCallback::Auth) => {
+                ProviderOp::AuthStart(_) if bound(ProviderCallback::Auth) => {
                     let prompt = if bound(ProviderCallback::AuthPrompt) {
                         self.bindings
                             .call(id, ProviderCallback::AuthPrompt)
@@ -382,11 +372,14 @@ impl ProviderRoutes for BoundProvider {
                         ..SignInFlow::new(flow_id, id.clone(), SignInKind::Device, ends)
                     })
                 }
-                ProviderOp::AuthPoll => {
+                ProviderOp::AuthStep {
+                    step: SignInStep::Poll,
+                    ..
+                } => {
                     let allowed = self.auth.lock().allowed();
                     json!(self.with_auth_lines(sign_in_status(allowed)))
                 }
-                ProviderOp::Logout if bound(ProviderCallback::Logout) => {
+                ProviderOp::Logout(_) if bound(ProviderCallback::Logout) => {
                     self.bindings
                         .call(id, ProviderCallback::Logout)
                         .await
@@ -438,7 +431,11 @@ mod tests {
             .build()
             .unwrap();
         let poll = |provider: &BoundProvider| {
-            let result = ready(provider.provider(ProviderOp::AuthPoll, None, None, Value::Null));
+            let op = ProviderOp::AuthStep {
+                flow_id: None,
+                step: SignInStep::Poll,
+            };
+            let result = ready(provider.provider(op, ProviderTarget::default()));
             assert_eq!(result.unwrap()["status"], "ok");
         };
         race(

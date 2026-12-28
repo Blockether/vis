@@ -21,7 +21,7 @@ use vis_codec::{
 use vis_gateway_core::{
     ApiError, Gateway,
     events::ExtensionSignalOwner,
-    services::{ExtensionShell, ProviderOp, ShellCall},
+    services::{ExtensionShell, ProviderOp, ProviderTarget, ShellCall},
 };
 use vis_guest::native::{CallbackCancel, HostFailure};
 use vis_guest::{CallId, HostResult};
@@ -436,7 +436,7 @@ async fn model_list(gateway: &Gateway, payload: Value) -> Result<Value, ApiError
     let catalog = gateway
         .services()
         .providers
-        .provider(ProviderOp::Catalog, None, None, Value::Null)
+        .provider(ProviderOp::Catalog, ProviderTarget::default())
         .await?;
     let Ok(Catalog { mut models }) = serde_json::from_value(catalog) else {
         let message = "The gateway returned an invalid model catalog.";

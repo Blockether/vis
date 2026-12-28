@@ -1,11 +1,14 @@
 use serde_json::{Value, json};
 use std::sync::Arc;
 use vis_codec::lock::Lock;
-use vis_contract::{agents::Agent, gateway::ModelPref};
+use vis_contract::{agents::Agent, gateway::ModelPref, provider::SignInPurpose};
 use vis_gateway_core::{
     Body, Config, Gateway, Ports, Request, Response,
     ports::Readiness,
-    services::{ApiFuture, Probe, ProviderOp, ProviderRoutes, Routing, Services},
+    services::{
+        ApiFuture, NewProvider, Probe, ProviderOp, ProviderRoutes, ProviderTarget, Routing,
+        Services, SignInConfirm, SignInStep, ThinkingEdit, ThinkingSetting,
+    },
     store::{
         ModelPin, NewSession, SessionCreation, SessionFacts, SessionRecord, SettingOwner, Settings,
         Store, StoreFuture,
@@ -26,43 +29,40 @@ fn fixture() -> Value {
 
 #[derive(Default)]
 struct Host {
-    calls: Lock<Vec<(ProviderOp, Value)>>,
+    calls: Lock<Vec<(ProviderOp, ProviderTarget)>>,
     pin: Lock<Option<ModelPref>>,
     secret: Lock<Option<String>>,
 }
 
 impl ProviderRoutes for Host {
-    fn provider(
-        &self,
-        op: ProviderOp,
-        _: Option<String>,
-        _: Option<String>,
-        input: Value,
-    ) -> ApiFuture<'_, Value> {
-        self.calls.lock().push((op, input));
+    fn provider(&self, op: ProviderOp, target: ProviderTarget) -> ApiFuture<'_, Value> {
+        self.calls.lock().push((op.clone(), target));
         Box::pin(async move {
             Ok(match op {
                 ProviderOp::Presets => json!({"presets":[]}),
-                ProviderOp::Add => json!({"providers":[]}),
+                ProviderOp::Add(_) => json!({"providers":[]}),
                 ProviderOp::Remove => json!({"providers":[],"is_removed":true}),
-                ProviderOp::AuthStart => {
+                ProviderOp::AuthStart(_) => {
                     json!({"flow_id":"f","provider_id":"p","kind":"api-key","expires_at":1})
                 }
-                ProviderOp::AuthComplete | ProviderOp::Logout => json!({"status":"ok"}),
-                ProviderOp::AuthCancel => json!({"status":"cancelled"}),
-                ProviderOp::AuthPoll => json!({"status":"pending"}),
+                ProviderOp::Logout(_) => json!({"status":"ok"}),
+                ProviderOp::AuthStep { step, .. } => match step {
+                    SignInStep::Complete { .. } => json!({"status":"ok"}),
+                    SignInStep::Cancel => json!({"status":"cancelled"}),
+                    SignInStep::Poll => json!({"status":"pending"}),
+                },
                 ProviderOp::Limits => {
                     json!({"report":{"provider_id":"p","status":"unsupported","fetched_at":1,"static":{},"dynamic":{"limits":[]}}})
                 }
-                ProviderOp::ResetCredits => json!({"outcome":"reset"}),
+                ProviderOp::ResetCredits(_) => json!({"outcome":"reset"}),
                 ProviderOp::Status => {
                     json!({"status":{"auth_state":"unverified","is_authenticated":false}})
                 }
                 ProviderOp::Catalog => json!({"providers":[],"models":[]}),
-                ProviderOp::Select => {
+                ProviderOp::Select(_) => {
                     json!({"providers":[]})
                 }
-                ProviderOp::AddAccount => fixture()["row"]["accounts"][1].clone(),
+                ProviderOp::AddAccount { .. } => fixture()["row"]["accounts"][1].clone(),
             })
         })
     }
@@ -315,34 +315,73 @@ fn fleet_routes_dispatch_and_write_contract_values() {
         success(&g, request(method, path, body), schema);
     }
     let calls = host.calls.lock();
-    assert_eq!(
-        calls[1],
-        (
-            ProviderOp::Add,
-            json!({"id":"p","base_url":"http://localhost","api_style":"anthropic","models":["a/b"]})
-        )
-    );
-    assert_eq!(
-        calls[4],
-        (
-            ProviderOp::AuthComplete,
-            json!({"flow_id":"f","input":"sample"})
-        )
-    );
-    assert_eq!(calls[12].1["role"], "thinking");
-    assert_eq!(
-        calls[13],
-        (
-            ProviderOp::AuthComplete,
-            json!({"flow_id":"f","input":"sample"})
-        )
-    );
-    // Without a purpose the body stays empty; the console sign-in names it.
-    assert_eq!(calls[3], (ProviderOp::AuthStart, Value::Null));
-    assert_eq!(calls[8], (ProviderOp::Logout, Value::Null));
-    for (call, op) in [(14, ProviderOp::AuthStart), (15, ProviderOp::Logout)] {
-        assert_eq!(calls[call], (op, json!({"purpose":"console"})));
+    let ops: Vec<_> = calls.iter().map(|(op, _)| op).collect();
+    let provider = |models: &[&str]| {
+        ProviderOp::Add(NewProvider {
+            id: "p".into(),
+            base_url: Some("http://localhost".into()),
+            api_style: Some("anthropic".into()),
+            models: models.iter().map(|&id| id.into()).collect(),
+        })
+    };
+    assert_eq!(*ops[1], provider(&["a/b"]));
+    for call in [4, 13] {
+        assert_eq!(*ops[call], complete(Some("sample"), None));
     }
+    let edit = ThinkingEdit {
+        provider: "p".into(),
+        setting: ThinkingSetting::Level,
+        value: Some("high".into()),
+    };
+    assert_eq!(*ops[12], ProviderOp::Select(edit));
+    // Without a purpose the sign-in is the one of the provider; the console sign-in names it.
+    let console = Some(SignInPurpose::Console);
+    assert_eq!(*ops[3], ProviderOp::AuthStart(None));
+    assert_eq!(*ops[8], ProviderOp::Logout(None));
+    assert_eq!(*ops[14], ProviderOp::AuthStart(console));
+    assert_eq!(*ops[15], ProviderOp::Logout(console));
+    drop(calls);
+
+    // One wrong model id makes the whole list wrong. The host refuses an empty one.
+    for models in [json!([]), json!(["a", " "]), json!(["a b"]), json!([1])] {
+        let body = json!({"id":"p","base_url":" http://localhost/ ","api_style":"anthropic","models":models});
+        success(&g, request("POST", "/v1/providers", body), "router_fleet");
+        assert_eq!(
+            host.calls.lock().last().unwrap().0,
+            provider(&[]),
+            "{models}"
+        );
+    }
+    let count = host.calls.lock().len();
+    for (method, path, body) in [
+        (
+            "POST",
+            "/v1/providers/p/auth/start",
+            json!({"purpose":"other"}),
+        ),
+        ("POST", "/v1/providers/p/logout", json!({"purpose":7})),
+        (
+            "PATCH",
+            "/v1/router",
+            json!({"role":"thinking","provider":"p","setting":"other"}),
+        ),
+    ] {
+        let res = ready(g.handle(request(method, path, body)));
+        assert_eq!(res.status, 400, "{path}");
+    }
+    assert_eq!(host.calls.lock().len(), count);
+}
+
+fn step(step: SignInStep) -> ProviderOp {
+    ProviderOp::AuthStep {
+        flow_id: Some("f".into()),
+        step,
+    }
+}
+
+fn complete(input: Option<&str>, confirm: Option<SignInConfirm>) -> ProviderOp {
+    let input = input.map(str::to_owned);
+    step(SignInStep::Complete { input, confirm })
 }
 
 #[test]
@@ -470,31 +509,23 @@ fn account_routes_name_the_account_and_refuse_unknown_ids() {
         success(&g, request(method, &format!("{base}/{tail}"), body), schema);
     }
     let calls = host.calls.lock().clone();
-    assert_eq!(
-        calls,
-        [
-            (ProviderOp::AddAccount, json!({"label":"private"})),
-            (
-                ProviderOp::AuthStart,
-                json!({"purpose":"console","account":ACCOUNT})
-            ),
-            (
-                ProviderOp::AuthPoll,
-                json!({"flow_id":"f","account":ACCOUNT})
-            ),
-            (
-                ProviderOp::AuthComplete,
-                json!({"flow_id":"f","input":"k","account":ACCOUNT})
-            ),
-            (
-                ProviderOp::AuthCancel,
-                json!({"flow_id":"f","account":ACCOUNT})
-            ),
-            (ProviderOp::Logout, json!({"account":ACCOUNT})),
-            (ProviderOp::Limits, json!({"account":ACCOUNT})),
-            (ProviderOp::Status, json!({"account":ACCOUNT})),
-        ]
-    );
+    let primary = ProviderTarget::primary("openai-codex");
+    let named = ProviderTarget {
+        account: Some(ACCOUNT.into()),
+        ..primary.clone()
+    };
+    let label = "private".into();
+    assert_eq!(calls[0], (ProviderOp::AddAccount { label }, primary));
+    let on_account = [
+        ProviderOp::AuthStart(Some(SignInPurpose::Console)),
+        step(SignInStep::Poll),
+        complete(Some("k"), None),
+        step(SignInStep::Cancel),
+        ProviderOp::Logout(None),
+        ProviderOp::Limits,
+        ProviderOp::Status,
+    ];
+    assert_eq!(calls[1..], on_account.map(|op| (op, named.clone())));
     for bad in ["NOPE", "9B8A7C6D-5E4F-4A3B-8C2D-1E0F9A8B7C6D", "..%2Fx"] {
         let res = ready(g.handle(request(
             "GET",
@@ -541,10 +572,7 @@ fn account_routes_name_the_account_and_refuse_unknown_ids() {
     );
     assert_eq!(
         host.calls.lock().last().unwrap(),
-        &(
-            ProviderOp::AuthComplete,
-            json!({"flow_id":"f","input":null,"confirm":"same","account":ACCOUNT})
-        )
+        &(complete(None, Some(SignInConfirm::Same)), named)
     );
 }
 

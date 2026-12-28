@@ -357,12 +357,7 @@ mod tests {
             assert!(models.iter().any(|model| model.name == "vendor/custom"));
         }
         let status = routes
-            .provider(
-                ProviderOp::Status,
-                Some("openrouter".into()),
-                None,
-                Value::Null,
-            )
+            .provider(ProviderOp::Status, ProviderTarget::primary("openrouter"))
             .await
             .unwrap();
         assert_eq!(status["status"]["auth_state"], "rejected");
@@ -429,12 +424,8 @@ mod tests {
             script.clone(),
         );
         let read = || {
-            host.routes.provider(
-                ProviderOp::Limits,
-                Some("openrouter".into()),
-                None,
-                Value::Null,
-            )
+            host.routes
+                .provider(ProviderOp::Limits, ProviderTarget::primary("openrouter"))
         };
         // The script panics on a second usage request.
         let (a, b, c) = tokio::join!(read(), read(), read());
@@ -458,12 +449,7 @@ mod tests {
             NativeOptions::new(home.path().into()),
             script.clone(),
         );
-        let read = routes.provider(
-            ProviderOp::Limits,
-            Some("openrouter".into()),
-            None,
-            Value::Null,
-        );
+        let read = routes.provider(ProviderOp::Limits, ProviderTarget::primary("openrouter"));
         let started = routes.time.monotonic_ms();
         let ((), report) = tokio::join!(routes.refresh_limits(), read);
         assert_eq!(report.unwrap()["report"]["status"], "ok");
@@ -493,14 +479,7 @@ mod tests {
             NativeOptions::new(home.path().into()),
             script.clone(),
         );
-        let read = || {
-            routes.provider(
-                ProviderOp::Limits,
-                Some("openrouter".into()),
-                None,
-                Value::Null,
-            )
-        };
+        let read = || routes.provider(ProviderOp::Limits, ProviderTarget::primary("openrouter"));
         let spent = |report: Value| report["report"]["dynamic"]["limits"][0]["used"].clone();
         // The flush lands while the first usage request is in flight.
         let (during, ()) = tokio::join!(read(), async { routes.forget_usage("openrouter") });
@@ -569,14 +548,7 @@ mod tests {
             NativeOptions::new(home.path().into()),
             script.clone(),
         );
-        let read = || {
-            routes.provider(
-                ProviderOp::Limits,
-                Some("openrouter".into()),
-                None,
-                Value::Null,
-            )
-        };
+        let read = || routes.provider(ProviderOp::Limits, ProviderTarget::primary("openrouter"));
         assert_eq!(read().await.unwrap()["report"]["status"], "ok");
         routes
             .usage

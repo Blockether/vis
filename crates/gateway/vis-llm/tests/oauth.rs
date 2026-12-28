@@ -15,7 +15,9 @@ use vis_gateway_core::{
     Body, Config, Gateway, Ports, Request,
     extensions::{ProviderBindings, ProviderCallback},
     ports::Readiness,
-    services::{ApiFuture, Probe, ProviderOp, ProviderRoutes, Services},
+    services::{
+        ApiFuture, Probe, ProviderOp, ProviderRoutes, ProviderTarget, Services, SignInStep,
+    },
     testing::{CountedIds, InlineSpawner, ManualClock},
 };
 use vis_llm::native::{
@@ -280,7 +282,7 @@ async fn project_binding_only_exposes_public_callback_results() {
         .unwrap()
         .unwrap();
     let status = bound
-        .provider(ProviderOp::Status, None, None, Value::Null)
+        .provider(ProviderOp::Status, ProviderTarget::default())
         .await
         .unwrap();
     assert_schema("gateway", "provider_status", &status);
@@ -290,12 +292,12 @@ async fn project_binding_only_exposes_public_callback_results() {
     );
     assert!(
         bound
-            .provider(ProviderOp::AuthStart, None, None, Value::Null)
+            .provider(ProviderOp::AuthStart(None), ProviderTarget::default())
             .await
             .is_err()
     );
     let logout = bound
-        .provider(ProviderOp::Logout, None, None, Value::Null)
+        .provider(ProviderOp::Logout(None), ProviderTarget::default())
         .await
         .unwrap();
     assert_schema("gateway", "provider_auth", &logout);
@@ -311,32 +313,20 @@ async fn project_auth_uses_the_starting_registration_even_without_context() {
     #[derive(Default)]
     struct Project(Lock<Vec<ProviderOp>>);
     impl ProviderRoutes for Project {
-        fn provider(
-            &self,
-            op: ProviderOp,
-            id: Option<String>,
-            context: Option<String>,
-            input: Value,
-        ) -> ApiFuture<'_, Value> {
-            assert_eq!(id.as_deref(), Some("openai"));
-            assert!(context.is_none());
-            self.0.lock().push(op);
+        fn provider(&self, op: ProviderOp, target: ProviderTarget) -> ApiFuture<'_, Value> {
+            assert_eq!(target, ProviderTarget::primary("openai"));
+            self.0.lock().push(op.clone());
             Box::pin(async move {
                 Ok(match op {
-                    ProviderOp::AuthStart => json!({
+                    ProviderOp::AuthStart(_) => json!({
                         "flow_id":"same-in-both-registrations", "provider_id":"openai",
                         "kind":"api-key", "expires_at":4_000_000_000_000_i64
                     }),
-                    ProviderOp::AuthComplete => {
-                        assert_eq!(input["flow_id"], "same-in-both-registrations");
-                        assert_eq!(input["input"], "fixture-input");
-                        json!({"status":"ok"})
-                    }
-                    ProviderOp::AuthPoll => {
-                        assert_eq!(input["flow_id"], "same-in-both-registrations");
-                        json!({"status":"pending"})
-                    }
-                    ProviderOp::AuthCancel => json!({"status":"cancelled"}),
+                    ProviderOp::AuthStep { step, .. } => match step {
+                        SignInStep::Complete { .. } => json!({"status":"ok"}),
+                        SignInStep::Poll => json!({"status":"pending"}),
+                        SignInStep::Cancel => json!({"status":"cancelled"}),
+                    },
                     ProviderOp::Status => {
                         json!({"status":{"auth_state":"verified","is_authenticated":true}})
                     }
@@ -530,17 +520,25 @@ async fn project_auth_uses_the_starting_registration_even_without_context() {
         404,
     )
     .await;
+    let step = |step| ProviderOp::AuthStep {
+        flow_id: Some("same-in-both-registrations".into()),
+        step,
+    };
+    let complete = SignInStep::Complete {
+        input: Some("fixture-input".into()),
+        confirm: None,
+    };
     assert_eq!(
         *first.0.lock(),
-        [ProviderOp::AuthStart, ProviderOp::AuthComplete]
+        [ProviderOp::AuthStart(None), step(complete)]
     );
     assert_eq!(
         *second.0.lock(),
         [
-            ProviderOp::AuthStart,
+            ProviderOp::AuthStart(None),
             ProviderOp::Status,
-            ProviderOp::AuthPoll,
-            ProviderOp::AuthCancel
+            step(SignInStep::Poll),
+            step(SignInStep::Cancel)
         ]
     );
 }

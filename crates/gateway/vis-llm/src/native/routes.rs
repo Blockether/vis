@@ -26,7 +26,10 @@ use vis_contract::{
 };
 use vis_gateway_core::{
     ApiError,
-    services::{ApiFuture, Probe, ProviderOp, ProviderRoutes, RouteRow, Routing},
+    services::{
+        ApiFuture, NewProvider, Probe, ProviderOp, ProviderRoutes, ProviderTarget, ResetAsk,
+        RouteRow, Routing, ThinkingEdit, ThinkingSetting,
+    },
     store::{ModelPin, SessionFacts},
 };
 use vis_llm_providers::{
@@ -43,10 +46,8 @@ mod alibaba;
 pub(crate) mod context;
 pub(crate) use context::bound_provider;
 mod flows;
-mod input;
 mod openrouter;
 mod speech;
-use input::{NewAccount, NewProvider, ResetAsk, Target, ThinkingEdit};
 
 /// The usage reports and the requests for them, by health key.
 #[derive(Default)]
@@ -628,10 +629,9 @@ impl Routes {
         json!({"providers":all,"models":rows})
     }
     async fn add(&self, input: NewProvider) -> Result<Value, ApiError> {
-        let id = input.id.as_deref();
-        let id =
-            id.ok_or_else(|| sdk_error("invalid-request", "id must be a non-blank provider id"))?;
-        let entry = provider_entry(id, &input)?;
+        let entry = provider_entry(input)?;
+        let id = entry.id.clone();
+        let id = id.as_str();
         let _guard = self.mutation.lock().await;
         let mut config = self.current();
         if config.providers.iter().any(|p| p.id == id) {
@@ -669,28 +669,17 @@ impl Routes {
     async fn select(&self, input: ThinkingEdit) -> Result<Value, ApiError> {
         let _guard = self.mutation.lock().await;
         let mut config = self.current();
-        if input.role.as_deref() != Some("thinking") {
-            return Err(sdk_error("invalid-request", "Expected the thinking role."));
-        }
-        let provider = input
-            .provider
-            .ok_or_else(|| sdk_error("invalid-request", "provider must be a non-blank string"))?;
         let entry = config
             .providers
             .iter_mut()
-            .find(|p| p.id == provider)
+            .find(|p| p.id == input.provider)
             .ok_or_else(|| sdk_error("invalid-request", "Unknown configured provider."))?;
-        let unknown = || sdk_error("invalid-request", "Unknown thinking setting.");
-        let field = input.setting.ok_or_else(unknown)?;
-        let target = match field.as_str() {
-            "reasoning_level" | "reasoning-level" => &mut entry.reasoning_level,
-            "reasoning_effort" | "reasoning-effort" => &mut entry.reasoning_effort,
-            _ => return Err(unknown()),
+        let value = match input.setting {
+            ThinkingSetting::Level => &mut entry.reasoning_level,
+            ThinkingSetting::Effort => &mut entry.reasoning_effort,
         };
-        target.clone_from(&input.value);
-        self.hooks
-            .change(ConfigChange::Reasoning(provider, field, input.value))
-            .await?;
+        value.clone_from(&input.value);
+        self.hooks.change(ConfigChange::Thinking(input)).await?;
         self.configure(config);
         Ok(self.fleet(Probe::None).await)
     }
@@ -810,7 +799,6 @@ impl Routes {
         op: ProviderOp,
         id: &str,
         account: &str,
-        input: &Value,
     ) -> Result<Value, ApiError> {
         let def = self.definition(id);
         match op {
@@ -818,31 +806,16 @@ impl Routes {
             ProviderOp::Limits => {
                 Ok(json!({"report":self.usage_of(&def, Some(account), 30_000).await}))
             }
-            ProviderOp::AuthStart => {
-                self.start_account(id, Some(account), &foreign::view(input))
+            ProviderOp::AuthStart(purpose) => self.start_account(id, Some(account), purpose).await,
+            ProviderOp::AuthStep { flow_id, step } => {
+                self.account_flow(flow_id.as_deref(), step, id, account)
                     .await
             }
-            ProviderOp::AuthComplete | ProviderOp::AuthPoll | ProviderOp::AuthCancel => {
-                self.account_flow(op, id, Some(account), &foreign::view(input))
-                    .await
-            }
-            ProviderOp::Logout => {
-                self.logout_account(id, account, &foreign::view(input))
-                    .await
-            }
+            ProviderOp::Logout(purpose) => self.logout_account(id, account, purpose).await,
             _ => Err(unknown_account()),
         }
     }
-    async fn add_account(&self, id: &str, input: NewAccount) -> Result<Value, ApiError> {
-        let label = input
-            .label
-            .filter(|l| l.chars().count() <= 64 && !l.contains(['/', '@']))
-            .ok_or_else(|| {
-                sdk_error(
-                    "invalid-input",
-                    "label must be 1 to 64 characters without / or @.",
-                )
-            })?;
+    async fn add_account(&self, id: &str, label: String) -> Result<Value, ApiError> {
         let _guard = self.mutation.lock().await;
         if self.lookup(id).is_none() {
             return Err(unknown(id));
@@ -935,30 +908,23 @@ fn definition_key(def: &Definition) -> ProbeKey {
 }
 
 impl ProviderRoutes for Routes {
-    fn provider(
-        &self,
-        op: ProviderOp,
-        provider: Option<String>,
-        context: Option<String>,
-        input: Value,
-    ) -> ApiFuture<'_, Value> {
+    fn provider(&self, op: ProviderOp, target: ProviderTarget) -> ApiFuture<'_, Value> {
         Box::pin(async move {
-            let id = provider.as_deref().unwrap_or_default();
+            let id = target.provider.as_deref().unwrap_or_default();
             // Accounts belong to machine providers; a project provider has none.
-            let target: Target = foreign::view(&input);
-            let account = target.account;
-            let account = account
+            let account = target
+                .account
                 .map(|account| self.account(id, account))
                 .transpose()?;
             if account.is_none()
                 && let Some(result) = self
-                    .project_operation(op, id, context.as_deref(), &input)
+                    .project_operation(&op, id, target.context_session.as_deref())
                     .await?
             {
                 return Ok(result);
             }
             if let Some(Some(account)) = &account {
-                return self.account_operation(op, id, account, &input).await;
+                return self.account_operation(op, id, account).await;
             }
             match op {
                 ProviderOp::Presets => {
@@ -966,21 +932,19 @@ impl ProviderRoutes for Routes {
                     let ids: Vec<_> = known.iter().map(|p| p.id.as_str()).collect();
                     Ok(json!(presets::picker(&ids)))
                 }
-                ProviderOp::Add => self.add(foreign::view(&input)).await,
+                ProviderOp::Add(input) => self.add(input).await,
                 ProviderOp::Remove => self.remove(id).await,
-                ProviderOp::AuthStart => self.start_account(id, None, &foreign::view(&input)).await,
-                ProviderOp::AuthComplete => self.complete_manual(&foreign::view(&input)).await,
-                ProviderOp::AuthPoll => self.poll(&foreign::view(&input)),
-                ProviderOp::AuthCancel => Ok(self.cancel(&foreign::view(&input))),
-                ProviderOp::Logout => self.logout(id, &foreign::view(&input)).await,
+                ProviderOp::AuthStart(purpose) => self.start_account(id, None, purpose).await,
+                ProviderOp::AuthStep { flow_id, step } => self.step(flow_id.as_deref(), step).await,
+                ProviderOp::Logout(purpose) => self.logout(id, purpose).await,
                 ProviderOp::Limits => {
                     Ok(json!({"report":self.usage(&self.definition(id),30_000).await}))
                 }
                 ProviderOp::Status => Ok(json!({"status":self.status(&self.definition(id)).await})),
-                ProviderOp::ResetCredits => self.reset(id, foreign::view(&input)).await,
+                ProviderOp::ResetCredits(input) => self.reset(id, input).await,
                 ProviderOp::Catalog => Ok(self.catalog()),
-                ProviderOp::Select => self.select(foreign::view(&input)).await,
-                ProviderOp::AddAccount => self.add_account(id, foreign::view(&input)).await,
+                ProviderOp::Select(input) => self.select(input).await,
+                ProviderOp::AddAccount { label } => self.add_account(id, label).await,
             }
         })
     }
@@ -1211,12 +1175,13 @@ fn is_endpoint(url: &str) -> bool {
     })
 }
 
-fn provider_entry(id: &str, input: &NewProvider) -> Result<ConfiguredProvider, ApiError> {
+fn provider_entry(input: NewProvider) -> Result<ConfiguredProvider, ApiError> {
     let mut entry = ConfiguredProvider {
-        id: id.into(),
-        base_url: input.base_url.clone(),
+        id: input.id,
+        base_url: input.base_url,
         ..ConfiguredProvider::default()
     };
+    let id = entry.id.as_str();
     if let Some(p) = preset(id) {
         if id == "cloudflare-ai-gateway"
             && !is_cloudflare_gateway(entry.base_url.as_deref().unwrap_or_default())
@@ -1229,7 +1194,7 @@ fn provider_entry(id: &str, input: &NewProvider) -> Result<ConfiguredProvider, A
         entry.base_url.get_or_insert_with(|| p.base_url.into());
         return Ok(entry);
     }
-    let Some(style) = input.api_style.as_deref() else {
+    let Some(style) = input.api_style else {
         return Err(ApiError::new(
             404,
             "unknown-provider",
@@ -1238,7 +1203,7 @@ fn provider_entry(id: &str, input: &NewProvider) -> Result<ConfiguredProvider, A
     };
     if !is_custom_id(id)
         || !matches!(
-            style,
+            style.as_str(),
             "openai-compatible-chat" | "openai-compatible-responses" | "anthropic"
         )
     {
@@ -1253,12 +1218,12 @@ fn provider_entry(id: &str, input: &NewProvider) -> Result<ConfiguredProvider, A
             "Enter an HTTP or HTTPS base URL without credentials or a query.",
         ));
     }
-    entry.api_style = Some(style.into());
-    let models = input.models();
-    let models =
-        models.ok_or_else(|| sdk_error("invalid-request", "Enter at least one model ID."))?;
-    let models = models.into_iter().map(|name| ConfiguredModel {
-        name: name.into(),
+    if input.models.is_empty() {
+        return Err(sdk_error("invalid-request", "Enter at least one model ID."));
+    }
+    entry.api_style = Some(style);
+    let models = input.models.into_iter().map(|name| ConfiguredModel {
+        name,
         ..ConfiguredModel::default()
     });
     entry.models = models.collect();
@@ -1267,19 +1232,21 @@ fn provider_entry(id: &str, input: &NewProvider) -> Result<ConfiguredProvider, A
 
 #[test]
 fn custom_provider_requires_an_endpoint_and_explicit_models() {
-    let mut input =
-        json!({"api_style":"anthropic","models":["org/model"],"base_url":"https://example.org/v1"});
-    let entry = |id: &str, input: &Value| provider_entry(id, &foreign::view(input));
-    let added = entry("my-host", &input).unwrap();
+    let entry = |id: &str, models: &[&str]| {
+        provider_entry(NewProvider {
+            id: id.into(),
+            base_url: Some("https://example.org/v1".into()),
+            api_style: Some("anthropic".into()),
+            models: models.iter().map(|&id| id.into()).collect(),
+        })
+    };
+    let added = entry("my-host", &["org/model"]).unwrap();
     assert_eq!(added.models[0].name, "org/model");
     assert_eq!(
         Definition::from(&added).style,
         Some(presets::ApiStyle::Messages)
     );
-    assert!(entry("../bad", &input).is_err());
-    assert!(entry("cloudflare-ai-gateway", &input).is_err());
-    for models in [json!([]), json!(["a", " "]), json!(["a b"]), json!([1])] {
-        input["models"] = models;
-        assert!(entry("my-host", &input).is_err());
-    }
+    assert!(entry("../bad", &["org/model"]).is_err());
+    assert!(entry("cloudflare-ai-gateway", &["org/model"]).is_err());
+    assert!(entry("my-host", &[]).is_err());
 }

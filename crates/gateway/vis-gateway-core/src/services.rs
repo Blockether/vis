@@ -9,6 +9,12 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{borrow::Cow, collections::BTreeSet, sync::Arc};
+
+mod provider;
+pub use provider::{
+    NewProvider, ProviderOp, ProviderTarget, ResetAsk, SignInConfirm, SignInStep, ThinkingEdit,
+    ThinkingSetting,
+};
 pub use vis_contract::shell::{ShellRange, ShellStart, ShellStream};
 use vis_contract::{
     config::Sandbox,
@@ -937,35 +943,9 @@ fn files_unavailable() -> ApiError {
     )
 }
 
-/// One command on the configured provider fleet. Secrets in `input` must not be logged.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ProviderOp {
-    Presets,
-    Add,
-    Remove,
-    AuthStart,
-    AuthComplete,
-    AuthPoll,
-    AuthCancel,
-    Limits,
-    Logout,
-    ResetCredits,
-    Status,
-    Catalog,
-    Select,
-    /// Add one more account to a provider: `{label}`.
-    AddAccount,
-}
-
 /// The host owns provider HTTP, OAuth state, persistent picks and the SDK vault.
 pub trait ProviderRoutes: Send + Sync {
-    fn provider(
-        &self,
-        _op: ProviderOp,
-        _provider: Option<String>,
-        _context_session: Option<String>,
-        _input: Value,
-    ) -> ApiFuture<'_, Value> {
+    fn provider(&self, _op: ProviderOp, _target: ProviderTarget) -> ApiFuture<'_, Value> {
         unavailable_provider_route()
     }
 

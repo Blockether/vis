@@ -1,10 +1,10 @@
 use super::*;
-use input::{Confirm, Purpose, Step};
 use std::time::Duration;
 use tokio::{net::TcpListener, task::JoinHandle};
 use vis_contract::provider::{
     CallbackMode, SignInAnswer, SignInFlow, SignInKind, SignInPurpose, SignInStatus,
 };
+use vis_gateway_core::services::{SignInConfirm, SignInStep};
 use vis_llm_providers::{
     alibaba_console::{
         Site,
@@ -103,11 +103,27 @@ impl Routes {
     pub(super) fn cancel_owner(&self, id: &str) {
         self.flows.lock().retain(|_, flow| flow.owner != id);
     }
-    pub(super) fn cancel(&self, input: &Step) -> Value {
-        if let Some(id) = &input.flow_id {
-            self.flows.lock().remove(id);
+    /// Finish, poll or cancel a flow. To cancel an unknown flow is no error.
+    pub(super) async fn step(
+        &self,
+        flow_id: Option<&str>,
+        step: SignInStep,
+    ) -> Result<Value, ApiError> {
+        if let SignInStep::Cancel = step {
+            if let Some(id) = flow_id {
+                self.flows.lock().remove(id);
+            }
+            return Ok(answer(SignInStatus::Cancelled));
         }
-        answer(SignInStatus::Cancelled)
+        let id = flow_id.ok_or_else(flow_error)?;
+        let SignInStep::Complete { input, confirm } = step else {
+            return self.poll(id);
+        };
+        let result = self.complete(id, input.as_deref(), confirm).await?;
+        if let Some(flow) = self.flows.lock().get_mut(id) {
+            flow.job.take();
+        }
+        Ok(result)
     }
     fn flow(&self, id: &str) -> Result<(String, Kind), ApiError> {
         self.flows
@@ -125,33 +141,26 @@ impl Routes {
     /// of another provider or account is unknown there.
     pub(super) async fn account_flow(
         &self,
-        op: ProviderOp,
+        flow_id: Option<&str>,
+        step: SignInStep,
         id: &str,
-        account: Option<&str>,
-        input: &Step,
+        account: &str,
     ) -> Result<Value, ApiError> {
-        let mine = input.flow_id.as_deref().is_some_and(|flow| {
-            self.flows
-                .lock()
-                .get(flow)
-                .is_some_and(|f| f.owner == id && f.account.as_deref() == account)
+        let mine = flow_id.filter(|flow| {
+            let flows = self.flows.lock();
+            let flow = flows.get(*flow);
+            flow.is_some_and(|f| f.owner == id && f.account.as_deref() == Some(account))
         });
-        match op {
-            ProviderOp::AuthCancel if !mine => Ok(answer(SignInStatus::Cancelled)),
-            ProviderOp::AuthCancel => Ok(self.cancel(input)),
-            _ if !mine => Err(flow_error()),
-            ProviderOp::AuthPoll => self.poll(input),
-            _ => self.complete_manual(input).await,
-        }
+        self.step(mine, step).await
     }
     /// Start a sign-in of one account of `id`; `None` is the primary.
     pub(super) async fn start_account(
         &self,
         id: &str,
         account: Option<&str>,
-        purpose: &Purpose,
+        purpose: Option<SignInPurpose>,
     ) -> Result<Value, ApiError> {
-        let console = purpose.is_console()?;
+        let console = purpose == Some(SignInPurpose::Console);
         if account.is_some() && console {
             return Err(no_console());
         }
@@ -514,26 +523,21 @@ impl Routes {
         self.flush(id);
         Ok(())
     }
-    pub(super) async fn complete_manual(&self, input: &Step) -> Result<Value, ApiError> {
-        let result = self.complete(input).await?;
-        if let Some(id) = &input.flow_id
-            && let Some(flow) = self.flows.lock().get_mut(id)
-        {
-            flow.job.take();
-        }
-        Ok(result)
-    }
-    async fn complete(&self, input: &Step) -> Result<Value, ApiError> {
+    async fn complete(
+        &self,
+        id: &str,
+        input: Option<&str>,
+        confirm: Option<SignInConfirm>,
+    ) -> Result<Value, ApiError> {
         let _guard = self.mutation.lock().await;
-        let id = input.flow_id.as_deref().ok_or_else(flow_error)?;
         let (owner, kind) = self.flow(id)?;
         if let Kind::Confirm {
             oauth, token, same, ..
         } = &kind
         {
-            let account = match input.confirm {
-                Some(Confirm::Same) => Some(same.clone()),
-                Some(Confirm::New) => self.flow_account(id),
+            let account = match confirm {
+                Some(SignInConfirm::Same) => Some(same.clone()),
+                Some(SignInConfirm::New) => self.flow_account(id),
                 None => {
                     return Err(sdk_error(
                         "invalid-input",
@@ -548,8 +552,7 @@ impl Routes {
             self.settle(id, &owner);
             return Ok(answer(SignInStatus::Ok));
         }
-        let value = input.input.as_deref();
-        let value = value
+        let value = input
             .ok_or_else(|| sdk_error("missing-input", "Enter the provider's sign-in response."))?;
         if value.len() > 8_192
             || (matches!(kind, Kind::ApiKey) && value.contains(char::is_whitespace))
@@ -574,7 +577,7 @@ impl Routes {
             },
             Kind::Pkce(a, challenge) => {
                 if !self.finish_pkce(id, &owner, *a, challenge, value).await? {
-                    return self.poll(input);
+                    return self.poll(id);
                 }
             }
             Kind::Console(site, challenge) => {
@@ -582,7 +585,7 @@ impl Routes {
             }
             Kind::Done => return Ok(answer(SignInStatus::Ok)),
             Kind::Error => return Err(failed()),
-            Kind::Confirm { .. } => return self.poll(input),
+            Kind::Confirm { .. } => return self.poll(id),
             Kind::Device(..) => {
                 return Err(sdk_error(
                     "auth-unsupported",
@@ -675,8 +678,7 @@ impl Routes {
         }
         Ok(token)
     }
-    pub(super) fn poll(&self, input: &Step) -> Result<Value, ApiError> {
-        let id = input.flow_id.as_deref().ok_or_else(flow_error)?;
+    fn poll(&self, id: &str) -> Result<Value, ApiError> {
         let (_, kind) = self.flow(id)?;
         Ok(json!(match kind {
             Kind::Done => SignInAnswer::new(SignInStatus::Ok),
@@ -742,9 +744,9 @@ impl Routes {
         &self,
         id: &str,
         account: &str,
-        purpose: &Purpose,
+        purpose: Option<SignInPurpose>,
     ) -> Result<Value, ApiError> {
-        if purpose.is_console()? {
+        if purpose == Some(SignInPurpose::Console) {
             return Err(no_console());
         }
         let _guard = self.mutation.lock().await;
@@ -760,8 +762,12 @@ impl Routes {
         self.flush_account(id, account);
         Ok(signed_out(cleared))
     }
-    pub(super) async fn logout(&self, id: &str, purpose: &Purpose) -> Result<Value, ApiError> {
-        let console = purpose.is_console()?;
+    pub(super) async fn logout(
+        &self,
+        id: &str,
+        purpose: Option<SignInPurpose>,
+    ) -> Result<Value, ApiError> {
+        let console = purpose == Some(SignInPurpose::Console);
         let _guard = self.mutation.lock().await;
         self.cancel_owner(id);
         if console {
@@ -832,12 +838,7 @@ async fn callback_loop(
         let id = id.clone();
         Box::pin(async move {
             let routes = routes.upgrade()?;
-            let step = Step {
-                flow_id: Some(id.clone()),
-                input: Some(input),
-                confirm: None,
-            };
-            if routes.complete(&step).await.is_ok() {
+            if routes.complete(&id, Some(&input), None).await.is_ok() {
                 Some(Outcome::Complete)
             } else {
                 routes.flow(&id).ok().map(|_| Outcome::Retry)

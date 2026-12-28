@@ -19,7 +19,7 @@ use vis_contract::{
 use vis_gateway_core::{
     ApiError,
     extensions::ProviderBindings,
-    services::{ApiFuture, Probe, ProviderRoutes, Routing},
+    services::{ApiFuture, Probe, ProviderRoutes, Routing, ThinkingEdit},
     store::{ModelPin, SessionFacts},
 };
 use vis_llm_providers::{
@@ -57,7 +57,7 @@ pub enum ConfigChange {
     Key(String, Option<String>),
     /// One more secret of a provider entry, such as an Alibaba AccessKey half.
     Secret(String, &'static str, Option<String>),
-    Reasoning(String, String, Option<String>),
+    Thinking(ThinkingEdit),
     /// The account rows of one provider kind, in order. Empty removes them.
     Accounts(String, Vec<crate::native::accounts::AccountEntry>),
 }

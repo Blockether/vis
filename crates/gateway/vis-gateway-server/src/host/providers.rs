@@ -12,7 +12,7 @@ use vis_contract::{
 use vis_engine::driver::Run;
 use vis_gateway_core::{
     ApiError,
-    services::{ApiFuture, Configuration, Routing},
+    services::{ApiFuture, Configuration, Routing, ThinkingSetting},
     store::{ModelPin, SessionFacts, Store as _},
 };
 use vis_llm::Observer;
@@ -501,13 +501,12 @@ fn update(state: &mut Value, raw: &Value, change: ConfigChange) {
         }
         ConfigChange::Key(id, key) => set_provider(&mut providers, &id, "api_key", key),
         ConfigChange::Secret(id, field, value) => set_provider(&mut providers, &id, field, value),
-        ConfigChange::Reasoning(id, field, value) => {
-            let field = match field.as_str() {
-                "reasoning-level" => "reasoning_level",
-                "reasoning-effort" => "reasoning_effort",
-                other => other,
+        ConfigChange::Thinking(edit) => {
+            let field = match edit.setting {
+                ThinkingSetting::Level => "reasoning_level",
+                ThinkingSetting::Effort => "reasoning_effort",
             };
-            set_provider(&mut providers, &id, field, value);
+            set_provider(&mut providers, &edit.provider, field, edit.value);
         } // The default models returned above.
         ConfigChange::Accounts(..) => {}
     }
@@ -669,6 +668,7 @@ impl Observer for Journal {
 mod tests {
     use super::*;
     use vis_contract::config::ConfiguredProvider;
+    use vis_gateway_core::services::ThinkingEdit;
 
     #[tokio::test]
     async fn the_project_of_a_member_names_no_default_model() {
@@ -747,11 +747,11 @@ mod tests {
         update(
             &mut state,
             &global,
-            ConfigChange::Reasoning(
-                "openai".into(),
-                "reasoning_level".into(),
-                Some("deep".into()),
-            ),
+            ConfigChange::Thinking(ThinkingEdit {
+                provider: "openai".into(),
+                setting: ThinkingSetting::Level,
+                value: Some("deep".into()),
+            }),
         );
         assert_eq!(
             state,
