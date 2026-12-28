@@ -64,6 +64,7 @@ pub struct TextPost {
     pub mentions: Vec<String>,
 }
 
+#[derive(Clone, Copy)]
 struct Append<'a> {
     key: &'a [u8; 32],
     author: &'a [u8; 32],
@@ -73,6 +74,7 @@ struct Append<'a> {
     content: Content<'a>,
 }
 
+#[derive(Clone, Copy)]
 enum Content<'a> {
     File(&'a File),
     Text(&'a str, &'a [String]),
