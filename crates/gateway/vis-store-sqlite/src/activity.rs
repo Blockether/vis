@@ -1,8 +1,12 @@
 use crate::types::*;
 use crate::{Error, Result, SqliteStore, one, payload, rows};
 use rusqlite::{Connection, params};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use vis_contract::activity::{Counts, HistoryRecord, RowRecord, State};
+use vis_contract::{
+    activity::{Counts, HistoryRecord, RowRecord, State},
+    foreign,
+};
 
 fn set(row: &mut Value, key: &str, value: Value) -> Result<()> {
     row.as_object_mut()
@@ -20,25 +24,45 @@ fn terminal(state: State) -> Result<State> {
         Ok(state)
     }
 }
+/// The metadata of a history. The state comes from the counts.
+#[derive(Serialize)]
+struct Metadata {
+    state: State,
+    counts: Counts,
+}
+
+/// The stored counts. An old row can lack one.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct StoredCounts {
+    #[serde(deserialize_with = "foreign::count")]
+    running: Option<u64>,
+    #[serde(deserialize_with = "foreign::count")]
+    succeeded: Option<u64>,
+    #[serde(deserialize_with = "foreign::count")]
+    failed: Option<u64>,
+    #[serde(deserialize_with = "foreign::count")]
+    cancelled: Option<u64>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct StoredMetadata {
+    #[serde(deserialize_with = "foreign::object")]
+    counts: StoredCounts,
+}
+
 fn encode_metadata(counts: Counts) -> Result<String> {
-    payload::pack(&json!({
-        "state": counts.state(),
-        "counts": counts,
-    }))
+    let state = counts.state();
+    payload::pack(&Metadata { state, counts })
 }
 fn decode_metadata(text: &str, revision: i64) -> Result<HistoryRecord> {
-    let v = payload::json(text)?;
-    let n = |key: &str| {
-        v.get("counts")
-            .and_then(|c| c.get(key))
-            .and_then(Value::as_u64)
-            .unwrap_or(0)
-    };
+    let StoredMetadata { counts } = foreign::read(text)?;
     let counts = Counts {
-        running: n("running"),
-        succeeded: n("succeeded"),
-        failed: n("failed"),
-        cancelled: n("cancelled"),
+        running: counts.running.unwrap_or_default(),
+        succeeded: counts.succeeded.unwrap_or_default(),
+        failed: counts.failed.unwrap_or_default(),
+        cancelled: counts.cancelled.unwrap_or_default(),
     };
     Ok(HistoryRecord {
         state: counts.state(),

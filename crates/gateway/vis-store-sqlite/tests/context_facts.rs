@@ -1,8 +1,8 @@
-use serde_json::{Map, Value, json};
-use std::path::PathBuf;
+use serde_json::json;
+use std::{collections::BTreeMap, path::PathBuf};
 use vis_store::{
     FinishTurn, FoldFacts, ForkSession, IterationStore, NewIteration, NewSession, NewTurn,
-    PressureFacts, SessionStore, TurnStateId, TurnStatus, TurnStore,
+    PressureFacts, Reinspection, SessionStore, TurnStateId, TurnStatus, TurnStore,
 };
 use vis_store_sqlite::SqliteStore;
 
@@ -57,7 +57,7 @@ fn finish(db: &SqliteStore, id: &str, state: &TurnStateId) {
 struct Facts {
     folds: FoldFacts,
     pressure: PressureFacts,
-    shown: Map<String, Value>,
+    shown: BTreeMap<String, Reinspection>,
 }
 
 impl Facts {
@@ -71,7 +71,7 @@ impl Facts {
                 measurement: None,
                 stale: false,
             },
-            shown: Map::new(),
+            shown: BTreeMap::new(),
         }
     }
 
@@ -115,7 +115,7 @@ impl Facts {
                     db.iteration_append(&success).unwrap();
                     completed = iteration;
                     self.shown
-                        .insert(key.into(), json!({"turn_id":id,"iteration":iteration}));
+                        .insert(key.into(), Reinspection::new(id.as_str(), iteration));
                 }
             }
             assert_eq!(&Self::read(db, sid), self, "{step:?}");
@@ -194,7 +194,7 @@ fn finished_and_superseded_runs_and_lost_fold_cas_change_nothing() {
     expected.pressure.measurement = Some(json!({"tokens":12}));
     expected
         .shown
-        .insert("a".into(), json!({"turn_id":id,"iteration":1}));
+        .insert("a".into(), Reinspection::new(id.as_str(), 1));
     assert_eq!(Facts::read(&db, &sid), expected);
     assert!(!db.save_folds(&id, &retry, 0, &json!([])).unwrap());
     assert_eq!(Facts::read(&db, &sid), expected);

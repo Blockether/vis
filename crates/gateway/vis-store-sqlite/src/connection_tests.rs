@@ -3,7 +3,9 @@ use vis_contract::{
     calls::StoredCall,
     steps::{Step, StepStatus},
 };
-use vis_store::{AttachmentStore as _, SessionStore as _, Store as _, TurnStore as _};
+use vis_store::{
+    AttachmentStore as _, Reinspection, SessionStore as _, Store as _, TurnStore as _,
+};
 
 #[path = "persistence_faults.rs"]
 mod persistence_faults;
@@ -391,7 +393,7 @@ fn upgrade_preserves_local_and_explicit_ownership_and_history() {
         assert_eq!(store.read(snapshot).unwrap(), before);
         assert_eq!(
             store.session_reinspections("session").unwrap()["photo"],
-            serde_json::json!({"turn_id":"a","iteration":1})
+            Reinspection::new("a", 1)
         );
     }
 }
@@ -1031,7 +1033,7 @@ fn upgrades_generation_31_with_display_request() {
     let store = SqliteStore::open(&temp.0).unwrap();
     assert_eq!(
         store.session_reinspections("session").unwrap()["photo"],
-        serde_json::json!({"turn_id":"a","iteration":1})
+        Reinspection::new("a", 1)
     );
     store
         .read(|db| {
@@ -3032,7 +3034,7 @@ fn upgrade_keeps_turn_facts_on_their_branches_across_reopen() {
         assert!(!pressure.stale);
         assert_eq!(
             store.session_reinspections("session").unwrap()["photo"],
-            json!({"turn_id":"a","iteration":1})
+            Reinspection::new("a", 1)
         );
         store
             .read(|db| {
@@ -3121,8 +3123,8 @@ fn upgrade_binds_only_committed_local_reinspections_to_their_run() {
     assert!(store.session_pressure("session").unwrap().stale);
     let shown = store.session_reinspections("session").unwrap();
     assert_eq!(shown.len(), 2);
-    assert_eq!(shown["photo"], json!({"turn_id":"a","iteration":1}));
-    assert_eq!(shown["verified"], json!({"turn_id":"c","iteration":1}));
+    assert_eq!(shown["photo"], Reinspection::new("a", 1));
+    assert_eq!(shown["verified"], Reinspection::new("c", 1));
 }
 
 #[test]

@@ -99,6 +99,22 @@ pub struct StoredAttachment {
     pub position: i64,
 }
 
+/// The step that showed a stored image again.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reinspection {
+    pub turn_id: String,
+    pub iteration: u64,
+}
+
+impl Reinspection {
+    pub fn new(turn_id: impl Into<String>, iteration: u64) -> Self {
+        Self {
+            turn_id: turn_id.into(),
+            iteration,
+        }
+    }
+}
+
 /// Image in the session chain. A missing scope permits explicit reinspection only.
 #[derive(Debug)]
 pub struct ReplayImage {

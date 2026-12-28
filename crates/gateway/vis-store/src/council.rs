@@ -1,3 +1,4 @@
+use serde::Serialize;
 use vis_contract::council::{CouncilOrigin, CouncilReplyState, CouncilSource};
 pub use vis_contract::council::{CouncilReplay, NewCouncilEntry};
 
@@ -17,6 +18,14 @@ pub struct CouncilPending {
     pub content: String,
     /// The size of the whole text.
     pub content_bytes: u64,
+}
+
+/// A Council request that a session saw and did not answer.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct OpenRequest {
+    pub entry_id: i64,
+    pub thread_id: i64,
+    pub author_session_id: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

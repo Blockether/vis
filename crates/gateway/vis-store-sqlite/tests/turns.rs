@@ -96,7 +96,7 @@ fn sparse_facts_follow_turn_order_across_retries_and_forks() {
     db.iteration_append(&step).unwrap();
     assert_eq!(
         db.session_reinspections(&sid).unwrap()["a"],
-        json!({"turn_id":first,"iteration":1})
+        Reinspection::new(first.as_str(), 1)
     );
     let retry = db.turn_retry(&first, None, None, None).unwrap().unwrap();
     db.iteration_append(&step).unwrap();
@@ -150,7 +150,7 @@ fn sparse_facts_follow_turn_order_across_retries_and_forks() {
     let shown = db.session_reinspections(&sid).unwrap();
     assert_eq!(shown.len(), 1);
     assert!(!shown.contains_key("a"));
-    assert_eq!(shown["b"], json!({"turn_id":next,"iteration":2}));
+    assert_eq!(shown["b"], Reinspection::new(next.as_str(), 2));
     let later = turn(&db, &sid, "Unrelated");
     assert!(!db.save_reinspection(&next, &run, "c", 1).unwrap());
     assert!(db.turn_finish(&later, &FinishTurn::default()).unwrap());

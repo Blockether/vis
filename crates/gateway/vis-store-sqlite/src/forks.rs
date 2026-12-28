@@ -1,11 +1,12 @@
 use crate::{
     Error, Result, SqliteStore, blob_text, new_id, now_ms, one, payload, rows,
     sessions::latest_state,
-    turns::{CHAIN, latest_turn},
+    turns::{CHAIN, Shown, latest_turn},
 };
 use rusqlite::{Connection, params, params_from_iter, types::Value as SqlValue};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
+use vis_contract::{content::Block, foreign};
 use vis_store::{PriorOutcome, SessionStateId, TurnStateId, TurnStatus};
 
 /// The DDL owns the copy columns. Override only identity and lifecycle fields.
@@ -66,34 +67,21 @@ struct CopiedRun<'a> {
 }
 
 impl CopiedRun<'_> {
-    fn iteration(&self, scope: &Value) -> Option<u64> {
-        if scope.get("turn_id")? != self.old_turn
-            || scope.get("state_id")? != self.old_state.as_str()
-        {
-            return None;
-        }
-        scope.get("iteration")?.as_u64()
-    }
-
-    fn scope(&self, iteration: u64) -> Value {
-        serde_json::json!({"turn_id":self.turn,"state_id":self.state,"iteration":iteration})
-    }
-
-    fn remap_scope(&self, scope: &Value, outcomes: &BTreeMap<u64, bool>) -> Option<Value> {
-        let iteration = self.iteration(scope)?;
-        let previous = scope
-            .get("previous")
-            .and_then(|prior| self.iteration(prior))
+    fn remap_scope(&self, scope: &Shown, outcomes: &BTreeMap<u64, bool>) -> Option<Shown> {
+        let owned = |scope: &Shown| scope.owned_iteration(self.old_turn, self.old_state);
+        let iteration = owned(scope)?;
+        let copy = |iteration| Shown::new(self.turn, self.state, iteration);
+        let previous = scope.previous.as_deref();
+        let previous = previous
+            .and_then(owned)
             .filter(|position| outcomes.get(position) == Some(&true))
-            .map(|position| self.scope(position));
+            .map(copy);
         // A missing iteration is still pending. A failed one cannot show an image.
         if outcomes.get(&iteration) == Some(&false) {
             return previous;
         }
-        let mut mapped = self.scope(iteration);
-        if let Some(previous) = previous {
-            mapped.as_object_mut()?.insert("previous".into(), previous);
-        }
+        let mut mapped = copy(iteration);
+        mapped.previous = previous.map(Box::new);
         Some(mapped)
     }
 
@@ -114,8 +102,8 @@ impl CopiedRun<'_> {
             let Some(attachment) = ids.attachments.get(&id) else {
                 continue;
             };
-            if let Some(mapped) = self.remap_scope(&scope, &outcomes) {
-                copied.insert(attachment.clone(), mapped);
+            if let Some(mapped) = self.remap_scope(&foreign::view(&scope), &outcomes) {
+                copied.insert(attachment.clone(), json!(mapped));
             }
         }
         if copied.is_empty() {
@@ -233,7 +221,11 @@ fn copy_turn(
             .map(serde_json::from_str::<Vec<Value>>)
             .transpose()?
             .unwrap_or_default();
-        content.push(serde_json::json!({"id":format!("{id}:forked"),"type":"notice","code":"turn_forked","message":"Forked from this point."}));
+        content.push(json!(Block::Notice {
+            id: format!("{id}:forked"),
+            code: "turn_forked".into(),
+            message: "Forked from this point.".into(),
+        }));
         state_changes.extend([
             ("status", TurnStatus::Interrupted.as_str().to_owned().into()),
             (

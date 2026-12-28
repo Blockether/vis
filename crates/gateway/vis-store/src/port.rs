@@ -245,7 +245,8 @@ pub trait TurnStore {
     ) -> Result<bool>;
     fn session_pressure(&self, sid: &str) -> Result<PressureFacts>;
     fn save_pressure(&self, turn: &str, state: &TurnStateId, measurement: &Value) -> Result<bool>;
-    fn session_reinspections(&self, sid: &str) -> Result<serde_json::Map<String, Value>>;
+    /// The steps by the id of their image.
+    fn session_reinspections(&self, sid: &str) -> Result<BTreeMap<String, Reinspection>>;
     fn save_reinspection(
         &self,
         turn: &str,
@@ -427,7 +428,8 @@ pub trait CouncilStore {
     /// Pending pings belong to the recipient, not to one of its turns.
     fn council_pending(&self, sid: &str, gid: &str, limit: i64) -> Result<Vec<CouncilPending>>;
     /// Read only the obligations already delivered to this active session.
-    fn council_guest_replies(&self, sid: &str, turn: &str, space: &str) -> Result<Vec<Value>>;
+    fn council_guest_replies(&self, sid: &str, turn: &str, space: &str)
+    -> Result<Vec<OpenRequest>>;
     fn council_unanswered(&self, sid: &str, ids: &[i64]) -> Result<Vec<i64>>;
     /// `turn` is the recipient turn that showed the pings, if any.
     fn council_delivered(

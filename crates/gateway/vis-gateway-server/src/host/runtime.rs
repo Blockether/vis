@@ -103,7 +103,6 @@ use {vis_guest::native::LaunchPurpose, vis_policy::WorkerPaths};
 use crate::store::{
     BlockInputs, NativeStore,
     guest_files::{Active as AttachmentOwner, GuestFiles},
-    turns::OpenRequest,
 };
 
 fn project_changed() -> ApiError {
@@ -1917,12 +1916,12 @@ pub(crate) fn worker_log_dir(home: &Path) -> Option<PathBuf> {
 #[derive(Serialize)]
 struct DueReply {
     #[serde(flatten)]
-    reply: OpenRequest,
+    reply: vis_store::OpenRequest,
     due_iteration: u64,
 }
 
 /// The requests that the next step after `iteration` must answer.
-fn due(pending: Vec<OpenRequest>, iteration: u64) -> Vec<Value> {
+fn due(pending: Vec<vis_store::OpenRequest>, iteration: u64) -> Vec<Value> {
     let due_iteration = iteration.saturating_add(1);
     let rows = pending.into_iter().map(|reply| DueReply {
         reply,

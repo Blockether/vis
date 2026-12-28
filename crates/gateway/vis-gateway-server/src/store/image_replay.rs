@@ -1,7 +1,6 @@
 //! Select stored pictures for this request and report omissions in memory.
 use super::pictures::{Loader, Picture, Pictures, Raw};
 use super::*;
-use serde::Deserialize;
 use std::collections::BTreeSet;
 use vis_contract::context::{OmittedImage, OmittedImages};
 use vis_engine::{
@@ -16,13 +15,6 @@ const MAX_BASE64_BYTES: usize = 8 * 1024 * 1024;
 const MAX_IMAGE_BYTES: i64 = 5 * 1024 * 1024;
 
 const OVER_BUDGET: &str = "image replay budget";
-
-/// The step that showed a stored picture again.
-#[derive(Deserialize)]
-struct Shown<'a> {
-    turn_id: &'a str,
-    iteration: u64,
-}
 
 #[derive(Default)]
 pub(crate) struct ImageReplay {
@@ -446,13 +438,8 @@ fn replay(
     let requests: Vec<_> = shown
         .iter()
         .filter(|(id, _)| !discarded.contains(id.as_str()))
-        .filter_map(|(id, at)| {
-            let Shown {
-                turn_id,
-                iteration: at,
-            } = Shown::deserialize(at).ok()?;
-            (turn_id != run.turn_id || at < iteration).then_some((id.as_str(), turn_id, at))
-        })
+        .filter(|(_, at)| at.turn_id != run.turn_id || at.iteration < iteration)
+        .map(|(id, at)| (id.as_str(), at.turn_id.as_str(), at.iteration))
         .collect();
     // Only committed, visible reinspections replace the original scope.
     let mut restored = BTreeMap::new();

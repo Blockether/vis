@@ -479,15 +479,15 @@ fn fork_does_not_assign_a_discarded_show_to_the_same_retry_position() {
     );
     db.iteration_append(&step).unwrap();
     let shown = db.session_reinspections(&sid).unwrap();
-    assert_eq!(shown[&photo], json!({"turn_id":point,"iteration":2}));
-    assert_eq!(shown[&discarded.id], json!({"turn_id":point,"iteration":3}));
+    assert_eq!(shown[&photo], Reinspection::new(point.as_str(), 2));
+    assert_eq!(shown[&discarded.id], Reinspection::new(point.as_str(), 3));
     db.turn_retry(&point, None, None, None).unwrap().unwrap();
     db.iteration_append(&step).unwrap();
     db.iteration_append(&step).unwrap();
     db.iteration_append(&step).unwrap();
     let shown = db.session_reinspections(&sid).unwrap();
     assert_eq!(shown.len(), 1);
-    assert_eq!(shown[&photo], json!({"turn_id":first,"iteration":1}));
+    assert_eq!(shown[&photo], Reinspection::new(first.as_str(), 1));
     let later = turn(&db, &sid, "inspect again");
     let state = db.turn_states(&later).unwrap()[0].state_id.clone();
     assert!(db.save_reinspection(&later, &state, &photo, 1).unwrap());
@@ -498,7 +498,7 @@ fn fork_does_not_assign_a_discarded_show_to_the_same_retry_position() {
     .unwrap();
     assert_eq!(
         db.session_reinspections(&sid).unwrap()[&photo],
-        json!({"turn_id":later,"iteration":1})
+        Reinspection::new(later.as_str(), 1)
     );
 
     let child = db
@@ -513,10 +513,7 @@ fn fork_does_not_assign_a_discarded_show_to_the_same_retry_position() {
     assert_ne!(key, photo);
     let shown = db.session_reinspections(&child).unwrap();
     assert_eq!(shown.len(), 1);
-    assert_eq!(
-        shown[&key],
-        json!({"turn_id":copied[0].meta.id,"iteration":1})
-    );
+    assert_eq!(shown[&key], Reinspection::new(&copied[0].meta.id, 1));
 }
 
 #[test]
@@ -554,7 +551,7 @@ fn fork_skips_pending_shows_and_remaps_the_last_success() {
             return;
         }
         assert_eq!(shown.len(), 1);
-        assert_eq!(shown[&key], json!({"turn_id":copied,"iteration":1}));
+        assert_eq!(shown[&key], Reinspection::new(copied.as_str(), 1));
         assert_eq!(replay.len(), 1);
         assert_eq!(replay[0].attachment.info.id, key);
         assert_eq!(replay[0].scope, Some((1, 1)));

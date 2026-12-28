@@ -1,7 +1,7 @@
 use super::{restart, *};
 #[path = "authors.rs"]
 pub(crate) mod authors;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use vis_contract::{
     calls::StoredCall,
     content::Block,
@@ -450,14 +450,6 @@ fn reply_text(row: &db::TurnHistory) -> String {
     prose.join("\n\n")
 }
 
-/// A Council request that a session saw and did not answer.
-#[derive(Clone, Debug, Deserialize, Serialize)]
-pub(crate) struct OpenRequest {
-    pub entry_id: i64,
-    thread_id: i64,
-    author_session_id: String,
-}
-
 impl NativeStore {
     /// End the obligations this turn saw, and its own task entry.
     pub(crate) fn interrupt_council(
@@ -502,14 +494,12 @@ impl NativeStore {
         sid: String,
         turn: String,
         logs: Vec<String>,
-    ) -> StoreFuture<'_, Vec<OpenRequest>> {
+    ) -> StoreFuture<'_, Vec<db::OpenRequest>> {
         self.read_now(move |r| {
             let mut rows = Vec::new();
             for log in &logs {
                 rows.extend(r.db.council_guest_replies(&sid, &turn, log)?);
             }
-            let rows = rows.into_iter().map(OpenRequest::deserialize);
-            let mut rows: Vec<_> = rows.filter_map(Result::ok).collect();
             rows.sort_by_key(|row| row.entry_id);
             Ok(rows)
         })

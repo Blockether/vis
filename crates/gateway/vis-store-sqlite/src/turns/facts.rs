@@ -1,8 +1,8 @@
 //! Folds and pressure inherit across retries. Image scopes belong to one run.
 
 use super::*;
-use serde::Deserialize;
-use std::borrow::Cow;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use vis_contract::foreign;
 
 pub(super) fn active_session(
@@ -58,15 +58,16 @@ pub(super) fn pressure(db: &Connection, sid: &str) -> Result<PressureFacts> {
     })
 }
 
-type Reinspections = serde_json::Map<String, Value>;
+/// The stored steps by the id of their image, in their stored order.
+type Stored = serde_json::Map<String, Value>;
 
-fn decode_shown(row: &Row<'_>) -> rusqlite::Result<Reinspections> {
+fn decode_shown(row: &Row<'_>) -> rusqlite::Result<Stored> {
     let text: String = row.get("image_reinspections")?;
     serde_json::from_str(&text)
         .map_err(|error| crate::column_error(row, "image_reinspections", error))
 }
 
-pub(super) fn local_reinspections(db: &Connection, state: &TurnStateId) -> Result<Reinspections> {
+pub(super) fn local_reinspections(db: &Connection, state: &TurnStateId) -> Result<Stored> {
     Ok(one(
         db,
         "SELECT image_reinspections FROM session_turn_state
@@ -77,23 +78,41 @@ pub(super) fn local_reinspections(db: &Connection, state: &TurnStateId) -> Resul
     .unwrap_or_default())
 }
 
-pub(super) fn owned_iteration(scope: &Value, turn: &str, state: &TurnStateId) -> Option<u64> {
-    let scope: Shown = foreign::view(scope);
-    let is_owned =
-        scope.turn_id.as_deref() == Some(turn) && scope.state_id.as_deref() == Some(state.as_str());
-    scope.iteration.filter(|_| is_owned)
-}
-
-/// The step that showed an image again.
-#[derive(Default, Deserialize)]
+/// The step that showed an image again: a value of `image_reinspections`. A stored value of
+/// another shape belongs to no run.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
-struct Shown<'a> {
-    #[serde(borrow, deserialize_with = "foreign::word")]
-    turn_id: Option<Cow<'a, str>>,
-    #[serde(borrow, deserialize_with = "foreign::word")]
-    state_id: Option<Cow<'a, str>>,
+pub(crate) struct Shown {
+    #[serde(deserialize_with = "foreign::filled")]
+    turn_id: Option<String>,
+    #[serde(deserialize_with = "foreign::filled")]
+    state_id: Option<String>,
     #[serde(deserialize_with = "foreign::count")]
     iteration: Option<u64>,
+    /// The last step that showed it before, while this one is not done.
+    #[serde(
+        deserialize_with = "foreign::maybe",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(crate) previous: Option<Box<Self>>,
+}
+
+impl Shown {
+    pub(crate) fn new(turn: &str, state: &TurnStateId, iteration: u64) -> Self {
+        Self {
+            turn_id: Some(turn.to_owned()),
+            state_id: Some(state.as_str().to_owned()),
+            iteration: Some(iteration),
+            previous: None,
+        }
+    }
+
+    /// The position of the step, when it is a step of this run.
+    pub(crate) fn owned_iteration(&self, turn: &str, state: &TurnStateId) -> Option<u64> {
+        let is_owned = self.turn_id.as_deref() == Some(turn)
+            && self.state_id.as_deref() == Some(state.as_str());
+        self.iteration.filter(|_| is_owned)
+    }
 }
 
 fn iteration_done(db: &Connection, state: &TurnStateId, position: u64) -> Result<Option<bool>> {
@@ -114,20 +133,19 @@ pub(super) enum Show {
 
 pub(super) fn resolve_show(
     db: &Connection,
-    scope: &Value,
+    scope: &Shown,
     turn: &str,
     state: &TurnStateId,
 ) -> Result<Show> {
-    let Some(position) = owned_iteration(scope, turn, state) else {
+    let Some(position) = scope.owned_iteration(turn, state) else {
         return Ok(Show::Unavailable);
     };
     let done = iteration_done(db, state, position)?;
     if done == Some(true) {
         return Ok(Show::Done(position));
     }
-    if let Some(previous) = scope
-        .get("previous")
-        .and_then(|old| owned_iteration(old, turn, state))
+    let previous = scope.previous.as_deref();
+    if let Some(previous) = previous.and_then(|old| old.owned_iteration(turn, state))
         && iteration_done(db, state, previous)? == Some(true)
     {
         return Ok(Show::Done(previous));
@@ -165,9 +183,9 @@ fn reinspection_sql() -> String {
     )
 }
 
-pub(super) fn reinspections(db: &Connection, sid: &str) -> Result<Reinspections> {
-    let mut shown = Reinspections::new();
-    let mut pending = Reinspections::new();
+pub(super) fn reinspections(db: &Connection, sid: &str) -> Result<BTreeMap<String, Reinspection>> {
+    let mut shown = BTreeMap::new();
+    let mut pending = BTreeMap::new();
     let mut statement = db.prepare_cached(&reinspection_sql())?;
     let mut cursor = statement.query([sid])?;
     while let Some(row) = cursor.next()? {
@@ -177,7 +195,8 @@ pub(super) fn reinspections(db: &Connection, sid: &str) -> Result<Reinspections>
             if shown.contains_key(&id) {
                 continue;
             }
-            let (target, position) = match resolve_show(db, &scope, &turn, &state)? {
+            let (target, iteration) = match resolve_show(db, &foreign::view(&scope), &turn, &state)?
+            {
                 Show::Done(position) => (&mut shown, position),
                 Show::Pending(position)
                     if pending_position(db, &turn, &state)? == Some(position) =>
@@ -188,7 +207,7 @@ pub(super) fn reinspections(db: &Connection, sid: &str) -> Result<Reinspections>
             };
             target
                 .entry(id)
-                .or_insert_with(|| serde_json::json!({"turn_id":turn,"iteration":position}));
+                .or_insert_with(|| Reinspection::new(turn.as_str(), iteration));
         }
     }
     // A show precedes its iteration. Never hide an older success while it runs.
@@ -244,10 +263,7 @@ mod tests {
             .unwrap();
         let actual = store.session_reinspections(&sid).unwrap();
         assert_eq!(actual.len(), 1);
-        assert_eq!(
-            actual["previous"],
-            serde_json::json!({"turn_id":turn,"iteration":2})
-        );
+        assert_eq!(actual["previous"], Reinspection::new(turn, 2));
     }
 
     #[test]

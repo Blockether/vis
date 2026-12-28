@@ -2,7 +2,7 @@ use crate::sql;
 use crate::types::*;
 use crate::{Error, Result, SqliteStore, blob_text, json_col, one, read_word, rows};
 use rusqlite::{Connection, Row, params, params_from_iter, types::Value as Sql};
-use serde_json::{Value, json};
+use serde_json::json;
 use std::collections::BTreeMap;
 use vis_contract::council::{
     CouncilEntry, CouncilOrigin, CouncilReply, CouncilReplyState, CouncilSource, CouncilThread,
@@ -381,7 +381,7 @@ impl CouncilStore for SqliteStore {
         sid: &str,
         turn: &str,
         group: &str,
-    ) -> vis_store::Result<Vec<Value>> {
+    ) -> vis_store::Result<Vec<OpenRequest>> {
         self.read(|db| {
             rows(
                 db,
@@ -392,10 +392,11 @@ impl CouncilStore for SqliteStore {
              ORDER BY p.entry_id LIMIT 256",
                 params![sid, turn, group],
                 |r| {
-                    Ok(serde_json::json!({
-                        "entry_id":r.get::<_,i64>(0)?, "thread_id":r.get::<_,i64>(1)?,
-                        "author_session_id":r.get::<_,String>(2)?
-                    }))
+                    Ok(OpenRequest {
+                        entry_id: r.get(0)?,
+                        thread_id: r.get(1)?,
+                        author_session_id: r.get(2)?,
+                    })
                 },
             )
         })

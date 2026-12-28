@@ -1,8 +1,7 @@
-use serde_json::json;
 use vis_contract::steps::StepError;
 use vis_store::{
-    FinishTurn, IterationStore, NewIteration, NewSession, NewTurn, SessionStore, TurnStateId,
-    TurnStatus, TurnStore,
+    FinishTurn, IterationStore, NewIteration, NewSession, NewTurn, Reinspection, SessionStore,
+    TurnStateId, TurnStatus, TurnStore,
 };
 use vis_store_sqlite::SqliteStore;
 
@@ -63,7 +62,7 @@ fn retry_cannot_claim_the_same_iteration_or_inherit_pending_images() {
     append(&db, &id, false);
     let shown = db.session_reinspections(&sid).unwrap();
     assert_eq!(shown.len(), 1);
-    assert_eq!(shown["new"], json!({"turn_id":id,"iteration":1}));
+    assert_eq!(shown["new"], Reinspection::new(id.as_str(), 1));
 }
 
 #[test]
@@ -76,9 +75,9 @@ fn pending_and_failed_shows_keep_the_last_success_across_and_within_turns() {
     let shown = || db.session_reinspections(&sid).unwrap()["photo"].clone();
     let (next, state) = turn(&db, &sid);
     assert!(db.save_reinspection(&next, &state, "photo", 1).unwrap());
-    assert_eq!(shown(), json!({"turn_id":first,"iteration":1}));
+    assert_eq!(shown(), Reinspection::new(first.as_str(), 1));
     append(&db, &next, true);
-    assert_eq!(shown(), json!({"turn_id":first,"iteration":1}));
+    assert_eq!(shown(), Reinspection::new(first.as_str(), 1));
     assert!(db.save_reinspection(&next, &state, "photo", 2).unwrap());
     append(&db, &next, false);
     for position in 3..=4 {
@@ -86,9 +85,9 @@ fn pending_and_failed_shows_keep_the_last_success_across_and_within_turns() {
             db.save_reinspection(&next, &state, "photo", position)
                 .unwrap()
         );
-        assert_eq!(shown(), json!({"turn_id":next,"iteration":2}));
+        assert_eq!(shown(), Reinspection::new(next.as_str(), 2));
         append(&db, &next, true);
-        assert_eq!(shown(), json!({"turn_id":next,"iteration":2}));
+        assert_eq!(shown(), Reinspection::new(next.as_str(), 2));
     }
 }
 

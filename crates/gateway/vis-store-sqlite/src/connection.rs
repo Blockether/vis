@@ -1,4 +1,4 @@
-use crate::{Error, Result, StoreVersion, now_ms, one, rows};
+use crate::{Error, Result, StoreVersion, now_ms, one, rows, turns::Shown};
 use rusqlite::{Connection, TransactionBehavior, config::DbConfig};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 use vis_contract::foreign;
+use vis_store::TurnStateId;
 
 use crate::schema::schema;
 use crate::sql::{EMPTY, GENERATION_READ, GENERATION_TABLE, GENERATION_WRITE};
@@ -1223,10 +1224,16 @@ fn migrate_reinspections(
     if scopes.is_empty() {
         return Ok(None);
     }
-    let (state, turn, version): (String, String, i64) = db.query_row(
+    let (state, turn, version): (TurnStateId, String, i64) = db.query_row(
         "SELECT id,session_turn_soul_id,version FROM session_turn_state WHERE rowid=?1",
         [id],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        |r| {
+            Ok((
+                TurnStateId::new(r.get::<_, String>(0)?),
+                r.get(1)?,
+                r.get(2)?,
+            ))
+        },
     )?;
     let mut committed = db.prepare_cached(
         "SELECT 1 FROM session_turn_iteration
@@ -1243,13 +1250,14 @@ fn migrate_reinspections(
             Some(owner) => owner.as_str() == Some(state.as_str()),
             None => version == 0,
         };
-        let Some(position) = scope.iteration.filter(|_| is_own) else {
+        let position = scope.iteration.filter(|_| is_own);
+        let Some(position) = position.and_then(|position| u64::try_from(position).ok()) else {
             continue;
         };
-        if committed.exists(rusqlite::params![state, position])? {
+        if committed.exists(rusqlite::params![state.as_str(), position])? {
             delta.insert(
                 attachment.clone(),
-                serde_json::json!({"turn_id":turn,"state_id":state,"iteration":position}),
+                serde_json::json!(Shown::new(&turn, &state, position)),
             );
         }
     }

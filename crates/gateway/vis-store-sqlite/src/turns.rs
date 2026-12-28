@@ -10,6 +10,7 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use vis_contract::{
     content::Block,
+    foreign,
     nullable::Nullable,
     steps::StepStatus,
     turns::{RequestKind, TurnCouncil, TurnCouncilEntry},
@@ -20,7 +21,7 @@ mod facts;
 mod sources;
 #[cfg(test)]
 mod summary_tests;
-pub(crate) use facts::pressure_stale;
+pub(crate) use facts::{Shown, pressure_stale};
 
 fn fold_head(db: &Connection, sid: &str) -> Result<FoldHead> {
     Ok((facts::revision(db, sid)?, events::latest(db, sid)?.0))
@@ -860,7 +861,7 @@ impl TurnStore for SqliteStore {
     fn session_reinspections(
         &self,
         sid: &str,
-    ) -> vis_store::Result<serde_json::Map<String, Value>> {
+    ) -> vis_store::Result<BTreeMap<String, Reinspection>> {
         self.read(|db| facts::reinspections(db, sid))
     }
 
@@ -873,25 +874,15 @@ impl TurnStore for SqliteStore {
     ) -> vis_store::Result<bool> {
         self.write_fact(turn, state, |db, _| {
             let mut shown = facts::local_reinspections(db, state)?;
-            let old = shown.get(attachment);
-            if old.and_then(|scope| facts::owned_iteration(scope, turn, state)) == Some(iteration) {
+            let old: Shown = shown.get(attachment).map(foreign::view).unwrap_or_default();
+            if old.owned_iteration(turn, state) == Some(iteration) {
                 return Ok(true);
             }
-            let mut scope = serde_json::Map::new();
-            scope.insert("turn_id".into(), turn.into());
-            scope.insert("state_id".into(), state.as_str().into());
-            scope.insert("iteration".into(), iteration.into());
-            if let Some(old) = old
-                && let facts::Show::Done(previous) = facts::resolve_show(db, old, turn, state)?
-            {
-                scope.insert(
-                    "previous".into(),
-                    serde_json::json!({
-                        "turn_id":turn,"state_id":state,"iteration":previous
-                    }),
-                );
+            let mut scope = Shown::new(turn, state, iteration);
+            if let facts::Show::Done(previous) = facts::resolve_show(db, &old, turn, state)? {
+                scope.previous = Some(Box::new(Shown::new(turn, state, previous)));
             }
-            shown.insert(attachment.into(), Value::Object(scope));
+            shown.insert(attachment.into(), serde_json::json!(scope));
             crate::execute_cached(
                 db,
                 "UPDATE session_turn_state SET image_reinspections=?2 WHERE id=?1",
