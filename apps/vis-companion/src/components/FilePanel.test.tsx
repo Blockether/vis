@@ -242,21 +242,23 @@ describe("FilePanel", () => {
 
     fireEvent.click(screen.getByRole("tab", { name: /NOTES\.md/ }));
     expect(onSelect).toHaveBeenCalledWith(NOTES);
-    // User report: the cross of a tab was too big and touched the name.
-    expect(screen.getByRole("button", { name: "Close NOTES.md" })).toHaveClass("[&_svg]:size-(--vis-icon-chip)", "mx-(--layout-compact)");
-    // User report: the open file did not stand out. Its name wears the accent.
+    // User report: the open file did not stand out. Its name wears the accent, its cross does not.
     const open = screen.getByRole("tab", { name: "app.ts" });
     expect(open).toHaveClass("bg-accent", "text-accent-foreground");
-    expect(screen.getByRole("tab", { name: "NOTES.md" })).not.toHaveClass("bg-accent");
-    // User report: the cross stands beside the fill in its own ink. The edge of the fill is its rule.
-    expect(open.parentElement).toHaveClass("text-dialog-hint");
     expect(open.parentElement).not.toHaveClass("bg-accent");
-    expect(screen.getByRole("button", { name: "Close app.ts" }).previousElementSibling).toBe(open);
-    // User report: a tab and a chip of the message box have the same text and icon.
+    expect(screen.getByRole("tab", { name: "NOTES.md" })).not.toHaveClass("bg-accent");
     for (const tab of screen.getAllByRole("tab")) {
-      expect(tab).toHaveClass("type-control-caption", "emphasis-heading");
-      expect(tab.querySelector("svg")).toHaveClass("size-(--vis-icon-chip)");
+      // User report: the space before the name was larger than the space after it.
+      expect(tab).toHaveClass("px-(--layout-sm)", "type-control-caption", "emphasis-heading");
+      expect(tab.className).not.toMatch(/(^| )p[lr]-/);
     }
+    // User report: the cell of the cross was too narrow. It is as wide as the bar is high.
+    for (const name of ["Close app.ts", "Close NOTES.md"])
+      expect(screen.getByRole("button", { name })).toHaveClass("w-9", "mouse:w-8");
+    // User report: the cross of the open file looked like the rest of the bar.
+    expect(open.parentElement).toHaveClass("bg-accent-surface");
+    expect(screen.getByRole("button", { name: "Close app.ts" })).toHaveClass("text-accent-ink");
+    expect(screen.getByRole("tab", { name: "NOTES.md" }).parentElement).not.toHaveClass("bg-accent-surface");
     // A thin rule stands before each cross.
     for (const name of ["Close NOTES.md", "Close files"])
       expect(screen.getByRole("button", { name }).previousElementSibling).toHaveAttribute("data-close-rule");
