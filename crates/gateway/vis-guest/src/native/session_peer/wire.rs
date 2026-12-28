@@ -2,11 +2,14 @@
 
 use serde::{
     Deserialize, Serialize,
-    de::{self, DeserializeSeed, MapAccess, SeqAccess, Visitor},
+    de::{
+        self, DeserializeSeed, IgnoredAny, IntoDeserializer, MapAccess, SeqAccess, Visitor,
+        value::StrDeserializer,
+    },
 };
 use serde_json::{Map, Value};
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     fmt,
     io::{self, BufRead, Write},
     sync::LazyLock,
@@ -312,14 +315,40 @@ pub(super) fn encode_payload(value: &Value, cap: usize, depth: usize) -> io::Res
 }
 
 pub(crate) fn encode(value: &Value, limits: Limits) -> io::Result<Vec<u8>> {
-    // configure_bytes covers the JSON envelope. Only frame_bytes counts the LF.
-    let mut cap = limits.frame_bytes.saturating_sub(1);
-    if value.get("op").is_some_and(|op| op == "configure") {
-        cap = cap.min(limits.configure_bytes);
-    }
+    // Only frame_bytes counts the LF.
+    let cap = limits.frame_bytes.saturating_sub(1);
     let mut bytes = encode_payload(value, cap, limits.depth)?;
     bytes.push(b'\n');
     Ok(bytes)
+}
+
+/// `configure_bytes` covers the JSON envelope of the request, not the LF.
+pub(crate) fn encode_configure(value: &Value, limits: Limits) -> io::Result<Vec<u8>> {
+    let frame_bytes = limits
+        .frame_bytes
+        .min(limits.configure_bytes.saturating_add(1));
+    encode(
+        value,
+        Limits {
+            frame_bytes,
+            ..limits
+        },
+    )
+}
+
+/// The fields of a frame, to move each one into its type. A derived reader builds each map and
+/// list of a payload again. It also turns a map with the private number key of serde_json into a
+/// number.
+pub(super) fn fields(frame: Value) -> io::Result<Map<String, Value>> {
+    match frame {
+        Value::Object(fields) => Ok(fields),
+        _ => Err(invalid("session frame is not an object")),
+    }
+}
+
+/// The name of a field, to read it as a key of a known shape.
+pub(super) fn key(name: &str) -> StrDeserializer<'_, serde_json::Error> {
+    name.into_deserializer()
 }
 
 /// Validate only the keywords used by the session wire. The contract, not
@@ -328,8 +357,8 @@ pub(crate) fn validate(def: &str, value: &Value) -> io::Result<()> {
     let rule = SCHEMA.get("$defs").and_then(|defs| defs.get(def));
     if rule.is_some_and(|rule| !rule.is_null() && matches_rule(&SCHEMA, rule, value))
         && match def {
-            "configure" => value.get("context").is_some_and(valid_context),
-            "session_context" => valid_context(value),
+            "configure" => Configure::deserialize(value).is_ok_and(|frame| frame.context.agrees()),
+            "session_context" => Context::deserialize(value).is_ok_and(|context| context.agrees()),
             _ => true,
         }
     {
@@ -339,52 +368,109 @@ pub(crate) fn validate(def: &str, value: &Value) -> io::Result<()> {
     }
 }
 
-// The schema checks shape first. Resolve names only within this replacement.
-fn valid_context(context: &Value) -> bool {
-    if let Some(cwd) = context.get("cwd").and_then(Value::as_str) {
-        return !cwd.contains('\0');
-    }
-    let Some(roots) = context.get("filesystem").and_then(Value::as_object) else {
-        return false;
-    };
-    let available = |id: &str| {
-        roots
-            .get(id)
-            .is_some_and(|root| root.get("source").is_none_or(|source| source != "built-in"))
-    };
-    let mut paths = HashSet::with_capacity(roots.len());
-    roots.values().all(|root| {
-        root.get("path")
-            .and_then(Value::as_str)
-            .and_then(path_key)
-            .is_some_and(|key| paths.insert(key))
-    }) && context
-        .get("session")
-        .and_then(|session| session.get("root"))
-        .and_then(Value::as_str)
-        .is_none_or(available)
-        && context
-            .get("access")
-            .and_then(|access| access.get("filesystem"))
-            .and_then(Value::as_object)
-            .is_some_and(|grants| grants.keys().all(|id| available(id)))
-        && context.get("shells").is_none_or(valid_overflow)
+#[derive(Deserialize)]
+struct Configure<'a> {
+    #[serde(borrow)]
+    context: Context<'a>,
 }
 
-fn valid_overflow(shells: &Value) -> bool {
-    let Some(more) = shells.get("_more") else {
-        return true;
-    };
-    let Some(items) = more.get("items").and_then(Value::as_array) else {
-        return false;
-    };
-    let mut seen = HashSet::with_capacity(items.len());
-    more.get("count").and_then(Value::as_u64) == u64::try_from(items.len()).ok()
-        && items.iter().all(|item| {
-            item.get("id")
-                .and_then(Value::as_str)
-                .is_some_and(|id| shells.get(id).is_none() && seen.insert(id))
-        })
+/// The names of a session context that must agree. The schema checks the shape first.
+#[derive(Deserialize)]
+struct Context<'a> {
+    cwd: Option<&'a str>,
+    session: Option<Place<'a>>,
+    #[serde(borrow)]
+    filesystem: Option<HashMap<&'a str, Root<'a>>>,
+    access: Option<Access<'a>>,
+    shells: Option<Shells<'a>>,
+}
+
+#[derive(Deserialize)]
+struct Place<'a> {
+    root: Option<&'a str>,
+}
+
+#[derive(Deserialize)]
+struct Root<'a> {
+    path: &'a str,
+    source: Option<Source>,
+}
+
+#[derive(Deserialize, PartialEq)]
+#[serde(field_identifier, rename_all = "kebab-case")]
+enum Source {
+    BuiltIn,
+    #[serde(other)]
+    Other,
+}
+
+#[derive(Deserialize)]
+struct Access<'a> {
+    #[serde(borrow)]
+    filesystem: HashMap<&'a str, IgnoredAny>,
+}
+
+#[derive(Deserialize)]
+struct Shells<'a> {
+    #[serde(borrow, rename = "_more")]
+    more: Option<Overflow<'a>>,
+    #[serde(borrow, flatten)]
+    live: HashMap<&'a str, IgnoredAny>,
+}
+
+/// The shells that the context only names.
+#[derive(Deserialize)]
+struct Overflow<'a> {
+    count: usize,
+    #[serde(borrow)]
+    items: Vec<NamedShell<'a>>,
+}
+
+#[derive(Deserialize)]
+struct NamedShell<'a> {
+    id: &'a str,
+}
+
+impl Context<'_> {
+    /// Resolve names only within this replacement.
+    fn agrees(&self) -> bool {
+        if let Some(cwd) = self.cwd {
+            return !cwd.contains('\0');
+        }
+        let (Some(roots), Some(access)) = (&self.filesystem, &self.access) else {
+            return false;
+        };
+        let available = |id: &str| {
+            roots
+                .get(id)
+                .is_some_and(|root| root.source != Some(Source::BuiltIn))
+        };
+        let mut paths = HashSet::with_capacity(roots.len());
+        roots
+            .values()
+            .all(|root| path_key(root.path).is_some_and(|key| paths.insert(key)))
+            && self
+                .session
+                .as_ref()
+                .and_then(|session| session.root)
+                .is_none_or(available)
+            && access.filesystem.keys().all(|id| available(id))
+            && self.shells.as_ref().is_none_or(Shells::agrees)
+    }
+}
+
+impl Shells<'_> {
+    fn agrees(&self) -> bool {
+        let Some(more) = &self.more else {
+            return true;
+        };
+        let mut seen = HashSet::with_capacity(more.items.len());
+        more.count == more.items.len()
+            && more
+                .items
+                .iter()
+                .all(|shell| !self.live.contains_key(shell.id) && seen.insert(shell.id))
+    }
 }
 
 // Compare paths lexically on every host, including Windows verbatim names.

@@ -1,9 +1,37 @@
-use super::*;
+use super::{
+    calls::{Arguments, Invoke, InvokeCancel},
+    *,
+};
+use serde::{Deserializer, de::IgnoredAny};
 
-/// The id of a request that the peer sends.
+/// The fields that tell the kinds of peer frames apart. The contract then checks the whole frame.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Head {
+    id: Unchecked<u64>,
+    op: Unchecked<PeerOp>,
+    event: Unchecked<IgnoredAny>,
+    error: Unchecked<IgnoredAny>,
+    args_blob: Unchecked<IgnoredAny>,
+}
+
+/// A field before the contract checks its frame. A null is `Invalid`, not `Absent`.
+#[derive(Default)]
+enum Unchecked<T> {
+    #[default]
+    Absent,
+    Invalid,
+    Valid(T),
+}
+
+/// An identifier takes only a text, not a map with one key.
 #[derive(Deserialize)]
-struct PeerRequest {
-    id: u64,
+#[serde(field_identifier, rename_all = "snake_case")]
+enum PeerOp {
+    Invoke,
+    InvokeCancel,
+    #[serde(other)]
+    Other,
 }
 
 #[derive(Deserialize)]
@@ -14,13 +42,38 @@ struct OutputFrame {
     text: String,
 }
 
-/// The text fields of an eval answer that have bounds.
+/// What a reply has next to its id. The value belongs to the request.
+enum Body {
+    Value(Value),
+    Error(Value),
+}
+
 #[derive(Deserialize)]
+#[serde(field_identifier, rename_all = "snake_case")]
+enum ReplyKey {
+    Id,
+    Value,
+    Error,
+}
+
+/// The fields of an eval answer that have bounds.
+#[derive(Default)]
 struct Answer<'a> {
-    #[serde(borrow)]
     display: Option<&'a str>,
     repair: Option<wire::Repair>,
-    fault: Option<FaultPlace>,
+    fault: Option<&'a Value>,
+    value: Option<&'a Value>,
+}
+
+#[derive(Deserialize)]
+#[serde(field_identifier, rename_all = "snake_case")]
+enum AnswerKey {
+    Display,
+    Repair,
+    Fault,
+    Value,
+    #[serde(other)]
+    Other,
 }
 
 #[derive(Deserialize)]
@@ -40,6 +93,50 @@ struct Hello {
     limits: Limits,
     codec: Codec,
     features: Vec<String>,
+}
+
+impl Head {
+    fn read(frame: &Value) -> Self {
+        // Serde takes a list as a struct too.
+        frame
+            .as_object()
+            .and_then(|row| Self::deserialize(row).ok())
+            .unwrap_or_default()
+    }
+}
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Unchecked<T> {
+    fn deserialize<D: Deserializer<'de>>(input: D) -> std::result::Result<Self, D::Error> {
+        Ok(T::deserialize(input).map_or(Self::Invalid, Self::Valid))
+    }
+}
+
+impl<T> Unchecked<T> {
+    fn is_present(&self) -> bool {
+        !matches!(self, Self::Absent)
+    }
+
+    fn valid(self) -> Option<T> {
+        match self {
+            Self::Valid(value) => Some(value),
+            Self::Absent | Self::Invalid => None,
+        }
+    }
+}
+
+impl Body {
+    fn read(definition: &str, frame: Value) -> io::Result<Self> {
+        wire::validate(definition, &frame)?;
+        let mut body = None;
+        for (key, field) in wire::fields(frame)? {
+            match ReplyKey::deserialize(wire::key(&key))? {
+                ReplyKey::Id => {}
+                ReplyKey::Value => body = Some(Self::Value(field)),
+                ReplyKey::Error => body = Some(Self::Error(field)),
+            }
+        }
+        body.ok_or_else(|| wire::invalid("invalid reply frame"))
+    }
 }
 
 pub(super) fn start(core: &Arc<Core>, pipes: ControlPipes) -> io::Result<()> {
@@ -183,25 +280,23 @@ fn read_all(core: &Arc<Core>, mut input: impl io::BufRead) -> io::Result<()> {
             continue;
         }
         let (frame, charge) = wire::read(&mut input, limits)?;
-        if frame.get("args_blob").is_some() {
+        let head = Head::read(&frame);
+        if head.args_blob.is_present() {
             open_invoke(core, &mut incoming, frame, charge, limits)?;
         } else {
-            if incoming
-                .as_ref()
-                .is_some_and(|stream| frame.get("id").and_then(Value::as_u64) == Some(stream.eval))
-                && frame.get("op").is_none()
+            if !head.op.is_present()
+                && let (Some(stream), Unchecked::Valid(id)) = (&incoming, &head.id)
+                && *id == stream.invoke.eval
             {
                 return Err(wire::invalid("eval settled with unfinished invoke stream"));
             }
-            dispatch(core, frame, charge)?;
+            dispatch(core, head, frame, charge)?;
         }
     }
 }
 
 struct InvokeStream {
-    id: u64,
-    eval: u64,
-    frame: Value,
+    invoke: Invoke,
     seal: Seal,
     bytes: Vec<u8>,
     charge: usize,
@@ -210,44 +305,34 @@ struct InvokeStream {
 fn open_invoke(
     core: &Core,
     incoming: &mut Option<InvokeStream>,
-    mut frame: Value,
+    frame: Value,
     charge: usize,
     limits: Limits,
 ) -> io::Result<()> {
-    wire::validate("invoke", &frame)?;
+    let (invoke, Arguments::Stream(seal)) = Invoke::read(frame)? else {
+        return Err(wire::invalid("invalid invoke frame"));
+    };
     if incoming.is_some() {
         return Err(wire::invalid("overlapping invoke streams"));
     }
-    let calls::Invoke {
-        id, eval, revision, ..
-    } = calls::Invoke::deserialize(&frame).map_err(|_| wire::invalid("invalid invoke frame"))?;
-    note_request(core, &frame)?;
+    note_request(core, invoke.id)?;
     {
         let state = core.state();
         if state.capture.is_some()
             || !state
                 .eval
                 .as_ref()
-                .is_some_and(|live| live.id == eval && live.revision == revision)
+                .is_some_and(|live| live.id == invoke.eval && live.revision == invoke.revision)
         {
             return Err(wire::invalid("invoke stream outside its eval"));
         }
     }
-    let seal: Seal = serde_json::from_value(
-        frame
-            .as_object_mut()
-            .expect("validated object")
-            .remove("args_blob")
-            .expect("stream seal"),
-    )?;
     let size = usize::try_from(seal.bytes).map_err(io::Error::other)?;
-    if id == 0 || size > limits.args_bytes || size > limits.inbound_work_bytes / 4 {
+    if invoke.id == 0 || size > limits.args_bytes || size > limits.inbound_work_bytes / 4 {
         return Err(wire::invalid("invoke stream bound exceeded"));
     }
     *incoming = Some(InvokeStream {
-        id,
-        eval,
-        frame,
+        invoke,
         seal,
         bytes: Vec::with_capacity(size),
         charge,
@@ -264,7 +349,7 @@ fn invoke_chunk(
 ) -> io::Result<()> {
     let stream = incoming.as_mut().expect("active invoke stream");
     let received = u64::try_from(stream.bytes.len() + chunk.len()).map_err(io::Error::other)?;
-    if stream.id != id || received > stream.seal.bytes {
+    if stream.invoke.id != id || received > stream.seal.bytes {
         return Err(wire::invalid("unknown invoke stream or size overflow"));
     }
     if !chunk.is_empty() {
@@ -272,11 +357,10 @@ fn invoke_chunk(
         return Ok(());
     }
     let InvokeStream {
-        mut frame,
+        invoke,
         bytes,
         seal,
         charge,
-        ..
     } = incoming.take().expect("active invoke stream");
     if bulk::seal(&bytes) != seal {
         return Err(wire::invalid("invoke stream seal mismatch"));
@@ -285,16 +369,10 @@ fn invoke_chunk(
         .inbound_work_bytes
         .saturating_sub(bytes.capacity() + charge);
     let (args, args_charge) = wire::decode(&bytes, limits.depth, budget)?;
-    frame
-        .as_object_mut()
-        .ok_or_else(|| wire::invalid("invalid invoke frame"))?
-        .insert("args".into(), args);
-    calls::invoke(core, frame, charge + args_charge)
+    calls::invoke(core, invoke, args, charge + args_charge)
 }
 
-fn note_request(core: &Core, frame: &Value) -> io::Result<()> {
-    let PeerRequest { id } =
-        PeerRequest::deserialize(frame).map_err(|_| wire::invalid("invalid peer request id"))?;
+fn note_request(core: &Core, id: u64) -> io::Result<()> {
     let mut state = core.state();
     if id <= state.peer_id {
         return Err(wire::invalid("peer request id not increasing"));
@@ -303,27 +381,30 @@ fn note_request(core: &Core, frame: &Value) -> io::Result<()> {
     Ok(())
 }
 
-fn dispatch(core: &Arc<Core>, frame: Value, charge: usize) -> io::Result<()> {
-    if frame.get("event").is_some() {
-        wire::validate("output", &frame)?;
+fn dispatch(core: &Arc<Core>, head: Head, frame: Value, charge: usize) -> io::Result<()> {
+    if head.event.is_present() {
         return output(core, frame);
     }
-    if let Some(op) = frame.get("op").and_then(Value::as_str) {
-        match op {
-            "invoke" | "invoke_cancel" => wire::validate(op, &frame)?,
-            _ => return Err(wire::invalid("unexpected peer request")),
+    match head.op {
+        Unchecked::Valid(PeerOp::Invoke) => {
+            let (invoke, Arguments::Inline(args)) = Invoke::read(frame)? else {
+                return Err(wire::invalid("invalid invoke frame"));
+            };
+            note_request(core, invoke.id)?;
+            calls::invoke(core, invoke, args, charge)
         }
-        note_request(core, &frame)?;
-        return if op == "invoke" {
-            calls::invoke(core, frame, charge)
-        } else {
-            calls::invoke_cancel(core, &frame)
-        };
+        Unchecked::Valid(PeerOp::InvokeCancel) => {
+            let cancel = InvokeCancel::read(frame)?;
+            note_request(core, cancel.id)?;
+            calls::invoke_cancel(core, cancel)
+        }
+        Unchecked::Valid(PeerOp::Other) => Err(wire::invalid("unexpected peer request")),
+        Unchecked::Absent | Unchecked::Invalid => reply(core, head, frame),
     }
-    reply(core, frame)
 }
 
 fn output(core: &Core, frame: Value) -> io::Result<()> {
+    wire::validate("output", &frame)?;
     let OutputFrame {
         eval: id,
         seq,
@@ -367,10 +448,11 @@ fn grace_ended(state: &State) -> bool {
         .is_some_and(|cancel| Instant::now() >= cancel.expires)
 }
 
-fn reply(core: &Core, mut frame: Value) -> io::Result<()> {
-    let id = frame
-        .get("id")
-        .and_then(Value::as_u64)
+fn reply(core: &Core, head: Head, frame: Value) -> io::Result<()> {
+    let is_error = head.error.is_present();
+    let id = head
+        .id
+        .valid()
         .ok_or_else(|| wire::invalid("missing reply id"))?;
     let (definition, limits, source) = {
         let state = core.state();
@@ -386,7 +468,8 @@ fn reply(core: &Core, mut frame: Value) -> io::Result<()> {
             .map(|eval| Arc::clone(&eval.source));
         (pending.def, state.limits, source)
     };
-    let body = decode_reply(&mut frame, definition, limits, source.as_deref())?;
+    let body = Body::read(if is_error { "error_reply" } else { definition }, frame)?;
+    let body = decode_reply(body, definition, limits, source.as_deref())?;
     let negotiated = if definition == "hello_reply" {
         body.as_ref()
             .ok()
@@ -427,27 +510,25 @@ fn reply(core: &Core, mut frame: Value) -> io::Result<()> {
 }
 
 fn decode_reply(
-    frame: &mut Value,
+    body: Body,
     definition: &str,
     limits: Limits,
     source: Option<&str>,
 ) -> io::Result<Reply> {
-    let body = if frame.get("error").is_some() {
-        wire::validate("error_reply", frame)?;
-        let error = frame.get_mut("error").map(Value::take).unwrap_or_default();
-        metadata(&error, limits)?;
-        Err(serde_json::from_value(error)?)
-    } else {
-        wire::validate(definition, frame)?;
-        let value = frame.get_mut("value").map(Value::take).unwrap_or_default();
-        if let Some(source) = source {
-            eval_bounds(&value, source, limits)?;
-        } else if definition != "hello_reply" {
-            metadata(&value, limits)?;
+    match body {
+        Body::Error(error) => {
+            metadata(&error, limits)?;
+            Ok(Err(serde_json::from_value(error)?))
         }
-        Ok(value)
-    };
-    Ok(body)
+        Body::Value(value) => {
+            if let Some(source) = source {
+                eval_bounds(&value, source, limits)?;
+            } else if definition != "hello_reply" {
+                metadata(&value, limits)?;
+            }
+            Ok(Ok(value))
+        }
+    }
 }
 
 fn metadata(value: &Value, limits: Limits) -> io::Result<()> {
@@ -490,18 +571,34 @@ fn terminal(state: &mut State, id: u64, body: &Reply) -> io::Result<()> {
     Ok(())
 }
 
+impl<'a> Answer<'a> {
+    fn read(answer: &'a Value) -> io::Result<Self> {
+        let mut bounded = Self::default();
+        for (key, field) in answer.as_object().into_iter().flatten() {
+            match AnswerKey::deserialize(wire::key(key))? {
+                AnswerKey::Display => bounded.display = Some(<&str>::deserialize(field)?),
+                AnswerKey::Repair => bounded.repair = Some(wire::Repair::deserialize(field)?),
+                AnswerKey::Fault => bounded.fault = Some(field),
+                AnswerKey::Value => bounded.value = Some(field),
+                AnswerKey::Other => {}
+            }
+        }
+        Ok(bounded)
+    }
+}
+
 fn eval_bounds(value: &Value, source: &str, limits: Limits) -> io::Result<()> {
-    let answer = Answer::deserialize(value).map_err(|_| wire::invalid("invalid eval answer"))?;
+    let answer = Answer::read(value)?;
     if answer
         .display
         .is_some_and(|s| s.len() > limits.display_bytes)
     {
         return Err(wire::invalid("eval display exceeds limit"));
     }
-    if let Some(fault) = value.get("fault") {
+    if let Some(fault) = answer.fault {
         metadata(fault, limits)?;
     }
-    if let Some(result) = value.get("value")
+    if let Some(result) = answer.value
         && !wire::fits(result, limits.tool_result_bytes, limits.depth)
     {
         return Err(wire::invalid("eval result exceeds limit"));
@@ -523,7 +620,9 @@ fn eval_bounds(value: &Value, source: &str, limits: Limits) -> io::Result<()> {
     } else {
         source
     };
-    if let Some(Span { start, end }) = answer.fault.and_then(|fault| fault.span) {
+    if let Some(fault) = answer.fault
+        && let Some(Span { start, end }) = FaultPlace::deserialize(fault)?.span
+    {
         check_span(start, end, actual)?;
     }
     Ok(())

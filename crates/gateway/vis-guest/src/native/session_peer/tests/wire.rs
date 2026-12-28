@@ -117,6 +117,46 @@ mod configure {
     }
 
     #[test]
+    fn a_cwd_has_no_nul() {
+        for (cwd, accepted) in [(".", true), ("a\0b", false)] {
+            let request = frame(json!({"cwd":cwd}));
+            validate_schema("runtime-session", "configure", &request).unwrap();
+            assert_eq!(validate("configure", &request).is_ok(), accepted);
+            let context = json!({"cwd":cwd});
+            assert_eq!(validate("session_context", &context).is_ok(), accepted);
+        }
+        let context = load_fixture("session-context");
+        validate("session_context", &context).unwrap();
+    }
+
+    #[test]
+    fn shells_have_no_overflow_or_a_full_one() {
+        for (shells, accepted) in [
+            (json!({}), true),
+            (
+                json!({"p1":{"command":"ls","new_bytes":18446744073709551615_u64}}),
+                true,
+            ),
+            (json!({"_more":{"count":0,"items":[]}}), true),
+            (
+                json!({"_more":{"count":18446744073709551615_u64,"items":[]}}),
+                false,
+            ),
+            (json!({"_more":{"count":1}}), false),
+            (json!({"_more":null}), false),
+        ] {
+            let mut context = load_fixture("session-context");
+            context["shells"] = shells;
+            let request = frame(context);
+            assert_eq!(
+                validate("configure", &request).is_ok(),
+                accepted,
+                "{request}"
+            );
+        }
+    }
+
+    #[test]
     fn overflow_ids_are_distinct_and_match_the_count() {
         for (count, ids, accepted) in [
             (1, vec!["p2"], true),
@@ -262,21 +302,18 @@ mod configure {
 
 #[test]
 fn configure_byte_budget_includes_the_request_envelope() {
-    use super::super::wire::encode;
+    use super::super::wire::{encode, encode_configure};
     let frame = serde_json::json!({"op":"configure","id":9,"revision":2,"tools":[],"context":{"value":"é"}});
     let size = serde_json::to_vec(&frame).unwrap().len();
     let mut limits = Limits {
         configure_bytes: size,
         ..Limits::default()
     };
-    assert_eq!(encode(&frame, limits).unwrap().len(), size + 1);
+    assert_eq!(encode_configure(&frame, limits).unwrap().len(), size + 1);
     limits.configure_bytes -= 1;
-    assert!(encode(&frame, limits).is_err());
-    assert!(
-        encode(
-            &serde_json::json!({"op":"eval","source":"a".repeat(size)}),
-            limits
-        )
-        .is_ok()
-    );
+    assert!(encode_configure(&frame, limits).is_err());
+    assert_eq!(encode(&frame, limits).unwrap().len(), size + 1);
+    limits.configure_bytes = usize::MAX;
+    limits.frame_bytes = size;
+    assert!(encode_configure(&frame, limits).is_err());
 }

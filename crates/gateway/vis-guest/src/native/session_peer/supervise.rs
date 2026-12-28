@@ -432,7 +432,11 @@ impl Core {
         map.insert("id".into(), id.into());
         let limits = state.limits;
         drop(state);
-        let bytes = wire::encode(&fields, limits)?;
+        let bytes = if op == "configure" {
+            wire::encode_configure(&fields, limits)?
+        } else {
+            wire::encode(&fields, limits)?
+        };
         wire::validate(op, &fields)?;
         let mut state = self.state();
         state.check_open()?;

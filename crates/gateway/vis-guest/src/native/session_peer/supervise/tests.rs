@@ -173,7 +173,10 @@ fn dispatcher_moves_decoded_arguments_to_handler() {
         let id = start.recv_timeout(Duration::from_secs(1)).unwrap();
         let frame = json!({"id":1,"op":"invoke","eval":id,"revision":1,"tool":"echo","args":{"data":"x".repeat(65536)}});
         let original = frame["args"]["data"].as_str().unwrap().as_ptr();
-        calls::invoke(&session.core, frame, 66000).unwrap();
+        let (invoke, calls::Arguments::Inline(args)) = calls::Invoke::read(frame).unwrap() else {
+            panic!()
+        };
+        calls::invoke(&session.core, invoke, args, 66000).unwrap();
         let (call, reply) = rx.recv_timeout(Duration::from_secs(1)).unwrap();
         let delivered = call.args["data"].as_str().unwrap().as_ptr();
         assert!(reply.finish(Ok(Value::Null)));
@@ -483,6 +486,7 @@ fn late_reply_cannot_reach_another_generation_with_same_call_ids() {
 }
 
 mod capture;
+mod frames;
 
 #[test]
 fn large_eval_streams_exact_source_then_accepts_inline_eval() {

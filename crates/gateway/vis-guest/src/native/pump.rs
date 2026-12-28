@@ -2,10 +2,12 @@
 
 mod evidence;
 pub use evidence::LaunchStderr;
+mod frame;
 mod shared;
 mod spares;
 mod writer;
 
+use frame::{HostCall, WorkerFrame};
 use shared::Sharing;
 pub use shared::{SharedExtension, SharedPackage};
 use writer::Writer;
@@ -24,6 +26,7 @@ use crate::{
         discovery_entry, package::PackageOperation,
     },
 };
+use serde::Deserialize;
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -570,6 +573,13 @@ impl CallMode {
     }
 }
 
+/// Why a service of the host refused a call. Its other data is for the caller.
+#[derive(Deserialize)]
+struct Refusal<'a> {
+    #[serde(rename = "type")]
+    kind: &'a str,
+}
+
 impl Live {
     fn request(&self, op: Operation) -> Answer {
         self.request_mode(op, CallMode::Root, None)
@@ -865,6 +875,7 @@ impl Live {
         if let Sharing::Process(packages) = &self.sharing {
             return self.route_package(packages, frame);
         }
+        let frame = WorkerFrame::read(frame)?;
         self.lane_frame(
             self.state.lock().unwrap_or_else(PoisonError::into_inner),
             frame,
@@ -874,39 +885,22 @@ impl Live {
     fn lane_frame(
         self: &Arc<Self>,
         mut state: std::sync::MutexGuard<'_, State>,
-        frame: Value,
+        frame: WorkerFrame,
     ) -> Result<(), Fault> {
-        let mut row = match frame {
-            Value::Object(row) => row,
-            _ => return Err(protocol()),
+        let HostCall {
+            id,
+            package,
+            call,
+            service,
+            payload,
+        } = match frame {
+            WorkerFrame::HostCall(call) => call,
+            WorkerFrame::Reply(reply) => return state.complete(reply, self.host.as_ref()),
         };
-        let id = row
-            .remove("id")
-            .and_then(|v| v.as_u64())
-            .filter(|id| *id <= MAX_ID)
-            .and_then(FrameId::new)
-            .ok_or_else(protocol)?;
-        if row.len() == 1 {
-            let reply = if let Some(value) = row.remove("value") {
-                Reply::Value { id, value }
-            } else {
-                let error: Fault =
-                    serde_json::from_value(row.remove("error").ok_or_else(protocol)?)
-                        .map_err(|_| protocol())?;
-                if !valid_text(&error.code, 256) || !valid_text(&error.message, 4096) {
-                    return Err(protocol());
-                }
-                Reply::Error { id, error }
-            };
-            if state.retired.remove(&id) {
-                return Ok(());
-            }
-            return state.complete(reply, self.host.as_ref());
-        }
-        if !state.closed && state.active.is_empty() && state.binding.is_none() {
+        let is_idle = !state.closed && state.active.is_empty() && state.binding.is_none();
+        if is_idle || package.as_deref() != self.sharing.package() {
             return Err(protocol());
         }
-        let (call, service, payload) = callback_fields(row)?;
         state.accept_reverse(id)?;
         let bound = self.host.allows_extension_service(&service);
         let owner = state.active.iter().position(|a| a.block == call);
@@ -1022,20 +1016,15 @@ impl Live {
             HostResult::Error {
                 error, error_data, ..
             } => {
-                let code = if nested_tool {
-                    match error_data.as_ref().and_then(|row| row.get("type")) {
-                        Some(value) if value == "unsupported" => "unsupported",
-                        _ => "service-error",
-                    }
-                } else if gateway_stream {
-                    error_data
-                        .as_ref()
-                        .and_then(|row| row.get("type"))
-                        .and_then(Value::as_str)
-                        .filter(|code| matches!(*code, "stream-unavailable" | "stream-limit"))
-                        .unwrap_or("service-error")
-                } else {
-                    "tool_failed"
+                let kind = error_data
+                    .as_ref()
+                    .and_then(|data| Refusal::deserialize(data).ok())
+                    .map(|refusal| refusal.kind);
+                let code = match kind {
+                    Some("unsupported") if nested_tool => "unsupported",
+                    Some(kind @ ("stream-unavailable" | "stream-limit")) if gateway_stream => kind,
+                    _ if nested_tool || gateway_stream => "service-error",
+                    _ => "tool_failed",
                 };
                 Err(Fault {
                     code: code.into(),
@@ -1113,6 +1102,9 @@ impl State {
             Reply::Value { id, value } => (id, Ok(value)),
             Reply::Error { id, error } => (id, Err(error)),
         };
+        if self.retired.remove(&id) {
+            return Ok(());
+        }
         let pending = self.pending.get(&id).ok_or_else(protocol)?;
         match &pending.effect {
             Effect::Hello => {
@@ -1182,25 +1174,6 @@ impl State {
         let _ = pending.send.send(answer);
         Ok(())
     }
-}
-
-fn callback_fields(
-    mut row: serde_json::Map<String, Value>,
-) -> Result<(CallId, String, Value), Fault> {
-    let string = |v: Option<Value>| match v {
-        Some(Value::String(s)) => Ok(s),
-        _ => Err(protocol()),
-    };
-    if row.len() != 4 || string(row.remove("op"))? != "host_call" {
-        return Err(protocol());
-    }
-    let call = CallId(string(row.remove("call"))?);
-    let service = string(row.remove("service"))?;
-    let payload = row.remove("payload").ok_or_else(protocol)?;
-    if !valid_text(&call.0, 256) || !valid_text(&service, 256) {
-        return Err(protocol());
-    }
-    Ok((call, service, payload))
 }
 
 fn valid_text(value: &str, max: usize) -> bool {
@@ -1302,7 +1275,7 @@ mod tests {
     use serde_json::json;
     use std::io::{BufRead, BufReader, PipeReader, PipeWriter, Write, pipe};
 
-    pub(super) struct Peer(BufReader<PipeReader>, PipeWriter);
+    pub(super) struct Peer(pub(super) BufReader<PipeReader>, pub(super) PipeWriter);
 
     #[derive(Debug)]
     struct Host(mpsc::Sender<String>);

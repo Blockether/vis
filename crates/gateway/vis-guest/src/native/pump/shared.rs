@@ -1,6 +1,9 @@
 //! Package handles share a transport, not host services or call state.
 
-use super::*;
+use super::{
+    frame::{Op, Route},
+    *,
+};
 use crate::runtime::{Hello, PACKAGES};
 use std::sync::Weak;
 
@@ -21,6 +24,14 @@ pub(super) enum Sharing {
 impl Sharing {
     pub(super) fn is_lane(&self) -> bool {
         matches!(self, Self::Lane { .. })
+    }
+
+    /// The package that each call of this worker names.
+    pub(super) fn package(&self) -> Option<&str> {
+        match self {
+            Self::Lane { name, .. } => Some(name),
+            Self::None | Self::Process(_) => None,
+        }
     }
 }
 
@@ -290,20 +301,11 @@ impl Live {
         packages: &Packages,
         frame: Value,
     ) -> Result<(), Fault> {
-        let Value::Object(mut row) = frame else {
-            return Err(protocol());
-        };
-        let id = row
-            .get("id")
-            .and_then(Value::as_u64)
-            .filter(|id| *id <= MAX_ID)
-            .and_then(FrameId::new)
-            .ok_or_else(protocol)?;
-        if row.get("op").and_then(Value::as_str) == Some("host_call") {
-            let package = match row.remove("package") {
-                Some(Value::String(name)) if valid_text(&name, 128) => name,
-                _ => return Err(protocol()),
-            };
+        let Route { id, op, package } = Route::read(&frame)?;
+        if let Some(Op::HostCall) = op {
+            let package = package
+                .filter(|name| valid_text(name, 128))
+                .ok_or_else(protocol)?;
             self.state
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
@@ -313,8 +315,7 @@ impl Live {
             let stopped = lane.is_none() && lanes.stopped.contains(&package);
             drop(lanes);
             if stopped {
-                row.remove("id");
-                callback_fields(row)?;
+                WorkerFrame::read(frame)?;
                 return self.reply(
                     id,
                     Err(Fault::new(
@@ -330,9 +331,16 @@ impl Live {
                         Err(Fault::new("unknown-target", "The package is not bound.")),
                     )
                 },
-                |lane| lane.frame(Value::Object(row)),
+                |lane| {
+                    let frame = WorkerFrame::read(frame)?;
+                    lane.lane_frame(
+                        lane.state.lock().unwrap_or_else(PoisonError::into_inner),
+                        frame,
+                    )
+                },
             );
         }
+        let frame = WorkerFrame::read(frame)?;
         let lanes = packages.lock().unwrap_or_else(PoisonError::into_inner);
         let lane = lanes
             .active
@@ -346,7 +354,7 @@ impl Live {
         // Pin routing until the target lock prevents retirement from moving this id.
         let state = target.state.lock().unwrap_or_else(PoisonError::into_inner);
         drop(lanes);
-        target.lane_frame(state, Value::Object(row))
+        target.lane_frame(state, frame)
     }
 }
 
@@ -458,5 +466,58 @@ mod tests {
         assert!(second.is_active());
         assert!(!first.is_active());
         live.close(stopped());
+    }
+
+    #[test]
+    fn a_shared_worker_finds_the_package_before_it_reads_the_call() {
+        let call = json!({"id":1,"op":"host_call","package":"old","call":"call",
+            "service":"test","payload":0});
+        for (key, value, code) in [
+            ("payload", json!(1), Some("tool_not_bound")),
+            ("other", json!(1), None),
+            ("call", json!(5), None),
+            ("package", json!(null), None),
+            ("package", json!(" "), None),
+            ("package", json!("x".repeat(129)), None),
+            ("package", json!("unknown"), Some("unknown-target")),
+            ("id", json!(0), None),
+            ("op", json!(null), None),
+            ("op", json!({"host_call":null}), None),
+        ] {
+            let mut frame = call.clone();
+            frame[key] = value;
+            assert_eq!(refusal(&frame).as_deref(), code, "{frame}");
+        }
+        // The answer for an unknown package does not depend on the other fields.
+        let frame = json!({"id":1,"op":"host_call","package":"unknown","call":5,"other":1});
+        assert_eq!(refusal(&frame).as_deref(), Some("unknown-target"));
+        assert_eq!(refusal(&json!([1, "host_call", "unknown"])), None);
+    }
+
+    /// The error code that a shared worker gets for `frame`. `None`: the frame stops the worker.
+    fn refusal(frame: &Value) -> Option<String> {
+        let (live, mut peer) = pipe_pair_sharing(
+            Role::Extension,
+            Arc::new(Service("bootstrap")),
+            Sharing::Process(Mutex::default()),
+        );
+        handshake(&live, &mut peer);
+        let process = SharedExtension(Arc::new(Worker(live.clone())));
+        let open = |name: &str| {
+            let host = Arc::new(Service("test"));
+            let scope = Namespace(name.into());
+            process.package(name.into(), host, scope, BTreeMap::new())
+        };
+        let _sibling = open("sibling").unwrap();
+        drop(open("old").unwrap());
+        wire_send(&mut peer, frame.clone());
+        let mut line = String::new();
+        std::io::BufRead::read_line(&mut peer.0, &mut line).unwrap();
+        live.close(stopped());
+        let reply: Reply = serde_json::from_str(&line).ok()?;
+        match reply {
+            Reply::Value { .. } => panic!("{line}"),
+            Reply::Error { error, .. } => Some(error.code),
+        }
     }
 }

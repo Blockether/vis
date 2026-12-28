@@ -339,32 +339,85 @@ fn reply(state: &mut State, id: u64, result: Reply) -> io::Result<()> {
     })
 }
 
-/// The fixed fields of an invoke. `args` is user data and moves out as it is.
-#[derive(Deserialize)]
+/// An invoke of the peer without its arguments.
+#[derive(Default)]
 pub(super) struct Invoke {
     pub(super) id: u64,
     pub(super) eval: u64,
     pub(super) revision: u64,
     tool: String,
-    fold_span: Option<Value>,
+    fold_span: Option<std::ops::Range<usize>>,
+}
+
+/// The arguments of an invoke. Their shape belongs to the tool.
+pub(super) enum Arguments {
+    Inline(Value),
+    /// They follow as bytes with this seal.
+    Stream(Seal),
 }
 
 #[derive(Deserialize)]
-struct InvokeCancel {
-    id: u64,
+#[serde(field_identifier, rename_all = "snake_case")]
+enum InvokeKey {
+    Id,
+    Op,
+    Eval,
+    Revision,
+    Tool,
+    Args,
+    ArgsBlob,
+    FoldSpan,
+}
+
+#[derive(Deserialize)]
+pub(super) struct InvokeCancel {
+    pub(super) id: u64,
     eval: u64,
     call: u64,
 }
 
-pub(super) fn invoke(core: &Arc<Core>, mut frame: Value, charge: usize) -> io::Result<()> {
+impl Invoke {
+    /// The contract accepts only a frame with each fixed field and one form of the arguments.
+    pub(super) fn read(frame: Value) -> io::Result<(Self, Arguments)> {
+        wire::validate("invoke", &frame)?;
+        let mut invoke = Self::default();
+        let mut args = Arguments::Inline(Value::Null);
+        for (key, field) in wire::fields(frame)? {
+            match InvokeKey::deserialize(wire::key(&key))? {
+                InvokeKey::Id => invoke.id = u64::deserialize(field)?,
+                InvokeKey::Op => {}
+                InvokeKey::Eval => invoke.eval = u64::deserialize(field)?,
+                InvokeKey::Revision => invoke.revision = u64::deserialize(field)?,
+                InvokeKey::Tool => invoke.tool = String::deserialize(field)?,
+                InvokeKey::Args => args = Arguments::Inline(field),
+                InvokeKey::ArgsBlob => args = Arguments::Stream(Seal::deserialize(field)?),
+                InvokeKey::FoldSpan => invoke.fold_span = Some(Deserialize::deserialize(field)?),
+            }
+        }
+        Ok((invoke, args))
+    }
+}
+
+impl InvokeCancel {
+    pub(super) fn read(frame: Value) -> io::Result<Self> {
+        wire::validate("invoke_cancel", &frame)?;
+        Ok(serde_json::from_value(frame)?)
+    }
+}
+
+pub(super) fn invoke(
+    core: &Arc<Core>,
+    invoke: Invoke,
+    args: Value,
+    charge: usize,
+) -> io::Result<()> {
     let Invoke {
         id,
         eval,
         revision,
         tool,
         fold_span: evidence,
-    } = Invoke::deserialize(&frame).map_err(|_| wire::invalid("invalid invoke frame"))?;
-    let args = frame.get_mut("args").map(Value::take).unwrap_or_default();
+    } = invoke;
     let limits = core.state().limits;
     let fits = wire::fits(&args, limits.args_bytes, limits.depth);
     let Value::Object(args) = args else {
@@ -390,7 +443,7 @@ pub(super) fn invoke(core: &Arc<Core>, mut frame: Value, charge: usize) -> io::R
             core.changed.notify_all();
             return Ok(());
         }
-        if let Some(span) = &evidence
+        if let Some(span) = evidence
             && let Some(live) = &state.eval
         {
             call.fold_span = fold_span(span, &live.source, &call.args);
@@ -416,13 +469,17 @@ pub(super) fn invoke(core: &Arc<Core>, mut frame: Value, charge: usize) -> io::R
 
 // Bad evidence must not change the result of an otherwise valid call.
 fn fold_span(
-    span: &Value,
+    span: std::ops::Range<usize>,
     source: &str,
     args: &Map<String, Value>,
 ) -> Option<std::ops::Range<usize>> {
-    let range = serde_json::from_value::<std::ops::Range<usize>>(span.clone()).ok()?;
-    let gist = args.get("gist")?.as_str()?;
-    (!gist.is_empty() && source.get(range.clone())? == gist).then_some(range)
+    /// The argument of a fold that a span can prove.
+    #[derive(Deserialize)]
+    struct Fold<'a> {
+        gist: &'a str,
+    }
+    let Fold { gist } = Fold::deserialize(args).ok()?;
+    (!gist.is_empty() && source.get(span.clone())? == gist).then_some(span)
 }
 
 fn admission(
@@ -467,9 +524,8 @@ fn admission(
     Ok(None)
 }
 
-pub(super) fn invoke_cancel(core: &Core, frame: &Value) -> io::Result<()> {
-    let InvokeCancel { id, eval, call } = InvokeCancel::deserialize(frame)
-        .map_err(|_| wire::invalid("invalid invoke cancel frame"))?;
+pub(super) fn invoke_cancel(core: &Core, frame: InvokeCancel) -> io::Result<()> {
+    let InvokeCancel { id, eval, call } = frame;
     let mut state = core.state();
     if state.eval.as_ref().is_none_or(|live| live.id != eval) || call >= id {
         return Err(wire::invalid("invalid invoke cancel target"));
