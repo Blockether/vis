@@ -245,7 +245,7 @@ fn has_code(text: &str) -> bool {
         let word = words.find(|word| !matches!(*word, "" | "export" | "default" | "async"));
         match word {
             // `const Path extends string` is a parameter of a type.
-            Some("const" | "let" | "var") => !line.contains(" extends "),
+            Some("const" | "let" | "var") => !line.contains(" extends"),
             Some("function" | "class" | "abstract" | "enum") => true,
             Some("module" | "exports") => line.contains('='),
             _ => false,
@@ -1732,7 +1732,7 @@ TypeError: boom
             "export * from './a'",
             "type A = 'const'",
             "/**\n * class of a thing\n */",
-            "type B<\n  const Path extends string = ''\n> = Path",
+            "type B<\n  const Path extends\n    string\n> = Path",
         ] {
             assert!(!has_code(text), "{text}");
         }
