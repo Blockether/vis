@@ -750,7 +750,7 @@ export function AutomationForm(props: FormProps) {
     >
       <div className="flex shrink-0 items-center justify-between gap-(--layout-md) border-b border-edge-strong px-(--layout-md) py-(--layout-sm)">
         <h2 className="min-w-0 break-words face-app type-copy emphasis-heading text-white">{title}</h2>
-        <CloseButton aria-label="Cancel" disabled={busy} onClick={cancel} />
+        <CloseButton className="text-cancel" aria-label="Cancel" disabled={busy} onClick={cancel} />
       </div>
       <ol
         aria-label="Steps"

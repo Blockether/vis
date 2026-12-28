@@ -203,7 +203,7 @@ export function QueueEditDialog({ client, edit, limits, onSaved, onClose }: {
         onKeyDown={dialogKey}
         onMouseDown={keepKeyboardInside}
       >
-        <div className="absolute right-(--layout-gutter) top-(--layout-gutter) flex text-dialog-hint"><CloseButton aria-label="Cancel" onClick={cancel} /></div>
+        <div className="absolute right-(--layout-gutter) top-(--layout-gutter) flex text-dialog-hint"><CloseButton className="text-cancel" aria-label="Cancel" onClick={cancel} /></div>
         {paste ? (
           <textarea ref={inner} aria-label="Paste text" defaultValue={paste.content} spellCheck={false}
             className={`${fieldClass} h-[240px] resize-none`} />

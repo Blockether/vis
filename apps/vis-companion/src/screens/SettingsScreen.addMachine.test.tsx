@@ -99,6 +99,7 @@ describe('adding a machine from the settings dialog', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Add machine' }));
     expect(screen.getByRole('main', { name: 'Add machine' })).toContainElement(field());
     expect(screen.getByRole('button', { name: 'Diagnostics' })).not.toHaveAttribute('aria-current');
+    expect(screen.getByRole('button', { name: 'Cancel adding a machine' })).toHaveClass('text-cancel');
     await userEvent.click(screen.getByRole('button', { name: 'Cancel adding a machine' }));
     expect(screen.getByRole('main', { name: 'Diagnostics' })).toBeVisible();
   });

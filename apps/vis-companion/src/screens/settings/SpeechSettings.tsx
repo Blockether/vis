@@ -562,7 +562,7 @@ function VoiceImport({ model }: { model: VoiceLibraryModel }) {
                         Stop recording
                       </span>
                     </Button>
-                    <Button variant="ghost" size="panel" onClick={() => cancelRecording()}>
+                    <Button variant="cancel" size="panel" onClick={() => cancelRecording()}>
                       Cancel recording
                     </Button>
                   </div>
@@ -625,7 +625,7 @@ function VoiceImport({ model }: { model: VoiceLibraryModel }) {
                   {pending === 'import' ? 'Saving voice…' : 'Save voice'}
                 </Button>
                 <Button
-                  variant="ghost"
+                  variant="cancel"
                   size="panel"
                   disabled={pending === 'import'}
                   onClick={() => {

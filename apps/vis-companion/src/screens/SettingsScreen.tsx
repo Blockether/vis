@@ -506,7 +506,7 @@ function SettingsNavigation({ model, showPage }: { model: SettingsDialogModel; s
       <>
         <div className="flex project-row-height items-center gap-(--layout-md) px-(--layout-gutter)">
           <span className="min-w-0 flex-1 truncate type-navigation-detail text-err" title={label}>Remove {label}?</span>
-          <Button size="icon" variant="ghost" aria-label="Cancel" title="Cancel" disabled={busy}
+          <Button size="icon" variant="cancel" aria-label="Cancel" title="Cancel" disabled={busy}
             onClick={() => setRemoving(undefined)}>
             <CloseIcon className="size-(--vis-icon-action)" />
           </Button>
@@ -635,7 +635,7 @@ function SettingsNavigation({ model, showPage }: { model: SettingsDialogModel; s
       {!needle && (
         <>
           {navGroup('Machines', machineList, (
-            <Button size="icon" variant="ghost" aria-label={addLabel} title={addLabel} aria-expanded={isAdding}
+            <Button size="icon" variant={isAdding ? 'cancel' : 'ghost'} aria-label={addLabel} title={addLabel} aria-expanded={isAdding}
               onClick={() => {
                 setIsAdding((open) => !open);
                 clearSearchText();

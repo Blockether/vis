@@ -687,7 +687,7 @@ function ImageActions({
             </Button>
           </div>
         )}
-        <Button size="icon" variant="outline"
+        <Button size="icon" variant={redrawing ? 'cancel' : 'outline'}
           className={cropping ? 'invisible' : undefined} disabled={cropping}
           aria-label={redrawing ? 'Cancel redraw' : `Close ${shown.name}`}
           title={redrawing ? 'Cancel redraw' : 'Close'}
@@ -961,7 +961,7 @@ function SelectionOverlay({ editor }: { editor: ReturnType<typeof useImageEditor
   return (
     <>
       {panel === 'sample' && (
-        <Button nativeClick variant="plain" className="absolute top-16 left-1/2 -translate-x-1/2 whitespace-nowrap bg-input px-(--layout-md) py-(--layout-xs) text-white"
+        <Button nativeClick variant="cancel" className="absolute top-16 left-1/2 -translate-x-1/2 whitespace-nowrap bg-input"
           onClick={() => setPanel(null)}>Pick a colour · Cancel</Button>
       )}
       {selection && panel === null && (

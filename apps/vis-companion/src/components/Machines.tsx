@@ -836,6 +836,8 @@ function ConnectionForm({ onAdd, initialAddress = '', onInvite, review }: Connec
   const [msg, setMsg] = useState<{ kind: 'ok' | 'warn' | 'err'; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const helpId = useId();
+  const cameraHint = useId();
+  const imageHint = useId();
   const [helpOpen, setHelpOpen] = useState(false);
   const [scan, setScan] = useState<File | Promise<Blob | undefined> | 'camera'>();
   const [run, setRun] = useState<PairRun | null>(null);
@@ -1110,13 +1112,15 @@ function ConnectionForm({ onAdd, initialAddress = '', onInvite, review }: Connec
         or
         <span className="flex-1 border-t border-edge-strong" />
       </div>
-      <div className="flex flex-wrap items-center gap-(--layout-md)">
-        <Button type="button" className="inline-flex items-center gap-(--layout-gap)"
+      <div className="flex flex-col items-start gap-(--layout-sm) type-transcript text-dialog-hint">
+        <p id={cameraHint}>Use your camera to scan the pairing code on another device.</p>
+        <Button type="button" aria-describedby={cameraHint} className="inline-flex items-center gap-(--layout-gap)"
           onClick={() => setScan('camera')} disabled={busy}>
           <ScanPairingIcon className={iconSize.action} />
           Scan QR Code
         </Button>
-        <Button nativeClick type="button" className="inline-flex items-center gap-(--layout-gap)"
+        <p id={imageHint} className="mt-(--layout-md)">Vis checks your clipboard for a QR screenshot. You can also drop or choose an image.</p>
+        <Button nativeClick type="button" aria-describedby={imageHint} className="inline-flex items-center gap-(--layout-gap)"
           onClick={() => setScan(readClipboardImage())} disabled={busy}>
           <ImageIcon className={iconSize.action} />
           Paste or Drop Image

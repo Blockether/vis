@@ -184,8 +184,10 @@ it.each(['fine', 'coarse'] as const)('shows Connect and QR with a %s pointer', (
   expect(scan.querySelector('svg')).not.toBeNull();
   expect(scan.closest('form')).toBeNull();
   expect(scan).toHaveClass('bg-accent');
+  expect(scan).toHaveAccessibleDescription('Use your camera to scan the pairing code on another device.');
   const image = screen.getByRole('button', { name: 'Paste or Drop Image' });
   expect(image).toHaveClass('bg-accent');
+  expect(image).toHaveAccessibleDescription('Vis checks your clipboard for a QR screenshot. You can also drop or choose an image.');
   expect(image.closest('form')).toBeNull();
   const help = screen.getByRole('button', { name: 'How to get a pairing link' });
   expect(help.querySelector('svg')).not.toBeNull();
