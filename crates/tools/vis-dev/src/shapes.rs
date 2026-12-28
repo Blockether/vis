@@ -1,15 +1,22 @@
-//! The shapes of the contract as types: Rust types for `vis-contract` and TypeScript types for
-//! the Companion.
+//! The shapes of the contract as types: Rust types for `vis-contract`, TypeScript types for the
+//! Companion and Python types for the SDK.
 //!
 //! `model` reads the schemas. `list` names the shapes that Rust code uses. `types` reads them and
 //! each shape that they lead to, and refuses a form that it cannot say without a loss. `rust`
-//! prints these types, and `events` the enum of the session events. `typescript` prints every definition of the wire schemas.
-use std::{io, path::Path};
+//! prints these types, and `events` the enum of the session events. `typescript` prints every
+//! definition of the wire schemas. `schema` joins the parts of an object, and `python` prints the
+//! answers of the routes and the events.
+use std::{
+    io,
+    path::{Path, PathBuf},
+};
 
 mod events;
 mod list;
 mod model;
+mod python;
 mod rust;
+mod schema;
 mod types;
 mod typescript;
 
@@ -29,25 +36,27 @@ struct Shape {
     ids: &'static [(&'static str, &'static str)],
 }
 
-/// The file name and the source of each generated module.
-pub(crate) fn generate(root: &Path) -> io::Result<Vec<(String, String)>> {
-    let files = render(&Documents::read(root)?, list::SHAPES).map_err(io::Error::other)?;
-    let source = root.join("crates/wire/vis-contract/src");
-    for (name, _) in &files {
-        let module = name.trim_end_matches("_gen.rs");
-        let own = std::fs::read_to_string(source.join(format!("{module}.rs"))).unwrap_or_default();
-        if !own.contains(&format!("include!(\"{name}\");")) {
+/// The path and the source of each file with the types of the contract.
+pub(crate) fn generate(root: &Path) -> io::Result<Vec<(PathBuf, String)>> {
+    let documents = Documents::read(root)?;
+    let module = Path::new("crates/wire/vis-contract/src");
+    let mut files = Vec::new();
+    for (name, source) in render(&documents, list::SHAPES).map_err(io::Error::other)? {
+        let own = name.replace("_gen.rs", ".rs");
+        let text = std::fs::read_to_string(root.join(module).join(&own)).unwrap_or_default();
+        if !text.contains(&format!("include!(\"{name}\");")) {
             return Err(io::Error::other(format!(
-                "vis-contract/src/{module}.rs must have `include!(\"{name}\");`."
+                "vis-contract/src/{own} must have `include!(\"{name}\");`."
             )));
         }
+        files.push((module.join(name), source));
     }
+    let types = typescript::print(&documents).map_err(io::Error::other)?;
+    files.push(("apps/vis-companion/src/lib/wire.generated.ts".into(), types));
+    let types = python::print(&documents).map_err(io::Error::other)?;
+    let sdk = "crates/gateway/vis-python-runtime/sdk/src/blockether/vis";
+    files.push((Path::new(sdk).join("_types_generated.py"), types));
     Ok(files)
-}
-
-/// The source of the wire types of the Companion.
-pub(crate) fn typescript(root: &Path) -> io::Result<String> {
-    typescript::print(&Documents::read(root)?).map_err(io::Error::other)
 }
 
 fn render(documents: &Documents, shapes: &[Shape]) -> Result<Vec<(String, String)>, String> {

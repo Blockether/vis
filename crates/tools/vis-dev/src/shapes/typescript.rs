@@ -10,34 +10,17 @@ use std::{
 use serde_json::{Map, Value};
 
 use super::model::{
-    self, ABOUT, At, BOUNDS, Documents, LIMITS, NOTES, RULES, Result, is_any_json, note, required,
-    target,
+    At, Documents, GATEWAY, Result, SHAPE, absent, check_keys, excluded, is_any_json, list,
+    named_fields, note, only_required, required, target, type_name, types, wrapped,
 };
 
-/// The schema that the Companion reads. The other wire schemas are those that it names.
-const ROOT: &str = "gateway";
+/// The keys of a type that only this printer knows.
+const MORE: &[&str] = &["patternProperties", "prefixItems"];
 
 /// The definitions whose own name is the name of a gateway definition.
 const NAMES: &[(&str, &str, &str)] = &[
     ("provider", "/$defs/models", "ProviderModelRows"),
     ("task", "/$defs/status", "TaskStatusRecord"),
-];
-
-const SHAPE: &[&str] = &[
-    "$ref",
-    "additionalProperties",
-    "allOf",
-    "anyOf",
-    "const",
-    "enum",
-    "items",
-    "oneOf",
-    "patternProperties",
-    "prefixItems",
-    "properties",
-    "propertyNames",
-    "required",
-    "type",
 ];
 
 #[derive(Clone, PartialEq)]
@@ -94,7 +77,7 @@ pub(super) fn print(documents: &Documents) -> Result<String> {
     let mut definitions = Vec::new();
     for file in &files {
         let root = At::new(file, "");
-        let is_type = file != ROOT && has_shape(documents.value(&root)?);
+        let is_type = file != GATEWAY && has_shape(documents.value(&root)?);
         for at in is_type
             .then_some(root)
             .into_iter()
@@ -140,7 +123,7 @@ pub(super) fn print(documents: &Documents) -> Result<String> {
     Ok(out)
 }
 
-/// The names of `ROOT` and of each schema file that it leads to.
+/// The names of `GATEWAY` and of each schema file that it leads to.
 fn reached(documents: &Documents) -> Result<Vec<String>> {
     fn references(value: &Value, found: &mut VecDeque<String>) {
         match value {
@@ -158,69 +141,32 @@ fn reached(documents: &Documents) -> Result<Vec<String>> {
     }
     let mut others = BTreeSet::new();
     let mut found = VecDeque::new();
-    references(documents.value(&At::new(ROOT, ""))?, &mut found);
+    references(documents.value(&At::new(GATEWAY, ""))?, &mut found);
     while let Some(file) = found.pop_front() {
-        if file != ROOT && !others.contains(&file) {
+        if file != GATEWAY && !others.contains(&file) {
             references(documents.value(&At::new(&file, ""))?, &mut found);
             others.insert(file);
         }
     }
-    Ok(std::iter::once(ROOT.to_owned()).chain(others).collect())
+    Ok(std::iter::once(GATEWAY.to_owned()).chain(others).collect())
 }
 
-/// `gateway.json/$defs/turn_view` is `TurnView`. Each other file puts its name before it.
 fn title(at: &At) -> String {
     let is_here =
         |(file, pointer, _): &&(&str, &str, &str)| at.file == *file && at.pointer == *pointer;
-    if let Some((.., name)) = NAMES.iter().find(is_here) {
-        return (*name).to_owned();
-    }
-    let name = at.pointer.rsplit('/').next().unwrap_or_default();
-    let words = if at.file == ROOT {
-        name.to_owned()
-    } else {
-        format!("{} {name}", at.file)
-    };
-    model::title(&words)
-}
-
-/// The definition that `at` only points to.
-fn wrapped(documents: &Documents, at: &At) -> Result<Option<At>> {
-    let Some(schema) = documents.value(at)?.as_object() else {
-        return at.refuse("this is not an object");
-    };
-    let is_wrapper = schema
-        .keys()
-        .all(|key| key == "$ref" || NOTES.contains(&key.as_str()));
-    match schema.get("$ref") {
-        Some(_) if is_wrapper => target(at, schema).map(Some),
-        _ => Ok(None),
-    }
+    let own = NAMES.iter().find(is_here);
+    own.map_or_else(|| type_name(at), |(.., name)| (*name).to_owned())
 }
 
 fn has_shape(schema: &Value) -> bool {
     schema.as_object().is_some_and(|schema| {
-        schema.keys().any(|key| SHAPE.contains(&key.as_str())) || !absent(schema).is_empty()
+        let has = |key: &String| {
+            [SHAPE, MORE]
+                .iter()
+                .any(|keys| keys.contains(&key.as_str()))
+        };
+        schema.keys().any(has) || absent(schema).is_some_and(|names| !names.is_empty())
     })
-}
-
-/// The fields that `not` keeps out of an object.
-fn absent(schema: &Map<String, Value>) -> Vec<&str> {
-    fn one(rule: &Value) -> Option<&str> {
-        let rule = rule.as_object().filter(|rule| rule.len() == 1)?;
-        match rule.get("required")?.as_array()?.as_slice() {
-            [name] => name.as_str(),
-            _ => None,
-        }
-    }
-    let Some(rule) = schema.get("not").and_then(Value::as_object) else {
-        return Vec::new();
-    };
-    let names: Option<Vec<&str>> = match rule.get("anyOf").and_then(Value::as_array) {
-        Some(rows) if rule.len() == 1 => rows.iter().map(one).collect(),
-        _ => return one(&schema["not"]).into_iter().collect(),
-    };
-    names.unwrap_or_default()
 }
 
 impl Printer<'_> {
@@ -253,15 +199,7 @@ impl Printer<'_> {
                 return at.refuse("this is not a schema");
             }
         };
-        if let Some(key) = schema.keys().find(|key| {
-            let key = key.as_str();
-            !key.starts_with("x-")
-                && ![NOTES, BOUNDS, ABOUT, LIMITS, RULES, SHAPE]
-                    .iter()
-                    .any(|keys| keys.contains(&key))
-        }) {
-            return at.child(key).refuse("this keyword is not supported");
-        }
+        check_keys(at, schema, &[SHAPE, MORE].concat())?;
         let around: Vec<At> = [around, std::slice::from_ref(at)].concat();
         let mut parts = Vec::new();
         if schema.contains_key("$ref") {
@@ -327,10 +265,12 @@ impl Printer<'_> {
                 // This branch takes each value of the parts around the union.
                 return Ok(None);
             };
+            let mine = only_required(row);
             if let Type::Object(fields) = &mut kind
                 && union == "oneOf"
+                && !mine.is_empty()
             {
-                fields.extend(excluded(row, rows));
+                fields.extend(excluded(&mine, rows).into_iter().map(never));
             }
             if let Type::Union(rows) = kind {
                 kinds.extend(rows);
@@ -349,12 +289,7 @@ impl Printer<'_> {
         around: &[At],
         has_parts: bool,
     ) -> Result<Option<Type>> {
-        let types: Vec<&str> = match schema.get("type") {
-            None => Vec::new(),
-            Some(Value::String(kind)) => vec![kind],
-            Some(Value::Array(rows)) => rows.iter().filter_map(Value::as_str).collect(),
-            Some(_) => return at.child("type").refuse("this is not a type"),
-        };
+        let types = types(at, schema)?;
         if let Some(value) = schema.get("const") {
             return literal(at, std::slice::from_ref(value), &types).map(Some);
         }
@@ -372,7 +307,7 @@ impl Printer<'_> {
             "properties",
             "propertyNames",
             "required",
-        ]) || !absent(schema).is_empty();
+        ]) || absent(schema).is_some_and(|names| !names.is_empty());
         let is_array = has(&["items", "prefixItems"]);
         if types.is_empty() {
             let is_part = has_parts || around.len() > 1;
@@ -527,7 +462,7 @@ impl Printer<'_> {
                 kind: self.value(&place, &[])?,
             });
         }
-        for name in absent(schema) {
+        for name in absent(schema).unwrap_or_default() {
             if required.contains(&name) {
                 return at.refuse(format_args!("{name:?} is required and not allowed"));
             }
@@ -674,12 +609,8 @@ impl Printer<'_> {
             let Some(rule) = schema.get(branch) else {
                 continue;
             };
-            let fields = rule.get("properties").and_then(Value::as_object);
-            let fields = fields.into_iter().flatten().map(|(name, _)| name.as_str());
-            let needed = rule.get("required").and_then(Value::as_array);
-            let needed = needed.into_iter().flatten().filter_map(Value::as_str);
             let places = [around, std::slice::from_ref(at)].concat();
-            if let Some(name) = self.first_new(&places, fields.chain(needed))? {
+            if let Some(name) = self.first_new(&places, named_fields(rule))? {
                 return at
                     .child(branch)
                     .refuse(format_args!("it adds the field {name:?}"));
@@ -707,44 +638,12 @@ fn word(text: &str) -> Type {
     Type::Word(text.to_owned())
 }
 
-/// The keys that `row` needs, when it says nothing else.
-fn only_required(row: &Value) -> Vec<&str> {
-    let row = row.as_object().filter(|row| row.len() == 1);
-    let names = row.and_then(|row| row.get("required")?.as_array());
-    names
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .collect()
-}
-
-/// No other branch of a `oneOf` may match, so the one key that another branch adds is absent.
-fn excluded(row: &Value, rows: &[Value]) -> Vec<Field> {
-    let mine = only_required(row);
-    if mine.is_empty() {
-        return Vec::new();
-    }
-    let added = rows.iter().filter_map(|other| {
-        let others = only_required(other);
-        let mut added = others.into_iter().filter(|name| !mine.contains(name));
-        added.next().filter(|_| added.next().is_none())
-    });
-    added.map(never).collect()
-}
-
 fn never(name: &str) -> Field {
     Field {
         name: name.to_owned(),
         doc: None,
         is_required: false,
         kind: word("never"),
-    }
-}
-
-fn list<'a>(at: &At, value: &'a Value) -> Result<&'a [Value]> {
-    match value.as_array() {
-        Some(rows) if !rows.is_empty() => Ok(rows),
-        _ => at.refuse("this is not a list with values"),
     }
 }
 

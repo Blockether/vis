@@ -1742,6 +1742,64 @@ impl Payload {
             Kind::VoiceUtterance => Self::VoiceUtterance(Deserialize::deserialize(frame)?),
         })
     }
+
+    /// The turn that the event names.
+    #[must_use]
+    pub const fn turn_id(&self) -> Option<&crate::ids::TurnId> {
+        match self {
+            Self::BlockUpdated(event) => Some(&event.turn_id),
+            Self::ContextUpdated(_)
+            | Self::ExtensionsReloaded(_)
+            | Self::Notification(_)
+            | Self::ProviderLimitsChanged(_)
+            | Self::QueuePaused(_)
+            | Self::QueueResumed(_)
+            | Self::SecretsStored(_)
+            | Self::SessionAgentNameUpdated(_)
+            | Self::SessionAttached(_)
+            | Self::SessionCreated(_)
+            | Self::SessionDeleted(_)
+            | Self::SessionDetail(_)
+            | Self::SessionGoalUpdated(_)
+            | Self::SessionModelUpdated(_)
+            | Self::SessionStatus(_)
+            | Self::SessionTeamUpdated(_)
+            | Self::SessionTitleUpdated(_)
+            | Self::SettingsChanged(_)
+            | Self::StreamReady(_)
+            | Self::SubscriptionReady(_)
+            | Self::TaskEnded(_)
+            | Self::TaskStarted(_)
+            | Self::TaskUpdated(_)
+            | Self::ViewClose(_)
+            | Self::ViewOpen(_)
+            | Self::ViewPatch(_)
+            | Self::VoiceInputOverflow(_)
+            | Self::VoiceUtterance(_) => None,
+            Self::EventElided(event) => event.turn_id.as_ref(),
+            Self::SessionPromptSuggested(event) => Some(&event.turn_id),
+            Self::SpeechCommitted(event) => Some(&event.turn_id),
+            Self::SpeechInvalidated(event) => Some(&event.turn_id),
+            Self::StepText(event) => Some(&event.turn_id),
+            Self::StepUpdated(event) => Some(&event.turn_id),
+            Self::TurnAttachmentUpdated(event) => Some(&event.turn_id),
+            Self::TurnCancelled(event)
+            | Self::TurnCompleted(event)
+            | Self::TurnFailed(event)
+            | Self::TurnInterrupted(event) => Some(&event.turn_id),
+            Self::TurnProgress(event) => Some(&event.turn_id),
+            Self::TurnQueued(event) => Some(&event.turn_id),
+            Self::TurnQueuedDeleted(event) => Some(&event.turn_id),
+            Self::TurnQueuedDrained(event) => Some(&event.turn_id),
+            Self::TurnQueuedMoved(event) => Some(&event.turn_id),
+            Self::TurnQueuedSent(event) => Some(&event.turn_id),
+            Self::TurnQueuedUpdated(event) => Some(&event.turn_id),
+            Self::TurnStarted(event) => Some(&event.turn_id),
+            Self::VoiceAdmission(event) => event.turn_id.as_ref(),
+            Self::VoicePlayback(event) => Some(&event.turn_id),
+            Self::VoiceSpeech(event) => Some(&event.turn_id),
+        }
+    }
 }
 
 impl Kind {

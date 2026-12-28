@@ -40,6 +40,23 @@ pub(super) const LIMITS: &[&str] = &[
 ];
 /// Keys that tie fields together. A type has the true fields, but it cannot say the rule.
 pub(super) const RULES: &[&str] = &["dependentRequired", "else", "if", "not", "then"];
+/// Keys that make a type.
+pub(super) const SHAPE: &[&str] = &[
+    "$ref",
+    "additionalProperties",
+    "allOf",
+    "anyOf",
+    "const",
+    "enum",
+    "items",
+    "oneOf",
+    "properties",
+    "propertyNames",
+    "required",
+    "type",
+];
+/// The schema of the gateway. The names of its definitions stand alone.
+pub(super) const GATEWAY: &str = "gateway";
 
 pub(super) type Result<T> = std::result::Result<T, String>;
 
@@ -99,7 +116,7 @@ impl Documents {
 
     #[cfg(test)]
     pub(super) fn file(&mut self, name: &str) -> &mut Value {
-        self.0.get_mut(name).unwrap()
+        self.0.entry(name.to_owned()).or_default()
     }
 }
 
@@ -129,6 +146,18 @@ impl At {
         Self::new(&self.file, &format!("{}/{key}", self.pointer))
     }
 
+    pub(super) fn is_definition(&self) -> bool {
+        let outer = self.pointer.rsplit_once('/').map(|(outer, _)| outer);
+        outer == Some("/$defs")
+    }
+
+    /// The keys that lead from the file to this place.
+    pub(super) fn keys(&self) -> Vec<String> {
+        let keys = self.pointer.split('/').skip(1);
+        keys.map(|key| key.replace("~1", "/").replace("~0", "~"))
+            .collect()
+    }
+
     pub(super) fn is_in(&self, outer: &Self) -> bool {
         let rest = self.pointer.strip_prefix(outer.pointer.as_str());
         self.file == outer.file && rest.is_some_and(|rest| rest.starts_with('/'))
@@ -144,6 +173,92 @@ impl At {
     pub(super) fn refuse<T>(&self, why: impl fmt::Display) -> Result<T> {
         Err(format!("{self}: {why}"))
     }
+}
+
+/// Whether `key` says nothing about the type.
+pub(super) fn is_about(key: &str) -> bool {
+    key.starts_with("x-")
+        || [NOTES, ABOUT, BOUNDS, LIMITS, RULES]
+            .iter()
+            .any(|keys| keys.contains(&key))
+}
+
+/// Refuse a key that is not in `known` and that can change the type.
+pub(super) fn check_keys(at: &At, schema: &Map<String, Value>, known: &[&str]) -> Result<()> {
+    let mut keys = schema.keys().map(String::as_str);
+    keys.find(|key| !known.contains(key) && !is_about(key))
+        .map_or(Ok(()), |key| {
+            at.child(key).refuse("this keyword is not supported")
+        })
+}
+
+/// The words of `type`.
+pub(super) fn types<'a>(at: &At, schema: &'a Map<String, Value>) -> Result<Vec<&'a str>> {
+    match schema.get("type") {
+        None => Ok(Vec::new()),
+        Some(Value::String(kind)) => Ok(vec![kind]),
+        Some(Value::Array(rows)) => Ok(rows.iter().filter_map(Value::as_str).collect()),
+        Some(_) => at.child("type").refuse("this is not a type"),
+    }
+}
+
+pub(super) fn list<'a>(at: &At, value: &'a Value) -> Result<&'a [Value]> {
+    match value.as_array() {
+        Some(rows) if !rows.is_empty() => Ok(rows),
+        _ => at.refuse("this is not a list with values"),
+    }
+}
+
+/// The fields that `not` keeps out of an object, or nothing when `not` is another rule.
+pub(super) fn absent(schema: &Map<String, Value>) -> Option<Vec<&str>> {
+    fn one(rule: &Value) -> Option<&str> {
+        match only_required(rule).as_slice() {
+            [name] => Some(name),
+            _ => None,
+        }
+    }
+    let Some(rule) = schema.get("not") else {
+        return Some(Vec::new());
+    };
+    let rows = rule.as_object().filter(|rule| rule.len() == 1);
+    let rows = rows.and_then(|rule| rule.get("anyOf")?.as_array());
+    rows.map_or_else(
+        || one(rule).map(|name| vec![name]),
+        |rows| rows.iter().map(one).collect(),
+    )
+}
+
+/// The keys that `row` needs, when it says nothing else.
+pub(super) fn only_required(row: &Value) -> Vec<&str> {
+    let row = row.as_object().filter(|row| row.len() == 1);
+    let names = row.and_then(|row| row.get("required")?.as_array());
+    names
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect()
+}
+
+/// No other branch of a `oneOf` may match an object with the fields `mine`. So the one key that
+/// another branch adds is absent.
+pub(super) fn excluded<'a>(
+    mine: &[&str],
+    rows: impl IntoIterator<Item = &'a Value>,
+) -> Vec<&'a str> {
+    let added = rows.into_iter().filter_map(|other| {
+        let others = only_required(other);
+        let mut added = others.into_iter().filter(|name| !mine.contains(name));
+        added.next().filter(|_| added.next().is_none())
+    });
+    added.collect()
+}
+
+/// The fields that the branch of a rule names.
+pub(super) fn named_fields(branch: &Value) -> impl Iterator<Item = &str> {
+    let fields = branch.get("properties").and_then(Value::as_object);
+    let needed = branch.get("required").and_then(Value::as_array);
+    let fields = fields.into_iter().flatten().map(|(name, _)| name.as_str());
+    fields.chain(needed.into_iter().flatten().filter_map(Value::as_str))
 }
 
 pub(super) fn required<'a>(at: &At, schema: &'a Map<String, Value>) -> Result<Vec<&'a str>> {
@@ -174,6 +289,20 @@ pub(super) fn target(at: &At, schema: &Map<String, Value>) -> Result<At> {
     )
 }
 
+/// The definition that `at` only points to.
+pub(super) fn wrapped(documents: &Documents, at: &At) -> Result<Option<At>> {
+    let Some(schema) = documents.value(at)?.as_object() else {
+        return at.refuse("this is not an object");
+    };
+    let is_wrapper = schema
+        .keys()
+        .all(|key| key == "$ref" || NOTES.contains(&key.as_str()));
+    match schema.get("$ref") {
+        Some(_) if is_wrapper => target(at, schema).map(Some),
+        _ => Ok(None),
+    }
+}
+
 /// A schema for any JSON with bounds at each depth: its items and its values are itself.
 pub(super) fn is_any_json(at: &At, schema: &Map<String, Value>) -> bool {
     ["items", "additionalProperties"].iter().all(|key| {
@@ -200,4 +329,14 @@ pub(super) fn title(name: &str) -> String {
             first.into_iter().chain(letters).collect::<String>()
         })
         .collect()
+}
+
+/// `gateway.json/$defs/turn_view` is `TurnView`. Each other file puts its name before it.
+pub(super) fn type_name(at: &At) -> String {
+    let name = at.pointer.rsplit('/').next().unwrap_or_default();
+    if at.file == GATEWAY {
+        title(name)
+    } else {
+        title(&format!("{} {name}", at.file))
+    }
 }

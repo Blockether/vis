@@ -9,8 +9,8 @@ use serde_json::{Map, Value};
 use super::{
     Shape,
     model::{
-        ABOUT, At, BOUNDS, Documents, LIMITS, NOTES, RULES, Result, is_any_json, note, required,
-        target, title,
+        self, At, BOUNDS, Documents, LIMITS, NOTES, RULES, Result, SHAPE, check_keys, is_about,
+        is_any_json, note, required, target, title,
     },
 };
 use crate::variant;
@@ -205,7 +205,7 @@ impl<'a> Types<'a> {
             return Ok(Read::of(kind.clone()));
         }
         let schema = self.documents.object(at)?;
-        check_keys(at, schema)?;
+        check_keys(at, schema, SHAPE)?;
         let union = ["anyOf", "oneOf"].into_iter().find(|key| {
             schema.contains_key(*key) && !(is_rule(&schema[*key]) && schema.contains_key("type"))
         });
@@ -272,12 +272,7 @@ impl<'a> Types<'a> {
             read.bounds.push(format!("only {number}"));
             return Ok(read);
         }
-        let types: Vec<&str> = match schema.get("type") {
-            None => Vec::new(),
-            Some(Value::String(kind)) => vec![kind],
-            Some(Value::Array(rows)) => rows.iter().filter_map(Value::as_str).collect(),
-            Some(_) => return at.child("type").refuse("this is not a type"),
-        };
+        let types = model::types(at, schema)?;
         let types: Vec<&str> = types.into_iter().filter(|kind| *kind != "null").collect();
         match types.as_slice() {
             [] => {
@@ -915,32 +910,6 @@ fn is_rule(rows: &Value) -> bool {
         row.is_some_and(|row| row.keys().all(|key| known.contains(&key.as_str())))
     };
     rows.as_array().is_some_and(|rows| rows.iter().all(is_part))
-}
-
-fn is_about(key: &str) -> bool {
-    key.starts_with("x-")
-        || [NOTES, ABOUT, BOUNDS, LIMITS, RULES]
-            .iter()
-            .any(|keys| keys.contains(&key))
-}
-
-/// Refuse a key that no part of this reader knows.
-fn check_keys(at: &At, schema: &Map<String, Value>) -> Result<()> {
-    const SHAPE: &[&str] = &[
-        "$ref",
-        "additionalProperties",
-        "allOf",
-        "anyOf",
-        "const",
-        "enum",
-        "items",
-        "oneOf",
-        "properties",
-        "propertyNames",
-        "required",
-        "type",
-    ];
-    only(at, schema, SHAPE)
 }
 
 /// Refuse each key that is not in `known` and that says something about the type.

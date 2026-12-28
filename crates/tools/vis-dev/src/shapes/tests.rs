@@ -1,3 +1,5 @@
+use std::collections::{BTreeMap, BTreeSet};
+
 use super::*;
 use serde_json::{Value, json};
 
@@ -48,11 +50,11 @@ fn probe(value: Value) -> Result<String, String> {
 }
 
 #[test]
-fn the_committed_structs_are_current() {
+fn the_committed_types_are_current() {
     let root = root();
-    for (name, source) in generate(&root).unwrap() {
-        let path = root.join("crates/wire/vis-contract/src").join(name);
-        assert_eq!(std::fs::read_to_string(path).unwrap(), source);
+    for (path, source) in generate(&root).unwrap() {
+        let committed = std::fs::read_to_string(root.join(&path)).unwrap();
+        assert!(committed == source, "stale: {}", path.display());
     }
 }
 
@@ -60,11 +62,11 @@ fn the_committed_structs_are_current() {
 #[test]
 fn the_committed_structs_have_the_style_of_rustfmt() {
     let root = root();
-    let names = generate(&root).unwrap().into_iter().map(|(name, _)| name);
-    let paths = names.map(|name| root.join("crates/wire/vis-contract/src").join(name));
+    let paths = generate(&root).unwrap().into_iter().map(|(path, _)| path);
+    let paths = paths.filter(|path| path.extension().is_some_and(|kind| kind == "rs"));
     let status = std::process::Command::new("rustfmt")
         .args(["--edition", "2024", "--check"])
-        .args(paths)
+        .args(paths.map(|path| root.join(path)))
         .status()
         .unwrap();
     assert!(status.success());
@@ -385,11 +387,8 @@ fn typescript_probe(value: Value) -> Result<(String, bool), String> {
 }
 
 #[test]
-fn the_committed_typescript_types_are_current() {
-    let root = root();
-    let path = root.join("apps/vis-companion/src/lib/wire.generated.ts");
-    let source = typescript(&root).unwrap();
-    assert_eq!(std::fs::read_to_string(path).unwrap(), source);
+fn a_typescript_type_is_never_any() {
+    let source = typescript::print(&contract()).unwrap();
     for word in ["any", "unknown"] {
         for form in [
             format!(": {word};"),
@@ -473,4 +472,407 @@ fn a_new_type_of_the_gateway_needs_the_module_of_its_domain() {
         refused.contains("Name the module of `/$defs/probe`"),
         "{refused}"
     );
+}
+
+/// The Python types of a definition `shape` in a file of its own, `case.json`.
+fn python_probe(shape: &Value) -> Result<String, String> {
+    let text = json!({"type": "string"});
+    let part = |word: &str| json!({"type": "object", "required": ["type"], "properties": {"type": {"const": word}}});
+    let mut documents = contract();
+    documents.file("case")["$defs"] = json!({
+        "shape": shape,
+        "name": text,
+        "agent": {"type": "object", "properties": {
+            "id": text,
+            "turn_ids": {"type": "array", "items": text},
+            "status": {"enum": ["running", "failed"]},
+            "usage": {"type": "object", "properties": {"tokens": {"type": "integer"}}},
+        }},
+        "part": {"oneOf": [part("image"), part("text")]},
+    });
+    let mut printer = python::Printer::new(&documents);
+    printer.named(&model::At::new("case", "/$defs/shape"))?;
+    Ok(printer.blocks.join("\n"))
+}
+
+/// An object with the required field `value`.
+fn record(value: &Value) -> Value {
+    json!({"type": "object", "required": ["value"], "properties": {"value": value}})
+}
+
+#[test]
+fn python_types_follow_the_schema() {
+    let text = json!({"type": "string"});
+    for (schema, kind) in [
+        (json!({"$ref": "#/$defs/agent/properties/id"}), "str"),
+        (
+            json!({"$ref": "#/$defs/agent/properties/turn_ids"}),
+            "list[str]",
+        ),
+        (
+            json!({"$ref": "#/$defs/agent/properties/status"}),
+            r#"Literal["running", "failed"]"#,
+        ),
+        (
+            json!({"$ref": "#/$defs/agent/properties/usage"}),
+            "CaseAgentUsage",
+        ),
+        (json!({"$ref": "#/$defs/name", "maxLength": 9}), "CaseName"),
+        (
+            json!({"allOf": [{"$ref": "#/$defs/name"}], "maxLength": 9}),
+            "CaseName",
+        ),
+        (
+            json!({"allOf": [text, {"enum": ["a", 1]}]}),
+            r#"Literal["a"]"#,
+        ),
+        (
+            json!({"allOf": [{"$ref": "#/$defs/part"}, {"properties": {"type": {"enum": ["image"]}}}]}),
+            "CasePartVariant1",
+        ),
+        (
+            json!({"type": "object", "additionalProperties": text}),
+            "dict[str, str]",
+        ),
+        (
+            json!({"type": "object", "propertyNames": {"enum": ["a", "b"]},
+                "additionalProperties": {"type": ["string", "null"]}}),
+            r#"dict[Literal["a", "b"], str | None]"#,
+        ),
+        (json!({"enum": [1, 2]}), "Literal[1, 2]"),
+        (json!({"const": 4}), "Literal[4]"),
+        (json!({"const": true}), "Literal[True]"),
+        (
+            json!({"anyOf": [{"const": "a"}, {"type": "null"}, {"enum": ["b", "a"]}]}),
+            r#"Literal["a", "b"] | None"#,
+        ),
+        (
+            json!({"not": {"type": "null"}}),
+            "str | int | float | bool | list[JSONValue] | dict[str, JSONValue]",
+        ),
+        (json!({}), "JSONValue"),
+        (json!(true), "JSONValue"),
+    ] {
+        let source = python_probe(&record(&schema)).unwrap();
+        let field = format!("    value: {kind}\n");
+        assert!(source.contains(&field), "{schema}\n{source}");
+    }
+}
+
+#[test]
+fn python_objects_have_the_fields_of_each_part() {
+    let text = json!({"type": "string"});
+    let cases = [
+        // Only one branch may match, so each class leaves out the key of the other one.
+        (
+            json!({"type": "object", "required": ["key"],
+                "properties": {"key": text, "run": text, "command": text},
+                "oneOf": [{"required": ["run"]}, {"required": ["command"]}]}),
+            "class CaseShapeVariant1(TypedDict):\n    key: str\n    run: str\n\n\
+             class CaseShapeVariant2(TypedDict):\n    key: str\n    command: str\n\n\
+             CaseShape: TypeAlias = CaseShapeVariant1 | CaseShapeVariant2\n",
+        ),
+        (
+            json!({"type": "object", "properties": {"value": text}, "allOf": [
+                {"$ref": "gateway.json#/$defs/settings_target"}, {"required": ["value"]}]}),
+            "    scope: ToggleScope\n    target_id: NotRequired[str]\n    value: str\n",
+        ),
+        (
+            json!({"allOf": [{"$ref": "#/$defs/agent", "required": ["id"]},
+                {"properties": {"status": {"const": "failed"}}}]}),
+            "class CaseShape(TypedDict):\n    id: str\n    turn_ids: NotRequired[list[str]]\n    \
+             status: NotRequired[Literal[\"failed\"]]\n",
+        ),
+        // A class can name itself, also through a reference into its definition.
+        (
+            json!({"type": "object", "properties": {"last": {"$ref": "#/$defs/shape/properties/row"},
+                "row": {"type": "object", "properties": {
+                    "next": {"$ref": "#/$defs/shape/properties/row"}}}}}),
+            "class CaseShapeRow(TypedDict):\n    next: NotRequired[CaseShapeRow]\n",
+        ),
+        // `in` is a word of Python.
+        (
+            json!({"type": "object", "properties": {"in": text}}),
+            "CaseShape = TypedDict(\n    \"CaseShape\",\n    {\n        \"in\": \"NotRequired[str]\",\n    },\n)\n",
+        ),
+    ];
+    for (shape, part) in cases {
+        let source = python_probe(&shape).unwrap();
+        assert!(source.contains(part), "{shape}\n{source}");
+    }
+}
+
+#[test]
+fn python_refuses_a_form_without_a_true_type() {
+    let text = json!({"type": "string"});
+    let with = |key: &str, rule: Value| {
+        let mut schema = record(&text);
+        schema[key] = rule;
+        schema
+    };
+    let new = json!({"required": ["new"]});
+    for (schema, reason) in [
+        (
+            json!({"type": "array", "prefixItems": [text]}),
+            "this keyword is not supported",
+        ),
+        (
+            json!({"type": "object", "patternProperties": {"a": text}}),
+            "this keyword is not",
+        ),
+        (
+            json!({"type": "text"}),
+            "the type \"text\" is not supported",
+        ),
+        (json!({"const": {"a": 1}}), "no literal type"),
+        (json!({"const": 0.5}), "no literal type"),
+        (
+            json!({"properties": {"a": text}}),
+            "fields or items without a type",
+        ),
+        (json!({"items": text}), "fields or items without a type"),
+        (
+            json!({"type": "object", "required": ["a"]}),
+            "no schema for the required \"a\"",
+        ),
+        (
+            with("required", json!(["a"])),
+            "no schema for the required \"a\"",
+        ),
+        (
+            with("additionalProperties", text.clone()),
+            "extra keys with a type beside fields",
+        ),
+        (with("then", new.clone()), "it adds the field \"new\""),
+        (
+            with(
+                "allOf",
+                json!([{"properties": {"b": text}, "if": {}, "then": new}]),
+            ),
+            "it adds the field \"new\"",
+        ),
+        (
+            json!({"allOf": [text, {"type": "integer"}]}),
+            "no value can match",
+        ),
+        (json!({"type": "string", "enum": [1]}), "no value can match"),
+        (
+            with(
+                "allOf",
+                json!([{"$ref": "gateway.json#/$defs/session_team"}]),
+            ),
+            "no value can match",
+        ),
+        (
+            json!({"type": "array", "items": {"$ref": "#/$defs/shape/properties/value"}}),
+            "this reference leads to itself",
+        ),
+        (
+            json!({"type": "object", "allOf": [{"$ref": "#/$defs/shape/properties/value"}]}),
+            "this reference leads to itself",
+        ),
+    ] {
+        let error = python_probe(&record(&schema)).unwrap_err();
+        assert!(
+            error.starts_with("case.json/$defs/shape/properties/value"),
+            "{schema}: {error}"
+        );
+        assert!(error.contains(reason), "{schema}: {error}");
+    }
+    // A definition has the same rules as a field.
+    let error = python_probe(&with("additionalProperties", text.clone())).unwrap_err();
+    assert!(
+        error.starts_with("case.json/$defs/shape: extra keys"),
+        "{error}"
+    );
+}
+
+/// The places where the schema itself allows any JSON, by reason. A new open place fails the test
+/// below: give it a schema, or a reason here.
+const OPEN: &[(&str, &[&str])] = &[
+    (
+        "The person, the extension or the model chooses this data.",
+        &[
+            "content.json/$defs/block/oneOf/6/properties/error",
+            "content.json/$defs/block/oneOf/6/properties/input",
+            "content.json/$defs/block/oneOf/6/properties/output",
+            "extension.json/$defs/parameter/properties/default",
+            "gateway.json/$defs/app_door_answer",
+            "gateway.json/$defs/client_call_result/oneOf/0/properties/result",
+            "gateway.json/$defs/client_calls/properties/calls/items/properties/args",
+            "gateway.json/$defs/client_calls/properties/calls/items/properties/kwargs",
+            "gateway.json/$defs/decision_request/properties/questions/additionalProperties/oneOf/0/properties/instructions",
+            "gateway.json/$defs/decision_request/properties/questions/additionalProperties/oneOf/1/properties/instructions",
+            "gateway.json/$defs/decision_request/properties/questions/additionalProperties/oneOf/2/properties/instructions",
+            "gateway.json/$defs/decision_request/properties/state",
+            "gateway.json/$defs/sdk_state_entries/properties/value",
+            "gateway.json/$defs/sdk_state_entry/properties/value",
+            "gateway.json/$defs/sdk_value/properties/value",
+            "gateway.json/$defs/setting/properties/own_value",
+            "gateway.json/$defs/setting_value",
+            "gateway.json/$defs/turn_start_data",
+            "view.json/$defs/view_state",
+        ],
+    ),
+    (
+        "The engine adds fields, so a client reads only the fields that it knows.",
+        &[
+            "gateway.json/$defs/context_updated_payload/properties/utilization",
+            "gateway.json/$defs/turn_utilization/properties/prompt_cache",
+        ],
+    ),
+    (
+        "Another standard owns this shape.",
+        &[
+            "gateway.json/$defs/mcp_app_rpc_answer/oneOf/0/properties/result",
+            "gateway.json/$defs/openapi_document/properties/info",
+            "gateway.json/$defs/openapi_document/properties/paths",
+        ],
+    ),
+    (
+        "The gateway compiles this expression and refuses an unknown one.",
+        &[
+            "view.json/$defs/action/oneOf/0/properties/$set",
+            "view.json/$defs/action/oneOf/2/properties/$sort",
+            "view.json/$defs/expr",
+        ],
+    ),
+    (
+        "Schema gap: the type of a form default and its checks is in another schema.",
+        &[
+            "view.json/$defs/component/oneOf/17/properties/default",
+            "view.json/$defs/component/oneOf/17/properties/validate/items",
+            "view.json/$defs/component/oneOf/32/properties/default",
+            "view.json/$defs/component/oneOf/32/properties/validate/items",
+            "view.json/$defs/component/oneOf/33/properties/validate/items",
+            "view.json/$defs/component/oneOf/34/properties/default",
+            "view.json/$defs/component/oneOf/34/properties/validate/items",
+            "view.json/$defs/component/oneOf/35/properties/default",
+            "view.json/$defs/component/oneOf/35/properties/validate/items",
+            "view.json/$defs/component/oneOf/36/properties/default",
+            "view.json/$defs/component/oneOf/36/properties/validate/items",
+            "view.json/$defs/component/oneOf/37/properties/default",
+            "view.json/$defs/component/oneOf/37/properties/validate/items",
+            "view.json/$defs/component/oneOf/38/properties/default",
+            "view.json/$defs/component/oneOf/38/properties/validate/items",
+            "view.json/$defs/component/oneOf/39/properties/default",
+            "view.json/$defs/component/oneOf/39/properties/validate/items",
+        ],
+    ),
+    (
+        "Schema gap: the gateway knows this shape, but the schema says only `object`.",
+        &[
+            "gateway.json/$defs/activity_page",
+            "gateway.json/$defs/app_list/properties/views/items",
+            "gateway.json/$defs/app_view/oneOf/0/properties/view",
+            "gateway.json/$defs/client_lease/properties/extensions/properties/packages",
+            "gateway.json/$defs/decision_answer/properties/answers",
+            "gateway.json/$defs/decision_answer/properties/usage",
+            "gateway.json/$defs/session/properties/response_controls/properties/detail",
+            "gateway.json/$defs/session_context",
+            "gateway.json/$defs/session_history/properties/matches/items",
+            "gateway.json/$defs/session_history/properties/session",
+            "gateway.json/$defs/session_history/properties/turns/items",
+            "gateway.json/$defs/session_resources/properties/resources/items",
+            "gateway.json/$defs/session_suggestions/items",
+            "gateway.json/$defs/step_block/properties/render_segments",
+            "gateway.json/$defs/step_error/properties/data",
+            "gateway.json/$defs/transcript_turn/properties/llm_routing_trace/anyOf/0/items",
+            "gateway.json/$defs/turn/properties/llm_routing_trace/anyOf/0/items",
+            "gateway.json/$defs/view_requests/properties/requests/items",
+            "provider.json/$defs/limit_row/properties/subject",
+        ],
+    ),
+];
+
+#[test]
+fn each_open_place_in_the_python_types_has_a_reason() {
+    let documents = contract();
+    let mut printer = python::Printer::new(&documents);
+    printer.file().unwrap();
+    let open: BTreeSet<String> = printer.open.iter().map(ToString::to_string).collect();
+    let known = OPEN.iter().flat_map(|(_, places)| *places);
+    assert_eq!(open, known.map(ToString::to_string).collect());
+}
+
+/// Rules between the fields of one object. The type has the true fields, but it also takes a value
+/// that breaks the rule. A new rule fails the test below.
+const LOOSE: &[(&str, &[&str])] = &[
+    (
+        "activity.json/$defs/content/items/oneOf/14",
+        &["dependentRequired"],
+    ),
+    (
+        "automations.json/$defs/webhook_filter",
+        &["minProperties", "maxProperties"],
+    ),
+    ("extension.json/$defs/parameter/allOf/0", &["if", "then"]),
+    (
+        "gateway.json/$defs/decision_request",
+        &["if", "not", "then"],
+    ),
+    (
+        "gateway.json/$defs/decision_request/allOf/0",
+        &["if", "then"],
+    ),
+    (
+        "gateway.json/$defs/decision_request/allOf/1",
+        &["if", "then"],
+    ),
+    (
+        "gateway.json/$defs/error_response/properties/error/oneOf/1",
+        &["not"],
+    ),
+    (
+        "gateway.json/$defs/session_attached",
+        &["else", "if", "then"],
+    ),
+    (
+        "gateway.json/$defs/settings_target/allOf/0",
+        &["else", "if", "then"],
+    ),
+    ("gateway.json/$defs/view_outcome", &["else", "if", "then"]),
+    (
+        "provider.json/$defs/limit_footer_cell",
+        &["dependentRequired"],
+    ),
+    ("provider.json/$defs/reset_credits", &["else", "if", "then"]),
+    ("task.json/$defs/cancel", &["else", "if", "then"]),
+    ("toggle.json/$defs/contribution/allOf/0", &["if", "then"]),
+    ("toggle.json/$defs/contribution/allOf/1", &["if", "then"]),
+    ("toggle.json/$defs/contribution/allOf/2", &["if", "then"]),
+    ("toggle.json/$defs/contribution/allOf/3", &["if", "then"]),
+    (
+        "view.json/$defs/component/oneOf/28",
+        &["else", "if", "then"],
+    ),
+    (
+        "view.json/$defs/component/oneOf/28/allOf/0",
+        &["if", "then"],
+    ),
+    (
+        "view.json/$defs/component/oneOf/28/allOf/1",
+        &["if", "then"],
+    ),
+    (
+        "view.json/$defs/component/oneOf/39",
+        &["else", "if", "then"],
+    ),
+    ("view.json/$defs/media", &["else", "if", "then"]),
+    ("voice.json/$defs/speech_text/allOf/1", &["not"]),
+    ("voice.json/$defs/speech_text/allOf/2", &["not"]),
+    ("voice.json/$defs/speech_text/allOf/3", &["not"]),
+];
+
+#[test]
+fn each_rule_that_a_python_type_cannot_say_is_known() {
+    let documents = contract();
+    let mut printer = python::Printer::new(&documents);
+    printer.file().unwrap();
+    let loose = printer.reader.loose.iter();
+    let loose: BTreeMap<_, _> = loose
+        .map(|(at, rules)| (at.to_string(), rules.as_slice()))
+        .collect();
+    let known = LOOSE.iter().map(|(at, rules)| ((*at).to_owned(), *rules));
+    assert_eq!(loose, known.collect());
 }

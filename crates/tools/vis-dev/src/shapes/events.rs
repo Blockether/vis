@@ -1,9 +1,9 @@
 //! Prints one enum with the payload of each session event, from `session_event_type`.
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use super::{
-    model::{At, Documents, Result, title},
-    types::{Item, plain},
+    model::{At, Documents, GATEWAY, Result, title},
+    types::{Form, Item, plain},
 };
 
 /// The module of the events in `vis-contract`.
@@ -14,6 +14,8 @@ struct Event {
     variant: String,
     /// The type of the payload, as the module of the events names it.
     payload: String,
+    /// How to read the turn that the payload names.
+    turn: Option<&'static str>,
     is_turn_stream: bool,
     is_terminal: bool,
 }
@@ -32,22 +34,50 @@ pub(super) fn add(
     Ok(())
 }
 
-fn read(documents: &Documents, items: &[Item]) -> Result<Vec<Event>> {
-    let kinds = At::new("gateway", KINDS);
+/// One row of `session_event_type`.
+pub(super) struct Row<'a> {
+    pub at: At,
+    /// The word of the event on the wire.
+    pub wire: &'a str,
+    pub payload: At,
+    schema: &'a Map<String, Value>,
+}
+
+pub(super) fn rows(documents: &Documents) -> Result<Vec<Row<'_>>> {
+    let kinds = At::new(GATEWAY, KINDS);
     let count = documents.value(&kinds)?.as_array().map_or(0, Vec::len);
-    let mut events = Vec::with_capacity(count);
+    let mut rows = Vec::with_capacity(count);
     for index in 0..count {
         let at = kinds.child(&index.to_string());
-        let row = documents.object(&at)?;
-        let text = |key: &str| row.get(key).and_then(Value::as_str);
-        let flag = |key: &str| row.get(key) == Some(&Value::Bool(true));
+        let schema = documents.object(&at)?;
+        let text = |key: &str| schema.get(key).and_then(Value::as_str);
         let (Some(wire), Some(payload)) = (text("const"), text("x-vis-payload")) else {
             return at.refuse("an event needs a word and a payload");
         };
-        let place = At::new("gateway", "/$defs").child(payload);
-        let place = documents.resolved(&place)?;
-        let Some(item) = items.iter().find(|item| item.place == place) else {
-            return at.refuse(format_args!("name the shape {place} in the list"));
+        let payload = documents.resolved(&At::new(GATEWAY, "/$defs").child(payload))?;
+        rows.push(Row {
+            at,
+            wire,
+            payload,
+            schema,
+        });
+    }
+    Ok(rows)
+}
+
+fn read(documents: &Documents, items: &[Item]) -> Result<Vec<Event>> {
+    let rows = rows(documents)?;
+    let mut events = Vec::with_capacity(rows.len());
+    for Row {
+        at,
+        wire,
+        payload,
+        schema,
+    } in rows
+    {
+        let flag = |key: &str| schema.get(key) == Some(&Value::Bool(true));
+        let Some(item) = items.iter().find(|item| item.place == payload) else {
+            return at.refuse(format_args!("name the shape {payload} in the list"));
         };
         events.push(Event {
             variant: title(&plain(wire)),
@@ -56,11 +86,24 @@ fn read(documents: &Documents, items: &[Item]) -> Result<Vec<Event>> {
             } else {
                 format!("crate::{}::{}", item.module, item.name)
             },
+            turn: turn(item),
             is_turn_stream: flag("x-vis-turn-stream"),
             is_terminal: flag("x-vis-turn-terminal"),
         });
     }
     Ok(events)
+}
+
+fn turn(item: &Item) -> Option<&'static str> {
+    let Form::Structure { fields, .. } = &item.form else {
+        return None;
+    };
+    let turn = fields.iter().find(|field| field.name == "turn_id")?;
+    Some(if turn.is_required && !turn.is_nullable {
+        "Some(&event.turn_id)"
+    } else {
+        "event.turn_id.as_ref()"
+    })
 }
 
 /// The longest line of `rustfmt`.
@@ -107,7 +150,9 @@ fn print(events: &[Event]) -> String {
             format!("            Kind::{variant} => {{\n                {read}\n            }}\n")
         }
     }));
-    out.push_str("        })\n    }\n}\n\nimpl Kind {\n");
+    out.push_str("        })\n    }\n\n");
+    out.push_str(&turns(events));
+    out.push_str("}\n\nimpl Kind {\n");
     out.push_str(
         "    /// Part of a running turn. A client can lose it and read the turn instead.\n",
     );
@@ -117,6 +162,36 @@ fn print(events: &[Event]) -> String {
     out.push_str("\n    /// The end of a turn.\n");
     out.push_str(&test("is_terminal", events, |event| event.is_terminal));
     out.push_str("}\n");
+    out
+}
+
+/// The turn that an event names.
+fn turns(events: &[Event]) -> String {
+    let mut arms: Vec<(&str, &str, Vec<String>)> = Vec::new();
+    for event in events {
+        let (payload, read, bound) = event.turn.map_or(("", "None", "_"), |read| {
+            (event.payload.as_str(), read, "event")
+        });
+        let pattern = format!("Self::{}({bound})", event.variant);
+        match arms.iter_mut().find(|(held, ..)| *held == payload) {
+            Some((.., patterns)) => patterns.push(pattern),
+            None => arms.push((payload, read, vec![pattern])),
+        }
+    }
+    let mut out = String::from(
+        "    /// The turn that the event names.\n    #[must_use]\n    pub const fn turn_id(&self) \
+         -> Option<&crate::ids::TurnId> {\n        match self {\n",
+    );
+    for (_, read, patterns) in arms {
+        let line = format!("            {} => {read},\n", patterns.join(" | "));
+        if line.len() <= LINE + 1 {
+            out.push_str(&line);
+        } else {
+            let patterns = patterns.join("\n            | ");
+            out.push_str(&format!("            {patterns} => {read},\n"));
+        }
+    }
+    out.push_str("        }\n    }\n");
     out
 }
 

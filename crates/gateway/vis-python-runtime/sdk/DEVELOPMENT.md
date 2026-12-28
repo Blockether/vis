@@ -9,7 +9,7 @@ From `crates/gateway/vis-python-runtime`, with a virtual environment active:
 
 Maintain the view builders in `sdk/src/blockether/vis/_ui_generated.py`. Keep their test rows
 and source plans in `sdk/src/blockether/vis/_builders.json`.
-To regenerate the wire types, run `python sdk/tests/test_contracts.py` with the SDK installed.
+To regenerate the wire types in `_types_generated.py`, run `cargo run --bin vis-gen`.
 
 The wheel and tests use the contract from this checkout. Reinstall after contract changes.
 `VIS_TEST_LOCAL_COMMAND` can select a built Vis engine for the live tests.

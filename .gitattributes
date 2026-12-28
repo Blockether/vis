@@ -4,6 +4,7 @@
 crates/gateway/vis-events/src/attach_limits.rs merge=vis-gen
 crates/gateway/vis-gateway-core/src/contract_data.rs merge=vis-gen
 apps/vis-companion/src/lib/wire.generated.ts merge=vis-gen
+crates/gateway/vis-python-runtime/sdk/src/blockether/vis/_types_generated.py merge=vis-gen
 
 # Companion license evidence compares these bytes across packaging hosts.
 apps/vis-companion/package-lock.json text eol=lf
