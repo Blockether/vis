@@ -302,6 +302,13 @@ impl Request {
         self.query_str(name)?.parse().ok()
     }
 
+    pub(crate) async fn upload_prefix(&self, limit: usize) -> BodyRead {
+        if !self.gzip || self.member().is_none() {
+            return self.body_prefix(limit).await;
+        }
+        self.read_bytes(limit).await.map(<[u8]>::to_vec)
+    }
+
     fn body_limit(&self) -> usize {
         if self.member().is_some() {
             MEMBER_BODY
@@ -311,8 +318,8 @@ impl Request {
     }
 
     /// Refuse a chunk that brings the body of a member above its limit.
-    fn check_chunk(&self, held: usize, chunk: &[u8]) -> Result<(), ApiError> {
-        if self.member().is_some() && held.saturating_add(chunk.len()) > MEMBER_BODY {
+    fn check_chunk(&self, held: usize, chunk: &[u8], limit: usize) -> Result<(), ApiError> {
+        if self.member().is_some() && held.saturating_add(chunk.len()) > limit {
             return Err(
                 ApiError::new(413, "payload-too-large", "The request body is too large.").closing(),
             );
@@ -321,10 +328,14 @@ impl Request {
     }
 
     pub async fn body_bytes(&self) -> Result<&[u8], ApiError> {
+        self.read_bytes(self.body_limit()).await
+    }
+
+    async fn read_bytes(&self, limit: usize) -> Result<&[u8], ApiError> {
         if matches!(self.body, InputBody::Absent) {
             return if self.gzip {
                 self.decoded
-                    .get_or_init(|| coding::inflate(&[], self.body_limit()))
+                    .get_or_init(|| coding::inflate(&[], limit))
                     .as_deref()
                     .map_err(Clone::clone)
             } else {
@@ -337,7 +348,7 @@ impl Request {
             }
             return self
                 .decoded
-                .get_or_init(|| coding::inflate(bytes, self.body_limit()))
+                .get_or_init(|| coding::inflate(bytes, limit))
                 .as_deref()
                 .map_err(Clone::clone);
         }
@@ -354,7 +365,7 @@ impl Request {
                 let mut bytes = Vec::new();
                 while let Some(chunk) = next_chunk(&mut stream).await {
                     let chunk = chunk?;
-                    self.check_chunk(bytes.len(), &chunk)?;
+                    self.check_chunk(bytes.len(), &chunk, limit)?;
                     bytes.extend_from_slice(&chunk);
                 }
                 Ok(bytes)
@@ -364,7 +375,7 @@ impl Request {
         }
         .and_then(|bytes| {
             if self.gzip {
-                coding::inflate(&bytes, self.body_limit())
+                coding::inflate(&bytes, limit)
             } else {
                 Ok(bytes)
             }

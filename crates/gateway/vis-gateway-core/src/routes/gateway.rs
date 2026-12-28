@@ -174,32 +174,43 @@ pub(super) fn capabilities<'a>(
 ) -> BoxFuture<'a, Result<Response, ApiError>> {
     Box::pin(async move {
         use vis_contract::voice::SpeechDirection;
-        let voice = super::speech::caps(gateway, SpeechDirection::Transcribe).await;
-        let speech = super::speech::caps(gateway, SpeechDirection::Synthesize).await;
+        let owner = request.member().is_none();
+        let voice =
+            super::speech::caps(owner.then_some(gateway), SpeechDirection::Transcribe).await;
+        let speech =
+            super::speech::caps(owner.then_some(gateway), SpeechDirection::Synthesize).await;
         answer(
             200,
             Capabilities {
                 version: 1,
                 protocol: gateway.protocol(),
                 compatibility: gateway.verdict(request).wire(),
-                addresses: &gateway.config.addresses,
-                session_runtime_selection: true,
-                session_create_client_extensions: true,
-                owner_turn_wait: true,
+                addresses: if owner {
+                    &gateway.config.addresses
+                } else {
+                    &[]
+                },
+                session_runtime_selection: owner,
+                session_create_client_extensions: owner,
+                owner_turn_wait: owner,
                 attachment_update_event: "turn.attachment_updated",
                 features: Features {
                     chat: Chat { enabled: true },
-                    attachments: attachments(),
+                    attachments: attachments(owner),
                     voice,
                     speech,
-                    push: super::devices::status(gateway).await?,
+                    push: if owner {
+                        super::devices::status(gateway).await?
+                    } else {
+                        crate::devices::unavailable()
+                    },
                 },
             },
         )
     })
 }
 
-fn attachments() -> AttachmentCapabilities {
+fn attachments(owner: bool) -> AttachmentCapabilities {
     let audio = [
         "audio/aac",
         "audio/aiff",
@@ -251,7 +262,15 @@ fn attachments() -> AttachmentCapabilities {
         audio_media_types: Some(texts(&audio)),
         max_files: MAX_FILES,
         max_file_bytes: MAX_FILE_BYTES,
-        max_video_bytes: MAX_VIDEO_BYTES,
-        max_audio_bytes: MAX_AUDIO_BYTES,
+        max_video_bytes: if owner {
+            MAX_VIDEO_BYTES
+        } else {
+            MAX_FILE_BYTES
+        },
+        max_audio_bytes: if owner {
+            MAX_AUDIO_BYTES
+        } else {
+            MAX_FILE_BYTES
+        },
     }
 }

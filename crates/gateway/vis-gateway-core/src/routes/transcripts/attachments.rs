@@ -296,10 +296,11 @@ pub(super) fn turn_bytes<'a>(
         }
         let sid = sid.to_ascii_lowercase();
         let store = &g.services().store;
-        if let Some(row) = store
-            .turn_attachments(sid.clone(), tid.clone(), Some(aid.clone()), true)
-            .await?
-            .and_then(|v| v.into_iter().next())
+        if req.member().is_none()
+            && let Some(row) = store
+                .turn_attachments(sid.clone(), tid.clone(), Some(aid.clone()), true)
+                .await?
+                .and_then(|v| v.into_iter().next())
             && let file = StoredFile::read(row)?
             && let Some(path) = file.reference()
         {
@@ -500,8 +501,14 @@ fn send(req: &Request, artifact: ArtifactBytes) -> Response {
     {
         res.headers.insert("content-length", body.len().to_string());
     }
-    res.headers
-        .insert("cache-control", "private, max-age=31536000, immutable");
+    res.headers.insert(
+        "cache-control",
+        if req.member().is_some() {
+            "private, no-store"
+        } else {
+            "private, max-age=31536000, immutable"
+        },
+    );
     res.headers.insert("content-security-policy", "sandbox");
     res.headers.insert("x-content-type-options", "nosniff");
     res

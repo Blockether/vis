@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { gatewayCall } from '../test-gateway';
 
 const join = vi.hoisted(() => ({
   browserLogin: vi.fn(), enrollOwner: vi.fn(), localClientId: vi.fn(), signOwnerClaim: vi.fn(),
@@ -241,6 +242,76 @@ it('remembers a refusal that comes after a newer login', async () => {
   await Promise.resolve();
   other.onmessage = () => other.postMessage({ bearer: login('a'), since: Date.now() });
   expect(await sharedLogin(signer)).not.toBe(login('a'));
+});
+
+it('refreshes the entire member batch when one upload expires', async () => {
+  const fallback = gateway.getMockImplementation()!;
+  let uploads = 0;
+  let turns = 0;
+  gateway.mockImplementation(async (input, init) => {
+    const { route } = gatewayCall(new URL(input, location.origin), init);
+    if (route === 'uploadAttachment') return Response.json({ upload_id: `file${++uploads}`, size: 3 }, { status: 201 });
+    if (route === 'submitTurn') {
+      if (++turns === 1) return Response.json({ error: { type: 'invalid-upload', upload_ids: ['file1'] } }, { status: 400 });
+      return Response.json({ turn_id: 't' }, { status: 202 });
+    }
+    return fallback(input, init);
+  });
+  localStorage.setItem('vis.identity.role', 'member');
+  const client = (await openTab())();
+  await client.submitTurn('s', 'Compare', {
+    attachments: ['first.png', 'second.png'].map(filename => ({ filename, media_type: 'image/png', base64: 'AAAA' })),
+  });
+  expect(turns).toBe(2);
+  expect(uploads).toBe(4);
+});
+
+it('sends a member attachment as an upload ID on the ordinary signed turn route', async () => {
+  const fallback = gateway.getMockImplementation()!;
+  gateway.mockImplementation(async (input, init) => {
+    const call = gatewayCall(new URL(input, location.origin), init);
+    if (call.route === 'uploadAttachment') return Response.json({ upload_id: 'photo', size: 3 }, { status: 201 });
+    if (call.route === 'submitTurn') return Response.json({ turn_id: 't' }, { status: 202 });
+    return fallback(input, init);
+  });
+  localStorage.setItem('vis.identity.role', 'member');
+  const client = (await openTab())();
+  await client.submitTurn('s', 'Describe it', {
+    displayRequest: 'Look', idempotencyKey: 'key', model: 'm',
+    extraBody: { custom: true }, turnFeatures: { thinking: true },
+    comments: [{ view_id: 'view', node_id: 'node', thread_id: 'thread' }],
+    attachments: [{ filename: 'shot.png', media_type: 'image/png', base64: 'AAAA', reference: '[IMAGE #1]' }],
+  });
+  const calls = gateway.mock.calls.map(([url, init]) => gatewayCall(new URL(url, location.origin), init));
+  const upload = calls.find(({ route }) => route === 'uploadAttachment');
+  const turn = calls.find(({ route }) => route === 'submitTurn');
+  expect(upload).toMatchObject({ params: { sid: 's' }, query: { filename: 'shot.png', media_type: 'image/png' } });
+  expect(upload?.init.body).toBeInstanceOf(Blob);
+  expect(upload?.headers.get('authorization')).toMatch(/^Vis-Identity /);
+  expect(turn?.headers.get('authorization')).toBe(upload?.headers.get('authorization'));
+  expect(turn?.body).toEqual({
+    request: 'Describe it', display_request: 'Look', idempotency_key: 'key',
+    attachments: [{ upload_id: 'photo' }],
+  });
+});
+
+it('reads a stored member preview through the signed session attachment route', async () => {
+  const fallback = gateway.getMockImplementation()!;
+  gateway.mockImplementation(async (input, init) => {
+    const call = gatewayCall(new URL(input, location.origin), init);
+    if (call.route === 'turnAttachment' && call.headers.get('authorization')?.startsWith('Vis-Identity ')) {
+      return new Response('Device notes', { headers: { 'Content-Type': 'text/plain' } });
+    }
+    return fallback(input, init);
+  });
+  localStorage.setItem('vis.identity.role', 'member');
+  const client = (await openTab())();
+  expect(await client.turnAttachmentStreamUrl('s', 't', 'a')).toBeNull();
+  const file = await client.fetchAttachmentBlob('s', 't', 'a');
+  expect(await file.text()).toBe('Device notes');
+  const preview = gateway.mock.calls.map(([url, init]) => gatewayCall(new URL(url, location.origin), init))
+    .find(({ route }) => route === 'turnAttachment');
+  expect(preview?.params).toEqual({ sid: 's', tid: 't', aid: 'a' });
 });
 
 it('asks as a member only for what the gateway gives a member', async () => {

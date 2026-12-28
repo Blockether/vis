@@ -90,14 +90,15 @@ fn selected(cat: &SpeechCatalog) -> Option<&SpeechEngine> {
         .or_else(|| cat.engines.first())
 }
 
-pub(super) async fn caps(g: &Gateway, dir: SpeechDirection) -> Value {
+pub(super) async fn caps(g: Option<&Gateway>, dir: SpeechDirection) -> Value {
     let mut engines = vec![];
     let mut chosen = None;
     let mut model = SpeechModelState::new(SpeechModelStatus::Unavailable);
-    if g.services().inference.is_none() {
+    let inference = g.and_then(|g| g.services().inference.as_deref());
+    if inference.is_none() {
         model.reason = Some(INFERENCE_UNAVAILABLE.into());
     }
-    if let Some(port) = g.services().inference.as_deref()
+    if let Some(port) = inference
         && let Ok(cat) = port.speech_catalog(dir).await
     {
         if let Some(engine) = selected(&cat) {

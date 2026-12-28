@@ -121,6 +121,14 @@ struct MemberMessage<'a> {
     display_request: Option<Cow<'a, str>>,
     #[serde(borrow, default, deserialize_with = "foreign::word")]
     idempotency_key: Option<Cow<'a, str>>,
+    #[serde(default)]
+    attachments: Vec<MemberUpload>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MemberUpload {
+    upload_id: String,
 }
 
 /// The longest text of one message of a member, in bytes.
@@ -131,6 +139,14 @@ fn check_member_message(body: &Value) -> Result<(), ApiError> {
         return Ok(());
     }
     let message = MemberMessage::deserialize(body).map_err(|_| crate::member_closed())?;
+    if (body.get("attachments").is_some() && message.attachments.is_empty())
+        || message
+            .attachments
+            .iter()
+            .any(|f| f.upload_id.is_empty() || f.upload_id.len() > 128)
+    {
+        return Err(crate::member_closed());
+    }
     // Each parser of commands skips other leading characters.
     let skipped = |c: char| {
         c.is_whitespace() || c.is_control() || crate::prompt::blank(c.encode_utf8(&mut [0; 4]))
@@ -201,7 +217,7 @@ fn submit<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Re
         check_start_limits(&body)?;
         let mut message = Submission::read(body)?;
         crate::skills::expand(g, &session, &mut message).await?;
-        g.uploads.resolve(
+        g.staging(r).resolve(
             &session.session.id,
             g.ports().clock.monotonic_ms(),
             &mut message.attachments,

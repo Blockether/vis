@@ -110,11 +110,11 @@ export function useVoiceCapabilities({
     client.cachedCapabilities(),
   );
   const [voiceEnabled, setVoiceEnabled] = useState(
-    () => client.cachedCapabilities()?.features.voice.enabled ?? false,
+    () => !client.isMember && (client.cachedCapabilities()?.features.voice.enabled ?? false),
   );
   const voiceSupported = securePage && voiceEnabled;
   const [voiceModel, setVoiceModel] = useState<ListeningModel | null>(
-    () => client.cachedCapabilities()?.features.voice.model ?? null,
+    () => client.isMember ? null : client.cachedCapabilities()?.features.voice.model ?? null,
   );
 
   const chosenAsrEngine = useCallback(
@@ -130,9 +130,18 @@ export function useVoiceCapabilities({
   // fresh answer (and one in-flight read) across every composer; reconnecting only
   // gives this mounted screen a chance to consume a refresh from the fleet cache.
   useEffect(() => {
-    if (client.isMember) return;
     const controller = new AbortController();
     let active = true;
+    if (client.isMember) {
+      // Personal sessions need the advertised file limits, not voice services.
+      void client.capabilities(controller.signal).then((next) => {
+        if (active && next) setCapabilities(next);
+      }).catch(() => undefined);
+      return () => {
+        active = false;
+        controller.abort();
+      };
+    }
     // Probe the live answer first, then a voice-model answer, then the cache.
     const probe = async () => {
       const next = await client.capabilities(controller.signal);

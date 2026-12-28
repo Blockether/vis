@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { isVideoMediaType } from '../../lib/attachments';
+import { isVideoMediaType, memberAttachmentRefusal } from '../../lib/attachments';
 import { referencedAttachments } from '../../lib/composer-images';
 import { draftContent, peekDraftMessage, returnToDraft } from '../../lib/draft-messages';
 import { isLayerUp } from '../../lib/edge-back';
@@ -139,6 +139,11 @@ export function useSessionSubmission({
       ...(authoredRequest.includes(reference) ? { reference } : {}),
     }));
     if (inVoice || (!request && !comments.length) || voicePhase !== 'idle' || nativeBusy || isArchived) return;
+    const attachmentRefusal = client.isMember ? memberAttachmentRefusal(ownedAttachments) : null;
+    if (attachmentRefusal) {
+      setComposerNotice(attachmentRefusal);
+      return;
+    }
     if (ownedAttachments.some((file) => file.native_input &&
       !currentRecorder?.inputs.has(isVideoMediaType(file.media_type) ? 'video' : 'audio'))) {
       setComposerNotice('Choose a model that supports the attached recording.');

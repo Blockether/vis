@@ -3,7 +3,7 @@ import {
 } from 'react';
 import type { ComposerEditorElement } from '../../components/composer-box';
 import { attachmentUploadKey } from '../../lib/attachment-identity';
-import type { PendingAttachment } from '../../lib/attachments';
+import { memberAttachmentRefusal, type PendingAttachment } from '../../lib/attachments';
 import { insertCommentReferences } from '../../lib/composer-comments';
 import { detachLostReferences, insertImageReferences } from '../../lib/composer-images';
 import { watchComposerInputDiagnostics } from '../../lib/diagnostics';
@@ -171,16 +171,20 @@ export function useDraftAttachments({
   );
   const stageAttachments = useCallback(
     (incoming: PendingAttachment[], maximum: number) => {
+      const held = attachmentsRef.current;
+      const accepted = incoming.slice(0, Math.max(0, maximum - held.length));
+      const refusal = client.isMember ? memberAttachmentRefusal([...held, ...accepted]) : null;
+      if (refusal) return refusal;
       const editor = composerRef.current;
       const text = editor?.value ?? '';
       const staged = insertImageReferences(
         text,
         editor?.selectionStart ?? text.length,
-        incoming.slice(0, maximum - attachmentsRef.current.length),
+        accepted,
         imageCounterRef.current,
       );
       imageCounterRef.current = staged.counter;
-      setAttachments([...attachmentsRef.current, ...staged.attachments]);
+      setAttachments([...held, ...staged.attachments]);
       setPrompt(staged.text);
       editor?.setSelectionRange(staged.caret, staged.caret);
       if (sid && isActive && !isArchived && staged.attachments.length && currentConnection(subscriptions, sid)) {
@@ -188,6 +192,7 @@ export function useDraftAttachments({
           client.stageTurnAttachment(sid, attachment);
         }
       }
+      return null;
     },
     [
   client, isActive, isArchived, setAttachments, setPrompt, sid, subscriptions, composerRef,

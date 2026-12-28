@@ -162,6 +162,7 @@ pub struct Gateway {
     web: Lock<routes::web::Launches>,
     ticket_key: routes::tickets::Key,
     uploads: routes::transcripts::Uploads,
+    member_uploads: routes::transcripts::Uploads,
     secrets: Lock<secrets::Secrets>,
     secrets_redact: AtomicBool,
 }
@@ -194,6 +195,9 @@ const MEMBER_ROUTES: &[(Method, &str)] = &[
     (Method::Get, "/v1/sessions/:sid"),
     (Method::Get, "/v1/sessions/:sid/transcript"),
     (Method::Get, "/v1/sessions/:sid/turns"),
+    (Method::Post, "/v1/sessions/:sid/attachments"),
+    (Method::Get, "/v1/capabilities"),
+    (Method::Get, "/v1/sessions/:sid/turns/:tid/attachments/:aid"),
     (Method::Post, "/v1/sessions/:sid/turns"),
     (Method::Get, "/v1/sessions/:sid/turns/:tid"),
     (Method::Get, "/v1/sessions/:sid/turns/:tid/steps"),
@@ -272,6 +276,7 @@ impl Gateway {
             web: Lock::default(),
             ticket_key,
             uploads: Default::default(),
+            member_uploads: routes::transcripts::Uploads::for_members(),
             secrets: Lock::default(),
             secrets_redact: AtomicBool::new(true),
         }

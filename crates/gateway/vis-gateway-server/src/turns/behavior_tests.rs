@@ -2288,7 +2288,46 @@ fn a_member_talks_to_the_agent_only_in_an_own_session() {
         }
         assert_eq!(script.calls.lock().len(), 1);
 
-        let hello = json!({"request":"hello","idempotency_key":"k1"});
+        let stage = |sid: &str, name: &str| {
+            format!("/v1/sessions/{sid}/attachments?filename={name}&media_type=text/plain")
+        };
+        let (code, file) = ask("POST", stage(&own, "memo.txt"), json!("Bobs memo")).await;
+        assert_eq!(code, 201, "{file}");
+        let memo = file["upload_id"].as_str().unwrap();
+        assert_eq!(
+            ask("POST", stage(&hers, "memo.txt"), json!("no")).await.0,
+            404
+        );
+        assert_eq!(
+            ask("POST", stage(&own, "..%2Fhost.txt"), json!("no"))
+                .await
+                .0,
+            400
+        );
+        let other = upload(
+            &h,
+            &hers,
+            "alice.txt",
+            "text/plain",
+            b"private memo".to_vec(),
+        )
+        .await;
+        let message = |file: Value| json!({"request":"hello","attachments":[file]});
+        assert_eq!(
+            ask("POST", turns.clone(), message(json!({"upload_id":other})))
+                .await
+                .0,
+            400
+        );
+        for file in [
+            json!({"upload_id":memo,"reference":"/host"}),
+            json!({"path":"/host"}),
+            json!({"base64":"YQ=="}),
+        ] {
+            assert_eq!(ask("POST", turns.clone(), message(file)).await.0, 403);
+        }
+        let hello =
+            json!({"request":"hello","idempotency_key":"k1","attachments":[{"upload_id":memo}]});
         let (code, sent) = ask("POST", turns.clone(), hello).await;
         assert_eq!(code, 202, "{sent}");
         let tid = sent["turn_id"].as_str().unwrap().to_owned();
@@ -2299,6 +2338,21 @@ fn a_member_talks_to_the_agent_only_in_an_own_session() {
         let (code, page) = ask("GET", page, Value::Null).await;
         assert_eq!(code, 200, "{page}");
         assert!(page.to_string().contains("Hello Bob."), "{page}");
+        assert!(page.to_string().contains("memo.txt"), "{page}");
+        let aid = page["turns"][0]["attachments"][0]["id"].as_str().unwrap();
+        let download = |sid: &str| format!("/v1/sessions/{sid}/turns/{tid}/attachments/{aid}");
+        assert_eq!(ask("GET", download(&hers), Value::Null).await.0, 404);
+        assert_eq!(
+            ask("GET", download(&own), Value::Null).await,
+            (200, json!("Bobs memo"))
+        );
+        let (code, caps) = ask("GET", "/v1/capabilities".into(), Value::Null).await;
+        assert_eq!(code, 200, "{page}");
+        assert_eq!(caps["addresses"], json!([]));
+        assert_eq!(caps["owner_turn_wait"], false);
+        let limits = &caps["features"]["attachments"];
+        assert_eq!(limits["max_audio_bytes"], 26214400);
+        assert_eq!(limits["max_video_bytes"], 26214400);
         for query in ["", "?status=completed&status=queued%20"] {
             let list = format!("{turns}{query}");
             assert_eq!(ask("GET", list, Value::Null).await.0, 403, "{query}");

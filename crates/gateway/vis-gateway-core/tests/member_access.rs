@@ -400,7 +400,7 @@ fn an_unchecked_login_is_refused_before_anything_else() {
 
 /// The routes that are open for a member. Each one has an own test with the data of
 /// two owners before it comes here.
-const MEMBER: [(&str, &str); 13] = [
+const MEMBER: [(&str, &str); 16] = [
     ("GET", "/v1/attach"),
     ("POST", "/v1/attach/:stream_id"),
     ("GET", "/v1/projects"),
@@ -409,6 +409,9 @@ const MEMBER: [(&str, &str); 13] = [
     ("GET", "/v1/sessions/:sid"),
     ("GET", "/v1/sessions/:sid/transcript"),
     ("GET", "/v1/sessions/:sid/turns"),
+    ("POST", "/v1/sessions/:sid/attachments"),
+    ("GET", "/v1/capabilities"),
+    ("GET", "/v1/sessions/:sid/turns/:tid/attachments/:aid"),
     ("POST", "/v1/sessions/:sid/turns"),
     ("GET", "/v1/sessions/:sid/turns/:tid"),
     ("GET", "/v1/sessions/:sid/turns/:tid/steps"),

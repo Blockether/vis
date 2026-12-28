@@ -3,6 +3,7 @@ import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { gatewayCall, mockGateway, reply, type GatewayCall } from '../test-gateway';
 import { GatewayClient } from '../lib/gateway';
+import { attachmentCapabilities } from '../lib/attachment-fixtures';
 import { clearDraftMessage, draftMessageKey } from '../lib/draft-messages';
 import { renderSessionScreen } from './session-screen-harness';
 
@@ -19,8 +20,8 @@ afterEach(() => {
   clearDraftMessage(draftMessageKey(BASE, 's2'));
 });
 
-function gateway({ connected = true, expired = 0, queued = false, unavailable = 0, missingIds }: {
-  connected?: boolean; expired?: number; queued?: boolean; unavailable?: number; missingIds?: string[];
+function gateway({ connected = true, expired = 0, queued = false, unavailable = 0, missingIds, member = false, capabilityRefused = false }: {
+  connected?: boolean; expired?: number; queued?: boolean; unavailable?: number; missingIds?: string[]; member?: boolean; capabilityRefused?: boolean;
 } = {}) {
   const uploads: Upload[] = [];
   const turns: { idempotency_key: string; attachments: { upload_id: string }[] }[] = [];
@@ -52,7 +53,9 @@ function gateway({ connected = true, expired = 0, queued = false, unavailable = 
     }
   }
   vi.stubGlobal('XMLHttpRequest', Upload);
-  mockGateway({
+  const localFetch = globalThis.fetch;
+  const api = mockGateway({
+    capabilities: capabilityRefused ? reply(403) : attachmentCapabilities,
     submitTurn: ({ body }) => {
       turns.push(body as (typeof turns)[number]);
       if (turns.length === unavailable) return reply(503, { error: { message: 'Try again' } });
@@ -61,9 +64,19 @@ function gateway({ connected = true, expired = 0, queued = false, unavailable = 
         : reply(202, { turn_id: 't1', status: queued ? 'queued' : 'running' });
     },
   });
+  if (member) {
+    const gatewayFetch = globalThis.fetch;
+    globalThis.fetch = (input, init) =>
+      String(input).startsWith('data:') ? localFetch(input, init) : gatewayFetch(input, init);
+  }
   const client = new GatewayClient({ url: BASE });
   const mount = () => renderSessionScreen({
     client: {
+      ...(member && {
+        isMember: true,
+        cachedCapabilities: () => null,
+        capabilities: (signal: AbortSignal) => client.capabilities(signal, { force: true }),
+      }),
       submitTurn: client.submitTurn.bind(client),
       stageTurnAttachment: client.stageTurnAttachment.bind(client),
       discardDraftUpload: client.discardDraftUpload.bind(client),
@@ -79,7 +92,7 @@ function gateway({ connected = true, expired = 0, queued = false, unavailable = 
       },
     },
   });
-  return { uploads, turns, client, mount, ...mount() };
+  return { uploads, turns, client, mount, api, ...mount() };
 }
 
 async function pick() {
@@ -92,6 +105,77 @@ async function pick() {
 function send() {
   fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
 }
+
+it.each(['picker', 'paste', 'drop'] as const)('accepts a member device attachment through %s', async (source) => {
+  const { uploads, api } = gateway({ member: true });
+  const plus = screen.getByRole('button', { name: 'Choose photos, clips, recordings or files' });
+  await waitFor(() => expect(plus).toBeEnabled());
+  const composer = screen.getByRole('textbox', { name: 'Message Vis' });
+  const filename = source === 'drop' ? 'notes.md' : 'shot.png';
+  const file = source === 'drop'
+    ? new File(['# Device notes'], filename, { type: 'text/markdown' })
+    : new File([PNG], filename, { type: 'image/png' });
+  if (source === 'picker') {
+    const input = screen.getByLabelText('Choose attachment files');
+    const click = vi.spyOn(input, 'click');
+    fireEvent.click(plus);
+    expect(click).toHaveBeenCalledOnce();
+    fireEvent.change(input, { target: { files: [file] } });
+  } else if (source === 'paste') {
+    fireEvent.paste(composer, { clipboardData: { files: [file], items: [], getData: () => '' } });
+  } else {
+    fireEvent.drop(composer, { dataTransfer: { files: [file], types: ['Files'] } });
+  }
+  await screen.findByRole('button', { name: `Remove ${filename}` });
+  if (source === 'drop') {
+    fireEvent.click(screen.getByRole('button', { name: 'Preview notes.md' }));
+    expect(await screen.findByText('Device notes')).toBeInTheDocument();
+  } else {
+    fireEvent.click(screen.getByRole('button', { name: 'Open shot.png full screen' }));
+    expect(await screen.findByRole('img', { name: 'shot.png' }))
+      .toHaveAttribute('src', expect.stringMatching(/^data:image\/png;base64,/));
+  }
+  expect(uploads[0]?.call).toMatchObject({ route: 'uploadAttachment', params: { sid: 's1' }, query: { filename } });
+  expect(api.calls.map(({ route }) => route)).toEqual(['capabilities']);
+});
+
+it('does not stage a member file beyond the message total', async () => {
+  const { uploads } = gateway({ member: true });
+  const plus = screen.getByRole('button', { name: 'Choose photos, clips, recordings or files' });
+  await waitFor(() => expect(plus).toBeEnabled());
+  const input = screen.getByLabelText('Choose attachment files');
+  const bytes = new Uint8Array(13 * 1024 * 1024).fill(97);
+  fireEvent.change(input, { target: { files: [new File([bytes], 'first.csv', { type: 'text/csv' })] } });
+  await screen.findByRole('button', { name: 'Remove first.csv' });
+  fireEvent.change(input, { target: { files: [new File([bytes], 'second.csv', { type: 'text/csv' })] } });
+  expect(await screen.findByText('Attachments can total up to 25 MiB per message.')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Remove second.csv' })).toBeNull();
+  expect(uploads).toHaveLength(1);
+});
+
+it('caps a member message at eight files', async () => {
+  gateway({ member: true });
+  const plus = screen.getByRole('button', { name: 'Choose photos, clips, recordings or files' });
+  await waitFor(() => expect(plus).toBeEnabled());
+  fireEvent.change(screen.getByLabelText('Choose attachment files'), {
+    target: { files: Array.from({ length: 9 }, (_, i) => new File(['# Note'], `notes-${i + 1}.md`, { type: 'text/markdown' })) },
+  });
+  expect(await screen.findByText(/notes-9\.md: limit of 8 attachments reached/)).toBeInTheDocument();
+  expect(plus).toBeDisabled();
+  expect(screen.getAllByRole('button', { name: /^Remove notes-\d+\.md$/ })).toHaveLength(8);
+});
+
+it('keeps member text available when attachment capabilities are refused', async () => {
+  const { api, uploads } = gateway({ member: true, capabilityRefused: true });
+  const plus = screen.getByRole('button', { name: 'Choose photos, clips, recordings or files' });
+  await waitFor(() => expect(api.to('capabilities')).toHaveLength(1));
+  expect(plus).toBeDisabled();
+  fireEvent.change(screen.getByRole('textbox', { name: 'Message Vis' }), { target: { value: 'Hello' } });
+  send();
+  await waitFor(() => expect(api.to('submitTurn')).toHaveLength(1));
+  expect(api.to('submitTurn')[0]?.body).toMatchObject({ request: 'Hello' });
+  expect(uploads).toHaveLength(0);
+});
 
 it('starts the upload at pick time and joins it with the existing Send progress', async () => {
   const { uploads, turns } = gateway();

@@ -14,6 +14,7 @@ const COUNT: usize = 64;
 const BUDGET: usize = (MAX_FILES * MAX_AUDIO_BYTES) as usize;
 
 struct Upload {
+    owner: Option<String>,
     sid: String,
     id: String,
     filename: String,
@@ -58,7 +59,7 @@ fn is_label(origin: &AttachmentOrigin) -> bool {
 }
 
 #[derive(Default)]
-pub(crate) struct Uploads(Lock<VecDeque<Upload>>);
+pub(crate) struct Uploads(Lock<VecDeque<Upload>>, bool);
 
 impl std::fmt::Debug for Uploads {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -67,17 +68,53 @@ impl std::fmt::Debug for Uploads {
 }
 
 impl Uploads {
-    fn store(&self, upload: Upload) {
+    fn store(&self, upload: Upload) -> Result<(), ApiError> {
         let mut rows = self.0.lock();
         rows.retain(|row| upload.at.saturating_sub(row.at) <= TTL_MS);
-        let mut bytes = rows.iter().map(|row| row.bytes.len()).sum::<usize>() + upload.bytes.len();
-        while rows.len() >= COUNT || bytes > BUDGET {
-            let Some(oldest) = rows.pop_front() else {
-                break;
-            };
-            bytes -= oldest.bytes.len();
+        let own = |row: &Upload| row.owner == upload.owner;
+        let limit = if self.1 {
+            MAX_FILE_BYTES as usize
+        } else {
+            BUDGET
+        };
+        let mut count = 1;
+        let mut bytes = upload.bytes.len();
+        let mut total = bytes;
+        for row in rows.iter() {
+            total += row.bytes.len();
+            if own(row) {
+                count += 1;
+                bytes += row.bytes.len();
+            }
         }
+        // Plan eviction before making any change. Never evict another person's data.
+        let mut evict = 0;
+        for row in rows.iter().filter(|row| own(row)) {
+            if count <= COUNT && bytes <= limit {
+                break;
+            }
+            count -= 1;
+            bytes -= row.bytes.len();
+            total -= row.bytes.len();
+            evict += 1;
+        }
+        if total > BUDGET || rows.len() - evict >= COUNT * 8 || bytes > limit {
+            return Err(ApiError::new(
+                429,
+                "upload-capacity",
+                "Try the upload again later.",
+            ));
+        }
+        rows.retain(|row| {
+            if evict > 0 && own(row) {
+                evict -= 1;
+                false
+            } else {
+                true
+            }
+        });
         rows.push_back(upload);
+        Ok(())
     }
 
     /// Put the uploaded bytes into each file that names an upload of the session.
@@ -105,6 +142,20 @@ impl Uploads {
             )
             .extra("upload_ids", missing));
         }
+        if self.1
+            && files
+                .iter()
+                .filter_map(|file| file.upload_id.as_deref().and_then(upload))
+                .map(|row| row.bytes.len())
+                .sum::<usize>()
+                > MAX_FILE_BYTES as usize
+        {
+            return Err(ApiError::new(
+                413,
+                "attachment-too-large",
+                "Attachments exceed 25 MiB.",
+            ));
+        }
         for file in files {
             if let Some(row) = file.upload_id.as_deref().and_then(upload) {
                 *file = uploaded(&file.file, row);
@@ -125,7 +176,20 @@ pub(super) fn stage<'a>(
     })
 }
 
+impl Uploads {
+    pub(crate) fn for_members() -> Self {
+        Self(Default::default(), true)
+    }
+}
 impl Gateway {
+    pub(crate) fn staging(&self, req: &Request) -> &Uploads {
+        if req.member().is_some() {
+            &self.member_uploads
+        } else {
+            &self.uploads
+        }
+    }
+
     /// Stage bytes for one session. The caller must authorize the session first.
     /// Only the query and body are used. This does not dispatch a new route.
     pub async fn stage_session_upload(
@@ -141,7 +205,24 @@ impl Gateway {
         else {
             return Err(invalid("filename and media_type are required"));
         };
-        let limit = if media.starts_with("audio/") {
+        let limit = if req.member().is_some() {
+            if matches!(filename.trim(), "" | "." | "..")
+                || filename.len() > 255
+                || filename.contains(['/', '\\', ':'])
+                || filename.chars().any(char::is_control)
+                || media.len() > 255
+                || !media.split_once('/').is_some_and(|(kind, subtype)| {
+                    [kind, subtype].iter().all(|s| {
+                        !s.is_empty()
+                            && s.bytes()
+                                .all(|b| b.is_ascii_alphanumeric() || b"!#$&^_.+-".contains(&b))
+                    })
+                })
+            {
+                return Err(invalid("Supply a file name and media type"));
+            }
+            MAX_FILE_BYTES
+        } else if media.starts_with("audio/") {
             MAX_AUDIO_BYTES
         } else if media.starts_with("video/") {
             MAX_VIDEO_BYTES
@@ -164,7 +245,7 @@ impl Gateway {
         {
             return Err(too_large());
         }
-        let bytes = req.body_prefix(limit as usize + 1).await?;
+        let bytes = req.upload_prefix(limit as usize + 1).await?;
         if bytes.len() as u64 > limit {
             return Err(too_large());
         }
@@ -173,14 +254,15 @@ impl Gateway {
             self.ports().random.uuid().ok_or_else(|| {
                 ApiError::new(500, "internal-error", "Cannot generate an upload ID.")
             })?;
-        self.uploads.store(Upload {
+        self.staging(req).store(Upload {
+            owner: req.member().map(str::to_owned),
             sid: session.session.id,
             id: id.clone(),
             filename,
             media,
             at: self.ports().clock.monotonic_ms(),
             bytes,
-        });
+        })?;
         Ok(vis_contract::turns::Upload {
             upload_id: id,
             size: i64::try_from(size).unwrap_or(i64::MAX),
@@ -193,6 +275,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn member_upload_gzip_takes_the_file_limit() {
+        let plain = vec![b'a'; 3 * 1024 * 1024];
+        let mut req = Request::new("POST", "/")
+            .with_member("bob")
+            .with_body(crate::coding::gzip(&plain));
+        req.use_gzip();
+        let bytes = crate::testing::ready(req.upload_prefix(MAX_FILE_BYTES as usize + 1)).unwrap();
+        assert_eq!(bytes.len(), plain.len());
+    }
+
+    #[test]
+    fn member_uploads_do_not_evict_another_person() {
+        let uploads = Uploads::for_members();
+        for sid in std::iter::once("bob").chain(std::iter::repeat_n("eve", COUNT)) {
+            uploads
+                .store(Upload {
+                    owner: Some(sid.into()),
+                    sid: sid.into(),
+                    id: "known".into(),
+                    filename: "file".into(),
+                    media: "text/plain".into(),
+                    at: 1,
+                    bytes: vec![1],
+                })
+                .unwrap();
+        }
+        assert!(uploads.0.lock().iter().any(|row| row.sid == "bob"));
+    }
+
+    #[test]
     fn staging_fits_one_full_batch_without_evicting_its_first_file() {
         let largest = MAX_AUDIO_BYTES.max(MAX_VIDEO_BYTES).max(MAX_FILE_BYTES);
         assert!(BUDGET >= (MAX_FILES * largest) as usize);
@@ -201,14 +313,17 @@ mod tests {
     #[test]
     fn upload_id_is_reusable_in_its_session_until_expiry() {
         let uploads = Uploads::default();
-        uploads.store(Upload {
-            sid: "one".into(),
-            id: "known".into(),
-            filename: "clip.wav".into(),
-            media: "audio/wav".into(),
-            at: 5,
-            bytes: vec![1, 2, 3],
-        });
+        uploads
+            .store(Upload {
+                owner: None,
+                sid: "one".into(),
+                id: "known".into(),
+                filename: "clip.wav".into(),
+                media: "audio/wav".into(),
+                at: 5,
+                bytes: vec![1, 2, 3],
+            })
+            .unwrap();
         let staged = |more: Value| {
             let mut row = json!({"upload_id":"known","reference":"clip"});
             row.as_object_mut()

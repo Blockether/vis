@@ -12,6 +12,18 @@ export interface PendingAttachment extends GatewayAttachment {
   previewUrl: string;
 }
 
+const MEMBER_ATTACHMENT_MAX_FILES = 8;
+const MEMBER_ATTACHMENT_MAX_BYTES = 25 * 1024 * 1024;
+
+/** A Personal message has a total limit in addition to the advertised per-file limits. */
+export function memberAttachmentRefusal(files: readonly Pick<PendingAttachment, 'size'>[]): string | null {
+  if (files.length > MEMBER_ATTACHMENT_MAX_FILES) return `You can attach up to ${MEMBER_ATTACHMENT_MAX_FILES} files.`;
+  if (files.reduce((total, file) => total + file.size, 0) > MEMBER_ATTACHMENT_MAX_BYTES) {
+    return 'Attachments can total up to 25 MiB per message.';
+  }
+  return null;
+}
+
 export interface PickAttachmentResult {
   attachments: PendingAttachment[];
   rejected: string[];

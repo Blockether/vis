@@ -4928,8 +4928,9 @@ export class GatewayClient {
       : payload.base64;
   }
 
-  /** A signed streaming URL, or null when the gateway has no link route. */
+  /** Use authenticated bytes when a link is unavailable or not permitted. */
   async turnAttachmentStreamUrl(sid: string, tid: string, id: string, signal?: AbortSignal): Promise<string | null> {
+    if (this.isMember) return null;
     const path = `/v1/sessions/${encodeURIComponent(sid)}/turns/${encodeURIComponent(tid)}/attachments/${encodeURIComponent(id)}/link`;
     try {
       const link = await this.request<AttachmentLink>('GET', path, undefined, signal);
@@ -7102,8 +7103,9 @@ export class GatewayClient {
           }
           const ids = Array.isArray(error.upload_ids) ? new Set(error.upload_ids) : undefined;
           const missing = ids ? batch.filter(({ row }) => ids.has(row.upload_id)) : [];
-          // Older gateways do not identify the files. Refresh all IDs in that case.
-          for (const { upload } of missing.length ? missing : batch) upload.discard();
+          // A member's next upload can evict another file from the same batch.
+          const refresh = this.isMember || !missing.length ? batch : missing;
+          for (const { upload } of refresh) upload.discard();
           if (attempt > 0) throw cause;
         }
       }
@@ -7358,8 +7360,11 @@ export class GatewayClient {
   ): Promise<Turn> {
     const path = `/v1/sessions/${encodeURIComponent(sid)}/turns`;
     const text = { request, display_request: options.displayRequest };
-    // A member sends only text. The model and the features are a choice of the owner.
-    const submitted = await this.request<Turn>('POST', path, this.isMember ? { ...text, idempotency_key: clientId } : {
+    // Members can send staged files; model and feature overrides remain owner-only.
+    const submitted = await this.request<Turn>('POST', path, this.isMember ? {
+      ...text, idempotency_key: clientId,
+      ...(attachments.length ? { attachments: attachments.map(({ upload_id }) => ({ upload_id })) } : {}),
+    } : {
       ...text,
       model: options.model,
       attachments,

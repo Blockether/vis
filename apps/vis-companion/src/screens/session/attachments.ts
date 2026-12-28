@@ -11,7 +11,7 @@ import type { ComposerPayloadCommands } from '../../components/ComposerPayloadSh
 import type { AudioRecording } from '../../components/NativeRecorder';
 import {
   ATTACHMENTS_UNAVAILABLE, attachmentLimits, attachmentsFromFiles, capturePhotoAttachment,
-  dragCarriesFiles, editedAttachment, isVideoMediaType, pickDocumentAttachments, pickMediaAttachments,
+  dragCarriesFiles, editedAttachment, isVideoMediaType, memberAttachmentRefusal, pickDocumentAttachments, pickMediaAttachments,
   rejectionNotice, type AttachmentLimits, type PickAttachmentResult,
 } from '../../lib/attachments';
 import { dropCommentReference, type ComposerComment } from '../../lib/composer-comments';
@@ -111,8 +111,8 @@ export function useFileIntake({
     await pick(options)
       .then((result) => {
         if (generation !== intakeGenerationRef.current) return;
-        stageAttachments(result.attachments, maximum);
-        setComposerNotice(rejectionNotice(result.rejected));
+        const refusal = stageAttachments(result.attachments, maximum);
+        setComposerNotice(refusal ?? rejectionNotice(result.rejected));
       })
       .catch((cause: unknown) => {
         // A dismissed sheet is a decision, not a failure.
@@ -184,7 +184,8 @@ export function useFileIntake({
       if (pref?.provider !== target.provider || pref.model !== target.model) return 'Could not switch to a video model.';
       commitModelPref(pref);
     }
-    stageAttachments(result.attachments.map((row) => ({ ...row, native_input: true })), attachmentIntake.maximum);
+    const refusal = stageAttachments(result.attachments.map((row) => ({ ...row, native_input: true })), attachmentIntake.maximum);
+    if (refusal) return refusal;
     setComposerNotice(null);
     return null;
   }
@@ -199,8 +200,8 @@ export function useFileIntake({
     try {
       const result = await attachmentsFromFiles(files, options);
       if (generation !== intakeGenerationRef.current) return;
-      stageAttachments(result.attachments, maximum);
-      setComposerNotice(rejectionNotice(result.rejected));
+      const refusal = stageAttachments(result.attachments, maximum);
+      setComposerNotice(refusal ?? rejectionNotice(result.rejected));
     } catch (cause) {
       setComposerNotice((cause as Error).message);
     }
@@ -387,7 +388,8 @@ export function useComposerPayload({
         throw new Error('The original message is no longer open');
       const attached = result.attachments[0];
       if (!attached) throw new Error(result.rejected[0] ?? 'This page could not be attached');
-      stageAttachments([attached], maximum);
+      const refusal = stageAttachments([attached], maximum);
+      if (refusal) throw new Error(refusal);
       setComposerNotice(null);
     },
     [attachments.length, capabilities, stageAttachments, intakeGenerationRef, setComposerNotice],
@@ -407,7 +409,13 @@ export function useComposerPayload({
     }
     try {
       const next = await editedAttachment(target, edited, intake);
-      setAttachments((current) => current.map((entry) => (entry.id === id ? next : entry)));
+      const updated = attachmentsRef.current.map((entry) => (entry.id === id ? next : entry));
+      const refusal = client.isMember ? memberAttachmentRefusal(updated) : null;
+      if (refusal) {
+        setComposerNotice(`${target.filename}: ${refusal}`);
+        return;
+      }
+      setAttachments(updated);
       setComposerNotice(null);
     } catch (cause) {
       setComposerNotice(`${target.filename}: ${(cause as Error).message}`);
