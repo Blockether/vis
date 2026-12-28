@@ -3278,26 +3278,26 @@ export function ErrorBlockCard({ block }: { block: ErrorBlock }) {
     <section
       role="alert"
       aria-labelledby={headingId}
-      className="my-(--layout-md) flex items-start gap-(--layout-control) border-l border-warn-edge bg-warn-surface p-(--layout-md) text-answer-foreground"
+      className="my-(--layout-md) flex w-fit max-w-full items-start gap-(--layout-compact) border-l border-warn-edge bg-warn-surface px-(--layout-sm) py-(--layout-xs) face-app type-caption text-answer-foreground"
     >
-      <span aria-hidden="true" className="mt-(--layout-hairline) shrink-0 text-err">
-        <AlertIcon />
+      <span aria-hidden="true" className="flex h-[1lh] shrink-0 items-center text-err">
+        <AlertIcon className={iconSize.mark} />
       </span>
       {/* One column: each part starts under the title. */}
       <div className="min-w-0 flex-1">
-        <h3 id={headingId} className="type-trace-copy emphasis-heading text-err">
+        <h3 id={headingId} className="emphasis-heading text-err">
           {title}
         </h3>
         {explanation && (
-          <p className={`${PROSE} mt-(--layout-xs) type-trace-copy text-answer-foreground`}>{explanation}</p>
+          <p className="break-words">{explanation}</p>
         )}
 
         {nextStep && (
-          <p className={`${PROSE} mt-(--layout-xs) type-trace-copy emphasis-label text-answer-foreground`}>{nextStep}</p>
+          <p className="break-words emphasis-label">{nextStep}</p>
         )}
 
         {block.kind === 'auth' && manageProviders && (
-          <div className="mt-(--layout-control)">
+          <div className="my-(--layout-xs)">
             <Button variant="default" size="sm" onClick={() => manageProviders(provider)}>
               Sign in
             </Button>
@@ -3305,7 +3305,7 @@ export function ErrorBlockCard({ block }: { block: ErrorBlock }) {
         )}
 
         {facts.length > 0 && (
-          <dl className="mt-(--layout-control) grid gap-(--layout-xs) face-app type-trace-caption">
+          <dl className="flex flex-wrap gap-x-(--layout-md)">
             {facts.map(({ label, value, isError }) => (
               <div key={label} className="min-w-0">
                 <dt className="inline emphasis-heading">{label}:</dt>{' '}
@@ -3316,9 +3316,9 @@ export function ErrorBlockCard({ block }: { block: ErrorBlock }) {
         )}
 
         {attempts.length > 0 && (
-          <div className="mt-(--layout-control) face-app type-trace-caption">
+          <div className="mt-(--layout-xs)">
             <p className="emphasis-heading">Providers tried:</p>
-            <ul className="mt-(--layout-xs) grid gap-(--layout-hairline)">
+            <ul className="grid">
               {attempts.map((attempt, index) => (
                 <li key={`${index}-${attempt}`} className="break-words">{attempt}</li>
               ))}
@@ -3327,9 +3327,9 @@ export function ErrorBlockCard({ block }: { block: ErrorBlock }) {
         )}
 
         {body && (
-          <div className="mt-(--layout-control) face-app type-trace-caption">
+          <div className="mt-(--layout-xs)">
             <p className="emphasis-heading">Provider response:</p>
-            <pre className="mt-(--layout-xs) max-h-60 overflow-y-auto whitespace-pre-wrap break-words">{body}</pre>
+            <pre className="max-h-40 overflow-y-auto whitespace-pre-wrap break-words">{body}</pre>
           </div>
         )}
       </div>

@@ -78,6 +78,8 @@ describe('authentication error recovery', () => {
       expect(view.getByText(label)).toHaveClass('emphasis-heading');
     }
     expect(view.getByText('provider_auth')).toBeVisible();
+    // User request: a much smaller card, in caption type and only as wide as its text.
+    expect(card).toHaveClass('type-caption', 'w-fit', 'max-w-full');
     fireEvent.click(view.getByRole('button', { name: 'Sign in' }));
     expect(manage).toHaveBeenCalledExactlyOnceWith('anthropic-coding-plan');
     view.rerender(
