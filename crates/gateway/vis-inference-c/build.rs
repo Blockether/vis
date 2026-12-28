@@ -36,7 +36,7 @@ fn base() -> cc::Build {
     ) {
         build.define("TSTT_NO_TDT", None);
     } else {
-        build.define("TSTT_COHERE", None);
+        build.define("TSTT_COHERE", None).define("TSTT_POKKA", None);
     }
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         // Windows 10, as Rust needs. LLVM-MinGW hides what came after Windows 7.

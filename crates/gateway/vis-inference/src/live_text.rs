@@ -1,6 +1,7 @@
 //! Live text while someone speaks. The decoder commits text in wide chunks. Between them this module reads the
 //! unfinished chunk on a copy, and shows a word once two readings in a row agree on it.
 
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::asr::{LIVE_CHUNK, LIVE_CHUNK_MS, SECOND};
@@ -10,9 +11,34 @@ const HOP: usize = SECOND * 80 / 1000;
 /// A piece is silence at 40 dB below the loudest piece so far. A fixed level would drop quiet speakers.
 const QUIET: f32 = 1e-4;
 
+/// Streams for the copy that a reading throws away. Each is half of the memory of a phrase, so the phrases share them:
+/// one for each reading that runs at the same time.
+#[derive(Default)]
+pub(crate) struct Spares(Mutex<Vec<vis_inference_c::Stream>>);
+
+impl Spares {
+    /// Kept while nobody reads.
+    const KEPT: usize = 2;
+
+    fn all(&self) -> std::sync::MutexGuard<'_, Vec<vis_inference_c::Stream>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn put(&self, spare: vis_inference_c::Stream) {
+        let mut all = self.all();
+        if all.len() < Self::KEPT {
+            all.push(spare);
+        }
+    }
+}
+
 pub(crate) struct LiveText {
+    model: vis_inference_c::Model,
+    threads: usize,
     stream: vis_inference_c::Stream,
-    scratch: vis_inference_c::Stream,
+    spares: Arc<Spares>,
     settled: Settled,
     /// Samples since the last reading, and their energy.
     fresh: usize,
@@ -27,14 +53,18 @@ pub(crate) struct LiveText {
 impl LiveText {
     pub(crate) fn new(
         model: &vis_inference_c::Model,
+        language: Option<&str>,
         threads: usize,
+        spares: &Arc<Spares>,
     ) -> Result<Self, vis_inference_c::Error> {
-        let mut stream = model.stream(LIVE_CHUNK_MS, threads)?;
+        let mut stream = model.stream_in(language, LIVE_CHUNK_MS, threads)?;
         // Half a chunk of silence. Without it the first sound can sit on the edge of a chunk.
         stream.feed(&vec![0.0; LIVE_CHUNK / 2])?;
         Ok(Self {
+            model: model.clone(),
+            threads,
             stream,
-            scratch: model.stream(LIVE_CHUNK_MS, threads)?,
+            spares: Arc::clone(spares),
             settled: Settled::default(),
             fresh: 0,
             energy: 0.0,
@@ -65,7 +95,14 @@ impl LiveText {
         // Two silent pieces have already settled the last word.
         if self.quiet <= 2 {
             let start = Instant::now();
-            let reading = self.stream.preview(&mut self.scratch)?;
+            // The copy brings its language along.
+            let spare = self.spares.all().pop();
+            let mut spare = match spare {
+                Some(spare) => spare,
+                None => self.model.stream_in(None, LIVE_CHUNK_MS, self.threads)?,
+            };
+            let reading = self.stream.preview(&mut spare)?;
+            self.spares.put(spare);
             self.hop = hop(start.elapsed());
             self.settled.push(self.stream.text(), &reading);
         }

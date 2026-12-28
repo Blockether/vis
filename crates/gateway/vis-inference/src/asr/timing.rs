@@ -1,5 +1,5 @@
 //! GigaAM tokens cover UTF-8 byte ranges and one 40 ms encoder frame.
-use super::{RATE, seconds};
+use super::{RATE, Score, seconds};
 use crate::{AsrResult, ConfidenceMethod, TimedWord};
 use vis_inference_c::{Error, TokenEmission};
 
@@ -58,7 +58,10 @@ pub(super) fn from_tokens(
             confidence: word_confidence(word, tokens, method),
         });
     }
-    Ok(AsrResult::from_words(words, None))
+    Ok(AsrResult {
+        score: Score::of(tokens),
+        ..AsrResult::from_words(words, None)
+    })
 }
 
 // Count each emission once, even when it contains several letters or shares a frame.
@@ -141,6 +144,39 @@ fn skip_tag(chars: &[(char, usize)], start: usize) -> Option<usize> {
     }
     spaces(&mut i);
     tail.get(i).filter(|&&(c, _)| c == ':').map(|_| after(i))
+}
+
+#[test]
+fn the_words_and_the_speech_of_the_lead_are_left_out() {
+    let word = |text: &str, start_seconds, end_seconds| TimedWord {
+        text: text.into(),
+        start_seconds,
+        end_seconds,
+        confidence: None,
+    };
+    let words = vec![
+        word("stare", 0.4, 0.9),
+        word("słowo", 1.8, 2.1),
+        word("nowe", 2.5, 3.0),
+    ];
+    let mut reading = AsrResult::from_words(words, None);
+    reading.speech_spans_ms = Some(vec![300..900, 1700..2100, 2400..3100]);
+    let (lead, pcm) = (vec![0.; 2000 * super::MS], vec![0.; 1500 * super::MS]);
+    let reading = super::without_lead(reading, &lead, &pcm);
+    assert_eq!(reading.text, "Nowe");
+    assert_eq!(reading.words, [word("Nowe", 0.5, 1.0)]);
+    assert_eq!(reading.speech_spans_ms, Some(vec![0..100, 400..1100]));
+}
+
+#[test]
+fn a_reading_that_lost_words_after_the_lead_is_not_enough() {
+    assert!(super::covers(
+        "to jest cały tekst",
+        "to jest cały tekst teraz"
+    ));
+    assert!(!super::covers("to jest", "to jest cały tekst"));
+    assert!(!super::covers("", "tekst"));
+    assert!(!super::covers("tekst", ""));
 }
 
 #[test]

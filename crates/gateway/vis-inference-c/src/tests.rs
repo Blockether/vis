@@ -759,3 +759,65 @@ fn rejected_llama_stays_loaded_across_probes() {
     fs::remove_dir_all(dir).unwrap();
     assert_eq!(loads, b"x");
 }
+
+#[cfg(unix)]
+#[test]
+fn packed_weights_are_used_only_when_they_fit_the_model() {
+    let Some(home) = std::env::var_os("VIS_DICTATION_TEST_HOME") else {
+        return;
+    };
+    let dir = Path::new(&home).join("models/gigaam-multilingual-v2-q8");
+    let path = dir.join("gigaam-multilingual-v2.q8.tstt");
+    let model = Model::open(&path).unwrap();
+    if !model.wants_panels() {
+        return; // only the matrix unit of Apple chips gains from them
+    }
+    let temp = std::env::temp_dir().join(format!("vis-panels-{}", std::process::id()));
+    std::fs::create_dir_all(&temp).unwrap();
+    let panels = temp.join("panels.bin");
+    let noise: Vec<f32> = (0..48_000u32)
+        .map(|i| (i.wrapping_mul(2_654_435_761) >> 16) as f32 / 65_536.0 * 0.1 - 0.05)
+        .collect();
+    let live = |model: &Model| {
+        let mut stream = model.stream(640, 2).unwrap();
+        stream.feed(&noise).unwrap();
+        format!("{:?} {:?}", stream.text(), stream.tokens())
+    };
+
+    // A missing file changes nothing.
+    assert!(
+        Model::open_with(&path, Some(&panels))
+            .unwrap()
+            .wants_panels()
+    );
+    assert!(model.write_panels(&panels));
+    assert!(!panels.with_extension("part").exists());
+    let packed = Model::open_with(&path, Some(&panels)).unwrap();
+    assert!(!packed.wants_panels());
+    assert_eq!(live(&packed), live(&model));
+    drop(packed);
+
+    // A file of another model, and a file that is cut off.
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .open(&panels)
+        .unwrap();
+    std::os::unix::fs::FileExt::write_all_at(&file, &[0xff], 24).unwrap();
+    assert!(
+        Model::open_with(&path, Some(&panels))
+            .unwrap()
+            .wants_panels()
+    );
+    assert!(model.write_panels(&panels));
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .open(&panels)
+        .unwrap();
+    file.set_len(4096).unwrap();
+    assert!(
+        Model::open_with(&path, Some(&panels))
+            .unwrap()
+            .wants_panels()
+    );
+    std::fs::remove_dir_all(&temp).unwrap();
+}

@@ -62,7 +62,7 @@ static int cmp_d(const void *a, const void *b) {
 
 /* Feeds the samples in packets of stream_ms, then a final flush; the text is the sum of the increments. */
 static int run_stream(tstt_model *m, const float *a, int n) {
-    tstt_stream *s = tstt_stream_new(m, stream_ms, tstt_get_threads(m));
+    tstt_stream *s = tstt_stream_new(m, NULL, stream_ms, tstt_get_threads(m));
     if (!s) { fprintf(stderr, "tstt: --stream needs a GigaAM model and 160, 320 or 640 ms\n"); return -1; }
     const int step = 16 * stream_ms;
     size_t len = 0;

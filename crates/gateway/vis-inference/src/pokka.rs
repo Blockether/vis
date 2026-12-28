@@ -6,16 +6,25 @@ use crate::{
     speech::{Worker, wav_with},
 };
 use pokka_core::{
-    GenParams, PokkaFrontend, PokkaModel, SilenceStopMonitor, apply_edge_fade,
-    default_chunk_max_steps, short_chunk_silence_samples, trim_chunk_silence,
+    PokkaFrontend, SilenceStopMonitor, apply_edge_fade, default_chunk_max_steps,
+    safetensors::SafeTensors, short_chunk_silence_samples, trim_chunk_silence,
 };
-use std::{fmt, fs, path::Path};
+use std::{
+    collections::HashMap,
+    fmt, fs,
+    path::{Path, PathBuf},
+};
 use vis_contract::voice::SpeechVoice;
 use vis_gateway_core::ports::{Audio, SpeechWork};
+use vis_inference_c::{
+    Model,
+    speaker::{SPEECH_RATE, Speaker, VOICE_WIDTH},
+};
 
 pub(crate) const ENGINE: &str = "pokka-local";
 pub(crate) const ASSET: &str = "pokka-q8";
-pub(crate) const RATE: u32 = 24_000;
+pub(crate) const RATE: u32 = SPEECH_RATE;
+const MODEL: &str = "pokka.q8.tstt";
 /// The model reads slowly. This tempo sounds like a person who talks.
 const TEMPO: f64 = 1.1;
 /// The model learned single sentences up to this length.
@@ -32,8 +41,11 @@ const SWITCH_LETTERS: usize = 20;
 
 /// The open model.
 pub(crate) struct Pokka {
-    model: PokkaModel,
+    speaker: Speaker,
     frontend: PokkaFrontend,
+    dir: PathBuf,
+    /// The voices that spoke since the model opened.
+    voices: HashMap<String, Vec<f32>>,
 }
 
 impl fmt::Debug for Pokka {
@@ -44,38 +56,48 @@ impl fmt::Debug for Pokka {
 
 impl Pokka {
     fn open(dir: &Path) -> Result<Self, String> {
-        let failed = |_| "Cannot open the Pokka model".to_owned();
+        const FAILED: &str = "Cannot open the Pokka model";
+        let model = Model::open(&dir.join(MODEL)).map_err(|_| FAILED)?;
         Ok(Self {
-            model: PokkaModel::from_dir(dir, false).map_err(failed)?,
-            frontend: PokkaFrontend::from_bundle_dir(dir).map_err(failed)?,
+            speaker: Speaker::new(&model, crate::asr::threads::full()).map_err(|_| FAILED)?,
+            frontend: PokkaFrontend::from_bundle_dir(dir).map_err(|_| FAILED)?,
+            dir: dir.to_owned(),
+            voices: HashMap::new(),
         })
+    }
+
+    fn load_voice(&self, id: &str) -> Result<Vec<f32>, String> {
+        let failed = || format!("Cannot read the Pokka voice {id:?}");
+        let path = self.dir.join(format!("voices/presets/{id}.safetensors"));
+        let bytes = fs::read(path).map_err(|_| failed())?;
+        let (shape, latents) = SafeTensors::parse(&bytes)
+            .and_then(|file| file.load_f32("voice_latents"))
+            .map_err(|_| failed())?;
+        match shape.as_slice() {
+            [frames, VOICE_WIDTH] if *frames > 0 => Ok(latents),
+            _ => Err(failed()),
+        }
     }
 
     /// Speak one sentence. `cancelled` ends it early.
     fn say(
-        &self,
+        &mut self,
         voice: &str,
         language: &str,
         text: &str,
         seed: u32,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Vec<f32>, String> {
-        let (frames, latents) = self
-            .model
-            .resolve_voice(voice, None)
-            .map_err(|_| format!("No Pokka voice named {voice:?}"))?;
+        if !self.voices.contains_key(voice) {
+            let latents = self.load_voice(voice)?;
+            self.voices.insert(voice.to_owned(), latents);
+        }
         let tokens = self.frontend.encode(language, text, None);
         let expected = expected_samples(language, &self.frontend.normalize(language, text, None));
         // Some takes stop after a word or go on with invented sounds. Another seed repairs them.
         let mut best: Option<(usize, Vec<f32>)> = None;
         for take in 0..TAKES {
-            let pcm = self.take(
-                &tokens,
-                (frames, latents),
-                text,
-                seed.wrapping_add(take),
-                cancelled,
-            );
+            let pcm = self.take(&tokens, voice, text, seed.wrapping_add(take), cancelled)?;
             if cancelled() {
                 return Ok(Vec::new());
             }
@@ -94,31 +116,29 @@ impl Pokka {
     }
 
     fn take(
-        &self,
+        &mut self,
         tokens: &[u32],
-        (frames, latents): (usize, &[f32]),
+        voice: &str,
         text: &str,
         seed: u32,
         cancelled: &dyn Fn() -> bool,
-    ) -> Vec<f32> {
-        let params = GenParams {
-            max_steps: default_chunk_max_steps(tokens.len()),
-            seed: u64::from(seed),
-            ..GenParams::default()
-        };
+    ) -> Result<Vec<f32>, String> {
+        let latents = self.voices.get(voice).ok_or("The speech worker failed")?;
+        let steps = default_chunk_max_steps(tokens.len());
         // A short sentence can miss its end and go on with invented words.
         let mut end = short_chunk_silence_samples(text, tokens.len()).map(SilenceStopMonitor::new);
         let mut pcm = Vec::new();
-        self.model
-            .stream_until(tokens, latents, frames, &params, None, |part| {
+        self.speaker
+            .say(tokens, latents, u64::from(seed), steps, |part| {
                 if let Some(keep) = end.as_mut().and_then(|end| end.check(part)) {
                     pcm.extend_from_slice(&part[..keep]);
                     return false;
                 }
                 pcm.extend_from_slice(part);
                 !cancelled()
-            });
-        crate::tempo::shorter_pauses(&trim_chunk_silence(&pcm))
+            })
+            .map_err(|_| "Pokka cannot speak this text")?;
+        Ok(crate::tempo::shorter_pauses(&trim_chunk_silence(&pcm)))
     }
 }
 
@@ -156,9 +176,11 @@ fn runs(text: &str, base: &str, speaks: &dyn Fn(&str) -> bool) -> Vec<Run> {
             .filter(|code| speaks(code))
             .unwrap_or_else(|| base.to_owned());
         match runs.last_mut() {
-            // A line break stays a break: the model reads each line on its own.
+            // The model reads each line on its own, and a short greeting alone fails often.
+            // Only a line without an end mark, such as a heading, stays a line.
             Some(run) if run.language == language => {
-                run.text.push('\n');
+                let is_ended = run.text.ends_with(['.', '!', '?', '…']);
+                run.text.push(if is_ended { ' ' } else { '\n' });
                 run.text.push_str(sentence);
             }
             _ => runs.push(Run {
@@ -340,7 +362,7 @@ impl Worker {
 
     pub(crate) fn with_pokka<T>(
         &self,
-        run: impl FnOnce(&Pokka) -> Result<T, String>,
+        run: impl FnOnce(&mut Pokka) -> Result<T, String>,
     ) -> Result<T, String> {
         if !self.pokka_ready() {
             return Err("The Pokka model is not installed".into());
@@ -424,6 +446,13 @@ mod tests {
         ] {
             assert_eq!(languages(text, "pl"), ["pl"], "{text}");
         }
+    }
+
+    #[test]
+    fn a_greeting_stays_in_the_line_of_the_next_sentence() {
+        let text = |text: &str| runs(text, "pl", &|code| code == "pl").remove(0).text;
+        assert_eq!(text("Cześć! Testy przeszły."), "Cześć! Testy przeszły.");
+        assert_eq!(text("Wyniki\nTesty przeszły."), "Wyniki\nTesty przeszły.");
     }
 
     #[test]

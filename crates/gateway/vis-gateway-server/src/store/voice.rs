@@ -2,6 +2,7 @@
 
 use super::{BTreeMap, NativeStore, StoreFuture, db, json};
 use vis_contract::voice::VoiceReceipt;
+use vis_inference::LanguageCount;
 
 const EXTENSION: &str = "com.blockether.vis.internal.gateway.voice";
 const LANGUAGES: &str = "dictation_languages";
@@ -21,17 +22,14 @@ fn language_counts(store: &dyn db::Store) -> db::Result<BTreeMap<String, u64>> {
         .map_err(|_| db::Error::Invalid("Invalid dictation language counts"))
 }
 
-// A tie leaves the choice to the session title or automatic detection.
-pub(super) fn preferred_language(store: &dyn db::Store) -> db::Result<Option<String>> {
-    let counts = language_counts(store)?;
-    let Some(max) = counts.values().max() else {
-        return Ok(None);
-    };
-    let mut leaders = counts.iter().filter(|(_, n)| *n == max);
-    let first = leaders.next();
-    Ok(first
-        .filter(|_| leaders.next().is_none())
-        .map(|(code, _)| code.clone()))
+/// The languages that people spoke in all sessions, the most used one first.
+pub(super) fn spoken_languages(store: &dyn db::Store) -> db::Result<Vec<LanguageCount>> {
+    let mut languages: Vec<_> = language_counts(store)?
+        .into_iter()
+        .map(|(code, count)| LanguageCount { code, count })
+        .collect();
+    languages.sort_by_key(|language| std::cmp::Reverse(language.count));
+    Ok(languages)
 }
 
 // The single store worker serializes the whole read-modify-write.

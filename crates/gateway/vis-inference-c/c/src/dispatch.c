@@ -366,7 +366,8 @@ static void gemm_run(tstt_ctx *c, gjob_t *j, int n) {
 
 /* ------------------------------------------------------------------ packed int8 product
  * The rows of X are quantized and packed first. Then each task packs up to 64 rows of W, multiplies them with all rows
- * of X while they are in cache, and scales the sums. The model file stays as it is and no packed weights are kept. */
+ * of X while they are in cache, and scales the sums. The model file stays as it is. A second file can hold the packed
+ * weights (tstt_panels_write), then nothing is packed here. */
 #define PANEL_COLS 64        /* columns packed at a time */
 #define PANEL_ROWS 32        /* rows of X per call of the product, rounded up to whole panels */
 #define PANEL_BLOCK 512      /* rows of sums that wait before they are scaled */
@@ -406,9 +407,11 @@ static void panel_task(void *a, int t, int th) {
             const int rows = j->M - m0 < j->block ? j->M - m0 : j->block;
             for (int b = 0; b < cols; b += PANEL_COLS) { /* packing W again for each block costs little */
                 const int npan = (cols - b < PANEL_COLS ? cols - b : PANEL_COLS) / 16;
-                p->pack_w(j->W->q + (size_t)(n + b) * K, npan, K, w);
+                const void *panels = w;
+                if (j->W->p) panels = j->W->p + (size_t)(n + b) * K;
+                else p->pack_w(j->W->q + (size_t)(n + b) * K, npan, K, w);
                 for (int m = 0; m < rows; m += j->step)
-                    p->product(j->x + (size_t)((m0 + m) / p->mr) * j->xb, rows - m < j->step ? rows - m : j->step, w, npan, K,
+                    p->product(j->x + (size_t)((m0 + m) / p->mr) * j->xb, rows - m < j->step ? rows - m : j->step, panels, npan, K,
                                sums + (size_t)m * p->wait + b, p->wait);
             }
             for (int m = 0; m < rows; m++) {
@@ -420,13 +423,17 @@ static void panel_task(void *a, int t, int th) {
         }
     }
 }
+int tstt_panels_fit(const mat_t *W) {
+    return tstt_gemm_q8(W) && W->G == W->K && W->N % 16 == 0 && W->K % 16 == 0 && W->K <= TSTT_PANEL_MAX_K;
+}
 static int panel_gemm(tstt_ctx *c, const mat_t *W, const float *bias, const float *X, int M, float *Y, float *acc,
                       void (*post)(float *, size_t)) {
     const tstt_panels *p = c->p;
     const int N = W->N, K = W->K, size = tstt_pool_size(c->pool);
     const int64_t macs = (int64_t)M * N * K;
-    if (!p || !tstt_gemm_q8(W) || W->G != K || N % 16 || K % 16 || K > TSTT_PANEL_MAX_K || M < p->min_rows || macs < PANEL_MIN_MACS)
-        return 1;
+    if (!p || !tstt_panels_fit(W)) return 1;
+    /* Weights that are packed already pay off for every size. */
+    if (!W->p && (M < p->min_rows || macs < PANEL_MIN_MACS)) return 1;
     const int panels = (M + p->mr - 1) / p->mr;
     pjob_t j = {c, p, W, bias, X, Y, acc, NULL, post, NULL, NULL, p->x_bytes(K), 0, 0, M, (PANEL_ROWS + p->mr - 1) / p->mr * p->mr, 0, N};
     j.block = PANEL_BLOCK / j.step * j.step;

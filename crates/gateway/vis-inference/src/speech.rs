@@ -10,7 +10,7 @@ use vis_contract::{
     gateway::LoadedModels,
     voice::{SpeechJobSpeechSpans, SpeechSegment, SpeechVoice},
 };
-use vis_gateway_core::ports::{Audio, SpeechWork};
+use vis_gateway_core::ports::{Audio, SpeechSession, SpeechWork};
 
 /// The words of a recording, as a job answers them.
 #[derive(Debug, Default, serde::Serialize)]
@@ -46,11 +46,16 @@ impl From<AsrResult> for Transcribed {
     }
 }
 
-/// The bytes of the regular files directly in `dir`: the model files.
+/// The bytes of the regular files directly in `dir`: the model files. The packed weights stand for weights of the model
+/// in memory and do not count again.
 pub(crate) fn model_bytes(dir: &Path) -> u64 {
     fs::read_dir(dir).map_or(0, |entries| {
         entries
             .filter_map(Result::ok)
+            .filter(|entry| {
+                let name = entry.file_name();
+                Path::new(&name).file_stem() != Path::new(crate::asr::PANELS).file_stem()
+            })
             .filter_map(|entry| entry.metadata().ok())
             .filter(fs::Metadata::is_file)
             .map(|meta| meta.len())
@@ -91,7 +96,7 @@ impl Worker {
         engine: &str,
         wav: &[u8],
         preserve_audio: bool,
-        session: Option<&vis_gateway_core::ports::DictationSession>,
+        session: Option<&SpeechSession>,
         mut progress: impl FnMut(u32),
     ) -> Result<AsrResult, String> {
         let pcm = recording_samples(wav)?;
@@ -101,29 +106,20 @@ impl Worker {
         if pcm.len() < crate::asr::SECOND {
             return Err("Audio is too short to transcribe (minimum 1 second)".into());
         }
-        let row = self.transcribe_pcm(&pcm, preserve_audio, session, &mut progress)?;
-        if let Some(session) = session {
-            self.asr.languages.observe(session, &row.text);
-        }
-        Ok(row)
-    }
-
-    pub(crate) fn transcribe_pcm(
-        &self,
-        pcm: &[f32],
-        preserve_audio: bool,
-        session: Option<&vis_gateway_core::ports::DictationSession>,
-        progress: &mut impl FnMut(u32),
-    ) -> Result<AsrResult, String> {
-        let hint = session.and_then(|s| self.asr.languages.hint(s));
-        self.asr.transcribe_with(
-            crate::asr::Recording::pcm(pcm),
+        let languages = &self.asr.languages;
+        let expected = session.and_then(|session| languages.expected(session));
+        let reading = self.asr.transcribe_with(
+            crate::asr::Recording::pcm(&pcm),
             preserve_audio,
             crate::TranscriptMode::Clean,
             &self.lexicon,
-            hint.as_deref().map(crate::asr::Language::Hint),
-            progress,
-        )
+            expected.as_ref().map(crate::asr::Language::Expected),
+            &mut progress,
+        )?;
+        if let Some(session) = session {
+            languages.learn(session, &reading);
+        }
+        Ok(reading)
     }
 
     pub(crate) fn limits(&self) -> Limits {
@@ -212,6 +208,7 @@ impl Worker {
     /// Load what a live session uses. A provider engine replaces its local model.
     pub(crate) fn prepare_live(&self, local_asr: bool, local_tts: bool) -> Result<(), String> {
         if local_asr {
+            self.asr.refresh();
             self.asr.prepare()?;
         }
         self.asr.speech_detector()?;

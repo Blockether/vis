@@ -40,6 +40,10 @@ typedef struct tstt_state tstt_state;
  * Returns NULL on any error (a message goes to stderr). */
 tstt_model *tstt_load(const char *path);
 tstt_model *tstt_load_ex(const char *path, int flags);
+/* Reads the parts of the model file that are not in memory and returns the bytes it read: at most the size of the file,
+ * 0 when all is there, on an error, and on systems without mincore. Other threads may use the model meanwhile, but
+ * tstt_free must wait. The caller must not call it when the system is short of memory. */
+size_t tstt_prefetch(const tstt_model *m);
 /* Use a model image already in memory (e.g. flash on a microcontroller, or a WASM heap buffer).
  * The buffer must stay alive and be 64-byte aligned (checked). */
 tstt_model *tstt_load_from_memory(const void *buf, size_t size);
@@ -68,7 +72,7 @@ typedef struct {
     void (*emit)(void *context, int token_id, size_t start, size_t end, uint64_t time_ms, float confidence);
 } tstt_output;
 
-/* One window. Mixed-script AUTO can yield a separate Latin-biased reading. */
+/* One window. A reading with Cyrillic letters also yields a second one that prefers Latin letters. */
 int tstt_transcribe_auto(tstt_model *m, const float *audio, int n_samples, tstt_output primary, tstt_output latin);
 
 /* Live transcription (GigaAM models). Feed 16 kHz mono samples as they arrive. chunk_ms (160, 320 or 640) sets the
@@ -76,7 +80,9 @@ int tstt_transcribe_auto(tstt_model *m, const float *audio, int n_samples, tstt_
  * length, or -1 on error. final = 1 transcribes the rest; the stream then takes no more samples. Language and
  * mode come from the model's default state (tstt_set_language, tstt_set_mode). NULL for other models. */
 typedef struct tstt_stream tstt_stream;
-tstt_stream *tstt_stream_new(const tstt_model *m, int chunk_ms, int threads);
+/* lang NULL copies the language and the mode of the model. With a code (or "auto") the call reads nothing that a
+ * setter or a reading changes, so it may run beside both. */
+tstt_stream *tstt_stream_new(const tstt_model *m, const char *lang, int chunk_ms, int threads);
 int tstt_stream_feed(tstt_stream *s, const float *pcm, int n_samples, int final, char *out, size_t out_cap);
 /* Byte ranges refer to this feed's output. Frame times refer to the start of the stream. */
 int tstt_stream_decode(tstt_stream *s, const float *pcm, int n_samples, int final, tstt_output output);
@@ -84,6 +90,14 @@ int tstt_stream_decode(tstt_stream *s, const float *pcm, int n_samples, int fina
  * Both need the same model and chunk size. Returns 0, or -1 on error. */
 int tstt_stream_copy(tstt_stream *dst, const tstt_stream *src);
 void tstt_stream_free(tstt_stream *s);
+
+/* A second file with the int8 weights as the matrix unit of this CPU reads them (GigaAM). It saves the packing in each
+ * product and holds the size of the model on disk, but not in memory. State: 0 = no gain here, 1 = could use one,
+ * 2 = in use. tstt_panels_use comes before the first reading and returns -1 when the file does not fit the model.
+ * tstt_panels_write fills `part` and renames it to `path`; it runs beside readings. Both return 0 or -1. */
+int tstt_panels_state(const tstt_model *m);
+int tstt_panels_use(tstt_model *m, const char *path);
+int tstt_panels_write(const tstt_model *m, const char *part, const char *path);
 
 /* Long-audio chunked transcription: splits audio at low-energy pauses into windows of up to max_chunk_s seconds
  * (default 20.0f if <= 0), transcribes windows concurrently across the model's thread pool on one shared immutable
@@ -106,6 +120,18 @@ int tstt_state_set_threads(tstt_state *st, int n);
 int tstt_state_get_threads(const tstt_state *st);
 void tstt_state_bytes(const tstt_state *st, size_t *arena, size_t *pos_cache, int *pos_cache_frames);
 int tstt_transcribe_state(const tstt_model *m, tstt_state *st, const float *audio, int n_samples, char *out, size_t out_cap);
+
+/* Text to speech (Pokka models, built with TSTT_POKKA). One voice says one text at a time and keeps its buffers and
+ * threads for the next text. The model must stay alive. tstt_voice_begin takes token ids and the latents of a speaker
+ * (frames x 32); it returns 0, or -1 for bad input or no memory. tstt_voice_next writes the next piece of 24 kHz mono
+ * audio, at most TSTT_VOICE_PCM samples, and returns its length: 0 at the end, -1 on error. */
+typedef struct tstt_voice tstt_voice;
+#define TSTT_VOICE_PCM (58 * 240)
+tstt_voice *tstt_voice_new(const tstt_model *m, int threads);
+int tstt_voice_begin(tstt_voice *v, const uint32_t *tokens, int n_tokens, const float *latents, int frames, uint64_t seed,
+                     int max_steps);
+int tstt_voice_next(tstt_voice *v, float *pcm);
+void tstt_voice_free(tstt_voice *v);
 
 /* Threads (default 1). n > 1 starts a pool of n-1 worker threads owned by the model; GEMMs are split along output
  * columns, attention along (head, query block), elementwise work along rows. Transcripts are bit-identical for any

@@ -640,8 +640,8 @@ static size_t giga_decode(const giga_model_t *g, tstt_state *st, const giga_head
         /* Only a Cyrillic winner can lose after a uniform penalty. */
         if (pass == GIGA_LATIN && best != V && giga_cyrillic(hp->vocab[best])) {
             float score = lo[best] - 2.f;
-            for (int i = 0; i <= V; i++) {
-                if (lo[i] > score && (i == V || !giga_cyrillic(hp->vocab[i]))) {
+            for (int i = 0; i < V; i++) {
+                if (lo[i] > score && !giga_cyrillic(hp->vocab[i])) {
                     best = i;
                     score = lo[i];
                 }
@@ -682,7 +682,6 @@ static int giga_transcribe_state(const tstt_model *m, tstt_state *st, const floa
     st->err = 0;
     const int Tm = pl.Tm, T2 = pl.T2, T3 = pl.T3, Tp = pl.Tp;
     tstt_pool *pool = st->ctx.pool;
-    const int slot = st->giga_lang;
     const float *cond = giga_condition(g, st);
     if (!cond) return -1;
 
@@ -760,8 +759,7 @@ static int giga_transcribe_state(const tstt_model *m, tstt_state *st, const floa
     giga_dec_start(g, st, hp, misc);
     const size_t n = giga_decode(g, st, hp, B[GB_EP], T3, misc, primary, 0, 0, GIGA_FINAL, 0, NULL, NULL);
     /* Only the predictor needs to restart. Keep the primary text and projected encoder rows. */
-    if (latin.text && !slot && !st->giga_raw && !st->err && n && n < primary.cap && giga_cyrillic(primary.text) &&
-        strpbrk(primary.text, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")) {
+    if (latin.text && !st->giga_raw && !st->err && n && n < primary.cap && giga_cyrillic(primary.text)) {
         giga_dec_start(g, st, hp, misc);
         size_t len = giga_decode(g, st, hp, B[GB_EP], T3, misc, latin, 0, 0, GIGA_LATIN, 0, NULL, NULL);
         if (len + 1 >= latin.cap) latin.text[0] = 0;
@@ -809,7 +807,7 @@ void tstt_stream_free(tstt_stream *s) {
     free(s);
 }
 
-tstt_stream *tstt_stream_new(const tstt_model *m, int chunk_ms, int threads) {
+tstt_stream *tstt_stream_new(const tstt_model *m, const char *lang, int chunk_ms, int threads) {
     if (!m || !m->giga || (chunk_ms != 160 && chunk_ms != 320 && chunk_ms != 640)) return NULL;
     const giga_model_t *g = m->giga;
     tstt_stream *s = (tstt_stream *)calloc(1, sizeof *s);
@@ -819,8 +817,13 @@ tstt_stream *tstt_stream_new(const tstt_model *m, int chunk_ms, int threads) {
     s->size = 4 * s->chunk;
     if (!(s->st = tstt_state_new(m))) { free(s); return NULL; }
     tstt_state_set_threads(s->st, threads < 1 ? 1 : threads);
-    s->st->giga_lang = m->def->giga_lang;
-    s->st->giga_raw = m->def->giga_raw;
+    if (!lang) {
+        s->st->giga_lang = m->def->giga_lang;
+        s->st->giga_raw = m->def->giga_raw;
+    } else if (tstt_state_set_language(s->st, lang) < 0) {
+        tstt_stream_free(s);
+        return NULL;
+    }
     const size_t size = (size_t)s->size, T2 = size / 2, T = size / 4, NK = GIGA_LEFT + T;
     const size_t nt = (size_t)tstt_state_get_threads(s->st);
     size_t dmax = 0, hmax = 2048, vmax = (size_t)(g->head[0].V > g->head[1].V ? g->head[0].V : g->head[1].V);
@@ -1097,6 +1100,141 @@ int tstt_stream_decode(tstt_stream *s, const float *pcm, int n, int final, tstt_
     return len;
 }
 #endif /* TSTT_GIGAAM */
+
+/* ------------------------------------------------------------------ packed weights in a file
+ * The matrix unit of Apple chips needs the int8 weights in panels, and packing them takes over half of the time of a
+ * live chunk. The panels have the size of the weights, so a copy in memory would double the model. A second file holds
+ * them at the offsets of the model file. It is mapped like the model: its pages are clean, and the pages of the model
+ * that it stands for are not read. */
+#define GIGA_MATS (9 * GIGA_MAX_LAYERS + 6)
+typedef struct { char magic[8], kind[8]; uint64_t size, id; } giga_panels_t;
+
+/* The matrices to keep packed. 0 when this CPU gains nothing: the panels of the others are larger or cheap to pack. */
+static int giga_mats(const tstt_model *m, mat_t **out) {
+    giga_model_t *g = m->giga;
+    if (!g || !m->mapped || !m->p || strcmp(m->p->name, "sme2") != 0) return 0;
+    int n = 0;
+    for (int s = 0; s < 3; s++) { out[n++] = &g->s[s].proj; out[n++] = &g->s[s].projT; }
+    for (int i = 0; i < g->nl; i++) {
+        giga_layer_t *l = &g->l[i];
+        lin_t *w[9] = {&l->f1i, &l->f1o, &l->f2i, &l->f2o, &l->qk, &l->vg, &l->ao, &l->ci, &l->co};
+        for (int j = 0; j < 9; j++) out[n++] = &w[j]->w;
+    }
+    int kept = 0;
+    for (int i = 0; i < n; i++) {
+        const uintptr_t q = (uintptr_t)out[i]->q, base = (uintptr_t)m->base;
+        if (tstt_panels_fit(out[i]) && q >= base + sizeof(giga_panels_t) && q < base + m->size && m->p->w_bytes(out[i]->K) == 16 * (size_t)out[i]->K)
+            out[kept++] = out[i];
+    }
+    return kept;
+}
+
+/* Names the model by its tensors and by the scales of the packed ones, which change with the weights. */
+static giga_panels_t giga_panels_head(const tstt_model *m, mat_t *const *w, int n) {
+    giga_panels_t h = {.magic = "TSTTPAN1", .size = m->size, .id = 14695981039346656037ull};
+    memcpy(h.kind, m->p->name, strlen(m->p->name) + 1);
+#define MIX(ptr, bytes) for (size_t b_ = 0; b_ < (bytes); b_++) h.id = (h.id ^ ((const uint8_t *)(ptr))[b_]) * 1099511628211ull
+    MIX(m->dir, sizeof(tdir_t) * (size_t)m->n_tensors);
+    for (int i = 0; i < n; i++) {
+        const uint64_t at = (uint64_t)((const uint8_t *)w[i]->q - m->base);
+        MIX(&at, sizeof at);
+        MIX(w[i]->s, sizeof(float) * (size_t)w[i]->N);
+    }
+#undef MIX
+    return h;
+}
+
+static int panels_hold(const tstt_model *m, uint64_t offset) {
+    mat_t *w[GIGA_MATS];
+    for (int i = giga_mats(m, w); i-- > 0;)
+        if ((const uint8_t *)w[i]->q == m->base + offset) return 1;
+    return 0;
+}
+
+int tstt_panels_state(const tstt_model *m) {
+    mat_t *w[GIGA_MATS];
+    if (!m || !giga_mats(m, w)) return 0;
+    return m->panels ? 2 : 1;
+}
+
+int tstt_panels_use(tstt_model *m, const char *path) {
+#ifdef TSTT_HAVE_MMAP
+    mat_t *w[GIGA_MATS];
+    const int n = m ? giga_mats(m, w) : 0;
+    if (!n || m->panels) return -1;
+    const int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return -1;
+    struct stat st;
+    giga_panels_t got, want = giga_panels_head(m, w, n);
+    if (fstat(fd, &st) != 0 || (uint64_t)st.st_size != m->size || pread(fd, &got, sizeof got, 0) != (ssize_t)sizeof got ||
+        memcmp(&got, &want, sizeof got) != 0) {
+        close(fd);
+        return -1;
+    }
+    void *p = mmap(NULL, m->size, PROT_READ, MAP_PRIVATE, fd, 0);
+    if (p == MAP_FAILED) { close(fd); return -1; }
+    m->panels = (const uint8_t *)p;
+    m->panels_fd = fd;
+    for (int i = 0; i < n; i++) w[i]->p = (const int8_t *)m->panels + ((const uint8_t *)w[i]->q - m->base);
+    return 0;
+#else
+    (void)m; (void)path;
+    return -1;
+#endif
+}
+
+#ifdef TSTT_HAVE_MMAP
+static int giga_pwrite(int fd, const void *data, size_t n, uint64_t at) {
+    for (const uint8_t *p = (const uint8_t *)data; n;) {
+        const ssize_t r = pwrite(fd, p, n, (off_t)at);
+        if (r <= 0) return -1;
+        p += r; n -= (size_t)r; at += (uint64_t)r;
+    }
+    return 0;
+}
+static int giga_panels_fill(const tstt_model *m, mat_t *const *w, int n, int fd) {
+    enum { ROWS = 256 };
+    int8_t *buf = (int8_t *)malloc((size_t)ROWS * TSTT_PANEL_MAX_K);
+    if (!buf) return -1;
+    int bad = ftruncate(fd, 0) != 0 || ftruncate(fd, (off_t)m->size) != 0;
+    for (int i = 0; i < n && !bad; i++)
+        for (int r = 0; r < w[i]->N && !bad; r += ROWS) {
+            const int rows = w[i]->N - r < ROWS ? w[i]->N - r : ROWS;
+            const int8_t *q = w[i]->q + (size_t)r * w[i]->K;
+            m->p->pack_w(q, rows / 16, w[i]->K, buf);
+            bad = giga_pwrite(fd, buf, (size_t)rows * w[i]->K, (uint64_t)((const uint8_t *)q - m->base));
+        }
+    free(buf);
+    /* The head goes last: a file without it is never used. */
+    const giga_panels_t h = giga_panels_head(m, w, n);
+    return bad || fsync(fd) != 0 || giga_pwrite(fd, &h, sizeof h, 0) || fsync(fd) != 0 ? -1 : 0;
+}
+#endif
+
+int tstt_panels_write(const tstt_model *m, const char *part, const char *path) {
+#ifdef TSTT_HAVE_MMAP
+    mat_t *w[GIGA_MATS];
+    const int n = m ? giga_mats(m, w) : 0;
+    if (!n) return -1;
+    const int fd = open(part, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    if (fd < 0) return -1;
+    /* One writer at a time. Another one may have renamed this file before the lock came. */
+    struct stat held, named;
+    if (flock(fd, LOCK_EX | LOCK_NB) != 0 || fstat(fd, &held) != 0 || stat(part, &named) != 0 || held.st_ino != named.st_ino) {
+        close(fd);
+        return -1;
+    }
+    struct statvfs disk;
+    const int room = fstatvfs(fd, &disk) == 0 && (uint64_t)disk.f_bavail * disk.f_frsize / 4 > m->size;
+    const int ok = room && giga_panels_fill(m, w, n, fd) == 0 && rename(part, path) == 0;
+    if (!ok) unlink(part);
+    close(fd);
+    return ok ? 0 : -1;
+#else
+    (void)m; (void)part; (void)path;
+    return -1;
+#endif
+}
 
 /* Copy the live state so a reading of an unfinished chunk can be thrown away. Same model and chunk size. */
 int tstt_stream_copy(tstt_stream *d, const tstt_stream *s) {

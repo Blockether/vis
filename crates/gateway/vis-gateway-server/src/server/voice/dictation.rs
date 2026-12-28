@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use std::{collections::VecDeque, io, sync::Arc, time::Duration};
 use tokio::io::{AsyncRead, AsyncWrite};
 use vis_contract::voice::SpeechJobSpeechSpans;
-use vis_gateway_core::ports::{DictationSession, Inference};
+use vis_gateway_core::ports::{Inference, SpeechSession};
 use vis_inference::NativeInference;
 
 const LIMIT: usize = 30 * 16000;
@@ -36,6 +36,9 @@ type Final<'a> = vis_codec::future::BoxFuture<'a, io::Result<Value>>;
 /// With this many finals the gateway reads no more audio until one is done.
 const MAX_FINALS: usize = 2;
 
+/// 2 s of the phrase before. More context costs time and gives hardly better words.
+const LEAD: usize = 2 * 16000;
+
 /// The end of a phrase: the client heard the speaker stop here.
 #[derive(Deserialize)]
 struct Cut {
@@ -48,6 +51,8 @@ struct Cut {
 struct Phrase {
     /// The cuts before this phrase. The client drops text from before its last cut.
     index: usize,
+    /// The end of the phrase before this one, as context for its final.
+    lead: Vec<i16>,
     pcm: Vec<i16>,
     read: usize,
     shown: String,
@@ -79,8 +84,8 @@ impl Phrase {
         Some(row)
     }
 
-    /// Takes the audio of a final. The rest starts the next phrase.
-    fn cut(&mut self, request: &[u8]) -> io::Result<Vec<i16>> {
+    /// Takes the audio of a final and its lead. The rest starts the next phrase.
+    fn cut(&mut self, request: &[u8]) -> io::Result<(Vec<i16>, Vec<i16>)> {
         let Cut {
             sample_offset: end,
             is_final,
@@ -91,7 +96,10 @@ impl Phrase {
         self.index = self.index.saturating_add(1);
         self.read = 0;
         self.shown.clear();
-        Ok(self.pcm.drain(..end).collect())
+        let pcm: Vec<i16> = self.pcm.drain(..end).collect();
+        let tail = pcm.get(end.saturating_sub(LEAD)..).unwrap_or_default();
+        let lead = std::mem::replace(&mut self.lead, tail.to_vec());
+        Ok((lead, pcm))
     }
 }
 
@@ -101,16 +109,16 @@ fn phrase_id(lease: &str, index: usize) -> String {
 }
 
 async fn finish(
-    pcm: Vec<i16>,
+    (lead, pcm): (Vec<i16>, Vec<i16>),
     port: &NativeInference,
     (lease, index): (&str, usize),
-    session: DictationSession,
+    session: SpeechSession,
     has_rest: bool,
 ) -> io::Result<Value> {
     let end = pcm.len();
     let next = has_rest.then(|| phrase_id(lease, index.saturating_add(1)));
     let row = port
-        .finish_dictation(phrase_id(lease, index), pcm, session, next)
+        .finish_dictation(phrase_id(lease, index), (lead, pcm), session, next)
         .await
         .map_err(|_| io::ErrorKind::Other)?;
     let speech = row.speech_spans.is_some_and(|spans| has_speech(&spans));
@@ -124,10 +132,9 @@ pub(super) async fn run(
     lease: Arc<Lease>,
     port: Arc<NativeInference>,
 ) {
-    let session = DictationSession {
-        id: lease.sid.clone(),
-        title: lease.dictation_title.clone(),
-    };
+    // The first words must not wait for the disk.
+    port.preload_recognizer();
+    let session = lease.speech_session();
     let mut frames = Frames::default();
     let mut phrase = Phrase::default();
     let mut reading: Option<Reading<'_>> = None;
@@ -234,7 +241,9 @@ pub(super) async fn run(
     }
     drop(finals);
     let id = phrase_id(&lease.id, phrase.index);
-    let _ = port.finish_dictation(id, Vec::new(), session, None).await;
+    let _ = port
+        .finish_dictation(id, Default::default(), session, None)
+        .await;
 }
 
 #[test]
@@ -253,10 +262,12 @@ fn one_reading_covers_all_waiting_audio_and_a_cut_keeps_the_rest() {
             .cut(br#"{"sample_offset":99999,"final":true}"#)
             .is_err()
     );
-    let cut = phrase
+    let (lead, cut) = phrase
         .cut(br#"{"sample_offset":1000,"final":true}"#)
         .unwrap();
-    assert_eq!((cut.len(), phrase.index), (1000, 1));
+    assert_eq!((lead.len(), cut.len(), phrase.index), (0, 1000, 1));
+    // The next final gets the end of this phrase as context.
+    assert_eq!(phrase.lead, cut);
     // The next phrase starts with the audio after the cut.
     assert_eq!(phrase.unread().unwrap().0, 0);
 }

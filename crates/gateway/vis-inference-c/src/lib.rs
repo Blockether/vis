@@ -23,6 +23,8 @@
 pub mod d1;
 pub mod d3;
 pub mod decision;
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+pub mod speaker;
 
 use std::alloc::{Layout, alloc, dealloc};
 use std::ffi::{CStr, CString, c_char, c_int, c_long, c_void};
@@ -55,6 +57,11 @@ struct RawStream {
 unsafe extern "C" {
     fn tstt_load(path: *const c_char) -> *mut RawModel;
     fn tstt_free(model: *mut RawModel);
+    fn tstt_prefetch(model: *const RawModel) -> usize;
+    fn tstt_panels_state(model: *const RawModel) -> c_int;
+    fn tstt_panels_use(model: *mut RawModel, path: *const c_char) -> c_int;
+    fn tstt_panels_write(model: *const RawModel, part: *const c_char, path: *const c_char)
+    -> c_int;
     fn tstt_transcribe(
         model: *mut RawModel,
         audio: *const f32,
@@ -89,7 +96,12 @@ unsafe extern "C" {
     fn tstt_set_language(model: *mut RawModel, lang: *const c_char) -> c_int;
     fn tstt_set_mode(model: *mut RawModel, mode: *const c_char) -> c_int;
     fn tstt_info(model: *const RawModel) -> *const c_char;
-    fn tstt_stream_new(model: *const RawModel, chunk_ms: c_int, threads: c_int) -> *mut RawStream;
+    fn tstt_stream_new(
+        model: *const RawModel,
+        language: *const c_char,
+        chunk_ms: c_int,
+        threads: c_int,
+    ) -> *mut RawStream;
     fn tstt_stream_decode(
         stream: *mut RawStream,
         pcm: *const f32,
@@ -150,7 +162,7 @@ struct Shared {
     raw: NonNull<RawModel>,
 }
 
-// SAFETY: `raw` is only read by tstt_stream_new, which copies the default state and reads immutable weights.
+// SAFETY: `raw` is only read by tstt_prefetch, which uses nothing that changes after the load.
 unsafe impl Send for Shared {}
 // SAFETY: see above; mutation of the default state goes through `handle`.
 unsafe impl Sync for Shared {}
@@ -363,15 +375,57 @@ pub fn cores() -> Cores {
 impl Model {
     /// Maps and validates a `.tstt` file.
     pub fn open(path: &Path) -> Result<Self, Error> {
+        Self::open_with(path, None)
+    }
+
+    /// Like [`Model::open`], with the packed weights that [`Model::write_panels`] left in `panels`. A file that is
+    /// missing or belongs to another model or CPU changes nothing.
+    pub fn open_with(path: &Path, panels: Option<&Path>) -> Result<Self, Error> {
         let shown = path.display().to_string();
         let c = CString::new(path.as_os_str().to_string_lossy().as_bytes())
             .map_err(|_| Error::Load(shown.clone()))?;
         // SAFETY: c is a valid NUL-terminated path.
         let raw = NonNull::new(unsafe { tstt_load(c.as_ptr()) }).ok_or(Error::Load(shown))?;
+        if let Some(panels) =
+            panels.and_then(|path| CString::new(path.as_os_str().to_string_lossy().as_bytes()).ok())
+        {
+            // SAFETY: nobody else has the model yet, and the path is a valid NUL-terminated string.
+            unsafe { tstt_panels_use(raw.as_ptr(), panels.as_ptr()) };
+        }
         Ok(Self(Arc::new(Shared {
             handle: Mutex::new(Handle(raw)),
             raw,
         })))
+    }
+
+    /// Reads the parts of the model file that are not in memory and returns how many bytes it read, at most the size
+    /// of the file. Without it, the first reading of speech after a cold start waits for one page fault after another.
+    ///
+    /// It waits for the disk but not for the decoder: run it on a thread of its own with a clone of the model.
+    /// Do not call it when the system is short of memory. It returns 0 when nothing is missing, when the disk fails,
+    /// on Linux when the user neither owns the file nor may write it, and on Windows, where [`Model::open`] reads
+    /// the whole file.
+    pub fn prefetch(&self) -> usize {
+        // SAFETY: the Arc keeps the model alive, and the call uses nothing that changes after the load.
+        unsafe { tstt_prefetch(self.0.raw.as_ptr()) }
+    }
+
+    /// This CPU reads faster with packed weights, and the model has none.
+    pub fn wants_panels(&self) -> bool {
+        // SAFETY: the Arc keeps the model alive, and the call uses nothing that changes after the load.
+        unsafe { tstt_panels_state(self.0.raw.as_ptr()) == 1 }
+    }
+
+    /// Writes the packed weights for the next [`Model::open_with`]. The file has the size of the model. It appears
+    /// under `path` only when it is complete. False without room on the disk, or while another writer runs.
+    pub fn write_panels(&self, path: &Path) -> bool {
+        let name = |path: &Path| CString::new(path.as_os_str().to_string_lossy().as_bytes());
+        let (Ok(part), Ok(path)) = (name(&path.with_extension("part")), name(path)) else {
+            return false;
+        };
+        // SAFETY: the Arc keeps the model alive, the call reads only what stays the same after the load, and both
+        // paths are valid NUL-terminated strings.
+        unsafe { tstt_panels_write(self.0.raw.as_ptr(), part.as_ptr(), path.as_ptr()) == 0 }
     }
 
     fn with<T>(&self, f: impl FnOnce(*mut RawModel) -> T) -> T {
@@ -427,8 +481,8 @@ impl Model {
         })
     }
 
-    /// Decode one window and, for mixed-script GigaAM AUTO, offer a second
-    /// reading of the same encoder rows. An absent or truncated alternative is empty.
+    /// Decodes one window. When the text has Cyrillic letters, the second reading of the same encoder rows prefers
+    /// Latin letters. An absent or truncated alternative is empty.
     pub fn transcribe_auto(&self, samples: &[f32]) -> Result<(Reading, Reading), Error> {
         let n = check(samples)?;
         self.with(|m| {
@@ -479,13 +533,34 @@ impl Model {
 
     /// Starts a live stream that decodes `chunk_ms` (160, 320 or 640) at a time.
     pub fn stream(&self, chunk_ms: u32, threads: usize) -> Result<Stream, Error> {
+        // Hold the lock so no setter changes the default state while the stream copies it.
+        self.with(|_| self.open_stream(None, chunk_ms, threads))
+    }
+
+    /// Like [`Model::stream`], in a language of its own (`None` detects it) and with punctuation. It does not wait for
+    /// a reading.
+    pub fn stream_in(
+        &self,
+        language: Option<&str>,
+        chunk_ms: u32,
+        threads: usize,
+    ) -> Result<Stream, Error> {
+        let code = cstring(language.unwrap_or("auto"), "language")?;
+        self.open_stream(Some(&code), chunk_ms, threads)
+    }
+
+    fn open_stream(
+        &self,
+        language: Option<&CStr>,
+        chunk_ms: u32,
+        threads: usize,
+    ) -> Result<Stream, Error> {
         let chunk = c_int::try_from(chunk_ms).map_err(|_| Error::Option("chunk size"))?;
         let threads = c_int::try_from(threads.clamp(1, 64)).unwrap_or(1);
-        // Hold the lock so no setter changes the default state while the stream copies it.
-        let raw = self.with(|m| {
-            // SAFETY: valid model; the stream keeps a read-only pointer, kept alive by the Arc in Stream.
-            unsafe { tstt_stream_new(m, chunk, threads) }
-        });
+        let code = language.map_or(std::ptr::null(), CStr::as_ptr);
+        // SAFETY: the Arc in Stream keeps the model alive. With a language the call reads only what never changes;
+        // without one the caller holds the lock.
+        let raw = unsafe { tstt_stream_new(self.0.raw.as_ptr(), code, chunk, threads) };
         let raw = NonNull::new(raw).ok_or(Error::Option("streaming or chunk size"))?;
         Ok(Stream {
             raw,
@@ -973,5 +1048,7 @@ impl fmt::Debug for Stream {
 
 #[cfg(test)]
 mod kernel_tests;
+#[cfg(test)]
+mod prefetch_tests;
 #[cfg(test)]
 mod tests;

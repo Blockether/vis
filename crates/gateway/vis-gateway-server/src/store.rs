@@ -856,18 +856,18 @@ fn session(store: &dyn db::Store, id: &str) -> db::Result<Option<SessionFacts>> 
 // Keep learned metadata out of the editable settings and their revision checks.
 const DICTATION_LANGUAGE: &str = "voice.dictation_language";
 
-impl vis_inference::DictationLanguageStore for NativeStore {
-    fn load_language(&self, session: &str) -> Option<String> {
+impl vis_inference::SpokenLanguageStore for NativeStore {
+    fn load_languages(&self, session: &str) -> vis_inference::SpokenLanguages {
         let id = session.to_owned();
         self.call_blocking(move |w| {
             let settings = w.db.session_settings(&id)?;
-            if let Some(code) = settings.get(DICTATION_LANGUAGE).and_then(Value::as_str) {
-                return Ok(Some(code.to_owned()));
-            }
-            voice::preferred_language(&*w.db)
+            let session = settings.get(DICTATION_LANGUAGE).and_then(Value::as_str);
+            Ok(vis_inference::SpokenLanguages {
+                session: session.map(str::to_owned),
+                counts: voice::spoken_languages(&*w.db)?,
+            })
         })
-        .ok()
-        .flatten()
+        .unwrap_or_default()
     }
 
     fn save_language(&self, session: &str, language: &str) {

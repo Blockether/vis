@@ -1,8 +1,10 @@
-//! Detect transcript language and keep a hint per dictation session.
+//! Detect the language of a transcript, and learn the languages that people speak to this Vis.
 
 use fasttext_pure_rs::FastText;
 use std::sync::LazyLock;
-use vis_gateway_core::ports::DictationSession;
+use vis_gateway_core::ports::SpeechSession;
+
+use crate::AsrResult;
 
 static MODEL: LazyLock<Option<FastText>> = LazyLock::new(|| {
     let bytes =
@@ -34,35 +36,114 @@ fn prediction(text: &str) -> Option<(String, f32)> {
     ))
 }
 
-/// Called on a speech worker, outside the decoder lock.
-pub trait DictationLanguageStore: Send + Sync {
-    fn load_language(&self, session: &str) -> Option<String>;
+/// How often this Vis learned a language.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LanguageCount {
+    pub code: String,
+    pub count: u64,
+}
+
+/// What this Vis knows about the languages that people speak to it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SpokenLanguages {
+    /// Learned in this session.
+    pub session: Option<String>,
+    /// Learned in all sessions, the most used one first.
+    pub counts: Vec<LanguageCount>,
+}
+
+/// The languages to read a recording in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Expected {
+    pub(crate) first: String,
+    /// The usual language of this Vis, when it is another one. The session can have learned a wrong one.
+    pub(crate) usual: Option<String>,
+    /// One more, for a reading that is weak in the others.
+    pub(crate) other: Option<String>,
+    /// People speak languages with Latin letters to this Vis, up to a few mistakes in the counts.
+    pub(crate) is_latin: bool,
+}
+
+/// The languages of [`vis_gateway_core::ports::ASR_LANGUAGES`] that do not use Latin letters.
+const OTHER_SCRIPTS: [&str; 9] = ["ba", "be", "hy", "ka", "kk", "ky", "ru", "tg", "tt"];
+
+pub(crate) fn has_other_script(code: &str) -> bool {
+    OTHER_SCRIPTS.contains(&code)
+}
+
+impl SpokenLanguages {
+    /// The language that leads all others. A tie names none.
+    pub fn usual(&self) -> Option<&str> {
+        match self.counts.as_slice() {
+            [first, second, ..] if first.count <= second.count => None,
+            counts => counts.first().map(|row| row.code.as_str()),
+        }
+    }
+
+    /// `None` when nothing tells the language.
+    fn expected(&self, title: Option<&str>) -> Option<Expected> {
+        let usual = self.usual().filter(|code| supported(code));
+        let first = self
+            .session
+            .as_deref()
+            .filter(|code| supported(code))
+            .or(usual)
+            .map(str::to_owned)
+            .or_else(|| confident(title?).filter(|code| supported(code)))?;
+        let usual = usual.filter(|code| *code != first);
+        let other = self
+            .counts
+            .iter()
+            .map(|row| row.code.as_str())
+            .filter(|code| supported(code))
+            .chain(["en"])
+            .find(|code| *code != first && Some(*code) != usual);
+        let count = |counts: &mut dyn Iterator<Item = &LanguageCount>| {
+            counts.fold(0_u64, |sum, row| sum.saturating_add(row.count))
+        };
+        let all = count(&mut self.counts.iter());
+        let others = count(&mut self.counts.iter().filter(|row| has_other_script(&row.code)));
+        Some(Expected {
+            // A short Polish phrase can teach Russian by mistake. Real use has a larger share.
+            is_latin: !has_other_script(&first) && others.saturating_mul(10) <= all,
+            usual: usual.map(str::to_owned),
+            other: other.map(str::to_owned),
+            first,
+        })
+    }
+}
+
+/// Where the learned languages live. Called on a speech worker, outside the decoder lock.
+pub trait SpokenLanguageStore: Send + Sync {
+    fn load_languages(&self, session: &str) -> SpokenLanguages;
     fn save_language(&self, session: &str, language: &str);
 }
 
 #[derive(Default)]
-pub(crate) struct DictationLanguages(std::sync::OnceLock<Box<dyn DictationLanguageStore>>);
+pub(crate) struct LanguageMemory(std::sync::OnceLock<Box<dyn SpokenLanguageStore>>);
 
 fn supported(code: &str) -> bool {
     vis_gateway_core::ports::ASR_LANGUAGES.contains(&code)
 }
 
-impl DictationLanguages {
-    pub(crate) fn bind(&self, store: impl DictationLanguageStore + 'static) {
+impl LanguageMemory {
+    pub(crate) fn bind(&self, store: impl SpokenLanguageStore + 'static) {
         let _ = self.0.set(Box::new(store));
     }
 
-    pub(crate) fn hint(&self, session: &DictationSession) -> Option<String> {
+    pub(crate) fn expected(&self, session: &SpeechSession) -> Option<Expected> {
         self.0
             .get()
-            .and_then(|store| store.load_language(&session.id))
-            .filter(|code| supported(code))
-            .or_else(|| confident(session.title.as_deref()?).filter(|code| supported(code)))
+            .map(|store| store.load_languages(&session.id))
+            .unwrap_or_default()
+            .expected(session.title.as_deref())
     }
 
-    pub(crate) fn observe(&self, session: &DictationSession, text: &str) {
+    /// A weak reading can be another language written with the words of this one.
+    pub(crate) fn learn(&self, session: &SpeechSession, reading: &AsrResult) {
         if let Some(store) = self.0.get()
-            && let Some(code) = confident(text).filter(|code| supported(code))
+            && !reading.score.is_weak()
+            && let Some(code) = confident(&reading.text).filter(|code| supported(code))
         {
             store.save_language(&session.id, &code);
         }
@@ -72,37 +153,76 @@ impl DictationLanguages {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Mutex;
+
+    fn spoken(session: Option<&str>, counts: &[(&str, u64)]) -> SpokenLanguages {
+        SpokenLanguages {
+            session: session.map(str::to_owned),
+            counts: counts
+                .iter()
+                .map(|(code, count)| LanguageCount {
+                    code: (*code).into(),
+                    count: *count,
+                })
+                .collect(),
+        }
+    }
 
     #[test]
-    fn dictation_uses_the_title_until_clear_speech_and_keeps_sessions_apart() {
-        let session = DictationSession {
-            id: "a".into(),
-            title: Some("Panel domowej szklarni w Visie".into()),
-        };
-        let other = DictationSession {
-            id: "b".into(),
-            title: None,
-        };
-        #[derive(Default)]
-        struct Memory(Mutex<std::collections::HashMap<String, String>>);
-        impl DictationLanguageStore for Memory {
-            fn load_language(&self, session: &str) -> Option<String> {
-                self.0.lock().unwrap().get(session).cloned()
-            }
-            fn save_language(&self, session: &str, language: &str) {
-                self.0
-                    .lock()
-                    .unwrap()
-                    .insert(session.into(), language.into());
-            }
+    fn the_session_comes_before_the_usual_language_and_the_title() {
+        let title = Some("Panel domowej szklarni w Visie");
+        for (known, title, languages) in [
+            (spoken(None, &[]), None, None),
+            (spoken(None, &[]), title, Some(("pl", None, Some("en")))),
+            (
+                spoken(None, &[("de", 2)]),
+                title,
+                Some(("de", None, Some("en"))),
+            ),
+            (
+                spoken(Some("ru"), &[("pl", 9), ("ru", 1), ("de", 1)]),
+                title,
+                Some(("ru", Some("pl"), Some("de"))),
+            ),
+            (
+                spoken(Some("en"), &[("en", 3)]),
+                None,
+                Some(("en", None, None)),
+            ),
+            // A tie names no usual language. Codes that the recognizer does not know are no help.
+            (
+                spoken(None, &[("de", 2), ("en", 2)]),
+                title,
+                Some(("pl", None, Some("de"))),
+            ),
+            (spoken(None, &[("de", 2), ("en", 2)]), None, None),
+            (spoken(Some("ja"), &[("ja", 4)]), None, None),
+        ] {
+            let expected = known.expected(title);
+            let expected = expected.as_ref().map(|expected| {
+                (
+                    expected.first.as_str(),
+                    expected.usual.as_deref(),
+                    expected.other.as_deref(),
+                )
+            });
+            assert_eq!(expected, languages, "{known:?}");
         }
-        let languages = DictationLanguages::default();
-        languages.bind(Memory::default());
-        assert_eq!(languages.hint(&session).as_deref(), Some("pl"));
-        languages.observe(&session, "Now I will tell you the same story in English.");
-        languages.observe(&session, "OK");
-        assert_eq!(languages.hint(&session).as_deref(), Some("en"));
-        assert_eq!(languages.hint(&other), None);
+    }
+
+    #[test]
+    fn a_few_mistakes_do_not_make_another_script_usual() {
+        for (known, is_latin) in [
+            (spoken(Some("pl"), &[]), true),
+            (spoken(Some("pl"), &[("pl", 50), ("ru", 1)]), true),
+            (spoken(None, &[("pl", 20), ("ru", 2)]), true),
+            (spoken(None, &[("pl", 9), ("en", 5), ("ru", 4)]), false),
+            (spoken(Some("ru"), &[("pl", 50)]), false),
+        ] {
+            assert_eq!(
+                known.expected(None).unwrap().is_latin,
+                is_latin,
+                "{known:?}"
+            );
+        }
     }
 }

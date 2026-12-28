@@ -38,7 +38,7 @@ mod live_language;
 mod live_text;
 mod llama;
 mod pokka;
-pub use live_language::DictationLanguageStore;
+pub use live_language::{LanguageCount, SpokenLanguageStore, SpokenLanguages};
 mod pressure;
 mod question;
 mod readings;
@@ -75,8 +75,8 @@ use vis_gateway_core::{
     ApiError,
     ports::{
         Audio, Inference, JobUpdates, LiveReadiness, LiveUpdate, LiveUpdates, LiveWork,
-        RemoteSpeech, SpeechBatch, SpeechCatalog, SpeechEngine, SpeechModel, SpeechWork,
-        remote_engine,
+        RemoteSpeech, SpeechBatch, SpeechCatalog, SpeechEngine, SpeechLanguage, SpeechModel,
+        SpeechSession, SpeechWork, remote_engine,
     },
     services::ApiFuture,
 };
@@ -101,7 +101,9 @@ struct Remote(
 /// Live audio of one utterance for a provider recognizer, which takes whole recordings.
 struct Utterance {
     engine: String,
-    language: Option<String>,
+    /// Only the local fallback uses it. The provider never learns what this Vis knows.
+    session: SpeechSession,
+    language: SpeechLanguage,
     pcm: Vec<i16>,
 }
 
@@ -157,23 +159,23 @@ impl std::fmt::Debug for Remote {
 }
 
 impl NativeInference {
-    /// Use the gateway's session metadata for both uploads and streaming dictation.
-    pub fn bind_dictation_languages(&self, store: impl DictationLanguageStore + 'static) {
+    /// Uploads, dictation and voice sessions learn the spoken languages together.
+    pub fn bind_spoken_languages(&self, store: impl SpokenLanguageStore + 'static) {
         self.work.asr.languages.bind(store);
     }
 
     /// Finish a prefix of the microphone stream at its native 16 kHz rate. `next` is the phrase after it:
-    /// `dictation` can read that phrase meanwhile.
+    /// `dictation` can read that phrase meanwhile. `lead` is the end of the phrase before it, or empty.
     pub async fn finish_dictation(
         &self,
         id: String,
-        pcm: Vec<i16>,
-        session: vis_gateway_core::ports::DictationSession,
+        (lead, pcm): (Vec<i16>, Vec<i16>),
+        session: SpeechSession,
         next: Option<String>,
     ) -> Result<Transcribed, ApiError> {
         let worker = self.work.clone();
         blocking(move || {
-            let preview = worker.asr.take_preview(&id, pcm.len());
+            let live = worker.asr.take_preview(&id, pcm.len());
             if let Some(next) = next {
                 worker.asr.open_preview(&next, &session)?;
             }
@@ -183,21 +185,18 @@ impl NativeInference {
                     ..Transcribed::default()
                 });
             }
-            let samples: Vec<_> = pcm.into_iter().map(|n| f32::from(n) / 32768.).collect();
-            let mut row = worker.transcribe_pcm(&samples, true, Some(&session), &mut |_| {})?;
-            if let Some(preview) = preview
-                && let Some(recovered) =
-                    asr::recover_short_final(&preview, &row.text, &samples, |audio| {
-                        worker
-                            .transcribe_pcm(audio, true, Some(&session), &mut |_| {})
-                            .ok()
-                    })
-            {
-                row.text = recovered.text;
-                row.words = recovered.words;
-            }
-            worker.asr.languages.observe(&session, &row.text);
-            Ok(row.into())
+            let samples = |pcm: Vec<i16>| -> Vec<f32> {
+                pcm.into_iter().map(|n| f32::from(n) / 32768.).collect()
+            };
+            let language = SpeechLanguage::Learned;
+            let reading = worker.asr.finish(
+                (&samples(lead), &samples(pcm)),
+                live.as_deref(),
+                &session,
+                &language,
+                &worker.lexicon,
+            )?;
+            Ok(reading.into())
         })
         .await
     }
@@ -230,18 +229,37 @@ impl NativeInference {
             None => return Err(failure("Select a provider speech engine")),
         };
         match remote
-            .transcribe(utterance.engine, wav.clone(), utterance.language)
+            .transcribe(
+                utterance.engine,
+                wav,
+                utterance.language.code().map(str::to_owned),
+            )
             .await
         {
             Ok(text) => Ok(text),
             Err(_) if self.work.live_readiness().asr => {
                 let worker = self.work.clone();
-                let row =
-                    blocking(move || worker.transcribe(asr::ENGINE, &wav, false, None, |_| {}))
-                        .await?;
-                Ok(row.text)
+                let Utterance {
+                    session, language, ..
+                } = utterance;
+                let reading = blocking(move || {
+                    let pcm = asr::resample(samples, LIVE_RATE);
+                    worker
+                        .asr
+                        .finish((&[], &pcm), None, &session, &language, &worker.lexicon)
+                })
+                .await?;
+                Ok(reading.text)
             }
             Err(error) => Err(error),
+        }
+    }
+
+    /// A microphone opened: get the recognizer ready in the background.
+    pub fn preload_recognizer(&self) {
+        // Not on a new thread: the first audio could take the lock of the decoder before it.
+        if !self.work.asr.refresh() {
+            self.work.preload_recognizer();
         }
     }
 
@@ -671,7 +689,7 @@ impl Inference for NativeInference {
         id: String,
         offset: usize,
         pcm: Vec<i16>,
-        session: vis_gateway_core::ports::DictationSession,
+        session: SpeechSession,
     ) -> ApiFuture<'_, String> {
         let worker = self.work.clone();
         Box::pin(
@@ -690,6 +708,7 @@ impl Inference for NativeInference {
                         .map(|(updates, _)| updates);
                 }
                 LiveWork::OpenAsr {
+                    session,
                     language,
                     engine: Some(engine),
                 } if remote_engine(&engine) => {
@@ -698,6 +717,7 @@ impl Inference for NativeInference {
                     }
                     let utterance = Utterance {
                         engine,
+                        session,
                         language,
                         pcm: Vec::new(),
                     };
@@ -874,7 +894,11 @@ mod tests {
                 port.live(
                     id(),
                     LiveWork::OpenAsr {
-                        language: Some("pl".into()),
+                        session: SpeechSession {
+                            id: "session".into(),
+                            title: None,
+                        },
+                        language: SpeechLanguage::Named("pl".into()),
                         engine: Some("openai-codex/transcribe".into()),
                     },
                 )

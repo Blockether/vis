@@ -4,7 +4,7 @@ use super::common::{answer, invalid, not_found, path_id};
 use crate::{
     ApiError, Body, Gateway, Method, Params, Request, Response,
     ports::{
-        Audio, DictationSession, Inference, SpeechBatch, SpeechCatalog, SpeechEngine, SpeechModel,
+        Audio, Inference, SpeechBatch, SpeechCatalog, SpeechEngine, SpeechModel, SpeechSession,
         SpeechWork, VoiceClip,
     },
     services::ApiFuture,
@@ -239,7 +239,7 @@ pub(super) async fn check_session(
     g: &Gateway,
     id: &str,
     write: bool,
-) -> Result<DictationSession, ApiError> {
+) -> Result<SpeechSession, ApiError> {
     let facts = super::sessions::lookup(g, id)
         .await?
         .ok_or_else(|| not_found("session", id))?;
@@ -254,7 +254,7 @@ pub(super) async fn check_session(
             .public(msg)
             .extra("session_id", facts.session.id));
     }
-    Ok(DictationSession {
+    Ok(SpeechSession {
         id: facts.session.id,
         title: facts.session.title,
     })

@@ -4,20 +4,31 @@
 //! for partial text, and the final text of an utterance decodes it again with full context.
 
 mod boundary;
+mod choice;
+mod gate;
 mod recording;
-mod threads;
+pub(crate) mod threads;
 mod timing;
+pub(crate) use choice::Score;
 pub use recording::Recording;
 
+use std::sync::Arc;
 use std::{borrow::Cow, path::Path};
+use vis_inference_c::Reading;
 
-use crate::{AsrResult, ConfidenceMethod, TimedWord, TranscriptMode, live_text::LiveText};
+use crate::{
+    AsrResult, ConfidenceMethod, TimedWord, TranscriptMode,
+    live_language::Expected,
+    live_text::{LiveText, Spares},
+};
 
 type DecodeResult = Result<AsrResult, vis_inference_c::Error>;
 
 pub(crate) const ENGINE: &str = "gigaam-local";
 pub(crate) const ASSET: &str = "gigaam-multilingual-v2-q8";
 pub(crate) const FILE: &str = "gigaam-multilingual-v2.q8.tstt";
+/// The weights again, packed for the matrix unit of the CPU. Vis makes this file, and can make it again.
+pub(crate) const PANELS: &str = "gigaam-panels.bin";
 pub(crate) const RATE: u32 = vis_inference_c::SAMPLE_RATE;
 /// Live audio arrives at the voice wire rate (`contract/schema/voice.json`).
 pub(crate) const LIVE_RATE: u32 = 24_000;
@@ -50,12 +61,12 @@ fn padded(lead: usize, part: &[f32]) -> Vec<f32> {
     audio
 }
 
-pub(crate) struct Model(vis_inference_c::Model);
+pub(crate) struct Model(vis_inference_c::Model, gate::Gate, Arc<Spares>);
 
 #[derive(Clone, Copy)]
 pub(crate) enum Language<'a> {
-    /// Decode in auto mode and use the session language only for retries.
-    Hint(&'a str),
+    /// Read in the languages that the speaker probably uses. Another one can still win.
+    Expected(&'a Expected),
     /// Use the caller's language for every window and retry.
     Selected(&'a str),
 }
@@ -70,10 +81,7 @@ pub(crate) struct Final<'a> {
 
 pub(crate) struct Stream {
     inner: LiveText,
-    language: Option<String>,
-    /// Shares the weights; decodes the whole utterance at the end.
-    model: vis_inference_c::Model,
-    /// The utterance at `RATE`, kept for that final decode.
+    /// The utterance at `RATE`, kept for the final reading.
     pcm: Vec<f32>,
     resampler: Resampler,
     received: usize,
@@ -83,11 +91,17 @@ pub(crate) struct Stream {
 
 impl Model {
     pub(crate) fn open(dir: &Path) -> Result<Self, String> {
-        let model = vis_inference_c::Model::open(&dir.join(FILE)).map_err(|err| err.to_string())?;
+        let model = vis_inference_c::Model::open_with(&dir.join(FILE), Some(&dir.join(PANELS)))
+            .map_err(|err| err.to_string())?;
         model
             .set_threads(threads::full())
             .map_err(|err| err.to_string())?;
-        Ok(Self(model))
+        Ok(Self(model, gate::Gate::default(), Arc::default()))
+    }
+
+    /// The same weights, for work without the lock of the decoder.
+    pub(crate) fn weights(&self) -> vis_inference_c::Model {
+        self.0.clone()
     }
 
     /// Touch the mapped weights on a disposable stream. The last mel frame
@@ -103,21 +117,16 @@ impl Model {
         Ok(())
     }
 
-    pub(crate) fn dictation(&mut self, hint: Option<&str>) -> Result<LiveText, String> {
-        self.0.set_language(hint).map_err(|err| err.to_string())?;
-        LiveText::new(&self.0, threads::live()).map_err(|err| err.to_string())
+    pub(crate) fn dictation(&self, hint: Option<&str>) -> Result<LiveText, String> {
+        LiveText::new(&self.0, hint, threads::live(), &self.2).map_err(|err| err.to_string())
     }
 
     /// Opens a live stream. `language` is a code the model knows; `None` detects it.
-    pub(crate) fn start(&mut self, language: Option<&str>) -> Result<Stream, String> {
-        self.0
-            .set_language(language)
-            .map_err(|err| err.to_string())?;
+    pub(crate) fn start(&self, language: Option<&str>) -> Result<Stream, String> {
         Ok(Stream {
-            language: language.map(str::to_owned),
-            inner: LiveText::new(&self.0, threads::live()).map_err(|err| err.to_string())?,
+            inner: LiveText::new(&self.0, language, threads::live(), &self.2)
+                .map_err(|err| err.to_string())?,
             text: String::new(),
-            model: self.0.clone(),
             pcm: Vec::new(),
             resampler: Resampler::new(LIVE_RATE, RATE),
             received: 0,
@@ -125,99 +134,55 @@ impl Model {
         })
     }
 
-    /// Read the synthetic audio without applying learned corrections.
+    /// Read the synthetic audio without applying learned corrections. `None` when someone else reads.
     pub(crate) fn raw(&self, pcm: &[f32]) -> Option<String> {
+        let _turn = self.1.try_take()?;
         self.0.set_language(None).ok()?;
         self.0.transcribe(pcm, None).ok()
     }
 
     pub(crate) fn batch(
-        &mut self,
+        &self,
         pcm: Recording<'_>,
         windows: &[std::ops::Range<usize>],
         context: Final<'_>,
         language: Option<Language<'_>>,
         report: &mut impl FnMut(u32),
     ) -> Result<AsrResult, String> {
-        let (selected, hint) = match language {
+        let (selected, expected) = match language {
             Some(Language::Selected(code)) => (Some(code), None),
-            Some(Language::Hint(code)) => (None, Some(code)),
+            Some(Language::Expected(expected)) => (None, Some(expected)),
             None => (None, None),
         };
-        self.0
-            .set_language(selected)
-            .map_err(|err| err.to_string())?;
-        let method = context.confidence_method;
-        let aligned = |part: &[f32], language: &str, offset| {
-            aligned_stream(&self.0, part, method, language, offset)
+        // Live streams of other sessions share the setting, so each reading sets its own language.
+        // A recording with several windows can have other speakers. It must not mix two alphabets.
+        let latin = expected.filter(|expected| expected.is_latin && windows.len() == 1);
+        // The model keeps one language for whole windows, so a reading sets it in its own turn.
+        let work = gate::Work::of(pcm.len());
+        let read = |code: Option<&str>, part: &[f32]| {
+            let _turn = self.1.take(work);
+            self.0.set_language(code)?;
+            recognize(&self.0, part, context.confidence_method, latin)
         };
-        let mut opening = true;
         decode(
             pcm,
             windows,
             selected,
             context,
             |part| {
-                let primary = recognize(&self.0, part, method)?;
-                if std::mem::take(&mut opening)
-                    && let Some(language) = hint
-                    && part.len() <= 6000 * MS
-                    && onset_ms(part) >= RETRY_CHUNK
-                    && crate::live_language::confident(&primary.text)
-                        .is_none_or(|lang| lang == language)
-                    && let Ok(candidate) = aligned(part, language, RETRY_CHUNK / 2)
-                    && crate::live_language::confident(&candidate.text).as_deref() == Some(language)
-                    && (prefer_aligned_reading(&primary.text, &candidate.text, true)
-                        || confirmed_extension(&primary.text, &candidate.text, || {
-                            aligned(part, language, RETRY_CHUNK * 3 / 4)
-                                .ok()
-                                .map(|r| r.text)
-                        }))
-                {
-                    return Ok(candidate);
-                }
-                match hint {
-                    Some(language) if part.len() <= 6000 * MS => {
-                        in_language(&self.0, part, method, language, primary)
-                    }
-                    _ => Ok(primary),
-                }
+                let Some(expected) = expected else {
+                    return read(selected, part);
+                };
+                let has_voice = || (context.speech)(part).voiced > 0;
+                choice::surest(expected, has_voice, |code| read(code, part))
             },
             |part| {
-                let auto = stream_reading(&self.0, part, method)?;
-                if let Some(language) = hint
-                    && part.len() <= 6000 * MS
-                    && let Ok(candidate) = aligned(part, language, 80)
-                    && crate::live_language::confident(&candidate.text).as_deref() == Some(language)
-                    && prefer_aligned_reading(&auto.text, &candidate.text, false)
-                {
-                    return Ok(candidate);
-                }
-                Ok(auto)
+                let code = expected.map_or(selected, |expected| Some(expected.first.as_str()));
+                stream_reading(&self.0, code, part, context.confidence_method)
             },
             report,
         )
     }
-}
-
-/// Read `part` again in the hinted language when `primary` looks like another one.
-fn in_language(
-    model: &vis_inference_c::Model,
-    part: &[f32],
-    method: ConfidenceMethod,
-    language: &str,
-    primary: AsrResult,
-) -> DecodeResult {
-    if !retry_language(&primary.text, language) {
-        return Ok(primary);
-    }
-    model.set_language(Some(language))?;
-    let candidate = recognize(model, part, method);
-    model.set_language(None)?;
-    Ok(candidate
-        .ok()
-        .filter(|reading| prefer_reading(&primary.text, &reading.text, language))
-        .unwrap_or(primary))
 }
 
 fn onset_ms(part: &[f32]) -> usize {
@@ -225,111 +190,6 @@ fn onset_ms(part: &[f32]) -> usize {
         .position(|v| v.abs() >= 0.025)
         .unwrap_or(part.len())
         / MS
-}
-
-// Shift only the decoder clock. Keep all samples, including soft consonants.
-// A long lead-in puts speech near the middle of a chunk. For tight cuts
-// leave the decoder more right context in the first chunk.
-fn aligned_stream(
-    model: &vis_inference_c::Model,
-    part: &[f32],
-    method: ConfidenceMethod,
-    language: &str,
-    offset: usize,
-) -> DecodeResult {
-    let phase = offset
-        .saturating_add(RETRY_CHUNK)
-        .saturating_sub(onset_ms(part) % RETRY_CHUNK);
-    let padding = ms(phase % RETRY_CHUNK);
-    model.set_language(Some(language))?;
-    let result = stream_reading(model, &padded(padding, part), method);
-    model.set_language(None)?;
-    result.map(|reading| timing::unpad(reading, padding, part.len()))
-}
-
-// A truncated opening has too few words for a shared suffix. Require
-// two matching words and the same text at a second frame alignment.
-fn confirmed_extension(
-    primary: &str,
-    candidate: &str,
-    retry: impl FnOnce() -> Option<String>,
-) -> bool {
-    let prefix: Vec<_> = words(primary).collect();
-    let full: Vec<_> = words(candidate).collect();
-    let ([first, rest @ ..], [opening, tail @ ..]) = (prefix.as_slice(), full.as_slice()) else {
-        return false;
-    };
-    !rest.is_empty()
-        && tail.len() >= rest.len().saturating_add(2)
-        && opening == first
-        && rest.iter().any(|w| tail.contains(w))
-        && !primary.contains(['"', '«', '„', '`'])
-        && !primary.contains(char::is_numeric)
-        && !candidate.contains(char::is_numeric)
-        && !prefix
-            .array_windows()
-            .any(|[a, b]| a.to_lowercase() == b.to_lowercase())
-        && retry().is_some_and(|text| words(&text).collect::<String>() == full.concat())
-}
-
-// Allow different word boundaries near the onset, but require agreement
-// on a run of words beyond it. Keep numbers, quotes and repetitions intact.
-fn prefer_aligned_reading(primary: &str, candidate: &str, opening: bool) -> bool {
-    let original = primary.to_lowercase();
-    let reading = candidate.to_lowercase();
-    let before: Vec<_> = words(&original).collect();
-    let after: Vec<_> = words(&reading).collect();
-    if primary.is_empty() {
-        return after.len() >= 3;
-    }
-    // The same sounds can have different word boundaries.
-    let agreement = if opening {
-        before.windows(4).skip(1).any(|run| {
-            let phrase = run.concat();
-            (3..=5).any(|n| after.windows(n).skip(1).any(|span| span.concat() == phrase))
-        })
-    } else {
-        after.windows(5).any(|tail| before.ends_with(tail))
-    };
-    (!opening
-        || (before.first() == after.first()
-            && after.len().saturating_add(1) >= before.len()
-            && after.concat().chars().count() > before.concat().chars().count()))
-        && !primary.contains(['"', '«', '„', '`'])
-        && before
-            .iter()
-            .filter(|w| w.contains(char::is_numeric))
-            .eq(after.iter().filter(|w| w.contains(char::is_numeric)))
-        && after.len().abs_diff(before.len()) <= 4
-        && agreement
-        && before
-            .array_windows::<2>()
-            .filter(|[a, b]| a == b)
-            .all(|w| after.array_windows().any(|a| a == w))
-}
-
-// A short Latin-script utterance can be decoded entirely in Cyrillic.
-// Mixed scripts, quotations and clear language switches stay in auto mode.
-fn retry_language(primary: &str, language: &str) -> bool {
-    matches!(
-        language,
-        "de" | "en" | "es" | "fr" | "it" | "nl" | "pl" | "pt" | "ro"
-    ) && !primary.contains(['"', '«', '„', '`'])
-        && primary
-            .chars()
-            .any(|c| ('\u{400}'..='\u{4ff}').contains(&c))
-        && !primary
-            .chars()
-            .any(|c| c.is_alphabetic() && !('\u{400}'..='\u{4ff}').contains(&c))
-        && crate::live_language::confident(primary).is_none()
-}
-
-fn prefer_reading(primary: &str, candidate: &str, language: &str) -> bool {
-    words(primary).count() == words(candidate).count()
-        && words(primary)
-            .filter(|w| w.contains(char::is_numeric))
-            .eq(words(candidate).filter(|w| w.contains(char::is_numeric)))
-        && crate::live_language::confident(candidate).as_deref() == Some(language)
 }
 
 /// Only accept an isolated, sound-aligned reading. A language guess alone
@@ -367,37 +227,11 @@ fn polish_reading(primary: &str, alternative: &str) -> bool {
         && crate::live_language::detect(alternative).as_deref() == Some("pl")
 }
 
-/// Deliberately partial: only check a decoder candidate, never invent a word.
+/// The word is `latin` in Polish letters.
 fn same_sound(word: &str, mut latin: &str) -> bool {
     for c in word.chars() {
-        let sound = match c {
-            'а' => "a",
-            'б' => "b",
-            'в' => "w",
-            'г' => "g",
-            'д' => "d",
-            'е' => "e",
-            'з' => "z",
-            'и' => "i",
-            'к' => "k",
-            'л' => "l",
-            'м' => "m",
-            'н' => "n",
-            'о' => "o",
-            'п' => "p",
-            'р' => "r",
-            'с' => "s",
-            'т' => "t",
-            'у' => "u",
-            'ф' => "f",
-            'х' => "ch",
-            'ы' => "y",
-            'ш' => "sz",
-            'ч' => "cz",
-            'ц' => "c",
-            _ => return false,
-        };
-        let Some(rest) = latin.strip_prefix(sound) else {
+        let Some(rest) = choice::polish_letters(c).and_then(|sound| latin.strip_prefix(sound))
+        else {
             return false;
         };
         latin = rest;
@@ -409,14 +243,63 @@ fn recognize(
     model: &vis_inference_c::Model,
     pcm: &[f32],
     method: ConfidenceMethod,
+    latin: Option<&Expected>,
 ) -> DecodeResult {
     let (primary, alternative) = model.transcribe_auto(pcm)?;
-    let reading = if polish_reading(&primary.text, &alternative.text) {
+    let wrong_script = |reading: &Reading| latin.is_some() && choice::is_wrong_script(reading);
+    let reading = if polish_reading(&primary.text, &alternative.text)
+        || (wrong_script(&primary) && !alternative.text.is_empty())
+    {
         alternative
     } else {
         primary
     };
-    timing::from_tokens(&reading.text, &reading.tokens, pcm.len(), method)
+    let mut result = timing::from_tokens(&reading.text, &reading.tokens, pcm.len(), method)?;
+    if wrong_script(&reading) {
+        // Any other reading is better.
+        result.score = Score::default();
+        if latin.is_some_and(|expected| expected.first == "pl") {
+            choice::write_in_polish(&mut result);
+        }
+    }
+    Ok(result)
+}
+
+/// A reading of `lead` and `pcm` together fits one window.
+pub(crate) fn has_room_for_lead(lead: &[f32], pcm: &[f32]) -> bool {
+    !lead.is_empty() && lead.len().saturating_add(pcm.len()) <= window_samples()
+}
+
+/// Leaves out the words that start in `lead`, and moves the rest onto the clock of `pcm`.
+pub(crate) fn without_lead(mut reading: AsrResult, lead: &[f32], pcm: &[f32]) -> AsrResult {
+    let start = seconds(lead.len(), RATE);
+    reading.words.retain(|word| word.start_seconds >= start);
+    let mut reading = timing::unpad(reading, lead.len(), pcm.len());
+    // The final before this one ends as a sentence, so this one starts as a sentence.
+    if let Some(word) = reading.words.first_mut() {
+        let mut chars = word.text.chars();
+        word.text = chars
+            .next()
+            .into_iter()
+            .flat_map(char::to_uppercase)
+            .chain(chars)
+            .collect();
+    }
+    reading.text = crate::transcript::text(&reading.words);
+    let start = u64::try_from(lead.len() / MS).unwrap_or(u64::MAX);
+    if let Some(spans) = &mut reading.speech_spans_ms {
+        spans.retain(|span| span.end > start);
+        for span in spans {
+            *span = span.start.saturating_sub(start)..span.end.saturating_sub(start);
+        }
+    }
+    reading
+}
+
+/// The model can drop speech after a pause. `text` must have most of the words that the speaker saw.
+pub(crate) fn covers(text: &str, live: &str) -> bool {
+    let seen = words(live).count();
+    seen > 0 && words(text).count().saturating_mul(5) >= seen.saturating_mul(4)
 }
 
 fn words(text: &str) -> impl Iterator<Item = &str> {
@@ -570,6 +453,7 @@ fn retry_sparse(
     }
     let mut start = 0;
     let mut readings = Vec::new();
+    let mut score = Score::default();
     for end in cuts.into_iter().chain([part.len()]) {
         let span = audio
             .get(start..end)
@@ -577,19 +461,24 @@ fn retry_sparse(
         let mut reading = transcribe(span)?;
         timing::offset(&mut reading.words, start);
         readings.extend(reading.words);
+        score.add(reading.score);
         start = end;
     }
-    Ok(AsrResult::from_words(readings, None))
+    Ok(AsrResult {
+        score,
+        ..AsrResult::from_words(readings, None)
+    })
 }
 
 // Full-context recognition can return only blanks even with several seconds
 // of clear speech. The streaming decoder uses a different attention window.
 fn stream_reading(
     model: &vis_inference_c::Model,
+    language: Option<&str>,
     part: &[f32],
     method: ConfidenceMethod,
 ) -> DecodeResult {
-    let mut stream = model.stream(RETRY_CHUNK_MS, threads::live())?;
+    let mut stream = model.stream_in(language, RETRY_CHUNK_MS, threads::live())?;
     for frame in part.chunks(20 * MS) {
         stream.feed(frame)?;
     }
@@ -715,9 +604,12 @@ fn decode(
         }
     }
     let mut chunks: Vec<Vec<TimedWord>> = Vec::with_capacity(spans.len());
+    let mut score = Score::default();
     for (index, (span, split, boundary)) in spans.iter().enumerate() {
         let part = pcm.read(span.clone())?;
-        let mut words = decode_part(part, *split, context, &mut transcribe, &mut stream)?.words;
+        let reading = decode_part(part, *split, context, &mut transcribe, &mut stream)?;
+        score.add(reading.score);
+        let mut words = reading.words;
         timing::offset(&mut words, span.start);
         if let Some(window) = boundary
             && let Some(left) = chunks.last_mut()
@@ -746,12 +638,10 @@ fn decode(
                 .min(99),
         );
     }
-    Ok(AsrResult::from_windows(
-        chunks,
-        context.mode,
-        language,
-        context.lexicon,
-    ))
+    Ok(AsrResult {
+        score,
+        ..AsrResult::from_windows(chunks, context.mode, language, context.lexicon)
+    })
 }
 
 impl Stream {
@@ -779,18 +669,10 @@ impl Stream {
         Ok(Some((self.text.clone(), self.revision)))
     }
 
-    /// Decode the whole utterance again with full context.
-    pub(crate) fn finish(mut self, context: Final<'_>) -> Result<AsrResult, String> {
+    /// The whole utterance at `RATE` and the last live text.
+    pub(crate) fn finish(mut self) -> (Vec<f32>, String) {
         self.pcm.extend(self.resampler.flush());
-        decode(
-            Recording::pcm(&self.pcm),
-            std::slice::from_ref(&(0..self.pcm.len())),
-            self.language.as_deref(),
-            context,
-            |part| recognize(&self.model, part, context.confidence_method),
-            |part| stream_reading(&self.model, part, context.confidence_method),
-            &mut |_| {},
-        )
+        (self.pcm, self.text)
     }
 }
 
@@ -1365,68 +1247,16 @@ mod tests {
         );
     }
 
-    #[test]
-    fn short_dictation_needs_a_confident_reading_with_the_same_numbers() {
-        let primary = "Змень давка воды на 500 мл.";
-        let candidate = "Zmień dawkę wody na 500 ml.";
-        assert!(retry_language(primary, "pl"));
-        assert!(prefer_reading(primary, candidate, "pl"));
-        assert!(!prefer_reading(
-            primary,
-            &candidate.replace("500", "50"),
-            "pl"
-        ));
-        assert!(!prefer_reading(
-            primary,
-            "Измени дозу воды на 500 мл.",
-            "pl"
-        ));
-        assert!(!retry_language(primary, "ru"));
-        assert!(!retry_language("Wstaw «пример» teraz.", "pl"));
-        assert!(!retry_language("Switch to English.", "pl"));
-    }
-
-    #[test]
-    fn shifted_reading_keeps_quotes_numbers_and_repetitions() {
-        let english = "Please check that the microphone is working before we start the meeting.";
-        assert!(confirmed_extension("Please check", english, || Some(
-            english.into()
-        )));
-        assert!(prefer_aligned_reading(
-            "Dobra sobić, co nie, tak że da się zni.",
-            "Dobra zrobić, co nie, także da się z tym",
-            true
-        ));
-        let candidate = "Żeby działać trwał, że to po prostu działa tak wolno.";
-        assert!(prefer_aligned_reading(
-            "It should be jall fast and lislak, że to po prostu działa tak wolno.",
-            candidate,
-            false
-        ));
-        for original in [
-            "Test 45, że to po prostu działa tak wolno.",
-            "„Fast”, że to po prostu działa tak wolno.",
-            "Dużo dużo, że to po prostu działa tak wolno.",
-            "Please check that the microphone is working.",
-            "Wszystko działa tak wolno.",
-        ] {
-            assert!(
-                !prefer_aligned_reading(original, candidate, false),
-                "{original}"
-            );
-        }
-    }
-
     /// Set VIS_INFER_GIGAAM to the model directory and VIS_INFER_WAV to a speech clip.
     #[test]
-    fn live_final_matches_file_on_the_same_audio() {
+    fn a_final_reads_the_same_audio_as_a_file() {
         let (Some(dir), Some(wav)) = (
             std::env::var_os("VIS_INFER_GIGAAM"),
             std::env::var_os("VIS_INFER_WAV"),
         ) else {
             return;
         };
-        let mut model = Model::open(Path::new(&dir)).unwrap();
+        let model = Model::open(Path::new(&dir)).unwrap();
         let (rate, source) = crate::speech::mono(&std::fs::read(wav).unwrap()).unwrap();
         // Give both paths the same 16-bit microphone samples at the live wire rate.
         let wire = resample_to(source, rate, LIVE_RATE);
@@ -1439,17 +1269,8 @@ mod tests {
             stream.feed(frame, offset).unwrap();
             offset += frame.len();
         }
-        let live = stream.finish(context()).unwrap();
-        let file = model
-            .batch(
-                Recording::pcm(&pcm),
-                std::slice::from_ref(&(0..pcm.len())),
-                context(),
-                None,
-                &mut |_| {},
-            )
-            .unwrap();
-        assert_eq!(live, file);
+        let (live, _) = stream.finish();
+        assert_eq!(live, pcm);
     }
 
     #[test]

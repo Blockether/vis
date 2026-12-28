@@ -3,6 +3,8 @@
 #if !defined(_POSIX_C_SOURCE) && (defined(__unix__) || defined(__APPLE__))
 #define _POSIX_C_SOURCE 200809L /* pread */
 #endif
+#define _DEFAULT_SOURCE /* mincore on Linux */
+#define _DARWIN_C_SOURCE /* mincore on macOS */
 #include <math.h>
 #ifndef TSTT_NO_STDIO
 #include <stdarg.h>
@@ -18,8 +20,10 @@
 #if (defined(__unix__) || defined(__APPLE__)) && !defined(TSTT_NO_STDIO)
 #define TSTT_HAVE_MMAP 1
 #include <fcntl.h>
+#include <sys/file.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <unistd.h>
 #endif
 
@@ -77,11 +81,13 @@ struct tstt_model {
     const uint8_t *base;
     size_t size;
     int mapped;
-    int fd;       /* the mapped file during tstt_load (int4 data is read with pread, never mapped in), else -1 */
+    int fd;       /* the mapped file, open as long as the mapping: int4 data and tstt_prefetch use pread. Else -1 */
     void **owned; /* heap blocks to free (unpacked int4 weights etc.) */
     int n_owned;
     const tdir_t *dir;
     int n_tensors;
+    const uint8_t *panels; /* the mapped file of packed weights (tstt_panels_use), or NULL */
+    int panels_fd;
     /* weights */
     const float *window, *fb, *c0_w, *c0_b;
     lin_t c2, sub_out, dec;
@@ -103,6 +109,9 @@ struct tstt_model {
     tstt_state *def;
 #ifdef TSTT_COHERE
     struct cohere_model *cohere;
+#endif
+#ifdef TSTT_POKKA
+    struct pokka_model *pokka;
 #endif
 #ifdef TSTT_GIGAAM
     struct giga_model *giga;
@@ -473,6 +482,9 @@ struct cohere_model;
 static int cohere_load(tstt_model *m, const uint32_t *hp, int flags);
 static int cohere_find_lang(const struct cohere_model *c, const char *lang);
 #endif
+#ifdef TSTT_POKKA
+static int pokka_load(tstt_model *m, const uint32_t *hp);
+#endif
 #ifdef TSTT_GIGAAM
 struct giga_model;
 static int giga_load(tstt_model *m, int flags);
@@ -498,6 +510,9 @@ static tstt_model *init(tstt_model *m, int flags) {
 #ifdef TSTT_GIGAAM
         && hdr[0] != 4
 #endif
+#ifdef TSTT_POKKA
+        && hdr[0] != 5
+#endif
     ) { LOG_ERR("tstt: unsupported version %u\n", hdr[0]); tstt_free(m); return NULL; }
     if (hdr[1] < 1 || hdr[1] > (m->size - HDR_SIZE) / sizeof(tdir_t)) { LOG_ERR("tstt: bad tensor count %u\n", hdr[1]); tstt_free(m); return NULL; }
     m->n_tensors = (int)hdr[1];
@@ -513,6 +528,14 @@ static tstt_model *init(tstt_model *m, int flags) {
                 m->file_wsum = 1;
         }
         if (m->err || cohere_load(m, hp, flags) != 0 || m->err) { tstt_free(m); return NULL; }
+        return m;
+    }
+#endif
+#ifdef TSTT_POKKA
+    if (hdr[0] == 5) {
+        m->dir = (const tdir_t *)(b + HDR_SIZE);
+        for (int i = 0; i < m->n_tensors && !m->err; i++) check_entry(m, &m->dir[i]);
+        if (m->err || pokka_load(m, hp) != 0 || m->err) { tstt_free(m); return NULL; }
         return m;
     }
 #endif
@@ -674,7 +697,7 @@ tstt_model *tstt_load_ex(const char *path, int flags) {
     tstt_model *m = (tstt_model *)calloc(1, sizeof *m);
     if (!m) return NULL;
 #ifdef TSTT_HAVE_MMAP
-    int fd = open(path, O_RDONLY);
+    int fd = open(path, O_RDONLY | O_CLOEXEC); /* the model keeps it: a child process must not get it */
     if (fd < 0) { free(m); return NULL; }
     struct stat st;
     if (fstat(fd, &st) != 0 || st.st_size < HDR_SIZE || (uint64_t)st.st_size > (uint64_t)SIZE_MAX) {
@@ -688,10 +711,7 @@ tstt_model *tstt_load_ex(const char *path, int flags) {
     m->size = (size_t)st.st_size;
     m->mapped = 1;
     m->fd = fd;
-    m = init(m, flags);
-    close(fd);
-    if (m) m->fd = -1;
-    return m;
+    return init(m, flags);
 #else
     FILE *f = fopen(path, "rb");
     if (!f) { free(m); return NULL; }
@@ -710,6 +730,63 @@ tstt_model *tstt_load_ex(const char *path, int flags) {
 #endif
 }
 tstt_model *tstt_load(const char *path) { return tstt_load_ex(path, 0); }
+
+#if defined(TSTT_HAVE_MMAP) && (defined(__APPLE__) || defined(__linux__))
+/* A page fault brings in 16 KB of a cold file, a large pread runs at the full speed of the disk. */
+static size_t prefetch_file(const uint8_t *base, int fd, size_t size) {
+    enum { BLOCK = 4 << 20, STEP = 1 << 20 };
+    size_t got = 0;
+    const size_t blocks = (size + BLOCK - 1) / BLOCK;
+    uint8_t *cold = (uint8_t *)calloc(blocks, 1), *buf = (uint8_t *)malloc(BLOCK);
+    /* Look at the whole file before the first read: the system reads ahead, and a page counts as present before its data
+     * is there. One page for each STEP is enough: page faults fill a smaller hole in 1 to 2 ms.
+     * macOS takes a vector of char and rounds the address down to a page. Linux takes unsigned char and refuses an
+     * address inside a page. Both round the length up, and only bit 0 has the same meaning on both. Linux calls all
+     * pages present if this user neither owns the file nor may write it: then nothing is read. */
+    for (size_t at = 0; cold && at < size; at += STEP) {
+        uint8_t in = 0;
+        if (mincore((void *)(uintptr_t)(base + at), 1, (void *)&in) == 0 && !(in & 1)) cold[at / BLOCK] = 1;
+    }
+    for (size_t b = 0; cold && buf && b < blocks; b++) {
+        if (!cold[b]) continue;
+        const ssize_t n = pread(fd, buf, BLOCK, (off_t)b * BLOCK);
+        if (n <= 0) break; /* the reader still has its page faults */
+        got += (size_t)n;
+    }
+    free(cold);
+    free(buf);
+    return got;
+}
+#endif
+#ifdef TSTT_GIGAAM
+static int panels_hold(const tstt_model *m, uint64_t offset);
+#endif
+size_t tstt_prefetch(const tstt_model *m) {
+#if defined(TSTT_HAVE_MMAP) && (defined(__APPLE__) || defined(__linux__))
+    if (!m || !m->mapped) return 0;
+    if (!m->panels) return prefetch_file(m->base, m->fd, m->size);
+    size_t got = prefetch_file(m->panels, m->panels_fd, m->size);
+#ifdef TSTT_GIGAAM
+    /* Of the model itself only what the panels do not stand for: the small tensors and the scales. */
+    for (int i = 0; i < m->n_tensors; i++) {
+        const tdir_t *t = &m->dir[i];
+        const uint64_t part[2][2] = {{t->offset, panels_hold(m, t->offset) ? 0 : t->nbytes}, {t->scale_offset, t->scale_nbytes}};
+        for (int j = 0; j < 2; j++) {
+            uint8_t in = 0, *buf;
+            const size_t n = (size_t)part[j][1];
+            if (!n || mincore((void *)(uintptr_t)(m->base + part[j][0]), 1, (void *)&in) != 0 || (in & 1) || !(buf = (uint8_t *)malloc(n))) continue;
+            const ssize_t r = pread(m->fd, buf, n, (off_t)part[j][0]);
+            if (r > 0) got += (size_t)r;
+            free(buf);
+        }
+    }
+#endif
+    return got;
+#else
+    (void)m;
+    return 0;
+#endif
+}
 
 tstt_state *tstt_state_new(const tstt_model *m) {
     if (!m) return NULL;
@@ -821,7 +898,14 @@ void tstt_free(tstt_model *m) {
     if (!m) return;
     tstt_state_free(m->def);
 #ifdef TSTT_HAVE_MMAP
-    if (m->mapped) munmap((void *)m->base, m->size);
+    if (m->panels) {
+        munmap((void *)m->panels, m->size);
+        close(m->panels_fd);
+    }
+    if (m->mapped) {
+        munmap((void *)m->base, m->size);
+        close(m->fd);
+    }
 #endif
     for (int i = 0; i < m->n_owned; i++) free(m->owned[i]);
     free(m->owned);
@@ -1136,8 +1220,8 @@ static void head_block(const tstt_model *m, tstt_ctx *c, const work_t *w, const 
                        int hd, int i0) {
     const int d = m->d, dk = d / m->H, Tp = w->Tp, kw = w->kw, q8 = m->attn_q8;
     const int nb = T - i0 < QB ? T - i0 : QB, r0 = T - i0 - nb, nr = T + nb - 1;
-    mat_t Km = {T, kw, 0, b->hk, NULL, NULL, NULL, NULL}, Vt = {dk, Tp, 0, b->hvt, NULL, NULL, NULL, NULL};
-    mat_t Pm = {nr, kw, 0, b->hp + (size_t)r0 * kw, NULL, NULL, NULL, NULL};
+    mat_t Km = {T, kw, 0, b->hk, NULL, NULL, NULL, NULL, NULL}, Vt = {dk, Tp, 0, b->hvt, NULL, NULL, NULL, NULL, NULL};
+    mat_t Pm = {nr, kw, 0, b->hp + (size_t)r0 * kw, NULL, NULL, NULL, NULL, NULL};
     if (q8) {
         Km.G = kw; Km.f = NULL; Km.q = b->kq; Km.s = b->ksc;
         Vt.G = Tp; Vt.f = NULL; Vt.q = b->vq; Vt.s = b->vsc;
@@ -1433,11 +1517,14 @@ static void *carve(uint8_t **p, size_t bytes) {
 #ifdef TSTT_COHERE
 #include "cohere.inc"
 #endif
+#ifdef TSTT_POKKA
+#include "pokka.inc"
+#endif
 #ifdef TSTT_GIGAAM
 #include "gigaam.inc"
 #endif
 #ifndef TSTT_GIGAAM
-tstt_stream *tstt_stream_new(const tstt_model *m, int chunk_ms, int threads) { (void)m; (void)chunk_ms; (void)threads; return NULL; }
+tstt_stream *tstt_stream_new(const tstt_model *m, const char *lang, int chunk_ms, int threads) { (void)m; (void)lang; (void)chunk_ms; (void)threads; return NULL; }
 int tstt_stream_decode(tstt_stream *s, const float *pcm, int n, int final, tstt_output output) {
     (void)s; (void)pcm; (void)n; (void)final;
     if (output.text && output.cap) output.text[0] = 0;
@@ -1544,6 +1631,9 @@ static int transcribe_audio(const tstt_model *m, tstt_state *st, const float *au
         return -1;
     for (int i = 0; i < n_samples; i++)
         if (!isfinite(audio[i])) return -1;
+#ifdef TSTT_POKKA
+    if (m->pokka) return -1; /* this model speaks */
+#endif
 #ifdef TSTT_COHERE
     if (m->cohere) return cohere_transcribe_state(m, st, audio, n_samples, out, out_cap);
 #endif

@@ -421,6 +421,7 @@ impl Media {
         self.input.enqueue(
             id,
             LiveWork::OpenAsr {
+                session: self.lease.speech_session(),
                 language: self.lease.language.clone(),
                 engine: self.lease.asr_engine.clone(),
             },

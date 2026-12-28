@@ -11,7 +11,7 @@ pub(super) fn live() -> usize {
 }
 
 /// Threads for a whole utterance: read once, after the speech ends.
-pub(super) fn full() -> usize {
+pub(crate) fn full() -> usize {
     CORES.full(logical())
 }
 

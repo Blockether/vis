@@ -33,7 +33,7 @@ use vis_contract::{
 };
 use vis_gateway_core::{
     ApiError, Gateway,
-    ports::{ASR_LANGUAGES, LiveReadiness, Random},
+    ports::{ASR_LANGUAGES, LiveReadiness, Random, SpeechLanguage, SpeechSession},
     services::{ApiFuture, LiveStart, VoiceMedia, VoiceTicket},
     voice_session::{TicketAdmission, close_state, initial_state},
 };
@@ -47,10 +47,13 @@ const MAX_SESSIONS: usize = 16;
 const PATH_PREFIX: &str = "/v1/sessions/";
 const PATH_MARKER: &str = "/voice/live/";
 
-/// The primary subtag when the recognizer knows it; otherwise `None`, which detects the language.
-fn asr_language(tag: &str) -> Option<String> {
-    let primary = tag.split('-').next().unwrap_or_default();
-    ASR_LANGUAGES.contains(&primary).then(|| primary.to_owned())
+/// The recognizer knows only the primary subtag. No tag and `auto` leave the choice to it.
+fn asr_language(tag: &str) -> SpeechLanguage {
+    match tag.split('-').next().unwrap_or_default() {
+        "" | "auto" => SpeechLanguage::Learned,
+        primary if ASR_LANGUAGES.contains(&primary) => SpeechLanguage::Named(primary.to_owned()),
+        _ => SpeechLanguage::Detected,
+    }
 }
 
 /// The body of a voice start. The route has checked it.
@@ -97,8 +100,7 @@ struct Lease {
     receipts: Lock<BTreeMap<u32, VoiceReceipt>>,
     capabilities: VoiceLiveCapabilities,
     limits: VoiceLimits,
-    /// Recognizer language; `None` detects it.
-    language: Option<String>,
+    language: SpeechLanguage,
     /// Provider engines the client chose; `None` uses the local one.
     asr_engine: Option<String>,
     tts_engine: Option<String>,
@@ -113,6 +115,14 @@ impl Lease {
 
     fn touch(&self) {
         self.deadline.set(Instant::now() + LEASE);
+    }
+
+    /// The recognizer learns the spoken language per session.
+    fn speech_session(&self) -> SpeechSession {
+        SpeechSession {
+            id: self.sid.clone(),
+            title: self.dictation_title.clone(),
+        }
     }
 
     fn state(&self) -> VoiceState {
@@ -436,10 +446,11 @@ mod tests {
 
     #[test]
     fn the_recognizer_gets_a_known_language_or_detects_it() {
-        assert_eq!(asr_language("pl-pl").as_deref(), Some("pl"));
-        assert_eq!(asr_language("en").as_deref(), Some("en"));
-        assert_eq!(asr_language("ja"), None);
-        assert_eq!(asr_language("auto"), None);
+        assert_eq!(asr_language("pl-pl").code(), Some("pl"));
+        assert_eq!(asr_language("en").code(), Some("en"));
+        assert_eq!(asr_language("uk"), SpeechLanguage::Detected);
+        assert_eq!(asr_language("auto"), SpeechLanguage::Learned);
+        assert_eq!(asr_language(""), SpeechLanguage::Learned);
     }
 
     #[tokio::test]

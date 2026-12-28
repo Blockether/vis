@@ -28,6 +28,7 @@ pub struct AsrResult {
     pub language: Option<String>,
     /// Speech detector intervals on the original recording, with exclusive ends.
     pub speech_spans_ms: Option<Vec<Range<u64>>>,
+    pub(crate) score: crate::asr::Score,
 }
 
 /// Keep fractional seconds until after segmentation. Rounding can move a pause across a cut.
@@ -71,6 +72,7 @@ impl AsrResult {
             words,
             language,
             speech_spans_ms: None,
+            score: crate::asr::Score::default(),
         }
     }
 

@@ -5,7 +5,7 @@ use crate::{
     assets::{self, Assets},
     lexicon::Lexicon,
     live::{Decoder, Previews},
-    live_language::DictationLanguages,
+    live_language::LanguageMemory,
     regions::Regions,
     resident::{ModelIdle, expired},
     vad,
@@ -15,6 +15,7 @@ use std::{
     sync::{Arc, Mutex},
     time::Instant,
 };
+use vis_gateway_core::ports::{SpeechLanguage, SpeechSession};
 
 #[derive(Debug)]
 struct VadWeights {
@@ -63,7 +64,7 @@ pub struct Transcriber {
     pub(crate) assets: Arc<Assets>,
     pub(crate) state: Mutex<Decoder>,
     pub(crate) previews: Mutex<Previews>,
-    pub(crate) languages: DictationLanguages,
+    pub(crate) languages: LanguageMemory,
     pub(crate) confidence_method: ConfidenceMethod,
     /// FireRedVAD weights, shared by the detectors of recordings and live sessions.
     vad: Mutex<Option<Arc<VadWeights>>>,
@@ -81,7 +82,7 @@ impl Transcriber {
             assets,
             state: Mutex::default(),
             previews: Mutex::default(),
-            languages: DictationLanguages::default(),
+            languages: LanguageMemory::default(),
             confidence_method: ConfidenceMethod::default(),
             vad: Mutex::default(),
         }
@@ -211,6 +212,56 @@ impl Transcriber {
         Ok(row)
     }
 
+    /// The final reading of one utterance, in dictation and in a voice session. `live` is the text that the speaker saw.
+    /// A client that names a `language` gets a plain reading in it, and in the detected one if the recognizer does
+    /// not know it.
+    /// `lead` is the audio just before `pcm` in the same recording. It gives context, and its words are left out.
+    pub(crate) fn finish(
+        &self,
+        (lead, pcm): (&[f32], &[f32]),
+        live: Option<&str>,
+        session: &SpeechSession,
+        language: &SpeechLanguage,
+        lexicon: &Lexicon,
+    ) -> Result<AsrResult, String> {
+        let read = |pcm: &[f32], language: Option<asr::Language<'_>>| {
+            self.transcribe_with(
+                asr::Recording::pcm(pcm),
+                true,
+                TranscriptMode::Clean,
+                lexicon,
+                language,
+                &mut |_| {},
+            )
+        };
+        if *language != SpeechLanguage::Learned {
+            return read(pcm, language.code().map(asr::Language::Selected));
+        }
+        let expected = self.languages.expected(session);
+        let expected = expected.as_ref().map(asr::Language::Expected);
+        if let Some(live) = live
+            && asr::has_room_for_lead(lead, pcm)
+        {
+            let reading = asr::without_lead(read(&[lead, pcm].concat(), expected)?, lead, pcm);
+            if asr::covers(&reading.text, live) {
+                self.languages.learn(session, &reading);
+                return Ok(reading);
+            }
+        }
+        let mut reading = read(pcm, expected)?;
+        if let Some(live) = live
+            && let Some(recovered) =
+                asr::recover_short_final(live, &reading.text, pcm, |pcm| read(pcm, expected).ok())
+        {
+            reading = AsrResult {
+                speech_spans_ms: reading.speech_spans_ms,
+                ..recovered
+            };
+        }
+        self.languages.learn(session, &reading);
+        Ok(reading)
+    }
+
     pub(crate) fn sweep(&self, now: Instant, idle: &ModelIdle, pressure: bool) {
         self.sweep_decoder(now, idle.for_model(asr::ASSET), pressure);
         if let Ok(mut slot) = self.vad.try_lock()
@@ -233,12 +284,6 @@ impl Transcriber {
             stream: vad::SpeechDetector::new(&weights.0.model)?,
             _weights: weights,
         })
-    }
-
-    pub(crate) fn speech_regions(&self, pcm: &[f32]) -> Regions {
-        self.vad_model()
-            .and_then(|vad| Regions::detect(&vad.0.model, pcm))
-            .unwrap_or_default()
     }
 
     fn vad_model(&self) -> Result<VadUse, String> {

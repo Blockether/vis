@@ -185,7 +185,7 @@ mod tests {
         assert!(windows[0].start > 0 && windows[0].end < windows[1].start);
         assert!(windows[1].end < pcm.len());
         if let Some(asr) = std::env::var_os("VIS_INFER_GIGAAM") {
-            let mut model = crate::asr::Model::open(std::path::Path::new(&asr)).unwrap();
+            let model = crate::asr::Model::open(std::path::Path::new(&asr)).unwrap();
             let row = model
                 .batch(
                     crate::asr::Recording::pcm(&pcm),

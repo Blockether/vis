@@ -33,7 +33,9 @@ typedef struct {
      * (x + 128) with vpdpbusd and subtract 128 * wsum[n] (exact), instead of a sign fix-up per instruction. Set at
      * load (and per attention head) only when the kernel table has gemm_q8u; NULL elsewhere. */
     const int32_t *wsum;
+    const int8_t *p; /* the weights of q in packed panels (tstt_panels_use), or NULL */
 } mat_t;
+int tstt_panels_fit(const mat_t *W); /* W can run as a packed int8 product */
 
 /* Scratch for dynamic activation quantization (int8 weights) and conversion to f16 (f16 weights). */
 typedef struct {

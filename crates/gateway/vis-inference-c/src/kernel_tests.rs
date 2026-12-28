@@ -31,6 +31,7 @@ struct Matrix {
     scales: *const f32,
     halves: *const u16,
     sums: *const i32,
+    panels: *const i8,
 }
 
 /// The start of `tstt_kernels` in `c/src/internal.h`.
@@ -303,6 +304,7 @@ fn products_without_panels_match_in_every_table() {
             scales: scale.as_ptr(),
             halves: std::ptr::null(),
             sums: std::ptr::null(),
+            panels: std::ptr::null(),
         };
         let want: Vec<f64> = (0..70 * N)
             .map(|at| {

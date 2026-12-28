@@ -80,10 +80,10 @@
             "url": "https://github.com/Blockether/vis/releases/download/assets-pack/pokka-config.json"
           },
           {
-            "bytes": 467079616,
-            "path": "model.safetensors",
-            "sha256": "1bb9ccd74e656231fb437d469d0f664678083c7d8949d7e0df2fb0f52e3b9ed5",
-            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/pokka-model.safetensors"
+            "bytes": 444510144,
+            "path": "pokka.q8.tstt",
+            "sha256": "8baf00d54696a85ffd87b23aaa5e0b549909516d6dc292bb400fc91c1e523b3c",
+            "url": "https://github.com/Blockether/vis/releases/download/assets-pack/pokka.q8.tstt"
           },
           {
             "bytes": 961201,
@@ -409,7 +409,7 @@
     "install-dir": "pokka-q8",
     "requires": [
       "config.json",
-      "model.safetensors",
+      "pokka.q8.tstt",
       "tokenizer-v5.json",
       "frontend-pin.json",
       "assets/LICENSES.md",

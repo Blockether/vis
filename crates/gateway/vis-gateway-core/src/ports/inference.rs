@@ -63,8 +63,9 @@ pub struct VoiceClip {
     pub text: Option<String>,
 }
 
+/// The session that someone speaks to. Speech in it is usually in one language.
 #[derive(Clone, Debug)]
-pub struct DictationSession {
+pub struct SpeechSession {
     pub id: String,
     pub title: Option<String>,
 }
@@ -76,7 +77,7 @@ pub enum SpeechBatch {
         wav: Vec<u8>,
         preserve_audio: bool,
         /// Local language context. Never sent to a provider.
-        session: Option<DictationSession>,
+        session: Option<SpeechSession>,
     },
     Synthesize(SpeechWork),
 }
@@ -336,19 +337,40 @@ const LIVE_CLIENTS: [&str; 4] = [
     "tui_headset",
 ];
 
-/// Languages the live recognizer can be told to expect. Any other start language decodes with detection.
+/// Languages the recognizer can be told to expect.
 pub const ASR_LANGUAGES: [&str; 21] = [
     "az", "ba", "be", "de", "en", "es", "fr", "hy", "it", "ka", "kk", "ky", "nl", "pl", "pt", "ro",
     "ru", "tg", "tk", "tt", "uz",
 ];
 
+/// The language of a voice session, as its client names it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum SpeechLanguage {
+    /// Not named. The local recognizer starts from the languages that people speak to this Vis.
+    #[default]
+    Learned,
+    /// The recognizer does not know the named language, so it detects one.
+    Detected,
+    /// One of [`ASR_LANGUAGES`].
+    Named(String),
+}
+
+impl SpeechLanguage {
+    pub fn code(&self) -> Option<&str> {
+        match self {
+            Self::Named(code) => Some(code),
+            Self::Learned | Self::Detected => None,
+        }
+    }
+}
+
 /// These facts cross the port when the live coordinator sends audio to a worker.
 #[derive(Clone, Debug)]
 pub enum LiveWork {
-    /// `language` is one of `ASR_LANGUAGES`; `None` detects it. `engine` names
-    /// a provider recognizer; the utterance then goes to it whole at `FinishAsr`.
+    /// `engine` names a provider recognizer; the utterance then goes to it whole at `FinishAsr`.
     OpenAsr {
-        language: Option<String>,
+        session: SpeechSession,
+        language: SpeechLanguage,
         engine: Option<String>,
     },
     FeedAsr {
@@ -485,7 +507,7 @@ pub trait Inference: Send + Sync {
         _id: String,
         _offset: usize,
         _pcm: Vec<i16>,
-        _session: DictationSession,
+        _session: SpeechSession,
     ) -> ApiFuture<'_, String> {
         unavailable()
     }
