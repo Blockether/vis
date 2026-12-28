@@ -373,6 +373,7 @@ static void gemm_run(tstt_ctx *c, gjob_t *j, int n) {
 #define PANEL_BLOCK 512      /* rows of sums that wait before they are scaled */
 #define PANEL_MIN_MACS 200000
 #define PANEL_TASK_MACS (8 << 20)
+#define PANEL_SHARES 12 /* tasks per thread when the weights are packed: rows of X are split too */
 typedef struct {
     const tstt_ctx *c;
     const tstt_panels *p;
@@ -382,7 +383,7 @@ typedef struct {
     void (*post)(float *, size_t);
     uint8_t *x, *local; /* packed X, and `stride` bytes per thread: `sums` bytes of sums, then packed W or rows of X */
     size_t xb, sums, stride;
-    int M, step, block, cols;
+    int M, step, block, cols, share; /* share: rows of X in one task */
 } pjob_t;
 
 static void panel_pack(void *a, int t, int th) {
@@ -395,16 +396,18 @@ static void panel_pack(void *a, int t, int th) {
 static void panel_task(void *a, int t, int th) {
     const pjob_t *j = (const pjob_t *)a;
     const tstt_panels *p = j->p;
-    const int N = j->W->N, K = j->W->K, end = (t + 1) * j->cols < N ? (t + 1) * j->cols : N;
+    const int N = j->W->N, K = j->W->K, across = (N + j->cols - 1) / j->cols, ct = t % across;
+    const int end = (ct + 1) * j->cols < N ? (ct + 1) * j->cols : N;
+    const int first = t / across * j->share, last = first + j->share < j->M ? first + j->share : j->M;
     /* The sums of a block are scaled after its last product: the matrix unit of Apple chips writes past the core, which
      * would wait for every read that follows at once. Their own memory also keeps rows of Y, often a power of two apart,
      * from competing for the same cache lines. */
     int32_t *sums = (int32_t *)(void *)(j->local + (size_t)th * j->stride);
     uint8_t *w = j->local + (size_t)th * j->stride + j->sums;
-    for (int n = t * j->cols; n < end; n += p->wait) {
+    for (int n = ct * j->cols; n < end; n += p->wait) {
         const int cols = end - n < p->wait ? end - n : p->wait;
-        for (int m0 = 0; m0 < j->M; m0 += j->block) {
-            const int rows = j->M - m0 < j->block ? j->M - m0 : j->block;
+        for (int m0 = first; m0 < last; m0 += j->block) {
+            const int rows = last - m0 < j->block ? last - m0 : j->block;
             for (int b = 0; b < cols; b += PANEL_COLS) { /* packing W again for each block costs little */
                 const int npan = (cols - b < PANEL_COLS ? cols - b : PANEL_COLS) / 16;
                 const void *panels = w;
@@ -435,7 +438,7 @@ static int panel_gemm(tstt_ctx *c, const mat_t *W, const float *bias, const floa
     /* Weights that are packed already pay off for every size. */
     if (!W->p && (M < p->min_rows || macs < PANEL_MIN_MACS)) return 1;
     const int panels = (M + p->mr - 1) / p->mr;
-    pjob_t j = {c, p, W, bias, X, Y, acc, NULL, post, NULL, NULL, p->x_bytes(K), 0, 0, M, (PANEL_ROWS + p->mr - 1) / p->mr * p->mr, 0, N};
+    pjob_t j = {c, p, W, bias, X, Y, acc, NULL, post, NULL, NULL, p->x_bytes(K), 0, 0, M, (PANEL_ROWS + p->mr - 1) / p->mr * p->mr, 0, N, M};
     j.block = PANEL_BLOCK / j.step * j.step;
     const size_t rows = (size_t)p->mr * K, weights = PANEL_COLS / 16 * p->w_bytes(K);
     j.sums = ((size_t)(M < j.block ? M : j.block) * p->wait * sizeof(int32_t) + 127) & ~(size_t)127;
@@ -459,7 +462,15 @@ static int panel_gemm(tstt_ctx *c, const mat_t *W, const float *bias, const floa
         tstt_pool_run(c->pool, panels, panel_pack, &j);
     } else
         for (int i = 0; i < panels; i++) panel_pack(&j, i, 0);
-    tstt_pool_run(c->pool, (N + j.cols - 1) / j.cols, panel_task, &j);
+    const int across = (N + j.cols - 1) / j.cols;
+    /* Few column blocks leave most threads waiting for the last one. Packed weights cost nothing to read again, so the
+     * rows are split too, on a multiple of the rows of one product. */
+    if (size > 1 && W->p && macs >= 2 * PANEL_MIN_MACS) {
+        const int down = (PANEL_SHARES * size + across - 1) / across;
+        const int share = ((M + down - 1) / down + j.step - 1) / j.step * j.step;
+        if (share < M) j.share = share;
+    }
+    tstt_pool_run(c->pool, across * ((M + j.share - 1) / j.share), panel_task, &j);
     return 0;
 }
 

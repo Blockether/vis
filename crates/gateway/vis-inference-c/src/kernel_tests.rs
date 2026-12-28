@@ -1034,6 +1034,29 @@ fn a_small_giga_model_reads_the_same_on_every_path() {
     );
 }
 
+/// Packed weights split a product by rows and columns, in more tasks with more threads.
+#[cfg(unix)]
+#[test]
+fn packed_weights_read_the_same_with_any_thread_count() {
+    let audio = voice(9 * SECOND + 431);
+    let file = format!("vis-tiny-giga-rows-{}.tstt", std::process::id());
+    let path = std::env::temp_dir().join(file);
+    let side = path.with_extension("panels");
+    std::fs::write(&path, tiny_giga()).unwrap();
+    let plain = Model::open(&path).unwrap();
+    if plain.wants_panels() {
+        assert!(plain.write_panels(&side));
+        let packed = Model::open_with(&path, Some(&side)).unwrap();
+        assert!(!packed.wants_panels());
+        let one = hear(&plain, &audio, 1, Some("pl"));
+        for threads in [1, 2, 3, 8, 16] {
+            assert_eq!(one, hear(&packed, &audio, threads, Some("pl")), "{threads}");
+        }
+    }
+    drop(std::fs::remove_file(&path));
+    drop(std::fs::remove_file(&side));
+}
+
 /// The last chunk of a stream holds only the frames that are there, whatever their number.
 #[test]
 fn a_stream_of_any_length_reads_the_same_on_every_path() {
