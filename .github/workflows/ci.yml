@@ -391,6 +391,24 @@ jobs:
                 { cat "$log"; exit 1; }
             done
             echo "Temp files stay private: $setting=$restricted" | tee -a "$GITHUB_STEP_SUMMARY"
+            backend=userns
+            if [ "$restricted" = 1 ]; then backend=landlock; fi
+            runtime=$(jq -r .runtime contract/engine/resources/META-INF/vis/distribution.json)
+            manifests=("$VIS_GATEWAY_RESOURCES/runtimes/$runtime"/*/vis-runtime.json)
+            test -f "${manifests[0]}"
+            member=$(mktemp -d "$HOME/vis-member.XXXXXX")
+            mkdir -m 700 "$member/tmp" "$member/state"
+            log="$member/tests.log"
+            VIS_HOME="$member/state" TMPDIR="$member/tmp" VIS_TEST_MEMBER_BACKEND="$backend" \
+              VIS_JAIL_TEST_RESOURCES="$VIS_GATEWAY_RESOURCES" VIS_TEST_SESSION_PACKAGE="${manifests[0]%/*}" \
+              cargo test --locked -j2 -p vis-gateway-server --features identity-bootstrap --lib -- \
+                --ignored --test-threads=1 \
+                a_member_process_cannot_replace_the_project_directory \
+                a_member_process_reaches_only_the_project \
+                a_member_session_reaches_only_the_project > "$log" 2>&1 || { cat "$log"; exit 1; }
+            grep -E '^test result: ok\. 3 passed; 0 failed; 0 ignored;' "$log" || { cat "$log"; exit 1; }
+            echo "Member isolation ($(uname -m), $backend, $GITHUB_SHA): 3 passed" | tee -a "$GITHUB_STEP_SUMMARY"
+            rm -rf -- "$member"
           done
       - name: Check the installed runtime upgrade, fallback and jailed bundled session
         run: |

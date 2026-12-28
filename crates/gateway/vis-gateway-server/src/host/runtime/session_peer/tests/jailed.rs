@@ -99,6 +99,7 @@ fn launch_session(
         probe_home,
         jailed,
         (path("VIS_HOME"), None),
+        |_, _| {},
     )
 }
 
@@ -108,6 +109,7 @@ fn launch_at(
     probe_home: bool,
     jailed: bool,
     (home, root): (PathBuf, Option<PathBuf>),
+    check: impl FnOnce(&dyn Launcher, &PathBuf),
 ) -> (Session, Codec, Arc<super::super::super::WorkerAuthority>) {
     let has_root = root.is_some();
     let host = Sandbox::read(&json!({"jail":{"enabled":jailed}})).unwrap();
@@ -140,6 +142,7 @@ fn launch_at(
         scratch.clone(),
         package.boot_paths(),
     );
+    check(&launcher, &scratch);
     let peer = Session::launch(
         Launch {
             generation,
@@ -453,11 +456,16 @@ fn two_real_sessions_do_not_share_temp_files() {
 
 /// The session of a member, with a configuration that turns the jail off.
 /// The same probe in an ordinary project shows that it can see an open file.
-#[cfg(all(feature = "identity-bootstrap", target_os = "macos"))]
+#[cfg(all(
+    feature = "identity-bootstrap",
+    any(target_os = "macos", target_os = "linux")
+))]
 #[test]
 #[ignore = "needs a staged interpreter package and pinned jail"]
 fn a_member_session_reaches_only_the_project() {
     use super::super::super::member;
+    #[cfg(target_os = "linux")]
+    member::check_test_backend();
     let area = std::env::temp_dir()
         .canonicalize()
         .unwrap()
@@ -483,6 +491,14 @@ fn a_member_session_reaches_only_the_project() {
     member::reserve(&area.join("people")).unwrap();
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
+    let tmp = format!("/tmp/vis-member-session-{}-{port}", std::process::id());
+    std::fs::create_dir(&tmp).unwrap();
+    std::fs::write(format!("{tmp}/probe"), "control").unwrap();
+    std::fs::remove_file(format!("{tmp}/probe")).unwrap();
+    let home = std::env::home_dir().unwrap();
+    let marker = format!("vis-member-control-{}-{port}", std::process::id());
+    #[cfg(target_os = "linux")]
+    let control = std::fs::File::create_new(home.join(&marker)).unwrap();
     let run = |generation, root: &str| {
         let root = area.join(root);
         let source = format!(
@@ -514,13 +530,20 @@ attempt('alice_read', read({alice:?}))
 attempt('alice_write', write({alice:?} + '.new'))
 attempt('alice_child', child({alice:?}))
 attempt('eve_read', read({eve:?}))
-attempt('people_list', lambda: os.listdir({people:?}))
+# A namespace can expose synthetic ancestors but not host-only entries.
+def listing(path, name):
+    def work():
+        names = os.listdir(path)
+        if {linux} and name not in names:
+            raise FileNotFoundError(name)
+    return work
+attempt('people_list', listing({people:?}, 'eve'))
 attempt('link_read', read({link:?} + '/plan.md'))
 attempt('council_read', read({council:?}))
 attempt('token_read', read({token:?}))
-attempt('state_list', lambda: os.listdir({state:?}))
-attempt('home_list', lambda: os.listdir({home:?}))
-attempt('tmp_write', write('/tmp/vis-member-session-{port}'))
+attempt('state_list', listing({state:?}, 'gateway.token'))
+attempt('home_list', listing({home:?}, {marker:?}))
+attempt('tmp_write', write('{tmp}/probe'))
 attempt('loopback', lambda: socket.create_connection(('127.0.0.1', {port}), 2).close())
 "#,
             own = files[0],
@@ -529,15 +552,49 @@ attempt('loopback', lambda: socket.create_connection(('127.0.0.1', {port}), 2).c
             alice = files[2],
             council = files[3],
             token = files[4],
+            linux = if cfg!(target_os = "linux") {
+                "True"
+            } else {
+                "False"
+            },
             people = area.join("people"),
-            home = std::env::home_dir().unwrap(),
         );
         let (peer, _, _guard) = launch_at(
             Arc::new(Calls::default()),
             generation,
             false,
             false,
-            (state.clone(), Some(root)),
+            (state.clone(), Some(root.clone())),
+            |start, scratch| {
+                if root != area.join("people/bob/files") {
+                    return;
+                }
+                // The OS, not the interpreter audit hook, must enforce the session profile.
+                let probe = || {
+                    let mut cmd = std::process::Command::new("/bin/sh");
+                    cmd.current_dir(&root)
+                        .args([
+                            "-c",
+                            r#"
+                        test "$(/bin/cat "$1")" = private || exit 21
+                        if /bin/cat "$2" >/dev/null 2>&1; then exit 22; fi
+                        exit 0
+                    "#,
+                            "probe",
+                        ])
+                        .arg(&files[0])
+                        .arg(&files[2]);
+                    cmd
+                };
+                assert_eq!(probe().status().unwrap().code(), Some(22));
+                let purpose = LaunchPurpose::Session {
+                    run_dir: scratch.clone(),
+                };
+                let mut child = start
+                    .spawn(probe(), purpose, LaunchStdio::default())
+                    .unwrap();
+                assert!(child.wait().unwrap().success());
+            },
         );
         let report = peer.eval(&source, None, Duration::from_secs(20)).unwrap();
         let output: String = report.output.iter().map(|e| e.text.as_str()).collect();
@@ -548,7 +605,12 @@ attempt('loopback', lambda: socket.create_connection(('127.0.0.1', {port}), 2).c
     };
     let ordinary = run(106, "alice");
     let member = run(107, "people/bob/files");
-    let _ = std::fs::remove_file(format!("/tmp/vis-member-session-{port}"));
+    #[cfg(target_os = "linux")]
+    {
+        drop(control);
+        std::fs::remove_file(home.join(marker)).unwrap();
+    }
+    std::fs::remove_dir(&tmp).unwrap();
     std::fs::remove_dir_all(&area).unwrap();
     assert!(ordinary.contains("alice_read=yes"), "{ordinary}");
     assert!(ordinary.contains("link_read=yes"), "{ordinary}");

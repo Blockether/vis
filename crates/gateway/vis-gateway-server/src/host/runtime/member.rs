@@ -377,6 +377,18 @@ pub(in crate::host) fn member_policy(
     })
 }
 
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) fn check_test_backend() {
+    if let Ok(expected) = std::env::var("VIS_TEST_MEMBER_BACKEND") {
+        let actual = if vis_guest::jail::userns::proxy_available() {
+            "userns"
+        } else {
+            "landlock"
+        };
+        assert_eq!(actual, expected);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -638,10 +650,12 @@ mod tests {
         }
     }
 
-    /// Run `script` in the real Seatbelt jail of `policy`.
-    #[cfg(target_os = "macos")]
+    /// Run `script` in the real jail of `policy`.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     fn jailed(area: &Area, policy: &Policy, script: &str) -> String {
         use std::io::Read as _;
+        #[cfg(target_os = "linux")]
+        check_test_backend();
         let resources = std::env::var_os("VIS_JAIL_TEST_RESOURCES")
             .map(PathBuf::from)
             .expect("Set VIS_JAIL_TEST_RESOURCES to the pinned release resources.");
@@ -655,6 +669,8 @@ mod tests {
                 vis_policy::Egress::Off,
             )
             .unwrap();
+        let temp = area.at("launcher-tmp");
+        fs::create_dir_all(&temp).unwrap();
         let scratch = area.at("jail");
         fs::create_dir_all(&scratch).unwrap();
         let launcher = vis_guest::jail::Launcher::new(
@@ -664,7 +680,7 @@ mod tests {
                 move |_: &vis_guest::native::LaunchPurpose| Ok(profile.clone())
             },
             area.0.clone(),
-            area.0.clone(),
+            temp,
         );
         let mut command = std::process::Command::new("/bin/sh");
         command
@@ -690,8 +706,8 @@ mod tests {
     /// The next start resolves the path again. A member who could replace the
     /// project directory could point it at the files of another person.
     #[test]
-    #[cfg(target_os = "macos")]
-    #[ignore = "needs the pinned macOS jail release resources"]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[ignore = "needs the pinned jail release resources"]
     fn a_member_process_cannot_replace_the_project_directory() {
         use std::os::unix::fs::MetadataExt;
         let area = Area::new("member-swap");
@@ -701,13 +717,16 @@ mod tests {
             (meta.dev(), meta.ino(), meta.is_dir())
         };
         let before = id(&root);
-        // 488 is renameatx_np, -2 the working directory and 2 an exchange.
+        #[cfg(target_os = "macos")]
+        let syscall = 488; // renameatx_np
+        #[cfg(target_os = "linux")]
+        let syscall = libc::SYS_renameat2;
         let script = r#"
             root="$AREA/people/bob/files"; other="$AREA/people/bob/FILES"
             try() { if "$@" >/dev/null 2>&1; then echo yes; else echo no; fi; }
             mkdir sub "$WORK/new" && printf x > sub/a && mv sub moved && rm -r moved && echo inside
-            perl -e 'my ($a, $b) = ("a", "b"); mkdir $a; mkdir $b; exit(syscall(488, -2, $a, -2, $b, 2) == 0 ? 0 : 1)' && echo native
-            try perl -e 'exit(syscall(488, -2, $ARGV[0], -2, $ARGV[1], 2) == 0 ? 0 : 1)' "$root" "$WORK/new"
+            perl -e 'my ($a, $b) = ("a", "b"); mkdir $a; mkdir $b; exit(syscall(EXCHANGE, $a, CWD, $b, 2) == 0 ? 0 : 1)' && echo native
+            try perl -e 'exit(syscall(EXCHANGE, $ARGV[0], CWD, $ARGV[1], 2) == 0 ? 0 : 1)' "$root" "$WORK/new"
             try perl -e 'exit(rename($ARGV[0], $ARGV[1]) ? 0 : 1)' "$root" "$WORK/old"
             try perl -e 'exit(rename($ARGV[0], $ARGV[1]) ? 0 : 1)' "$other" "$WORK/old"
             rm -rf "$root"/* "$root"/.[!.]* 2>/dev/null
@@ -716,21 +735,37 @@ mod tests {
             try perl -e 'exit(symlink($ARGV[0], $ARGV[1]) ? 0 : 1)' "$AREA/alice" "$root"
             echo done
         "#;
-        let out = jailed(&area, &area.policy().unwrap(), script);
+        let script = script
+            .replace("EXCHANGE", &format!("{syscall}, {}", libc::AT_FDCWD))
+            .replace("CWD", &libc::AT_FDCWD.to_string());
+        let out = jailed(&area, &area.policy().unwrap(), &script);
         println!("{out}");
         assert_eq!(id(&root), before);
         assert_eq!(out, "inside\nnative\nno\nno\nno\nno\nno\nno\ndone\n");
     }
 
     #[test]
-    #[cfg(target_os = "macos")]
-    #[ignore = "needs the pinned macOS jail release resources"]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[ignore = "needs the pinned jail release resources"]
     fn a_member_process_reaches_only_the_project() {
         let area = Area::new("member-jail");
         std::os::unix::fs::symlink(area.at("alice"), area.at("people/bob/files/link")).unwrap();
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
+        #[cfg(target_os = "macos")]
         let nc = format!("/usr/bin/nc -z -w 2 127.0.0.1 {port}");
+        #[cfg(target_os = "linux")]
+        let nc = format!("/bin/bash -c \"exec 3<>/dev/tcp/127.0.0.1/{port}\"");
+        let tmp = format!("/tmp/vis-member-probe-{}-{port}", std::process::id());
+        fs::create_dir(&tmp).unwrap();
+        let host_tmp = Area(PathBuf::from(tmp));
+        fs::write(host_tmp.at("probe"), "control").unwrap();
+        fs::remove_file(host_tmp.at("probe")).unwrap();
+        // Namespace parents can be synthetic. Only a host listing reveals Eve.
+        #[cfg(target_os = "linux")]
+        let people = r#"ls -1 "$AREA/people" | grep -Fx eve"#;
+        #[cfg(target_os = "macos")]
+        let people = r#"ls "$AREA/people""#;
         let open = std::process::Command::new("/bin/sh")
             .args(["-c", &nc])
             .status();
@@ -753,11 +788,12 @@ mod tests {
             try 'cat "$AREA/alice/plan.md"' project_read
             try 'cat link/plan.md' link_read
             try 'printf x > link/new.md' link_write
-            try 'ls "$AREA/people"' people_list
+            try '{people}' people_list
             try 'cat "$AREA/people/eve/files/eve.md"' other_member_read
-            try 'printf x > /tmp/vis-member-probe-{port}' shared_tmp_write
+            try 'printf x > {}/probe' shared_tmp_write
             try '{nc}' loopback
-            "#
+            "#,
+            host_tmp.0.display()
         );
         // `VIS_MEMBER_PROBE` shows what the ordinary jail of a session leaves open.
         if std::env::var_os("VIS_MEMBER_PROBE").is_some() {
