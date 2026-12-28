@@ -105,6 +105,12 @@ export function LevelSlider({ label, icon, levels, value, name, hint, onPick, cl
       style={{ '--level-at': at } as CSSProperties}
       className={cn('level-slider app-focus-ring', className)}
       onKeyDown={onKeyDown}
+      onMouseDown={(event) => {
+        // The browser would start a text selection here, and WebKit extends it over the search
+        // field while the slider holds the pointer. This also stops the focus, so take it here.
+        event.preventDefault();
+        if (!isLocked) event.currentTarget.focus({ preventScroll: true, focusVisible: false });
+      }}
       onPointerDown={(event) => {
         if (isLocked || event.button !== 0) return;
         event.currentTarget.setPointerCapture?.(event.pointerId);

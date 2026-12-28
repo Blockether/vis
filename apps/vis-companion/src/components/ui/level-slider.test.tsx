@@ -50,6 +50,15 @@ it.each([
   expect(onPick.mock.calls).toEqual(picked ? [[picked]] : []);
 });
 
+// Reported on a Mac: a drag of the slider also selected the text of the search field.
+it('starts no text selection, and still takes the keyboard', () => {
+  const { slider } = open();
+  fireEvent.pointerDown(slider, { clientX: 133, button: 0, pointerId: 1 });
+  // False: the browser must not run its own press, which starts the selection.
+  expect(fireEvent.mouseDown(slider, { clientX: 133, button: 0 })).toBe(false);
+  expect(slider).toHaveFocus();
+});
+
 it('takes a short pull of the edge as one step', () => {
   const { slider, onPick } = open();
   fireEvent.pointerDown(slider, { clientX: 133, button: 0, pointerId: 1 });
