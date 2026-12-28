@@ -3,7 +3,7 @@ use std::{io, path::PathBuf};
 
 use vis_extension::{Error, Result};
 
-use crate::{FormatResult, fs, line_changes};
+use crate::{FormatResult, line_changes};
 
 /// One file, the text that a formatter read and the text to write.
 #[derive(Debug)]
@@ -24,8 +24,8 @@ impl FileEdit {
 
     /// Whether the file still is what the formatter read.
     fn is_current(&self) -> io::Result<bool> {
-        Ok(fs::canonicalize(&self.path)? == self.path
-            && fs::read_to_string(&self.path)? == self.before)
+        Ok(crate::fs::canonicalize(&self.path)? == self.path
+            && crate::fs::read_to_string(&self.path)? == self.before)
     }
 }
 
@@ -46,7 +46,7 @@ pub fn apply_edits(edits: &[FileEdit], dry: bool, result: &mut FormatResult) -> 
             }
         }
         for edit in changes() {
-            fs::write(&edit.path, &edit.after)?;
+            crate::fs::write(&edit.path, &edit.after)?;
             result.is_written = true;
         }
     }
