@@ -579,34 +579,3 @@ fn discovery_orders_short_numeric_versions_with_semver() {
         assert_eq!(selected[0].descriptor().version, expected);
     }
 }
-
-#[test]
-fn a_package_tool_reply_gives_its_answer_or_its_refusal() {
-    let read = |reply: &str| {
-        vis_guest::jail::package_reply(reply.as_bytes(), std::process::ExitStatus::default())
-    };
-    assert_eq!(read(r#"{"ok":true,"id":7}"#).unwrap()["id"], 7);
-    let refused = "The package tool refused the operation. Check its error reply.";
-    for (reply, text) in [
-        (
-            r#"{"ok":false,"error":{"message":"No network."}}"#,
-            "No network.",
-        ),
-        (r#"{"ok":false,"error":{"message":" "}}"#, refused),
-        (r#"{"ok":false,"error":"broken"}"#, refused),
-        (r#"{"ok":false}"#, refused),
-        (
-            r#"{"ok":"yes"}"#,
-            "Set ok to true or false in the package tool reply.",
-        ),
-        ("{}", "Set ok to true or false in the package tool reply."),
-        // A derived reader takes a list as the fields in their order.
-        (
-            "[true,[]]",
-            "Set ok to true or false in the package tool reply.",
-        ),
-        (r#"{"ok":false,"error":["No network."]}"#, refused),
-    ] {
-        assert_eq!(read(reply).unwrap_err().to_string(), text, "{reply}");
-    }
-}

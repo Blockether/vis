@@ -19,12 +19,12 @@ use std::{
 use vis_contract::shell::{LaunchOp, Rlimit};
 use vis_guest::jail::{
     LaunchStep, PackageTool, Sealed, WindowsJail, WindowsProcess, WindowsStdio, files::Authority,
-    package_reply,
 };
 use vis_guest::native::{ControlPipes, exit};
 use vis_guest::native::{
     LaunchPurpose, LaunchStdio, StopScope, WorkerProcess, windows_python_jail_error,
 };
+use vis_guest::runtime::package_tool;
 use vis_policy::{Egress, Profile};
 
 /// The process drops before its jail. The jail context owns the native job.
@@ -474,7 +474,7 @@ pub fn run_package_tool(jail: &Jail, tool: PackageTool<'_>) -> io::Result<serde_
             "The package tool output is too large",
         ));
     }
-    package_reply(&bytes, status)
+    package_tool::read_reply(&bytes, status)
 }
 
 /// A jailed process with separate pipes. The host discards its error stream.

@@ -1,5 +1,6 @@
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
+use std::process::ExitStatus;
 use vis_guest::runtime::{self, package_tool};
 use vis_testkit::{assert_schema, load_fixture, validate_root_schema, validate_schema};
 
@@ -71,7 +72,14 @@ fn package_and_worker_messages_match_the_contract_pin() {
             "prepare_request" => round_trip::<package_tool::Prepare>(name, value),
             "prepare_reply" => round_trip::<package_tool::PrepareResult>(name, value),
             "prepared_artifact" => round_trip::<package_tool::PreparedArtifact>(name, value),
-            "package_error" => round_trip::<package_tool::Error>(name, value),
+            // The host reads only the message.
+            "package_error" => {
+                let refusal =
+                    package_tool::read_reply(value.to_string().as_bytes(), ExitStatus::default())
+                        .unwrap_err();
+                assert_eq!(value["error"]["message"], refusal.to_string(), "{name}");
+                value.clone()
+            }
             "hello_result" => round_trip::<runtime::Capabilities>(name, value),
             "bind_result" => round_trip::<runtime::Bound>(name, value),
             "worker_frame_bytes" => {
@@ -99,4 +107,33 @@ fn package_and_worker_messages_match_the_contract_pin() {
 fn result_null_is_not_an_absent_value() {
     let sample = json!({"value":null,"stdout":"","settled":true});
     round_trip::<runtime::Evaluation>("null", &sample);
+}
+
+#[test]
+fn a_package_tool_reply_gives_its_answer_or_its_refusal() {
+    let read = |reply: &str| package_tool::read_reply(reply.as_bytes(), ExitStatus::default());
+    assert_eq!(read(r#"{"ok":true,"id":7}"#).unwrap()["id"], 7);
+    let refused = "The package tool refused the operation. Check its error reply.";
+    for (reply, text) in [
+        (
+            r#"{"ok":false,"error":{"message":"No network."}}"#,
+            "No network.",
+        ),
+        (r#"{"ok":false,"error":{"message":" "}}"#, refused),
+        (r#"{"ok":false,"error":"broken"}"#, refused),
+        (r#"{"ok":false}"#, refused),
+        (
+            r#"{"ok":"yes"}"#,
+            "Set ok to true or false in the package tool reply.",
+        ),
+        ("{}", "Set ok to true or false in the package tool reply."),
+        // A derived reader takes a list as the fields in their order.
+        (
+            "[true,[]]",
+            "Set ok to true or false in the package tool reply.",
+        ),
+        (r#"{"ok":false,"error":["No network."]}"#, refused),
+    ] {
+        assert_eq!(read(reply).unwrap_err().to_string(), text, "{reply}");
+    }
 }
