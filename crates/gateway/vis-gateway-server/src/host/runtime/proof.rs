@@ -744,17 +744,12 @@ def token():
             assert!(grant(facts.session.id.clone()).await.is_ok());
             assert_eq!(grant(member.clone()).await.err().unwrap().status, 403);
             let bobs = store.session_scope(member.clone()).await.unwrap().unwrap();
-            let block = host
-                .worker(&bobs, "proof", None, None)
-                .await
-                .unwrap()
-                .unwrap();
-            let (_, config, _) = block.block_inputs().await.unwrap();
-            let started = block.start(config, false).await;
-            let error = started
-                .err()
-                .expect("a member worker started outside the area");
-            assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+            // The orphaned session is refused before a worker can even be selected.
+            let error = host.worker(&bobs, "proof", None, None).await.err().unwrap();
+            assert_eq!(
+                (error.status, error.kind()),
+                (409, "session/project-changed")
+            );
             // A reserved folder is open only for the member that the host gave it to.
             let owner = bobs.session.owner_id.clone().unwrap();
             let people = fs::canonicalize(&temp.0).unwrap().join("people");
@@ -803,7 +798,31 @@ def token():
             let error = host.prepare_session(extended).await.unwrap_err();
             assert_eq!(error.status, 403);
             fs::write(project.join("vis.yml"), "agent_name: From project\n").unwrap();
-            let bobs = store.session_scope(member.clone()).await.unwrap().unwrap();
+            use vis_gateway_core::store::{NewProject, NewSession, ProjectPatch};
+            let owner = bobs.session.owner_id.clone();
+            let personal = store
+                .project_create(NewProject {
+                    name: "Personal".into(),
+                    owner_id: owner.clone(),
+                    root: Some(own.to_string_lossy().into_owned()),
+                    color: None,
+                })
+                .await
+                .unwrap();
+            let made = store
+                .session_create(NewSession {
+                    owner,
+                    project_id: Some(personal.id.clone()),
+                    ..Default::default()
+                })
+                .await
+                .unwrap();
+            fs::write(own.join("vis.yml"), "agent_name: From project\n").unwrap();
+            let bobs = store
+                .session_scope(made.facts.session.id.clone())
+                .await
+                .unwrap()
+                .unwrap();
             let mut seen = Vec::new();
             for facts in [&bobs, &facts] {
                 let sid = &facts.session.id;
@@ -831,25 +850,6 @@ def token():
             let read = Config::read(files, paths, ConfigSources::default()).await;
             assert!(read.unwrap().raw()["agent_name"].is_null());
             // A worker that runs already takes no block after its project closed.
-            use vis_gateway_core::store::{NewProject, NewSession, ProjectPatch};
-            let owner = bobs.session.owner_id.clone();
-            let personal = store
-                .project_create(NewProject {
-                    name: "Personal".into(),
-                    owner_id: owner.clone(),
-                    root: Some(own.to_string_lossy().into_owned()),
-                    color: None,
-                })
-                .await
-                .unwrap();
-            let made = store
-                .session_create(NewSession {
-                    owner,
-                    project_id: Some(personal.id.clone()),
-                    ..Default::default()
-                })
-                .await
-                .unwrap();
             let (turn, definition, ..) = host
                 .tool(&made.facts, "turn", None, None)
                 .await
