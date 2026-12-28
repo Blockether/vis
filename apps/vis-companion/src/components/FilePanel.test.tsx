@@ -217,7 +217,17 @@ describe("FilePanel", () => {
       2,
       expect.anything(),
     );
-    expect(screen.getByText("L2")).toBeVisible();
+    // User report: "L2" beside the path said nothing. The marked line shows the place.
+    expect(screen.queryByText("L2")).toBeNull();
+    // User report: the lines looked wrong. They wear the face and size of code in the chat,
+    // and the numbers stand without a rule of their own.
+    const body = document.querySelector("code")!.closest(".overflow-auto")!;
+    expect(body).toHaveClass("face-code", "type-trace-detail");
+    expect(body).not.toHaveClass("face-app", "type-badge");
+    expect(document.querySelector('[data-line="2"] > span')).not.toHaveClass("border-r");
+    // User report: a darker pixel stood where the rules of the tabs cross the lines of the bar.
+    expect(tabs[0].parentElement).toHaveClass("border-accent");
+    expect(tabs[1].parentElement).toHaveClass("border-edge-strong");
   });
 
   it("chooses and closes tabs, and opens the file in the editor", async () => {

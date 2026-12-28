@@ -54,9 +54,9 @@ function FilePathBar({
 }) {
   // The home folder shows as `~`, as in the TUI.
   const [folder, name] = splitPath(homeifyPath(path));
-  if (!onClose && !folder && line === undefined) return null;
+  if (!onClose && !folder) return null;
   return (
-    <div className="edge-start edge-end flex min-h-8 shrink-0 items-center icon-row border-b border-edge face-app type-badge mouse:min-h-7">
+    <div className="edge-start edge-end flex min-h-8 shrink-0 items-center icon-row border-b border-edge face-app type-caption mouse:min-h-7">
       <div className="flex min-w-0 flex-1 items-center icon-row">
         {children}
         <p className="flex min-w-0 items-baseline" title={homeifyPath(path)}>
@@ -64,11 +64,6 @@ function FilePathBar({
             <bdi>{folder}</bdi>
           </span>
           {onClose && <span className="truncate emphasis-heading text-white">{name}</span>}
-          {line !== undefined && (
-            <span className="ml-(--layout-sm) shrink-0 figures-table text-accent-ink">
-              L{line}
-            </span>
-          )}
         </p>
       </div>
       {onClose && <OpenInMenu client={client} sid={sid} path={path} line={line} onFailure={onFailure} />}
@@ -163,7 +158,7 @@ export function SessionFileView({
       >
         {onClose && toggle}
       </FilePathBar>
-      <div className={cn("min-h-0 flex-1 overflow-auto overscroll-contain", preview ? "bg-panel" : "bg-code py-(--layout-xs) face-app type-badge")}>
+      <div className={cn("min-h-0 flex-1 overflow-auto overscroll-contain", preview ? "bg-panel" : "bg-code py-(--layout-xs) face-code type-trace-detail")}>
         <FileBody
           client={client}
           path={file.path}
@@ -324,10 +319,10 @@ export function FilePanel({
                   key={file.path}
                   ref={isSelected ? selectedTab : null}
                   className={cn(
-                    "group flex max-w-44 shrink-0 items-center border-r border-edge",
+                    "group flex max-w-44 shrink-0 items-center border-r",
                     isSelected
-                      ? "bg-accent text-accent-foreground"
-                      : "text-dialog-hint hover:text-white",
+                      ? "border-accent bg-accent text-accent-foreground"
+                      : "border-edge-strong text-dialog-hint hover:text-white",
                   )}
                 >
                   <Button

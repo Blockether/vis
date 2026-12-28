@@ -173,7 +173,7 @@ export function FileLines({
     );
   const Line = notes ? ButtonBase : "div";
   const numberClass =
-    "mr-(--layout-md) shrink-0 select-none border-r border-edge pr-(--layout-sm) pl-(--layout-md) text-right figures-table";
+    "mr-(--layout-md) shrink-0 select-none pr-(--layout-xs) pl-(--layout-md) text-right figures-table";
   return (
     <code className="block min-w-0 text-code-foreground [tab-size:2]">
       {rows.map((segments, at) => {
@@ -219,12 +219,12 @@ export function FileLines({
               data-line={number}
               data-anchor={isAnchor ? "true" : undefined}
               data-marked={isMarked ? "true" : undefined}
-              className={`group/line flex w-full items-start text-left select-text pr-(--layout-md) ${notes ? "cursor-pointer hover:bg-accent/10 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent-edge" : ""} ${isMarked ? "bg-accent/25" : isAnchor ? "bg-accent/15" : isCommented ? "bg-accent/8" : ""}`}
+              className={`group/line flex w-full items-start text-left select-text py-(--layout-pixel) pr-(--layout-md) ${notes ? "cursor-pointer hover:bg-accent/10 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent-edge" : ""} ${isMarked ? "bg-accent/25" : isAnchor ? "bg-accent/15" : isCommented ? "bg-accent/8" : ""}`}
             >
               <span
                 aria-hidden="true"
                 className={`${numberClass} ${numberColour} group-hover/line:text-accent-ink`}
-                style={{ width: `calc(${width}ch + 1.25rem + 1px)` }}
+                style={{ width: `calc(${width}ch + var(--layout-md) + var(--layout-xs))` }}
               >
                 {number}
               </span>
