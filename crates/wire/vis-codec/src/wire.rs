@@ -1,10 +1,12 @@
 //! Vis wire JSON dialects. Plain JSON objects keep their supplied order.
 
-use serde::Serialize;
-use serde_json::{Map, Number, Value};
+use serde::{Serialize, Serializer};
+use serde_json::{Map, Number, Value, ser::Formatter};
 use std::{
+    borrow::Borrow,
     cmp::Ordering,
     fmt::{self, Write},
+    io,
     str::FromStr,
 };
 
@@ -95,44 +97,133 @@ pub fn json_str(value: &EngineValue) -> Result<String, Error> {
     Ok(canonical_json_str(&to_wire(value)?))
 }
 
+/// Counts the bytes of a text that nobody needs.
+struct Count(usize);
+
+impl io::Write for Count {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0 = self.0.saturating_add(bytes.len());
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
 /// The bytes of the JSON text of `value`, without the text itself.
 pub fn json_len(value: &(impl Serialize + ?Sized)) -> usize {
-    struct Count(usize);
-    impl std::io::Write for Count {
-        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            self.0 = self.0.saturating_add(bytes.len());
-            Ok(bytes.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
     let mut count = Count(0);
     serde_json::to_writer(&mut count, value).map_or(usize::MAX, |()| count.0)
 }
 
-/// Write an already normalized value without sorting keys or rewriting them.
-/// Count canonical JSON bytes without storing a complete encoded copy.
-pub fn canonical_json_len(value: &Value) -> usize {
-    struct Count(usize);
-    impl Write for Count {
-        fn write_str(&mut self, text: &str) -> fmt::Result {
-            self.0 = self.0.saturating_add(text.len());
-            Ok(())
-        }
-    }
+/// The bytes of the canonical JSON text of `value`, without the text itself.
+pub fn canonical_json_len(value: &(impl Serialize + ?Sized)) -> usize {
     let mut count = Count(0);
     write_canonical(&mut count, value).map_or(usize::MAX, |()| count.0)
 }
 
-pub fn canonical_json_str(value: &Value) -> String {
-    stringify(value, false, false)
+/// The canonical JSON text of `value`. The keys keep their names and their order.
+#[expect(
+    clippy::expect_used,
+    reason = "as `json!`: only a type that is no JSON fails, and the text is ASCII"
+)]
+pub fn canonical_json_str(value: &(impl Serialize + ?Sized)) -> String {
+    let mut text = Vec::with_capacity(128);
+    write_canonical(&mut text, value).expect("the value is JSON");
+    String::from_utf8(text).expect("the text is ASCII")
+}
+
+fn write_canonical(
+    out: &mut impl io::Write,
+    value: &(impl Serialize + ?Sized),
+) -> serde_json::Result<()> {
+    value.serialize(&mut serde_json::Serializer::with_formatter(out, Canonical))
+}
+
+/// The wire style: ASCII only, `/` with an escape, and floating values as `wire_double` has them.
+struct Canonical;
+
+impl Formatter for Canonical {
+    fn write_f32<W: io::Write + ?Sized>(&mut self, out: &mut W, value: f32) -> io::Result<()> {
+        // The shortest text of the narrow value, not the digits of its binary64 form.
+        let wide = value.to_string().parse().unwrap_or(f64::from(value));
+        self.write_f64(out, wide)
+    }
+
+    fn write_f64<W: io::Write + ?Sized>(&mut self, out: &mut W, value: f64) -> io::Result<()> {
+        out.write_all(wire_double(value).as_bytes())
+    }
+
+    fn write_number_str<W: io::Write + ?Sized>(
+        &mut self,
+        out: &mut W,
+        text: &str,
+    ) -> io::Result<()> {
+        // Preserve arbitrary precision integers. Format binary64 decimals in the wire style;
+        // an out-of-range JSON decimal retains its exact text.
+        if text.contains(['.', 'e', 'E'])
+            && let Some(value) = text.parse().ok().filter(|value: &f64| value.is_finite())
+        {
+            return self.write_f64(out, value);
+        }
+        out.write_all(text.as_bytes())
+    }
+
+    fn write_string_fragment<W: io::Write + ?Sized>(
+        &mut self,
+        out: &mut W,
+        text: &str,
+    ) -> io::Result<()> {
+        write_escaped(&mut Text(out), text, false).map_err(io::Error::other)
+    }
+
+    fn write_raw_fragment<W: io::Write + ?Sized>(
+        &mut self,
+        out: &mut W,
+        text: &str,
+    ) -> io::Result<()> {
+        let value: Value = serde_json::from_str(text)?;
+        out.write_all(canonical_json_str(&value).as_bytes())
+    }
+}
+
+/// Takes text for a writer of bytes.
+struct Text<'a, W: ?Sized>(&'a mut W);
+
+impl<W: io::Write + ?Sized> Write for Text<'_, W> {
+    fn write_str(&mut self, text: &str) -> fmt::Result {
+        self.0.write_all(text.as_bytes()).map_err(|_| fmt::Error)
+    }
+}
+
+/// A plain JSON value that writes the keys of each object in order.
+#[derive(Clone, Copy, Debug)]
+pub struct Ordered<T>(pub T);
+
+impl<T: Borrow<Value>> Serialize for Ordered<T> {
+    fn serialize<S: Serializer>(&self, out: S) -> Result<S::Ok, S::Error> {
+        match self.0.borrow() {
+            Value::Array(items) => out.collect_seq(items.iter().map(Ordered)),
+            Value::Object(map) => {
+                out.collect_map(in_order(map).into_iter().map(|(k, v)| (k, Ordered(v))))
+            }
+            plain @ (Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_)) => {
+                plain.serialize(out)
+            }
+        }
+    }
+}
+
+fn in_order(map: &Map<String, Value>) -> Vec<(&String, &Value)> {
+    let mut entries: Vec<_> = map.iter().collect();
+    entries.sort_by(|(a, _), (b, _)| utf16_cmp(a, b));
+    entries
 }
 
 /// Sort object keys throughout a plain JSON value. Arrays retain their order;
 /// JSON does not tell a set from an array. Use `ordered_engine_json_str` for typed sets.
 pub fn ordered_json_str(value: &Value) -> String {
-    stringify(value, true, false)
+    canonical_json_str(&Ordered(value))
 }
 
 /// Sort typed set members by their canonical JSON, as well as object keys.
@@ -215,7 +306,7 @@ fn wire_single(v: f32) -> String {
 fn write_aggregate(out: &mut String, value: &EngineValue) -> Result<(), Error> {
     match value {
         EngineValue::Json(v) => {
-            write_value(out, v, true, true).map_err(|_| Error::AggregateValue)?;
+            write_value(out, v).map_err(|_| Error::AggregateValue)?;
         }
         EngineValue::Map(entries) => {
             let mut entries: Vec<_> = entries
@@ -231,7 +322,7 @@ fn write_aggregate(out: &mut String, value: &EngineValue) -> Result<(), Error> {
                 if i > 0 {
                     out.push(',');
                 }
-                write_string(out, &key, true).map_err(|_| Error::AggregateValue)?;
+                write_string(out, &key).map_err(|_| Error::AggregateValue)?;
                 out.push(':');
                 write_aggregate(out, value)?;
             }
@@ -263,7 +354,7 @@ fn write_aggregate(out: &mut String, value: &EngineValue) -> Result<(), Error> {
             out.push(']');
         }
         EngineValue::Named(s) | EngineValue::Text(s) => {
-            write_string(out, s, true).map_err(|_| Error::AggregateValue)?;
+            write_string(out, s).map_err(|_| Error::AggregateValue)?;
         }
         EngineValue::F64(v) if v.is_finite() => out.push_str(&wire_double(*v)),
         EngineValue::F32(v) if v.is_finite() => out.push_str(&wire_single(*v)),
@@ -334,25 +425,13 @@ fn wire_float(shortest: String, two_digit: impl FnOnce() -> String) -> String {
     out
 }
 
-#[expect(clippy::expect_used, reason = "fmt::Write on a String never fails")]
-fn stringify(value: &Value, ordered: bool, aggregate: bool) -> String {
-    let mut text = String::new();
-    write_value(&mut text, value, ordered, aggregate).expect("String cannot fail to write");
-    text
-}
-
-pub(crate) fn write_canonical(out: &mut impl Write, value: &Value) -> fmt::Result {
-    write_value(out, value, false, false)
-}
-
-fn write_value(out: &mut impl Write, value: &Value, ordered: bool, aggregate: bool) -> fmt::Result {
+/// Write a plain value of an aggregate identifier, with the keys of each object in order.
+fn write_value(out: &mut String, value: &Value) -> fmt::Result {
     match value {
         Value::Null => out.write_str("null"),
         Value::Bool(v) => out.write_str(if *v { "true" } else { "false" }),
         Value::Number(v) => {
             let text = v.as_str();
-            // Preserve arbitrary precision integers. Format binary64 decimals in
-            // the wire style; an out-of-range JSON decimal retains its exact text.
             if text.contains(['.', 'e', 'E'])
                 && let Some(n) = v.as_f64()
             {
@@ -360,43 +439,40 @@ fn write_value(out: &mut impl Write, value: &Value, ordered: bool, aggregate: bo
             }
             out.write_str(text)
         }
-        Value::String(v) => write_string(out, v, aggregate),
+        Value::String(v) => write_string(out, v),
         Value::Array(items) => {
             out.write_char('[')?;
             for (i, v) in items.iter().enumerate() {
                 if i > 0 {
                     out.write_char(',')?;
                 }
-                write_value(out, v, ordered, aggregate)?;
+                write_value(out, v)?;
             }
             out.write_char(']')
         }
         Value::Object(map) => {
             out.write_char('{')?;
-            let mut first = true;
-            let mut entry = |(k, v): (&String, &Value)| {
-                if !first {
+            for (i, (k, v)) in in_order(map).into_iter().enumerate() {
+                if i > 0 {
                     out.write_char(',')?;
                 }
-                first = false;
-                write_string(out, k, aggregate)?;
+                write_string(out, k)?;
                 out.write_char(':')?;
-                write_value(out, v, ordered, aggregate)
-            };
-            if ordered {
-                let mut entries: Vec<_> = map.iter().collect();
-                entries.sort_by(|(a, _), (b, _)| utf16_cmp(a, b));
-                entries.into_iter().try_for_each(entry)?;
-            } else {
-                map.iter().try_for_each(&mut entry)?;
+                write_value(out, v)?;
             }
             out.write_char('}')
         }
     }
 }
 
-fn write_string(out: &mut impl Write, text: &str, aggregate: bool) -> fmt::Result {
+/// Write a text of an aggregate identifier.
+fn write_string(out: &mut String, text: &str) -> fmt::Result {
     out.write_char('"')?;
+    write_escaped(out, text, true)?;
+    out.write_char('"')
+}
+
+fn write_escaped(out: &mut impl Write, text: &str, aggregate: bool) -> fmt::Result {
     // `text` up to `start` is written, and up to `next` it needs no escape.
     let (mut start, mut next) = (0, 0);
     while let Some((at, c)) = next_special(text, next) {
@@ -427,8 +503,7 @@ fn write_string(out: &mut impl Write, text: &str, aggregate: bool) -> fmt::Resul
         out.write_str(escape)?;
         start = next;
     }
-    out.write_str(text.get(start..).unwrap_or_default())?;
-    out.write_char('"')
+    out.write_str(text.get(start..).unwrap_or_default())
 }
 
 /// Write `\uXXXX`.
@@ -473,8 +548,40 @@ const fn has_special(word: u64) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{aggregate_json_str, canonical_json_str, utf16_cmp};
-    use serde_json::Value;
+    use super::{Ordered, aggregate_json_str, canonical_json_str, utf16_cmp};
+    use serde::Serialize;
+    use serde_json::{Value, json};
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn a_typed_value_has_the_text_of_its_json() {
+        #[derive(Serialize)]
+        struct Row<'a> {
+            narrow: f32,
+            wide: [f64; 4],
+            none: Option<u8>,
+            keys: BTreeMap<i64, char>,
+            tree: &'a Value,
+            sorted: Ordered<&'a Value>,
+        }
+        let tree = json!({"é/": [1.50, 9_007_199_254_740_993_i64], "a": {"c": null, "b": "\n"}});
+        let row = Row {
+            narrow: 0.1,
+            wide: [1e7, -0.001, 3.0, f64::NAN],
+            none: None,
+            keys: [(-1, '/')].into(),
+            tree: &tree,
+            sorted: Ordered(&tree),
+        };
+        assert_eq!(
+            canonical_json_str(&row),
+            concat!(
+                r#"{"narrow":0.1,"wide":[1.0E7,-0.001,3.0,null],"none":null,"keys":{"-1":"\/"},"#,
+                r#""tree":{"\u00e9\/":[1.5,9007199254740993],"a":{"c":null,"b":"\n"}},"#,
+                r#""sorted":{"a":{"b":"\n","c":null},"\u00e9\/":[1.5,9007199254740993]}}"#
+            )
+        );
+    }
 
     #[test]
     fn each_character_is_escaped_at_each_place_of_a_word() {
