@@ -10,13 +10,13 @@ Vis saves each conversation as a session you can reopen or fork. To manage sessi
 
 ## Use hands-free voice
 
-Hands-free voice listens while answers play.
+Hands-free voice listens while answers play. Without a speech engine, Vis answers in text only.
 
 The gateway finds speech in the microphone stream and submits a complete utterance after 1,100 milliseconds of silence. Partial transcripts never start work. Spoken follow-ups reach the running voice task at its next step. Other requests use the normal queue.
 
 ### Start a conversation
 
-Use Companion in a desktop browser with local GigaAM streaming ASR and ZONOS3-Mini speech on the gateway. Each gateway supports one live voice session.
+Use Companion in a desktop browser with local GigaAM streaming ASR on the gateway. For spoken answers, add ZONOS3-Mini or a provider engine. Each gateway supports one live voice session.
 
 1. Open a session and choose **Start hands-free voice**.
 2. Allow microphone access if the browser asks. Voice starts without a second press. Speak when you see **Listening**.
@@ -52,11 +52,12 @@ Read the [model and voice terms](#model-and-voice-terms) before downloading. All
 
 ```bash
 vis-agent speech models licenses
-vis-agent speech models download --gigaam --zonos
+vis-agent speech models download --gigaam
+vis-agent speech models download --zonos    # optional: spoken answers
 vis-agent speech models status
 ```
 
-Live readiness requires both models and the native speech runtime. Install them before starting voice. The general status command checks neither live readiness nor sound quality.
+Live voice requires GigaAM and the native speech runtime. Install them before starting voice. ZONOS3-Mini is optional. The general status command checks neither live readiness nor sound quality.
 
 ### Model and voice terms
 

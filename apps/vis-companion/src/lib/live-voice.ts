@@ -32,6 +32,8 @@ export type LiveVoiceView = {
   phase: 'starting' | 'live' | 'closed' | 'error';
   muted: boolean;
   outputMuted: boolean;
+  /** False when the gateway has no speech engine: the answers stay text. */
+  speaks: boolean;
   transcript: string;
   final: boolean;
   state: VoiceState | null;
@@ -142,6 +144,7 @@ export class LiveVoiceSession {
       phase: 'starting',
       muted: options.muted ?? false,
       outputMuted: false,
+      speaks: true,
       transcript: '',
       final: false,
       state: null,
@@ -195,6 +198,8 @@ export class LiveVoiceSession {
       }
       if (opened.state.voice_session_id !== opened.voice_session_id)
         throw new Error('Voice session identity does not match.');
+      if (opened.capabilities?.engines?.tts?.available === false)
+        this.update({ speaks: false, outputMuted: true });
       const socket = this.socketFactory(this.gateway.liveVoiceMediaUrl(opened.media_path), [
         'vis-voice.v1',
         `vis-ticket.${opened.ticket}`,
@@ -275,7 +280,7 @@ export class LiveVoiceSession {
           message: this.view.message === PREPARING_MESSAGE ? null : this.view.message,
         });
         this.applyState(event.state);
-        if (this.view.outputMuted) this.send({ type: 'output.mute', muted: true });
+        if (this.view.outputMuted && this.view.speaks) this.send({ type: 'output.mute', muted: true });
         break;
       case 'session.state':
         this.applyState(event.state);
@@ -535,6 +540,7 @@ export class LiveVoiceSession {
     // Only a new server state can start capture after an explicit unmute.
   }
   setOutputMuted(muted: boolean): void {
+    if (!this.view.speaks) return;
     this.update({ outputMuted: muted });
     if (!this.ready || this.stopped) return;
     try {

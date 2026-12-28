@@ -83,7 +83,7 @@ describe('dictation across sessions', () => {
     await screen.findByText('Alpha one');
     const session = { stop: vi.fn() } as unknown as LiveVoiceSession;
     const live: LiveVoiceView = {
-      phase: 'live', muted: false, outputMuted: false, transcript: '', final: false,
+      phase: 'live', muted: false, outputMuted: false, speaks: true, transcript: '', final: false,
       state: null, turnId: null, message: null, reconciled: false, receipts: [],
     };
     try {

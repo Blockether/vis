@@ -229,7 +229,11 @@ impl Media {
         {
             let mut state = self.lease.state.lock();
             state.output_epoch = self.output.epoch();
-            state.output = Speech::Interrupted;
+            state.output = if self.lease.speaks {
+                Speech::Interrupted
+            } else {
+                Speech::Muted
+            };
         }
         events.push(self.output.abort_event(Abort::Requested));
         events.push(state_event(&self.lease));
@@ -283,6 +287,7 @@ impl Media {
                 }
             }
             Control::MuteOutput { muted } => {
+                let muted = muted || !self.lease.speaks;
                 if muted {
                     self.abort_output("output_muted", events).await;
                 }
@@ -1046,7 +1051,7 @@ pub(super) async fn run(
         gateway,
         store,
         input: Input::new(inputs, &lease.limits),
-        output: Output::default(),
+        output: Output::new(!lease.speaks),
         turns: BTreeMap::new(),
         views: BTreeMap::new(),
         record: Record::open(
@@ -1057,7 +1062,10 @@ pub(super) async fn run(
         ),
     };
     let mut events = Events::new();
-    let prepare = port.prepare_live(lease.asr_engine.is_none(), lease.tts_engine.is_none());
+    let prepare = port.prepare_live(
+        lease.asr_engine.is_none(),
+        lease.speaks && lease.tts_engine.is_none(),
+    );
     tokio::pin!(prepare);
     let prepared = loop {
         let result = tokio::select! {
@@ -1235,7 +1243,7 @@ mod tests {
     };
 
     /// A voice session without sound, on an empty gateway.
-    async fn voice(sid: &str) -> Media {
+    async fn voice(sid: &str, tts: Option<&'static str>) -> Media {
         let registry = Registry::default();
         let start = LiveStart {
             session: sid.into(),
@@ -1243,7 +1251,7 @@ mod tests {
             origin: None,
             readiness: LiveReadiness {
                 asr: true,
-                tts: Some("zonos3-local"),
+                tts,
                 detector: true,
                 ..LiveReadiness::default()
             },
@@ -1259,10 +1267,10 @@ mod tests {
         let store = NativeStore::start(":memory:".into(), std::env::temp_dir()).unwrap();
         Media {
             input: Input::new(mpsc::channel(2).0, &lease.limits),
+            output: Output::new(!lease.speaks),
             lease,
             gateway: Arc::new(Gateway::new(Config::default(), ports, Readiness::Ready)),
             store: Arc::new(store.0),
-            output: Output::default(),
             turns: BTreeMap::new(),
             views: BTreeMap::new(),
             record: Record::open(None, sid, id, &Value::Null),
@@ -1272,7 +1280,7 @@ mod tests {
     #[tokio::test]
     async fn the_voice_session_waits_while_its_turn_asks_the_user() {
         let sid = "00000000-0000-0000-0000-000000000001";
-        let mut media = voice(sid).await;
+        let mut media = voice(sid, Some("zonos3-local")).await;
         let task = Turn {
             epoch: 0,
             status: Agent::Queued,
@@ -1296,6 +1304,23 @@ mod tests {
             assert!(sent.is_ok());
             assert_eq!(media.lease.state().agent, agent, "{payload:?}");
         }
+    }
+
+    // User report: voice asked for a speech model when GigaAM alone was installed.
+    #[tokio::test]
+    async fn a_gateway_without_speech_keeps_the_output_muted() {
+        let sid = "00000000-0000-0000-0000-000000000002";
+        let mut media = voice(sid, None).await;
+        assert_eq!(media.lease.state().output, Speech::Muted);
+        assert_eq!(
+            media.lease.capabilities["engines"]["tts"]["available"],
+            false
+        );
+        assert!(media.output.muted);
+        let unmute = Control::MuteOutput { muted: false };
+        assert!(media.command(unmute, &mut Events::new()).await.is_ok());
+        assert!(media.output.muted);
+        assert_eq!(media.lease.state().output, Speech::Muted);
     }
 
     #[test]

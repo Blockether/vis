@@ -71,6 +71,13 @@ pub(crate) fn speech_text(text: &str) -> bool {
 }
 
 impl Output {
+    pub(super) fn new(muted: bool) -> Self {
+        Self {
+            muted,
+            ..Self::default()
+        }
+    }
+
     pub(super) fn epoch(&self) -> u32 {
         self.epoch
     }

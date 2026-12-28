@@ -160,6 +160,7 @@ describe('hands-free panel', () => {
             phase: 'live',
             muted,
             outputMuted: false,
+            speaks: true,
             transcript: '',
             final: false,
             state: { ...state, agent, output },
@@ -189,6 +190,24 @@ describe('hands-free panel', () => {
       expect(action).not.toHaveBeenCalled();
     },
   );
+  it('offers no speech switch when the gateway cannot speak', () => {
+    const action = vi.fn();
+    render(
+      <LiveVoicePanelContent
+        disabled={false}
+        reason={null}
+        view={{
+          phase: 'live', muted: false, outputMuted: true, speaks: false, transcript: '', final: false,
+          state: { ...state, output: 'muted' }, turnId: null, message: null, reconciled: false, receipts: [],
+        }}
+        onStart={action} onMute={action} onOutputMute={action} onStopSpeech={action} onCancelTask={action} onEnd={action}
+      />,
+    );
+    expect(screen.getByText('Answers in text')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'More voice controls' }));
+    expect(screen.getByText('Cancel voice task')).toBeInTheDocument();
+    expect(screen.queryByText(/mute speech/i)).toBeNull();
+  });
   it('stays hidden and does not request media before a microphone action', async () => {
     const client = gateway();
     const { container } = render(<LiveVoicePanel title="Chat" client={client} sid="s" disabled={false} onActive={vi.fn()} onBegin={vi.fn()} />);

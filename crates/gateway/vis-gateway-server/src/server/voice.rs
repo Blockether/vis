@@ -29,7 +29,7 @@ use vis_contract::{
     foreign,
     voice::{
         VoiceLimits, VoiceLiveStart, VoiceReceipt, VoiceSnapshot, VoiceState, VoiceStateCapture,
-        VoiceStateUtterance,
+        VoiceStateOutput, VoiceStateUtterance,
     },
 };
 use vis_gateway_core::{
@@ -103,6 +103,8 @@ struct Lease {
     /// Provider engines the client chose; `None` uses the local one.
     asr_engine: Option<String>,
     tts_engine: Option<String>,
+    /// Without a speech engine the output stays muted and the answers stay text.
+    speaks: bool,
 }
 
 impl Lease {
@@ -275,6 +277,13 @@ impl VoiceMedia for Registry {
             let ticket_key = hmac::Key::new(hmac::HMAC_SHA256, &secret);
             let ticket_tag = hmac::sign(&ticket_key, digest(&SHA256, ticket.as_bytes()).as_ref());
             let until = Instant::now() + LEASE;
+            let speaks = request.readiness.speaks(start.tts_engine.as_deref());
+            let mut capabilities = request.readiness.capabilities();
+            capabilities["engines"]["tts"]["available"] = speaks.into();
+            let mut state = initial_state(&id, start.muted == Some(true));
+            if !speaks {
+                state.output = VoiceStateOutput::Muted;
+            }
             let lease = Lease {
                 dictation,
                 dictation_title: start.title.map(Cow::into_owned),
@@ -287,12 +296,13 @@ impl VoiceMedia for Registry {
                 active: AtomicBool::new(false),
                 deadline: Lock::new(until),
                 closed: watch::channel(None).0,
-                state: Lock::new(initial_state(&id, start.muted == Some(true))),
+                state: Lock::new(state),
                 receipts: Lock::default(),
-                capabilities: request.readiness.capabilities(),
+                capabilities,
                 limits: LiveReadiness::limits(),
                 asr_engine: provider_engine(start.asr_engine),
                 tts_engine: provider_engine(start.tts_engine),
+                speaks,
                 language: asr_language(&start.language),
             };
             let created = VoiceLiveStart {

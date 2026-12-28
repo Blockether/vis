@@ -460,7 +460,7 @@ fn live_missing_assets_preserve_protocol_auth_lease_and_readiness_order() {
     let caps = check(&g, caps, 200, "voice_live_capabilities");
     assert_eq!(
         caps["reason"],
-        "Install GigaAM with FireRedVAD and ZONOS3-Mini."
+        "Install GigaAM with FireRedVAD for live speech recognition."
     );
     assert_eq!(caps["engines"]["asr"]["max_samples"], 720000);
     assert_eq!(caps["engines"]["tts"]["max_characters"], 600);

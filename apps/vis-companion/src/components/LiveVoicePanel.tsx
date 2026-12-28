@@ -342,8 +342,9 @@ function voicePresentation({ connecting, view, reason }: {
   const stopped = !status && (view !== null || reason !== null);
   const cancelTarget = cancellableVoiceTurn(view);
   const output = view?.state?.output;
-  const speech =
-    view?.outputMuted || output === 'muted'
+  const speech = view && !view.speaks
+    ? 'Answers in text'
+    : view?.outputMuted || output === 'muted'
       ? 'Speech muted'
       : output === 'playing'
         ? 'Speaking'
@@ -506,14 +507,14 @@ function VoiceOptions({ live, menu, setMenu, view, onOutputMute, cancelTarget, o
           </Button>
           {menu && view && (
             <DropdownMenu open onOpenChange={() => setMenu(null)}><DropdownMenuContent label="More voice controls" at={menu}>
-              <DropdownMenuItem
+              {view.speaks && <DropdownMenuItem
                 title={view.outputMuted ? 'Unmute speech' : 'Mute speech'}
                 icon={<SpeakerIcon className="size-(--vis-icon-row)" />}
                 onSelect={() => {
                   setMenu(null);
                   onOutputMute(!view.outputMuted);
                 }}
-              />
+              />}
               <DropdownMenuItem
                 title="Cancel voice task"
                 icon={<CloseIcon className="size-(--vis-icon-row)" />}

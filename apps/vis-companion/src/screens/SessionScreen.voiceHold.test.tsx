@@ -545,7 +545,7 @@ it('replaces live speech in the dictation preview and clears it on end', async (
   const session = sessionFixture();
   const voice = { stop: vi.fn() } as unknown as LiveVoiceSession;
   const view: LiveVoiceView = {
-    phase: 'live', muted: false, outputMuted: false, transcript: 'One', final: false,
+    phase: 'live', muted: false, outputMuted: false, speaks: true, transcript: 'One', final: false,
     state: null, turnId: null, message: null, reconciled: false, receipts: [],
   };
   renderSessionScreen({ session, client: { base: 'https://live.example.com' } });

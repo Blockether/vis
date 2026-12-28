@@ -273,15 +273,11 @@ impl LiveReadiness {
         let max_samples = rate * limits.max_utterance_ms / 1000;
         let asr = self.asr || (self.detector && !self.asr_providers.is_empty());
         let speaks = tts.is_some() || !self.tts_providers.is_empty();
-        let available = asr && speaks;
-        let reason = match (asr, speaks) {
-            (true, true) => None,
-            (false, true) => Some("Install GigaAM with FireRedVAD for live speech recognition."),
-            (true, false) => Some("Install ZONOS3-Mini for live speech output."),
-            (false, false) => Some("Install GigaAM with FireRedVAD and ZONOS3-Mini."),
-        };
+        // Without a speech engine the answers stay text, so only recognition is required.
+        let reason =
+            (!asr).then_some("Install GigaAM with FireRedVAD for live speech recognition.");
         let engines = LiveEngines {
-            available,
+            available: asr,
             asr: json!({"available": asr, "engine": "gigaam-local", "sample_rate": rate,
                 "max_samples": max_samples, "concurrency": 1, "providers": self.asr_providers,
                 "languages": ASR_LANGUAGES, "abort_bound_ms": null}),
@@ -290,7 +286,7 @@ impl LiveReadiness {
                 "max_characters": 600, "concurrency": 1, "abort_bound_ms": null}),
             reason,
         };
-        json!({"enabled": true, "available": available, "reason": reason,
+        json!({"enabled": true, "available": asr, "reason": reason,
             "limits": limits, "engines": engines,
             "profile": {"language": "en", "privacy": "local_speech", "concurrency": 1,
                 "clients": ["companion_desktop", "companion_ios_test", "companion_android_test", "tui_headset"],
@@ -299,20 +295,25 @@ impl LiveReadiness {
 }
 
 impl LiveReadiness {
-    /// Whether a session with these engines can run. A local or absent engine
+    /// Whether a session with these engines can run. A local or absent recognizer
     /// needs the local model; a provider engine must be one this gateway offers.
+    /// Without a local speech model the session runs and answers in text.
     pub fn admits(&self, asr_engine: Option<&str>, tts_engine: Option<&str>) -> bool {
         let asr = asr_engine
             .filter(|e| remote_engine(e))
             .map_or(self.asr, |engine| {
                 self.detector && self.asr_providers.iter().any(|e| e == engine)
             });
-        let tts = tts_engine
+        asr && (self.speaks(tts_engine) || !tts_engine.is_some_and(remote_engine))
+    }
+
+    /// Whether a session with this speech engine can speak its answers.
+    pub fn speaks(&self, tts_engine: Option<&str>) -> bool {
+        tts_engine
             .filter(|e| remote_engine(e))
             .map_or(self.tts.is_some(), |engine| {
                 self.tts_providers.iter().any(|e| e == engine)
-            });
-        asr && tts
+            })
     }
 }
 

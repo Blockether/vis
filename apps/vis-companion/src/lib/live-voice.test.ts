@@ -210,6 +210,23 @@ describe('hands-free live session', () => {
     expect(h.controls().filter((event) => event.type === 'playback.receipt')).toEqual([]);
   });
 
+  it('keeps the output muted when the gateway has no speech engine', async () => {
+    const h = harness();
+    const opened = await h.gateway.startLiveVoice('s', 'c', false);
+    vi.mocked(h.gateway.startLiveVoice).mockResolvedValue({
+      ...opened,
+      capabilities: voiceCapabilities({
+        engines: { available: true, asr: { available: true }, tts: { available: false } },
+      }),
+    });
+    await h.session.start();
+    h.ready();
+    h.session.setOutputMuted(false);
+    expect(h.views.at(-1)).toMatchObject({ phase: 'live', speaks: false, outputMuted: true });
+    expect(h.audio.capture).toHaveBeenCalled();
+    expect(h.controls().filter((event) => event.type === 'output.mute')).toEqual([]);
+  });
+
   it('keeps Felt silent with muted output', async () => {
     const h = harness();
     await h.session.start();

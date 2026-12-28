@@ -311,15 +311,25 @@ fn offline_zonos_learns_a_new_name_only_while_idle() {
 }
 
 #[test]
-fn live_voice_requires_zonos_and_detection() {
+fn live_voice_requires_recognition_but_not_speech() {
     use crate::{vad, zonos};
     let fallback = readiness(|_| true);
     assert_eq!(fallback.tts, Some(zonos::ENGINE));
     assert_eq!(fallback.capabilities()["available"], true);
     assert!(!readiness(|id| id != vad::ASSET).asr);
+    let silent = readiness(|id| id == asr::ASSET || id == vad::ASSET);
+    assert_eq!(silent.tts, None);
+    assert!(silent.admits(None, None));
+    let answer = silent.capabilities();
+    assert_eq!(answer["available"], true);
+    assert_eq!(answer["reason"], serde_json::Value::Null);
+    assert_eq!(answer["engines"]["tts"]["available"], false);
+    assert!(!silent.admits(None, Some("openai-codex/speech")));
+    let deaf = readiness(|id| id == zonos::ASSET);
+    assert!(!deaf.admits(None, None));
     assert_eq!(
-        readiness(|id| id == asr::ASSET || id == vad::ASSET).tts,
-        None
+        deaf.capabilities()["reason"],
+        "Install GigaAM with FireRedVAD for live speech recognition."
     );
 }
 
