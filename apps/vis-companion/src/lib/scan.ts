@@ -85,6 +85,16 @@ export function decodeFrame(video: HTMLVideoElement, canvas: HTMLCanvasElement):
   return decodeSource(video, video.videoWidth, video.videoHeight, LIVE_EDGE, canvas);
 }
 
+/** Decode dropped images and clipboard screenshots entirely on this device. */
+export async function scanQrFromImage(file: File): Promise<string | null> {
+  const bitmap = await createImageBitmap(file);
+  try {
+    return decodeSource(bitmap, bitmap.width, bitmap.height, PHOTO_EDGE, document.createElement('canvas'));
+  } finally {
+    bitmap.close();
+  }
+}
+
 function decodeQrFromBase64(base64: string, format: string): Promise<string | null> {
   return new Promise((resolve, reject) => {
     const img = new Image();

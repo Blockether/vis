@@ -1,3 +1,4 @@
+import { hasHardwarePointer } from '../lib/pointer';
 import { QrScannerView } from './QrScannerView';
 import { iconSize } from '@/components/ui/classes';
 import { keyed } from '../lib/keyed';
@@ -34,6 +35,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { Text } from '@/components/ui/text';
 import {
   HelpIcon,
+  ImageIcon,
   ScanPairingIcon,
   StopIcon,
   ChevronIcon,
@@ -50,6 +52,7 @@ import { PROBE_TIMEOUT_MS, type GwState, type GwHealth, isFresh } from './fleet-
 // plus the getUserMedia/canvas plumbing, and it is only ever mounted after an
 // explicit tap on "Scan". Keep it out of the launch chunk and warm it on idle
 // once these controls are up, so the tap still opens the camera immediately.
+const QrImagePicker = lazy(() => import('./QrScanner').then((m) => ({ default: m.QrImagePicker })));
 const QrScanner = lazy(() => import('./QrScanner').then((m) => ({ default: m.QrScanner })));
 
 function prefetchScanner() {
@@ -823,7 +826,7 @@ function ConnectionForm({ onAdd, initialAddress = '', onInvite, review }: Connec
   const [busy, setBusy] = useState(false);
   const helpId = useId();
   const [helpOpen, setHelpOpen] = useState(false);
-  const [scanning, setScanning] = useState(false);
+  const [scan, setScan] = useState<File | 'image' | 'camera'>();
   const [run, setRun] = useState<PairRun | null>(null);
   // The countdown's clock. A stated deadline that does not move is a label, not
   // a report, so this ticks only while a run is live and stops with it.
@@ -976,30 +979,47 @@ function ConnectionForm({ onAdd, initialAddress = '', onInvite, review }: Connec
       )
     : 0;
 
-  const cancelScan = () => setScanning(false);
-  if (scanning) return (
-    <Suspense fallback={<QrScannerView phase="opening" onCancel={cancelScan} />}>
-      <QrScanner
-        onResult={(raw) => {
-          setScanning(false);
-          if (isPersonInvitation(raw)) {
-            void checkInvitation(raw);
-            return;
-          }
-          const conn = parsePairing(raw);
-          if (!conn) {
-            setMsg({ kind: 'err', text: 'QR is not a Vis pairing code' });
-            return;
-          }
-          void tryConn(conn);
-        }}
-        onCancel={cancelScan}
-      />
+  const cancelScan = () => setScan(undefined);
+  function handleQr(raw: string) {
+    setScan(undefined);
+    if (isPersonInvitation(raw)) {
+      void checkInvitation(raw);
+      return;
+    }
+    const conn = parsePairing(raw);
+    if (!conn) {
+      setMsg({ kind: 'err', text: 'QR is not a Vis pairing code' });
+      return;
+    }
+    void tryConn(conn);
+  }
+  if (scan) return (
+    <Suspense fallback={scan === 'camera'
+      ? <QrScannerView phase="opening" onCancel={cancelScan} />
+      : <Spinner />}>
+      {scan === 'camera'
+        ? <QrScanner onResult={handleQr} onCancel={cancelScan} />
+        : <QrImagePicker initialImage={scan === 'image' ? undefined : scan} onResult={handleQr} onCancel={cancelScan} />}
     </Suspense>
   );
 
   return (
-    <div className="@container min-w-0">
+    <div className="@container min-w-0"
+      onPaste={event => {
+        const image = Array.from(event.clipboardData.files ?? []).find(item => item.type.startsWith('image/'));
+        if (!image) return;
+        event.preventDefault();
+        if (!busy) setScan(image);
+      }}
+      onDragOver={event => {
+        if (event.dataTransfer.types.includes('Files')) event.preventDefault();
+      }}
+      onDrop={event => {
+        if (!event.dataTransfer.files.length) return;
+        event.preventDefault();
+        const image = Array.from(event.dataTransfer.files).find(item => item.type.startsWith('image/'));
+        if (image && !busy) setScan(image);
+      }}>
       <form onSubmit={(event) => {
         event.preventDefault();
         void add();
@@ -1021,6 +1041,7 @@ function ConnectionForm({ onAdd, initialAddress = '', onInvite, review }: Connec
             </Button>
           )}
           required
+          autoFocus={!initialAddress && hasHardwarePointer()}
           aria-label="Pairing link or machine address"
           placeholder={onInvite ? 'Invitation, pairing link or address' : 'Link or address'}
           disabled={busy}
@@ -1078,11 +1099,18 @@ function ConnectionForm({ onAdd, initialAddress = '', onInvite, review }: Connec
         or
         <span className="flex-1 border-t border-edge-strong" />
       </div>
-      <Button variant="outline" type="button" className="inline-flex items-center gap-(--layout-gap)"
-        onClick={() => setScanning(true)} disabled={busy}>
-        <ScanPairingIcon className={iconSize.action} />
-        Scan QR Code
-      </Button>
+      <div className="flex flex-wrap items-center gap-(--layout-md)">
+        <Button type="button" className="inline-flex items-center gap-(--layout-gap)"
+          onClick={() => setScan('camera')} disabled={busy}>
+          <ScanPairingIcon className={iconSize.action} />
+          Scan QR Code
+        </Button>
+        <Button type="button" className="inline-flex items-center gap-(--layout-gap)"
+          onClick={() => setScan('image')} disabled={busy}>
+          <ImageIcon className={iconSize.action} />
+          Paste or Drop Image
+        </Button>
+      </div>
     </div>
   );
 }

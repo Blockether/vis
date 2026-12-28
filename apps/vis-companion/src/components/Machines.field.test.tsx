@@ -183,9 +183,22 @@ it.each(['fine', 'coarse'] as const)('shows Connect and QR with a %s pointer', (
   expect(scan).toHaveTextContent('Scan QR Code');
   expect(scan.querySelector('svg')).not.toBeNull();
   expect(scan.closest('form')).toBeNull();
+  expect(scan).toHaveClass('bg-accent');
+  const image = screen.getByRole('button', { name: 'Paste or Drop Image' });
+  expect(image).toHaveClass('bg-accent');
+  expect(image.closest('form')).toBeNull();
   const help = screen.getByRole('button', { name: 'How to get a pairing link' });
   expect(help.querySelector('svg')).not.toBeNull();
   expect(help.textContent).toBe('');
+});
+
+it('opens the image picker separately from the camera', async () => {
+  render(<AddMachine onAdd={vi.fn()} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Paste or Drop Image' }));
+  expect(await screen.findByRole('button', { name: 'Choose image' })).toBeVisible();
+  expect(document.querySelector('video')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  expect(field()).toBeVisible();
 });
 
 it('replaces the manual form while scanning and restores the address on cancel', async () => {
@@ -195,4 +208,15 @@ it('replaces the manual form while scanning and restores the address on cancel',
   expect(screen.queryByRole('button', { name: 'Connect' })).toBeNull();
   fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
   expect(field()).toHaveValue('localhost:7890');
+});
+
+it.each(['paste', 'drop'])('accepts a QR image by %s directly on the connection form', async method => {
+  vi.stubGlobal('createImageBitmap', vi.fn().mockRejectedValue(new Error('Invalid image')));
+  render(<AddMachine onAdd={vi.fn()} />);
+  expect(field()).toHaveFocus();
+  const files = [new File(['broken'], 'bad.png', { type: 'image/png' })];
+  if (method === 'paste') fireEvent.paste(field(), { clipboardData: { files } });
+  else fireEvent.drop(field(), { dataTransfer: { files } });
+  expect(await screen.findByRole('alert')).toHaveTextContent('Could not read');
+  expect(fetch).not.toHaveBeenCalled();
 });

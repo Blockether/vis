@@ -1,10 +1,12 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
+import { Button } from '@/components/ui/button';
 import { QrScannerView, type ScanPhase } from './QrScannerView';
 import {
   decodeFrame,
   liveScanSupported,
   photoScanSupported,
   scanQrFromPhoto,
+  scanQrFromImage,
   scanWithNativeScanner,
 } from '../lib/scan';
 
@@ -12,6 +14,79 @@ interface Props {
   /** Fires once, with the raw decoded string. The scanner stops itself first. */
   onResult: (raw: string) => void;
   onCancel: () => void;
+}
+
+export function QrImagePicker({ initialImage, onCancel, onResult }: Props & { initialImage?: File }) {
+  const input = useRef<HTMLInputElement>(null);
+  const [file, setFile] = useState(initialImage);
+  const [error, setError] = useState('');
+  const [dragging, setDragging] = useState(false);
+  const decoded = useEffectEvent(onResult);
+
+  useEffect(() => {
+    if (!file) return;
+    let cancelled = false;
+    scanQrFromImage(file).then(raw => {
+      if (cancelled) return;
+      if (raw) decoded(raw);
+      else {
+        setError('No QR code found. Try cropping the image around the code.');
+        setFile(undefined);
+      }
+    }, () => {
+      if (cancelled) return;
+      setError('Could not read the image. Try a PNG or JPEG.');
+      setFile(undefined);
+    });
+    return () => { cancelled = true; };
+  }, [file]);
+
+  function read(files: FileList) {
+    if (file) return;
+    const image = Array.from(files).find(item => item.type.startsWith('image/'));
+    setError(image ? '' : 'Choose an image containing a QR code.');
+    setFile(image);
+  }
+
+  const paste = useEffectEvent((event: ClipboardEvent) => {
+    const files = event.clipboardData?.files;
+    if (!files?.length || event.defaultPrevented) return;
+    event.preventDefault();
+    read(files);
+  });
+  useEffect(() => {
+    const listener = (event: ClipboardEvent) => paste(event);
+    document.addEventListener('paste', listener);
+    return () => document.removeEventListener('paste', listener);
+  }, []);
+
+  return (
+    <section aria-label="Paste or Drop Image" className="flex w-full flex-col gap-(--layout-md) type-transcript"
+      onDragOver={event => {
+        event.preventDefault();
+        setDragging(true);
+      }}
+      onDragLeave={event => {
+        if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setDragging(false);
+      }}
+      onDrop={event => {
+        event.preventDefault();
+        setDragging(false);
+        read(event.dataTransfer.files);
+      }}>
+      <div className={`flex flex-col items-center gap-(--layout-md) border border-dashed p-(--layout-xxl) text-center ${dragging ? 'border-accent bg-panel-2' : 'border-edge-strong'}`}>
+        <p role="status">{file ? 'Reading QR code…' : 'Paste a screenshot or drop a QR code image here.'}</p>
+        <input hidden ref={input} type="file" accept="image/*" aria-label="QR code image"
+          onChange={event => {
+            if (event.target.files?.length) read(event.target.files);
+            event.target.value = '';
+          }} />
+        <Button type="button" disabled={!!file} onClick={() => input.current?.click()}>Choose image</Button>
+      </div>
+      {error && <p role="alert" className="text-err">{error}</p>}
+      <Button className="self-start" variant="ghost" type="button" onClick={onCancel}>Cancel</Button>
+    </section>
+  );
 }
 
 /** Permission prompts and the first camera frame take a beat; past this, say so. */
