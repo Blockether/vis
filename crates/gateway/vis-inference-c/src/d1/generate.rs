@@ -1,6 +1,6 @@
 //! Local GGUF generation. Each call starts with an empty KV cache.
-use super::Model;
-use crate::decision::{Error, Media, media, path};
+use super::{Error, Media, Model, media};
+use crate::decision::path;
 use std::{
     ffi::{CStr, CString, c_char, c_int, c_void},
     path::Path,
@@ -88,8 +88,10 @@ impl Generator {
         if projector.is_some() && !media {
             return Err(Error::Library);
         }
-        let model = path(model)?;
-        let projector = projector.map(path).transpose()?;
+        let model = path(model).ok_or(Error::Invalid)?;
+        let projector = projector
+            .map(|p| path(p).ok_or(Error::Invalid))
+            .transpose()?;
         let project = projector.as_ref().map_or(std::ptr::null(), |p| p.as_ptr());
         // SAFETY: both paths live through the call; d1_close owns the returned model.
         let raw = unsafe { vis_generate_open(model.as_ptr(), project) };

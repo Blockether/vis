@@ -11,10 +11,7 @@ fn text_generation_without_mtmd() {
     let model = PathBuf::from(std::env::var_os("VIS_TEST_GGUF").unwrap());
     let dir = std::env::temp_dir().join(format!("text-only-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();
-    assert!(matches!(
-        d1::generate::probe(&dir),
-        Err(decision::Error::Library)
-    ));
+    assert!(matches!(d1::generate::probe(&dir), Err(d1::Error::Library)));
     for entry in fs::read_dir(&lib).unwrap() {
         let entry = entry.unwrap();
         let name = entry.file_name();
@@ -32,11 +29,11 @@ fn text_generation_without_mtmd() {
     );
     assert!(matches!(
         Generator::open(&dir, &model, Some(&model)),
-        Err(decision::Error::Library)
+        Err(d1::Error::Library)
     ));
     assert!(matches!(
         d1::Model::open(&dir, &model, &model, true),
-        Err(decision::Error::Library)
+        Err(d1::Error::Library)
     ));
     let mut generator = Generator::open(&dir, &model, None).unwrap();
     let prompt = Prompt {
@@ -58,7 +55,7 @@ fn text_generation_without_mtmd() {
             },
             &state
         ),
-        Err(decision::Error::Invalid)
+        Err(d1::Error::Invalid)
     ));
     // Adding mtmd later must not invalidate an open text model.
     let mtmd = format!("libmtmd{}", std::env::consts::DLL_SUFFIX);
@@ -80,13 +77,13 @@ fn offline_decision_loaders_can_share_libllama() {
     // A missing library must not poison a later retry in the same process.
     assert!(matches!(
         d3::Model::open(&model, &model),
-        Err(decision::Error::Library)
+        Err(d3::Error::Library)
     ));
     // Both loaders must reach the model open, not fail at library or symbol resolution.
     let edge = d3::Model::open(&lib, &model);
-    assert!(matches!(edge, Err(decision::Error::Model)), "{edge:?}");
+    assert!(matches!(edge, Err(d3::Error::Model)), "{edge:?}");
     let liquid = d1::Model::open(&lib, &model, &model, true);
-    assert!(matches!(liquid, Err(decision::Error::Model)), "{liquid:?}");
+    assert!(matches!(liquid, Err(d1::Error::Model)), "{liquid:?}");
 }
 
 #[test]
@@ -752,13 +749,10 @@ fn rejected_llama_stays_loaded_across_probes() {
             .success()
     );
     for _ in 0..2 {
-        assert!(matches!(
-            d1::generate::probe(&dir),
-            Err(decision::Error::Library)
-        ));
+        assert!(matches!(d1::generate::probe(&dir), Err(d1::Error::Library)));
         assert!(matches!(
             d3::Model::open(&dir, &log),
-            Err(decision::Error::Library)
+            Err(d3::Error::Library)
         ));
     }
     let loads = fs::read(log).unwrap();

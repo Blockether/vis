@@ -4,22 +4,22 @@ use serde_json::{Map, Value, json};
 use std::path::Path;
 use vis_gateway_core::ports::{DecisionRefusal, LocalDecision, QuestionKind};
 use vis_inference_c::{
-    d1::{Model, Question},
-    decision::{Error, Kind},
+    d1::{self, Model, Question},
+    decision::Kind,
 };
 const MAX_REQUEST: usize = 8 * 1024 * 1024;
-fn refusal(error: Error) -> DecisionRefusal {
+fn refusal(error: d1::Error) -> DecisionRefusal {
     match error {
-        Error::Library | Error::VisionLibrary => DecisionRefusal::Unavailable(
+        d1::Error::Library => DecisionRefusal::Unavailable(
             "D1 needs matching libllama and libmtmd libraries in VIS_D1_LIB_DIR".into(),
         ),
-        Error::Model => DecisionRefusal::InvalidBundle,
-        Error::Invalid => DecisionRefusal::InvalidRequest,
-        Error::TooLong(input_tokens) => DecisionRefusal::InputTooLong {
+        d1::Error::Model => DecisionRefusal::InvalidBundle,
+        d1::Error::Invalid => DecisionRefusal::InvalidRequest,
+        d1::Error::TooLong(input_tokens) => DecisionRefusal::InputTooLong {
             input_tokens,
             max_input_tokens: 16384,
         },
-        Error::Inference => DecisionRefusal::Unavailable("D1 evaluation failed".into()),
+        d1::Error::Inference => DecisionRefusal::Unavailable("D1 evaluation failed".into()),
     }
 }
 pub(crate) const fn native(kind: QuestionKind) -> Kind {

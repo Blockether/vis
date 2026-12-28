@@ -1,6 +1,6 @@
 //! In-process D1 inference. Native pointers never escape the owning model.
 pub mod generate;
-use crate::decision::{Error, Kind, Media, Prediction, media, path, pointers, strings, too_long};
+use crate::decision::{Kind, Prediction, longest, path, pointers, strings};
 use std::{
     ffi::{CString, c_char, c_int, c_void},
     path::Path,
@@ -8,6 +8,19 @@ use std::{
     sync::OnceLock,
 };
 
+/// `d1_media` in d1.h. The bytes must live as long as the C call.
+#[repr(C)]
+struct Media {
+    data: *const u8,
+    len: usize,
+}
+fn media(files: &[Vec<u8>]) -> Vec<Media> {
+    let file = |bytes: &Vec<u8>| Media {
+        data: bytes.as_ptr(),
+        len: bytes.len(),
+    };
+    files.iter().map(file).collect()
+}
 #[repr(C)]
 struct Label {
     forms: *const *const c_char,
@@ -39,6 +52,14 @@ unsafe extern "C" {
     ) -> c_int;
 }
 
+#[derive(Debug, Clone, Copy)]
+pub enum Error {
+    Library,
+    Model,
+    Invalid,
+    TooLong(u64),
+    Inference,
+}
 #[derive(Debug)]
 pub struct Question<'a> {
     pub kind: Kind,
@@ -65,7 +86,7 @@ impl Model {
         if !lib.is_absolute() {
             return Err(Error::Library);
         }
-        let dir = path(&lib.canonicalize().map_err(|_| Error::Library)?)?;
+        let dir = path(&lib.canonicalize().map_err(|_| Error::Library)?).ok_or(Error::Invalid)?;
         let _guard = crate::LLAMA_INIT.lock().map_err(|_| Error::Library)?;
         // Never mix a new directory's projector library with a live llama ABI.
         if LOADED.get().is_some_and(|loaded| loaded != &dir) {
@@ -83,8 +104,8 @@ impl Model {
         if !Self::initialize(lib, false, true)? {
             return Err(Error::Library);
         }
-        let model = path(model)?;
-        let projector = path(projector)?;
+        let model = path(model).ok_or(Error::Invalid)?;
+        let projector = path(projector).ok_or(Error::Invalid)?;
         // SAFETY: the loader is ready and both paths live through the call.
         let raw = unsafe { d1_open(model.as_ptr(), projector.as_ptr(), omni.into()) };
         Ok(Self {
@@ -130,10 +151,12 @@ impl Model {
             0 => buffers
                 .into_iter()
                 .zip(requests)
-                .map(|(b, r)| Prediction::new(r.tokens, b.logits, r.temperature))
+                .map(|(b, r)| {
+                    Prediction::new(r.tokens, b.logits, r.temperature).ok_or(Error::Inference)
+                })
                 .collect(),
             1 => Err(Error::Invalid),
-            2 => Err(too_long(requests.iter().map(|r| r.tokens))),
+            2 => Err(Error::TooLong(longest(requests.iter().map(|r| r.tokens)))),
             _ => Err(Error::Inference),
         }
     }
@@ -154,13 +177,14 @@ impl Buffers {
         {
             return Err(Error::Invalid);
         }
-        let parts = strings(q.parts)?;
+        let parts = strings(q.parts).ok_or(Error::Invalid)?;
         let inputs = pointers(&parts);
         let forms = q
             .labels
             .iter()
             .map(|v| strings(v))
-            .collect::<Result<Vec<_>, _>>()?;
+            .collect::<Option<Vec<_>>>()
+            .ok_or(Error::Invalid)?;
         let ptrs = forms.iter().map(|v| pointers(v)).collect::<Vec<_>>();
         let labels = ptrs
             .iter()

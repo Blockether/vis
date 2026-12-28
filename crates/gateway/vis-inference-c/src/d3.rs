@@ -1,5 +1,5 @@
 //! In-process D3 inference. Native pointers never escape the owning model.
-use crate::decision::{Error, Kind, Media, Prediction, media, path, pointers, strings, too_long};
+use crate::decision::{Kind, Prediction, longest, path, pointers, strings};
 use std::{
     ffi::{CString, c_char, c_int, c_void},
     path::Path,
@@ -17,6 +17,11 @@ struct Request {
     tokens: c_int,
     temperature: f32,
 }
+#[repr(C)]
+struct Image {
+    data: *const u8,
+    len: usize,
+}
 unsafe extern "C" {
     fn d3_load_api(dir: *const c_char) -> c_int;
     fn d3_open(model: *const c_char) -> *mut c_void;
@@ -26,12 +31,22 @@ unsafe extern "C" {
         model: *mut c_void,
         questions: *mut Request,
         n: usize,
-        images: *const Media,
+        images: *const Image,
         n_images: usize,
     ) -> c_int;
     fn d3_eval(model: *mut c_void, questions: *mut Request, n: usize) -> c_int;
 }
 
+#[derive(Debug, Clone, Copy)]
+pub enum Error {
+    Library,
+    /// The projector library loads apart from `Library`.
+    VisionLibrary,
+    Model,
+    Invalid,
+    TooLong(u64),
+    Inference,
+}
 #[derive(Debug)]
 pub struct Question<'a> {
     pub kind: Kind,
@@ -56,7 +71,7 @@ impl Model {
         if !lib.is_absolute() {
             return Err(Error::Library);
         }
-        let dir = path(&lib.canonicalize().map_err(|_| Error::Library)?)?;
+        let dir = path(&lib.canonicalize().map_err(|_| Error::Library)?).ok_or(Error::Invalid)?;
         {
             let _guard = crate::LLAMA_INIT.lock().map_err(|_| Error::Library)?;
             if LOADED.get().is_some_and(|loaded| loaded != &dir) {
@@ -68,7 +83,7 @@ impl Model {
             }
             LOADED.get_or_init(|| dir);
         }
-        let model = path(model)?;
+        let model = path(model).ok_or(Error::Invalid)?;
         // SAFETY: the loader is ready and the path lives through the call.
         let raw = unsafe { d3_open(model.as_ptr()) };
         Ok(Self {
@@ -80,7 +95,7 @@ impl Model {
     }
 
     pub fn open_projector(&mut self, projector: &Path) -> Result<(), Error> {
-        let projector = path(projector)?;
+        let projector = path(projector).ok_or(Error::Invalid)?;
         // SAFETY: the live model owns the projector and the C string outlives the call.
         match unsafe { d3_open_projector(self.ptr.as_ptr(), projector.as_ptr()) } {
             0 => Ok(()),
@@ -112,7 +127,13 @@ impl Model {
             // The synchronous C call retains no pointers.
             unsafe { d3_eval(self.ptr.as_ptr(), requests.as_mut_ptr(), requests.len()) }
         } else {
-            let images = media(images);
+            let images = images
+                .iter()
+                .map(|bytes| Image {
+                    data: bytes.as_ptr(),
+                    len: bytes.len(),
+                })
+                .collect::<Vec<_>>();
             // SAFETY: both arrays and their backing buffers live through the synchronous call.
             unsafe {
                 d3_eval_images(
@@ -128,11 +149,13 @@ impl Model {
             0 => buffers
                 .into_iter()
                 .zip(requests)
-                .map(|(b, r)| Prediction::new(r.tokens, b.logits, r.temperature))
+                .map(|(b, r)| {
+                    Prediction::new(r.tokens, b.logits, r.temperature).ok_or(Error::Inference)
+                })
                 .collect(),
             1 => Err(Error::Invalid),
             4 => Err(Error::VisionLibrary),
-            2 => Err(too_long(requests.iter().map(|r| r.tokens))),
+            2 => Err(Error::TooLong(longest(requests.iter().map(|r| r.tokens)))),
             _ => Err(Error::Inference),
         }
     }
@@ -147,7 +170,7 @@ impl Buffers {
         if q.parts.is_empty() || !(1..=64).contains(&q.count) || q.parts.len() > 2 {
             return Err(Error::Invalid);
         }
-        let parts = strings(q.parts)?;
+        let parts = strings(q.parts).ok_or(Error::Invalid)?;
         let inputs = pointers(&parts);
         Ok(Self {
             _parts: parts,
