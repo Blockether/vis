@@ -3,6 +3,7 @@
 //! block that asked, and the boundary masks the block's own printed output.
 
 use serde_json::{Map, Value, json};
+use vis_contract::secrets::SecretList;
 use vis_gateway_core::{ApiError, Gateway, secrets::Secrets};
 
 use super::{GET_SECRET, LIST_SECRETS};
@@ -30,7 +31,7 @@ pub(super) async fn call(
             only(&fields, &[])?;
             active(gw, sid, activation)?;
             let secrets = gw.with_secrets(sid, |secrets| secrets.list(sid)).await?;
-            Ok(json!({ "secrets": secrets }))
+            Ok(json!(SecretList { secrets }))
         }
         GET_SECRET => {
             only(&fields, &["name"])?;

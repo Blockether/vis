@@ -1,6 +1,6 @@
 //! `mcp add-from-claude-desktop`: import the MCP servers of Claude Desktop.
 
-use super::{Manage, SERVERS, Scope, Words, files::Files, post};
+use super::{Manage, SERVERS, Scope, ServerWrite, Words, files::Files, post};
 use crate::argument;
 use serde::{Deserialize, de::IgnoredAny};
 use serde_json::{Map, Value, json};
@@ -151,7 +151,12 @@ fn save(
             "Invalid MCP server configuration for {name}."
         )));
     }
-    let body = json!({"name":name,"server":spec,"scope":scope,"target_id":target});
+    let body = json!(ServerWrite {
+        name,
+        server: Some(spec),
+        scope: Some(scope),
+        target_id: target,
+    });
     post::<IgnoredAny>(endpoint, SERVERS, body).map(drop)
 }
 

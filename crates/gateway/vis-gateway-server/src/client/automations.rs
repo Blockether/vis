@@ -1,6 +1,6 @@
 //! Manage stored automations through the same authenticated client as status.
 use super::{Endpoint, Method, Output, argument, fs, io, table};
-use serde::{Deserialize, de::IgnoredAny};
+use serde::{Deserialize, Serialize, de::IgnoredAny};
 use serde_json::{Value, json};
 use std::{fmt::Write, io::Read};
 use vis_cli::Arguments;
@@ -194,6 +194,12 @@ impl Command {
     }
 }
 
+/// Turn an automation on or off.
+#[derive(Serialize)]
+struct Switch {
+    enabled: bool,
+}
+
 pub(super) fn call(endpoint: &Endpoint, command: &str, args: &Arguments) -> io::Result<Output> {
     let Some(command) = Command::parse(command) else {
         return Ok(Output::unimplemented());
@@ -221,7 +227,7 @@ pub(super) fn call(endpoint: &Endpoint, command: &str, args: &Arguments) -> io::
         }
         RowCommand::Pause | RowCommand::Resume => {
             let enabled = command == RowCommand::Resume;
-            let change = Some(json!({"enabled":enabled}));
+            let change = Some(json!(Switch { enabled }));
             endpoint.request::<IgnoredAny>(Method::PATCH, &path, change)?;
             format!("{} {name}\n", if enabled { "Resumed" } else { "Paused" })
         }

@@ -6,7 +6,7 @@ pub(in crate::host) mod secrets;
 pub(in crate::host) mod session_peer;
 mod tasks;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::{
     sync::{Arc, Weak},
@@ -777,7 +777,10 @@ async fn dispatch(
         "council.changed" => {
             let watch = read_reply::<CouncilWatchTask>(response)?;
             let token = issue(gw, bindings, &watch.id, None)?;
-            Ok(json!({"id":watch.id,"token":token}))
+            Ok(json!(WatchHandle {
+                id: watch.id,
+                token
+            }))
         }
         _ => Ok(response),
     }
@@ -811,6 +814,13 @@ async fn on_own_time<T>(
 fn read_reply<T: serde::de::DeserializeOwned>(reply: Value) -> Result<T, ApiError> {
     serde_json::from_value(reply)
         .map_err(|_| ApiError::new(500, "tool-failed", "A Council result has no task id."))
+}
+
+/// The handle of a watch of the Council.
+#[derive(Serialize)]
+struct WatchHandle {
+    id: String,
+    token: String,
 }
 
 /// The handle of one child attempt, from a run or publish result.

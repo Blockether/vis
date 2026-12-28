@@ -6,10 +6,10 @@
 //! (`POST /v1/sessions/:sid/run`), and no model is called. Logs go to stderr.
 //! One resource tells the client to read again: Council pings.
 
-use super::super::{Endpoint, Refusal, Reply, attached, read, set};
+use super::super::{Endpoint, NewSession, Refusal, Reply, attached, read, set};
 use crate::argument;
 use hyper::{Method, body::Bytes};
-use serde::{Deserialize, de::IgnoredAny};
+use serde::{Deserialize, Serialize, de::IgnoredAny};
 use serde_json::{Value, json};
 use std::{
     io::{self, BufRead, Write},
@@ -21,6 +21,7 @@ use vis_contract::{
     nullable::Nullable,
     open::or_default,
 };
+use vis_gateway_core::mcp::rpc::{self, Answer, Empty, Fault};
 
 /// The MCP revisions that this server speaks, newest first.
 const VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
@@ -161,7 +162,8 @@ impl Subscription {
         changed: &mut dyn FnMut() -> bool,
         receiver: &std::sync::mpsc::Receiver<()>,
     ) {
-        let notice = json!({"jsonrpc":"2.0","method":"notifications/resources/updated","params":{"uri":uri}});
+        let params = json!(Updated { uri });
+        let notice = rpc::notification("notifications/resources/updated", params);
         while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) =
             receiver.recv_timeout(Duration::from_secs(1))
         {
@@ -188,12 +190,141 @@ impl Drop for Subscription {
     }
 }
 
-fn rpc_error(id: &Value, code: i64, message: &str) -> Value {
-    json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}})
+#[derive(Serialize)]
+struct Updated<'a> {
+    uri: &'a str,
 }
 
-fn tool_result(text: &str, is_error: bool) -> Value {
-    json!({"content":[{"type":"text","text":text}],"isError":is_error})
+/// Vis could not do the work.
+fn internal(error: &io::Error) -> Fault {
+    Fault::new(-32603, error.to_string())
+}
+
+/// The result of one method.
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Outcome {
+    Done(Empty),
+    Initialized(Initialized),
+    Resources(Resources),
+    Templates(Templates),
+    Contents(Contents),
+    Tools(Tools),
+    Called(Called),
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Initialized {
+    protocol_version: &'static str,
+    capabilities: Capabilities,
+    server_info: ServerInfo,
+}
+
+#[derive(Serialize)]
+struct Capabilities {
+    tools: Empty,
+    resources: ResourceEvents,
+}
+
+/// The client can ask for a notice when a resource changes.
+#[derive(Serialize)]
+struct ResourceEvents {
+    subscribe: bool,
+}
+
+#[derive(Serialize)]
+struct ServerInfo {
+    name: &'static str,
+    version: &'static str,
+}
+
+#[derive(Serialize)]
+struct Resources {
+    resources: [Resource; 1],
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Resource {
+    uri: &'static str,
+    name: &'static str,
+    description: &'static str,
+    mime_type: &'static str,
+}
+
+/// This server has no templates.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Templates {
+    resource_templates: Vec<Empty>,
+}
+
+#[derive(Serialize)]
+struct Contents {
+    contents: [Content; 1],
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Content {
+    uri: &'static str,
+    mime_type: &'static str,
+    text: String,
+}
+
+/// The text of the Council resource.
+#[derive(Serialize)]
+struct Pings {
+    session_id: String,
+    after: u64,
+    pings: Vec<CouncilEntry>,
+}
+
+#[derive(Serialize)]
+struct Tools {
+    tools: [ToolRow; 1],
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ToolRow {
+    name: String,
+    description: String,
+    /// A JSON Schema.
+    input_schema: Value,
+}
+
+/// The end of a tool call.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Called {
+    content: [Text; 1],
+    is_error: bool,
+}
+
+#[derive(Serialize)]
+struct Text {
+    r#type: &'static str,
+    text: String,
+}
+
+impl Called {
+    fn new(text: String, is_error: bool) -> Self {
+        Self {
+            content: [Text {
+                r#type: "text",
+                text,
+            }],
+            is_error,
+        }
+    }
+}
+
+/// The body of a run of a block.
+#[derive(Serialize)]
+struct Block<'a> {
+    code: &'a str,
 }
 
 fn failure(reply: &Reply) -> String {
@@ -230,8 +361,8 @@ impl Server<'_> {
             .ok_or_else(|| io::Error::other("no gateway"))
     }
 
-    fn post(&mut self, path: &str, body: &Value, timeout: Duration) -> io::Result<Reply> {
-        let bytes = Bytes::from(body.to_string());
+    fn post(&mut self, path: &str, body: &impl Serialize, timeout: Duration) -> io::Result<Reply> {
+        let bytes = Bytes::from(serde_json::to_vec(body)?);
         self.endpoint()?.exchange(
             Method::POST,
             path,
@@ -269,7 +400,13 @@ impl Server<'_> {
             return Ok(sid.clone());
         }
         let runtime = self.tool()?.runtime.clone();
-        let body = json!({"root":self.root,"title":"MCP client","runtime_id":runtime});
+        let root = self.root.clone();
+        let body = NewSession {
+            title: Some("MCP client"),
+            root: &root,
+            runtime_id: Some(&runtime),
+            ..NewSession::default()
+        };
         let reply = self.post("/v1/sessions", &body, COLD)?;
         if !reply.status.is_success() {
             return Err(io::Error::other(format!(
@@ -283,8 +420,8 @@ impl Server<'_> {
     }
 
     /// Run `code`. A session that the gateway does not know any more is made again.
-    fn execute(&mut self, code: &str) -> io::Result<Value> {
-        let body = json!({ "code": code });
+    fn execute(&mut self, code: &str) -> io::Result<Called> {
+        let body = Block { code };
         let path = format!("/v1/sessions/{}/run", self.session()?);
         let mut reply = self.post(&path, &body, BLOCK)?;
         if reply.status == hyper::StatusCode::NOT_FOUND {
@@ -293,7 +430,7 @@ impl Server<'_> {
             reply = self.post(&path, &body, BLOCK)?;
         }
         if reply.status != hyper::StatusCode::OK {
-            return Ok(tool_result(&failure(&reply), true));
+            return Ok(Called::new(failure(&reply), true));
         }
         let Ran { result, is_error } = read(&reply.body)?;
         let text = match result {
@@ -301,25 +438,21 @@ impl Server<'_> {
             Value::String(text) => text,
             result => result.to_string(),
         };
-        Ok(tool_result(&text, is_error))
+        Ok(Called::new(text, is_error))
     }
 
-    fn call(&mut self, params: &Params) -> Result<Value, (i64, String)> {
+    fn call(&mut self, params: &Params) -> Result<Called, Fault> {
         let wanted = params.name.as_str();
-        let name = self
-            .tool()
-            .map_err(|e| (-32603, e.to_string()))?
-            .name
-            .clone();
+        let name = self.tool().map_err(|error| internal(&error))?.name.clone();
         if wanted != name {
-            return Err((-32602, format!("Unknown tool: {wanted}")));
+            return Err(Fault::new(-32602, format!("Unknown tool: {wanted}")));
         }
         let Some(code) = &params.arguments.code else {
-            return Err((-32602, "The argument code must be a string".into()));
+            return Err(Fault::new(-32602, "The argument code must be a string"));
         };
         Ok(self
             .execute(code)
-            .unwrap_or_else(|e| tool_result(&e.to_string(), true)))
+            .unwrap_or_else(|error| Called::new(error.to_string(), true)))
     }
 
     fn shared_endpoint(&mut self) -> io::Result<std::sync::Arc<Endpoint>> {
@@ -329,27 +462,31 @@ impl Server<'_> {
             .ok_or_else(|| io::Error::other("no gateway"))
     }
 
-    fn resource(&mut self, uri: &'static str, method: &str) -> io::Result<Value> {
+    fn resource(&mut self, uri: &'static str, method: &str) -> io::Result<Outcome> {
         if method == "resources/unsubscribe" {
             self.subscriptions.remove(uri);
-            return Ok(json!({}));
+            return Ok(Outcome::Done(Empty {}));
         }
-        let (text, changed) = self.council(method == "resources/read")?;
+        let (news, changed) = self.council(method == "resources/read")?;
         if method == "resources/read" {
-            return Ok(
-                json!({"contents":[{"uri":uri,"mimeType":"application/json","text":text.to_string()}]}),
-            );
+            return Ok(Outcome::Contents(Contents {
+                contents: [Content {
+                    uri,
+                    mime_type: "application/json",
+                    text: serde_json::to_string(&news)?,
+                }],
+            }));
         }
         if !self.subscriptions.contains_key(uri) {
             self.subscriptions
                 .insert(uri, Subscription::start(uri, changed)?);
         }
-        Ok(json!({}))
+        Ok(Outcome::Done(Empty {}))
     }
 
     /// The pings to this session since the last read, and a poll that sees a new ping.
     /// The first contact starts at the newest entry, so old pings stay out.
-    fn council(&mut self, read: bool) -> io::Result<(Value, Box<dyn FnMut() -> bool + Send>)> {
+    fn council(&mut self, read: bool) -> io::Result<(Pings, Box<dyn FnMut() -> bool + Send>)> {
         let sid = self.session()?;
         let endpoint = self.shared_endpoint()?;
         let start = match self.council_after {
@@ -362,7 +499,11 @@ impl Server<'_> {
             (Vec::new(), start)
         };
         self.council_after = Some(after);
-        let text = json!({"session_id":sid,"after":after,"pings":found});
+        let news = Pings {
+            session_id: sid.clone(),
+            after,
+            pings: found,
+        };
         let mut cursor = after;
         let changed = move || match pings(&endpoint, &sid, cursor) {
             Ok((found, next)) => {
@@ -371,50 +512,73 @@ impl Server<'_> {
             }
             Err(_) => false,
         };
-        Ok((text, Box::new(changed)))
+        Ok((news, Box::new(changed)))
     }
 
-    fn handle(&mut self, method: &str, params: &Params) -> Result<Value, (i64, String)> {
+    fn handle(&mut self, method: &str, params: &Params) -> Result<Outcome, Fault> {
         match method {
             "initialize" => {
                 let version = VERSIONS
                     .into_iter()
                     .find(|v| *v == params.protocol_version)
                     .unwrap_or(VERSIONS[0]);
-                Ok(json!({"protocolVersion":version,"capabilities":{"tools":{},"resources":{"subscribe":true}},
-                    "serverInfo":{"name":"vis","version":crate::release_version()}}))
+                Ok(Outcome::Initialized(Initialized {
+                    protocol_version: version,
+                    capabilities: Capabilities {
+                        tools: Empty {},
+                        resources: ResourceEvents { subscribe: true },
+                    },
+                    server_info: ServerInfo {
+                        name: "vis",
+                        version: crate::release_version(),
+                    },
+                }))
             }
-            "ping" => Ok(json!({})),
-            "resources/list" => Ok(json!({"resources":[
-                {"uri":COUNCIL,"name":"Council pings","description":"Council entries that ping this session since the last read. Answer with council.publish(reply_to=entry_id) in the tool.","mimeType":"application/json"}]})),
-            "resources/templates/list" => Ok(json!({"resourceTemplates":[]})),
+            "ping" => Ok(Outcome::Done(Empty {})),
+            "resources/list" => Ok(Outcome::Resources(Resources {
+                resources: [Resource {
+                    uri: COUNCIL,
+                    name: "Council pings",
+                    description: "Council entries that ping this session since the last read. Answer with council.publish(reply_to=entry_id) in the tool.",
+                    mime_type: "application/json",
+                }],
+            })),
+            "resources/templates/list" => Ok(Outcome::Templates(Templates {
+                resource_templates: Vec::new(),
+            })),
             method @ ("resources/read" | "resources/subscribe" | "resources/unsubscribe") => {
                 if params.uri == COUNCIL {
                     self.resource(COUNCIL, method)
-                        .map_err(|e| (-32603, e.to_string()))
+                        .map_err(|error| internal(&error))
                 } else {
-                    Err((-32002, "Unknown resource".into()))
+                    Err(Fault::new(-32002, "Unknown resource"))
                 }
             }
             "tools/list" => self
                 .tool()
                 .map(|tool| {
-                    json!({"tools":[{"name":tool.name,"description":tool.description,
-                        "inputSchema":{"type":"object","properties":{"code":{"type":"string"}},"required":["code"]}}]})
+                    let input_schema = json!({"type":"object","properties":{"code":{"type":"string"}},"required":["code"]});
+                    let row = ToolRow {
+                        name: tool.name.clone(),
+                        description: tool.description.clone(),
+                        input_schema,
+                    };
+                    Outcome::Tools(Tools { tools: [row] })
                 })
-                .map_err(|e| (-32603, e.to_string())),
-            "tools/call" => self.call(params),
-            method => Err((-32601, format!("Method not found: {method}"))),
+                .map_err(|error| internal(&error)),
+            "tools/call" => self.call(params).map(Outcome::Called),
+            method => Err(Fault::unknown_method(method)),
         }
     }
 
     /// The answer to one input line, or `None` when no answer is due.
-    fn answer(&mut self, line: &str) -> Option<Value> {
-        let invalid = |id: &Value| Some(rpc_error(id, -32600, "Invalid Request"));
+    fn answer(&mut self, line: &str) -> Option<Answer<Outcome>> {
+        let refused = |id, code, text| Some(Answer::new(id, Err(Fault::new(code, text))));
+        let invalid = |id| refused(id, -32600, "Invalid Request");
         let message: Message = match serde_json::from_str(line) {
             Ok(message) => message,
-            Err(error) if error.is_data() => return invalid(&Value::Null),
-            Err(_) => return Some(rpc_error(&Value::Null, -32700, "Parse error")),
+            Err(error) if error.is_data() => return invalid(Value::Null),
+            Err(_) => return refused(Value::Null, -32700, "Parse error"),
         };
         let id = message.id.given().map(Option::unwrap_or_default);
         let Some(method) = message.method.filter(|_| message.jsonrpc == "2.0") else {
@@ -422,15 +586,11 @@ impl Server<'_> {
             return message
                 .result
                 .is_absent()
-                .then(|| invalid(&id.unwrap_or_default()))
+                .then(|| invalid(id.unwrap_or_default()))
                 .flatten();
         };
         let result = self.handle(&method, &message.params);
-        let id = id?;
-        Some(match result {
-            Ok(result) => json!({"jsonrpc":"2.0","id":id,"result":result}),
-            Err((code, text)) => rpc_error(&id, code, &text),
-        })
+        Some(Answer::new(id?, result))
     }
 }
 
@@ -490,7 +650,7 @@ pub(in crate::client) fn run(globals: &Globals, args: &Arguments) -> io::Result<
         }
         log(&format!("<- {line}"));
         if let Some(reply) = server.answer(&line) {
-            let text = reply.to_string();
+            let text = serde_json::to_string(&reply)?;
             log(&format!("-> {text}"));
             let mut out = io::stdout().lock();
             writeln!(out, "{text}")?;
@@ -520,22 +680,22 @@ mod tests {
     #[test]
     fn protocol_messages_follow_vis() {
         let (globals, args) = (Globals::default(), Arguments::default());
-        let mut s = server(&globals, &args);
+        let mut server = server(&globals, &args);
+        let mut answer = |line: &str| server.answer(line).map(|answer| json!(answer));
         assert_eq!(
-            s.answer("{"),
+            answer("{"),
             Some(
                 json!({"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Parse error"}})
             )
         );
         assert_eq!(
-            s.answer(r#"{"id":4}"#),
+            answer(r#"{"id":4}"#),
             Some(
                 json!({"jsonrpc":"2.0","id":4,"error":{"code":-32600,"message":"Invalid Request"}})
             )
         );
-        assert_eq!(s.answer(r#"{"jsonrpc":"2.0","id":5,"result":{}}"#), None);
-        let init = s
-            .answer(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}"#)
+        assert_eq!(answer(r#"{"jsonrpc":"2.0","id":5,"result":{}}"#), None);
+        let init = answer(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}"#)
             .unwrap();
         assert_eq!(init["result"]["protocolVersion"], "2025-03-26");
         assert_eq!(
@@ -543,26 +703,25 @@ mod tests {
             json!({"tools":{},"resources":{"subscribe":true}})
         );
         assert_eq!(init["result"]["serverInfo"]["name"], "vis");
-        let newest = s
-            .answer(r#"{"jsonrpc":"2.0","id":2,"method":"initialize","params":{"protocolVersion":"1999"}}"#)
-            .unwrap();
+        let newest = answer(
+            r#"{"jsonrpc":"2.0","id":2,"method":"initialize","params":{"protocolVersion":"1999"}}"#,
+        )
+        .unwrap();
         assert_eq!(newest["result"]["protocolVersion"], "2025-11-25");
         assert_eq!(
-            s.answer(r#"{"jsonrpc":"2.0","id":3,"method":"ping"}"#),
+            answer(r#"{"jsonrpc":"2.0","id":3,"method":"ping"}"#),
             Some(json!({"jsonrpc":"2.0","id":3,"result":{}}))
         );
-        let list = s
-            .answer(r#"{"jsonrpc":"2.0","id":6,"method":"resources/list"}"#)
-            .unwrap();
+        let list = answer(r#"{"jsonrpc":"2.0","id":6,"method":"resources/list"}"#).unwrap();
         let resources = list["result"]["resources"].as_array().unwrap();
         assert_eq!(resources.len(), 1);
         assert_eq!(resources[0]["uri"], "vis://council/changes");
         assert_eq!(
-            s.answer(r#"{"jsonrpc":"2.0","id":7,"method":"resources/subscribe","params":{"uri":"vis://another"}}"#).unwrap()["error"]["code"],
+            answer(r#"{"jsonrpc":"2.0","id":7,"method":"resources/subscribe","params":{"uri":"vis://another"}}"#).unwrap()["error"]["code"],
             -32002
         );
         assert_eq!(
-            s.answer(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#),
+            answer(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#),
             None
         );
     }

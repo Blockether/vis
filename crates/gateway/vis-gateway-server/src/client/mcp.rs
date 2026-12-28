@@ -10,6 +10,7 @@ use serde_json::{Map, Value, json};
 use std::io;
 use vis_cli::{Arguments, Globals, Output};
 use vis_contract::mcp::{McpAuthFlow, McpAuthStatus, McpTransportKind};
+use vis_gateway_core::mcp::rpc::Empty;
 
 mod desktop;
 mod files;
@@ -302,7 +303,12 @@ fn manage(globals: &Globals, op: Manage, args: &Arguments) -> io::Result<Output>
             } = post(
                 &endpoint,
                 &format!("{SERVERS}/actions/test"),
-                json!({"name":name,"server":spec}),
+                json!(ServerWrite {
+                    name,
+                    server: spec.as_ref(),
+                    scope: None,
+                    target_id: None,
+                }),
             )?;
             format!("connected={is_connected}  tools={}\n", tools.len())
         }
@@ -335,7 +341,12 @@ fn manage(globals: &Globals, op: Manage, args: &Arguments) -> io::Result<Output>
             }
             let spec = spec.ok_or_else(|| argument("Missing required argument 'commandOrUrl'."))?;
             let server = Server::read(&spec)?;
-            let body = json!({"name":name,"server":spec,"scope":gateway_scope,"target_id":target});
+            let body = json!(ServerWrite {
+                name,
+                server: Some(&spec),
+                scope: Some(gateway_scope),
+                target_id: target,
+            });
             post::<IgnoredAny>(&endpoint, SERVERS, body)?;
             added(op, name, scope, &server)
         }
@@ -591,6 +602,18 @@ fn text_arg<'a>(args: &'a Arguments, key: &str) -> io::Result<&'a str> {
         .ok_or_else(|| argument(&format!("A {} is required.", key.to_ascii_uppercase())))
 }
 
+/// A server to save in a scope, or to test when it has no scope.
+#[derive(Serialize)]
+struct ServerWrite<'a> {
+    name: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    server: Option<&'a Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    scope: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    target_id: Option<&'a str>,
+}
+
 /// Turn a server on or off, at one place or where it is defined.
 #[derive(Serialize)]
 struct Enable<'a> {
@@ -625,8 +648,8 @@ fn action(op: Action, args: &Arguments) -> io::Result<(String, Value)> {
             }
             return Ok((format!("{root}/actions/enable"), json!(body)));
         }
-        Action::Start => return Ok((format!("{root}/actions/start"), json!({}))),
-        Action::Kill => return Ok((format!("{root}/actions/kill"), json!({}))),
+        Action::Start => return Ok((format!("{root}/actions/start"), json!(Empty {}))),
+        Action::Kill => return Ok((format!("{root}/actions/kill"), json!(Empty {}))),
         Action::AuthStart => ("start", false, false),
         Action::AuthComplete => ("complete", true, true),
         Action::AuthPoll => ("poll", true, false),

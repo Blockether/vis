@@ -67,6 +67,32 @@ enum Operation {
     Cancel,
 }
 
+/// A part of the base64 text of an attachment, with the cursor of the next part.
+#[derive(Serialize)]
+struct Chunk<'a> {
+    data: &'a str,
+    #[serde(rename = "__vis_attachment_next__")]
+    next: u64,
+}
+
+/// The arguments of `session.attach` for a file.
+#[derive(Serialize)]
+struct AttachFile<'a> {
+    source: &'a str,
+    options: AttachOptions,
+}
+
+#[derive(Serialize)]
+struct AttachOptions {
+    audience: &'static str,
+}
+
+/// The arguments of `session.read_attachment`.
+#[derive(Serialize)]
+struct AttachmentTarget<'a> {
+    target: &'a str,
+}
+
 /// The reply of `session.attach`.
 #[derive(Deserialize)]
 struct Attached {
@@ -314,7 +340,10 @@ impl Services {
             ));
         }
         let part = data.get(offset..end).ok_or_else(failed)?;
-        let result = json!({"data":part,"__vis_attachment_next__":request.id});
+        let result = json!(Chunk {
+            data: part,
+            next: request.id,
+        });
         reads.lock().insert(request.id, (data, end));
         Ok(result)
     }
@@ -493,8 +522,9 @@ impl Services {
                 .native_call(
                     request,
                     "session.attach",
-                    object(json!({
-                        "source":path,"options":{"audience":"user"}
+                    object(json!(AttachFile {
+                        source: path,
+                        options: AttachOptions { audience: "user" },
                     }))?,
                 )
                 .await?;
@@ -510,7 +540,7 @@ impl Services {
                 .native_call(
                     request,
                     "session.read_attachment",
-                    object(json!({"target":file.id}))?,
+                    object(json!(AttachmentTarget { target: &file.id }))?,
                 )
                 .await?;
             body.insert("data".into(), tagged_bytes(data));

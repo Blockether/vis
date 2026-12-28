@@ -43,9 +43,9 @@ use vis_guest::jail::files::{Authority, Identity};
 use vis_policy::Access;
 
 const MAX_READ: u64 = 16 * 1024 * 1024;
-/// The most lines that one text preview sends, centered on the named line.
 /// The bytes of a file that a preview reads.
 const PREVIEW_BYTES: u64 = 2 * 1024 * 1024;
+/// The most lines that one text preview sends, centered on the named line.
 const PREVIEW_LINES: u64 = 10_000;
 const NO_LINK: OFlags = OFlags::NOFOLLOW
     .union(OFlags::CLOEXEC)

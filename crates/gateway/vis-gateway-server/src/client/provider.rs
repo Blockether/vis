@@ -54,6 +54,13 @@ struct StatusAnswer {
     status: serde_json::Map<String, Value>,
 }
 
+/// What `--json` prints for a provider that the gateway does not know.
+#[derive(Serialize)]
+struct Unknown<'a> {
+    provider: &'a str,
+    error: &'static str,
+}
+
 /// What `--json` prints for one provider. It has no credentials.
 #[derive(Serialize)]
 struct Record {
@@ -232,7 +239,13 @@ pub(super) fn execute(globals: &Globals, op: &str, args: &Arguments) -> io::Resu
         let out = if quiet {
             String::new()
         } else if json_out {
-            format!("{}\n", json!({"provider":id,"error":"unknown provider"}))
+            format!(
+                "{}\n",
+                json!(Unknown {
+                    provider: id,
+                    error: "unknown provider",
+                })
+            )
         } else {
             format!("Unknown provider: {id}\n\n{}", available(&known))
         };
@@ -513,9 +526,41 @@ fn limits(endpoint: &Endpoint, id: &str, label: &str, out: &mut String) {
     out.push('\n');
 }
 
+/// The start of a sign-in.
+#[derive(Serialize)]
+struct Start {
+    purpose: SignInPurpose,
+}
+
+/// A sign-in that runs.
+#[derive(Serialize)]
+struct Step<'a> {
+    flow_id: &'a str,
+}
+
+/// The end of a sign-in, with the secret that the person typed.
+#[derive(Serialize)]
+struct Complete<'a> {
+    flow_id: &'a str,
+    #[serde(flatten)]
+    secret: Secret<'a>,
+    /// The other fields that the provider asks for, by their ids.
+    #[serde(flatten)]
+    fields: BTreeMap<&'a str, String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Secret<'a> {
+    RedirectUrl(&'a str),
+    ApiKey(&'a str),
+}
+
 /// The body that picks the cloud account sign-in of a provider.
 fn console() -> Value {
-    json!({"purpose":"console"})
+    json!(Start {
+        purpose: SignInPurpose::Console,
+    })
 }
 
 /// Poll a sign-in that the gateway finishes itself, such as a browser callback.
@@ -530,7 +575,7 @@ fn poll(
         if Instant::now() >= expires {
             return Err(argument("Provider sign-in expired."));
         }
-        match call("auth/poll", json!({"flow_id":key}))?.status {
+        match call("auth/poll", json!(Step { flow_id: key }))?.status {
             Some(SignInStatus::Ok) => return Ok(()),
             Some(SignInStatus::Pending) => {}
             _ => return Err(argument("Provider sign-in failed.")),
@@ -569,9 +614,9 @@ fn login(endpoint: &Endpoint, id: &str, label: &str, cloud: bool) -> io::Result<
         {
             return poll(&call, key, Duration::from_secs(1));
         }
-        let (prompt, field) = match flow.kind {
-            Some(SignInKind::Pkce) => ("Paste the redirect URL: ", "redirect_url"),
-            Some(SignInKind::ApiKey) => ("Enter the API key: ", "api_key"),
+        let prompt = match flow.kind {
+            Some(SignInKind::Pkce) => "Paste the redirect URL: ",
+            Some(SignInKind::ApiKey) => "Enter the API key: ",
             Some(SignInKind::Device) | None => {
                 return Err(argument("The provider sign-in mode is not supported."));
             }
@@ -583,9 +628,13 @@ fn login(endpoint: &Endpoint, id: &str, label: &str, cloud: bool) -> io::Result<
             ));
         }
         let value = secret_input(prompt)?;
-        let mut body = serde_json::Map::new();
-        body.insert("flow_id".into(), json!(key));
-        body.insert(field.into(), json!(value.trim_end()));
+        let value = value.trim_end();
+        let secret = if flow.kind == Some(SignInKind::Pkce) {
+            Secret::RedirectUrl(value)
+        } else {
+            Secret::ApiKey(value)
+        };
+        let mut fields = BTreeMap::new();
         for input in &flow.fields {
             let prompt = if input.optional {
                 format!("Enter the {} (optional, Enter skips): ", input.label)
@@ -594,17 +643,22 @@ fn login(endpoint: &Endpoint, id: &str, label: &str, cloud: bool) -> io::Result<
             };
             let value = secret_input(&prompt)?;
             if !value.trim().is_empty() {
-                body.insert(input.id.clone(), json!(value.trim()));
+                fields.insert(input.id.as_str(), value.trim().to_owned());
             }
         }
-        if call("auth/complete", Value::Object(body))?.status == Some(SignInStatus::Ok) {
+        let body = Complete {
+            flow_id: key,
+            secret,
+            fields,
+        };
+        if call("auth/complete", json!(body))?.status == Some(SignInStatus::Ok) {
             Ok(())
         } else {
             Err(argument("Provider sign-in failed."))
         }
     };
     if let Err(err) = run() {
-        let _ = call("auth/cancel", json!({"flow_id":key}));
+        let _ = call("auth/cancel", json!(Step { flow_id: key }));
         return Err(err);
     }
     Ok(Output::stdout(format!("  Signed in to {label}.\n")))

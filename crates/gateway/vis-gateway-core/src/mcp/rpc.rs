@@ -34,6 +34,67 @@ fn outgoing(id: Option<u64>, method: &str, params: Value) -> Value {
     })
 }
 
+/// The answer of Vis to a request of the other side.
+#[derive(Clone, Debug, Serialize)]
+pub struct Answer<T> {
+    jsonrpc: &'static str,
+    id: Value,
+    #[serde(flatten)]
+    end: End<T>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum End<T> {
+    Result(T),
+    Error(Fault),
+}
+
+/// Why Vis refuses a request of the other side.
+#[derive(Clone, Debug, Serialize)]
+pub struct Fault {
+    code: i64,
+    message: String,
+}
+
+impl Fault {
+    pub fn new(code: i64, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+        }
+    }
+
+    pub fn unknown_method(method: &str) -> Self {
+        Self::new(-32601, format!("Method not found: {method}"))
+    }
+}
+
+impl<T> Answer<T> {
+    pub fn new(id: Value, result: Result<T, Fault>) -> Self {
+        Self {
+            jsonrpc: "2.0",
+            id,
+            end: result.map_or_else(End::Error, End::Result),
+        }
+    }
+}
+
+/// An object without fields, such as the result of `ping`.
+#[expect(
+    clippy::empty_structs_with_brackets,
+    reason = "a unit struct writes null, not an empty object"
+)]
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct Empty {}
+
+/// The parameters of a list method. The first page has no cursor.
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Page<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<&'a str>,
+}
+
 /// A message of a server: an answer, a request or a notification. JSON that is not an object is
 /// a message without fields.
 #[derive(Clone, Debug, Default, Deserialize)]

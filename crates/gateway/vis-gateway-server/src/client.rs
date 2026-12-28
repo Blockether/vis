@@ -61,6 +61,22 @@ impl Problem {
     }
 }
 
+/// The body of a new session.
+#[derive(Default, Serialize)]
+struct NewSession<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    channel: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    title: Option<&'a str>,
+    root: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    runtime_id: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sources: Option<Vec<&'static str>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    extensions: Option<Vec<&'a str>>,
+}
+
 /// The body of an answer that is no success.
 #[derive(Deserialize)]
 struct Refusal {

@@ -1,5 +1,6 @@
 use super::{Endpoint, argument, escaped, read};
 use hyper::{Method, body::Bytes};
+use serde::Serialize;
 use serde_json::json;
 use std::{
     fs,
@@ -11,6 +12,13 @@ use vis_contract::{
     decisions::DecisionModels,
     voice::{SpeechJob, SpeechModelStatus, SpeechVoices, VoiceModel},
 };
+
+/// Text to speak.
+#[derive(Serialize)]
+struct Speech<'a> {
+    text: Option<&'a str>,
+    voice: Option<&'a str>,
+}
 
 const MEDIA_LIMIT: usize = 64 * 1024 * 1024;
 
@@ -218,7 +226,10 @@ pub(super) fn execute(endpoint: &Endpoint, path: &[&str], args: &Arguments) -> i
         }
         ["speech", "say"] => {
             let engine = "pokka-local";
-            let body = json!({"text":args.value("text"), "voice":args.value("voice")});
+            let body = json!(Speech {
+                text: args.value("text"),
+                voice: args.value("voice"),
+            });
             let (media, response) = request(
                 endpoint,
                 Method::POST,

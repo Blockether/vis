@@ -4,11 +4,26 @@ use crate::runtime::{
     Object,
     services::{FILES, RefusedAttachment, RefusedVersion, SESSION_GREP},
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use vis_contract::runtime::FileErrorEnvelope;
 
 pub use crate::runtime::services::{SESSION_ASK_FORM, file_bindings};
+
+/// A page that a block draws, for the door that attaches files.
+#[derive(Serialize)]
+struct DrawnPage {
+    base64: String,
+    options: DrawnOptions,
+}
+
+#[derive(Serialize)]
+struct DrawnOptions {
+    filename: String,
+    kind: &'static str,
+    media_type: &'static str,
+    audience: &'static str,
+}
 
 /// The facts of the session first, then the target or the pattern.
 fn discovery(name: &str, payload: &mut Object) -> Vec<Value> {
@@ -75,12 +90,14 @@ pub fn arguments(
             }
             // Use the attachment door so storage, versioning and access checks stay shared.
             (
-                vec![json!({
-                    "base64": vis_codec::base64::base64_encode(html.as_bytes()),
-                    "options": {
-                        "filename": format!("{name}.visualize.html"),
-                        "kind": "doc", "media_type": "text/html", "audience": "user"
-                    }
+                vec![json!(DrawnPage {
+                    base64: vis_codec::base64::base64_encode(html.as_bytes()),
+                    options: DrawnOptions {
+                        filename: format!("{name}.visualize.html"),
+                        kind: "doc",
+                        media_type: "text/html",
+                        audience: "user",
+                    },
                 })],
                 None,
             )

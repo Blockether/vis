@@ -5,6 +5,7 @@ use vis_contract::{
     content::{self, Block},
     event::{StepText, StepTextField, StepUpdated},
     open::or_default,
+    sessions::ModelPref,
     steps::{Step, StepStatus},
 };
 
@@ -172,8 +173,14 @@ fn execute_session(
         .flatten()
         .collect::<Vec<_>>();
         let root = env::current_dir()?;
-        let body = json!({"channel":"cli","title":args.value("name"),"root":root,"runtime_id":globals.runtime,
-            "sources":sources,"extensions":values("extensions")});
+        let body = json!(NewSession {
+            channel: Some("cli"),
+            title: args.value("name"),
+            root: &root.to_string_lossy(),
+            runtime_id: globals.runtime.as_deref(),
+            sources: Some(sources),
+            extensions: values("extensions"),
+        });
         endpoint.request_for(SLOW, Method::POST, "/v1/sessions", Some(body))?
     };
     let sid = Some(session.id.as_str())
@@ -543,6 +550,12 @@ struct Submitted {
     seq: Option<u64>,
 }
 
+/// The body of a new turn.
+#[derive(Serialize)]
+struct Ask<'a> {
+    request: &'a str,
+}
+
 /// Run one turn and wait for its final record. Plain output streams the
 /// Markdown answer to stdout. When the user stops the command, it cancels the turn.
 fn turn(
@@ -553,7 +566,7 @@ fn turn(
     plain: bool,
 ) -> io::Result<(Answer, bool)> {
     interrupted();
-    let body = Some(json!({"request": request}));
+    let body = Some(json!(Ask { request }));
     let submitted: Submitted =
         endpoint.request_for(SLOW, Method::POST, &format!("{route}/turns"), body)?;
     let cursor = submitted
@@ -756,7 +769,37 @@ struct Pinned {
 
 #[derive(Deserialize)]
 struct ModelSettings {
-    model: Value,
+    model: Option<ModelPref>,
+}
+
+/// The model to pin. Without a model, the session has no pin.
+#[derive(Default, Serialize)]
+struct ModelWrite {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    provider: Option<String>,
+    model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    account: Option<String>,
+}
+
+impl ModelWrite {
+    fn of(provider: Option<&str>, model: &str) -> Self {
+        Self {
+            provider: provider.map(str::to_owned),
+            model: Some(model.to_owned()),
+            account: None,
+        }
+    }
+}
+
+impl From<ModelPref> for ModelWrite {
+    fn from(pin: ModelPref) -> Self {
+        Self {
+            provider: Some(pin.provider),
+            model: Some(pin.model),
+            account: pin.account,
+        }
+    }
 }
 
 /// The models of the gateway, in the order of each provider.
@@ -778,7 +821,7 @@ fn choose_model(
     route: &str,
     args: &Arguments,
     is_saved: bool,
-) -> io::Result<Option<Value>> {
+) -> io::Result<Option<ModelWrite>> {
     let (provider, model) = (args.value("provider"), args.value("model"));
     if provider.is_none() && model.is_none() {
         return Ok(None);
@@ -786,21 +829,20 @@ fn choose_model(
     let before = if is_saved {
         let session: Pinned = endpoint.get(&format!("{route}?include=model"))?;
         let pin = session.model_settings.model;
-        Some(if pin.is_null() {
-            json!({"model":null})
-        } else {
-            pin
-        })
+        Some(pin.map(ModelWrite::from).unwrap_or_default())
     } else {
         None
     };
     let reply = match (provider, model) {
-        (None, Some(model)) => named(endpoint, route, model)?,
         (Some(provider), None) => {
             let model = first_model(endpoint, provider)?;
-            pin(endpoint, route, &json!({"provider":provider,"model":model}))?
+            pin(endpoint, route, &ModelWrite::of(Some(provider), &model))?
         }
-        _ => pin(endpoint, route, &json!({"provider":provider,"model":model}))?,
+        (Some(provider), Some(model)) => {
+            pin(endpoint, route, &ModelWrite::of(Some(provider), model))?
+        }
+        (None, Some(model)) => named(endpoint, route, model)?,
+        (None, None) => return Ok(None),
     };
     reply.accepted()?;
     Ok(before)
@@ -810,7 +852,7 @@ fn choose_model(
 /// slash, and only the gateway knows its providers.
 fn named(endpoint: &Endpoint, route: &str, name: &str) -> io::Result<Reply> {
     if let Some((provider, model)) = name.split_once('/') {
-        let reply = pin(endpoint, route, &json!({"provider":provider,"model":model}))?;
+        let reply = pin(endpoint, route, &ModelWrite::of(Some(provider), model))?;
         let is_provider = reply
             .problem()
             .is_none_or(|problem| !problem.is("unknown-provider"));
@@ -818,7 +860,7 @@ fn named(endpoint: &Endpoint, route: &str, name: &str) -> io::Result<Reply> {
             return Ok(reply);
         }
     }
-    pin(endpoint, route, &json!({"model":name}))
+    pin(endpoint, route, &ModelWrite::of(None, name))
 }
 
 fn first_model(endpoint: &Endpoint, provider: &str) -> io::Result<String> {
@@ -831,9 +873,9 @@ fn first_model(endpoint: &Endpoint, provider: &str) -> io::Result<String> {
     })
 }
 
-fn pin(endpoint: &Endpoint, route: &str, choice: &Value) -> io::Result<Reply> {
+fn pin(endpoint: &Endpoint, route: &str, choice: &ModelWrite) -> io::Result<Reply> {
     let path = format!("{route}/model");
-    let body = Bytes::from(choice.to_string());
+    let body = Bytes::from(serde_json::to_vec(choice)?);
     let body = Some(("application/json", body));
     let media = "application/json";
     endpoint.exchange(Method::PATCH, &path, body, SLOW, ANSWER_LIMIT, media)
