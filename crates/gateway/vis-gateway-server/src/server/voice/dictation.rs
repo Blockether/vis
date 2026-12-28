@@ -88,7 +88,7 @@ impl Phrase {
         if end == 0 || end > self.pcm.len() || !is_final {
             return Err(io::ErrorKind::InvalidData.into());
         }
-        self.index += 1;
+        self.index = self.index.saturating_add(1);
         self.read = 0;
         self.shown.clear();
         Ok(self.pcm.drain(..end).collect())
@@ -108,7 +108,7 @@ async fn finish(
     has_rest: bool,
 ) -> io::Result<Value> {
     let end = pcm.len();
-    let next = has_rest.then(|| phrase_id(lease, index + 1));
+    let next = has_rest.then(|| phrase_id(lease, index.saturating_add(1)));
     let row = port
         .finish_dictation(phrase_id(lease, index), pcm, session, next)
         .await
@@ -202,7 +202,8 @@ pub(super) async fn run(
                 Ok(pcm) => {
                     let last = reading.take();
                     let (port, lease, session) = (&port, &lease.id, session.clone());
-                    let (index, has_rest) = (phrase.index - 1, !phrase.pcm.is_empty());
+                    let (index, has_rest) =
+                        (phrase.index.saturating_sub(1), !phrase.pcm.is_empty());
                     finals.push_back(Box::pin(async move {
                         // The final covers this audio. Let its stream end and drop the text.
                         if let Some(work) = last {
