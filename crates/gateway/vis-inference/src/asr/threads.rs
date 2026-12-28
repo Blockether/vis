@@ -15,6 +15,11 @@ pub(crate) fn full() -> usize {
     CORES.full(logical())
 }
 
+/// Windows of one recording that are read beside each other, and the threads of each. `parts` is how many it has.
+pub(super) fn windows(parts: usize) -> (usize, usize) {
+    CORES.windows(parts, logical())
+}
+
 /// Speakers that work beside each other, and the threads of each. On 10 fast cores 4 speakers with
 /// 3 threads each made 18 seconds of speech in a second, and one speaker with 6 threads made 10.
 pub(crate) fn beside() -> (usize, usize) {
@@ -44,9 +49,21 @@ impl Counts {
         if self.0.matrix { few.min(2) } else { few }
     }
 
-    /// More than 8 threads gave no speed on 10 fast cores and only took time from other programs.
+    /// More than 8 threads gave no speed on 10 fast cores and only took time from other programs. With the matrix
+    /// unit, 3 more threads than 5 save 7 to 11 % of the time for 40 % more CPU time.
     fn full(&self, logical: usize) -> usize {
-        self.0.fast.min(logical).min(8).max(self.few(logical))
+        let most = if self.0.matrix { 5 } else { 8 };
+        self.0.fast.min(logical).min(most).max(self.few(logical))
+    }
+
+    /// The threads of one window often wait for each other. On 10 fast cores, 3 windows with 3 threads each read
+    /// 2 minutes in 0.64 s. One window at a time with 8 threads took 0.91 s.
+    fn windows(&self, parts: usize, logical: usize) -> (usize, usize) {
+        let fast = self.0.fast.min(logical).min(12).max(self.few(logical));
+        match (fast / 3).clamp(1, 3).min(parts) {
+            0 | 1 => (1, self.full(logical)),
+            windows => (windows, fast.checked_div(windows).unwrap_or(1)),
+        }
     }
 
     fn beside(&self, logical: usize) -> (usize, usize) {
@@ -74,12 +91,26 @@ mod tests {
     }
 
     #[test]
+    fn windows_of_a_file_share_the_fast_cores() {
+        let of =
+            |fast, all, matrix, parts| Counts(Cores { fast, all, matrix }).windows(parts, 2 * all);
+        assert_eq!(of(10, 14, true, 9), (3, 3), "M4 Max");
+        assert_eq!(of(10, 14, true, 2), (2, 5), "M4 Max with a short file");
+        assert_eq!(of(10, 14, true, 1), (1, 5), "M4 Max with one window");
+        assert_eq!(of(10, 14, true, 0), (1, 5), "silence");
+        assert_eq!(of(4, 8, false, 9), (1, 4), "M1");
+        assert_eq!(of(8, 8, false, 9), (2, 4), "8 cores");
+        assert_eq!(of(64, 64, false, 9), (3, 4), "a server");
+        assert_eq!(of(1, 1, false, 9), (1, 1), "1 core");
+    }
+
+    #[test]
     fn threads_follow_the_fast_cores() {
         let of = |fast, all, matrix, logical| {
             let counts = Counts(Cores { fast, all, matrix });
             (counts.live(logical), counts.full(logical))
         };
-        assert_eq!(of(10, 14, true, 14), (2, 8), "M4 Max");
+        assert_eq!(of(10, 14, true, 14), (2, 5), "M4 Max");
         assert_eq!(of(4, 8, false, 8), (4, 4), "M1");
         assert_eq!(of(8, 8, false, 16), (4, 8), "8 cores with 2 threads each");
         assert_eq!(of(2, 10, false, 12), (4, 4), "2 fast and 8 slow cores");

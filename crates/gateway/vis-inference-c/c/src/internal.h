@@ -213,7 +213,6 @@ float tstt_words_step(const tstt_words *w, tstt_match *at, const char *piece);
 struct tstt_model;
 struct tstt_state;
 tstt_words *tstt_model_words(const struct tstt_model *m, const char *list, float bonus, int beam);
-int tstt_set_words(struct tstt_model *m, const tstt_words *w);
 int tstt_state_set_words(struct tstt_state *st, const tstt_words *english, const tstt_words *others);
 
 /* front-end */

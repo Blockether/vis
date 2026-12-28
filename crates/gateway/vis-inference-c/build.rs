@@ -183,8 +183,13 @@ fn kernel_tables(arch: &str, sme: bool) {
             let i8mm = ["-march=armv8.2-a+dotprod+i8mm"];
             kernel("i8mm_rows", "kernels_arm64_i8mm.c", &i8mm, &[]);
             panels("i8mm", "kernels_arm64_i8mm_panels.c", &i8mm);
-            let define: &[&str] = if sme { &["TSTT_SME"] } else { &[] };
-            giga_loops("neon", &["-march=armv8-a"], define);
+            giga_loops("neon", &["-march=armv8-a"], &[]);
+            let half: &[&str] = if sme {
+                &["TSTT_HALF", "TSTT_SME"]
+            } else {
+                &["TSTT_HALF"]
+            };
+            giga_loops("fp16", &["-march=armv8.2-a+fp16"], half);
         }
         _ => {}
     }

@@ -12,15 +12,17 @@ mod timing;
 pub(crate) use choice::Score;
 pub use recording::Recording;
 
-use std::sync::Arc;
+use std::ops::Range;
+use std::sync::{Arc, Mutex, mpsc};
 use std::{borrow::Cow, path::Path};
-use vis_inference_c::Reading;
 use vis_inference_c::resample::Sinc;
+use vis_inference_c::{Reader, Reading};
 
 use crate::{
     AsrResult, ConfidenceMethod, TimedWord, TranscriptMode,
     live_language::Expected,
     live_text::{LiveText, Spares},
+    lock,
 };
 
 type DecodeResult = Result<AsrResult, vis_inference_c::Error>;
@@ -62,7 +64,15 @@ fn padded(lead: usize, part: &[f32]) -> Vec<f32> {
     audio
 }
 
-pub(crate) struct Model(vis_inference_c::Model, gate::Gate, Arc<Spares>);
+pub(crate) struct Model {
+    weights: vis_inference_c::Model,
+    gate: gate::Gate,
+    /// Reads the words of a speaker.
+    speaker: Mutex<Reader>,
+    /// Idle readers of files. A turn at the gate lends one, so many files do not need more of them than one file.
+    files: Mutex<Vec<Reader>>,
+    spares: Arc<Spares>,
+}
 
 #[derive(Clone, Copy)]
 pub(crate) enum Language<'a> {
@@ -72,6 +82,15 @@ pub(crate) enum Language<'a> {
     Selected(&'a str),
 }
 
+/// The languages for the parts of one recording.
+#[derive(Clone, Copy)]
+struct Spoken<'a> {
+    selected: Option<&'a str>,
+    expected: Option<&'a Expected>,
+    /// The speaker uses languages with Latin letters.
+    latin: Option<&'a Expected>,
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct Final<'a> {
     pub(crate) mode: TranscriptMode,
@@ -79,7 +98,7 @@ pub(crate) struct Final<'a> {
     pub(crate) lexicon: &'a crate::lexicon::Lexicon,
     /// The text prefers software words over others that sound the same.
     pub(crate) software: bool,
-    pub(crate) speech: &'a dyn Fn(&[f32]) -> crate::regions::Regions,
+    pub(crate) speech: &'a (dyn Fn(&[f32]) -> crate::regions::Regions + Sync),
 }
 
 pub(crate) struct Stream {
@@ -94,24 +113,30 @@ pub(crate) struct Stream {
 
 impl Model {
     pub(crate) fn open(dir: &Path) -> Result<Self, String> {
-        let model = vis_inference_c::Model::open_with(&dir.join(FILE), Some(&dir.join(PANELS)))
+        let weights = vis_inference_c::Model::open_with(&dir.join(FILE), Some(&dir.join(PANELS)))
             .map_err(|err| err.to_string())?;
-        model
-            .set_threads(threads::full())
+        let speaker = weights
+            .reader(threads::full())
             .map_err(|err| err.to_string())?;
-        Ok(Self(model, gate::Gate::default(), Arc::default()))
+        Ok(Self {
+            weights,
+            gate: gate::Gate::new(threads::windows(usize::MAX).0),
+            speaker: Mutex::new(speaker),
+            files: Mutex::default(),
+            spares: Arc::default(),
+        })
     }
 
     /// The same weights, for work without the lock of the decoder.
     pub(crate) fn weights(&self) -> vis_inference_c::Model {
-        self.0.clone()
+        self.weights.clone()
     }
 
     /// Touch the mapped weights on a disposable stream. The last mel frame
     /// spans 20 ms at a 10 ms hop, so one window needs 10 ms extra.
     pub(crate) fn warm_dictation(&self) -> Result<(), String> {
         let mut stream = self
-            .0
+            .weights
             .stream(LIVE_CHUNK_MS, threads::live())
             .map_err(|err| err.to_string())?;
         stream
@@ -121,13 +146,14 @@ impl Model {
     }
 
     pub(crate) fn dictation(&self, hint: Option<&str>) -> Result<LiveText, String> {
-        LiveText::new(&self.0, hint, threads::live(), &self.2).map_err(|err| err.to_string())
+        LiveText::new(&self.weights, hint, threads::live(), &self.spares)
+            .map_err(|err| err.to_string())
     }
 
     /// Opens a live stream. `language` is a code the model knows; `None` detects it.
     pub(crate) fn start(&self, language: Option<&str>) -> Result<Stream, String> {
         Ok(Stream {
-            inner: LiveText::new(&self.0, language, threads::live(), &self.2)
+            inner: LiveText::new(&self.weights, language, threads::live(), &self.spares)
                 .map_err(|err| err.to_string())?,
             text: String::new(),
             pcm: Vec::new(),
@@ -139,15 +165,15 @@ impl Model {
 
     /// Read the synthetic audio without applying learned corrections. `None` when someone else reads.
     pub(crate) fn raw(&self, pcm: &[f32]) -> Option<String> {
-        let _turn = self.1.try_take()?;
-        self.0.set_language(None).ok()?;
-        self.0.transcribe(pcm, None).ok()
+        let _turn = self.gate.try_take()?;
+        let (reading, _) = lock(&self.speaker).read(None, pcm, false).ok()?;
+        Some(reading.text)
     }
 
     pub(crate) fn batch(
         &self,
-        pcm: Recording<'_>,
-        windows: &[std::ops::Range<usize>],
+        mut pcm: Recording<'_>,
+        windows: &[Range<usize>],
         context: Final<'_>,
         language: Option<Language<'_>>,
         report: &mut impl FnMut(u32),
@@ -157,34 +183,72 @@ impl Model {
             Some(Language::Expected(expected)) => (None, Some(expected)),
             None => (None, None),
         };
-        // Live streams of other sessions share the setting, so each reading sets its own language.
         // A recording with several windows can have other speakers. It must not mix two alphabets.
         let latin = expected.filter(|expected| expected.is_latin && windows.len() == 1);
-        // The model keeps one language for whole windows, so a reading sets it in its own turn.
-        let work = gate::Work::of(pcm.len());
-        let read = |code: Option<&str>, part: &[f32]| {
-            let _turn = self.1.take(work);
-            self.0.set_language(code)?;
-            recognize(&self.0, part, context, latin)
-        };
-        decode(
-            pcm,
-            windows,
+        let spoken = Spoken {
             selected,
-            context,
-            |part| {
-                let Some(expected) = expected else {
-                    return read(selected, part);
-                };
-                let has_voice = || (context.speech)(part).voiced > 0;
-                choice::surest(expected, has_voice, |code| read(code, part))
-            },
-            |part| {
-                let code = expected.map_or(selected, |expected| Some(expected.first.as_str()));
-                stream_reading(&self.0, code, part, context.confidence_method)
-            },
-            report,
-        )
+            expected,
+            latin,
+        };
+        let work = gate::Work::of(pcm.len());
+        let parts = parts(&mut pcm, windows)?;
+        let (lanes, threads) = match work {
+            gate::Work::Speaker => (1, threads::full()),
+            gate::Work::File => threads::windows(parts.len()),
+        };
+        let lane = |_| self.lane(work, threads, spoken, context);
+        let lanes = (0..lanes).map(lane).collect();
+        let row = decode(pcm, &parts, selected, context, lanes, report);
+        // Another file that is read now opens new ones.
+        lock(&self.files).clear();
+        row
+    }
+
+    /// Reads with the reader that belongs to a turn.
+    fn read_with<T>(
+        &self,
+        work: gate::Work,
+        threads: usize,
+        read: impl FnOnce(&mut Reader) -> Result<T, vis_inference_c::Error>,
+    ) -> Result<T, vis_inference_c::Error> {
+        let _turn = self.gate.take(work);
+        if work == gate::Work::Speaker {
+            return read(&mut lock(&self.speaker));
+        }
+        let idle = lock(&self.files).pop();
+        let mut reader = idle.map_or_else(|| self.weights.reader(threads), Ok)?;
+        reader.set_threads(threads);
+        let result = read(&mut reader);
+        lock(&self.files).push(reader);
+        result
+    }
+
+    fn lane<'a>(
+        &'a self,
+        work: gate::Work,
+        threads: usize,
+        spoken: Spoken<'a>,
+        context: Final<'a>,
+    ) -> Lane<impl FnMut(&[f32]) -> DecodeResult + 'a, impl FnMut(&[f32]) -> DecodeResult + 'a>
+    {
+        let read = move |code: Option<&str>, part: &[f32]| {
+            self.read_with(work, threads, |reader| {
+                recognize(reader, code, part, context, spoken.latin)
+            })
+        };
+        let transcribe = move |part: &[f32]| {
+            let Some(expected) = spoken.expected else {
+                return read(spoken.selected, part);
+            };
+            let has_voice = || (context.speech)(part).voiced > 0;
+            choice::surest(expected, has_voice, |code| read(code, part))
+        };
+        let stream = move |part: &[f32]| {
+            let first = spoken.expected.map(|expected| expected.first.as_str());
+            let code = first.or(spoken.selected);
+            stream_reading(&self.weights, code, part, context.confidence_method)
+        };
+        Lane { transcribe, stream }
     }
 }
 
@@ -243,12 +307,13 @@ fn same_sound(word: &str, mut latin: &str) -> bool {
 }
 
 fn recognize(
-    model: &vis_inference_c::Model,
+    reader: &mut Reader,
+    language: Option<&str>,
     pcm: &[f32],
     context: Final<'_>,
     latin: Option<&Expected>,
 ) -> DecodeResult {
-    let (primary, alternative) = model.transcribe_auto(pcm, context.software)?;
+    let (primary, alternative) = reader.read(language, pcm, context.software)?;
     let wrong_script = |reading: &Reading| latin.is_some() && choice::is_wrong_script(reading);
     let reading = if polish_reading(&primary.text, &alternative.text)
         || (wrong_script(&primary) && !alternative.text.is_empty())
@@ -597,59 +662,183 @@ fn decode_part(
     Ok(reading)
 }
 
-/// Decodes whole windows split at pauses, reporting percent done.
-fn decode(
-    mut pcm: Recording<'_>,
-    windows: &[std::ops::Range<usize>],
-    language: Option<&str>,
-    context: Final<'_>,
-    mut transcribe: impl FnMut(&[f32]) -> DecodeResult,
-    mut stream: impl FnMut(&[f32]) -> DecodeResult,
-    report: &mut impl FnMut(u32),
-) -> Result<AsrResult, String> {
-    let mut spans = Vec::new();
+/// At most `WINDOW_S` seconds of a recording.
+struct Part {
+    span: Range<usize>,
+    /// Its window has more parts.
+    split: bool,
+    /// The window, when this part does not start it. The cut before the part can be inside speech.
+    window: Option<Range<usize>>,
+}
+
+/// Splits whole windows at pauses.
+fn parts(pcm: &mut Recording<'_>, windows: &[Range<usize>]) -> Result<Vec<Part>, String> {
+    let mut parts = Vec::new();
     for window in windows {
-        let parts = pcm.split(window.clone())?;
-        let split = parts.len() > 1;
-        for part in parts {
-            let boundary = (part.start != window.start).then_some(window);
-            spans.push((part, split, boundary));
+        let spans = pcm.split(window.clone())?;
+        let split = spans.len() > 1;
+        for span in spans {
+            let window = (span.start != window.start).then(|| window.clone());
+            parts.push(Part {
+                span,
+                split,
+                window,
+            });
         }
     }
-    let mut chunks: Vec<Vec<TimedWord>> = Vec::with_capacity(spans.len());
+    Ok(parts)
+}
+
+/// The two ways to read a part. The lanes of a long recording work beside each other.
+struct Lane<T, S> {
+    transcribe: T,
+    stream: S,
+}
+
+struct Heard {
+    reading: AsrResult,
+    /// The words around the cut before the part.
+    bridge: Vec<TimedWord>,
+}
+
+/// The place of a part in the recording, and what a lane made of it.
+type Row = (usize, Result<Heard, String>);
+
+struct Queue<'a> {
+    parts: &'a [Part],
+    /// The first part that no lane has taken.
+    next: usize,
+    pcm: Recording<'a>,
+}
+
+impl<'a> Queue<'a> {
+    fn take(&mut self) -> Option<(usize, &'a Part)> {
+        let index = self.next;
+        let part = self.parts.get(index)?;
+        self.next = index.saturating_add(1);
+        Some((index, part))
+    }
+}
+
+impl<T, S> Lane<T, S>
+where
+    T: FnMut(&[f32]) -> DecodeResult,
+    S: FnMut(&[f32]) -> DecodeResult,
+{
+    /// Takes one part after another. A failure stops all lanes.
+    fn run(mut self, queue: &Mutex<Queue<'_>>, context: Final<'_>, mut done: impl FnMut(Row)) {
+        loop {
+            let Some((index, part)) = lock(queue).take() else {
+                return;
+            };
+            let heard = self.hear(part, queue, context);
+            if heard.is_err() {
+                lock(queue).parts = &[];
+            }
+            done((index, heard));
+        }
+    }
+
+    fn hear(
+        &mut self,
+        part: &Part,
+        queue: &Mutex<Queue<'_>>,
+        context: Final<'_>,
+    ) -> Result<Heard, String> {
+        let read = |range| lock(queue).pcm.read(range).map(<[f32]>::to_vec);
+        let Self { transcribe, stream } = self;
+        let audio = read(part.span.clone())?;
+        let reading = decode_part(&audio, part.split, context, transcribe, stream)?;
+        let bridge = match &part.window {
+            Some(window) if reading.words.len() >= 2 => {
+                let cut = part.span.start;
+                let start = cut.saturating_sub(3000 * MS).max(window.start);
+                let end = cut.saturating_add(3000 * MS).min(window.end);
+                boundary::bridge(&read(start..end)?, start, cut, context, transcribe)
+            }
+            _ => Vec::new(),
+        };
+        Ok(Heard { reading, bridge })
+    }
+}
+
+/// Runs the lanes until the queue is empty. This thread is a lane too. `keep` gets the parts in any order.
+fn run_all<T, S>(
+    mut lanes: Vec<Lane<T, S>>,
+    queue: &Mutex<Queue<'_>>,
+    context: Final<'_>,
+    mut keep: impl FnMut(Row),
+) where
+    T: FnMut(&[f32]) -> DecodeResult + Send,
+    S: FnMut(&[f32]) -> DecodeResult + Send,
+{
+    let here = lanes.pop();
+    let (send, others) = mpsc::channel();
+    std::thread::scope(|scope| {
+        for lane in lanes {
+            let send = send.clone();
+            // The receiver stays until all lanes end.
+            let run = move || lane.run(queue, context, |row| drop(send.send(row)));
+            // When the system has no thread for it, the other lanes read its parts.
+            drop(std::thread::Builder::new().spawn_scoped(scope, run));
+        }
+        drop(send);
+        if let Some(lane) = here {
+            lane.run(queue, context, |row| {
+                std::iter::once(row)
+                    .chain(others.try_iter())
+                    .for_each(&mut keep);
+            });
+        }
+        others.into_iter().for_each(keep);
+    });
+}
+
+/// Decodes the parts of a recording, reporting percent done.
+fn decode<T, S>(
+    pcm: Recording<'_>,
+    parts: &[Part],
+    language: Option<&str>,
+    context: Final<'_>,
+    lanes: Vec<Lane<T, S>>,
+    report: &mut impl FnMut(u32),
+) -> Result<AsrResult, String>
+where
+    T: FnMut(&[f32]) -> DecodeResult + Send,
+    S: FnMut(&[f32]) -> DecodeResult + Send,
+{
+    let queue = Mutex::new(Queue {
+        parts,
+        next: 0,
+        pcm,
+    });
+    let mut heard: Vec<_> = parts.iter().map(|_| None).collect();
+    let mut count = 0_usize;
+    run_all(lanes, &queue, context, |(index, part)| {
+        let is_read = part.is_ok();
+        if let Some(place) = heard.get_mut(index) {
+            *place = Some(part);
+        }
+        if !is_read {
+            return;
+        }
+        count = count.saturating_add(1);
+        let percent = count.saturating_mul(100).checked_div(parts.len());
+        let percent = percent.and_then(|n| u32::try_from(n).ok());
+        report(percent.unwrap_or(99).min(99));
+    });
+    let mut chunks: Vec<Vec<TimedWord>> = Vec::with_capacity(parts.len());
     let mut score = Score::default();
-    for (index, (span, split, boundary)) in spans.iter().enumerate() {
-        let part = pcm.read(span.clone())?;
-        let reading = decode_part(part, *split, context, &mut transcribe, &mut stream)?;
+    for (part, heard) in parts.iter().zip(heard) {
+        // The lanes take the parts in order, so a failure comes before the parts that nobody read.
+        let Heard { reading, bridge } = heard.ok_or("The ASR worker failed")??;
         score.add(reading.score);
         let mut words = reading.words;
-        timing::offset(&mut words, span.start);
-        if let Some(window) = boundary
-            && let Some(left) = chunks.last_mut()
-        {
-            let start = span.start.saturating_sub(3000 * MS).max(window.start);
-            let end = span.start.saturating_add(3000 * MS).min(window.end);
-            let audio = pcm.read(start..end)?;
-            boundary::repair(
-                audio,
-                start,
-                span.start.saturating_sub(start),
-                left,
-                &mut words,
-                context,
-                &mut transcribe,
-            );
+        timing::offset(&mut words, part.span.start);
+        if let Some(left) = chunks.last_mut() {
+            boundary::repair(bridge, left, &mut words);
         }
         chunks.push(words);
-        let done = index
-            .saturating_add(1)
-            .saturating_mul(100)
-            .checked_div(spans.len());
-        report(
-            done.and_then(|n| u32::try_from(n).ok())
-                .unwrap_or(99)
-                .min(99),
-        );
     }
     Ok(AsrResult {
         score,
@@ -813,6 +1002,139 @@ mod tests {
             "This is a test with на тых words",
             "This is a test with na tych words"
         ));
+    }
+
+    /// Reads with one lane.
+    fn decode(
+        mut pcm: Recording<'_>,
+        windows: &[Range<usize>],
+        language: Option<&str>,
+        context: Final<'_>,
+        transcribe: impl FnMut(&[f32]) -> DecodeResult + Send,
+        stream: impl FnMut(&[f32]) -> DecodeResult + Send,
+        report: &mut impl FnMut(u32),
+    ) -> Result<AsrResult, String> {
+        let parts = parts(&mut pcm, windows)?;
+        let lanes = vec![Lane { transcribe, stream }];
+        super::decode(pcm, &parts, language, context, lanes, report)
+    }
+
+    /// Windows of 1 to 6 seconds. Each has its own loudness, which names it.
+    fn numbered() -> (Vec<f32>, Vec<Range<usize>>) {
+        let mut pcm = Vec::new();
+        let mut windows = Vec::new();
+        for i in 0..24 {
+            let start = pcm.len();
+            pcm.resize(start + (1 + i % 6) * SECOND, real(i + 1) as f32 / 100.);
+            windows.push(start..pcm.len());
+        }
+        (pcm, windows)
+    }
+
+    type Read = fn(&[f32]) -> DecodeResult;
+
+    fn lanes<'a>(
+        count: usize,
+        read: impl Fn(&[f32]) -> DecodeResult + Copy + Send + 'a,
+    ) -> Vec<Lane<impl FnMut(&[f32]) -> DecodeResult + 'a, Read>> {
+        let lane = |_| Lane {
+            transcribe: read,
+            stream: (|_| panic!("unexpected streaming retry")) as Read,
+        };
+        (0..count).map(lane).collect()
+    }
+
+    #[test]
+    fn lanes_beside_each_other_give_the_text_of_one() {
+        let (pcm, windows) = numbered();
+        let together = std::sync::Barrier::new(3);
+        let run = |count| {
+            let read = |part: &[f32]| {
+                if count > 1 && part[0] < 0.035 {
+                    // Each of the first three windows waits for the other two.
+                    together.wait();
+                }
+                Ok(reading(&format!("Okno {}.", (part[0] * 100.).round())))
+            };
+            let mut pcm = Recording::pcm(&pcm);
+            let parts = parts(&mut pcm, &windows).unwrap();
+            let mut seen = Vec::new();
+            let row = super::decode(pcm, &parts, None, context(), lanes(count, read), &mut |n| {
+                seen.push(n);
+            });
+            assert_eq!(seen.len(), windows.len());
+            assert!(seen.is_sorted() && seen.last() == Some(&99), "{seen:?}");
+            row.unwrap()
+        };
+        let (one, three) = (run(1), run(3));
+        assert!(one.text.starts_with("Okno 1. Okno 2."), "{}", one.text);
+        assert_eq!(one.text, three.text);
+        let times = |row: &AsrResult| -> Vec<f64> {
+            row.words.iter().map(|word| word.start_seconds).collect()
+        };
+        assert_eq!(times(&one), times(&three));
+    }
+
+    /// Run with a local model and recording.
+    #[test]
+    fn a_real_file_reads_the_same_with_any_number_of_lanes() {
+        let (Some(dir), Some(wav)) = (
+            crate::env_path("VIS_INFER_GIGAAM"),
+            crate::env_path("VIS_INFER_WAV"),
+        ) else {
+            return;
+        };
+        let model = Model::open(&dir).unwrap();
+        let mut pcm = vis_inference_c::read_wav(&wav).unwrap();
+        while pcm.len() < 60 * SECOND {
+            pcm.extend_from_within(..);
+        }
+        let whole = 0..pcm.len();
+        let whole = std::slice::from_ref(&whole);
+        let spoken = Spoken {
+            selected: None,
+            expected: None,
+            latin: None,
+        };
+        let read = |count| {
+            let mut pcm = Recording::pcm(&pcm);
+            let parts = parts(&mut pcm, whole).unwrap();
+            let lane = |_| model.lane(gate::Work::File, 2, spoken, context());
+            let lanes = (0..count).map(lane).collect();
+            super::decode(pcm, &parts, None, context(), lanes, &mut |_| {}).unwrap()
+        };
+        let one = read(1);
+        assert_eq!(lock(&model.files).len(), 1);
+        assert!(one.words.len() > 20, "{}", one.text);
+        // More lanes than windows that the gate lets through: no reader is made for the rest.
+        assert_eq!(format!("{:?}", read(5)), format!("{one:?}"));
+        assert!(lock(&model.files).len() <= threads::windows(usize::MAX).0);
+        let batch = model.batch(Recording::pcm(&pcm), whole, context(), None, &mut |_| {});
+        assert_eq!(format!("{:?}", batch.unwrap()), format!("{one:?}"));
+        assert!(lock(&model.files).is_empty());
+    }
+
+    #[test]
+    fn a_failed_window_stops_all_lanes_and_the_first_failure_wins() {
+        let (pcm, windows) = numbered();
+        let together = std::sync::Barrier::new(3);
+        let reads = std::sync::atomic::AtomicUsize::new(0);
+        let read = |part: &[f32]| {
+            reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            together.wait();
+            Err(vis_inference_c::Error::Audio(if part[0] < 0.015 {
+                "first"
+            } else {
+                "later"
+            }))
+        };
+        let mut pcm = Recording::pcm(&pcm);
+        let parts = parts(&mut pcm, &windows).unwrap();
+        let row = super::decode(pcm, &parts, None, context(), lanes(3, read), &mut |n| {
+            panic!("{n} % of a file that nobody read");
+        });
+        assert_eq!(row.unwrap_err(), "invalid audio: first");
+        assert_eq!(reads.into_inner(), 3);
     }
 
     fn context() -> Final<'static> {

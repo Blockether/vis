@@ -658,18 +658,34 @@ fn plain_mel(inputs: &Inputs) -> Vec<f32> {
     (0..3).flat_map(row).collect()
 }
 
+/// The loops of the "fp16" and "sme2" tables that work in half precision.
+const HALF_LOOPS: [&str; 5] = [
+    "swish_r",
+    "gate",
+    "swish_gate",
+    "conv1",
+    "conv1 at the start",
+];
+
 #[test]
 fn encoder_loops_follow_their_formulas_in_every_table() {
     let inputs = inputs();
     let plain = plain(&inputs);
     let tables = tables(tstt_giga_loop_tables);
-    let first = results(tables[0], &inputs);
+    // These tables work in half precision in some loops. They agree with each other in every bit.
+    let half = |table: &Loops| ["fp16", "sme2"].contains(&name(table.name));
+    let exact = results(tables[0], &inputs);
+    let halves = tables.iter().find(|table| half(table));
+    let halves = halves.map(|table| results(table, &inputs));
     for table in tables {
         let start = std::time::Instant::now();
         let got = results(table, &inputs);
         println!("loops {}: {:?}", name(table.name), start.elapsed());
         // The tables of one processor type agree in every bit.
-        for ((loop_name, a), (_, b)) in got.iter().zip(&first) {
+        let coarse = |loop_name| half(table) && HALF_LOOPS.contains(loop_name);
+        for (i, (loop_name, a)) in got.iter().enumerate() {
+            let same = halves.as_ref().filter(|_| coarse(loop_name));
+            let (_, b) = &same.unwrap_or(&exact)[i];
             let bits = |values: &[f32]| values.iter().map(|v| v.to_bits()).collect::<Vec<_>>();
             assert_eq!(bits(a), bits(b), "{}: {loop_name}", name(table.name));
         }
@@ -677,9 +693,10 @@ fn encoder_loops_follow_their_formulas_in_every_table() {
         for (loop_name, want) in &plain {
             let (_, got) = got.iter().find(|(n, _)| n == loop_name).unwrap();
             assert_eq!(got.len(), want.len(), "{loop_name}");
+            let error = if coarse(loop_name) { 3e-3 } else { 1e-5 };
             for (i, (a, b)) in got.iter().zip(want).enumerate() {
                 assert!(
-                    (a - b).abs() <= 1e-5 * b.abs().max(1.),
+                    (a - b).abs() <= error * b.abs().max(1.),
                     "{}: {loop_name} at {i}: {a} is not {b}",
                     name(table.name)
                 );
@@ -959,20 +976,22 @@ struct Heard {
 }
 
 fn hear(model: &Model, audio: &[f32], threads: usize, language: Option<&str>) -> Heard {
-    model.set_threads(threads).unwrap();
-    model.set_language(language).unwrap();
-    let mut stream = model.stream(640, threads).unwrap();
+    let mut stream = model.stream_in(language, 640, threads).unwrap();
     for part in audio.chunks(5_000) {
         stream.feed(part).unwrap();
     }
     stream.finish().unwrap();
     Heard {
-        full: model.transcribe_auto(audio, false).unwrap().0,
+        full: read(&mut model.reader(threads).unwrap(), language, audio),
         live: (
             stream.text().to_owned(),
             stream.tokens().iter().map(|t| format!("{t:?}")).collect(),
         ),
     }
+}
+
+fn read(reader: &mut Reader, language: Option<&str>, audio: &[f32]) -> Reading {
+    reader.read(language, audio, false).unwrap().0
 }
 
 /// The small model, opened once for each set of flags. Its file is gone afterwards.
@@ -1007,7 +1026,8 @@ fn a_recording_longer_than_the_position_table_is_split() {
     let split = model.transcribe(&audio, Some(20.)).unwrap();
     assert!(!split.is_empty());
     assert_eq!(model.transcribe(&audio, None).unwrap(), split);
-    assert!(model.transcribe_auto(&audio, false).is_err());
+    let mut reader = model.reader(4).unwrap();
+    assert!(reader.read(None, &audio, false).is_err());
 }
 
 #[test]
@@ -1032,10 +1052,9 @@ fn a_small_giga_model_reads_the_same_on_every_path() {
         assert_eq!(heard, hear(&fast, &audio, 1, language));
         // The packed products are the same sums.
         assert_eq!(heard, hear(&rows, &audio, 3, language));
-        // All Arm tables give the same bits. The plain x86 table has no fused operations.
-        if cfg!(target_arch = "aarch64") {
-            assert_eq!(heard, hear(&plain, &audio, 2, language));
-        }
+        // The plain path rounds in other places, so it agrees only with itself.
+        let heard = hear(&plain, &audio, 2, language);
+        assert_eq!(heard, hear(&plain, &audio, 1, language));
     }
     assert_ne!(
         hear(&fast, &audio, 4, None).full.text,
@@ -1140,11 +1159,6 @@ struct Match {
     part: f32,
 }
 
-#[repr(C)]
-struct RawState {
-    _private: [u8; 0],
-}
-
 /// `tstt_words` in `c/src/internal.h`.
 #[repr(C)]
 struct RawWords {
@@ -1153,6 +1167,9 @@ struct RawWords {
 
 /// A list of its own for one test, in place of the software words.
 struct Words(NonNull<RawWords>);
+
+// SAFETY: a list never changes, and readings only look at it.
+unsafe impl Sync for Words {}
 
 impl Words {
     fn new(model: Option<&Model>, words: &[&str], bonus: f32, beam: c_int) -> Option<Self> {
@@ -1195,22 +1212,12 @@ unsafe extern "C" {
         bonus: f32,
         beam: c_int,
     ) -> *mut RawWords;
-    fn tstt_set_words(model: *mut RawModel, words: *const RawWords) -> c_int;
     fn tstt_words_step(words: *const RawWords, at: *mut Match, piece: *const c_char) -> f32;
-    fn tstt_state_new(model: *const RawModel) -> *mut RawState;
-    fn tstt_state_free(state: *mut RawState);
+    fn tstt_state_set_mode(state: *mut RawState, mode: *const c_char) -> c_int;
     fn tstt_state_set_words(
         state: *mut RawState,
         english: *const RawWords,
         others: *const RawWords,
-    ) -> c_int;
-    fn tstt_transcribe_state(
-        model: *const RawModel,
-        state: *mut RawState,
-        audio: *const f32,
-        n: c_int,
-        out: *mut c_char,
-        cap: usize,
     ) -> c_int;
 }
 
@@ -1318,40 +1325,35 @@ fn the_software_lists_hold_each_word_once() {
     }
 }
 
-fn prefer(model: &Model, audio: &[f32], words: &Words) -> Reading {
-    let read = model.with(|raw| {
-        // SAFETY: a valid model under its lock, and the list outlives the reading.
-        assert_eq!(unsafe { tstt_set_words(raw, words.0.as_ptr()) }, 0);
-        let read = Model::read_auto(raw, audio);
-        // SAFETY: as above.
-        unsafe { tstt_set_words(raw, std::ptr::null()) };
-        read
-    });
-    read.unwrap().0
+fn prefer(reader: &mut Reader, audio: &[f32], words: &Words) -> Reading {
+    let (state, words) = (reader.raw.as_ptr(), words.0.as_ptr());
+    // SAFETY: a valid state with one owner, and the list outlives the reading.
+    assert_eq!(unsafe { tstt_state_set_words(state, words, words) }, 0);
+    reader.decode(audio).unwrap().0
 }
 
 #[test]
 fn a_word_list_changes_only_the_reading_that_asks_for_it() {
     let audio = voice(3 * SECOND);
     let [model] = open_tiny("words", [0]);
-    model.set_threads(2).unwrap();
-    let plain = model.transcribe_auto(&audio, false).unwrap().0;
+    let mut reader = model.reader(2).unwrap();
+    let plain = read(&mut reader, None, &audio);
     assert!(plain.tokens.len() > 8, "{plain:?}");
 
     // Nobody can say this word: the vocabulary has no digits.
     let strange = Words::new(Some(&model), &["42"], 1.5, 6).unwrap();
-    assert_eq!(prefer(&model, &audio, &strange), plain);
+    assert_eq!(prefer(&mut reader, &audio, &strange), plain);
 
     // Random weights say nothing, so only a strong bonus moves them.
     let words = Words::new(Some(&model), &["gahaia"], 4., 4).unwrap();
-    let heard = prefer(&model, &audio, &words);
+    let heard = prefer(&mut reader, &audio, &words);
     assert!(!plain.text.contains("gahaia"), "{plain:?}");
     assert!(heard.text.contains("gahaia"), "{heard:?}");
     tests::check_emissions(&heard.text, &heard.tokens, audio.len());
     let confidences: Vec<f32> = plain.tokens.iter().map(|token| token.confidence).collect();
     assert_eq!(heard.plain, confidences);
 
-    assert_eq!(model.transcribe_auto(&audio, false).unwrap().0, plain);
+    assert_eq!(read(&mut reader, None, &audio), plain);
     assert_eq!(model.transcribe(&audio, None).unwrap(), plain.text);
 }
 
@@ -1367,14 +1369,14 @@ fn a_preferred_word_never_costs_the_rest_of_the_speech() {
     };
     let audio = voice(6 * SECOND);
     let [model] = open_tiny("covers", [0]);
-    model.set_threads(4).unwrap();
+    let mut reader = model.reader(4).unwrap();
     let lists =
         ["gahaia", "baca", "ga"].map(|word| Words::new(Some(&model), &[word], 8., 8).unwrap());
     let mut changed = 0;
     for part in audio.windows(2 * SECOND).step_by(SECOND / 4) {
-        let plain = model.transcribe_auto(part, false).unwrap().0;
+        let plain = read(&mut reader, None, part);
         for words in &lists {
-            let heard = prefer(&model, part, words);
+            let heard = prefer(&mut reader, part, words);
             changed += usize::from(heard.text != plain.text);
             let twice = |reading: &Reading| {
                 let mut pairs = reading.tokens.array_windows();
@@ -1403,20 +1405,20 @@ fn the_software_words_follow_the_language_and_one_call() {
     let audio = voice(6 * SECOND);
     // Noise makes a reading as weak as this one. A listed word would only be a guess there.
     let [weak] = open_tiny("weak", [0]);
-    for language in ["pl", "en"] {
-        weak.set_language(Some(language)).unwrap();
-        let [plain, heard] = [false, true].map(|on| weak.transcribe_auto(&audio, on).unwrap().0);
+    let mut reader = weak.reader(1).unwrap();
+    for language in [Some("pl"), Some("en")] {
+        let [plain, heard] = [false, true].map(|on| reader.read(language, &audio, on).unwrap().0);
         assert_eq!(heard, plain);
     }
     let [model] = open_tiny("sure", [0]);
-    model.set_threads(4).unwrap();
-    let read = |software| model.transcribe_auto(&audio, software).unwrap().0;
+    let mut reader = model.reader(4).unwrap();
+    let state = reader.raw.as_ptr();
     for (language, word, other) in [
         (Some("pl"), "checkout", "cash"),
         (Some("en"), "cash", "checkout"),
         (None, "cash", "checkout"),
     ] {
-        model.set_language(language).unwrap();
+        let mut read = |software| reader.read(language, &audio, software).unwrap().0;
         let count = |reading: &Reading, word| reading.text.matches(word).count();
         let (plain, heard) = (read(false), read(true));
         assert!(
@@ -1428,10 +1430,12 @@ fn the_software_words_follow_the_language_and_one_call() {
             "{plain:?} {heard:?}"
         );
         // The next reading did not ask for them, and a verbatim one never gets them.
-        assert_eq!(model.transcribe(&audio, None).unwrap(), plain.text);
-        model.set_mode("verbatim").unwrap();
+        assert_eq!(read(false), plain);
+        // SAFETY: a valid state with one owner; the engine reads the mode during the call.
+        let mode = |mode: &CStr| unsafe { tstt_state_set_mode(state, mode.as_ptr()) };
+        assert_eq!(mode(c"verbatim"), 0);
         assert_eq!(read(true), read(false));
-        model.set_mode("clean").unwrap();
+        assert_eq!(mode(c"clean"), 0);
     }
 }
 
@@ -1440,50 +1444,43 @@ fn the_software_words_follow_the_language_and_one_call() {
 fn a_search_without_a_find_changes_nothing() {
     let audio = voice(2 * SECOND);
     let [model] = open_tiny("one", [0]);
-    model.set_threads(2).unwrap();
-    model.set_language(Some("pl")).unwrap();
+    let mut reader = model.reader(2).unwrap();
     let one = Words::new(Some(&model), &["gahaia"], 1e-3, 1).unwrap();
     for part in audio.windows(SECOND).step_by(SECOND / 10) {
-        let plain = model.transcribe_auto(part, false).unwrap().0;
-        let heard = prefer(&model, part, &one);
+        let plain = read(&mut reader, Some("pl"), part);
+        let heard = prefer(&mut reader, part, &one);
         assert_eq!((heard.text, heard.tokens), (plain.text, plain.tokens));
     }
 }
 
 #[test]
-fn threads_share_one_word_list_and_one_model() {
+fn readers_beside_each_other_keep_their_own_language_and_words() {
     let audio = voice(2 * SECOND);
     let [model] = open_tiny("shared", [0]);
     let words = Words::new(Some(&model), &["gahaia", "baca"], 4., 6).unwrap();
-    let text = prefer(&model, &audio, &words).text;
-    assert!(text.contains("gahaia"), "{text}");
-    for threads in 1..=4 {
-        model.set_threads(threads).unwrap();
-        assert_eq!(prefer(&model, &audio, &words).text, text);
-    }
-    let (raw, list) = (model.0.raw.as_ptr() as usize, words.0.as_ptr() as usize);
+    let alone = |threads, language, list: Option<&Words>| {
+        let mut reader = model.reader(threads).unwrap();
+        let plain = read(&mut reader, language, &audio);
+        list.map_or(plain, |words| prefer(&mut reader, &audio, words))
+    };
+    let kinds = [
+        (Some("pl"), None),
+        (Some("en"), None),
+        (Some("pl"), Some(&words)),
+    ];
+    let want = kinds.map(|(language, list)| alone(1, language, list));
+    assert!(want[2].text.contains("gahaia"), "{want:?}");
+    assert_ne!(want[0], want[1]);
     std::thread::scope(|scope| {
-        for _ in 0..3 {
-            scope.spawn(|| {
-                let mut out = vec![0u8; 4096];
-                // SAFETY: the model and the list outlive the scope, and this thread owns its state.
-                let n = unsafe {
-                    let state = tstt_state_new(raw as *const RawModel);
-                    let list = list as *const RawWords;
-                    assert_eq!(tstt_state_set_words(state, list, list), 0);
-                    let n = tstt_transcribe_state(
-                        raw as *const RawModel,
-                        state,
-                        audio.as_ptr(),
-                        audio.len() as c_int,
-                        out.as_mut_ptr().cast(),
-                        out.len(),
-                    );
-                    tstt_state_free(state);
-                    n
-                };
-                assert_eq!(std::str::from_utf8(&out[..n as usize]).unwrap(), text);
-            });
+        for threads in 1..=3 {
+            for ((language, list), want) in kinds.iter().zip(&want) {
+                let alone = &alone;
+                scope.spawn(move || {
+                    for _ in 0..3 {
+                        assert_eq!(alone(threads, *language, *list), *want);
+                    }
+                });
+            }
         }
     });
 }
@@ -1493,9 +1490,8 @@ fn threads_share_one_word_list_and_one_model() {
 fn the_widest_beam_reads_a_long_window() {
     let audio = voice(20 * SECOND);
     let [model] = open_tiny("wide", [0]);
-    model.set_threads(4).unwrap();
     let words = Words::new(Some(&model), &["gahaia", "ba", "ca", "da"], 8., 8).unwrap();
-    let heard = prefer(&model, &audio, &words);
+    let heard = prefer(&mut model.reader(4).unwrap(), &audio, &words);
     assert!(heard.tokens.len() > 250, "{}", heard.tokens.len());
     tests::check_emissions(&heard.text, &heard.tokens, audio.len());
 }

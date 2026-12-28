@@ -1,5 +1,5 @@
-//! Turns at the state of the decoder that reads whole windows. One reading runs at a time. The words of a speaker go
-//! before the next window of a file, and equal work goes in the order it came.
+//! Turns at reading whole windows. The words of a speaker do not wait for a file: they are read at once, one speaker
+//! after another, and no window of a file starts meanwhile. Equal work goes in the order it came.
 
 use std::{
     collections::BTreeSet,
@@ -28,21 +28,42 @@ impl Work {
 
 #[derive(Default)]
 struct Queue {
-    busy: bool,
+    /// The words of a speaker are read now.
+    speaker: bool,
+    /// Windows of files that are read now.
+    files: usize,
     last: u64,
     waiting: BTreeSet<(Work, u64)>,
 }
 
-#[derive(Default)]
 pub(super) struct Gate {
     queue: Mutex<Queue>,
-    freed: Condvar,
+    changed: Condvar,
+    /// How many windows of files are read beside each other.
+    most: usize,
 }
 
 /// The right to read. It ends when it is dropped.
-pub(super) struct Turn<'a>(&'a Gate);
+pub(super) struct Turn<'a>(&'a Gate, Work);
+
+impl Queue {
+    fn start(&mut self, work: Work) {
+        match work {
+            Work::Speaker => self.speaker = true,
+            Work::File => self.files = self.files.saturating_add(1),
+        }
+    }
+}
 
 impl Gate {
+    pub(super) fn new(most: usize) -> Self {
+        Self {
+            queue: Mutex::default(),
+            changed: Condvar::new(),
+            most,
+        }
+    }
+
     fn queue(&self) -> MutexGuard<'_, Queue> {
         self.queue.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -52,32 +73,42 @@ impl Gate {
         queue.last = queue.last.wrapping_add(1);
         let place = (work, queue.last);
         queue.waiting.insert(place);
-        while queue.busy || queue.waiting.first() != Some(&place) {
+        while queue.speaker
+            || (work == Work::File && queue.files >= self.most)
+            || queue.waiting.first() != Some(&place)
+        {
             queue = self
-                .freed
+                .changed
                 .wait(queue)
                 .unwrap_or_else(PoisonError::into_inner);
         }
         queue.waiting.remove(&place);
-        queue.busy = true;
-        Turn(self)
+        queue.start(work);
+        // The next one in the line may have room beside this one.
+        self.changed.notify_all();
+        Turn(self, work)
     }
 
-    /// `None` when someone reads or waits.
+    /// The turn of a speaker, or `None` when someone reads or waits.
     pub(super) fn try_take(&self) -> Option<Turn<'_>> {
         let mut queue = self.queue();
-        if queue.busy || !queue.waiting.is_empty() {
+        if queue.speaker || queue.files > 0 || !queue.waiting.is_empty() {
             return None;
         }
-        queue.busy = true;
-        Some(Turn(self))
+        queue.start(Work::Speaker);
+        Some(Turn(self, Work::Speaker))
     }
 }
 
 impl Drop for Turn<'_> {
     fn drop(&mut self) {
-        self.0.queue().busy = false;
-        self.0.freed.notify_all();
+        let mut queue = self.0.queue();
+        match self.1 {
+            Work::Speaker => queue.speaker = false,
+            Work::File => queue.files = queue.files.saturating_sub(1),
+        }
+        drop(queue);
+        self.0.changed.notify_all();
     }
 }
 
@@ -85,11 +116,18 @@ impl Drop for Turn<'_> {
 mod tests {
     use super::*;
 
+    /// Waits until `count` turns are in the line.
+    fn line(gate: &Gate, count: usize) {
+        while gate.queue().waiting.len() < count {
+            std::thread::yield_now();
+        }
+    }
+
     #[test]
     fn a_speaker_goes_before_files_that_wait_longer() {
-        let gate = Gate::default();
+        let gate = Gate::new(1);
         let order = Mutex::new(Vec::new());
-        let first = gate.take(Work::File);
+        let first = gate.take(Work::Speaker);
         assert!(gate.try_take().is_none());
         std::thread::scope(|scope| {
             let works = [
@@ -104,14 +142,37 @@ mod tests {
                     let _turn = gate.take(work);
                     order.lock().unwrap().push(name);
                 });
-                while gate.queue().waiting.len() <= count {
-                    std::thread::yield_now();
-                }
+                line(gate, count + 1);
             }
             drop(first);
         });
         let order = order.into_inner().unwrap();
         assert_eq!(order, ["speaker 1", "speaker 2", "file 1", "file 2"]);
+        assert!(gate.try_take().is_some());
+    }
+
+    #[test]
+    fn a_speaker_reads_beside_files_and_holds_back_their_next_windows() {
+        let gate = Gate::new(2);
+        let files = [gate.take(Work::File), gate.take(Work::File)];
+        assert!(gate.try_take().is_none());
+        // This would wait forever behind a file.
+        let speaker = gate.take(Work::Speaker);
+        drop(files);
+        let together = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            for _ in 0..2 {
+                scope.spawn(|| {
+                    let _turn = gate.take(Work::File);
+                    assert!(!gate.queue().speaker);
+                    // Both windows of the file start, although the speaker frees the gate only once.
+                    together.wait();
+                });
+            }
+            line(&gate, 2);
+            assert_eq!(gate.queue().files, 0);
+            drop(speaker);
+        });
         assert!(gate.try_take().is_some());
     }
 }

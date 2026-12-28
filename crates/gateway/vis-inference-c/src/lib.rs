@@ -1,7 +1,8 @@
 //! Safe Rust API over the C engine in `c/src`.
 //!
-//! A [`Model`] maps one `.tstt` speech file: [`Model::transcribe`] decodes a whole recording, a [`Stream`] decodes
-//! live audio in fixed chunks and returns only the new text of each feed. Audio is 16 kHz mono `f32`.
+//! A [`Model`] maps one `.tstt` speech file: [`Model::transcribe`] decodes a whole recording, a [`Reader`] decodes
+//! one window with its tokens, and a [`Stream`] decodes live audio in fixed chunks and returns only the new text of each
+//! feed. Audio is 16 kHz mono `f32`.
 //! A [`BertClassifier`] maps one `.vbrt` text classifier: [`BertClassifier::score`] returns the prompt-injection
 //! probability of a text, one model shared by any number of threads. The model file carries its own tokenizer:
 //! WordPiece for the MiniLM family, a SentencePiece unigram table with the tokenizer's precompiled charsmap for the
@@ -51,6 +52,11 @@ struct RawModel {
 }
 
 #[repr(C)]
+struct RawState {
+    _private: [u8; 0],
+}
+
+#[repr(C)]
 struct RawStream {
     _private: [u8; 0],
 }
@@ -70,14 +76,19 @@ unsafe extern "C" {
         out: *mut c_char,
         cap: usize,
     ) -> c_int;
+    fn tstt_state_new(model: *const RawModel) -> *mut RawState;
+    fn tstt_state_free(state: *mut RawState);
+    fn tstt_state_set_threads(state: *mut RawState, n: c_int) -> c_int;
+    fn tstt_state_set_language(state: *mut RawState, lang: *const c_char) -> c_int;
+    fn tstt_state_prefer_software(state: *mut RawState, on: c_int) -> c_int;
     fn tstt_transcribe_auto(
-        model: *mut RawModel,
+        model: *const RawModel,
+        state: *mut RawState,
         audio: *const f32,
         n: c_int,
         primary: RawOutput,
         latin: RawOutput,
     ) -> c_int;
-    fn tstt_prefer_software(model: *mut RawModel, on: c_int) -> c_int;
     fn tstt_transcribe_chunked(
         model: *mut RawModel,
         audio: *const f32,
@@ -95,8 +106,6 @@ unsafe extern "C" {
     ) -> c_int;
     fn tstt_set_threads(model: *mut RawModel, n: c_int) -> c_int;
     fn tstt_cores(fast: *mut c_int, all: *mut c_int, matrix: *mut c_int);
-    fn tstt_set_language(model: *mut RawModel, lang: *const c_char) -> c_int;
-    fn tstt_set_mode(model: *mut RawModel, mode: *const c_char) -> c_int;
     fn tstt_info(model: *const RawModel) -> *const c_char;
     fn tstt_stream_new(
         model: *const RawModel,
@@ -164,7 +173,7 @@ struct Shared {
     raw: NonNull<RawModel>,
 }
 
-// SAFETY: `raw` is only read by tstt_prefetch, which uses nothing that changes after the load.
+// SAFETY: calls on `raw` without the lock use nothing that changes after the load.
 unsafe impl Send for Shared {}
 // SAFETY: see above; mutation of the default state goes through `handle`.
 unsafe impl Sync for Shared {}
@@ -203,6 +212,9 @@ pub struct Wav {
     samples: usize,
     buffer: Vec<f32>,
 }
+
+// SAFETY: the handle has one owner, and the engine keeps nothing about its thread.
+unsafe impl Send for Wav {}
 
 impl Wav {
     pub fn open(path: &Path) -> Result<Self, Error> {
@@ -458,30 +470,6 @@ impl Model {
         }
     }
 
-    /// Sets the language code, or automatic detection for `None` or `"auto"`.
-    pub fn set_language(&self, language: Option<&str>) -> Result<(), Error> {
-        let code = cstring(language.unwrap_or("auto"), "language")?;
-        // SAFETY: valid model pointer under the lock; the engine copies the code.
-        let rc = self.with(|m| unsafe { tstt_set_language(m, code.as_ptr()) });
-        if rc < 0 {
-            Err(Error::Option("language"))
-        } else {
-            Ok(())
-        }
-    }
-
-    /// Selects punctuated (`"clean"`) or raw (`"verbatim"`) output.
-    pub fn set_mode(&self, mode: &str) -> Result<(), Error> {
-        let mode = cstring(mode, "mode")?;
-        // SAFETY: valid model pointer under the lock; the engine copies the mode.
-        let rc = self.with(|m| unsafe { tstt_set_mode(m, mode.as_ptr()) });
-        if rc < 0 {
-            Err(Error::Option("mode"))
-        } else {
-            Ok(())
-        }
-    }
-
     /// Human-readable model summary.
     #[must_use]
     pub fn info(&self) -> String {
@@ -494,58 +482,15 @@ impl Model {
         })
     }
 
-    /// Decodes one window. When the text has Cyrillic letters, the second reading of the same encoder rows prefers
-    /// Latin letters. An absent or truncated alternative is empty.
-    ///
-    /// With `software`, the first reading prefers the words of software developers over others that sound the same:
-    /// "zrób commit" and not "zrób co mit". The list is in `words.c`.
-    pub fn transcribe_auto(
-        &self,
-        samples: &[f32],
-        software: bool,
-    ) -> Result<(Reading, Reading), Error> {
-        self.with(|m| {
-            // SAFETY: valid model pointer under the lock.
-            if software && unsafe { tstt_prefer_software(m, 1) } < 0 {
-                return Err(Error::Option("software words"));
-            }
-            let readings = Self::read_auto(m, samples);
-            // SAFETY: as above. The next reading may not want them.
-            unsafe { tstt_prefer_software(m, 0) };
-            readings
-        })
-    }
-
-    fn read_auto(m: *mut RawModel, samples: &[f32]) -> Result<(Reading, Reading), Error> {
-        let n = check(samples)?;
-        let mut primary = Reading::default();
-        let mut latin = Reading::default();
-        let mut alt = [0u8; 4096];
-        primary.text = text(|out, cap| {
-            // A larger text buffer repeats the entire decode.
-            primary.tokens.clear();
-            primary.plain.clear();
-            latin.tokens.clear();
-            // SAFETY: both readings and their disjoint buffers live for this synchronous call.
-            unsafe {
-                tstt_transcribe_auto(
-                    m,
-                    samples.as_ptr(),
-                    n,
-                    primary.output(out, cap),
-                    latin.output(alt.as_mut_ptr().cast(), alt.len()),
-                )
-            }
-        })?;
-        latin.text = CStr::from_bytes_until_nul(&alt)
-            .ok()
-            .and_then(|s| s.to_str().ok())
-            .unwrap_or_default()
-            .to_owned();
-        if latin.text.is_empty() {
-            latin.tokens.clear();
-        }
-        Ok((primary, latin))
+    /// Opens a reader with threads of its own.
+    pub fn reader(&self, threads: usize) -> Result<Reader, Error> {
+        // SAFETY: the clone in Reader keeps the model alive. The call reads only what never changes.
+        let raw = unsafe { tstt_state_new(self.0.raw.as_ptr()) };
+        let raw = NonNull::new(raw).ok_or(Error::Option("reader"))?;
+        let model = self.clone();
+        let mut reader = Reader { raw, model };
+        reader.set_threads(threads);
+        Ok(reader)
     }
 
     /// Transcribes a whole recording. Long audio is split at pauses into windows of `max_chunk_s` seconds.
@@ -563,14 +508,13 @@ impl Model {
         })
     }
 
-    /// Starts a live stream that decodes `chunk_ms` (160, 320 or 640) at a time.
+    /// Starts a live stream that decodes `chunk_ms` (160, 320 or 640) at a time and detects the language. It does not
+    /// wait for a reading.
     pub fn stream(&self, chunk_ms: u32, threads: usize) -> Result<Stream, Error> {
-        // Hold the lock so no setter changes the default state while the stream copies it.
-        self.with(|_| self.open_stream(None, chunk_ms, threads))
+        self.stream_in(None, chunk_ms, threads)
     }
 
-    /// Like [`Model::stream`], in a language of its own (`None` detects it) and with punctuation. It does not wait for
-    /// a reading.
+    /// Like [`Model::stream`], in a language of its own. `None` detects it.
     pub fn stream_in(
         &self,
         language: Option<&str>,
@@ -578,21 +522,10 @@ impl Model {
         threads: usize,
     ) -> Result<Stream, Error> {
         let code = cstring(language.unwrap_or("auto"), "language")?;
-        self.open_stream(Some(&code), chunk_ms, threads)
-    }
-
-    fn open_stream(
-        &self,
-        language: Option<&CStr>,
-        chunk_ms: u32,
-        threads: usize,
-    ) -> Result<Stream, Error> {
         let chunk = c_int::try_from(chunk_ms).map_err(|_| Error::Option("chunk size"))?;
         let threads = c_int::try_from(threads.clamp(1, 64)).unwrap_or(1);
-        let code = language.map_or(std::ptr::null(), CStr::as_ptr);
-        // SAFETY: the Arc in Stream keeps the model alive. With a language the call reads only what never changes;
-        // without one the caller holds the lock.
-        let raw = unsafe { tstt_stream_new(self.0.raw.as_ptr(), code, chunk, threads) };
+        // SAFETY: the Arc in Stream keeps the model alive. With a language the call reads only what never changes.
+        let raw = unsafe { tstt_stream_new(self.0.raw.as_ptr(), code.as_ptr(), chunk, threads) };
         let raw = NonNull::new(raw).ok_or(Error::Option("streaming or chunk size"))?;
         Ok(Stream {
             raw,
@@ -605,6 +538,91 @@ impl Model {
 impl fmt::Debug for Model {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Model").field("raw", &self.0.raw).finish()
+    }
+}
+
+/// Reads whole windows. A reader has its own threads, work memory and language, so several work beside each other on
+/// one model.
+#[derive(Debug)]
+pub struct Reader {
+    raw: NonNull<RawState>,
+    model: Model,
+}
+
+// SAFETY: a reader is used by one owner at a time (`&mut self`); its model weights are immutable.
+unsafe impl Send for Reader {}
+
+impl Reader {
+    /// Sets the threads for the next windows. The same number keeps the running ones.
+    pub fn set_threads(&mut self, threads: usize) {
+        let threads = c_int::try_from(threads.clamp(1, 64)).unwrap_or(1);
+        // SAFETY: a valid state with one owner.
+        unsafe { tstt_state_set_threads(self.raw.as_ptr(), threads) };
+    }
+
+    /// Decodes one window in `language` (`None` detects it). When the text has Cyrillic letters, the second reading of
+    /// the same encoder rows prefers Latin letters. An absent or truncated alternative is empty.
+    ///
+    /// With `software`, the first reading prefers the words of software developers over others that sound the same:
+    /// "zrób commit" and not "zrób co mit". The list is in `words.c`.
+    pub fn read(
+        &mut self,
+        language: Option<&str>,
+        samples: &[f32],
+        software: bool,
+    ) -> Result<(Reading, Reading), Error> {
+        let code = cstring(language.unwrap_or("auto"), "language")?;
+        // SAFETY: a valid state with one owner; the engine copies the code.
+        if unsafe { tstt_state_set_language(self.raw.as_ptr(), code.as_ptr()) } < 0 {
+            return Err(Error::Option("language"));
+        }
+        // SAFETY: as above.
+        let rc = unsafe { tstt_state_prefer_software(self.raw.as_ptr(), c_int::from(software)) };
+        if software && rc < 0 {
+            return Err(Error::Option("software words"));
+        }
+        self.decode(samples)
+    }
+
+    fn decode(&mut self, samples: &[f32]) -> Result<(Reading, Reading), Error> {
+        let n = check(samples)?;
+        let mut primary = Reading::default();
+        let mut latin = Reading::default();
+        let mut alt = [0u8; 4096];
+        primary.text = text(|out, cap| {
+            // A larger text buffer repeats the entire decode.
+            primary.tokens.clear();
+            primary.plain.clear();
+            latin.tokens.clear();
+            // SAFETY: the state belongs to this model, and both readings and their disjoint buffers live for this
+            // synchronous call.
+            unsafe {
+                tstt_transcribe_auto(
+                    self.model.0.raw.as_ptr(),
+                    self.raw.as_ptr(),
+                    samples.as_ptr(),
+                    n,
+                    primary.output(out, cap),
+                    latin.output(alt.as_mut_ptr().cast(), alt.len()),
+                )
+            }
+        })?;
+        latin.text = CStr::from_bytes_until_nul(&alt)
+            .ok()
+            .and_then(|s| s.to_str().ok())
+            .unwrap_or_default()
+            .to_owned();
+        if latin.text.is_empty() {
+            latin.tokens.clear();
+        }
+        Ok((primary, latin))
+    }
+}
+
+impl Drop for Reader {
+    fn drop(&mut self) {
+        // SAFETY: raw came from tstt_state_new and is freed once, before the model.
+        unsafe { tstt_state_free(self.raw.as_ptr()) }
     }
 }
 

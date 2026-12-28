@@ -1825,10 +1825,11 @@ int tstt_transcribe_state(const tstt_model *m, tstt_state *st, const float *audi
     return transcribe_impl(m, st, audio, n_samples, (tstt_output){.text = out, .cap = out_cap}, (tstt_output){0});
 }
 
-int tstt_transcribe_auto(tstt_model *m, const float *audio, int n_samples, tstt_output primary, tstt_output latin) {
+int tstt_transcribe_auto(const tstt_model *m, tstt_state *st, const float *audio, int n_samples, tstt_output primary,
+                         tstt_output latin) {
     if (!latin.text || !latin.cap) return -1;
     latin.text[0] = 0;
-    return transcribe_impl(m, m ? m->def : NULL, audio, n_samples, primary, latin);
+    return transcribe_impl(m, st, audio, n_samples, primary, latin);
 }
 
 int tstt_transcribe(tstt_model *m, const float *audio, int n_samples, char *out, size_t out_cap) {

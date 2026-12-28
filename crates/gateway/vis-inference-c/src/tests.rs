@@ -144,8 +144,8 @@ pub(super) fn check_emissions(text: &str, tokens: &[TokenEmission], samples: usi
 #[test]
 fn real_token_emissions_follow_each_reading_and_the_stream_clock() {
     let Some((model, pcm)) = real() else { return };
-    model.set_threads(4).unwrap();
-    let (main, latin) = model.transcribe_auto(&pcm, false).unwrap();
+    let mut reader = model.reader(4).unwrap();
+    let (main, latin) = reader.read(None, &pcm, false).unwrap();
     assert_eq!(main.text, model.transcribe(&pcm, None).unwrap());
     assert!(!main.tokens.is_empty());
     check_emissions(&main.text, &main.tokens, pcm.len());
@@ -164,7 +164,7 @@ fn real_token_emissions_follow_each_reading_and_the_stream_clock() {
         assert_eq!(stream.tokens(), whole.tokens());
         assert!(stream.tokens().iter().any(|token| token.time_ms >= 640));
     }
-    let (quiet, alternate) = model.transcribe_auto(&[0.; 16_000], false).unwrap();
+    let (quiet, alternate) = reader.read(None, &[0.; 16_000], false).unwrap();
     assert_eq!(quiet, Reading::default());
     assert_eq!(alternate, Reading::default());
 }

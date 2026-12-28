@@ -2,23 +2,30 @@
 use super::{DecodeResult, Final, TimedWord, timing};
 use std::ops::Range;
 
-pub(super) fn repair(
+/// The words around a cut inside speech, on the clock of the recording. `audio` begins at `start`.
+pub(super) fn bridge(
     audio: &[f32],
     start: usize,
     cut: usize,
-    left: &mut Vec<TimedWord>,
-    right: &mut Vec<TimedWord>,
     context: Final<'_>,
     transcribe: &mut impl FnMut(&[f32]) -> DecodeResult,
-) {
-    if left.len() < 2 || right.len() < 2 || !(context.speech)(audio).active_at(cut) {
-        return;
+) -> Vec<TimedWord> {
+    if !(context.speech)(audio).active_at(cut.saturating_sub(start)) {
+        return Vec::new();
     }
-    let Ok(mut bridge) = transcribe(audio) else {
-        return;
-    };
+    let mut words = transcribe(audio).map_or_else(|_| Vec::new(), |reading| reading.words);
+    timing::offset(&mut words, start);
+    words
+}
+
+/// Puts what `bridge` heard at the cut between `left` and `right`.
+pub(super) fn repair(
+    mut bridge: Vec<TimedWord>,
+    left: &mut Vec<TimedWord>,
+    right: &mut Vec<TimedWord>,
+) {
     let keys = |words: &[TimedWord]| words.iter().map(|w| key(&w.text)).collect::<Vec<_>>();
-    let Some(edit) = merge(&keys(left), &keys(right), &keys(&bridge.words)) else {
+    let Some(edit) = merge(&keys(left), &keys(right), &keys(&bridge)) else {
         return;
     };
     // Keep both matching anchors on their original clocks. Only the gap comes from the bridge.
@@ -30,10 +37,9 @@ pub(super) fn repair(
     if lower > upper {
         return;
     }
-    timing::offset(&mut bridge.words, start);
     left.truncate(edit.keep);
     right.drain(..edit.drop_right);
-    for mut word in bridge.words.drain(edit.insert) {
+    for mut word in bridge.drain(edit.insert) {
         word.start_seconds = word.start_seconds.clamp(lower, upper);
         word.end_seconds = word.end_seconds.clamp(lower, upper);
         left.push(word);

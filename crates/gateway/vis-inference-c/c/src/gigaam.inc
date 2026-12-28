@@ -1131,12 +1131,12 @@ int tstt_state_set_words(tstt_state *st, const tstt_words *english, const tstt_w
     st->giga_words[1] = others;
     return 0;
 }
-int tstt_set_words(tstt_model *m, const tstt_words *w) { return m ? tstt_state_set_words(m->def, w, w) : -1; }
 tstt_words *tstt_model_words(const tstt_model *m, const char *list, float bonus, int beam) {
     return m && m->giga ? tstt_words_new(list, bonus, beam, m->giga->head[1].vocab, m->giga->head[1].V) : NULL;
 }
-int tstt_prefer_software(tstt_model *m, int on) {
-    return m && m->giga ? tstt_state_set_words(m->def, on ? m->giga->words[0] : NULL, on ? m->giga->words[1] : NULL) : -1;
+int tstt_state_prefer_software(tstt_state *st, int on) {
+    if (!st || !st->m->giga) return -1;
+    return tstt_state_set_words(st, on ? st->m->giga->words[0] : NULL, on ? st->m->giga->words[1] : NULL);
 }
 
 static int giga_transcribe_state(const tstt_model *m, tstt_state *st, const float *audio, int n_samples, tstt_output primary, tstt_output latin) {

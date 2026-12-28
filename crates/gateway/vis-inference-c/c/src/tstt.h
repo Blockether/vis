@@ -75,13 +75,14 @@ typedef struct {
     void (*plain)(void *context, float confidence);
 } tstt_output;
 
-/* One window. A reading with Cyrillic letters also yields a second one that prefers Latin letters. */
-int tstt_transcribe_auto(tstt_model *m, const float *audio, int n_samples, tstt_output primary, tstt_output latin);
+/* One window on st, a state of m. A reading with Cyrillic letters also yields a second one that prefers Latin letters. */
+int tstt_transcribe_auto(const tstt_model *m, tstt_state *st, const float *audio, int n_samples, tstt_output primary,
+                         tstt_output latin);
 
-/* on = 1: the next readings of whole windows prefer the words of software developers (words.c) over others that sound
- * the same: "zrób commit" and not "zrób co mit". The default is 0. Verbatim readings, live streams and the Latin reading
- * of tstt_transcribe_auto never do it. Returns 0, or -1 for a model that is not GigaAM. */
-int tstt_prefer_software(tstt_model *m, int on);
+/* on = 1: the next readings of whole windows on this state prefer the words of software developers (words.c) over others
+ * that sound the same: "zrób commit" and not "zrób co mit". The default is 0. Verbatim readings, live streams and the
+ * Latin reading of tstt_transcribe_auto never do it. Returns 0, or -1 for a model that is not GigaAM. */
+int tstt_state_prefer_software(tstt_state *st, int on);
 
 /* Live transcription (GigaAM models). Feed 16 kHz mono samples as they arrive. chunk_ms (160, 320 or 640) sets the
  * attention chunk and so the latency. Each feed writes only the new text (NUL-terminated) and returns its byte
