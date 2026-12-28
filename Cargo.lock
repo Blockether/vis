@@ -4248,6 +4248,7 @@ name = "vis-relay-worker"
 version = "1.10.0"
 dependencies = [
  "js-sys",
+ "serde",
  "serde_json",
  "vis-relay-core",
  "wasm-bindgen",

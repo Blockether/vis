@@ -1,4 +1,6 @@
-use super::{Value, filled, json};
+use super::{Value, filled};
+use serde::Serialize;
+use serde_json::Map;
 use vis_contract::relay::Push;
 
 pub(super) const MAX_BYTES: usize = 4096;
@@ -15,8 +17,85 @@ fn data_string(v: &Value) -> String {
     }
 }
 
+/// The notification as Apple or Google takes it.
+#[derive(Serialize)]
+#[serde(untagged)]
+pub(super) enum Document {
+    Apple(Apple),
+    Google(Google),
+}
+
+#[derive(Serialize)]
+struct Alert {
+    title: String,
+    body: String,
+}
+
+/// The data of the app lies beside `aps`.
+#[derive(Serialize)]
+pub(super) struct Apple {
+    #[serde(flatten)]
+    data: Map<String, Value>,
+    aps: Aps,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "kebab-case")]
+struct Aps {
+    alert: Alert,
+    sound: &'static str,
+    interruption_level: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    thread_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    badge: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mutable_content: Option<u8>,
+}
+
+#[derive(Serialize)]
+pub(super) struct Google {
+    message: Message,
+}
+
+#[derive(Serialize)]
+struct Message {
+    token: String,
+    notification: Alert,
+    data: Map<String, Value>,
+    android: Android,
+}
+
+#[derive(Serialize)]
+struct Android {
+    priority: &'static str,
+    notification: AndroidNotification,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    collapse_key: Option<String>,
+}
+
+#[derive(Serialize)]
+struct AndroidNotification {
+    sound: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tag: Option<String>,
+}
+
+impl Document {
+    fn alert(&mut self) -> &mut Alert {
+        match self {
+            Self::Apple(apple) => &mut apple.aps.alert,
+            Self::Google(google) => &mut google.message.notification,
+        }
+    }
+
+    fn text(&self) -> Option<String> {
+        serde_json::to_string(self).ok()
+    }
+}
+
 /// Build the final provider document before measuring it, including escapes.
-pub(super) fn notification(push: &Push<'_>, android_token: Option<&str>) -> Option<Value> {
+pub(super) fn notification(push: &Push<'_>, android_token: Option<&str>) -> Option<Document> {
     let mut title = bounded(push.title.trim());
     let message = bounded(push.body.trim());
     if title.is_empty() && message.is_empty() {
@@ -25,62 +104,61 @@ pub(super) fn notification(push: &Push<'_>, android_token: Option<&str>) -> Opti
     if title.is_empty() {
         title = "Vis".into();
     }
-    let alert = json!({"title":title,"body":message});
-    let mut data = serde_json::Map::new();
-    for (k, v) in push.data.iter().take(32) {
-        data.insert(k.clone(), Value::String(bounded(&data_string(v))));
-    }
+    let alert = Alert {
+        title,
+        body: message,
+    };
+    let data = push.data.iter().take(32);
+    let mut data: Map<String, Value> = data
+        .map(|(key, value)| (key.clone(), Value::String(bounded(&data_string(value)))))
+        .collect();
     let thread = push.thread_id.as_deref().and_then(filled);
     if let Some(token) = android_token {
-        let mut notification = serde_json::Map::new();
-        notification.insert("sound".into(), json!("default"));
-        if let Some(thread) = thread {
-            notification.insert("tag".into(), json!(thread));
-        }
-        let mut android = serde_json::Map::new();
-        android.insert("priority".into(), json!("HIGH"));
-        android.insert("notification".into(), Value::Object(notification));
-        if let Some(collapse) = push.collapse_id.as_deref().and_then(filled) {
-            android.insert("collapse_key".into(), json!(collapse));
-        }
-        return Some(json!({"message": {
-            "token":token,"notification":alert,"data":data,"android":android
-        }}));
+        return Some(Document::Google(Google {
+            message: Message {
+                token: token.to_owned(),
+                notification: alert,
+                data,
+                android: Android {
+                    priority: "HIGH",
+                    notification: AndroidNotification {
+                        sound: "default",
+                        tag: thread.map(str::to_owned),
+                    },
+                    collapse_key: push
+                        .collapse_id
+                        .as_deref()
+                        .and_then(filled)
+                        .map(str::to_owned),
+                },
+            },
+        }));
     }
-    let mut aps = serde_json::Map::new();
-    aps.insert("alert".into(), alert);
-    aps.insert("sound".into(), json!("default"));
-    aps.insert("interruption-level".into(), json!("active"));
-    if let Some(thread) = thread {
-        aps.insert("thread-id".into(), json!(thread));
-    }
-    if let Some(badge) = push.badge {
-        aps.insert("badge".into(), json!(badge));
-    }
-    if push.is_mutable {
-        aps.insert("mutable-content".into(), json!(1));
-    }
-    data.insert("aps".into(), Value::Object(aps));
-    Some(Value::Object(data))
+    data.shift_remove("aps");
+    Some(Document::Apple(Apple {
+        data,
+        aps: Aps {
+            alert,
+            sound: "default",
+            interruption_level: "active",
+            thread_id: thread.map(str::to_owned),
+            badge: push.badge,
+            mutable_content: push.is_mutable.then_some(1),
+        },
+    }))
 }
 
 /// Keep data intact. Shorten body first, then title, only at Unicode boundaries.
-pub(super) fn fit(mut payload: Value, apple: bool) -> Option<(String, bool)> {
-    let full = payload.to_string();
+pub(super) fn fit(mut document: Document) -> Option<(String, bool)> {
+    let full = document.text()?;
     if full.len() <= MAX_BYTES {
         return Some((full, false));
     }
-    let path = if apple {
-        "/aps/alert"
-    } else {
-        "/message/notification"
-    };
-    for field in ["body", "title"] {
-        let slot = payload.pointer_mut(path)?.get_mut(field)?;
-        let Value::String(original) = std::mem::replace(slot, Value::String(String::new())) else {
-            return None;
-        };
-        let empty = payload.to_string();
+    let fields: [fn(&mut Alert) -> &mut String; 2] =
+        [|alert| &mut alert.body, |alert| &mut alert.title];
+    for field in fields {
+        let original = std::mem::take(field(document.alert()));
+        let empty = document.text()?;
         let Some(budget) = MAX_BYTES.checked_sub(empty.len()) else {
             continue;
         };
@@ -88,8 +166,8 @@ pub(super) fn fit(mut payload: Value, apple: bool) -> Option<(String, bool)> {
         if preview.is_empty() {
             return Some((empty, true));
         }
-        *payload.pointer_mut(path)?.get_mut(field)? = Value::String(preview);
-        let fitted = payload.to_string();
+        *field(document.alert()) = preview;
+        let fitted = document.text()?;
         return (fitted.len() <= MAX_BYTES).then_some((fitted, true));
     }
     None
@@ -121,7 +199,13 @@ fn preview(text: &str, budget: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     use vis_contract::foreign;
+
+    fn document(push: &Push<'_>, token: Option<&str>) -> Option<Value> {
+        notification(push, token).map(|document| json!(document))
+    }
+
     #[test]
     fn fits_both_providers_without_cutting_utf8_or_data() {
         for token in [None, Some("token")] {
@@ -132,7 +216,7 @@ mod tests {
             };
             let long = push(&"🙂\"".repeat(2000), "42");
             let payload = notification(&long, token).unwrap();
-            let (bytes, truncated) = fit(payload, token.is_none()).unwrap();
+            let (bytes, truncated) = fit(payload).unwrap();
             assert!(
                 truncated
                     && bytes.len() <= MAX_BYTES
@@ -140,7 +224,7 @@ mod tests {
                     && bytes.contains("42")
             );
             let huge = push("test", &"b".repeat(MAX_BYTES));
-            assert!(fit(notification(&huge, token).unwrap(), token.is_none()).is_none());
+            assert!(fit(notification(&huge, token).unwrap()).is_none());
         }
     }
 
@@ -157,7 +241,7 @@ mod tests {
             "alert":{"title":"Vis","body":"Done"},"sound":"default",
             "interruption-level":"active","thread-id":"s1","badge":3,"mutable-content":1,
         });
-        assert_eq!(notification(&push, None), Some(apple));
+        assert_eq!(document(&push, None), Some(apple));
         let google = json!({"message":{
             "token":"token","notification":{"title":"Vis","body":"Done"},"data":data,
             "android":{
@@ -165,7 +249,16 @@ mod tests {
                 "collapse_key":"c1",
             },
         }});
-        assert_eq!(notification(&push, Some("token")), Some(google));
+        assert_eq!(document(&push, Some("token")), Some(google));
+
+        // The data of an app cannot replace the texts for Apple.
+        let sly = Push {
+            title: "Vis".into(),
+            data: [("aps".to_owned(), json!("other"))].into_iter().collect(),
+            ..Push::default()
+        };
+        let text = notification(&sly, None).unwrap().text().unwrap();
+        assert_eq!(text.matches("\"aps\"").count(), 1, "{text}");
 
         // A field of another type counts as absent.
         let odd = json!({
@@ -176,9 +269,9 @@ mod tests {
             "alert":{"title":"Vis","body":"Done"},"sound":"default",
             "interruption-level":"active",
         }});
-        assert_eq!(notification(&foreign::view(&odd), None), Some(plain));
+        assert_eq!(document(&foreign::view(&odd), None), Some(plain));
         for empty in [json!(null), json!([]), json!({"title":" ","body":7})] {
-            assert_eq!(notification(&foreign::view(&empty), None), None);
+            assert_eq!(document(&foreign::view(&empty), None), None);
         }
     }
 

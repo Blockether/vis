@@ -9,7 +9,6 @@ use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper::{Request as WireRequest, Response as WireResponse, StatusCode};
 use hyper_util::rt::{TokioIo, TokioTimer};
-use serde_json::json;
 use std::convert::Infallible;
 use std::fmt;
 use std::io;
@@ -180,7 +179,7 @@ fn reply(answer: &Response) -> WireResponse<Full<Bytes>> {
     let status = StatusCode::from_u16(answer.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
     let body = match answer.status {
         204 => Bytes::new(),
-        _ => Bytes::from(answer.body.to_string()),
+        _ => serde_json::to_vec(&answer.body).unwrap_or_default().into(),
     };
     let mut response = WireResponse::new(Full::new(body));
     *response.status_mut() = status;
@@ -199,18 +198,14 @@ fn reply(answer: &Response) -> WireResponse<Full<Bytes>> {
 /// The core had no time to answer. The envelope is the core's own, so a caller
 /// reads one shape either way; `503` is what a gateway retries on.
 fn timed_out() -> Response {
-    Response {
-        status: 503,
-        body: json!({
-            "error": { "code": "relay_timeout", "message": "the relay did not answer in time" }
-        }),
-    }
+    Response::refused(503, "relay_timeout", "the relay did not answer in time")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::config::settings;
+    use vis_relay_core::Body;
 
     fn wire(method: &str, uri: &str, headers: &[(&str, &str)]) -> WireRequest<Full<Bytes>> {
         let mut builder = WireRequest::builder().method(method).uri(uri);
@@ -283,10 +278,7 @@ mod tests {
 
     #[test]
     fn a_json_answer_carries_the_core_headers() {
-        let answer = Response {
-            status: 200,
-            body: json!({ "is_ok": true }),
-        };
+        let answer = Response::refused(200, "none", "a test");
         let written = reply(&answer);
         assert_eq!(written.status(), StatusCode::OK);
         assert_eq!(
@@ -301,7 +293,7 @@ mod tests {
     fn a_no_content_answer_has_no_body_and_a_preflight_header() {
         let answer = Response {
             status: 204,
-            body: json!(null),
+            body: Body::Nothing,
         };
         let written = reply(&answer);
         assert_eq!(written.status(), StatusCode::NO_CONTENT);
@@ -320,7 +312,7 @@ mod tests {
     fn an_unknown_status_falls_back_rather_than_panicking() {
         let written = reply(&Response {
             status: 42,
-            body: json!({}),
+            body: Body::Nothing,
         });
         assert_eq!(written.status(), StatusCode::INTERNAL_SERVER_ERROR);
     }
@@ -362,7 +354,8 @@ mod tests {
     fn a_timeout_is_a_retryable_refusal_in_the_core_envelope() {
         let answer = timed_out();
         assert_eq!(answer.status, 503);
-        assert_eq!(answer.body["error"]["code"], "relay_timeout");
+        let body = serde_json::to_value(&answer.body).unwrap();
+        assert_eq!(body["error"]["code"], "relay_timeout");
         assert_eq!(reply(&answer).status(), StatusCode::SERVICE_UNAVAILABLE);
     }
 }

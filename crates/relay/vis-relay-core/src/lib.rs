@@ -11,7 +11,7 @@
 )]
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::collections::BTreeMap;
 
 // Requests, provider posts and responses may contain bearer credentials.
@@ -42,7 +42,7 @@ pub struct Request {
 #[derive(Serialize)]
 pub struct Response {
     pub status: u16,
-    pub body: Value,
+    pub body: Body,
 }
 
 impl Response {
@@ -93,9 +93,12 @@ pub trait Host {
     fn delay(&self, ms: u32) -> impl Future<Output = ()>;
 }
 
+mod answer;
 mod grant;
 mod payload;
 mod providers;
+pub use answer::Body;
+use answer::{Granted, Health};
 use grant::Grant;
 use providers::{Delivery, Provider, Tokens};
 use vis_contract::{
@@ -158,15 +161,8 @@ fn environment(s: &str) -> &'static str {
     }
 }
 
-fn fail(status: u16, code: &str, message: &str) -> Response {
-    Response {
-        status,
-        body: json!({"error":{"code":code,"message":message}}),
-    }
-}
-
 fn internal() -> Response {
-    fail(
+    Response::refused(
         500,
         "internal_error",
         "the relay failed to handle this request",
@@ -190,16 +186,7 @@ fn route(
         (Some(Method::Get), "" | "/healthz") => {
             return Err(Response {
                 status: 200,
-                body: json!({
-                    "is_ok": true, "service": "vis-companion-relay",
-                    "is_accepting_grants": accepting,
-                    "apns": Provider::health(env, true), "fcm": Provider::health(env, false),
-                    "limits": {
-                        "max_request_bytes": cap,
-                        "max_apns_payload_bytes": payload::MAX_BYTES,
-                        "max_fcm_payload_bytes": payload::MAX_BYTES,
-                    }
-                }),
+                body: Body::Health(Box::new(Health::new(env, accepting, cap))),
             });
         }
         (Some(Method::Post), relay::GRANTS) => {
@@ -211,10 +198,10 @@ fn route(
             "too many push attempts from this address",
         ),
         _ => {
-            return Err(fail(
+            return Err(Response::refused(
                 404,
                 "not_found",
-                &format!("{} {path} is not a route of this relay", req.method),
+                format!("{} {path} is not a route of this relay", req.method),
             ));
         }
     };
@@ -230,14 +217,14 @@ impl Request {
             .and_then(|(_, value)| filled(value));
         let in_body = || foreign::view::<GrantInBody>(body).grant;
         let Some(presented) = header.map(str::to_owned).or_else(in_body) else {
-            return Err(fail(
+            return Err(Response::refused(
                 401,
                 "no_grant",
                 "an Authorization: Bearer <grant> header is required",
             ));
         };
         let Some(grant) = Grant::open(&presented, keys, self.now) else {
-            return Err(fail(
+            return Err(Response::refused(
                 404,
                 "unknown_grant",
                 "this grant is not valid on this relay, or has expired",
@@ -251,10 +238,10 @@ impl Relay {
     pub async fn handle(&self, req: Request, env: &Config, host: &mut impl Host) -> Response {
         let cap = max_request_bytes(env);
         let oversized = || {
-            fail(
+            Response::refused(
                 413,
                 "too_large",
-                &format!("a request body may not exceed {cap} bytes"),
+                format!("a request body may not exceed {cap} bytes"),
             )
         };
         if req.length.is_some_and(|n| n > u64::from(cap)) {
@@ -263,7 +250,7 @@ impl Relay {
         if req.method == "OPTIONS" {
             return Response {
                 status: 204,
-                body: Value::Null,
+                body: Body::Nothing,
             };
         }
         let keys: Vec<_> = ["RELAY_SEAL_KEY", "RELAY_SEAL_KEY_PREVIOUS"]
@@ -277,11 +264,11 @@ impl Relay {
         // A flood of bogus grants must not even buy a body read or decryption.
         match host.allow(limit, format!("{prefix}:{}", req.address)).await {
             Ok(true) => (),
-            Ok(false) => return fail(429, "rate_limited", denied),
+            Ok(false) => return Response::refused(429, "rate_limited", denied),
             Err(_) => return internal(),
         }
         let Some(&key) = keys.first() else {
-            return fail(
+            return Response::refused(
                 503,
                 "relay_unconfigured",
                 "this relay has no RELAY_SEAL_KEY and cannot issue or open grants",
@@ -311,25 +298,31 @@ impl Relay {
     ) -> Response {
         let apple = grant.platform != "android";
         let Some(payload) = payload::notification(push, (!apple).then_some(&grant.token)) else {
-            return fail(400, "bad_request", "title or body is required");
+            return Response::refused(400, "bad_request", "title or body is required");
         };
         match host.allow(Limit::Device, grant.fingerprint()).await {
             Ok(true) => (),
-            Ok(false) => return fail(429, "rate_limited", "this device is over its push quota"),
+            Ok(false) => {
+                return Response::refused(
+                    429,
+                    "rate_limited",
+                    "this device is over its push quota",
+                );
+            }
             Err(_) => return internal(),
         }
         let Some(provider) = Provider::load(env, apple) else {
-            return fail(
+            return Response::refused(
                 503,
                 "provider_unconfigured",
-                &format!("this relay cannot push to {}", grant.platform),
+                format!("this relay cannot push to {}", grant.platform),
             );
         };
-        let Some((payload, truncated)) = payload::fit(payload, apple) else {
-            return fail(
+        let Some((payload, truncated)) = payload::fit(payload) else {
+            return Response::refused(
                 413,
                 "payload_too_large",
-                &format!(
+                format!(
                     "a {} push may carry {} bytes and this notification's data alone exceeds them",
                     grant.platform,
                     payload::MAX_BYTES
@@ -351,7 +344,7 @@ impl Relay {
 
 fn mint(req: &Request, env: &Config, body: &Value, key: &str) -> Response {
     if !body.is_object() {
-        return fail(400, "bad_request", "a JSON object body is required");
+        return Response::refused(400, "bad_request", "a JSON object body is required");
     }
     let GrantRequest {
         platform,
@@ -360,7 +353,7 @@ fn mint(req: &Request, env: &Config, body: &Value, key: &str) -> Response {
     } = foreign::view(body);
     let platform = platform.unwrap_or_else(|| "ios".into());
     if !matches!(platform.as_str(), "ios" | "ipados" | "android") {
-        return fail(
+        return Response::refused(
             400,
             "bad_request",
             "platform must be one of ios, ipados, android",
@@ -375,10 +368,10 @@ fn mint(req: &Request, env: &Config, body: &Value, key: &str) -> Response {
         ),
     };
     if !grant.valid() {
-        return fail(
+        return Response::refused(
             400,
             "bad_request",
-            &format!("device_token is not a valid {platform} registration token"),
+            format!("device_token is not a valid {platform} registration token"),
         );
     }
     let Ok(sealed) = grant.seal(key) else {
@@ -386,16 +379,20 @@ fn mint(req: &Request, env: &Config, body: &Value, key: &str) -> Response {
     };
     Response {
         status: 201,
-        body: json!({
-            "grant": sealed, "relay_url": req.origin, "platform": platform,
-            "environment": grant.environment, "expires_at": grant.expires,
-        }),
+        body: Body::Granted(Box::new(Granted {
+            grant: sealed,
+            relay_url: req.origin.clone(),
+            platform,
+            environment: grant.environment,
+            expires_at: grant.expires,
+        })),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn only_an_absent_platform_means_an_iphone() {

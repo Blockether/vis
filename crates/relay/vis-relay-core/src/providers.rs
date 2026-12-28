@@ -1,5 +1,5 @@
 //! Provider credentials and short-lived provider tokens never enter a grant.
-use super::{Config, Host, Post, Response, Unavailable, Value, environment, json, var};
+use super::{Body, Config, Host, Post, Response, Unavailable, answer, var};
 use base64::{
     Engine,
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
@@ -9,7 +9,7 @@ use ring::{
     rand::SystemRandom,
     signature::{self, EcdsaKeyPair, RsaKeyPair},
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
 use vis_contract::foreign;
 
@@ -77,8 +77,33 @@ struct GoogleDetail {
     error_code: Option<String>,
 }
 
-fn encoded(v: &Value) -> String {
-    URL_SAFE_NO_PAD.encode(v.to_string())
+#[derive(Serialize)]
+struct JwtHeader<'a> {
+    alg: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    kid: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    typ: Option<&'static str>,
+}
+
+#[derive(Serialize)]
+struct AppleClaims<'a> {
+    iss: &'a str,
+    iat: u64,
+}
+
+#[derive(Serialize)]
+struct GoogleClaims<'a> {
+    iss: &'a str,
+    scope: &'static str,
+    aud: &'static str,
+    iat: u64,
+    exp: u64,
+}
+
+fn encoded(part: &impl Serialize) -> Result<String, Unavailable> {
+    let text = serde_json::to_vec(part).map_err(|_| Unavailable)?;
+    Ok(URL_SAFE_NO_PAD.encode(text))
 }
 
 pub(super) enum Provider {
@@ -113,26 +138,17 @@ impl Provider {
             })
         }
     }
-    pub(super) fn health(env: &Config, apple: bool) -> Value {
-        match Self::load(env, apple) {
-            Some(Self::Apple { topic, .. }) => {
-                json!({
-                    "is_available": true, "topic": topic,
-                    "environment": environment(var(env, "APNS_DEFAULT_ENV").unwrap_or_default()),
-                })
-            }
-            Some(Self::Google { project, .. }) => json!({"is_available":true,"project_id":project}),
-            None if apple => json!({"is_available":false,"topic":null,"environment":null}),
-            None => json!({"is_available":false,"project_id":null}),
-        }
-    }
     fn jwt(&self, now: u64) -> Result<String, Unavailable> {
         let rng = SystemRandom::new();
         let iat = now / 1000;
         let (input, signature) = match self {
             Self::Apple { id, team, key, .. } => {
-                let header = encoded(&json!({"alg":"ES256","kid":id}));
-                let claims = encoded(&json!({"iss":team,"iat":iat}));
+                let header = encoded(&JwtHeader {
+                    alg: "ES256",
+                    kid: Some(id),
+                    typ: None,
+                })?;
+                let claims = encoded(&AppleClaims { iss: team, iat })?;
                 let input = format!("{header}.{claims}");
                 let pair = EcdsaKeyPair::from_pkcs8(
                     &signature::ECDSA_P256_SHA256_FIXED_SIGNING,
@@ -144,11 +160,18 @@ impl Provider {
                 (input, sig.as_ref().to_vec())
             }
             Self::Google { email, key, .. } => {
-                let header = encoded(&json!({"alg":"RS256","typ":"JWT"}));
-                let claims = encoded(&json!({
-                    "iss": email, "scope": "https://www.googleapis.com/auth/firebase.messaging",
-                    "aud": OAUTH, "iat": iat, "exp": iat.saturating_add(3600),
-                }));
+                let header = encoded(&JwtHeader {
+                    alg: "RS256",
+                    kid: None,
+                    typ: Some("JWT"),
+                })?;
+                let claims = encoded(&GoogleClaims {
+                    iss: email,
+                    scope: "https://www.googleapis.com/auth/firebase.messaging",
+                    aud: OAUTH,
+                    iat,
+                    exp: iat.saturating_add(3600),
+                })?;
                 let input = format!("{header}.{claims}");
                 let pair = RsaKeyPair::from_pkcs8(key).map_err(|_| Unavailable)?;
                 let mut sig = vec![0; pair.public().modulus_len()];
@@ -344,9 +367,13 @@ impl Delivery<'_> {
         if status == 200 {
             return Response {
                 status,
-                body: json!({
-                    "is_delivered": true, "status": 200, "reason": "",
-                    "is_truncated": truncated, "environment": env,
+                body: Body::Delivery(answer::Delivery {
+                    is_delivered: true,
+                    status,
+                    reason: String::new(),
+                    is_truncated: Some(truncated),
+                    environment: Some(env.into()),
+                    is_dead: false,
                 }),
             };
         }
@@ -359,14 +386,16 @@ impl Delivery<'_> {
             } else {
                 status == 404 || matches!(reason.as_str(), "UNREGISTERED" | "NOT_FOUND")
             };
-        let body = if dead {
-            json!({"is_delivered":false,"status":status,"reason":reason,"is_dead":true})
-        } else {
-            json!({"is_delivered":false,"status":status,"reason":reason})
-        };
         Response {
             status: if dead { 410 } else { 502 },
-            body,
+            body: Body::Delivery(answer::Delivery {
+                is_delivered: false,
+                status,
+                reason,
+                is_truncated: None,
+                environment: None,
+                is_dead: dead,
+            }),
         }
     }
 }

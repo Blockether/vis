@@ -11,7 +11,8 @@
 )]
 
 use js_sys::{Function, Promise, Uint8Array};
-use vis_relay_core::{Host, Limit, Post, Relay, TooLarge, Unavailable};
+use serde::Serialize;
+use vis_relay_core::{Body, Host, Limit, Post, Relay, TooLarge, Unavailable};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
 
@@ -62,6 +63,15 @@ impl Host for Bindings {
         let _result = call(&self.delay, ms.into()).await;
     }
 }
+
+/// An answer as the JavaScript side reads it.
+#[derive(Serialize)]
+struct Answer<'a> {
+    status: u16,
+    headers: Vec<(&'static str, &'static str)>,
+    body: &'a Body,
+}
+
 #[wasm_bindgen]
 #[derive(Default, Debug)]
 pub struct Worker(Relay);
@@ -87,9 +97,11 @@ impl Worker {
             delay,
         };
         let reply = self.0.handle(req, &env, &mut host).await;
-        Ok(
-            serde_json::json!({"status":reply.status,"headers":reply.headers(),"body":reply.body})
-                .to_string(),
-        )
+        let answer = Answer {
+            status: reply.status,
+            headers: reply.headers(),
+            body: &reply.body,
+        };
+        serde_json::to_string(&answer).map_err(|_| JsValue::NULL)
     }
 }
