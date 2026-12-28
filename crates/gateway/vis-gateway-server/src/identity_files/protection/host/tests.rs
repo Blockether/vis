@@ -110,6 +110,76 @@ impl Host {
     }
 }
 
+#[tokio::test(flavor = "current_thread")]
+async fn remote_passphrase_requires_explicit_enrollment_and_reopens_the_same_owner_invitation() {
+    let _turn = crate::server::identity::alone().await;
+    use crate::client_proof::site::Installation;
+    let host = Host::new("remote-passphrase");
+    host.grant(false, true);
+    let input = || zeroize::Zeroizing::new(b"test-only passphrase".to_vec());
+    let invite = || password::invite(&host.root, &host.home, input());
+    let unlock = |password| password::unlock(&host.root, &host.home, password);
+    assert!(invite().is_err());
+    let file = host.root.join("host.json");
+    let grant = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(
+        &file,
+        grant.replace("A123456789.org.example.vis", "passphrase"),
+    )
+    .unwrap();
+    assert!(unlock(input()).is_err());
+    assert!(!host.root.join("identity.sealed").exists());
+    let link = invite().unwrap();
+    let secret = link.split_once('#').unwrap().1;
+    let bytes = std::array::from_fn(|i| u8::from_str_radix(&secret[i * 2..i * 2 + 2], 16).unwrap());
+    assert!(unlock(zeroize::Zeroizing::new(b"wrong".to_vec())).is_err());
+    let installation = unlock(input()).unwrap();
+    installation.invited(&bytes).unwrap();
+    use crate::client_proof::enrollment::{ClientPurpose, Surface, Target};
+    let gateway = installation.pinned_gateway(&host.home).unwrap();
+    let target = Target {
+        gateway,
+        human: gateway,
+        client: gateway,
+        surface: Surface::Browser,
+        client_purpose: ClientPurpose::Interactive,
+    };
+    let id = crate::client_proof::portal::hex(gateway.as_bytes());
+    let approve = |group: &str, name: &str| {
+        let data = serde_json::json!({"home":host.home,"group":group,"installation":name,
+        "mode":"remote","allow_first_use":false,"folders":[{
+            "gateway":id,"human":id,"client":id,"scope":"scoped",
+            "root":host.dir,"device":1,"inode":1
+        }]});
+        fs::write(&file, serde_json::to_vec(&data).unwrap()).unwrap();
+    };
+    approve("passphrase", "test");
+    assert!(installation.folders(target).is_ok());
+    approve("passphrase", "different");
+    assert!(installation.folders(target).is_err());
+    approve("A123456789.org.example.vis", "test");
+    assert!(installation.folders(target).is_err());
+    approve("passphrase", "test");
+    let site = crate::client_proof::site::Site::open(installation, &host.root).unwrap();
+    assert!(!site.claimed());
+    use crate::client_proof::portal::Portal;
+    assert_eq!(site.pinned_gateway(&host.home).unwrap(), site.gateway());
+    assert!(site.pinned_gateway(&host.root).is_err());
+    // A runtime error after unlock must release the provider before CLI exit.
+    use crate::server::identity;
+    identity::install(Box::new(site));
+    let failed = || {
+        let _portal = identity::PortalGuard;
+        assert!(identity::accepts("/v1/identity/session"));
+        Err::<(), _>(std::io::Error::other("runtime unavailable"))
+    };
+    assert!(failed().is_err());
+    assert!(!identity::accepts("/v1/identity/session"));
+    assert!(host.start(IdentityMode::Remote).is_err());
+    std::fs::write(file, grant).unwrap();
+    assert!(unlock(input()).is_err());
+}
+
 #[test]
 fn solo_owner_rechecks_both_slots_without_unlocking_or_enrolling() {
     use crate::client_proof::authority::picker::Membership;

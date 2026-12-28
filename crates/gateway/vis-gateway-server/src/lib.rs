@@ -276,6 +276,37 @@ pub fn main() -> io::Result<()> {
     main_with(env::args().skip(1).collect())
 }
 
+#[cfg(all(
+    feature = "identity-bootstrap",
+    any(target_os = "macos", target_os = "linux")
+))]
+fn invite_owner(root: &std::path::Path, protected: bool) -> io::Result<()> {
+    use identity_files::protection::host;
+    let options = Options::new(&vis_cli::Globals::default(), &vis_cli::Arguments::default())?;
+    let link = if protected {
+        host::password::invite(
+            root,
+            &options.home,
+            host::password::input().map_err(|_| io::Error::other("identity startup failed"))?,
+        )
+    } else {
+        host::invite_owner(root, &options.home)
+    }
+    .map_err(|_| io::Error::other("Cannot invite an owner"))?;
+    println!("{}", link.as_str());
+    // The secret is spent, so a wrong address must not hide the link.
+    let pages = client_proof::portal::pages::reachable(&options, options.port)
+        .map(|known| client_proof::portal::pages::pages(known.iter().map(String::as_str), &link))
+        .unwrap_or_default();
+    for (address, page) in pages {
+        match page {
+            Some(page) => println!("{page}"),
+            None => println!("{address} needs HTTPS to open this link in a browser"),
+        }
+    }
+    Ok(())
+}
+
 /// Run Vis with these arguments. The program name is not one of them.
 pub fn main_with(args: Vec<String>) -> io::Result<()> {
     if let Some(root) = option_env!("VIS_BUILD_IDENTITY_ROOT") {
@@ -287,28 +318,21 @@ pub fn main_with(args: Vec<String>) -> io::Result<()> {
             use identity_files::protection::host;
             let root = std::path::Path::new(root);
             let failed = |_| io::Error::other("identity startup failed");
-            if args == ["identity", "invite-owner"] {
-                let options =
-                    Options::new(&vis_cli::Globals::default(), &vis_cli::Arguments::default())?;
-                let link = host::invite_owner(root, &options.home)
-                    .map_err(|_| io::Error::other("Cannot invite an owner"))?;
-                println!("{}", link.as_str());
-                // The secret is spent, so a wrong address must not hide the link.
-                let pages = client_proof::portal::pages::reachable(&options, options.port)
-                    .map(|known| {
-                        client_proof::portal::pages::pages(known.iter().map(String::as_str), &link)
-                    })
-                    .unwrap_or_default();
-                for (address, page) in pages {
-                    match page {
-                        Some(page) => println!("{page}"),
-                        None => println!("{address} needs HTTPS to open this link in a browser"),
-                    }
-                }
-                return Ok(());
+            let protected = args == ["identity", "invite-owner", "--key-store=passphrase"];
+            if protected || args == ["identity", "invite-owner"] {
+                return invite_owner(root, protected);
             }
             let mut lease = None;
             let result = main_with_startup(args, |home, mode, store| {
+                if store == KeyStore::Passphrase {
+                    if mode != IdentityMode::Remote {
+                        return Err(io::Error::other("identity startup failed"));
+                    }
+                    let input = host::password::input().map_err(failed)?;
+                    let site = host::password::site(root, home, input).map_err(failed)?;
+                    server::identity::install(site);
+                    return Ok(());
+                }
                 lease = host::start(root, home, mode, store).map_err(failed)?;
                 // Disabled mode keeps the installation lock and has no portal.
                 if lease.is_none()
@@ -659,7 +683,7 @@ impl<F: FnMut(&std::path::Path, IdentityMode, KeyStore) -> io::Result<()>> vis_c
             Ok(store) => store,
             Err(message) => return vis_cli::Output::user_error(message),
         };
-        match serve(options, |home| (self.0)(home, mode, store)) {
+        match serve(options, store, |home| (self.0)(home, mode, store)) {
             Ok(()) => vis_cli::Output::default(),
             Err(err) => vis_cli::Output {
                 code: 1,
@@ -673,14 +697,28 @@ impl<F: FnMut(&std::path::Path, IdentityMode, KeyStore) -> io::Result<()>> vis_c
 /// Take the login shell environment, then run the gateway until it stops.
 fn serve(
     options: Options,
+    store: KeyStore,
     startup: impl FnOnce(&std::path::Path) -> io::Result<()>,
 ) -> io::Result<()> {
-    // SAFETY: the gateway runtime and its threads start after this.
-    #[cfg(unix)]
-    unsafe {
-        login_env::adopt();
+    let adopt = || {
+        // SAFETY: the gateway runtime and its threads start after this.
+        #[cfg(unix)]
+        unsafe {
+            login_env::adopt();
+        }
+    };
+    #[cfg(all(
+        feature = "identity-bootstrap",
+        any(target_os = "macos", target_os = "linux")
+    ))]
+    let _portal = (store == KeyStore::Passphrase).then(|| server::identity::PortalGuard);
+    if store == KeyStore::Passphrase {
+        startup(&options.home)?;
+        adopt();
+    } else {
+        adopt();
+        startup(&options.home)?;
     }
-    startup(&options.home)?;
     let rt = gateway_runtime()?;
     shell_profile::init(
         #[cfg(windows)]

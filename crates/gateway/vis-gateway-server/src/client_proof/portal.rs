@@ -82,6 +82,9 @@ pub(crate) enum Entrant {
 }
 
 pub(crate) trait Portal: Send {
+    fn pinned_gateway(&self, _home: &std::path::Path) -> Result<vis_crypto::IdentityId, Invalid> {
+        Err(Invalid)
+    }
     fn identity_root(&self) -> Option<&std::path::Path> {
         None
     }
@@ -375,6 +378,13 @@ impl<I: Installation + Send> Portal for Site<I> {
 
     fn identity_root(&self) -> Option<&std::path::Path> {
         Some(&self.root)
+    }
+    fn pinned_gateway(&self, home: &std::path::Path) -> Result<vis_crypto::IdentityId, Invalid> {
+        let current = self.installation.pinned_gateway(home)?;
+        if self.gateway() != current {
+            return Err(Invalid);
+        }
+        Ok(current)
     }
     fn folders(
         &self,

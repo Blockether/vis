@@ -44,6 +44,15 @@ pub(crate) fn install(portal: Box<dyn Portal>) {
     PORTAL.set(Some(portal));
 }
 
+/// Release the unlocked portal even when startup fails before the runtime exists.
+pub(crate) struct PortalGuard;
+
+impl Drop for PortalGuard {
+    fn drop(&mut self) {
+        close();
+    }
+}
+
 /// What an activated gateway holds between its start and the open store.
 pub(super) struct Opening {
     prepared: Prepared,
@@ -84,15 +93,22 @@ pub(super) fn prepare(
         Err(error) if error.kind() != io::ErrorKind::AlreadyExists => return Err(error),
         _ => (),
     }
+    let installed = || {
+        let portal = PORTAL.lock();
+        let portal = portal
+            .as_deref()
+            .ok_or_else(|| io::Error::other("Missing portal"))?;
+        Prepared::installed(home, portal)
+            .map_err(|_| io::Error::other("Cannot lock the private Council directory"))
+    };
     #[cfg(not(test))]
-    let prepared = Prepared::installed(home);
+    let prepared = installed()?;
     #[cfg(test)]
     let prepared = match *tests::GATEWAY.lock() {
-        Some(gateway) => Prepared::fixture(home, gateway),
-        None => Prepared::installed(home),
+        Some(gateway) => Prepared::fixture(home, gateway)
+            .map_err(|_| io::Error::other("Cannot lock the private Council directory"))?,
+        None => installed()?,
     };
-    let prepared =
-        prepared.map_err(|_| io::Error::other("Cannot lock the private Council directory"))?;
     Ok(Some(Opening {
         prepared,
         places: Places { main, council },

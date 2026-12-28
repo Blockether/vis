@@ -31,13 +31,14 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub(crate) mod password;
 pub(crate) mod solo;
 #[cfg(test)]
 mod tests;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Grant {
+pub(super) struct Grant {
     home: PathBuf,
     installation: String,
     group: String,
@@ -151,19 +152,64 @@ impl<V: Vault, F: Fn(&str) -> Result<V, StoreError>> Installed<F> {
             platform,
         }
     }
+}
 
+pub(super) trait Access {
+    fn access<T>(
+        &self,
+        root: &Path,
+        home: &Path,
+        action: impl FnOnce(Startup<'_>) -> Result<T, StoreError>,
+    ) -> Result<T, StoreError> {
+        let files = LocalFiles::open(root, Custodian::Gateway)?;
+        let (grant, _lock) = Grant::locked(&files)?;
+        self.authorized(root, home, &files, &grant, action)
+    }
+
+    fn authorized<T>(
+        &self,
+        root: &Path,
+        home: &Path,
+        files: &LocalFiles,
+        grant: &Grant,
+        action: impl FnOnce(Startup<'_>) -> Result<T, StoreError>,
+    ) -> Result<T, StoreError>;
+}
+
+impl<V: Vault, F: Fn(&str) -> Result<V, StoreError>> Access for F {
+    fn authorized<T>(
+        &self,
+        root: &Path,
+        home: &Path,
+        files: &LocalFiles,
+        grant: &Grant,
+        action: impl FnOnce(Startup<'_>) -> Result<T, StoreError>,
+    ) -> Result<T, StoreError> {
+        platform_startup(root, home, files, grant, self, action)
+    }
+}
+
+impl<F: Access> Installed<F> {
     fn with<T>(
         &self,
         action: impl FnOnce(Startup<'_>) -> Result<T, StoreError>,
     ) -> Result<T, vis_crypto::jws::Invalid> {
-        with_host(&self.root, &self.home, &self.platform, action)
+        self.platform
+            .access(&self.root, &self.home, action)
             .map_err(|_| vis_crypto::jws::Invalid)
     }
 }
 
-impl<V: Vault, F: Fn(&str) -> Result<V, StoreError>> crate::client_proof::site::Installation
-    for Installed<F>
-{
+impl<F: Access> crate::client_proof::site::Installation for Installed<F> {
+    fn pinned_gateway(
+        &self,
+        home: &Path,
+    ) -> Result<vis_crypto::IdentityId, vis_crypto::jws::Invalid> {
+        if home != self.home {
+            return Err(vis_crypto::jws::Invalid);
+        }
+        self.with(project_identity)
+    }
     fn folders(
         &self,
         target: crate::client_proof::enrollment::Target,
@@ -177,7 +223,14 @@ impl<V: Vault, F: Fn(&str) -> Result<V, StoreError>> crate::client_proof::site::
         use vis_crypto::jws::Invalid;
         let files = LocalFiles::open(&self.root, Custodian::Gateway).map_err(|_| Invalid)?;
         let (grant, lock) = Grant::locked(&files).map_err(|_| Invalid)?;
-        grant.check(&self.root, &self.home).map_err(|_| Invalid)?;
+        // Verify the gateway and the folder approval against one locked record.
+        let pinned = self
+            .platform
+            .authorized(&self.root, &self.home, &files, &grant, project_identity)
+            .map_err(|_| Invalid)?;
+        if pinned != target.gateway {
+            return Err(Invalid);
+        }
         let mut matches = grant.folders.into_iter().filter(|row| {
             row.gateway == crate::client_proof::portal::hex(target.gateway.as_bytes())
                 && row.human == crate::client_proof::portal::hex(target.human.as_bytes())
@@ -299,8 +352,24 @@ fn with_grant<V: Vault, T>(
     action: impl FnOnce(Startup<'_>, &Grant) -> Result<T, StoreError>,
 ) -> Result<T, StoreError> {
     let gateway = LocalFiles::open(root, Custodian::Gateway)?;
-    let grant = Grant::read(&gateway)?;
+    let (grant, _lock) = Grant::locked(&gateway)?;
+    platform_startup(root, home, &gateway, &grant, platform, |host| {
+        action(host, &grant)
+    })
+}
+
+fn platform_startup<V: Vault, T>(
+    root: &Path,
+    home: &Path,
+    gateway: &LocalFiles,
+    grant: &Grant,
+    platform: impl FnOnce(&str) -> Result<V, StoreError>,
+    action: impl FnOnce(Startup<'_>) -> Result<T, StoreError>,
+) -> Result<T, StoreError> {
     grant.check(root, home)?;
+    if grant.group == password::GROUP {
+        return Err(Conflict);
+    }
     let vault = platform(&grant.group)?;
     let bind = |owner| {
         Secrets::bind(
@@ -318,18 +387,15 @@ fn with_grant<V: Vault, T>(
             Ok::<_, StoreError>((files, bind(Custodian::Human)?))
         })
         .transpose()?;
-    action(
-        Startup {
-            home: &grant.home,
-            gateway: HostSlot {
-                files: &gateway,
-                secrets: &secrets,
-            },
-            local: local
-                .as_ref()
-                .map(|(files, secrets)| HostSlot { files, secrets }),
-            allow_first_use: grant.allow_first_use,
+    action(Startup {
+        home: &grant.home,
+        gateway: HostSlot {
+            files: gateway,
+            secrets: &secrets,
         },
-        &grant,
-    )
+        local: local
+            .as_ref()
+            .map(|(files, secrets)| HostSlot { files, secrets }),
+        allow_first_use: grant.allow_first_use,
+    })
 }

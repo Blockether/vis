@@ -389,12 +389,14 @@ pub(crate) struct Prepared {
 }
 
 impl Prepared {
-    /// Only an existing installation of this build has a gateway to pin.
+    /// Recheck the portal's installation after acquiring the Council lock.
     #[cfg(any(target_os = "macos", target_os = "linux"))]
-    pub(crate) fn installed(home: &std::path::Path) -> StoreResult<Self> {
+    pub(crate) fn installed(
+        home: &std::path::Path,
+        portal: &dyn crate::client_proof::portal::Portal,
+    ) -> StoreResult<Self> {
         Self::new(home, |home| {
-            crate::identity_files::protection::host::project_gateway(home)
-                .map_err(|_| StoreError::Failed)
+            portal.pinned_gateway(home).map_err(|_| StoreError::Failed)
         })
     }
 
