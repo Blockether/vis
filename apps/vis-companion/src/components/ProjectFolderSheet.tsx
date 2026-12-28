@@ -109,7 +109,6 @@ function useFolderListing(client: FolderClient, wanted: string, isTyping: boolea
   const delay = isTyping ? 180 : 0;
   useEffect(() => {
     const controller = new AbortController();
-    let timer: number;
     async function readFolders() {
       setRead({ wanted, listing: null, error: null });
       try {
@@ -120,24 +119,28 @@ function useFolderListing(client: FolderClient, wanted: string, isTyping: boolea
           return;
         }
         setRead({ wanted, listing: rows, error: null });
-        // Retry folders held by a macOS privacy prompt until they answer.
-        if (rows.entries.some((entry) => entry.access === 'pending')) {
-          timer = window.setTimeout(readFolders, PENDING_RETRY_MS);
-        }
       } catch (cause) {
         if (controller.signal.aborted) return;
         setRead({ wanted, listing: null, error: foldersClosed(cause) ? FOLDERS_CLOSED : (cause as Error).message });
       }
     }
-    timer = window.setTimeout(readFolders, delay);
+    const timer = window.setTimeout(readFolders, delay);
     return () => {
       window.clearTimeout(timer);
       controller.abort();
     };
   }, [client, wanted, delay, retry]);
 
+  // Retry folders held by a macOS privacy prompt until they answer.
+  const { listing } = current;
+  useEffect(() => {
+    if (!listing?.entries.some((entry) => entry.access === 'pending')) return;
+    const timer = window.setTimeout(() => setRetry((previous) => previous + 1), PENDING_RETRY_MS);
+    return () => window.clearTimeout(timer);
+  }, [listing]);
+
   return {
-    listing: current.listing,
+    listing,
     readError: current.error,
     deny: () => setRead((previous) => previous.wanted === wanted
       ? { wanted, listing: null, error: FOLDERS_CLOSED } : previous),
