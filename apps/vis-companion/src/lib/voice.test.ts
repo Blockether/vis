@@ -731,6 +731,34 @@ it('does not end a phrase after a click', async () => {
   await recording.cancel();
 });
 
+it('does not take soft speech after a knock for the noise of the room', async () => {
+  const feed = dictationAudio();
+  const onSegment = vi.fn(async (_wav: Blob) => {});
+  const recording = await startWavRecording({ onSegment, onStream: () => true });
+  feed(1, 0);
+  feed(0.1, 0.6);
+  feed(0.3, 0);
+  for (let n = 0; n < 15; n++) {
+    feed(0.16, 0.03);
+    feed(0.04, 0.003);
+  }
+  expect(onSegment).not.toHaveBeenCalled();
+  await recording.cancel();
+});
+
+it('tells a phrase that ends in silence from one that goes on', async () => {
+  const feed = dictationAudio();
+  const onSegment = vi.fn(async (_wav: Blob, _signal: AbortSignal, _isDone?: boolean) => {});
+  const recording = await startWavRecording({ onSegment, onStream: () => true });
+  feed(7);
+  feed(0.4, 0);
+  feed(1.2);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  feed(1.6, 0);
+  expect(onSegment.mock.calls.map(([, , isDone]) => isDone)).toEqual([false, true]);
+  await recording.cancel();
+});
+
 it('does not count the silence before a phrase as a part of it', async () => {
   const feed = dictationAudio();
   const onSegment = vi.fn(async (_wav: Blob) => {});

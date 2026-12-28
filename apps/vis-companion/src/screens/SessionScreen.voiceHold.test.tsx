@@ -172,6 +172,18 @@ describe('a press on the microphone during dictation', () => {
     expect(editor().value).toBe('Wrzuć to na GitHub.');
   });
 
+  // The preview read on while the speaker was quiet, so its last reading ends after the cut.
+  it('leaves no gray word behind when the preview is ahead of a phrase that ends in silence', async () => {
+    const { transcribeVoice } = await startDictation();
+    const options = vi.mocked(startWavRecording).mock.calls.at(-1)?.[0];
+    const signal = new AbortController().signal;
+    transcribeVoice.mockResolvedValueOnce({ text: 'wrzuć to na git hub' });
+    await act(async () => options!.onPreview!(new Blob(['phrase and silence']), signal));
+    transcribeVoice.mockResolvedValueOnce({ text: 'Wrzuć to na GitHub.' });
+    await act(async () => options!.onSegment!(new Blob(['phrase']), signal, true));
+    expect(editor().value).toBe('Wrzuć to na GitHub.');
+  });
+
   it('captures on press and does not stop again on the trailing click', async () => {
     renderSessionScreen({ client: {
       cachedCapabilities: () => capabilities,
@@ -432,6 +444,19 @@ describe('a press on the microphone during dictation', () => {
     await screen.findByRole('button', { name: /^Dictate message/ });
     expect(editor().value).toBe('Spoken words');
     expect(transcribeVoice).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(/No speech recognised/)).not.toBeInTheDocument();
+  });
+
+  it('does not say that nothing was captured when only the silence after the words had to wait', async () => {
+    skipWaits();
+    const { transcribeVoice, mic } = await startDictation();
+    const options = vi.mocked(startWavRecording).mock.calls.at(-1)?.[0];
+    await act(async () => options!.onSegment!(new Blob(['first']), new AbortController().signal, true));
+    transcribeVoice.mockRejectedValueOnce(new TypeError('Load failed')).mockResolvedValue({ text: '' });
+    fireEvent.click(mic);
+    await waitFor(() => expect(transcribeVoice).toHaveBeenCalledTimes(3));
+    await screen.findByRole('button', { name: /^Dictate message/ });
+    expect(editor().value).toBe('Spoken words');
     expect(screen.queryByText(/No speech recognised/)).not.toBeInTheDocument();
   });
 

@@ -120,7 +120,9 @@ export function useSpeechTranscription({
     async (wav: Blob, options: { isOutboxRetry?: boolean; socket?: DictationSocket } = {}) => {
       const visit = voiceVisitRef.current;
       if (options.isOutboxRetry) {
-        dictatedRef.current = false;
+        // A recording from storage starts anew. The last part of this dictation does not: its
+        // first words can already be in the draft.
+        if (pendingVoiceRef.current !== wav) dictatedRef.current = false;
         setVoiceTranscribed(false);
       }
       // Durable BEFORE a new request, never only after it fails: iOS tears the

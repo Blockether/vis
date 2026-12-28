@@ -57,8 +57,11 @@ export interface WavRecordingOptions {
    * with it, but it must be told, because nothing else here ever fires again.
    */
   onInterrupted?: (reason: string) => void;
-  /** Resolve only after the words are in the draft. Stop returns the remaining audio. */
-  onSegment?: (wav: Blob, signal: AbortSignal) => Promise<void>;
+  /**
+   * Resolve only after the words are in the draft. Stop returns the remaining audio.
+   * `isDone`: the speaker is quiet, so `wav` has all the words up to now.
+   */
+  onSegment?: (wav: Blob, signal: AbortSignal, isDone?: boolean) => Promise<void>;
   /** A replaceable hypothesis. Never acknowledge or persist these samples. */
   onPreview?: (wav: Blob, signal: AbortSignal) => Promise<void>;
   /**
@@ -219,10 +222,12 @@ function pauseCut({ step, energy, quiet }: Loudness, streaming: boolean): number
 // Returns the centre of the quiet at the end when the speaker is done, or 0.
 function silenceCut({ step, energy, quiet: pause }: Loudness, rate: number): number {
   // Silence lowers the mean of all the audio until the noise of the room counts as speech. Steady noise
-  // at the end is quiet up to 20 dB below the loud steps.
+  // at the end is quiet up to 20 dB below the loud steps. Speech is not steady: it has gaps.
   const loud = mean(energy.filter((e) => e >= 100 * pause));
-  const noise = mean(energy.slice(-SILENCE_SECONDS * 50));
-  const quiet = Math.max(pause, Math.min(0.01 * loud, 4 * noise));
+  const last = energy.slice(-SILENCE_SECONDS * 50);
+  const noise = mean(last);
+  const isSteady = last.every((e) => 10 * e >= noise);
+  const quiet = isSteady ? Math.max(pause, Math.min(0.01 * loud, 4 * noise)) : pause;
   let end = energy.length;
   while (end && energy[end - 1] <= quiet) end--;
   if (energy.length - end < SILENCE_SECONDS * 50) return 0;
@@ -353,10 +358,14 @@ class DictationBuffer {
       // Keep short tails with the preceding sentence. A short pause alone cannot
       // tell us whether the speaker will start a full new phrase.
       let count = 0;
+      let isDone = false;
       if (this.samples >= SILENCE_SECONDS * this.rate) {
         const heard = loudness(this.frames, this.rate);
         if (this.samples >= PHRASE_SECONDS * this.rate) count = pauseCut(heard, !!this.stream);
-        count ||= silenceCut(heard, this.rate);
+        if (!count) {
+          count = silenceCut(heard, this.rate);
+          isDone = count > 0;
+        }
       }
       if (!count && this.samples > 20 * this.rate) count = dictationCut(this.frames, this.rate);
       if (!count) break;
@@ -369,7 +378,7 @@ class DictationBuffer {
       }
       if (hasAudio(phrase) || this.stream) {
         this.cut = count;
-        this.pending = this.send(encodePcmWav(phrase, this.rate), this.controller.signal)
+        this.pending = this.send(encodePcmWav(phrase, this.rate), this.controller.signal, isDone)
           .then(() => { this.consume(count); })
           .catch(() => {
             // Retry the same prefix after more audio, never in a tight loop.

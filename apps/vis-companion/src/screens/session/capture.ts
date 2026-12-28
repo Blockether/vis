@@ -92,7 +92,7 @@ export function buildVoiceCapture({
       (reading.rows ??= []).push({ end, words: text });
       setVoicePreview(shown());
     });
-    const decode = async (wav: Blob, signal: AbortSignal, preview: boolean) => {
+    const decode = async (wav: Blob, signal: AbortSignal, preview: boolean, isDone = false) => {
       const reading = readingRef.current;
       // Frames can arrive while the voice model is still being checked.
       await acquisition;
@@ -143,7 +143,7 @@ export function buildVoiceCapture({
       }
       // The words after the pause stay on screen until the gateway reads them as a new phrase.
       // The final may join two words of the preview: "git hub" is then "GitHub".
-      after = wordsAfter(before, follow(held || fallback || '', confirmed));
+      after = isDone ? '' : wordsAfter(before, follow(held || fallback || '', confirmed));
       held = '';
       if (!line) readingRef.current = {};
       const rest = shown();
@@ -174,7 +174,7 @@ export function buildVoiceCapture({
           if (readingRef.current) readingRef.current.pending = pending;
           return pending;
         },
-        onSegment: (wav, signal) => decode(wav, signal, false),
+        onSegment: (wav, signal, isDone) => decode(wav, signal, false, isDone),
         // The mic can die without ending the turn: suspension, a call, another
         // app. Close the sentence on the spot instead of leaving a recorder
         // nobody will ever stop.
