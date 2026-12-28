@@ -2,9 +2,10 @@
 
 use serde_json::{Value, json};
 use vis_contract::view::LiveView;
+use vis_testkit::heap::used;
 
 use super::{
-    materialize::{CALLS, apply, matches},
+    materialize::{CALLS, apply, matches, normalize_nodes},
     ops::Op,
 };
 
@@ -45,4 +46,15 @@ fn a_patch_checks_only_the_node_it_changes() {
         })
     };
     assert_eq!(calls(4), calls(400));
+}
+
+#[test]
+fn a_published_view_borrows_the_rules_of_its_nodes() {
+    // The first view reads the rules.
+    normalize_nodes(tree(1).nodes, true).unwrap();
+    let nodes = tree(20).nodes;
+    let (nodes, used) = used(|| normalize_nodes(nodes, true));
+    assert_eq!(nodes.unwrap().len(), 1);
+    // A copy of the rules for each of the 81 nodes costs more than 1,000 requests a node.
+    assert!(used.requests <= 2_000, "{used:?}");
 }

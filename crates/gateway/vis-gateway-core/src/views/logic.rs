@@ -3,7 +3,10 @@
 //! The gateway compiles every expression once, so a client never meets an unknown
 //! operator, an unbounded expression or a path that the view state does not declare.
 
-use super::node::{Kind, Node, Sort, find};
+use super::{
+    materialize::component_fields,
+    node::{Kind, Node, Sort, find},
+};
 use serde_json::{Map, Value};
 use vis_contract::view::{EachCopy, ViewEvent, ViewEventKind, ViewRefusal};
 use vis_expr::{
@@ -77,17 +80,7 @@ fn expr(value: &Value, state: &Value, scope: Scope, at: &str) -> Result<(), Stri
 fn bindable(kind: &str, key: &str) -> bool {
     BINDABLE.contains(&key)
         && (key != "value" || kind == "progress")
-        && super::materialize::contract(|defs| {
-            defs.pointer("/component/oneOf")
-                .and_then(Value::as_array)
-                .is_some_and(|alts| {
-                    alts.iter().any(|alt| {
-                        alt.pointer("/properties/type/const")
-                            .is_some_and(|t| t == kind)
-                            && alt.pointer(&format!("/properties/{key}")).is_some()
-                    })
-                })
-        })
+        && component_fields(kind).is_some_and(|fields| fields.contains_key(key))
 }
 
 fn check_node(node: Node<'_>, state: &Value, scope: Scope, at: &str) -> Result<(), String> {

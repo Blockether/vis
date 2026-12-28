@@ -7,7 +7,7 @@ use serde_json::{Map, Value};
 use std::collections::HashMap;
 use vis_contract::foreign;
 
-use super::materialize::{contract, definition_ok};
+use super::materialize::{component, definition_ok, rules};
 
 /// One failed rule: the path in the value, the keyword and its schema values.
 struct Fault {
@@ -52,53 +52,39 @@ fn messages(defs: &Value) -> Messages {
 /// The sorted, distinct lines of node `node` against the form of its type. The
 /// faults of a child belong to the child, which the caller checks on its own.
 pub(super) fn node_lines(node: &Value) -> Vec<String> {
-    contract(|defs| {
-        let Some(form) = defs
-            .pointer("/component/oneOf")
-            .and_then(Value::as_array)
-            .and_then(|forms| {
-                forms
-                    .iter()
-                    .find(|form| form.pointer("/properties/type/const") == node.get("type"))
-            })
-        else {
-            return Vec::new();
-        };
-        let mut faults = Vec::new();
-        walk(form, node, defs, "", &mut faults);
-        let messages = messages(defs);
-        let mut lines: Vec<String> = faults
-            .iter()
-            .filter(|fault| !fault.path.starts_with("/children/"))
-            .map(|fault| line(&messages, fault))
-            .collect();
-        lines.sort();
-        lines.dedup();
-        lines
-    })
+    let kind = node.get("type").and_then(Value::as_str);
+    let Some(form) = kind.and_then(component) else {
+        return Vec::new();
+    };
+    let defs = rules();
+    let mut faults = Vec::new();
+    walk(form, node, defs, "", &mut faults);
+    let messages = messages(defs);
+    let mut lines: Vec<String> = faults
+        .iter()
+        .filter(|fault| !fault.path.starts_with("/children/"))
+        .map(|fault| line(&messages, fault))
+        .collect();
+    lines.sort();
+    lines.dedup();
+    lines
 }
 
 /// `node <id> <lines>`, with at most the shown number of lines.
 pub(super) fn node_text(id: &str, lines: &[String]) -> String {
-    contract(|defs| {
-        let messages = messages(defs);
-        let most = messages.most_shown;
-        let mut joined = lines
-            .iter()
-            .take(most)
-            .cloned()
-            .collect::<Vec<_>>()
-            .join("; ");
-        let left = lines.len().saturating_sub(most);
-        if left > 0 {
-            let more = Map::from_iter([("count".into(), Value::from(left))]);
-            joined = format!("{joined}; {}", render(&messages.more, &more));
-        }
-        let mut values = Map::new();
-        values.insert("id".into(), Value::String(clip(&messages, id)));
-        values.insert("lines".into(), Value::String(joined));
-        render(&messages.node, &values)
-    })
+    let messages = messages(rules());
+    let most = messages.most_shown;
+    let shown = lines.get(..most).unwrap_or(lines);
+    let mut joined = shown.join("; ");
+    let left = lines.len().saturating_sub(most);
+    if left > 0 {
+        let more = Map::from_iter([("count".into(), Value::from(left))]);
+        joined = format!("{joined}; {}", render(&messages.more, &more));
+    }
+    let mut values = Map::new();
+    values.insert("id".into(), Value::String(clip(&messages, id)));
+    values.insert("lines".into(), Value::String(joined));
+    render(&messages.node, &values)
 }
 
 fn line(messages: &Messages, fault: &Fault) -> String {
