@@ -38,6 +38,14 @@ mod providers;
 pub(crate) mod runtime;
 pub(crate) mod vc;
 
+#[cfg(feature = "identity-bootstrap")]
+pub(crate) use runtime::member::hand_over;
+
+#[cfg(not(feature = "identity-bootstrap"))]
+pub(crate) fn hand_over<T>(work: impl FnOnce() -> T) -> T {
+    work()
+}
+
 use crate::{
     config::NativeConfigFiles,
     events::NativeEvents,

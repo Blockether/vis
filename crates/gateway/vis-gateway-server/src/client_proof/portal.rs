@@ -366,11 +366,18 @@ impl<I: Installation> Site<I> {
         self.people(target, &credential)?;
         let person = self.human(&human)?;
         let admission = authority.registry(|roster| Ok(roster.person(person.id())?.admission));
-        self.remove(target, &credential, &unhex(&human).ok_or(Invalid)?)?;
         let label = crate::client_proof::session::label(self.gateway(), person.id());
-        let known = crate::host::runtime::member::holder(&label);
-        let seat = self.seats.as_ref().zip(admission.ok());
-        let seat = seat.map(|(seats, admission)| seats.end(admission, label));
+        let admission = admission?;
+        if let Some(seats) = &self.seats {
+            seats.suspend(admission);
+        }
+        let removal = crate::host::runtime::member::revoke(&label, || {
+            self.remove(target, &credential, &unhex(&human).ok_or(Invalid)?)
+        });
+        if let Some(seats) = &self.seats {
+            seats.finish_removal(admission, removal.is_ok());
+        }
+        let known = removal?;
         let end_work = self.end_work.clone();
         // Opened after the removal, a new desk already drops the saved links of
         // this person, also when their directory is damaged.
@@ -380,28 +387,10 @@ impl<I: Installation> Site<I> {
         let projects = self.projects.clone();
         Ok(Box::pin(async move {
             // Try each step. One failure must not keep the other access.
-            let stop = async |row: Option<String>| match (row, &end_work) {
-                (Some(row), Some(end_work)) => {
-                    crate::host::runtime::member::end(&row);
-                    end_work(row).await
-                }
-                (Some(row), None) => {
-                    crate::host::runtime::member::end(&row);
-                    Ok(())
-                }
-                (None, _) => Ok(()),
+            let work = match (known, end_work) {
+                (Some(row), Some(stop)) => stop(row).await,
+                _ => Ok(()),
             };
-            // The known row ends at once: the store can be slow or closed.
-            let known = stop(known).await;
-            // A first request that ran during the removal can still have made a row.
-            let late = match seat {
-                Some(seat) => match seat.await {
-                    Ok(row) => stop(row).await,
-                    Err(closed) => Err(closed),
-                },
-                None => Ok(()),
-            };
-            let work = known.and(late);
             let links = match council {
                 Some(Ok(council)) => council.forget(person).await,
                 Some(Err(closed)) => Err(closed),

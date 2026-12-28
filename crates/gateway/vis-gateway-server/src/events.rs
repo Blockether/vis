@@ -150,7 +150,7 @@ pub(crate) struct NativeEvents {
     fleet_order: Lock<()>,
     /// Whether a session belongs to a member. The owner row of a session never changes.
     /// An entry stays until the deletion: a release can happen in the middle of one.
-    members: Lock<HashMap<String, bool>>,
+    members: Lock<HashMap<String, Option<String>>>,
     queues: Lock<HashMap<String, QueueSnapshot>>,
     running_turns: Lock<HashMap<String, Turn>>,
     /// The step builder of each running turn, by session.
@@ -158,6 +158,11 @@ pub(crate) struct NativeEvents {
     metrics: Lock<TurnMetrics>,
     idle: Lock<HashMap<String, (Option<u64>, u64)>>,
     pub(crate) turn_slots: TurnSlots,
+}
+
+// The leader's publication checks its own row again after the asynchronous fanout.
+fn forward_progress(owner: Option<&str>, tracks: impl FnOnce() -> bool) -> bool {
+    crate::turns::has_access(owner) && tracks()
 }
 
 impl NativeEvents {
@@ -362,14 +367,34 @@ impl NativeEvents {
                 start.council = turn.council;
             }
         }
-        let is_member = self.is_member(sid).await;
+        let owner = self.member_row(sid).await;
+        let is_member = !matches!(owner, Ok(None));
         let gateway = self.push.lock().upgrade();
-        let tracker = gateway.as_ref().filter(|gw| gw.team().tracks_progress(sid));
-        if !keep(&mut payload) {
+        let tracker = gateway.as_ref().filter(|gw| {
+            owner.as_ref().is_ok_and(|row| {
+                forward_progress(row.as_deref(), || gw.team().tracks_progress(sid))
+            })
+        });
+        let sent = crate::host::hand_over(|| {
+            if !keep(&mut payload) {
+                return Ok(None);
+            }
+            if !owner
+                .as_ref()
+                .is_ok_and(|row| crate::turns::has_access(row.as_deref()))
+            {
+                let Some(end) = payload.turn_end() else {
+                    return Ok(None);
+                };
+                payload = TurnEnded::new(end.turn_id.clone(), end.status).into();
+            }
+            let progress = tracker.and_then(|_| vis_gateway_core::agents::progress(&payload));
+            self.admit(sid, payload, is_kept, is_member)?;
+            Ok(Some(progress))
+        })?;
+        let Some(progress) = sent else {
             return Ok(());
-        }
-        let progress = tracker.and_then(|_| vis_gateway_core::agents::progress(&payload));
-        self.admit(sid, payload, is_kept, is_member)?;
+        };
         drop(order);
         if let (Some(gw), Some(progress)) = (gateway, progress)
             && let Err(error) = vis_gateway_core::agents::child_progress(&gw, sid, progress).await
@@ -379,24 +404,26 @@ impl NativeEvents {
         Ok(())
     }
 
-    /// Whether the gateway owner stays without news of this session. A session that is
-    /// gone or cannot be read counts as one of a member for this event.
-    async fn is_member(&self, sid: &str) -> bool {
+    async fn member_row(&self, sid: &str) -> Result<Option<String>, ()> {
         if let Some(is_member) = self.members.lock().get(sid) {
-            return *is_member;
+            return Ok(is_member.clone());
         }
         match self.store.session_record(sid.into()).await {
             Ok(Some(facts)) => {
-                let is_member = facts.is_member();
-                self.members.lock().insert(sid.into(), is_member);
-                is_member
+                let row = facts.session.owner_id.filter(|owner| owner != "local");
+                self.members.lock().insert(sid.into(), row.clone());
+                Ok(row)
             }
-            Ok(None) => true,
+            Ok(None) => Err(()),
             Err(error) => {
                 glog!(session = sid; "Cannot read the owner of the session: {error:?}");
-                true
+                Err(())
             }
         }
+    }
+
+    async fn is_member(&self, sid: &str) -> bool {
+        !matches!(self.member_row(sid).await, Ok(None))
     }
 
     /// Publish the end of a session, then drop what the host keeps of it.
@@ -404,11 +431,16 @@ impl NativeEvents {
         let deleted = Arc::new(Payload::SessionDeleted(SessionDeleted {}));
         let lock = self.lock(sid);
         let _guard = lock.lock().await;
-        let is_member = self.is_member(sid).await;
-        let _ = self.admit(sid, deleted.clone(), false, is_member);
-        if !is_member {
-            let now = self.clock.wall_ms();
-            let _ = self.hub.publish_fleet(Some(sid), now, deleted);
+        if let Ok(owner) = self.member_row(sid).await {
+            crate::host::hand_over(|| {
+                if crate::turns::has_access(owner.as_deref()) {
+                    let _ = self.admit(sid, deleted.clone(), false, owner.is_some());
+                    if owner.is_none() {
+                        let now = self.clock.wall_ms();
+                        let _ = self.hub.publish_fleet(Some(sid), now, deleted);
+                    }
+                }
+            });
         }
         self.members.lock().remove(sid);
         self.hub.forget(sid);
@@ -469,8 +501,16 @@ impl NativeEvents {
             let lock = self.lock(&sid);
             let _order = lock.lock().await;
             let end = self.dead_turn_end(&sid, &tid).await;
-            let is_member = self.is_member(&sid).await;
-            if let Err(error) = self.admit(&sid, Payload::from(end), true, is_member) {
+            let Ok(owner) = self.member_row(&sid).await else {
+                continue;
+            };
+            let sent = crate::host::hand_over(|| {
+                if !crate::turns::has_access(owner.as_deref()) {
+                    return Ok(());
+                }
+                self.admit(&sid, Payload::from(end), true, owner.is_some())
+            });
+            if let Err(error) = sent {
                 glog!(session = sid; "Cannot publish the end of turn {tid}: {error:?}");
             }
         }
@@ -537,15 +577,23 @@ impl Events for NativeEvents {
             };
             let lock = self.lock(sid);
             let order = lock.lock().await;
-            let change = steps.lock().activity(new.position, new.index, new.activity);
-            let Some(event) = change.map(|change| change.event) else {
+            let Ok(owner) = self.member_row(sid).await else {
                 return Ok(());
             };
-            let failed =
-                || ApiError::new(500, "internal-error", "The event sequence is unavailable.");
-            self.publish_locked(order, sid, event, true, |_| true)
-                .await
-                .map_err(|_| failed())
+            let change = crate::host::hand_over(|| {
+                if !crate::turns::has_access(owner.as_deref()) {
+                    return None;
+                }
+                steps.lock().activity(new.position, new.index, new.activity)
+            });
+            if let Some(change) = change {
+                self.publish_locked(order, sid, change.event, true, |_| true)
+                    .await
+                    .map_err(|_| {
+                        ApiError::new(500, "internal-error", "The event sequence is unavailable.")
+                    })?;
+            }
+            Ok(())
         })
     }
 
@@ -683,9 +731,10 @@ impl Events for NativeEvents {
     fn created(&self, facts: &SessionFacts) {
         self.hub.create_session(&facts.session.id);
         let is_member = facts.is_member();
-        self.members
-            .lock()
-            .insert(facts.session.id.clone(), is_member);
+        self.members.lock().insert(
+            facts.session.id.clone(),
+            facts.session.owner_id.clone().filter(|_| is_member),
+        );
         // The fleet stream belongs to the owner of the gateway.
         if is_member {
             return;

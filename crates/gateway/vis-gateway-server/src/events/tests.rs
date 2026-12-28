@@ -36,6 +36,17 @@ impl Drop for Home {
     }
 }
 
+#[cfg(feature = "identity-bootstrap")]
+#[test]
+fn a_member_sends_no_progress_to_a_second_unchecked_publication() {
+    let owner = "row-for-child-progress";
+    assert!(forward_progress(Some(owner), || true));
+    crate::host::runtime::member::end(owner);
+    assert!(!forward_progress(Some(owner), || true));
+    assert!(forward_progress(None, || true));
+    assert!(!forward_progress(None, || false));
+}
+
 async fn setup() -> (NativeEvents, SessionFacts, Home) {
     let home = Home::new();
     let (store, opened, worker) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
@@ -450,7 +461,47 @@ async fn a_release_keeps_the_session_of_a_publisher() {
 
 #[tokio::test]
 async fn a_block_changes_only_when_its_event_can_go_out() {
-    let (native, facts, _home) = setup().await;
+    check_block(false).await;
+}
+
+#[cfg(feature = "identity-bootstrap")]
+#[tokio::test]
+async fn a_removed_member_has_no_late_session_events() {
+    let (native, mut facts, _home) = setup().await;
+    let sid = &facts.session.id;
+    let owner = "row-for-a-late-event";
+    facts.session.owner_id = Some(owner.into());
+    native.created(&facts);
+    native.renamed(sid, "early").await;
+    let head = native.hub.head(sid);
+    assert_eq!(head, Some(1));
+    crate::host::runtime::member::end(owner);
+    native.renamed(sid, "late").await;
+    assert_eq!(native.hub.head(sid), head);
+    let mut stream = native
+        .hub
+        .subscribe_raw((sid.clone(), native.cursor(sid)), 900, None);
+    assert_eq!(next(&mut stream)["type"], "subscription.ready");
+    native.end_session(sid).await;
+    if let Poll::Ready(Some(frame)) =
+        stream.poll_event(&mut Context::from_waker(Waker::noop()), 900)
+    {
+        assert!(!json!(frame).to_string().contains("session.deleted"));
+    }
+}
+
+#[cfg(feature = "identity-bootstrap")]
+#[tokio::test]
+async fn a_removal_before_a_block_update_stops_the_update() {
+    check_block(true).await;
+}
+
+async fn check_block(removed: bool) {
+    let (native, mut facts, _home) = setup().await;
+    if removed {
+        facts.session.owner_id = Some("row-for-a-block".into());
+        native.created(&facts);
+    }
     let sid = &facts.session.id;
     let steps = vis_engine::step_view::Steps::new(Lock::new(
         vis_engine::step_view::StepViews::new("t".into(), &[]),
@@ -477,9 +528,19 @@ async fn a_block_changes_only_when_its_event_can_go_out() {
     assert!(send.as_mut().poll(&mut cx).is_pending());
     // An event that goes out first must not follow a change that it does not know.
     assert_eq!(steps.lock().current(), before.as_ref());
+    #[cfg(feature = "identity-bootstrap")]
+    if removed {
+        crate::host::runtime::member::end("row-for-a-block");
+    }
+    let head = native.hub.head(sid);
     drop(order);
     send.await.unwrap();
-    assert_ne!(steps.lock().current(), before.as_ref());
+    if removed {
+        assert_eq!(native.hub.head(sid), head);
+        assert_eq!(steps.lock().current(), before.as_ref());
+    } else {
+        assert_ne!(steps.lock().current(), before.as_ref());
+    }
 }
 
 #[tokio::test]
@@ -1094,4 +1155,39 @@ async fn a_release_during_a_deletion_keeps_the_news_for_the_owner() {
         heard.push_str(&String::from_utf8(frame).unwrap());
     }
     assert!(heard.contains("session.deleted"), "{heard}");
+}
+
+#[cfg(feature = "identity-bootstrap")]
+#[tokio::test]
+async fn a_removal_waits_for_an_event_that_already_passed_the_check() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let (native, facts, _home) = setup().await;
+    let sid = facts.session.id.clone();
+    let is_removed = Arc::new(AtomicBool::new(false));
+    let was_early = Arc::new(AtomicBool::new(false));
+    let (removed, early) = (is_removed.clone(), was_early.clone());
+    // The removal starts between the check and the hand-over of the event.
+    let keep = move |_: &mut Payload| {
+        let done = removed.clone();
+        std::thread::spawn(move || {
+            crate::host::runtime::member::end("row-of-a-late-event");
+            done.store(true, Ordering::SeqCst);
+        });
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        early.store(removed.load(Ordering::SeqCst), Ordering::SeqCst);
+        true
+    };
+    native
+        .publish_if(&sid, question(&sid, "q1"), true, keep)
+        .await
+        .unwrap();
+    assert!(
+        !was_early.load(Ordering::SeqCst),
+        "the removal overtook the event"
+    );
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !is_removed.load(Ordering::SeqCst) {
+        assert!(std::time::Instant::now() < end, "the removal never ended");
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
 }

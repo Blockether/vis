@@ -287,18 +287,20 @@ impl Services {
         };
         reply.waiting(false);
         if reply.live() && !admission.cancel.is_cancelled() {
-            // Re-read authority after waits and before sending a result.
-            let result = match scope {
-                Some(scope) => self
-                    .scope
-                    .recheck(&scope)
-                    .and_then(|()| self.authorize(ticket, &tool))
-                    .and(result),
-                None => result,
-            };
-            if reply.live() && !admission.cancel.is_cancelled() {
-                reply.finish(result);
-            }
+            // Re-read authority after waits, in one step with sending the result.
+            crate::host::hand_over(|| {
+                let result = match scope {
+                    Some(scope) => self
+                        .scope
+                        .recheck(&scope)
+                        .and_then(|()| self.authorize(ticket, &tool))
+                        .and(result),
+                    None => result,
+                };
+                if reply.live() && !admission.cancel.is_cancelled() {
+                    reply.finish(result);
+                }
+            });
         }
     }
 

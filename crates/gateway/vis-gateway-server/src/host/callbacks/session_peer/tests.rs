@@ -222,6 +222,46 @@ impl HostCalls for Echo {
     }
 }
 
+#[cfg(feature = "identity-bootstrap")]
+#[tokio::test]
+async fn a_removal_waits_for_a_callback_reply() {
+    struct Checked(tokio::sync::oneshot::Sender<bool>);
+    impl Reply for Checked {
+        fn live(&self) -> bool {
+            true
+        }
+        fn waiting(&self, _: bool) {}
+        fn finish(self: Box<Self>, result: Result<Output, ApiError>) {
+            let _ = self
+                .0
+                .send(result.is_ok() && crate::host::runtime::member::is_handing_over());
+        }
+    }
+    let (gw, _, _) = gateway();
+    let (_release, held) = std::sync::mpsc::channel();
+    let (started, _running) = mpsc::unbounded_channel();
+    let bridge = worker(
+        &gw,
+        Arc::new(Echo {
+            release: SyncMutex::new(held),
+            started,
+        }),
+        Arc::new(AtomicBool::new(true)),
+    );
+    let (sent, received) = tokio::sync::oneshot::channel();
+    bridge.invoke(
+        Invoke {
+            ticket: TICKET,
+            id: 1,
+            tool: "session.show".into(),
+            args: json!({"path":"fast"}).as_object().unwrap().clone(),
+            fold_span: None,
+        },
+        Box::new(Checked(sent)),
+    );
+    assert!(received.await.unwrap());
+}
+
 struct NoNative;
 impl HostCalls for NoNative {
     fn call(&self, _: HostRequest, _: CallbackCancel) -> Result<HostResult, HostFailure> {

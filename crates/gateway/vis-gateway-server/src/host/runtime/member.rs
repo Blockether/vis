@@ -1,6 +1,6 @@
 //! The file and network policy of a member's isolated project.
 use super::*;
-use std::{collections::BTreeSet, ffi::OsString};
+use std::{collections::BTreeSet, ffi::OsString, sync::PoisonError};
 
 /// The directories that hold the projects of members. They only grow: a removed
 /// person never turns such a directory into an ordinary project.
@@ -53,8 +53,87 @@ static PLACES: Lock<BTreeMap<PathBuf, String>> = Lock::new(BTreeMap::new());
 /// comes back. Change it only with `PLACES` locked, or a late `bind` could pass.
 static ENDED: Lock<BTreeSet<String>> = Lock::new(BTreeSet::new());
 
+/// Shared by each hand-over to a client or a worker, exclusive for a removal.
+static HAND_OVER: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
+/// Ask for the access of a person and hand the result over in one step. A removal waits
+/// for `work`, so nothing leaves after `end` returned. `work` must not call this again.
+pub(crate) fn hand_over<T>(work: impl FnOnce() -> T) -> T {
+    let _shared = HAND_OVER.read().unwrap_or_else(PoisonError::into_inner);
+    work()
+}
+
+#[cfg(test)]
+pub(crate) fn is_handing_over() -> bool {
+    HAND_OVER.try_write().is_err()
+}
+
 /// Take the folders of `owner` away for good.
 pub(crate) fn end(owner: &str) {
+    let _alone = HAND_OVER.write().unwrap_or_else(PoisonError::into_inner);
+    end_locked(owner);
+}
+
+/// A withdrawal stops only its own row while the roster is being saved.
+static CLOSING: Lock<BTreeSet<String>> = Lock::new(BTreeSet::new());
+
+/// The portal serializes changes. Suspend new seat bindings before looking up the row.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub(crate) fn revoke<E>(
+    label: &str,
+    remove: impl FnOnce() -> Result<(), E>,
+) -> Result<Option<String>, E> {
+    let known = {
+        let _alone = HAND_OVER.write().unwrap_or_else(PoisonError::into_inner);
+        let known = holder(label);
+        if let Some(owner) = &known {
+            CLOSING.lock().insert(owner.clone());
+        }
+        known
+    };
+    let result = remove();
+    if let Some(owner) = &known {
+        let _alone = HAND_OVER.write().unwrap_or_else(PoisonError::into_inner);
+        if result.is_ok() {
+            end_locked(owner);
+        }
+        CLOSING.lock().remove(owner);
+    }
+    result.map(|()| known)
+}
+
+#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
+#[test]
+fn a_removal_writes_without_stalling_another_person() {
+    revoke("slow-withdrawal", || {
+        let (sent, received) = std::sync::mpsc::channel();
+        std::thread::spawn(move || hand_over(|| sent.send(()).ok()));
+        received.recv_timeout(std::time::Duration::from_secs(2))
+    })
+    .unwrap();
+}
+
+#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
+#[test]
+fn a_failed_removal_reopens_only_the_suspended_row() {
+    let owner = "row-for-a-failed-removal";
+    let label = "test-failed-removal";
+    let path = PathBuf::from(label).join("files");
+    let root = path.to_str().unwrap();
+    PLACES.lock().insert(path.clone(), owner.into());
+    assert!(belongs(root, owner));
+    let result = revoke(label, || {
+        assert!(!belongs(root, owner));
+        assert!(is_ended(owner));
+        Err(())
+    });
+    assert!(result.is_err());
+    assert!(belongs(root, owner));
+    assert!(!is_ended(owner));
+    PLACES.lock().remove(&path);
+}
+
+fn end_locked(owner: &str) {
     let mut places = PLACES.lock();
     places.retain(|_, held| held != owner);
     ENDED.lock().insert(owner.to_owned());
@@ -62,7 +141,9 @@ pub(crate) fn end(owner: &str) {
 
 /// Whether the person of the row `owner` was removed in this run of the gateway.
 pub(crate) fn is_ended(owner: &str) -> bool {
-    ENDED.lock().contains(owner)
+    // Check the temporary fence first: on success the permanent one is set before it drops.
+    let closing = CLOSING.lock().contains(owner);
+    closing || ENDED.lock().contains(owner)
 }
 
 /// The row that holds the folder of the person `label`, whose folders are in `<area>/<label>`.
@@ -115,10 +196,11 @@ pub(crate) fn bind(root: &Path, owner: &str) -> io::Result<()> {
 /// Whether the host gave exactly this folder to `owner`. The text of a bound path is
 /// inside a reserved directory, so a later link there cannot make it an ordinary project.
 pub(crate) fn belongs(root: &str, owner: &str) -> bool {
-    PLACES
-        .lock()
-        .get(Path::new(root))
-        .is_some_and(|held| held == owner)
+    !is_ended(owner)
+        && PLACES
+            .lock()
+            .get(Path::new(root))
+            .is_some_and(|held| held == owner)
 }
 
 /// Whether the text of `root_dir` is a folder of a member. It does not read the disk, so

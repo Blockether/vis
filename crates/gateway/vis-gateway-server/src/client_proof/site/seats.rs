@@ -16,7 +16,6 @@ use vis_gateway_core::membership::Role;
 use vis_store_sqlite::SqliteStore;
 
 pub(crate) type Taking = BoxFuture<'static, Result<String, Invalid>>;
-pub(super) type Ending = BoxFuture<'static, Result<Option<String>, Invalid>>;
 /// Stops all work in the sessions of one owner row.
 pub(crate) type EndWork =
     Arc<dyn Fn(String) -> BoxFuture<'static, Result<(), Invalid>> + Send + Sync>;
@@ -29,6 +28,38 @@ pub(crate) struct Seats {
     held: Arc<Lock<HashMap<[u8; 32], String>>>,
     /// The admissions that ended in this gateway run.
     gone: Arc<Lock<HashSet<[u8; 32]>>>,
+}
+
+fn finish_seat(
+    gone: &Lock<HashSet<[u8; 32]>>,
+    held: &Lock<HashMap<[u8; 32], String>>,
+    admission: [u8; 32],
+    row: String,
+    bind: impl FnOnce(&str) -> vis_store::Result<()>,
+) -> vis_store::Result<String> {
+    crate::host::hand_over(|| {
+        if gone.lock().contains(&admission) {
+            return Err(vis_store::Error::Closed);
+        }
+        bind(&row)?;
+        held.lock().insert(admission, row.clone());
+        Ok(row)
+    })
+}
+
+#[cfg(test)]
+#[test]
+fn a_removal_before_the_final_binding_keeps_the_folder_closed() {
+    let gone = Lock::new(HashSet::new());
+    let held = Lock::new(HashMap::new());
+    let admission = [7; 32];
+    gone.lock().insert(admission);
+    let mut bound = false;
+    let result = finish_seat(&gone, &held, admission, "bob".into(), |_| {
+        bound = true;
+        Ok(())
+    });
+    assert!(result.is_err() && !bound && held.lock().is_empty());
 }
 
 impl Seats {
@@ -79,27 +110,28 @@ impl Seats {
                 let closed = |_| vis_store::Error::Closed;
                 let row = pin.row(&SqliteStore::open(&main)?).map_err(closed)?;
                 let files = pin.files().map_err(closed)?;
-                crate::host::runtime::member::bind(&files, &row)?;
                 let root = files.to_str().ok_or(vis_store::Error::Closed)?;
                 requests.personal(&row, root)?;
-                held.lock().insert(pin.admission(), row.clone());
-                Ok(row)
+                finish_seat(&gone, &held, pin.admission(), row, |owner| {
+                    crate::host::runtime::member::bind(&files, owner)?;
+                    Ok(())
+                })
             });
             taken.await.map_err(|_| Invalid)
         })
     }
 
-    /// End the seat of a removed person and give the row that it had, if any. A first
-    /// request that still waits for the store thread gets no seat any more.
-    pub(in crate::client_proof) fn end(&self, admission: [u8; 32], label: String) -> Ending {
+    /// The portal excludes new requests. A pending binding is fenced by `revoke`.
+    pub(in crate::client_proof) fn suspend(&self, admission: [u8; 32]) {
         self.gone.lock().insert(admission);
-        self.held.lock().remove(&admission);
-        let store = self.store.clone();
-        Box::pin(async move {
-            // The store thread runs one job at a time: an earlier `take` is over now.
-            let row = store.call(move |_| Ok(crate::host::runtime::member::holder(&label)));
-            row.await.map_err(|_| Invalid)
-        })
+    }
+
+    pub(in crate::client_proof) fn finish_removal(&self, admission: [u8; 32], removed: bool) {
+        if removed {
+            self.held.lock().remove(&admission);
+        } else {
+            self.gone.lock().remove(&admission);
+        }
     }
 }
 impl<I: super::Installation> super::Site<I> {
