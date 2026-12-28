@@ -1,6 +1,9 @@
 import type { ModelsValue } from './wire.generated';
 
+/** One entry of a model order. It can name the account of its provider. */
 export type ModelChoice = NonNullable<ModelsValue['custom']>[number];
+/** A model that the fleet offers. It is no entry of an order and names no account. */
+export type FleetModel = Omit<ModelChoice, 'account'>;
 export type ModelPresets = Record<ModelsValue['preset'], ModelChoice[]>;
 
 /** The priority a models setting starts with: the balanced preset, untouched. */
@@ -29,7 +32,7 @@ export function parsePriority(value: unknown): ModelsValue {
   };
 }
 
-function sameModel(a: ModelChoice, b: ModelChoice) {
+function sameModel(a: FleetModel, b: FleetModel) {
   return a.provider === b.provider && a.model === b.model;
 }
 
@@ -42,7 +45,7 @@ export function sameChoice(a: ModelChoice, b: ModelChoice) {
 export function availableChoices(
   fleet: readonly { id: string; models: string[] }[],
   allowed: Readonly<Record<string, readonly string[]>>,
-): ModelChoice[] {
+): FleetModel[] {
   return fleet.flatMap(({ id, models }) => {
     const list = Object.hasOwn(allowed, id) ? new Set(allowed[id]) : undefined;
     return models.filter((model) => !list || list.has(model)).map((model) => ({ provider: id, model }));
@@ -53,7 +56,7 @@ export function availableChoices(
  * Preserve rank, not fleet order. Never silently substitute a model outside the list.
  * A null custom list starts from the current preset. An empty list is intentional.
  */
-export function resolvePriority(value: ModelsValue, presets: ModelPresets, available: ModelChoice[]) {
+export function resolvePriority(value: ModelsValue, presets: ModelPresets, available: FleetModel[]) {
   const preset = presets[value.preset];
   const order = value.mode === 'custom' ? value.custom ?? preset : preset;
   return distinct(order).filter((entry) => available.some((item) => sameModel(entry, item)));

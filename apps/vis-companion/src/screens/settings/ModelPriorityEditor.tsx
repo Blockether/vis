@@ -5,7 +5,7 @@ import { Item } from '@/components/ui/item';
 import { Tabs } from '@/components/ui/tabs';
 import { Text } from '@/components/ui/text';
 import { MoveDownIcon, MoveUpIcon, PlusIcon, TrashIcon } from '@/components/icons';
-import { editableOrder, resolvePriority, sameChoice, type ModelChoice, type ModelPresets } from '@/lib/model-priority';
+import { editableOrder, resolvePriority, sameChoice, type FleetModel, type ModelChoice, type ModelPresets } from '@/lib/model-priority';
 import { formatPin } from '@/lib/provider-accounts';
 import type { ModelsValue } from '@/lib/wire.generated';
 
@@ -14,7 +14,7 @@ export function ModelPriorityEditor({ label, value, presets, available, labels, 
   label: string;
   value: ModelsValue;
   presets: ModelPresets;
-  available: ModelChoice[];
+  available: FleetModel[];
   labels: Record<string, string>;
   /** The label of each account by its id. An unknown account shows its id. */
   accounts: Record<string, string>;
