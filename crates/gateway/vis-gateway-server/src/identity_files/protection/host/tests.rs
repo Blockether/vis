@@ -4,7 +4,7 @@ use super::super::{Item, WrappingKey};
 use super::*;
 use std::{
     collections::BTreeMap,
-    fs,
+    fs::{self, File},
     io::Write,
     os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt, symlink},
 };

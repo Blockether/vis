@@ -5,7 +5,7 @@
 use super::*;
 use crate::identity_files::{
     Custodian::Gateway,
-    WrappingKey,
+    Folder, WrappingKey,
     protection::{Policy, Protection, Secrets},
 };
 use zeroize::Zeroizing;
@@ -21,7 +21,7 @@ impl ProtectionGrant {
         LocalFiles::open(root, Gateway).map(Self)
     }
 
-    fn lock(&self, registry: &LocalFiles) -> Result<File, StoreError> {
+    fn lock(&self, registry: &LocalFiles) -> Result<Folder, StoreError> {
         use std::os::unix::fs::MetadataExt;
         let a = self.0.dir.metadata().map_err(|_| Unreadable)?;
         let b = registry.dir.metadata().map_err(|_| Unreadable)?;
@@ -36,7 +36,7 @@ impl ProtectionGrant {
         .map_err(|_| Unreadable)?;
         super::super::private(&file, true)?;
         file.try_lock().map_err(|_| Conflict)?;
-        Ok(file)
+        Ok(Folder(file))
     }
 
     /// Only after operator approval. Transfer the sole source credential to the

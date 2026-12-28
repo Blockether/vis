@@ -65,8 +65,30 @@ impl std::fmt::Debug for Sealed {
     }
 }
 
+/// An open private folder. Its holder may lock it.
+///
+/// A lock ends when the last copy of the open folder closes, and a child process has a copy
+/// between fork and exec. So release the lock here: the next holder must not wait for a child.
+#[derive(Debug)]
+pub struct Folder(pub(crate) File);
+
+impl std::ops::Deref for Folder {
+    type Target = File;
+
+    fn deref(&self) -> &File {
+        &self.0
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        // Closing the folder is the fallback.
+        self.0.unlock().ok();
+    }
+}
+
 pub struct LocalFiles {
-    dir: File,
+    dir: Folder,
     owner: Custodian,
 }
 impl std::fmt::Debug for LocalFiles {
@@ -190,7 +212,10 @@ impl LocalFiles {
             dir = open_at(dir.as_raw_fd(), &name, flags).map_err(|_| Unreadable)?;
         }
         private(&dir, true)?;
-        Ok(Self { dir, owner })
+        Ok(Self {
+            dir: Folder(dir),
+            owner,
+        })
     }
 
     /// Without it a new name can vanish after a power loss.
@@ -306,4 +331,22 @@ impl LocalFiles {
         }
         result
     }
+}
+
+/// Between fork and exec a child process holds a copy of each open file. On a busy gateway
+/// another thread starts programs at any time.
+#[test]
+fn a_closed_folder_is_free_while_a_child_process_starts() {
+    let (_, root) = crate::host::runtime::scratch::create("vis-folder-").unwrap();
+    let root = root.canonicalize().unwrap();
+    let open = || LocalFiles::open(&root, Custodian::Gateway).unwrap();
+    let files = open();
+    files.dir.try_lock().unwrap();
+    let copy = files.dir.try_clone().unwrap();
+    assert!(open().dir.try_lock().is_err());
+    drop(files);
+    let again = open().dir.try_lock();
+    drop(copy);
+    std::fs::remove_dir_all(root).unwrap();
+    again.unwrap();
 }

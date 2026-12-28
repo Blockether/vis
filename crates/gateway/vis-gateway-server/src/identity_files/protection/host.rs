@@ -17,7 +17,7 @@ use super::{Custodian, Platform, Policy, Protection, Secrets, Slot, StoreError, 
 use crate::{
     IdentityMode, KeyStore,
     identity_files::{
-        LocalFiles, READ,
+        Folder, LocalFiles, READ,
         bootstrap::{Slot as HostSlot, Startup},
         open_at, private,
     },
@@ -25,7 +25,6 @@ use crate::{
 use StoreError::{Conflict, Corrupt, Unreadable};
 use serde::Deserialize;
 use std::{
-    fs::File,
     io::Read,
     os::fd::AsRawFd,
     path::{Path, PathBuf},
@@ -105,7 +104,7 @@ impl Grant {
     }
 }
 
-type Lease = Option<(File, Option<File>)>;
+type Lease = Option<(Folder, Option<Folder>)>;
 
 pub(crate) fn start(
     root: &Path,

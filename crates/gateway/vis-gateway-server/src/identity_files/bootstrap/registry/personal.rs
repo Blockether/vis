@@ -97,7 +97,7 @@ pub(super) fn fingerprint(
         let handle = directory(&path)?.dir;
         pin(&mut bytes, &handle.metadata().map_err(|_| Invalid)?);
         if path == root.join("files") {
-            files = Some(handle);
+            files = Some(handle.try_clone().map_err(|_| Invalid)?);
         }
     }
     let store = root.join("sessions");

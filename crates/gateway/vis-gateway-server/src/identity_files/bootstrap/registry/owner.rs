@@ -243,7 +243,7 @@ impl Startup<'_> {
         &self,
         home: &Path,
         expected: u8,
-    ) -> Result<(File, IdentityId, [u8; 32]), StoreError> {
+    ) -> Result<(crate::identity_files::Folder, IdentityId, [u8; 32]), StoreError> {
         if self.local.is_some() || home != self.home || !home.is_absolute() {
             return Err(Conflict);
         }

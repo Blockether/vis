@@ -1,7 +1,7 @@
 //! The host supplies private, installation-specific directories. A missing
 //! registry is not permission to adopt an existing slot or remote enrollment.
 use super::{Custodian, Installation, ProtectionPins, Slot, StoreError};
-use crate::identity_files::{READ, open_at, private};
+use crate::identity_files::{Folder, READ, open_at, private};
 use crate::{IdentityMode, KeyStore};
 use StoreError::{Conflict, Corrupt, Unreadable};
 use std::{
@@ -56,15 +56,15 @@ pub struct Startup<'a> {
     pub allow_first_use: bool,
 }
 
-fn lock_dir(slot: &Slot<'_>) -> Result<File, StoreError> {
+fn lock_dir(slot: &Slot<'_>) -> Result<Folder, StoreError> {
     // Open a new file description even when two callers share LocalFiles.
     let dir = open_at(slot.files.dir.as_raw_fd(), c".", READ | libc::O_DIRECTORY)
         .map_err(|_| Unreadable)?;
     private(&dir, true)?;
-    Ok(dir)
+    Ok(Folder(dir))
 }
 
-fn lock(slot: &Slot<'_>) -> Result<File, StoreError> {
+fn lock(slot: &Slot<'_>) -> Result<Folder, StoreError> {
     let dir = lock_dir(slot)?;
     dir.lock().map_err(|_| Unreadable)?;
     Ok(dir)
@@ -127,7 +127,7 @@ impl Startup<'_> {
         home: &Path,
         mode: IdentityMode,
         store: KeyStore,
-    ) -> Result<Option<(File, Option<File>)>, StoreError> {
+    ) -> Result<Option<(Folder, Option<Folder>)>, StoreError> {
         match mode {
             IdentityMode::Local if self.local.is_none() => return Err(Conflict),
             IdentityMode::Remote if self.local.is_some() => return Err(Conflict),
@@ -164,14 +164,14 @@ impl Startup<'_> {
         self.open_with(home, store, false).map(|_| None)
     }
 
-    fn lock_slots(&self) -> Result<(File, Option<File>), StoreError> {
+    fn lock_slots(&self) -> Result<(Folder, Option<Folder>), StoreError> {
         self.lock_with(lock)
     }
 
     fn lock_with(
         &self,
-        lock: impl Fn(&Slot<'_>) -> Result<File, StoreError>,
-    ) -> Result<(File, Option<File>), StoreError> {
+        lock: impl Fn(&Slot<'_>) -> Result<Folder, StoreError>,
+    ) -> Result<(Folder, Option<Folder>), StoreError> {
         self.gateway.check(Custodian::Gateway)?;
         Ok(if let Some(slot) = &self.local {
             slot.check(Custodian::Human)?;

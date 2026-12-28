@@ -8,6 +8,7 @@ use super::{
     backend::{Backend, artifacts::Archive, council::identity},
 };
 use crate::client_proof::{authority::Client, credentials::Approved};
+use crate::identity_files::Folder;
 use std::{
     collections::HashMap,
     fs::File,
@@ -357,7 +358,7 @@ pub(super) struct Hosted {
     // None seals an unbound project for this worker's lifetime.
     roots: HashMap<String, Option<Root>>,
     live: Arc<RwLock<bool>>,
-    _lock: File,
+    _lock: Folder,
 }
 
 impl Worker {
@@ -375,7 +376,7 @@ impl Worker {
 /// the store opens, so a second gateway stops before it touches the store.
 pub(crate) struct Prepared {
     private: PathBuf,
-    lock: File,
+    lock: Folder,
     gateway: vis_crypto::IdentityId,
 }
 
@@ -415,7 +416,7 @@ impl Prepared {
         let gateway = bind(home)?;
         Ok(Self {
             private,
-            lock,
+            lock: Folder(lock),
             gateway,
         })
     }
