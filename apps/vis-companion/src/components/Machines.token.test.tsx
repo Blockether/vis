@@ -35,6 +35,12 @@ async function pair(payload: string, onAdd = vi.fn(async () => {})) {
 describe('pairing a gateway that demands its token', () => {
   it('refuses a bare address instead of saving a machine without a token', async () => {
     const onAdd = await pair(URL_ONLY);
+    await vi.waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('requires a bearer token'));
+    expect(onAdd).not.toHaveBeenCalled();
+  });
+
+  it('reports a rejected token only when one was sent', async () => {
+    const onAdd = await pair(`vis://gateway?url=${encodeURIComponent(URL_ONLY)}&token=wrong-token`);
     await vi.waitFor(() => expect(screen.getByRole('status').textContent).toMatch(/rejected the token/));
     expect(onAdd).not.toHaveBeenCalled();
   });

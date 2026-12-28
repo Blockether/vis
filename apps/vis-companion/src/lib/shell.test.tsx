@@ -87,7 +87,7 @@ describe('the desk split', () => {
 // it describes never reaches the screen.
 describe('the app bar', () => {
   const mount = async () => {
-    const view = renderApp({ machines: [{ label: 'laptop' }] });
+    const view = renderApp({ machines: [{ label: 'laptop', routes: { settings: { revision: 'ready', groups: [] } } }] });
     await screen.findByRole('button', { name: 'New project on laptop' });
     return view;
   };
@@ -189,7 +189,7 @@ describe('the app bar', () => {
     const close = await screen.findByRole('button', { name: 'Close Settings' });
     const nav = within(screen.getByRole('navigation', { name: 'Settings sections' }));
     await userEvent.click(nav.getByRole('button', { name: 'laptop' }));
-    expect(screen.queryByRole('group', { name: 'laptop actions' })).toBeNull();
+    expect(nav.getByRole('button', { name: 'Actions for laptop' })).toHaveAttribute('aria-expanded', 'false');
     expect(nav.queryByRole('button', { name: 'Manage machines' })).toBeNull();
     expect(nav.queryByRole('button', { name: /^(Forget|Make primary|Primary machine) / })).toBeNull();
     expect(screen.getAllByRole('button', { name: 'Close Settings' })).toHaveLength(1);

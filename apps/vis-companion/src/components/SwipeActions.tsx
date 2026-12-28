@@ -153,7 +153,7 @@ function RowActionMenu({
 }: {
   actions: SwipeAction[];
   label?: string;
-  compact: boolean;
+  compact: boolean | 'visible';
   handle: RefObject<RowMenuHandle | null>;
 }) {
   const width = compact ? COMPACT_MENU.width : MENU_WIDTH;
@@ -223,7 +223,7 @@ function RowActionMenu({
       <Button
         size="icon"
         ref={triggerRef}
-        className={compact ? CONTEXT_TRIGGER : undefined}
+        className={compact === true ? CONTEXT_TRIGGER : undefined}
         aria-label={label ? `Actions for ${label}` : 'Row actions'}
         variant="ghost"
         aria-haspopup="dialog"
@@ -347,7 +347,7 @@ export function SwipeActions({
   isSelected?: boolean;
   label?: string;
   /** Put a settings row's desktop menu mark on its header action rail. */
-  compactMenu?: boolean;
+  compactMenu?: boolean | 'visible';
   alignMenuWithHeader?: boolean;
   /** Opaque touch-row paper; selected and standing rows keep their own states. */
   paper?: 'panel' | 'set-sessions';
@@ -647,7 +647,7 @@ function ActionTray({ trayRef, hasVerbs, actions, label, open, place, trayWidth,
 }
 
 function DesktopRowMenu({ compactMenu, alignMenuWithHeader, actions, label, menuRef }: {
-  compactMenu: boolean;
+  compactMenu: boolean | 'visible';
   alignMenuWithHeader: boolean;
   actions: SwipeAction[];
   label: string | undefined;
@@ -655,7 +655,7 @@ function DesktopRowMenu({ compactMenu, alignMenuWithHeader, actions, label, menu
 }) {
   return (
     <div
-      className={compactMenu ? 'hidden mouse:contents' : `hidden shrink-0 items-center mouse:flex ${alignMenuWithHeader ? 'w-10 sm:w-12 justify-center' : LIST_EDGE_END}`}
+      className={compactMenu === true ? 'hidden mouse:contents' : `hidden shrink-0 items-center mouse:flex ${alignMenuWithHeader ? 'w-10 sm:w-12 justify-center' : LIST_EDGE_END}`}
     >
       <RowActionMenu compact={compactMenu} actions={actions} label={label} handle={menuRef} />
     </div>

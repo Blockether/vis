@@ -14,7 +14,7 @@ import { reply } from './test-gateway';
 it('offers the serving gateway token field immediately on first refusal', async () => {
   const view = renderApp({ machines: [{ url: location.origin, requireFirstToken: true }] });
   try {
-    expect(await screen.findByText('Token missing or invalid.')).toBeVisible();
+    expect(await screen.findByText('No bearer token is saved for this machine.')).toBeVisible();
     expect(screen.getByLabelText('Pairing link or machine address')).toHaveValue(location.origin);
     expect(screen.getByLabelText('Bearer token')).toHaveValue('');
   } finally {

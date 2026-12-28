@@ -9,6 +9,7 @@ import { inputVariants } from './input-variants';
 type InputProps = Omit<InputHTMLAttributes<HTMLInputElement>, 'size'> & {
   icon?: ReactNode;
   action?: ReactNode;
+  actionOutside?: boolean;
   inputClassName?: string;
   size?: NonNullable<VariantProps<typeof inputVariants>['size']> | number;
   htmlSize?: number;
@@ -29,7 +30,7 @@ export function Input(field: FieldProps) {
 }
 
 function SingleLineInput(field: Extract<FieldProps, { multiline?: false }>) {
-  const { ref, className, inputClassName, icon, action, size, htmlSize, multiline: _, ...props } = field;
+  const { ref, className, inputClassName, icon, action, actionOutside, size, htmlSize, multiline: _, ...props } = field;
   const [revealed, setRevealed] = useState(false);
   const secret = props.type === 'password';
   const visible = secret && revealed && !props.disabled;
@@ -56,7 +57,7 @@ function SingleLineInput(field: Extract<FieldProps, { multiline?: false }>) {
       onBlurCapture={secret ? (event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) setRevealed(false);
       } : undefined}
-      className={cn("relative block w-full min-w-0 self-center before:absolute before:inset-x-0 before:-top-1.5 before:h-1.5 before:content-[''] after:absolute after:inset-x-0 after:-bottom-1.5 after:h-1.5 after:content-[''] mouse:before:content-none mouse:after:content-none", className)}
+      className={cn("relative block w-full min-w-0 self-center before:absolute before:inset-x-0 before:-top-1.5 before:h-1.5 before:content-[''] after:absolute after:inset-x-0 after:-bottom-1.5 after:h-1.5 after:content-[''] mouse:before:content-none mouse:after:content-none", actionOutside && "flex items-center gap-(--layout-md)", className)}
       onPointerDown={(event) => {
         // Focus the input on presses in the outer strips. Keep native caret placement inside it.
         if (event.target === event.currentTarget) {
@@ -70,7 +71,7 @@ function SingleLineInput(field: Extract<FieldProps, { multiline?: false }>) {
         data-slot="input"
         size={typeof size === 'number' ? size : htmlSize}
         className={cn(
-          inputVariants({ size: typeof size === 'string' ? size : undefined, hasIcon: !!icon, hasAction: !!trailing }),
+          inputVariants({ size: typeof size === 'string' ? size : undefined, hasIcon: !!icon, hasAction: !!trailing && !actionOutside }),
           // Keep the password dots distinct. Keep the usual spacing for other text.
           secret && !visible && 'spacing-wordmark',
           inputClassName,
@@ -88,8 +89,9 @@ function SingleLineInput(field: Extract<FieldProps, { multiline?: false }>) {
       )}
       {trailing && (
         <span className={cn(
-          'absolute inset-y-0 right-0 flex items-center text-white',
-          secret && 'w-(--layout-button) justify-center mouse:w-(--layout-action)',
+          'flex items-center text-white',
+          actionOutside ? 'shrink-0' : 'absolute inset-y-0 right-0',
+          secret && !actionOutside && 'w-(--layout-button) justify-center mouse:w-(--layout-action)',
         )}>{trailing}</span>
       )}
     </span>

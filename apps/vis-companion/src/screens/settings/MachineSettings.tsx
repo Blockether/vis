@@ -830,10 +830,10 @@ function Reconnect({ gateway, onReconnect }: Pick<MachineSettingsProps, 'gateway
   if (!onReconnect) return <Text as="p" variant="description">Open Add machine to update the token.</Text>;
   return (
     <>
-      <Text as="p" variant="description" className="max-w-sm">
-        Enter a new bearer token or replace the address with a pairing link.
+      <Text as="p" variant="description">
+        Enter a bearer token or paste a pairing link in the address field.
       </Text>
-      <div className="w-full max-w-sm text-left">
+      <div className="w-full text-left">
         <AddMachine key={gateway.url} initialAddress={gateway.url} onAdd={onReconnect} />
       </div>
     </>
@@ -854,13 +854,12 @@ function MachineGroups({ model, reconnect }: { model: MachineSectionsModel; reco
           </div>
         </SettingsPanel>
       ) : failure === 'unauthorized' ? (
-        <SettingsPanel title="Settings">
-          <div className="flex flex-col items-center gap-(--layout-gap) px-(--layout-gutter) py-(--layout-lg) text-center">
-            <Text as="p" variant="description">Token missing or invalid.</Text>
+        <SettingsPanel title={`Connect to ${machineLabel(model.gateway)}`}>
+          <div className="flex flex-col items-start gap-(--layout-gap) px-(--layout-gutter) py-(--layout-md) text-left">
+            <Text as="p" variant="description">
+              {model.gateway.token ? 'This machine rejected the saved bearer token.' : 'No bearer token is saved for this machine.'}
+            </Text>
             {reconnect}
-            <Button variant="meta-picker" onClick={() => void load()}>
-              Retry
-            </Button>
           </div>
         </SettingsPanel>
       ) : groups === null ? (

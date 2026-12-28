@@ -19,6 +19,9 @@ import {
 import { speechOutput } from '../lib/speech';
 import {
   AppsIcon,
+  CircleAlertIcon,
+  CheckIcon,
+  CloseIcon,
   ChevronIcon,
   FileTreeIcon,
   LogIcon,
@@ -37,6 +40,7 @@ import { AUTO_THEME_PREF } from '../lib/themes.generated';
 import { Alert } from '@/components/ui/alert';
 import { DialogContent, Dialog } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
+import { SwipeActions } from '../components/SwipeActions';
 import { SettingsSearch } from '@/components/ui/settings-search';
 import { cn } from '@/lib/utils';
 import { AppearanceRows, GeneralRow } from './settings/AppearanceRows';
@@ -128,6 +132,7 @@ function useMachineCatalogs(
 
   const expandedClient = useMemo(() => expanded && new GatewayClient(expanded), [expanded]);
   const expandedGroups = expanded && (machineGroups[expanded.url] ?? expandedClient?.cachedSettings()?.groups);
+  const [retryCount, setRetryCount] = useState(0);
   const [failedUrl, setFailedUrl] = useState<string>();
 
   const { health, retry } = useFleetHealth(gateways, recovery);
@@ -185,7 +190,7 @@ function useMachineCatalogs(
   const shownMachines = gateways.filter((conn) => !isWithoutMatch(conn));
 
   return {
-    setMachineGroups, sections, expandedGroups, failedUrl, setFailedUrl,
+    setMachineGroups, sections, expandedGroups, failedUrl, setFailedUrl, retryCount, setRetryCount,
     health, retry, hiddenMachines, shownMachines,
   };
 }
@@ -413,7 +418,7 @@ function useSettingsDialog({
   const [diagOpen, setDiagOpen] = useState(true);
 
   const {
-    setMachineGroups, sections, expandedGroups, failedUrl, setFailedUrl,
+    setMachineGroups, sections, expandedGroups, failedUrl, setFailedUrl, retryCount, setRetryCount,
     health, retry, hiddenMachines, shownMachines,
   } = useMachineCatalogs({ gateways, recovery, contextSession }, selected, expanded, search, needle);
 
@@ -428,9 +433,9 @@ function useSettingsDialog({
   const isAppFound = Boolean(local.engine && isEngineShown) || appRows.length > 0 || hasAppearance || isDiagnosticsShown;
   const isAppEmpty = Boolean(needle) && !isAppFound;
 
-  const connectionOnly = selected && (failedUrl === selected.url || health[selected.url]?.state === 'auth');
+  const unavailable = selected && !page.startsWith('app:') && (failedUrl === selected.url || health[selected.url]?.state === 'auth');
   const sectionTitle = (id: Page) =>
-    id === 'general' && connectionOnly ? 'Connection' : APP_PAGE_TITLES[id] ?? sections.find((section) => section.id === id)?.title ?? 'General';
+    APP_PAGE_TITLES[id] ?? sections.find((section) => section.id === id)?.title ?? 'General';
   const choose = (next: Page) => {
     setIsAdding(false);
     setPage(next);
@@ -456,7 +461,7 @@ function useSettingsDialog({
       </Button>
     );
   };
-  const hasIdentity = Boolean(onRename || onSelectAddress);
+  const hasIdentity = !unavailable && Boolean(onRename || onSelectAddress);
 
   return {
     gateways, providerMachineUrl, providerId, startOnMachines, notice, onDismissNotice,
@@ -467,7 +472,11 @@ function useSettingsDialog({
     page, isPageShown: isPageShown && !offline, setIsPageShown, setMachineGroups, expandedGroups, failedUrl, setFailedUrl,
     diagOpen, setDiagOpen, health, retry, hiddenMachines, shownMachines, thinkingSave, appRows,
     isEngineShown, shown, hasAppearance, isDiagnosticsShown, isAppEmpty, sectionTitle, navItem,
-    hasIdentity,
+    hasIdentity, unavailable, retryCount, setRetryCount,
+    openMachine(conn: GatewayConn) {
+      setSelectedId(machineId(conn));
+      choose('general');
+    },
     connectInNav: startOnMachines && !needle && !isLocalPaired(gateways, local.gatewayId),
   };
 }
@@ -478,8 +487,7 @@ function SettingsNavigation({ model, showPage }: { model: SettingsDialogModel; s
   const {
     gateways, connectInNav, onAddMachine, local, isAdding,
     setIsAdding, addRef, search, setSearch, searchInput, needle, clearSearch, clearSearchText,
-    expandedId, setExpandedId, expandedGroups, failedUrl, setFailedUrl, health, retry, navItem,
-    hasIdentity,
+    expandedId, setExpandedId, expandedGroups, failedUrl, health, retry, navItem,
   } = model;
   const [removing, setRemoving] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -492,70 +500,90 @@ function SettingsNavigation({ model, showPage }: { model: SettingsDialogModel; s
     const problem = state === 'auth' ? 'Token required' : state === 'offline' ? 'Offline'
       : failedUrl === conn.url ? 'Settings unavailable' : undefined;
     const unavailable = Boolean(problem || checking);
-    const canExpand = !unavailable || (hasIdentity && state !== 'offline');
-    const open = expandedId === id && canExpand;
-    return (
+    const open = expandedId === id && !unavailable;
+    const row = removing === id ? (
       <>
+        <div className="flex project-row-height items-center gap-(--layout-md) px-(--layout-gutter)">
+          <span className="min-w-0 flex-1 truncate type-navigation-detail text-err" title={label}>Remove {label}?</span>
+          <Button size="icon" variant="ghost" aria-label="Cancel" title="Cancel" disabled={busy}
+            onClick={() => setRemoving(undefined)}>
+            <CloseIcon className="size-(--vis-icon-action)" />
+          </Button>
+          <Button size="icon" variant="ghost" aria-label="Confirm removal" title="Remove from this device"
+            className="text-err" disabled={busy} onClick={async () => {
+              setBusy(true);
+              try {
+                await model.onRemoveMachine?.(conn);
+                setRemoving(undefined);
+              } catch (error) {
+                setRemoveError((error as Error).message);
+              }
+              setBusy(false);
+            }}>
+            <CheckIcon className="size-(--vis-icon-action)" />
+          </Button>
+        </div>
+        {removeError && <p role="alert">{removeError}</p>}
+      </>
+    ) : (
+      <SwipeActions label={label} compactMenu="visible" actions={model.onRemoveMachine && !busy ? [{
+        key: 'remove',
+        label: 'Remove',
+        name: 'Remove machine',
+        tone: 'danger',
+        icon: <TrashIcon className="size-(--vis-icon-row)" />,
+        onSelect: () => {
+          setRemoveError(undefined);
+          setRemoving(id);
+        },
+      }] : []}>
         <div className="flex project-row-height items-center gap-(--layout-md) px-(--layout-control) sm:px-(--layout-gutter)">
-          {canExpand && (
-            <Button variant="plain" nativeClick aria-label={label} title={label} aria-expanded={open}
-              onClick={() => setExpandedId(open ? undefined : id)}
-              className="flex project-row-height min-w-0 flex-1 items-center gap-(--layout-gap) text-left type-navigation-detail emphasis-heading text-dialog-hint hover:text-foreground focus-visible:underline focus-visible:outline-none aria-expanded:text-foreground">
-              <AddressIcon className="size-(--vis-icon-row) shrink-0" />
+          {state !== 'offline' && (
+            <Button variant="plain" nativeClick aria-label={label} title={problem ?? label}
+              aria-expanded={unavailable ? undefined : open}
+              aria-current={unavailable && model.unavailable && model.selected === conn ? 'page' : undefined}
+              onClick={() => unavailable ? model.openMachine(conn) : setExpandedId(open ? undefined : id)}
+              className="flex project-row-height min-w-0 flex-1 items-center gap-(--layout-gap) text-left type-navigation-detail emphasis-label text-dialog-hint hover:text-foreground focus-visible:underline focus-visible:outline-none aria-expanded:text-foreground aria-[current=page]:text-foreground">
+              {unavailable ? <CircleAlertIcon className="size-(--vis-icon-row) shrink-0 text-err" />
+                : <AddressIcon className="size-(--vis-icon-row) shrink-0" />}
               <span className="min-w-0 truncate">{label}</span>
-              <ChevronIcon open={open} className="size-(--vis-icon-row) shrink-0" />
+              {!unavailable && <ChevronIcon open={open} className="size-(--vis-icon-row) shrink-0" />}
             </Button>
           )}
           {unavailable && (
             <Button variant="plain" nativeClick
               aria-label={`${checking ? 'Checking' : 'Retry'} connection to ${label}`}
               title={`${label} · ${problem ?? 'Checking'} · Retry`}
+              aria-description={problem}
               aria-busy={checking || undefined} disabled={checking}
               onClick={() => {
-                setFailedUrl(undefined);
-                if (state !== 'online') void retry(conn);
-                else setExpandedId(id);
+                if (state !== 'online') {
+                  void retry(conn);
+                  return;
+                }
+                model.openMachine(conn);
+                model.setRetryCount((count) => count + 1);
               }}
-              className={cn('flex project-row-height min-w-0 items-center gap-(--layout-gap) type-navigation-detail emphasis-label text-dialog-hint hover:text-foreground',
-                canExpand ? 'max-w-[40%] gap-(--layout-xs)' : 'flex-1')}>
-              {!canExpand && <span className="truncate">{label}</span>}
-              {problem && <Text variant="meta" className="truncate">{problem}</Text>}
+              className={cn('flex project-row-height items-center gap-(--layout-gap) type-navigation-detail emphasis-label text-dialog-hint hover:text-foreground',
+                state === 'offline' && 'min-w-0 flex-1')}>
+              {state === 'offline' && (
+                <>
+                  <span className="mr-auto truncate">{label}</span>
+                  <Text variant="meta">Offline</Text>
+                </>
+              )}
               <RefreshIcon isBusy={checking} className="size-(--vis-icon-row) shrink-0" />
             </Button>
           )}
-          {model.onRemoveMachine && (
-            <Button size="icon" variant="ghost" aria-label={`Remove ${label}`} title="Remove machine"
-              disabled={busy} aria-expanded={removing === id}
-              onClick={() => {
-                setRemoveError(undefined);
-                setRemoving(removing === id ? undefined : id);
-              }}>
-              <TrashIcon className="size-(--vis-icon-row)" />
-            </Button>
-          )}
         </div>
-        {removing === id && (
-          <div className="px-(--layout-gutter) type-settings-detail">
-            Remove {label} from this device?
-            <div className="flex gap-(--layout-md)">
-              <Button variant="plain" disabled={busy} onClick={() => setRemoving(undefined)}>Cancel</Button>
-              <Button variant="plain" disabled={busy} onClick={async () => {
-                setBusy(true);
-                try {
-                  await model.onRemoveMachine?.(conn);
-                  setRemoving(undefined);
-                } catch (error) {
-                  setRemoveError((error as Error).message);
-                }
-                setBusy(false);
-              }}>Confirm removal</Button>
-            </div>
-            {removeError && <p role="alert">{removeError}</p>}
-          </div>
-        )}
+      </SwipeActions>
+    );
+    return (
+      <>
+        {row}
         {open && (
           <div className="settings-expanded">
-            {unavailable ? navItem('general', 'Connection', conn) : expandedGroups ? (
+            {expandedGroups ? (
               machineSections(expandedGroups).map((section) => navItem(section.id, section.title, conn))
             ) : (
               <Text as="p" variant="meta" role="status" className="flex session-row-height items-center px-(--layout-gutter)">Loading settings…</Text>
@@ -723,7 +751,7 @@ function SettingsContent({ model, actions, title, machineAvailable, showIdentity
   );
   const machineSettings = (conn: GatewayConn, only?: MachineSection) => (
     <MachineSettings
-      key={machineId(conn)}
+      key={`${machineId(conn)}:${only ? model.retryCount : 0}`}
       gateway={conn}
       only={only}
       onReconnect={model.onAddMachine}
@@ -774,7 +802,7 @@ function SettingsContent({ model, actions, title, machineAvailable, showIdentity
           : page === 'app:general' || !selected ? appGeneral
             : (
               <>
-                {showIdentity && <MachineIdentity key={selected.url} conn={selected}
+                {showIdentity && <MachineIdentity key={`identity:${selected.url}`} conn={selected}
                   onRename={onRename} onSelectAddress={onSelectAddress} />}
                 {machineAvailable && machineSettings(selected, page)}
               </>
@@ -795,7 +823,7 @@ function SettingsBreadcrumb({ model, title, showPage }: { model: SettingsDialogM
       )}
       <Text as="p" variant="label" className="flex min-w-0 overflow-hidden whitespace-pre rhythm-row">
         <span className="shrink-0 text-dialog-hint">{'Settings / '}</span>
-        {!needle && selected && !page.startsWith('app:') && (
+        {!needle && selected && !model.unavailable && !page.startsWith('app:') && (
           <>
             <span className="truncate text-dialog-hint">{machineLabel(selected)}</span>
             <span className="shrink-0 text-dialog-hint">{' / '}</span>
@@ -813,11 +841,11 @@ export function SettingsDialog(props: SettingsDialogProps) {
     notice, onDismissNotice, onClose, needle, selected, page, isPageShown, health, sectionTitle,
     hasIdentity,
   } = model;
-  const machineAvailable = !selected || page.startsWith('app:') || health[selected.url]?.state === 'online';
+  const machineAvailable = !selected || page.startsWith('app:') || health[selected.url]?.state === 'online' || health[selected.url]?.state === 'auth';
   const showIdentity = page === 'general' && hasIdentity;
   const showPage = isPageShown && (machineAvailable || showIdentity);
   const [actions, setActions] = useState<HTMLDivElement | null>(null);
-  const title = sectionTitle(page);
+  const title = model.unavailable && selected ? machineLabel(selected) : sectionTitle(page);
 
   return (
     // The app's ONE dialog component, as a screen over the whole window: sections on

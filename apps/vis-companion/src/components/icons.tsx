@@ -32,7 +32,6 @@ import {
   ScanSearch,
   ScanQrCode,
   Monitor,
-  Link2,
   Minimize2,
   FolderOpen,
   GitPullRequest,
@@ -246,10 +245,6 @@ export function ScanPairingIcon({ className }: { className?: string }) {
 
 export function MachineIcon({ className }: { className?: string }) {
   return <Mark icon={Monitor} className={className} />;
-}
-
-export function PairLinkIcon({ className }: { className?: string }) {
-  return <Mark icon={Link2} className={className} />;
 }
 
 export function PairIcon({ className }: { className?: string }) {

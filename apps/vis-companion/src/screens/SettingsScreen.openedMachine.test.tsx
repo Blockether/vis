@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { mockGateway, reply } from '../test-gateway';
+import { pointing } from '../test-pointer';
 import { GatewayClient } from '../lib/gateway';
 import { SettingsDialog } from './SettingsScreen';
 import type { GatewayConn } from '../lib/types';
@@ -39,6 +40,7 @@ afterEach(() => {
   cleanup();
   globalThis.localStorage?.clear();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 const open = (gateways: GatewayConn[], providerMachineUrl?: string, providerId?: string) =>
@@ -57,7 +59,8 @@ const band = () =>
   screen.getByText((_, node) => node?.tagName === 'P' && (node.textContent ?? '').startsWith('Settings /'));
 
 describe('machine settings disclosures', () => {
-  it('offers removal instead of General when the catalog fails', async () => {
+  it.each(['dots', 'right click'])('offers removal via %s when the catalog fails', async (via) => {
+    pointing('fine');
     gateway.answer({ settings: incompatible });
     const conn = { url: URL_A, label: 'localhost' };
     const remove = vi.fn(async () => {});
@@ -66,11 +69,35 @@ describe('machine settings disclosures', () => {
     const machines = within(screen.getByRole('group', { name: 'Machines' }));
     await machines.findByRole('button', { name: 'Retry connection to localhost' });
     expect(machines.queryByText('General')).toBeNull();
-    expect(band()).toHaveTextContent('Settings / localhost / Connection');
-    fireEvent.click(machines.getByRole('button', { name: 'Remove localhost' }));
+    expect(machines.getByRole('button', { name: 'localhost' })).not.toHaveAttribute('aria-expanded');
+    expect(screen.queryByText('Connection')).toBeNull();
+    expect(band()).toHaveTextContent(/^Settings \/ localhost$/);
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Rename localhost' })).toBeNull());
+    const retry = machines.getByRole('button', { name: 'Retry connection to localhost' });
+    expect(retry).not.toHaveTextContent('Settings unavailable');
+    expect(retry).toHaveAttribute('title', expect.stringContaining('Settings unavailable'));
+    if (via === 'dots') fireEvent.click(machines.getByRole('button', { name: 'Actions for localhost' }));
+    else expect(fireEvent.contextMenu(retry, { clientX: 120, clientY: 100 })).toBe(false);
+    const menu = screen.getByRole('dialog', { name: 'localhost actions' });
+    fireEvent.click(within(menu).getByRole('button', { name: /Remove/ }));
+    expect(machines.queryByRole('button', { name: 'Retry connection to localhost' })).toBeNull();
+    expect(machines.getByRole('button', { name: 'Cancel' })).toBeVisible();
     expect(remove).not.toHaveBeenCalled();
     fireEvent.click(machines.getByRole('button', { name: 'Confirm removal' }));
     expect(remove).toHaveBeenCalledWith(conn);
+  });
+
+  it('restores sections after a successful catalog retry', async () => {
+    gateway.answer({ settings: incompatible });
+    const conn = { url: URL_A, label: 'localhost' };
+    render(<SettingsDialog gateways={[conn]} machineUrl={URL_A} onAddMachine={async () => {}}
+      onRename={async () => {}} />);
+    const machines = within(screen.getByRole('group', { name: 'Machines' }));
+    const retry = await machines.findByRole('button', { name: 'Retry connection to localhost' });
+    gateway.answer(QUIET);
+    fireEvent.click(retry);
+    expect(await machines.findByRole('button', { name: 'Models' })).toBeVisible();
+    await waitFor(() => expect(screen.queryByText(/gateway speaks protocol 4/i)).toBeNull());
   });
 
   it('toggles machine sections without leaving the current page', async () => {

@@ -53,13 +53,34 @@ describe('adding a machine from the settings dialog', () => {
     expect(onInvite).toHaveBeenCalledOnce();
   });
 
+  it('opens the token form from Application without expanding the machine', async () => {
+    gateway.answer({ settings: reply(401, { error: { type: 'unauthorized', message: 'Token refused' } }) });
+    renderOpenBands(<SettingsDialog gateways={[MACHINE]} machineUrl={MACHINE.url} onAddMachine={async () => {}} />);
+    await screen.findByText('Connect to tower');
+    await userEvent.click(screen.getByRole('button', { name: 'General' }));
+    expect(field()).toBeNull();
+    const machine = screen.getByRole('button', { name: 'tower' });
+    expect(machine).not.toHaveAttribute('aria-expanded');
+    await userEvent.click(machine);
+    expect(await screen.findByLabelText('Bearer token')).toBeVisible();
+    expect(machine).toHaveAttribute('aria-current', 'page');
+    expect(screen.queryByText('Loading settings…')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Retry connection to tower' })).toBeVisible();
+  });
+
   it('accepts a replacement token or pairing link at the rejected machine', async () => {
     gateway.answer({ settings: reply(401, { error: { type: 'unauthorized', message: 'Token refused' } }) });
     renderOpenBands(<SettingsDialog gateways={[MACHINE]} machineUrl={MACHINE.url} onAddMachine={async () => {}} />);
-    await screen.findByText('Token missing or invalid.');
+    await screen.findByText('This machine rejected the saved bearer token.');
+    expect(screen.getByText('Connect to tower')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
     expect(field()).toHaveValue(MACHINE.url);
     const token = screen.getByLabelText('Bearer token');
     expect(token).toHaveValue('');
+    for (const input of [field()!, token]) {
+      expect(input.closest('[data-slot="input-wrapper"]')).toHaveClass('flex');
+      expect(input.parentElement?.querySelector('button')?.parentElement).not.toHaveClass('absolute');
+    }
     await userEvent.type(token, 'new-token');
     await userEvent.clear(field()!);
     await userEvent.type(field()!, 'http://10.0.0.6:7890');
@@ -68,7 +89,7 @@ describe('adding a machine from the settings dialog', () => {
     await userEvent.type(field()!, 'vis://gateway?url=http%3A%2F%2F10.0.0.5%3A7890&token=other');
     expect(screen.queryByLabelText('Bearer token')).toBeNull();
     gateway.answer({ settings: {} });
-    await userEvent.click(screen.getByRole('button', { name: 'Pair' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Connect' }));
     expect(await screen.findByText(/Connected to/)).toBeVisible();
   });
 

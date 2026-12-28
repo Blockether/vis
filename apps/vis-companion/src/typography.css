@@ -159,7 +159,7 @@
 @utility type-session-copy { @apply text-body; }
 @utility type-session-detail { @apply text-ui; }
 .type-appearance,
-.settings-view :is(.type-navigation-detail, [data-slot="search-input"] input):not([data-transcript-preview] *) {
+.settings-view [data-slot="search-input"] input:not([data-transcript-preview] *) {
   @apply text-title;
 }
 
@@ -179,7 +179,7 @@
 }
 .settings-view > [data-slot="dialog-header"] [data-slot="text"].type-label { @apply text-message; }
 .settings-view .type-navigation-section { @apply text-message; }
-.settings-view nav .session-row-height.type-navigation-detail { @apply text-body; }
+.settings-view nav .type-navigation-detail { @apply text-body; }
 @utility type-settings-detail { @apply text-ui; }
 @utility type-swipe-action { @apply text-[9px]; }
 @utility type-team { @apply text-meta sm:text-ui; }
@@ -325,8 +325,8 @@ code.bg-result-path:not(pre code) { font: inherit; }
   @apply text-ui;
 }
 
-.settings-content [data-slot="text"].type-description:not([data-transcript-preview] *) {
-  @apply text-meta;
+.settings-content [data-slot="text"]:is(.type-description, .type-description-compact):not([data-transcript-preview] *) {
+  @apply text-body;
 }
 
 /* Native controls, diffs and editor surfaces. */

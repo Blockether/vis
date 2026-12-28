@@ -35,7 +35,6 @@ import { Text } from '@/components/ui/text';
 import {
   HelpIcon,
   PairIcon,
-  PairLinkIcon,
   ScanPairingIcon,
   StopIcon,
   ChevronIcon,
@@ -678,7 +677,7 @@ function candidateView(probe: CandidateProbe): { note: string; textClass: string
     case 'online':
       return { note: probe.ms != null ? `${probe.ms}ms` : 'answered', textClass: 'text-ok' };
     case 'unauthorized':
-      return { note: 'token refused', textClass: 'text-warn-strong' };
+      return { note: 'authentication required', textClass: 'text-warn-strong' };
     case 'unreachable':
       return { note: probe.why ?? 'no answer', textClass: 'text-err' };
     default:
@@ -942,7 +941,9 @@ function ConnectionForm({ onAdd, initialAddress = '', onInvite, review }: Connec
       if (unauthorized) {
         setMsg({
           kind: 'err',
-          text: `${hostOf(conn.url)} is reachable but rejected the token. Check the bearer token from \u2018vis-agent gateway pair\u2019.`,
+          text: conn.token
+            ? `${hostOf(conn.url)} rejected the token. Enter a new token or pairing link.`
+            : `${hostOf(conn.url)} requires a bearer token. Enter one or paste a pairing link.`,
         });
         return;
       }
@@ -1000,7 +1001,7 @@ function ConnectionForm({ onAdd, initialAddress = '', onInvite, review }: Connec
     await tryConn({ url: address, token: token.trim() || undefined, label: hostOf(address) });
   }
 
-  const action = person ? 'Review invitation' : 'Pair';
+  const action = person ? 'Review invitation' : initialAddress ? 'Connect' : 'Pair';
   const secondsLeft = run
     ? Math.max(
         0,
@@ -1031,38 +1032,9 @@ function ConnectionForm({ onAdd, initialAddress = '', onInvite, review }: Connec
         </Suspense>
       )}
 
-      <div className="flex items-center gap-(--layout-md) bg-input px-(--layout-md)">
-        {canScan ? (
-          <Button
-            variant="outline"
-            size="icon"
-            aria-label="Scan QR"
-            title="Scan QR"
-            onClick={() => setScanning(true)}
-            disabled={busy}
-          >
-            <ScanPairingIcon className={iconSize.action} />
-          </Button>
-        ) : (
-          <PairLinkIcon className="size-(--vis-icon-row) shrink-0 text-dialog-hint" />
-        )}
-        <Input
-          inputClassName="bg-transparent px-0"
-          aria-label="Pairing link or machine address"
-          placeholder={onInvite ? 'Invitation, pairing link or address' : 'Link or address'}
-          disabled={busy}
-          value={payload}
-          onChange={(event) => {
-            setPayload(event.target.value);
-            setToken('');
-          }}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' && payload.trim() && !busy) void add();
-          }}
-          autoCapitalize="none"
-          autoCorrect="off"
-        />
-        <div className="flex items-center icon-row">
+      <Input
+        actionOutside
+        action={(
           <Button
             variant="ghost"
             size="icon"
@@ -1074,20 +1046,25 @@ function ConnectionForm({ onAdd, initialAddress = '', onInvite, review }: Connec
           >
             <HelpIcon className="size-(--vis-icon-action)" />
           </Button>
-          <Button
-            size="icon"
-            aria-label={busy ? 'Connecting…' : action}
-            title={action}
-            onClick={add}
-            disabled={busy || !payload.trim()}
-          >
-            {busy ? <Spinner variant="accent" /> : <PairIcon className={iconSize.action} />}
-          </Button>
-        </div>
-      </div>
+        )}
+        aria-label="Pairing link or machine address"
+        placeholder={onInvite ? 'Invitation, pairing link or address' : 'Link or address'}
+        disabled={busy}
+        value={payload}
+        onChange={(event) => {
+          setPayload(event.target.value);
+          setToken('');
+        }}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' && payload.trim() && !busy) void add();
+        }}
+        autoCapitalize="none"
+        autoCorrect="off"
+      />
       {asksToken && (
         <Input
           className="mt-(--layout-sm)"
+          actionOutside
           type="password"
           autoComplete="off"
           aria-label="Bearer token"
@@ -1103,6 +1080,36 @@ function ConnectionForm({ onAdd, initialAddress = '', onInvite, review }: Connec
         />
       )}
 
+      <div className="mt-(--layout-md) flex items-center icon-row">
+        {initialAddress && (
+          <Button size="sm" onClick={add} disabled={busy || !payload.trim()}>
+            {busy ? 'Connecting…' : action}
+          </Button>
+        )}
+        {canScan && (
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="Scan QR"
+            title="Scan QR"
+            onClick={() => setScanning(true)}
+            disabled={busy}
+          >
+            <ScanPairingIcon className={iconSize.action} />
+          </Button>
+        )}
+        {!initialAddress && (
+          <Button
+            size="icon"
+            aria-label={busy ? 'Connecting…' : action}
+            title={action}
+            onClick={add}
+            disabled={busy || !payload.trim()}
+          >
+            {busy ? <Spinner variant="accent" /> : <PairIcon className={iconSize.action} />}
+          </Button>
+        )}
+      </div>
       {run && (
         <PairingProgress
           run={run}
