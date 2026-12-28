@@ -14,12 +14,13 @@ pub(crate) fn read(db: &Connection, id: &str) -> Result<Settings> {
 
 pub(crate) fn write(db: &Connection, id: &str, key: &str, value: Option<&Value>) -> Result<()> {
     if let Some(value) = value {
-        db.execute(
+        crate::execute_cached(
+            db,
             sql::SCOPED_UPSERT,
             params![id, key, serde_json::to_string(value)?],
         )?;
     } else {
-        db.execute(sql::SCOPED_REMOVE, params![id, key])?;
+        crate::execute_cached(db, sql::SCOPED_REMOVE, params![id, key])?;
     }
     Ok(())
 }

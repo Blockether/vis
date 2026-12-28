@@ -157,7 +157,8 @@ fn whole_goal(text: &str) -> serde_json::Result<SessionGoal> {
 impl SqliteStore {
     pub fn session_claim(&self, id: &str) -> vis_store::Result<bool> {
         self.write_session_metadata(id, |db| {
-            Ok(db.execute(
+            Ok(crate::execute_cached(
+                db,
                 "UPDATE session_soul SET claimed_at=?2 WHERE id=?1 AND claimed_at IS NULL",
                 params![id, now_ms()],
             )? > 0)
@@ -263,7 +264,8 @@ impl SessionStore for SqliteStore {
                 }
                 None => input.parent_state_id.clone(),
             };
-            db.execute(
+            crate::execute_cached(
+                db,
                 CREATE_SOUL,
                 params![
                     id,
@@ -278,7 +280,8 @@ impl SessionStore for SqliteStore {
                 ],
             )?;
             let root_id = crate::roots::insert_root(db, &input.root)?;
-            db.execute(
+            crate::execute_cached(
+                db,
                 CREATE_STATE,
                 params![
                     state_id,
@@ -351,17 +354,19 @@ impl SessionStore for SqliteStore {
 
     fn session_is_owned(&self, id: &str, owner: &str) -> vis_store::Result<bool> {
         self.read(|db| {
-            Ok(db.query_row(
+            crate::value(
+                db,
                 "SELECT EXISTS(SELECT 1 FROM session_soul WHERE id=?1 AND owner_id=?2)",
                 params![id, owner],
                 |row| row.get(0),
-            )?)
+            )
         })
     }
 
     fn session_count(&self, owner: &str) -> vis_store::Result<u64> {
         self.read(|db| {
-            let count = db.query_row(
+            let count = crate::value(
+                db,
                 "SELECT count(*) FROM session_soul s WHERE owner_id=?1 AND NOT EXISTS \
                  (SELECT 1 FROM session_agent a WHERE a.session_id=s.id)",
                 [owner],
@@ -380,7 +385,9 @@ impl SessionStore for SqliteStore {
     }
 
     fn session_update_title(&self, id: &str, title: Option<&str>) -> vis_store::Result<bool> {
-        self.write_session_metadata(id, |db| Ok(db.execute(SET_TITLE, params![id, title])? > 0))
+        self.write_session_metadata(id, |db| {
+            Ok(crate::execute_cached(db, SET_TITLE, params![id, title])? > 0)
+        })
     }
 
     fn session_delete_scope(&self, roots: &[String]) -> vis_store::Result<Vec<String>> {
@@ -396,7 +403,7 @@ impl SessionStore for SqliteStore {
                 SELECT s.id FROM tree t JOIN session_state st ON st.session_soul_id=t.id JOIN session_soul s ON s.parent_state_id=st.id)
                 SELECT t.id,t.id<>?1 AND a.session_id IS NULL FROM tree t LEFT JOIN session_agent a ON a.session_id=t.id",[id],|r| Ok((r.get::<_,String>(0)?,r.get::<_,bool>(1)?)))?;
             let leader=one(db,"SELECT leader_id FROM session_agent WHERE session_id=?1",[id],|r|r.get::<_,String>(0))?;
-            db.execute("DELETE FROM session_soul WHERE id=?1",[id])?;
+            crate::execute_cached(db, "DELETE FROM session_soul WHERE id=?1",[id])?;
             // Subagents below the root have their leader in the tree. Only the root can leave one.
             if let Some(leader)=leader {crate::agents::refresh_teams(db,&leader)?;}
             Ok(DeletedSessionTree { extension_session_ids:tree.iter().filter(|(_,ext)| *ext).map(|(id,_)|id.clone()).collect(),deleted_session_ids:tree.into_iter().map(|(id,_)|id).collect() })
@@ -415,10 +422,10 @@ impl SessionStore for SqliteStore {
             let Some(parent)=latest_state(db,id)? else {return Ok(None)};
             let state=SessionStateId::new(new_id(db)?);
             let root_id=crate::roots::insert_root(db,&input.root)?;
-            db.execute("INSERT INTO session_state (id,session_soul_id,parent_state_id,root_id,title,version,llm_root_model,llm_root_provider,created_at)
+            crate::execute_cached(db, "INSERT INTO session_state (id,session_soul_id,parent_state_id,root_id,title,version,llm_root_model,llm_root_provider,created_at)
                 SELECT ?1,session_soul_id,id,?2,coalesce(?3,coalesce(title,'')||' (fork)'),version+1,coalesce(?4,llm_root_model),coalesce(?5,llm_root_provider),?6 FROM session_state WHERE id=?7",
                 params![state.as_str(),root_id,input.title,input.model,input.provider,now_ms(),parent.as_str()])?;
-            db.execute("UPDATE session_state SET title=title||' [forked]' WHERE id=?1 AND instr(title,'[forked]')=0",[parent.as_str()])?;
+            crate::execute_cached(db, "UPDATE session_state SET title=title||' [forked]' WHERE id=?1 AND instr(title,'[forked]')=0",[parent.as_str()])?;
             Ok(Some(state))
         })
     }
@@ -456,9 +463,9 @@ impl SessionStore for SqliteStore {
         let goal = serde_json::to_string(goal)?;
         let ended = ended.map(serde_json::to_string).transpose()?;
         self.write_session_metadata(id, |db| {
-            let saved = db.execute("UPDATE session_soul SET goal=?3 WHERE id=?1 AND coalesce(json_extract(goal,'$.revision'),0)=?2", params![id,revision,goal])? > 0;
+            let saved = crate::execute_cached(db, "UPDATE session_soul SET goal=?3 WHERE id=?1 AND coalesce(json_extract(goal,'$.revision'),0)=?2", params![id,revision,goal])? > 0;
             if saved && ended.is_some() {
-                db.execute(
+                crate::execute_cached(db,
                     "INSERT INTO session_past_goal(session_soul_id,position,goal)
                      SELECT ?1,coalesce(max(position),0)+1,?2 FROM session_past_goal WHERE session_soul_id=?1",
                     params![id, ended],
@@ -514,7 +521,7 @@ impl SessionStore for SqliteStore {
         let provider = model.and(provider).map(str::trim).filter(|p| !p.is_empty());
         let account = provider.and(account);
         self.write_session_metadata(id, |db| {
-            db.execute(
+            crate::execute_cached(db,
                 "UPDATE session_soul SET llm_pref_provider=?2,llm_pref_model=?3,llm_pref_at=?4,llm_pref_account=?5 WHERE id=?1",
                 params![id, provider, model, now_ms(), account],
             )?;
@@ -560,7 +567,7 @@ impl SessionStore for SqliteStore {
         sent: &str,
         expires_at: i64,
     ) -> vis_store::Result<()> {
-        self.write(|db| { db.execute("UPDATE session_state SET prompt_cache_state=?2,prompt_cache_expires_at=?3 WHERE id=?1",params![state.as_str(),sent,expires_at])?; Ok(()) })
+        self.write(|db| { crate::execute_cached(db, "UPDATE session_state SET prompt_cache_state=?2,prompt_cache_expires_at=?3 WHERE id=?1",params![state.as_str(),sent,expires_at])?; Ok(()) })
     }
 }
 

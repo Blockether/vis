@@ -155,7 +155,7 @@ impl SqliteStore {
                     .collect();
                 return slice(db, rows, None, false);
             };
-            let version = db.pragma_query_value(None, "data_version", |r| r.get(0))?;
+            let version = crate::value(db, "PRAGMA data_version", [], |r| r.get(0))?;
             install_guards(db)?;
             let warm = match old {
                 Some(tip)
@@ -177,12 +177,14 @@ impl SqliteStore {
                 row.turn_pos = ordinal.saturating_add(i);
             }
             let ticket = NEXT_TIP.fetch_add(1, Ordering::Relaxed);
-            db.execute(
+            crate::execute_cached(
+                db,
                 "INSERT INTO vis_history_tip VALUES(?1,?2,?3)
                 ON CONFLICT(state) DO UPDATE SET ticket=excluded.ticket,before=excluded.before",
                 params![ticket, state.as_str(), before],
             )?;
-            db.execute(
+            crate::execute_cached(
+                db,
                 "DELETE FROM vis_history_tip WHERE ticket IN (
                 SELECT ticket FROM vis_history_tip ORDER BY ticket DESC LIMIT -1 OFFSET 8)",
                 [],

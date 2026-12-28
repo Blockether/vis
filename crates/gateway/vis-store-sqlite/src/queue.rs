@@ -191,7 +191,11 @@ fn is_current_turn(db: &Connection, sid: &str, tid: &str) -> Result<bool> {
 }
 
 fn interrupt_run(db: &Connection, sid: &str, tid: &str, state: &TurnStateId) -> Result<bool> {
-    let changed = db.execute("UPDATE session_turn_state SET status='interrupted',prior_outcome=NULL WHERE status='running' AND id=(SELECT id FROM session_turn_state WHERE session_turn_soul_id=?1 ORDER BY version DESC LIMIT 1) AND id=?2 AND NOT EXISTS(SELECT 1 FROM gateway_pending_turn WHERE turn_id=?1 AND kind='parked')",[tid,state.as_str()])?;
+    let changed = crate::execute_cached(
+        db,
+        "UPDATE session_turn_state SET status='interrupted',prior_outcome=NULL WHERE status='running' AND id=(SELECT id FROM session_turn_state WHERE session_turn_soul_id=?1 ORDER BY version DESC LIMIT 1) AND id=?2 AND NOT EXISTS(SELECT 1 FROM gateway_pending_turn WHERE turn_id=?1 AND kind='parked')",
+        [tid, state.as_str()],
+    )?;
     if changed == 0 {
         return Ok(false);
     }
@@ -214,7 +218,11 @@ fn interrupt_run(db: &Connection, sid: &str, tid: &str, state: &TurnStateId) -> 
             at: u64::try_from(now).unwrap_or_default(),
             ..Default::default()
         })?;
-        db.execute("INSERT INTO gateway_queue_hold(session_id,payload,updated_at) VALUES(?1,?2,?3) ON CONFLICT(session_id) DO NOTHING",params![sid,hold,now])?;
+        crate::execute_cached(
+            db,
+            "INSERT INTO gateway_queue_hold(session_id,payload,updated_at) VALUES(?1,?2,?3) ON CONFLICT(session_id) DO NOTHING",
+            params![sid, hold, now],
+        )?;
     }
     Ok(true)
 }
@@ -230,7 +238,8 @@ fn abandon_on(db: &Connection, row: &PendingTurn, state: Option<&TurnStateId>) -
     {
         return Ok(false);
     }
-    db.execute(
+    crate::execute_cached(
+        db,
         "DELETE FROM gateway_pending_turn WHERE turn_id=?1",
         [&row.turn_id],
     )?;
@@ -284,7 +293,8 @@ pub(crate) fn claim_private_on(db: &Connection, expected: &PendingTurn) -> Resul
     let input = request.map_err(|_| invalid())?.input;
     if input.trim().is_empty()
         || queued_on(db, sid, tid)?.as_ref() != Some(expected)
-        || db.query_row(
+        || crate::value(
+            db,
             "SELECT EXISTS(SELECT 1 FROM gateway_queue_hold WHERE session_id=?1)
             OR EXISTS(SELECT 1 FROM gateway_pending_turn WHERE session_id=?1 AND
             (kind='parked' OR (position<=?2 AND turn_id<>?3)))",
@@ -383,7 +393,7 @@ impl QueueStore for SqliteStore {
             if !current {
                 return Ok(false);
             }
-            Ok(db.execute("UPDATE gateway_pending_turn SET payload=?5,owner_pid=?6,owner_started_at=?7,updated_at=?8
+            Ok(crate::execute_cached(db, "UPDATE gateway_pending_turn SET payload=?5,owner_pid=?6,owner_started_at=?7,updated_at=?8
             WHERE turn_id=?1 AND session_id=?2 AND kind='parked' AND owner_pid IS ?3 AND owner_started_at IS ?4
             AND EXISTS(SELECT 1 FROM session_turn_state WHERE session_turn_soul_id=?1 AND status='running' AND id=?9
                 AND version=(SELECT max(version) FROM session_turn_state WHERE session_turn_soul_id=?1))",

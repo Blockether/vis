@@ -39,7 +39,8 @@ fn link_council_source(
             && source.session_turn_state_id.as_deref() == Some(state.as_str())
         {
             source.session_turn_iteration_id = Some(iteration.into());
-            db.execute(
+            crate::execute_cached(
+                db,
                 "UPDATE council_entry SET source_ref=?1 WHERE id=?2",
                 params![payload::pack(&source)?, id],
             )?;
@@ -202,7 +203,8 @@ fn request_health(db: &Connection, input: &NewIteration) -> Result<Option<String
     };
     let roots = payload::pack(roots)?;
     let digest = sha256_hex(roots.as_ref());
-    db.execute(
+    crate::execute_cached(
+        db,
         "INSERT INTO request_roots(digest,roots) VALUES (?1,?2) ON CONFLICT(digest) DO NOTHING",
         params![digest, roots],
     )?;

@@ -189,14 +189,15 @@ fn interrupt_one(
     at: i64,
     (id, author, group, thread): (i64, String, Option<String>, i64),
 ) -> Result<bool> {
-    if db.execute(sql::COUNCIL_INTERRUPT, params![id, sid])? == 0 {
+    if crate::execute_cached(db, sql::COUNCIL_INTERRUPT, params![id, sid])? == 0 {
         return Ok(false);
     }
     let key = format!("interrupted:{id}");
     if author == sid || replay(db, sid, &key)?.is_some() {
         return Ok(true);
     }
-    let notice: i64 = db.query_row(
+    let notice: i64 = crate::value(
+        db,
         sql::COUNCIL_ADD,
         params![
             group,
@@ -217,7 +218,7 @@ fn interrupt_one(
         ],
         |r| r.get(0),
     )?;
-    db.execute(sql::COUNCIL_PING_ADD, params![notice, group, author])?;
+    crate::execute_cached(db, sql::COUNCIL_PING_ADD, params![notice, group, author])?;
     Ok(true)
 }
 
@@ -336,7 +337,8 @@ impl SqliteStore {
                     Some(None) => (),
                 }
             }
-            let id = db.query_row(
+            let id = crate::value(
+                db,
                 sql::COUNCIL_ADD,
                 params![
                     e.space_id,
@@ -360,10 +362,11 @@ impl SqliteStore {
                 .map(|a| a.as_slice())
                 .unwrap_or(recipients)
             {
-                db.execute(sql::COUNCIL_PING_ADD, params![id, e.space_id, ping])?;
+                crate::execute_cached(db, sql::COUNCIL_PING_ADD, params![id, e.space_id, ping])?;
             }
             if let Some(reply) = reply {
-                db.execute(
+                crate::execute_cached(
+                    db,
                     sql::COUNCIL_REPLIED,
                     params![reply, e.author_session_id, id],
                 )?;
@@ -398,7 +401,7 @@ impl CouncilStore for SqliteStore {
     }
 
     fn council_unavailable(&self, id: u64, sid: &str) -> vis_store::Result<usize> {
-        self.write(|db| Ok(db.execute(sql::COUNCIL_UNAVAILABLE, params![id, sid])?))
+        self.write(|db| crate::execute_cached(db, sql::COUNCIL_UNAVAILABLE, params![id, sid]))
     }
 
     fn council_page(
@@ -458,7 +461,11 @@ impl CouncilStore for SqliteStore {
         self.write(|db| {
             let mut n: usize = 0;
             for id in unique_ids(ids) {
-                let done = db.execute(sql::COUNCIL_DELIVER_ONE, params![sid, id, turn, at])?;
+                let done = crate::execute_cached(
+                    db,
+                    sql::COUNCIL_DELIVER_ONE,
+                    params![sid, id, turn, at],
+                )?;
                 n = n.saturating_add(done);
             }
             Ok(n)

@@ -156,7 +156,8 @@ struct Live<'a> {
 
 pub(crate) fn insert_metadata(db: &Connection, id: &str, input: &NewAttachment) -> Result<()> {
     if let Some(origin) = &input.origin {
-        db.execute(
+        crate::execute_cached(
+            db,
             "INSERT INTO session_attachment_meta(attachment_id,key,value) VALUES (?1,'origin',?2)",
             params![id, serde_json::to_string(origin)?],
         )?;
@@ -166,7 +167,8 @@ pub(crate) fn insert_metadata(db: &Connection, id: &str, input: &NewAttachment) 
             owner: input.owner.as_ref(),
             view_id: input.view_id.as_deref(),
         };
-        db.execute(
+        crate::execute_cached(
+            db,
             "INSERT INTO session_attachment_meta(attachment_id,key,value) VALUES (?1,'live',?2)",
             params![id, payload::pack(&live)?],
         )?;
@@ -179,7 +181,11 @@ pub(crate) fn insert_metadata(db: &Connection, id: &str, input: &NewAttachment) 
     });
     if text.is_some() || input.transcription_segments.is_some() || status.is_some() {
         let value = transcription_value(text, input.transcription_segments.as_deref(), status)?;
-        db.execute("INSERT INTO session_attachment_meta(attachment_id,key,value) VALUES (?1,'transcription',?2)",params![id,value])?;
+        crate::execute_cached(
+            db,
+            "INSERT INTO session_attachment_meta(attachment_id,key,value) VALUES (?1,'transcription',?2)",
+            params![id, value],
+        )?;
     }
     Ok(())
 }
@@ -218,7 +224,7 @@ fn insert(
     let version = if let Some(version) = target.iteration.and(input.version) {
         version
     } else if let Some(name) = input.filename.as_deref().filter(|s| !s.is_empty()) {
-        db.query_row("SELECT coalesce(max(a.version)+1,1) FROM session_turn_soul q JOIN session_state s ON s.id=q.session_state_id
+        crate::value(db, "SELECT coalesce(max(a.version)+1,1) FROM session_turn_soul q JOIN session_state s ON s.id=q.session_state_id
          JOIN session_state other ON other.session_soul_id=s.session_soul_id JOIN session_turn_soul ot ON ot.session_state_id=other.id
          JOIN session_attachment a ON a.session_turn_soul_id=ot.id AND a.filename=?2 WHERE q.id=?1",params![target.turn,name],|r|r.get(0))?
     } else {
@@ -230,7 +236,7 @@ fn insert(
         "model" => "model",
         _ => "both",
     };
-    db.execute("INSERT INTO session_attachment(id,session_turn_soul_id,session_turn_iteration_id,tool_call_id,position,kind,media_type,filename,reference,version,
+    crate::execute_cached(db, "INSERT INTO session_attachment(id,session_turn_soul_id,session_turn_iteration_id,tool_call_id,position,kind,media_type,filename,reference,version,
         audience,storage_uri,size_bytes,compaction_pending,created_at,queued_turn_id,bytes)
         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)",params![id,target.turn,target.iteration,input.tool_call_id,target.position,
             input.kind.as_deref().unwrap_or(default_kind),input.media_type,input.filename,input.reference,version,audience,input.storage_uri,size,pending,target.now,target.queued,bytes])?;
@@ -320,11 +326,12 @@ impl Compacted {
         // The row may have been deleted or replaced while its bytes were packed.
         // Check the bytes we read, and commit the flag and codec in one statement.
         if let Some(packed) = &self.packed {
-            db.execute("UPDATE session_attachment SET compaction_pending=0, storage_codec='zstd', bytes=?3
+            crate::execute_cached(db, "UPDATE session_attachment SET compaction_pending=0, storage_codec='zstd', bytes=?3
                         WHERE id=?1 AND compaction_pending=1 AND storage_codec='raw' AND bytes IS ?2",
                        params![self.id, self.raw, packed])?;
         } else {
-            db.execute(
+            crate::execute_cached(
+                db,
                 text!(
                     "UPDATE session_attachment SET compaction_pending=0
                 WHERE id=:id AND compaction_pending=1 AND (",
@@ -523,7 +530,7 @@ impl SqliteStore {
     ) -> vis_store::Result<Option<StoredAttachment>> {
         self.write(|db| {
             let Some(turn)=one(db,"SELECT s.session_turn_soul_id FROM session_turn_iteration i JOIN session_turn_state s ON s.id=i.session_turn_state_id WHERE i.id=?1",[id],|r|r.get::<_,String>(0))? else{return Ok(None)};
-            let position=db.query_row("SELECT coalesce(max(position)+1,0) FROM session_attachment WHERE session_turn_iteration_id=?1 AND tool_call_id IS NULL",[id],|r|r.get(0))?;
+            let position=crate::value(db, "SELECT coalesce(max(position)+1,0) FROM session_attachment WHERE session_turn_iteration_id=?1 AND tool_call_id IS NULL",[id],|r|r.get(0))?;
             let mut input=input.clone();input.tool_call_id=None;input.id=None;input.version=None;input.reference=None;input.transcription=None;input.transcription_segments=None;input.transcription_status=None;
             insert(db,&AttachmentTarget{turn:&turn,iteration:Some(id),queued:None,position,now:crate::now_ms()},&input,"doc","user")
         })
@@ -536,7 +543,7 @@ fn image_ids(db: &Connection, sid: &str) -> Result<String> {
     let Some(branch) = crate::sessions::latest_state(db, sid)? else {
         return Ok("[]".into());
     };
-    let version: i64 = db.pragma_query_value(None, "data_version", |r| r.get(0))?;
+    let version: i64 = crate::value(db, "PRAGMA data_version", [], |r| r.get(0))?;
     if one(
         db,
         "SELECT 1 FROM temp.sqlite_schema WHERE name='vis_image_ids'",
@@ -574,7 +581,8 @@ fn image_ids(db: &Connection, sid: &str) -> Result<String> {
     )? {
         return Ok(ids);
     }
-    let ids = db.query_row(
+    let ids = crate::value(
+        db,
         text!(
             CHAIN,
             ", ",
@@ -590,11 +598,13 @@ fn image_ids(db: &Connection, sid: &str) -> Result<String> {
         [sid],
         |r| r.get::<_, String>(0),
     )?;
-    db.execute(
+    crate::execute_cached(
+        db,
         "INSERT OR REPLACE INTO vis_image_ids VALUES(?1,?2,?3)",
         params![branch.as_str(), version, ids],
     )?;
-    db.execute(
+    crate::execute_cached(
+        db,
         "DELETE FROM vis_image_ids WHERE rowid IN
         (SELECT rowid FROM vis_image_ids ORDER BY rowid DESC LIMIT -1 OFFSET 16)",
         [],
@@ -717,7 +727,7 @@ impl AttachmentStore for SqliteStore {
         });
         let value = transcription_value(words, words.and(segments), status)?;
         self.write(|db| {
-            db.execute("INSERT INTO session_attachment_meta(attachment_id,key,value)
+            crate::execute_cached(db, "INSERT INTO session_attachment_meta(attachment_id,key,value)
                 SELECT id,'transcription',?3 FROM session_attachment
                 WHERE id=?1 AND session_turn_iteration_id IS NULL AND media_type GLOB 'audio/*'
                 AND session_turn_soul_id=(SELECT session_turn_soul_id FROM session_turn_state WHERE id=?2 AND status='running')

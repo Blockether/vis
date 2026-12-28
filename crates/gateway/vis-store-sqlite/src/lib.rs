@@ -227,6 +227,16 @@ fn select_rows(
     Ok(())
 }
 
+/// The value of a query that always has a row.
+fn value<T>(
+    db: &Connection,
+    sql: &str,
+    params: impl Params,
+    map: impl FnOnce(&Row<'_>) -> rusqlite::Result<T>,
+) -> Result<T> {
+    Ok(db.prepare_cached(sql)?.query_row(params, map)?)
+}
+
 fn execute_cached(db: &Connection, sql: &str, params: impl Params) -> Result<usize> {
     Ok(db.prepare_cached(sql)?.execute(params)?)
 }

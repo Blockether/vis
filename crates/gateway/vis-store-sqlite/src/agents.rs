@@ -134,7 +134,8 @@ fn checkpoint(cells: &mut Cells<'_>) -> rusqlite::Result<Option<String>> {
 }
 
 fn compact_checkpoint(db: &Connection, id: i64, project: fn(&str) -> Option<String>) -> Result<()> {
-    let legacy = db.query_row(
+    let legacy = crate::value(
+        db,
         "SELECT checkpoint FROM session_agent WHERE rowid=?1",
         [id],
         |r| r.get::<_, String>(0),
@@ -144,7 +145,8 @@ fn compact_checkpoint(db: &Connection, id: i64, project: fn(&str) -> Option<Stri
         return Ok(());
     };
     let packed = encode_checkpoint(&projected)?;
-    db.execute(
+    crate::execute_cached(
+        db,
         "UPDATE session_agent SET checkpoint=?2 WHERE rowid=?1",
         params![id, packed],
     )?;
@@ -322,12 +324,13 @@ pub(crate) fn refresh_teams(db: &Connection, leader: &str) -> Result<()> {
                 (old.worked_ms, old.busy_started_at) != (worked_ms, busy_started_at)
             })
         {
-            db.execute("INSERT INTO session_team(leader_id,turn_id,worked_ms,busy_started_at) VALUES(?1,?2,?3,?4)
+            crate::execute_cached(db, "INSERT INTO session_team(leader_id,turn_id,worked_ms,busy_started_at) VALUES(?1,?2,?3,?4)
                 ON CONFLICT(leader_id,turn_id) DO UPDATE SET worked_ms=excluded.worked_ms,busy_started_at=excluded.busy_started_at",params![leader,team,worked_ms,busy_started_at])?;
         }
     }
     for team in stale.keys() {
-        db.execute(
+        crate::execute_cached(
+            db,
             "DELETE FROM session_team WHERE leader_id=?1 AND turn_id=?2",
             params![leader, team],
         )?;
@@ -434,7 +437,7 @@ impl AgentStore for SqliteStore {
             }
             let end=patch.finished_at.or_else(||patch.status.and_then(AgentRunStatus::of).map(|_|now()));
             let accrual=if let (Some(end),None,Some(start))=(end,before.finished_at,before.started_at) {end.saturating_sub(start)} else {0};
-            db.execute("UPDATE session_agent SET status=coalesce(?2,status),finished_at=?3,result=coalesce(?4,result),outcome=coalesce(?5,outcome),worked_ms=?6
+            crate::execute_cached(db, "UPDATE session_agent SET status=coalesce(?2,status),finished_at=?3,result=coalesce(?4,result),outcome=coalesce(?5,outcome),worked_ms=?6
                 WHERE session_id=?1",params![sid,patch.status.map(AgentStatus::wire),before.finished_at.or(end),
                     patch.result,patch.outcome.map(AgentOutcome::wire),before.worked_ms.saturating_add(accrual)])?;
             if patch.status.is_some()||patch.finished_at.is_some(){refresh_teams(db,&before.leader_id)?;}
@@ -448,7 +451,7 @@ impl AgentStore for SqliteStore {
             let Some((leader, start, status))=before else{return Ok(AgentClaim::Missing)};
             if status==AgentStatus::Cancelled {return Ok(AgentClaim::Cancelled)}
             let ended=AgentRunStatus::of(status).is_some();
-            db.execute("UPDATE session_agent SET iterations_used=iterations_used+1,status=?4,claimed_at=?2,
+            crate::execute_cached(db, "UPDATE session_agent SET iterations_used=iterations_used+1,status=?4,claimed_at=?2,
                runs=CASE WHEN ?3 THEN json_insert(coalesce(runs,'[]'),'$[#]',json_object('start',coalesce(started_at,finished_at,resumed_at,created_at),'end',coalesce(finished_at,started_at,resumed_at,created_at),'status',status,'outcome',outcome)) ELSE runs END,
                started_at=CASE WHEN ?3 THEN ?2 ELSE coalesce(started_at,?2) END,
                finished_at=CASE WHEN ?3 THEN NULL ELSE finished_at END
@@ -472,7 +475,7 @@ impl AgentStore for SqliteStore {
             }
             if let Some(id)=after(now) && !ids.contains(&id) {ids.push(id);}
             let ids=if ids==[a.team_id.clone()] {None} else {Some(serde_json::to_string(&ids)?)};
-            db.execute("UPDATE session_agent SET runs=CASE WHEN ?5 THEN json_insert(coalesce(runs,'[]'),'$[#]',json_object('start',coalesce(started_at,finished_at,resumed_at,created_at),'end',coalesce(finished_at,started_at,resumed_at,created_at),'status',status,'outcome',outcome)) ELSE runs END, status=?6,resumed_turns=?2,resumed_at=?3,started_at=NULL,claimed_at=NULL,result=NULL,outcome=NULL,finished_at=NULL,turn_ids=?4 WHERE session_id=?1",params![sid,turns,now,ids,AgentRunStatus::of(a.status).is_some(),AgentStatus::Queued.wire()])?;
+            crate::execute_cached(db, "UPDATE session_agent SET runs=CASE WHEN ?5 THEN json_insert(coalesce(runs,'[]'),'$[#]',json_object('start',coalesce(started_at,finished_at,resumed_at,created_at),'end',coalesce(finished_at,started_at,resumed_at,created_at),'status',status,'outcome',outcome)) ELSE runs END, status=?6,resumed_turns=?2,resumed_at=?3,started_at=NULL,claimed_at=NULL,result=NULL,outcome=NULL,finished_at=NULL,turn_ids=?4 WHERE session_id=?1",params![sid,turns,now,ids,AgentRunStatus::of(a.status).is_some(),AgentStatus::Queued.wire()])?;
             refresh_teams(db,&a.leader_id)?;
             agent_info(db,sid)
         })
@@ -494,12 +497,14 @@ impl AgentStore for SqliteStore {
                 return Ok(previous);
             }
             let root_id = new_id(db)?;
-            db.execute(sql::AGENT_ROOT, params![parent, root_id, at])?;
-            db.execute(
+            crate::execute_cached(db, sql::AGENT_ROOT, params![parent, root_id, at])?;
+            crate::execute_cached(
+                db,
                 sql::AGENT_SOUL,
                 params![parent, id, at, input.turn, input.provider, input.model],
             )?;
-            db.execute(
+            crate::execute_cached(
+                db,
                 sql::CREATE_STATE,
                 params![
                     input.state_id,
@@ -511,7 +516,8 @@ impl AgentStore for SqliteStore {
                     at
                 ],
             )?;
-            db.execute(
+            crate::execute_cached(
+                db,
                 sql::AGENT_ADD,
                 params![
                     id,
