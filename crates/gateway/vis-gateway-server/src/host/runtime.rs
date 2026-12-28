@@ -2573,7 +2573,7 @@ impl LazyWorker {
         let session_launcher = session_launcher.with_session_channel(guest_end);
         let descriptor = package.descriptor().clone();
         let launcher = vis_tools::native::track_workers(
-            Arc::new(session_launcher),
+            session_peer::live::fenced_launcher(Arc::new(session_launcher), &self.facts),
             &self.facts.session.id,
             &format!("{} runtime", descriptor.display_name),
         );

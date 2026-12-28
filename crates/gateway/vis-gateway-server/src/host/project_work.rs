@@ -74,7 +74,16 @@ impl Drop for DirectBlock {
 }
 
 /// Held from before cancellation through the write on the store thread.
-pub(crate) struct Fence(pub(crate) Vec<String>);
+pub(crate) struct Fence(pub(crate) Vec<String>, Option<String>);
+
+// A project may have no sessions. Its file grants still need their own generation.
+static PROJECTS: Lock<BTreeMap<String, u64>> = Lock::new(BTreeMap::new());
+
+#[cfg(all(unix, feature = "identity-bootstrap"))]
+pub(crate) fn file_epoch(project: &str) -> Option<u64> {
+    let epoch = PROJECTS.lock().get(project).copied().unwrap_or_default();
+    epoch.is_multiple_of(2).then_some(epoch)
+}
 
 impl Fence {
     pub(crate) async fn drain_direct_blocks(&self) -> Result<(), tokio::time::error::Elapsed> {
@@ -96,7 +105,12 @@ impl Fence {
         self.0.iter().any(|id| blocks.contains_key(id))
     }
 
+    #[cfg(test)]
     pub(crate) fn close(ids: Vec<String>) -> Option<Self> {
+        Self::close_project(ids, None)
+    }
+
+    pub(crate) fn close_project(ids: Vec<String>, project: Option<String>) -> Option<Self> {
         let _alone = HAND_OVER.write().unwrap_or_else(PoisonError::into_inner);
         let mut rows = GENERATIONS.lock();
         if ids
@@ -105,19 +119,32 @@ impl Fence {
         {
             return None;
         }
+        if let Some(id) = &project {
+            let mut projects = PROJECTS.lock();
+            let epoch = projects.entry(id.clone()).or_default();
+            if !epoch.is_multiple_of(2) {
+                return None;
+            }
+            *epoch = epoch.saturating_add(1);
+        }
         for id in &ids {
             let epoch = rows.entry(id.clone()).or_default();
             *epoch = epoch.saturating_add(1);
         }
         drop(rows);
         CHANGED.notify_waiters();
-        Some(Self(ids))
+        Some(Self(ids, project))
     }
 }
 
 impl Drop for Fence {
     fn drop(&mut self) {
         let mut rows = GENERATIONS.lock();
+        if let Some(id) = &self.1
+            && let Some(epoch) = PROJECTS.lock().get_mut(id)
+        {
+            *epoch = epoch.saturating_add(1);
+        }
         for id in &self.0 {
             if let Some(epoch) = rows.get_mut(id) {
                 *epoch = epoch.saturating_add(1);

@@ -37,6 +37,11 @@ pub(crate) struct ProjectStore(NativeStore);
 pub(crate) struct Requests<'a>(&'a mut Worker);
 
 impl ProjectStore {
+    #[cfg(test)]
+    pub(crate) fn native(&self) -> &NativeStore {
+        &self.0
+    }
+
     pub(crate) async fn call<T: Send + 'static>(
         &self,
         work: impl FnOnce(Requests<'_>) -> vis_store::Result<T> + Send + 'static,

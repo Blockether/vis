@@ -1,8 +1,13 @@
 //! Run the direct peer behind the native tool actor, without a guest worker.
 
-use super::super::{LazyWorker, Package, Scope, checkpoint::ledger, session_prompt};
-use crate::host::callbacks::{Bindings, session_peer as callbacks};
+use super::super::{
+    LazyWorker, Package, Scope, check_member_root, checkpoint::ledger, session_prompt,
+};
 use crate::host::runtime::catalog::{Catalog, CatalogCache};
+use crate::host::{
+    callbacks::{Bindings, session_peer as callbacks},
+    project_work,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -16,10 +21,11 @@ use std::{
 };
 use vis_codec::lock::Lock;
 use vis_contract::steps::FaultDetail;
+use vis_gateway_core::store::SessionFacts;
 use vis_guest::{
     CallId,
     native::{
-        CommandPaths, HostCalls, Launcher,
+        CommandPaths, HostCalls, LaunchPurpose, LaunchStdio, Launcher, WorkerProcess,
         session_peer::{
             bulk::Seal,
             supervise::{
@@ -78,6 +84,47 @@ impl CallHandler for Relay {
 }
 
 pub(in super::super) type Started = Arc<Lock<Option<Arc<Peer>>>>;
+
+pub(in super::super) fn fenced_launcher(
+    inner: Arc<dyn Launcher>,
+    facts: &SessionFacts,
+) -> Arc<dyn Launcher> {
+    Arc::new(FencedLauncher {
+        inner,
+        facts: facts.clone(),
+    })
+}
+
+struct FencedLauncher {
+    inner: Arc<dyn Launcher>,
+    facts: SessionFacts,
+}
+
+impl Launcher for FencedLauncher {
+    fn spawn(
+        &self,
+        command: std::process::Command,
+        purpose: LaunchPurpose,
+        stdio: LaunchStdio,
+    ) -> io::Result<Box<dyn WorkerProcess>> {
+        // The supervisor calls this on its spawn thread. Project changes and
+        // member withdrawal take the write lock; the hello exchange is outside it.
+        project_work::hand_over(|| {
+            if !project_work::current(&self.facts) {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "The project of this session changed.",
+                ));
+            }
+            // For a member this only checks the live seat; the earlier project
+            // check handles store reads and the gateway owner's filesystem checks.
+            if self.facts.is_member() {
+                check_member_root(&self.facts)?;
+            }
+            self.inner.spawn(command, purpose, stdio)
+        })
+    }
+}
 
 pub(in super::super) fn factory(
     package: Arc<Package>,

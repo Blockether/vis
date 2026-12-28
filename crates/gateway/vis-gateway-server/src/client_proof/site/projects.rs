@@ -5,7 +5,7 @@
 //! project that is active then. Only `withdraw_unreadable` does not. Each read checks the
 //! project again.
 //!
-//! Archiving a project pauses an open share: reads are closed, and they work again when
+//! Archiving ends file approval and pauses the session share: reads are closed, and they work again when
 //! the project is active again. A gateway start while the project is archived ends the
 //! share. The owner ends it with a withdrawal or removes the person. When the owner shares
 //! a project again, the old share closes just before the new grant. It stays closed if the
@@ -18,6 +18,7 @@ use super::{
     folders::{Folders, check},
 };
 use crate::client_proof::authority::Client;
+use crate::host::project_work::file_epoch;
 use crate::store::project_admin::{Action, Pin, ProjectAdmin, ProjectStore, Requests, Right};
 use std::{
     collections::{HashMap, HashSet},
@@ -54,7 +55,7 @@ pub(crate) enum FileReply {
 #[derive(Clone)]
 struct Share {
     pin: Pin,
-    files: Option<Arc<()>>,
+    files: Option<Arc<u64>>,
 }
 
 type Shares = Arc<Lock<HashMap<(IdentityId, String), Share>>>;
@@ -63,14 +64,17 @@ type Shares = Arc<Lock<HashMap<(IdentityId, String), Share>>>;
 pub(crate) struct FilePermit {
     shares: Shares,
     key: (IdentityId, String),
-    approval: Arc<()>,
+    approval: Arc<u64>,
 }
 
 impl FilePermit {
     pub(crate) fn deliver<T>(&self, value: T) -> Option<T> {
-        let shares = self.shares.lock();
-        let active = shares.get(&self.key)?.files.as_ref()?;
-        Arc::ptr_eq(active, &self.approval).then_some(value)
+        crate::host::hand_over(|| {
+            let shares = self.shares.lock();
+            let active = shares.get(&self.key)?.files.as_ref()?;
+            (Arc::ptr_eq(active, &self.approval) && file_epoch(&self.key.1)? == **active)
+                .then_some(value)
+        })
     }
 }
 
@@ -397,6 +401,7 @@ impl Projects {
     ) -> Result<(), Invalid> {
         let _admin = self.admin.lock().await;
         let key = (human.id(), project);
+        let epoch = file_epoch(&key.1);
         if allow {
             if !self.shares.lock().contains_key(&key) {
                 return Err(Invalid);
@@ -414,17 +419,27 @@ impl Projects {
                 return Err(Invalid);
             }
         }
-        let mut shares = self.shares.lock();
-        let share = shares.get_mut(&key).ok_or(Invalid)?;
-        share.files = allow.then(|| Arc::new(()));
-        Ok(())
+        crate::host::hand_over(|| {
+            let mut shares = self.shares.lock();
+            let share = shares.get_mut(&key).ok_or(Invalid)?;
+            share.files = if allow {
+                let granted = epoch
+                    .filter(|_| epoch == file_epoch(&key.1))
+                    .ok_or(Invalid)?;
+                Some(Arc::new(granted))
+            } else {
+                None
+            };
+            Ok(())
+        })
     }
 
     pub(crate) fn has_files(&self, id: IdentityId, project: &str) -> bool {
         self.shares
             .lock()
             .get(&(id, project.to_owned()))
-            .is_some_and(|share| share.files.is_some())
+            .and_then(|share| share.files.as_deref())
+            .is_some_and(|epoch| Some(*epoch) == file_epoch(project))
     }
 
     /// Every active project, for the owner only.

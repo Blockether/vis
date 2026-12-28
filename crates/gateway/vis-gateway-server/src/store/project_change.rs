@@ -79,7 +79,7 @@ fn close_project(
         return Ok((before, None));
     }
     let ids = affected(w, id, moved_from(row, edit))?;
-    let fence = Fence::close(ids).ok_or_else(conflict)?;
+    let fence = Fence::close_project(ids, Some(row.id.clone())).ok_or_else(conflict)?;
     Ok((before, Some(fence)))
 }
 

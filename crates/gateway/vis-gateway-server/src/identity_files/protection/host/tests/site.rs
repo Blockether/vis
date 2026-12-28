@@ -1781,15 +1781,55 @@ async fn a_member_reads_only_a_shared_project_until_it_is_withdrawn() {
     }
 
     // The result is ready but the HTTP transport has not taken it yet.
-    let download = hyper::Request::post("/v1/identity/projects/files/download")
-        .header("host", "vis.test")
-        .header("content-type", "application/json")
-        .header("authorization", member.as_str())
-        .body(http_body_util::Full::new(hyper::body::Bytes::from(
-            files[3].1.to_string(),
-        )))
-        .unwrap();
-    let delayed = crate::server::identity::prepared_body(download).await;
+    let download = || {
+        hyper::Request::post("/v1/identity/projects/files/download")
+            .header("host", "vis.test")
+            .header("content-type", "application/json")
+            .header("authorization", member.as_str())
+            .body(http_body_util::Full::new(hyper::body::Bytes::from(
+                files[3].1.to_string(),
+            )))
+            .unwrap()
+    };
+    use vis_contract::projects::ProjectPatch as Edit;
+    use vis_gateway_core::store::Store as _;
+    let alternate = disk.join("alternate");
+    std::fs::create_dir(&alternate).unwrap();
+    let archive_edit = |on| Edit {
+        archived: Some(on),
+        ..Default::default()
+    };
+    let move_edit = |path: &std::path::Path| Edit {
+        root: Some(path.to_str().unwrap().into()),
+        ..Default::default()
+    };
+    for (change, restore) in [
+        (archive_edit(true), archive_edit(false)),
+        (move_edit(&alternate), move_edit(&folder)),
+    ] {
+        let delayed = crate::server::identity::prepared_body(download()).await;
+        for edit in [change, restore] {
+            store
+                .native()
+                .project_patch(shared.clone(), edit)
+                .await
+                .unwrap()
+                .unwrap();
+        }
+        assert!(
+            delayed.await.is_empty(),
+            "old response after a project change"
+        );
+        assert!(
+            post(files[3].0, &bob_auth, files[3].1.clone())
+                .await
+                .is_none()
+        );
+        post("projects/allow-files", &auth, to(&bob, &shared))
+            .await
+            .unwrap();
+    }
+    let delayed = crate::server::identity::prepared_body(download()).await;
     post("projects/deny-files", &auth, to(&bob, &shared))
         .await
         .unwrap();

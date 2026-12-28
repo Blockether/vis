@@ -39,6 +39,171 @@ async fn a_legacy_target_is_checked_before_preparing_its_runtime() {
     worker.join().unwrap();
 }
 
+#[cfg(unix)]
+mod session_launch {
+    use super::*;
+    use std::process::Command;
+    use vis_guest::native::{
+        LaunchPurpose, LaunchStdio, Launcher, WorkerProcess,
+        session_peer::{
+            supervise::{Call, CallHandler, CallReply, EvalKey, Launch, Offer, Session},
+            wire::{Codec, Limits},
+        },
+    };
+
+    struct Calls;
+
+    impl CallHandler for Calls {
+        fn invoke(&self, _: Call, _: CallReply) {}
+        fn cancel(&self, _: EvalKey, _: u64) {}
+    }
+
+    #[derive(Default)]
+    struct SpawnProbe(AtomicBool);
+
+    impl Launcher for SpawnProbe {
+        fn spawn(
+            &self,
+            mut command: Command,
+            _: LaunchPurpose,
+            _: LaunchStdio,
+        ) -> io::Result<Box<dyn WorkerProcess>> {
+            let mut child = command.spawn()?;
+            self.0.store(true, Ordering::SeqCst);
+            assert!(child.wait()?.success());
+            Err(io::Error::other("probe completed before hello"))
+        }
+    }
+
+    async fn assert_late_denial(
+        store: &NativeStore,
+        facts: &SessionFacts,
+        scratch: &Path,
+        change: impl FnOnce(),
+    ) {
+        // Both factories have already passed the early check when the change happens.
+        check_open_project(store, facts).await.unwrap();
+        let launch = |with_probe: &Arc<SpawnProbe>, before_spawn: &mut dyn FnMut()| {
+            Session::launch(
+                Launch {
+                    generation: 1,
+                    launcher: session_peer::live::fenced_launcher(with_probe.clone(), facts),
+                    run_dir: scratch,
+                    offer: Offer {
+                        codec: Codec {
+                            id: "launch-probe".into(),
+                            version: 1,
+                        },
+                        features: vec![],
+                        required_features: vec![],
+                        limits: Limits::default(),
+                    },
+                    calls: Arc::new(Calls),
+                    retired: Arc::new(|_| {}),
+                },
+                || {
+                    // On the real launch path, command construction precedes even
+                    // queuing the private thread that calls Launcher::spawn.
+                    before_spawn();
+                    let mut command = Command::new("/bin/sh");
+                    command.args(["-c", "exit 0"]);
+                    Ok(command)
+                },
+            )
+            .expect_err("the spawn probe never proceeds to hello")
+        };
+        let control = Arc::new(SpawnProbe::default());
+        let result = launch(&control, &mut || {});
+        assert!(
+            control.0.load(Ordering::SeqCst),
+            "control did not spawn: {result}"
+        );
+
+        let after_change = Arc::new(SpawnProbe::default());
+        let mut change = Some(change);
+        let result = launch(&after_change, &mut || change.take().unwrap()());
+        assert!(change.is_none());
+        assert!(
+            !after_change.0.load(Ordering::SeqCst),
+            "worker spawned after access changed: {result}"
+        );
+    }
+
+    #[tokio::test]
+    async fn worker_launch_rechecks_project_epoch_before_spawn() {
+        let temp = Scratch(env::temp_dir().join(NativeRandom.uuid().unwrap()));
+        let (store, opened, worker) =
+            NativeStore::start(":memory:".into(), temp.0.clone()).unwrap();
+        opened.await.unwrap().unwrap();
+        let (_, facts) = project_block_facts(&store).await;
+        assert_late_denial(&store, &facts, &temp.0, || {
+            // Reopen the fence so an open/closed-only check cannot pass the test.
+            drop(project_work::Fence::close(vec![facts.session.id.clone()]).unwrap());
+        })
+        .await;
+        drop(store);
+        worker.join().unwrap();
+    }
+
+    #[cfg(feature = "identity-bootstrap")]
+    #[tokio::test]
+    async fn worker_launch_rechecks_member_seat_before_spawn() {
+        use vis_gateway_core::store::NewProject;
+
+        let temp = Scratch(env::temp_dir().join(NativeRandom.uuid().unwrap()));
+        let root = temp.0.join("people/bob/files");
+        fs::create_dir_all(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        member::reserve(root.parent().unwrap().parent().unwrap()).unwrap();
+        let db_path = temp.0.join("launch.mdb");
+        let owner = {
+            let db = vis_store_sqlite::SqliteStore::open(&db_path).unwrap();
+            vis_store_sqlite::ownership::session::provision(&db, "bob").unwrap()
+        };
+        member::bind(&root, &owner).unwrap();
+        let (store, opened, worker) =
+            NativeStore::start(db_path.to_str().unwrap().into(), temp.0.clone()).unwrap();
+        opened.await.unwrap().unwrap();
+        let project = store
+            .project_create(NewProject {
+                name: "Member launch probe".into(),
+                owner_id: Some(owner.clone()),
+                root: Some(root.to_str().unwrap().into()),
+                color: None,
+            })
+            .await
+            .unwrap();
+        let facts = store
+            .session_create(NewSession {
+                owner: Some(owner.clone()),
+                project_id: Some(project.id),
+                ..Default::default()
+            })
+            .await
+            .unwrap()
+            .facts;
+
+        assert_late_denial(&store, &facts, &temp.0, || {
+            // Withdrawal of the folder is independent of whether the person is active.
+            assert_eq!(
+                member::forget_test_binding(&root).as_deref(),
+                Some(owner.as_str())
+            );
+            assert!(crate::turns::has_access(Some(&owner)));
+        })
+        .await;
+
+        member::bind(&root, &owner).unwrap();
+        assert_late_denial(&store, &facts, &temp.0, || {
+            member::end(&owner);
+            assert!(!crate::turns::has_access(Some(&owner)));
+        })
+        .await;
+        drop(store);
+        worker.join().unwrap();
+    }
+}
+
 #[tokio::test]
 async fn a_direct_block_rejects_stale_project_facts_before_selecting_a_worker() {
     use crate::host::project_work::Fence;
