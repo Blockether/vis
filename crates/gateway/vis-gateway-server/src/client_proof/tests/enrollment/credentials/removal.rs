@@ -227,7 +227,8 @@ async fn owner_removal_cuts_off_all_devices_and_outstanding_proofs_across_restar
         &policy,
         &generation,
         &publish,
-    );
+    )
+    .await;
     steering::share(&mut desk, &admin(), &user(), Origin::Direct, &Right::SHARED);
     desk.check(&user(), &alice_id, &Origin::Direct, Right::Read)
         .unwrap();

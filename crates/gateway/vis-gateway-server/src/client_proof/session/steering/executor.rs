@@ -1,0 +1,304 @@
+//! Private, single-call executor. The host chooses the bare provider and model
+//! for this exact scope. No session driver, command parsing, tools or transcript.
+use super::{Approved, Client, Desk, Invalid, Origin, Phase, Run, Send, Stop};
+use std::{future::poll_fn, sync::Arc, task::Poll};
+use vis_engine::{
+    driver::{self, CallRequest, Provider, ProviderFrame},
+    transcript::text_message,
+};
+use vis_gateway_core::Gateway;
+use vis_llm_providers::canonical::{CanonicalRequest, Content, FinishReason, Role, ToolChoice};
+
+pub(crate) struct Model<'a> {
+    pub gateway: &'a Arc<Gateway>,
+    pub guard: &'a vis_injection_guard::Guard,
+    pub provider: &'a dyn Provider,
+    pub name: &'a str,
+}
+
+// Pin first: the credential or the absolute deadline can expire while waiting.
+fn handoff<P, T>(
+    pin: impl FnOnce() -> Result<P, Invalid>,
+    current: &dyn Fn() -> bool,
+    deadline: tokio::time::Instant,
+    work: impl FnOnce() -> T,
+) -> Result<T, Invalid> {
+    let _guard = pin()?;
+    if !current() || tokio::time::Instant::now() >= deadline {
+        return Err(Invalid);
+    }
+    Ok(work())
+}
+
+struct Vault {
+    gateway: Arc<Gateway>,
+    revision: u64,
+}
+impl Vault {
+    fn pin(
+        &self,
+        sid: &str,
+    ) -> Result<vis_codec::lock::Guard<'_, vis_gateway_core::secrets::Secrets>, Invalid> {
+        let secrets = self.gateway.secrets().lock();
+        if !secrets.is_loaded(sid) || secrets.revision() != self.revision {
+            return Err(Invalid);
+        }
+        Ok(secrets)
+    }
+}
+
+/// Held only by the trusted host for review. Not a publishable response.
+pub(crate) struct Completed<'a> {
+    run: Run,
+    request: Send<'a>,
+    text: String,
+    vault: Vault,
+}
+impl Completed<'_> {
+    pub(crate) fn review(&self) -> &str {
+        &self.text
+    }
+    pub(crate) fn run(&self) -> &Run {
+        &self.run
+    }
+    pub(crate) fn release<R: Approved>(
+        &self,
+        desk: &mut Desk<'_, R>,
+        sender: &Client<'_, R>,
+    ) -> Result<(Origin, &str), Invalid> {
+        if self.run.scope != desk.ledger.scope() || self.run.executor != desk.executor {
+            return Err(Invalid);
+        }
+        desk.release_checked(sender, self.request, &self.text, || {
+            self.vault.pin(self.request.session)
+        })
+    }
+}
+
+// The nested provider future/stream drops before this guard. On an uncertain
+// ledger write leave the slot fenced, never retry the model automatically.
+struct Flight<'d, 'a, R: Approved> {
+    desk: &'d mut Desk<'a, R>,
+    run: Option<Run>,
+}
+impl<R: Approved> Drop for Flight<'_, '_, R> {
+    fn drop(&mut self) {
+        if let Some(run) = self.run.take() {
+            let _ = self.desk.stopped(&run, Stop::Canceled);
+        }
+    }
+}
+impl<R: Approved> Desk<'_, R> {
+    pub(crate) async fn execute<'s>(
+        &mut self,
+        client: &Client<'_, R>,
+        request: Send<'s>,
+        model: Model<'_>,
+    ) -> Result<Completed<'s>, Invalid> {
+        if model.name.trim().is_empty() {
+            return Err(Invalid);
+        }
+        let run = self.start(client, request)?;
+        let mut flight = Flight {
+            desk: self,
+            run: Some(run),
+        };
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(120);
+        let result = tokio::time::timeout_at(
+            deadline,
+            flight.desk.infer(client, request, model, deadline),
+        )
+        .await
+        .unwrap_or(Err(Invalid));
+        let run = flight.run.take().ok_or(Invalid)?;
+        match result {
+            Ok((text, vault)) => Ok(Completed {
+                run,
+                request,
+                text,
+                vault,
+            }),
+            Err(_) => {
+                flight.desk.stopped(&run, Stop::Failed)?;
+                Err(Invalid)
+            }
+        }
+    }
+
+    // No locks across await. Check the original interactive sender and exact
+    // receipt again at each synchronous provider boundary, including wakeups.
+    fn step<T>(
+        &mut self,
+        client: &Client<'_, R>,
+        request: Send<'_>,
+        vault: &Vault,
+        deadline: tokio::time::Instant,
+        work: impl FnOnce() -> T,
+    ) -> Result<T, Invalid> {
+        self.pinned(
+            client,
+            || None,
+            |desk, state, person, current| {
+                desk.receipt(state, person, request, Phase::Started)?;
+                handoff(|| vault.pin(request.session), current, deadline, work)
+            },
+        )
+    }
+
+    async fn infer(
+        &mut self,
+        client: &Client<'_, R>,
+        request: Send<'_>,
+        model: Model<'_>,
+        deadline: tokio::time::Instant,
+    ) -> Result<(String, Vault), Invalid> {
+        let sid = request.session;
+        let author = self.live(client, |desk, state, person| {
+            desk.receipt(state, person, request, Phase::Started)?;
+            let row = desk.sessions.members.owner(desk.owner.gateway, person)?;
+            if row.trim().is_empty() {
+                return Err(Invalid);
+            }
+            Ok(vis_store::MessageAuthors::member(sid, &row))
+        })?;
+        let input = crate::store::turns::authors::framed(Some(&author), request.text);
+        let revision = check(model.gateway, sid, request.text).await?;
+        let id = vis_codec::etag::sha256_hex(&request.operation);
+        let call = CallRequest {
+            run: driver::Run {
+                session_id: sid.into(),
+                turn_id: id.clone(),
+                run_id: id,
+            },
+            iteration: 0,
+            attempt: 0,
+            route: None,
+            reasoning_default: serde_json::Value::Null,
+            standing_context: None,
+            extra_body: None,
+            turn_features: None,
+            cache: None,
+            history: None,
+            request: Arc::new(CanonicalRequest {
+                model: model.name.into(),
+                messages: vec![text_message(Role::User, input)],
+                tool_choice: ToolChoice::None,
+                aside: 1,
+                ..Default::default()
+            }),
+        };
+        let inspection = vis_injection_guard::Run::default();
+        if inspection.inspect(model.guard, request.text).await
+            != vis_gateway_core::turns::Inspection::Pass
+        {
+            return Err(Invalid);
+        }
+        let vault = Vault {
+            gateway: model.gateway.clone(),
+            revision,
+        };
+        // Only a bare transport. Never re-enter gateway locks from a poll.
+        let mut pending = self.step(client, request, &vault, deadline, || {
+            model.provider.request(call)
+        })?;
+        let period = std::time::Duration::from_secs(1);
+        let mut tick = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut stream = poll_fn(|cx| {
+            while tick.poll_tick(cx).is_ready() {}
+            self.step(client, request, &vault, deadline, || {
+                pending
+                    .as_mut()
+                    .poll(cx)
+                    .map(|result| result.map_err(|_| Invalid))
+            })
+            .unwrap_or(Poll::Ready(Err(Invalid)))
+        })
+        .await?;
+        for _ in 0..4096 {
+            let frame = poll_fn(|cx| {
+                while tick.poll_tick(cx).is_ready() {}
+                self.step(client, request, &vault, deadline, || {
+                    stream.as_mut().poll_frame(cx)
+                })
+                .unwrap_or(Poll::Ready(None))
+            })
+            .await
+            .ok_or(Invalid)?;
+            match frame {
+                ProviderFrame::Event(_) | ProviderFrame::Cache(_) => tokio::task::yield_now().await,
+                ProviderFrame::Reply(reply)
+                    if reply.finish == Some(FinishReason::Stop)
+                        && reply.generated_images.is_empty() =>
+                {
+                    let mut answer = String::new();
+                    for part in reply.parts {
+                        let Content::Text { text } = part.content else {
+                            return Err(Invalid);
+                        };
+                        if answer.len().saturating_add(text.len()) > 256 * 1024 {
+                            return Err(Invalid);
+                        }
+                        answer.push_str(&text);
+                    }
+                    if answer.trim().is_empty() {
+                        return Err(Invalid);
+                    }
+                    if check(model.gateway, sid, &answer).await? != revision {
+                        return Err(Invalid);
+                    }
+                    self.step(client, request, &vault, deadline, || ())?;
+                    return Ok((answer, vault));
+                }
+                _ => return Err(Invalid),
+            }
+        }
+        Err(Invalid)
+    }
+}
+
+// Never add participant input or model output to the owner's vault.
+async fn check(gateway: &Gateway, sid: &str, text: &str) -> Result<u64, Invalid> {
+    let mut isolated = vis_gateway_core::secrets::Secrets::default();
+    if isolated.mask(sid, text, 0).text != text {
+        return Err(Invalid);
+    }
+    gateway
+        .with_secrets(sid, |secrets| {
+            (secrets.cover_known(sid, text) == text)
+                .then(|| secrets.revision())
+                .ok_or(Invalid)
+        })
+        .await
+        .map_err(|_| Invalid)?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::handoff;
+    use tokio::time::Instant;
+    #[test]
+    fn credential_expires_while_pinning_the_vault() {
+        let valid = std::cell::Cell::new(true);
+        let result = handoff(
+            || {
+                valid.set(false);
+                Ok(())
+            },
+            &|| valid.get(),
+            Instant::now() + std::time::Duration::from_secs(60),
+            || panic!("expired credential reached provider"),
+        );
+        assert!(result.is_err());
+    }
+    #[test]
+    fn a_ready_provider_cannot_run_at_the_deadline() {
+        let result = handoff(
+            || Ok(()),
+            &|| true,
+            Instant::now(),
+            || panic!("expired call reached provider"),
+        );
+        assert!(result.is_err());
+    }
+}

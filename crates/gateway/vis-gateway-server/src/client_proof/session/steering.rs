@@ -1,5 +1,6 @@
 //! One private, host-owned admission ledger per session. Never replay a send on open.
-//! No worker, model, event or transcript access is granted by this module.
+//! No runtime wiring, worker, event or transcript access.
+pub(crate) mod executor;
 pub(crate) mod invitations;
 use super::{Approved, IdentityId, Invalid, Sessions, Target, session};
 use crate::client_proof::authority::Client;
@@ -203,6 +204,21 @@ impl<'a, R: Approved> Desk<'a, R> {
         expired: impl FnOnce() -> Option<&'i vis_store_sqlite::steering::Invitation>,
         commit: impl FnOnce(&Access<'a, R>, &mut State, IdentityId) -> Result<T, Invalid>,
     ) -> Result<T, Invalid> {
+        self.pinned(client, expired, |access, state, person, _| {
+            commit(access, state, person)
+        })
+    }
+    fn pinned<'i, T>(
+        &mut self,
+        client: &Client<'_, R>,
+        expired: impl FnOnce() -> Option<&'i vis_store_sqlite::steering::Invitation>,
+        commit: impl FnOnce(
+            &Access<'a, R>,
+            &mut State,
+            IdentityId,
+            &dyn Fn() -> bool,
+        ) -> Result<T, Invalid>,
+    ) -> Result<T, Invalid> {
         let access = &self.access;
         let sessions = access.sessions;
         let target = client.target;
@@ -241,7 +257,7 @@ impl<'a, R: Approved> Desk<'a, R> {
                             expired,
                             |state| {
                                 state.enter_project(self.executor, boot, self.project_epoch)?;
-                                commit(access, state, target.human).ok()
+                                commit(access, state, target.human, &|| proof.current()).ok()
                             },
                         )
                         .map_err(|_| Invalid)
@@ -507,11 +523,21 @@ impl<'a, R: Approved> Desk<'a, R> {
             state.withdraw(request.operation).ok_or(Invalid)
         })
     }
+    #[cfg(test)]
     pub(crate) fn release<'r>(
         &mut self,
         client: &Client<'_, R>,
         request: Send<'_>,
         reply: &'r str,
+    ) -> Result<(Origin, &'r str), Invalid> {
+        self.release_checked(client, request, reply, || Ok(()))
+    }
+    fn release_checked<'r, T>(
+        &mut self,
+        client: &Client<'_, R>,
+        request: Send<'_>,
+        reply: &'r str,
+        pin: impl FnOnce() -> Result<T, Invalid>,
     ) -> Result<(Origin, &'r str), Invalid> {
         self.live(client, |desk, state, person| {
             let (saved, current) = desk.receipt(state, person, request, Phase::Started)?;
@@ -521,9 +547,11 @@ impl<'a, R: Approved> Desk<'a, R> {
             {
                 return Err(Invalid);
             }
+            let guard = pin()?;
             state
                 .settle(request.operation, Phase::Released)
-                .ok_or(Invalid)
+                .ok_or(Invalid)?;
+            Ok(guard)
         })?;
         Ok((request.origin.clone(), reply))
     }

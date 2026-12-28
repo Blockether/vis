@@ -42,7 +42,8 @@ fn revoke(
     desk.revoke(owner, version, person, scope)
 }
 
-pub(super) fn exercise<'a>(
+mod executor;
+pub(super) async fn exercise<'a>(
     sessions: &'a Sessions<'a, Host>,
     [owner, user, phone]: [Client<'_, Host>; 3],
     [id, other]: [&str; 2],
@@ -834,5 +835,19 @@ pub(super) fn exercise<'a>(
     fresh.stopped(&active_run, Stop::Unpublished).unwrap();
     fresh.start(&phone, new).unwrap();
     fresh.release(&user, new, "ok").unwrap();
+    let row = sessions.members.owner(user.target.gateway, person).unwrap();
+    executor::exercise(
+        &mut fresh,
+        &owner,
+        &user,
+        Send {
+            origin: &space,
+            ..new
+        },
+        generation,
+        publish,
+        &row,
+    )
+    .await;
     fresh
 }
