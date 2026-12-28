@@ -76,7 +76,7 @@ export function buildResponseControls({
 export function buildPickerKnobs({
   responseSettings: {
     verbosityCycle, speedCycle, setVerbosity, setCodexSpeed, flipSwitch,
-    chooseResponseValue,
+    chooseResponseValue, simplifiedThinking,
   },
   modelOptions: { codexSpeedAvailable, verbosityAvailable },
   responseControls: { speedValue, verbosityValue, hasVerbosity },
@@ -94,7 +94,10 @@ export function buildPickerKnobs({
       if ((value === 'fast') !== on) await flipSwitch(codexSpeedAvailable, on, setCodexSpeed);
     },
   } : null;
-  const verbosityKnob: PickerKnob | null = verbosityAvailable && hasVerbosity ? {
+  // With exact levels the low-to-high row is the thinking of the model. A second one, for the
+  // length of the answer, reads as the same thing.
+  const isExact = simplifiedThinking?.enabled === false;
+  const verbosityKnob: PickerKnob | null = verbosityAvailable && hasVerbosity && !isExact ? {
     id: 'verbosity',
     label: verbosityAvailable.label,
     value: verbosityValue,
@@ -103,8 +106,8 @@ export function buildPickerKnobs({
     choose: (value) => chooseResponseValue('verbosity', verbosityAvailable, value, setVerbosity),
   } : null;
   const pickerKnobs = [
-    ...(codexSpeedAvailable ? [speedKnob!] : []),
-    ...(verbosityAvailable && hasVerbosity ? [verbosityKnob!] : []),
+    ...(speedKnob ? [speedKnob] : []),
+    ...(verbosityKnob ? [verbosityKnob] : []),
   ];
 
   return { pickerKnobs };

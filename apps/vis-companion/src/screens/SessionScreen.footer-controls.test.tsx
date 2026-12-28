@@ -187,10 +187,10 @@ describe('composer response controls', () => {
         cachedRouter: () => fleet,
         router: () => Promise.resolve(fleet),
         cachedSetting: (id: string) =>
-          id === 'reasoning_level' ? reasoning : id === 'verbosity' ? verbosity : fast,
+          id === 'reasoning_level' ? reasoning : id === 'verbosity' ? verbosity : id === 'codex_fast_mode' ? fast : null,
         setting: (id: string) =>
           Promise.resolve(
-            id === 'reasoning_level' ? reasoning : id === 'verbosity' ? verbosity : fast,
+            id === 'reasoning_level' ? reasoning : id === 'verbosity' ? verbosity : id === 'codex_fast_mode' ? fast : null,
           ),
         setSetting,
       },
@@ -210,6 +210,36 @@ describe('composer response controls', () => {
     await pick('Verbosity', 'medium');
     expect(setSetting).toHaveBeenCalledWith('verbosity', 'value', 'medium', SESSION_TARGET);
     await waitFor(() => expect(knobValue('Verbosity')).toBe('medium'));
+  });
+
+  // User request: with simplified thinking off, the picker offers the exact thinking levels, and
+  // no second low-to-high row for the length of the answer.
+  it('shows the exact levels without the answer length while simplified thinking is off', async () => {
+    const user = userEvent.setup();
+    const levels = ['low', 'medium', 'high', 'xhigh'];
+    const settings: Record<string, unknown> = {
+      reasoning_level: toggle('reasoning_level', 'Reasoning effort', 'balanced', ['quick', 'balanced', 'deep']),
+      reasoning_effort: toggle('reasoning_effort', 'Thinking level', 'xhigh', levels),
+      verbosity: toggle('verbosity', 'Verbosity', 'low', ['low', 'medium', 'high']),
+      codex_fast_mode: { id: 'codex_fast_mode', label: 'Fast mode', type: 'boolean', enabled: false },
+      simplified_thinking_modes: { id: 'simplified_thinking_modes', label: 'Simplified', type: 'boolean', enabled: false },
+    };
+    const fleet = [{ ...routerProvider('openai-codex'), model_details: [{ ...astra, reasoning_effort_options: levels }] }];
+    renderSessionScreen({
+      client: {
+        cachedDefaultModel: () => ({ provider: 'openai-codex', model: 'gpt-6-astra' }),
+        defaultModel: () => Promise.resolve({ provider: 'openai-codex', model: 'gpt-6-astra' }),
+        cachedRouter: () => fleet,
+        router: () => Promise.resolve(fleet),
+        cachedSetting: (id: string) => settings[id] ?? null,
+        setting: (id: string) => Promise.resolve(settings[id] ?? null),
+      },
+    });
+
+    const dialog = await openPicker(user);
+    await waitFor(() => expect(knobValue('Thinking level')).toBe('xhigh'));
+    expect(within(dialog).getAllByRole('slider').map((slider) => slider.getAttribute('aria-label')))
+      .toEqual(['Thinking level', 'Speed']);
   });
 
   it('picks Codex speed for this session', async () => {

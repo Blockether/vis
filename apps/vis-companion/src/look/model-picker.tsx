@@ -42,7 +42,7 @@ export function ModelPickerScene({ state, ready }: { state: string; ready: () =>
       {anchor && (
         <ProviderRouterDialog client={client} sid={STORY_SESSION.id} onClose={noop} onManageProvider={noop}
           pin={{ provider: 'anthropic', model: 'claude-opus-5-5' }} anchor={anchor}
-          reasoning={reasoning} knobs={RUNGS === levels ? [speed, ...(state === 'strong' ? [verbosity] : [])] : []} />
+          reasoning={reasoning} knobs={RUNGS === levels ? [speed] : state === 'quick' ? [speed, verbosity] : []} />
       )}
     </main>
   );

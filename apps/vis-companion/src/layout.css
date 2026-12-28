@@ -243,6 +243,12 @@
     background: color-mix(in oklab, var(--vis-color-fg) 10%, var(--color-panel));
   }
 
+  /* The lines of the open provider run from its bar to the rule of the column. */
+  &:has(+ [aria-pressed='true'])::before {
+    inset-inline: 0;
+    background: var(--picker-rule);
+  }
+
   &:hover {
     background: var(--color-hover);
   }
@@ -250,6 +256,11 @@
   &[aria-pressed='true'] {
     background: var(--color-panel);
     box-shadow: inset 3px 0 var(--color-accent-edge);
+
+    &::before {
+      inset-inline: 3px 0;
+      background: var(--picker-rule);
+    }
   }
 }
 
@@ -262,8 +273,10 @@
   align-items: center;
   gap: var(--layout-md);
   height: calc(--spacing(9) + 1px);
-  padding-inline: var(--layout-gutter);
+  padding-left: var(--layout-gutter);
   border-top: 1px solid var(--picker-rule);
+  /* A gap before the slider. The slider keeps its place, so its mark stays under the models. */
+  box-shadow: inset calc(-1 * var(--layout-sm)) 0 var(--picker-tint);
   background: color-mix(in oklab, var(--color-accent-edge) 12%, var(--color-panel));
   color: var(--color-accent-ink);
 

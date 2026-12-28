@@ -301,7 +301,7 @@ function AnchoredPicker({ picker, options }: { picker: PickerView; options: Prop
                 <p className="px-(--layout-gutter) py-(--layout-md) text-muted">Loading models…</p>
               ) : words.length > 0 ? (
                 matches.length > 0 ? (
-                  <ul aria-label="Matching models" className="py-(--layout-xs)">
+                  <ul aria-label="Matching models" className="pb-(--layout-xs)">
                     {matches.map(({ provider, model }) => (
                       <li key={`${provider.id}:${model}`}>
                         <PanelRow
@@ -324,7 +324,7 @@ function AnchoredPicker({ picker, options }: { picker: PickerView; options: Prop
               ) : current ? (
                 <>
                   {detail?.isAlarm && <p className="px-(--layout-gutter) pt-(--layout-sm) pb-(--layout-xs) type-caption text-warn">{detail.text}</p>}
-                  <ul aria-label={`${current.label} models`} className="py-(--layout-xs)">
+                  <ul aria-label={`${current.label} models`} className="pb-(--layout-xs)">
                     {current.models.flatMap((model) => [
                       <li key={model}>
                         <PanelRow
