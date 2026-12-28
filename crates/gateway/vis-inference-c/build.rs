@@ -38,6 +38,10 @@ fn base() -> cc::Build {
     } else {
         build.define("TSTT_COHERE", None);
     }
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        // Windows 10, as Rust needs. LLVM-MinGW hides what came after Windows 7.
+        build.define("_WIN32_WINNT", "0x0A00");
+    }
     if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
         // The engine uses GCC atomic builtins; MSVC cl lacks them.
         build.compiler("clang-cl");
