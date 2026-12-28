@@ -242,7 +242,7 @@ impl StepViews {
             run: step.run.clone(),
         };
         Some(Change {
-            event: Payload::BlockUpdated(event),
+            event: Payload::BlockUpdated(event.into()),
             store: is_stored.then(|| open.record.clone()),
         })
     }
@@ -303,7 +303,7 @@ impl StepViews {
             previous: self.closed.last().cloned(),
         };
         Change {
-            event: Payload::StepUpdated(event),
+            event: Payload::StepUpdated(event.into()),
             store: Some(open.record.clone()),
         }
     }

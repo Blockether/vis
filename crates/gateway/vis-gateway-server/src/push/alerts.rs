@@ -67,7 +67,9 @@ enum Subject {
 }
 
 fn subject(payload: &Payload) -> Option<Subject> {
-    if let Payload::ViewOpen(ViewOpened::Input { view, .. }) = payload {
+    if let Payload::ViewOpen(opened) = payload
+        && let ViewOpened::Input { view, .. } = &**opened
+    {
         return Some(Subject::Question(view.clone().into()));
     }
     let (Payload::TurnCompleted(end) | Payload::TurnFailed(end) | Payload::TurnInterrupted(end)) =

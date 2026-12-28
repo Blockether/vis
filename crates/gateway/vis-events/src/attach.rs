@@ -228,15 +228,15 @@ impl LiveTurn {
 
     fn follow(&mut self, payload: &Payload) {
         if let Payload::StepUpdated(event) = payload {
-            self.updated(event.clone());
+            self.updated((**event).clone());
         } else if let Payload::BlockUpdated(event) = payload {
-            self.changed(&Change::from(event));
+            self.changed(&Change::from(&**event));
         } else if let Payload::StepText(event) = payload {
             self.changed(&Change::from(event));
         } else if let Payload::TurnProgress(progress) = payload
             && !is_tick(progress)
         {
-            self.progress = Some(progress.clone());
+            self.progress = Some((**progress).clone());
         }
     }
 

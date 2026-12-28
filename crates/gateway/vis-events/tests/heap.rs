@@ -39,8 +39,8 @@ fn a_piece_of_a_streamed_text_does_not_copy_the_text_before_it() {
     };
     let mut turn = None;
     for payload in [
-        Payload::TurnStarted(TurnStarted::new("t".into())),
-        Payload::StepUpdated(open),
+        Payload::TurnStarted(TurnStarted::new("t".into()).into()),
+        Payload::StepUpdated(open.into()),
     ] {
         LiveTurn::apply(&mut turn, &Event::new("s", 0, 0, payload), limits);
     }

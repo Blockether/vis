@@ -109,7 +109,16 @@ fn turn(item: &Item) -> Option<&'static str> {
 /// The longest line of `rustfmt`.
 const LINE: usize = 100;
 /// The payloads that would make each event much larger. The enum holds them in a box.
-const LARGE: &[&str] = &["SessionAttached"];
+const LARGE: &[&str] = &[
+    "BlockUpdated",
+    "SessionAttached",
+    "SessionDetail",
+    "StepUpdated",
+    "TurnProgress",
+    "TurnStarted",
+    "ViewClosed",
+    "ViewOpened",
+];
 
 fn print(events: &[Event]) -> String {
     let mut out = String::from(

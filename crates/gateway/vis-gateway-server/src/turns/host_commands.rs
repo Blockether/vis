@@ -220,7 +220,7 @@ pub(super) async fn progress(
     cmd: &str,
 ) -> Result<(), RunError> {
     let progress = slashes::progress(&run.turn_id, turn.position, turn.created_at, cmd);
-    host.publish(&run.session_id, Payload::TurnProgress(progress))
+    host.publish(&run.session_id, Payload::TurnProgress(progress.into()))
         .await
 }
 

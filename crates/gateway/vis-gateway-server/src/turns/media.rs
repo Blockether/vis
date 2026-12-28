@@ -21,10 +21,8 @@ const SNIFF_BYTES: u64 = 4100;
 /// against `root`, or else the current folder.
 pub(super) fn path_previews(request: &str, root: Option<&str>) -> Vec<AttachmentPreview> {
     let lower = request.to_ascii_lowercase();
-    if !EXTENSIONS
-        .iter()
-        .any(|ext| lower.contains(&format!(".{ext}")))
-    {
+    let mut endings = lower.split('.').skip(1);
+    if !endings.any(|rest| EXTENSIONS.iter().any(|ext| rest.starts_with(ext))) {
         return Vec::new();
     }
     let mut seen = Vec::new();

@@ -126,7 +126,7 @@ impl Source for AttachSource {
                 }
                 AttachItem::Ready(ready) => Some(Frame::stream(None, Payload::StreamReady(ready))),
                 AttachItem::Detail(detail) => {
-                    Some(Frame::stream(None, Payload::SessionDetail(*detail)))
+                    Some(Frame::stream(None, Payload::SessionDetail(detail)))
                 }
                 AttachItem::Snapshot(capture) => Some(stream.snapshot(&capture, now)),
                 AttachItem::Fleet(frame) => Some(stream.project(frame)),

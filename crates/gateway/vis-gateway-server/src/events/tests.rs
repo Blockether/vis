@@ -1313,6 +1313,8 @@ fn a_piece_of_text_asks_for_little_memory_in_a_host_with_many_sessions() {
     );
 
     let next = piece(2);
+    let future = size_of_val(&native.publish(&sid, next.clone(), true));
+    assert!(future <= 1700, "the usual future is small: {future}");
     let (sent, used) =
         vis_testkit::heap::used(|| runtime.block_on(native.publish(&sid, next, true)));
     sent.unwrap();

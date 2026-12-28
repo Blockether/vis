@@ -120,15 +120,19 @@ impl Outbound {
     ) -> Frame {
         let sid = frame.sid().cloned();
         match frame.payload() {
-            Payload::ViewOpen(ViewOpened::Live { view_id, view }) if view.is_app() => {
-                self.seen_apps.insert((sid, view_id.clone()));
-                if summary && is_long(view) {
-                    frame.summarize();
+            Payload::ViewOpen(opened) => {
+                if let ViewOpened::Live { view_id, view } = &**opened
+                    && view.is_app()
+                {
+                    self.seen_apps.insert((sid, view_id.clone()));
+                    if summary && is_long(view) {
+                        frame.summarize();
+                    }
                 }
             }
             Payload::ViewClose(closed) => {
                 let (ViewClosed::Input { view_id, .. }
-                | ViewClosed::Live(ViewClosedLive { view_id, .. })) = closed;
+                | ViewClosed::Live(ViewClosedLive { view_id, .. })) = &**closed;
                 self.seen_apps.remove(&(sid, view_id.clone()));
                 strip_live_close_picture(&mut frame);
             }
@@ -143,7 +147,7 @@ impl Outbound {
                 let key = (sid, event.turn_id.clone(), event.step_id.clone());
                 let mut sent = self.advance(&key, event.base_revision, event.revision);
                 if let Some(short) = sent.block(event) {
-                    *frame.payload_mut() = Payload::BlockUpdated(short);
+                    *frame.payload_mut() = Payload::BlockUpdated(short.into());
                 }
                 self.hold(key, sent);
             }
@@ -212,9 +216,11 @@ fn stream_rows(activity: &Projection) -> Option<Rows> {
 
 // SSE clients rebuild the live view from its preceding frames.
 pub(crate) fn strip_live_close_picture(frame: &mut Frame) {
-    if let Payload::ViewClose(ViewClosed::Live(closed)) = frame.payload()
+    if let Payload::ViewClose(closed) = frame.payload()
+        && let ViewClosed::Live(closed) = &**closed
         && closed.result.view.is_some()
-        && let Payload::ViewClose(ViewClosed::Live(closed)) = frame.payload_mut()
+        && let Payload::ViewClose(closed) = frame.payload_mut()
+        && let ViewClosed::Live(closed) = &mut **closed
     {
         closed.result.view = None;
     }

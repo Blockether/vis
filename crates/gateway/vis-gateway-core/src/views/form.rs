@@ -118,7 +118,12 @@ impl Form {
             result: InputResult { reason },
         };
         events
-            .publish_view(Some(&self.sid), now, Payload::ViewClose(closed), true)
+            .publish_view(
+                Some(&self.sid),
+                now,
+                Payload::ViewClose(closed.into()),
+                true,
+            )
             .await
     }
 
@@ -244,7 +249,12 @@ impl ViewRegistry {
         };
         let time = || gw.ports().clock.wall_ms();
         let mut shown = events
-            .publish_view(Some(&form.sid), time(), Payload::ViewOpen(opened), true)
+            .publish_view(
+                Some(&form.sid),
+                time(),
+                Payload::ViewOpen(opened.into()),
+                true,
+            )
             .await;
         // The form can close first. A client that got the close before the form keeps it open.
         if shown.is_ok()

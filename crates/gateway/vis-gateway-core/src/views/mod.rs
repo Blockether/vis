@@ -873,7 +873,7 @@ async fn publish_opened(
         if let Some(view) = gw.views().shown_one(gw, view).await {
             let view_id = entry.id().to_owned();
             let opened = ViewOpened::Live { view_id, view };
-            publish(&Desk::of(gw), &entry, Payload::ViewOpen(opened)).await?;
+            publish(&Desk::of(gw), &entry, Payload::ViewOpen(opened.into())).await?;
         }
         match entry.result() {
             None => return Ok(()),
@@ -900,7 +900,7 @@ async fn publish_closed(gw: &Gateway, entry: &Entry, result: LiveResult) -> Resu
     publish(
         &Desk::of(gw),
         entry,
-        Payload::ViewClose(ViewClosed::Live(closed)),
+        Payload::ViewClose(ViewClosed::Live(closed).into()),
     )
     .await
 }

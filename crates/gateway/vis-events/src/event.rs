@@ -249,7 +249,8 @@ impl Serialize for Frame {
             Origin::Stream => (None, None),
         };
         let body = if self.is_summary
-            && let Payload::ViewOpen(ViewOpened::Live { view_id, view }) = &*self.payload
+            && let Payload::ViewOpen(opened) = &*self.payload
+            && let ViewOpened::Live { view_id, view } = &**opened
         {
             Body::Summary {
                 kind: "live",

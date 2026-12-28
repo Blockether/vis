@@ -606,7 +606,7 @@ impl<P: Policy> Driver<'_, P> {
     fn progress(&self, mut progress: TurnProgress) -> BoxFuture<'_, Result<(), RunError>> {
         progress.created_at = Some(self.plan.turn.created_at);
         progress.position = self.plan.turn.position;
-        self.emit(Payload::TurnProgress(progress))
+        self.emit(Payload::TurnProgress(progress.into()))
     }
     /// Keep the step, then send its change.
     fn step(&self, change: Option<Change>) -> BoxFuture<'_, Result<(), RunError>> {
@@ -707,7 +707,7 @@ impl<P: Policy> Driver<'_, P> {
             attachments: (!files.is_empty()).then(|| files.clone()),
             ..TurnStarted::new(turn.turn_id.as_str().into())
         };
-        self.emit(Payload::TurnStarted(start)).await?;
+        self.emit(Payload::TurnStarted(start.into())).await?;
         self.ports
             .journal
             .write(&self.run, Record::Start(Box::new(turn.clone())))

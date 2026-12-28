@@ -433,7 +433,8 @@ impl NativeEvents {
             && let Err(error) = CHILD
                 .scope(
                     (sid.to_owned(), epoch),
-                    vis_gateway_core::agents::child_progress(&gw, sid, progress),
+                    // Only a child needs this part: its box keeps the usual future small.
+                    Box::pin(vis_gateway_core::agents::child_progress(&gw, sid, progress)),
                 )
                 .await
         {

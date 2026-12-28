@@ -2641,7 +2641,8 @@ impl NativeTurns {
         let has_started = matches!(event, Payload::TurnStarted(_));
         if let Some(end) = event.turn_end() {
             let content = end.content.clone().filter(|_| is_open);
-            self.land(run, content).await;
+            // The rare parts have their own boxes, so that each piece of text needs a small one.
+            Box::pin(self.land(run, content)).await;
         }
         // Ask again when the event leaves: the access can end while it waits.
         let keep = |event: &mut Payload| {
@@ -2659,7 +2660,7 @@ impl NativeTurns {
         let sent = events.publish_if(&run.session_id, event, is_kept, keep);
         sent.await.map_err(|e| RunError::Events(format!("{e:?}")))?;
         if has_started {
-            self.observe_start(run).await;
+            Box::pin(self.observe_start(run)).await;
         }
         Ok(())
     }

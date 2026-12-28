@@ -738,13 +738,15 @@ impl Media {
         let is_owned = self.turns.contains_key(turn);
         match payload {
             Payload::SessionDeleted(_) => self.lease.close("session_deleted"),
-            Payload::ViewClose(
-                ViewClosed::Input { view_id, .. }
-                | ViewClosed::Live(ViewClosedLive { view_id, .. }),
-            ) => {
+            Payload::ViewClose(closed) => {
+                let (ViewClosed::Input { view_id, .. }
+                | ViewClosed::Live(ViewClosedLive { view_id, .. })) = &**closed;
                 self.views.remove(view_id);
             }
-            Payload::ViewOpen(ViewOpened::Input { view_id, .. }) => {
+            Payload::ViewOpen(opened) => {
+                let ViewOpened::Input { view_id, .. } = &**opened else {
+                    return Ok(());
+                };
                 // The event names no turn. A session runs one, so that one asks.
                 let Some(owner) = self.lease.state().running_turn_id else {
                     return Ok(());
@@ -1297,7 +1299,7 @@ mod tests {
             sources: BTreeSet::new(),
         };
         media.turns.insert("turn".into(), task);
-        let started = Payload::TurnStarted(TurnStarted::new("turn".into()));
+        let started = Payload::TurnStarted(TurnStarted::new("turn".into()).into());
         let mut view = vis_testkit::load_fixture("view")["input"].clone();
         view["id"] = json!("question");
         let open = json!({"kind":"input","view_id":"question","view":view});

@@ -36,7 +36,7 @@ use vis_contract::{
         CouncilEntry, CouncilPing, CouncilReadiness, CouncilRequest, CouncilWatchTask,
         CouncilWatchTaskKind,
     },
-    event::{BlockUpdated, Payload, StepTextField, StepUpdated, TaskChanged},
+    event::{Payload, StepTextField, TaskChanged},
     foreign,
     ids::{AgentRef, SessionId, TurnId},
     nullable::Nullable,
@@ -871,15 +871,16 @@ pub fn progress(event: &Payload) -> Option<Progress> {
             text: delta.text.clone(),
         });
     }
-    if let Payload::StepUpdated(StepUpdated { step, .. }) = event {
+    if let Payload::StepUpdated(updated) = event {
+        let step = &updated.step;
         let prose = step.assistant_prose.as_deref();
         let prose = prose.filter(|_| step.status != StepStatus::Running)?;
         return hint(prose).map(Progress::Note);
     }
-    let Payload::BlockUpdated(BlockUpdated { block, .. }) = event else {
+    let Payload::BlockUpdated(updated) = event else {
         return None;
     };
-    let line = block.activity.as_ref().and_then(|activity| {
+    let line = updated.block.activity.as_ref().and_then(|activity| {
         let rows = &activity.rows;
         let row = rows
             .iter()

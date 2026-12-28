@@ -44,7 +44,9 @@ impl Fleet {
         } else if let Payload::TurnStarted(start) = payload {
             let turn = start.turn_id.as_str().to_owned();
             self.change(sid, |row| row.turn = Some(turn))
-        } else if let Payload::ViewOpen(ViewOpened::Input { view_id, view }) = payload {
+        } else if let Payload::ViewOpen(opened) = payload
+            && let ViewOpened::Input { view_id, view } = &**opened
+        {
             let asker = view.session_id.as_ref().map_or(sid, |id| id.as_str());
             let question = Question {
                 view: view_id.clone(),
@@ -54,7 +56,9 @@ impl Fleet {
                 row.questions.retain(|open| open.view != question.view);
                 row.questions.push(question);
             })
-        } else if let Payload::ViewClose(ViewClosed::Input { view_id, .. }) = payload {
+        } else if let Payload::ViewClose(closed) = payload
+            && let ViewClosed::Input { view_id, .. } = &**closed
+        {
             self.change(sid, |row| {
                 row.questions.retain(|open| open.view != *view_id)
             })

@@ -38,17 +38,14 @@ impl Payload {
     /// The view that the event opens, changes or closes.
     #[must_use]
     pub fn view_id(&self) -> Option<&str> {
-        if let Self::ViewOpen(
-            ViewOpened::Input { view_id, .. } | ViewOpened::Live { view_id, .. },
-        ) = self
-        {
+        if let Self::ViewOpen(opened) = self {
+            let (ViewOpened::Input { view_id, .. } | ViewOpened::Live { view_id, .. }) = &**opened;
             Some(view_id)
         } else if let Self::ViewPatch(ViewPatched { view_id, .. }) = self {
             Some(view_id)
-        } else if let Self::ViewClose(
-            ViewClosed::Input { view_id, .. } | ViewClosed::Live(ViewClosedLive { view_id, .. }),
-        ) = self
-        {
+        } else if let Self::ViewClose(closed) = self {
+            let (ViewClosed::Input { view_id, .. }
+            | ViewClosed::Live(ViewClosedLive { view_id, .. })) = &**closed;
             Some(view_id)
         } else {
             None

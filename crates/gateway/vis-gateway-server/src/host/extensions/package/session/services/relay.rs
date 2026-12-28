@@ -540,7 +540,7 @@ mod tests {
         let (gw, sid) = (gateway(), SID);
         let events = &gw.services().events;
         let hub = events.hub();
-        let turn = Payload::TurnStarted(TurnStarted::new("turn".into()));
+        let turn = Payload::TurnStarted(TurnStarted::new("turn".into()).into());
         hub.publish(sid, 1, turn, true).unwrap();
 
         let weak = Arc::downgrade(&gw);

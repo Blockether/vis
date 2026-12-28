@@ -3074,7 +3074,9 @@ fn the_tools_of_a_removed_person_are_closed_before_the_agent_stops() {
             let events = &h.gateway.services().events;
             let before = events.cursor(sid);
             let progress = vis_contract::event::TurnProgress::new(turn.into(), "late-work".into());
-            let sent = h.turns.publish_run(&run, Payload::TurnProgress(progress));
+            let sent = h
+                .turns
+                .publish_run(&run, Payload::TurnProgress(progress.into()));
             sent.await.unwrap();
             events.cursor(sid) > before
         };
@@ -3140,7 +3142,7 @@ fn an_event_that_waits_says_nothing_after_the_person_is_removed() {
             {
                 // This handle holds the store, so it must be gone before `h.stop()`.
                 let turns = h.turns.clone();
-                let sent = turns.publish_run(&run, Payload::TurnProgress(progress));
+                let sent = turns.publish_run(&run, Payload::TurnProgress(progress.into()));
                 tokio::pin!(sent);
                 let mut cx = Context::from_waker(std::task::Waker::noop());
                 assert!(sent.as_mut().poll(&mut cx).is_pending());
@@ -3357,7 +3359,7 @@ fn a_restart_resumes_no_work_of_a_person_without_access() {
             script.hold("First.");
             let h = Harness::start(&home, factories(&script), "{}").await;
             let db = home.db();
-            let (bob, sid) = member_session(&db, folder.to_str().unwrap());
+            let (_, sid) = member_session(&db, folder.to_str().unwrap());
             drop(db);
             h.submit(&sid, json!({"request":"work"})).await;
             h.until(async || script.calls.lock().len() == 1).await;
