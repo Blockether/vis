@@ -2,6 +2,7 @@
 mod absent;
 
 use super::*;
+use serde::Serialize;
 use std::collections::BTreeSet;
 use std::sync::{
     Arc, Mutex as SharedMutex, PoisonError, Weak,
@@ -12,6 +13,18 @@ use vis_codec::lock::Lock;
 use vis_gateway_core::extensions::{
     AuthPrint, ProviderBindings, ProviderCallback, ProviderDeclaration,
 };
+
+/// The provider that `enrich_models_fn` completes.
+#[derive(Serialize)]
+struct EnrichRow<'a> {
+    id: &'a str,
+    models: Vec<NamedModel<'a>>,
+}
+
+#[derive(Serialize)]
+struct NamedModel<'a> {
+    name: &'a str,
+}
 
 const MAX_SCOPES: usize = 16;
 /// How often one request loads a scope that a release ends during the load.
@@ -409,11 +422,9 @@ impl ProviderBindings for Lease {
                 let declared = self.provider(id).map(ProviderDeclaration::read);
                 let declared = declared.unwrap_or_default();
                 let names = declared.preset.default_models.iter();
-                let models: Vec<_> = names.map(|name| json!({"name":name})).collect();
-                vec![
-                    json!({"id":id,"models":models}),
-                    Value::Object(Object::new()),
-                ]
+                let models = names.map(|name| NamedModel { name }).collect();
+                let row = EnrichRow { id, models };
+                vec![json!(row), Value::Object(Object::new())]
             } else {
                 Vec::new()
             };

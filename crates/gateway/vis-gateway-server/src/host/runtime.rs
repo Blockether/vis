@@ -3001,7 +3001,7 @@ fn session_temp(policy: &Policy, scratch: &Path) -> Option<Root> {
     })
 }
 
-fn add_worker_roots(rows: &mut Vec<Root>, temp: Vec<(PathBuf, RootMode)>, caches: Vec<Value>) {
+fn add_worker_roots(rows: &mut Vec<Root>, temp: Vec<(PathBuf, RootMode)>, caches: Vec<PathBuf>) {
     for (path, mode) in temp {
         if !rows.iter().any(|row| row.path == path) {
             rows.push(Root {
@@ -3015,15 +3015,15 @@ fn add_worker_roots(rows: &mut Vec<Root>, temp: Vec<(PathBuf, RootMode)>, caches
     }
     // Cache inventory is descriptive. Never turn it into a file-tool grant.
     for cache in caches {
-        let Some(path) = cache.get("path").and_then(Value::as_str) else {
+        let Some(path) = cache.to_str() else {
             continue;
         };
-        if !rows.iter().any(|row| row.path == Path::new(path)) {
+        if !rows.iter().any(|row| row.path == cache) {
             let hash = vis_codec::etag::sha256_hex(path.as_bytes());
             rows.push(Root {
                 name: format!("cache_{hash:.16}"),
                 source: RootSource::BuiltIn,
-                path: path.into(),
+                path: cache,
                 mode: None,
                 description: None,
             });

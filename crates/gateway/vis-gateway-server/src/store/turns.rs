@@ -86,6 +86,14 @@ struct SentIndex<'a> {
     idempotency_key: &'a str,
 }
 
+/// The index of a receipt whose turn runs in this process.
+#[derive(Serialize)]
+struct OwnedIndex {
+    #[serde(flatten)]
+    index: Option<Value>,
+    owner_pid: u32,
+}
+
 /// The payload of a queued turn. A turn alone does not store its input.
 #[derive(Serialize)]
 struct QueuedTurn<'a> {
@@ -110,10 +118,10 @@ pub(crate) struct ExtensionCaller {
 
 /// Name this process as the owner of the turn in a receipt.
 fn own(row: &mut db::NewAggregate) {
-    let index = row.index_data.get_or_insert_with(|| json!({}));
-    if let Some(index) = index.as_object_mut() {
-        index.insert("owner_pid".into(), std::process::id().into());
-    }
+    row.index_data = Some(json!(OwnedIndex {
+        index: row.index_data.take(),
+        owner_pid: std::process::id(),
+    }));
 }
 
 /// The owner and the run of a launched-turn receipt.
@@ -1465,6 +1473,31 @@ mod tests {
     fn status<'a>(store: &'a NativeStore, tid: &str) -> StoreFuture<'a, db::TurnStatus> {
         let tid = tid.to_owned();
         store.call(move |w| Ok(w.db.turn_states(&tid)?.pop().unwrap().status))
+    }
+
+    #[test]
+    fn a_receipt_index_keeps_its_stored_form() {
+        let pid = std::process::id();
+        let index = |old: Option<Value>| {
+            let mut row = db::NewAggregate {
+                extension_id: RECEIPT_OWNER.into(),
+                aggregate_key: json!("turn"),
+                kind: json!(LAUNCHED),
+                index_data: old,
+                content: None,
+                scope: Default::default(),
+            };
+            own(&mut row);
+            row.index_data.unwrap().to_string()
+        };
+        let sent = json!(SentIndex {
+            idempotency_key: "key"
+        });
+        assert_eq!(index(None), format!(r#"{{"owner_pid":{pid}}}"#));
+        assert_eq!(
+            index(Some(sent)),
+            format!(r#"{{"idempotency_key":"key","owner_pid":{pid}}}"#)
+        );
     }
 
     #[test]

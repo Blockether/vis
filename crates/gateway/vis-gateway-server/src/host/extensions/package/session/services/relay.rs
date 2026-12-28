@@ -1,5 +1,6 @@
 //! Serialize worker View events with ordinary worker calls.
 
+use super::super::views::EventArguments;
 use crate::store::guest_files::Active;
 use serde_json::Value;
 use std::sync::{
@@ -8,6 +9,7 @@ use std::sync::{
 };
 use tokio::sync::RwLock;
 use vis_codec::lock::Lock;
+use vis_contract::open::fields_of;
 use vis_gateway_core::{
     ApiError, Gateway,
     views::{WorkerListener, WorkerViews},
@@ -15,7 +17,7 @@ use vis_gateway_core::{
 use vis_guest::{
     CallId,
     runtime::{
-        CALL_OWNED_INPUT, Call, CallKind, Capabilities, Fault, INPUT_VALIDATORS, Object, Operation,
+        CALL_OWNED_INPUT, Call, CallKind, Capabilities, Fault, INPUT_VALIDATORS, Operation,
         RuntimeFuture, RuntimeWorker, VIEW_EVENTS,
     },
 };
@@ -315,7 +317,7 @@ async fn forward(
                     call: CallId(id),
                     kind: CallKind::Callback,
                     target: "view_event".into(),
-                    arguments: Object::from_iter([("event".into(), event)]),
+                    arguments: fields_of(EventArguments { event }),
                     context: vis_engine::context::SessionContext::extension(&sid),
                 })
                 .await;
@@ -349,6 +351,7 @@ mod tests {
         store::{SessionFacts, Store, StoreFuture},
         testing::{CountedIds, InlineSpawner, ManualClock, race, ready},
     };
+    use vis_guest::runtime::Object;
 
     struct Idle;
     impl RuntimeWorker for Idle {

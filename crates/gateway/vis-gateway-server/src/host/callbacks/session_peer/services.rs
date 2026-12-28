@@ -629,17 +629,27 @@ fn object(value: Value) -> Result<Object, ApiError> {
     Ok(map)
 }
 
+/// Bytes in the JSON of a session frame.
+#[derive(Serialize)]
+struct TaggedBytes {
+    #[serde(rename = "__vis_bytes__")]
+    base64: Value,
+}
+
+/// `view_media_reply` without the attachment that `view_media` adds.
+#[derive(Serialize)]
+struct MediaReply {
+    fields: Value,
+}
+
 fn tagged_bytes(data: Value) -> Value {
-    Value::Object(Object::from_iter([("__vis_bytes__".into(), data)]))
+    json!(TaggedBytes { base64: data })
 }
 
 pub(super) fn media_reply(op: &str, body: &Value) -> Answer {
     let fields = crate::host::extensions::ui_media_fields(op, body)
         .map_err(|message| ApiError::new(400, "invalid-media", message))?;
-    Ok(Value::Object(Object::from_iter([(
-        "fields".into(),
-        fields,
-    )])))
+    Ok(json!(MediaReply { fields }))
 }
 
 pub(super) fn named(args: Object) -> HostArguments {

@@ -41,7 +41,7 @@ use std::{
 use vis_contract::{
     activity::Projection,
     extensions::ExtensionLayer,
-    open::or_default,
+    open::{fields_of, or_default},
     runtime::{ToolParameter, ToolParameterKind},
 };
 #[cfg(unix)]
@@ -114,6 +114,16 @@ struct Worker {
     provider: services::CallProvider,
     activity: Arc<services::activity::Activity>,
     shells: Option<Arc<services::Shells>>,
+}
+
+/// Where a session runs. A callback environment needs all three paths.
+#[derive(Serialize)]
+struct PlaceArguments<'a> {
+    cwd: &'a str,
+    session_root: &'a str,
+    project_root: &'a str,
+    session_id: &'a str,
+    channel: &'a str,
 }
 
 #[derive(Clone)]
@@ -2306,14 +2316,13 @@ impl Extensions {
         else {
             return vec![None; workers.len()];
         };
-        // All three path keys are required by callback_environment.
-        let arguments = Object::from_iter([
-            ("cwd".into(), json!(root)),
-            ("session_root".into(), json!(root)),
-            ("project_root".into(), json!(root)),
-            ("session_id".into(), json!(session)),
-            ("channel".into(), json!(facts.session.channel)),
-        ]);
+        let arguments = fields_of(PlaceArguments {
+            cwd: root,
+            session_root: root,
+            project_root: root,
+            session_id: session,
+            channel: &facts.session.channel,
+        });
         let calls = workers
             .iter()
             .zip(std::iter::repeat_n(arguments, workers.len()))

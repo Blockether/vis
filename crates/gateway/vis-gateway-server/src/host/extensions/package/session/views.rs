@@ -2,13 +2,33 @@
 
 use super::*;
 use crate::server::NativeRandom;
+use serde::Serialize;
 use std::{sync::Weak, time::Duration};
 use tokio::sync::mpsc;
 use vis_codec::lock::Lock;
+use vis_contract::open::fields_of;
 use vis_gateway_core::{
     ports::Random,
     views::{Delivery, ExtensionViewBinding},
 };
+
+/// The arguments of `view_event`.
+#[derive(Serialize)]
+pub(super) struct EventArguments {
+    pub(super) event: Value,
+}
+
+/// The arguments of a hook that a person starts in a View.
+#[derive(Serialize)]
+struct HookArguments<'a> {
+    key: String,
+    view_id: Option<String>,
+    cwd: Option<&'a Path>,
+    session_root: Option<&'a Path>,
+    project_root: Option<&'a Path>,
+    session_id: Option<&'a str>,
+    channel: Option<&'a str>,
+}
 
 #[derive(Debug)]
 pub(super) struct Binding {
@@ -85,7 +105,7 @@ impl ExtensionViewBinding for Binding {
         if let Some(call) = callback(
             target.into(),
             &self.session,
-            Object::from_iter([("event".into(), event)]),
+            fields_of(EventArguments { event }),
         ) {
             let _ = self.events.try_send((call, delivery));
         }
@@ -157,21 +177,15 @@ impl Extensions {
             return false;
         };
         let cwd = root.map(Path::to_owned).or_else(|| env::current_dir().ok());
-        let arguments = Object::from_iter([
-            ("key".into(), json!(call.key)),
-            (
-                "view_id".into(),
-                json!((!call.view_id.is_empty()).then_some(call.view_id)),
-            ),
-            ("cwd".into(), json!(cwd)),
-            (
-                "session_root".into(),
-                json!(root.map(Path::to_owned).or(cwd.clone())),
-            ),
-            ("project_root".into(), json!(cwd)),
-            ("session_id".into(), json!(call.session)),
-            ("channel".into(), json!(channel)),
-        ]);
+        let arguments = fields_of(HookArguments {
+            key: call.key,
+            view_id: Some(call.view_id).filter(|id| !id.is_empty()),
+            cwd: cwd.as_deref(),
+            session_root: cwd.as_deref(),
+            project_root: cwd.as_deref(),
+            session_id: call.session.as_deref(),
+            channel,
+        });
         let Some(request) = callback(
             call.hook,
             call.session.as_deref().unwrap_or_default(),

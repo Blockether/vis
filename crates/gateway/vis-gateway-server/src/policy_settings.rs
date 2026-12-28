@@ -101,9 +101,13 @@ impl SettingHost for NativeSettingHost {
         spec: &'a vis_config::SettingSpec,
         value: Option<Value>,
     ) -> ApiFuture<'a, ()> {
+        #[derive(serde::Serialize)]
+        struct WriteArguments<'a> {
+            root: &'a str,
+            value: Option<Value>,
+        }
         let runtime = self.extensions.lock().upgrade();
         Box::pin(async move {
-            use serde_json::json;
             let unavailable = || {
                 ApiError::new(
                     503,
@@ -115,12 +119,7 @@ impl SettingHost for NativeSettingHost {
                 .root
                 .filter(|_| target.scope == vis_contract::settings::SettingScope::Project)
                 .ok_or_else(unavailable)?;
-            let arguments = [
-                ("root".into(), json!(root)),
-                ("value".into(), value.unwrap_or_default()),
-            ]
-            .into_iter()
-            .collect();
+            let arguments = vis_contract::open::fields_of(WriteArguments { root, value });
             runtime
                 .ok_or_else(unavailable)?
                 .setting_call(target, spec, "write", arguments)
@@ -150,21 +149,26 @@ impl SettingHost for NativeSettingHost {
         old: &'a Value,
         new: &'a Value,
     ) -> ApiFuture<'a, ()> {
+        #[derive(serde::Serialize)]
+        struct ChangeArguments<'a> {
+            id: &'a str,
+            scope: vis_contract::settings::SettingScope,
+            target_id: Option<&'a str>,
+            old: &'a Value,
+            new: &'a Value,
+        }
         let runtime = self.extensions.lock().upgrade();
         Box::pin(async move {
-            use serde_json::json;
             let Some(runtime) = runtime.filter(|_| spec.owner != "vis" && !spec.is_external) else {
                 return Ok(());
             };
-            let arguments = [
-                ("id".into(), json!(spec.id)),
-                ("scope".into(), json!(target.scope)),
-                ("target_id".into(), json!(target.id)),
-                ("old".into(), old.clone()),
-                ("new".into(), new.clone()),
-            ]
-            .into_iter()
-            .collect();
+            let arguments = vis_contract::open::fields_of(ChangeArguments {
+                id: &spec.id,
+                scope: target.scope,
+                target_id: target.id,
+                old,
+                new,
+            });
             runtime
                 .setting_call(target, spec, "on_change", arguments)
                 .await
@@ -403,21 +407,15 @@ pub(crate) fn declared_roots(
 }
 
 /// The built-in cache roots that `policy` grants, for the session access view.
-pub(crate) fn builtin_roots(policy: &Policy, home: &Path) -> Vec<Value> {
+pub(crate) fn builtin_roots(policy: &Policy, home: &Path) -> Vec<PathBuf> {
     let env = |name: &str| env::var_os(name);
     tool_caches::user_caches(home, &env)
         .into_iter()
         .chain(tool_caches::candidates(home, tool_caches::Os::HOST, &env))
         .filter_map(|cache| {
             let path = real_or_missing(&cache.path).ok()?;
-            let mode = if policy.read_write.contains(&path) {
-                "read-write"
-            } else if policy.read_only.contains(&path) {
-                "read-only"
-            } else {
-                return None;
-            };
-            Some(serde_json::json!({"path":path,"mode":mode,"source":"built-in"}))
+            let is_granted = policy.read_write.contains(&path) || policy.read_only.contains(&path);
+            is_granted.then_some(path)
         })
         .collect()
 }
@@ -623,11 +621,7 @@ mod tests {
         let raw = config(json!({"jail":{"enabled":true}}));
         let on = policy(&raw, &work, &home, &state).unwrap();
         assert!(on.read_write.contains(&home.join(".npm")));
-        assert!(
-            builtin_roots(&on, &home).contains(
-                &json!({"path":home.join(".npm"),"mode":"read-write","source":"built-in"})
-            )
-        );
+        assert!(builtin_roots(&on, &home).contains(&home.join(".npm")));
         let raw = config(json!({"jail":{"enabled":true,"filesystem":{"tool_caches":false}}}));
         let off = policy(&raw, &work, &home, &state).unwrap();
         assert!(!off.read_write.contains(&home.join(".npm")));

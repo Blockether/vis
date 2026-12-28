@@ -1,14 +1,27 @@
 //! Register and call installed slash commands in their admitting scope.
 
 use super::*;
+use serde::Serialize;
 use std::future::Future;
-use vis_contract::sessions::SlashCommand;
+use vis_contract::{open::fields_of, sessions::SlashCommand};
 use vis_gateway_core::{ApiError, extensions::CommandCall, store::SessionFacts, turns::slashes};
 
 /// One command call. A hung call must not hold its slash command turn.
 const CALL_MS: u64 = 60_000;
 /// The whole command. It also covers a wait for a running tool and a worker restart.
 const COMMAND_SECONDS: u64 = 90;
+
+/// The arguments of a command handler.
+#[derive(Serialize)]
+struct CommandArguments<'a> {
+    /// The words of `raw` after the name.
+    args: Vec<String>,
+    raw: String,
+    channel: String,
+    session_id: &'a str,
+    session_root: String,
+    project_root: Option<String>,
+}
 
 pub(super) struct Command {
     worker: Arc<Worker>,
@@ -91,14 +104,14 @@ impl Extensions {
                 .ok_or_else(|| {
                     ApiError::new(503, "extension-command", "The session root is unavailable.")
                 })?;
-            let arguments = Object::from_iter([
-                ("args".into(), json!(args)),
-                ("raw".into(), json!(raw)),
-                ("channel".into(), json!(channel)),
-                ("session_id".into(), json!(session)),
-                ("session_root".into(), json!(session_root)),
-                ("project_root".into(), json!(root)),
-            ]);
+            let arguments = fields_of(CommandArguments {
+                args,
+                raw,
+                channel,
+                session_id: &session,
+                session_root,
+                project_root: root,
+            });
             let request = views::callback(target, &session, arguments).ok_or_else(|| {
                 ApiError::new(500, "internal-error", "Cannot generate a callback ID.")
             })?;

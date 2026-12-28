@@ -10,6 +10,12 @@ use vis_gateway_core::{
     services::{HostSettings, SettingTarget},
 };
 
+/// The arguments of the `read` callback of a setting.
+#[derive(Serialize)]
+struct ReadArguments<'a> {
+    root: &'a str,
+}
+
 struct Owner {
     runtime: Arc<Package>,
     snapshot: Snapshot,
@@ -185,7 +191,7 @@ impl Catalog {
                     .iter()
                     .filter(|spec| spec.is_external)
                 {
-                    let args = Object::from_iter([("root".into(), json!(root))]);
+                    let args = fields_of(ReadArguments { root });
                     if let Ok(value) = request(&worker, &bound, spec, "read", args).await
                         && !value.is_null()
                         && let Some(value) = spec.coerce(&value)

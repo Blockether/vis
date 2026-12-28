@@ -24,6 +24,17 @@ fn denied() -> io::Error {
     )
 }
 
+/// A declaration of one tool, without the prompt, the settings and the other bindings.
+#[derive(Serialize)]
+struct OneTool<'a> {
+    tools: [ToolId<'a>; 1],
+}
+
+#[derive(Serialize)]
+struct ToolId<'a> {
+    id: &'a str,
+}
+
 /// What a second call with the same input does.
 #[derive(PartialEq, Eq)]
 struct Repeats {
@@ -280,8 +291,11 @@ async fn call_tool(
             package: None,
             environment: None,
             package_dir: ".".into(),
-            // Do not pass the package prompt, settings or other bindings.
-            declaration: Object::from_iter([("tools".into(), json!([{"id": permit.operation}]))]),
+            declaration: fields_of(OneTool {
+                tools: [ToolId {
+                    id: &permit.operation,
+                }],
+            }),
             implementation: snapshot.implementation.clone(),
             prepared: Object::new(),
             origin: None,
