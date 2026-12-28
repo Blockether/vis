@@ -44,6 +44,8 @@ use vis_policy::Access;
 
 const MAX_READ: u64 = 16 * 1024 * 1024;
 /// The most lines that one text preview sends, centered on the named line.
+/// The bytes of a file that a preview reads.
+const PREVIEW_BYTES: u64 = 2 * 1024 * 1024;
 const PREVIEW_LINES: u64 = 10_000;
 const NO_LINK: OFlags = OFlags::NOFOLLOW
     .union(OFlags::CLOEXEC)
@@ -621,9 +623,10 @@ impl FileGrant {
     fn preview(&self, path: &str, line: u64) -> FileResult {
         let path = self.path(path, Access::Read, false)?;
         let (file, stat) = self.read(&path)?;
-        let limit = 2 * 1024 * 1024;
         let mut data = Vec::new();
-        file.take(limit).read_to_end(&mut data).map_err(io_error)?;
+        file.take(PREVIEW_BYTES)
+            .read_to_end(&mut data)
+            .map_err(io_error)?;
         let size = size(&stat);
         if let Some(media_type) = file_image(&data).and_then(FilePreviewImageMediaType::from_wire) {
             let cap = 5 * 1024 * 1024;
@@ -666,7 +669,7 @@ impl FileGrant {
     }
 }
 
-/// The lines around `line`. The caller read `data` from a file of `size` bytes.
+/// The lines around `line`. `data` is the start of a file of `size` bytes.
 fn text_window(path: String, data: &[u8], line: u64, size: u64) -> FilePreview {
     let text = String::from_utf8_lossy(data);
     let text = text.replace("\r\n", "\n").replace('\r', "\n");
@@ -677,7 +680,7 @@ fn text_window(path: String, data: &[u8], line: u64, size: u64) -> FilePreview {
     let lines = rows.by_ref().take(take);
     let lines = lines.map(|row| row.chars().take(2000).collect()).collect();
     // Cut when lines lie before or after the window, or the byte cap stopped the read.
-    let is_truncated = first > 1 || rows.next().is_some() || size > data.len() as u64;
+    let is_truncated = first > 1 || rows.next().is_some() || size > PREVIEW_BYTES;
     FilePreview::Text {
         path,
         line,
