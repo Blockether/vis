@@ -19,7 +19,7 @@ function gateway(changes: Record<string, Reply> = {}) {
   const replies: Record<string, Reply> = {
     session: { role: 'Member' },
     personal: { id: 'mine', total: 1, sessions: [{ id: 's1', title: 'Weekly notes' }] },
-    projects: { projects: [{ id: 'growth', name: 'Growth' }] },
+    projects: { projects: [{ id: 'growth', name: 'Growth', files: true }] },
     'projects/sessions': { sessions: [{ id: 'g1', title: 'Activation plan' }] },
     'projects/history': { messages: [{ turn_id: 't1', question: 'Shared question', answer: 'Shared answer' }] },
     'personal/history': { title: 'Weekly notes', messages: [] },
@@ -78,7 +78,7 @@ it('reads a shared project without any action on it', async () => {
   fireEvent.click(await screen.findByRole('button', { name: 'Activation plan' }));
   await screen.findByText('Shared answer');
   expect(call).toHaveBeenCalledWith('projects/history', { project: 'growth', session: 'g1' });
-  expect(screen.getByText('Read-only')).toBeVisible();
+  expect(screen.getByText('Read-only · Shared by the gateway owner')).toBeVisible();
   expect(screen.queryByRole('region', { name: 'Council' })).toBeNull();
 });
 
@@ -186,11 +186,28 @@ it('finds, reads and saves a file of a shared project', async () => {
   expect(shareArtifact.mock.calls[0]?.[1]).toBe('report.md');
 });
 
+it('keeps sessions but closes an open preview when only file access ends', async () => {
+  let files = true;
+  await findReport(gateway({
+    ...fileReplies,
+    projects: () => ({ projects: [{ id: 'growth', name: 'Growth', files }] }),
+  }));
+  fireEvent.click(await screen.findByRole('button', { name: 'docs/report.md' }));
+  await screen.findByText('Week 1: 42');
+  files = false;
+  press('Refresh');
+  await screen.findByText('Activation plan');
+  expect(screen.queryByText('Week 1: 42')).toBeNull();
+  expect(screen.queryByLabelText('Files in Growth')).toBeNull();
+  expect(screen.queryByLabelText('Find files')).toBeNull();
+  expect(screen.getByText('You no longer have access to these files.')).toBeVisible();
+});
+
 it('drops the file of a withdrawn project on refresh', async () => {
   let shared = true;
   const call = gateway({
     ...fileReplies,
-    projects: () => ({ projects: shared ? [{ id: 'growth', name: 'Growth' }] : [] }),
+    projects: () => ({ projects: shared ? [{ id: 'growth', name: 'Growth', files: true }] : [] }),
   });
   await findReport(call);
   fireEvent.click(await screen.findByRole('button', { name: 'docs/report.md' }));
@@ -211,7 +228,7 @@ it('hides the previous workspace while the new grant check is pending', async ()
   let checking = false;
   await findReport(gateway({
     ...fileReplies,
-    projects: () => checking ? new Promise(() => {}) : { projects: [{ id: 'growth', name: 'Growth' }] },
+    projects: () => checking ? new Promise(() => {}) : { projects: [{ id: 'growth', name: 'Growth', files: true }] },
   }));
   fireEvent.click(await screen.findByRole('button', { name: 'docs/report.md' }));
   await screen.findByText('Week 1: 42');

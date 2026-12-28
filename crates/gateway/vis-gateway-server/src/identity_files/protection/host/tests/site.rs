@@ -2022,7 +2022,7 @@ async fn a_member_reads_only_a_shared_project_until_it_is_withdrawn() {
     let list = post("projects", &bob_auth, json!({})).await.unwrap();
     assert_eq!(
         list,
-        json!({"projects": [{"id": shared, "name": "Analytics"}]})
+        json!({"projects": [{"id": shared, "name": "Analytics", "files": true}]})
     );
     let sessions = post("projects/sessions", &bob_auth, page.clone())
         .await
@@ -2196,6 +2196,10 @@ async fn a_member_reads_only_a_shared_project_until_it_is_withdrawn() {
     post("projects/deny-files", &auth, to(&bob, &shared))
         .await
         .unwrap();
+    assert_eq!(
+        post("projects", &bob_auth, json!({})).await.unwrap(),
+        json!({"projects": [{"id": shared, "name": "Analytics"}]})
+    );
     assert_eq!(
         post("projects/sessions", &bob_auth, page.clone()).await,
         Some(sessions.clone())

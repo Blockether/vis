@@ -495,7 +495,19 @@ impl<I: Installation> Site<I> {
                 empty(body)?;
                 Ok(Reply::Later(Box::pin(async move {
                     if people.is_none() {
-                        return Ok(json!({"projects": rows(projects.shared(caller).await?)}));
+                        let human = caller.target.human;
+                        let shared = projects.shared(caller).await?;
+                        let list: Vec<_> = shared
+                            .into_iter()
+                            .map(|(id, name)| {
+                                if projects.has_files(human, &id) {
+                                    json!({"id": id, "name": name, "files": true})
+                                } else {
+                                    json!({"id": id, "name": name})
+                                }
+                            })
+                            .collect();
+                        return Ok(json!({"projects": list}));
                     }
                     projects.ready(&caller.authority).await?;
                     let list = rows(projects.all().await?);

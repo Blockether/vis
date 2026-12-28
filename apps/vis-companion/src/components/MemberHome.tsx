@@ -17,20 +17,20 @@ import { Textarea } from './ui/textarea';
 
 type Row = Awaited<ReturnType<typeof projectSessions>>[number];
 type Messages = Awaited<ReturnType<typeof projectHistory>>;
-type Group = { id: string; name: string; personal: boolean; sessions: Row[] };
+type Group = { id: string; name: string; personal: boolean; files: boolean; sessions: Row[] };
 type Review = Awaited<ReturnType<ReturnType<typeof memberCouncil>['review']>>;
 
 async function sharedGroups(call: Call): Promise<Group[]> {
   const shared = await projects(call);
-  return Promise.all(shared.projects.map(async ({ id, name }) => (
-    { id, name, personal: false, sessions: await projectSessions(call, id) }
+  return Promise.all(shared.projects.map(async ({ id, name, files }) => (
+    { id, name, files, personal: false, sessions: await projectSessions(call, id) }
   )));
 }
 
 async function load(call: Call, guest: boolean) {
   if (guest) return { groups: await sharedGroups(call), failed: false };
   const [own, shared] = await Promise.all([personal(call), sharedGroups(call).catch(() => null)]);
-  const mine: Group = { id: own.id, name: 'Personal', personal: true, sessions: own.sessions };
+  const mine: Group = { id: own.id, name: 'Personal', personal: true, files: false, sessions: own.sessions };
   return { groups: [mine, ...shared ?? []], failed: shared === null };
 }
 
@@ -200,11 +200,11 @@ export function MemberHome({ call, guest = false }: { call: Call; guest?: boolea
         <Button nativeClick variant="outline" onClick={openOwn}>Open sessions</Button>
         <SharedSpaceChatButton />
       </>}
-      {access !== 'checking' && groups.map(({ id, name, personal: own, sessions }) => (
+      {access !== 'checking' && groups.map(({ id, name, personal: own, files, sessions }) => (
         <section key={id} aria-label={name} ref={own ? personalGroup : undefined} tabIndex={own ? -1 : undefined}>
           <h2 className="type-navigation-title"><bdi>{name}</bdi></h2>
-          {!own && <p>Read-only</p>}
-          {!own && <Button aria-label={`Files in ${name}`} aria-pressed={open?.project === id && !open.session}
+          {!own && <p>Read-only · Shared by the gateway owner</p>}
+          {files && <Button aria-label={`Files in ${name}`} aria-pressed={open?.project === id && !open.session}
             onClick={() => setOpen({ project: id })}>Files</Button>}
           {own && <Button disabled={busy} onClick={() => create(id)}>New session</Button>}
           {!sessions.length && <p>No sessions</p>}
@@ -224,7 +224,7 @@ export function MemberHome({ call, guest = false }: { call: Call; guest?: boolea
       ))}
       {notice && <output>{notice}</output>}
     </nav>
-    {group && !group.personal && open && !open.session
+    {group?.files && open && !open.session
       ? <ProjectFiles key={`${group.id}/${round}`} call={call} project={group.id} />
       : group && session
       ? <Activity mode={access === 'checking' ? 'hidden' : 'visible'}><section aria-label="Session" className="grid min-w-0 content-start gap-(--layout-md)">
@@ -234,9 +234,9 @@ export function MemberHome({ call, guest = false }: { call: Call; guest?: boolea
       </section></Activity>
       : access === 'checking' ? <output>Checking access…</output>
       : access === 'failed' ? null
-      : open && !open.session && !group
+      : open && !open.session && !group?.personal
       ? <div role="status">
-        <p>You no longer have access to this project.</p>
+        <p>{group ? 'You no longer have access to these files.' : 'You no longer have access to this project.'}</p>
         {hasPersonal && <Button variant="link" onClick={returnToPersonal}>Return to Personal</Button>}
       </div>
       : <p>{open ? 'Session unavailable' : groups.length ? 'Choose a session' : 'No shared projects'}</p>}

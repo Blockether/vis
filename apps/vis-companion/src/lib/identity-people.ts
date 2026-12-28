@@ -105,7 +105,7 @@ export async function removePerson(call: Call, human: string): Promise<boolean> 
 export async function projects(call: Call) {
   const reply = record(await call('projects', {}));
   return {
-    projects: list(reply.projects).map(({ id, name }) => ({ id: text(id), name: text(name) })),
+    projects: list(reply.projects).map(({ id, name, files }) => ({ id: text(id), name: text(name), files: files === true })),
     shares: reply.shares === undefined ? []
       : list(reply.shares).map(({ human, project, files }) => ({ human: key(human), project: text(project), files: files === true })),
   };
