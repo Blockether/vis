@@ -98,8 +98,8 @@ export function OpenInMenu({
   return (
     // One control: the chosen app opens the file, the arrow picks another.
     // It takes the ink of its bar, so it reads on the panel and on the yellow title band.
-    // In a bar of icons the pair stands close and in the accent ink, so it reads as one.
-    <div className={compact ? "flex items-center gap-(--layout-xs) text-accent-ink" :
+    // In a bar of icons the pair stands close, so it reads as one.
+    <div className={compact ? "flex items-center gap-(--layout-xs) text-dialog-hint" :
       "flex h-6 shrink-0 items-stretch self-center text-current mouse:h-5"}>
       <Button
         variant={compact ? "ghost" : "plain"}
@@ -107,7 +107,7 @@ export function OpenInMenu({
         title={`Open in ${chosen.label}`}
         aria-label={`Open in ${chosen.label}`}
         disabled={isOpening}
-        className={compact ? "text-accent-ink enabled:hover:text-white after:w-full" :
+        className={compact ? "text-dialog-hint after:w-full" :
           "flex items-center gap-(--layout-compact) px-(--layout-compact) face-app type-badge opacity-75 enabled:hover:opacity-100 transition-[background-color,opacity] duration-150 enabled:hover:bg-current/10 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent-edge disabled:opacity-60 motion-reduce:transition-none"}
         onClick={() => open(chosen)}
       >
@@ -118,7 +118,7 @@ export function OpenInMenu({
         variant={compact ? "outline" : "band"}
         label="Open in"
         align="end"
-        className={compact ? "narrow-glyph text-accent-ink enabled:hover:text-white after:w-full" :
+        className={compact ? "narrow-glyph text-dialog-hint after:w-full" :
           "w-6 text-current enabled:hover:text-accent-ink mouse:w-5"}
         icon={<ChevronIcon open className={compact ? iconSize.action : iconSize.mark} />}
         disabled={isOpening}

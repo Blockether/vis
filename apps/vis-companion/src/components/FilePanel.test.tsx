@@ -233,17 +233,23 @@ describe("FilePanel", () => {
     expect(onSelect).toHaveBeenCalledWith(NOTES);
     // User report: the cross of a tab was too big and touched the name.
     expect(screen.getByRole("button", { name: "Close NOTES.md" })).toHaveClass("[&_svg]:size-(--vis-icon-chip)", "mx-(--layout-compact)");
+    // User report: the open file did not stand out. Its whole tab wears the accent.
+    expect(screen.getByRole("tab", { name: "app.ts" }).parentElement).toHaveClass("bg-accent", "text-accent-foreground");
+    expect(screen.getByRole("tab", { name: "NOTES.md" }).parentElement).not.toHaveClass("bg-accent");
+    // A thin rule stands before each cross.
+    for (const name of ["Close NOTES.md", "Close files"])
+      expect(screen.getByRole("button", { name }).previousElementSibling).toHaveAttribute("data-close-rule");
     fireEvent.click(screen.getByRole("button", { name: "Close NOTES.md" }));
     expect(onCloseFile).toHaveBeenCalledWith(NOTES);
     const bar = screen.getByLabelText("Close files").parentElement!;
     const finder = await within(bar).findByRole("button", { name: "Open in Finder" });
     expect(finder.textContent).toBe("");
     // User report: the chevron stood as far from its folder as another control. The two
-    // are one control: close together and in one colour.
+    // are one control: close together, in the ink of the bar.
     const arrow = within(bar).getByRole("button", { name: "Open in" });
-    expect(arrow.parentElement).toHaveClass("gap-(--layout-xs)", "text-accent-ink");
+    expect(arrow.parentElement).toHaveClass("gap-(--layout-xs)", "text-dialog-hint");
     expect(arrow.parentElement).not.toHaveClass("icon-row");
-    for (const control of [finder, arrow]) expect(control).toHaveClass("text-accent-ink", "after:w-full");
+    for (const control of [finder, arrow]) expect(control).toHaveClass("text-dialog-hint", "after:w-full");
     // A narrow glyph gives back its empty sides, so the gaps of the bar look equal.
     expect(arrow).toHaveClass("narrow-glyph");
     expect(within(bar).getByRole("button", { name: "Close files" })).toHaveClass("narrow-glyph");
@@ -350,7 +356,8 @@ describe("open files", () => {
 
     rerender(view());
     expect(screen.getByText("Inline the answer.")).toBeVisible();
-    expect(screen.getByLabelText("1 comments")).toBeVisible();
+    // User report: a number in the tab said nothing. A tab shows only the name.
+    expect(screen.getByRole("tab", { name: /app\.ts/ }).textContent).toBe("app.ts");
     fireEvent.click(screen.getByRole("button", { name: "Prepare prompt" }));
     expect(onPrompt).toHaveBeenCalledWith(
       expect.stringContaining("/Users/ana/vis/src/app.ts:1-2"),

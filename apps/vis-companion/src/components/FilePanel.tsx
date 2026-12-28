@@ -177,13 +177,6 @@ export function SessionFileView({
   );
 }
 
-function commentCounts(comments: readonly FileComment[]) {
-  const counts = new Map<string, number>();
-  for (const comment of comments)
-    counts.set(comment.path, (counts.get(comment.path) ?? 0) + 1);
-  return counts;
-}
-
 /** The panel of open files: one tab for each file, and the file of the chosen tab. */
 export function FilePanel({
   client,
@@ -294,7 +287,6 @@ export function FilePanel({
     return () => strip.removeEventListener("wheel", wheel);
   }, []);
 
-  const counts = commentCounts(comments);
   const selectByKey = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     const step =
       event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
@@ -334,7 +326,7 @@ export function FilePanel({
                   className={cn(
                     "group flex max-w-44 shrink-0 items-center border-r border-edge",
                     isSelected
-                      ? "bg-code text-white shadow-[inset_0_3px_var(--color-accent)]"
+                      ? "bg-accent text-accent-foreground"
                       : "text-dialog-hint hover:text-white",
                   )}
                 >
@@ -345,27 +337,28 @@ export function FilePanel({
                     aria-selected={isSelected}
                     tabIndex={isSelected ? 0 : -1}
                     title={homeifyPath(file.path)}
-                    className="flex h-full min-w-0 items-center gap-(--layout-xs) pl-(--layout-edge) face-app type-caption focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent-edge"
+                    className="flex h-full min-w-0 items-center gap-(--layout-xs) pl-(--layout-edge) pr-(--layout-compact) face-app type-caption focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent-edge"
                     onClick={() => onSelect(file.path)}
                   >
                     <FileTypeIcon path={file.path} className="size-(--vis-icon-mark)" />
                     <span className="min-w-0 truncate">{name}</span>
-                    {counts.get(file.path) ? (
-                      <span
-                        className="shrink-0 figures-table text-accent-ink"
-                        aria-label={`${counts.get(file.path)} comments`}
-                      >
-                        {counts.get(file.path)}
-                      </span>
-                    ) : null}
                   </Button>
+                  <span
+                    data-close-rule
+                    aria-hidden="true"
+                    className={cn(
+                      "h-3 w-px shrink-0 bg-current/40",
+                      !isSelected && "mouse:opacity-0 mouse:group-hover:opacity-100 mouse:group-focus-within:opacity-100",
+                    )}
+                  />
                   <CloseButton
                     size="sm"
                     aria-label={`Close ${name}`}
                     className={cn(
                       "mx-(--layout-compact) [&_svg]:size-(--vis-icon-chip)",
-                      !isSelected &&
-                        "mouse:opacity-0 mouse:group-hover:opacity-100 mouse:focus-visible:opacity-100",
+                      isSelected
+                        ? "text-current enabled:hover:text-current"
+                        : "mouse:opacity-0 mouse:group-hover:opacity-100 mouse:focus-visible:opacity-100",
                     )}
                     onClick={() => onCloseFile(file.path)}
                   />
@@ -394,6 +387,7 @@ export function FilePanel({
         )}
         <div ref={setPreviewSlot} className="flex shrink-0 items-center empty:hidden" />
         <div ref={setOpenerSlot} className="flex shrink-0 items-center empty:hidden" />
+        {files.length > 1 && <span data-close-rule aria-hidden="true" className="h-3 w-px shrink-0 bg-dialog-hint/40" />}
         {files.length > 1 && (
           <CloseButton
             aria-label="Close files"
