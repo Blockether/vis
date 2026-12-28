@@ -659,10 +659,6 @@ pub(super) const SHAPES: &[Shape] = &[
     },
     Shape {
         module: "provider",
-        ..shape("gateway", "/$defs/provider_models", "ProviderModels")
-    },
-    Shape {
-        module: "provider",
         ..shape("gateway", "/$defs/provider_auth/oneOf/0", "SignInFlow")
     },
     Shape {

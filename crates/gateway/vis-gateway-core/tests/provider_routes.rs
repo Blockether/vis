@@ -54,7 +54,6 @@ impl ProviderRoutes for Host {
                 ProviderOp::Limits => {
                     json!({"report":{"provider_id":"p","status":"unsupported","fetched_at":1,"static":{},"dynamic":{"limits":[]}}})
                 }
-                ProviderOp::Models => json!({"models":["test"],"hidden_count":0}),
                 ProviderOp::ResetCredits => json!({"outcome":"reset"}),
                 ProviderOp::Status => {
                     json!({"status":{"auth_state":"unverified","is_authenticated":false}})

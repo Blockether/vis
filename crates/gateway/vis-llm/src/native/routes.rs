@@ -20,8 +20,8 @@ use vis_contract::{
     foreign,
     nullable::Nullable,
     provider::{
-        AuthState, AuthStatus, CatalogModel, LimitsReport, ProviderAccount, ProviderModels,
-        ReportStatus, ResetOutcome, ResetResult,
+        AuthState, AuthStatus, CatalogModel, LimitsReport, ProviderAccount, ReportStatus,
+        ResetOutcome, ResetResult,
     },
 };
 use vis_gateway_core::{
@@ -68,7 +68,6 @@ pub(crate) struct Routes {
     project_flows: Lock<BTreeMap<String, context::Flow>>,
     mutation: tokio::sync::Mutex<()>,
     usage: Lock<Usage>,
-    catalog_at: Lock<BTreeMap<String, u64>>,
     /// Alibaba console tokens by provider, with the AccessKey ID that minted each.
     console: Lock<BTreeMap<String, (String, ConsoleToken)>>,
     /// STS keys of the Alibaba Cloud sign-in, by Alibaba plan.
@@ -139,7 +138,6 @@ impl Routes {
             project_flows: Lock::default(),
             mutation: tokio::sync::Mutex::new(()),
             usage: Lock::default(),
-            catalog_at: Lock::default(),
             console: Lock::default(),
             sts: Lock::default(),
             console_gate: tokio::sync::Mutex::new(()),
@@ -156,11 +154,7 @@ impl Routes {
         self.driver.configure(self.credentials.fleet());
     }
     fn flush(&self, id: &str) {
-        {
-            let mut catalog_at = self.catalog_at.lock();
-            self.driver.invalidate(id);
-            catalog_at.remove(id);
-        }
+        self.driver.invalidate(id);
         self.forget_usage(id);
         if id == "openrouter" {
             self.load_openrouter();
@@ -261,7 +255,7 @@ impl Routes {
             return degraded;
         };
         if let Ok(rows) = catalog::parse_models(preset.catalog, code, &body) {
-            self.keep_models(&def.id, rows);
+            self.driver.live_models(&def.id, rows);
         }
         match code {
             401 | 403 => AuthStatus::new(AuthState::Rejected, false),
@@ -269,41 +263,14 @@ impl Routes {
             _ => degraded,
         }
     }
-    /// Keep the models that a provider lists now. A flush removes both or none.
-    fn keep_models(&self, id: &str, models: Vec<Model>) {
-        let mut catalog_at = self.catalog_at.lock();
-        self.driver.live_models(id, models);
-        catalog_at.insert(id.into(), self.time.monotonic_ms());
-    }
-    async fn models(&self, def: &Definition, all: bool) -> ProviderModels {
-        let fresh = self.catalog_at.lock().get(&def.id).is_some_and(|at| {
-            self.time.monotonic_ms().saturating_sub(*at) < catalog::LIVE_FRESH_MS
-        });
-        if openrouter::stock(def) {
-            self.openrouter_models().await;
-        } else if !fresh
-            && let Ok(resolved) = self.credentials.resolve(&def.id, None).await
-            && let Some(models) = self.discover(def, &resolved).await
-        {
-            self.keep_models(&def.id, models);
-        }
-        let all_models = self
-            .driver
-            .fleet()
-            .into_iter()
-            .find(|p| p.id == def.id)
-            .map(|p| p.models)
-            .unwrap_or_else(|| def.row(&catalog::Catalog::default(), &[]).models);
-        let preset = def.preset_or_custom();
-        catalog::model_names(preset, &all_models, all)
-    }
     /// Read the list of the provider again now: a new model can be missing from the kept one.
     async fn read_models(&self, def: &Definition) {
         if openrouter::stock(def) {
             self.reread_openrouter().await;
-        } else {
-            self.catalog_at.lock().remove(&def.id);
-            self.models(def, true).await;
+        } else if let Ok(resolved) = self.credentials.resolve(&def.id, None).await
+            && let Some(models) = self.discover(def, &resolved).await
+        {
+            self.driver.live_models(&def.id, models);
         }
     }
     /// A report without limits that says why.
@@ -1008,10 +975,6 @@ impl ProviderRoutes for Routes {
                 ProviderOp::Logout => self.logout(id, &foreign::view(&input)).await,
                 ProviderOp::Limits => {
                     Ok(json!({"report":self.usage(&self.definition(id),30_000).await}))
-                }
-                ProviderOp::Models => {
-                    let show_all = target.show_all == Some(true);
-                    Ok(json!(self.models(&self.definition(id), show_all).await))
                 }
                 ProviderOp::Status => Ok(json!({"status":self.status(&self.definition(id)).await})),
                 ProviderOp::ResetCredits => self.reset(id, foreign::view(&input)).await,

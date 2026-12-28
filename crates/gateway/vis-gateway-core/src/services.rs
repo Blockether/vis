@@ -949,7 +949,6 @@ pub enum ProviderOp {
     AuthCancel,
     Limits,
     Logout,
-    Models,
     ResetCredits,
     Status,
     Catalog,

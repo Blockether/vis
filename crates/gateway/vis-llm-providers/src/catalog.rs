@@ -13,9 +13,7 @@ use std::{
 };
 use vis_contract::{
     foreign::{count, fields, filled, flag, given, object, read, view, word, words},
-    provider::{
-        CatalogModel, LimitsReport, Modalities, Pricing, PricingSource, PricingTier, ProviderModels,
-    },
+    provider::{CatalogModel, LimitsReport, Modalities, Pricing, PricingSource, PricingTier},
 };
 
 pub const LIVE_FRESH_MS: u64 = 60_000;
@@ -367,27 +365,6 @@ pub fn offered(preset: Option<Preset>, model: &Model) -> bool {
     match preset {
         Some(preset) if curated(preset) => model.visible(preset),
         _ => model.chat_capable(),
-    }
-}
-
-/// The visible model names and the count of the other ones.
-pub fn model_names(preset: Preset, models: &[Model], show_all: bool) -> ProviderModels {
-    let mut shown: Vec<_> = models
-        .iter()
-        .filter(|model| show_all || model.visible(preset))
-        .collect();
-    if curated(preset) {
-        shown.sort_by_key(|m| {
-            preset
-                .defaults
-                .iter()
-                .position(|d| *d == m.name)
-                .unwrap_or(usize::MAX)
-        });
-    }
-    ProviderModels {
-        hidden_count: Some(models.len().saturating_sub(shown.len()) as u64),
-        ..ProviderModels::new(shown.iter().map(|model| model.name.clone()).collect())
     }
 }
 

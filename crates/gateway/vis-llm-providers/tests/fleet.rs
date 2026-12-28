@@ -8,7 +8,7 @@ use vis_contract::{
     },
 };
 use vis_llm_providers::{
-    catalog::{CODEX_MODELS, Catalog, Model, model_names, model_request, parse_models},
+    catalog::{CODEX_MODELS, Catalog, Model, model_request, parse_models},
     limits::{empty_report, parse_usage, present_report, rate_windows, reset_credit_detail},
     presets::{ApiStyle, PRESETS, effective_base, picker, preset},
     router::{
@@ -640,7 +640,6 @@ fn anthropic_subscription_offers_only_curated_models() {
         shown["model_details"].as_array().unwrap().len(),
         picks.len()
     );
-    assert_eq!(model_names(plan, &fleet.models, false).models, picks);
     assert_eq!(plan.defaults, picks);
     let api = provider("anthropic", &names);
     assert_eq!(row(&api)["models"], json!(names));
@@ -726,13 +725,7 @@ fn codex_lists_only_its_three_chat_models() {
         .to_string(),
     )
     .unwrap();
-    let listed = model_names(codex, &live, false);
-    assert_eq!(
-        listed.models,
-        ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6-luna"]
-    );
-    assert_eq!(listed.hidden_count, Some(5));
-    assert_eq!(model_names(codex, &live, true).models.len(), 8);
+    assert_eq!(live.len(), 8);
 
     let mut fleet = provider("openai-codex", &[]);
     fleet.models = live;

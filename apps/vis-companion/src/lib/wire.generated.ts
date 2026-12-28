@@ -3166,11 +3166,6 @@ export interface ProviderLimits {
   report: ProviderReport;
 }
 
-export interface ProviderModels {
-  models: string[];
-  hidden_count?: number;
-}
-
 export interface ProviderStatus {
   status: {
     /** `verified`: the provider accepted the sign-in. */

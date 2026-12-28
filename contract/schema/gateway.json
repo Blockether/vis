@@ -20448,24 +20448,6 @@
         "report"
       ]
     },
-    "provider_models": {
-      "type": "object",
-      "properties": {
-        "models": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "hidden_count": {
-          "type": "integer",
-          "minimum": 0
-        }
-      },
-      "required": [
-        "models"
-      ]
-    },
     "provider_status": {
       "type": "object",
       "properties": {

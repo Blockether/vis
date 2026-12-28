@@ -288,12 +288,6 @@ async fn project_binding_only_exposes_public_callback_results() {
         status,
         json!({"status":{"auth_state":"unverified","is_authenticated":true}})
     );
-    let models = bound
-        .provider(ProviderOp::Models, None, None, Value::Null)
-        .await
-        .unwrap();
-    assert_schema("gateway", "provider_models", &models);
-    assert_eq!(models["models"], json!(["test-model"]));
     assert!(
         bound
             .provider(ProviderOp::AuthStart, None, None, Value::Null)

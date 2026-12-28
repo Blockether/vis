@@ -728,24 +728,12 @@ async fn native_routes_validate_with_the_same_fleet_and_credential_state() {
     .await;
     let status = request(ProviderOp::Status, Value::Null, "provider_status").await;
     assert_eq!(status["status"]["auth_state"], "verified");
-    let models = request(
-        ProviderOp::Models,
-        json!({"show_all":true}),
-        "provider_models",
-    )
-    .await;
-    assert!(
-        models["models"]
-            .as_array()
-            .unwrap()
-            .contains(&json!("script-chat"))
-    );
     let catalog = request(ProviderOp::Catalog, Value::Null, "models_catalog").await;
     let listed = catalog["models"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|row| row["provider"] == id)
+        .find(|row| row["provider"] == id && row["name"] == "script-chat")
         .unwrap();
     let limits = request(ProviderOp::Limits, Value::Null, "provider_limits").await;
     assert_eq!(limits["report"]["status"], "unknown-provider");
@@ -1449,30 +1437,10 @@ async fn codex_catalog_and_picker_hide_crossed_out_models() {
         .collect();
     assert_eq!(listed, vec![json!("gpt-6.3-astra"), json!("gpt-6-luna")]);
 
-    let picker = hub
-        .routes
-        .provider(
-            ProviderOp::Models,
-            Some("openai-codex".into()),
-            None,
-            json!({"show_all":false}),
-        )
-        .await
-        .unwrap();
-    assert_schema("gateway", "provider_models", &picker);
-    assert_eq!(picker["models"], json!(["gpt-6.3-astra", "gpt-6-luna"]));
-    assert_eq!(picker["hidden_count"], 2);
-    let all = hub
-        .routes
-        .provider(
-            ProviderOp::Models,
-            Some("openai-codex".into()),
-            None,
-            json!({"show_all":true}),
-        )
-        .await
-        .unwrap();
-    assert_eq!(all["hidden_count"], 0);
+    let picker = hub.routing.snapshot(Probe::None).await.unwrap();
+    let rows = picker["providers"].as_array().unwrap();
+    let codex = rows.iter().find(|row| row["id"] == "openai-codex").unwrap();
+    assert_eq!(codex["models"], json!(["gpt-6.3-astra", "gpt-6-luna"]));
 }
 
 /// The choice of a model is the place to refuse it: later a turn has only an error to give.

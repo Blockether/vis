@@ -526,26 +526,6 @@ impl ProviderAccount {
     }
 }
 
-/// `gateway.json` `/$defs/provider_models`.
-/// Other keys are allowed. This type drops them.
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct ProviderModels {
-    pub models: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub hidden_count: Option<u64>,
-}
-
-impl ProviderModels {
-    /// The required fields. Each other field is absent.
-    #[must_use]
-    pub const fn new(models: Vec<String>) -> Self {
-        Self {
-            models,
-            hidden_count: None,
-        }
-    }
-}
-
 /// `provider.json` `/$defs/report/properties/dynamic`.
 /// Other keys are allowed. This type drops them.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]

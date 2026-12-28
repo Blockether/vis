@@ -3,7 +3,7 @@
 use super::{ApiError, sdk_error};
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
-use vis_contract::foreign::{flag, text, trimmed, values, word};
+use vis_contract::foreign::{text, trimmed, values, word};
 
 #[derive(Default, Deserialize)]
 #[serde(default)]
@@ -11,9 +11,6 @@ pub(super) struct Target {
     /// The account in the path. An empty id names no account of the provider.
     #[serde(deserialize_with = "named")]
     pub(super) account: Option<String>,
-    /// Also the models that the pickers do not show.
-    #[serde(deserialize_with = "flag")]
-    pub(super) show_all: Option<bool>,
 }
 
 fn named<'de, D: Deserializer<'de>>(from: D) -> Result<Option<String>, D::Error> {

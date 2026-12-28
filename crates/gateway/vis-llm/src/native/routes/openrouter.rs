@@ -346,32 +346,17 @@ mod tests {
             ),
             ("key", 401, Value::Null),
         ]))));
-        let host = native_providers_with_http(
+        let (driver, routes) = crate::native::host::native_routes(
             config(),
             NativeOptions::new(home.path().into()),
             script.clone(),
         );
         for _ in 0..2 {
-            let models = host
-                .routes
-                .provider(
-                    ProviderOp::Models,
-                    Some("openrouter".into()),
-                    None,
-                    json!({"show_all":true}),
-                )
-                .await
-                .unwrap();
-            assert_schema("gateway", "provider_models", &models);
-            assert!(
-                models["models"]
-                    .as_array()
-                    .unwrap()
-                    .contains(&json!("vendor/custom"))
-            );
+            routes.openrouter_models().await;
+            let models = &driver.fleet()[0].models;
+            assert!(models.iter().any(|model| model.name == "vendor/custom"));
         }
-        let status = host
-            .routes
+        let status = routes
             .provider(
                 ProviderOp::Status,
                 Some("openrouter".into()),
@@ -574,31 +559,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_flush_removes_the_models_with_their_time() {
-        let home = tempfile::tempdir().unwrap();
-        let (driver, routes) = crate::native::host::native_routes(
-            config(),
-            NativeOptions::new(home.path().into()),
-            Arc::new(Spent),
-        );
-        let live = || vec![Model::from_name("vendor/live")];
-        race(
-            || routes.flush("openrouter"),
-            |()| routes.keep_models("openrouter", live()),
-            |()| routes.flush("openrouter"),
-            |()| {
-                let is_fresh = routes.catalog_at.lock().contains_key("openrouter");
-                let is_listed = driver.with_rows(|rows| {
-                    rows.iter()
-                        .flat_map(|row| &row.models)
-                        .any(|model| model.name == "vendor/live")
-                });
-                assert_eq!(is_fresh, is_listed);
-            },
-        );
-    }
-
     #[tokio::test]
     async fn a_refused_usage_check_serves_the_last_good_report_without_asking_again() {
         let home = tempfile::tempdir().unwrap();
@@ -687,28 +647,15 @@ mod tests {
             Value::Null,
         )]))));
         async {
-            let host = native_providers_with_http(
+            let (driver, routes) = crate::native::host::native_routes(
                 config(),
                 NativeOptions::new(home.path().into()),
                 failed.clone(),
             );
             for _ in 0..3 {
-                let models = host
-                    .routes
-                    .provider(
-                        ProviderOp::Models,
-                        Some("openrouter".into()),
-                        None,
-                        json!({"show_all":true}),
-                    )
-                    .await
-                    .unwrap();
-                assert!(
-                    models["models"]
-                        .as_array()
-                        .unwrap()
-                        .contains(&json!("test/previous"))
-                );
+                routes.openrouter_models().await;
+                let models = &driver.fleet()[0].models;
+                assert!(models.iter().any(|model| model.name == "test/previous"));
                 tokio::task::yield_now().await;
             }
             assert!(failed.0.lock().is_empty());

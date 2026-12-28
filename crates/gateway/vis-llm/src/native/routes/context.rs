@@ -62,7 +62,6 @@ impl Routes {
             }
             ProviderOp::Status
             | ProviderOp::Limits
-            | ProviderOp::Models
             | ProviderOp::Logout
             | ProviderOp::AuthStart => {
                 let Some(context) = context else {
@@ -144,22 +143,6 @@ struct Started {
 struct Declaration {
     #[serde(deserialize_with = "fields")]
     callbacks: Option<Map<String, Value>>,
-    #[serde(deserialize_with = "object")]
-    preset: DeclaredPreset,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct DeclaredPreset {
-    #[serde(deserialize_with = "words")]
-    default_models: Vec<String>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Named {
-    #[serde(deserialize_with = "trimmed")]
-    name: Option<String>,
 }
 
 /// What an installed provider says of its limits.
@@ -364,25 +347,6 @@ impl ProviderRoutes for BoundProvider {
                         None
                     };
                     json!({"status":bound_status(result.as_ref())})
-                }
-                ProviderOp::Models => {
-                    let mut models = declaration.preset.default_models;
-                    if bound(ProviderCallback::EnrichModels)
-                        && let Ok(rows) =
-                            self.bindings.call(id, ProviderCallback::EnrichModels).await
-                    {
-                        let rows = rows.as_array().into_iter().flatten();
-                        let names = rows.filter_map(|row| foreign::view::<Named>(row).name);
-                        for name in names.take(256) {
-                            if !models.contains(&name) {
-                                models.push(name);
-                            }
-                        }
-                    }
-                    json!(ProviderModels {
-                        hidden_count: Some(0),
-                        ..ProviderModels::new(models)
-                    })
                 }
                 ProviderOp::Limits => {
                     let result = if bound(ProviderCallback::Limits) {
