@@ -153,6 +153,25 @@ it('drops the file of a withdrawn project on refresh', async () => {
   await waitFor(() => expect(screen.queryByText('Growth')).toBeNull());
   expect(screen.queryByText('Week 1: 42')).toBeNull();
   expect(screen.queryByText('docs/report.md')).toBeNull();
+  await screen.findByText('You no longer have access to this project.');
+  press('Return to Personal');
+  expect(screen.queryByText('You no longer have access to this project.')).toBeNull();
+  expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Personal' }));
+  expect(call).not.toHaveBeenCalledWith('personal/session', expect.anything());
+});
+
+it('hides the previous workspace while the new grant check is pending', async () => {
+  let checking = false;
+  await findReport(gateway({
+    ...fileReplies,
+    projects: () => checking ? new Promise(() => {}) : { projects: [{ id: 'growth', name: 'Growth' }] },
+  }));
+  fireEvent.click(await screen.findByRole('button', { name: 'docs/report.md' }));
+  await screen.findByText('Week 1: 42');
+  checking = true;
+  press('Refresh');
+  expect(screen.queryByText('Growth')).toBeNull();
+  expect(screen.queryByText('Week 1: 42')).toBeNull();
 });
 
 it('does not ask for file access when the connection fails', async () => {
@@ -303,6 +322,28 @@ it('sends the reviewed copy once and clears the draft', async () => {
     ['council/send', { session: 's1', ticket: 'ticket-1' }],
   ]);
   expect(screen.getByLabelText('File for the owner')).toHaveValue('');
+});
+
+it('keeps verified Personal data but no shared names if refreshing shares fails', async () => {
+  let offline = false;
+  await review(gateway({
+    ...linked,
+    projects: () => offline ? undefined : { projects: [{ id: 'growth', name: 'Growth' }] },
+  }));
+  offline = true;
+  press('Refresh');
+  await screen.findByText('Shared projects unavailable. Refresh to try again.');
+  expect(screen.queryByText('Growth')).toBeNull();
+  expect(screen.getByText('Exact copy')).toBeVisible();
+});
+
+it('preserves an unsent Personal draft when refreshing shared access', async () => {
+  await review(gateway(linked));
+  press('Refresh');
+  await screen.findByRole('button', { name: 'Files in Growth' });
+  expect(screen.getByText('Exact copy')).toBeVisible();
+  press('Cancel');
+  expect(await screen.findByLabelText('File for the owner')).toHaveValue('Account activations: 42');
 });
 
 it('keeps the text after a refused send and needs a new review', async () => {
