@@ -8,6 +8,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{future::poll_fn, sync::Arc};
 use vis_engine::driver::{CallRequest, Provider, ProviderFrame, Run};
+use vis_gateway_core::mcp::Sampled;
 use vis_llm_providers::canonical::{CanonicalRequest, Content, FinishReason, Message, Role, Route};
 
 /// How much of one message the person sees.
@@ -108,7 +109,7 @@ fn shown(text: &str) -> String {
 impl Model {
     /// The result of `sampling/createMessage`, or `None` when the model gives
     /// no answer.
-    pub(super) async fn answer(&self, request: &Request) -> Option<Value> {
+    pub(super) async fn answer(&self, request: &Request) -> Option<Sampled> {
         let mut messages = Vec::new();
         if !request.system.is_empty() {
             messages.push(text_message(Role::System, request.system.clone()));
@@ -150,18 +151,12 @@ impl Model {
                 }
             })
             .collect();
-        let stop = if reply.finish == Some(FinishReason::MaxTokens) {
-            "maxTokens"
-        } else {
-            "endTurn"
-        };
+        let is_cut = reply.finish == Some(FinishReason::MaxTokens);
         let model = reply
             .route
             .or_else(|| self.route.clone())
             .map_or_else(|| "vis".to_owned(), |route| route.model);
-        Some(json!({"role":"assistant",
-            "content":{"type":"text","text":text},
-            "model":model,"stopReason":stop}))
+        Some(Sampled::new(model, text, is_cut))
     }
 }
 
@@ -251,12 +246,12 @@ mod tests {
         };
         let answer = vis_gateway_core::testing::ready(model(&provider).answer(&request)).unwrap();
         assert_eq!(
-            answer,
+            json!(answer),
             json!({"role":"assistant","content":{"type":"text","text":"Hello"},"model":"small","stopReason":"endTurn"})
         );
         let cut = Arc::new(Fake(Lock::default(), Some(FinishReason::MaxTokens)));
         let answer = vis_gateway_core::testing::ready(model(&cut).answer(&request)).unwrap();
-        assert_eq!(answer["stopReason"], "maxTokens");
+        assert_eq!(json!(answer)["stopReason"], "maxTokens");
         let sent = provider.0.lock();
         let messages = &sent[0].request.messages;
         assert_eq!(messages[0].role, Role::System);

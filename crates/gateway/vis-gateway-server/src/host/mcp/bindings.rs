@@ -19,7 +19,7 @@ use std::{
 use vis_codec::future::BoxFuture;
 use vis_contract::runtime::{ToolParameter, ToolParameterKind};
 use vis_gateway_core::{
-    mcp::{self, Registry},
+    mcp::{self, Registry, rpc::Page},
     store::SettingOwner,
 };
 
@@ -346,7 +346,10 @@ async fn listed(
     method: &str,
     key: &str,
 ) -> Vec<Value> {
-    let Ok(mut body) = registry.call(owners, name, method, json!({}), false).await else {
+    let Ok(mut body) = registry
+        .call(owners, name, method, json!(Page::default()), false)
+        .await
+    else {
         return Vec::new();
     };
     match body.get_mut(key).map(Value::take) {

@@ -638,7 +638,10 @@ pub(super) async fn tool_call(
             owners,
             server,
             "tools/call",
-            json!({"name": tool, "arguments": arguments}),
+            json!(Call {
+                name: &tool,
+                arguments,
+            }),
             false,
             Some(&form as &dyn mcp::CallInput),
         )
@@ -682,6 +685,13 @@ struct Named {
     arguments: Option<Map<String, Value>>,
 }
 
+/// The parameters of `tools/call` and `prompts/get`.
+#[derive(Serialize)]
+struct Call<'a, T> {
+    name: &'a str,
+    arguments: T,
+}
+
 /// What the model gets from an MCP tool.
 #[derive(Serialize)]
 struct CallResult<'a> {
@@ -708,6 +718,17 @@ struct ToolReply {
 /// A null that the server sent stays a null.
 fn present<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<Value>, D::Error> {
     Value::deserialize(from).map(Some)
+}
+
+/// What the model gets from an MCP prompt.
+#[derive(Serialize)]
+struct PromptResult<'a> {
+    op: &'static str,
+    server: &'a str,
+    prompt: &'a str,
+    description: Value,
+    messages: Vec<Value>,
+    text: String,
 }
 
 /// The answer of `prompts/get`.
@@ -752,7 +773,10 @@ pub(super) async fn prompt_call(
             owners,
             server,
             "prompts/get",
-            json!({"name": prompt, "arguments": arguments}),
+            json!(Call {
+                name: &prompt,
+                arguments,
+            }),
             false,
         )
         .await?;
@@ -763,13 +787,13 @@ pub(super) async fn prompt_call(
         format!("{role}: {}", content_text(&message.content))
     });
     let text = text.collect::<Vec<_>>().join("\n\n");
-    Ok(json!({
-        "op": "mcp/prompt",
-        "server": server,
-        "prompt": prompt,
-        "description": reply.description,
-        "messages": reply.messages,
-        "text": text,
+    Ok(json!(PromptResult {
+        op: "mcp/prompt",
+        server,
+        prompt: &prompt,
+        description: reply.description,
+        messages: reply.messages,
+        text,
     }))
 }
 

@@ -105,6 +105,14 @@ fn coordinates(point: &[u8]) -> Option<Jwk> {
     })
 }
 
+/// The header of a proof. It has the public key only.
+#[derive(Serialize)]
+struct ProofHeader<'a> {
+    typ: &'static str,
+    alg: &'static str,
+    jwk: &'a Jwk,
+}
+
 /// What a proof says about its request (RFC 9449 section 4.2).
 #[derive(Serialize)]
 struct Claims<'a> {
@@ -192,7 +200,11 @@ impl Key {
         nonce: Option<&str>,
         now_ms: u64,
     ) -> Option<String> {
-        let header = json!({"typ":"dpop+jwt","alg":"ES256","jwk":self.jwk});
+        let header = json!(ProofHeader {
+            typ: "dpop+jwt",
+            alg: "ES256",
+            jwk: &self.jwk,
+        });
         let claims = Claims {
             jti: random_id()?,
             htm: method,
@@ -213,6 +225,23 @@ impl Key {
             .ok()?;
         Some(format!("{input}.{}", base64url(signature.as_ref())))
     }
+}
+
+#[derive(Serialize)]
+struct AssertionHeader {
+    alg: &'static str,
+    typ: &'static str,
+}
+
+/// The claims of a client assertion (RFC 7523 section 3).
+#[derive(Serialize)]
+struct Assertion<'a> {
+    iss: &'a str,
+    sub: &'a str,
+    aud: &'a str,
+    jti: String,
+    iat: u64,
+    exp: u64,
 }
 
 /// Why a client assertion cannot be signed. The text completes "MCP server 'x': ".
@@ -264,9 +293,15 @@ pub(super) fn client_assertion(
         });
     }
     let now = now_ms / 1000;
-    let header = json!({"alg":alg,"typ":"JWT"});
-    let claims = json!({"iss":client,"sub":client,"aud":issuer,"jti":random_id().ok_or(Refusal::Sign)?,
-        "iat":now,"exp":now.saturating_add(300)});
+    let header = json!(AssertionHeader { alg, typ: "JWT" });
+    let claims = json!(Assertion {
+        iss: client,
+        sub: client,
+        aud: issuer,
+        jti: random_id().ok_or(Refusal::Sign)?,
+        iat: now,
+        exp: now.saturating_add(300),
+    });
     let input = format!(
         "{}.{}",
         base64url(header.to_string().as_bytes()),

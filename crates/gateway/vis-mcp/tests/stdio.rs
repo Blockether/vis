@@ -11,7 +11,7 @@ use vis_codec::lock::Lock;
 use vis_contract::config::McpServer;
 use vis_gateway_core::{
     ApiError,
-    mcp::Definition,
+    mcp::{Definition, FormAnswer, Root, Sampled},
     ports::{BoxFuture, Spawner},
     services::ApiFuture,
     testing::{InlineSpawner, ManualClock, block_on, ready},
@@ -508,22 +508,27 @@ impl ChildPipe for RootsPipe {
     }
 }
 
-struct Roots(Vec<Value>);
+struct Roots(Vec<Root>);
 impl vis_gateway_core::mcp::CallInput for Roots {
-    fn form(&self, _: Value) -> ApiFuture<'_, Value> {
-        Box::pin(async { Ok(json!({"action":"cancel"})) })
+    fn form(&self, _: Value) -> ApiFuture<'_, FormAnswer> {
+        Box::pin(async { Ok(FormAnswer::Cancel) })
     }
-    fn sample(&self, params: Value) -> ApiFuture<'_, Value> {
+    fn sample(&self, params: Value) -> ApiFuture<'_, Option<Sampled>> {
         Box::pin(async move {
             assert_eq!(params["messages"][0]["content"]["text"], "Hi");
-            Ok(
-                json!({"role":"assistant","content":{"type":"text","text":"Hello"},"model":"fixture","stopReason":"endTurn"}),
-            )
+            Ok(Some(Sampled::new("fixture".into(), "Hello".into(), false)))
         })
     }
-    fn roots(&self) -> Option<Vec<Value>> {
+    fn roots(&self) -> Option<Vec<Root>> {
         Some(self.0.clone())
     }
+}
+
+fn root(uri: &str, name: &str) -> Vec<Root> {
+    vec![Root {
+        uri: uri.into(),
+        name: name.into(),
+    }]
 }
 
 fn roots_connection(
@@ -549,7 +554,7 @@ fn roots_answer_the_roots_of_the_calling_session() {
         json!({"listChanged":true})
     );
     assert!(peer.capabilities.lock().get("sampling").is_none());
-    let first = vec![json!({"uri":"file:///work/app","name":"app"})];
+    let first = root("file:///work/app", "app");
     let input = Roots(first.clone());
     let call = connection.call_with_input("tools/call", json!({"name":"echo"}), Some(&input));
     assert_eq!(ready(call).unwrap(), json!({"content":[]}));
@@ -561,7 +566,7 @@ fn roots_answer_the_roots_of_the_calling_session() {
     let call = connection.call_with_input("tools/call", json!({"name":"echo"}), Some(&input));
     assert_eq!(ready(call).unwrap(), json!({"content":[]}));
     // Other roots: the server that read the old list gets a short time to read it again.
-    let second = vec![json!({"uri":"file:///other","name":"other"})];
+    let second = root("file:///other", "other");
     let input = Roots(second.clone());
     let mut call = connection.call_with_input("tools/call", json!({"name":"echo"}), Some(&input));
     assert!(
@@ -595,7 +600,7 @@ fn roots_off_offers_no_roots() {
     };
     let connection = roots_connection(&peer, Arc::new(ManualClock::default()), spec);
     assert!(peer.capabilities.lock().get("roots").is_none());
-    let input = Roots(vec![json!({"uri":"file:///work/app","name":"app"})]);
+    let input = Roots(root("file:///work/app", "app"));
     let call = connection.call_with_input("tools/call", json!({"name":"echo"}), Some(&input));
     assert_eq!(ready(call).unwrap(), json!({"content":[]}));
     assert_eq!(

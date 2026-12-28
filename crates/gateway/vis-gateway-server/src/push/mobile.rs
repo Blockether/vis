@@ -1,7 +1,7 @@
 //! Shared native push credential and bounded response helpers.
 use super::web::url64;
 use ring::{digest, rand, signature};
-use serde::de::DeserializeOwned;
+use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::{
     fs,
@@ -45,16 +45,26 @@ pub(super) enum JwtKey<'a> {
     Rs256(&'a signature::RsaKeyPair),
 }
 
+/// Apple wants the key id, and the others the type.
+#[derive(Default, Serialize)]
+pub(super) struct JwtHeader<'a> {
+    pub alg: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kid: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub typ: Option<&'static str>,
+}
+
 pub(super) fn jwt(
     rng: &rand::SystemRandom,
-    header: &str,
-    claims: Value,
+    header: &JwtHeader<'_>,
+    claims: &impl Serialize,
     key: JwtKey<'_>,
 ) -> Option<String> {
     let mut input = format!(
         "{}.{}",
-        url64(header.as_bytes()),
-        url64(claims.to_string().as_bytes())
+        url64(&serde_json::to_vec(header).ok()?),
+        url64(&serde_json::to_vec(claims).ok()?)
     );
     let data = input.as_bytes();
     let encoded = match key {

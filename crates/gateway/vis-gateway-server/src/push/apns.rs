@@ -142,6 +142,12 @@ pub(crate) fn status(home: &Path) -> ApnsStatus {
     }
 }
 
+#[derive(Serialize)]
+struct Claims<'a> {
+    iss: &'a str,
+    iat: u64,
+}
+
 fn provider(config: &Config, cache: &mobile::Token) -> Option<String> {
     let pem = fs::read_to_string(config.path.as_ref()?).ok()?;
     let kid = config.kid.as_deref()?;
@@ -154,8 +160,15 @@ fn provider(config: &Config, cache: &mobile::Token) -> Option<String> {
     let key = EcdsaKeyPair::from_pkcs8(mobile::ES256, &mobile::pem(&pem)?, &rng).ok()?;
     let token = mobile::jwt(
         &rng,
-        &json!({"alg":"ES256","kid":kid}).to_string(),
-        json!({"iss":team,"iat":mobile::now()}),
+        &mobile::JwtHeader {
+            alg: "ES256",
+            kid: Some(kid),
+            typ: None,
+        },
+        &Claims {
+            iss: team,
+            iat: mobile::now(),
+        },
         mobile::JwtKey::Es256(&key),
     )?;
     cache.put(stamp, 2700, &token);

@@ -102,16 +102,63 @@ pub struct Catalog {
 
 /// Input for one MCP call. The connection does not keep this port.
 pub trait CallInput: Send + Sync {
-    fn form(&self, params: Value) -> ApiFuture<'_, Value>;
-    /// The MCP roots of the calling session, each `{"uri","name"}`. `None`
-    /// keeps the roots that the connection has.
-    fn roots(&self) -> Option<Vec<Value>> {
+    fn form(&self, params: Value) -> ApiFuture<'_, FormAnswer>;
+    /// The MCP roots of the calling session. `None` keeps the roots that the
+    /// connection has.
+    fn roots(&self) -> Option<Vec<Root>> {
         None
     }
-    /// The result of `sampling/createMessage`, or `Value::Null` when the
-    /// person refuses the request or no model can answer it.
-    fn sample(&self, _params: Value) -> ApiFuture<'_, Value> {
-        Box::pin(async { Ok(Value::Null) })
+    /// The result of `sampling/createMessage`, or `None` when the person
+    /// refuses the request or no model can answer it.
+    fn sample(&self, _params: Value) -> ApiFuture<'_, Option<Sampled>> {
+        Box::pin(async { Ok(None) })
+    }
+}
+
+/// The result of `elicitation/create`.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(tag = "action", rename_all = "lowercase")]
+pub enum FormAnswer {
+    Accept { content: Map<String, Value> },
+    Decline,
+    Cancel,
+}
+
+/// A directory that a server may use.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Root {
+    pub uri: String,
+    pub name: String,
+}
+
+/// The result of `sampling/createMessage`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Sampled {
+    role: &'static str,
+    content: SampledText,
+    model: String,
+    stop_reason: &'static str,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+struct SampledText {
+    r#type: &'static str,
+    text: String,
+}
+
+impl Sampled {
+    /// The text of `model`. `is_cut` says that the model stopped at its token limit.
+    pub fn new(model: String, text: String, is_cut: bool) -> Self {
+        Self {
+            role: "assistant",
+            content: SampledText {
+                r#type: "text",
+                text,
+            },
+            model,
+            stop_reason: if is_cut { "maxTokens" } else { "endTurn" },
+        }
     }
 }
 

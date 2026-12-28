@@ -276,7 +276,7 @@ pub(super) struct Link {
     /// The worker reads attachments through the owner it started with.
     pub owner: AttachmentOwner,
     pub handles: Arc<TaskHandles>,
-    pub mcp_roots: Vec<Value>,
+    pub mcp_roots: Vec<vis_gateway_core::mcp::Root>,
     pub mcp_help: Arc<crate::host::mcp::Help>,
     pub shell: bool,
 }

@@ -212,7 +212,7 @@ pub(super) struct Bindings {
     /// One native binding per MCP tool the model may see, as `server.tool`.
     pub mcp_tools: Vec<McpTool>,
     /// The MCP roots of the session, each `{"uri","name"}`.
-    pub mcp_roots: Vec<Value>,
+    pub mcp_roots: Vec<vis_gateway_core::mcp::Root>,
     /// The model of the turn, for an MCP sampling request.
     pub mcp_sampling: Option<Arc<super::mcp::SamplingModel>>,
     pub installed: Option<Arc<super::extensions::Installed>>,

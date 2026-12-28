@@ -254,6 +254,13 @@ fn encrypt(
     Ok(result)
 }
 
+#[derive(Serialize)]
+struct Claims<'a> {
+    aud: &'a str,
+    exp: u64,
+    sub: &'a str,
+}
+
 fn authorization(
     rng: &rand::SystemRandom,
     key: &signature::EcdsaKeyPair,
@@ -263,11 +270,19 @@ fn authorization(
 ) -> Option<String> {
     use signature::KeyPair as _;
     let audience = format!("https://{}", endpoint.host()?.to_ascii_lowercase());
-    let claims = json!({"aud":audience,"exp":now + 43_200,"sub":subject});
+    let claims = Claims {
+        aud: &audience,
+        exp: now + 43_200,
+        sub: subject,
+    };
     let token = mobile::jwt(
         rng,
-        r#"{"alg":"ES256","typ":"JWT"}"#,
-        claims,
+        &mobile::JwtHeader {
+            alg: "ES256",
+            kid: None,
+            typ: Some("JWT"),
+        },
+        &claims,
         mobile::JwtKey::Es256(key),
     )?;
     Some(format!(

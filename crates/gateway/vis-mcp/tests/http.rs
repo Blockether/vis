@@ -12,7 +12,7 @@ use std::{
 use vis_codec::lock::Lock;
 use vis_contract::config::McpServer;
 use vis_gateway_core::{
-    mcp::Definition,
+    mcp::{Definition, FormAnswer, Root, Sampled},
     ports::{BoxFuture, Spawner},
     testing::{InlineSpawner, ManualClock, ready},
 };
@@ -361,11 +361,13 @@ impl HttpPort for FormPeer {
 struct Answers(AtomicUsize);
 
 impl vis_gateway_core::mcp::CallInput for Answers {
-    fn form(&self, params: Value) -> vis_gateway_core::services::ApiFuture<'_, Value> {
+    fn form(&self, params: Value) -> vis_gateway_core::services::ApiFuture<'_, FormAnswer> {
         Box::pin(async move {
             assert_eq!(params["message"], "One value");
             self.0.fetch_add(1, Ordering::SeqCst);
-            Ok(json!({"action":"accept","content":{"value":"d"},"fields":["value"]}))
+            Ok(FormAnswer::Accept {
+                content: serde_json::Map::from_iter([("value".into(), json!("d"))]),
+            })
         })
     }
 }
@@ -969,15 +971,18 @@ impl HttpPort for InputPeer {
 }
 
 struct SessionInput {
-    roots: Vec<Value>,
-    sample: Value,
+    roots: Vec<Root>,
+    sample: Option<Sampled>,
     sampled: Lock<Vec<Value>>,
 }
 
 impl SessionInput {
-    fn new(sample: Value) -> Self {
+    fn new(sample: Option<Sampled>) -> Self {
         Self {
-            roots: vec![json!({"uri":"file:///work/app","name":"app"})],
+            roots: vec![Root {
+                uri: "file:///work/app".into(),
+                name: "app".into(),
+            }],
             sample,
             sampled: Lock::default(),
         }
@@ -985,13 +990,13 @@ impl SessionInput {
 }
 
 impl vis_gateway_core::mcp::CallInput for SessionInput {
-    fn form(&self, _: Value) -> vis_gateway_core::services::ApiFuture<'_, Value> {
-        Box::pin(async { Ok(json!({"action":"cancel"})) })
+    fn form(&self, _: Value) -> vis_gateway_core::services::ApiFuture<'_, FormAnswer> {
+        Box::pin(async { Ok(FormAnswer::Cancel) })
     }
-    fn roots(&self) -> Option<Vec<Value>> {
+    fn roots(&self) -> Option<Vec<Root>> {
         Some(self.roots.clone())
     }
-    fn sample(&self, params: Value) -> vis_gateway_core::services::ApiFuture<'_, Value> {
+    fn sample(&self, params: Value) -> vis_gateway_core::services::ApiFuture<'_, Option<Sampled>> {
         Box::pin(async move {
             self.sampled.lock().push(params);
             Ok(self.sample.clone())
@@ -1016,7 +1021,7 @@ fn http_roots_answer_the_roots_of_the_calling_session() {
         });
         let host = HttpMcp::new(peer.clone(), Arc::new(ManualClock::default()));
         let conn = ready(host.connect(&input_definition(Some(true), None))).unwrap();
-        let input = SessionInput::new(Value::Null);
+        let input = SessionInput::new(None);
         let result = ready(conn.call_with_input("tools/call", json!({"name":"x"}), Some(&input)));
         assert_eq!(result.unwrap()["content"], json!([]));
         assert!(
@@ -1058,7 +1063,7 @@ fn a_remote_server_gets_no_roots_unless_its_definition_asks() {
         });
         let host = HttpMcp::new(peer.clone(), Arc::new(ManualClock::default()));
         let conn = ready(host.connect(&input_definition(None, None))).unwrap();
-        let input = SessionInput::new(Value::Null);
+        let input = SessionInput::new(None);
         let result = ready(conn.call_with_input("tools/call", json!({"name":"x"}), Some(&input)));
         assert!(
             peer.capabilities
@@ -1080,11 +1085,8 @@ fn sampling_goes_to_the_calling_turn_only_when_the_definition_asks() {
     let ask = json!({"method":"sampling/createMessage","params":{"messages":[{"role":"user","content":{"type":"text","text":"Hi"}}]}});
     let answer = json!({"role":"assistant","content":{"type":"text","text":"Hello"},"model":"fixture","stopReason":"endTurn"});
     for stateless in [false, true] {
-        for (sampling, sample) in [
-            (true, answer.clone()),
-            (true, Value::Null),
-            (false, answer.clone()),
-        ] {
+        let sampled = Some(Sampled::new("fixture".into(), "Hello".into(), false));
+        for (sampling, sample) in [(true, sampled.clone()), (true, None), (false, sampled)] {
             let peer = Arc::new(InputPeer {
                 stateless,
                 asked: ask.clone(),
@@ -1105,7 +1107,7 @@ fn sampling_goes_to_the_calling_turn_only_when_the_definition_asks() {
                     .all(|c| c.get("sampling").is_some() == sampling)
             );
             assert_eq!(input.sampled.lock().len(), usize::from(sampling));
-            match (stateless, sampling, sample.is_object()) {
+            match (stateless, sampling, sample.is_some()) {
                 (true, true, true) => {
                     assert_eq!(result.unwrap()["content"], json!([]));
                     assert_eq!(peer.replies.lock()[0], answer);

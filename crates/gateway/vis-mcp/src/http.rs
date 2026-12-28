@@ -31,7 +31,7 @@ use vis_gateway_core::{
     ApiError,
     mcp::{
         CallInput, Connection, Definition, fault,
-        rpc::{self, Message},
+        rpc::{self, Empty, Message},
     },
     ports::{Clock, Spawner},
     services::ApiFuture,
@@ -160,7 +160,7 @@ impl HttpMcp {
             McpTransport::StreamableHttp(remote) => {
                 rpc.set_version(STATELESS);
                 match rpc
-                    .request(DISCOVER, json!({}), true, rpc.ms.min(PROBE_MS), None)
+                    .request(DISCOVER, json!(Empty {}), true, rpc.ms.min(PROBE_MS), None)
                     .await
                     .map(foreign::view)
                 {

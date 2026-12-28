@@ -5,7 +5,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::{fmt::Write as _, path::Path, sync::Weak};
 use tokio::sync::oneshot;
-use vis_gateway_core::{Gateway, mcp::CallInput, services::ApiFuture, views::Owner};
+use vis_gateway_core::{
+    Gateway,
+    mcp::{CallInput, FormAnswer, Root, Sampled},
+    services::ApiFuture,
+    views::Owner,
+};
 use vis_guest::native::CallbackCancel;
 
 pub(in crate::host) struct FormContext<'a> {
@@ -14,7 +19,7 @@ pub(in crate::host) struct FormContext<'a> {
     pub activation: &'a str,
     pub cancel: &'a CallbackCancel,
     /// The MCP roots of the session, from [`session_roots`].
-    pub roots: &'a [Value],
+    pub roots: &'a [Root],
     /// The model of the calling turn, for a sampling request.
     pub model: Option<&'a super::sampling::Model>,
 }
@@ -98,38 +103,31 @@ async fn show(
 }
 
 impl CallInput for Form<'_> {
-    fn roots(&self) -> Option<Vec<Value>> {
+    fn roots(&self) -> Option<Vec<Root>> {
         Some(self.context.roots.to_vec())
     }
 
-    fn form(&self, params: Value) -> ApiFuture<'_, Value> {
+    fn form(&self, params: Value) -> ApiFuture<'_, FormAnswer> {
         Box::pin(async move {
             let Some((body, fields)) = request(self.server, params) else {
-                return Ok(json!({"action":"cancel"}));
+                return Ok(FormAnswer::Cancel);
             };
             Ok(match self.ask(body).await {
-                Some(answer) if answer.is_submitted => {
-                    let content = content(&fields, &answer.values);
-                    let action = if content.is_some() {
-                        "accept"
-                    } else {
-                        "cancel"
-                    };
-                    json!({"action":action,"content":content})
-                }
+                Some(answer) if answer.is_submitted => content(&fields, &answer.values)
+                    .map_or(FormAnswer::Cancel, |content| FormAnswer::Accept { content }),
                 Some(answer) if answer.reason.as_deref() == Some("cancelled") => {
-                    json!({"action":"decline"})
+                    FormAnswer::Decline
                 }
-                Some(_) | None => json!({"action":"cancel"}),
+                Some(_) | None => FormAnswer::Cancel,
             })
         })
     }
 
     /// Without a model the request is refused, and the person is not asked.
-    fn sample(&self, params: Value) -> ApiFuture<'_, Value> {
+    fn sample(&self, params: Value) -> ApiFuture<'_, Option<Sampled>> {
         Box::pin(async move {
             let Some(model) = self.context.model else {
-                return Ok(Value::Null);
+                return Ok(None);
             };
             let request = super::sampling::Request::of(params);
             let allowed = self
@@ -137,9 +135,9 @@ impl CallInput for Form<'_> {
                 .await
                 .is_some_and(|answer| answer.is_submitted);
             if !allowed || request.is_empty() {
-                return Ok(Value::Null);
+                return Ok(None);
             }
-            Ok(model.answer(&request).await.unwrap_or_default())
+            Ok(model.answer(&request).await)
         })
     }
 }
@@ -453,12 +451,12 @@ struct Asked<'a> {
     description: Option<&'a str>,
 }
 
-fn content(fields: &[Field], values: &Map<String, Value>) -> Option<Value> {
+fn content(fields: &[Field], values: &Map<String, Value>) -> Option<Map<String, Value>> {
     let mut content = Map::new();
     for field in fields {
         field.answer(values.get(&field.name), &mut content)?;
     }
-    Some(Value::Object(content))
+    Some(content)
 }
 
 /// The MCP roots of a session: the session root, then each filesystem root
@@ -466,7 +464,7 @@ fn content(fields: &[Field], values: &Map<String, Value>) -> Option<Value> {
 pub(in crate::host) fn session_roots(
     root_dir: Option<&Path>,
     policy: &vis_policy::Policy,
-) -> Vec<Value> {
+) -> Vec<Root> {
     let searched = policy
         .read_write
         .iter()
@@ -485,7 +483,10 @@ pub(in crate::host) fn session_roots(
                 .file_name()
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            json!({"uri":file_uri(path),"name":name})
+            Root {
+                uri: file_uri(path),
+                name,
+            }
         })
         .collect()
 }
@@ -527,15 +528,16 @@ mod tests {
             no_search: vec![PathBuf::from("/data/hidden")],
             ..vis_policy::Policy::default()
         };
+        let roots = |root| json!(session_roots(Some(Path::new(root)), &policy));
         assert_eq!(
-            session_roots(Some(Path::new("/work/app")), &policy),
-            [
-                json!({"uri":"file:///work/app","name":"app"}),
-                json!({"uri":"file:///books/my%20notes","name":"my notes"}),
-            ]
+            roots("/work/app"),
+            json!([
+                {"uri":"file:///work/app","name":"app"},
+                {"uri":"file:///books/my%20notes","name":"my notes"},
+            ])
         );
         assert_eq!(
-            session_roots(Some(Path::new("/books/my notes")), &policy)[1],
+            roots("/books/my notes")[1],
             json!({"uri":"file:///work/app","name":"app"})
         );
         assert_eq!(file_uri(Path::new("/")), "file:///");
@@ -567,7 +569,7 @@ mod tests {
                 {"id":"tags","type":"select","label":"tags","is_required":false,"is_multiple":true,"default":["y"],"options":[{"value":"x","label":"Ex"},{"value":"y","label":"y"}]}
             ]})
         );
-        let send = |values: Value| content(&fields, values.as_object().unwrap());
+        let send = |values: Value| content(&fields, values.as_object().unwrap()).map(Value::from);
         assert_eq!(
             send(json!({"name":"Ann","size":" 4 ","rate":"1.5","color":"r","tags":["x"]})),
             Some(json!({"name":"Ann","size":4,"rate":1.5,"ok":false,"color":"r","tags":["x"]}))

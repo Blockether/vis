@@ -1,19 +1,19 @@
 //! The client features that a server definition turns on: roots and sampling.
 
-use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
+use serde::Serialize;
+use serde_json::{Value, json};
 use std::{
     future::poll_fn,
     sync::Arc,
     task::{Poll, Waker},
 };
 use vis_codec::lock::Lock;
-use vis_contract::{
-    config::McpServer,
-    foreign::{self, fields, filled},
-};
+use vis_contract::config::McpServer;
 use vis_gateway_core::{
-    mcp::{CallInput, rpc::Message},
+    mcp::{
+        CallInput, FormAnswer, Root, Sampled,
+        rpc::{Answer, Empty, Fault, Message},
+    },
     ports::Clock,
 };
 
@@ -33,30 +33,60 @@ pub(crate) struct Features {
 /// What the client tells a server that it can do.
 #[derive(Serialize)]
 pub(crate) struct Capabilities {
-    elicitation: Value,
+    elicitation: Elicitation,
     #[serde(skip_serializing_if = "Option::is_none")]
-    roots: Option<Value>,
+    roots: Option<RootEvents>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    sampling: Option<Value>,
+    sampling: Option<Empty>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) extensions: Option<Value>,
+    pub(crate) extensions: Option<Extensions>,
 }
 
-/// The answer of the person to a form.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-pub(crate) struct FormAnswer {
-    #[serde(deserialize_with = "filled")]
-    pub(crate) action: Option<String>,
-    #[serde(deserialize_with = "fields")]
-    pub(crate) content: Option<Map<String, Value>>,
+/// Vis shows forms, and it opens no pages for a server.
+#[derive(Serialize)]
+struct Elicitation {
+    form: Empty,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RootEvents {
+    list_changed: bool,
+}
+
+#[derive(Serialize)]
+pub(crate) struct Extensions {
+    #[serde(rename = "io.modelcontextprotocol/tasks")]
+    pub(crate) tasks: Empty,
+}
+
+/// The client that a server sees.
+#[derive(Serialize)]
+pub(crate) struct ClientInfo {
+    name: &'static str,
+    version: &'static str,
+}
+
+pub(crate) const CLIENT: ClientInfo = ClientInfo {
+    name: "vis",
+    version: "0.1.0",
+};
+
+/// What Vis answers to a request of a server.
+#[derive(Serialize)]
+#[serde(untagged)]
+pub(crate) enum Given {
+    Form(FormAnswer),
+    Roots { roots: Vec<Root> },
+    Sampled(Sampled),
+    Pong(Empty),
 }
 
 /// One list for each connection: with calls from two sessions at the same
 /// time, the server sees the list of the newest call.
 #[derive(Default)]
 struct Roots {
-    list: Vec<Value>,
+    list: Vec<Root>,
     reads: u64,
     waker: Option<Waker>,
 }
@@ -75,9 +105,12 @@ impl Features {
 
     pub(crate) fn capabilities(&self) -> Capabilities {
         Capabilities {
-            elicitation: json!({"form":{}}),
-            roots: self.roots.as_ref().map(|_| json!({"listChanged":true})),
-            sampling: self.sampling.then(|| json!({})),
+            elicitation: Elicitation { form: Empty {} },
+            roots: self
+                .roots
+                .as_ref()
+                .map(|_| RootEvents { list_changed: true }),
+            sampling: self.sampling.then_some(Empty {}),
             extensions: None,
         }
     }
@@ -100,21 +133,21 @@ impl Features {
     }
 
     /// The result of `roots/list`, or `None` when the client has no roots.
-    pub(crate) fn read_roots(&self) -> Option<Value> {
-        let mut roots = self.roots.as_ref()?.lock();
-        roots.reads = roots.reads.wrapping_add(1);
-        let list = roots.list.clone();
-        let waker = roots.waker.take();
-        drop(roots);
+    pub(crate) fn read_roots(&self) -> Option<Given> {
+        let mut kept = self.roots.as_ref()?.lock();
+        kept.reads = kept.reads.wrapping_add(1);
+        let roots = kept.list.clone();
+        let waker = kept.waker.take();
+        drop(kept);
         if let Some(waker) = waker {
             waker.wake();
         }
-        Some(json!({"roots":list}))
+        Some(Given::Roots { roots })
     }
 
     /// Keep `list` for the next `roots/list`. When the list changed, the value
     /// says how often the server read the lists before it.
-    pub(crate) fn set_roots(&self, list: Vec<Value>) -> Option<u64> {
+    pub(crate) fn set_roots(&self, list: Vec<Root>) -> Option<u64> {
         let mut roots = self.roots.as_ref()?.lock();
         if roots.list == list {
             return None;
@@ -145,8 +178,8 @@ impl Features {
 }
 
 /// The refusal of a sampling request that no person allowed.
-pub(crate) fn refused_sampling(id: &Value) -> Value {
-    json!({"jsonrpc":"2.0","id":id,"error":{"code":-1,"message":"User rejected sampling request"}})
+pub(crate) fn refused_sampling() -> Fault {
+    Fault::new(-1, "User rejected sampling request")
 }
 
 /// The reply of the calling turn to the person input `message`: a form answer
@@ -155,26 +188,16 @@ pub(crate) async fn answer(input: &dyn CallInput, mut message: Message) -> Value
     let params = message.params.take();
     let (method, id) = message.request().unwrap_or(("", &Value::Null));
     if method == SAMPLING {
-        let result = if params.is_object() {
+        let sampled = if params.is_object() {
             input.sample(params).await.unwrap_or_default()
         } else {
-            Value::Null
+            None
         };
-        return if result.is_object() {
-            json!({"jsonrpc":"2.0","id":id,"result":result})
-        } else {
-            refused_sampling(id)
-        };
+        let sampled = sampled.map(Given::Sampled).ok_or_else(refused_sampling);
+        return json!(Answer::new(id.clone(), sampled));
     }
-    let mut answer = input
-        .form(params)
-        .await
-        .unwrap_or_else(|_| json!({"action":"cancel"}));
-    let action = foreign::view::<FormAnswer>(&answer).action;
-    if !matches!(action.as_deref(), Some("accept" | "decline" | "cancel")) {
-        answer = json!({"action":"cancel"});
-    }
-    json!({"jsonrpc":"2.0","id":id,"result":answer})
+    let answer = input.form(params).await.unwrap_or(FormAnswer::Cancel);
+    json!(Answer::new(id.clone(), Ok(Given::Form(answer))))
 }
 
 #[cfg(test)]
@@ -189,8 +212,15 @@ mod tests {
         let server = McpServer::read(&server).expect("a definition");
         let features = Features::new(&server, clock);
         features.read_roots();
-        let before = features.set_roots(vec![json!("new")]).expect("a new list");
-        assert_eq!(features.read_roots(), Some(json!({"roots":["new"]})));
+        let root = Root {
+            uri: "file:///new".into(),
+            name: "new".into(),
+        };
+        let before = features.set_roots(vec![root]).expect("a new list");
+        assert_eq!(
+            json!(features.read_roots()),
+            json!({"roots":[{"uri":"file:///new","name":"new"}]})
+        );
         ready(features.await_read(before));
     }
 }

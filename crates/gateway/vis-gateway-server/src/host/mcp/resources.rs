@@ -7,7 +7,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::time::Duration;
 use vis_codec::future::BoxFuture;
-use vis_gateway_core::{ApiError, mcp::Registry, store::SettingOwner};
+use vis_gateway_core::{
+    ApiError,
+    mcp::{Registry, rpc::Page as Ask},
+    store::SettingOwner,
+};
 
 /// The source of an MCP resource row.
 const SOURCE: &str = "mcp";
@@ -103,14 +107,20 @@ impl Resource {
     }
 }
 
+/// The parameters of `resources/read`.
+#[derive(Serialize)]
+struct Read<'a> {
+    uri: &'a str,
+}
+
 /// Every page of `resources/list`, or `None` when the server refuses it.
 async fn listed(registry: &Registry, owners: &[SettingOwner], server: &str) -> Option<Vec<Listed>> {
     let mut rows = Vec::new();
     let mut cursor: Option<String> = None;
     for _ in 0..PAGES {
-        let params = cursor
-            .as_ref()
-            .map_or_else(|| json!({}), |cursor| json!({"cursor": cursor}));
+        let params = json!(Ask {
+            cursor: cursor.as_deref(),
+        });
         let page = registry
             .call(owners, server, "resources/list", params, false)
             .await
@@ -211,7 +221,7 @@ pub(in crate::host) async fn read(
     owners: &[SettingOwner],
     row: &Resource,
 ) -> Result<String, ApiError> {
-    let params = json!({"uri": row.uri});
+    let params = json!(Read { uri: &row.uri });
     let reply = registry
         .call(owners, &row.server, "resources/read", params, false)
         .await?;

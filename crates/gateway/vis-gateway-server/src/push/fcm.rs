@@ -178,6 +178,15 @@ pub(crate) fn status(home: &Path) -> FcmStatus {
     }
 }
 
+#[derive(Serialize)]
+struct Claims<'a> {
+    iss: &'a str,
+    scope: &'static str,
+    aud: &'a str,
+    iat: u64,
+    exp: u64,
+}
+
 async fn access(http: &dyn HttpPort, cache: &mobile::Token, config: &Config) -> Option<String> {
     let key = config.key.as_deref()?;
     let email = config.email.as_deref()?;
@@ -190,8 +199,18 @@ async fn access(http: &dyn HttpPort, cache: &mobile::Token, config: &Config) -> 
     let now = mobile::now();
     let assertion = mobile::jwt(
         &rand::SystemRandom::new(),
-        r#"{"alg":"RS256","typ":"JWT"}"#,
-        json!({"iss":email,"scope":"https://www.googleapis.com/auth/firebase.messaging","aud":uri,"iat":now,"exp":now+3600}),
+        &mobile::JwtHeader {
+            alg: "RS256",
+            kid: None,
+            typ: Some("JWT"),
+        },
+        &Claims {
+            iss: email,
+            scope: "https://www.googleapis.com/auth/firebase.messaging",
+            aud: uri,
+            iat: now,
+            exp: now + 3600,
+        },
         mobile::JwtKey::Rs256(&pair),
     )?;
     let (status, grant): (_, Grant) = mobile::request(http, HttpRequest {

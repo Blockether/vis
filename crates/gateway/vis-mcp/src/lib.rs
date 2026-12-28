@@ -18,8 +18,8 @@ mod stateless;
 pub use http::{HttpMcp, Prover};
 pub mod stdio;
 
-use features::Features;
-use serde::Deserialize;
+use features::{Capabilities, ClientInfo, Features, Given};
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::{
     future::poll_fn,
@@ -30,10 +30,12 @@ use std::{
     task::Poll,
 };
 use vis_contract::foreign::{self, count, fields, filled, integer, words};
-use vis_gateway_core::mcp::rpc::{Message, invalid_response as invalid};
+use vis_gateway_core::mcp::rpc::{
+    Answer, Empty, Fault, Message, Page, invalid_response as invalid,
+};
 use vis_gateway_core::{
     ApiError,
-    mcp::{CallInput, Catalog, Connection, fault},
+    mcp::{CallInput, Catalog, Connection, FormAnswer, Root, fault},
     ports::Clock,
     services::ApiFuture,
 };
@@ -167,7 +169,7 @@ impl Connected {
     /// Make `roots` the roots of the connection for the call that follows. A
     /// server of an older revision reads them with `roots/list` when it wants,
     /// so it hears that the list changed. A stateless server asks in the call.
-    async fn use_roots(&self, roots: Vec<Value>) {
+    async fn use_roots(&self, roots: Vec<Root>) {
         let features = self.rpc.features();
         let Some(reads) = features.set_roots(roots) else {
             return;
@@ -191,8 +193,20 @@ async fn initialize(rpc: Arc<dyn Rpc>) -> Result<Arc<dyn Connection>, ApiError> 
     connect_initialized(rpc, info).await
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Initialize {
+    protocol_version: &'static str,
+    capabilities: Capabilities,
+    client_info: ClientInfo,
+}
+
 fn initialize_parameters(features: &Features) -> Value {
-    json!({"protocolVersion":PROTOCOL,"capabilities":features.capabilities(),"clientInfo":{"name":"vis","version":"0.1.0"}})
+    json!(Initialize {
+        protocol_version: PROTOCOL,
+        capabilities: features.capabilities(),
+        client_info: features::CLIENT,
+    })
 }
 
 /// What a server says about itself, in the answer to `initialize` or `server/discover`.
@@ -232,18 +246,15 @@ impl Cause {
 fn unsolicited(message: &Message, features: &Features) -> Option<Value> {
     let (method, id) = message.request()?;
     let result = match method {
-        features::ELICITATION => Some(json!({"action":"cancel"})),
-        features::SAMPLING if features.declares(method) => {
-            return Some(features::refused_sampling(id));
-        }
-        features::ROOTS => features.read_roots(),
-        "ping" => Some(json!({})),
-        _ => None,
+        features::ELICITATION => Ok(Given::Form(FormAnswer::Cancel)),
+        features::SAMPLING if features.declares(method) => Err(features::refused_sampling()),
+        features::ROOTS => features
+            .read_roots()
+            .ok_or_else(|| Fault::unknown_method(method)),
+        "ping" => Ok(Given::Pong(Empty {})),
+        _ => Err(Fault::unknown_method(method)),
     };
-    Some(result.map_or_else(
-        || json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":format!("Method not found: {method}")}}),
-        |result| json!({"jsonrpc":"2.0","id":id,"result":result}),
-    ))
+    Some(json!(Answer::new(id.clone(), result)))
 }
 
 async fn initial_request(rpc: &dyn Rpc) -> Result<Info, ApiError> {
@@ -322,10 +333,10 @@ async fn read_pages(rpc: &dyn Rpc, capability: &str) -> Result<Vec<Value>, ApiEr
     let mut rows = Vec::new();
     let mut cursor: Option<String> = None;
     for _ in 0..64 {
-        let params = cursor
-            .as_ref()
-            .map_or_else(|| json!({}), |cursor| json!({"cursor":cursor}));
-        let mut page = rpc.send(&method, params, true).await?;
+        let ask = Page {
+            cursor: cursor.as_deref(),
+        };
+        let mut page = rpc.send(&method, json!(ask), true).await?;
         let Some(Value::Array(more)) = page.get_mut(capability).map(Value::take) else {
             return Err(invalid());
         };

@@ -2,16 +2,19 @@
 
 use super::{
     Cause, Info, Rpc,
-    features::{self, Features, FormAnswer},
+    features::{self, Extensions, Features, Given},
     invalid, limit,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use std::{collections::BTreeSet, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 use vis_contract::foreign::{self, fields, filled, given, integer, number, object};
 use vis_gateway_core::{
     ApiError,
-    mcp::{CallInput, fault},
+    mcp::{CallInput, FormAnswer, Sampled, fault, rpc::Empty},
     ports::{Clock, Spawner},
 };
 
@@ -42,14 +45,14 @@ pub(super) fn annotate(params: Value, features: &Features) -> Result<Value, ApiE
         VERSION.into(),
     );
     let mut capabilities = features.capabilities();
-    capabilities.extensions = Some(json!({"io.modelcontextprotocol/tasks":{}}));
+    capabilities.extensions = Some(Extensions { tasks: Empty {} });
     meta.insert(
         "io.modelcontextprotocol/clientCapabilities".into(),
         json!(capabilities),
     );
     meta.insert(
         "io.modelcontextprotocol/clientInfo".into(),
-        json!({"name":"vis","version":"0.1.0"}),
+        json!(features::CLIENT),
     );
     params.insert("_meta".into(), Value::Object(meta));
     Ok(Value::Object(params))
@@ -89,6 +92,24 @@ struct Task {
 struct TaskError {
     #[serde(deserialize_with = "integer")]
     code: Option<i64>,
+}
+
+/// The answers to the inputs that a server asks for, by the names that it gave them.
+type Responses = BTreeMap<String, Given>;
+
+/// The parameters of `tasks/get` and `tasks/cancel`.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TaskRef<'a> {
+    task_id: &'a str,
+}
+
+/// The parameters of `tasks/update`.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TaskUpdate<'a> {
+    task_id: &'a str,
+    input_responses: Responses,
 }
 
 /// One input that a server asks for.
@@ -150,7 +171,7 @@ impl Client {
                 return Err(invalid());
             }
             let mut fields = parameters(params.clone())?;
-            fields.insert("inputResponses".into(), Value::Object(responses));
+            fields.insert("inputResponses".into(), json!(responses));
             if let Some(state) = step.request_state {
                 fields.insert("requestState".into(), state);
             }
@@ -200,7 +221,10 @@ impl Client {
                         answered.extend(responses.keys().cloned());
                         rpc.send(
                             "tasks/update",
-                            json!({"taskId":id,"inputResponses":responses}),
+                            json!(TaskUpdate {
+                                task_id: &id,
+                                input_responses: responses,
+                            }),
                             true,
                         )
                         .await?;
@@ -218,7 +242,9 @@ impl Client {
             if wait {
                 self.clock.sleep(interval).await;
             }
-            let result = rpc.send("tasks/get", json!({"taskId":id}), true).await?;
+            let result = rpc
+                .send("tasks/get", json!(TaskRef { task_id: &id }), true)
+                .await?;
             task = foreign::view(result);
             if task.task_id.as_ref() != Some(&id) {
                 return Err(invalid());
@@ -239,8 +265,8 @@ impl Input<'_> {
         &mut self,
         requests: Option<Map<String, Value>>,
         answered: &BTreeSet<String>,
-    ) -> Result<Map<String, Value>, ApiError> {
-        let mut responses = Map::new();
+    ) -> Result<Responses, ApiError> {
+        let mut responses = Responses::new();
         // Check the whole batch before opening any form.
         let requests = requests.into_iter().flatten();
         let requests: Vec<(String, InputRequest)> = requests
@@ -261,8 +287,8 @@ impl Input<'_> {
         for (id, InputRequest { method, params }) in requests {
             let reply = match method.as_deref() {
                 Some(features::ROOTS) => self.features.read_roots().ok_or_else(invalid)?,
-                Some(features::SAMPLING) => self.sample(params).await?,
-                _ => self.form(params).await?,
+                Some(features::SAMPLING) => Given::Sampled(self.sample(params).await?),
+                _ => Given::Form(self.form(params).await?),
             };
             responses.insert(id, reply);
         }
@@ -270,38 +296,31 @@ impl Input<'_> {
     }
 
     /// The answer of the person to a form. An input of another mode is not possible here.
-    async fn form(&self, params: Value) -> Result<Value, ApiError> {
+    async fn form(&self, params: Value) -> Result<FormAnswer, ApiError> {
         let mode = foreign::view::<Form>(&params).mode;
         let is_form = params.is_object() && mode.is_none_or(|mode| mode == "form");
-        let answer: FormAnswer = match self.port {
-            Some(port) if is_form => foreign::view(port.form(params).await?),
-            _ => FormAnswer::default(),
-        };
-        Ok(match (answer.action.as_deref(), answer.content) {
-            (Some("accept"), Some(content)) => json!({"action":"accept","content":content}),
-            (Some("decline"), _) => json!({"action":"decline"}),
-            _ => json!({"action":"cancel"}),
-        })
+        match self.port {
+            Some(port) if is_form => port.form(params).await,
+            _ => Ok(FormAnswer::Cancel),
+        }
     }
 }
 
 impl Input<'_> {
     /// A refused sampling request has no result in this protocol, so it ends
     /// the call.
-    async fn sample(&self, params: Value) -> Result<Value, ApiError> {
-        let result = match self.port {
+    async fn sample(&self, params: Value) -> Result<Sampled, ApiError> {
+        let sampled = match self.port {
             Some(port) if params.is_object() => port.sample(params).await?,
-            _ => Value::Null,
+            _ => None,
         };
-        if result.is_object() {
-            Ok(result)
-        } else {
-            Err(fault(
+        sampled.ok_or_else(|| {
+            fault(
                 400,
                 "mcp/input-refused",
                 "MCP server asked for a model answer, and the person refused it.",
-            ))
-        }
+            )
+        })
     }
 }
 
@@ -316,7 +335,9 @@ impl Drop for Cancel<'_> {
         if let Some((spawner, id)) = self.spawner.zip(self.task_id.take()) {
             let rpc = self.rpc.clone();
             spawner.spawn(Box::pin(async move {
-                let _ = rpc.send("tasks/cancel", json!({"taskId":id}), true).await;
+                let _ = rpc
+                    .send("tasks/cancel", json!(TaskRef { task_id: &id }), true)
+                    .await;
             }));
         }
     }
