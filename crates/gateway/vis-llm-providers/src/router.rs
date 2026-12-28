@@ -1,16 +1,13 @@
 //! Pure fleet selection, probe decisions and request health.
-use crate::catalog::{Model, ModelDetail, offered, offered_models};
+use crate::catalog::{Model, offered, offered_models};
 use crate::presets::{ApiStyle, preset};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::Value;
-use std::{
-    borrow::Cow,
-    collections::{BTreeMap, BTreeSet, VecDeque},
-};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use vis_contract::{
     config::DefaultModels,
     foreign::{count, view},
-    provider::{AuthState, AuthStatus, LimitsReport, ProviderAccount},
+    provider::{AuthState, AuthStatus, LimitsReport, RouterAuthKind, RouterProvider},
 };
 
 pub const HEALTH_WINDOW_MS: u64 = 60_000;
@@ -357,72 +354,46 @@ impl ProbeCache {
     }
 }
 
-/// One provider of the fleet, as clients see it.
-#[derive(Debug, Serialize)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "clients read three separate facts"
-)]
-pub struct FleetRow<'a> {
-    pub id: &'a str,
-    pub label: &'a str,
-    pub is_managed: bool,
-    pub auth_kind: &'static str,
-    pub base_url: Option<&'a str>,
-    pub models: Vec<&'a str>,
-    pub model_details: Vec<ModelDetail<'a>>,
-    pub is_default: bool,
-    pub default_model: Option<&'a str>,
-    pub is_fallback: bool,
-    pub fallback_model: Option<&'a str>,
-    pub reasoning_level: Option<&'a str>,
-    pub reasoning_effort: Option<&'a str>,
-    pub status: Cow<'a, AuthStatus>,
-    pub limits: Cow<'a, LimitsReport>,
-    /// Only a provider of this machine has accounts.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub accounts: Option<Vec<ProviderAccount>>,
-}
-
-pub fn fleet_row<'a>(
-    p: &'a Provider,
-    root: Option<&'a Pick>,
-    fallback: Option<&'a Pick>,
-    status: Cow<'a, AuthStatus>,
-    limits: Cow<'a, LimitsReport>,
-) -> FleetRow<'a> {
+/// One provider of the fleet, as clients see it. The caller adds the accounts.
+pub fn fleet_row(
+    p: &Provider,
+    root: Option<&Pick>,
+    fallback: Option<&Pick>,
+    status: AuthStatus,
+    limits: LimitsReport,
+) -> RouterProvider {
     let preset = preset(&p.id).copied();
     let default_model = root.filter(|v| v.provider == p.id);
     let fallback_model = fallback.filter(|v| v.provider == p.id);
     let is_managed = p.managed || p.shared.is_some();
     let auth_kind = match preset {
-        Some(preset) if p.shared.is_none() => preset.auth.wire(),
-        None if !is_managed => "api-key",
-        _ => "managed",
+        Some(preset) if p.shared.is_none() => preset.auth.into(),
+        None if !is_managed => RouterAuthKind::ApiKey,
+        _ => RouterAuthKind::Managed,
     };
     let status = match &p.shared {
-        Some(detail) => Cow::Owned(AuthStatus {
+        Some(detail) => AuthStatus {
             detail: Some(detail.clone()),
             ..AuthStatus::new(AuthState::Unverified, false)
-        }),
+        },
         None => status,
     };
     let offered = offered_models(preset, &p.models);
-    let base_url = p.base_url.as_deref();
-    FleetRow {
-        id: &p.id,
-        label: &p.label,
+    let preset_url = || preset.map(|preset| preset.base_url.to_owned());
+    RouterProvider {
+        id: p.id.clone(),
+        label: p.label.clone(),
         is_managed,
         auth_kind,
-        base_url: base_url.or_else(|| preset.map(|preset| preset.base_url)),
-        models: offered.iter().map(|m| m.name.as_str()).collect(),
+        base_url: p.base_url.clone().or_else(preset_url),
+        models: offered.iter().map(|m| m.name.clone()).collect(),
         model_details: offered.iter().map(|m| m.detail(preset)).collect(),
         is_default: default_model.is_some(),
-        default_model: default_model.map(|pick| pick.model.as_str()),
+        default_model: default_model.map(|pick| pick.model.clone()),
         is_fallback: fallback_model.is_some(),
-        fallback_model: fallback_model.map(|pick| pick.model.as_str()),
-        reasoning_level: p.reasoning_level.as_deref(),
-        reasoning_effort: p.reasoning_effort.as_deref(),
+        fallback_model: fallback_model.map(|pick| pick.model.clone()),
+        reasoning_level: p.reasoning_level.clone(),
+        reasoning_effort: p.reasoning_effort.clone(),
         status,
         limits,
         accounts: None,

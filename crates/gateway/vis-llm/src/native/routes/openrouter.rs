@@ -2,7 +2,7 @@
 use super::*;
 use crate::native::credentials::{read, write_at};
 use serde::Serialize;
-use serde_json::Map;
+use serde_json::{Map, Value};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -260,6 +260,7 @@ fn describes_key(body: &str) -> bool {
 mod tests {
     use super::*;
     use crate::native::{NativeOptions, native_providers_with_http};
+    use serde_json::json;
     use std::{
         collections::VecDeque,
         pin::Pin,
@@ -356,10 +357,12 @@ mod tests {
             let models = &driver.fleet()[0].models;
             assert!(models.iter().any(|model| model.name == "vendor/custom"));
         }
-        let status = routes
-            .provider(ProviderOp::Status, ProviderTarget::primary("openrouter"))
-            .await
-            .unwrap();
+        let status = json!(
+            routes
+                .provider(ProviderOp::Status, ProviderTarget::primary("openrouter"))
+                .await
+                .unwrap()
+        );
         assert_eq!(status["status"]["auth_state"], "rejected");
         assert!(script.0.lock().is_empty());
         // A new driver hydrates from the same disk catalog without a network request.
@@ -400,7 +403,7 @@ mod tests {
             script.clone(),
         );
         let read = async |probe| {
-            let fleet = routes.snapshot(probe).await.unwrap();
+            let fleet = json!(routes.snapshot(probe).await.unwrap());
             assert_schema("gateway", "router_fleet", &fleet);
             fleet["providers"][0]["status"]["auth_state"].clone()
         };
@@ -431,6 +434,7 @@ mod tests {
         let (a, b, c) = tokio::join!(read(), read(), read());
         let later = read().await.unwrap();
         for report in [a.unwrap(), b.unwrap(), c.unwrap(), later] {
+            let report = json!(report);
             assert_schema("gateway", "provider_limits", &report);
             assert_eq!(report["report"]["status"], "error");
             assert_eq!(report["report"]["error"]["data"]["status"], 429);
@@ -452,7 +456,7 @@ mod tests {
         let read = routes.provider(ProviderOp::Limits, ProviderTarget::primary("openrouter"));
         let started = routes.time.monotonic_ms();
         let ((), report) = tokio::join!(routes.refresh_limits(), read);
-        assert_eq!(report.unwrap()["report"]["status"], "ok");
+        assert_eq!(json!(report.unwrap())["report"]["status"], "ok");
         let expires = routes.usage.lock().reports["openrouter"].expires_at_ms;
         assert!((started + 180_000..=routes.time.monotonic_ms() + 180_000).contains(&expires));
         assert!(!driver.route_available("openrouter"));
@@ -480,7 +484,9 @@ mod tests {
             script.clone(),
         );
         let read = || routes.provider(ProviderOp::Limits, ProviderTarget::primary("openrouter"));
-        let spent = |report: Value| report["report"]["dynamic"]["limits"][0]["used"].clone();
+        let spent = |report: ProviderAnswer| {
+            json!(report)["report"]["dynamic"]["limits"][0]["used"].clone()
+        };
         // The flush lands while the first usage request is in flight.
         let (during, ()) = tokio::join!(read(), async { routes.forget_usage("openrouter") });
         assert_eq!(spent(during.unwrap()), 1.0);
@@ -549,7 +555,7 @@ mod tests {
             script.clone(),
         );
         let read = || routes.provider(ProviderOp::Limits, ProviderTarget::primary("openrouter"));
-        assert_eq!(read().await.unwrap()["report"]["status"], "ok");
+        assert_eq!(json!(read().await.unwrap())["report"]["status"], "ok");
         routes
             .usage
             .lock()
@@ -560,7 +566,7 @@ mod tests {
         // The script panics on a third usage request.
         let started = routes.time.monotonic_ms();
         for _ in 0..2 {
-            let report = read().await.unwrap();
+            let report = json!(read().await.unwrap());
             assert_schema("gateway", "provider_limits", &report);
             assert_eq!(report["report"]["status"], "ok");
             assert_eq!(report["report"]["dynamic"]["limits"][0]["used"], 1.0);

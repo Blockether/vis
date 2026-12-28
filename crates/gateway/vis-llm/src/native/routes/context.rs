@@ -1,13 +1,14 @@
 //! Keep a project authorization flow bound to the registration that started it.
 use super::*;
 use serde::Deserializer;
+use serde_json::Value;
 use std::{
     pin::Pin,
     sync::Mutex,
     task::{Context, Poll, Waker},
 };
 use vis_contract::{
-    foreign::{count, flag, integer, object, text, trimmed, words},
+    foreign::{count, flag, object, text, words},
     provider::{LimitRow, SignInAnswer, SignInFlow, SignInKind, SignInStatus},
 };
 use vis_gateway_core::{
@@ -29,7 +30,7 @@ impl Routes {
         op: &ProviderOp,
         id: &str,
         context: Option<&str>,
-    ) -> Result<Option<Value>, ApiError> {
+    ) -> Result<Option<ProviderAnswer>, ApiError> {
         match op {
             ProviderOp::AuthStep { flow_id, step } => {
                 let Some(key) = flow_id else {
@@ -93,39 +94,27 @@ impl Routes {
                 };
                 let key = random_tag().map_err(|_| unavailable())?;
                 let start = ProviderOp::AuthStart(None);
-                let mut result = adapter.provider(start, target).await?;
-                let started: Started = foreign::view(&result);
-                let upstream_id = started.flow_id.ok_or_else(unavailable)?;
-                let now = self.time.wall_ms();
-                let expires = started.expires_at.filter(|at| *at > now);
-                let expires = expires.ok_or_else(unavailable)?;
+                let ProviderAnswer::Flow(mut flow) = adapter.provider(start, target).await? else {
+                    return Err(unavailable());
+                };
+                if flow.expires_at <= self.time.wall_ms() {
+                    return Err(unavailable());
+                }
+                let upstream_id = std::mem::replace(&mut flow.flow_id, key.clone());
                 self.project_flows.lock().insert(
-                    key.clone(),
+                    key,
                     Flow {
                         adapter,
                         owner: id.into(),
                         upstream_id,
-                        expires,
+                        expires: flow.expires_at,
                     },
                 );
-                if let Some(fields) = result.as_object_mut() {
-                    fields.insert("flow_id".into(), Value::String(key));
-                }
-                Ok(Some(result))
+                Ok(Some(flow.into()))
             }
             _ => Ok(None),
         }
     }
-}
-
-/// The flow that the adapter of a project provider starts.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Started {
-    #[serde(deserialize_with = "trimmed")]
-    flow_id: Option<String>,
-    #[serde(deserialize_with = "integer")]
-    expires_at: Option<i64>,
 }
 
 /// What an installed provider says of its limits.
@@ -292,7 +281,7 @@ impl BoundProvider {
 }
 
 impl ProviderRoutes for BoundProvider {
-    fn provider(&self, op: ProviderOp, _: ProviderTarget) -> ApiFuture<'_, Value> {
+    fn provider(&self, op: ProviderOp, _: ProviderTarget) -> ApiFuture<'_, ProviderAnswer> {
         Box::pin(async move {
             let unsupported = || {
                 ApiError::new(
@@ -308,7 +297,7 @@ impl ProviderRoutes for BoundProvider {
             } = op
             {
                 self.auth.lock().cancel();
-                return Ok(json!(SignInAnswer::new(SignInStatus::Cancelled)));
+                return Ok(SignInAnswer::new(SignInStatus::Cancelled).into());
             }
             let declaration = self.bindings.provider(id).ok_or_else(|| {
                 ApiError::new(
@@ -326,7 +315,8 @@ impl ProviderRoutes for BoundProvider {
                     } else {
                         None
                     };
-                    json!({"status":bound_status(result.as_ref())})
+                    let status = bound_status(result.as_ref());
+                    ProviderStatus { status }.into()
                 }
                 ProviderOp::Limits => {
                     let result = if bound(ProviderCallback::Limits) {
@@ -334,7 +324,8 @@ impl ProviderRoutes for BoundProvider {
                     } else {
                         None
                     };
-                    json!({"report":bound_limits(id, result.as_ref(), now_ms())})
+                    let report = bound_limits(id, result.as_ref(), now_ms());
+                    ProviderLimits { report }.into()
                 }
                 ProviderOp::AuthStart(_) if bound(ProviderCallback::Auth) => {
                     let prompt = if bound(ProviderCallback::AuthPrompt) {
@@ -366,18 +357,19 @@ impl ProviderRoutes for BoundProvider {
                     };
                     self.auth.replace(SignIn::Runs(tokio::spawn(task)));
                     let ends = now_ms().saturating_add(120_000);
-                    json!(SignInFlow {
+                    let flow = SignInFlow {
                         interval_ms: Some(1000),
                         instructions: Nullable::Value(instructions(prompt)),
                         ..SignInFlow::new(flow_id, id.clone(), SignInKind::Device, ends)
-                    })
+                    };
+                    flow.into()
                 }
                 ProviderOp::AuthStep {
                     step: SignInStep::Poll,
                     ..
                 } => {
                     let allowed = self.auth.lock().allowed();
-                    json!(self.with_auth_lines(sign_in_status(allowed)))
+                    self.with_auth_lines(sign_in_status(allowed)).into()
                 }
                 ProviderOp::Logout(_) if bound(ProviderCallback::Logout) => {
                     self.bindings
@@ -386,7 +378,7 @@ impl ProviderRoutes for BoundProvider {
                         .map_err(|_| {
                             upstream("logout-failed", "Could not sign out the provider.")
                         })?;
-                    json!(SignInAnswer::new(SignInStatus::LoggedOut))
+                    SignInAnswer::new(SignInStatus::LoggedOut).into()
                 }
                 _ => return Err(unsupported()),
             })
@@ -413,6 +405,7 @@ fn sign_in_status(allowed: Option<bool>) -> SignInAnswer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     use vis_gateway_core::testing::{race, ready};
 
     struct Bindings(Value);
@@ -436,7 +429,10 @@ mod tests {
                 step: SignInStep::Poll,
             };
             let result = ready(provider.provider(op, ProviderTarget::default()));
-            assert_eq!(result.unwrap()["status"], "ok");
+            let ProviderAnswer::SignIn(answer) = result.unwrap() else {
+                panic!("A poll answers a status.");
+            };
+            assert_eq!(answer.status, SignInStatus::Ok);
         };
         race(
             || {

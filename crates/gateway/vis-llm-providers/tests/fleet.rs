@@ -1,10 +1,9 @@
 use serde_json::json;
-use std::borrow::Cow;
 use vis_contract::{
     config::DefaultModels,
     provider::{
-        AuthState, AuthStatus, LimitsReport, ReportError, ReportErrorData, ReportStatus,
-        ResetCreditsStatus,
+        AuthState, AuthStatus, LimitsReport, RecordingInput, ReportError, ReportErrorData,
+        ReportStatus, ResetCreditsStatus,
     },
 };
 use vis_llm_providers::{
@@ -144,8 +143,8 @@ fn anthropic_model_probe_sends_api_version() {
 }
 
 fn row(provider: &Provider) -> serde_json::Value {
-    let status = Cow::Owned(AuthStatus::new(AuthState::Verified, true));
-    let limits = Cow::Owned(empty_report(&provider.id, ReportStatus::Unsupported, 17));
+    let status = AuthStatus::new(AuthState::Verified, true);
+    let limits = empty_report(&provider.id, ReportStatus::Unsupported, 17);
     json!(fleet_row(provider, None, None, status, limits))
 }
 
@@ -660,7 +659,7 @@ fn recording_inputs_follow_the_model_and_transport() {
             .lookup(codex, name)
             .detail(Some(codex))
             .recording_inputs,
-        Some(vec!["audio"])
+        Some(vec![RecordingInput::Audio])
     );
     assert_eq!(
         catalog

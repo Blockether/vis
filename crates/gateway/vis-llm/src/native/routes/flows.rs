@@ -66,13 +66,8 @@ fn flow_error() -> ApiError {
 /// The AccessKey pair that a provider entry may hold to read an Alibaba plan quota.
 const ACCESS_KEY: [&str; 2] = ["access_key_id", "access_key_secret"];
 
-/// The answer of a step that has only a status.
-fn answer(status: SignInStatus) -> Value {
-    json!(SignInAnswer::new(status))
-}
-
-fn signed_out(was_signed_in: bool) -> Value {
-    answer(if was_signed_in {
+const fn signed_out(was_signed_in: bool) -> SignInAnswer {
+    SignInAnswer::new(if was_signed_in {
         SignInStatus::LoggedOut
     } else {
         SignInStatus::NotAuthenticated
@@ -108,12 +103,12 @@ impl Routes {
         &self,
         flow_id: Option<&str>,
         step: SignInStep,
-    ) -> Result<Value, ApiError> {
+    ) -> Result<SignInAnswer, ApiError> {
         if let SignInStep::Cancel = step {
             if let Some(id) = flow_id {
                 self.flows.lock().remove(id);
             }
-            return Ok(answer(SignInStatus::Cancelled));
+            return Ok(SignInAnswer::new(SignInStatus::Cancelled));
         }
         let id = flow_id.ok_or_else(flow_error)?;
         let SignInStep::Complete { input, confirm } = step else {
@@ -145,7 +140,7 @@ impl Routes {
         step: SignInStep,
         id: &str,
         account: &str,
-    ) -> Result<Value, ApiError> {
+    ) -> Result<SignInAnswer, ApiError> {
         let mine = flow_id.filter(|flow| {
             let flows = self.flows.lock();
             let flow = flows.get(*flow);
@@ -159,7 +154,7 @@ impl Routes {
         id: &str,
         account: Option<&str>,
         purpose: Option<SignInPurpose>,
-    ) -> Result<Value, ApiError> {
+    ) -> Result<SignInFlow, ApiError> {
         let console = purpose == Some(SignInPurpose::Console);
         if account.is_some() && console {
             return Err(no_console());
@@ -200,7 +195,7 @@ impl Routes {
                 job,
             },
         );
-        Ok(json!(flow))
+        Ok(flow)
     }
     /// The task that polls a device sign-in or waits for its loopback callback.
     fn flow_job(
@@ -373,7 +368,7 @@ impl Routes {
     }
     /// Start the Alibaba Cloud sign-in of the console site of `id`. It belongs to
     /// the primary account of that plan.
-    async fn start_console(&self, id: &str) -> Result<Value, ApiError> {
+    async fn start_console(&self, id: &str) -> Result<SignInFlow, ApiError> {
         let account: Option<&str> = None;
         let site = self.console_site_of(id).ok_or_else(no_console)?;
         let entropy: &dyn EntropyPort = self.time.as_ref();
@@ -410,7 +405,7 @@ impl Routes {
                 job,
             },
         );
-        Ok(json!(flow))
+        Ok(flow)
     }
     /// Trade the code of a console sign-in for a session and save it.
     async fn finish_console(
@@ -449,7 +444,7 @@ impl Routes {
     }
     /// End the Alibaba Cloud sign-in of the console site of `id`. Alibaba is
     /// asked to revoke it; the local sign-in goes either way.
-    async fn logout_console(&self, id: &str) -> Result<Value, ApiError> {
+    async fn logout_console(&self, id: &str) -> Result<SignInAnswer, ApiError> {
         let site = self.console_site_of(id).ok_or_else(no_console)?;
         let Some(session) = self.credentials.console_session(site) else {
             return Ok(signed_out(false));
@@ -528,7 +523,7 @@ impl Routes {
         id: &str,
         input: Option<&str>,
         confirm: Option<SignInConfirm>,
-    ) -> Result<Value, ApiError> {
+    ) -> Result<SignInAnswer, ApiError> {
         let _guard = self.mutation.lock().await;
         let (owner, kind) = self.flow(id)?;
         if let Kind::Confirm {
@@ -550,7 +545,7 @@ impl Routes {
                 .await
                 .map_err(|_| failed())?;
             self.settle(id, &owner);
-            return Ok(answer(SignInStatus::Ok));
+            return Ok(SignInAnswer::new(SignInStatus::Ok));
         }
         let value = input
             .ok_or_else(|| sdk_error("missing-input", "Enter the provider's sign-in response."))?;
@@ -583,7 +578,7 @@ impl Routes {
             Kind::Console(site, challenge) => {
                 self.finish_console(id, *site, challenge, value).await?;
             }
-            Kind::Done => return Ok(answer(SignInStatus::Ok)),
+            Kind::Done => return Ok(SignInAnswer::new(SignInStatus::Ok)),
             Kind::Error => return Err(failed()),
             Kind::Confirm { .. } => return self.poll(id),
             Kind::Device(..) => {
@@ -594,7 +589,7 @@ impl Routes {
             }
         }
         self.settle(id, &owner);
-        Ok(answer(SignInStatus::Ok))
+        Ok(SignInAnswer::new(SignInStatus::Ok))
     }
     /// Save a sign-in, or hold it when another account has its workspace or
     /// organization id. Returns whether it was saved.
@@ -678,9 +673,9 @@ impl Routes {
         }
         Ok(token)
     }
-    fn poll(&self, id: &str) -> Result<Value, ApiError> {
+    fn poll(&self, id: &str) -> Result<SignInAnswer, ApiError> {
         let (_, kind) = self.flow(id)?;
-        Ok(json!(match kind {
+        Ok(match kind {
             Kind::Done => SignInAnswer::new(SignInStatus::Ok),
             Kind::Error => SignInAnswer {
                 message: Nullable::Value(AUTH_FAILURE.into()),
@@ -694,7 +689,7 @@ impl Routes {
             Kind::ApiKey | Kind::Pkce(..) | Kind::Device(..) | Kind::Console(..) => {
                 SignInAnswer::new(SignInStatus::Pending)
             }
-        }))
+        })
     }
     async fn poll_device(&self, id: &str) -> Result<Option<u64>, ApiError> {
         let _guard = self.mutation.lock().await;
@@ -745,7 +740,7 @@ impl Routes {
         id: &str,
         account: &str,
         purpose: Option<SignInPurpose>,
-    ) -> Result<Value, ApiError> {
+    ) -> Result<SignInAnswer, ApiError> {
         if purpose == Some(SignInPurpose::Console) {
             return Err(no_console());
         }
@@ -766,7 +761,7 @@ impl Routes {
         &self,
         id: &str,
         purpose: Option<SignInPurpose>,
-    ) -> Result<Value, ApiError> {
+    ) -> Result<SignInAnswer, ApiError> {
         let console = purpose == Some(SignInPurpose::Console);
         let _guard = self.mutation.lock().await;
         self.cancel_owner(id);

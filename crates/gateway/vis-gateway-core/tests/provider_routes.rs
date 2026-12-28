@@ -1,30 +1,44 @@
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::Arc;
 use vis_codec::lock::Lock;
-use vis_contract::{agents::Agent, provider::SignInPurpose, sessions::ModelPref};
+use vis_contract::{
+    agents::Agent,
+    provider::{
+        ModelsCatalog, ProviderLimits, ProviderPresets, ProviderStatus, ResetOutcome, ResetResult,
+        RouterFleet, RouterProvider, SignInAnswer, SignInFlow, SignInKind, SignInPurpose,
+        SignInStatus,
+    },
+    sessions::ModelPref,
+};
 use vis_gateway_core::{
     Body, Config, Gateway, Ports, Request, Response,
     ports::Readiness,
     services::{
-        ApiFuture, NewProvider, Probe, ProviderOp, ProviderRoutes, ProviderTarget, Routing,
-        Services, SignInConfirm, SignInStep, ThinkingEdit, ThinkingSetting,
+        ApiFuture, NewProvider, Probe, ProviderAnswer, ProviderOp, ProviderRoutes, ProviderTarget,
+        Routing, Services, SignInConfirm, SignInStep, ThinkingEdit, ThinkingSetting,
     },
     store::{
         ModelPin, NewSession, SessionCreation, SessionFacts, SessionRecord, SettingOwner, Settings,
         Store, StoreFuture,
     },
-    testing::{CountedIds, InlineSpawner, ManualClock, ready},
+    testing::{CountedIds, InlineSpawner, ManualClock, provider_row, ready},
 };
 use vis_testkit::assert_schema;
 
 const SID: &str = "00000000-0000-4000-8000-000000000033";
 const ACCOUNT: &str = "9b8a7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d";
 
-fn fixture() -> Value {
-    serde_json::from_str(include_str!(
-        "../../../../contract/fixtures/provider-accounts.json"
-    ))
-    .unwrap()
+#[derive(Deserialize)]
+struct Fixture {
+    row: RouterProvider,
+    /// The body of a request that adds an account.
+    add: Value,
+}
+
+fn fixture() -> Fixture {
+    let text = include_str!("../../../../contract/fixtures/provider-accounts.json");
+    serde_json::from_str(text).unwrap()
 }
 
 #[derive(Default)]
@@ -35,34 +49,49 @@ struct Host {
 }
 
 impl ProviderRoutes for Host {
-    fn provider(&self, op: ProviderOp, target: ProviderTarget) -> ApiFuture<'_, Value> {
+    fn provider(&self, op: ProviderOp, target: ProviderTarget) -> ApiFuture<'_, ProviderAnswer> {
         self.calls.lock().push((op.clone(), target));
         Box::pin(async move {
             Ok(match op {
-                ProviderOp::Presets => json!({"presets":[]}),
-                ProviderOp::Add(_) => json!({"providers":[]}),
-                ProviderOp::Remove => json!({"providers":[],"is_removed":true}),
+                ProviderOp::Presets => ProviderPresets {
+                    presets: Vec::new(),
+                }
+                .into(),
+                ProviderOp::Add(_) | ProviderOp::Select(_) => RouterFleet::new(Vec::new()).into(),
+                ProviderOp::Remove => RouterFleet {
+                    is_removed: Some(true),
+                    ..RouterFleet::new(Vec::new())
+                }
+                .into(),
                 ProviderOp::AuthStart(_) => {
-                    json!({"flow_id":"f","provider_id":"p","kind":"api-key","expires_at":1})
+                    SignInFlow::new("f".into(), "p".into(), SignInKind::ApiKey, 1).into()
                 }
-                ProviderOp::Logout(_) => json!({"status":"ok"}),
-                ProviderOp::AuthStep { step, .. } => match step {
-                    SignInStep::Complete { .. } => json!({"status":"ok"}),
-                    SignInStep::Cancel => json!({"status":"cancelled"}),
-                    SignInStep::Poll => json!({"status":"pending"}),
-                },
+                ProviderOp::Logout(_) => SignInAnswer::new(SignInStatus::Ok).into(),
+                ProviderOp::AuthStep { step, .. } => SignInAnswer::new(match step {
+                    SignInStep::Complete { .. } => SignInStatus::Ok,
+                    SignInStep::Cancel => SignInStatus::Cancelled,
+                    SignInStep::Poll => SignInStatus::Pending,
+                })
+                .into(),
                 ProviderOp::Limits => {
-                    json!({"report":{"provider_id":"p","status":"unsupported","fetched_at":1,"static":{},"dynamic":{"limits":[]}}})
+                    let report = provider_row("p", &[]).limits;
+                    ProviderLimits { report }.into()
                 }
-                ProviderOp::ResetCredits(_) => json!({"outcome":"reset"}),
+                ProviderOp::ResetCredits(_) => {
+                    let outcome = ResetOutcome::Reset;
+                    ResetResult { outcome }.into()
+                }
                 ProviderOp::Status => {
-                    json!({"status":{"auth_state":"unverified","is_authenticated":false}})
+                    let status = provider_row("p", &[]).status;
+                    ProviderStatus { status }.into()
                 }
-                ProviderOp::Catalog => json!({"providers":[],"models":[]}),
-                ProviderOp::Select(_) => {
-                    json!({"providers":[]})
+                ProviderOp::Catalog => {
+                    let (providers, models) = Default::default();
+                    ModelsCatalog { providers, models }.into()
                 }
-                ProviderOp::AddAccount { .. } => fixture()["row"]["accounts"][1].clone(),
+                ProviderOp::AddAccount { .. } => {
+                    fixture().row.accounts.unwrap().swap_remove(1).into()
+                }
             })
         })
     }
@@ -143,8 +172,8 @@ impl Store for Host {
 }
 
 impl Routing for Host {
-    fn snapshot(&self, _: Probe) -> ApiFuture<'_, Value> {
-        Box::pin(async { Ok(json!({"providers":[fixture()["row"]]})) })
+    fn snapshot(&self, _: Probe) -> ApiFuture<'_, RouterFleet> {
+        Box::pin(async { Ok(RouterFleet::new(vec![fixture().row])) })
     }
     fn validate_pin(&self, pin: ModelPin) -> ApiFuture<'_, ModelPin> {
         Box::pin(async { Ok(pin) })
@@ -450,18 +479,14 @@ fn a_missing_session_with_model_include_is_not_found() {
 
 #[test]
 fn account_routes_name_the_account_and_refuse_unknown_ids() {
-    for account in fixture()["row"]["accounts"].as_array().unwrap() {
-        assert_schema("gateway", "provider_account", account);
+    for account in fixture().row.accounts.unwrap() {
+        assert_schema("gateway", "provider_account", &json!(account));
     }
     let (g, host) = gateway();
     let base = format!("/v1/providers/openai-codex/accounts/{ACCOUNT}");
     let added = success(
         &g,
-        request(
-            "POST",
-            "/v1/providers/openai-codex/accounts",
-            fixture()["add"].clone(),
-        ),
+        request("POST", "/v1/providers/openai-codex/accounts", fixture().add),
         "provider_account",
     );
     assert_eq!(added["label"], "private");

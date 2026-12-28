@@ -1,7 +1,11 @@
 //! One command on the configured provider fleet, with what its route read from the request.
 
+use serde::Serialize;
 use std::fmt;
-use vis_contract::provider::SignInPurpose;
+use vis_contract::provider::{
+    ModelsCatalog, ProviderAccount, ProviderLimits, ProviderPresets, ProviderStatus, ResetResult,
+    RouterFleet, SignInAnswer, SignInFlow, SignInPurpose,
+};
 
 /// The host finds the provider and the account, and answers for them. A key or a code can be in
 /// an operation, so its `Debug` has only its name.
@@ -47,6 +51,46 @@ impl fmt::Debug for ProviderOp {
         };
         out.write_str(name)
     }
+}
+
+/// The answer of the host to an operation. The route sends it as it is.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum ProviderAnswer {
+    Presets(ProviderPresets),
+    /// The fleet after a change of it.
+    Fleet(RouterFleet),
+    /// A sign-in that starts.
+    Flow(SignInFlow),
+    /// A step of a sign-in, or a sign-out.
+    SignIn(SignInAnswer),
+    Limits(ProviderLimits),
+    Reset(ResetResult),
+    Status(ProviderStatus),
+    Catalog(ModelsCatalog),
+    Account(ProviderAccount),
+}
+
+/// Each answer has its own variant.
+macro_rules! answers {
+    ($($variant:ident($answer:ty)),+ $(,)?) => {$(
+        impl From<$answer> for ProviderAnswer {
+            fn from(answer: $answer) -> Self {
+                Self::$variant(answer)
+            }
+        }
+    )+};
+}
+answers! {
+    Presets(ProviderPresets),
+    Fleet(RouterFleet),
+    Flow(SignInFlow),
+    SignIn(SignInAnswer),
+    Limits(ProviderLimits),
+    Reset(ResetResult),
+    Status(ProviderStatus),
+    Catalog(ModelsCatalog),
+    Account(ProviderAccount),
 }
 
 /// Where an operation goes.

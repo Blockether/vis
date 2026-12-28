@@ -2691,13 +2691,13 @@ mod tests {
                 let current = format!("claude-{family}-5-6");
                 let previous = format!("claude-{family}-5-5");
                 for models in [
-                    vec![previous.clone(), current.clone()],
-                    vec![previous.clone()],
+                    vec![previous.as_str(), current.as_str()],
+                    vec![previous.as_str()],
                 ] {
-                    let fleet = json!({"providers":[{"id":provider,"models":models}]});
+                    let fleet = crate::testing::fleet(&[(provider, &models)]);
                     let routes = ordered_routes(
                         &setting,
-                        &RouteRow::from_snapshot(&fleet, &listed_models(&setting)),
+                        &RouteRow::from_fleet(&fleet, &listed_models(&setting)),
                         |_, _| true,
                     );
                     assert_eq!(routes[0].model, *models.last().unwrap());
@@ -2709,10 +2709,13 @@ mod tests {
 
     #[test]
     fn priority_uses_the_project_catalog_and_skips_exhausted_providers() {
-        let fleet = json!({"providers":[
-            {"id":"openai-codex","models":["gpt-6-luna","gpt-6.2-sol","gpt-6.3-astra"]},
-            {"id":"other","models":["local"],"limits":{"dynamic":{"limits":[{"presentation":{"is_exhausted":true}}]}}}
-        ]});
+        let fleet = crate::testing::fleet(&[
+            (
+                "openai-codex",
+                &["gpt-6-luna", "gpt-6.2-sol", "gpt-6.3-astra"],
+            ),
+            ("other", &["local"]),
+        ]);
         for (preset, model) in [
             ("quality", "gpt-6.3-astra"),
             ("balanced", "gpt-6.2-sol"),
@@ -2722,7 +2725,7 @@ mod tests {
             assert_eq!(
                 ordered_routes(
                     &setting,
-                    &RouteRow::from_snapshot(&fleet, &listed_models(&setting)),
+                    &RouteRow::from_fleet(&fleet, &listed_models(&setting)),
                     |_, _| true
                 )[0]
                 .model,
@@ -2734,7 +2737,7 @@ mod tests {
             {"provider":"openai-codex","model":"gpt-6-luna"}]});
         let routes = ordered_routes(
             &custom,
-            &RouteRow::from_snapshot(&fleet, &listed_models(&custom)),
+            &RouteRow::from_fleet(&fleet, &listed_models(&custom)),
             |id, _| id != "other",
         );
         assert_eq!(routes.len(), 1);
@@ -2742,7 +2745,7 @@ mod tests {
         assert_eq!(
             ordered_routes(
                 &custom,
-                &RouteRow::from_snapshot(&fleet, &listed_models(&custom)),
+                &RouteRow::from_fleet(&fleet, &listed_models(&custom)),
                 |_, _| false
             )[0]
             .model,
@@ -2782,17 +2785,14 @@ mod tests {
                 ..Services::default()
             },
         );
-        let fleet = json!({"providers":[
-            {"id":"project","models":["m"]},
-            {"id":"machine","models":["n"]}
-        ]});
+        let fleet = crate::testing::fleet(&[("project", &["m"]), ("machine", &["n"])]);
         let setting = json!({"mode":"custom","preset":"balanced","custom":[
             {"provider":"project","model":"m"}, {"provider":"machine","model":"n"}]});
         let first = |sid| {
             ready(scoped_routes(
                 &gw,
                 &setting,
-                &RouteRow::from_snapshot(&fleet, &listed_models(&setting)),
+                &RouteRow::from_fleet(&fleet, &listed_models(&setting)),
                 sid,
             ))
             .unwrap()

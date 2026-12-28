@@ -443,22 +443,28 @@ async fn pinned_workers_call_scoped_metadata_services() {
 async fn prove_metadata() {
     use crate::server::{NativeClock, NativeRandom, NativeSpawner};
     use std::time::Instant;
+    use vis_contract::provider::ModelsCatalog;
     use vis_gateway_core::{
         Gateway, Ports,
         ports::Readiness,
-        services::{ApiFuture, ProviderOp, ProviderRoutes, ProviderTarget, Services},
+        services::{
+            ApiFuture, ProviderAnswer, ProviderOp, ProviderRoutes, ProviderTarget, Services,
+        },
+        testing::catalog_model,
     };
 
     struct Catalog;
     impl ProviderRoutes for Catalog {
-        fn provider(&self, op: ProviderOp, _: ProviderTarget) -> ApiFuture<'_, Value> {
+        fn provider(&self, op: ProviderOp, _: ProviderTarget) -> ApiFuture<'_, ProviderAnswer> {
             assert_eq!(op, ProviderOp::Catalog);
             Box::pin(async {
-                Ok(json!({"models":[
-                    {"provider":"one","id":"unavailable","is_available":false},
-                    {"provider":"one","id":"wanted","is_available":true},
-                    {"provider":"two","id":"other","is_available":true}
-                ]}))
+                let models = vec![
+                    catalog_model("one", "unavailable", false),
+                    catalog_model("one", "wanted", true),
+                    catalog_model("two", "other", true),
+                ];
+                let providers = Vec::new();
+                Ok(ModelsCatalog { providers, models }.into())
             })
         }
     }

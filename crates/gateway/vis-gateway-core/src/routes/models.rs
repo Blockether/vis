@@ -4,17 +4,15 @@ use super::{
 };
 use crate::{
     ApiError, Gateway, Method, Params, Request, Response,
-    services::{ApiFuture, Catalog},
+    services::ApiFuture,
     store::ModelPin,
     views::{Sent, fields},
 };
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::Value;
-use std::collections::BTreeMap;
 use vis_contract::{
-    foreign,
-    sessions::{ModelPref, SessionModel},
-    settings::Setting,
+    provider::{RouterFleet, RouterModel},
+    sessions::{ModelPref, ResponseControls, SessionModel},
 };
 
 pub(super) const ROUTES: super::Area = &[
@@ -103,14 +101,6 @@ fn route(pin: ModelPin) -> ModelPref {
     ModelPref::new(pin.provider, pin.model)
 }
 
-/// The response settings of a new session and what its model can do.
-#[derive(Serialize)]
-pub(super) struct ResponseControls {
-    settings: BTreeMap<String, Setting>,
-    /// The catalog row of the model, as the router gives it.
-    detail: Option<Value>,
-}
-
 /// The route the next turn takes. It names the account when the session stays on one,
 /// so clients show the account the session runs on.
 async fn preview_default(
@@ -145,7 +135,7 @@ async fn creation_snapshot(
     let fleet = router
         .snapshot_scoped(crate::services::Probe::None, &facts.session.id)
         .await?;
-    let rows = crate::services::RouteRow::from_snapshot(
+    let rows = crate::services::RouteRow::from_fleet(
         &fleet,
         &crate::agents::listed_models(&settings.routing),
     );
@@ -179,13 +169,14 @@ async fn creation_snapshot(
 }
 
 /// The catalog row of a model, as the router gives it.
-fn model_detail<'a>(fleet: &'a Value, provider: &str, model: &str) -> Option<&'a Value> {
-    let Catalog { providers } = foreign::view(fleet);
-    let mut rows = providers.iter().enumerate();
-    let (provider, row) = rows.find(|(_, row)| row.id.as_deref() == Some(provider))?;
-    let mut models = row.model_details.iter();
-    let model = models.position(|row| row.name.as_deref() == Some(model))?;
-    fleet.pointer(&format!("/providers/{provider}/model_details/{model}"))
+fn model_detail<'a>(
+    fleet: &'a RouterFleet,
+    provider: &str,
+    model: &str,
+) -> Option<&'a RouterModel> {
+    let mut providers = fleet.providers.iter();
+    let provider = providers.find(|row| row.id == provider)?;
+    provider.model_details.iter().find(|row| row.name == model)
 }
 
 pub(super) async fn model_snapshot(
@@ -224,12 +215,10 @@ pub(super) async fn pin_account(
         }
         None => router.snapshot(crate::services::Probe::None).await?,
     };
-    let Catalog { providers } = foreign::view(&fleet);
-    let is_listed = providers
-        .iter()
-        .filter(|row| row.id.as_deref() == Some(provider))
-        .flat_map(|row| &row.accounts)
-        .any(|row| row.account.as_deref() == Some(account));
+    let rows = fleet.providers.iter().filter(|row| row.id == provider);
+    let is_listed = rows
+        .flat_map(|row| row.accounts.iter().flatten())
+        .any(|row| row.account == account);
     if is_listed {
         Ok(Some(account.to_owned()))
     } else {

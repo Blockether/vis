@@ -9,8 +9,8 @@ use vis_contract::{
     extensions::KeybindingList,
     nullable::Nullable,
     sessions::{
-        AttachCursor, ModelPref, SessionAgent, SessionGoal, SessionModel, SessionOrigin,
-        SessionResume, SessionRole, SessionStatus, SlashCatalog,
+        AttachCursor, ModelPref, ResponseControls, SessionAgent, SessionGoal, SessionModel,
+        SessionOrigin, SessionResume, SessionRole, SessionStatus, SlashCatalog,
     },
     turns::{RequestKind, Turn, TurnCouncil},
     view::InputView,
@@ -175,7 +175,7 @@ struct Sections {
     #[serde(skip_serializing_if = "Option::is_none")]
     model_settings: Option<SessionModel>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    response_controls: Option<models::ResponseControls>,
+    response_controls: Option<ResponseControls>,
     #[serde(skip_serializing_if = "Option::is_none")]
     slashes: Option<SlashCatalog>,
     #[serde(skip_serializing_if = "Option::is_none")]

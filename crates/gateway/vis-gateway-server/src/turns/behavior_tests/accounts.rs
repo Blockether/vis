@@ -3,7 +3,14 @@
 use super::*;
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicU64, Ordering};
-use vis_gateway_core::services::{ProviderOp, ProviderRoutes, ProviderTarget, SignInStep};
+use vis_contract::provider::{
+    AuthState, AuthStatus, ProviderAccount, RouterProvider, SignInAnswer, SignInFlow, SignInKind,
+    SignInStatus,
+};
+use vis_gateway_core::{
+    services::{ProviderAnswer, ProviderOp, ProviderRoutes, ProviderTarget, SignInStep},
+    testing::provider_row,
+};
 use vis_llm::{
     Account, Configured, CredentialError, Credentials, Definition, ModelDriver, Resolved,
 };
@@ -176,16 +183,17 @@ impl Routing for Host {
     fn validate_pin(&self, pin: ModelPin) -> ApiFuture<'_, ModelPin> {
         Box::pin(async move { Ok(pin) })
     }
-    fn snapshot(&self, _: vis_gateway_core::services::Probe) -> ApiFuture<'_, Value> {
-        let accounts: Vec<Value> = self
-            .1
-            .accounts("test")
-            .into_iter()
-            .map(|a| json!({"account":a.id,"label":a.label,"is_primary":a.is_primary}))
-            .collect();
-        Box::pin(async move {
-            Ok(json!({"providers":[{"id":"test","models":["first","second"],"accounts":accounts}]}))
-        })
+    fn snapshot(&self, _: vis_gateway_core::services::Probe) -> ApiFuture<'_, RouterFleet> {
+        let accounts = self.1.accounts("test").into_iter();
+        let accounts = accounts.map(|a| {
+            let status = AuthStatus::new(AuthState::Verified, true);
+            ProviderAccount::new(a.id, a.label, None, a.is_primary, status)
+        });
+        let row = RouterProvider {
+            accounts: Some(accounts.collect()),
+            ..provider_row("test", &["first", "second"])
+        };
+        Box::pin(async move { Ok(RouterFleet::new(vec![row])) })
     }
     fn route_available(&self, provider: &str) -> bool {
         self.0.route_available(provider)
@@ -203,21 +211,24 @@ impl Routing for Host {
     }
 }
 impl ProviderRoutes for Host {
-    fn provider(&self, op: ProviderOp, target: ProviderTarget) -> ApiFuture<'_, Value> {
+    fn provider(&self, op: ProviderOp, target: ProviderTarget) -> ApiFuture<'_, ProviderAnswer> {
         Box::pin(async move {
             match op {
                 ProviderOp::AddAccount { label } => {
                     *self.1.added.lock() = Some(label.clone());
-                    Ok(json!({"account":B,"label":label}))
+                    let status = AuthStatus::new(AuthState::SignedOut, false);
+                    Ok(ProviderAccount::new(B.into(), label, None, false, status).into())
                 }
-                ProviderOp::AuthStart(_) => Ok(json!({"flow_id":"flow","account":target.account})),
+                ProviderOp::AuthStart(_) => {
+                    Ok(SignInFlow::new("flow".into(), "test".into(), SignInKind::Pkce, 1).into())
+                }
                 ProviderOp::AuthStep {
                     step: SignInStep::Complete { .. },
                     ..
                 } => {
                     let account = target.account.unwrap_or_default();
                     self.1.signed_in.lock().push(account);
-                    Ok(json!({"is_authenticated":true}))
+                    Ok(SignInAnswer::new(SignInStatus::Ok).into())
                 }
                 _ => Err(ApiError::new(404, "unsupported", "Not in this fake.")),
             }

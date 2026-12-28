@@ -19,6 +19,7 @@ use std::{
 use vis_contract::{
     agents::{Agent, AgentCreate, AgentRole, AgentStatus},
     calls::StoredCall,
+    provider::RouterFleet,
     sessions::ModelPref,
     usage::{FoldKind, FoldOutcome},
     voice::{SpeechDirection, SpeechJob},
@@ -32,7 +33,7 @@ use vis_gateway_core::{
     ports::{Inference, Readiness, SpeechBatch, SpeechCatalog},
     services::{ProviderRoutes, Routing, Services},
     store::ModelPin,
-    testing::CountedIds,
+    testing::{CountedIds, fleet},
 };
 use vis_llm_providers::canonical::{
     CanonicalRequest, Content, FinalResponse, Route, StreamFailure,
@@ -415,8 +416,8 @@ impl Routing for TestRouting {
         })
     }
 
-    fn snapshot(&self, _: vis_gateway_core::services::Probe) -> ApiFuture<'_, Value> {
-        Box::pin(async { Ok(json!({"providers":[{"id":"test","models":["first","second"]}]})) })
+    fn snapshot(&self, _: vis_gateway_core::services::Probe) -> ApiFuture<'_, RouterFleet> {
+        Box::pin(async { Ok(fleet(&[("test", &["first", "second"])])) })
     }
     fn default_model(&self) -> ApiFuture<'_, ModelPin> {
         Box::pin(async {

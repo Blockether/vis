@@ -780,6 +780,63 @@ pub(super) const SHAPES: &[Shape] = &[
         )
     },
     gateway("provider", "/$defs/provider_account", "ProviderAccount"),
+    gateway("provider", "/$defs/provider_presets", "ProviderPresets"),
+    gateway("provider", "/$defs/provider_preset", "ProviderPreset"),
+    Shape {
+        derives: &["Copy"],
+        ..gateway("provider", "/$defs/provider_auth_kind", "ProviderAuthKind")
+    },
+    Shape {
+        derives: &["Copy"],
+        ..gateway(
+            "provider",
+            "/$defs/provider_preset/properties/api_style",
+            "PresetApiStyle",
+        )
+    },
+    gateway("provider", "/$defs/provider_limits", "ProviderLimits"),
+    gateway("provider", "/$defs/provider_status", "ProviderStatus"),
+    gateway("provider", "/$defs/models_catalog", "ModelsCatalog"),
+    gateway(
+        "provider",
+        "/$defs/models_catalog/properties/providers/items",
+        "RegisteredProvider",
+    ),
+    gateway("provider", "/$defs/router_fleet", "RouterFleet"),
+    gateway("provider", "/$defs/router_provider", "RouterProvider"),
+    Shape {
+        derives: &["Copy"],
+        ..gateway(
+            "provider",
+            "/$defs/router_provider/properties/auth_kind",
+            "RouterAuthKind",
+        )
+    },
+    gateway("provider", "/$defs/router_model", "RouterModel"),
+    Shape {
+        derives: &["Copy"],
+        ..gateway(
+            "provider",
+            "/$defs/router_model/properties/recording_inputs/items",
+            "RecordingInput",
+        )
+    },
+    Shape {
+        derives: &["Copy"],
+        ..gateway(
+            "provider",
+            "/$defs/router_model/properties/verbosity_style",
+            "VerbosityStyle",
+        )
+    },
+    Shape {
+        derives: &["Copy"],
+        ..gateway(
+            "provider",
+            "/$defs/router_model/properties/thinking_display_style",
+            "ThinkingDisplayStyle",
+        )
+    },
     gateway("provider", "/$defs/provider_auth/oneOf/0", "SignInFlow"),
     Shape {
         derives: &["Copy"],
@@ -1057,6 +1114,11 @@ pub(super) const SHAPES: &[Shape] = &[
     gateway("sessions", "/$defs/session_app_launched", "AppLaunched"),
     gateway("sessions", "/$defs/session_goals", "SessionGoals"),
     gateway("sessions", "/$defs/session_model", "SessionModel"),
+    gateway(
+        "sessions",
+        "/$defs/session/properties/response_controls",
+        "ResponseControls",
+    ),
     gateway("sessions", "/$defs/session_slashes", "SlashCatalog"),
     gateway(
         "sessions",

@@ -4,7 +4,7 @@ use crate::{
     ports::{HttpRequest, Method},
     presets::{ApiStyle, CatalogSource, Preset},
 };
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value};
 use std::{
     borrow::Cow,
@@ -13,7 +13,10 @@ use std::{
 };
 use vis_contract::{
     foreign::{count, fields, filled, flag, given, object, read, view, word, words},
-    provider::{CatalogModel, LimitsReport, Modalities, Pricing, PricingSource, PricingTier},
+    provider::{
+        CatalogModel, LimitsReport, Modalities, Pricing, PricingSource, PricingTier,
+        RecordingInput, RouterModel, ThinkingDisplayStyle, VerbosityStyle,
+    },
 };
 
 pub const LIVE_FRESH_MS: u64 = 60_000;
@@ -89,19 +92,6 @@ pub struct Model {
     pub knowledge_cutoff: Option<String>,
     pub release_date: Option<String>,
     pub deprecated: bool,
-}
-
-/// What a picker needs to offer the options of one model.
-#[derive(Debug, Serialize)]
-pub struct ModelDetail<'a> {
-    pub name: &'a str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub recording_inputs: Option<Vec<&'static str>>,
-    pub is_reasoning_effort_configurable: bool,
-    pub reasoning_effort_options: Vec<&'a str>,
-    pub verbosity_style: Option<&'static str>,
-    pub thinking_display_style: Option<&'static str>,
-    pub modalities: Modalities,
 }
 
 impl Model {
@@ -260,12 +250,12 @@ impl Model {
     }
 
     /// Without a `preset`, only what the configuration of the model says.
-    pub fn detail(&self, preset: Option<Preset>) -> ModelDetail<'_> {
-        let mut detail = ModelDetail {
-            name: &self.name,
+    pub fn detail(&self, preset: Option<Preset>) -> RouterModel {
+        let mut detail = RouterModel {
+            name: self.name.clone(),
             recording_inputs: None,
             is_reasoning_effort_configurable: self.effort_configurable.unwrap_or_default(),
-            reasoning_effort_options: self.effort_options.iter().map(String::as_str).collect(),
+            reasoning_effort_options: self.effort_options.clone(),
             verbosity_style: None,
             thinking_display_style: None,
             modalities: self.modalities(),
@@ -274,15 +264,20 @@ impl Model {
             return detail;
         };
         let style = preset.model_style(&self.name, self.style, &self.endpoints);
-        detail.reasoning_effort_options = crate::reasoning::options(preset.id, style, self);
+        let options = crate::reasoning::options(preset.id, style, self).into_iter();
+        detail.reasoning_effort_options = options.map(str::to_owned).collect();
         detail.is_reasoning_effort_configurable =
             crate::reasoning::configurable(preset.id, style, self);
-        detail.thinking_display_style =
-            crate::reasoning::adaptive(preset.id, style, self).then_some("anthropic-display");
-        detail.verbosity_style = (style == ApiStyle::Responses).then_some("openai-text");
-        let recordings = [("audio", "audio/wav"), ("video", "video/mp4")].into_iter();
-        let recordings = recordings.filter(|(kind, mime)| {
-            self.input_modalities.contains(*kind)
+        detail.thinking_display_style = crate::reasoning::adaptive(preset.id, style, self)
+            .then_some(ThinkingDisplayStyle::AnthropicDisplay);
+        detail.verbosity_style =
+            (style == ApiStyle::Responses).then_some(VerbosityStyle::OpenaiText);
+        let recordings = [
+            (RecordingInput::Audio, "audio/wav"),
+            (RecordingInput::Video, "video/mp4"),
+        ];
+        let recordings = recordings.into_iter().filter(|(kind, mime)| {
+            self.input_modalities.contains(kind.wire())
                 && crate::codec::accepts_recording(style, preset.id, mime)
         });
         detail.recording_inputs = Some(recordings.map(|(kind, _)| kind).collect());

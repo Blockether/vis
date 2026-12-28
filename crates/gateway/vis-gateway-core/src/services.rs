@@ -9,15 +9,14 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
 };
 
 mod provider;
 pub use provider::{
-    NewProvider, ProviderOp, ProviderTarget, ResetAsk, SignInConfirm, SignInStep, ThinkingEdit,
-    ThinkingSetting,
+    NewProvider, ProviderAnswer, ProviderOp, ProviderTarget, ResetAsk, SignInConfirm, SignInStep,
+    ThinkingEdit, ThinkingSetting,
 };
 pub use vis_contract::shell::{ShellInput, ShellRange, ShellStart, ShellStream};
 use vis_contract::{
@@ -27,11 +26,10 @@ use vis_contract::{
     files::{
         FileOpened, FileOpeners, FilePreview, FileStat, FileSuggestion, FolderEntry, FolderListing,
     },
-    foreign,
     gateway::GatewayMetrics,
     history::{HistoryRouting, HistoryShellState},
     open::or_default,
-    provider::AuthStatus,
+    provider::{RouterFleet, RouterProvider},
     runtime::{RunningProcesses, RuntimeDescriptor},
     sessions::{ModelPref, SessionRole},
     settings::{SettingScope, SettingsExtension},
@@ -78,62 +76,20 @@ pub struct RouteRow {
 }
 
 impl RouteRow {
-    /// The rows of a whole catalog snapshot, with the models that `wanted` names.
-    pub fn from_snapshot(snapshot: &Value, wanted: &[ModelPref]) -> Vec<Self> {
-        let Catalog { providers } = foreign::view(snapshot);
-        let rows = providers.into_iter();
-        rows.filter_map(|row| {
-            let provider = row.id?;
-            Some(Self {
-                is_usable: AuthStatus::deserialize(&row.status)
-                    .map_or(true, |status| status.is_usable()),
-                models: wanted
-                    .iter()
-                    .filter(|pin| pin.provider == provider)
-                    .filter(|pin| row.models.iter().any(|model| *model == pin.model))
-                    .map(|pin| pin.model.clone())
-                    .collect(),
-                provider: provider.into_owned(),
-            })
-        })
-        .collect()
+    /// The rows of a whole fleet, with the models that `wanted` names.
+    pub fn from_fleet(fleet: &RouterFleet, wanted: &[ModelPref]) -> Vec<Self> {
+        let models = |row: &RouterProvider| {
+            let pins = wanted.iter().filter(|pin| pin.provider == row.id);
+            let offered = pins.filter(|pin| row.models.contains(&pin.model));
+            offered.map(|pin| pin.model.clone()).collect()
+        };
+        let rows = fleet.providers.iter().map(|row| Self {
+            provider: row.id.clone(),
+            is_usable: row.status.is_usable(),
+            models: models(row),
+        });
+        rows.collect()
     }
-}
-
-/// The part of a catalog snapshot that the gateway reads. The rest goes to the clients as it is.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-pub(crate) struct Catalog<'a> {
-    #[serde(borrow, deserialize_with = "foreign::rows")]
-    pub(crate) providers: Vec<CatalogProvider<'a>>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-pub(crate) struct CatalogProvider<'a> {
-    #[serde(borrow, deserialize_with = "foreign::word")]
-    pub(crate) id: Option<Cow<'a, str>>,
-    status: Value,
-    #[serde(borrow, deserialize_with = "foreign::texts")]
-    models: Vec<Cow<'a, str>>,
-    #[serde(borrow, deserialize_with = "foreign::rows")]
-    pub(crate) accounts: Vec<CatalogAccount<'a>>,
-    #[serde(borrow, deserialize_with = "foreign::rows")]
-    pub(crate) model_details: Vec<CatalogDetail<'a>>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-pub(crate) struct CatalogAccount<'a> {
-    #[serde(borrow, deserialize_with = "foreign::word")]
-    pub(crate) account: Option<Cow<'a, str>>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-pub(crate) struct CatalogDetail<'a> {
-    #[serde(borrow, deserialize_with = "foreign::word")]
-    pub(crate) name: Option<Cow<'a, str>>,
 }
 
 /// The router owns the model catalog and makes no live call for `Probe::None`.
@@ -143,12 +99,16 @@ pub trait Routing: Send + Sync {
         Box::pin(async {})
     }
 
-    fn snapshot(&self, _probe: Probe) -> ApiFuture<'_, Value> {
-        Box::pin(async { Ok(json!({"providers": []})) })
+    fn snapshot(&self, _probe: Probe) -> ApiFuture<'_, RouterFleet> {
+        Box::pin(async { Ok(RouterFleet::new(Vec::new())) })
     }
 
     /// Read the catalog in a session project, or use the machine catalog.
-    fn snapshot_scoped<'a>(&'a self, probe: Probe, _session: &'a str) -> ApiFuture<'a, Value> {
+    fn snapshot_scoped<'a>(
+        &'a self,
+        probe: Probe,
+        _session: &'a str,
+    ) -> ApiFuture<'a, RouterFleet> {
         self.snapshot(probe)
     }
 
@@ -160,8 +120,8 @@ pub trait Routing: Send + Sync {
         wanted: &'a [ModelPref],
     ) -> ApiFuture<'a, Vec<RouteRow>> {
         Box::pin(async move {
-            let snapshot = self.snapshot_scoped(Probe::None, session).await?;
-            Ok(RouteRow::from_snapshot(&snapshot, wanted))
+            let fleet = self.snapshot_scoped(Probe::None, session).await?;
+            Ok(RouteRow::from_fleet(&fleet, wanted))
         })
     }
 
@@ -1038,7 +998,7 @@ fn files_unavailable() -> ApiError {
 
 /// The host owns provider HTTP, OAuth state, persistent picks and the SDK vault.
 pub trait ProviderRoutes: Send + Sync {
-    fn provider(&self, _op: ProviderOp, _target: ProviderTarget) -> ApiFuture<'_, Value> {
+    fn provider(&self, _op: ProviderOp, _target: ProviderTarget) -> ApiFuture<'_, ProviderAnswer> {
         unavailable_provider_route()
     }
 

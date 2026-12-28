@@ -6,7 +6,9 @@ use crate::{
 };
 use serde::Serialize;
 use serde_json::{Map, Value};
-use vis_contract::provider::Billing;
+use vis_contract::provider::{
+    Billing, PresetApiStyle, ProviderAuthKind, ProviderPreset, ProviderPresets, RouterAuthKind,
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CodexTier {
@@ -98,13 +100,6 @@ pub enum AuthKind {
 }
 
 impl AuthKind {
-    pub const fn wire(self) -> &'static str {
-        match self {
-            Self::ApiKey => "api-key",
-            Self::OAuth => "oauth",
-            Self::Local => "none",
-        }
-    }
     pub const fn billing(self) -> Billing {
         match self {
             Self::ApiKey => Billing::Metered,
@@ -114,7 +109,38 @@ impl AuthKind {
     }
 }
 
+impl From<AuthKind> for ProviderAuthKind {
+    fn from(kind: AuthKind) -> Self {
+        match kind {
+            AuthKind::ApiKey => Self::ApiKey,
+            AuthKind::OAuth => Self::Oauth,
+            AuthKind::Local => Self::None,
+        }
+    }
+}
+
+impl From<AuthKind> for RouterAuthKind {
+    fn from(kind: AuthKind) -> Self {
+        match kind {
+            AuthKind::ApiKey => Self::ApiKey,
+            AuthKind::OAuth => Self::Oauth,
+            AuthKind::Local => Self::None,
+        }
+    }
+}
+
 impl ApiStyle {
+    /// The word of a preset. Clients take a preset without a word as `openai-compatible-chat`.
+    const fn preset_word(self) -> Option<PresetApiStyle> {
+        match self {
+            Self::Chat => None,
+            Self::Messages => Some(PresetApiStyle::Anthropic),
+            Self::Responses => Some(PresetApiStyle::OpenaiCompatibleResponses),
+            Self::Gemini => Some(PresetApiStyle::Gemini),
+            Self::CloudCode => Some(PresetApiStyle::CloudCode),
+        }
+    }
+
     pub const fn wire(self) -> &'static str {
         match self {
             Self::Chat => "openai-compatible-chat",
@@ -196,35 +222,18 @@ pub fn registered_ids() -> impl Iterator<Item = &'static str> {
 }
 
 /// The providers that a person can add.
-#[derive(Debug, Serialize)]
-pub struct Picker {
-    pub presets: Vec<PresetRow>,
-}
-
-#[derive(Debug, Serialize)]
-pub struct PresetRow {
-    pub id: &'static str,
-    pub label: &'static str,
-    pub auth_kind: &'static str,
-    pub is_local: bool,
-    pub models: &'static [&'static str],
-    pub base_url: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub api_style: Option<&'static str>,
-}
-
-pub fn picker(configured: &[&str]) -> Picker {
+pub fn picker(configured: &[&str]) -> ProviderPresets {
     let presets = PRESETS.iter().filter(|p| !configured.contains(&p.id));
-    let presets = presets.map(|p| PresetRow {
-        id: p.id,
-        label: p.label,
-        auth_kind: p.auth.wire(),
+    let presets = presets.map(|p| ProviderPreset {
+        id: p.id.into(),
+        label: p.label.into(),
+        auth_kind: p.auth.into(),
         is_local: p.auth == AuthKind::Local,
-        models: p.defaults,
-        base_url: p.base_url,
-        api_style: (p.style != ApiStyle::Chat).then(|| p.style.wire()),
+        models: p.defaults.iter().map(|&model| model.into()).collect(),
+        base_url: p.base_url.into(),
+        api_style: p.style.preset_word(),
     });
-    Picker {
+    ProviderPresets {
         presets: presets.collect(),
     }
 }

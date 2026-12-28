@@ -3870,13 +3870,25 @@ class Setting(TypedDict):
     editor_options: NotRequired[PresetsOptions]
 
 
+class RouterModel(TypedDict):
+    """What a picker needs to offer the options of one model."""
+
+    name: str
+    recording_inputs: NotRequired[list[Literal["audio", "video"]]]
+    is_reasoning_effort_configurable: bool
+    reasoning_effort_options: list[str]
+    verbosity_style: Literal["openai-text"] | None
+    thinking_display_style: Literal["anthropic-display"] | None
+    modalities: ProviderModelModalities
+
+
 class SessionResponseControls(TypedDict):
     """Response settings and selected model capabilities on creation with
     include=model.
     """
 
     settings: dict[str, Setting]
-    detail: dict[str, JSONValue] | None
+    detail: None | RouterModel
 
 
 class SessionSlashesCommandsItem(TypedDict):
@@ -4046,18 +4058,6 @@ class ProviderPreset(TypedDict):
 
 class ProviderPresets(TypedDict):
     presets: list[ProviderPreset]
-
-
-class RouterModel(TypedDict):
-    """What a picker needs to offer the options of one model."""
-
-    name: str
-    recording_inputs: NotRequired[list[Literal["audio", "video"]]]
-    is_reasoning_effort_configurable: bool
-    reasoning_effort_options: list[str]
-    verbosity_style: Literal["openai-text"] | None
-    thinking_display_style: Literal["anthropic-display"] | None
-    modalities: ProviderModelModalities
 
 
 class ProviderStatusStatus(TypedDict):

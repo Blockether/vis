@@ -226,6 +226,15 @@ pub struct Removed {
     pub is_removed: bool,
 }
 
+/// Response settings and selected model capabilities on creation with include=model.
+/// `gateway.json` `/$defs/session/properties/response_controls`.
+/// Other keys are allowed. This type drops them.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ResponseControls {
+    pub settings: std::collections::BTreeMap<String, crate::settings::Setting>,
+    pub detail: Option<crate::provider::RouterModel>,
+}
+
 /// The agent context of the session: a leader, or a subagent with its task.
 /// `gateway.json` `/$defs/session_agent`.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]

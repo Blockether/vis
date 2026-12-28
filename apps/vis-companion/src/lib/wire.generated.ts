@@ -48,7 +48,6 @@
 //   gateway.json/$defs/sdk_view_open/properties/nodes/items
 //   gateway.json/$defs/sdk_view_update/oneOf/0/properties/nodes/items
 //   gateway.json/$defs/sdk_view_update/oneOf/1/properties/ops/items/anyOf/1/properties/node_spec
-//   gateway.json/$defs/session/properties/response_controls/properties/detail
 //   gateway.json/$defs/setting/properties/own_value
 //   gateway.json/$defs/setting_value
 //   gateway.json/$defs/setting_value/items
@@ -1271,7 +1270,8 @@ export interface Session {
   /** Response settings and selected model capabilities on creation with include=model. */
   response_controls?: {
     settings: { [key: string]: Setting };
-    detail: { [key: string]: JsonValue } | null;
+    /** The catalog row of the model. */
+    detail: RouterModel | null;
   };
   slashes?: SessionSlashes;
   keybindings?: KeybindingList;

@@ -23,9 +23,12 @@ use vis_engine::{
     queue::{Admission, SessionQueue},
     transcript::{ToolResult, text_message},
 };
-use vis_gateway_core::services::{
-    ApiFuture, NewProvider, Probe, ProviderOp, ProviderTarget, ResetAsk, SignInStep, ThinkingEdit,
-    ThinkingSetting,
+use vis_gateway_core::{
+    ApiError,
+    services::{
+        ApiFuture, NewProvider, Probe, ProviderOp, ProviderRoutes, ProviderTarget, ResetAsk,
+        SignInStep, ThinkingEdit, ThinkingSetting,
+    },
 };
 use vis_llm::native::{ConfigChange, HostHooks, NativeOptions, ProviderConfig, native_providers};
 use vis_llm_providers::{
@@ -675,6 +678,15 @@ async fn rejected_refresh_fails_the_step_with_the_recorded_error() {
     assert_eq!(step["error"]["data"]["retryable"], false);
 }
 
+/// What a client reads from a provider route.
+async fn answer(
+    routes: &dyn ProviderRoutes,
+    op: ProviderOp,
+    target: ProviderTarget,
+) -> Result<Value, ApiError> {
+    Ok(json!(routes.provider(op, target).await?))
+}
+
 #[derive(Default)]
 struct Changes(Lock<Vec<ConfigChange>>);
 impl HostHooks for Changes {
@@ -706,10 +718,12 @@ async fn native_routes_validate_with_the_same_fleet_and_credential_state() {
     let request = |op, schema| {
         let routes = &hub.routes;
         async move {
-            let response = routes
-                .provider(op, ProviderTarget::primary(id))
-                .await
-                .unwrap();
+            let response = json!(
+                routes
+                    .provider(op, ProviderTarget::primary(id))
+                    .await
+                    .unwrap()
+            );
             assert_schema("gateway", schema, &response);
             response
         }
@@ -752,7 +766,7 @@ async fn native_routes_validate_with_the_same_fleet_and_credential_state() {
         "router_fleet",
     )
     .await;
-    let fleet = hub.routing.snapshot(Probe::None).await.unwrap();
+    let fleet = json!(hub.routing.snapshot(Probe::None).await.unwrap());
     assert_schema("gateway", "router_fleet", &fleet);
     assert!(fleet.to_string().contains("script-chat"));
     let configured = fleet["providers"]
@@ -884,11 +898,12 @@ async fn alibaba_retries_a_transient_quota_read_once() {
         NativeOptions::new(home.path().to_owned()),
         http.clone(),
     );
-    let limits = hub
-        .routes
-        .provider(ProviderOp::Limits, ProviderTarget::primary(id))
-        .await
-        .unwrap();
+    let limits = json!(
+        hub.routes
+            .provider(ProviderOp::Limits, ProviderTarget::primary(id))
+            .await
+            .unwrap()
+    );
     assert_eq!(limits["report"]["status"], "ok", "{limits}");
     assert_eq!(http.seen.lock().len(), 3);
 }
@@ -940,10 +955,12 @@ async fn alibaba_config_access_key_reads_the_plan_quota_and_the_prompt_asks_only
         http.clone(),
     );
     let routes = &hub.routes;
-    let start = routes
-        .provider(ProviderOp::AuthStart(None), ProviderTarget::primary(id))
-        .await
-        .unwrap();
+    let start = json!(
+        routes
+            .provider(ProviderOp::AuthStart(None), ProviderTarget::primary(id))
+            .await
+            .unwrap()
+    );
     assert_schema("gateway", "provider_auth", &start);
     assert_eq!(start["kind"], "api-key");
     // The plan quota comes from Connect cloud or the config entry, so the
@@ -953,10 +970,12 @@ async fn alibaba_config_access_key_reads_the_plan_quota_and_the_prompt_asks_only
         .provider(complete(&start, "sk-test"), ProviderTarget::primary(id))
         .await
         .unwrap();
-    let limits = routes
-        .provider(ProviderOp::Limits, ProviderTarget::primary(id))
-        .await
-        .unwrap();
+    let limits = json!(
+        routes
+            .provider(ProviderOp::Limits, ProviderTarget::primary(id))
+            .await
+            .unwrap()
+    );
     assert_schema("gateway", "provider_limits", &limits);
     assert_eq!(limits["report"]["status"], "ok");
     // The shared presentation ranks the rows; their set is the console's.
@@ -1005,7 +1024,7 @@ async fn alibaba_config_access_key_reads_the_plan_quota_and_the_prompt_asks_only
             "Bearer opaque-token"
         );
     }
-    let fleet = hub.routing.snapshot(Probe::None).await.unwrap();
+    let fleet = json!(hub.routing.snapshot(Probe::None).await.unwrap());
     assert!(!fleet.to_string().contains("secret-value"));
     routes
         .provider(ProviderOp::Logout(None), ProviderTarget::primary(id))
@@ -1112,7 +1131,7 @@ async fn alibaba_cloud_sign_in_reads_the_plan_quota_without_an_access_key() {
     let id = "alibaba-coding-plan";
     let hub = alibaba_hub(home.path(), id, http.clone());
     let routes = &hub.routes;
-    let call = |op| routes.provider(op, ProviderTarget::primary(id));
+    let call = |op| answer(routes.as_ref(), op, ProviderTarget::primary(id));
     let console = Some(SignInPurpose::Console);
 
     let status = call(ProviderOp::Status).await.unwrap();
@@ -1202,11 +1221,12 @@ async fn a_revoked_alibaba_cloud_sign_in_asks_to_connect_again() {
     .unwrap();
     let id = "alibaba-token-plan";
     let hub = alibaba_hub(home.path(), id, http.clone());
-    let limits = hub
-        .routes
-        .provider(ProviderOp::Limits, ProviderTarget::primary(id))
-        .await
-        .unwrap();
+    let limits = json!(
+        hub.routes
+            .provider(ProviderOp::Limits, ProviderTarget::primary(id))
+            .await
+            .unwrap()
+    );
     assert_eq!(limits["report"]["status"], "unauthenticated");
     assert!(
         limits["report"]["dynamic"]["note"]
@@ -1296,17 +1316,19 @@ async fn a_console_refresh_on_one_plan_keeps_the_other_plan_signed_in() {
         .unwrap();
     let hub = alibaba_plans_hub(home.path(), http.clone());
     for id in ["alibaba-coding-plan", "alibaba-token-plan"] {
-        let limits = hub
-            .routes
-            .provider(ProviderOp::Limits, ProviderTarget::primary(id))
-            .await
-            .unwrap();
+        let limits = json!(
+            hub.routes
+                .provider(ProviderOp::Limits, ProviderTarget::primary(id))
+                .await
+                .unwrap()
+        );
         assert_eq!(limits["report"]["status"], "ok", "{id}: {limits}");
-        let status = hub
-            .routes
-            .provider(ProviderOp::Status, ProviderTarget::primary(id))
-            .await
-            .unwrap();
+        let status = json!(
+            hub.routes
+                .provider(ProviderOp::Status, ProviderTarget::primary(id))
+                .await
+                .unwrap()
+        );
         assert_eq!(status["status"]["console"], "linked", "{id}");
     }
 }
@@ -1321,7 +1343,7 @@ async fn the_catalog_and_the_picker_list_the_providers_in_one_order() {
         },
         NativeOptions::new(home.path().to_path_buf()),
     );
-    let get = |op, target| hub.routes.provider(op, target);
+    let get = |op, target| answer(hub.routes.as_ref(), op, target);
     let fleet = ProviderTarget::default;
     let catalog = get(ProviderOp::Catalog, fleet()).await.unwrap();
     assert_schema("gateway", "models_catalog", &catalog);
@@ -1424,11 +1446,12 @@ async fn codex_catalog_and_picker_hide_crossed_out_models() {
         },
         NativeOptions::new(home.path().to_path_buf()),
     );
-    let catalog = hub
-        .routes
-        .provider(ProviderOp::Catalog, ProviderTarget::default())
-        .await
-        .unwrap();
+    let catalog = json!(
+        hub.routes
+            .provider(ProviderOp::Catalog, ProviderTarget::default())
+            .await
+            .unwrap()
+    );
     assert_schema("gateway", "models_catalog", &catalog);
     let listed: Vec<_> = catalog["models"]
         .as_array()
@@ -1439,7 +1462,7 @@ async fn codex_catalog_and_picker_hide_crossed_out_models() {
         .collect();
     assert_eq!(listed, vec![json!("gpt-6.3-astra"), json!("gpt-6-luna")]);
 
-    let picker = hub.routing.snapshot(Probe::None).await.unwrap();
+    let picker = json!(hub.routing.snapshot(Probe::None).await.unwrap());
     let rows = picker["providers"].as_array().unwrap();
     let codex = rows.iter().find(|row| row["id"] == "openai-codex").unwrap();
     assert_eq!(codex["models"], json!(["gpt-6.3-astra", "gpt-6-luna"]));
@@ -1548,7 +1571,7 @@ async fn account_routes_add_sign_in_read_and_sign_out_one_account() {
         options,
         http.clone(),
     );
-    let call = |op| hub.routes.provider(op, ProviderTarget::primary(id));
+    let call = |op| answer(hub.routes.as_ref(), op, ProviderTarget::primary(id));
     let add = |label: &str| ProviderOp::AddAccount {
         label: label.into(),
     };
@@ -1573,7 +1596,7 @@ async fn account_routes_add_sign_in_read_and_sign_out_one_account() {
         account: Some(account.into()),
         ..ProviderTarget::primary(id)
     };
-    let on = |op| hub.routes.provider(op, named(&account));
+    let on = |op| answer(hub.routes.as_ref(), op, named(&account));
     let status = on(ProviderOp::Status).await.unwrap();
     assert_schema("gateway", "provider_status", &status);
     assert_eq!(status["status"]["auth_state"], "signed_out");
@@ -1606,7 +1629,7 @@ async fn account_routes_add_sign_in_read_and_sign_out_one_account() {
         "the primary key stays in settings"
     );
 
-    let fleet = hub.routing.snapshot(Probe::All).await.unwrap();
+    let fleet = json!(hub.routing.snapshot(Probe::All).await.unwrap());
     let row = fleet["providers"]
         .as_array()
         .unwrap()

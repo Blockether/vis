@@ -7,8 +7,7 @@ use crate::native::{
     },
 };
 use crate::{Credentials, Definition, ModelDriver, Resolved, json_request};
-use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde::Deserialize;
 use std::{
     borrow::Cow,
     collections::{BTreeMap, BTreeSet},
@@ -20,16 +19,17 @@ use vis_contract::{
     foreign,
     nullable::Nullable,
     provider::{
-        AuthState, AuthStatus, CatalogModel, LimitsReport, ProviderAccount, ReportStatus,
-        ResetOutcome, ResetResult,
+        AuthState, AuthStatus, CatalogModel, LimitsReport, ModelsCatalog, ProviderAccount,
+        ProviderLimits, ProviderStatus, RegisteredProvider, ReportStatus, ResetOutcome,
+        ResetResult, RouterFleet, RouterProvider,
     },
     sessions::ModelPref,
 };
 use vis_gateway_core::{
     ApiError,
     services::{
-        ApiFuture, NewProvider, Probe, ProviderOp, ProviderRoutes, ProviderTarget, ResetAsk,
-        RouteRow, Routing, ThinkingEdit, ThinkingSetting,
+        ApiFuture, NewProvider, Probe, ProviderAnswer, ProviderOp, ProviderRoutes, ProviderTarget,
+        ResetAsk, RouteRow, Routing, ThinkingEdit, ThinkingSetting,
     },
     store::{ModelPin, SessionFacts},
 };
@@ -40,7 +40,7 @@ use vis_llm_providers::{
     limits::{self, empty_report, present_report},
     ports::{ClockPort, HttpPort, HttpRequest, PortError},
     presets::{self, AuthKind, preset},
-    router::{self, FleetRow, Pick, ProbeKey},
+    router::{self, Pick, ProbeKey},
 };
 
 mod alibaba;
@@ -106,14 +106,6 @@ fn signed_out_status() -> AuthStatus {
 }
 fn unknown_status() -> AuthStatus {
     AuthStatus::new(AuthState::Unverified, false)
-}
-
-/// The provider rows of the machine and of a project.
-#[derive(Serialize)]
-struct Fleet<'a> {
-    providers: Vec<FleetRow<'a>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    is_removed: Option<bool>,
 }
 
 impl Routes {
@@ -500,7 +492,7 @@ impl Routes {
         let usage = self.usage.lock();
         usage.reports.get(key).map(|entry| entry.report.clone())
     }
-    async fn fleet(&self, probe: Probe) -> Value {
+    async fn fleet(&self, probe: Probe) -> RouterFleet {
         self.scoped_fleet(probe, Vec::new(), None).await
     }
     /// Drop the project rows that the person removed, then make the checks of the machine
@@ -546,7 +538,7 @@ impl Routes {
         probe: Probe,
         mut project: Vec<ProjectProviderRow>,
         is_removed: Option<bool>,
-    ) -> Value {
+    ) -> RouterFleet {
         self.check_fleet(probe, &mut project).await;
         if project.is_empty() {
             return self
@@ -568,7 +560,7 @@ impl Routes {
         fleet: &[router::Provider],
         project: &[ProjectProviderRow],
         is_removed: Option<bool>,
-    ) -> Value {
+    ) -> RouterFleet {
         let config = self.driver.config();
         let (primary, fallback) = router::selections(fleet, &config.default_models);
         let row_of = |row, status, limits| {
@@ -577,11 +569,11 @@ impl Routes {
         let rows = fleet.iter().map(|row| {
             if let Some(project) = project.iter().find(|p| p.provider.id == row.id) {
                 let (status, limits) = (&project.status, &project.limits);
-                let mut wire = row_of(row, Cow::Borrowed(status), Cow::Borrowed(limits));
+                let mut wire = row_of(row, status.clone(), limits.clone());
                 if row.shared.is_none()
                     && let Some(auth) = project.auth
                 {
-                    wire.auth_kind = auth.wire();
+                    wire.auth_kind = auth.into();
                 }
                 return wire;
             }
@@ -589,21 +581,22 @@ impl Routes {
             let status = status.unwrap_or_else(unknown_status);
             let accounts = self.account_rows(&row.id, &status);
             let limits = self.cached(&self.definition(&row.id));
-            FleetRow {
+            RouterProvider {
                 accounts: Some(accounts),
-                ..row_of(row, Cow::Owned(status), Cow::Owned(limits))
+                ..row_of(row, status, limits)
             }
         });
-        json!(Fleet {
+        RouterFleet {
             providers: rows.collect(),
             is_removed,
-        })
+        }
     }
-    fn catalog(&self) -> Value {
-        // Built-in provider registrations have no :provider/doc.
-        let all: Vec<_> = presets::registered_ids()
-            .map(|id| json!({"id":id,"doc":null}))
-            .collect();
+    fn catalog(&self) -> ModelsCatalog {
+        // The registration of a built-in provider has no text.
+        let registered = presets::registered_ids().map(|id| RegisteredProvider {
+            id: id.into(),
+            doc: Nullable::Null,
+        });
         let primary = self.primary();
         let mut rows = Vec::new();
         for provider in self.driver.fleet() {
@@ -626,9 +619,12 @@ impl Routes {
                 });
             }
         }
-        json!({"providers":all,"models":rows})
+        ModelsCatalog {
+            providers: registered.collect(),
+            models: rows,
+        }
     }
-    async fn add(&self, input: NewProvider) -> Result<Value, ApiError> {
+    async fn add(&self, input: NewProvider) -> Result<RouterFleet, ApiError> {
         let entry = provider_entry(input)?;
         let id = entry.id.clone();
         let id = id.as_str();
@@ -650,7 +646,7 @@ impl Routes {
         self.flush(id);
         Ok(self.fleet(Probe::None).await)
     }
-    async fn remove(&self, id: &str) -> Result<Value, ApiError> {
+    async fn remove(&self, id: &str) -> Result<RouterFleet, ApiError> {
         let _guard = self.mutation.lock().await;
         let mut config = self.current();
         self.hooks.change(ConfigChange::Remove(id.into())).await?;
@@ -666,7 +662,7 @@ impl Routes {
         self.flush(id);
         Ok(self.scoped_fleet(Probe::None, Vec::new(), Some(true)).await)
     }
-    async fn select(&self, input: ThinkingEdit) -> Result<Value, ApiError> {
+    async fn select(&self, input: ThinkingEdit) -> Result<RouterFleet, ApiError> {
         let _guard = self.mutation.lock().await;
         let mut config = self.current();
         let entry = config
@@ -683,7 +679,7 @@ impl Routes {
         self.configure(config);
         Ok(self.fleet(Probe::None).await)
     }
-    async fn reset(&self, id: &str, input: ResetAsk) -> Result<Value, ApiError> {
+    async fn reset(&self, id: &str, input: ResetAsk) -> Result<ResetResult, ApiError> {
         if preset(id).is_none() && self.lookup(id).is_none() {
             return Err(ApiError::new(
                 404,
@@ -755,7 +751,7 @@ impl Routes {
                 && let Some(outcome) = ResetOutcome::from_wire(&reply.code)
             {
                 self.forget_usage(id);
-                return Ok(json!(ResetResult { outcome }));
+                return Ok(ResetResult { outcome });
             }
             break;
         }
@@ -799,23 +795,29 @@ impl Routes {
         op: ProviderOp,
         id: &str,
         account: &str,
-    ) -> Result<Value, ApiError> {
+    ) -> Result<ProviderAnswer, ApiError> {
         let def = self.definition(id);
-        match op {
-            ProviderOp::Status => Ok(json!({"status":self.status_of(&def, Some(account)).await})),
+        Ok(match op {
+            ProviderOp::Status => {
+                let status = self.status_of(&def, Some(account)).await;
+                ProviderStatus { status }.into()
+            }
             ProviderOp::Limits => {
-                Ok(json!({"report":self.usage_of(&def, Some(account), 30_000).await}))
+                let report = self.usage_of(&def, Some(account), 30_000).await;
+                ProviderLimits { report }.into()
             }
-            ProviderOp::AuthStart(purpose) => self.start_account(id, Some(account), purpose).await,
-            ProviderOp::AuthStep { flow_id, step } => {
-                self.account_flow(flow_id.as_deref(), step, id, account)
-                    .await
+            ProviderOp::AuthStart(purpose) => {
+                self.start_account(id, Some(account), purpose).await?.into()
             }
-            ProviderOp::Logout(purpose) => self.logout_account(id, account, purpose).await,
-            _ => Err(unknown_account()),
-        }
+            ProviderOp::AuthStep { flow_id, step } => self
+                .account_flow(flow_id.as_deref(), step, id, account)
+                .await?
+                .into(),
+            ProviderOp::Logout(purpose) => self.logout_account(id, account, purpose).await?.into(),
+            _ => return Err(unknown_account()),
+        })
     }
-    async fn add_account(&self, id: &str, label: String) -> Result<Value, ApiError> {
+    async fn add_account(&self, id: &str, label: String) -> Result<ProviderAccount, ApiError> {
         let _guard = self.mutation.lock().await;
         if self.lookup(id).is_none() {
             return Err(unknown(id));
@@ -846,10 +848,10 @@ impl Routes {
         let mut config = self.current();
         config.accounts.insert(id.into(), rows);
         self.configure(config);
-        Ok(json!(ProviderAccount {
+        Ok(ProviderAccount {
             limits: Nullable::Null,
             ..ProviderAccount::new(account, label, None, false, signed_out_status())
-        }))
+        })
     }
     /// The accounts of a machine row, primary first, with cached status and limits.
     fn account_rows(&self, id: &str, primary_status: &AuthStatus) -> Vec<ProviderAccount> {
@@ -908,7 +910,7 @@ fn definition_key(def: &Definition) -> ProbeKey {
 }
 
 impl ProviderRoutes for Routes {
-    fn provider(&self, op: ProviderOp, target: ProviderTarget) -> ApiFuture<'_, Value> {
+    fn provider(&self, op: ProviderOp, target: ProviderTarget) -> ApiFuture<'_, ProviderAnswer> {
         Box::pin(async move {
             let id = target.provider.as_deref().unwrap_or_default();
             // Accounts belong to machine providers; a project provider has none.
@@ -926,26 +928,34 @@ impl ProviderRoutes for Routes {
             if let Some(Some(account)) = &account {
                 return self.account_operation(op, id, account).await;
             }
-            match op {
+            Ok(match op {
                 ProviderOp::Presets => {
                     let known = self.definitions();
                     let ids: Vec<_> = known.iter().map(|p| p.id.as_str()).collect();
-                    Ok(json!(presets::picker(&ids)))
+                    presets::picker(&ids).into()
                 }
-                ProviderOp::Add(input) => self.add(input).await,
-                ProviderOp::Remove => self.remove(id).await,
-                ProviderOp::AuthStart(purpose) => self.start_account(id, None, purpose).await,
-                ProviderOp::AuthStep { flow_id, step } => self.step(flow_id.as_deref(), step).await,
-                ProviderOp::Logout(purpose) => self.logout(id, purpose).await,
+                ProviderOp::Add(input) => self.add(input).await?.into(),
+                ProviderOp::Remove => self.remove(id).await?.into(),
+                ProviderOp::AuthStart(purpose) => {
+                    self.start_account(id, None, purpose).await?.into()
+                }
+                ProviderOp::AuthStep { flow_id, step } => {
+                    self.step(flow_id.as_deref(), step).await?.into()
+                }
+                ProviderOp::Logout(purpose) => self.logout(id, purpose).await?.into(),
                 ProviderOp::Limits => {
-                    Ok(json!({"report":self.usage(&self.definition(id),30_000).await}))
+                    let report = self.usage(&self.definition(id), 30_000).await;
+                    ProviderLimits { report }.into()
                 }
-                ProviderOp::Status => Ok(json!({"status":self.status(&self.definition(id)).await})),
-                ProviderOp::ResetCredits(input) => self.reset(id, input).await,
-                ProviderOp::Catalog => Ok(self.catalog()),
-                ProviderOp::Select(input) => self.select(input).await,
-                ProviderOp::AddAccount { label } => self.add_account(id, label).await,
-            }
+                ProviderOp::Status => {
+                    let status = self.status(&self.definition(id)).await;
+                    ProviderStatus { status }.into()
+                }
+                ProviderOp::ResetCredits(input) => self.reset(id, input).await?.into(),
+                ProviderOp::Catalog => self.catalog().into(),
+                ProviderOp::Select(input) => self.select(input).await?.into(),
+                ProviderOp::AddAccount { label } => self.add_account(id, label).await?.into(),
+            })
         })
     }
     fn session_pin(&self, id: String, pin: Option<ModelPref>) -> ApiFuture<'_, ()> {
@@ -1047,10 +1057,10 @@ impl Routing for Routes {
         .map(pin)
     }
 
-    fn snapshot(&self, probe: Probe) -> ApiFuture<'_, Value> {
+    fn snapshot(&self, probe: Probe) -> ApiFuture<'_, RouterFleet> {
         Box::pin(async move { Ok(self.fleet(probe).await) })
     }
-    fn snapshot_scoped<'a>(&'a self, probe: Probe, session: &'a str) -> ApiFuture<'a, Value> {
+    fn snapshot_scoped<'a>(&'a self, probe: Probe, session: &'a str) -> ApiFuture<'a, RouterFleet> {
         let project = self.hooks.project_fleet(session, probe);
         Box::pin(async move { Ok(self.scoped_fleet(probe, project.await?, None).await) })
     }

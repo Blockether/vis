@@ -18,10 +18,11 @@ use vis_codec::{
     base64::base64_decode,
     signal::{Signal, WeakSignal, first},
 };
+use vis_contract::provider::{CatalogModel, ModelsCatalog};
 use vis_gateway_core::{
     ApiError, Gateway,
     events::{ExtensionSignalOwner, Notice},
-    services::{ExtensionShell, ProviderOp, ProviderTarget, ShellCall},
+    services::{ExtensionShell, ProviderAnswer, ProviderOp, ProviderTarget, ShellCall},
 };
 use vis_guest::native::{CallbackCancel, HostFailure};
 use vis_guest::{CallId, HostResult};
@@ -418,40 +419,28 @@ struct ModelFilter {
     is_available: Option<bool>,
 }
 
-/// The keys of a model that a filter reads.
-#[derive(Deserialize)]
-struct ModelKeys {
-    provider: Option<String>,
-    is_available: Option<bool>,
-}
-
 impl ModelFilter {
-    fn keeps(&self, model: &Value) -> bool {
-        ModelKeys::deserialize(model).is_ok_and(|model| {
-            (self.provider.is_none() || self.provider == model.provider)
-                && (self.is_available.is_none() || self.is_available == model.is_available)
-        })
+    fn keeps(&self, model: &CatalogModel) -> bool {
+        let provider = self.provider.as_ref();
+        let is_available = self.is_available;
+        provider.is_none_or(|provider| *provider == model.provider)
+            && is_available.is_none_or(|is_available| is_available == model.is_available)
     }
-}
-
-#[derive(Deserialize)]
-struct Catalog {
-    models: Vec<Value>,
 }
 
 async fn model_list(gateway: &Gateway, payload: Value) -> Result<Value, ApiError> {
     let filter: ModelFilter = shaped(payload).ok_or_else(invalid)?;
-    let catalog = gateway
+    let answer = gateway
         .services()
         .providers
         .provider(ProviderOp::Catalog, ProviderTarget::default())
         .await?;
-    let Ok(Catalog { mut models }) = serde_json::from_value(catalog) else {
+    let ProviderAnswer::Catalog(ModelsCatalog { mut models, .. }) = answer else {
         let message = "The gateway returned an invalid model catalog.";
         return Err(ApiError::new(500, "internal-error", message));
     };
     models.retain(|model| filter.keeps(model));
-    Ok(Value::Array(models))
+    Ok(json!(models))
 }
 
 /// The payload of `attachment-upload_service`.
@@ -508,7 +497,7 @@ mod tests {
 
     #[test]
     fn a_model_filter_takes_only_its_two_keys() {
-        let model = json!({"provider":"one","name":"m","is_available":true});
+        let model = vis_gateway_core::testing::catalog_model("one", "m", true);
         let keeps = |filter: Value| shaped::<ModelFilter>(filter).map(|row| row.keeps(&model));
         assert_eq!(keeps(json!({})), Some(true));
         assert_eq!(

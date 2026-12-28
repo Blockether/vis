@@ -7,13 +7,17 @@ use std::{
         atomic::{AtomicUsize, Ordering},
     },
 };
-use vis_contract::calls::{SavedActivity, SavedHistory, StoredCall};
+use vis_contract::{
+    calls::{SavedActivity, SavedHistory, StoredCall},
+    provider::{RouterFleet, RouterProvider},
+};
 use vis_gateway_core::{
     Body, Config, Gateway, Ports, Request, Response,
     ports::Readiness,
     services::{ApiFuture, Events, Probe, Routing, Services},
-    testing::{CountedIds, InlineSpawner, ManualClock},
+    testing::{CountedIds, InlineSpawner, ManualClock, provider_row},
 };
+use vis_llm_providers::catalog::Model;
 use vis_testkit::assert_schema;
 
 mod context_reopen;
@@ -52,22 +56,28 @@ impl Events for CreationEvents {
 
 struct TestRouting;
 impl Routing for TestRouting {
-    fn snapshot(&self, probe: Probe) -> ApiFuture<'_, Value> {
+    fn snapshot(&self, probe: Probe) -> ApiFuture<'_, RouterFleet> {
         assert_eq!(probe, Probe::Changed);
-        Box::pin(async { Ok(json!({"providers":[]})) })
+        Box::pin(async { Ok(RouterFleet::new(Vec::new())) })
     }
-    fn snapshot_scoped<'a>(&'a self, probe: Probe, _session: &'a str) -> ApiFuture<'a, Value> {
+    fn snapshot_scoped<'a>(
+        &'a self,
+        probe: Probe,
+        _session: &'a str,
+    ) -> ApiFuture<'a, RouterFleet> {
         assert_eq!(probe, Probe::None);
         Box::pin(async {
-            let presets: Value = serde_json::from_str(include_str!(
+            let mut presets: BTreeMap<String, Vec<ModelPref>> = serde_json::from_str(include_str!(
                 "../../../../../contract/engine/model-presets.json"
             ))
             .unwrap();
-            let pick = &presets["balanced"][0];
-            Ok(
-                json!({"providers":[{"id":pick["provider"],"models":[pick["model"]],
-                "model_details":[{"name":pick["model"],"verbosity_style":"openai-text"}]}]}),
-            )
+            let pick = presets.remove("balanced").unwrap().swap_remove(0);
+            let preset = vis_llm_providers::presets::preset(&pick.provider);
+            let model = Model::from_name(&pick.model);
+            Ok(RouterFleet::new(vec![RouterProvider {
+                model_details: vec![model.detail(preset.copied())],
+                ..provider_row(&pick.provider, &[&pick.model])
+            }]))
         })
     }
     fn default_model(&self) -> ApiFuture<'_, ModelPin> {
@@ -1618,7 +1628,7 @@ async fn cancel_child_case(by_id: bool) {
 
     struct NoRouter;
     impl Routing for NoRouter {
-        fn snapshot(&self, _: Probe) -> ApiFuture<'_, Value> {
+        fn snapshot(&self, _: Probe) -> ApiFuture<'_, RouterFleet> {
             panic!("No provider router.");
         }
         fn default_model(&self) -> ApiFuture<'_, ModelPin> {

@@ -9,14 +9,18 @@ use tokio::{
 use vis_codec::lock::Lock;
 use vis_contract::{
     config::{ConfiguredModel, ConfiguredProvider},
-    provider::{AuthState, AuthStatus, ReportStatus},
+    provider::{
+        AuthState, AuthStatus, ProviderStatus, ReportStatus, SignInAnswer, SignInFlow, SignInKind,
+        SignInStatus,
+    },
 };
 use vis_gateway_core::{
     Body, Config, Gateway, Ports, Request,
     extensions::{ProviderBindings, ProviderCallback},
     ports::Readiness,
     services::{
-        ApiFuture, Probe, ProviderOp, ProviderRoutes, ProviderTarget, Services, SignInStep,
+        ApiFuture, Probe, ProviderAnswer, ProviderOp, ProviderRoutes, ProviderTarget, Services,
+        SignInStep,
     },
     testing::{CountedIds, InlineSpawner, ManualClock},
 };
@@ -281,10 +285,12 @@ async fn project_binding_only_exposes_public_callback_results() {
         .await
         .unwrap()
         .unwrap();
-    let status = bound
-        .provider(ProviderOp::Status, ProviderTarget::default())
-        .await
-        .unwrap();
+    let status = json!(
+        bound
+            .provider(ProviderOp::Status, ProviderTarget::default())
+            .await
+            .unwrap()
+    );
     assert_schema("gateway", "provider_status", &status);
     assert_eq!(
         status,
@@ -296,10 +302,12 @@ async fn project_binding_only_exposes_public_callback_results() {
             .await
             .is_err()
     );
-    let logout = bound
-        .provider(ProviderOp::Logout(None), ProviderTarget::default())
-        .await
-        .unwrap();
+    let logout = json!(
+        bound
+            .provider(ProviderOp::Logout(None), ProviderTarget::default())
+            .await
+            .unwrap()
+    );
     assert_schema("gateway", "provider_auth", &logout);
     assert_eq!(logout, json!({"status":"logged-out"}));
     assert_eq!(
@@ -313,23 +321,32 @@ async fn project_auth_uses_the_starting_registration_even_without_context() {
     #[derive(Default)]
     struct Project(Lock<Vec<ProviderOp>>);
     impl ProviderRoutes for Project {
-        fn provider(&self, op: ProviderOp, target: ProviderTarget) -> ApiFuture<'_, Value> {
+        fn provider(
+            &self,
+            op: ProviderOp,
+            target: ProviderTarget,
+        ) -> ApiFuture<'_, ProviderAnswer> {
             assert_eq!(target, ProviderTarget::primary("openai"));
             self.0.lock().push(op.clone());
             Box::pin(async move {
                 Ok(match op {
-                    ProviderOp::AuthStart(_) => json!({
-                        "flow_id":"same-in-both-registrations", "provider_id":"openai",
-                        "kind":"api-key", "expires_at":4_000_000_000_000_i64
-                    }),
-                    ProviderOp::AuthStep { step, .. } => match step {
-                        SignInStep::Complete { .. } => json!({"status":"ok"}),
-                        SignInStep::Poll => json!({"status":"pending"}),
-                        SignInStep::Cancel => json!({"status":"cancelled"}),
-                    },
-                    ProviderOp::Status => {
-                        json!({"status":{"auth_state":"verified","is_authenticated":true}})
+                    ProviderOp::AuthStart(_) => SignInFlow::new(
+                        "same-in-both-registrations".into(),
+                        "openai".into(),
+                        SignInKind::ApiKey,
+                        4_000_000_000_000,
+                    )
+                    .into(),
+                    ProviderOp::AuthStep { step, .. } => SignInAnswer::new(match step {
+                        SignInStep::Complete { .. } => SignInStatus::Ok,
+                        SignInStep::Poll => SignInStatus::Pending,
+                        SignInStep::Cancel => SignInStatus::Cancelled,
+                    })
+                    .into(),
+                    ProviderOp::Status => ProviderStatus {
+                        status: AuthStatus::new(AuthState::Verified, true),
                     }
+                    .into(),
                     _ => unreachable!("Unexpected provider operation"),
                 })
             })

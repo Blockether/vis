@@ -13268,9 +13268,14 @@
               }
             },
             "detail": {
-              "type": [
-                "object",
-                "null"
+              "description": "The catalog row of the model. Null when no provider of the fleet has the model.",
+              "anyOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "$ref": "#/$defs/router_model"
+                }
               ]
             }
           }

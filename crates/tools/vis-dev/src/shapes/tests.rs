@@ -855,7 +855,6 @@ const OPEN: &[(&str, &[&str])] = &[
             "gateway.json/$defs/activity_page",
             "gateway.json/$defs/app_list/properties/views/items",
             "gateway.json/$defs/app_view/oneOf/0/properties/view",
-            "gateway.json/$defs/session/properties/response_controls/properties/detail",
             "gateway.json/$defs/step_error/properties/data",
             "gateway.json/$defs/transcript_turn/properties/llm_routing_trace/anyOf/0/items",
             "gateway.json/$defs/turn/properties/llm_routing_trace/anyOf/0/items",

@@ -13,6 +13,13 @@ use std::{
     time::Duration,
 };
 use vis_codec::lock::Lock;
+use vis_contract::{
+    nullable::Nullable,
+    provider::{
+        AuthState, AuthStatus, Billing, CatalogModel, LimitsReport, Modalities, Quota, RateLimits,
+        ReportStatus, RouterAuthKind, RouterFleet, RouterProvider,
+    },
+};
 
 #[derive(Debug, Default)]
 pub struct ManualClock {
@@ -177,4 +184,67 @@ pub fn race<T: Sync>(
         });
         check(shared);
     }
+}
+
+/// A row of the fleet: a provider that no check has seen, with these models.
+pub fn provider_row(id: &str, models: &[&str]) -> RouterProvider {
+    RouterProvider {
+        id: id.into(),
+        label: id.into(),
+        is_managed: false,
+        auth_kind: RouterAuthKind::ApiKey,
+        base_url: None,
+        models: models.iter().map(|&model| model.into()).collect(),
+        model_details: Vec::new(),
+        is_default: false,
+        default_model: None,
+        is_fallback: false,
+        fallback_model: None,
+        reasoning_level: None,
+        reasoning_effort: None,
+        status: AuthStatus::new(AuthState::Unverified, false),
+        limits: LimitsReport::new(
+            id.into(),
+            ReportStatus::Unsupported,
+            0,
+            RateLimits::default(),
+            Quota::new(Vec::new()),
+        ),
+        accounts: None,
+    }
+}
+
+/// A row of the model catalog, with only the facts that a filter reads.
+pub fn catalog_model(provider: &str, name: &str, is_available: bool) -> CatalogModel {
+    CatalogModel {
+        provider: provider.into(),
+        name: name.into(),
+        label: name.into(),
+        family: Nullable::Absent,
+        pricing: None,
+        pricing_source: Nullable::Absent,
+        billing: Billing::Metered,
+        context: Nullable::Absent,
+        input_limit: Nullable::Absent,
+        output_limit: Nullable::Absent,
+        is_reasoning_supported: false,
+        reasoning_options: Vec::new(),
+        is_tools_supported: false,
+        is_vision_supported: false,
+        modalities: Modalities {
+            input: Vec::new(),
+            output: Vec::new(),
+        },
+        knowledge_cutoff: Nullable::Absent,
+        release_date: Nullable::Absent,
+        is_available,
+        is_default: false,
+        limits: provider_row(provider, &[]).limits,
+    }
+}
+
+/// A fleet of `provider_row`.
+pub fn fleet(rows: &[(&str, &[&str])]) -> RouterFleet {
+    let rows = rows.iter().map(|(id, models)| provider_row(id, models));
+    RouterFleet::new(rows.collect())
 }

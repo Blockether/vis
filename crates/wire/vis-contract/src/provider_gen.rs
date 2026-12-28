@@ -60,10 +60,30 @@ crate::vocab::vocabulary! {
         ProviderApi => "provider-api",
         Static => "static",
     }
+    /// The protocol of the provider. Absent for `openai-compatible-chat`.
+    /// `gateway.json` `/$defs/provider_preset/properties/api_style`.
+    PresetApiStyle {
+        Anthropic => "anthropic",
+        CloudCode => "cloud-code",
+        Gemini => "gemini",
+        OpenaiCompatibleResponses => "openai-compatible-responses",
+    }
     /// `provider.json` `/$defs/model/properties/pricing_source/oneOf/1`.
     PricingSource {
         Catalog => "catalog",
         Provider => "provider",
+    }
+    /// How a provider signs in. `none`: a local provider that needs no sign-in.
+    /// `gateway.json` `/$defs/provider_auth_kind`.
+    ProviderAuthKind {
+        ApiKey => "api-key",
+        None => "none",
+        Oauth => "oauth",
+    }
+    /// `gateway.json` `/$defs/router_model/properties/recording_inputs/items`.
+    RecordingInput {
+        Audio => "audio",
+        Video => "video",
     }
     /// `provider.json` `/$defs/report/properties/status`.
     ReportStatus {
@@ -86,6 +106,14 @@ crate::vocab::vocabulary! {
         NoCredit => "no_credit",
         AlreadyRedeemed => "already_redeemed",
     }
+    /// How this gateway signs the provider in. `managed`: its owner does that.
+    /// `gateway.json` `/$defs/router_provider/properties/auth_kind`.
+    RouterAuthKind {
+        ApiKey => "api-key",
+        None => "none",
+        Oauth => "oauth",
+        Managed => "managed",
+    }
     /// `gateway.json` `/$defs/provider_auth/oneOf/0/properties/kind`.
     SignInKind {
         Pkce => "pkce",
@@ -106,6 +134,16 @@ crate::vocab::vocabulary! {
         Cancelled => "cancelled",
         LoggedOut => "logged-out",
         NotAuthenticated => "not-authenticated",
+    }
+    /// How a request asks for a summary of the reasoning. Null when the model has none.
+    /// `gateway.json` `/$defs/router_model/properties/thinking_display_style`.
+    ThinkingDisplayStyle {
+        AnthropicDisplay => "anthropic-display",
+    }
+    /// How a request sets the verbosity. Null when the model has none.
+    /// `gateway.json` `/$defs/router_model/properties/verbosity_style`.
+    VerbosityStyle {
+        OpenaiText => "openai-text",
     }
     /// `provider.json` `/$defs/window/properties/kind`.
     WindowKind {
@@ -397,6 +435,14 @@ pub struct Modalities {
     pub output: Vec<String>,
 }
 
+/// `gateway.json` `/$defs/models_catalog`.
+/// Other keys are allowed. This type drops them.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ModelsCatalog {
+    pub providers: Vec<RegisteredProvider>,
+    pub models: Vec<CatalogModel>,
+}
+
 /// USD rates per million tokens. Cost estimates use the same rates.
 /// `provider.json` `/$defs/pricing`.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -526,6 +572,69 @@ impl ProviderAccount {
     }
 }
 
+/// `gateway.json` `/$defs/provider_limits`.
+/// Other keys are allowed. This type drops them.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ProviderLimits {
+    pub report: LimitsReport,
+}
+
+/// One provider that this gateway knows and that the fleet does not have.
+/// `gateway.json` `/$defs/provider_preset`.
+/// Other keys are allowed. This type drops them.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ProviderPreset {
+    /// Bounds: `minLength` 1.
+    pub id: String,
+    /// Bounds: `minLength` 1.
+    pub label: String,
+    pub auth_kind: ProviderAuthKind,
+    /// The provider runs on a machine of the person, who also owns its `base_url`.
+    pub is_local: bool,
+    /// The models that the provider gets when a client adds it.
+    pub models: Vec<String>,
+    pub base_url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub api_style: Option<PresetApiStyle>,
+}
+
+impl ProviderPreset {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(
+        id: String,
+        label: String,
+        auth_kind: ProviderAuthKind,
+        is_local: bool,
+        models: Vec<String>,
+        base_url: String,
+    ) -> Self {
+        Self {
+            id,
+            label,
+            auth_kind,
+            is_local,
+            models,
+            base_url,
+            api_style: None,
+        }
+    }
+}
+
+/// `gateway.json` `/$defs/provider_presets`.
+/// Other keys are allowed. This type drops them.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ProviderPresets {
+    pub presets: Vec<ProviderPreset>,
+}
+
+/// `gateway.json` `/$defs/provider_status`.
+/// Other keys are allowed. This type drops them.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ProviderStatus {
+    pub status: AuthStatus,
+}
+
 /// `provider.json` `/$defs/report/properties/dynamic`.
 /// Other keys are allowed. This type drops them.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -561,6 +670,27 @@ pub struct RateLimits {
     pub rpm: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tpm: Option<u64>,
+}
+
+/// `gateway.json` `/$defs/models_catalog/properties/providers/items`.
+/// Other keys are allowed. This type drops them.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct RegisteredProvider {
+    /// Bounds: `minLength` 1.
+    pub id: String,
+    #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
+    pub doc: crate::nullable::Nullable<String>,
+}
+
+impl RegisteredProvider {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(id: String) -> Self {
+        Self {
+            id,
+            doc: crate::nullable::Nullable::Absent,
+        }
+    }
 }
 
 /// `provider.json` `/$defs/report/properties/error`.
@@ -631,6 +761,105 @@ impl ResetCredits {
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ResetResult {
     pub outcome: ResetOutcome,
+}
+
+/// The provider fleet. A provider removal also gives is_removed.
+/// `gateway.json` `/$defs/router_fleet`.
+/// Other keys are allowed. This type drops them.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct RouterFleet {
+    pub providers: Vec<RouterProvider>,
+    /// Only the answer of a removal: whether the fleet had the provider.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub is_removed: Option<bool>,
+}
+
+impl RouterFleet {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(providers: Vec<RouterProvider>) -> Self {
+        Self {
+            providers,
+            is_removed: None,
+        }
+    }
+}
+
+/// What a picker needs to offer the options of one model.
+/// `gateway.json` `/$defs/router_model`.
+/// Other keys are allowed. This type drops them.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct RouterModel {
+    /// Bounds: `minLength` 1.
+    pub name: String,
+    /// The recordings that a message to this model can carry. Absent for a provider without a
+    /// preset.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recording_inputs: Option<Vec<RecordingInput>>,
+    pub is_reasoning_effort_configurable: bool,
+    /// The exact effort levels, from low to high.
+    pub reasoning_effort_options: Vec<String>,
+    pub verbosity_style: Option<VerbosityStyle>,
+    pub thinking_display_style: Option<ThinkingDisplayStyle>,
+    pub modalities: Modalities,
+}
+
+impl RouterModel {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(
+        name: String,
+        is_reasoning_effort_configurable: bool,
+        reasoning_effort_options: Vec<String>,
+        verbosity_style: Option<VerbosityStyle>,
+        thinking_display_style: Option<ThinkingDisplayStyle>,
+        modalities: Modalities,
+    ) -> Self {
+        Self {
+            name,
+            recording_inputs: None,
+            is_reasoning_effort_configurable,
+            reasoning_effort_options,
+            verbosity_style,
+            thinking_display_style,
+            modalities,
+        }
+    }
+}
+
+/// One provider of the fleet, with its sign-in and its limits.
+/// `gateway.json` `/$defs/router_provider`.
+/// Other keys are allowed. This type drops them.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[expect(clippy::struct_excessive_bools, reason = "The contract has them")]
+pub struct RouterProvider {
+    /// Bounds: `minLength` 1.
+    pub id: String,
+    /// Bounds: `minLength` 1.
+    pub label: String,
+    /// An extension or another machine owns this provider. A client cannot remove it.
+    pub is_managed: bool,
+    pub auth_kind: RouterAuthKind,
+    /// The address of the provider API. Null when its owner gives none.
+    pub base_url: Option<String>,
+    pub models: Vec<String>,
+    pub model_details: Vec<RouterModel>,
+    pub is_default: bool,
+    /// The model of the default route, when this provider has it.
+    pub default_model: Option<String>,
+    /// This provider has the fallback route. It is never the provider of the default route.
+    pub is_fallback: bool,
+    /// The model of the fallback route, when this provider has it.
+    pub fallback_model: Option<String>,
+    /// The default reasoning level of its sessions. Null uses the built-in one.
+    pub reasoning_level: Option<String>,
+    /// The default exact effort of its sessions. Null uses the built-in one.
+    pub reasoning_effort: Option<String>,
+    pub status: AuthStatus,
+    pub limits: LimitsReport,
+    /// The accounts in router order, primary first. Absent for a provider that a project brings.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub accounts: Option<Vec<ProviderAccount>>,
 }
 
 /// The status of a sign-in step, with the poll message and the sign-in lines. `confirm-account`
