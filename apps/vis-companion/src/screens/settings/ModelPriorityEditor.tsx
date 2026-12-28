@@ -5,7 +5,7 @@ import { Item } from '@/components/ui/item';
 import { Tabs } from '@/components/ui/tabs';
 import { Text } from '@/components/ui/text';
 import { MoveDownIcon, MoveUpIcon, PlusIcon, TrashIcon } from '@/components/icons';
-import { resolvePriority, type ModelChoice, type ModelPresets } from '@/lib/model-priority';
+import { editableOrder, resolvePriority, sameChoice, type ModelChoice, type ModelPresets } from '@/lib/model-priority';
 import { formatPin } from '@/lib/provider-accounts';
 import type { ModelsValue } from '@/lib/wire.generated';
 
@@ -25,11 +25,10 @@ export function ModelPriorityEditor({ label, value, presets, available, labels, 
   const editing = value.mode === 'custom';
   const accountOf = ({ account }: ModelChoice) => account ? accounts[account] || account : null;
   const nameOf = (entry: ModelChoice) => formatPin({ ...entry, label: accountOf(entry) });
+  const order = editableOrder(value, models);
   const update = (custom: ModelChoice[]) => onChange({ ...value, custom });
-  function move(index: number, step: number) {
-    const next = [...models];
-    [next[index], next[index + step]] = [next[index + step], next[index]];
-    update(next);
+  function swap(a: ModelChoice, b: ModelChoice) {
+    update(order.map((entry) => sameChoice(entry, a) ? b : sameChoice(entry, b) ? a : entry));
   }
   return (
     <Tabs label={label} choices={modes} selected={value.mode} className="space-y-0"
@@ -60,15 +59,15 @@ export function ModelPriorityEditor({ label, value, presets, available, labels, 
                   <Text variant="meta">{[labels[entry.provider] ?? entry.provider, accountOf(entry)].filter(Boolean).join(' · ')}</Text>
                 </span>
                 <Button size="icon" variant="ghost" aria-label={`Move ${nameOf(entry)} up`}
-                  disabled={index === 0} onClick={() => move(index, -1)}>
+                  disabled={index === 0} onClick={() => swap(entry, models[index - 1])}>
                   <MoveUpIcon className="size-(--vis-icon-action)" />
                 </Button>
                 <Button size="icon" variant="ghost" aria-label={`Move ${nameOf(entry)} down`}
-                  disabled={index === models.length - 1} onClick={() => move(index, 1)}>
+                  disabled={index === models.length - 1} onClick={() => swap(entry, models[index + 1])}>
                   <MoveDownIcon className="size-(--vis-icon-action)" />
                 </Button>
                 <Button size="icon" variant="remove" aria-label={`Remove ${nameOf(entry)}`}
-                  onClick={() => update(models.filter((_, at) => at !== index))}>
+                  onClick={() => update(order.filter((item) => !sameChoice(item, entry)))}>
                   <TrashIcon className="size-(--vis-icon-action)" />
                 </Button>
               </li>

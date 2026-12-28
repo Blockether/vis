@@ -88,7 +88,7 @@ it('separates provider accounts, routing and behavior in Models', async () => {
   expect(providers).toHaveAttribute('aria-expanded', 'true');
 });
 
-function open(withRouting = false, value: Setting['value'] = fixture.row.value) {
+function open(withRouting = false, value: Setting['value'] = fixture.row.value, rows = fleet) {
   const client = new GatewayClient({ url: 'http://127.0.0.1:7890' });
   let row = { ...fixture.row, value } as unknown as Setting;
   const response = (): Settings => ({
@@ -103,7 +103,7 @@ function open(withRouting = false, value: Setting['value'] = fixture.row.value) 
   vi.spyOn(client, 'cachedMcpServers').mockReturnValue([]);
   vi.spyOn(client, 'mcpServers').mockResolvedValue([]);
   vi.spyOn(client, 'cachedRouter').mockReturnValue(null);
-  vi.spyOn(client, 'router').mockResolvedValue(fleet);
+  vi.spyOn(client, 'router').mockResolvedValue(rows);
   const write = vi.spyOn(client, 'setSetting').mockImplementation(async (_id, _action, value) => {
     row = { ...row, value: value as SettingValue };
     return row;
@@ -172,6 +172,28 @@ it('runs a preset and keeps the edited list for Custom', async () => {
   await user.click(screen.getByRole('tab', { name: 'Custom' }));
   expect(write.mock.calls[2][2]).toEqual({ mode: 'custom', preset: 'cost', custom: chosen });
   expect((await screen.findAllByRole('listitem'))[0]).toHaveTextContent(chosen[0].model);
+});
+
+// An edit saved only the shown models, so a sign-out took the models of that provider out of the list.
+it('keeps the models of a signed-out provider when it moves, removes and adds others', async () => {
+  const user = userEvent.setup();
+  const [first, signedOut] = chosen;
+  const rows = [fleet[0], routerProvider({ id: signedOut.provider, label: 'OpenAI', models: [signedOut.model] })];
+  const write = open(false, priority([first, signedOut, added]), rows);
+  await user.click(await screen.findByRole('button', { name: /Subagent models/ }));
+  expect(await screen.findAllByRole('listitem')).toHaveLength(2);
+  expect(screen.queryByText(signedOut.model)).toBeNull();
+
+  await user.click(screen.getByRole('button', { name: `Move ${name(added)} up` }));
+  expect(write.mock.calls[0][2]).toEqual(priority([added, signedOut, first]));
+  await user.click(await screen.findByRole('button', { name: `Remove ${name(first)}` }));
+  expect(write.mock.calls[1][2]).toEqual(priority([added, signedOut]));
+
+  await user.click(screen.getByRole('button', { name: 'Add model' }));
+  const picker = screen.getByRole('dialog', { name: 'Model' });
+  await user.click(await within(picker).findByRole('button', { name: /Anthropic/ }));
+  await user.click(within(picker).getByRole('button', { name: first.model }));
+  expect(write.mock.calls[2][2]).toEqual(priority([added, signedOut, first]));
 });
 
 it('keeps the account of each route when it reads, moves and saves the list', async () => {

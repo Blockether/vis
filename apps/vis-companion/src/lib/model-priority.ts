@@ -56,6 +56,18 @@ export function availableChoices(
 export function resolvePriority(value: ModelsValue, presets: ModelPresets, available: ModelChoice[]) {
   const preset = presets[value.preset];
   const order = value.mode === 'custom' ? value.custom ?? preset : preset;
-  return order.filter((entry, index) => available.some((item) => sameModel(entry, item))
-    && order.findIndex((item) => sameChoice(entry, item)) === index);
+  return distinct(order).filter((entry) => available.some((item) => sameModel(entry, item)));
+}
+
+/** Each entry at its first rank. */
+function distinct(order: ModelChoice[]) {
+  return order.filter((entry, index) => order.findIndex((item) => sameChoice(entry, item)) === index);
+}
+
+/**
+ * The list that an edit changes: the whole custom list, also the entries that `shown` leaves
+ * out because their provider is signed out. The first custom list starts from `shown`.
+ */
+export function editableOrder({ custom }: ModelsValue, shown: ModelChoice[]) {
+  return custom ? distinct(custom) : shown;
 }

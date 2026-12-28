@@ -10,6 +10,7 @@ import { isProviderAuthed, useProviderFleet } from '../../components/provider-au
 import type { GatewayClient } from '../../lib/gateway';
 import {
   availableChoices,
+  editableOrder,
   parsePriority,
   resolvePriority,
   sameChoice,
@@ -125,7 +126,7 @@ function PriorityEditor({
   const available = availableChoices(authed.length > 0 ? authed : fleet, {});
   const labels = Object.fromEntries(fleet.map((provider) => [provider.id, provider.label]));
   const accounts = Object.fromEntries(fleet.flatMap((provider) => (provider.accounts ?? []).map((row) => [row.account, row.label])));
-  const models = resolvePriority(value, PRESETS, available);
+  const order = editableOrder(value, resolvePriority(value, PRESETS, available));
   const save = (next: ModelsValue) =>
     isLocked ? Promise.resolve(false) : onSave({ ...next });
   return (
@@ -147,10 +148,10 @@ function PriorityEditor({
           client={client}
           onChoose={async (pref) => {
             const picked = { provider: pref.provider ?? '', model: pref.model ?? '' };
-            if (!picked.provider || !picked.model || models.some((entry) => sameChoice(entry, picked))) {
+            if (!picked.provider || !picked.model || order.some((entry) => sameChoice(entry, picked))) {
               return true;
             }
-            return save({ mode: 'custom', preset: value.preset, custom: [...models, picked] });
+            return save({ mode: 'custom', preset: value.preset, custom: [...order, picked] });
           }}
           onClose={() => setOpen(false)}
         />
