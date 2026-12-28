@@ -2,7 +2,6 @@ use crate::columns::{Cells, Columns, Select, columns, select, text};
 use crate::types::*;
 use crate::{NewAggregate, Result, SqliteStore, aggregates, now_ms, one, payload, rows};
 use rusqlite::{Connection, params};
-use serde_json::Value;
 use vis_contract::{
     foreign,
     steps::StepStatus,
@@ -18,7 +17,7 @@ const PENDING: Columns<PendingTurn> = columns!(PendingTurn {
     session_id: "session_id",
     kind: "kind" => kind,
     position: "position",
-    payload: "payload" => payload,
+    payload: "payload",
     owner: OWNER.list => OWNER.read,
 });
 const ALL_PENDING: Select<PendingTurn> = select!(
@@ -45,15 +44,6 @@ fn kind(cells: &mut Cells<'_>) -> rusqlite::Result<PendingKind> {
         .unwrap_or(PendingKind::Queued))
 }
 
-/// A row whose payload is not readable JSON keeps its identity and reports an empty
-/// payload. The caller settles that turn instead of failing the whole listing.
-fn payload(cells: &mut Cells<'_>) -> rusqlite::Result<Value> {
-    let payload = cells.text()?.map(serde_json::from_str);
-    Ok(payload
-        .and_then(std::result::Result::ok)
-        .unwrap_or_default())
-}
-
 fn put(
     db: &Connection,
     sid: &str,
@@ -65,7 +55,7 @@ fn put(
 ) -> Result<()> {
     crate::execute_cached(db, "INSERT INTO gateway_pending_turn(turn_id,session_id,kind,position,payload,owner_pid,owner_started_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)
         ON CONFLICT(turn_id) DO UPDATE SET session_id=excluded.session_id,kind=excluded.kind,position=excluded.position,payload=excluded.payload,owner_pid=excluded.owner_pid,owner_started_at=excluded.owner_started_at,updated_at=excluded.updated_at",
-        params![turn.turn_id,sid,kind.as_str(),position,payload::pack(&turn.payload)?,owner.owner_pid,owner.owner_started_at,at])?;
+        params![turn.turn_id,sid,kind.as_str(),position,turn.payload,owner.owner_pid,owner.owner_started_at,at])?;
     Ok(())
 }
 /// Save what the queue has sent into running turns.
@@ -277,22 +267,22 @@ fn claim_on(db: &Connection, turn: &NewTurn, at: i64) -> Result<(String, TurnRun
     Ok((id, claim))
 }
 
+/// A private checkpoint must not decode as a legacy auto-resume request.
+#[cfg(feature = "authority")]
+#[derive(Default, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PrivateRequest {
+    input: String,
+}
+
 #[cfg(feature = "authority")]
 pub(crate) fn claim_private_on(db: &Connection, expected: &PendingTurn) -> Result<TurnRun> {
     let sid = &expected.session_id;
     let tid = &expected.turn_id;
     let invalid = || crate::Error::Invalid("invalid private queue head");
-    // A private checkpoint must not decode as a legacy auto-resume request.
-    let input = expected
-        .payload
-        .get("input")
-        .and_then(Value::as_str)
-        .filter(|text| !text.trim().is_empty())
-        .ok_or_else(invalid)?;
-    if expected
-        .payload
-        .as_object()
-        .is_none_or(|fields| fields.len() != 1)
+    let request = foreign::read::<PrivateRequest>(&expected.payload);
+    let input = request.map_err(|_| invalid())?.input;
+    if input.trim().is_empty()
         || queued_on(db, sid, tid)?.as_ref() != Some(expected)
         || db.query_row(
             "SELECT EXISTS(SELECT 1 FROM gateway_queue_hold WHERE session_id=?1)
@@ -311,7 +301,7 @@ pub(crate) fn claim_private_on(db: &Connection, expected: &PendingTurn) -> Resul
         &NewTurn {
             id: Some(tid.clone()),
             session_id: sid.clone(),
-            user_request: Some(input.into()),
+            user_request: Some(input),
             status: Some(TurnStatus::Running),
             ..Default::default()
         },
@@ -382,7 +372,7 @@ impl QueueStore for SqliteStore {
         row: &PendingTurn,
         state: &TurnStateId,
         owner: PendingOwner,
-        payload: &Value,
+        payload: &str,
     ) -> vis_store::Result<bool> {
         self.write(|db| {
             let current = is_current_turn(db, &row.session_id, &row.turn_id)?;
@@ -397,7 +387,7 @@ impl QueueStore for SqliteStore {
             WHERE turn_id=?1 AND session_id=?2 AND kind='parked' AND owner_pid IS ?3 AND owner_started_at IS ?4
             AND EXISTS(SELECT 1 FROM session_turn_state WHERE session_turn_soul_id=?1 AND status='running' AND id=?9
                 AND version=(SELECT max(version) FROM session_turn_state WHERE session_turn_soul_id=?1))",
-            params![row.turn_id,row.session_id,row.owner.owner_pid,row.owner.owner_started_at,payload::pack(payload)?,owner.owner_pid,owner.owner_started_at,now_ms(),state.as_str()])? == 1)
+            params![row.turn_id,row.session_id,row.owner.owner_pid,row.owner.owner_started_at,payload,owner.owner_pid,owner.owner_started_at,now_ms(),state.as_str()])? == 1)
         })
     }
 
@@ -482,7 +472,7 @@ mod tests {
                     sid,
                     &PendingTurnInput {
                         turn_id: tid.to_owned(),
-                        payload: serde_json::json!({"format": 1}),
+                        payload: r#"{"format":1}"#.into(),
                     },
                     PendingKind::Parked,
                     position,
@@ -574,9 +564,8 @@ mod tests {
             })
             .unwrap();
         let listed = store.list_pending_turns().unwrap();
-        let payload = |row: &PendingTurn| row.payload.clone();
-        assert_eq!(payload(&listed.turns[0]), serde_json::json!({"format": 1}));
-        assert_eq!(payload(&listed.turns[1]), Value::Null);
+        assert_eq!(listed.turns[0].payload, r#"{"format":1}"#);
+        assert_eq!(listed.turns[1].payload, "}");
         assert_eq!(listed.holds[&sid], QueueHold::default());
     }
 }

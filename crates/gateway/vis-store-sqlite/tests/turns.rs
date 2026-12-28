@@ -290,7 +290,7 @@ fn turn_creation_accounts_for_queue_ownership_and_rollback() {
     let queue = QueueUpdate {
         turns: vec![PendingTurnInput {
             turn_id: "queued".into(),
-            payload: json!({}),
+            payload: "{}".into(),
         }],
         ..Default::default()
     };

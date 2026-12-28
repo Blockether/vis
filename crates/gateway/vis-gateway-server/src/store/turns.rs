@@ -116,8 +116,8 @@ pub(crate) struct Abandoned {
 }
 
 /// The turn and its input of a stored queued payload.
-pub(super) fn queued_turn(payload: Value) -> Option<Turn> {
-    let StoredTurn { mut turn, input } = serde_json::from_value(payload).ok()?;
+pub(super) fn queued_turn(payload: &str) -> Option<Turn> {
+    let StoredTurn { mut turn, input } = serde_json::from_str(payload).ok()?;
     turn.input = input;
     Some(turn)
 }
@@ -751,10 +751,10 @@ impl NativeStore {
                 .map(|t| {
                     Ok(db::PendingTurnInput {
                         turn_id: t.turn_id.clone(),
-                        payload: json!(QueuedTurn {
+                        payload: serde_json::to_string(&QueuedTurn {
                             turn: &t,
                             input: &t.input,
-                        }),
+                        })?,
                     })
                 })
                 .collect::<db::Result<_>>()?;
@@ -803,7 +803,7 @@ impl NativeStore {
                 ..Default::default()
             };
             if let Some(checkpoint) = launch {
-                let pending = checkpoint.pending();
+                let pending = checkpoint.pending()?;
                 let turn = checkpoint.turn;
                 let mut row = receipt(&turn, db::AggregateKind::LaunchedTurn)?;
                 own(&mut row);
@@ -984,7 +984,7 @@ impl NativeStore {
                 .filter(|row| row.session_id == sid && row.kind == db::PendingKind::Queued)
             {
                 let tid = row.turn_id.clone();
-                let Some(turn) = queued_turn(row.payload) else {
+                let Some(turn) = queued_turn(&row.payload) else {
                     // A queued request Vis cannot read must not vanish without a trace.
                     glog!(session = sid; "Cannot read the queued turn: {tid}");
                     continue;
@@ -1445,7 +1445,7 @@ mod tests {
                 .unwrap();
         }
         let turn = queue.get("queued").unwrap();
-        let restored = queued_turn(json!({"turn":turn,"input":turn.input})).unwrap();
+        let restored = queued_turn(&json!({"turn":turn,"input":turn.input}).to_string()).unwrap();
         assert_eq!(
             restored.input.author_person_id.as_deref(),
             Some("verified-member")

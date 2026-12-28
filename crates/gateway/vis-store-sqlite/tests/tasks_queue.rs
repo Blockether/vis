@@ -1,4 +1,3 @@
-use serde_json::Value;
 use serde_json::json;
 use vis_contract::turns::{QueueHold, QueuePauseReason};
 use vis_store::*;
@@ -24,7 +23,7 @@ fn queue_replace_keeps_parked_rows_and_does_not_restore_claimed_turn() {
         .unwrap();
     let turn = |id: &str| PendingTurnInput {
         turn_id: id.into(),
-        payload: json!("step"),
+        payload: r#""step""#.into(),
     };
     let owner = PendingOwner {
         owner_pid: Some(21),
@@ -101,7 +100,7 @@ fn a_run_claim_rolls_back_with_the_queue_and_fences_old_writers() {
     let before = QueueUpdate {
         turns: vec![PendingTurnInput {
             turn_id: "first".into(),
-            payload: Value::Bool(true),
+            payload: "true".into(),
         }],
         ..Default::default()
     };
@@ -161,7 +160,7 @@ fn a_run_claim_and_checkpoint_fail_together_and_owner_transfer_is_fenced() {
     };
     let checkpoint = |id: &str| PendingTurnInput {
         turn_id: id.into(),
-        payload: Value::Bool(false),
+        payload: "false".into(),
     };
     let owner = |pid| PendingOwner {
         owner_pid: Some(pid),
@@ -185,22 +184,22 @@ fn a_run_claim_and_checkpoint_fail_together_and_owner_transfer_is_fenced() {
             .unwrap()
     );
     assert!(
-        db.swap_parked_run(&old, &run.state_id, owner(2), &Value::Bool(true))
+        db.swap_parked_run(&old, &run.state_id, owner(2), "true")
             .unwrap()
     );
     assert!(
-        !db.swap_parked_run(&old, &run.state_id, owner(3), &Value::Bool(false))
+        !db.swap_parked_run(&old, &run.state_id, owner(3), "false")
             .unwrap()
     );
     let latest = db.parked_run("running").unwrap().unwrap();
     assert_eq!(latest.owner, owner(2));
-    assert_eq!(latest.payload, Value::Bool(true));
+    assert_eq!(latest.payload, "true");
     assert!(
         !db.swap_parked_run(
             &latest,
             &TurnStateId::new("stale-attempt"),
             owner(3),
-            &Value::Bool(false)
+            "false"
         )
         .unwrap()
     );
@@ -218,7 +217,7 @@ fn recovery_rechecks_the_branch_and_last_turn_before_taking_a_checkpoint() {
         };
         let checkpoint = PendingTurnInput {
             turn_id: "old".into(),
-            payload: json!("saved"),
+            payload: r#""saved""#.into(),
         };
         let run = db
             .claim_recoverable_turn(&turn, &QueueUpdate::default(), None, Some(&checkpoint))
@@ -247,7 +246,7 @@ fn recovery_rechecks_the_branch_and_last_turn_before_taking_a_checkpoint() {
         };
         let queued = PendingTurnInput {
             turn_id: "next".into(),
-            payload: json!("queued"),
+            payload: r#""queued""#.into(),
         };
         db.replace_session_queue(
             &sid,
@@ -263,12 +262,12 @@ fn recovery_rechecks_the_branch_and_last_turn_before_taking_a_checkpoint() {
                 &row,
                 &TurnStateId::new("wrong-attempt"),
                 owner,
-                &json!("resumed")
+                r#""resumed""#
             )
             .unwrap()
         );
         assert!(
-            !db.swap_parked_run(&row, &run.state_id, row.owner, &json!("saved again"))
+            !db.swap_parked_run(&row, &run.state_id, row.owner, r#""saved again""#)
                 .unwrap()
         );
         assert_eq!(db.parked_run("old").unwrap().as_ref(), Some(&row));
@@ -277,7 +276,7 @@ fn recovery_rechecks_the_branch_and_last_turn_before_taking_a_checkpoint() {
             TurnStatus::Running
         );
         assert!(
-            !db.swap_parked_run(&row, &run.state_id, owner, &json!("resumed"))
+            !db.swap_parked_run(&row, &run.state_id, owner, r#""resumed""#)
                 .unwrap()
         );
         let pending = db.list_pending_turns().unwrap();
@@ -304,7 +303,7 @@ fn interrupting_the_current_run_still_holds_queued_work() {
     let queue = QueueUpdate {
         turns: vec![PendingTurnInput {
             turn_id: "next".into(),
-            payload: json!("queued"),
+            payload: r#""queued""#.into(),
         }],
         ..Default::default()
     };
@@ -337,7 +336,7 @@ fn a_finished_run_clears_its_checkpoint_and_replay_rows() {
     };
     let checkpoint = PendingTurnInput {
         turn_id: "done".into(),
-        payload: Value::Bool(false),
+        payload: "false".into(),
     };
     let run = db
         .claim_recoverable_turn(&turn, &queue, None, Some(&checkpoint))

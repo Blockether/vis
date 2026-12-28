@@ -576,7 +576,7 @@ pub trait QueueStore {
         row: &PendingTurn,
         state: &TurnStateId,
         owner: PendingOwner,
-        payload: &Value,
+        payload: &str,
     ) -> Result<bool>;
     /// Drop the checkpoint and replay, interrupt the run and hold its queue atomically.
     /// Return false if the checkpoint or newest attempt changed.

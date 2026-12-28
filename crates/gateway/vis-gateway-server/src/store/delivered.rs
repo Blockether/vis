@@ -378,7 +378,7 @@ mod tests {
                     &db::QueueUpdate {
                         turns: vec![db::PendingTurnInput {
                             turn_id: "queued".into(),
-                            payload: json!({}),
+                            payload: "{}".into(),
                         }],
                         ..Default::default()
                     },

@@ -1044,15 +1044,15 @@ mod tests {
                 &QueueUpdate {
                     turns: vec![PendingTurnInput {
                         turn_id: "queued".into(),
-                        payload: serde_json::json!({"input":"private"}),
+                        payload: r#"{"input":"private"}"#.into(),
                     }],
                     ..Default::default()
                 },
             )
             .unwrap();
         assert_eq!(
-            queued(&id, "/bob").unwrap().unwrap().payload["input"],
-            "private"
+            queued(&id, "/bob").unwrap().unwrap().payload,
+            r#"{"input":"private"}"#
         );
         assert!(queued(&id, "/alice").is_err());
         assert!(queued(&archived, "/bob").is_err());
@@ -1113,7 +1113,7 @@ mod tests {
                         turns: [("one", text), ("two", "later")]
                             .map(|(key, input)| PendingTurnInput {
                                 turn_id: key.into(),
-                                payload: serde_json::json!({"input":input}),
+                                payload: serde_json::json!({"input":input}).to_string(),
                             })
                             .to_vec(),
                         hold: held.then(Default::default),
@@ -1124,19 +1124,29 @@ mod tests {
         };
         let get = |key| pin.queued_turn(&store, key).unwrap().unwrap();
         let claim = |row: &vis_store::PendingTurn| pin.claim_queued_turn(&store, row, || true);
-        store
-            .replace_session_queue(
-                &id,
-                &QueueUpdate {
-                    turns: vec![PendingTurnInput {
-                        turn_id: "one".into(),
-                        payload: serde_json::json!({"input":"private","format":1,"turn":{}}),
-                    }],
-                    ..Default::default()
-                },
-            )
-            .unwrap();
-        assert!(claim(&get("one")).is_err());
+        for payload in [
+            r#"{"input":"private","format":1,"turn":{}}"#,
+            r#"["private"]"#,
+            r#"{"input":null}"#,
+            r#"{"input":" "}"#,
+            "{}",
+            "null",
+            "}",
+        ] {
+            store
+                .replace_session_queue(
+                    &id,
+                    &QueueUpdate {
+                        turns: vec![PendingTurnInput {
+                            turn_id: "one".into(),
+                            payload: payload.into(),
+                        }],
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            assert!(claim(&get("one")).is_err(), "{payload}");
+        }
         set("first", true);
         let old = get("one");
         assert!(claim(&old).is_err());

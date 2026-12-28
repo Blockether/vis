@@ -43,8 +43,8 @@ impl Checkpoint {
         }
     }
 
-    fn encode(&self) -> Value {
-        json!(Saved {
+    fn encode(&self) -> db::Result<String> {
+        Ok(serde_json::to_string(&Saved {
             format: FORMAT,
             turn: &self.turn,
             input: &self.input,
@@ -52,18 +52,18 @@ impl Checkpoint {
             clean: self.clean,
             resumes: self.resumes,
             crashes: self.crashes,
+        })?)
+    }
+
+    pub(super) fn pending(&self) -> db::Result<db::PendingTurnInput> {
+        Ok(db::PendingTurnInput {
+            turn_id: self.turn.turn_id.clone(),
+            payload: self.encode()?,
         })
     }
 
-    pub(super) fn pending(&self) -> db::PendingTurnInput {
-        db::PendingTurnInput {
-            turn_id: self.turn.turn_id.clone(),
-            payload: self.encode(),
-        }
-    }
-
     fn read(row: &db::PendingTurn) -> Option<Self> {
-        let saved: Saved<Turn, Submission, Route> = Saved::deserialize(&row.payload).ok()?;
+        let saved: Saved<Turn, Submission, Route> = serde_json::from_str(&row.payload).ok()?;
         let mut turn = saved.turn;
         if saved.format != FORMAT
             || turn.turn_id != row.turn_id
@@ -227,7 +227,7 @@ pub(super) fn park(db: &dyn db::Store, run: &Run, clean: bool) -> db::Result<boo
     };
     checkpoint.clean = clean;
     checkpoint.crashes = 0;
-    db.swap_parked_run(&row, &run_state(run), row.owner, &checkpoint.encode())
+    db.swap_parked_run(&row, &run_state(run), row.owner, &checkpoint.encode()?)
 }
 
 impl NativeStore {
@@ -318,7 +318,7 @@ impl NativeStore {
             checkpoint.crashes = checkpoint.crashes.saturating_add(1);
             if !w
                 .db
-                .swap_parked_run(&row, &initial.state_id, owner, &checkpoint.encode())?
+                .swap_parked_run(&row, &initial.state_id, owner, &checkpoint.encode()?)?
             {
                 return Ok(None);
             }
@@ -407,7 +407,7 @@ mod tests {
                     },
                     &Default::default(),
                     None,
-                    Some(&Checkpoint::initial(&turn, None).pending()),
+                    Some(&Checkpoint::initial(&turn, None).pending()?),
                 )?;
                 Ok(Run {
                     session_id: sid,
@@ -505,9 +505,9 @@ mod tests {
                     "created_at":1,"started_at":1,"request":"Question"
                 }))?;
                 turn.input.request = "Question".into();
-                let mut pending = Checkpoint::initial(&turn, None).pending();
+                let mut pending = Checkpoint::initial(&turn, None).pending()?;
                 if damaged {
-                    pending.payload = Value::Null;
+                    pending.payload = "null".into();
                 }
                 let claim = w.db.claim_recoverable_turn(
                     &db::NewTurn {
@@ -725,7 +725,7 @@ mod tests {
             store
                 .call({
                     let stale = stale.clone();
-                    move |w| w.db.swap_parked_run(&stale, &state, taken, &Value::Null)
+                    move |w| w.db.swap_parked_run(&stale, &state, taken, "null")
                 })
                 .await
                 .unwrap()

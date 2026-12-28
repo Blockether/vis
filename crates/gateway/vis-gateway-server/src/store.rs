@@ -1821,7 +1821,7 @@ impl Store for NativeStore {
             // inputs have no attachment ids and expose only user-supplied fields.
             if attachment.is_none()
                 && let Some(row) = r.db.queued_turn(&id, &turn)?
-                && let Some(queued) = turns::queued_turn(row.payload)
+                && let Some(queued) = turns::queued_turn(&row.payload)
             {
                 let rows = queued.input.attachments.into_iter();
                 let rows = rows

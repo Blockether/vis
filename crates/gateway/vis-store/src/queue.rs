@@ -42,7 +42,8 @@ impl PendingKind {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PendingTurnInput {
     pub turn_id: String,
-    pub payload: Value,
+    /// The JSON text that the gateway reads after a restart.
+    pub payload: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -51,7 +52,8 @@ pub struct PendingTurn {
     pub session_id: String,
     pub kind: PendingKind,
     pub position: i64,
-    pub payload: Value,
+    /// The JSON text as it was saved. It can be damaged.
+    pub payload: String,
     pub owner: PendingOwner,
 }
 

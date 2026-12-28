@@ -226,7 +226,7 @@ async fn owner_removal_cuts_off_all_devices_and_outstanding_proofs_across_restar
             .unwrap();
         let entry = PendingTurnInput {
             turn_id: format!("queued-{sid}"),
-            payload: serde_json::json!({"input":sid}),
+            payload: serde_json::json!({"input":sid}).to_string(),
         };
         store
             .replace_session_queue(
@@ -414,7 +414,10 @@ async fn owner_removal_cuts_off_all_devices_and_outstanding_proofs_across_restar
             None,
         )
         .unwrap();
-    assert_eq!(ready.payload["input"], alice_id);
+    assert_eq!(
+        ready.payload,
+        serde_json::json!({"input":alice_id}).to_string()
+    );
     sessions
         .claim_queued_turn(&resumed, a, &alice, &ready, None)
         .unwrap();

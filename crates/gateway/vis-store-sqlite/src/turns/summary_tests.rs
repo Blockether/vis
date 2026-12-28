@@ -105,7 +105,7 @@ fn step(store: &SqliteStore, dice: &mut Dice, sessions: &mut Vec<String>, entry:
                 &QueueUpdate {
                     turns: vec![PendingTurnInput {
                         turn_id: format!("queued-{session}"),
-                        payload: Value::Bool(true),
+                        payload: "true".into(),
                     }],
                     ..Default::default()
                 },
