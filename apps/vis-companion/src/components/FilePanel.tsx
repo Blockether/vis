@@ -305,7 +305,7 @@ export function FilePanel({
       className="flex h-full min-h-0 min-w-0 flex-col bg-panel"
     >
       {/* A low bar: the file gets the room. */}
-      <div className="flex min-h-9 shrink-0 items-center icon-row edge-end mouse:min-h-8">
+      <div className="flex min-h-9 shrink-0 items-center icon-row shadow-[inset_0_1px_var(--color-edge-strong),inset_0_-1px_var(--color-edge-strong)] edge-end mouse:min-h-8">
         {tabArrow(true)}
         <div className="relative min-w-0 flex-1 self-stretch">
           <div
@@ -366,8 +366,8 @@ export function FilePanel({
               );
             })}
           </div>
-          {edges.left && <div className="pointer-events-none absolute inset-y-0 left-0 w-5 bg-linear-to-r from-panel" />}
-          {edges.right && <div className="pointer-events-none absolute inset-y-0 right-0 w-5 bg-linear-to-l from-panel" />}
+          {edges.left && <div className="pointer-events-none absolute inset-y-px left-0 w-5 bg-linear-to-r from-panel" />}
+          {edges.right && <div className="pointer-events-none absolute inset-y-px right-0 w-5 bg-linear-to-l from-panel" />}
           {overflow && <div ref={thumb} className="pointer-events-none absolute bottom-0 h-0.5 bg-dialog-hint/40" />}
         </div>
         {tabArrow(false)}
