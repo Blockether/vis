@@ -1,7 +1,6 @@
 use super::{Approved, CallbackCancel, Value};
 use crate::host::extensions::approval::{self, Program};
 use serde::Deserialize;
-use serde_json::json;
 use std::{
     collections::BTreeMap,
     fs::{self, File, OpenOptions},
@@ -13,6 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 use vis_codec::signal::{Signal, first};
+use vis_extension::{ExecOutput, HomeMode};
 use vis_guest::native::{StopScope, WorkerProcess, exit};
 
 const OUTPUT_BYTES: u64 = 512 * 1024;
@@ -351,16 +351,31 @@ async fn execute(
         }
     };
     running.finish(approved, pin.background);
-    let (stdout, stderr) = (io.read(1)?, io.read(2)?);
-    Ok(json!({
-        "path": pin.path,
-        "home_mode": pin.home,
-        "jailed": pin.jail,
-        "exit_code": status.code(),
-        "stdout": stdout,
-        "stderr": stderr,
-        "duration_ms": u64::try_from(begin.elapsed().as_millis()).unwrap_or(u64::MAX),
-    }))
+    let output = [io.read(1)?, io.read(2)?];
+    answer(pin, pin.jail, status, output, begin)
+}
+
+/// What the call gets after the program ended.
+fn answer(
+    pin: &Program,
+    jailed: bool,
+    status: ExitStatus,
+    [stdout, stderr]: [String; 2],
+    begin: Instant,
+) -> io::Result<Value> {
+    let output = ExecOutput {
+        path: pin.path.clone(),
+        home_mode: match pin.home {
+            approval::HomeMode::Private => HomeMode::Private,
+            approval::HomeMode::User => HomeMode::User,
+        },
+        jailed,
+        exit_code: status.code(),
+        stdout,
+        stderr,
+        duration_ms: u64::try_from(begin.elapsed().as_millis()).unwrap_or(u64::MAX),
+    };
+    Ok(serde_json::to_value(output)?)
 }
 
 #[cfg(target_os = "linux")]
@@ -654,7 +669,8 @@ pub(super) mod background {
             return Err(io::Error::other("Invalid principal status"));
         }
         pending.drain(&mut out)?;
-        let value = json!({"path": pin.path,"home_mode":pin.home,"jailed":true,"exit_code":ExitStatus::from_raw(raw).code(),"stdout":String::from_utf8_lossy(&out[0]),"stderr":String::from_utf8_lossy(&out[1]),"duration_ms":u64::try_from(begin.elapsed().as_millis()).unwrap_or(u64::MAX)});
+        let output = out.map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
+        let value = answer(pin, true, ExitStatus::from_raw(raw), output, begin)?;
         pending.commit(check)?;
         Ok(value)
     }

@@ -37,11 +37,14 @@ fn runs_an_approved_executable_outside_the_worker() {
         "file outside the worker jail",
     )
     .unwrap();
-    let answer = call(
-        Some(&approved),
-        json!({"name":"cat","args":["secret fixture","-"],"stdin":"; echo literal"}),
-        &CallbackCancel::default(),
-    );
+    // Each key that the SDK can send must read into the strict request of the host.
+    let request = vis_extension::HostExec::new("cat")
+        .args(["secret fixture", "-"])
+        .cwd(approved.session_root.as_ref().unwrap())
+        .env("VIS_TEST_CALL", "explicit")
+        .stdin("; echo literal")
+        .timeout(std::time::Duration::from_secs(60));
+    let answer = call(Some(&approved), json!(request), &CallbackCancel::default());
     let HostResult::Value { value } = answer else {
         panic!("{answer:?}")
     };
