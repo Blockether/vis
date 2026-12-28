@@ -54,10 +54,6 @@ static PLACES: Lock<BTreeMap<PathBuf, String>> = Lock::new(BTreeMap::new());
 static ENDED: Lock<BTreeSet<String>> = Lock::new(BTreeSet::new());
 
 /// Take the folders of `owner` away for good.
-#[cfg_attr(
-    all(windows, not(test)),
-    expect(dead_code, reason = "the identity server does not run on Windows")
-)]
 pub(crate) fn end(owner: &str) {
     let mut places = PLACES.lock();
     places.retain(|_, held| held != owner);
@@ -71,7 +67,7 @@ pub(crate) fn is_ended(owner: &str) -> bool {
 
 /// The row that holds the folder of the person `label`, whose folders are in `<area>/<label>`.
 #[cfg_attr(
-    all(windows, not(test)),
+    windows,
     expect(dead_code, reason = "the identity server does not run on Windows")
 )]
 pub(crate) fn holder(label: &str) -> Option<String> {
