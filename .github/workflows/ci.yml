@@ -358,6 +358,9 @@ jobs:
           # Production code, not a model. Keep these tests: they are evidence for USER-23.
           export VIS_GATEWAY_RESOURCES="$RUNNER_TEMP/vis-linux-jail"
           export VIS_UPSYNC_RUNTIME_HOME="$VIS_GATEWAY_RESOURCES" VIS_TEST_RUNTIME_PACKAGES=true
+          # The image of GitHub lets each user write to /usr/share. The namespace jail then
+          # refuses the file behind /etc/localtime, and no restricted worker starts.
+          sudo chmod -R go-w /usr/share/zoneinfo
           setting=kernel.apparmor_restrict_unprivileged_userns
           before=$(sysctl -n "$setting")
           trap 'sudo sysctl -q -w "$setting=$before"' EXIT
