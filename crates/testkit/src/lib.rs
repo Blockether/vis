@@ -12,6 +12,7 @@
 )]
 
 pub mod counterexample;
+pub mod heap;
 pub mod link;
 pub mod schedules;
 
