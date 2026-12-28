@@ -35,6 +35,13 @@ it('names the level over the ramp and what each end buys', () => {
   expect(screen.getByText('Faster').nextElementSibling).toHaveTextContent('Smarter');
 });
 
+// Reported: the end stops stuck out past the ramp and the words under them.
+it('keeps the end stops flush with the ends of the ramp', () => {
+  const { slider } = open();
+  const stops = [...slider.querySelectorAll<HTMLElement>('.level-slider-stop')];
+  expect(stops.map(({ style }) => [style.left, style.translate])).toEqual([['0%', '0%'], ['50%', '-50%'], ['100%', '-100%']]);
+});
+
 it('goes back when the system takes the finger away', () => {
   const { slider, onPick } = open();
   fireEvent.pointerDown(slider, { clientX: 190, button: 0, pointerId: 1 });

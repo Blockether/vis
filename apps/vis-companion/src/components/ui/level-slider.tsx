@@ -96,15 +96,19 @@ export function LevelSlider({ label, icon, levels, value, disabled = false, onPi
       >
         <div ref={track} className="level-slider-track">
           <div aria-hidden="true" className="level-slider-ramp"><div className="level-slider-fill" /></div>
-          {levels.map((name, index) => (
-            <span
-              key={name}
-              aria-hidden="true"
-              data-reached={index <= level || undefined}
-              className="level-slider-stop"
-              style={{ left: `${last < 1 ? 100 : (index / last) * 100}%` }}
-            />
-          ))}
+          {levels.map((name, index) => {
+            const place = last < 1 ? 100 : (index / last) * 100;
+            return (
+              <span
+                key={name}
+                aria-hidden="true"
+                data-reached={index <= level || undefined}
+                className="level-slider-stop"
+                // Flush with the ramp at both ends, so the end stops stand on the edge of their words.
+                style={{ left: `${place}%`, translate: `${-place}%` }}
+              />
+            );
+          })}
           <span aria-hidden="true" className="level-slider-thumb" />
         </div>
         {last > 0 && (

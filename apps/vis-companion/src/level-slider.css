@@ -10,6 +10,8 @@
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
+  /* Whole bars only: the last one ends where the ramp, its stop and its word end. */
+  width: calc(round(down, 100% - 2px, 4px) + 2px);
   min-width: 0;
   min-height: var(--vis-touch-target);
 
@@ -71,7 +73,6 @@
   bottom: 0;
   width: 2px;
   height: 2px;
-  translate: -50%;
   background: var(--color-edge-strong);
   transition: background-color 160ms;
 
@@ -85,7 +86,8 @@
   inset-block: calc(var(--layout-hairline) * -1) var(--layout-xs);
   left: calc(var(--level-at) * 100%);
   width: 4px;
-  translate: -50%;
+  /* Flush with the ramp at both ends, centered in the middle. The stops do the same. */
+  translate: calc(var(--level-at) * -100%);
   background: var(--vis-color-fg);
   outline: 2px solid var(--color-panel);
   transition: scale 160ms;
