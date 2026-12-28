@@ -152,7 +152,7 @@ struct Quotas {
     note: Option<String>,
 }
 
-/// One quota of an account. Amounts of money are not whole numbers and stay out.
+/// One quota of an account.
 #[derive(Deserialize)]
 struct Quota {
     #[serde(default)]
@@ -163,11 +163,11 @@ struct Quota {
     #[serde(default)]
     is_unlimited: bool,
     #[serde(default, deserialize_with = "or_default")]
-    used: Option<i64>,
+    used: Option<f64>,
     #[serde(default, deserialize_with = "or_default")]
-    limit: Option<i64>,
+    limit: Option<f64>,
     #[serde(default, deserialize_with = "or_default")]
-    remaining: Option<i64>,
+    remaining: Option<f64>,
     note: Option<String>,
 }
 
@@ -466,19 +466,27 @@ fn limit_window(window: &Window) -> Option<String> {
     Some(text)
 }
 
+/// An amount with two decimals at most: `3` or `12.37`.
+fn amount(n: f64) -> String {
+    ((n * 100.0).round() / 100.0).to_string()
+}
+
 fn limit_row(row: &Quota) -> String {
     let quota = if row.is_unlimited {
         Some("unlimited".to_owned())
     } else if let Some(limit) = row.limit {
-        let used = row.used.map(|used| format!("{used}/"));
-        let left = row.remaining.map(|left| format!(" ({left} left)"));
+        let used = row.used.map(|used| format!("{}/", amount(used)));
+        let left = row
+            .remaining
+            .map(|left| format!(" ({} left)", amount(left)));
         Some(format!(
-            "{}{limit}{}",
+            "{}{}{}",
             used.unwrap_or_default(),
+            amount(limit),
             left.unwrap_or_default()
         ))
     } else {
-        row.used.map(|used| format!("used {used}"))
+        row.used.map(|used| format!("used {}", amount(used)))
     };
     let attrs: Vec<String> = [
         row.scope.clone(),
@@ -690,6 +698,10 @@ fn secret_input(prompt: &str) -> io::Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use vis_contract::provider::{
+        LimitKind, LimitPrecision, LimitRow, LimitScope, LimitSource, LimitsReport, RateLimits,
+        ReportStatus,
+    };
 
     /// The provider list and limit lines in the words and order of Vis.
     #[test]
@@ -727,6 +739,42 @@ mod tests {
         assert_eq!(entry_label("account_type"), "Account type");
         assert_eq!(status_value(&json!({"b":1,"a":["x","y"]})), "a: x, y, b: 1");
     }
+
+    /// The gateway writes each amount with a decimal point: `10.0`.
+    #[test]
+    fn a_limit_shows_its_amounts() {
+        let row = |label: &str, kind, [used, limit, remaining]: [f64; 3]| LimitRow {
+            used: Some(used),
+            limit: Some(limit),
+            remaining: Some(remaining),
+            ..LimitRow::new(
+                label.into(),
+                label.into(),
+                LimitScope::Account,
+                kind,
+                LimitPrecision::Exact,
+                LimitSource::ProviderApi,
+                false,
+            )
+        };
+        let report = LimitsReport::new(
+            "test".into(),
+            ReportStatus::Ok,
+            0,
+            RateLimits::default(),
+            vis_contract::provider::Quota::new(vec![
+                row("Requests", LimitKind::Requests, [3.0, 10.0, 7.0]),
+                row("Extra usage", LimitKind::Usd, [12.37, 50.0, 50.0 - 12.37]),
+            ]),
+        );
+        let mut out = String::new();
+        limit_lines(&serde_json::from_value(json!(report)).unwrap(), &mut out);
+        assert_eq!(
+            out,
+            "  Limits status: ok\n  Dynamic limits:\n    - Requests [account, requests]: 3/10 (7 left)\n    - Extra usage [account, usd]: 12.37/50 (37.63 left)\n"
+        );
+    }
+
     #[test]
     fn auth_projection_excludes_credentials_and_distinguishes_saved_keys() {
         let record = |status: Value| {
