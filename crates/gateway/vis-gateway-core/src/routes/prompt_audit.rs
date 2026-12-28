@@ -5,12 +5,13 @@ use super::common::*;
 use super::sessions;
 use crate::{
     ApiError, Body, Gateway, Method, Params, Request, Response,
+    http::unwritten,
     prompt_audit::{self as audit, ChangeRequest, Decision},
     services::{ApiFuture, AuditLedger, AuditWrite, PromptOptions},
     store::{ModelPin, NewSession, SessionFacts, SettingOwner},
     turns::{Call, Operation, Query, Submission},
 };
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use vis_contract::{
@@ -172,10 +173,14 @@ fn decide<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, 
         };
         g.services()
             .audit
-            .audit_write(audit.facts.clone(), AuditWrite::Decision(json!(row)))
+            .audit_write(audit.facts.clone(), AuditWrite::Decision(line(&row)?))
             .await?;
         answer(200, audit::decision(&row, false))
     })
+}
+
+fn line(row: &impl Serialize) -> Result<String, ApiError> {
+    serde_json::to_string(row).map_err(unwritten)
 }
 
 fn resolve<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
@@ -191,11 +196,11 @@ fn resolve<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a,
                 .extra("decision_id", id)
                 .public("Unknown decision."));
         };
-        let write = json!(audit::Resolve {
+        let write = line(&audit::Resolve {
             id: &id,
             note: &note,
             at: now(g),
-        });
+        })?;
         row.resolved = Some(note);
         g.services()
             .audit
@@ -210,6 +215,8 @@ fn accept<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, 
         let audit = load(g, req, &path_id(p, "sid")).await?;
         let b: Asked = foreign::view(req.body_json().await?);
         let doc = audit::baseline(&audit.variants, now(g), &b.note);
+        // A person can read and edit the file.
+        let doc = serde_json::to_string_pretty(&doc).map_err(unwritten)?;
         g.services()
             .audit
             .audit_write(audit.facts.clone(), AuditWrite::Baseline(doc))

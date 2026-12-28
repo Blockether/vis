@@ -11,9 +11,7 @@ use ring::{
     digest::{SHA256, digest},
     hmac,
 };
-use serde::Deserialize;
 use std::{
-    borrow::Cow,
     collections::BTreeMap,
     sync::{
         Arc, OnceLock,
@@ -24,17 +22,14 @@ use std::{
 use tokio::{sync::watch, task::JoinSet, time::Instant};
 use vis_codec::lock::Lock;
 use vis_codec::{base64::base64_encode, id::is_uuid};
-use vis_contract::{
-    foreign,
-    voice::{
-        VoiceLimits, VoiceLiveCapabilities, VoiceLiveStart, VoiceReceipt, VoiceSnapshot,
-        VoiceState, VoiceStateCapture, VoiceStateOutput, VoiceStateUtterance,
-    },
+use vis_contract::voice::{
+    VoiceLimits, VoiceLiveCapabilities, VoiceLiveStart, VoiceReceipt, VoiceSnapshot, VoiceState,
+    VoiceStateCapture, VoiceStateOutput, VoiceStateUtterance,
 };
 use vis_gateway_core::{
     ApiError, Gateway,
     ports::{ASR_LANGUAGES, LiveReadiness, Random, SpeechLanguage, SpeechSession},
-    services::{ApiFuture, LiveStart, VoiceMedia, VoiceTicket},
+    services::{ApiFuture, LiveKind, LiveStart, LiveTalk, VoiceMedia, VoiceTicket},
     voice_session::{TicketAdmission, close_state, initial_state},
 };
 
@@ -56,31 +51,9 @@ fn asr_language(tag: &str) -> SpeechLanguage {
     }
 }
 
-/// The body of a voice start. The route has checked it.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Start<'a> {
-    #[serde(deserialize_with = "foreign::flag")]
-    dictation: Option<bool>,
-    #[serde(borrow, deserialize_with = "foreign::word")]
-    title: Option<Cow<'a, str>>,
-    #[serde(deserialize_with = "foreign::flag")]
-    muted: Option<bool>,
-    /// The answer repeats it. A dictation has none.
-    #[serde(borrow, deserialize_with = "foreign::text")]
-    client_id: Cow<'a, str>,
-    #[serde(borrow, deserialize_with = "foreign::word")]
-    asr_engine: Option<Cow<'a, str>>,
-    #[serde(borrow, deserialize_with = "foreign::word")]
-    tts_engine: Option<Cow<'a, str>>,
-    #[serde(borrow, deserialize_with = "foreign::text")]
-    language: Cow<'a, str>,
-}
-
-/// A provider engine named in the start body; local engine ids stay `None`.
-fn provider_engine(id: Option<Cow<'_, str>>) -> Option<String> {
+/// A provider engine that the start names. A local engine id stays `None`.
+fn provider_engine(id: Option<String>) -> Option<String> {
     id.filter(|id| vis_gateway_core::ports::remote_engine(id))
-        .map(Cow::into_owned)
 }
 
 struct Lease {
@@ -260,8 +233,10 @@ impl VoiceMedia for Registry {
         Box::pin(async move {
             self.prune();
             let mut rows = self.sessions.lock();
-            let start: Start<'_> = foreign::view(&request.body);
-            let dictation = start.dictation == Some(true);
+            let (dictation, dictation_title, talk) = match request.kind {
+                LiveKind::Dictation { title } => (true, title, LiveTalk::default()),
+                LiveKind::Talk(talk) => (false, None, talk),
+            };
             if rows.values().any(|row| {
                 (!dictation || !row.dictation) && (row.live() || row.active.load(Ordering::SeqCst))
             }) {
@@ -286,16 +261,16 @@ impl VoiceMedia for Registry {
             let ticket_key = hmac::Key::new(hmac::HMAC_SHA256, &secret);
             let ticket_tag = hmac::sign(&ticket_key, digest(&SHA256, ticket.as_bytes()).as_ref());
             let until = Instant::now() + LEASE;
-            let speaks = request.readiness.speaks(start.tts_engine.as_deref());
+            let speaks = request.readiness.speaks(talk.tts_engine.as_deref());
             let mut capabilities = request.readiness.capabilities();
             capabilities.engines.tts.available = speaks;
-            let mut state = initial_state(&id, start.muted == Some(true));
+            let mut state = initial_state(&id, talk.is_muted);
             if !speaks {
                 state.output = VoiceStateOutput::Muted;
             }
             let lease = Lease {
                 dictation,
-                dictation_title: start.title.map(Cow::into_owned),
+                dictation_title,
                 sid: request.session,
                 id: id.clone(),
                 ticket_key,
@@ -309,14 +284,14 @@ impl VoiceMedia for Registry {
                 receipts: Lock::default(),
                 capabilities,
                 limits: LiveReadiness::limits(),
-                asr_engine: provider_engine(start.asr_engine),
-                tts_engine: provider_engine(start.tts_engine),
+                asr_engine: provider_engine(talk.asr_engine),
+                tts_engine: provider_engine(talk.tts_engine),
                 speaks,
-                language: asr_language(&start.language),
+                language: asr_language(&talk.language),
             };
             let created = VoiceLiveStart {
                 voice_session_id: id.as_str().into(),
-                client_id: start.client_id.into_owned(),
+                client_id: talk.client_id,
                 media_path: format!("{PATH_PREFIX}{}{PATH_MARKER}{id}/media", lease.sid),
                 ticket,
                 state: lease.state(),
@@ -460,7 +435,7 @@ mod tests {
             let row = registry
                 .start(LiveStart {
                     session: "session".into(),
-                    body: json!({"dictation":true}),
+                    kind: LiveKind::Dictation { title: None },
                     origin: None,
                     readiness: LiveReadiness::default(),
                 })
@@ -476,7 +451,10 @@ mod tests {
         let registry = Registry::default();
         let start = || LiveStart {
             session: "session".into(),
-            body: json!({"muted": false, "client_id": "client"}),
+            kind: LiveKind::Talk(LiveTalk {
+                client_id: "client".into(),
+                ..LiveTalk::default()
+            }),
             origin: Some("https://example.test".into()),
             readiness: LiveReadiness {
                 asr: true,

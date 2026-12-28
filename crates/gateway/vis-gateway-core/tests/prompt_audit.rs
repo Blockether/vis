@@ -245,12 +245,12 @@ impl vis_gateway_core::services::PromptAuditStore for World {
         match write {
             AuditWrite::Decision(row) => {
                 let mut text = self.decisions.lock().clone().unwrap_or_default();
-                text.push_str(&serde_json::to_string(&row).unwrap());
+                text.push_str(&row);
                 text.push('\n');
                 *self.decisions.lock() = Some(text);
             }
             AuditWrite::Baseline(doc) => {
-                *self.baseline.lock() = Some(doc.to_string());
+                *self.baseline.lock() = Some(doc);
             }
         }
         Box::pin(async { Ok(()) })

@@ -29,7 +29,7 @@ use vis_gateway_core::{
         LocalDecision, LocalGeneration, Precision, QuestionKind, Readiness, Residency, SpeechBatch,
         SpeechCatalog, SpeechEngine, SpeechModel, SpeechWork, VoiceClip,
     },
-    services::{ApiFuture, LiveStart, Services, VoiceMedia, VoiceTicket},
+    services::{ApiFuture, LiveKind, LiveStart, Services, VoiceMedia, VoiceTicket},
     store::{ArchiveFilter, SessionFacts, SessionRecord, Space, SpaceColor, Store, StoreFuture},
     testing::{CountedIds, InlineSpawner, ManualClock, ready},
 };
@@ -404,6 +404,16 @@ fn live_missing_assets_preserve_protocol_auth_lease_and_readiness_order() {
     refusal(
         &g,
         auth(body(request("POST", &start), &json!({"extra": true}))),
+        400,
+        "invalid_request",
+    );
+    // The fields of a start without their names are not a start.
+    refusal(
+        &g,
+        auth(body(
+            request("POST", &start),
+            &json!([1, CLIENT, "en", "local_speech", true]),
+        )),
         400,
         "invalid_request",
     );
@@ -1230,7 +1240,10 @@ impl VoiceMedia for Media {
             assert_eq!(req.session, SID);
             assert!(req.readiness.asr && req.readiness.tts.is_some());
             let caps = self.caps.lock();
-            let started = json!({"voice_session_id": VID, "client_id": req.body["client_id"],
+            let LiveKind::Talk(talk) = req.kind else {
+                panic!("not a talk");
+            };
+            let started = json!({"voice_session_id": VID, "client_id": talk.client_id,
                 "media_path": scoped(&format!("voice/live/{VID}/media")), "ticket":"test-ticket",
                 "state": voice_state(), "limits": caps["limits"], "capabilities": *caps});
             Ok(serde_json::from_value(started).unwrap())

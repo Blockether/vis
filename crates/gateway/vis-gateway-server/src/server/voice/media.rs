@@ -1247,7 +1247,7 @@ mod tests {
     use vis_gateway_core::{
         Config, Ports,
         ports::{LiveReadiness, Readiness},
-        services::{LiveStart, VoiceMedia},
+        services::{LiveKind, LiveStart, LiveTalk, VoiceMedia},
         testing::{CountedIds, InlineSpawner, ManualClock},
     };
 
@@ -1256,7 +1256,7 @@ mod tests {
         let registry = Registry::default();
         let start = LiveStart {
             session: sid.into(),
-            body: json!({"muted": false}),
+            kind: LiveKind::Talk(LiveTalk::default()),
             origin: None,
             readiness: LiveReadiness {
                 asr: true,

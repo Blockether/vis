@@ -621,8 +621,11 @@ impl Response {
 
 /// The JSON text of an answer.
 pub(crate) fn to_json(value: &(impl Serialize + ?Sized)) -> Result<Vec<u8>, ApiError> {
-    serde_json::to_vec(value)
-        .map_err(|_| ApiError::new(500, "internal-error", "Cannot write the response."))
+    serde_json::to_vec(value).map_err(unwritten)
+}
+
+pub(crate) fn unwritten(_: serde_json::Error) -> ApiError {
+    ApiError::new(500, "internal-error", "Cannot write the response.")
 }
 
 #[derive(Clone, Debug)]

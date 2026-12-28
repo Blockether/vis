@@ -1,6 +1,5 @@
 //! Each session keeps its baseline and decisions in `<root>/.vis/prompt-audit/<sid>`.
 
-use serde_json::Value;
 use std::{
     io::Write as _,
     path::{Path, PathBuf},
@@ -37,20 +36,13 @@ fn read(path: &Path) -> Option<String> {
 }
 
 /// Add one line to the log of decisions.
-fn append_line(path: &Path, row: &Value) -> std::io::Result<()> {
-    let mut line = serde_json::to_string(row).unwrap_or_default();
+fn append_line(path: &Path, mut line: String) -> std::io::Result<()> {
     line.push('\n');
     std::fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(path)?
         .write_all(line.as_bytes())
-}
-
-/// Write a JSON document, readable by a person too.
-fn put_json(path: &Path, value: &Value) -> std::io::Result<()> {
-    let text = serde_json::to_string_pretty(value).unwrap_or_default();
-    std::fs::write(path, format!("{text}\n"))
 }
 
 impl PromptAuditStore for AuditFiles {
@@ -85,8 +77,10 @@ impl PromptAuditStore for AuditFiles {
             tokio::task::spawn_blocking(move || -> std::io::Result<()> {
                 std::fs::create_dir_all(&dir)?;
                 match write {
-                    AuditWrite::Decision(row) => append_line(&dir.join("decisions.jsonl"), &row),
-                    AuditWrite::Baseline(doc) => put_json(&dir.join("baseline.json"), &doc),
+                    AuditWrite::Decision(row) => append_line(&dir.join("decisions.jsonl"), row),
+                    AuditWrite::Baseline(text) => {
+                        std::fs::write(dir.join("baseline.json"), text + "\n")
+                    }
                 }
             })
             .await

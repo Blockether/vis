@@ -7,11 +7,11 @@ use super::{
 use crate::{
     ApiError, Gateway, Method, Params, Request, Response,
     ports::{LiveReadiness, remote_engine},
-    services::{ApiFuture, LiveStart, VoiceTicket},
+    services::{ApiFuture, LiveKind, LiveStart, LiveTalk, VoiceTicket},
     views::Sent,
 };
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 use vis_contract::{
     routes::match_path,
     voice::{DictationStart, VoiceLiveClosed},
@@ -112,7 +112,9 @@ fn dictation<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'
         let started = host
             .start(LiveStart {
                 session: session.id,
-                body: json!({"dictation":true, "title":session.title}),
+                kind: LiveKind::Dictation {
+                    title: session.title,
+                },
                 origin: req.headers.get("origin").map(str::to_owned),
                 readiness: LiveReadiness::default(),
             })
@@ -127,9 +129,10 @@ fn dictation<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'
     })
 }
 
-fn start_body(body: Value) -> Result<Value, ApiError> {
+/// The fields of a start. `None` for a body that is not one.
+fn start_body(body: Value) -> Result<Option<StartBody>, ApiError> {
     let Value::Object(fields) = body else {
-        return Ok(body);
+        return Ok(None);
     };
     let mut normalized = serde_json::Map::new();
     for (key, value) in fields {
@@ -143,7 +146,8 @@ fn start_body(body: Value) -> Result<Value, ApiError> {
             ));
         }
     }
-    Ok(Value::Object(normalized))
+    let form = StartBody::deserialize(Value::Object(normalized)).ok();
+    Ok(form.filter(StartBody::is_valid))
 }
 
 /// `auto` or a lowercase language tag with an optional region: `contract/schema/voice.json` start.language.
@@ -166,8 +170,7 @@ struct StartBody {
     client_id: String,
     language: String,
     privacy: String,
-    #[serde(rename = "muted")]
-    _muted: bool,
+    muted: bool,
     #[serde(default)]
     voice_id: Sent<String>,
     #[serde(default)]
@@ -201,13 +204,12 @@ impl StartBody {
 fn start<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let session = speech::check_session(g, &path_id(p, "sid"), true).await?;
-        let body = start_body(req.body_json().await?)?;
+        let form = start_body(req.body_json().await?)?;
         let readiness = readiness(g).await;
         let refusal = |status, kind| {
             ApiError::new(status, kind, "Live voice is not available for this request")
         };
-        let form = StartBody::deserialize(&body).ok();
-        let Some(form) = form.filter(StartBody::is_valid) else {
+        let Some(form) = form else {
             return Err(refusal(400, "invalid_request"));
         };
         let Some(host) = g.services().voice_media.as_deref().filter(|_| {
@@ -219,7 +221,13 @@ fn start<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
         let started = host
             .start(LiveStart {
                 session: session.id,
-                body,
+                kind: LiveKind::Talk(LiveTalk {
+                    client_id: form.client_id,
+                    language: form.language,
+                    is_muted: form.muted,
+                    asr_engine: form.asr_engine.into_value(),
+                    tts_engine: form.tts_engine.into_value(),
+                }),
                 origin: req.headers.get("origin").map(str::to_owned),
                 readiness,
             })

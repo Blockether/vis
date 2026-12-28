@@ -1034,12 +1034,32 @@ fn unavailable_provider_route<T>() -> ApiFuture<'static, T> {
     })
 }
 
+/// A voice session to start. The route has checked it.
 #[derive(Clone, Debug)]
 pub struct LiveStart {
     pub session: String,
-    pub body: Value,
+    pub kind: LiveKind,
     pub origin: Option<String>,
     pub readiness: LiveReadiness,
+}
+
+#[derive(Clone, Debug)]
+pub enum LiveKind {
+    /// Speech to text only, with the title of its session.
+    Dictation {
+        title: Option<String>,
+    },
+    Talk(LiveTalk),
+}
+
+/// What a person chose for a talk.
+#[derive(Clone, Debug, Default)]
+pub struct LiveTalk {
+    pub client_id: String,
+    pub language: String,
+    pub is_muted: bool,
+    pub asr_engine: Option<String>,
+    pub tts_engine: Option<String>,
 }
 
 #[derive(Clone)]
@@ -1283,13 +1303,13 @@ pub struct AuditLedger {
     pub decisions: Option<String>,
 }
 
-/// One write of the prompt audit ledger.
+/// One write of the prompt audit ledger, as text.
 #[derive(Clone, Debug)]
 pub enum AuditWrite {
-    /// Append one decision row to `decisions.jsonl`.
-    Decision(Value),
+    /// Append one line to `decisions.jsonl`.
+    Decision(String),
     /// Replace `baseline.json`.
-    Baseline(Value),
+    Baseline(String),
 }
 
 /// The host reads and writes the ledger files. The core keeps no files.

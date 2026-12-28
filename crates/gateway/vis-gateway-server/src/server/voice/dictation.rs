@@ -410,7 +410,7 @@ async fn the_next_phrase_has_text_before_the_final_of_the_last_one() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use vis_gateway_core::{
         ports::LiveReadiness,
-        services::{LiveStart, VoiceMedia},
+        services::{LiveKind, LiveStart, VoiceMedia},
     };
     let (Some(home), Some(wav)) = (
         std::env::var_os("VIS_DICTATION_TEST_HOME"),
@@ -424,7 +424,7 @@ async fn the_next_phrase_has_text_before_the_final_of_the_last_one() {
     let row = registry
         .start(LiveStart {
             session: "session".into(),
-            body: json!({"dictation": true}),
+            kind: LiveKind::Dictation { title: None },
             origin: None,
             readiness: LiveReadiness::default(),
         })
