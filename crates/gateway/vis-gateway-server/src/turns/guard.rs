@@ -85,11 +85,12 @@ impl Provider for Guarded {
                     .unwrap_or_else(|| Poll::Ready(Err(project_changed())))
             })
             .await?;
-            Ok(Box::pin(ProjectStream {
+            let stream: Stream = Box::pin(ProjectStream {
                 inner: Some(inner),
                 sid: self.sid.clone(),
                 epoch: self.epoch,
-            }) as Stream)
+            });
+            Ok(stream)
         })
     }
 }

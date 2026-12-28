@@ -45,11 +45,8 @@ impl NativeTurns {
                     turn_id: tid.into(),
                     text,
                 });
-                let _ = events
-                    .publish_if(&sid, suggested, false, |_| {
-                        crate::host::project_work::accepts(&sid, epoch)
-                    })
-                    .await;
+                let accepts = |_: &mut Payload| crate::host::project_work::accepts(&sid, epoch);
+                let _ = events.publish_if(&sid, suggested, false, accepts).await;
             }
         }))
     }

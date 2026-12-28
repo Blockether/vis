@@ -441,6 +441,21 @@ impl NativeTurns {
         turns
     }
 
+    /// Wait until the session has no active run.
+    async fn run_ends(&self, sid: &str) {
+        let state = self.session(sid);
+        loop {
+            let slot = state.lock().await;
+            if !self.0.runs.lock().active.contains_key(sid) {
+                return;
+            }
+            let changed = slot.changed.clone();
+            let wait = changed.notified();
+            drop(slot);
+            wait.await;
+        }
+    }
+
     pub(crate) async fn stop_project(&self, ids: &[String]) -> Result<(), ApiError> {
         let active = {
             let runs = self.0.runs.lock();
@@ -457,17 +472,7 @@ impl NativeTurns {
         // Never abandon a checkpoint while its driver can still settle it.
         tokio::time::timeout(std::time::Duration::from_secs(10), async {
             for sid in ids {
-                let state = self.session(sid);
-                loop {
-                    let slot = state.lock().await;
-                    if !self.0.runs.lock().active.contains_key(sid) {
-                        break;
-                    }
-                    let changed = slot.changed.clone();
-                    let wait = changed.notified();
-                    drop(slot);
-                    wait.await;
-                }
+                self.run_ends(sid).await;
             }
         })
         .await
@@ -2678,7 +2683,7 @@ impl NativeTurns {
             let Some(end) = event.turn_end() else {
                 return false;
             };
-            *event = vis_contract::event::TurnEnded::new(end.turn_id.clone(), end.status).into();
+            *event = TurnEnded::new(end.turn_id.clone(), end.status).into();
             true
         };
         let is_kept = !matches!(event, Payload::TurnProgress(_));

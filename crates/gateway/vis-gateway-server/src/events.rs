@@ -165,6 +165,13 @@ tokio::task_local! {
     static CHILD: (String, u64);
 }
 
+/// Whether the work that sent this team update still runs. True outside a team update.
+fn is_source_open() -> bool {
+    CHILD
+        .try_with(|(source, epoch)| crate::host::project_work::accepts(source, *epoch))
+        .unwrap_or(true)
+}
+
 // The leader's publication checks its own row again after the asynchronous fanout.
 fn forward_progress(owner: Option<&str>, tracks: impl FnOnce() -> bool) -> bool {
     crate::turns::has_access(owner) && tracks()
@@ -642,13 +649,7 @@ impl Events for NativeEvents {
                 || ApiError::new(500, "internal-error", "The event sequence is unavailable.");
             if let Some(sid) = sid {
                 let sent = self
-                    .publish_if(sid, payload, durable, |_| {
-                        CHILD
-                            .try_with(|(source, epoch)| {
-                                crate::host::project_work::accepts(source, *epoch)
-                            })
-                            .unwrap_or(true)
-                    })
+                    .publish_if(sid, payload, durable, |_| is_source_open())
                     .await;
                 return sent.map_err(|_| failed());
             }

@@ -50,7 +50,9 @@ impl DirectBlock {
                 return None;
             }
             let sid = facts.session.id.clone();
-            *DIRECT_BLOCKS.lock().entry(sid.clone()).or_default() += 1;
+            let mut blocks = DIRECT_BLOCKS.lock();
+            let count = blocks.entry(sid.clone()).or_default();
+            *count = count.saturating_add(1);
             Some(Self(sid))
         })
     }
@@ -62,7 +64,7 @@ impl Drop for DirectBlock {
         let Some(count) = blocks.get_mut(&self.0) else {
             return;
         };
-        *count -= 1;
+        *count = count.saturating_sub(1);
         if *count == 0 {
             blocks.remove(&self.0);
             drop(blocks);
@@ -76,20 +78,22 @@ pub(crate) struct Fence(pub(crate) Vec<String>);
 
 impl Fence {
     pub(crate) async fn drain_direct_blocks(&self) -> Result<(), tokio::time::error::Elapsed> {
-        tokio::time::timeout(Duration::from_secs(10), async {
-            loop {
-                let drained = DIRECT_BLOCKS_DRAINED.notified();
-                let pending = {
-                    let blocks = DIRECT_BLOCKS.lock();
-                    self.0.iter().any(|id| blocks.contains_key(id))
-                };
-                if !pending {
-                    return;
-                }
-                drained.await;
+        tokio::time::timeout(Duration::from_secs(10), self.direct_blocks_end()).await
+    }
+
+    async fn direct_blocks_end(&self) {
+        loop {
+            let drained = DIRECT_BLOCKS_DRAINED.notified();
+            if !self.has_direct_blocks() {
+                return;
             }
-        })
-        .await
+            drained.await;
+        }
+    }
+
+    fn has_direct_blocks(&self) -> bool {
+        let blocks = DIRECT_BLOCKS.lock();
+        self.0.iter().any(|id| blocks.contains_key(id))
     }
 
     pub(crate) fn close(ids: Vec<String>) -> Option<Self> {
@@ -102,7 +106,8 @@ impl Fence {
             return None;
         }
         for id in &ids {
-            *rows.entry(id.clone()).or_default() += 1;
+            let epoch = rows.entry(id.clone()).or_default();
+            *epoch = epoch.saturating_add(1);
         }
         drop(rows);
         CHANGED.notify_waiters();
@@ -115,7 +120,7 @@ impl Drop for Fence {
         let mut rows = GENERATIONS.lock();
         for id in &self.0 {
             if let Some(epoch) = rows.get_mut(id) {
-                *epoch += 1;
+                *epoch = epoch.saturating_add(1);
             }
         }
     }

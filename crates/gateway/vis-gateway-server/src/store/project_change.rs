@@ -48,6 +48,67 @@ fn conflict() -> db::Error {
     db::Error::Conflict(db::Conflict::Constraint)
 }
 
+/// Whether an edit stops the work in the sessions of the project: it moves the folder, or it
+/// changes the archive. A member project cannot move.
+fn stops_work(w: &Worker, row: &db::ProjectRecord, edit: &ProjectPatch) -> db::Result<bool> {
+    if edit.root.is_none() || edit.root == row.root {
+        let is_archived = row.archived_at.is_some();
+        return Ok(edit.archived.is_some_and(|value| value != is_archived));
+    }
+    if row.owner_id != MAIN_OWNER {
+        return Err(db::Error::Invalid("The folder of a member project stays."));
+    }
+    w.keep_apart(&row.owner_id, edit.root.as_deref())?;
+    Ok(true)
+}
+
+/// The project before the change, and the fence around the sessions that the change stops.
+/// Without an edit, the project goes.
+fn close_project(
+    w: &Worker,
+    id: &str,
+    edit: Option<&ProjectPatch>,
+) -> db::Result<(Option<db::ProjectRecord>, Option<Fence>)> {
+    let before = w.db.project_get(id)?;
+    let Some(row) = &before else {
+        return Ok((None, None));
+    };
+    if let Some(edit) = edit
+        && !stops_work(w, row, edit)?
+    {
+        return Ok((before, None));
+    }
+    let ids = affected(w, id, moved_from(row, edit))?;
+    let fence = Fence::close(ids).ok_or_else(conflict)?;
+    Ok((before, Some(fence)))
+}
+
+/// Write the change, unless the project or its sessions changed since the fence closed.
+fn write_project(
+    w: &Worker,
+    id: &str,
+    before: Option<&db::ProjectRecord>,
+    edit: Option<&ProjectPatch>,
+    fence: Option<&Fence>,
+) -> db::Result<Option<Project>> {
+    let live = w.db.project_get(id)?;
+    if live.as_ref() != before {
+        return Err(conflict());
+    }
+    if let Some(held) = fence {
+        let from = live.as_ref().and_then(|row| moved_from(row, edit));
+        if affected(w, id, from)? != held.0 {
+            return Err(conflict());
+        }
+        discard_pending(w, &held.0)?;
+    }
+    let Some(edit) = edit else {
+        w.db.project_delete(id)?;
+        return Ok(None);
+    };
+    Ok(w.db.project_update(id, edit)?.map(project))
+}
+
 impl NativeStore {
     pub(super) fn change_project(
         &self,
@@ -58,72 +119,34 @@ impl NativeStore {
             let key = id.clone();
             let edit = patch.clone();
             let (before, fence) = self
-                .call(move |w| {
-                    let before = w.db.project_get(&key)?;
-                    let Some(row) = &before else {
-                        return Ok((None, None));
-                    };
-                    if let Some(edit) = &edit {
-                        let moving = edit.root.is_some() && edit.root != row.root;
-                        if moving {
-                            if row.owner_id != MAIN_OWNER {
-                                return Err(db::Error::Invalid(
-                                    "The folder of a member project stays.",
-                                ));
-                            }
-                            w.keep_apart(&row.owner_id, edit.root.as_deref())?;
-                        }
-                        if !moving
-                            && edit
-                                .archived
-                                .is_none_or(|value| value == row.archived_at.is_some())
-                        {
-                            return Ok((before, None));
-                        }
-                    }
-                    let fence = Fence::close(affected(w, &key, moved_from(row, edit.as_ref()))?)
-                        .ok_or_else(conflict)?;
-                    Ok((before, Some(fence)))
-                })
+                .call(move |w| close_project(w, &key, edit.as_ref()))
                 .await?;
             if let Some(held) = &fence {
-                held.drain_direct_blocks()
-                    .await
-                    .map_err(|_| StoreError::Failed)?;
-                let turns = self.turns.lock().upgrade();
-                if let Some(turns) = turns {
-                    turns
-                        .stop_project(&held.0)
-                        .await
-                        .map_err(|_| StoreError::Failed)?;
-                }
+                self.stop_work(held).await?;
             }
             // A dropped request cannot reopen the fence ahead of the queued write.
             self.call(move |w| {
-                let live = w.db.project_get(&id)?;
-                if live != before {
-                    return Err(conflict());
-                }
-                if let Some(held) = &fence {
-                    let from = live
-                        .as_ref()
-                        .and_then(|row| moved_from(row, patch.as_ref()));
-                    if affected(w, &id, from)? != held.0 {
-                        return Err(conflict());
-                    }
-                    discard_pending(w, &held.0)?;
-                }
-                let result = if let Some(edit) = patch {
-                    w.db.project_update(&id, &edit)?.map(project)
-                } else {
-                    w.db.project_delete(&id)?;
-                    None
-                };
+                let result = write_project(w, &id, before.as_ref(), patch.as_ref(), fence.as_ref());
                 drop(fence);
-                Ok(result)
+                result
             })
             .await
         }))
+    }
+
+    /// Wait until no work runs behind the fence.
+    async fn stop_work(&self, held: &Fence) -> Result<(), StoreError> {
+        held.drain_direct_blocks()
+            .await
+            .map_err(|_| StoreError::Failed)?;
+        let turns = self.turns.lock().upgrade();
+        let Some(turns) = turns else {
+            return Ok(());
+        };
+        turns
+            .stop_project(&held.0)
+            .await
+            .map_err(|_| StoreError::Failed)
     }
 
     /// Pin the generation before the database read, never after a stale read.

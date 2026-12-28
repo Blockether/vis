@@ -1640,12 +1640,10 @@ impl Store for NativeStore {
         title: String,
         project_epoch: u64,
     ) -> StoreFuture<'_, bool> {
+        let accepts = move |id: &str| crate::host::project_work::accepts(id, project_epoch);
         self.call(move |w| {
             crate::host::hand_over(|| {
-                if !crate::host::project_work::accepts(&id, project_epoch) {
-                    return Ok(false);
-                }
-                w.db.session_update_title(&id, Some(&title))
+                Ok(accepts(&id) && w.db.session_update_title(&id, Some(&title))?)
             })
         })
     }

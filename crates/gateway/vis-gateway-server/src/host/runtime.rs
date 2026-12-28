@@ -123,7 +123,7 @@ fn check_project_generation(facts: &SessionFacts) -> Result<(), ApiError> {
 
 async fn direct_block(
     facts: &SessionFacts,
-    work: impl std::future::Future<Output = Result<(String, bool), ApiError>>,
+    work: impl Future<Output = Result<(String, bool), ApiError>>,
 ) -> Result<(String, bool), ApiError> {
     let _active = project_work::DirectBlock::begin(facts).ok_or_else(project_changed)?;
     // The select owns the work, so it drops before the acknowledgement.
@@ -1265,20 +1265,24 @@ impl Drop for LazyWorker {
         } else {
             self.prior.get_mut().take()
         };
-        if let Some(entry) = entry {
-            // Do not put an old worker back into the idle pool after a fence.
-            let stale = project_work::hand_over(|| {
-                if project_work::current(&self.facts) {
-                    self.lease.park(entry);
-                    None
-                } else {
-                    Some(entry)
-                }
-            });
-            if stale.is_none() {
-                self.lease.arm();
-            }
+        let Some(entry) = entry else {
+            return;
+        };
+        let stale = project_work::hand_over(|| self.park(entry));
+        if stale.is_none() {
+            self.lease.arm();
         }
+    }
+}
+
+impl LazyWorker {
+    /// Put a worker back into the idle pool. After a fence it is stale and comes back.
+    fn park(&self, entry: retained::Entry) -> Option<retained::Entry> {
+        if !project_work::current(&self.facts) {
+            return Some(entry);
+        }
+        self.lease.park(entry);
+        None
     }
 }
 
@@ -2833,7 +2837,7 @@ pub(super) fn check_member_root(facts: &SessionFacts) -> io::Result<()> {
 /// Check the folder, and for a member also that the project of the session is still
 /// open. The facts of a session can be older than a change of its project.
 pub(super) async fn check_open_project(store: &dyn Store, facts: &SessionFacts) -> io::Result<()> {
-    if !crate::host::project_work::current(facts) {
+    if !project_work::current(facts) {
         return Err(io::Error::from(io::ErrorKind::PermissionDenied));
     }
     check_member_root(facts)?;
@@ -2849,7 +2853,7 @@ pub(super) async fn check_open_project(store: &dyn Store, facts: &SessionFacts) 
             live.root == facts.root
                 && live.session.owner_id == facts.session.owner_id
                 && live.session.project_id == facts.session.project_id
-                && crate::host::project_work::current(live)
+                && project_work::current(live)
         });
     let project = match live.and_then(|live| live.session.project_id) {
         Some(id) => store.project_get(id).await.map_err(failed)?,
@@ -2860,7 +2864,7 @@ pub(super) async fn check_open_project(store: &dyn Store, facts: &SessionFacts) 
             && Some(&project.owner_id) == facts.session.owner_id.as_ref()
             && project.root == facts.root
     });
-    if is_open && crate::host::project_work::current(facts) {
+    if is_open && project_work::current(facts) {
         return Ok(());
     }
     Err(io::Error::new(
