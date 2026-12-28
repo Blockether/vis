@@ -393,6 +393,17 @@
   @apply flex shrink-0 items-center icon-row;
 }
 
+/* A glass, a cross and an eraser leave 2, 5 and 1 of 24 units empty at their side. The last mark
+   of a search moves by the difference, so what the eye sees is as far from the right edge as the
+   glass is from the left one. */
+@utility search-ends-close {
+  margin-right: calc((var(--layout-icon) - var(--vis-icon-row)) / 2 + var(--vis-icon-row) * 2 / 24 - var(--vis-icon-action) * 5 / 24);
+}
+
+@utility search-ends-clear {
+  margin-right: calc((var(--layout-icon) - var(--vis-icon-row)) / 2 + var(--vis-icon-row) * 2 / 24 - var(--vis-icon-mark) / 24);
+}
+
 @utility project-list {
   --layout-project-row: var(--layout-row);
 

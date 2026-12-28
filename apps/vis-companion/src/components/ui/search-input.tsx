@@ -39,11 +39,12 @@ type SearchInputProps = Omit<ComponentPropsWithRef<'input'>, 'size' | 'value'> &
   breadcrumbs?: ReactNode;
   actions?: ReactNode;
   onCloseSearch?: () => void;
+  closeLabel?: string;
 };
 
 /** Keep the query, optional path and actions on one focus line. */
 export function SearchInput({
-  ref, value, onClear, clearLabel = 'Clear query', className, breadcrumbs, actions, onCloseSearch, children, ...props
+  ref, value, onClear, clearLabel = 'Clear query', className, breadcrumbs, actions, onCloseSearch, closeLabel = 'Close search', children, ...props
 }: SearchInputProps) {
   const field = useRef<HTMLInputElement>(null);
   useImperativeHandle(ref, () => field.current!, []);
@@ -67,7 +68,7 @@ export function SearchInput({
         {...props}
       />
       {(value || onCloseSearch || actions) && (
-        <div className="search-actions">
+        <div className={cn('search-actions', onCloseSearch ? 'search-ends-close' : !actions && 'search-ends-clear')}>
           {value && (
             <Button variant="ghost" size="icon" className="[&_svg]:size-(--vis-icon-mark)" aria-label={clearLabel} title={clearLabel} onClick={() => {
               onClear();
@@ -79,7 +80,7 @@ export function SearchInput({
           {actions}
           {onCloseSearch && (
             // Closing on pointerup would send the tap's click to Search underneath.
-            <Button nativeClick variant="ghost" size="icon" aria-label="Close search" title="Close search" onClick={onCloseSearch}>
+            <Button nativeClick variant="ghost" size="icon" aria-label={closeLabel} title={closeLabel} onClick={onCloseSearch}>
               <CloseIcon />
             </Button>
           )}

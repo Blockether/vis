@@ -6,14 +6,14 @@ import type { ProviderAccount, RouterProvider, ModelPref } from '../lib/wire.gen
 import { Alert } from '@/components/ui/alert';
 import { DialogContent, Dialog } from '@/components/ui/dialog';
 import { Popover, PopoverContent } from '@/components/ui/popover';
-import { Button, ButtonBase } from '@/components/ui/button';
+import { ButtonBase } from '@/components/ui/button';
 import { CollapsibleContent } from '@/components/ui/collapsible';
 import { SearchInput } from '@/components/ui/search-input';
 import { Item } from '@/components/ui/item';
 import { LevelSlider } from '@/components/ui/level-slider';
 import { Text } from '@/components/ui/text';
 import { cn } from '@/lib/utils';
-import { CheckIcon, CloseIcon, FastIcon, ModalityIcon, PlusIcon, ReasoningIcon, VerbosityIcon } from '../components/icons';
+import { CheckIcon, FastIcon, ModalityIcon, PlusIcon, ReasoningIcon, VerbosityIcon } from '../components/icons';
 import type { ChoiceControl } from '../components/ComposerResponseControls';
 import { Marked } from '../components/SearchResultRows';
 import { ProviderMark } from '../components/ProviderMark';
@@ -281,12 +281,9 @@ function AnchoredPicker({ picker, options }: { picker: PickerView; options: Prop
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           onKeyDown={onSearchKey}
-          actions={(
-            // A pick keeps the panel open, so it needs a way out that a finger can see.
-            <Button nativeClick variant="ghost" size="icon" aria-label="Close model picker" title="Close" onClick={onClose}>
-              <CloseIcon />
-            </Button>
-          )}
+          // A pick keeps the panel open, so it needs a way out that a finger can see.
+          onCloseSearch={onClose}
+          closeLabel="Close model picker"
         />
         <div className="picker-body">
           <nav aria-label="Providers" className="picker-column">
