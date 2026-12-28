@@ -62,6 +62,7 @@ import { MachineSettings, type MachineSection } from './settings/MachineSettings
 import { searchMachine } from './settings/machine-settings-model';
 import { machineLabel } from '../lib/fleet';
 import { SettingsBandsOpen } from './settings/settings-layout-context';
+import { SettingsPanel } from './settings/SettingsLayout';
 import { SettingsPage } from './settings/settings-page';
 
 type Page = 'app:general' | 'app:diagnostics' | MachineSection;
@@ -448,7 +449,7 @@ function useSettingsDialog({
         key={id}
         variant="plain"
         nativeClick
-        aria-current={page === id && !needle && (!machine || machine === selected) ? 'page' : undefined}
+        aria-current={!isAdding && page === id && !needle && (!machine || machine === selected) ? 'page' : undefined}
         onClick={() => {
           clearSearchText();
           if (machine) setSelectedId(machineId(machine));
@@ -485,8 +486,8 @@ type SettingsDialogModel = ReturnType<typeof useSettingsDialog>;
 
 function SettingsNavigation({ model, showPage }: { model: SettingsDialogModel; showPage: boolean }) {
   const {
-    gateways, connectInNav, onAddMachine, local, isAdding,
-    setIsAdding, addRef, search, setSearch, searchInput, needle, clearSearch, clearSearchText,
+    gateways, connectInNav, local, isAdding,
+    setIsAdding, search, setSearch, searchInput, needle, clearSearch, clearSearchText,
     expandedId, setExpandedId, expandedGroups, failedUrl, health, retry, navItem,
   } = model;
   const [removing, setRemoving] = useState<string>();
@@ -541,7 +542,7 @@ function SettingsNavigation({ model, showPage }: { model: SettingsDialogModel; s
           {state !== 'offline' && (
             <Button variant="plain" nativeClick aria-label={label} title={problem ?? label}
               aria-expanded={unavailable ? undefined : open}
-              aria-current={unavailable && model.unavailable && model.selected === conn ? 'page' : undefined}
+              aria-current={!isAdding && unavailable && model.unavailable && model.selected === conn ? 'page' : undefined}
               onClick={() => unavailable ? model.openMachine(conn) : setExpandedId(open ? undefined : id)}
               className="flex project-row-height min-w-0 flex-1 items-center gap-(--layout-gap) text-left type-navigation-detail emphasis-label text-dialog-hint hover:text-foreground focus-visible:underline focus-visible:outline-none aria-expanded:text-foreground aria-[current=page]:text-foreground">
               {unavailable ? <CircleAlertIcon className="size-(--vis-icon-row) shrink-0 text-err" />
@@ -617,17 +618,6 @@ function SettingsNavigation({ model, showPage }: { model: SettingsDialogModel; s
         renderNavigation={machineNav}
         health={health}
       />
-      {isAdding && (
-        <div ref={addRef} className="settings-expanded px-(--layout-gutter) pb-(--layout-sm)">
-          <AddMachine
-            onInvite={model.onInvite}
-            onAdd={async (conn, makeActive) => {
-              await onAddMachine(conn, makeActive);
-              setIsAdding(false);
-            }}
-          />
-        </div>
-      )}
     </>
   );
   return (
@@ -795,6 +785,20 @@ function SettingsContent({ model, actions, title, machineAvailable, showIdentity
         {appDiagnostics}
       </div>
     </SettingsBandsOpen.Provider>
+  ) : model.isAdding ? (
+    <SettingsPage.Provider value={pageHeader}>
+      <SettingsPanel title="Connect a machine">
+        <div ref={model.addRef} className="px-(--layout-gutter) py-(--layout-md)">
+          <AddMachine
+            onInvite={model.onInvite}
+            onAdd={async (conn, makeActive) => {
+              await model.onAddMachine(conn, makeActive);
+              model.setIsAdding(false);
+            }}
+          />
+        </div>
+      </SettingsPanel>
+    </SettingsPage.Provider>
   ) : (
     <SettingsBandsOpen.Provider key={page} value>
       <SettingsPage.Provider value={pageHeader}>
@@ -817,13 +821,16 @@ function SettingsBreadcrumb({ model, title, showPage }: { model: SettingsDialogM
   return (
     <span className="flex min-w-0 items-center gap-(--layout-gap)">
       {showPage && !needle && (
-        <Button size="icon" variant="ghost" className="sm:hidden" aria-label="All settings" onClick={() => setIsPageShown(false)}>
+        <Button size="icon" variant="ghost" className="sm:hidden" aria-label="All settings" onClick={() => {
+          model.setIsAdding(false);
+          setIsPageShown(false);
+        }}>
           <ChevronIcon back className="mx-(--layout-pixel) size-(--vis-icon-action)" />
         </Button>
       )}
       <Text as="p" variant="label" className="flex min-w-0 overflow-hidden whitespace-pre rhythm-row">
         <span className="shrink-0 text-dialog-hint">{'Settings / '}</span>
-        {!needle && selected && !model.unavailable && !page.startsWith('app:') && (
+        {!needle && !model.isAdding && selected && !model.unavailable && !page.startsWith('app:') && (
           <>
             <span className="truncate text-dialog-hint">{machineLabel(selected)}</span>
             <span className="shrink-0 text-dialog-hint">{' / '}</span>
@@ -843,9 +850,9 @@ export function SettingsDialog(props: SettingsDialogProps) {
   } = model;
   const machineAvailable = !selected || page.startsWith('app:') || health[selected.url]?.state === 'online' || health[selected.url]?.state === 'auth';
   const showIdentity = page === 'general' && hasIdentity;
-  const showPage = isPageShown && (machineAvailable || showIdentity);
+  const showPage = model.isAdding || (isPageShown && (machineAvailable || showIdentity));
   const [actions, setActions] = useState<HTMLDivElement | null>(null);
-  const title = model.unavailable && selected ? machineLabel(selected) : sectionTitle(page);
+  const title = model.isAdding ? 'Add machine' : model.unavailable && selected ? machineLabel(selected) : sectionTitle(page);
 
   return (
     // The app's ONE dialog component, as a screen over the whole window: sections on

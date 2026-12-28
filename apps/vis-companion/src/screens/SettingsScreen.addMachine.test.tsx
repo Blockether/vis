@@ -2,7 +2,7 @@
 // Regression, user report (a screenshot over the settings dialog): the machines
 // band's ＋ opened `Add machine` as its own modal ON TOP of Settings — a dialog
 // inside a dialog, with two close marks, two Escape targets and the fleet greyed
-// out behind the form that joins it. Pairing is a band in the machines column.
+// out behind the form that joins it. Pairing uses the settings content pane.
 import { cleanup, screen } from '@testing-library/react';
 import { renderOpenBands } from '../test-settings';
 import userEvent from '@testing-library/user-event';
@@ -93,13 +93,24 @@ describe('adding a machine from the settings dialog', () => {
     expect(await screen.findByText(/Connected to/)).toBeVisible();
   });
 
+  it('returns to the previous settings page when adding is cancelled', async () => {
+    open();
+    await userEvent.click(screen.getByRole('button', { name: 'Diagnostics' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Add machine' }));
+    expect(screen.getByRole('main', { name: 'Add machine' })).toContainElement(field());
+    expect(screen.getByRole('button', { name: 'Diagnostics' })).not.toHaveAttribute('aria-current');
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel adding a machine' }));
+    expect(screen.getByRole('main', { name: 'Diagnostics' })).toBeVisible();
+  });
+
   it('gives Escape to the form first and to Settings after it', async () => {
     const onClose = vi.fn();
     open(onClose);
     await userEvent.click(screen.getByRole('button', { name: 'Add machine' }));
 
     expect(field()).toBeVisible();
-    expect(screen.getByRole('navigation')).toContainElement(field());
+    expect(screen.getByRole('navigation')).not.toContainElement(field());
+    expect(screen.getByRole('main', { name: 'Add machine' })).toContainElement(field());
     expect(screen.queryByRole('main', { name: 'Machines' })).toBeNull();
     await userEvent.keyboard('{Escape}');
     expect(field()).toBeNull();
