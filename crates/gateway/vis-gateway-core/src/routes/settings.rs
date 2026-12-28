@@ -16,6 +16,7 @@ use vis_contract::{
     config::Sandbox,
     nullable::Nullable,
     open::or_default,
+    projects::Project,
     settings::{
         ProjectExtensions, Setting, SettingAction, SettingLevel, SettingOverride, SettingPreview,
         SettingScope, SettingSource, SettingType, Settings, SettingsExtension,
@@ -135,6 +136,22 @@ pub(super) fn target<'a>(
     resolve_target(g, scope, id, None)
 }
 
+/// The project in the folder that the client names.
+async fn project_in(
+    g: &Gateway,
+    request: Option<&Request>,
+    folder: &str,
+) -> Result<Option<Project>, ApiError> {
+    if request.is_some_and(Request::is_remote_host) && valid_uuid(folder) {
+        return Err(failure(404, "Settings target not found", None));
+    }
+    if let Some(request) = request {
+        request.check_host_folder(Some(folder)).await?;
+    }
+    let root = g.services().sessions.canonical_root(folder.into()).await?;
+    Ok(g.services().store.project_by_root(None, root).await?)
+}
+
 fn resolve_target<'a>(
     g: &'a Gateway,
     scope: SettingScope,
@@ -168,21 +185,15 @@ fn resolve_target<'a>(
         let store = &g.services().store;
         let mut project;
         if scope == SettingScope::Project {
-            project = if valid_uuid(id) {
+            let known = if valid_uuid(id) {
                 store.project_get(id.to_ascii_lowercase()).await?
             } else {
                 None
             };
-            if project.is_none() {
-                if let Some(request) = request {
-                    if request.is_remote_host() && valid_uuid(id) {
-                        return Err(absent());
-                    }
-                    request.check_host_folder(Some(id)).await?;
-                }
-                let root = g.services().sessions.canonical_root(id.into()).await?;
-                project = store.project_by_root(None, root).await?;
-            }
+            project = match known {
+                Some(project) => Some(project),
+                None => project_in(g, request, id).await?,
+            };
             project = project.filter(|project| project.owner_id == "local");
             let found = project.as_ref().ok_or_else(absent)?;
             result.id = Some(found.id.clone());

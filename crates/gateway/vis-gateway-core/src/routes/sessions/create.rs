@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 use vis_contract::{
     nullable::Nullable,
     open::or_default,
+    projects::Project,
     sessions::{ModelPref, SessionCreated},
 };
 
@@ -169,43 +170,43 @@ impl CreateRequest {
         Ok(self)
     }
 
-    /// Resolve a known project without treating its stored folder as a new host input.
-    async fn place(&mut self, g: &Gateway, req: &Request) -> Result<Option<String>, ApiError> {
+    /// The project that the request names, by its id or by its stored folder.
+    async fn known_project(&self, g: &Gateway, req: &Request) -> Result<Option<Project>, ApiError> {
         let store = &g.services().store;
         let owner = self.owner.as_deref().unwrap_or("local");
-        let mut project_id = self.project_id.clone();
-        if req.is_remote_host()
-            && project_id.is_none()
-            && let Some(root) = &self.root
-        {
+        let id = match (&self.project_id, &self.root) {
+            (Some(id), _) => Some(id.clone()),
             // Older clients send the project's path instead of its id. This lookup
             // compares stored text and does not resolve any filesystem aliases.
-            project_id = store
-                .project_id_by_root(Some(owner.into()), root.clone())
-                .await?;
+            (None, Some(root)) if req.is_remote_host() => {
+                store
+                    .project_id_by_root(Some(owner.into()), root.clone())
+                    .await?
+            }
+            _ => None,
+        };
+        let Some(id) = id else { return Ok(None) };
+        let project = store.project_get(id.clone()).await?;
+        let project = project.filter(|project| project.owner_id == owner);
+        if project.is_none() && self.project_id.is_some() {
+            return Err(not_found("project", &id));
         }
+        Ok(project)
+    }
+
+    /// Resolve a known project without treating its stored folder as a new host input.
+    async fn place(&mut self, g: &Gateway, req: &Request) -> Result<Option<String>, ApiError> {
         let mut stored_root = None;
-        if let Some(id) = project_id {
-            let project = store
-                .project_get(id.clone())
-                .await?
-                .filter(|project| project.owner_id == owner);
-            let project = match project {
-                Some(project) => Some(project),
-                None if self.project_id.is_none() => None,
-                None => return Err(not_found("project", &id)),
-            };
-            if let Some(project) = project {
-                if self.root.is_none() && project.root.is_none() {
-                    return Err(create_error("A session in a project needs a folder."));
-                }
-                if req.is_remote_host()
-                    && self.owner.is_none()
-                    && (self.root.is_none() || self.root == project.root)
-                {
-                    stored_root = project.root;
-                    self.project_id = Some(id);
-                }
+        if let Some(project) = self.known_project(g, req).await? {
+            if self.root.is_none() && project.root.is_none() {
+                return Err(create_error("A session in a project needs a folder."));
+            }
+            if req.is_remote_host()
+                && self.owner.is_none()
+                && (self.root.is_none() || self.root == project.root)
+            {
+                stored_root = project.root;
+                self.project_id.get_or_insert(project.id);
             }
         }
         if stored_root.is_none() && (self.root.is_some() || self.project_id.is_none()) {

@@ -878,6 +878,27 @@ fn shelf_counts(
     order.into_iter().map(counts).collect()
 }
 
+/// The id of the project in a folder. It is empty when no project has that folder.
+async fn project_at(
+    g: &Gateway,
+    req: &Request,
+    owner: Option<String>,
+    root: &str,
+) -> Result<String, ApiError> {
+    // A member asks nothing about the disk of the gateway.
+    let root = if owner.is_some() {
+        root.to_owned()
+    } else {
+        req.check_host_folder(Some(root.trim())).await?;
+        g.services()
+            .sessions
+            .canonical_root(root.to_owned())
+            .await?
+    };
+    let id = g.services().store.project_id_by_root(owner, root).await?;
+    Ok(id.unwrap_or_default())
+}
+
 fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let archive = archived(req)?;
@@ -921,30 +942,12 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
         let beside = req.query_str("spaces");
         let aside = beside.as_deref() == Some("aside");
         let project_cut = root.is_some() || project.is_some();
-        let pid = if let Some(p) = &project {
-            Some(p.clone())
-        } else if let Some(raw) = &root {
-            if raw.is_empty() {
-                None
-            } else {
-                // A member asks nothing about the disk of the gateway.
-                let root = match &owner {
-                    Some(_) => raw.clone(),
-                    None => {
-                        req.check_host_folder(Some(raw.trim())).await?;
-                        g.services().sessions.canonical_root(raw.clone()).await?
-                    }
-                };
-                Some(
-                    g.services()
-                        .store
-                        .project_id_by_root(owner.clone(), root)
-                        .await?
-                        .unwrap_or_default(),
-                )
+        let pid = match (&project, &root) {
+            (Some(id), _) => Some(id.clone()),
+            (None, Some(root)) if !root.is_empty() => {
+                Some(project_at(g, req, owner.clone(), root).await?)
             }
-        } else {
-            None
+            _ => None,
         };
         let space_limit = req.query_str("space_limit").and_then(|s| s.parse().ok());
         let space_offset = req.query_str("space_offset").and_then(|s| s.parse().ok());
