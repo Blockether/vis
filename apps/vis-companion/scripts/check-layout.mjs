@@ -265,7 +265,7 @@ async function checkPalettes(page) {
   for (const [label, palette, light] of [
     ['Tokyo', 'tokyonight-moon', 'tokyonight-day'],
     ['Solarized', 'solarized-dark', 'solarized-light'],
-    ['Paper', 'paper-dark', 'paper'],
+    ['E-Ink', 'paper-dark', 'paper'],
     ['High Contrast', 'high-contrast-dark', 'high-contrast-light'],
   ]) {
     await picker.click();
@@ -286,7 +286,7 @@ async function checkPalettes(page) {
       });
       for (const rgb of shades) assert.ok(Math.max(...rgb) - Math.min(...rgb) <= 4 && rgb[0] >= rgb[2], 'Tokyo light ' + rgb);
     }
-    if (label === 'Paper' || label === 'High Contrast') {
+    if (label === 'E-Ink' || label === 'High Contrast') {
       const shade = await page.locator('[data-transcript-preview] [data-search-side=request]').first().evaluate((el) => {
         const ctx = document.createElement('canvas').getContext('2d');
         ctx.fillStyle = getComputedStyle(el).backgroundColor;

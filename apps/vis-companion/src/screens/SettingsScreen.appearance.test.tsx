@@ -8,7 +8,7 @@ import { SettingsDialog } from './SettingsScreen';
 import { appearanceMatches } from '../lib/appearance';
 import { paintStoredTheme } from '../lib/theme';
 
-const choices = ['Modern', 'Blockether', 'Tokyo', 'Solarized', 'Paper', 'High Contrast'];
+const choices = ['Modern', 'Blockether', 'Tokyo', 'Solarized', 'E-Ink', 'High Contrast'];
 
 afterEach(() => {
   cleanup();
@@ -45,7 +45,7 @@ it('restores Modern from the single theme picker', async () => {
   expect(root.dataset.style).toBe('modern');
   expect(root.dataset.accent).toBeUndefined();
   await user.click(screen.getByRole('combobox', { name: 'Theme' }));
-  await user.click(await screen.findByRole('option', { name: 'Paper' }));
+  await user.click(await screen.findByRole('option', { name: 'E-Ink' }));
   await waitFor(() => expect(root.dataset.theme).toBe('paper'));
   expect(root.dataset.style).toBe('classic');
   await user.click(screen.getByRole('radio', { name: 'Dark' }));
@@ -81,7 +81,7 @@ it('uses only Day and Moon for Tokyo in all three modes', async () => {
   await mode('Light');
   expect(paintStoredTheme().id).toBe('solarized-light');
   for (const [label, light, dark] of [
-    ['Paper', 'paper', 'paper-dark'],
+    ['E-Ink', 'paper', 'paper-dark'],
     ['High Contrast', 'high-contrast-light', 'high-contrast-dark'],
   ]) {
     await choose(label);
@@ -91,7 +91,7 @@ it('uses only Day and Moon for Tokyo in all three modes', async () => {
     expect(paintStoredTheme().id).toBe(dark);
     await mode('Light');
   }
-  for (const label of ['tokyo day', 'tokyo moon', 'solarized', 'high contrast', 'paper']) {
+  for (const label of ['tokyo day', 'tokyo moon', 'solarized', 'high contrast', 'e-ink', 'eink', 'paper']) {
     expect(appearanceMatches(label, false), label).toBe(true);
   }
 });

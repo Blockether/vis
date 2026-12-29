@@ -16,7 +16,7 @@ export const BRAND_THEMES: readonly ThemeChoice[] = [
   DEFAULT_THEME,
   { id: 'blockether-dark', label: 'Blockether Dark', mode: 'dark', chrome: '#0f1117' },
   { id: 'high-contrast-dark', label: 'High Contrast Dark', mode: 'dark', chrome: '#000000' },
-  { id: 'paper', label: 'Paper', mode: 'light', chrome: '#ffffff' },
+  { id: 'paper', label: 'E-Ink', mode: 'light', chrome: '#ffffff' },
   { id: 'solarized-dark', label: 'Solarized Dark', mode: 'dark', chrome: '#002b36' },
   { id: 'solarized-light', label: 'Solarized Light', mode: 'light', chrome: '#fdf6e3' },
   { id: 'tokyonight-day', label: 'Tokyo Day', mode: 'light', chrome: '#faf9f7' },
@@ -29,7 +29,7 @@ export const BRAND_THEMES: readonly ThemeChoice[] = [
 
 export const THEMES: readonly ThemeChoice[] = [
   ...BRAND_THEMES,
-  { id: 'paper-dark', label: 'Paper Dark', mode: 'dark', chrome: '#202020' },
+  { id: 'paper-dark', label: 'E-Ink Dark', mode: 'dark', chrome: '#202020' },
   { id: 'high-contrast-light', label: 'High Contrast Light', mode: 'light', chrome: '#ffffff' },
   { id: 'modern-light', label: 'Modern Light', mode: 'light', chrome: '#ffffff' },
   { id: 'modern-dark', label: 'Modern Dark', mode: 'dark', chrome: '#212121' },
