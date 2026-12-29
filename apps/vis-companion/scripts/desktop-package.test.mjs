@@ -37,7 +37,7 @@ vi.mock('node:fs', async (importOriginal) => {
     writeFileSync: vi.fn(),
     readFileSync: vi.fn((...args) => {
       if (String(args[0]).endsWith('lib.rs')) {
-        return 'mod util;\nfn run() { builder.invoke_handler(tauri::generate_handler![download_file,]); }\nfn setup() {\n            let window = set_window(app.app_handle(), &pake_config, &tauri_config)?;\n}\n';
+        return 'mod util;\nfn run() { builder.plugin(tauri_plugin_notification::init()).invoke_handler(tauri::generate_handler![download_file,]); }\nfn setup() {\n            let window = set_window(app.app_handle(), &pake_config, &tauri_config)?;\n}\n';
       }
       if (String(args[0]).endsWith('style.js')) {
         return `  if (immersive) {\n    topPaddingStyleElement.textContent = isMac\n      ? topPaddingCSS\n      : \`#pake-top-dom {}\`;\n  }\n`;
@@ -240,6 +240,12 @@ describe('desktop package', () => {
       expect(file('proxy_browser.rs').match(/\.devtools\(false\)/g)).toHaveLength(1);
       expect(file('browser_panel.rs')).toContain('.devtools(true)');
       expect(file('browser_panel.rs')).toContain('view.open_devtools()');
+      // The global notification script calls a permission command that child webviews cannot use.
+      expect(lib).toMatch(/\.plugin\(tauri_plugin_notification::init\(\)\).*\.plugin\(notifications::native\(\)\)/s);
+      expect(file('notifications.rs')).toContain('impl Plugin<Wry>');
+      expect(file('window.rs')).toContain('.initialization_script(crate::notifications::shell_script(label))');
+      expect(file('browser_panel.rs')).not.toContain('notifications::shell_script');
+      expect(file('proxy_browser.rs')).not.toContain('notifications::shell_script');
       const capability = JSON.parse(file('default.json'));
       expect(capability.webviews).toEqual(['pake']);
       expect(capability.windows).toBeUndefined();

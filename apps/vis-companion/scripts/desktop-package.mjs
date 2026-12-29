@@ -263,6 +263,8 @@ export function prepareDesktopHost({ npmCli, toolsDir, env, windowsSigning = fal
   const commands = HOST_MODULES.flatMap(([, names]) => names);
   lib = lib
     .replace('\nmod web_content;', '')
+    .replace('\nmod notifications;', '')
+    .replace('.plugin(notifications::native())\n        ', '')
     .replace(new RegExp(`\\n *${escapeRegExp(WEB_CONTENT_RELOAD)}`), '')
     .replace(
       new RegExp(`(${escapeRegExp(handler)})(?:\\n {12}(?:${commands.join('|')}),)+`),
@@ -281,7 +283,9 @@ export function prepareDesktopHost({ npmCli, toolsDir, env, windowsSigning = fal
   if (!lib.includes('.invoke_handler(browser_panel::protect(')) {
     throw new Error('Pake native command registration changed');
   }
-  lib = lib.replace(module, `${module}\nmod web_content;`);
+  // Tauri keeps the last plugin registered under each name before initialization.
+  lib = lib.replace(module, `${module}\nmod web_content;\nmod notifications;`)
+    .replace('.invoke_handler(browser_panel::protect(', '.plugin(notifications::native())\n        .invoke_handler(browser_panel::protect(');
   lib = lib.replace(WINDOW_SETUP, `${WINDOW_SETUP}\n            ${WEB_CONTENT_RELOAD}`);
   writeFileSync(libPath, lib);
   const windowPath = join(sourceDir, 'app', 'window.rs');
@@ -291,7 +295,9 @@ export function prepareDesktopHost({ npmCli, toolsDir, env, windowsSigning = fal
   windowSource = windowSource
     .replace(new RegExp(`\\n *if window_config\\.hide_title_bar \\{\\n[^}]*\\.traffic_light_position\\([^}]*\\}`), '')
     .replace(TITLE_BAR_STYLE, `${TITLE_BAR_STYLE}\n        ${TRAFFIC_LIGHTS}`);
-  writeFileSync(windowPath, disableWindowDevtools(windowSource));
+  const notifications = '.initialization_script(crate::notifications::shell_script(label))';
+  windowSource = disableWindowDevtools(windowSource.replace(`\n        ${notifications}`, ''));
+  writeFileSync(windowPath, windowSource.replace('.devtools(false)', `.devtools(false)\n        ${notifications}`));
   const stylePath = join(sourceDir, 'inject', 'style.js');
   const style = readFileSync(stylePath, 'utf8');
   if (style.includes(SITE_PADDING)) {
@@ -347,7 +353,7 @@ export function prepareDesktopHost({ npmCli, toolsDir, env, windowsSigning = fal
   ];
   if (!capability.permissions.includes(ZOOM_PERMISSION)) capability.permissions.push(ZOOM_PERMISSION);
   writeFileSync(capabilityPath, `${JSON.stringify(capability, null, 2)}\n`);
-  for (const name of [...HOST_MODULES.map(([host]) => `${host}.rs`), 'browser_selection.js', 'browser_capture.rs', 'web_content.rs']) {
+  for (const name of [...HOST_MODULES.map(([host]) => `${host}.rs`), 'browser_selection.js', 'browser_capture.rs', 'web_content.rs', 'notifications.rs']) {
     const source = readFileSync(new URL(`../native/desktop/${name}`, import.meta.url), 'utf8');
     writeFileSync(join(sourceDir, name), name === 'proxy_browser.rs' ? disableWindowDevtools(source) : source);
   }
