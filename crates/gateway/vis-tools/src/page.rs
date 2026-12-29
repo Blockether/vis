@@ -45,6 +45,12 @@ pub(crate) enum Window {
     Page(Box<Page>),
 }
 
+impl Window {
+    pub(crate) const fn text(text: String) -> Self {
+        Self::Value(Value::String(text))
+    }
+}
+
 pub(crate) struct Page {
     pub text: String,
     pub cursor: Option<PageReplyNextOffset>,

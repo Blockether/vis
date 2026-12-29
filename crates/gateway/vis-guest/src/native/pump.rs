@@ -19,6 +19,7 @@ use crate::native::{
 use crate::{
     CallId, FrameId, HostArguments, HostResult, Namespace,
     codec::{Decoder, Framing, encode},
+    native::session_peer::wire::fits,
     runtime::{
         BindOrigin, Bound, CALL_OWNED_BUS, Call, CallKind, Capabilities, DISCOVER, DISCOVER_BYTES,
         Descriptor, FRAME_BYTES, Fault, GATEWAY_STREAM, MAX_PENDING_HOST_CALLS, Operation,
@@ -1107,24 +1108,22 @@ impl State {
         match &pending.effect {
             Effect::Hello => {
                 let value = answer.as_ref().map_err(|_| protocol())?;
-                let cap: Capabilities =
-                    serde_json::from_value(value.clone()).map_err(|_| protocol())?;
+                let cap = Capabilities::deserialize(value).map_err(|_| protocol())?;
                 if cap.protocol_version != PROTOCOL_VERSION || cap.capabilities.len() > 256 {
                     return Err(protocol());
                 }
                 self.capabilities = Some(cap);
             }
             Effect::Discover
-                if answer.as_ref().is_ok_and(|value| {
-                    serde_json::to_vec(value).map_or(true, |encoded| encoded.len() > DISCOVER_BYTES)
-                }) =>
+                if answer
+                    .as_ref()
+                    .is_ok_and(|value| !fits(value, DISCOVER_BYTES, usize::MAX)) =>
             {
                 return Err(protocol());
             }
             Effect::ExtensionBind if answer.is_ok() => {
-                let binding: Bound =
-                    serde_json::from_value(answer.as_ref().map_err(|_| protocol())?.clone())
-                        .map_err(|_| protocol())?;
+                let bound = answer.as_ref().map_err(|_| protocol())?;
+                let binding = Bound::deserialize(bound).map_err(|_| protocol())?;
                 if binding.bound.len() > 4096
                     || binding.bound.iter().any(|target| !valid_text(target, 256))
                 {

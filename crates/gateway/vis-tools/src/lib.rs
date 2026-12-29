@@ -447,7 +447,7 @@ impl<'a> Tools<'a> {
                 self.guides(),
             )
             .map(Window::Value),
-            "doc" => Ok(Window::Value(discovery::doc(
+            "doc" => Ok(Window::text(discovery::doc(
                 replay.arg(0),
                 replay.arg(1).as_str().unwrap_or_default(),
                 replay.arg(2),
@@ -528,7 +528,7 @@ impl<'a> Tools<'a> {
                     next = page.next.clone();
                     result.push(self.pages.seal(self.random, caller, *page)?);
                 }
-                Ok(json!(result))
+                Ok(Value::Array(result))
             }
         }
     }

@@ -350,7 +350,7 @@ pub(crate) fn ls(
     let options: Options = foreign::view(&opts);
     options.walk()?;
     let paths = if args.arg(0).is_null() {
-        json!(".")
+        ".".into()
     } else {
         args.arg(0).clone()
     };
@@ -447,7 +447,7 @@ pub(crate) fn ls(
         for (request, listing) in requests.iter().zip(listings) {
             flat_paths(&request.0, &listing.entries, &mut out);
         }
-        return Ok(Window::Value(json!(out)));
+        return Ok(Window::Value(out.into()));
     }
     let is_window = options.max_pages.is_some();
     let window_limit = if is_window {
@@ -488,14 +488,14 @@ pub(crate) fn ls(
             };
             text.push_str(&format!("\n… stopped after {n} pages — more entries remain. {start}increase max_pages or remove the limit."));
         }
-        return Ok(Window::Value(json!(text)));
+        return Ok(Window::text(text));
     }
     let next = if active.is_empty() {
         None
     } else if batch {
         let (specs, offsets): (Vec<_>, Vec<_>) = active.into_iter().unzip();
         opts.insert("offset".into(), json!(offsets));
-        Some(Replay::new("ls", vec![json!(specs)], opts))
+        Some(Replay::new("ls", vec![Value::Array(specs)], opts))
     } else {
         opts.insert("offset".into(), json!(cursor));
         Some(Replay::new("ls", vec![paths], opts))

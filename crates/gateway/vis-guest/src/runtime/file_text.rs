@@ -1,5 +1,6 @@
 //! Text operations shared by the file services.
 
+use serde::Deserialize;
 use serde_json::Value;
 use vis_contract::runtime::FileErrorKind;
 
@@ -89,11 +90,7 @@ pub fn edit_text(before: &str, changes: &[Value]) -> Result<EditedText, FileFaul
     let mut spans = Vec::new();
     for (i, change) in changes.iter().enumerate() {
         let index = i.saturating_add(1);
-        let pair = change.as_array().and_then(|row| match row.as_slice() {
-            [old, new] => Some((old.as_str()?, new.as_str()?)),
-            _ => None,
-        });
-        let (old, new) = pair.ok_or_else(|| {
+        let (old, new) = <(&str, &str)>::deserialize(change).map_err(|_| {
             FileFault::new(
                 FileErrorKind::TypeError,
                 format!("edit: change #{index} must be an (old, new) pair of strings"),

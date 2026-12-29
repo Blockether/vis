@@ -1146,7 +1146,7 @@ fn list_shells(
             break;
         }
     }
-    serde_json::to_value(rows).map_err(|error| Error::tool(error.to_string()))
+    Ok(json!(rows))
 }
 
 /// One row of the list of shells.

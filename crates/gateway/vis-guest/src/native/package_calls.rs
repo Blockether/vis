@@ -4,12 +4,19 @@ use crate::runtime::{
     Object,
     services::{FILES, SESSION_GREP},
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 pub use crate::runtime::services::{SESSION_ASK_FORM, file_bindings};
 
-/// A page that a block draws, for the door that attaches files.
+/// A page that a block draws.
+#[derive(Deserialize)]
+struct Drawing {
+    html: String,
+    name: Option<String>,
+}
+
+/// The same page, for the door that attaches files.
 #[derive(Serialize)]
 struct DrawnPage {
     base64: String,
@@ -73,11 +80,8 @@ pub fn arguments(
             Some(payload),
         ),
         "__vis_attach_page__" if service == "session.visualize" => {
-            let html = payload.get("html")?.as_str()?;
-            let name = match payload.get("name") {
-                None | Some(Value::Null) => "preview",
-                Some(value) => value.as_str()?,
-            };
+            let Drawing { html, name } = serde_json::from_value(Value::Object(payload)).ok()?;
+            let name = name.unwrap_or_else(|| "preview".into());
             if html.trim().is_empty()
                 || name.is_empty()
                 || name.len() > 80

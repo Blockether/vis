@@ -202,11 +202,10 @@ pub(crate) fn show(
         search.accessed(&permit.path);
     }
     if is_window {
-        return Ok(Window::Value(json!(if let Some(footer) = footer {
-            format!("{text}\n{footer}")
-        } else {
-            text
-        })));
+        return Ok(Window::text(match footer {
+            Some(footer) => format!("{text}\n{footer}"),
+            None => text,
+        }));
     }
     Ok(Window::Page(Box::new(crate::Page {
         text,
@@ -214,7 +213,7 @@ pub(crate) fn show(
         next: cursor.map(|next| request(json!(next), Value::Null)),
         all: request(start_raw, end_raw),
         data: footer
-            .map(|footer| ("footer".to_owned(), json!(footer)))
+            .map(|footer| ("footer".to_owned(), footer.into()))
             .into_iter()
             .collect(),
     })))

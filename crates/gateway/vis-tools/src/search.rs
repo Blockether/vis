@@ -771,11 +771,11 @@ pub(crate) fn grep(
             next = following.filter(|following| *following > at);
             pages += 1;
         }
-        return Ok(Window::Value(json!(text)));
+        return Ok(Window::text(text));
     }
     let following = next.map(|cursor| {
         spec.insert("offset".into(), json!(cursor));
-        Replay::new("grep", vec![json!(spec)], Map::new())
+        Replay::new("grep", vec![Value::Object(spec)], Map::new())
     });
     Ok(Window::Page(Box::new(Page {
         text,

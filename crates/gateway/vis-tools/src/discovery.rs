@@ -288,11 +288,11 @@ fn index(entries: &[Entry]) -> String {
     out
 }
 
-pub(crate) fn doc(facts: &Value, target: &str, live: &Value, guides: Vec<Guide>) -> Value {
+pub(crate) fn doc(facts: &Value, target: &str, live: &Value, guides: Vec<Guide>) -> String {
     let entries = corpus(facts, guides);
     let target = target.trim();
     if target.is_empty() {
-        return json!(index(&entries));
+        return index(&entries);
     }
     let lower = target.to_lowercase();
     let found = entries
@@ -304,27 +304,24 @@ pub(crate) fn doc(facts: &Value, target: &str, live: &Value, guides: Vec<Guide>)
                 .find(|entry| entry.name.to_lowercase() == lower)
         });
     if let Some(entry) = found.filter(|entry| entry.guide.is_some()) {
-        return json!(entry.text);
+        return entry.text.clone();
     }
     if let Some(entry) = found.filter(|entry| !entry.text.is_empty()) {
         let head = entry.call.clone().unwrap_or_else(|| entry.name.clone());
-        return json!(format!("{head}\n\n{}", entry.text));
+        return format!("{head}\n\n{}", entry.text);
     }
     let Live { doc, signature } = foreign::view(live);
     if !doc.is_empty() {
-        return json!(format!("{target}{signature}\n\n{doc}"));
+        return format!("{target}{signature}\n\n{doc}");
     }
     if let Some(entry) = found {
-        return json!(format!(
+        return format!(
             "{}\n\nThis session defined it and it carries no docstring. defs(\"{}\") returns its source.",
             entry.call.clone().unwrap_or_else(|| entry.name.clone()),
             entry.name
-        ));
+        );
     }
-    json!(format!(
-        "doc: no entry for {target:?}. Call `apropos` with {:?} to search.",
-        target
-    ))
+    format!("doc: no entry for {target:?}. Call `apropos` with {target:?} to search.")
 }
 
 #[cfg(test)]
@@ -370,12 +367,7 @@ mod tests {
             doc(&facts(), "grep", &Value::Null, vec![]),
             "grep(spec)\n\nSearch text in the session root.\nMore."
         );
-        assert!(
-            doc(&facts(), "", &Value::Null, vec![])
-                .as_str()
-                .unwrap()
-                .contains("  show — Read a file.")
-        );
+        assert!(doc(&facts(), "", &Value::Null, vec![]).contains("  show — Read a file."));
         assert_eq!(
             doc(
                 &facts(),
@@ -385,12 +377,7 @@ mod tests {
             ),
             "json.dumps(obj)\n\nSerialize."
         );
-        assert!(
-            doc(&facts(), "nope", &Value::Null, vec![])
-                .as_str()
-                .unwrap()
-                .starts_with("doc: no entry")
-        );
+        assert!(doc(&facts(), "nope", &Value::Null, vec![]).starts_with("doc: no entry"));
     }
 
     #[test]
@@ -429,10 +416,7 @@ mod tests {
         );
         let index = doc(&facts(), "", &Value::Null, guides());
         assert!(
-            index
-                .as_str()
-                .unwrap()
-                .ends_with("\nGuides: jail\nSkills: release"),
+            index.ends_with("\nGuides: jail\nSkills: release"),
             "{index}"
         );
     }
