@@ -42,6 +42,8 @@ function tooltipArea(trigger: HTMLElement): DOMRect {
 type TooltipProps = Omit<ComponentPropsWithoutRef<'span'>, 'content'> & {
   content: ReactNode;
   asChild?: boolean;
+  /** Show the note also when the keyboard reaches the control inside. */
+  opensOnFocus?: boolean;
 };
 
 /**
@@ -60,10 +62,15 @@ export const Tooltip = forwardRef<HTMLSpanElement, TooltipProps>(function Toolti
   content,
   children,
   asChild = false,
+  opensOnFocus = false,
   className,
   'aria-describedby': describedBy,
   onPointerEnter,
   onPointerLeave,
+  onPointerDownCapture,
+  onClickCapture,
+  onFocus,
+  onBlur,
   ...props
 }, ref) {
   const Trigger = asChild ? Slot : 'span';
@@ -164,6 +171,25 @@ export const Tooltip = forwardRef<HTMLSpanElement, TooltipProps>(function Toolti
         onPointerLeave?.(event);
         window.clearTimeout(timerRef.current);
         setOpen(false);
+      }}
+      onPointerDownCapture={(event) => {
+        onPointerDownCapture?.(event);
+        // A press before the delay ends opens the control, not the note.
+        window.clearTimeout(timerRef.current);
+      }}
+      onClickCapture={(event) => {
+        onClickCapture?.(event);
+        // Enter and Space press the control without a pointer. The note must not cover what opens.
+        window.clearTimeout(timerRef.current);
+        setOpen(false);
+      }}
+      onFocus={(event) => {
+        onFocus?.(event);
+        if (opensOnFocus && event.target.matches(':focus-visible')) setOpen(true);
+      }}
+      onBlur={(event) => {
+        onBlur?.(event);
+        if (opensOnFocus) setOpen(false);
       }}
     >
       {asChild ? <Slottable>{children}</Slottable> : children}

@@ -32,6 +32,9 @@ import { ArtifactLinkContext } from '../lib/artifact-links';
 import { councilRequestContent, councilSender } from '../lib/council-request';
 import { Tabs } from './ui/tabs';
 import { DocPreview, DocStack } from './DocArtifact';
+import { FilesLine, TurnFilesProvider, UnnamedFiles } from './TurnFiles';
+import { useAttachmentDoc } from '../lib/attachment-doc';
+import { holdsFile, isLinkedFile, turnFiles, TurnFilesContext } from '../lib/turn-files';
 import { docStackSummary } from './doc-bridge';
 import { McpAppAttachment } from './McpApp';
 import { LiveRunDialog, LiveRunRow } from './LiveArtifact';
@@ -1497,67 +1500,20 @@ const AttachmentDocTile = memo(function AttachmentDocTile({
   /** Every cut of this name in the step, newest first and this one included. */
   versions: IterationAttachment[];
 }) {
-  // The bytes on screen, with the cut that they belong to.
-  const [result, setResult] = useState<{ request: object; url: string | null }>();
-  const [attempt, setAttempt] = useState(0);
-  // The ROW is always the newest cut. The reader may go back through the band's
-  // own version cell, and then it is that cut's bytes the tile fetches.
-  const [shownAt, setShownAt] = useState(0);
-  const cut = versions[shownAt] ?? attachment;
-  const iterationId = cut.iteration_id ?? '';
-  const index = cut.index ?? 0;
-  const name = attachment.filename || 'document';
-  const needed = useCallback(() => setAttempt(n => n + 1), []);
-  const request = useMemo(() => ({ client, sid, iterationId, index, attempt }), [client, sid, iterationId, index, attempt]);
-  const current = result?.request === request ? result : null;
-  const source = current?.url ? { url: current.url, iterationId, index } : null;
-  const failed = current?.url === null;
-
-  useEffect(() => {
-    if (!attempt || !iterationId || !sid) return;
-    let alive = true;
-    const release = client.retainAttachment(sid, iterationId, index);
-    client
-      .attachmentUrl(sid, iterationId, index)
-      .then((next) => {
-        if (alive) setResult({ request, url: next });
-      })
-      .catch(() => {
-        if (alive) setResult({ request, url: null });
-      });
-    return () => {
-      alive = false;
-      release();
-    };
-  }, [client, sid, iterationId, index, attempt, request]);
-
-  // An HTML page's note belongs to the cut whose bytes are on screen. Just after a
-  // pick, the shown bytes can still be those of the cut before it.
-  const shownIteration = source?.iterationId ?? '';
-  const shownIndex = source?.index ?? 0;
-  const saveNote = useCallback(
-    (text: string) => {
-      client.setPageAgentNote(sid, shownIteration, shownIndex, text).catch((error: unknown) => {
-        console.warn('page note: save failed', { sid, iterationId: shownIteration, index: shownIndex, error });
-      });
-    },
-    [client, sid, shownIteration, shownIndex],
-  );
-
-  if (!iterationId) return null;
-
+  // The row is always the newest cut. The reader may go back through the band's version cell.
+  const { mime, url, failed, shownAt, onPick, onNeeded, onAgentNote } = useAttachmentDoc({ client, sid, versions });
   return (
     <DocPreview
-      name={name}
-      mime={cut.media_type ?? ''}
+      name={attachment.filename || 'document'}
+      mime={mime}
       sizeLabel={attachmentBytes(attachment.size)}
-      url={source?.url ?? null}
+      url={url}
       failed={failed}
-      onNeeded={needed}
+      onNeeded={onNeeded}
       versions={versions}
       shownAt={shownAt}
-      onPick={setShownAt}
-      onAgentNote={shownIteration ? saveNote : undefined}
+      onPick={onPick}
+      onAgentNote={onAgentNote}
     />
   );
 });
@@ -1598,8 +1554,10 @@ export const AttachmentRail = memo(function AttachmentRail({
   // the human's own revision arrived as a second row under the same name and the
   // group header summed both cuts ("2 documents · 25.6KB" over one 12.7KB note).
   // The newest cut is the row; the rest is the history the reader opens.
+  // A document is a link and reads its bytes only when asked, so it needs no page.
+  const linked = turnFiles(attachments);
   const threads = collapseAttachmentVersions(
-    attachments.filter((entry) => attachmentIsPlayable(entry) || attachmentIsDoc(entry)),
+    attachments.filter((entry) => attachmentIsPlayable(entry) || (attachmentIsDoc(entry) && !isLinkedFile(entry))),
   );
   const media = threads.map((thread) => thread[0]);
   const threadOf = new Map(media.map((head, at) => [head, threads[at]]));
@@ -1629,7 +1587,7 @@ export const AttachmentRail = memo(function AttachmentRail({
   ));
   // A tile with no iteration to fetch from paints nothing, so it must not count
   // towards the stack's own report either.
-  const docs = page.shown.filter((entry) => attachmentIsDoc(entry) && entry.iteration_id);
+  const visualizations = page.shown.filter((entry) => attachmentIsDoc(entry) && entry.iteration_id);
   // A SETTLED RUN IS A ROW OF THE TRACE, NOT A RECORDED FILE.
   //
   // Reported from the app: a finished `gh` watch read as "1 file ·
@@ -1699,13 +1657,9 @@ export const AttachmentRail = memo(function AttachmentRail({
       ) : (
         gallery
       )}
-      {docs.length > 0 && (
-        // One frame for the step's documents, and the header only when there is a
-        // GROUP to report: a single document is one row and no header at all.
-        // `docs` are ARTIFACTS, one per name, so a revised note never becomes a
-        // group of its own cuts.
-        <DocStack summary={docs.length > 1 ? docStackSummary(docs) : undefined}>
-          {docs.map((attachment) => (
+      {visualizations.length > 0 && (
+        <DocStack summary={visualizations.length > 1 ? docStackSummary(visualizations) : undefined}>
+          {visualizations.map((attachment) => (
             <AttachmentDocTile
               key={`doc-${attachment.iteration_id ?? 'iter'}-${attachment.index}`}
               client={client}
@@ -1716,6 +1670,7 @@ export const AttachmentRail = memo(function AttachmentRail({
           ))}
         </DocStack>
       )}
+      {linked.length > 0 && <FilesLine client={client} sid={sid} files={linked} label="Attached" className="mt-(--layout-sm)" />}
       {runs.length > 0 && (
         // The same frame the documents stand in, and the same rule: a run is a
         // ROW that opens, never a panel painted in place — a run that logged
@@ -2654,6 +2609,9 @@ function TraceMedia({ client, sid, strayViews, railAttachments, openApps, showSt
   openApps: AppFile[];
   showStrays: boolean;
 }) {
+  // The answer names these files, or the line under it does.
+  const turn = useContext(TurnFilesContext);
+  const shown = turn ? railAttachments.filter((entry) => !holdsFile(turn.files, entry)) : railAttachments;
   return (
     <>
       {/* Without a digest or its code, the views that no form owns stay one-line runs. */}
@@ -2662,13 +2620,13 @@ function TraceMedia({ client, sid, strayViews, railAttachments, openApps, showSt
       {showStrays && strayViews.length > 0 && (
         <LiveView views={strayViews} client={client} sid={sid} />
       )}
-      {(railAttachments.length > 0 || openApps.length > 0) && (
+      {(shown.length > 0 || openApps.length > 0) && (
         // Files stand as far from the step above as from the text below.
         <div className={cn('mb-(--layout-md) empty:hidden [&>:first-child]:mt-(--layout-xs)', enters && transcriptEnterClass)} data-trace-media>
           <AttachmentRail
             client={client}
             sid={sid}
-            attachments={railAttachments}
+            attachments={shown}
             openApps={openApps}
           />
         </div>
@@ -4675,6 +4633,7 @@ export const AssistantMessage = memo(function AssistantMessage(props: AssistantM
   const { cancelled, copyText } = answer;
   const [hadAnswer] = useState(!isNewTurn && answer.shownBlocks.length > 0);
   const metadata = answerMetadata(turn, streaming, cancelled);
+  const attachments = turn.steps.flatMap((step) => step.attachments ?? []);
   // One answer, one copy: the trace never repeats prose the answer band under it
   // already paints (issue #145).
   const answered = useMemo(() => answeredProse(turn.content), [turn.content]);
@@ -4703,22 +4662,30 @@ export const AssistantMessage = memo(function AssistantMessage(props: AssistantM
     >
       {!waiting && <AssistantHeading turn={turn} startedAt={startedAt} agentName={agentName} client={client} cancelled={cancelled} />}
       <div className="min-w-0 [&>:first-child]:mt-0">
-        <TurnTrace
-          key={turn.turn_id}
-          turn={turn}
-          answered={answered}
-          answeredIds={answeredIds}
-          live={streaming}
-          isNewTurn={isNewTurn}
-          whole={whole || searching}
-          searching={searching}
+        <TurnFilesProvider client={client} sid={sid} attachments={attachments}>
+          <TurnTrace
+            key={turn.turn_id}
+            turn={turn}
+            answered={answered}
+            answeredIds={answeredIds}
+            live={streaming}
+            isNewTurn={isNewTurn}
+            whole={whole || searching}
+            searching={searching}
+            client={client}
+            sid={sid}
+            liveViews={liveViews}
+            beforeCard={team != null}
+          />
+          {team}
+          <AnswerBlocks answer={answer} live={streaming} enters={streaming && !hadAnswer} inFlight={metadata.inFlight} onOpenAttachment={onOpenAttachment} />
+        </TurnFilesProvider>
+        <UnnamedFiles
           client={client}
           sid={sid}
-          liveViews={liveViews}
-          beforeCard={team != null}
+          attachments={attachments}
+          answer={answer.shownBlocks.map((block) => ('markdown' in block ? block.markdown : '')).join('\n\n')}
         />
-        {team}
-        <AnswerBlocks answer={answer} live={streaming} enters={streaming && !hadAnswer} inFlight={metadata.inFlight} onOpenAttachment={onOpenAttachment} />
         <AssistantPhase message={props} answer={answer} />
         <AssistantFooter awaitingFooter={props.awaitingFooter} metadata={metadata} copyText={copyText} base={client?.base} onFork={onFork} isForking={isForking} />
       </div>

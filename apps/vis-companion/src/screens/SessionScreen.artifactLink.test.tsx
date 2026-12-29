@@ -2,7 +2,7 @@
 import { attached } from '../lib/attach-test-fixture';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { renderSessionScreen, subscriptionHub, turnRow, turnStep } from './session-screen-harness';
 import { stepRevisions } from '../dev/story-steps';
@@ -41,6 +41,10 @@ const row = turnRow({
   ],
 });
 const preview = row.steps[0].attachments![0];
+
+/** The reader fetches the object URL of the document. */
+const documentText = (text: string) => vi.stubGlobal('fetch', vi.fn(async () => new Response(text)));
+afterEach(() => vi.unstubAllGlobals());
 
 // User report: tapping a preview link in an answer invoked an unsupported browser
 // scheme, so the artifacts surface and the requested preview both stayed closed.
@@ -102,6 +106,7 @@ describe('an attachment link in an answer', () => {
           }),
       },
     });
+    documentText('# Durable report\n\nAvailable after the host file moves.');
     await userEvent.click(await screen.findByRole('button', { name: 'Report' }));
     await waitFor(() => {
       const preview = screen.getByRole('dialog', { name: 'report.md' });
@@ -150,11 +155,11 @@ describe('an attachment link in an answer', () => {
       },
     });
 
+    documentText('# Report\n\n[Review diff](ungroup-hover-hint.patch)');
     await userEvent.click(await screen.findByRole('button', { name: 'Report' }));
-    const report = await screen.findByRole('dialog', {
-      name: 'IMPLEMENTATION-ungroup-hover-hint.md',
-    });
-    await userEvent.click(await within(report).findByRole('button', { name: 'Review diff' }));
+    const review = await screen.findByRole('button', { name: 'Review diff' });
+    expect(review.closest('[role="dialog"]')).toHaveAccessibleName('IMPLEMENTATION-ungroup-hover-hint.md');
+    await userEvent.click(review);
 
     expect(
       screen.getByRole('region', { name: 'Artifacts produced by the model' }),

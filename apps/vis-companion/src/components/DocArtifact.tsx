@@ -85,6 +85,9 @@ export function OverlayScreen({
   const { position } = overlayLayer();
   return (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={title}
       className={`${position} inset-0 z-50 flex h-full min-h-0 min-w-0 flex-col overflow-hidden overscroll-contain bg-panel`}
     >
       <DialogHeader

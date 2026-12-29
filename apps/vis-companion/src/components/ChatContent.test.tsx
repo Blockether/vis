@@ -1364,14 +1364,14 @@ describe('the attachment rail', () => {
     view.unmount();
   });
 
-  const rail = (count: number, size: number) =>
+  const rail = (count: number, size: number, name = 'talk', ending = 'mp3', type = 'audio/mpeg') =>
     renderToStaticMarkup(
       <AttachmentRail
         client={client}
         sid="s1"
         attachments={Array.from({ length: count }, (_, at) => (iterationAttachment({
-          filename: `report-${at}.pdf`,
-          media_type: 'application/pdf',
+          filename: `${name}-${at}.${ending}`,
+          media_type: type,
           size,
           iteration_id: 'i1',
           index: at,
@@ -1392,13 +1392,19 @@ describe('the attachment rail', () => {
   });
 
   it.each([
-    ['count', 20, 64 * 1024, 'report-5.pdf', 'report-6.pdf', 'Load 14 more'],
-    ['weight', 6, 3 * 1024 * 1024, 'report-1.pdf', 'report-2.pdf', '4 more'],
+    ['count', 20, 64 * 1024, 'talk-5.mp3', 'talk-6.mp3', 'Load 14 more'],
+    ['weight', 6, 3 * 1024 * 1024, 'talk-1.mp3', 'talk-2.mp3', '4 more'],
   ])('pages artifacts by %s', (_limit, count, size, last, next, remaining) => {
     const html = rail(count, size);
     expect(html).toContain(last);
     expect(html).not.toContain(next);
     expect(text(html)).toContain(remaining);
+  });
+
+  it('names every document at once, because a link reads no bytes', () => {
+    const html = rail(20, 3 * 1024 * 1024, 'report', 'pdf', 'application/pdf');
+    expect(html.split('aria-label="report-').length - 1).toBe(20);
+    expect(text(html)).not.toContain('more');
   });
 
   // Regression, issue vis_session_id#83d1d828-d2a1-45b2-bbdc-4a5fea1ec354: iOS left a
@@ -1556,7 +1562,7 @@ describe('the attachment rail', () => {
     });
     const view = render(<AttachmentRail client={pageClient} sid="s1" attachments={[page(0, 1), page(1, 2)]} />);
     try {
-      fireEvent.click(view.getByRole('button', { name: 'Open board.html' }));
+      fireEvent.click(view.getByRole('button', { name: 'board.html' }));
       const frame = await waitFor(() => {
         const shown = document.querySelector<HTMLIFrameElement>('iframe[title="board.html"]');
         expect(shown?.getAttribute('src')).toBe('blob:bridged');
@@ -1599,19 +1605,13 @@ describe('the attachment rail', () => {
       />,
     );
 
-  it('keeps one row for a revised artifact and shows its latest version and size', () => {
+  it('keeps one link for a revised artifact', () => {
     const html = revised();
-    expect(html.split('aria-label="Open README.md"').length - 1).toBe(1);
-    const caption = text(html);
-    // One artifact has one row.
-    expect(caption).not.toContain('documents');
-    expect(caption).not.toContain('25.1KB');
-    expect(caption).toContain('v2');
-    expect(caption).toContain('12.4KB');
-    expect(caption).not.toContain('12.7KB');
+    expect(html.split('aria-label="README.md"').length - 1).toBe(1);
+    expect(text(html)).toContain('Attached: README.md');
   });
 
-  it('still reports a GROUP, counting artifacts and not cuts', () => {
+  it('names each artifact of a group once, not each cut', () => {
     const html = revised([
       iterationAttachment({
         filename: 'NOTES.md',
@@ -1622,8 +1622,7 @@ describe('the attachment rail', () => {
         version: 1,
       }),
     ]);
-    expect(text(html)).toContain('2 documents');
-    expect(text(html)).not.toContain('3 documents');
+    expect(text(html)).toContain('Attached: README.md, NOTES.md');
   });
 
   // Regression, user report with a screenshot: a `gh` watch that had FINISHED
@@ -1915,7 +1914,7 @@ describe('steps between progress notes', () => {
     );
     const painted = renderOpenSteps(<StepTrace whole steps={storySteps(produced)} client={client} sid="s1" />);
     const [first, second] = traces(painted.container);
-    const artifact = painted.getByText('report.pdf');
+    const artifact = painted.getByRole('button', { name: 'report.pdf' });
     const noted = painted.getByText(note);
     expect(traces(painted.container)).toHaveLength(2);
     expect(follows(first, artifact)).toBe(true);
@@ -2136,14 +2135,14 @@ describe('steps between progress notes', () => {
     const [first] = digests(painted.container);
     expect(painted.queryByText('missing source')).toBeNull();
     expect(first).toHaveAttribute('aria-label', 'Expand steps: Attached report.pdf: 1 failed');
-    expect(painted.getByText('report.pdf')).toBeVisible();
+    expect(painted.getByRole('button', { name: 'report.pdf' })).toBeVisible();
     expect(traces(painted.container)).toHaveLength(0);
     expect(painted.container.textContent).not.toContain('read_second()');
     fireEvent.click(first);
     expect(painted.getByText('missing source')).toBeVisible();
     fireEvent.click(first);
     expect(painted.queryByText('missing source')).toBeNull();
-    expect(painted.getByText('report.pdf')).toBeVisible();
+    expect(painted.getByRole('button', { name: 'report.pdf' })).toBeVisible();
   });
 
   it.each(

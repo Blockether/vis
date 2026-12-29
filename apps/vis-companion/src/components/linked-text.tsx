@@ -56,16 +56,20 @@ export type OpenPath = (path: string, line?: number) => void;
  * the press shows that file in the preview of the app, not in a browser (#449). It is an
  * inline span, so `JustifiedProse` measures it as text. Without an opener it stays text.
  */
-export function FileUrlLink({ path, label, openPath, line }: {
+export function FileUrlLink({ path, label, openPath, line, title = homeifyPath(path), hasMark = true }: {
   path: string;
   label: ReactNode;
   openPath: OpenPath | null;
   line?: number;
+  /** Null when the link has its own note. */
+  title?: string | null;
+  /** False for the rest of a link that starts on an earlier line. */
+  hasMark?: boolean;
 }) {
   if (!openPath) return <span>{label}</span>;
   return (
     <InlineButton
-      title={homeifyPath(path)}
+      title={title ?? undefined}
       aria-label={typeof label === "string" ? label : undefined}
       // A file name moves to the next line whole. It breaks inside only when it is wider than a line.
       className={`${LINK_LOOK} hyphens-none [overflow-wrap:anywhere]`}
@@ -73,7 +77,7 @@ export function FileUrlLink({ path, label, openPath, line }: {
       onPointerUp={(event) => event.stopPropagation()}
       onPress={() => line === undefined ? openPath(path) : openPath(path, line)}
     >
-      {withMark(<FileTypeIcon path={path} className={LINK_MARK} />, label)}
+      {hasMark ? withMark(<FileTypeIcon path={path} className={LINK_MARK} />, label) : label}
     </InlineButton>
   );
 }

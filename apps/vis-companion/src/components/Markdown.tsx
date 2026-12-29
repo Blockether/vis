@@ -27,6 +27,7 @@ import { advanceSplit, blockStartsOf, remarkMessageGfm, wholeSplit, type SplitPi
 import { linkedSessionId, remarkBareLinks } from '../lib/message-links';
 import { useOpenPath } from '../lib/open-path';
 import { ProseLanguage, textLanguage } from '../lib/text-language';
+import { fileOfHref, fileOfName, TurnFilesContext } from '../lib/turn-files';
 import { repeatsUrl } from '../lib/web-links';
 import { DiffBlock, SyntaxCodeBlock } from './CodeBlock';
 import { DataTable } from './DataTable';
@@ -194,6 +195,15 @@ const FIGURE_IMAGE_CLASS = 'my-(--layout-sm) block h-auto max-h-80 w-auto max-w-
 const INLINE_IMAGE_CLASS =
   'inline-block h-auto max-h-[1lh] w-auto max-w-full object-contain align-top';
 
+/** Inline code. The name of a file of the turn is a link to that file. */
+function InlineCode({ whole, children }: { whole: string; children: ReactNode }) {
+  const turn = useContext(TurnFilesContext);
+  const file = turn && fileOfName(turn.files, whole.trim());
+  if (!file) return <code className={MARKDOWN_LOOK.code}>{children}</code>;
+  const shown = extractText(children);
+  return turn.link(file, shown, whole.startsWith(shown));
+}
+
 /** Relative links are local names, not routes in the Companion web application. */
 function isLocalHref(href: string): boolean {
   return !/^(?:[a-z][a-z0-9+.-]*:|\/|#|\?)/i.test(href);
@@ -272,6 +282,7 @@ const MarkdownPiece = memo(function MarkdownPiece({
   // Tool and activity prose stays on the same compact scale as its tables and code.
   // Only transcript messages use the full-size reading column.
   const artifactLinks = useContext(ArtifactLinkContext);
+  const turn = useContext(TurnFilesContext);
   const openPath = useOpenPath();
   const inlinePreview = useContext(InlinePreview);
   const runningText = nested ? 'type-trace-caption text-left' : PROSE;
@@ -321,7 +332,11 @@ const MarkdownPiece = memo(function MarkdownPiece({
       const text = isPart ? shown : whole;
       const sid = href && linkedSessionId(href);
       if (sid) return <SessionLink sid={sid} label={text} />;
-      const label = (!isPart && href && fileLinkLabel(href, text)) || children;
+      const file = turn && href && fileOfHref(turn.files, href);
+      if (file) return turn.link(file, text, !isPart || whole.startsWith(shown));
+      const label = (!isPart && href && fileLinkLabel(href, text)) ||
+        // Code inside a link belongs to that link, also when it names a file of the turn.
+        (turn && typeof children !== 'string' ? <TurnFilesContext.Provider value={null}>{children}</TurnFilesContext.Provider> : children);
       const local = href && isLocalHref(href);
       const attachmentId =
         attachmentIdFromHref(href ?? '') ||
@@ -384,8 +399,8 @@ const MarkdownPiece = memo(function MarkdownPiece({
         {quote}
       </blockquote>
     ),
-    code: ({ children: inline }) => (
-      <code className={MARKDOWN_LOOK.code}>{inline}</code>
+    code: ({ children: inline, node }) => (
+      <InlineCode whole={hastText(node)}>{inline}</InlineCode>
     ),
     h1: ({ children: heading1 }) => (
       <h1
