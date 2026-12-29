@@ -65,6 +65,7 @@ it('updates the inline transcript and switches presets in Application', async ()
   expect(preview).toContainElement(feed);
   expect(preview.closest('.settings-expanded')).toBeNull();
   expect(screen.getByRole('combobox', { name: 'Theme' })).toAppearBefore(preview);
+  expect(screen.getByText('Mode').parentElement?.parentElement?.parentElement).toHaveClass('justify-between');
   for (const label of ['Theme', 'Mode']) {
     expect(screen.getByText(label).parentElement?.parentElement).not.toHaveClass('justify-between');
   }
@@ -82,6 +83,8 @@ it('updates the inline transcript and switches presets in Application', async ()
     settingsCss.replaceAll('var(--layout-gutter)', '12px');
   document.head.append(style);
   try {
+    const footer = preview.querySelector('[data-search-side=reply] [data-message-actions]')!.parentElement!;
+    expect(getComputedStyle(footer).display).toBe('none');
     expect(getComputedStyle(activity).paddingInline).not.toBe('12px');
     expect(getComputedStyle(activity).borderBottomWidth).toBe('1px');
     expect(screen.getByRole('tab', { name: 'Thinking' })).toBeVisible();

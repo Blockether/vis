@@ -29,7 +29,7 @@ export function AppearanceRows({ theme, status, onTheme }: {
   const saving = status === 'saving';
   return (
     <div>
-      <div className="flex flex-wrap items-center gap-x-(--layout-xxl) gap-y-(--layout-xs) px-(--layout-gutter) pb-(--layout-sm)">
+      <div className="flex flex-wrap items-center justify-between gap-x-(--layout-xxl) gap-y-(--layout-xs) px-(--layout-gutter) pb-(--layout-sm)">
         <GeneralRow compact label="Theme" status={status}>
           <Select aria-label="Theme" className="type-appearance w-32 ring-1 ring-inset ring-field-edge"
             options={families.map((item) => ({

@@ -4706,7 +4706,7 @@ function AssistantFooter({ metadata, copyText, base, onFork, isForking = false, 
   const { inFlight, meta, fallbackNote } = metadata;
   if (!meta && (inFlight || (!copyText && !onFork && !awaitingFooter))) return null;
   return (
-    <div className="mt-(--layout-sm) flex min-h-5 min-w-0 items-center gap-(--layout-md)">
+    <div data-assistant-footer className="mt-(--layout-sm) flex min-h-5 min-w-0 items-center gap-(--layout-md)">
       {!inFlight && <MessageActions text={copyText} base={base} onFork={onFork} isForking={isForking} />}
       {meta && (
         <footer className="ml-auto min-w-0 flex-1 text-right face-app type-turn-meta text-footer-muted">
