@@ -1,8 +1,9 @@
 //! Restart a loose peer when its worker exits.
 
 use super::*;
-use crate::host::extensions::loose_review::worker::{
-    Access, Environment, Launch, Proxy, Services, ShellHost, Shells,
+use crate::host::{
+    environment,
+    extensions::loose_review::worker::{Access, Launch, Proxy, Services, ShellHost, Shells},
 };
 #[cfg(unix)]
 use std::sync::atomic::Ordering;
@@ -79,12 +80,9 @@ impl WorkerLaunch {
             self.runtime.clone(),
             self.policy.clone(),
         );
-        let env = &declaration.permissions.env;
-        let environment = if env.as_ref().is_some_and(|names| !names.is_empty()) {
-            Environment::load(&home, self.root.as_deref(), self.sources).await
-        } else {
-            None
-        };
+        let names = declaration.permissions.env.iter().flatten();
+        let variables =
+            environment::approved(&home, self.root.as_deref(), self.sources, names).await;
         #[cfg(unix)]
         if let JailMode::On(network) =
             jail_mode(&self.home, self.root.as_deref(), self.sources).await?
@@ -115,7 +113,7 @@ impl WorkerLaunch {
                 &declaration.permissions,
                 &policy,
                 &runtime,
-                environment,
+                variables,
             )?;
             Ok::<_, io::Error>((access, policy))
         })

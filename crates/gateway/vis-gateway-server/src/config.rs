@@ -200,6 +200,14 @@ const UNAPPLIED: [(&str, Option<serde_json::Value>, &str); 2] = [
 /// [`vis_config::Config::notices`] and the rules of this native host.
 pub(crate) fn host_notices(config: &vis_config::Config) -> Vec<vis_config::Notice> {
     let mut out = config.notices();
+    for (tier, name) in crate::host::environment::closed(config) {
+        out.push(vis_config::Notice {
+            severity: vis_config::Severity::Warning,
+            file: config.source_file(tier).unwrap_or_default(),
+            key: format!("environment.{name}"),
+            message: "The jail is on, so a project file cannot run a command or read the keychain for a value. Put this entry in ~/.vis/config.yml.".into(),
+        });
+    }
     if !cfg!(windows) {
         return out;
     }
@@ -476,6 +484,41 @@ fn write(paths: &ConfigPaths, expected: &FileSet, edit: FileEdit) -> Result<(), 
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_notice_names_the_entries_that_the_jail_closes() {
+        let project = "environment:\n  MADE: {command: [make-token]}\n  ITEM: {keychain: item}\n  NAME: {dotenv: OTHER}\n";
+        let closed = |jail: &str| {
+            let files = Arc::new(vis_config::MemoryConfigFiles::default());
+            files.values.lock().text.extend([
+                ("/h/config.yml".into(), jail.to_owned()),
+                ("/p/vis.yml".into(), project.to_owned()),
+            ]);
+            let read = vis_config::Config::read(
+                files,
+                ConfigPaths {
+                    home: "/h".into(),
+                    root: Some("/p".into()),
+                },
+                vis_config::ConfigSources::default(),
+            );
+            let runtime = tokio::runtime::Builder::new_current_thread().build();
+            let config = runtime.unwrap().block_on(read).unwrap();
+            let notices = host_notices(&config).into_iter();
+            let notices = notices.filter(|notice| notice.key.starts_with("environment."));
+            notices.map(|n| (n.file, n.key)).collect::<Vec<_>>()
+        };
+        let entry = |name: &str| ("/p/vis.yml".to_owned(), format!("environment.{name}"));
+        assert_eq!(closed("{}"), []);
+        assert_eq!(
+            closed("jail: {enabled: true}"),
+            [entry("MADE"), entry("ITEM")]
+        );
+        assert_eq!(
+            closed("jail: {enabled: true, keychain: true}"),
+            [entry("MADE")]
+        );
+    }
 
     #[test]
     fn host_notices_warn_about_jail_keys_only_where_session_commands_ignore_them() {

@@ -8,8 +8,11 @@ use vis_guest::runtime::services::shell::{EnvSource, EnvValue};
 /// source results in Activity, errors or the turn transcript.
 pub trait Environment: Send {
     fn base(&self, caller: &Caller, cwd: &Path) -> Result<BTreeMap<String, String>, Error>;
-    fn source(&self, caller: &Caller, cwd: &Path, name: &str, source: &EnvSource)
-    -> Option<String>;
+    /// The value that `source` gives for the variable `name`.
+    ///
+    /// # Errors
+    /// The reason why it has no value. It never has a value of another variable.
+    fn source(&self, caller: &Caller, name: &str, source: &EnvSource) -> Result<String, String>;
 }
 
 pub(crate) fn launch_error(error: &std::io::Error) -> Error {
@@ -158,10 +161,9 @@ pub(crate) fn resolve(
                 continue;
             }
             EnvValue::Text(text) => text.clone(),
-            EnvValue::From(source) => port.source(caller, cwd, key, source).ok_or_else(|| {
-                let source = source.name();
-                refuse(key, &format!("the {source}: source resolved to no value."))
-            })?,
+            EnvValue::From(source) => port
+                .source(caller, key, source)
+                .map_err(|reason| refuse(key, &reason))?,
         };
         env.insert(key.into(), value);
     }

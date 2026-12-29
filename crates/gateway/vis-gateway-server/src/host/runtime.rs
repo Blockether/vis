@@ -34,7 +34,7 @@ pub(crate) mod store_cleanup;
 #[cfg(windows)]
 use crate::compat::fs::{DirBuilderExt, canonicalize};
 use crate::{
-    host::{extensions::PackageLayer, project_work},
+    host::{environment, extensions::PackageLayer, project_work},
     policy_settings,
     server::NativeRandom,
 };
@@ -2676,6 +2676,11 @@ impl LazyWorker {
             capabilities: None,
         });
         let proxy = egress::session_proxy(authority.clone(), self.home.clone()).await?;
+        let variables = (!is_member).then(|| {
+            let root = self.facts.root.clone();
+            let origin = environment::Origin::new(&self.configuration, root, self.sources);
+            environment::Reader::new(origin)
+        });
         #[cfg(unix)]
         let launcher: Box<dyn vis_tools::native::Launcher + Send> =
             Box::new(vis_tools::native::PolicyShell {
@@ -2686,14 +2691,16 @@ impl LazyWorker {
                     authority: authority.clone(),
                     temp: scratch.clone(),
                     environment: Box::new(
-                        ShellEnv::of(&scope, is_member).with_proxy(proxy.clone()),
+                        ShellEnv::of(&scope, is_member)
+                            .with_variables(variables.clone())
+                            .with_proxy(proxy.clone()),
                     ),
                     egress: egress::egress(proxy.as_deref()),
                 },
                 host: vis_tools::native::HostShell {
                     scope: scope.clone(),
                     authority: authority.clone(),
-                    environment: Box::new(UserEnv),
+                    environment: Box::new(UserEnv { variables }),
                     descriptors: Some(descriptors),
                 },
             });
@@ -2709,14 +2716,16 @@ impl LazyWorker {
                     scope: scope.clone(),
                     authority: authority.clone(),
                     environment: Box::new(
-                        ShellEnv::of(&scope, is_member).with_proxy(proxy.clone()),
+                        ShellEnv::of(&scope, is_member)
+                            .with_variables(variables.clone())
+                            .with_proxy(proxy.clone()),
                     ),
                     egress: egress::egress(proxy.as_deref()),
                 },
                 host: vis_tools::native::HostShell {
                     scope: scope.clone(),
                     authority: authority.clone(),
-                    environment: Box::new(UserEnv),
+                    environment: Box::new(UserEnv { variables }),
                 },
             }) as Box<dyn vis_tools::native::Launcher + Send>,
             scratch,
@@ -3383,32 +3392,52 @@ impl Clock for ToolClock {
 }
 
 /// An unconfined shell gets the environment of the user, as in a terminal.
-struct UserEnv;
+struct UserEnv {
+    variables: Option<environment::Reader>,
+}
 impl vis_tools::native::Environment for UserEnv {
     fn base(
         &self,
         _: &vis_tools::Caller,
         _: &Path,
     ) -> Result<BTreeMap<String, String>, vis_tools::Error> {
-        let vars = env::vars();
-        #[cfg(windows)]
-        let vars = vars.map(|(key, value)| (key.to_ascii_uppercase(), value));
-        let mut values: BTreeMap<_, _> = vars.filter(|(key, _)| !key.starts_with("VIS_")).collect();
-        if let Some(home) = crate::shell_profile::home() {
-            crate::shell_profile::extend(&mut values, &home);
-            values.insert("HOME".into(), home.to_string_lossy().into_owned());
-        }
-        let dirs = crate::shell_profile::paths();
-        if !dirs.is_empty()
-            && let Ok(path) = env::join_paths(dirs)
-        {
-            values.insert("PATH".into(), path.to_string_lossy().into_owned());
-        }
+        let mut values = environment::of_user();
+        apply_variables(self.variables.as_ref(), false, &mut values)?;
         Ok(values)
     }
-    fn source(&self, _: &vis_tools::Caller, _: &Path, _: &str, _: &EnvSource) -> Option<String> {
-        None
+    fn source(
+        &self,
+        _: &vis_tools::Caller,
+        name: &str,
+        source: &EnvSource,
+    ) -> Result<String, String> {
+        named_source(self.variables.as_ref(), false, name, source)
     }
+}
+
+/// Put the variables of the project and the configuration over `values`. A session without a
+/// reader belongs to a member and gets nothing of this machine.
+fn apply_variables(
+    variables: Option<&environment::Reader>,
+    is_jailed: bool,
+    values: &mut BTreeMap<String, String>,
+) -> Result<(), vis_tools::Error> {
+    variables.map_or(Ok(()), |variables| {
+        let applied = variables.apply(is_jailed, values);
+        applied.map_err(vis_tools::Error::tool)
+    })
+}
+
+fn named_source(
+    variables: Option<&environment::Reader>,
+    is_jailed: bool,
+    name: &str,
+    source: &EnvSource,
+) -> Result<String, String> {
+    let closed = || Err("this session cannot read variables of the gateway computer.".to_owned());
+    variables.map_or_else(closed, |variables| {
+        variables.source(is_jailed, name, source)
+    })
 }
 
 /// The jailed Bash `PATH`: the user Rust tools first, then the gateway `PATH`
@@ -3446,6 +3475,7 @@ struct ShellEnv {
         expect(dead_code, reason = "a command there gets no variable of the gateway")
     )]
     is_member: bool,
+    variables: Option<environment::Reader>,
     proxy: Vec<(String, String)>,
     _keep: Option<Arc<dyn std::any::Any + Send + Sync>>,
 }
@@ -3461,9 +3491,15 @@ impl ShellEnv {
         Self {
             home,
             is_member,
+            variables: None,
             proxy: Vec::new(),
             _keep: None,
         }
+    }
+
+    fn with_variables(mut self, variables: Option<environment::Reader>) -> Self {
+        self.variables = variables;
+        self
     }
 
     fn with_proxy(mut self, proxy: Option<Arc<crate::host::extensions::Proxy>>) -> Self {
@@ -3516,6 +3552,7 @@ impl vis_tools::native::Environment for ShellEnv {
             }
             let path = env::join_paths(dirs).map_or(path, |v| v.to_string_lossy().into_owned());
             let mut values = crate::shell_profile::windows_values(&self.home);
+            apply_variables(self.variables.as_ref(), true, &mut values)?;
             values.extend(
                 [
                     ("HOME", home.clone()),
@@ -3544,6 +3581,7 @@ impl vis_tools::native::Environment for ShellEnv {
                 env = self.inherited(env.into_iter());
                 crate::shell_profile::config_defaults(&mut env, &self.home);
             }
+            apply_variables(self.variables.as_ref(), true, &mut env)?;
             env.insert("HOME".into(), self.home.to_string_lossy().into_owned());
             env.insert("PATH".into(), jailed_path(&self.home, cwd));
             env.extend(self.proxy.iter().cloned());
@@ -3553,8 +3591,13 @@ impl vis_tools::native::Environment for ShellEnv {
             Ok(env)
         }
     }
-    fn source(&self, _: &vis_tools::Caller, _: &Path, _: &str, _: &EnvSource) -> Option<String> {
-        None
+    fn source(
+        &self,
+        _: &vis_tools::Caller,
+        name: &str,
+        source: &EnvSource,
+    ) -> Result<String, String> {
+        named_source(self.variables.as_ref(), true, name, source)
     }
 }
 
@@ -3585,6 +3628,63 @@ mod file_gate_tests {
         let found = [is_first(&project), is_first(&base)];
         let _ = fs::remove_dir_all(&base);
         assert_eq!(found, [true, false]);
+    }
+
+    #[tokio::test]
+    async fn each_shell_gets_the_variables_of_the_project() {
+        let root = std::env::temp_dir().join(format!("vis-shell-project-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join(".env"), "TEST_KEY=sk-1\nHOME=/container\n").unwrap();
+        let files = Arc::new(vis_config::MemoryConfigFiles::default());
+        let project = root.to_string_lossy().into_owned();
+        let config = json!({"environment": {"RENAMED": {"dotenv": "TEST_KEY"}}}).to_string();
+        let path = format!("{project}/vis.yml");
+        files.values.lock().text.extend([(path, config)]);
+        let reader = environment::Reader::new(environment::Origin {
+            files,
+            paths: vis_config::ConfigPaths {
+                home: "/h".into(),
+                root: Some(project),
+            },
+            sources: ConfigSources::default(),
+        });
+        let folder = root.clone();
+        // A shell starts on a thread of its own, without an async runtime.
+        let read = move || {
+            let caller = vis_tools::Caller {
+                session: "session".into(),
+                namespace: vis_tools::Namespace("sdk".into()),
+                call: None,
+            };
+            let variables = Some(reader);
+            let open = UserEnv {
+                variables: variables.clone(),
+            };
+            let jailed = ShellEnv::new("/home/alice".into(), false).with_variables(variables);
+            let member = ShellEnv::new("/home/bob".into(), true);
+            let key = EnvSource::Dotenv("TEST_KEY".into());
+            [
+                &open as &dyn vis_tools::native::Environment,
+                &jailed,
+                &member,
+            ]
+            .map(|shell| {
+                let env = shell.base(&caller, &folder).unwrap();
+                let read = |name: &str| env.get(name).cloned();
+                let named = shell.source(&caller, "X", &key).ok();
+                (read("TEST_KEY"), read("RENAMED"), named, read("HOME"))
+            })
+        };
+        let found = tokio::task::spawn_blocking(read).await.unwrap();
+        let _ = fs::remove_dir_all(&root);
+        for (file, renamed, named, home) in found.iter().take(2) {
+            for value in [file, renamed, named] {
+                assert_eq!(value.as_deref(), Some("sk-1"));
+            }
+            assert_ne!(home.as_deref(), Some("/container"));
+        }
+        let member = &found[2];
+        assert_eq!((&member.0, &member.1, &member.2), (&None, &None, &None));
     }
 
     #[test]

@@ -107,8 +107,8 @@ impl ShellHost for Installed {
 mod native {
     use super::*;
     use crate::host::{
-        files,
-        runtime::{ShellEnv, ToolClock, jailed_scratch},
+        environment, files,
+        runtime::{ShellEnv, ToolClock, UserEnv, jailed_scratch},
     };
     use crate::server::NativeRandom;
     use std::{
@@ -118,9 +118,11 @@ mod native {
         time::{Duration, Instant},
     };
     use vis_codec::lock::Lock;
+    use vis_config::{ConfigSources, SESSION_SOURCES};
     use vis_contract::task::{SessionResource, Task};
     use vis_gateway_core::Gateway;
     use vis_gateway_core::services::ShellStart;
+    use vis_gateway_core::store::{SettingOwner, Store as _};
     #[cfg(unix)]
     use vis_guest::jail::Jail;
     use vis_guest::jail::files::{Authority, Identity};
@@ -653,8 +655,16 @@ mod native {
                 crate::host::runtime::egress::session_proxy(authority.clone(), host.home.clone())
                     .await
                     .map_err(|_| unavailable())?;
+            let variables = if is_member {
+                None
+            } else {
+                let root = Some(root_dir.to_string_lossy().into_owned());
+                Some(variables(host, &session, root).await?)
+            };
             let (environment, egress) = (
-                ShellEnv::of(&scope, is_member).with_proxy(proxy.clone()),
+                ShellEnv::of(&scope, is_member)
+                    .with_variables(variables.clone())
+                    .with_proxy(proxy.clone()),
                 crate::host::runtime::egress::egress(proxy.as_deref()),
             );
             #[cfg(unix)]
@@ -671,7 +681,7 @@ mod native {
                 host: vis_tools::native::HostShell {
                     scope: scope.clone(),
                     authority: authority.clone(),
-                    environment: Box::new(crate::host::runtime::UserEnv),
+                    environment: Box::new(UserEnv { variables }),
                     descriptors: None,
                 },
             });
@@ -689,7 +699,7 @@ mod native {
                 host: vis_tools::native::HostShell {
                     scope: scope.clone(),
                     authority: authority.clone(),
-                    environment: Box::new(crate::host::runtime::UserEnv),
+                    environment: Box::new(UserEnv { variables }),
                 },
             });
             let actor = ShellActor::start(
@@ -721,6 +731,19 @@ mod native {
         Ok(entry)
     }
 
+    /// The variables that the configuration of `session` gives to its processes.
+    async fn variables(
+        host: &Installed,
+        session: &str,
+        root: Option<String>,
+    ) -> Result<environment::Reader, ApiError> {
+        let owner = SettingOwner::Session(session.to_owned());
+        let settings = host.store.settings_read(owner).await?;
+        let sources = ConfigSources::from_saved(settings.get(SESSION_SOURCES));
+        let origin = environment::Origin::new(&host.configuration, root, sources);
+        Ok(environment::Reader::new(origin))
+    }
+
     #[cfg(all(test, unix))]
     fn test_entry(root: &Path, now: Instant) -> Arc<Entry> {
         use super::super::{Scope, WorkerAuthority};
@@ -746,7 +769,7 @@ mod native {
                     Box::new(vis_tools::native::HostShell {
                         scope,
                         authority: authority.clone(),
-                        environment: Box::new(super::super::UserEnv),
+                        environment: Box::new(UserEnv { variables: None }),
                         #[cfg(any(target_os = "macos", target_os = "linux"))]
                         descriptors: None,
                     }),

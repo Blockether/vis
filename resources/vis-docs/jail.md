@@ -179,6 +179,7 @@ Vis always drops inherited variables that could run code before jail setup. Decl
 such as `NODE_OPTIONS` in [`environment:`](configuration.md#environment) or `.env`.
 
 ```yaml
+# ~/.vis/config.yml
 environment:
   CI: {env: CI}
   BUILD_TOKEN: {keychain: vis-build}

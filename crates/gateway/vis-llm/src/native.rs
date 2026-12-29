@@ -25,7 +25,7 @@ mod tls;
 mod wire;
 #[cfg(target_os = "macos")]
 pub use credentials::macos_copilot_keychain;
-pub use credentials::migrate_auth;
+pub use credentials::{migrate_auth, printed_secret};
 pub use host::{
     BindCallback, ConfigChange, CopilotKeychain, HostHooks, NativeOptions, NativeProviders,
     OAuthClient, ProjectProviderRow, ProviderConfig, native_providers, native_providers_with_http,

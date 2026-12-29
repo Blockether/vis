@@ -1986,11 +1986,10 @@ mod tests {
         fn source(
             &self,
             _: &Caller,
-            _: &Path,
             _: &str,
             _: &vis_guest::runtime::services::shell::EnvSource,
-        ) -> Option<String> {
-            None
+        ) -> Result<String, String> {
+            Err("no value".into())
         }
     }
 

@@ -140,14 +140,18 @@ impl EnvValue {
             Value::Array(_) => {
                 Err("value must be a string, number, boolean, source map, or null.".into())
             }
-            Value::Object(source) => Self::source(source),
+            Value::Object(source) => Self::named(source),
             Value::String(_) | Value::Number(_) | Value::Bool(_) => {
                 Ok(scalar(value).map_or(Self::Unset, Self::Text))
             }
         }
     }
 
-    fn source(source: Object) -> Result<Self, String> {
+    /// The value of a map that names its source, as a call and `environment:` write it.
+    ///
+    /// # Errors
+    /// The map does not name exactly one source, or its value has another type.
+    pub fn named(source: Object) -> Result<Self, String> {
         let one = "a map value must name its source: exactly one of env, dotenv, keychain, command, or literal.";
         let source = SourceArguments::deserialize(source).map_err(|_| one)?;
         let invalid = |name: &str| format!("invalid {name} source value.");

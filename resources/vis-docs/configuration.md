@@ -452,11 +452,13 @@ environment:
 
 Wrap plain values in `literal`. Vis rejects literals for names like `*_KEY`, `*_TOKEN`,
 `*_SECRET`, and `*_PASSWORD`. It reads command and keychain values without a shell,
-caches them briefly, and keeps them out of logs.
+keeps them in memory for 5 minutes, and keeps them out of logs. A command runs in the
+project folder and has 15 seconds.
 
 Without the jail, child processes inherit the parent environment. In jail, pass variables
 with `{env: NAME}`. Vis always blocks `LD_*`, `DYLD_*`, `PERL*`, and `BASH_ENV`.
-Declare `NODE_OPTIONS` in `environment:` to pass it to children.
+Declare `NODE_OPTIONS` in `environment:` to pass it to children. A `.env` file cannot change
+`HOME` or `PATH`.
 
 `bash` can add or override variables. Use references for secrets because the transcript
 records literals.
@@ -465,6 +467,19 @@ records literals.
 sh = await bash("npm test", env={"NODE_ENV": "test"})
 sh = await bash("./deploy.sh", env={"STRIPE_KEY": {"keychain": "vis-stripe"}})
 ```
+
+With the jail on, a project file or a call cannot reach outside of it for a value:
+
+| Source | `~/.vis/config.yml` | Project file | `bash` call |
+| --- | --- | --- | --- |
+| `dotenv` | Yes | Yes, if no [`deny_read` rule](jail.md#deny-specific-files) covers the file | As a project file |
+| `env` | Yes | Yes | Only names that a jailed command gets anyway |
+| `keychain` | Yes | With [`jail.keychain: true`](jail.md#executables-and-the-credential-store) | With `jail.keychain: true` |
+| `command` | Yes | No | No |
+
+A `deny_read` rule for a `.env` file also keeps its other values out of the processes.
+A closed entry of a project file leaves the name unset, and `vis-agent doctor` names it.
+A closed source in a call fails with the reason.
 
 ## Router
 
@@ -558,7 +573,6 @@ filesystem:
       optional: true
 jail:
   enabled: true
-  environment: declared          # or inherit
   filesystem:
     allow: [sibling, reference, datasets, cuda, scratch]
     deny_read:                   # patterns denied to every jailed reader

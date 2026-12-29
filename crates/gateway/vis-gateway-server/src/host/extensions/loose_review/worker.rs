@@ -1,8 +1,6 @@
 //! Keep loose extension authority on the host. A service payload cannot name a grant owner.
 
-pub(crate) mod environment;
 mod proxy;
-pub(in crate::host::extensions) use environment::Environment;
 mod shell;
 pub(crate) use proxy::Proxy;
 pub(crate) use proxy::{Gate, Verdict, gateway_ports};
@@ -63,7 +61,7 @@ impl Access {
         declared: &Permissions,
         policy: &Policy,
         runtime: &vis_guest::native::Package,
-        mut environment: Option<Environment>,
+        mut values: BTreeMap<String, String>,
     ) -> io::Result<Arc<Self>> {
         let mut access = Self {
             grants: BTreeSet::new(),
@@ -96,7 +94,7 @@ impl Access {
         access.programs = approval::find_programs(names.map(|(_, name)| name.as_str()))?;
         for (kind, name) in &access.grants {
             if kind == "env"
-                && let Some(value) = environment.as_mut().and_then(|env| env.resolve(name))
+                && let Some(value) = values.remove(name)
             {
                 access.environment.insert(name.clone(), value);
             }

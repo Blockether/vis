@@ -8,6 +8,7 @@
     all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
 ))]
 mod approval;
+pub(crate) use approval::open_regular;
 #[cfg(any(
     all(
         any(target_os = "macos", target_os = "linux"),

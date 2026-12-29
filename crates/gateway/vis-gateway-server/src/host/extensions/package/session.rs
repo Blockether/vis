@@ -31,7 +31,7 @@ pub(in crate::host) use automation::{AutomationCall, run_automation};
 
 use super::manifest::{Audience, Callable, Manifest, Parameter, Phase, Tool, Whole};
 use super::*;
-use crate::host::{extensions::loose_review, runtime::HelloLimits};
+use crate::host::{environment, extensions::loose_review, runtime::HelloLimits};
 use crate::server::Canonical;
 use crate::store::{NativeStore, guest_files::Active};
 use std::{
@@ -1342,21 +1342,11 @@ async fn declared_variables(
     snapshot: &Snapshot,
     sources: ConfigSources,
 ) -> BTreeMap<String, String> {
-    let names = snapshot.declaration.permissions.env.clone();
-    let names = names.filter(|names| !names.is_empty() && snapshot.source_dir.is_none());
-    let (Some(names), Some(home)) = (names, &snapshot.vis_home) else {
+    let (Some(home), None) = (&snapshot.vis_home, &snapshot.source_dir) else {
         return BTreeMap::new();
     };
-    let root = snapshot.session_root.as_deref();
-    let Some(mut environment) = loose_review::worker::Environment::load(home, root, sources).await
-    else {
-        return BTreeMap::new();
-    };
-    let read = tokio::task::spawn_blocking(move || {
-        let value = |name: String| environment.resolve(&name).map(|value| (name, value));
-        names.into_iter().filter_map(value).collect()
-    });
-    read.await.unwrap_or_default()
+    let names = snapshot.declaration.permissions.env.iter().flatten();
+    environment::approved(home, snapshot.session_root.as_deref(), sources, names).await
 }
 
 /// Build the host services of `snapshot` and its bind request.

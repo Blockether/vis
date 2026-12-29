@@ -256,8 +256,15 @@ async fn command(argv: &[String]) -> Option<String> {
     if argv.iter().any(|arg| arg.trim().is_empty()) {
         return None;
     }
-    let mut child = tokio::process::Command::new(binary)
-        .args(args)
+    let mut command = tokio::process::Command::new(binary);
+    command.args(args);
+    printed_secret(command).await
+}
+
+/// The trimmed text that `command` prints in 15 seconds. `None` when it fails or prints
+/// nothing. What it writes to stderr is dropped, so no log has it.
+pub async fn printed_secret(mut command: tokio::process::Command) -> Option<String> {
+    let mut child = command
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .stdout(Stdio::piped())

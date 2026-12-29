@@ -8,6 +8,7 @@
     all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
 ))]
 mod callbacks;
+pub(crate) mod environment;
 pub(crate) mod extensions;
 #[cfg(any(
     all(

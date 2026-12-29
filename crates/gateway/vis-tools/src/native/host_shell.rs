@@ -492,8 +492,8 @@ mod tests {
         fn base(&self, _: &Caller, _: &Path) -> Result<BTreeMap<String, String>, Error> {
             Ok([("PATH".to_owned(), "/usr/bin:/bin".to_owned())].into())
         }
-        fn source(&self, _: &Caller, _: &Path, _: &str, _: &EnvSource) -> Option<String> {
-            None
+        fn source(&self, _: &Caller, _: &str, _: &EnvSource) -> Result<String, String> {
+            Err("no value".into())
         }
     }
 
