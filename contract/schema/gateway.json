@@ -21550,12 +21550,20 @@
       }
     },
     "app_list": {
+      "description": "Live views. A read with `summary=true` gets each app without its body.",
       "type": "object",
       "properties": {
         "views": {
           "type": "array",
           "items": {
-            "type": "object"
+            "oneOf": [
+              {
+                "$ref": "view.json#/$defs/live_view"
+              },
+              {
+                "$ref": "view.json#/$defs/live_view_summary"
+              }
+            ]
           }
         }
       },
@@ -21570,7 +21578,7 @@
           "type": "object",
           "properties": {
             "view": {
-              "type": "object"
+              "$ref": "view.json#/$defs/live_view"
             }
           },
           "required": [
@@ -21705,12 +21713,13 @@
       }
     },
     "view_requests": {
+      "description": "The open input forms of a session.",
       "type": "object",
       "properties": {
         "requests": {
           "type": "array",
           "items": {
-            "type": "object"
+            "$ref": "view.json#/$defs/input_view"
           }
         }
       },

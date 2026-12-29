@@ -1947,8 +1947,61 @@ class GatewayDrain(TypedDict):
     running: int
 
 
+class ViewDraftEntry(TypedDict):
+    """One saved thread draft of an app. `quote` holds the messages of the thread, such
+    as a finding of a check.
+    """
+
+    node_id: CommonNonBlankString
+    thread_id: CommonNonBlankString
+    anchor: NotRequired[ViewAnchor]
+    item_id: NotRequired[CommonNonBlankString]
+    body: str
+    quote: NotRequired[str]
+
+
+class ViewLiveViewSummary(TypedDict):
+    """An app in a list that asked for `summary=true`, or in a `view.open` event of a
+    stream that asked for `app_opens=summary`: the live view of the app without its
+    body. It leaves out `nodes`, `log`, `submissions` and `agent_note`. Read the
+    view to get them.
+    """
+
+    id: CommonNonBlankString
+    owner: NotRequired[ViewLiveOwner]
+    task_id: NotRequired[CommonNonBlankString]
+    title: CommonNonBlankString
+    description: NotRequired[CommonNonBlankString]
+    state: NotRequired[ViewViewState]
+    source: NotRequired[CommonNonBlankString]
+    session_id: NotRequired[CommonNonBlankString]
+    placement: NotRequired[ViewPlacement]
+    key: NotRequired[CommonNonBlankString]
+    extension: NotRequired[CommonNonBlankString]
+    surfaces: NotRequired[ViewAppSurfaces]
+    icon: NotRequired[ViewAppIcon]
+    settings_name: NotRequired[CommonNonBlankString]
+    settings_key: NotRequired[str]
+    scope: NotRequired[ViewAppScope]
+    is_persistent: NotRequired[bool]
+    is_stale: NotRequired[bool]
+    is_reconnectable: NotRequired[bool]
+    is_archived: NotRequired[bool]
+    is_closed: NotRequired[bool]
+    channel_ids: list[CommonNonBlankString]
+    shortcuts: NotRequired[list[ViewShortcut]]
+    header: NotRequired[list[CommonNonBlankString]]
+    timeout_ms: int
+    seq: int
+    created_at: int
+    is_summary: Literal[True]
+    drafts: NotRequired[list[ViewDraftEntry]]
+
+
 class AppList(TypedDict):
-    views: list[dict[str, JSONValue]]
+    """Live views. A read with `summary=true` gets each app without its body."""
+
+    views: list[ViewLiveView | ViewLiveViewSummary]
 
 
 class SdkViewResult(TypedDict):
@@ -1959,7 +2012,7 @@ class SdkViewResult(TypedDict):
 
 
 class AppViewVariant1(TypedDict):
-    view: dict[str, JSONValue]
+    view: ViewLiveView
 
 
 class ViewViewDeltaPatchOpsItem(TypedDict):
@@ -3774,8 +3827,40 @@ class TranscriptRecord(TypedDict):
     has_more: bool
 
 
+class ViewInputOrigin(TypedDict):
+    """The session that asks. A form from a subagent session also names its parent: the
+    leader session, which shows the form.
+    """
+
+    session_id: CommonNonBlankString
+    title: NotRequired[CommonNonBlankString]
+    parent_session_id: NotRequired[CommonNonBlankString]
+    parent_title: NotRequired[CommonNonBlankString]
+
+
+class ViewInputView(TypedDict):
+    """Public input View projection. Routing, validation rules and secret-storage flags
+    stay at the host; created_at and origin are engine stamps.
+    """
+
+    id: CommonNonBlankString
+    title: CommonNonBlankString
+    description: NotRequired[CommonNonBlankString]
+    source: NotRequired[CommonNonBlankString]
+    nodes: list[ViewComponent]
+    submit_label: CommonNonBlankString
+    cancel_label: CommonNonBlankString
+    is_cancellable: bool
+    timeout_ms: int
+    session_id: NotRequired[CommonNonBlankString]
+    created_at: int
+    origin: NotRequired[ViewInputOrigin]
+
+
 class ViewRequests(TypedDict):
-    requests: list[dict[str, JSONValue]]
+    """The open input forms of a session."""
+
+    requests: list[ViewInputView]
 
 
 class SessionModelRecord(TypedDict):

@@ -14,7 +14,7 @@ use vis_contract::{
         SessionOrigin, SessionResume, SessionRole, SessionStatus, SlashCatalog,
     },
     turns::{RequestKind, Turn, TurnCouncil},
-    view::InputView,
+    view::ViewRequests,
 };
 
 /// The stored record of a session and its live gateway status.
@@ -186,7 +186,7 @@ struct Sections {
     #[serde(skip_serializing_if = "Option::is_none")]
     live_views: Option<views::LiveViews>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    input_views: Option<InputViews>,
+    input_views: Option<ViewRequests>,
     #[serde(skip_serializing_if = "Option::is_none")]
     model_settings: Option<SessionModel>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -203,12 +203,6 @@ struct Sections {
     queue_paused: Nullable<vis_contract::turns::QueuePaused>,
     #[serde(skip_serializing_if = "Option::is_none")]
     attach: Option<AttachCursor>,
-}
-
-/// The open input forms of a session.
-#[derive(Serialize)]
-struct InputViews {
-    requests: Vec<InputView>,
 }
 
 /// A session with the sections that the client asked for.
@@ -256,7 +250,7 @@ pub(super) async fn open_session<'a>(
     }
     if include.has("input_views") {
         let requests = g.views().inputs(sid);
-        sections.input_views = Some(InputViews { requests });
+        sections.input_views = Some(ViewRequests { requests });
     }
     Ok(OpenSession {
         session,

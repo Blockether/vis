@@ -6451,6 +6451,14 @@ impl ViewReply {
     }
 }
 
+/// The open input forms of a session.
+/// `gateway.json` `/$defs/view_requests`.
+/// Other keys are allowed. This type drops them.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ViewRequests {
+    pub requests: Vec<InputView>,
+}
+
 /// `gateway.json` `/$defs/sdk_view_state`.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ViewState {

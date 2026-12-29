@@ -1114,6 +1114,7 @@ pub(super) const SHAPES: &[Shape] = &[
         "SessionSurface",
     ),
     shape("view", "/$defs/input_view", "InputView"),
+    gateway("view", "/$defs/view_requests", "ViewRequests"),
     shape("view", "/$defs/operator_action", "OperatorAction"),
     shape(
         "view",

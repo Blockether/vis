@@ -10,8 +10,6 @@
 //   content.json/$defs/block/oneOf/6/properties/output
 //   gateway.json/$defs/app_door_answer
 //   gateway.json/$defs/app_door_request/properties/envelope
-//   gateway.json/$defs/app_list/properties/views/items
-//   gateway.json/$defs/app_view/oneOf/0/properties/view
 //   gateway.json/$defs/bus_signal/properties/data
 //   gateway.json/$defs/client_call_result/oneOf/0/properties/result
 //   gateway.json/$defs/client_calls/properties/calls/items/properties/args/items
@@ -60,7 +58,6 @@
 //   gateway.json/$defs/turn_request/properties/extra_body
 //   gateway.json/$defs/turn_request/properties/reasoning_default
 //   gateway.json/$defs/turn_start_data
-//   gateway.json/$defs/view_requests/properties/requests/items
 //   provider.json/$defs/limit_row/properties/subject
 //   task.json/$defs/status/properties/value
 //   toggle.json/$defs/contribution/properties/check_fn
@@ -3512,14 +3509,15 @@ export type ProviderAuth =
 
 export type CouncilMembers = CouncilMember[];
 
+/** Live views. */
 export interface AppList {
-  views: { [key: string]: JsonValue }[];
+  views: (ViewLiveView | ViewLiveViewSummary)[];
 }
 
 /** One app: the whole view, or the view deltas after the seq in `since`. */
 export type AppView =
   | {
-      view: { [key: string]: JsonValue };
+      view: ViewLiveView;
     }
   | {
       patches: ViewViewDelta[];
@@ -3565,8 +3563,9 @@ export interface ViewOutcome {
   errors?: { [key: string]: string };
 }
 
+/** The open input forms of a session. */
 export interface ViewRequests {
-  requests: { [key: string]: JsonValue }[];
+  requests: ViewInputView[];
 }
 
 /** One bounded page of a log node. */
@@ -8868,13 +8867,36 @@ export interface ViewDraftEntry {
 
 /** An app in a list that asked for `summary=true`, or in a `view.open` event of a stream that asked for `app_opens=summary`: the live view of the app without its body. */
 export interface ViewLiveViewSummary {
+  id: CommonNonBlankString;
+  owner?: ViewLiveOwner;
+  task_id?: CommonNonBlankString;
+  title: CommonNonBlankString;
+  description?: CommonNonBlankString;
+  state?: ViewViewState;
+  source?: CommonNonBlankString;
+  session_id?: CommonNonBlankString;
+  placement?: ViewPlacement;
+  key?: CommonNonBlankString;
+  extension?: CommonNonBlankString;
+  surfaces?: ViewAppSurfaces;
+  icon?: ViewAppIcon;
+  settings_name?: CommonNonBlankString;
+  settings_key?: string;
+  scope?: ViewAppScope;
+  is_persistent?: boolean;
+  is_stale?: boolean;
+  is_reconnectable?: boolean;
+  is_archived?: boolean;
+  is_closed?: boolean;
+  channel_ids: CommonNonBlankString[];
+  shortcuts?: ViewShortcut[];
+  header?: CommonNonBlankString[];
+  timeout_ms: number;
+  seq: number;
+  created_at: number;
   is_summary: true;
   /** The saved thread drafts of the app, which the composer shows. */
   drafts?: ViewDraftEntry[];
-  nodes?: never;
-  log?: never;
-  submissions?: never;
-  agent_note?: never;
 }
 
 export type ViewLiveOp =

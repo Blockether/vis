@@ -44,6 +44,10 @@ const NAMED: &[(&str, &str)] = &[
     ("extension", "/$defs/parameter"),
 ];
 
+/// The definitions of `view` that take fewer components than `component`. No class can say "this
+/// component without one of its keys", so both have the type of each component.
+const BOUNDED_COMPONENTS: &[&str] = &["/$defs/form_component", "/$defs/public_component"];
+
 /// The names of the handles and the result records of the SDK. A wire type gets `Record`.
 const RECORDS: &[&str] = &[
     "Agents",
@@ -175,6 +179,9 @@ impl<'a> Printer<'a> {
             return Ok(name.clone());
         }
         self.reader.documents.resolved(at)?;
+        if at.file == "view" && BOUNDED_COMPONENTS.contains(&at.pointer.as_str()) {
+            return self.named(&At::new("view", "/$defs/component"));
+        }
         let title = type_name(at);
         // A wrapper of a definition with the same name is that definition.
         if let Some(target) = wrapped(self.reader.documents, at)?

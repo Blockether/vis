@@ -4765,28 +4765,46 @@
       ]
     },
     "live_view_summary": {
-      "description": "An app in a list that asked for `summary=true`, or in a `view.open` event of a stream that asked for `app_opens=summary`: the live view of the app without its body. The properties with the schema `false` are the keys that a summary leaves out. Read the view to get them.",
+      "description": "An app in a list that asked for `summary=true`, or in a `view.open` event of a stream that asked for `app_opens=summary`: the live view of the app without its body. It leaves out `nodes`, `log`, `submissions` and `agent_note`. Read the view to get them.",
       "type": "object",
+      "additionalProperties": false,
       "properties": {
-        "is_summary": {
-          "const": true
-        },
+        "id": {"$ref": "#/$defs/live_view/properties/id"},
+        "owner": {"$ref": "#/$defs/live_view/properties/owner"},
+        "task_id": {"$ref": "#/$defs/live_view/properties/task_id"},
+        "title": {"$ref": "#/$defs/live_view/properties/title"},
+        "description": {"$ref": "#/$defs/live_view/properties/description"},
+        "state": {"$ref": "#/$defs/live_view/properties/state"},
+        "source": {"$ref": "#/$defs/live_view/properties/source"},
+        "session_id": {"$ref": "#/$defs/live_view/properties/session_id"},
+        "placement": {"$ref": "#/$defs/live_view/properties/placement"},
+        "key": {"$ref": "#/$defs/live_view/properties/key"},
+        "extension": {"$ref": "#/$defs/live_view/properties/extension"},
+        "surfaces": {"$ref": "#/$defs/live_view/properties/surfaces"},
+        "icon": {"$ref": "#/$defs/live_view/properties/icon"},
+        "settings_name": {"$ref": "#/$defs/live_view/properties/settings_name"},
+        "settings_key": {"$ref": "#/$defs/live_view/properties/settings_key"},
+        "scope": {"$ref": "#/$defs/live_view/properties/scope"},
+        "is_persistent": {"$ref": "#/$defs/live_view/properties/is_persistent"},
+        "is_stale": {"$ref": "#/$defs/live_view/properties/is_stale"},
+        "is_reconnectable": {"$ref": "#/$defs/live_view/properties/is_reconnectable"},
+        "is_archived": {"$ref": "#/$defs/live_view/properties/is_archived"},
+        "is_closed": {"$ref": "#/$defs/live_view/properties/is_closed"},
+        "channel_ids": {"$ref": "#/$defs/live_view/properties/channel_ids"},
+        "shortcuts": {"$ref": "#/$defs/live_view/properties/shortcuts"},
+        "header": {"$ref": "#/$defs/live_view/properties/header"},
+        "timeout_ms": {"$ref": "#/$defs/live_view/properties/timeout_ms"},
+        "seq": {"$ref": "#/$defs/live_view/properties/seq"},
+        "created_at": {"$ref": "#/$defs/live_view/properties/created_at"},
+        "is_summary": {"const": true},
         "drafts": {
           "description": "The saved thread drafts of the app, which the composer shows. The summary leaves this out when the app has no draft.",
           "type": "array",
-          "items": {
-            "$ref": "#/$defs/draft_entry"
-          },
+          "items": {"$ref": "#/$defs/draft_entry"},
           "maxItems": 200
-        },
-        "nodes": false,
-        "log": false,
-        "submissions": false,
-        "agent_note": false
+        }
       },
-      "required": [
-        "is_summary"
-      ]
+      "required": ["id", "title", "channel_ids", "timeout_ms", "seq", "created_at", "is_summary"]
     },
     "live_op": {
       "x-vis-patch-targets": {
