@@ -260,7 +260,7 @@ function Workspace({ compact, fileGroup, storage, scope, sid, kinds, selected, o
         <div className="h-[var(--vis-session-header-height,var(--vis-header-height))] shrink-0" />
         <div className={cn('flex min-h-0 flex-1 flex-col overflow-auto', !moving && 'pointer-events-auto')}>
           <BrowserPanel session={JSON.stringify(['browser', scope, sid, tab.id])} scope={scope}
-            active={active} focused={focused === group} embedded={tab.id !== 'browser'} />
+            active={active} focused={focused === group} />
         </div>
       </div>;
     })}

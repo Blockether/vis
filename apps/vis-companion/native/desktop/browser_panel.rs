@@ -1,16 +1,15 @@
-//! A single child webview lives under the address bar of the main window.
+//! Each browser tab owns a child webview under its address bar.
 //! Only the owner receives page events. The page has no Vis command access.
 
 use crate::proxy_browser::{
-    ProxyRouteOptions, panel_proxy, proxy_browser_available, set_panel_route,
+    PanelId, ProxyRouteOptions, close_panel_proxy, panel_proxy, proxy_browser_available,
+    set_panel_route,
 };
 use tauri::{
     Manager, PhysicalPosition, PhysicalSize, Url, Webview, WebviewUrl, Wry,
     ipc::{Channel, Invoke},
     webview::{NewWindowResponse, PageLoadEvent, WebviewBuilder},
 };
-
-const LABEL: &str = "vis-browser-panel";
 
 pub fn protect(
     handler: impl Fn(Invoke<Wry>) -> bool + Send + Sync + 'static,
@@ -114,11 +113,11 @@ pub enum Action {
     Close,
 }
 
-fn close(owner: &Webview) -> Result<(), String> {
-    if let Some(view) = owner.get_webview(LABEL) {
+fn close(owner: &Webview, panel: PanelId) -> Result<(), String> {
+    if let Some(view) = owner.get_webview(&panel.label()) {
         view.close().map_err(|error| error.to_string())?;
     }
-    set_panel_route(None)?;
+    close_panel_proxy(panel);
     Ok(())
 }
 
@@ -126,6 +125,7 @@ fn close(owner: &Webview) -> Result<(), String> {
 #[tauri::command]
 pub async fn browser_panel_open(
     webview: Webview,
+    panel: PanelId,
     url: String,
     bounds: Bounds,
     route: Option<ProxyRouteOptions>,
@@ -133,17 +133,21 @@ pub async fn browser_panel_open(
     events: Channel<Page>,
 ) -> Result<(), String> {
     let page = address(&url)?;
-    close(&webview)?;
+    if webview.get_webview(&panel.label()).is_some() {
+        return Err("Browser already open.".into());
+    }
     let app = webview.app_handle().clone();
     let picks = events.clone();
     let source = app.clone();
-    let mut builder = WebviewBuilder::new(LABEL, WebviewUrl::External(page))
+    let mut builder = WebviewBuilder::new(panel.label(), WebviewUrl::External(page))
         .on_navigation(move |url| {
             if url.scheme() != "vis-pick" {
                 return allowed(url);
             }
             // Read the current URL from the view, including client-side navigation.
-            let page = source.get_webview(LABEL).and_then(|view| view.url().ok());
+            let page = source
+                .get_webview(&panel.label())
+                .and_then(|view| view.url().ok());
             if let Some(pick) = page.filter(allowed).and_then(|page| selection(url, &page)) {
                 let _ = picks.send(pick);
             }
@@ -151,7 +155,7 @@ pub async fn browser_panel_open(
         })
         .on_new_window(move |url, _| {
             if allowed(&url) {
-                if let Some(view) = app.get_webview(LABEL) {
+                if let Some(view) = app.get_webview(&panel.label()) {
                     let _ = view.navigate(url);
                 }
             }
@@ -176,7 +180,7 @@ pub async fn browser_panel_open(
         if !objc2::available!(macos = 14.0) {
             return Err("The browser panel requires macOS 14 or later.".into());
         }
-        builder = builder.data_store_identifier(*b"VisBrowserPanel!");
+        builder = builder.data_store_identifier(panel.0);
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -184,7 +188,7 @@ pub async fn browser_panel_open(
             .path()
             .app_local_data_dir()
             .map_err(|error| error.to_string())?;
-        builder = builder.data_directory(root.join("browser"));
+        builder = builder.data_directory(root.join("browser").join(panel.label()));
     }
     if let Some(agent) = user_agent {
         if agent.len() > 512 || agent.chars().any(char::is_control) {
@@ -193,7 +197,7 @@ pub async fn browser_panel_open(
         builder = builder.user_agent(&agent);
     }
     if proxy_browser_available() {
-        builder = builder.proxy_url(panel_proxy(route)?);
+        builder = builder.proxy_url(panel_proxy(panel, route)?);
     } else if route.is_some() {
         return Err("This build does not support a gateway proxy.".into());
     }
@@ -201,18 +205,24 @@ pub async fn browser_panel_open(
         .window()
         .add_child(builder, bounds.position(), bounds.size())
     {
-        set_panel_route(None)?;
+        close_panel_proxy(panel);
         return Err(error.to_string());
     }
     Ok(())
 }
 
 #[tauri::command]
-pub async fn browser_panel_update(webview: Webview, action: Action) -> Result<(), String> {
+pub async fn browser_panel_update(
+    webview: Webview,
+    panel: PanelId,
+    action: Action,
+) -> Result<(), String> {
     if matches!(action, Action::Close) {
-        return close(&webview);
+        return close(&webview, panel);
     }
-    let view = webview.get_webview(LABEL).ok_or("Browser closed.")?;
+    let view = webview
+        .get_webview(&panel.label())
+        .ok_or("Browser closed.")?;
     match action {
         Action::Navigate { url } => view.navigate(address(&url)?),
         Action::Back => view.eval("history.back()"),
@@ -222,7 +232,7 @@ pub async fn browser_panel_update(webview: Webview, action: Action) -> Result<()
             .set_focus()
             .and_then(|_| view.eval(include_str!("browser_selection.js"))),
         Action::Annotate { active: false } => view.eval("window.__visCancelPick?.()"),
-        Action::Route { route } => return set_panel_route(route),
+        Action::Route { route } => return set_panel_route(panel, route),
         Action::Zoom { factor } => view.set_zoom(factor.clamp(0.025, 3.0)),
         Action::Place { bounds } => view
             .set_bounds(tauri::Rect {

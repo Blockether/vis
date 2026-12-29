@@ -41,8 +41,8 @@ function visit(history: History, url: string): History {
   return { pages, index: pages.length - 1 };
 }
 
-export function BrowserPanel({ active, session, scope, focused = true, embedded = false }: { focused?: boolean; embedded?: boolean; active: boolean; session: string; scope: string }) {
-  const invoke = embedded ? null : desktopInvoke();
+export function BrowserPanel({ active, session, scope, focused = true }: { focused?: boolean; active: boolean; session: string; scope: string }) {
+  const invoke = desktopInvoke();
   const recent = useBrowserHistory(scope);
   const [showHistory, setShowHistory] = useState(false);
   const field = useRef<HTMLInputElement>(null);
@@ -266,7 +266,7 @@ export function BrowserPanel({ active, session, scope, focused = true, embedded 
             )}
           </div>
         ) : invoke ? (
-          <DesktopPage key={reload} ref={native} invoke={invoke} active={active && !showHistory} url={url} onPage={pageChanged}
+          <DesktopPage session={session} key={reload} ref={native} invoke={invoke} active={active && !showHistory} url={url} onPage={pageChanged}
             userAgent={agent} scale={(fit?.scale ?? 1) * zoom}
             onError={() => { setLoading(false); setError('Could not open this page. Try opening it in your browser.'); }} />
         ) : (

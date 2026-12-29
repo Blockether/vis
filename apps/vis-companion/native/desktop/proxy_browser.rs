@@ -11,6 +11,7 @@
 //! The rules are the rules of the gateway and of `src/lib/private-links.ts`. The shared cases
 //! are in `contract/fixtures/proxy-routes.json`.
 
+use std::collections::HashMap;
 use std::io;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
@@ -28,8 +29,21 @@ const HEAD_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The relay of the private link window.
 static PRIVATE_LINKS: LazyLock<Relay> = LazyLock::new(Relay::new);
-/// The relay of the Browser panel.
-static PANEL: LazyLock<Relay> = LazyLock::new(Relay::new);
+/// One profile and relay per native browser tab.
+#[derive(Clone, Copy, Hash, Eq, PartialEq, serde::Deserialize)]
+pub struct PanelId(pub [u8; 16]);
+
+impl PanelId {
+    pub fn label(self) -> String {
+        format!("vis-browser-{:032x}", u128::from_be_bytes(self.0))
+    }
+}
+
+static PANELS: LazyLock<Mutex<HashMap<PanelId, Relay>>> = LazyLock::new(Mutex::default);
+
+fn panels() -> std::sync::MutexGuard<'static, HashMap<PanelId, Relay>> {
+    PANELS.lock().unwrap_or_else(|error| error.into_inner())
+}
 
 /// The proxy of the gateway and its rules. All connections share one route.
 #[derive(PartialEq)]
@@ -151,9 +165,17 @@ impl Relay {
     }
 }
 
-async fn accept(listener: TcpListener, routes: watch::Receiver<SharedRoute>) {
+async fn accept(listener: TcpListener, mut routes: watch::Receiver<SharedRoute>) {
     loop {
-        match listener.accept().await {
+        let accepted = tokio::select! {
+            biased;
+            changed = routes.changed() => {
+                if changed.is_err() { return; }
+                continue;
+            }
+            accepted = listener.accept() => accepted,
+        };
+        match accepted {
             Ok((client, _)) => {
                 tauri::async_runtime::spawn(relay(client, routes.clone()));
             }
@@ -192,14 +214,27 @@ pub struct ProxyBrowserOptions {
 
 /// Keep the same proxy argument for the lifetime of the browser profile.
 /// With no gateway policy, connections go directly to the host.
-pub fn panel_proxy(options: Option<ProxyRouteOptions>) -> Result<tauri::Url, String> {
-    PANEL.open(options.map(Route::new).transpose()?)
+pub fn panel_proxy(
+    panel: PanelId,
+    options: Option<ProxyRouteOptions>,
+) -> Result<tauri::Url, String> {
+    let route = options.map(Route::new).transpose()?;
+    let mut registry = panels();
+    registry.entry(panel).or_insert_with(Relay::new).open(route)
 }
 
 /// Updating a live policy must preserve form input, zoom and history.
-pub fn set_panel_route(options: Option<ProxyRouteOptions>) -> Result<(), String> {
-    PANEL.set_route(options.map(Route::new).transpose()?);
+pub fn set_panel_route(panel: PanelId, options: Option<ProxyRouteOptions>) -> Result<(), String> {
+    panels()
+        .get(&panel)
+        .ok_or("Browser closed.")?
+        .set_route(options.map(Route::new).transpose()?);
     Ok(())
+}
+
+/// Dropping the sender stops the listener and outstanding tunnels.
+pub fn close_panel_proxy(panel: PanelId) {
+    panels().remove(&panel);
 }
 
 /// Retire the private window's old gateway credentials as soon as Vis changes routes.
@@ -376,6 +411,15 @@ async fn read_head(client: &mut TcpStream, buffer: &mut Vec<u8>) -> io::Result<O
     }
 }
 
+// Direct connections survive policy edits, but never outlive their browser.
+async fn retired(routes: &mut watch::Receiver<SharedRoute>, gateway: bool) {
+    while routes.changed().await.is_ok() {
+        if gateway {
+            return;
+        }
+    }
+}
+
 async fn relay(mut client: TcpStream, mut routes: watch::Receiver<SharedRoute>) -> io::Result<()> {
     let _ = client.set_nodelay(true);
     let mut buffer = Vec::with_capacity(8192);
@@ -402,7 +446,7 @@ async fn relay(mut client: TcpStream, mut routes: watch::Receiver<SharedRoute>) 
     };
     let connected = tokio::select! {
         biased;
-        _ = routes.changed(), if route.is_some() => return Ok(()),
+        _ = retired(&mut routes, route.is_some()) => return Ok(()),
         stream = TcpStream::connect(address) => stream,
     };
     let Ok(mut upstream) = connected else {
@@ -421,7 +465,7 @@ async fn relay(mut client: TcpStream, mut routes: watch::Receiver<SharedRoute>) 
     drop(buffer);
     tokio::select! {
         biased;
-        _ = routes.changed(), if route.is_some() => Ok(()),
+        _ = retired(&mut routes, route.is_some()) => Ok(()),
         result = copy_bidirectional(&mut client, &mut upstream) => result.map(|_| ()),
     }
 }
@@ -610,9 +654,10 @@ mod tests {
         assert!(!route.covers("no.corp", 443));
     }
 
-    /// The only test that uses the two static relays.
+    /// The only test that uses the private window relay.
     #[test]
     fn the_panel_and_the_window_share_no_route() {
+        let id = PanelId([1; 16]);
         let (window_gateway, window_heads) = server();
         let (panel_gateway, panel_heads) = server();
         let (origin, origin_heads) = server();
@@ -626,7 +671,7 @@ mod tests {
             allowed_domains: vec!["both.test".into(), "127.0.0.1".into()],
             ..options(panel_gateway, "panel-token", "", &[443, origin])
         };
-        let url = panel_proxy(Some(panel_options())).unwrap();
+        let url = panel_proxy(id, Some(panel_options())).unwrap();
         let panel = url.port().unwrap();
         assert_eq!(url.host_str(), Some("127.0.0.1"));
         assert_ne!(window, panel);
@@ -653,9 +698,9 @@ mod tests {
         );
 
         // An error keeps the route. A cleared panel goes direct and leaves the window alone.
-        assert!(panel_proxy(Some(options(1, "", "both.test", &[443]))).is_err());
-        assert!(PANEL.route.borrow().is_some());
-        assert_eq!(set_panel_route(None), Ok(()));
+        assert!(panel_proxy(id, Some(options(1, "", "both.test", &[443]))).is_err());
+        assert!(panels()[&id].route.borrow().is_some());
+        assert_eq!(set_panel_route(id, None), Ok(()));
         send(panel, &get);
         let head = origin_heads.recv_timeout(WAIT).unwrap();
         assert!(!head.contains("Proxy-Authorization"));
@@ -664,13 +709,38 @@ mod tests {
         assert!(head.contains(&authorization("window-token")));
 
         // The panel keeps its port after a clear.
-        assert_eq!(panel_proxy(None), Ok(url.clone()));
-        assert_eq!(panel_proxy(Some(panel_options())), Ok(url));
-        assert_eq!(set_panel_route(None), Ok(()));
+        assert_eq!(panel_proxy(id, None), Ok(url.clone()));
+        assert_eq!(panel_proxy(id, Some(panel_options())), Ok(url));
+        assert_eq!(set_panel_route(id, None), Ok(()));
+        close_panel_proxy(id);
         proxy_browser_clear();
         assert!(PRIVATE_LINKS.route.borrow().is_none());
         assert!(window_heads.try_recv().is_err());
         assert!(panel_heads.try_recv().is_err());
+    }
+
+    #[test]
+    fn closing_a_sibling_keeps_the_other_browser_route() {
+        let a = PanelId([2; 16]);
+        let b = PanelId([3; 16]);
+        let (gateway, heads) = server();
+        let first = panel_proxy(a, Some(options(gateway, "first", "both.test", &[443]))).unwrap();
+        let second = panel_proxy(b, None).unwrap();
+        assert_ne!(first, second);
+        assert_ne!(a.label(), b.label());
+        close_panel_proxy(b);
+        assert!(set_panel_route(b, None).is_err());
+        send(
+            first.port().unwrap(),
+            "CONNECT both.test:443 HTTP/1.1\r\nHost: both.test:443\r\n\r\n",
+        );
+        assert!(
+            heads
+                .recv_timeout(WAIT)
+                .unwrap()
+                .contains(&authorization("first"))
+        );
+        close_panel_proxy(a);
     }
 
     #[test]

@@ -48,7 +48,7 @@ export const APP_NAME = 'Vis';
 export const ICON = join(appDir, 'native-assets', 'ios', 'AppIcon-512@2x.png');
 export const OUT_DIR = join(appDir, 'build', 'desktop');
 /** The Vite dev server; see `server` in `vite.config.ts`. */
-export const LIVE_URL = 'http://127.0.0.1:5273';
+export const LIVE_URL = 'http://127.0.0.1:15273';
 
 /** Release installers, or a single host-native dev installer; refuse other hosts. */
 export function desktopTargets(platform, arch, dev = false) {
@@ -324,7 +324,7 @@ export function prepareDesktopHost({ npmCli, toolsDir, env, windowsSigning = fal
     throw new Error('Pake capability changed');
   }
   capability.remote.urls = [
-    ...capability.remote.urls.filter((url) => url !== LIVE_URL),
+    ...capability.remote.urls.filter((url) => url !== LIVE_URL && url !== 'http://127.0.0.1:5273'),
     ...(live ? [LIVE_URL] : []),
   ];
   if (!capability.permissions.includes(ZOOM_PERMISSION)) capability.permissions.push(ZOOM_PERMISSION);

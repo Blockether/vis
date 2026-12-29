@@ -1,4 +1,5 @@
 import { useEffectEvent, useImperativeHandle, useLayoutEffect, useRef, useSyncExternalStore, type Ref } from 'react';
+import { useVisitState } from '../lib/review-memory';
 import { currentPrivateRoute, proxyOptions, watchPrivateLinks, type HostInvoke } from '../lib/private-links';
 
 export type Selection = { label: string; path: string };
@@ -11,6 +12,7 @@ export type PageHandle = { send: (action: Navigation) => void };
 
 type Props = {
   ref: Ref<PageHandle>;
+  session: string;
   invoke: HostInvoke;
   active: boolean;
   userAgent: string | null;
@@ -20,10 +22,17 @@ type Props = {
   onError: () => void;
 };
 
-// A closing session must release the native view before another session opens it.
-let pending = Promise.resolve();
-function enqueue(task: () => Promise<unknown>, failed: () => void) {
-  pending = pending.then(task).then(() => {}, failed);
+// Keep a tab's command order across reloads and user-agent changes.
+// Other tabs never wait for this tab's native view.
+function nativeTab() {
+  const panel = Array.from(crypto.getRandomValues(new Uint8Array(16)));
+  panel[6] = (panel[6] & 15) | 64;
+  panel[8] = (panel[8] & 63) | 128;
+  let pending = Promise.resolve();
+  function enqueue(task: () => Promise<unknown>, failed: () => void) {
+    pending = pending.then(task).then(() => {}, failed);
+  }
+  return { panel, enqueue };
 }
 
 function measure(node: HTMLElement): Bounds | null {
@@ -33,7 +42,8 @@ function measure(node: HTMLElement): Bounds | null {
   return { x: pixels(box.left), y: pixels(box.top), width: pixels(box.width), height: pixels(box.height) };
 }
 
-export function DesktopPage({ ref, invoke, active, url, userAgent, scale, onPage, onError }: Props) {
+export function DesktopPage({ ref, session, invoke, active, url, userAgent, scale, onPage, onError }: Props) {
+  const [{ panel, enqueue }] = useVisitState(session + ':native', nativeTab);
   const slot = useRef<HTMLDivElement>(null);
   const position = useRef<() => void>(() => {});
   const route = useSyncExternalStore(watchPrivateLinks, currentPrivateRoute);
@@ -42,9 +52,9 @@ export function DesktopPage({ ref, invoke, active, url, userAgent, scale, onPage
   const connected = useRef(route);
   useImperativeHandle(ref, () => ({
     send(action) {
-      enqueue(() => invoke('browser_panel_update', { action }), onError);
+      enqueue(() => invoke('browser_panel_update', { panel, action }), onError);
     },
-  }), [invoke, onError]);
+  }), [invoke, onError, panel, enqueue]);
 
   useLayoutEffect(() => {
     const node = slot.current!;
@@ -53,7 +63,7 @@ export function DesktopPage({ ref, invoke, active, url, userAgent, scale, onPage
     let previous: Bounds | null = null;
     let lastScale = 1;
     const failed = () => { if (!disposed) current().onError(); };
-    const update = (action: Action) => enqueue(() => invoke('browser_panel_update', { action }), failed);
+    const update = (action: Action) => enqueue(() => invoke('browser_panel_update', { panel, action }), failed);
     const place = () => {
       // A native child sits above the HTML layer, including menus and dialogs.
       const covered = document.querySelector('[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"],[data-slot="popover-content"]');
@@ -72,7 +82,7 @@ export function DesktopPage({ ref, invoke, active, url, userAgent, scale, onPage
             if (!disposed) current().onPage(page);
           });
           const route = current().route;
-          return invoke('browser_panel_open', { url: current().url, bounds, events, userAgent, route: route && proxyOptions(route) });
+          return invoke('browser_panel_open', { panel, url: current().url, bounds, events, userAgent, route: route && proxyOptions(route) });
         }, failed);
       } else if (!previous || bounds.x !== previous.x || bounds.y !== previous.y ||
         bounds.width !== previous.width || bounds.height !== previous.height) {
@@ -103,14 +113,14 @@ export function DesktopPage({ ref, invoke, active, url, userAgent, scale, onPage
       if (attached.current) update({ kind: 'close' });
       attached.current = false;
     };
-  }, [invoke, userAgent]);
+  }, [invoke, userAgent, panel, enqueue]);
 
   useLayoutEffect(() => {
     if (!attached.current || route === connected.current) return;
     connected.current = route;
     const action: Action = { kind: 'route', route: route && proxyOptions(route) };
-    enqueue(() => invoke('browser_panel_update', { action }), onError);
-  }, [invoke, route, onError]);
+    enqueue(() => invoke('browser_panel_update', { panel, action }), onError);
+  }, [invoke, route, onError, panel, enqueue]);
   useLayoutEffect(() => position.current());
   return <div ref={slot} className="min-h-0 flex-1" />;
 }

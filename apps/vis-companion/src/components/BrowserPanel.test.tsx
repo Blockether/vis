@@ -94,7 +94,7 @@ it('uses the active gateway route in the desktop view and hides it on tab change
   act(() => notify(pick));
   expect(screen.queryByRole('textbox', { name: 'Comment' })).toBeNull();
   click('Annotate');
-  await waitFor(() => expect(invoke).toHaveBeenCalledWith('browser_panel_update', { action: { kind: 'annotate', active: true } }));
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith('browser_panel_update', { panel: expect.any(Array), action: { kind: 'annotate', active: true } }));
   act(() => notify(pick));
   fireEvent.change(screen.getByRole('textbox', { name: 'Comment' }), { target: { value: 'Change the label' } });
   click('Save comment');
@@ -108,13 +108,13 @@ it('uses the active gateway route in the desktop view and hides it on tab change
   expect(invoke.mock.calls.filter(([name]) => name === 'browser_panel_open')).toHaveLength(1);
   await act(async () => setPrivateLinkRoute({ ...route, port: 7892 }, invoke));
   await waitFor(() => expect(invoke).toHaveBeenCalledWith('browser_panel_update', {
-    action: { kind: 'route', route: expect.objectContaining({ proxyPort: 7892 }) },
+    panel: expect.any(Array), action: { kind: 'route', route: expect.objectContaining({ proxyPort: 7892 }) },
   }));
   expect(invoke.mock.calls.filter(([name]) => name === 'browser_panel_open')).toHaveLength(1);
   fireEvent.click(screen.getByRole('tab', { name: 'Files' }));
-  await waitFor(() => expect(invoke).toHaveBeenCalledWith('browser_panel_update', { action: { kind: 'hide' } }));
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith('browser_panel_update', { panel: expect.any(Array), action: { kind: 'hide' } }));
   panel.unmount();
-  await waitFor(() => expect(invoke).toHaveBeenCalledWith('browser_panel_update', { action: { kind: 'close' } }));
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith('browser_panel_update', { panel: expect.any(Array), action: { kind: 'close' } }));
 });
 
 it('sends a single search term to Google and allows embedded HTTPS sites to use their own storage', () => {
@@ -200,4 +200,27 @@ it('moves a tab to another header without recreating its page', () => {
   } finally {
     document.elementFromPoint = hit;
   }
+});
+
+it('opens two native views and targets only the second when closing it', async () => {
+  const invoke = vi.fn(async (_command: string, _args: { panel: number[]; action?: { kind: string } }) => true);
+  vi.stubGlobal('__TAURI__', { core: { invoke, Channel: class {} } });
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 50, 400, 300));
+  render(<Sidebar sid="two-native" />);
+  enter('localhost:5173/first');
+  click('Split right');
+  const second = screen.getAllByRole('textbox', { name: 'Address' })[1];
+  fireEvent.change(second, { target: { value: 'localhost:5173/second' } });
+  fireEvent.submit(second.closest('form')!);
+  const opened = () => invoke.mock.calls.filter(([name]) => name === 'browser_panel_open').map(([, args]) => args.panel);
+  await waitFor(() => expect(opened()).toHaveLength(2));
+  expect(screen.queryByTitle('Browser page')).toBeNull();
+  const [a, b] = opened();
+  expect(a).toHaveLength(16);
+  expect(a).not.toEqual(b);
+  fireEvent.click(screen.getAllByRole('button', { name: 'Close Browser tab' })[1]);
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith('browser_panel_update', { panel: b, action: { kind: 'close' } }));
+  expect(invoke).not.toHaveBeenCalledWith('browser_panel_update', { panel: a, action: { kind: 'close' } });
+  expect(address()).toHaveValue('http://localhost:5173/first');
 });
