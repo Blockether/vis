@@ -1072,6 +1072,7 @@ const LOOSE: &[(&str, &[&str])] = &[
         &["else", "if", "then"],
     ),
     ("view.json/$defs/media", &["else", "if", "then"]),
+    ("view.json/$defs/thread_change", &["else", "if", "then"]),
     ("voice.json/$defs/speech_text/allOf/1", &["not"]),
     ("voice.json/$defs/speech_text/allOf/2", &["not"]),
     ("voice.json/$defs/speech_text/allOf/3", &["not"]),
