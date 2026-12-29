@@ -2,11 +2,13 @@
 
 import asyncio
 import json
+import queue
 import threading
 from concurrent.futures import wait
 
 import blockether.vis as vis
 import pytest
+from blockether.vis._backend import WAIT_MS
 
 
 @pytest.fixture
@@ -129,47 +131,95 @@ def test_idle_shell_door_calls_do_not_grow_with_task_count():
     asyncio.run(check())
 
 
-def test_idle_view_door_calls_do_not_grow_with_watch_count(monkeypatch):
-    import time
+@pytest.fixture
+def waits(live_host, monkeypatch):
+    """A view and the queue of the waits that it sends."""
+    view = vis.View.open("Idle", vis.ui.status("now", "Ready"), flush=60)
+    recorder = live_host.live_view(view.id)
+    send = recorder.live
+    asked: queue.Queue[int] = queue.Queue()
 
-    def measure(size):
-        observed = threading.Event()
-        reads = []
+    def counted(text, listener=None):
+        envelope = json.loads(text)
+        if envelope["op"] == "watch_result":
+            asked.put(envelope["timeout_ms"])
+        return send(text, listener)
+
+    monkeypatch.setattr(recorder, "live", counted)
+    yield view, asked
+    view.close()
+
+
+@pytest.mark.parametrize("size", [1, 32])
+def test_an_idle_view_sends_one_wait_for_all_its_watches(waits, size):
+    view, asked = waits
+    watches = [view.changed() for _ in range(size)]
+    assert asked.get(timeout=30) == WAIT_MS
+    view.close()
+    assert wait(watches, timeout=30).done == set(watches)
+    assert {watch.result() for watch in watches} == {"closed"}
+    assert asked.empty()
+
+
+def test_each_group_of_watches_sends_one_wait(waits):
+    view, asked = waits
+    first = view.changed()
+    assert asked.get(timeout=30) == WAIT_MS
+    view["now"].set("Changed")
+    # This flushes the change. It settles the first group and starts the second one.
+    second = view.changed()
+    assert first.result(timeout=30) == "changed"
+    assert asked.get(timeout=30) == WAIT_MS
+    assert not second.done()
+    view.close()
+    assert second.result(timeout=30) == "closed"
+    assert asked.empty()
+
+
+def test_a_cancel_ends_the_wait_in_the_gateway(waits):
+    view, asked = waits
+    first, second = view.changed(), view.changed()
+    assert asked.get(timeout=30) == WAIT_MS
+    watches = live_threads()
+    assert first.cancel()
+    assert not second.done()
+    assert second.cancel()
+    for thread in watches:
+        thread.join(30)
+        assert not thread.is_alive()
+    assert asked.empty()
+    # The wait ended, but the view did not close.
+    assert not view.changed().done()
+
+
+def live_threads():
+    return [row for row in threading.enumerate() if row.name == "vis-view-change"]
+
+
+def test_an_async_watch_sends_one_wait():
+    async def check():
+        asked = []
+
+        class Counting(vis.testing.LocalBackend):
+            def call(self, op, args, binding):
+                if op == "View._watch_result":
+                    asked.append(args["wait_ms"])
+                    loop.call_soon_threadsafe(armed.set)
+                return super().call(op, args, binding)
+
+        loop, armed = asyncio.get_running_loop(), asyncio.Event()
         with (
-            vis.testing.LocalBackend() as backend,
-            backend.bind(session_id="test"),
-            monkeypatch.context() as patch,
+            Counting() as backend,
+            backend.bind(session_id="test", flavor="async"),
         ):
-            view = vis.View.open("Idle", vis.ui.status("now", "Ready"))
-            recorder = backend.live_view(view.id)
-            original = recorder.live
+            view = await vis.aio.View.open("Idle", vis.ui.status("now", "Ready"))
+            watches = [asyncio.create_task(view.changed()) for _ in range(8)]
+            await asyncio.wait_for(armed.wait(), 30)
+            await view.close()
+            assert set(await asyncio.gather(*watches)) == {"closed"}
+        assert asked == [WAIT_MS]
 
-            def counted(text, listener=None):
-                request = json.loads(text)
-                if request["op"] == "watch_result" or request.get("timeout_ms", 0) > 0:
-                    reads.append(1)
-                    observed.set()
-                    if "timeout_ms" in request:
-                        request["timeout_ms"] = 0
-                        text = json.dumps(request)
-                return original(text, listener)
-
-            patch.setattr(recorder, "live", counted)
-            watches = [view.changed() for _ in range(size)]
-            try:
-                assert observed.wait(30)
-                reads.clear()
-                time.sleep(0.205)
-                count = len(reads)
-                assert not any(watch.done() for watch in watches)
-            finally:
-                view.close()
-            assert wait(watches, timeout=30).done == set(watches)
-            assert {watch.result() for watch in watches} == {"closed"}
-        return count
-
-    counts = [measure(size) for size in (1, 8, 32)]
-    assert min(counts) > 0 and max(counts) - min(counts) <= _TICK_SPREAD, counts
+    asyncio.run(check())
 
 
 def test_changed_waits_without_cancelling_and_keeps_the_first_transition(live_host):

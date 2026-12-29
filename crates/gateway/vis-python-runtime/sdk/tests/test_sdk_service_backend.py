@@ -11,6 +11,7 @@ import pytest
 from blockether import vis
 from blockether.vis import _binding, _contracts, aio, errors
 from blockether.vis._backend._extension_services import ServiceBackend
+from sdk_fixture import both
 from test_agents import _task_page, council_compatible, task_status
 
 
@@ -28,7 +29,7 @@ def test_sdk_services_follow_the_active_call_only():
 
     with pytest.raises(errors.NotBound):
         vis.state.get("message")
-    with backend.activate("demo", {"call": "first"}, exchange):
+    with backend.activate("demo", {"call": "first"}, *both(exchange)):
         old = copy_context()
         assert vis.state.get("message", "missing") == "missing"
         asyncio.run(aio.state.set("message", {"text-with-dash": "Ada"}))
@@ -36,7 +37,7 @@ def test_sdk_services_follow_the_active_call_only():
             pool.submit(old.run, vis.state.get, "message").result()
     with pytest.raises(errors.NoCall):
         old.run(vis.state.get, "message")
-    with backend.activate("demo", {"call": "next"}, exchange):
+    with backend.activate("demo", {"call": "next"}, *both(exchange)):
         with pytest.raises(errors.NoCall):
             old.run(vis.state.get, "message")
         assert vis.context.env("MISSING", "fallback") == "fallback"
@@ -53,10 +54,10 @@ def test_extension_call_context_carries_the_nested_session_id():
     def exchange(*_args):
         return None
 
-    with backend.activate("demo", {"call": "first"}, exchange):
+    with backend.activate("demo", {"call": "first"}, *both(exchange)):
         assert _binding.current.get().session_id is None
     with backend.activate(
-        "demo", {"call": "next", "context": {"session": {"id": "s-1"}}}, exchange
+        "demo", {"call": "next", "context": {"session": {"id": "s-1"}}}, *both(exchange)
     ):
         assert _binding.current.get().session_id == "s-1"
 
@@ -104,7 +105,7 @@ def test_package_forms_relay_nested_validators_to_the_asking_call(is_async):
     field = vis.ui.plaintext("note", label="Note", validate=check)
     form = vis.ui.section("group", field)
     with backend.activate(
-        "demo", {"call": "first", "context": {"session": {"id": "s-1"}}}, calls
+        "demo", {"call": "first", "context": {"session": {"id": "s-1"}}}, *both(calls)
     ):
         result = (
             asyncio.run(aio.hitl.ask("Review", form))
@@ -135,7 +136,9 @@ def test_package_forms_keep_plain_input_receipts(is_async):
         return {"is_submitted": True, "values": {"note": "Yes"}}
 
     with backend.activate(
-        "demo", {"call": "first", "context": {"session": {"id": "s-1"}}}, exchange
+        "demo",
+        {"call": "first", "context": {"session": {"id": "s-1"}}},
+        *both(exchange),
     ):
         field = vis.ui.plaintext("note", label="Note")
         answer = (
@@ -164,7 +167,9 @@ def test_package_view_calls_refuse_wrong_reload_handler_before_exchange():
         {"app_actions/send": action, "apps/another": open_another}
     )
     with backend.activate(
-        "demo", {"call": "first", "context": {"session": {"id": "s-1"}}}, no_exchange
+        "demo",
+        {"call": "first", "context": {"session": {"id": "s-1"}}},
+        *both(no_exchange),
     ):
         app = vis.ui.app("Review", vis.ui.button("send", "Send"), key="review")
         with pytest.raises(TypeError, match="app's declared open callback"):
@@ -184,11 +189,15 @@ def test_package_view_relay_dispatches_a_local_callback_in_a_new_call():
         return {"view_id": "review-view", "is_open": True}
 
     context = {"session": {"id": "s-1"}}
-    with backend.activate("demo", {"call": "first", "context": context}, exchange):
+    with backend.activate(
+        "demo", {"call": "first", "context": context}, *both(exchange)
+    ):
         app = vis.ui.app("Review", vis.ui.button("send", "Send"), key="review")
         vis.View.attach(app, on_event=lambda event: calls.append(event.node_id))
     payload = {"event": {"view_id": "review-view", "type": "click", "node_id": "send"}}
-    with backend.activate("demo", {"call": "next", "context": context}, exchange):
+    with backend.activate(
+        "demo", {"call": "next", "context": context}, *both(exchange)
+    ):
         backend.view_action("view_event", payload)
         with pytest.raises(LookupError, match="no longer listens"):
             backend.view_action("app_actions/send", payload)
@@ -240,7 +249,9 @@ def test_package_council_task_observer_uses_the_call_thread(is_async):
         assert (await asyncio.wait_for(child, 3)).status == "completed"
 
     with backend.activate(
-        "demo", {"call": "first", "context": {"session": {"id": "leader"}}}, exchange
+        "demo",
+        {"call": "first", "context": {"session": {"id": "leader"}}},
+        *both(exchange),
     ):
         with pytest.raises(errors.NotSupported, match=r"Use await aio\.Council\.run"):
             vis.Council().run(

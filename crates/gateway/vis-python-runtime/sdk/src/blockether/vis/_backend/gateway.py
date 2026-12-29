@@ -56,7 +56,7 @@ if TYPE_CHECKING:
         SessionOptions,
     )
     from blockether.vis._client import _LocalService
-    from blockether.vis._entities.view import _EventRelay
+    from blockether.vis._entities.view import _EventRelay, _WatchGroup
 else:
     httpx = _LazyModule("httpx")
 
@@ -342,7 +342,7 @@ class GatewayBackend(RouteBackend):
         self._closed = False
         self._closing = False
         self._client_extensions = {}
-        self._streams: set[_SyncStream | _AsyncStream] = set()
+        self._streams: set[_SyncStream | _AsyncStream | _WatchGroup] = set()
         self._local_service: _LocalService | None = None
 
     def clear_runtime_cache(self) -> None:

@@ -647,6 +647,11 @@ def _wait_interval(deadline: float | None) -> int:
     return max(0, min(1000, int((deadline - time.monotonic()) * 1000)))
 
 
+def _watch_timeout(op: str, args: Args) -> float | None:
+    """The time limit of a request that waits: the wait and ten seconds to answer."""
+    return args["wait_ms"] / 1000 + 10 if op == "View._watch_result" else None
+
+
 def _input_route(route: RouteRequest, raw: object) -> RouteRequest:
     return RouteRequest(
         "GET",
@@ -1665,7 +1670,9 @@ class RouteBackend:
     def call(self, op: str, args: Args, binding: Binding) -> object:
         if op in {"View._watch", "View._watch_result", "View._unwatch"}:
             with self._watch_missing():
-                return self._request(*self._view_watch_route(op, args, binding), None)
+                return self._request(
+                    *self._view_watch_route(op, args, binding), _watch_timeout(op, args)
+                )
         if op == "View._validated":
             return self._request(*self._view_verdict_route(args), None)
         if op == "Session._history_text":
@@ -1770,7 +1777,7 @@ class RouteBackend:
         if op in {"View._watch", "View._watch_result", "View._unwatch"}:
             with self._watch_missing():
                 return await self._arequest(
-                    *self._view_watch_route(op, args, binding), None
+                    *self._view_watch_route(op, args, binding), _watch_timeout(op, args)
                 )
         if op == "View._validated":
             return await self._arequest(*self._view_verdict_route(args), None)

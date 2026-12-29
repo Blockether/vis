@@ -9,6 +9,7 @@ import sys
 import tomllib
 from collections import deque
 from collections.abc import MutableMapping
+from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from importlib.util import module_from_spec, spec_from_file_location
 from itertools import count
@@ -376,7 +377,7 @@ class Extension:
         args, kwargs = tool_arguments(name, parameters, arguments)
         return asyncio.run(handler(*args, **kwargs))
 
-    def dispatch(self, request, host_call):
+    def dispatch(self, request, lane):
         operation = request["op"]
         if operation == "hello":
             if (
@@ -418,15 +419,22 @@ class Extension:
             return self.bind(request)
         if self.tools is not None and operation == "call":
             with (
-                self.backend.activate(self.owner, request, host_call),
+                self.backend.activate(
+                    self.owner, request, lane.host_call, lane.wait_call
+                ),
                 active_access(
-                    self.access_requests, self.owner, request.get("call"), host_call
+                    self.access_requests,
+                    self.owner,
+                    request.get("call"),
+                    lane.host_call,
                 ),
             ):
-                return self.call(request, host_call)
-        raise Fault(
-            "unsupported", "This operation is not available in this worker state."
-        )
+                return self.call(request, lane.host_call)
+        raise unsupported()
+
+
+def unsupported():
+    return Fault("unsupported", "This operation is not available in this worker state.")
 
 
 def invoke_callback(handler, request, host_call):
@@ -478,55 +486,6 @@ def read_frame(stream):
     if len(line) > MAX_FRAME or not line.endswith(b"\n"):
         return None
     return json.loads(line)
-
-
-def serve_legacy(request, extension, read, send, ids):
-    from blockether.vis._backend._runtime_extension_calls import (
-        Cancelled,
-        service_reply,
-    )
-
-    active = []
-
-    def host_call(call, service, payload):
-        frame_id = next(ids)
-        send(
-            {
-                "id": frame_id,
-                "op": "host_call",
-                "call": call,
-                "service": service,
-                "payload": payload,
-            }
-        )
-        return service_reply(frame_id, read, send, dispatch, active, Fault)
-
-    def dispatch(request):
-        frame_id = request["id"]
-        calling = request["op"] == "call"
-        call = request.get("call")
-        if calling:
-            active.append(call)
-        try:
-            send({"id": frame_id, "value": extension.dispatch(request, host_call)})
-        except Cancelled as error:
-            if error.call != call:
-                raise
-            send_cancelled(send, frame_id)
-        except Exception as error:
-            send({"id": frame_id, "error": error_reply(error, calling=calling)})
-        finally:
-            if calling:
-                active.pop()
-
-    while request is not None:
-        if "package" in request and request["op"] in {"bind", "call", "cancel"}:
-            send_unknown_package(send, request)
-        else:
-            dispatch(request)
-        if request["op"] == "stop":
-            return
-        request = read()
 
 
 def send_cancelled(send, frame_id):
@@ -608,16 +567,15 @@ class PackageEnvironment(MutableMapping):
 class PackageLane:
     """One extension and its mailbox; only the connection reader admits work."""
 
-    def __init__(self, worker, name, number, environment):
+    def __init__(self, worker, name, extension, environment):
         self.worker = worker
         self.name = name
         self.environment = environment
-        self.extension = Extension(f"__vis_extension_{number}__")
-        self.extension.ready = True
+        self.extension = extension
         self.requests = deque()
         self.active = []
         self.cancelled = set()
-        Thread(target=self.run, name=f"vis-extension-{number}", daemon=True).start()
+        Thread(target=self.run, name="vis-extension", daemon=True).start()
 
     def run(self):
         changed = self.worker.changed
@@ -641,7 +599,7 @@ class PackageLane:
         try:
             if calling:
                 self.check_cancelled()
-            value = self.extension.dispatch(request, self.host_call)
+            value = self.extension.dispatch(request, self)
             if calling:
                 self.check_cancelled()
             self.worker.send({"id": frame_id, "value": value})
@@ -649,7 +607,8 @@ class PackageLane:
             if error.call != call:
                 raise
             send_cancelled(self.worker.send, frame_id)
-        except Exception as error:
+        except BaseException as error:
+            # An exit of the extension ends its call, not the thread of its lane.
             self.worker.send(
                 {"id": frame_id, "error": error_reply(error, calling=calling)}
             )
@@ -668,75 +627,153 @@ class PackageLane:
                 if call in self.cancelled:
                     raise Cancelled(call)
 
-    def host_call(self, call, service, payload):
-        from blockether.vis._backend._runtime_extension_calls import (
-            MAX_CALL_DEPTH,
-            _nested_call,
-        )
-
+    @contextmanager
+    def asking(self, call, service, payload):
+        """Send a host call. Give the function that takes its reply, if it is there."""
         worker = self.worker
         frame_id = next(worker.ids)
+        frame = {
+            "id": frame_id,
+            "op": "host_call",
+            "call": call,
+            "service": service,
+            "payload": payload,
+        }
+        if self.name is not None:
+            frame["package"] = self.name
         with worker.changed:
+            # A cancelled call asks for nothing more. The host would refuse it.
+            self.check_cancelled()
             worker.replies[frame_id] = None
         try:
-            worker.send(
-                {
-                    "id": frame_id,
-                    "op": "host_call",
-                    "package": self.name,
-                    "call": call,
-                    "service": service,
-                    "payload": payload,
-                }
-            )
-            while True:
-                with worker.changed:
-                    self.check_cancelled()
-                    if worker.stopped:
-                        raise Fault(
-                            "protocol-mismatch", "The host closed the connection."
-                        )
-                    reply = worker.replies[frame_id]
-                    if reply is not None:
-                        break
-                    # The host admits only causal nested calls while this lane is
-                    # parked, just as on the legacy connection.
-                    if (
-                        self.active
-                        and self.requests
-                        and len(self.active) < MAX_CALL_DEPTH
-                    ):
-                        nested = self.requests.popleft()
-                        self.active.append(nested["call"])
-                    else:
-                        worker.changed.wait()
-                        continue
-                _nested_call(self.dispatch, nested)
-            if error := reply.get("error"):
-                raise Fault(error["code"], error["message"])
-            if "value" in reply:
-                return reply["value"]
-            raise Fault(
-                "protocol-mismatch", "Expected a reply to the host service call."
-            )
+            worker.send(frame)
+            yield lambda is_parked: self.take(frame_id, is_parked)
         finally:
             with worker.changed:
                 del worker.replies[frame_id]
 
+    def take(self, frame_id, is_parked):
+        """Return the reply. Without one, a parked lane waits and another gets None."""
+        from blockether.vis._backend._runtime_extension_calls import (
+            MAX_CALL_DEPTH,
+            nested_call,
+        )
+
+        worker = self.worker
+        while True:
+            with worker.changed:
+                self.check_cancelled()
+                if worker.stopped:
+                    raise Fault("protocol-mismatch", "The host closed the connection.")
+                if (reply := worker.replies[frame_id]) is not None:
+                    return reply
+                # The host admits only causal nested calls while a host call is open.
+                if self.active and self.requests and len(self.active) < MAX_CALL_DEPTH:
+                    nested = self.requests.popleft()
+                    self.active.append(nested["call"])
+                elif is_parked:
+                    worker.changed.wait()
+                    continue
+                else:
+                    return None
+            nested_call(self.dispatch, nested)
+
+    def host_call(self, call, service, payload):
+        """Ask the host and block this thread until it answers."""
+        with self.asking(call, service, payload) as take:
+            return reply_value(take(True))
+
+    async def wait_call(self, call, service, payload):
+        """Ask the host. The other tasks of the handler run until it answers."""
+        loop = asyncio.get_running_loop()
+        news = asyncio.Event()
+
+        def wake():
+            # A handler can leave its loop closed with a task in it.
+            with suppress(RuntimeError):
+                loop.call_soon_threadsafe(news.set)
+
+        with self.asking(call, service, payload) as take, self.worker.waking(wake):
+            while (reply := take(False)) is None:
+                await news.wait()
+                news.clear()
+        return reply_value(reply)
+
+
+def reply_value(reply):
+    if error := reply.get("error"):
+        raise Fault(error["code"], error["message"])
+    if "value" in reply:
+        return reply["value"]
+    raise Fault("protocol-mismatch", "Expected a reply to the host service call.")
+
 
 class PackageWorker:
-    def __init__(self, send, ids):
+    """The lanes of one connection: one extension alone, or one for each package."""
+
+    def __init__(self, send, ids, extension):
         self.send = send
         self.ids = ids
+        self.extension = extension
         self.changed = Condition()
+        self.waiting = set()
         self.lanes = {}
         self.replies = {}
         self.stopped = False
 
+    def announce(self):
+        """Wake each lane. The caller holds `changed`."""
+        self.changed.notify_all()
+        for wake in self.waiting:
+            wake()
+
+    @contextmanager
+    def waking(self, wake):
+        with self.changed:
+            self.waiting.add(wake)
+        try:
+            yield
+        finally:
+            with self.changed:
+                self.waiting.discard(wake)
+
     def close(self):
         with self.changed:
             self.stopped = True
-            self.changed.notify_all()
+            self.announce()
+
+    def open_package(self, name, request):
+        if not isinstance(name, str) or not 1 <= len(name) <= 128:
+            raise Fault("invalid-entry", "Give a package name of 1 to 128 characters.")
+        if name in self.lanes:
+            raise Fault("unsupported", "That package is already bound.")
+        environment = request.get("environment", {})
+        if not isinstance(environment, dict) or not all(
+            isinstance(value, str) for value in environment.values()
+        ):
+            raise Fault(
+                "invalid-entry", "Give string values in the package environment."
+            )
+        if not self.lanes:
+            # Keep the native environment intact under the per-package overlay.
+            os.environ = PackageEnvironment()  # noqa: B003
+        extension = Extension(f"__vis_extension_{len(self.lanes) + 1}__")
+        extension.ready = True
+        self.lanes[name] = PackageLane(self, name, extension, environment)
+
+    def lane(self, op, request):
+        """The lane of a request. A discovery or a bind opens it."""
+        name = request.get("package")
+        if op in {"discover", "bind"} and None not in self.lanes:
+            if not self.lanes and "package" not in request:
+                # Without a name, the connection has one extension. It keeps the
+                # native environment.
+                self.lanes[None] = PackageLane(self, None, self.extension, None)
+            elif op == "bind":
+                self.open_package(name, request)
+            else:
+                raise unsupported()
+        return self.lanes.get(name) if name is None or isinstance(name, str) else None
 
     def receive(self, request):
         frame_id = request["id"]
@@ -745,36 +782,12 @@ class PackageWorker:
             with self.changed:
                 if frame_id in self.replies:
                     self.replies[frame_id] = request
-                    self.changed.notify_all()
+                    self.announce()
             return
 
-        name = request.get("package")
-        lane = self.lanes.get(name) if isinstance(name, str) else None
-        if op == "bind":
-            if not isinstance(name, str) or not 1 <= len(name) <= 128:
-                raise Fault(
-                    "invalid-entry", "Give a package name of 1 to 128 characters."
-                )
-            if lane is not None:
-                raise Fault("unsupported", "That package is already bound.")
-            environment = request.get("environment", {})
-            if not isinstance(environment, dict) or not all(
-                isinstance(value, str) for value in environment.values()
-            ):
-                raise Fault(
-                    "invalid-entry", "Give string values in the package environment."
-                )
-            if not self.lanes:
-                # Keep the native environment intact under the per-package overlay.
-                os.environ = PackageEnvironment()  # noqa: B003
-            lane = self.lanes[name] = PackageLane(
-                self, name, len(self.lanes) + 1, environment
-            )
-        elif op not in {"call", "cancel"}:
-            raise Fault(
-                "unsupported", "This operation is not available in this worker state."
-            )
-        if lane is None:
+        if op not in {"discover", "bind", "call", "cancel"}:
+            raise unsupported()
+        if (lane := self.lane(op, request)) is None:
             send_unknown_package(self.send, request)
         elif op == "cancel":
             call = request["call"]
@@ -784,11 +797,11 @@ class PackageWorker:
                     row.get("call") == call for row in lane.requests
                 ):
                     lane.cancelled.add(call)
-                    self.changed.notify_all()
+                    self.announce()
         else:
             with self.changed:
                 lane.requests.append(request)
-                self.changed.notify_all()
+                self.announce()
 
 
 def serve():
@@ -799,14 +812,10 @@ def serve():
     finally:
         sys.path.pop(0)
 
-    legacy = Extension()
-    ids = count(1)
+    extension = Extension()
     send_lock = Lock()
     reader, writer = control_pipes()
     with reader, writer:
-
-        def read():
-            return read_frame(reader)
 
         def send(frame):
             data = encode(frame)
@@ -814,28 +823,25 @@ def serve():
                 writer.write(data)
                 writer.flush()
 
-        worker = PackageWorker(send, ids)
+        worker = PackageWorker(send, count(1), extension)
         try:
-            while (request := read()) is not None:
+            while (request := read_frame(reader)) is not None:
                 frame_id = request["id"]
                 op = request.get("op")
                 try:
                     if op == "stop":
                         send({"id": frame_id, "value": None})
                         return
-                    if op == "hello":
-                        send({"id": frame_id, "value": legacy.dispatch(request, None)})
-                    elif legacy.ready and (
-                        worker.lanes or (op == "bind" and "package" in request)
+                    if extension.ready and (
+                        worker.lanes
+                        or op in {"discover", "bind"}
+                        or "package" in request
                     ):
                         worker.receive(request)
-                    elif legacy.ready and op in {"discover", "bind"}:
-                        serve_legacy(request, legacy, read, send, ids)
-                        return
-                    elif "package" in request and op in {"call", "cancel"}:
-                        send_unknown_package(send, request)
                     else:
-                        send({"id": frame_id, "value": legacy.dispatch(request, None)})
+                        send(
+                            {"id": frame_id, "value": extension.dispatch(request, None)}
+                        )
                 except Exception as error:
                     send({"id": frame_id, "error": error_reply(error)})
         finally:

@@ -6,7 +6,14 @@ import asyncio
 import base64
 import mimetypes
 import sys
-from collections.abc import AsyncGenerator, Callable, Generator, Iterator, Mapping
+from collections.abc import (
+    AsyncGenerator,
+    Awaitable,
+    Callable,
+    Generator,
+    Iterator,
+    Mapping,
+)
 from contextlib import contextmanager
 from pathlib import Path
 from threading import get_ident
@@ -22,7 +29,7 @@ from blockether.vis._wire import to_wire
 
 if TYPE_CHECKING:
     from blockether.vis._backend import Args
-    from blockether.vis._backend._extension_waits import _Validators
+    from blockether.vis._backend._extension_waits import Invoke, Wait, _Validators
     from blockether.vis._binding import CallRecord
     from blockether.vis._wire import JSONObject
 
@@ -37,20 +44,27 @@ _CONTEXT = {
 
 
 class ServiceBackend(PackageViews):
-    """Use one host call at a time, on the thread that owns the connection."""
+    """Send host calls on the thread that runs the active extension call.
+
+    `_invoke` blocks that thread. `_await` lets the other tasks of the handler run.
+    """
 
     _call_owned_task_observer = True
 
     def __init__(self) -> None:
         super().__init__()
-        self._active: tuple[Callable[[str, object], object], CallRecord, int] | None = (
-            None
-        )
+        self._active: tuple[Invoke, Wait, CallRecord, int] | None = None
 
     @contextmanager
     def activate(
-        self, owner: str, request: Mapping[str, object], exchange: Callable[..., object]
+        self,
+        owner: str,
+        request: Mapping[str, object],
+        exchange: Callable[..., object],
+        wait: Callable[..., Awaitable[object]],
     ) -> Iterator[None]:
+        """Run a call. `exchange` blocks its thread. `wait` lets the other tasks of an
+        async handler run."""
         context = cast(
             "CallRecord",
             {
@@ -61,6 +75,7 @@ class ServiceBackend(PackageViews):
         parent = self._active
         self._active = (
             lambda service, payload: exchange(context["id"], service, payload),
+            lambda service, payload: wait(context["id"], service, payload),
             context,
             get_ident(),
         )
@@ -79,19 +94,25 @@ class ServiceBackend(PackageViews):
         finally:
             self._active = parent
 
-    def _invoke(self, service: str, payload: object = None) -> object:
+    def _exchanges(self) -> tuple[Invoke, Wait]:
         # A nested call can own the connection only while its parent is paused.
         active, binding = self._active, _binding.current.get()
         if (
             active is None
-            or get_ident() != active[2]
+            or get_ident() != active[3]
             or binding is None
-            or binding.call is not active[1]
+            or binding.call is not active[2]
         ):
             raise errors.NoCall(
                 "A host service needs an active extension call on its owning thread."
             )
-        return active[0](service, to_wire(payload))
+        return active[:2]
+
+    def _invoke(self, service: str, payload: object = None) -> object:
+        return self._exchanges()[0](service, to_wire(payload))
+
+    async def _await(self, service: str, payload: object) -> object:
+        return await self._exchanges()[1](service, to_wire(payload))
 
     def log(self, level: str, message: str, owner: str | None) -> None:
         self._invoke("log", [level, message])
@@ -129,15 +150,10 @@ class ServiceBackend(PackageViews):
         content: bytes | None = None,
         timeout: float | None = None,
     ) -> Response:
-        return self.request(
-            method,
-            route,
-            path=path,
-            query=query,
-            body=body,
-            content=content,
-            timeout=timeout,
+        frame = self._frame(
+            method, route, path, query, body if content is None else content
         )
+        return self._response(await self._await("gateway-request", frame))
 
     def _publish(self, args: Args) -> dict[str, object]:
         source = args["source"]
@@ -274,7 +290,10 @@ class ServiceBackend(PackageViews):
     async def acall(self, op: str, args: Args, binding: Binding) -> object:
         self._admit(op)
         if op == "hitl.ask":
-            return await ainput(self._invoke, *self._input_request(args, binding))
+            asked = self._input_request(args, binding)
+            return await ainput(self._invoke, self._await, *asked)
+        if op == "View._watch_result" and self._owns_view(args, binding):
+            return await self._await("live", self._view_watch_payload(op, args))
         result = self._dispatch_service(op, args, binding)
         return (
             await super().acall(op, args, binding) if result is _UNHANDLED else result
@@ -294,9 +313,9 @@ class ServiceBackend(PackageViews):
     def stream(
         self, op: str, args: Args, binding: Binding
     ) -> Generator[object, None, None]:
-        return bus_signals(self._bus_call(op, binding), args)
+        return bus_signals(self._bus_calls(op, binding)[0], args)
 
-    def _bus_call(self, op: str, binding: Binding) -> Callable[[str, object], object]:
+    def _bus_calls(self, op: str, binding: Binding) -> tuple[Invoke, Wait]:
         self._admit(op)
         if op != "events.subscribe":
             raise errors.NotSupported(
@@ -304,17 +323,24 @@ class ServiceBackend(PackageViews):
                 "Use events.subscribe for signals on the extension bus."
             )
 
-        def invoke(service: str, payload: object) -> object:
+        def check() -> None:
             if _binding.current.get() is not binding:
                 raise errors.NoCall("Read the subscription in the call that opened it.")
+
+        def invoke(service: str, payload: object) -> object:
+            check()
             return self._invoke(service, payload)
 
-        return invoke
+        async def wait(service: str, payload: object) -> object:
+            check()
+            return await self._await(service, payload)
+
+        return invoke, wait
 
     def astream(
         self, op: str, args: Args, binding: Binding
     ) -> AsyncGenerator[object, None]:
-        return abus_signals(self._bus_call(op, binding), args)
+        return abus_signals(*self._bus_calls(op, binding), args)
 
 
 _UNHANDLED = object()

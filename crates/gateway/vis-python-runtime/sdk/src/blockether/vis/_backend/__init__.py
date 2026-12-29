@@ -93,6 +93,10 @@ if TYPE_CHECKING:
         duration_ms: int | None
 
 
+WAIT_MS = 30_000
+"""How long one request waits for news. The gateway answers at once when there is some."""
+
+
 @runtime_checkable
 class Backend(Protocol):
     """Run SDK operations. ``op`` is an operation id such as ``"Session.list"``."""

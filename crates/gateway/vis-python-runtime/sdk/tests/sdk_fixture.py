@@ -328,3 +328,12 @@ def sdk_fixture(
             return
         with real_client(command, work, on_process=on_process) as client:
             yield client, work, requests
+
+
+def both(exchange):
+    """The two ways of an extension call to ask its host, with one host behind them."""
+
+    async def wait(*asked):
+        return exchange(*asked)
+
+    return exchange, wait

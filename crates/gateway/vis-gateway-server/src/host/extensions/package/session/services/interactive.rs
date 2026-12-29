@@ -189,6 +189,10 @@ fn invalid() -> ApiError {
     ApiError::new(400, "invalid-request", "Invalid extension input request.")
 }
 
+fn ended() -> ApiError {
+    ApiError::new(410, "view-wait-ended", "The call that waited ended.")
+}
+
 /// The payload of `ask_service` in `extension-host.json`: one question to the person.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -246,7 +250,8 @@ struct Field<'a> {
     label: &'a str,
 }
 
-/// The keys of a live View call that choose its owner. The View registry checks the rest.
+/// The keys of a live View call that choose its owner and tell a wait. The View registry
+/// checks the rest.
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct LiveOwner {
@@ -254,6 +259,8 @@ struct LiveOwner {
     hooks: Option<Value>,
     #[serde(deserialize_with = "foreign::string")]
     view_id: Option<String>,
+    #[serde(deserialize_with = "foreign::count")]
+    timeout_ms: Option<u64>,
 }
 
 /// A form of a worker. The host knows the session, so the worker can only repeat it.
@@ -271,6 +278,11 @@ impl LiveOwner {
         self.on_event.is_some()
             || self.hooks.is_some()
             || view.is_some_and(|id| gateway.views().has_extension_generation(id))
+    }
+
+    /// Only a read has a wait limit. It changes nothing, so it can end at any time.
+    fn is_wait(&self) -> bool {
+        self.timeout_ms.is_some()
     }
 }
 
@@ -295,8 +307,14 @@ async fn run(
         }
         let session = (!sid.is_empty()).then_some(sid);
         let views = gateway.views();
+        let is_wait = live.is_wait();
         let answer = views.extension_live(&gateway, session, owner, binding, payload);
-        return answer.await.map(HostValue::new);
+        let answer = tokio::select! {
+            biased;
+            () = cancel.cancelled(), if is_wait => return Err(ended()),
+            answer = answer => answer?,
+        };
+        return Ok(HostValue::new(answer));
     }
     if sid.is_empty() {
         return Err(invalid());
@@ -340,4 +358,71 @@ async fn run(
         value = Some(InputValue::Flag(value == Some(InputValue::Flag(true))));
     }
     Ok(HostValue::new(Asked::new(AskStatus::Answered, value)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use vis_gateway_core::{
+        Config, Ports,
+        ports::Readiness,
+        testing::{CountedIds, InlineSpawner, ManualClock},
+        views::Delivery,
+    };
+
+    #[derive(Debug)]
+    struct Bound;
+
+    impl ExtensionViewBinding for Bound {
+        fn is_active(&self) -> bool {
+            true
+        }
+        fn has_callback(&self, target: &str) -> bool {
+            target == "apps/board"
+        }
+        fn event(&self, _: &str, _: Value, _: Option<Delivery>) {}
+    }
+
+    /// The clock of this gateway stands still, so only news or the cancel ends the wait.
+    #[tokio::test(flavor = "current_thread")]
+    async fn the_end_of_a_call_ends_its_wait_for_a_view() {
+        let gateway = Arc::new(Gateway::new(
+            Config::default(),
+            Ports {
+                clock: Arc::new(ManualClock::new(1)),
+                random: Arc::new(CountedIds::default()),
+                spawner: Arc::new(InlineSpawner),
+            },
+            Readiness::Ready,
+        ));
+        let gw = Arc::downgrade(&gateway);
+        let (relay, binding) = (Relay::default(), Arc::new(Bound));
+        let cancel = CallbackCancel::default();
+        let live = |payload| {
+            let binding = binding.clone();
+            run(
+                &gw,
+                "",
+                "owner",
+                &relay,
+                binding,
+                Door::Live,
+                payload,
+                &cancel,
+            )
+        };
+        let nodes = json!([{"id": "label", "type": "heading", "text": "Hello"}]);
+        let view = json!({"title": "Board", "key": "board", "placement": "attachment",
+                          "scope": "global", "nodes": nodes});
+        let hooks = json!({"reload": "apps/board"});
+        let opened = live(json!({"op": "open", "view": view, "hooks": hooks})).await;
+        let id = opened.unwrap().json()["view_id"].clone();
+        let watch = json!({"op": "watch", "view_id": id, "after": 0, "after_seq": 0});
+        let watch = live(watch).await.unwrap().json()["watch_id"].clone();
+        let read = json!({"op": "watch_result", "view_id": id, "watch_id": watch,
+                          "timeout_ms": 30_000});
+        let (ended, ()) = tokio::join!(live(read), async { cancel.cancel() });
+        assert_eq!(ended.err().unwrap().status, 410);
+    }
 }

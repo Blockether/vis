@@ -2,17 +2,18 @@
 
 from __future__ import annotations
 
-import asyncio
-from collections.abc import AsyncGenerator, Callable, Generator, Iterator
+from collections.abc import AsyncGenerator, Generator, Iterator, Mapping
 from contextlib import contextmanager, suppress
 from typing import TYPE_CHECKING, TypedDict, cast
 
+from blockether.vis._backend import WAIT_MS
+
 if TYPE_CHECKING:
     from blockether.vis._backend import Args
+    from blockether.vis._backend._extension_waits import Invoke, Wait
     from blockether.vis.events import _SignalRow
 
-
-Invoke = Callable[[str, object], object]
+_SERVICE = "bus-subscribe"
 
 
 class _Receipt(TypedDict):
@@ -24,36 +25,31 @@ class _Poll(TypedDict):
 
 
 @contextmanager
-def _subscription(
-    invoke: Invoke, args: Args
-) -> Iterator[Callable[[int], _SignalRow | None]]:
-    service = "bus-subscribe"
+def _subscription(invoke: Invoke, args: Args) -> Iterator[Mapping[str, object]]:
+    """Open the subscription. Give the poll that reads its next signal."""
     opening = {"op": "open", "pattern": args["pattern"], "scope": args["scope"]}
-    receipt = cast(_Receipt, invoke(service, opening))["id"]
-
-    def poll(wait_ms: int) -> _SignalRow | None:
-        answer = invoke(service, {"op": "poll", "id": receipt, "wait_ms": wait_ms})
-        return cast(_Poll, answer)["signal"]
-
+    receipt = cast(_Receipt, invoke(_SERVICE, opening))["id"]
     try:
-        yield poll
+        yield {"op": "poll", "id": receipt, "wait_ms": WAIT_MS}
     finally:
         # When the connection or call is gone, the host closes the receipt.
         with suppress(Exception):
-            invoke(service, {"op": "close", "id": receipt})
+            invoke(_SERVICE, {"op": "close", "id": receipt})
 
 
 def bus_signals(invoke: Invoke, args: Args) -> Generator[_SignalRow, None, None]:
     with _subscription(invoke, args) as poll:
         while True:
-            if (signal := poll(1000)) is not None:
+            if (signal := cast(_Poll, invoke(_SERVICE, poll))["signal"]) is not None:
                 yield signal
 
 
-async def abus_signals(invoke: Invoke, args: Args) -> AsyncGenerator[_SignalRow, None]:
+async def abus_signals(
+    invoke: Invoke, wait: Wait, args: Args
+) -> AsyncGenerator[_SignalRow, None]:
     with _subscription(invoke, args) as poll:
         while True:
-            if (signal := poll(0)) is not None:
+            if (
+                signal := cast(_Poll, await wait(_SERVICE, poll))["signal"]
+            ) is not None:
                 yield signal
-            else:
-                await asyncio.sleep(0.05)

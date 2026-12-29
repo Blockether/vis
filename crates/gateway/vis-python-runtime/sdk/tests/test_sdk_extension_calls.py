@@ -7,7 +7,8 @@ import pytest
 from blockether import vis
 from blockether.vis import errors
 from blockether.vis._backend._extension_services import ServiceBackend
-from blockether.vis._backend._runtime_extension_calls import Cancelled, service_reply
+from blockether.vis._backend._runtime_extension_calls import nested_call
+from sdk_fixture import both
 
 
 def test_nested_exchange_restores_the_parent_scope():
@@ -19,40 +20,18 @@ def test_nested_exchange_restores_the_parent_scope():
         return call
 
     async def outer():
-        with backend.activate("demo", {"call": "outer"}, exchange):
+        with backend.activate("demo", {"call": "outer"}, *both(exchange)):
             parent = copy_context()
-            frames = iter([{"op": "call", "id": 2}, {"id": 1, "value": "done"}])
 
             def child(frame):
                 assert frame["id"] == 2
-                with backend.activate("demo", {"call": "inner"}, exchange):
+                with backend.activate("demo", {"call": "inner"}, *both(exchange)):
                     with pytest.raises(errors.NoCall):
                         parent.run(vis.state.get, "name")
                     assert vis.state.get("name") == "inner"
 
-            assert (
-                service_reply(
-                    1, lambda: next(frames), None, child, ["outer"], ValueError
-                )
-                == "done"
-            )
+            nested_call(child, {"op": "call", "id": 2})
             assert vis.state.get("name") == "outer"
 
     asyncio.run(outer())
     assert sent == [("inner", "state-get"), ("outer", "state-get")]
-
-
-def test_cancel_matches_an_active_call_and_not_a_service_id():
-    sent = []
-    frames = iter(
-        [
-            {"id": 1, "op": "cancel", "call": "old"},
-            {"id": 2, "op": "cancel", "call": "outer"},
-        ]
-    )
-    with pytest.raises(Cancelled) as error:
-        service_reply(
-            1, lambda: next(frames), sent.append, None, ["outer", "inner"], ValueError
-        )
-    assert error.value.call == "outer"
-    assert sent == [{"id": 1, "value": None}, {"id": 2, "value": None}]

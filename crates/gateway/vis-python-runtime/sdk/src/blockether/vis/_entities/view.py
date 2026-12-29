@@ -43,6 +43,7 @@ from typing import (
 
 import blockether.vis as _vis
 from blockether.vis import _binding, errors, types, ui
+from blockether.vis._backend import WAIT_MS
 from blockether.vis._entities._data import field
 from blockether.vis._ops import Entity, Maker, operation
 from blockether.vis._wire import (
@@ -91,6 +92,78 @@ class _Watch(Future[str]):
 
     def __await__(self) -> Generator[object, None, str]:
         return asyncio.wrap_future(self).__await__()
+
+
+class _WatchGroup:
+    """The futures that wait for the same news of a view. One request waits for all."""
+
+    def __init__(self, view: View, key: tuple[int, int], reply: _Answer) -> None:
+        self.view = view
+        self.key = key
+        self.watch_id: str = _watch_id(reply)
+        self.watches: list[_Watch] = []
+        self.context = copy_context()
+        # A client that closes ends the waits, as it ends its streams.
+        self.streams: set[object] = getattr(view._binding.backend, "_streams", set())
+        self.streams.add(self)
+
+    def start(self, work: Callable[[], None]) -> None:
+        run = self.context.copy().run
+        Thread(target=run, args=(work,), daemon=True, name="vis-view-change").start()
+
+    def add(self, watch: _Watch) -> None:
+        self.watches.append(watch)
+        watch.add_done_callback(self._left)
+
+    def _is_open(self) -> bool:
+        return self.view._watches.get(self.key) is self
+
+    def _leave(self) -> None:
+        del self.view._watches[self.key]
+        self.streams.discard(self)
+
+    def _left(self, _: Future[str]) -> None:
+        """End the wait in the gateway when the caller cancelled each future."""
+        with self.view._watch_lock:
+            if not self._is_open() or not all(watch.done() for watch in self.watches):
+                return
+            self._leave()
+        self.start(self._unwatch)
+
+    def _unwatch(self) -> None:
+        with suppress(Exception):
+            self.view._request(False, "_unwatch", watch_id=self.watch_id)
+
+    def _settle(self, outcome: str | Exception) -> None:
+        with self.view._watch_lock:
+            if not self._is_open():
+                return
+            self._leave()
+        for watch in self.watches:
+            with suppress(InvalidStateError):
+                if isinstance(outcome, Exception):
+                    watch.set_exception(outcome)
+                else:
+                    watch.set_result(outcome)
+
+    def wait(self) -> None:
+        """Wait in the gateway until there is news. A cancel ends the wait there."""
+        outcome: str | Exception | None = None
+        while outcome is None:
+            try:
+                reply = self.view._request(
+                    False, "_watch_result", watch_id=self.watch_id, wait_ms=WAIT_MS
+                )
+                if not self._is_open():
+                    return
+                outcome = self.view._watch_ready(reply)
+            except Exception as error:
+                outcome = error
+        self._settle(outcome)
+
+    def close(self) -> None:
+        """End the wait of a client that closes."""
+        self._settle(errors.TransportError("client is closed"))
 
 
 class _AsyncGate:
@@ -458,8 +531,7 @@ class View(Entity[_Data]):
     title: str = field("title", "The title of the view.")
     placement: Placement = field("placement", "The place that shows the view.")
     _validators: _Validators
-    _watches: dict[tuple[int, int], tuple[str, builtins.list[_Watch]]]
-    _watch_worker: Thread | None
+    _watches: dict[tuple[int, int], _WatchGroup]
     _async_watches: dict[tuple[int, int], tuple[asyncio.Task[str], int]]
     _buffer: builtins.list[_Op]
     _validators_dirty: bool
@@ -516,7 +588,6 @@ class View(Entity[_Data]):
         self._lock = RLock()
         self._watch_lock = Lock()
         self._watches = {}
-        self._watch_worker = None
         self._async_watches = {}
         self._async_lock = _AsyncGate()
         self._learn(self._data.get("nodes"))
@@ -808,49 +879,6 @@ class View(Entity[_Data]):
                 self._settle({"is_open": False, "result": reply.get("result")})
         return ready
 
-    def _poll_watches(self) -> None:
-        while True:
-            with self._watch_lock:
-                if not self._watches:
-                    self._watch_worker = None
-                    return
-                groups = list(self._watches.items())
-            for key, (watch_id, watchers) in groups:
-                with self._watch_lock:
-                    if not any(not watch.done() for watch in watchers):
-                        self._watches.pop(key)
-                        abandoned = True
-                    else:
-                        abandoned = False
-                if abandoned:
-                    with suppress(Exception):
-                        self._request(False, "_unwatch", watch_id=watch_id)
-                    continue
-                outcome: str | Exception
-                try:
-                    reply = self._request(
-                        False,
-                        "_watch_result",
-                        watch_id=watch_id,
-                        wait_ms=40 if len(groups) == 1 else 0,
-                    )
-                    ready = self._watch_ready(reply)
-                    if ready is None:
-                        continue
-                    outcome = ready
-                except Exception as caught:
-                    outcome = caught
-                with self._watch_lock:
-                    self._watches.pop(key)
-                    completed = tuple(watchers)
-                for watch in completed:
-                    with suppress(InvalidStateError):
-                        if isinstance(outcome, Exception):
-                            watch.set_exception(outcome)
-                        else:
-                            watch.set_result(outcome)
-            time.sleep(0.02)
-
     def changed(self) -> Future[str]:
         """Return a future that reports the first unread change, event, or close."""
         watch = _Watch()
@@ -859,8 +887,6 @@ class View(Entity[_Data]):
                 self.flush()
             except errors.ViewClosed:
                 pass
-            if start := getattr(self._binding.backend, "watch", None):
-                return start(self)
             key = self._cursor, self._watch_seq
             if not self._is_open:
                 watch.set_result("closed")
@@ -873,17 +899,10 @@ class View(Entity[_Data]):
                 if reply.get("readiness"):
                     immediate = reply
                 else:
-                    self._watches[key] = (_watch_id(reply), [watch])
-            else:
-                group[1].append(watch)
-            if self._watches and self._watch_worker is None:
-                self._watch_worker = Thread(
-                    target=copy_context().run,
-                    args=(self._poll_watches,),
-                    daemon=True,
-                    name="vis-view-change",
-                )
-                self._watch_worker.start()
+                    group = self._watches[key] = _WatchGroup(self, key, reply)
+                    group.start(group.wait)
+            if group is not None:
+                group.add(watch)
         if immediate is not None:
             ready = self._watch_ready(immediate)
             assert ready is not None
@@ -898,27 +917,16 @@ class View(Entity[_Data]):
         try:
             while True:
                 reply = await self._request(
-                    True, "_watch_result", watch_id=watch_id, wait_ms=100
+                    True, "_watch_result", watch_id=watch_id, wait_ms=WAIT_MS
                 )
                 if ready := self._watch_ready(reply):
                     return ready
-                await asyncio.sleep(0.02)
         except BaseException:
             with suppress(Exception):
                 await self._request(True, "_unwatch", watch_id=watch_id)
             raise
 
     async def _achanged(self) -> str:
-        if start := getattr(self._binding.backend, "watch", None):
-            async with self._async_lock:
-                try:
-                    await _await_twin(self.flush())
-                except errors.ViewClosed:
-                    pass
-                watch = start(self)
-                if getattr(self._binding.backend, "async_watch_start", False):
-                    watch = await watch
-            return await watch
         async with self._async_lock:
             try:
                 await _await_twin(self.flush())
