@@ -186,7 +186,14 @@ impl NativeTurns {
         sessions.extend(turns.iter().map(|row| row.session_id.clone()));
         for sid in sessions {
             let state = self.session(&sid);
-            self.load(&mut *state.lock().await, &sid).await?;
+            let mut slot = state.lock().await;
+            self.load(&mut slot, &sid).await?;
+            slot.resumes = slot.queue.running().is_none()
+                && turns.iter().any(|row| {
+                    row.session_id == sid
+                        && row.kind == PendingKind::Parked
+                        && row.owner != self.0.owner
+                });
         }
         Ok(turns)
     }
@@ -211,6 +218,7 @@ impl NativeTurns {
             }
             let state = self.session(&sid);
             let mut slot = state.lock().await;
+            slot.resumes = false;
             if slot.queue.running().is_some() {
                 continue;
             }

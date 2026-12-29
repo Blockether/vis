@@ -208,6 +208,8 @@ impl SessionSlot {
 
 struct Session {
     loaded: bool,
+    /// The turn that a stop cut goes on first. Until then each new message waits.
+    resumes: bool,
     queue: SessionQueue,
     live: Option<(String, Arc<Cancel>)>,
     prediction: Option<tokio::task::AbortHandle>,
@@ -278,6 +280,7 @@ impl Session {
     fn new(sid: &str) -> Self {
         Self {
             loaded: false,
+            resumes: false,
             queue: SessionQueue::new(sid.into()),
             live: None,
             prediction: None,
@@ -652,11 +655,12 @@ impl NativeTurns {
         self.0.runs.lock().draining
     }
 
-    /// Whether `queue` starts nothing now: the gateway ends, or its first message still waits
-    /// for the login shell and the next one goes behind it.
-    fn holds(&self, queue: &SessionQueue) -> bool {
+    /// Whether the queue starts nothing now: the gateway ends, or its first message still waits
+    /// for the login shell or a cut turn, and the next one goes behind it.
+    fn holds(&self, slot: &Session) -> bool {
+        let queue = &slot.queue;
         let waits = || queue.running().is_none() && queue.queued().next().is_some();
-        self.draining() || (login::is_pending() && waits())
+        self.draining() || ((slot.resumes || login::is_pending()) && waits())
     }
 
     /// Admit one turn. A host that drains admits none.
@@ -1411,9 +1415,13 @@ impl NativeTurns {
         let rooted = launch.and_then(|turn| turn_facts(facts, turn));
         let facts = rooted.as_ref().unwrap_or(facts);
         // The login shell can name a provider or its key, and the commands of a turn need it.
-        // Until it answers, the turn stays in the queue: `restart` starts it then.
+        // Until it answers, the turn stays in the queue: `restart` starts it then. A command that
+        // needs neither goes at once, but not before the turn that a stop cut.
         let waits = launch.is_some_and(|turn| {
-            login::is_pending() && !goals::local_only(turn) && !host_commands::accepts(turn)
+            slot.resumes
+                || (login::is_pending()
+                    && !goals::local_only(turn)
+                    && !host_commands::accepts(turn))
         });
         let execution = match launch.cloned() {
             Some(turn) if !waits && !self.draining() => {
@@ -1931,7 +1939,7 @@ impl NativeTurns {
             .uuid()
             .ok_or_else(|| ApiError::new(500, "internal-error", "Cannot generate a turn ID."))?;
         let mut queue = slot.queue.clone();
-        queue.set_draining(self.holds(&queue));
+        queue.set_draining(self.holds(&slot));
         let accepted = queue.submit_council(
             Admission {
                 turn_id,
@@ -2038,7 +2046,7 @@ impl NativeTurns {
         }
         let now = self.wall_ms();
         let mut queue = slot.queue.clone();
-        queue.set_draining(self.holds(&queue));
+        queue.set_draining(self.holds(&slot));
         let effects = queue.expire_edits(now);
         if effects.is_empty() {
             return Ok(());
@@ -2254,7 +2262,7 @@ impl NativeTurns {
         }
         let now = self.wall_ms();
         let mut queue = slot.queue.clone();
-        queue.set_draining(self.holds(&queue));
+        queue.set_draining(self.holds(&slot));
         let mut effects = QueueEffects::default();
         let mut signal = None;
         let mut status = 200;

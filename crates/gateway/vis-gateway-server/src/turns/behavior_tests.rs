@@ -3628,6 +3628,59 @@ fn a_stop_keeps_the_pause_of_a_turn_that_fails_at_that_moment() {
     });
 }
 
+#[cfg(unix)]
+#[test]
+fn a_command_waits_behind_the_turn_that_goes_on_after_the_login_shell() {
+    let name =
+        "turns::behavior_tests::a_command_waits_behind_the_turn_that_goes_on_after_the_login_shell";
+    if !crate::login_env::tests::is_own_process(name) {
+        return;
+    }
+    run(async {
+        let home = Home::new();
+        let factories = |script: &Arc<Script>| Scripted {
+            script: script.clone(),
+            titles: false,
+        };
+        let script = Arc::new(Script::default());
+        script.hold("Never.");
+        let h = Harness::start(&home, factories(&script), "{}").await;
+        let sid = h.session(Some("Before")).await;
+        h.submit(&sid, json!({"request":"work"})).await;
+        h.until(async || script.calls.lock().len() == 1).await;
+        h.stop().await;
+
+        let shell = login::begin().unwrap();
+        let again = Arc::new(Script::default());
+        again.reply("Done.");
+        let h = Harness::start(&home, factories(&again), "{}").await;
+        // The process of the first gateway is gone.
+        h.store.disown_pending_turns().await.unwrap();
+        Turns::restore(&h.turns).await.unwrap();
+        let path = format!("/v1/sessions/{sid}/turns");
+        for name in ["After", "Later"] {
+            let command = json!({"request":format!("/rename {name}")});
+            let (code, turn) = h.call("POST", &path, command).await;
+            assert_eq!((code, &turn["status"]), (202, &json!("queued")), "{turn}");
+        }
+        assert_eq!(again.calls.lock().len(), 0);
+        drop(shell);
+        h.until(async || {
+            let facts = h.store.session_get(sid.clone()).await.unwrap().unwrap();
+            facts.session.title.as_deref() == Some("Later")
+        })
+        .await;
+        assert_eq!(again.calls.lock().len(), 1);
+        let (_, all) = h.call("GET", &path, Value::Null).await;
+        let turns = all["turns"].as_array().unwrap().iter();
+        let turns: Vec<_> = turns
+            .map(|turn| turn["request"].as_str().unwrap())
+            .collect();
+        assert_eq!(turns, ["work", "/rename After", "/rename Later"]);
+        h.stop().await;
+    });
+}
+
 #[test]
 fn a_queued_turn_keeps_numbers_above_i64() {
     run(async {
