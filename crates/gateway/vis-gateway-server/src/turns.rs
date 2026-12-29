@@ -957,7 +957,7 @@ impl NativeTurns {
             let task_entry = turn.council_entry_id;
             let voice = turn.input.live_voice();
             if let Some(prior) = &mut prior {
-                prior.start = base.messages.len() - prior.count;
+                prior.start = base.messages.len().saturating_sub(prior.count);
             }
             let mut trusted_task = None;
             if let Some(entry_id) = task_entry {
@@ -3689,7 +3689,7 @@ impl Pings {
             }
             let written = vis_codec::json::append(&mut out, &ping);
             // The list still needs its last bracket.
-            let is_full = out.len() - HEAD.len() >= LIMIT && !ids.is_empty();
+            let is_full = out.len().saturating_sub(HEAD.len()) >= LIMIT && !ids.is_empty();
             if written.is_err() || is_full {
                 out.truncate(end);
                 break;

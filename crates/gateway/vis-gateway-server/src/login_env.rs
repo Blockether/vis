@@ -329,9 +329,9 @@ fn collect(child: &mut std::process::Child, limit: Duration) -> io::Result<Vec<u
 
 /// Sleep until `pipe` has bytes or closes, for `time` at most.
 fn readable(pipe: &impl AsRawFd, time: Duration) -> io::Result<bool> {
-    let end = Instant::now() + time;
+    let start = Instant::now();
     loop {
-        let left = end.saturating_duration_since(Instant::now());
+        let left = time.saturating_sub(start.elapsed());
         let mut file = libc::pollfd {
             fd: pipe.as_raw_fd(),
             events: libc::POLLIN,
