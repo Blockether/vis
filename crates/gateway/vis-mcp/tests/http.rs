@@ -214,6 +214,8 @@ impl HttpPort for TaskPeer {
                     );
                     assert!(request.headers.get_named("mcp-param-absent").is_none());
                     assert_eq!(params["name"], "café");
+                    // The caller keeps its own words. The words of Vis stay true.
+                    assert_eq!(meta["progressToken"], "caller");
                     json!({"resultType":"task","taskId":"fixture","status":"working","pollIntervalMs":1})
                 }
                 "tasks/get" => {
@@ -250,12 +252,14 @@ fn stateless_task_polls_with_a_floor_and_returns_only_its_result() {
     assert_eq!(conn.catalog().tools.len(), 1);
     assert_eq!(conn.catalog().tools[0]["name"], "café");
     let mut context = Context::from_waker(Waker::noop());
+    let request = json!({
+        "name":"café",
+        "arguments":{"settings":{"text":" hi ","count":-2,"enabled":false}},
+        "_meta":{"progressToken":"caller","io.modelcontextprotocol/protocolVersion":"other"},
+    });
     for wrong_task in [false, true] {
         peer.wrong_task.store(wrong_task, Ordering::SeqCst);
-        let mut call = pin!(conn.call(
-            McpMethod::CallTool,
-            json!({"name":"café","arguments":{"settings":{"text":" hi ","count":-2,"enabled":false}}}),
-        ));
+        let mut call = pin!(conn.call(McpMethod::CallTool, request.clone()));
         assert!(call.as_mut().poll(&mut context).is_pending());
         clock.advance(99);
         assert!(call.as_mut().poll(&mut context).is_pending());
@@ -274,10 +278,7 @@ fn stateless_task_polls_with_a_floor_and_returns_only_its_result() {
     }
     assert_eq!(&peer.calls.lock()[..2], ["server/discover", "tools/list"]);
     assert!(!peer.calls.lock().iter().any(|name| name == "tasks/cancel"));
-    let mut pending = conn.call(
-        McpMethod::CallTool,
-        json!({"name":"café","arguments":{"settings":{"text":" hi ","count":-2,"enabled":false}}}),
-    );
+    let mut pending = conn.call(McpMethod::CallTool, request);
     assert!(pending.as_mut().poll(&mut context).is_pending());
     drop(pending);
     assert_eq!(peer.calls.lock().last().unwrap(), "tasks/cancel");

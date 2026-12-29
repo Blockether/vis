@@ -38,6 +38,15 @@ fn parameters(params: Value) -> Result<Map<String, Value>, ApiError> {
     Ok(fields)
 }
 
+/// The parameters of a request as the caller gives them.
+#[derive(Deserialize)]
+struct Asked {
+    #[serde(rename = "_meta", default, deserialize_with = "fields")]
+    meta: Option<Map<String, Value>>,
+    #[serde(flatten)]
+    params: Map<String, Value>,
+}
+
 /// The parameters of a request, with what a stateless server has to know about the client.
 #[derive(Serialize)]
 struct Annotated {
@@ -47,8 +56,11 @@ struct Annotated {
     meta: Meta,
 }
 
+/// The words of the caller, then those of Vis. A word of Vis replaces the same word of the caller.
 #[derive(Serialize)]
 struct Meta {
+    #[serde(flatten)]
+    caller: Map<String, Value>,
     #[serde(rename = "io.modelcontextprotocol/protocolVersion")]
     protocol_version: &'static str,
     #[serde(rename = "io.modelcontextprotocol/clientCapabilities")]
@@ -60,9 +72,12 @@ struct Meta {
 pub(super) fn annotate(params: Value, features: &Features) -> Result<Value, ApiError> {
     let mut capabilities = features.capabilities();
     capabilities.extensions = Some(Extensions { tasks: Empty {} });
+    let asked = Value::Object(parameters(params)?);
+    let Asked { meta, params } = Asked::deserialize(asked).map_err(|_| invalid())?;
     Ok(json!(Annotated {
-        params: parameters(params)?,
+        params,
         meta: Meta {
+            caller: meta.unwrap_or_default(),
             protocol_version: VERSION,
             capabilities,
             client: features::CLIENT,
