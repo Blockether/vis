@@ -2,6 +2,7 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
+import limits from '../../../../contract/fixtures/space-agent-limits.json';
 import {
   SpaceAgent, type SpaceAgentAsk, type SpaceAgentDecision, type SpaceAgentProps, type SpaceAgentReview,
 } from './SpaceAgent';
@@ -159,22 +160,28 @@ it.each([0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, Infinity, NaN])('does not offe
   expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
 });
 
-it('rejects a question over 4096 characters and accepts the exact boundary', async () => {
+it('applies the shared scalar and whitespace limits in the question form', async () => {
   const port = localPort();
   const user = userEvent.setup();
   render(<SpaceAgent context={context} port={port} />);
   await user.click(address());
-  const maxQuestion = 'a'.repeat(4096);
-  expect(question()).toHaveAttribute('maxlength', '4096');
-  fireEvent.change(question(), { target: { value: `${maxQuestion}a` } });
-  expect(send()).toBeDisabled();
-  fireEvent.submit(screen.getByRole('form', { name: 'Address agent' }));
-  expect(port.ask).not.toHaveBeenCalled();
-  fireEvent.change(question(), { target: { value: maxQuestion } });
-  await user.click(send());
-  expect(port.ask).toHaveBeenCalledExactlyOnceWith({
-    scope: context.scope, space: context.space, agent: context.agent, question: maxQuestion,
-  });
+  expect(question()).not.toHaveAttribute('maxlength');
+  for (const { text, repeat, valid } of limits.questions) {
+    const value = text.repeat(repeat);
+    fireEvent.change(question(), { target: { value } });
+    expect(send()).toHaveProperty('disabled', !valid);
+    if (valid) {
+      await user.click(send());
+      expect(port.ask).toHaveBeenCalledExactlyOnceWith({
+        scope: context.scope, space: context.space, agent: context.agent, question: value,
+      });
+      port.ask.mockClear();
+      await user.click(address());
+    } else {
+      fireEvent.submit(screen.getByRole('form', { name: 'Address agent' }));
+      expect(port.ask).not.toHaveBeenCalled();
+    }
+  }
 });
 
 it('renders approved history only for the target ID in the current-scope snapshot', () => {

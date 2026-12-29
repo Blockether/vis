@@ -1,4 +1,5 @@
 import { useRef, useState, type FormEvent } from 'react';
+import { isSpaceAgentQuestion } from '../lib/space-agent';
 import { Button } from './ui/button';
 import { Checkbox } from './ui/checkbox';
 import { Textarea } from './ui/textarea';
@@ -50,6 +51,7 @@ export interface SpaceAgentPort {
 export interface SpaceAgentProps {
   context: SpaceAgentScope & { agentLabel?: string };
   port: SpaceAgentPort;
+  access?: { role: 'member'; fileRequired: boolean; sent: boolean } | { role: 'owner'; sent: boolean };
   // An already-reviewed file offered for explicit inclusion, not an automatic attachment.
   file?: { scope: string; message: number; label: string };
   // Supply an owner-only review and approved history for the current scope.
@@ -59,15 +61,10 @@ export interface SpaceAgentProps {
 
 type ActionStatus = 'pending' | 'accepted' | 'unknown';
 
-const maxQuestionLength = 4096;
 const bodyClass = 'whitespace-break-spaces [overflow-wrap:anywhere]';
 
 function isMessageId(id: number) {
   return Number.isSafeInteger(id) && id > 0;
-}
-
-function isQuestionValid(question: string) {
-  return question.length <= maxQuestionLength && question.trim().length > 0;
 }
 
 export function SpaceAgent(props: SpaceAgentProps) {
@@ -75,7 +72,7 @@ export function SpaceAgent(props: SpaceAgentProps) {
   return <ScopedSpaceAgent key={JSON.stringify([scope, space, agent, audience])} {...props} />;
 }
 
-function ScopedSpaceAgent({ context, port, file, ownerReview, history }: SpaceAgentProps) {
+function ScopedSpaceAgent({ context, port, access, file, ownerReview, history }: SpaceAgentProps) {
   const { scope, space, agent, audience, agentLabel } = context;
   const offeredFile = file?.scope === scope && isMessageId(file.message) ? file : undefined;
   const approvedHistory = history?.scope === scope
@@ -86,13 +83,15 @@ function ScopedSpaceAgent({ context, port, file, ownerReview, history }: SpaceAg
   const askLock = useRef(false);
   const [decisions, setDecisions] = useState<ReadonlyMap<string, ActionStatus>>(() => new Map());
   const decisionLocks = useRef(new Set<string>());
-  const review = ownerReview && ownerReview.scope === scope && ownerReview.space === space &&
+  const review = access?.role !== 'member' && ownerReview && ownerReview.scope === scope && ownerReview.space === space &&
     ownerReview.agent === agent && ownerReview.audience.length === audience.length &&
     ownerReview.audience.every(({ id, label }, index) => id === audience[index]?.id && label === audience[index]?.label) ? ownerReview : undefined;
   const reviewStatus = review && decisions.get(review.ticket);
 
   async function ask(question: string, message: number | undefined) {
-    if (askLock.current || !isQuestionValid(question) || (message !== undefined && message !== offeredFile?.message)) return;
+    if (access?.role === 'owner' || access?.sent || askLock.current || !isSpaceAgentQuestion(question) ||
+        (message !== undefined && message !== offeredFile?.message) ||
+        (access?.fileRequired && message === undefined)) return;
     askLock.current = true;
     setAskStatus('pending');
     try {
@@ -105,7 +104,7 @@ function ScopedSpaceAgent({ context, port, file, ownerReview, history }: SpaceAg
   }
 
   async function decide(decision: SpaceAgentDecision['decision']) {
-    if (!review || decisionLocks.current.has(review.ticket)) return;
+    if (!review || access?.sent || decisionLocks.current.has(review.ticket)) return;
     const { ticket } = review;
     decisionLocks.current.add(ticket);
     function mark(status: ActionStatus) {
@@ -123,17 +122,18 @@ function ScopedSpaceAgent({ context, port, file, ownerReview, history }: SpaceAg
   return (
     <section aria-label="Space agent">
       <p>Target: {agentLabel || 'Agent'}</p>
-      {addressing ? (
+      {access?.role === 'owner' ? null : addressing ? (
         <AskForm
           key={offeredFile && JSON.stringify([offeredFile.message, offeredFile.label])}
           audience={audience}
           file={offeredFile}
-          locked={askStatus === 'pending' || askStatus === 'unknown'}
+          locked={access?.sent || askStatus === 'pending' || askStatus === 'unknown'}
+          fileRequired={access?.fileRequired}
           onAsk={ask}
           onCancel={() => { if (!askLock.current) setAddressing(false); }}
         />
       ) : (
-        <Button type="button" onClick={() => {
+        <Button type="button" disabled={access?.sent || (access?.role === 'member' && askStatus === 'accepted')} onClick={() => {
           askLock.current = false;
           setAskStatus(undefined);
           setAddressing(true);
@@ -148,10 +148,10 @@ function ScopedSpaceAgent({ context, port, file, ownerReview, history }: SpaceAg
           <h3>Review agent reply</h3>
           <Audience labels={review.audience} />
           <div aria-label="Exact reply text" role="group" className={bodyClass}>{review.body}</div>
-          <Button type="button" disabled={reviewStatus !== undefined} onClick={() => void decide('approve')}>
+          <Button type="button" disabled={access?.sent || reviewStatus !== undefined} onClick={() => void decide('approve')}>
             Approve publication
           </Button>
-          <Button type="button" disabled={reviewStatus !== undefined} onClick={() => void decide('reject')}>
+          <Button type="button" disabled={access?.sent || reviewStatus !== undefined} onClick={() => void decide('reject')}>
             Reject reply
           </Button>
           {reviewStatus === 'pending' && <p role="status">Recording decision…</p>}
@@ -174,19 +174,21 @@ function ScopedSpaceAgent({ context, port, file, ownerReview, history }: SpaceAg
   );
 }
 
-function AskForm({ audience, file, locked, onAsk, onCancel }: {
+function AskForm({ audience, file, locked, fileRequired, onAsk, onCancel }: {
   audience: readonly AudienceMember[];
   file: SpaceAgentProps['file'];
   locked: boolean;
+  fileRequired?: boolean;
   onAsk: (question: string, message: number | undefined) => Promise<void>;
   onCancel: () => void;
 }) {
   const [question, setQuestion] = useState('');
   const [includeFile, setIncludeFile] = useState(false);
+  const ready = !locked && isSpaceAgentQuestion(question) && (!fileRequired || (file !== undefined && includeFile));
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!locked && isQuestionValid(question)) void onAsk(question, includeFile ? file?.message : undefined);
+    if (ready) void onAsk(question, includeFile ? file?.message : undefined);
   }
 
   return (
@@ -194,14 +196,14 @@ function AskForm({ audience, file, locked, onAsk, onCancel }: {
       <Audience labels={audience} />
       <label>
         Question for the agent
-        <Textarea maxLength={maxQuestionLength} value={question} disabled={locked} onChange={event => setQuestion(event.target.value)} />
+        <Textarea value={question} disabled={locked} onChange={event => setQuestion(event.target.value)} />
       </label>
       {file && (
         <Checkbox checked={includeFile} disabled={locked} onCheckedChange={setIncludeFile}>
           Include reviewed file: {file.label}
         </Checkbox>
       )}
-      <Button type="submit" disabled={locked || !isQuestionValid(question)}>Send question</Button>
+      <Button type="submit" disabled={!ready}>Send question</Button>
       <Button type="button" disabled={locked} onClick={onCancel}>Cancel</Button>
     </form>
   );

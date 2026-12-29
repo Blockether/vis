@@ -59,6 +59,7 @@ pub mod sessions;
 pub mod settings;
 pub mod shell;
 pub mod snapshot;
+pub mod space_agent;
 pub mod steps;
 pub mod task;
 pub mod turns;

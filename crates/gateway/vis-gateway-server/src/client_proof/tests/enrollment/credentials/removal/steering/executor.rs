@@ -294,8 +294,20 @@ pub(super) async fn exercise(
             let target = offer.target().clone();
             assert!(offer.ask(desk, &chat, phone, &target, text).is_err());
             let offer = desk.offer(&mut chat, user, &room, message).unwrap();
-            let target = offer.target().clone();
-            Some(offer.ask(desk, &chat, user, &target, text).unwrap())
+            let view = offer.view().unwrap();
+            assert_eq!(view.space, room.as_str());
+            assert_eq!(view.audience.len(), 2);
+            let ask = vis_contract::space_agent::SpaceAgentAsk {
+                scope: view.scope,
+                space: view.space,
+                agent: view.agent,
+                question: text.into(),
+                message: view.message,
+            };
+            let bytes = vis_codec::json::to_vec(&ask).unwrap();
+            let (accepted, ack) = offer.receive(desk, &chat, user, &bytes).unwrap();
+            assert!(ack.accepted && ack.scope == ask.scope && ack.space == ask.space);
+            Some(accepted)
         } else if from_chat {
             let pick = chat.select_for_session(user, &room, message).unwrap();
             assert!(
@@ -652,16 +664,50 @@ pub(super) async fn exercise(
                         .decide(desk, owner, phone, &completed, ticket, Decision::Reject)
                         .is_err()
                 );
-                let review = completed
-                    .preview(desk, user, owner, |p| ticket = p.ticket)
+                use vis_contract::space_agent::{SpaceAgentDecide, SpaceAgentDecision};
+                let mut second_ticket = [0; 32];
+                let other_review = completed
+                    .preview(desk, user, owner, |p| second_ticket = p.ticket)
                     .unwrap();
+                let mut packet = None;
+                let review = completed
+                    .present(desk, user, owner, |frame| packet = Some(frame))
+                    .unwrap();
+                let frame = packet.unwrap();
+                assert_eq!(frame.body, completed.review());
+                let decision = SpaceAgentDecide {
+                    space: frame.space,
+                    scope: frame.scope,
+                    ticket: frame.ticket,
+                    decision: if text == "reject reply" {
+                        SpaceAgentDecision::Reject
+                    } else {
+                        SpaceAgentDecision::Approve
+                    },
+                };
+                let (consent, ack) = review
+                    .receive(
+                        desk,
+                        owner,
+                        user,
+                        &completed,
+                        &vis_codec::json::to_vec(&decision).unwrap(),
+                    )
+                    .unwrap();
+                assert!(ack.accepted && ack.scope == decision.scope && ack.space == decision.space);
+                let opposite = if text == "reject reply" {
+                    Decision::Approve
+                } else {
+                    Decision::Reject
+                };
+                assert!(
+                    other_review
+                        .decide(desk, owner, user, &completed, second_ticket, opposite)
+                        .is_err()
+                );
+                assert!(completed.preview(desk, user, owner, |_| panic!()).is_err());
                 if text == "reject reply" {
-                    assert!(
-                        review
-                            .decide(desk, owner, user, &completed, ticket, Decision::Reject)
-                            .unwrap()
-                            .is_none()
-                    );
+                    assert!(consent.is_none());
                     assert!(completed.publish(desk, user, &mut chat).is_err());
                     assert_eq!(
                         desk.status(user, origin, request.operation).unwrap(),
@@ -674,13 +720,8 @@ pub(super) async fn exercise(
                     );
                     continue;
                 }
-                publish
-                    .set(
-                        review
-                            .decide(desk, owner, user, &completed, ticket, Decision::Approve)
-                            .unwrap(),
-                    )
-                    .unwrap();
+                assert!(consent.is_some());
+                publish.set(consent).unwrap();
             } else if text != "direct" {
                 assert!(completed.deliver(desk, user).is_err());
                 publish
@@ -717,6 +758,14 @@ pub(super) async fn exercise(
                     matches!(page.as_slice(),[Entry::Agent{body,agent,..}] if body=="answer"&&*agent!=[0;32])
                 );
                 assert_eq!(chat.steering_history(owner, &room, after).unwrap(), page);
+                let item =
+                    crate::client_proof::session::steering::executor::actions::channel::entry(
+                        page.into_iter().next().unwrap(),
+                    )
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(item.body, "answer");
+                assert_eq!(item.agent.len(), 64);
                 assert_eq!(
                     desk.status(user, origin, request.operation).unwrap(),
                     Phase::Released

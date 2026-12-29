@@ -8,6 +8,7 @@ use crate::{
     client_proof::credentials::Login,
     store::project_admin::note_share::desk::{Desk as Chat, chat_steering::Selection},
 };
+pub(crate) mod channel;
 type Stamp = [u8; 32];
 
 pub(super) fn agent(space: &SharedSpaceId, scope: Stamp) -> Stamp {
@@ -164,7 +165,7 @@ impl Completed<'_> {
                 Ok((expected, vault, chat))
             },
             |(expected, _vault, _chat), _, current| {
-                if !current() {
+                if self.decided.get().is_some() || !current() {
                     return Err(Invalid);
                 }
                 show(Preview {
@@ -218,7 +219,7 @@ impl Review {
                 let (saved, current) = live.receipt(state, person, request, Phase::Started)?;
                 let publication =
                     live.publication(request, *saved, current.epoch, &completed.text)?;
-                if publication != self.expected {
+                if completed.decided.get().is_some() || publication != self.expected {
                     return Err(Invalid);
                 }
                 let vault = completed.vault.pin(request.session)?;
@@ -234,7 +235,14 @@ impl Review {
                 };
                 Ok((outcome, vault, chat))
             },
-            |(result, _vault, _chat), _, current| current().then_some(result).ok_or(Invalid),
+            |(result, _vault, _chat), _, current| {
+                // Still under the same authority lock as the check above.
+                if !current() {
+                    return Err(Invalid);
+                }
+                completed.decided.set(()).map_err(|_| Invalid)?;
+                Ok(result)
+            },
         )
     }
 }

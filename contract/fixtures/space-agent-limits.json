@@ -1,0 +1,40 @@
+{
+  "questions": [
+    {
+      "text": "\ud83d\udcdd",
+      "repeat": 4096,
+      "valid": true
+    },
+    {
+      "text": "\ud83d\udcdd",
+      "repeat": 4097,
+      "valid": false
+    },
+    {
+      "text": "\u0085",
+      "repeat": 1,
+      "valid": false
+    },
+    {
+      "text": "\ufeff",
+      "repeat": 1,
+      "valid": true
+    },
+    {
+      "text": "\u001c",
+      "repeat": 1,
+      "valid": true
+    },
+    {
+      "text": " ",
+      "repeat": 1,
+      "valid": false
+    },
+    {
+      "text": "",
+      "repeat": 1,
+      "valid": false
+    }
+  ],
+  "invalidBody": ""
+}

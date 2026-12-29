@@ -53,6 +53,9 @@ impl Vault {
 
 /// Held only by the trusted host for review. Not a publishable response.
 pub(crate) struct Completed<'a> {
+    // A Run can complete only once and cannot be reconstructed on restart.
+    // All review tickets for that result share the same final decision.
+    decided: std::sync::OnceLock<()>,
     run: Run,
     permit: &'a Permit<'a>,
     text: String,
@@ -184,6 +187,7 @@ impl<R: Admissions> Desk<'_, R> {
         let run = flight.run.take().ok_or(Invalid)?;
         match result {
             Ok((text, vault)) => Ok(Completed {
+                decided: Default::default(),
                 run,
                 permit,
                 text,

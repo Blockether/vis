@@ -19286,6 +19286,203 @@
         "thinking"
       ]
     },
+    "space_agent_decision": {
+      "type": "string",
+      "enum": [
+        "approve",
+        "reject"
+      ]
+    },
+    "space_agent_offer": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "scope": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "space": {
+          "type": "string",
+          "pattern": "^space:[0-9a-f]{32}$"
+        },
+        "agent": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "audience": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "uniqueItems": true,
+          "minItems": 2
+        },
+        "message": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "scope",
+        "space",
+        "agent",
+        "audience"
+      ]
+    },
+    "space_agent_ask": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "scope": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "space": {
+          "type": "string",
+          "pattern": "^space:[0-9a-f]{32}$"
+        },
+        "agent": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "question": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "pattern": "[^\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]"
+        },
+        "message": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "scope",
+        "space",
+        "agent",
+        "question"
+      ]
+    },
+    "space_agent_review": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "scope": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "space": {
+          "type": "string",
+          "pattern": "^space:[0-9a-f]{32}$"
+        },
+        "agent": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "audience": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "uniqueItems": true,
+          "minItems": 2
+        },
+        "ticket": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "body": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "scope",
+        "space",
+        "agent",
+        "audience",
+        "ticket",
+        "body"
+      ]
+    },
+    "space_agent_decide": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "scope": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "space": {
+          "type": "string",
+          "pattern": "^space:[0-9a-f]{32}$"
+        },
+        "ticket": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "decision": {
+          "$ref": "#/$defs/space_agent_decision"
+        }
+      },
+      "required": [
+        "scope",
+        "space",
+        "ticket",
+        "decision"
+      ]
+    },
+    "space_agent_accepted": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "scope": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "space": {
+          "type": "string",
+          "pattern": "^space:[0-9a-f]{32}$"
+        },
+        "accepted": {
+          "type": "boolean",
+          "const": true
+        }
+      },
+      "required": [
+        "scope",
+        "space",
+        "accepted"
+      ]
+    },
+    "space_agent_entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "agent": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "id": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "body": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "agent",
+        "id",
+        "body"
+      ]
+    },
     "transcript_search": {
       "type": "object",
       "properties": {
