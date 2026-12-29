@@ -2,6 +2,11 @@ import assert from 'node:assert/strict';
 import { expectedScale } from './check-icons.mjs';
 
 async function checkApplicationRows(page, height, diagnostics = height) {
+  const gap = await page.locator('[data-transcript-preview]').evaluate((preview) => {
+    const request = preview.querySelector('[data-search-side="request"]');
+    return request.getBoundingClientRect().top - preview.getBoundingClientRect().top - preview.clientTop;
+  });
+  assert.equal(gap, 0, 'The first message starts at the top inside the preview border');
   const { frames, rows, type } = await page.evaluate(() => {
     const table = document.querySelector('[aria-label="Application diagnostics"]');
     const frames = ['Theme', 'Mode'].map((name) => {

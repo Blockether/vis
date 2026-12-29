@@ -61,7 +61,7 @@
 [data-transcript-preview] .transcript-column {
   --bleed-start: var(--layout-gutter);
   --bleed-end: var(--layout-gutter);
-  padding: var(--layout-gutter);
+  padding: 0 var(--layout-gutter) var(--layout-gutter);
 }
 
 [data-transcript-preview] [data-transcript-message][data-search-side="request"] {
