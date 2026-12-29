@@ -1,5 +1,5 @@
 /** Pages of these themes change in place, as in index.css: no motion of any kind. */
-const STILL_THEMES = new Set(['paper', 'paper-dark', 'high-contrast-light', 'high-contrast-dark']);
+const STILL_THEMES = new Set(['paper', 'high-contrast-light', 'high-contrast-dark']);
 
 /** Does this page show new transcript content in motion? */
 export function wantsLiveMotion(): boolean {

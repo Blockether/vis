@@ -30,7 +30,7 @@ async function checkFields(browser, base, touch) {
       if (width >= 640) assert.equal(await page.locator('.settings-view nav .search-band').evaluate((el) => el.offsetHeight), compact);
     }
     if (touch) return;
-    for (const theme of ['tokyonight-day', 'tokyonight-moon', 'paper', 'paper-dark', 'high-contrast-light',
+    for (const theme of ['tokyonight-day', 'tokyonight-moon', 'paper', 'high-contrast-light',
       'high-contrast-dark', 'solarized-light', 'solarized-dark', 'modern-light', 'modern-dark', 'blockether-light', 'blockether-dark']) {
       const colors = await fields.evaluateAll((inputs, theme) => {
         document.documentElement.dataset.theme = theme;

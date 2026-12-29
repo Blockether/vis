@@ -217,6 +217,7 @@ export async function getPrimaryConnection(): Promise<GatewayConn | null> {
 /** The stored id. An id that the theme picker does not offer is no choice: the default applies. */
 function normalizeThemePref(raw: string | null): ThemePref {
   const id = raw?.trim();
+  if (id === 'paper-auto' || id === 'paper-dark') return 'paper';
   // Preserve the saved mode when collapsing the old Tokyo choices.
   if (id === 'tokyo-night' || id === 'tokyo-storm') return 'tokyo';
   if (id === 'tokyo-night-light' || id === 'tokyo-storm-light') return 'tokyonight-day';

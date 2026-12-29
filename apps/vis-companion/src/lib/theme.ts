@@ -51,7 +51,7 @@ export function resolveTheme(pref: string): ThemeChoice {
     const shade = mode === 'Auto'
       ? (globalThis.matchMedia?.(DARK_SCHEME).matches ? 'Dark' : 'Light')
       : mode;
-    id = family[shade];
+    id = family[shade] ?? family.Light;
   }
   const theme = THEMES.find((choice) => choice.id === id) ?? DEFAULT_THEME;
   return brand?.label ? { ...theme, label: brand.label } : theme;

@@ -1,13 +1,13 @@
 // @vitest-environment jsdom
 import { expect, it, vi } from 'vitest';
 import html from '../../index.html?raw';
-import { families, modes, themeSelection } from './appearance';
+import { families, themeModes, themeSelection } from './appearance';
 import { loadThemePrefSync } from './storage';
 import { paintStoredTheme } from './theme';
 import { THEMES } from './themes.generated';
 
 const preferences = families.flatMap((family) =>
-  modes.map((mode) => ({ family, mode, pref: family[mode] })));
+  themeModes(family).map((choice) => ({ family, ...choice })));
 
 it('round trips each theme and mode through a distinct preference', () => {
   const palettes = new Set(THEMES.map((item) => item.id));
@@ -15,7 +15,7 @@ it('round trips each theme and mode through a distinct preference', () => {
   for (const { family, mode, pref } of preferences) {
     expect(themeSelection(pref)).toEqual({ family, mode });
     expect(palettes.has(family.Light)).toBe(true);
-    expect(palettes.has(family.Dark)).toBe(true);
+    if (family.Dark) expect(palettes.has(family.Dark)).toBe(true);
   }
 });
 
@@ -27,6 +27,14 @@ it('paints the same palette and browser chrome before and after the bundle loads
   try {
     for (const dark of [false, true]) {
       vi.stubGlobal('matchMedia', () => ({ matches: dark }));
+      for (const saved of ['paper-auto', 'paper-dark']) {
+        localStorage.setItem('vis.themePref', saved);
+        boot(document, localStorage);
+        expect(document.documentElement.dataset.theme).toBe('paper');
+        expect(meta.content).toBe('#ffffff');
+        expect(loadThemePrefSync()).toBe('paper');
+        expect(paintStoredTheme().id).toBe('paper');
+      }
       for (const suffix of ['night', 'storm']) {
         for (const [saved, canonical, id] of [
           ['tokyo-' + suffix, 'tokyo', dark ? 'tokyonight-moon' : 'tokyonight-day'],

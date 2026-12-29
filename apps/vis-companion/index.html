@@ -34,6 +34,7 @@
       if (pref === 'tokyo-night' || pref === 'tokyo-storm') pref = 'tokyo';
       if (pref === 'tokyo-night-light' || pref === 'tokyo-storm-light') pref = 'tokyonight-day';
       if (pref === 'tokyonight-night' || pref === 'tokyonight-storm') pref = 'tokyonight-moon';
+      if (pref === 'paper-auto' || pref === 'paper-dark') pref = 'paper';
       // Match the theme picker before the first frame, including automatic shades.
       var darkSystem = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
       var palettes = [
@@ -41,13 +42,13 @@
         { auto: 'modern', light: 'modern-light', dark: 'modern-dark', dayColor: '#ffffff', nightColor: '#212121' },
         { auto: 'tokyo', light: 'tokyonight-day', dark: 'tokyonight-moon', dayColor: '#faf9f7', nightColor: '#222436' },
         { auto: 'solarized', light: 'solarized-light', dark: 'solarized-dark', dayColor: '#fdf6e3', nightColor: '#002b36' },
-        { auto: 'paper-auto', light: 'paper', dark: 'paper-dark', dayColor: '#ffffff', nightColor: '#202020' },
+        { light: 'paper', dayColor: '#ffffff' },
         { auto: 'high-contrast', light: 'high-contrast-light', dark: 'high-contrast-dark', dayColor: '#ffffff', nightColor: '#000000' },
       ];
       var family = palettes.find(function (item) {
         return pref === item.auto || pref === item.light || pref === item.dark;
       }) || palettes[0];
-      var dark = pref === family.dark || (pref !== family.light && darkSystem);
+      var dark = family.dark && (pref === family.dark || (pref !== family.light && darkSystem));
       document.documentElement.dataset.style = family.auto === 'modern' ? 'modern' : 'classic';
       var chrome = dark ? family.nightColor : family.dayColor;
       pref = dark ? family.dark : family.light;

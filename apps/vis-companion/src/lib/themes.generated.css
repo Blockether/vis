@@ -273,46 +273,6 @@
   --vis-color-page: var(--vis-color-bg);
 }
 
-[data-theme='paper-dark'] {
-  color-scheme: dark;
-  --vis-color-bg: #202020;
-  --vis-color-surface: #202020;
-  --vis-color-fg: #ededed;
-  --vis-color-primary: #ededed;
-  --vis-color-primary-fg: #202020;
-  --vis-color-ok: #ededed;
-  --vis-color-err: #ededed;
-  --vis-color-warning: #ededed;
-  --vis-color-link-fg: #ededed;
-
-  --vis-color-user-bubble-bg: color-mix(in srgb, var(--vis-color-bg), var(--vis-color-fg) 16%);
-  --vis-color-code-bg: color-mix(in oklab, var(--vis-color-bg), var(--vis-color-fg) 22.6%);
-  --vis-color-cancelled-bg: var(--vis-color-bg);
-  --vis-color-hover: var(--vis-color-bg);
-  --vis-color-code-ok-bg: var(--vis-color-bg);
-  --vis-color-code-err-bg: var(--vis-color-bg);
-  --vis-color-warning-bg: var(--vis-color-bg);
-  --vis-color-result-path-bg: var(--vis-color-bg);
-  --vis-color-dim: var(--vis-color-fg);
-  --vis-color-line: color-mix(in oklab, var(--vis-color-bg), var(--vis-color-fg) 30%);
-  --vis-color-line2: color-mix(in oklab, var(--vis-color-bg), var(--vis-color-fg) 53%);
-  --vis-color-field-edge: var(--vis-color-fg);
-  --vis-color-code-border: var(--vis-color-fg);
-  --vis-color-dialog-border: var(--vis-color-fg);
-  --vis-color-turn-separator-fg: var(--vis-color-fg);
-  --vis-color-answer-sep-fg: var(--vis-color-fg);
-  --vis-color-button-bg: var(--vis-color-bg);
-  --vis-color-button-fg: var(--vis-color-fg);
-  --vis-color-dialog-title-bg: var(--vis-color-bg);
-  --vis-color-dialog-title-fg: var(--vis-color-fg);
-  --vis-color-err-edge: var(--vis-color-err);
-  --vis-color-err-surface: var(--vis-color-bg);
-  --vis-color-level-machine: var(--vis-color-bg);
-  --vis-color-level-project: var(--vis-color-bg);
-  --vis-color-ok-surface: var(--vis-color-ok);
-  --vis-color-page: var(--vis-color-bg);
-}
-
 [data-theme='high-contrast-light'] {
   color-scheme: light;
   --vis-color-bg: #ffffff;

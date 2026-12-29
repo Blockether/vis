@@ -3,7 +3,7 @@
 // page that ships, not in a module that loads after it.
 import html from '../../index.html?raw';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { families, modes } from './appearance';
+import { families, themeModes } from './appearance';
 import { watchThemePref } from './storage';
 import { followSystemTheme, paintStoredTheme, paintThemePref, resolveTheme } from './theme';
 import { AUTO_THEME_PREF, AUTO_THEMES, DEFAULT_THEME, THEMES } from './themes.generated';
@@ -216,8 +216,8 @@ describe('the boot stamp in index.html', () => {
       for (const dark of [false, true]) {
         systemScheme(dark);
         for (const family of families) {
-          for (const mode of modes) {
-            localStorage.setItem(THEME_PREF_KEY, family[mode]);
+          for (const { pref } of themeModes(family)) {
+            localStorage.setItem(THEME_PREF_KEY, pref);
             new Function('document', 'localStorage', inline)(document, localStorage);
             const { theme, style } = document.documentElement.dataset;
             expect(paintStoredTheme().id).toBe(theme);

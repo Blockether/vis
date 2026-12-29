@@ -265,15 +265,19 @@ async function checkPalettes(page) {
   for (const [label, palette, light] of [
     ['Tokyo', 'tokyonight-moon', 'tokyonight-day'],
     ['Solarized', 'solarized-dark', 'solarized-light'],
-    ['E-Ink', 'paper-dark', 'paper'],
     ['High Contrast', 'high-contrast-dark', 'high-contrast-light'],
+    ['E-Ink', null, 'paper'],
   ]) {
     await picker.click();
     const option = page.getByRole('option', { name: label, exact: true });
     assert.ok(await option.locator('span').first().evaluate((el) => el.scrollWidth <= el.clientWidth + 1), label);
     await option.click();
-    await confirm(label, palette);
-    await mode('Light');
+    if (palette) {
+      await confirm(label, palette);
+      await mode('Light');
+    } else {
+      assert.equal(await page.getByRole('radiogroup', { name: 'Mode' }).count(), 0);
+    }
     await confirm(label, light);
     if (label === 'Tokyo') {
       const shades = await page.evaluate(() => {
@@ -296,6 +300,7 @@ async function checkPalettes(page) {
       const [red, green, blue, alpha] = shade;
       assert.ok(red >= 200 && red <= 235 && red === green && red === blue && alpha === 255, label + ' request ' + shade);
     }
+    if (!palette) continue;
     await mode('Dark');
     await confirm(label, palette);
     if (label === 'Tokyo') {

@@ -29,7 +29,6 @@ export const BRAND_THEMES: readonly ThemeChoice[] = [
 
 export const THEMES: readonly ThemeChoice[] = [
   ...BRAND_THEMES,
-  { id: 'paper-dark', label: 'E-Ink Dark', mode: 'dark', chrome: '#202020' },
   { id: 'high-contrast-light', label: 'High Contrast Light', mode: 'light', chrome: '#ffffff' },
   { id: 'modern-light', label: 'Modern Light', mode: 'light', chrome: '#ffffff' },
   { id: 'modern-dark', label: 'Modern Dark', mode: 'dark', chrome: '#212121' },

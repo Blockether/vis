@@ -48,8 +48,7 @@ it('restores Modern from the single theme picker', async () => {
   await user.click(await screen.findByRole('option', { name: 'E-Ink' }));
   await waitFor(() => expect(root.dataset.theme).toBe('paper'));
   expect(root.dataset.style).toBe('classic');
-  await user.click(screen.getByRole('radio', { name: 'Dark' }));
-  expect(paintStoredTheme().id).toBe('paper-dark');
+  expect(screen.queryByRole('radiogroup', { name: 'Mode' })).toBeNull();
 });
 
 it('uses only Day and Moon for Tokyo in all three modes', async () => {
@@ -75,22 +74,21 @@ it('uses only Day and Moon for Tokyo in all three modes', async () => {
   for (const label of ['tokyo storm', 'tokyo night', 'dark variant']) {
     expect(appearanceMatches(label, false), label).toBe(false);
   }
+  await choose('E-Ink');
+  expect(paintStoredTheme().id).toBe('paper');
+  expect(screen.queryByText('Mode')).toBeNull();
   await choose('Solarized');
+  expect(screen.getByRole('radio', { name: 'Light' })).toHaveAttribute('aria-checked', 'true');
+  await mode('Dark');
   expect(paintStoredTheme().id).toBe('solarized-dark');
   expect(screen.queryByRole('radiogroup', { name: 'Dark variant' })).toBeNull();
   await mode('Light');
   expect(paintStoredTheme().id).toBe('solarized-light');
-  for (const [label, light, dark] of [
-    ['E-Ink', 'paper', 'paper-dark'],
-    ['High Contrast', 'high-contrast-light', 'high-contrast-dark'],
-  ]) {
-    await choose(label);
-    expect(paintStoredTheme().id).toBe(light);
-    await mode('Dark');
-    expect(picker).toHaveTextContent(label);
-    expect(paintStoredTheme().id).toBe(dark);
-    await mode('Light');
-  }
+  await choose('High Contrast');
+  expect(paintStoredTheme().id).toBe('high-contrast-light');
+  await mode('Dark');
+  expect(picker).toHaveTextContent('High Contrast');
+  expect(paintStoredTheme().id).toBe('high-contrast-dark');
   for (const label of ['tokyo day', 'tokyo moon', 'solarized', 'high contrast', 'e-ink', 'eink', 'paper']) {
     expect(appearanceMatches(label, false), label).toBe(true);
   }

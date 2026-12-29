@@ -1,14 +1,15 @@
 import { AUTO_THEME_PREF } from './themes.generated';
 
-export const modes = ['Auto', 'Light', 'Dark'] as const;
+const modes = ['Auto', 'Light', 'Dark'] as const;
 
-interface ThemeFamily {
+type ThemeFamily = {
   readonly label: string;
-  readonly Auto: string;
   readonly Light: string;
-  readonly Dark: string;
   readonly style?: 'modern';
-}
+} & (
+  | { readonly Auto: string; readonly Dark: string }
+  | { readonly Auto?: never; readonly Dark?: never }
+);
 
 export const defaultFamily: ThemeFamily = {
   label: 'Blockether', Auto: AUTO_THEME_PREF, Light: 'blockether-light', Dark: 'blockether-dark',
@@ -19,9 +20,16 @@ export const families: readonly ThemeFamily[] = [
   defaultFamily,
   { label: 'Tokyo', Auto: 'tokyo', Light: 'tokyonight-day', Dark: 'tokyonight-moon' },
   { label: 'Solarized', Auto: 'solarized', Light: 'solarized-light', Dark: 'solarized-dark' },
-  { label: 'E-Ink', Auto: 'paper-auto', Light: 'paper', Dark: 'paper-dark' },
+  { label: 'E-Ink', Light: 'paper' },
   { label: 'High Contrast', Auto: 'high-contrast', Light: 'high-contrast-light', Dark: 'high-contrast-dark' },
 ];
+
+export function themeModes(family: ThemeFamily) {
+  return modes.flatMap((mode) => {
+    const pref = family[mode];
+    return pref ? [{ mode, pref }] : [];
+  });
+}
 
 export function themeSelection(pref: string) {
   for (const family of families) {

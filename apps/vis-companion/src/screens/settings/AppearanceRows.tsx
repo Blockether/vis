@@ -6,7 +6,7 @@ import { pickerFrame } from '@/components/ui/classes';
 import { Select } from '@/components/ui/select';
 import { FontPreview } from './FontPreview';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
-import { defaultFamily, families, modes, themeSelection } from '../../lib/appearance';
+import { defaultFamily, families, themeModes, themeSelection } from '../../lib/appearance';
 
 export function GeneralRow({ label, hint, status, children, compact }: { compact?: boolean; status?: SaveStatus; label: string; hint?: string; children: ReactNode }) {
   return (
@@ -27,6 +27,7 @@ export function AppearanceRows({ theme, status, onTheme }: {
   onTheme: (theme: string) => void;
 }) {
   const { family, mode } = themeSelection(theme) ?? { family: defaultFamily, mode: 'Auto' };
+  const modes = themeModes(family);
   const saving = status === 'saving';
   return (
     <div className="@container/appearance">
@@ -34,22 +35,24 @@ export function AppearanceRows({ theme, status, onTheme }: {
         <GeneralRow compact label="Theme" status={status}>
           <Select aria-label="Theme" className={`${pickerFrame} type-appearance`}
             options={families.map((item) => ({
-              value: item[mode],
+              value: item[mode] ?? item.Light,
               label: item.label,
               content: <span className="type-picker-value emphasis-strong">{item.label}</span>,
               menuContent: <span className="type-appearance">{item.label}</span>,
             }))}
             value={theme} disabled={saving} onValueChange={onTheme} />
         </GeneralRow>
-        <GeneralRow compact label="Mode">
-          <ToggleGroup variant="picker" type="single" aria-label="Mode" value={mode} disabled={saving}
-            onValueChange={(next) => {
-              const selected = modes.find((item) => item === next);
-              if (selected && selected !== mode) onTheme(family[selected]);
-            }}>
-            {modes.map((item) => <ToggleGroupItem key={item} value={item}>{item}</ToggleGroupItem>)}
-          </ToggleGroup>
-        </GeneralRow>
+        {modes.length > 1 && (
+          <GeneralRow compact label="Mode">
+            <ToggleGroup variant="picker" type="single" aria-label="Mode" value={mode} disabled={saving}
+              onValueChange={(next) => {
+                const selected = modes.find((item) => item.mode === next);
+                if (selected && selected.mode !== mode) onTheme(selected.pref);
+              }}>
+              {modes.map(({ mode: item }) => <ToggleGroupItem key={item} value={item}>{item}</ToggleGroupItem>)}
+            </ToggleGroup>
+          </GeneralRow>
+        )}
       </div>
       <FontPreview />
     </div>
