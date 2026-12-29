@@ -1,12 +1,12 @@
 //! Durable session peer state. No file or database key comes from the peer.
 
-use super::{ForkState, STATE_BYTES, Sealing, Temp, flush, hash, lock, open_lock, target, temp};
+use super::{ForkState, STATE_BYTES, Sealing, Temp, hash, lock, open_lock, target, temp};
 #[cfg(windows)]
 use crate::compat::{
     fs::{DirBuilderExt, OpenOptionsExt},
     libc,
 };
-use crate::{host::spawn_blocking, server::NativeRandom, store::NativeStore};
+use crate::{disk::flush, host::spawn_blocking, server::NativeRandom, store::NativeStore};
 use serde::Serialize;
 #[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};

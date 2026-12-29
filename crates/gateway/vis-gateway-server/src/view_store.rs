@@ -1,5 +1,6 @@
 //! View snapshots for this host.
 
+use crate::disk;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::VecDeque,
@@ -263,7 +264,7 @@ impl ViewStore {
             let mut file = fs::File::create(&temporary)?;
             let rows = rows.get(first..).unwrap_or_default();
             file.write_all(&vis_codec::json::to_vec(rows)?)?;
-            file.sync_all()?;
+            disk::flush(&file)?;
             fs::rename(&temporary, target)?;
             Ok(())
         })();
@@ -293,7 +294,7 @@ impl ViewStore {
         let mut file = fs::File::create(&temp)?;
         let result = (|| {
             file.write_all(&vis_codec::json::to_vec(row)?)?;
-            file.sync_all()?;
+            disk::flush(&file)?;
             drop(file);
             fs::rename(&temp, target)?;
             Ok(())

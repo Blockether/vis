@@ -42,6 +42,7 @@ pub mod client_proof;
 mod compat;
 pub mod config;
 mod discovery;
+mod disk;
 mod events;
 #[cfg(all(unix, feature = "identity-bootstrap"))]
 #[cfg_attr(

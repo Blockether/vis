@@ -84,28 +84,6 @@ fn temp(target: &Path) -> io::Result<(Temp, File)> {
     Ok((Temp(file), result))
 }
 
-/// Flush a checkpoint file as the SQLite store flushes its files: `fsync`,
-/// not the full device cache flush (`F_FULLFSYNC`) of `sync_all` on Apple
-/// systems. The seal finds a torn file.
-pub(super) fn flush(file: &File) -> io::Result<()> {
-    #[cfg(target_vendor = "apple")]
-    {
-        use std::os::fd::AsRawFd;
-        loop {
-            // SAFETY: The descriptor stays open for the life of `file`.
-            if unsafe { libc::fsync(file.as_raw_fd()) } == 0 {
-                return Ok(());
-            }
-            let error = io::Error::last_os_error();
-            if error.kind() != io::ErrorKind::Interrupted {
-                return Err(error);
-            }
-        }
-    }
-    #[cfg(not(target_vendor = "apple"))]
-    file.sync_all()
-}
-
 /// Hash the state bytes as they are written, so capture does not read them again.
 struct Sealing<'a> {
     file: &'a mut (dyn Write + Send),

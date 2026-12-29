@@ -64,7 +64,7 @@ fn write(home: &Path, sid: &str, turn: &str, raw: &str, step: u64, form: usize) 
         options.mode(0o600);
     }
     let mut out = options.open(&path)?;
-    if let Err(error) = out.write_all(raw.as_bytes()).and_then(|()| out.sync_all()) {
+    if let Err(error) = out.write_all(raw.as_bytes()).and_then(|()| crate::disk::flush(&out)) {
         drop(out);
         let _ = fs::remove_file(path);
         return Err(error);
