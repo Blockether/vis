@@ -2,7 +2,7 @@
 # isort: skip_file
 
 from blockether.vis import aio as _aio
-from blockether.vis._entities.space import SpaceDeleted
+from blockether.vis._entities.space import _types
 from blockether.vis._ops import Entity
 import builtins
 
@@ -18,7 +18,7 @@ class Space(Entity[dict[str, object]]):
     async def create(cls, name: str, *, color: str | None = ...) -> Space: ...
     @property
     def created_at(self) -> int | None: ...
-    async def delete(self, *, delete_sessions: bool = ...) -> SpaceDeleted: ...
+    async def delete(self, *, delete_sessions: bool = ...) -> _types.SpaceDeleted: ...
     @classmethod
     async def ensure(cls, name: str, *, color: str | None = ...) -> Space: ...
     @classmethod

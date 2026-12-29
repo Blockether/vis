@@ -21,28 +21,13 @@ import blockether.vis as _vis
 from blockether.vis._backend._transport import SessionOptions, _field, snapshot_manifest
 from blockether.vis._entities._data import field
 from blockether.vis._ops import Entity, Maker, operation
-from blockether.vis._wire import _LazyModule
-from blockether.vis.types import (
-    Event,
-    JSONValue,
-    ModelPref,
-    QueuePausedMarker,
-    Response,
-    RuntimeDescriptor,
-    SessionAgent,
-    SessionArtifacts,
-    SessionGoal,
-    SessionMatch,
-    SessionOrigin,
-    SessionTeam,
-    TurnCancel,
-    TurnCouncil,
-    TurnRecord,
-)
+from blockether.vis._wire import JSONValue, _LazyModule
+from blockether.vis.types import Event, Response
 
 from .space import Space
 
 if TYPE_CHECKING:
+    from blockether.vis import _types_generated as _types
     from blockether.vis._backend import _streams
     from blockether.vis._types_generated import (
         SessionHistory,
@@ -58,6 +43,7 @@ else:
     _histories = _LazyModule("blockether.vis._entities.history")
     _models = _LazyModule("blockether.vis._models")
     _streams = _LazyModule("blockether.vis._backend._streams")
+    _types = _LazyModule("blockether.vis._types_generated")
 
 _Events: TypeAlias = "_streams._SyncStream | _streams._AsyncStream"
 _T = TypeVar("_T")
@@ -134,7 +120,7 @@ class Session(Entity[_Record]):
     )
     agent_name: str | None = field("agent_name", "The session agent name.", None)
     title: str | None = field("title", "The session title.", None)
-    goal_state: SessionGoal | None = field(
+    goal_state: _types.SessionGoal | None = field(
         "goal", "The state of the session goal.", None
     )
     model_name: str | None = field("model", "The name of the session model.", None)
@@ -151,7 +137,7 @@ class Session(Entity[_Record]):
         "favorite_rank", "The session favorite rank.", None
     )
     archived_at: int | None = field("archived_at", "The session archived at.", None)
-    origin: SessionOrigin | None = field("origin", "The session origin.", None)
+    origin: _types.SessionOrigin | None = field("origin", "The session origin.", None)
     status: Literal["idle", "running", "suspended"] | None = field(
         "status", "The session status.", None
     )
@@ -171,12 +157,14 @@ class Session(Entity[_Record]):
         "was_interrupted", "The session was interrupted.", None
     )
     was_failed: bool | None = field("was_failed", "The session was failed.", None)
-    team: SessionTeam | None = field("team", "The session team.", None)
-    agent: SessionAgent | None = field("agent", "The session agent.", None)
+    team: _types.SessionTeam | None = field("team", "The session team.", None)
+    agent: _types.SessionAgent | None = field("agent", "The session agent.", None)
     server_time_ms: int | None = field(
         "server_time_ms", "The session server time ms.", None
     )
-    model_pref: None | ModelPref = field("model_pref", "The session model pref.", None)
+    model_pref: None | _types.ModelPref = field(
+        "model_pref", "The session model pref.", None
+    )
     root: str | None = field("root", "The session root directory.", None)
     modified_at: int | None = field("modified_at", "The session modified at.", None)
     running_request: str | None = field(
@@ -185,7 +173,7 @@ class Session(Entity[_Record]):
     running_request_kind: str | None = field(
         "running_request_kind", "The session running request kind.", None
     )
-    running_council: TurnCouncil | None = field(
+    running_council: _types.TurnCouncil | None = field(
         "running_council", "The session running council.", None
     )
     running_started_at: int | None = field(
@@ -197,17 +185,17 @@ class Session(Entity[_Record]):
     running_created_at: int | None = field(
         "running_created_at", "The session running created at.", None
     )
-    queued_turns: builtins.list[TurnRecord] | None = field(
+    queued_turns: builtins.list[_types.TurnRecord] | None = field(
         "queued_turns", "The session queued turns.", None
     )
-    queue_paused: None | QueuePausedMarker = field(
+    queue_paused: None | _types.QueuePausedMarker = field(
         "queue_paused", "The session queue paused.", None
     )
     unread_answers: int | None = field(
         "unread_answers", "The session unread answers.", None
     )
     is_unread: bool | None = field("is_unread", "The session is unread.", None)
-    match: SessionMatch | None = field("match", "The session match.", None)
+    match: _types.SessionMatch | None = field("match", "The session match.", None)
     _event_streams: WeakSet[_streams._SyncStream | _streams._AsyncStream]
 
     @classmethod
@@ -228,7 +216,7 @@ class Session(Entity[_Record]):
 
     @classmethod
     @operation("Session.list_runtimes", kind="classmethod")
-    def list_runtimes(cls) -> builtins.list[RuntimeDescriptor]:
+    def list_runtimes(cls) -> builtins.list[_types.RuntimeRuntimeDescriptor]:
         """List the session runtimes that the gateway reports.
 
         HTTP clients may reuse the catalog for up to one second. Call
@@ -316,7 +304,7 @@ class Session(Entity[_Record]):
         response_model: type[_ResponseModel] | None = None,
         max_corrections: int = 2,
         **options: object,
-    ) -> TurnRecord | _ResponseModel:
+    ) -> _types.TurnRecord | _ResponseModel:
         """Send a request and wait for the turn result."""
         ...
 
@@ -337,12 +325,12 @@ class Session(Entity[_Record]):
         kind="method",
         result=lambda raw, maker: _field(raw, "goals", list),
     )
-    def goals(self) -> builtins.list[SessionGoal]:
+    def goals(self) -> builtins.list[_types.SessionGoal]:
         """List the goals of this session, oldest first. The last one is the present goal."""
         ...
 
     @operation("Session.control_goal", kind="method")
-    def control_goal(self, action: Literal["pause", "clear"]) -> SessionGoal:
+    def control_goal(self, action: Literal["pause", "clear"]) -> _types.SessionGoal:
         """Pause or clear the goal at once, without a turn."""
         ...
 
@@ -367,12 +355,12 @@ class Session(Entity[_Record]):
         ...
 
     @operation("Session.cancel", kind="method")
-    def cancel(self, *, idempotency_key: str | None = None) -> TurnCancel:
+    def cancel(self, *, idempotency_key: str | None = None) -> _types.TurnCancel:
         """Stop the turn that runs now. With a key, stop only the turn of that submission."""
         ...
 
     @operation("Session.turn", kind="method")
-    def turn(self, turn_id: str) -> TurnRecord:
+    def turn(self, turn_id: str) -> _types.TurnRecord:
         """Read one turn record from this session."""
         ...
 
@@ -383,12 +371,14 @@ class Session(Entity[_Record]):
     )
     def turns(
         self, **query: str | int | float | bool | None
-    ) -> builtins.list[TurnRecord]:
+    ) -> builtins.list[_types.TurnRecord]:
         """List turn records that match the query."""
         ...
 
     @operation("Session.artifacts", kind="method")
-    def artifacts(self, **query: str | int | float | bool | None) -> SessionArtifacts:
+    def artifacts(
+        self, **query: str | int | float | bool | None
+    ) -> _types.SessionArtifacts:
         """Read the artifact inventory for this session."""
         ...
 

@@ -7,16 +7,14 @@ from typing import TYPE_CHECKING, Self, TypeAlias
 
 from blockether.vis._entities._data import field
 from blockether.vis._ops import Entity, Maker, operation
-from blockether.vis.types import (
-    ProviderBilling,
-    ProviderModelModalities,
-    ProviderPricing,
-    ProviderReport,
-)
+from blockether.vis._wire import _LazyModule
 
 if TYPE_CHECKING:
+    from blockether.vis import _types_generated as _types
     from blockether.vis._binding import Binding
     from blockether.vis._types_generated import ModelsCatalog, ProviderModel
+else:
+    _types = _LazyModule("blockether.vis._types_generated")
 
 
 def _models(raw: ModelsCatalog | list[ProviderModel], maker: Maker) -> list[Model]:
@@ -33,11 +31,13 @@ class Model(Entity[_Record]):
     name: str = field("name", "The name of this model.")
     label: str = field("label", "The label of this model.")
     is_available: bool = field("is_available", "Whether this model is available.")
-    pricing: ProviderPricing | None = field(
+    pricing: _types.ProviderPricing | None = field(
         "pricing", "The rates for this model.", None
     )
-    billing: ProviderBilling = field("billing", "The billing method of this model.")
-    provider_limits: ProviderReport = field(
+    billing: _types.ProviderBilling = field(
+        "billing", "The billing method of this model."
+    )
+    provider_limits: _types.ProviderReport = field(
         "limits", "The limits report of this provider."
     )
     is_reasoning_supported: bool = field(
@@ -50,7 +50,7 @@ class Model(Entity[_Record]):
         "is_vision_supported", "Whether this model accepts images."
     )
     is_default: bool = field("is_default", "Whether this is the default model.")
-    modalities: ProviderModelModalities = field(
+    modalities: _types.ProviderModelModalities = field(
         "modalities", "The input and output types of this model."
     )
     pricing_source: str | None = field(
@@ -94,6 +94,6 @@ class Model(Entity[_Record]):
 
     @classmethod
     @operation("Model.limits", kind="classmethod")
-    def limits(cls, provider: str) -> ProviderReport:
+    def limits(cls, provider: str) -> _types.ProviderReport:
         """Read the limits of this provider."""
         ...

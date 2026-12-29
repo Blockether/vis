@@ -16,14 +16,16 @@ from typing import (
     TypeVar,
 )
 
-from blockether.vis import _types_generated as _types
-from blockether.vis._wire import JSONValue
+from blockether.vis._wire import JSONValue, _LazyModule
 
 if TYPE_CHECKING:
+    from blockether.vis import _types_generated as _types
     from jsonschema import Draft202012Validator
     from jsonschema.exceptions import ValidationError
     from pydantic import BaseModel
     from pydantic_core import ErrorDetails, SchemaValidator
+else:
+    _types = _LazyModule("blockether.vis._types_generated")
 
 ResponseModel = TypeVar("ResponseModel", bound="BaseModel")
 

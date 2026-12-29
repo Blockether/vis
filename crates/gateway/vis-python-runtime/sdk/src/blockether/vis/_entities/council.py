@@ -9,13 +9,7 @@ import blockether.vis as _vis
 from blockether.vis import _binding, errors
 from blockether.vis._contracts import validate
 from blockether.vis._ops import Entity, Maker, operation
-from blockether.vis.types import (
-    AgentsTimeline,
-    CouncilEntryPage,
-    CouncilEntryRecord,
-    CouncilThreadPage,
-    CouncilWatchTask,
-)
+from blockether.vis._wire import _LazyModule
 
 from ._council_records import CouncilEntry, CouncilMember, CouncilPage, CouncilThread
 from ._council_tasks import (
@@ -27,12 +21,15 @@ from ._council_tasks import (
 )
 
 if TYPE_CHECKING:
+    from blockether.vis import _types_generated as _types
     from blockether.vis._backend import Args
     from blockether.vis._types_generated import (
         AgentsAgent,
         AgentsRecord,
         CouncilMemberRecord,
     )
+else:
+    _types = _LazyModule("blockether.vis._types_generated")
 
 
 class _CouncilData(TypedDict, total=False):
@@ -45,7 +42,7 @@ class _CouncilData(TypedDict, total=False):
     _binding_error: tuple[int, str] | None
 
 
-def _entry(raw: CouncilEntryRecord | CouncilEntry, maker: Maker) -> CouncilEntry:
+def _entry(raw: _types.CouncilEntryRecord | CouncilEntry, maker: Maker) -> CouncilEntry:
     return raw if isinstance(raw, CouncilEntry) else CouncilEntry.from_wire(raw)
 
 
@@ -55,11 +52,15 @@ def _members(
     return [CouncilMember(**row) if isinstance(row, dict) else row for row in raw]
 
 
-def _entry_page(raw: CouncilEntryPage, maker: Maker) -> CouncilPage[CouncilEntry]:
+def _entry_page(
+    raw: _types.CouncilEntryPage, maker: Maker
+) -> CouncilPage[CouncilEntry]:
     return CouncilPage.from_wire(raw, CouncilEntry.from_wire, "entry_page")
 
 
-def _thread_page(raw: CouncilThreadPage, maker: Maker) -> CouncilPage[CouncilThread]:
+def _thread_page(
+    raw: _types.CouncilThreadPage, maker: Maker
+) -> CouncilPage[CouncilThread]:
     return CouncilPage.from_wire(raw, lambda row: CouncilThread(**row), "thread_page")
 
 
@@ -124,7 +125,7 @@ def _record(raw: list[AgentsRecord], maker: Maker) -> SubagentRecord:
     return rows[0]
 
 
-def _timeline(raw: AgentsTimeline, maker: Maker) -> AgentsTimeline:
+def _timeline(raw: _types.AgentsTimeline, maker: Maker) -> _types.AgentsTimeline:
     return validate("agents", "timeline", raw)
 
 
@@ -248,12 +249,12 @@ class Council(Entity[_CouncilData]):
     @operation("Council.wait", kind="method")
     def wait(
         self, session_ids: list[str] | None = None, timeout: float | None = None
-    ) -> CouncilWatchTask:
+    ) -> _types.CouncilWatchTask:
         """Wait for an event from the selected sessions."""
         ...
 
     @operation("Council.timeline", kind="method", result=_timeline)
-    def timeline(self, session_id: str) -> AgentsTimeline:
+    def timeline(self, session_id: str) -> _types.AgentsTimeline:
         """Read the activity of the selected subagent."""
         ...
 

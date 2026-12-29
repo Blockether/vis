@@ -57,6 +57,17 @@ class Backend:
         return self.call(op, args, binding)
 
 
+def test_a_script_starts_without_the_generated_types():
+    # They take as long to load as the whole rest of the SDK, and only a type hint needs them.
+    code = """
+import sys
+from blockether.vis import Session, View, types, ui
+assert 'blockether.vis._types_generated' not in sys.modules
+assert types.TurnRecord is sys.modules['blockether.vis._types_generated'].TurnRecord
+"""
+    subprocess.run([sys.executable, "-c", code], check=True)
+
+
 def test_import_has_no_transport_side_effects():
     code = """
 import json

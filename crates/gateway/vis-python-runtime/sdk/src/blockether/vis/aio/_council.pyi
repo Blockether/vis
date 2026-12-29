@@ -4,17 +4,16 @@
 from blockether.vis import aio as _aio
 from blockether.vis._entities._council_tasks import AsyncCouncilWatch
 from blockether.vis._entities._council_tasks import AsyncSubagentTask
-from blockether.vis._entities.council import AgentsTimeline
 from blockether.vis._entities.council import CouncilEntry
 from blockether.vis._entities.council import CouncilMember
 from blockether.vis._entities.council import CouncilPage
 from blockether.vis._entities.council import CouncilThread
-from blockether.vis._entities.council import CouncilWatchTask
 from blockether.vis._entities.council import Generator
 from blockether.vis._entities.council import Mapping
 from blockether.vis._entities.council import Sequence
 from blockether.vis._entities.council import Subagent
 from blockether.vis._entities.council import SubagentRecord
+from blockether.vis._entities.council import _types
 from blockether.vis._ops import Entity
 from typing import Literal
 
@@ -57,10 +56,10 @@ class Council(Entity[dict[str, object]]):
     async def threads(
         self, *, after: int = ..., limit: int = ...
     ) -> CouncilPage[CouncilThread]: ...
-    async def timeline(self, session_id: str) -> AgentsTimeline: ...
+    async def timeline(self, session_id: str) -> _types.AgentsTimeline: ...
     async def wait(
         self, session_ids: list[str] | None = ..., timeout: float | None = ...
-    ) -> CouncilWatchTask: ...
+    ) -> _types.CouncilWatchTask: ...
     async def wake(
         self,
         content: str,

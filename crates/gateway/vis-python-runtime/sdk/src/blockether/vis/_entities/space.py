@@ -9,10 +9,13 @@ import blockether.vis as _vis
 from blockether.vis._backend._transport import _field
 from blockether.vis._entities._data import field
 from blockether.vis._ops import Entity, Maker, operation
-from blockether.vis.types import SpaceDeleted
+from blockether.vis._wire import _LazyModule
 
 if TYPE_CHECKING:
+    from blockether.vis import _types_generated as _types
     from blockether.vis._types_generated import SpaceRecord
+else:
+    _types = _LazyModule("blockether.vis._types_generated")
 
 
 def _spaces(raw: object, maker: Maker) -> list[Space]:
@@ -114,7 +117,7 @@ class Space(Entity[_Record]):
         ...
 
     @operation("Space.delete", kind="method")
-    def delete(self, *, delete_sessions: bool = False) -> SpaceDeleted:
+    def delete(self, *, delete_sessions: bool = False) -> _types.SpaceDeleted:
         """Delete this Space and, if requested, the sessions that are in no other Space."""
         ...
 
