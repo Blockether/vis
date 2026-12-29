@@ -22,7 +22,10 @@ and source plans in `sdk/src/blockether/vis/_builders.json`.
 To regenerate the wire types in `_types_generated.py`, run `cargo run --bin vis-gen`.
 
 Name the type of each value. A shape of the contract has a type in `_types_generated.py`. Open data has a
-named type in `_wire.py`, such as `JSONObject`. Ruff and the rule `sdk-loose-json` refuse `Any`.
+named type in `_wire.py`, such as `JSONObject`. Ruff and the rule `sdk-loose-json` refuse `Any`, and the
+rule also refuses `Mapping[str, object]` and `dict[str, object]`.
+A builder of `ui` gives a `BuiltNode`. A parameter that takes nodes has the type `NodeInput`, so a type
+checker finds a wrong key in a node that an author writes as a dict.
 The same rules and the same Pyright test cover the workers in `package/` and `resources/vis-python/`.
 The workers import types only under `TYPE_CHECKING`, so that they start as fast as without them.
 

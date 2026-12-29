@@ -1,11 +1,18 @@
 id: sdk-loose-json
 valid:
   - 'def read(row: JSONObject) -> _types.ViewOutcome: ...'
-  - 'view: BuiltNode = {}'
+  - 'view: OpenObject = {}'
   - 'def seal(callback: Callable[..., object]) -> str: ...'
   - 'word = {"kind": "any", "name": "Any"}'
+  - 'def call(kwargs: Keywords, names: dict[str, str]) -> object: ...'
+  - 'by_node: dict[str, list[object]] = {}'
 invalid:
   - from typing import Any, cast
   - 'def read(row: dict[str, Any]) -> str: ...'
   - 'view: Mapping[str, typing.Any] = {}'
   - spec = cast("dict[str, Any]", value)
+  - 'def read(row: Mapping[str, object]) -> str: ...'
+  - 'fields: dict[str, object] = {}'
+  - 'Row: TypeAlias = Mapping[str, object]'
+  - 'class Row(Entity[dict[str, object]]): ...'
+  - fields = cast("Mapping[str, object]", value)
