@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator, Mapping
 from typing import TYPE_CHECKING, Never, cast
 
-from blockether.vis._wire import AuthorValue, BuiltNode
+from blockether.vis._wire import AuthorValue, FrozenObject, OpenObject
 
 if TYPE_CHECKING:
     from typing import Protocol
@@ -13,7 +13,7 @@ if TYPE_CHECKING:
     class _Printer(Protocol):
         def _pprint_dict(
             self,
-            object: Mapping[str, object],
+            object: OpenObject,
             stream: object,
             indent: int,
             allowance: int,
@@ -43,7 +43,7 @@ def type_name(value: object) -> str:
     return type(value).__name__
 
 
-def shape_text(mapping: Mapping[str, object]) -> str:
+def shape_text(mapping: FrozenObject) -> str:
     """`Shape: {key: type, ...}` for at most 40 keys."""
     items = (
         list(dict.items(mapping)) if type(mapping) is dict else list(mapping.items())
@@ -128,7 +128,7 @@ class _Record(dict[str, AuthorValue]):
     def __delattr__(self, __vis_name__: str) -> None:
         self.__setattr__(__vis_name__, None)
 
-    def __vis_shown__(self) -> BuiltNode:
+    def __vis_shown__(self) -> OpenObject:
         # The fields that print: a record omits its empty ones (Blockether/vis#520).
         return {__k__: __v__ for __k__, __v__ in self.items() if __v__ is not None}
 
@@ -217,7 +217,7 @@ _record_classes: dict[tuple[str, str | None], type[_Record]] = {}
 
 def make_record(
     __vis_name__: str,
-    __vis_attrs__: Mapping[str, object],
+    __vis_attrs__: FrozenObject,
     __vis_sequence_field__: str | None = None,
     __vis_text__: str | None = None,
 ) -> _Record:
@@ -271,7 +271,7 @@ def materialize(
     return make_record(name, attrs, sequence, text if isinstance(text, str) else None)
 
 
-def check_sequence(field: object, attrs: BuiltNode) -> None:
+def check_sequence(field: object, attrs: OpenObject) -> None:
     """Check that `field` names a public field that holds a built-in list or tuple."""
     if (
         not isinstance(field, str)

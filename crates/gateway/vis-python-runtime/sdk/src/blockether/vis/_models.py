@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from blockether.vis._contracts import validate
-from blockether.vis._wire import _LazyModule, build
+from blockether.vis._wire import JSONValue, _LazyModule, build
 
 if TYPE_CHECKING:
     from blockether.vis import _types_generated as _types
@@ -51,7 +51,7 @@ class Model:
     release_date: str | None = None
 
     @classmethod
-    def from_wire(cls, value: Mapping[str, object]) -> Model:
+    def from_wire(cls, value: _types.ProviderModel | Mapping[str, JSONValue]) -> Model:
         """Make a model from its wire form. Raise ValueError when the data does not match the contract schema."""
         row = validate("provider", "model", value)
         options = tuple(row["reasoning_options"])
@@ -59,7 +59,9 @@ class Model:
         return build(cls, cls.__dataclass_fields__, known)
 
     @classmethod
-    def many(cls, value: Sequence[Mapping[str, object]]) -> tuple[Model, ...]:
+    def many(
+        cls, value: Sequence[_types.ProviderModel | Mapping[str, JSONValue]]
+    ) -> tuple[Model, ...]:
         """Make a tuple of models from a wire list. Raise ValueError when the data does not match the contract schema."""
         validate("provider", "models", value)
         return tuple(cls.from_wire(row) for row in value)

@@ -210,8 +210,12 @@ def _write(imports: set[str], body: list[str]) -> str:
 
 
 def _entity(sync: type, twin: type) -> str:
-    imports = {"from blockether.vis._ops import Entity"}
-    bases = ["Entity[dict[str, object]]"]
+    imports: set[str] = set()
+    head = ast.parse(inspect.getsource(sync)).body[0]
+    assert isinstance(head, ast.ClassDef)
+    record = getattr(sys.modules[sync.__module__], "_Record", None)
+    base = ast.unparse(head.bases[0]) if record is None else f"Entity[{record}]"
+    bases = [_Annotation(sync.__module__, sync.__name__, imports).text(base)]
     if params := getattr(sync, "__parameters__", ()):
         imports.add("from typing import Generic")
         imports.update(f"from {sync.__module__} import {p.__name__}" for p in params)
@@ -398,10 +402,18 @@ _HOMES = {
     "JSONValue": "blockether.vis._wire",
     "Literal": "typing",
     "Mapping": "collections.abc",
+    "OpenObject": "blockether.vis._wire",
     "Path": "pathlib",
     "PathLike": "os",
     "Sequence": "collections.abc",
 }
+
+
+_KEYWORDS = {
+    "object": "OpenObject",
+    "str | int | float | bool | None": "Mapping[str, str | int | float | bool | None]",
+}
+"""The types of the keywords of an operation and the type of all of them together."""
 
 
 class _Argument(ast.NodeTransformer):
@@ -460,10 +472,9 @@ def arguments() -> str:
                 node = ast.parse(str(node.value), mode="eval").body
             if isinstance(node, ast.Subscript) and ast.unparse(node.value) == "Unpack":
                 node = node.slice
-            if parameter.kind is parameter.VAR_KEYWORD and (
-                ast.unparse(node) in {"object", "str | int | float | bool | None"}
-            ):
-                node = ast.parse(f"Mapping[str, {ast.unparse(node)}]", mode="eval").body
+            if parameter.kind is parameter.VAR_KEYWORD:
+                text = _KEYWORDS.get(ast.unparse(node), ast.unparse(node))
+                node = ast.parse(text, mode="eval").body
             node = _Argument(source, homes).visit(node)
             row = kinds.setdefault(parameter.name, {})
             row.update((ast.unparse(one), None) for one in _members(node))

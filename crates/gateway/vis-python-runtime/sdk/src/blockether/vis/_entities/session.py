@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import builtins
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator
 from os import PathLike
 from typing import (
     TYPE_CHECKING,
@@ -21,7 +21,7 @@ import blockether.vis as _vis
 from blockether.vis._backend._transport import SessionOptions, _field, snapshot_manifest
 from blockether.vis._entities._data import field
 from blockether.vis._ops import Entity, Maker, operation
-from blockether.vis._wire import JSONValue, _LazyModule
+from blockether.vis._wire import JSONValue, Keywords, _LazyModule
 from blockether.vis.types import Event, Response
 
 from .space import Space
@@ -96,7 +96,7 @@ def _spaces(raw: list[SpaceRecord], maker: Maker) -> list[Space]:
     return maker.many(Space, raw)
 
 
-def _event_stream(source: _Events, args: Mapping[str, object]) -> _Events:
+def _event_stream(source: _Events, args: Keywords) -> _Events:
     session = cast(Session, args["self"])
     if (streams := getattr(session, "_event_streams", None)) is None:
         session._event_streams = streams = WeakSet()

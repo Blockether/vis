@@ -16,7 +16,7 @@ from typing import (
     TypeVar,
 )
 
-from blockether.vis._wire import JSONValue, _LazyModule
+from blockether.vis._wire import JSONObject, JSONValue, _LazyModule
 
 if TYPE_CHECKING:
     from blockether.vis import _types_generated as _types
@@ -128,7 +128,7 @@ def _pattern(
     validator: Draft202012Validator,
     pattern: str,
     instance: str,
-    schema: Mapping[str, object] | bool,
+    schema: JSONObject | bool,
 ) -> Iterator[ValidationError]:
     if validator.is_type(instance, "string") and not _search(pattern, instance):
         from jsonschema.exceptions import ValidationError
@@ -138,9 +138,9 @@ def _pattern(
 
 def _pattern_properties(
     validator: Draft202012Validator,
-    patterns: Mapping[str, Mapping[str, object] | bool],
+    patterns: Mapping[str, JSONObject | bool],
     instance: Mapping[str, JSONValue],
-    schema: Mapping[str, object] | bool,
+    schema: JSONObject | bool,
 ) -> Iterator[ValidationError]:
     if validator.is_type(instance, "object"):
         for pattern, subschema in patterns.items():
@@ -261,7 +261,7 @@ def _syntax_message(answer: str, error: json.JSONDecodeError) -> str:
     return f"not valid JSON: {error.msg} at {where}"
 
 
-def final_answer(turn: Mapping[str, object]) -> str | None:
+def final_answer(turn: _types.TurnRecord) -> str | None:
     """Return the final answer text of the turn record `turn`, or None.
 
     Typed conversation answers join their answer-phase text in order. Visual
@@ -271,39 +271,30 @@ def final_answer(turn: Mapping[str, object]) -> str | None:
     content = turn.get("content")
     if not isinstance(content, list):
         return None
-    if any(
-        isinstance(block, dict)
-        and block.get("type") in ("conversation", "visual", "silence")
-        for block in content
-    ):
+    if any(block["type"] in ("conversation", "visual", "silence") for block in content):
         answers = [
             block["text"]
             for block in content
-            if isinstance(block, dict)
-            and block.get("type") == "conversation"
-            and block.get("phase") == "answer"
-            and isinstance(block.get("text"), str)
+            if block["type"] == "conversation"
+            and block["phase"] == "answer"
             and block["text"].strip()
         ]
         return "\n\n".join(answers) or None
     for block in reversed(content):
-        if isinstance(block, dict) and block.get("type") == "prose":
-            answer = block.get("markdown")
-            return answer if isinstance(answer, str) and answer.strip() else None
+        if block["type"] == "prose":
+            return block["markdown"] if block["markdown"].strip() else None
     return None
 
 
-def _turn_problem(turn: Mapping[str, object]) -> OutputProblem:
+def _turn_problem(turn: _types.TurnRecord) -> OutputProblem:
     content = turn.get("content")
     detail = next(
         (
             block["message"]
             for block in reversed(content if isinstance(content, list) else [])
-            if isinstance(block, dict)
-            and block.get("type") == "error"
-            and isinstance(block.get("message"), str)
+            if block["type"] == "error"
         ),
-        turn.get("error") if isinstance(turn.get("error"), str) else None,
+        turn.get("error"),
     )
     message = f"the turn ended with status {turn.get('status', 'unknown')}"
     return _problem("turn", (), f"{message}: {detail}" if detail else message)

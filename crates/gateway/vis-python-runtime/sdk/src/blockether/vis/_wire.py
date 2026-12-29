@@ -21,12 +21,27 @@ AuthorValue: TypeAlias = Any
 """A value whose type only the author of an extension knows: what the author stored or
 built, or what a tool gives back. The author uses it without a cast. This is the only
 `Any` of the SDK."""
-BuiltNode: TypeAlias = dict[str, AuthorValue]
-"""A node that a builder of `vis.ui` gives. Its keys depend on the builder, and the author
-can change it before the view opens."""
+OpenObject: TypeAlias = dict[str, AuthorValue]
+"""An object whose keys depend on its kind, such as a node or an op, while the SDK reads or
+changes it. The contract checks its keys."""
+if TYPE_CHECKING:
+
+    class BuiltNode(OpenObject):
+        """A node that a builder of `vis.ui` gives. Its keys depend on the builder, and the
+        author can change it before the view opens. For a type checker, a dict that an
+        author writes is not a `BuiltNode`, so a wrong key is an error."""
+
+else:
+    BuiltNode = dict
 FrozenObject: TypeAlias = Mapping[str, AuthorValue]
 """An object of the wire that `freeze` made read-only. Its lists are tuples, so it is not
 the generated type of the object."""
+Namespace: TypeAlias = dict[str, object]
+"""The names of a module, a class or a package, with the Python value of each."""
+Keywords: TypeAlias = Mapping[str, object]
+"""The keyword arguments of a Python call. The function that it calls knows their types."""
+AnyRecord: TypeAlias = Mapping[str, object]
+"""The record of any entity. Each entity names the generated type of its own."""
 JSONInput: TypeAlias = (
     str | int | float | bool | None | Sequence["JSONInput"] | Mapping[str, "JSONInput"]
 )

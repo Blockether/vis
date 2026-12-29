@@ -913,6 +913,7 @@ Builders are lowercase. `View.node(id)` and `View.add(builder)` return capitaliz
 | Controls and containers | `ui.Button`, `ui.Input`, `ui.Toggle`, `ui.Menu`, `ui.Dialog`, `ui.Section` |
 | Reviews and media | `ui.Diff`, `ui.Thread`, `ui.Image`, `ui.Media` |
 | Boards, canvases, and scenes | `ui.Board`, `ui.Canvas`, `ui.Card`, `ui.Scene` |
+| Result of a builder | `ui.BuiltNode`. A helper that returns a node has this type: `def total(count: int) -> ui.BuiltNode:` |
 | View options and events | `ui.ViewOptions`, `ui.ViewEvent`, `ui.LogTone` |
 | Board and canvas records | `ui.BoardIssueFields`, `ui.CanvasValue`, `ui.CanvasCardFields`, `ui.CanvasCardOptions`, `ui.CanvasItemFields`, `ui.CanvasItemOptions` |
 

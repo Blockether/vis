@@ -2,15 +2,16 @@
 # isort: skip_file
 
 from blockether.vis import aio as _aio
+from blockether.vis._entities.shell import Entity
 from blockether.vis._entities.shell import Generator
 from blockether.vis._entities.shell import Mapping
+from blockether.vis._entities.shell import SdkShell
 from blockether.vis._entities.shell import Sequence
 from blockether.vis._entities.shell import ShellResult
 from blockether.vis._entities.shell import ShellStatus
-from blockether.vis._ops import Entity
 import builtins
 
-class Shell(Entity[dict[str, object]]):
+class Shell(Entity[SdkShell]):
     def __await__(self) -> Generator[object, None, ShellResult]: ...
     def __init__(
         self,

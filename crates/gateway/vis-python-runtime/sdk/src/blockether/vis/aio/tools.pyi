@@ -2,10 +2,10 @@
 # isort: skip_file
 
 from blockether.vis.tools import AuthorValue
-from blockether.vis.tools import Mapping
+from blockether.vis.tools import Keywords
 from blockether.vis.tools import ToolNamespace
 
 async def call(
-    name: str, args: tuple[object, ...], kwargs: Mapping[str, object]
+    name: str, args: tuple[object, ...], kwargs: Keywords
 ) -> AuthorValue: ...
 async def get(name: str) -> ToolNamespace: ...

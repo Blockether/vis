@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, ClassVar, Self, TypedDict, cast
 
 from blockether.vis._contracts import validate as _validate
-from blockether.vis._wire import FrozenObject, JSONValue, build
+from blockether.vis._wire import FrozenObject, JSONValue, OpenObject, build
 from blockether.vis._wire import freeze as _freeze
 from blockether.vis._wire import to_wire as _to_wire
 from blockether.vis.errors import ProtocolError
@@ -37,12 +37,12 @@ class _ViewRecord:
             ValueError: The mapping does not match this record's View schema.
         """
         _validate("view", cls._definition, value)
-        fields = _freeze(cast(dict[str, object], value))
+        fields = _freeze(cast("OpenObject", value))
         return build(cls, fields, fields)
 
-    def to_wire(self) -> dict[str, object]:
+    def to_wire(self) -> OpenObject:
         """Return a fresh JSON-compatible copy, including nested mappings and lists."""
-        return cast(dict[str, object], _to_wire(self))
+        return cast("OpenObject", _to_wire(self))
 
 
 @dataclass(frozen=True, slots=True)
@@ -174,7 +174,7 @@ class LiveResult(_ViewRecord):
                 schema.
         """
         _validate("view", cls._definition, value)
-        raw = cast(dict[str, object], value)
+        raw = cast("OpenObject", value)
         fields = dict(_freeze(raw))
         if "view" in raw:
             fields["view"] = ViewSnapshot.from_wire(raw["view"])
@@ -247,7 +247,7 @@ class ViewJournalEvent:
             raise ValueError("invalid View identity")
         return event
 
-    def to_wire(self) -> dict[str, object]:
+    def to_wire(self) -> OpenObject:
         """Return this typed View payload as fresh JSON-compatible data."""
         return _to_wire(self)
 

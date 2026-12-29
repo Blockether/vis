@@ -92,6 +92,7 @@ from blockether.vis._ui_types import (
     CanvasItemFields,
     CanvasItemOptions,
     CanvasValue,
+    NodeInput,
 )
 from blockether.vis._wire import (
     AuthorValue,
@@ -99,6 +100,7 @@ from blockether.vis._wire import (
     JSONInput,
     JSONObject,
     JSONValue,
+    OpenObject,
     _LazyModule,
 )
 
@@ -109,6 +111,7 @@ else:
 
 __all__ = [
     "Badge",
+    "BuiltNode",
     "Button",
     "Canvas",
     "CanvasCardFields",
@@ -198,8 +201,8 @@ def _cell(value: object) -> str:
     return "" if value is None else str(value)
 
 
-def _live_item(item_id: object, spec: Mapping[str, object]) -> BuiltNode:
-    item: BuiltNode = {"id": str(item_id)}
+def _live_item(item_id: object, spec: OpenObject) -> BuiltNode:
+    item = BuiltNode(id=str(item_id))
     item.update({k: v for k, v in spec.items() if v is not None})
     return item
 
@@ -220,8 +223,8 @@ def _node_options(
     return fields
 
 
-def _node(type_name: str, name: str, spec: Mapping[str, object]) -> BuiltNode:
-    node = {str(k): v for k, v in spec.items()}
+def _node(type_name: str, name: str, spec: OpenObject) -> BuiltNode:
+    node = BuiltNode({str(k): v for k, v in spec.items()})
     node["type"] = type_name
     node["name"] = str(name)
     return node
@@ -229,7 +232,7 @@ def _node(type_name: str, name: str, spec: Mapping[str, object]) -> BuiltNode:
 
 def _container(
     kind: str,
-    children: Sequence[str | Mapping[str, object]],
+    children: Sequence[str | NodeInput],
     *,
     id: object = None,
     **spec: object,
@@ -244,7 +247,7 @@ def _container(
             f"vis.ui.{kind}() needs at least one node. Declare its first node "
             "and add more with view.add(node, after=id)."
         )
-    node = {"type": kind, "children": list(children)}
+    node = BuiltNode(type=kind, children=list(children))
     if id is not None:
         node["id"] = str(id)
     node.update(_live_fields(spec))
@@ -253,18 +256,18 @@ def _container(
     return node
 
 
-def _live_fields(spec: Mapping[str, object]) -> BuiltNode:
+def _live_fields(spec: OpenObject) -> BuiltNode:
     """Keep null expressions but omit absent options."""
-    return {
-        str(k): v
-        for k, v in spec.items()
-        if (v is not ... if k == "when" else v is not None)
-    }
+    return BuiltNode(
+        {
+            str(k): v
+            for k, v in spec.items()
+            if (v is not ... if k == "when" else v is not None)
+        }
+    )
 
 
-def _live_node(
-    type_name: str, node_id: object, spec: Mapping[str, object]
-) -> BuiltNode:
+def _live_node(type_name: str, node_id: object, spec: OpenObject) -> BuiltNode:
     node = _live_fields(spec)
     node["type"] = type_name
     node["id"] = str(node_id)
@@ -287,13 +290,11 @@ def _canvas_list(
     raise TypeError(message)
 
 
-def _app_surfaces(
-    surfaces: _types.ViewAppSurfaces | Mapping[str, str | bool],
-) -> _types.ViewAppSurfaces:
+def _app_surfaces(surfaces: _types.ViewAppSurfaces) -> _types.ViewAppSurfaces:
     """Copy the surfaces used by SDK builders and attachments."""
     if not isinstance(surfaces, Mapping):
         raise TypeError("surfaces must be a mapping")
-    return cast("_types.ViewAppSurfaces", dict(surfaces))
+    return {**surfaces}
 
 
 def _log_op(message: str, level: str, detail: str | None) -> _types.ViewLiveOpLog:
@@ -328,8 +329,8 @@ def _log_op(message: str, level: str, detail: str | None) -> _types.ViewLiveOpLo
 
 
 def _shortcut_list(
-    shortcuts: Sequence[Mapping[str, object]],
-) -> list[Mapping[str, object]]:
+    shortcuts: Sequence[_types.ViewShortcut | BuiltNode],
+) -> list[_types.ViewShortcut | BuiltNode]:
     """Copy the shortcut list; Vis checks each shortcut on publication."""
     if not isinstance(shortcuts, (list, tuple)):
         raise TypeError("shortcuts must be a list of vis.ui.app.shortcut(...) values")
@@ -345,8 +346,8 @@ def _canvas_edge(source_id: object, spec: Mapping[str, JSONInput]) -> CanvasValu
 
 
 def _toggle_options(
-    options: Iterable[str | Mapping[str, object]],
-) -> list[Mapping[str, object]]:
+    options: Iterable[str | Mapping[str, str]],
+) -> list[Mapping[str, str]]:
     return [_toggle_option(one) if isinstance(one, str) else one for one in options]
 
 
@@ -535,8 +536,7 @@ class ViewEvent:
     copy: _types.ViewEachCopy | None = None
 
     @classmethod
-    def _from_wire(cls, event: Mapping[str, object]) -> Self:
-        raw = cast("_types.SdkViewEvent", event)
+    def _from_wire(cls, raw: _types.SdkViewEvent) -> Self:
         comments = raw.get("comments")
         item_ids = raw.get("item_ids")
         return cls(
@@ -602,7 +602,7 @@ class Text(Node):
 
     def set(self, text: object, **spec: object) -> _vis.View:
         """Replace the text. Use keyword arguments to change other fields that this node supports."""
-        fields: BuiltNode = {**spec}
+        fields: OpenObject = {**spec}
         return self._op("set", text=str(text), **fields)
 
 
@@ -1356,7 +1356,7 @@ def _input_types() -> set[str]:
     return _contracts.input_types()
 
 
-def _seconds_options(options: dict[str, object]) -> None:
+def _seconds_options(options: OpenObject) -> None:
     """Turn `flush` and `timeout` in seconds into the `*_ms` keys of the wire."""
     for name in ("flush", "timeout"):
         if f"{name}_ms" in options:
@@ -1381,10 +1381,10 @@ class ViewOptions(TypedDict, total=False):
     session_id: str | None
     channel_ids: Sequence[str] | None
     flush: float | None
-    shortcuts: Sequence[Mapping[str, object]] | None
+    shortcuts: Sequence[_types.ViewShortcut | BuiltNode] | None
     timeout: float | None
     settings_name: str | None
-    surfaces: _types.ViewAppSurfaces | Mapping[str, str | bool] | None
+    surfaces: _types.ViewAppSurfaces | None
     icon: str | None
     scope: str | None
     is_persistent: bool | None

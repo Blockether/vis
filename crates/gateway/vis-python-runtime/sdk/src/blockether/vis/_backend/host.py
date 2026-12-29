@@ -30,6 +30,8 @@ from blockether.vis._backend._live_view_routes import (
     LiveViewRoutes,
 )
 from blockether.vis._backend._transport import (
+    PathParams,
+    QueryParams,
     Response,
     SessionOptions,
     _field,
@@ -37,11 +39,13 @@ from blockether.vis._backend._transport import (
 )
 from blockether.vis._binding import Binding
 from blockether.vis._symbols import _app_hook_ref
-from blockether.vis._wire import JSONObject, JSONValue, apply
+from blockether.vis._ui_types import NodeInput
+from blockether.vis._wire import JSONObject, JSONValue, OpenObject, apply
 
 if TYPE_CHECKING:
     from blockether.vis import _types_generated as _types
     from blockether.vis._backend import Args, Target
+    from blockether.vis._extension_contract import SettingSpec
 
 
 def _compiled_reload_ref(_key: object, callback: Callable[..., object]) -> str:
@@ -53,8 +57,8 @@ _SyncResult = TypeVar("_SyncResult")
 
 
 def _field_specs(
-    nodes: Sequence[Mapping[str, object]], validators: dict[str, list[_Validator]]
-) -> list[dict[str, object]]:
+    nodes: Sequence[NodeInput], validators: dict[str, list[_Validator]]
+) -> list[OpenObject]:
     # Canonicalize a component TREE to snake_case string keys and pull the
     # `validate` callables out of it.
     #
@@ -69,7 +73,7 @@ def _field_specs(
     from blockether.vis import _contracts
     from blockether.vis._entities.view import _validator_list
 
-    def one(f: object, path: str) -> dict[str, object]:
+    def one(f: object, path: str) -> OpenObject:
         if not isinstance(f, dict):
             raise TypeError("each node is a dict of snake_case string keys")
         spec = {str(k): v for k, v in f.items()}
@@ -94,13 +98,13 @@ def _field_specs(
 
 def _request_spec(
     title: object,
-    nodes: Sequence[Mapping[str, object]],
+    nodes: Sequence[NodeInput],
     options: Mapping[str, JSONValue],
     validators: dict[str, list[_Validator]],
-) -> dict[str, object]:
+) -> OpenObject:
     # The request object the host receives. Dialog options first, then the title
     # and the component tree, so neither can be shadowed by an option key.
-    request: dict[str, object] = {str(k): v for k, v in options.items()}
+    request: OpenObject = {str(k): v for k, v in options.items()}
     request["title"] = str(title)
     request["nodes"] = _field_specs(nodes, validators)
     return request
@@ -135,7 +139,7 @@ class Door(Protocol):
     ) -> list[str]: ...
 
     def setting_declarations(
-        self, specs: list[dict[str, object]]
+        self, specs: list[SettingSpec]
     ) -> list[_types.Setting]: ...
 
     def setting_root(self) -> str: ...
@@ -172,7 +176,7 @@ class Door(Protocol):
     def async_cancel(self, id: str) -> None: ...
 
     def stream_open(
-        self, path: str, path_params: Mapping[str, str], query: Mapping[str, object]
+        self, path: str, path_params: PathParams, query: QueryParams
     ) -> str: ...
 
     def stream_poll(self, key: str, wait_ms: int) -> list[object] | None: ...
@@ -192,7 +196,7 @@ class HostBackend(LiveViewRoutes):
 
     def __init__(self, door: object) -> None:
         self.door = cast("Door", door)
-        self.registration: dict[str, object] = {"spec": None}
+        self.registration: OpenObject = {"spec": None}
 
     def log(self, level: str, message: str, owner: str | None) -> None:
         self.door.log(level, message, owner)
@@ -204,9 +208,7 @@ class HostBackend(LiveViewRoutes):
             name, definition, json.dumps(value, allow_nan=False)
         )
 
-    def setting_declarations(
-        self, specs: list[dict[str, object]]
-    ) -> list[_types.Setting]:
+    def setting_declarations(self, specs: list[SettingSpec]) -> list[_types.Setting]:
         return self.door.setting_declarations(specs)
 
     @staticmethod
@@ -220,8 +222,8 @@ class HostBackend(LiveViewRoutes):
         method: str,
         route: str,
         *,
-        path: Mapping[str, object],
-        query: Mapping[str, object] | None,
+        path: PathParams,
+        query: QueryParams | None,
         body: object = None,
         content: bytes | None = None,
         timeout: float | None = None,
@@ -257,8 +259,8 @@ class HostBackend(LiveViewRoutes):
         method: str,
         route: str,
         *,
-        path: Mapping[str, object],
-        query: Mapping[str, object] | None,
+        path: PathParams,
+        query: QueryParams | None,
         body: object = None,
         content: bytes | None = None,
         timeout: float | None = None,
@@ -412,7 +414,7 @@ class HostBackend(LiveViewRoutes):
         validators: dict[str, list[_Validator]] = {}
         request = _request_spec(
             args["title"],
-            cast("Sequence[Mapping[str, object]]", args["nodes"]),
+            cast("Sequence[NodeInput]", args["nodes"]),
             options,
             validators,
         )
@@ -533,10 +535,10 @@ class HostBackend(LiveViewRoutes):
     @staticmethod
     def _publication(
         args: Args, source: tuple[bytes | None, str, str | None, int]
-    ) -> tuple[str, dict[str, object]]:
+    ) -> tuple[str, dict[str, str]]:
         """The door member that stores a file, and its options."""
         data, name, path, _ = source
-        options: dict[str, object] = {
+        options = {
             "filename": name,
             "media_type": args["media_type"],
             "media_type_hint": mimetypes.guess_type(name)[0],
@@ -580,8 +582,8 @@ class HostBackend(LiveViewRoutes):
         self,
         method: str,
         path: str,
-        path_params: Mapping[str, str],
-        query: Mapping[str, object],
+        path_params: PathParams,
+        query: QueryParams,
         body: object,
         timeout: float | None,
     ) -> Generator[object, None, None]:
@@ -616,8 +618,8 @@ class HostBackend(LiveViewRoutes):
         self,
         method: str,
         path: str,
-        path_params: Mapping[str, str],
-        query: Mapping[str, object],
+        path_params: PathParams,
+        query: QueryParams,
         body: object,
         timeout: float | None,
     ) -> AsyncIterator[object]:

@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from typing import TypeVar, cast
 
-from blockether.vis._ops import Entity
+from blockether.vis._ops import AnyEntity
 
 _Value = TypeVar("_Value")
 _MISSING = object()
@@ -14,7 +13,7 @@ _MISSING = object()
 def field(name: str, description: str, default: _Value | object = _MISSING) -> _Value:
     """Make a read-only property for a wire field. The declaration gives its type."""
 
-    def read(entity: Entity[Mapping[str, object]]) -> object:
+    def read(entity: AnyEntity) -> object:
         if default is _MISSING:
             return entity._data[name]
         return entity._data.get(name, default)

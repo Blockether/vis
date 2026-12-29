@@ -12,7 +12,6 @@ from collections.abc import (
     Callable,
     Generator,
     Iterator,
-    Mapping,
 )
 from contextlib import aclosing, closing
 from functools import wraps
@@ -40,10 +39,10 @@ from . import _transport as _client
 if TYPE_CHECKING:
     from ._routes import RouteBackend
 
-Query: TypeAlias = Mapping[str, str | int | float | bool | None] | None
+Query: TypeAlias = _client.QueryParams | None
 _EMPTY_QUERY: Query = MappingProxyType({})
 _StreamCall = tuple[
-    str, str, Mapping[str, str], Mapping[str, object], None, float | None
+    str, str, _client.PathParams, _client.QueryParams, None, float | None
 ]
 
 

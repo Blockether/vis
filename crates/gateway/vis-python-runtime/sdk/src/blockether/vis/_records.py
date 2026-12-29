@@ -10,7 +10,7 @@ from typing import TypeAlias, TypeVar
 
 from ._record_wire import _derived_names, _derived_text, add_properties, record_value
 from ._vis_records import check_sequence, materialize
-from ._wire import AuthorValue, BuiltNode
+from ._wire import AuthorValue, OpenObject
 
 # Declarations carry complete type schemas. Each record adds several JSON levels.
 _HOST_DEPTH = 256
@@ -138,14 +138,14 @@ def _encode(
 
 def _encoded_record(
     name: str,
-    attrs: BuiltNode,
+    attrs: OpenObject,
     sequence: str | None,
     text: str | None,
     seal: _Seal | None,
     path: tuple[int, ...],
     plans: _Plans,
     limit: int,
-) -> BuiltNode:
+) -> OpenObject:
     return record_value(
         name,
         {

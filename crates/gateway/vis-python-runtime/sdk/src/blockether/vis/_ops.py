@@ -12,7 +12,7 @@ import asyncio
 import functools
 import inspect
 import types
-from collections.abc import AsyncGenerator, Callable, Generator, Iterable, Mapping
+from collections.abc import AsyncGenerator, Callable, Generator, Iterable
 from contextlib import aclosing, closing
 from dataclasses import dataclass
 from typing import (
@@ -27,6 +27,7 @@ from typing import (
 
 from blockether.vis import _binding, errors
 from blockether.vis._binding import Binding
+from blockether.vis._wire import AnyRecord, Keywords, Namespace, OpenObject
 
 if TYPE_CHECKING:
     from blockether.vis._backend import Args, Backend, OperationId, Target
@@ -34,7 +35,7 @@ if TYPE_CHECKING:
 
 _F = TypeVar("_F", bound=Callable[..., object])
 _Raw = TypeVar("_Raw")
-_Row = TypeVar("_Row", bound=Mapping[str, object], covariant=True)
+_Row = TypeVar("_Row", bound=AnyRecord, covariant=True)
 _Source = TypeVar("_Source")
 
 Kind = Literal["function", "classmethod", "method", "constructor"]
@@ -50,7 +51,7 @@ class Operation:
     signature: inspect.Signature
     result: Converter | None
     is_stream: bool
-    stream_handle: Callable[[object, Mapping[str, object]], object] | None = None
+    stream_handle: Callable[[object, Keywords], object] | None = None
     validate: Callable[[Args], None] | None = None
     pure: bool = False
 
@@ -142,7 +143,7 @@ class Entity(Generic[_Row]):
 
 
 if TYPE_CHECKING:
-    AnyEntity: TypeAlias = Entity[Mapping[str, object]]
+    AnyEntity: TypeAlias = Entity[AnyRecord]
     """An entity of any record."""
 else:
     # The small runtime cannot subscript a class of its own.
@@ -186,9 +187,9 @@ def _args(op: Operation, bound: inspect.BoundArguments, binding: Binding) -> Arg
         op.validate(args)
     if op.kind in ("method", "classmethod", "constructor"):
         first = next(iter(op.signature.parameters))
-        target = cast(dict[str, object], args).pop(first)
+        target: AnyEntity = cast("OpenObject", args).pop(first)
         if op.kind == "method":
-            args["self"] = cast("Target", cast("AnyEntity", target)._data)
+            args["self"] = cast("Target", target._data)
     contract = _operation_contract(op.id)
     scope = None if contract is None else contract["scope"]
     if "session" in op.signature.parameters:
@@ -227,7 +228,7 @@ def operation(
     kind: Kind = "function",
     result: Callable[[_Raw, Maker], object] | None = None,
     stream: bool = False,
-    stream_handle: Callable[[_Source, Mapping[str, object]], object] | None = None,
+    stream_handle: Callable[[_Source, Keywords], object] | None = None,
     validate: Callable[[Args], None] | None = None,
     pure: bool = False,
 ) -> Callable[[_F], _F]:
@@ -244,9 +245,7 @@ def operation(
             signature,
             cast("Converter | None", result),
             stream,
-            cast(
-                "Callable[[object, Mapping[str, object]], object] | None", stream_handle
-            ),
+            cast("Callable[[object, Keywords], object] | None", stream_handle),
             validate,
             pure,
         )
@@ -429,7 +428,7 @@ def mirror_class(cls: type) -> type:
     """Return the aio twin of entity ``cls``: every operation method becomes ``async def``."""
     if cls in _TWINS:
         return _TWINS[cls]
-    namespace: dict[str, object] = {
+    namespace: Namespace = {
         "__module__": "blockether.vis.aio",
         "__qualname__": cls.__qualname__,
     }

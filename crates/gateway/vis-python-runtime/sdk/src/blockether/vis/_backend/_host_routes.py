@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import base64
 import json
-from collections.abc import Mapping
 from typing import TYPE_CHECKING, cast
 from urllib.parse import quote
 
@@ -12,6 +11,8 @@ from blockether.vis import errors
 from blockether.vis._backend._routes import RouteBackend
 from blockether.vis._backend._transport import (
     _OPERATIONS,
+    PathParams,
+    QueryParams,
     Response,
     _decode_route,
     _gateway_error,
@@ -37,8 +38,8 @@ class HostRoutes(RouteBackend):
     def _frame(
         method: str,
         path: str,
-        path_params: Mapping[str, object],
-        query: Mapping[str, object] | None,
+        path_params: PathParams,
+        query: QueryParams | None,
         body: object,
     ) -> _types.ExtensionHostGatewayRequestServicePayload:
         def segment(part: str) -> str:
@@ -94,8 +95,8 @@ class HostRoutes(RouteBackend):
         self,
         method: str,
         path: str,
-        path_params: Mapping[str, str],
-        query: Mapping[str, object],
+        path_params: PathParams,
+        query: QueryParams,
         body: object,
         timeout: float | None,
     ) -> object:
@@ -108,8 +109,8 @@ class HostRoutes(RouteBackend):
         self,
         method: str,
         path: str,
-        path_params: Mapping[str, str],
-        query: Mapping[str, object],
+        path_params: PathParams,
+        query: QueryParams,
         body: object,
         timeout: float | None,
     ) -> object:

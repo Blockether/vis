@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Mapping
+from collections.abc import Awaitable
 from typing import cast
 
 from blockether.vis._ops import Maker, _async_twin, operation
-from blockether.vis._wire import AuthorValue
+from blockether.vis._wire import AuthorValue, Keywords
 
 __all__ = ["call", "get"]
 
@@ -41,9 +41,7 @@ class _AsyncToolNamespace(ToolNamespace):
 
 
 @operation("tools.call")
-def call(
-    name: str, args: tuple[object, ...], kwargs: Mapping[str, object]
-) -> AuthorValue:
+def call(name: str, args: tuple[object, ...], kwargs: Keywords) -> AuthorValue:
     """Call a tool by its full name with its positional and keyword arguments."""
     ...
 

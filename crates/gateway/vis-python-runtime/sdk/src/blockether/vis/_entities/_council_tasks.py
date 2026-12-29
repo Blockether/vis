@@ -15,15 +15,17 @@ from typing import (
     TYPE_CHECKING,
     Generic,
     Literal,
+    NotRequired,
     Protocol,
     TypeAlias,
+    TypedDict,
     TypeVar,
     cast,
 )
 
 from blockether.vis._contracts import validate
 from blockether.vis._task_future import HostFuture
-from blockether.vis._wire import _LazyModule, build
+from blockether.vis._wire import JSONValue, _LazyModule, build
 from blockether.vis.errors import GatewayError, ProtocolError, TransportError
 
 if TYPE_CHECKING:
@@ -31,6 +33,16 @@ if TYPE_CHECKING:
     from blockether.vis._backend._routes import RouteBackend
 else:
     _types = _LazyModule("blockether.vis._types_generated")
+
+
+class CouncilTask(TypedDict):
+    """One task for `Council.run`. `after` names the tasks that must end first."""
+
+    task: str
+    title: str
+    role: NotRequired[str]
+    after: NotRequired[Sequence[str | SubagentTask | AsyncSubagentTask]]
+
 
 _AnyTask: TypeAlias = "SubagentTask | CouncilWatch"
 _T = TypeVar("_T")
@@ -215,7 +227,7 @@ class Subagent:
     elapsed_ms: int | None = None
 
     @classmethod
-    def from_wire(cls, value: _types.AgentsAgent | Mapping[str, object]) -> Subagent:
+    def from_wire(cls, value: _types.AgentsAgent | Mapping[str, JSONValue]) -> Subagent:
         """Make a subagent from its wire form. Raise ValueError when the data does not match the contract schema."""
         validate("agents", "agent", value)
         return build(cls, cls.__dataclass_fields__, value)
@@ -275,7 +287,7 @@ class SubagentRecord:
 
     @classmethod
     def from_wire(
-        cls, value: _types.AgentsRecord | Mapping[str, object]
+        cls, value: _types.AgentsRecord | Mapping[str, JSONValue]
     ) -> SubagentRecord:
         """Make a subagent record from its wire form. Raise ValueError when the data does not match the contract schema."""
         validate("agents", "record", value)
@@ -283,7 +295,7 @@ class SubagentRecord:
 
     @classmethod
     def many(
-        cls, value: Sequence[_types.AgentsRecord | Mapping[str, object]]
+        cls, value: Sequence[_types.AgentsRecord | Mapping[str, JSONValue]]
     ) -> tuple[SubagentRecord, ...]:
         """Make a tuple of subagent records from a wire list. Raise ValueError when the data does not match the contract schema."""
         validate("agents", "records", value)

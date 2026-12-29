@@ -7,12 +7,16 @@ from collections.abc import Iterable, Mapping, Sequence
 from os import PathLike
 from typing import TYPE_CHECKING, TypeAlias, TypedDict
 
-from blockether.vis._wire import JSONInput, JSONValue, _LazyModule
+from blockether.vis._wire import BuiltNode, JSONInput, JSONValue, _LazyModule
 
 if TYPE_CHECKING:
     from blockether.vis import _types_generated as _types
+
+    NodeInput: TypeAlias = BuiltNode | _types.ViewComponent
+    """A node that a view takes: from a builder, or written as the contract says."""
 else:
     _types = _LazyModule("blockether.vis._types_generated")
+    NodeInput = dict
 
 _MediaInput: TypeAlias = bytes | bytearray | memoryview | str | PathLike[str]
 

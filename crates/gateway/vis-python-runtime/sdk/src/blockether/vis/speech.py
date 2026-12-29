@@ -50,14 +50,14 @@ class Transcript:
 class _AudioRow(TypedDict):
     content: bytes
     media_type: str
-    engine: NotRequired[str]
-    voice: NotRequired[str]
-    seed: NotRequired[int]
+    engine: NotRequired[str | None]
+    voice: NotRequired[str | None]
+    seed: NotRequired[int | None]
 
 
 class _TranscriptRow(TypedDict):
     text: str
-    engine: NotRequired[str]
+    engine: NotRequired[str | None]
     segments: NotRequired[list[_types.TranscriptionSegment] | None]
 
 

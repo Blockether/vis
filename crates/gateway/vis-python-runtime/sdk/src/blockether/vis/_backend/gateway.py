@@ -23,7 +23,7 @@ from contextlib import aclosing, contextmanager, suppress
 from os import PathLike
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Self, TypedDict, Unpack, cast
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import urlsplit
 
 from blockether.vis import errors
 from blockether.vis._backend._routes import RouteBackend, RouteRequest
@@ -41,6 +41,7 @@ from blockether.vis._backend._transport import (
     _duration,
     _field,
     _gateway_error,
+    _query_text,
     _segment,
 )
 from blockether.vis._binding import Binding
@@ -52,6 +53,8 @@ if TYPE_CHECKING:
     from blockether.vis._backend import Args
     from blockether.vis._backend._transport import (
         CallOptions,
+        PathParams,
+        QueryParams,
         RouteOperation,
         SessionOptions,
     )
@@ -69,8 +72,8 @@ _GZIP_MIN_BYTES = 1024
 def resolve(
     method: str,
     route: str,
-    path: Mapping[str, object] | None = None,
-    query: Mapping[str, object] | None = None,
+    path: PathParams | None = None,
+    query: QueryParams | None = None,
     body: object = None,
     content: bytes | None = None,
     *,
@@ -103,16 +106,7 @@ def resolve(
     request = "/".join(
         _segment(path[part[1:]]) if part.startswith(":") else part for part in parts
     )
-    encoded = (
-        urlencode(
-            {
-                key: str(value).lower() if isinstance(value, bool) else value
-                for key, value in query.items()
-            }
-        )
-        if query
-        else ""
-    )
+    encoded = _query_text(query) if query else ""
     return request + ("?" + encoded if encoded else ""), operation
 
 
@@ -427,8 +421,8 @@ class GatewayBackend(RouteBackend):
         body: object = None,
         content: bytes | None = None,
         timeout: float | None = None,
-        path: Mapping[str, object] | None = None,
-        query: Mapping[str, object] | None = None,
+        path: PathParams | None = None,
+        query: QueryParams | None = None,
     ) -> tuple[str, str | None, _HttpOptions]:
         target, operation = resolved
         lease, options = self._options(
@@ -505,8 +499,8 @@ class GatewayBackend(RouteBackend):
         self,
         method: str,
         path: str,
-        path_params: Mapping[str, str],
-        query: Mapping[str, object],
+        path_params: PathParams,
+        query: QueryParams,
         body: object,
         timeout: float | None,
         *,
@@ -564,8 +558,8 @@ class GatewayBackend(RouteBackend):
         self,
         method: str,
         path: str,
-        path_params: Mapping[str, str],
-        query: Mapping[str, object],
+        path_params: PathParams,
+        query: QueryParams,
         body: object,
         timeout: float | None,
         *,

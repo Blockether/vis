@@ -23,8 +23,10 @@ def _voices(raw: list[VoiceRow], maker: Maker) -> list[Voice]:
     return maker.many(Voice, raw)
 
 
+_Record: TypeAlias = "VoiceRow"
+
 if TYPE_CHECKING:
-    _Base: TypeAlias = Entity[VoiceRow]
+    _Base: TypeAlias = Entity[_Record]
 else:
     # The small runtime cannot subscript a class of its own.
     _Base = Entity

@@ -3,23 +3,24 @@
 
 from blockether.vis import aio as _aio
 from blockether.vis._agent import AsyncTurn
+from blockether.vis._entities.session import Entity
 from blockether.vis._entities.session import Event
 from blockether.vis._entities.session import JSONValue
 from blockether.vis._entities.session import Page
 from blockether.vis._entities.session import PathLike
 from blockether.vis._entities.session import Response
 from blockether.vis._entities.session import SessionOptions
+from blockether.vis._entities.session import SessionRecord
 from blockether.vis._entities.session import _ResponseModel
 from blockether.vis._entities.session import _histories
 from blockether.vis._entities.session import _models
 from blockether.vis._entities.session import _types
-from blockether.vis._ops import Entity
 from collections.abc import AsyncIterator
 from typing import Literal
 from typing import overload
 import builtins
 
-class Session(Entity[dict[str, object]]):
+class Session(Entity[SessionRecord]):
     async def add_space(self, space: _aio.Space | str) -> Session: ...
     @property
     def agent(self) -> _types.SessionAgent | None: ...

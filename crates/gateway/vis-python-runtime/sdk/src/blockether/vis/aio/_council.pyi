@@ -4,20 +4,21 @@
 from blockether.vis import aio as _aio
 from blockether.vis._entities._council_tasks import AsyncCouncilWatch
 from blockether.vis._entities._council_tasks import AsyncSubagentTask
+from blockether.vis._entities.council import CouncilData
 from blockether.vis._entities.council import CouncilEntry
 from blockether.vis._entities.council import CouncilMember
 from blockether.vis._entities.council import CouncilPage
+from blockether.vis._entities.council import CouncilTask
 from blockether.vis._entities.council import CouncilThread
+from blockether.vis._entities.council import Entity
 from blockether.vis._entities.council import Generator
-from blockether.vis._entities.council import Mapping
 from blockether.vis._entities.council import Sequence
 from blockether.vis._entities.council import Subagent
 from blockether.vis._entities.council import SubagentRecord
 from blockether.vis._entities.council import _types
-from blockether.vis._ops import Entity
 from typing import Literal
 
-class Council(Entity[dict[str, object]]):
+class Council(Entity[CouncilData]):
     def __await__(self) -> Generator[object, None, Council]: ...
     def __init__(
         self,
@@ -45,9 +46,7 @@ class Council(Entity[dict[str, object]]):
     async def read(
         self, *, thread_id: int | None = ..., after: int = ..., limit: int = ...
     ) -> CouncilPage[CouncilEntry]: ...
-    async def run(
-        self, tasks: Sequence[Mapping[str, object]]
-    ) -> list[AsyncSubagentTask]: ...
+    async def run(self, tasks: Sequence[CouncilTask]) -> list[AsyncSubagentTask]: ...
     @property
     def space_id(self) -> str | None: ...
     async def spawn(

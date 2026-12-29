@@ -5,26 +5,29 @@ from blockether.vis import aio as _aio
 from blockether.vis._entities.view import AuthorValue
 from blockether.vis._entities.view import BuiltNode
 from blockether.vis._entities.view import Callable
+from blockether.vis._entities.view import Entity
 from blockether.vis._entities.view import Iterable
 from blockether.vis._entities.view import Iterator
 from blockether.vis._entities.view import JSONObject
 from blockether.vis._entities.view import JSONValue
 from blockether.vis._entities.view import Mapping
+from blockether.vis._entities.view import NodeInput
+from blockether.vis._entities.view import OpenObject
 from blockether.vis._entities.view import Placement
 from blockether.vis._entities.view import Sequence
 from blockether.vis._entities.view import TracebackType
 from blockether.vis._entities.view import Unpack
 from blockether.vis._entities.view import _Callback
+from blockether.vis._entities.view import _Data
 from blockether.vis._entities.view import _types
 from blockether.vis._entities.view import types
 from blockether.vis._entities.view import ui
-from blockether.vis._ops import Entity
 from contextlib import AbstractAsyncContextManager
 from typing import Literal
 from typing import Self
 import builtins
 
-class View(Entity[dict[str, object]]):
+class View(Entity[_Data]):
     async def __aenter__(self) -> Self: ...
     async def __aexit__(
         self,
@@ -45,14 +48,12 @@ class View(Entity[dict[str, object]]):
     async def action(
         self, action: str | Mapping[str, JSONValue]
     ) -> types.ViewOutcome: ...
-    async def add(
-        self, node: Mapping[str, object], after: object = ...
-    ) -> ui.Node | Self: ...
+    async def add(self, node: NodeInput, after: object = ...) -> ui.Node | Self: ...
     async def archive(self) -> JSONObject: ...
     @classmethod
     async def attach(
         cls,
-        app: Mapping[str, object],
+        app: BuiltNode,
         *,
         on_event: Callable[[ui.ViewEvent], object] | None = ...,
         on_reload: Callable[[JSONObject], object] | None = ...,
@@ -68,7 +69,7 @@ class View(Entity[dict[str, object]]):
         artifact_id: str | None = ...,
         selection_snapshots: Mapping[str, JSONValue] | None = ...,
         model_result: str | None = ...,
-    ) -> BuiltNode | str | None: ...
+    ) -> OpenObject | str | None: ...
     async def drop(self, node_id: object) -> Self: ...
     async def events(self, **options: object) -> builtins.list[ui.ViewEvent]: ...
     async def flush(self) -> Self: ...
@@ -120,7 +121,7 @@ class View(Entity[dict[str, object]]):
     async def open(
         cls,
         title: str,
-        *nodes: Mapping[str, object] | Sequence[Mapping[str, object]],
+        *nodes: NodeInput | Sequence[NodeInput],
         placement: Placement = ...,
         key: str | None = ...,
         on_event: Callable[[ui.ViewEvent], object] | None = ...,
@@ -148,7 +149,7 @@ class View(Entity[dict[str, object]]):
         submission_id: object = ...,
     ) -> JSONObject: ...
     @property
-    def result(self) -> BuiltNode | str | None: ...
+    def result(self) -> OpenObject | str | None: ...
     def row(
         self,
         row_id: object,
@@ -171,7 +172,7 @@ class View(Entity[dict[str, object]]):
     def stat(
         self, stat_id: object, value_text: object, label: str, tone: str | None = ...
     ) -> View: ...
-    async def state(self) -> BuiltNode | None: ...
+    async def state(self) -> OpenObject | None: ...
     def status(
         self, text: object, tone: str | None = ..., detail: str | None = ...
     ) -> View: ...
@@ -192,9 +193,7 @@ class View(Entity[dict[str, object]]):
     ) -> _types.ViewThread: ...
     @property
     def title(self) -> str: ...
-    async def update(
-        self, *nodes: Mapping[str, object] | Sequence[Mapping[str, object]]
-    ) -> None: ...
+    async def update(self, *nodes: NodeInput | Sequence[NodeInput]) -> None: ...
     async def values(self) -> dict[str, _types.ViewInputValue]: ...
     @property
     def view_id(self) -> str: ...

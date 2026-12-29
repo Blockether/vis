@@ -12,6 +12,7 @@ from blockether.vis._ui_types import (
     CanvasCardFields,
     CanvasItemOptions,
     CanvasValue,
+    NodeInput,
     _CanvasAfter,
     _MediaInput,
 )
@@ -25,13 +26,13 @@ else:
 
 def _ui_app(
     title: object,
-    *nodes: Mapping[str, object],
+    *nodes: NodeInput,
     description: object = None,
     key: object = None,
-    shortcuts: Sequence[_types.ViewShortcut | Mapping[str, JSONValue]] | None = None,
-    header: Iterable[Mapping[str, object]] | None = None,
+    shortcuts: Sequence[_types.ViewShortcut | BuiltNode] | None = None,
+    header: Iterable[NodeInput] | None = None,
     icon: str | None = None,
-    surfaces: _types.ViewAppSurfaces | Mapping[str, str | bool] | None = None,
+    surfaces: _types.ViewAppSurfaces | None = None,
     settings_name: object = None,
     scope: str | None = None,
     is_persistent: bool | None = None,
@@ -69,7 +70,7 @@ def _ui_app(
     `vis.GlobalApp.open`. Set `is_persistent=False` to let it end at a gateway
     restart. `flush` is how many seconds updates batch; the default is 0.1.
     """
-    request: BuiltNode = {str(k): v for k, v in options.items()}
+    request = BuiltNode({str(k): v for k, v in options.items()})
     if flush is not None:
         request["flush"] = flush
     _vis.ui._seconds_options(request)
@@ -112,16 +113,18 @@ def _ui_shortcut(
     of a `shortcut` event) and `node_id` (a button or selectable card). `label` is
     the short legend text.
     """
-    return {
-        k: value
-        for k, value in (
-            ("key", key),
-            ("action", action),
-            ("node_id", node_id),
-            ("label", label),
-        )
-        if k == "key" or value is not None
-    }
+    return BuiltNode(
+        {
+            k: value
+            for k, value in (
+                ("key", key),
+                ("action", action),
+                ("node_id", node_id),
+                ("label", label),
+            )
+            if k == "key" or value is not None
+        }
+    )
 
 
 def _ui_avatar(
@@ -466,7 +469,7 @@ def _ui_code(
 def _ui_collapsible(
     node_id: object,
     label: object,
-    *children: Mapping[str, object],
+    *children: NodeInput,
     default_expanded: bool = False,
     description: str | None = None,
     icon: str | None = None,
@@ -548,7 +551,7 @@ def _ui_datetime(
 def _ui_dialog(
     node_id: object,
     title: object,
-    *children: Mapping[str, object],
+    *children: NodeInput,
     is_open: bool = False,
     description: str | None = None,
     is_growing: bool | None = None,
@@ -585,7 +588,7 @@ def _ui_diff(
     *,
     old_revision: str | None = None,
     new_revision: str | None = None,
-    children: Iterable[Mapping[str, object]] | None = None,
+    children: Iterable[NodeInput] | None = None,
     previews: Iterable[_types.ViewDiffPreview | Mapping[str, JSONValue]] | None = None,
     when: JSONInput | EllipsisType = ...,
     bind: Mapping[str, JSONInput] | None = None,
@@ -618,12 +621,12 @@ def _ui_diff(
     )
 
 
-def _ui_diff_preview(path: object, node: Mapping[str, object]) -> BuiltNode:
+def _ui_diff_preview(path: object, node: NodeInput) -> BuiltNode:
     """Build a picture, sound, or video preview for the changed file at `path`. Build
     `node` with `vis.ui.image` or `vis.ui.media`. Use `before` to include the old
     version.
     """
-    return {"path": str(path), "node": node}
+    return BuiltNode(path=str(path), node=node)
 
 
 def _ui_divider(
@@ -646,7 +649,7 @@ def _ui_each(
     node_id: object,
     items: JSONInput,
     key: str,
-    *children: Mapping[str, object],
+    *children: NodeInput,
     empty: str | None = None,
     sort: _types.ViewEachSort | None = None,
     is_reorderable: bool | None = None,
@@ -678,7 +681,7 @@ def _ui_each(
 
 
 def _ui_flex(
-    *children: str | Mapping[str, object],
+    *children: str | NodeInput,
     id: str | None = None,
     direction: Literal["row", "column"] = "column",
     is_wrapping: bool | None = None,
@@ -715,7 +718,7 @@ def _ui_flex(
 
 
 def _ui_grid(
-    *children: str | Mapping[str, object],
+    *children: str | NodeInput,
     id: str | None = None,
     columns: int | None = None,
     min_width: _types.ViewSize | None = None,
@@ -770,7 +773,7 @@ def _ui_heading(
         )
     if spec:
         raise TypeError("live heading options require both id and text")
-    return {"type": "heading", "text": str(text), **growth}
+    return BuiltNode({"type": "heading", "text": str(text), **growth})
 
 
 def _ui_image(
@@ -914,7 +917,7 @@ def _ui_media(
 def _ui_menu(
     node_id: object,
     label: object,
-    *items: Mapping[str, object],
+    *items: NodeInput,
     icon: str | None = None,
     is_growing: bool | None = None,
     when: JSONInput | EllipsisType = ...,
@@ -1035,7 +1038,7 @@ def _ui_paragraph(
         )
     if spec:
         raise TypeError("live paragraph options require both id and text")
-    return {"type": "paragraph", "text": str(text), **growth}
+    return BuiltNode({"type": "paragraph", "text": str(text), **growth})
 
 
 def _ui_password(
@@ -1071,7 +1074,7 @@ def _ui_picture(
     Use this builder with `vis.ui.image(..., before=...)`. If this builder refuses
     the input for any of the reasons above, it raises `ValueError`.
     """
-    return _ops.source_fields("picture", data_or_path, None, media_type)
+    return BuiltNode(_ops.source_fields("picture", data_or_path, None, media_type))
 
 
 def _ui_picture_type(
@@ -1171,11 +1174,13 @@ def _ui_scene_mesh(
     Each face is a triangle of three vertex indices. List the vertices of each
     face counterclockwise, seen from outside.
     """
-    return {
-        "id": str(mesh_id),
-        "vertices": [[float(x), float(y), float(z)] for x, y, z in vertices],
-        "faces": [[int(a), int(b), int(c)] for a, b, c in faces],
-    }
+    return BuiltNode(
+        {
+            "id": str(mesh_id),
+            "vertices": [[float(x), float(y), float(z)] for x, y, z in vertices],
+            "faces": [[int(a), int(b), int(c)] for a, b, c in faces],
+        }
+    )
 
 
 def _ui_scene_object(
@@ -1194,7 +1199,7 @@ def _ui_scene_object(
 
 
 def _ui_section(
-    *children: str | Mapping[str, object],
+    *children: str | NodeInput,
     id: str | None = None,
     label: str | None = None,
     description: str | None = None,
@@ -1224,7 +1229,7 @@ def _ui_section(
 
 def _ui_select(
     name: str,
-    options: Iterable[str | Mapping[str, object]],
+    options: Iterable[str | Mapping[str, str]],
     *,
     is_multiple: bool = False,
     when: JSONInput | EllipsisType = ...,
@@ -1252,7 +1257,10 @@ def _ui_option(value: str, label: str | None = None) -> BuiltNode:
 
     Without a label, the value shows.
     """
-    return {"value": value} if label is None else {"value": value, "label": label}
+    option = BuiltNode(value=value)
+    if label is not None:
+        option["label"] = label
+    return option
 
 
 def _ui_skeleton(
@@ -1453,7 +1461,7 @@ def _ui_table_row(
 
 def _ui_tabs(
     node_id: object,
-    *children: Mapping[str, object],
+    *children: NodeInput,
     state: str | None = None,
     default: str | None = None,
     is_growing: bool | None = None,
@@ -1562,7 +1570,7 @@ def _ui_timeline(
 
 def _ui_toggle(
     name: str,
-    options: Iterable[str | Mapping[str, object]],
+    options: Iterable[str | Mapping[str, str]],
     *,
     is_multiple: bool = False,
     when: JSONInput | EllipsisType = ...,
@@ -1584,10 +1592,7 @@ def _toggle_option(
     icon: str | None = None,
 ) -> BuiltNode:
     """An option with a value and label. An icon replaces the visible label."""
-    option: BuiltNode = {
-        "value": value,
-        "label": value if label is None else label,
-    }
+    option = BuiltNode(value=value, label=value if label is None else label)
     if icon is not None:
         option["icon"] = icon
     return option

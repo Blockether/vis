@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, cast
 
 from blockether.vis._backend._streams import _TURN_TERMINAL_EVENTS
 from blockether.vis._backend._transport import Event
-from blockether.vis._wire import _LazyModule
+from blockether.vis._wire import JSONValue, _LazyModule
 
 if TYPE_CHECKING:
     from typing import TypedDict
@@ -83,7 +83,7 @@ class TurnTranscript:
         """The positions to read."""
         return tuple(sorted(self._stale))
 
-    def apply(self, event: Event | Mapping[str, object]) -> tuple[int, ...]:
+    def apply(self, event: Event | Mapping[str, JSONValue]) -> tuple[int, ...]:
         """Apply one event and return the positions to read.
 
         Events of other turns and events without transcript data change nothing.
@@ -124,7 +124,7 @@ class TurnTranscript:
         return self.stale
 
     def attach(
-        self, turn: _types.AttachTranscript | Mapping[str, object] | None
+        self, turn: _types.AttachTranscript | Mapping[str, JSONValue] | None
     ) -> tuple[int, ...] | None:
         """Apply the `turn` of `session.attached` and return the positions to read.
 
@@ -148,7 +148,9 @@ class TurnTranscript:
             self._compare(revision)
         return self.stale
 
-    def read(self, reply: _types.TurnSteps | Mapping[str, object]) -> tuple[int, ...]:
+    def read(
+        self, reply: _types.TurnSteps | Mapping[str, JSONValue]
+    ) -> tuple[int, ...]:
         """Apply a `turn_steps` reply and return the positions still to read.
 
         A read step replaces the held one unless a newer event arrived first.

@@ -2,11 +2,12 @@
 # isort: skip_file
 
 from blockether.vis import aio as _aio
+from blockether.vis._entities.space import Entity
+from blockether.vis._entities.space import SpaceRecord
 from blockether.vis._entities.space import _types
-from blockether.vis._ops import Entity
 import builtins
 
-class Space(Entity[dict[str, object]]):
+class Space(Entity[SpaceRecord]):
     @property
     def active_at(self) -> int | None: ...
     @property

@@ -7,6 +7,8 @@ from collections.abc import Callable
 from functools import wraps
 from typing import TYPE_CHECKING, cast
 
+from blockether.vis._wire import Keywords
+
 from . import _binding
 from .activity import Activity, ActivityPresentation
 
@@ -40,7 +42,7 @@ def activity_call(
     def render(
         phase: str,
         args: tuple[object, ...],
-        kwargs: dict[str, object],
+        kwargs: Keywords,
         result: object,
         error: BaseException | None,
     ) -> ActivityPresentation | None:
@@ -52,7 +54,7 @@ def activity_call(
     def publish(
         phase: str,
         args: tuple[object, ...],
-        kwargs: dict[str, object],
+        kwargs: Keywords,
         result: object = None,
         error: BaseException | None = None,
     ) -> None:
@@ -75,7 +77,7 @@ def activity_call(
     async def apublish(
         phase: str,
         args: tuple[object, ...],
-        kwargs: dict[str, object],
+        kwargs: Keywords,
         result: object = None,
         error: BaseException | None = None,
     ) -> None:

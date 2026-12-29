@@ -3,7 +3,12 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from typing import Protocol, TypeVar, runtime_checkable
+from typing import TYPE_CHECKING, Protocol, TypeVar, runtime_checkable
+
+from blockether.vis._wire import JSONValue, Keywords, OpenObject
+
+if TYPE_CHECKING:
+    from blockether.vis._extension_contract import SettingSpec
 
 _SettingValue = TypeVar("_SettingValue", bool, str)
 
@@ -34,7 +39,7 @@ class Host(Protocol):
         """Read the project's `python.dependency_sync`: `auto` or `never`."""
         ...
 
-    def python_runtime(self) -> Mapping[str, object]:
+    def python_runtime(self) -> Mapping[str, JSONValue]:
         """Read where this Vis keeps its Python: launcher, executables and shared packages."""
         ...
 
@@ -42,9 +47,7 @@ class Host(Protocol):
         """List the files that Git sees under the session root, or None without Git."""
         ...
 
-    def setting_declarations(
-        self, specs: Sequence[Mapping[str, object]]
-    ) -> list[dict[str, object]]:
+    def setting_declarations(self, specs: Sequence[SettingSpec]) -> list[SettingSpec]:
         """Validate the declarations and fill defaults from the contract schema."""
         ...
 
@@ -147,7 +150,7 @@ class Host(Protocol):
         """
         ...
 
-    def activity(self, presentation: dict[str, object]) -> bool:
+    def activity(self, presentation: OpenObject) -> bool:
         """Replace the running symbol's headline, summary, content and sections."""
         ...
 
@@ -163,17 +166,15 @@ class Host(Protocol):
         """Resolve the environment variables the extension declared."""
         ...
 
-    def call_tool(
-        self, tool: str, args: Sequence[object], kwargs: Mapping[str, object]
-    ) -> object:
+    def call_tool(self, tool: str, args: Sequence[object], kwargs: Keywords) -> object:
         """Run one active session tool by the name `py3` calls."""
         ...
 
-    def attach(self, options: Mapping[str, object]) -> str:
+    def attach(self, options: Mapping[str, str]) -> str:
         """Store one artifact of the running block. Return its descriptor as JSON."""
         ...
 
-    def attach_reference(self, options: Mapping[str, object]) -> str:
+    def attach_reference(self, options: Mapping[str, str]) -> str:
         """Keep a reference to a file above the limit. Return its descriptor as JSON."""
         ...
 

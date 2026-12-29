@@ -249,12 +249,11 @@ async def async_routes(client: AsyncClient) -> None:
 
 
 _VIEW_INPUT_FIXTURE = """from collections.abc import Sequence
-from typing import Any
 
 from blockether.vis import View, types, ui
 
 
-def table(columns: Sequence[types.ViewTableColumn]) -> dict[str, Any]:
+def table(columns: Sequence[types.ViewTableColumn]) -> ui.BuiltNode:
     return ui.table("builds", columns=columns)
 
 
@@ -270,7 +269,7 @@ def nodes(
     message: types.ViewMessage,
     step: types.ViewStep,
     thread: types.ViewThread,
-) -> list[dict[str, Any]]:
+) -> list[ui.BuiltNode]:
     result = [ui.badge("badges", badges=[badge])]
     result.append(ui.canvas("map", cards=[card, ui.canvas.card("a", "A")], threads=[thread]))
     result.append(ui.timeline("lanes", lanes=[lane]))
@@ -280,7 +279,10 @@ def nodes(
     return result
 
 
-ui.flex("wide", gap="wide")
+View.open("Built", table([]), [ui.paragraph("Plain")])
+View.open("Written", {"id": "a", "type": "paragraph", "text": "Plain"})
+View.open("Written", {"id": "a", "type": "paragraph", "txt": "Plain"})  # error
+ui.flex("wide", gap="wide")  # error
 """
 
 
@@ -416,11 +418,15 @@ def test_setting_value_has_the_type_of_its_default(pyright):
 
 
 def test_ui_builders_take_the_wire_types(pyright):
-    # A value typed with the wire type of an item goes into its builder. Only the
-    # unknown gap of the last line is a finding.
+    # A value typed with the wire type of an item goes into its builder, and what a
+    # builder gives goes into a view. An unknown key or word is a finding.
     found = pyright.found("view_inputs.py")
-    wrong = _VIEW_INPUT_FIXTURE.splitlines().index('ui.flex("wide", gap="wide")')
-    assert _places(found) == [(wrong, "reportArgumentType")], found
+    expected = [
+        (index, "reportArgumentType")
+        for index, line in enumerate(_VIEW_INPUT_FIXTURE.splitlines())
+        if line.endswith("# error")
+    ]
+    assert _places(found) == expected, found
 
 
 def test_every_low_level_route_has_a_known_type_under_pyright_strict(pyright):

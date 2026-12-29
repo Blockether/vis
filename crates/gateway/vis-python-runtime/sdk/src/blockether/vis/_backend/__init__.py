@@ -18,6 +18,8 @@ from typing import (
     runtime_checkable,
 )
 
+from blockether.vis._wire import OpenObject
+
 if TYPE_CHECKING:
     from asyncio import AbstractEventLoop
 
@@ -79,7 +81,7 @@ if TYPE_CHECKING:
         item_id: str | None
         node_id: str
         note: str | None
-        ops: Sequence[Mapping[str, object]]
+        ops: Sequence[OpenObject]
         status: ViewSubmissionStatus
         submission_id: str | None
         ref: str

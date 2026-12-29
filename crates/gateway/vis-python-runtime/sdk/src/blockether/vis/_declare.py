@@ -46,7 +46,14 @@ from blockether.vis._symbols import (
     SlashCommand,
     Symbol,
 )
-from blockether.vis._wire import AuthorValue, JSONInput, _LazyModule, apply
+from blockether.vis._wire import (
+    AuthorValue,
+    JSONInput,
+    Namespace,
+    OpenObject,
+    _LazyModule,
+    apply,
+)
 from blockether.vis.activity import Activity
 from blockether.vis.providers import (
     ProviderCredential,
@@ -74,8 +81,8 @@ Items: Final[object] = object()
 
 def _items_field(
     cls: type,
-    namespace: Mapping[str, object],
-    annotation_name: Callable[[ast.expr, Mapping[str, object]], object],
+    namespace: Namespace,
+    annotation_name: Callable[[ast.expr, Namespace], object],
 ) -> str | None:
     """Find a dataclass's explicit sequence projection without running annotations."""
     dataclass_fields = {item.name: item.type for item in fields(cls)}
@@ -502,11 +509,11 @@ class Extension:
         name: str | None = None,
         *,
         description: str | None = None,
-        declaration: Mapping[str, object] | None = None,
+        declaration: _types.Extension | Mapping[str, JSONInput] | None = None,
         alias: str | None = None,
         version: str | None = None,
         prompt: str | None = None,
-        permissions: Mapping[str, object] | None = None,
+        permissions: _types.ExtensionPermissions | None = None,
         activation: Callable[..., object] | None = None,
         kind: str | None = None,
         prompt_audience: str = "all",
@@ -637,9 +644,7 @@ class Extension:
         }
         self._apps = {"session_app": session_app, "global_app": global_app}
         self._pending: dict[str, list[Callable[[], object]]] = {}
-        self._compiled: tuple[object, dict[str, object], _CompiledExtension] | None = (
-            None
-        )
+        self._compiled: tuple[object, OpenObject, _CompiledExtension] | None = None
         self._methods: dict[int, _MethodEntry] = {}
 
     def _add(self, field: str, factory: Callable[[], object]) -> None:
@@ -831,7 +836,7 @@ class Extension:
         self,
         key: str | None = None,
         *,
-        triggers: Sequence[Mapping[str, object]] = (),
+        triggers: Sequence[_contract.Trigger] = (),
         name: str | None = None,
         description: str | None = None,
         session: str = "temporary",
@@ -1032,7 +1037,7 @@ class Extension:
         key: str | None = None,
         title: str | None = None,
         icon: str | None = None,
-        surfaces: Mapping[str, object] | None = None,
+        surfaces: _types.ViewAppSurfaces | None = None,
         roles: Sequence[str] | None = None,
     ) -> _Decorator:
         """Declare the function that opens a session or global app."""
@@ -1098,7 +1103,7 @@ class Extension:
         host = binding.backend if binding is not None else None
         validate = setting_declarations or getattr(host, "setting_declarations", None)
         context = setting_declarations or (host if validate is not None else None)
-        header: dict[str, object] = {
+        header: OpenObject = {
             "name": self.name,
             "description": self.description,
             "alias": self.alias,

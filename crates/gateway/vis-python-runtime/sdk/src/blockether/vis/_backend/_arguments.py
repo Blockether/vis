@@ -5,16 +5,21 @@ from __future__ import annotations
 from blockether.vis import Space
 from blockether.vis._entities.attachment import AttachmentFigure
 from blockether.vis._entities.attachment import AttachmentImage
+from blockether.vis._entities.council import CouncilTask
+from blockether.vis._entities.view import BuiltNode
 from blockether.vis._entities.view import JSONObject
+from blockether.vis._entities.view import NodeInput
 from blockether.vis._entities.view import Placement
 from blockether.vis._wire import JSONInput
 from blockether.vis._wire import JSONValue
+from blockether.vis._wire import OpenObject
 from blockether.vis.activity import ActivityPresentation
 from blockether.vis.brand import WebBrandHref
 from blockether.vis.brand import WebBrandLink
 from blockether.vis.brand import WebBrandTheme
 from blockether.vis.speech import StreamOptions
 from blockether.vis.state import AuthorValue
+from blockether.vis.tools import Keywords
 from blockether.vis.ui import ViewEvent
 from blockether.vis.ui import ViewOptions
 from collections.abc import Callable
@@ -34,7 +39,7 @@ class OperationArguments(TypedDict):
     activity: ActivityPresentation
     after: str | int | None
     allow_read_write: Sequence[str]
-    app: Mapping[str, object]
+    app: BuiltNode
     append: bool
     archived: str | bool | None
     args: Sequence[str] | tuple[object, ...]
@@ -59,7 +64,7 @@ class OperationArguments(TypedDict):
     env: Mapping[str, str | None] | None
     error: str | PathLike[str] | None
     extension: str
-    fields: Mapping[str, object]
+    fields: OpenObject
     filename: str | None
     finish: str | PathLike[str] | None
     format: str
@@ -84,7 +89,7 @@ class OperationArguments(TypedDict):
     job_id: str
     key: str | None
     kind: str | None
-    kwargs: Mapping[str, object]
+    kwargs: Keywords
     label: str | None
     language: str | None
     limit: int | None
@@ -95,13 +100,13 @@ class OperationArguments(TypedDict):
     media_type: str | None
     model: str | None
     name: str | None
-    nodes: Mapping[str, object] | Sequence[Mapping[str, object]]
+    nodes: NodeInput | Sequence[NodeInput]
     notes: Sequence[str]
     notice_id: str | None
     objective: str
     on_event: Callable[[ViewEvent], object] | None
     on_reload: Callable[[JSONObject], object] | None
-    options: Mapping[str, object] | ViewOptions | StreamOptions
+    options: OpenObject | ViewOptions | StreamOptions
     path: str | PathLike[str]
     pattern: str
     ping: list[str] | Literal["all"] | None
@@ -144,7 +149,7 @@ class OperationArguments(TypedDict):
     stdin: str | bytes | None
     target: str | int
     task: str
-    tasks: Sequence[Mapping[str, object]]
+    tasks: Sequence[CouncilTask]
     text: str | object
     theme: WebBrandTheme | None
     thread_id: int | None

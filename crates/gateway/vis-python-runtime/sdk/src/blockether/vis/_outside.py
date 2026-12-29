@@ -34,7 +34,7 @@ from typing import (
 )
 
 from blockether.vis import _contracts
-from blockether.vis._wire import _SignalWire
+from blockether.vis._wire import Keywords, _SignalWire
 
 if TYPE_CHECKING:
     from blockether.vis._extension_contract import SettingSpec
@@ -44,7 +44,7 @@ if TYPE_CHECKING:
         SdkViewStatus,
         ViewEnding,
     )
-    from blockether.vis._wire import BuiltNode, JSONObject, JSONValue
+    from blockether.vis._wire import JSONObject, JSONValue, OpenObject
     from blockether.vis.testing import _LocalLiveWatches, _ViewReadiness
 
 _T = TypeVar("_T")
@@ -90,7 +90,7 @@ def bound_session() -> None:
     return None
 
 
-def call_tool(tool: str, args: Sequence[object], kwargs: Mapping[str, object]) -> Never:
+def call_tool(tool: str, args: Sequence[object], kwargs: Keywords) -> Never:
     """Refuse another tool without a bound Vis session to run it in."""
     raise Refused(
         f"vis.tools needs a bound Vis session to run `{tool}`. "
@@ -200,7 +200,7 @@ def _read_state() -> dict[str, JSONValue]:
         return {}
 
 
-def _write_state(doc: Mapping[str, object]) -> None:
+def _write_state(doc: JSONObject) -> None:
     path = _state_file()
     tmp = path.with_suffix(".json.tmp")
     with open(tmp, "w", encoding="utf-8") as fh:
@@ -462,7 +462,7 @@ def attachment_limit() -> None:
     return None
 
 
-def attach_reference(options: Mapping[str, object]) -> Never:
+def attach_reference(options: Mapping[str, str]) -> Never:
     """Refuse a reference. Without a limit, `attach` never asks for one."""
     raise RuntimeError("attach: a reference to a file needs a Vis session.")
 
@@ -606,7 +606,7 @@ def _option_pair(option: JSONValue) -> tuple[JSONValue, str]:
     return option, str(option)
 
 
-def _field_nodes(nodes: Iterable[object] | None) -> Iterator[BuiltNode]:
+def _field_nodes(nodes: Iterable[object] | None) -> Iterator[OpenObject]:
     # Flatten visual layouts in reading order.
     for node in nodes or []:
         if not isinstance(node, dict):
@@ -618,7 +618,7 @@ def _field_nodes(nodes: Iterable[object] | None) -> Iterator[BuiltNode]:
             yield node
 
 
-def _print_decor(node: Mapping[str, object]) -> None:
+def _print_decor(node: OpenObject) -> None:
     kind = node.get("type")
     text = str(node.get("text", node.get("label", "")))
     if kind == "heading":
@@ -627,7 +627,7 @@ def _print_decor(node: Mapping[str, object]) -> None:
         print(textwrap.fill(text, 78), file=sys.stderr)
 
 
-def _prompt(node: BuiltNode, kind: str) -> JSONValue:
+def _prompt(node: OpenObject, kind: str) -> JSONValue:
     label = str(node.get("label") or node.get("name"))
     description = node.get("description")
     if description:
@@ -689,7 +689,7 @@ def _prompt(node: BuiltNode, kind: str) -> JSONValue:
 
 
 def _validate(
-    node: BuiltNode,
+    node: OpenObject,
     value: JSONValue,
     values: Mapping[str, JSONValue],
     counts: Mapping[str, int],
@@ -823,7 +823,7 @@ def request_input(
 # -- Judging a form without asking anyone -------------------------------------
 
 
-def _answers(node: Mapping[str, object]) -> bool:
+def _answers(node: OpenObject) -> bool:
     # An answer comes from an input, not a decoration or a layout.
     kind = node.get("type") or "plaintext"
     return kind in _FIELDS
@@ -952,7 +952,7 @@ _LIVE_HANDLE_OPS = (
 
 class _HeldLive(TypedDict):
     view_id: str
-    view: BuiltNode
+    view: OpenObject
     seq: int
     condition: threading.Condition
     watches: _LocalLiveWatches
@@ -968,7 +968,7 @@ def _live_author() -> JSONObject:
     return _contracts.owner_author(os.environ.get("VIS_OUTSIDE_EXTENSION"))
 
 
-def _live_node_kept(node: BuiltNode) -> BuiltNode:
+def _live_node_kept(node: OpenObject) -> OpenObject:
     """`node` as this host keeps it: the schema defaults, the keys that the host
     writes, and log text made visible."""
     node = _contracts.fill_live_node(node)
@@ -996,12 +996,12 @@ def _live_node_kept(node: BuiltNode) -> BuiltNode:
     return node
 
 
-def _live_cards(view: BuiltNode, faults: Mapping[str, str]) -> None:
+def _live_cards(view: OpenObject, faults: Mapping[str, str]) -> None:
     """Show each node of `faults` as an error card, as the engine does, and log it."""
     if not faults:
         return
 
-    def swap(nodes: list[BuiltNode]) -> None:
+    def swap(nodes: list[OpenObject]) -> None:
         for index, node in enumerate(nodes):
             node_id = node.get("id")
             if isinstance(node_id, str) and node_id in faults:
@@ -1014,7 +1014,7 @@ def _live_cards(view: BuiltNode, faults: Mapping[str, str]) -> None:
         _live_fault(view, node_id, text)
 
 
-def _live_fault(view: BuiltNode, node_id: str, text: str) -> BuiltNode:
+def _live_fault(view: OpenObject, node_id: str, text: str) -> OpenObject:
     """Tell the fault of one node on stderr and in the app log; answer its error card."""
     print(f"! {text}", file=sys.stderr)
     if view.get("placement") == "attachment":
@@ -1023,7 +1023,7 @@ def _live_fault(view: BuiltNode, node_id: str, text: str) -> BuiltNode:
     return _contracts.error_card(node_id, text)
 
 
-def _live_checked(view: object) -> BuiltNode:
+def _live_checked(view: object) -> OpenObject:
     """The opened view as this host keeps it; Refused for a fault of the whole view.
 
     As the engine: an opened view shows a node with a fault as an error card and
@@ -1032,7 +1032,7 @@ def _live_checked(view: object) -> BuiltNode:
     faults = _contracts.live_view_faults(view)
     if faults.view:
         raise Refused(_contracts.VIEW_REFUSAL + "; ".join(faults.lines()))
-    kept: BuiltNode = json.loads(json.dumps(view))
+    kept: OpenObject = json.loads(json.dumps(view))
     kept["nodes"] = [_live_node_kept(node) for node in kept["nodes"]]
     if faults.dropped:
         names = {one.node_id for one in faults.dropped}
@@ -1053,7 +1053,7 @@ def _live_checked(view: object) -> BuiltNode:
     return kept
 
 
-def _live_leaves(nodes: Iterable[BuiltNode] | None) -> list[BuiltNode]:
+def _live_leaves(nodes: Iterable[OpenObject] | None) -> list[OpenObject]:
     # A terminal transcript reads the content without visual layout.
     leaves = []
     for node in nodes or []:
@@ -1064,7 +1064,7 @@ def _live_leaves(nodes: Iterable[BuiltNode] | None) -> list[BuiltNode]:
     return leaves
 
 
-def _live_said(op: BuiltNode, written: BuiltNode | None) -> str | None:
+def _live_said(op: OpenObject, written: OpenObject | None) -> str | None:
     """The line that the transcript owes op `op`, which wrote `written`."""
     name = op.get("op")
     if name == "shortcuts":
@@ -1087,7 +1087,7 @@ def _live_said(op: BuiltNode, written: BuiltNode | None) -> str | None:
     return _live_line(name, op, written)
 
 
-def _live_line(name: str | None, op: BuiltNode, node: BuiltNode) -> str:
+def _live_line(name: str | None, op: OpenObject, node: OpenObject) -> str:
     label = node.get("label") or node.get("id")
     kind = node.get("type")
     if name == "clear":
@@ -1133,7 +1133,7 @@ def _live_say(lines: Iterable[str | None]) -> None:
             print(f"  {line}", file=sys.stderr)
 
 
-def _live_verdict(held: _HeldLive, ending: Mapping[str, object]) -> BuiltNode:
+def _live_verdict(held: _HeldLive, ending: OpenObject) -> OpenObject:
     reason = str(ending.get("reason") or "completed")
     if reason not in _LIVE_REASONS:
         reasons = ", ".join(_LIVE_REASONS)
@@ -1227,7 +1227,7 @@ def live(
         return answer
 
 
-def _live_handle(held: _HeldLive, envelope: BuiltNode, op: str, view_id: str) -> str:
+def _live_handle(held: _HeldLive, envelope: OpenObject, op: str, view_id: str) -> str:
     if op == "validations":
         # The transcript has no input surface that could submit a form.
         return json.dumps({"validations": []})

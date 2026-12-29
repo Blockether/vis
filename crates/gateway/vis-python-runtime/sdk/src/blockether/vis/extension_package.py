@@ -308,7 +308,7 @@ def manifest_metadata(
     vis_version: str | None = None,
     python_version: str | None = None,
     *,
-    descriptor: Mapping[str, object] | None = None,
+    descriptor: Mapping[str, JSONValue] | None = None,
 ) -> _SourceMetadata:
     """Parse and validate manifest metadata without importing publisher code.
 

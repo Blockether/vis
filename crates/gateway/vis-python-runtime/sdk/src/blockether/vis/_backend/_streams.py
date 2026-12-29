@@ -6,14 +6,17 @@ import asyncio
 import math
 import threading
 import time
-from collections.abc import AsyncGenerator, Callable, Generator, Mapping
-from typing import Self, cast
+from collections.abc import AsyncGenerator, Callable, Generator
+from typing import TYPE_CHECKING, Self, TypedDict, cast
 from weakref import WeakSet
 
 from blockether.vis import errors
 from blockether.vis._backend._transport import Event, JobEvent, _duration, _field
 from blockether.vis._contracts import definition
 from blockether.vis._wire import AuthorValue, JSONObject
+
+if TYPE_CHECKING:
+    from blockether.vis._backend import Args
 
 _EVENTS = definition("gateway", "session_event_type")["oneOf"]
 _TURN_TERMINAL_EVENTS = frozenset(
@@ -32,15 +35,25 @@ _WAIT_TIMEOUT = "turn wait timed out; turn was not cancelled"
 _POLL_MAX = 1.0
 
 
+class _ReplayOptions(TypedDict, total=False):
+    """How a stream starts and how long it waits. The caller can give any value."""
+
+    cursor: object
+    reconnects: object
+    retry_delay: object
+    idle_timeout: float | None
+    _deadline: float | None
+
+
 class _Replay:
     """Track the cursor, retry budget, and deadlines of one logical stream."""
 
-    def __init__(self, op: str, args: Mapping[str, object]) -> None:
-        options = cast("Mapping[str, object]", args.get("options", args))
+    def __init__(self, op: str, args: Args | _ReplayOptions) -> None:
+        options = cast("_ReplayOptions", args.get("options", args))
         cursor = options.get("cursor", 0)
         reconnects = options.get("reconnects", 3)
         delay = options.get("retry_delay", 0.2)
-        idle = cast("float | None", options.get("idle_timeout"))
+        idle = options.get("idle_timeout")
         if type(cursor) is not int or cursor < 0:
             raise ValueError("invalid replay cursor")
         if (
@@ -58,7 +71,7 @@ class _Replay:
         self.delay = delay
         self.idle: float | None = None if idle is None else _duration(idle)
         self.idle_end: float | None = None
-        self.deadline = cast("float | None", args.get("_deadline"))
+        self.deadline = args.get("_deadline")
         self.closed: threading.Event = threading.Event()
         self._lock = threading.Lock()
         self._interrupt: Callable[[], None] | None = None

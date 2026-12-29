@@ -14,14 +14,19 @@ from typing import (
     Self,
     SupportsIndex,
     SupportsInt,
+    TypeAlias,
     cast,
     overload,
 )
 
-from ._wire import JSONObject
+from ._wire import JSONObject, JSONValue
 
 if TYPE_CHECKING:
-    pass
+    from ._entities._rows import ArtifactRow, HostArtifactRow
+
+    _AttachmentRow: TypeAlias = ArtifactRow | HostArtifactRow | Mapping[str, JSONValue]
+else:
+    _AttachmentRow = Mapping
 
 
 class _AttachmentLimit(Protocol):
@@ -53,9 +58,9 @@ _AttachmentSource = (
     | memoryview
     | AttachmentImage
     | AttachmentFigure
-    | Mapping[str, object]
+    | _AttachmentRow
 )
-_AttachmentTarget = str | int | Mapping[str, object]
+_AttachmentTarget = str | int | _AttachmentRow
 _AttachmentVersion = SupportsInt | SupportsIndex | float | str | bytes | bytearray
 
 

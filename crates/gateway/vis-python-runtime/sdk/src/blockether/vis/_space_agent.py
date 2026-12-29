@@ -3,9 +3,14 @@
 from __future__ import annotations
 
 import re
-from dataclasses import asdict, dataclass
-from typing import Literal, Self
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Literal, Self, TypeVar
 
+if TYPE_CHECKING:
+    from blockether.vis import _types_generated as _types
+    from blockether.vis._wire import OpenObject
+
+_Row = TypeVar("_Row")
 _ID = re.compile(r"[0-9a-f]{64}")
 _SPACE = re.compile(r"space:[0-9a-f]{32}")
 _MAX_SAFE_ID = (1 << 53) - 1
@@ -19,7 +24,7 @@ _SURROGATE = re.compile(r"[\ud800-\udfff]")
 
 def _fields(
     value: object, required: tuple[str, ...], optional: tuple[str, ...] = ()
-) -> dict[str, object]:
+) -> OpenObject:
     if not isinstance(value, dict):
         raise ValueError("Expected a Space agent object")
     keys = value.keys()
@@ -79,13 +84,8 @@ class _Record:
     def from_wire(cls, value: object) -> Self:
         raise NotImplementedError
 
-    def to_wire(self) -> dict[str, object]:
-        row: dict[str, object] = asdict(self)
-        if "message" in row and row["message"] is None:
-            del row["message"]
-        audience = row.get("audience")
-        if isinstance(audience, tuple):
-            row["audience"] = list(audience)
+    def _checked(self, row: _Row) -> _Row:
+        """The row, after the checks that a receiver makes."""
         self.from_wire(row)
         return row
 
@@ -96,7 +96,7 @@ class _Scoped(_Record):
     space: str
 
 
-def _scope(row: dict[str, object]) -> tuple[str, str]:
+def _scope(row: OpenObject) -> tuple[str, str]:
     return _id(row["scope"], "scope"), _id(row["space"], "space", _SPACE)
 
 
@@ -116,6 +116,17 @@ class _Offer(_Scoped):
             _message_id(row["message"]) if "message" in row else None,
         )
 
+    def to_wire(self) -> _types.SpaceAgentOffer:
+        row: _types.SpaceAgentOffer = {
+            "scope": self.scope,
+            "space": self.space,
+            "agent": self.agent,
+            "audience": list(self.audience),
+        }
+        if self.message is not None:
+            row["message"] = self.message
+        return self._checked(row)
+
 
 @dataclass(frozen=True, slots=True)
 class _Ask(_Scoped):
@@ -133,6 +144,17 @@ class _Ask(_Scoped):
             _message_id(row["message"]) if "message" in row else None,
         )
 
+    def to_wire(self) -> _types.SpaceAgentAsk:
+        row: _types.SpaceAgentAsk = {
+            "scope": self.scope,
+            "space": self.space,
+            "agent": self.agent,
+            "question": self.question,
+        }
+        if self.message is not None:
+            row["message"] = self.message
+        return self._checked(row)
+
 
 @dataclass(frozen=True, slots=True)
 class _Accepted(_Scoped):
@@ -145,6 +167,15 @@ class _Accepted(_Scoped):
             raise ValueError("Invalid Space agent acceptance")
         return cls(*_scope(row), True)
 
+    def to_wire(self) -> _types.SpaceAgentAccepted:
+        return self._checked(
+            {
+                "scope": self.scope,
+                "space": self.space,
+                "accepted": self.accepted,
+            }
+        )
+
 
 _ALIAS = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,47}")
 
@@ -156,6 +187,13 @@ class _Room(_Record):
     @classmethod
     def from_wire(cls, value: object) -> Self:
         return cls(_id(_fields(value, ("space",))["space"], "space", _SPACE))
+
+    def to_wire(self) -> _types.SpaceAgentRoom:
+        return self._checked(
+            {
+                "space": self.space,
+            }
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -170,6 +208,14 @@ class _Own(_Record):
         if not session:
             raise ValueError("Missing session")
         return cls(session, _id(row["handle"], "handle"))
+
+    def to_wire(self) -> _types.SpaceAgentOwn:
+        return self._checked(
+            {
+                "session": self.session,
+                "handle": self.handle,
+            }
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -193,14 +239,14 @@ class _Catalog(_Record):
             raise ValueError("Ambiguous catalog")
         return cls(_id(row["audience"], "audience"), entries, remote)
 
-    def to_wire(self) -> dict[str, object]:
-        row = {
-            "audience": self.audience,
-            "own": [o.to_wire() for o in self.own],
-            "peers": list(self.peers),
-        }
-        self.from_wire(row)
-        return row
+    def to_wire(self) -> _types.SpaceAgentCatalog:
+        return self._checked(
+            {
+                "audience": self.audience,
+                "own": [o.to_wire() for o in self.own],
+                "peers": list(self.peers),
+            }
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -223,6 +269,16 @@ class _Permission(_Record):
             kind,
         )
 
+    def to_wire(self) -> _types.SpaceAgentPermission:
+        return self._checked(
+            {
+                "ticket": self.ticket,
+                "alias": self.alias,
+                "human": self.human,
+                "kind": self.kind,
+            }
+        )
+
 
 @dataclass(frozen=True, slots=True)
 class _Access(_Record):
@@ -240,13 +296,13 @@ class _Access(_Record):
             tuple(_Permission.from_wire(item) for item in rows),
         )
 
-    def to_wire(self) -> dict[str, object]:
-        row = {
-            "audience": self.audience,
-            "rows": [item.to_wire() for item in self.rows],
-        }
-        self.from_wire(row)
-        return row
+    def to_wire(self) -> _types.SpaceAgentAccess:
+        return self._checked(
+            {
+                "audience": self.audience,
+                "rows": [item.to_wire() for item in self.rows],
+            }
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -269,6 +325,16 @@ class _Listing(_Record):
             _id(row["audience"], "audience"),
         )
 
+    def to_wire(self) -> _types.SpaceAgentListing:
+        return self._checked(
+            {
+                "ticket": self.ticket,
+                "alias": self.alias,
+                "attached": self.attached,
+                "audience": self.audience,
+            }
+        )
+
 
 @dataclass(frozen=True, slots=True)
 class _Change(_Record):
@@ -277,6 +343,13 @@ class _Change(_Record):
     @classmethod
     def from_wire(cls, value: object) -> Self:
         return cls(_id(_fields(value, ("ticket",))["ticket"], "ticket"))
+
+    def to_wire(self) -> _types.SpaceAgentChange:
+        return self._checked(
+            {
+                "ticket": self.ticket,
+            }
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -288,6 +361,13 @@ class _Changed(_Record):
         if _fields(value, ("accepted",))["accepted"] is not True:
             raise ValueError("Unconfirmed Space change")
         return cls(True)
+
+    def to_wire(self) -> _types.SpaceAgentChanged:
+        return self._checked(
+            {
+                "accepted": self.accepted,
+            }
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -310,11 +390,15 @@ class _Discovery(_Record):
             _id(row["audience"], "audience"),
         )
 
-    def to_wire(self) -> dict[str, object]:
-        row = asdict(self)
-        row["offer"] = self.offer.to_wire()
-        self.from_wire(row)
-        return row
+    def to_wire(self) -> _types.SpaceAgentDiscovery:
+        return self._checked(
+            {
+                "alias": self.alias,
+                "human": self.human,
+                "offer": self.offer.to_wire(),
+                "audience": self.audience,
+            }
+        )
 
 
 def _file_metadata_text(value: object, field: str) -> str:
@@ -352,6 +436,15 @@ class _File(_Record):
             raise ValueError("Invalid Space agent media type")
         return cls(name, media_type, size)
 
+    def to_wire(self) -> _types.SpaceAgentFile:
+        return self._checked(
+            {
+                "name": self.name,
+                "media_type": self.media_type,
+                "size": self.size,
+            }
+        )
+
 
 def _files(value: object) -> tuple[_File, ...]:
     if not isinstance(value, list) or not 1 <= len(value) <= _MAX_FILES:
@@ -381,12 +474,12 @@ class _Entry(_Record):
             _files(row["files"]) if "files" in row else None,
         )
 
-    def to_wire(self) -> dict[str, object]:
-        row: dict[str, object] = asdict(self)
-        files = row["files"]
-        if files is None:
-            del row["files"]
-        elif isinstance(files, tuple):
-            row["files"] = list(files)
-        self.from_wire(row)
-        return row
+    def to_wire(self) -> _types.SpaceAgentEntry:
+        row: _types.SpaceAgentEntry = {
+            "agent": self.agent,
+            "id": self.id,
+            "body": self.body,
+        }
+        if self.files is not None:
+            row["files"] = [file.to_wire() for file in self.files]
+        return self._checked(row)

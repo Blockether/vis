@@ -8,12 +8,12 @@ from typing import TYPE_CHECKING, Literal, cast
 from blockether.vis import errors
 from blockether.vis._backend._host_routes import HostRoutes
 from blockether.vis._binding import Binding
-from blockether.vis._wire import to_wire
+from blockether.vis._wire import OpenObject, to_wire
 
 if TYPE_CHECKING:
     from blockether.vis import _types_generated as _types
     from blockether.vis._backend import Args
-    from blockether.vis._entities.view import _Data, _EventRelay
+    from blockether.vis._entities.view import _Answer, _Data, _EventRelay
 
 _Reload = Callable[..., object]
 
@@ -82,7 +82,7 @@ class LiveViewRoutes(HostRoutes):
             else self._dispatch.require(op, args, binding)
         )
         verb = _VIEW_DOORS[op]
-        fields: dict[str, object] = dict(route.fields or {})
+        fields: OpenObject = dict(route.fields or {})
         if verb == "patch" and "ops" in fields:
             validators = fields.pop("validators", None)
             fields = {"patch": fields}
@@ -179,7 +179,7 @@ class LiveViewRoutes(HostRoutes):
     @staticmethod
     def _view_reply(
         request: _types.AppEnvelope,
-        reply: Mapping[str, object],
+        reply: _Answer,
         args: Args,
         relay: _EventRelay,
     ) -> _Data:

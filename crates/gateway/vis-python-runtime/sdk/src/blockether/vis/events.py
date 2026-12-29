@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Coroutine, Generator, Mapping
+from collections.abc import Coroutine, Generator
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Self
 from uuid import uuid4
 
 from blockether.vis._backend._streams import _AsyncStream
 from blockether.vis._ops import Maker, operation
-from blockether.vis._wire import AuthorValue, JSONInput
+from blockether.vis._wire import AuthorValue, JSONInput, Keywords
 
 if TYPE_CHECKING:
     from blockether.vis import _types_generated as _types
@@ -121,7 +121,7 @@ class Subscription:
 
 
 def _subscription(
-    source: Generator[Signal, None, None] | _AsyncStream, args: Mapping[str, object]
+    source: Generator[Signal, None, None] | _AsyncStream, args: Keywords
 ) -> Subscription:
     return Subscription(source, str(args["pattern"]))
 

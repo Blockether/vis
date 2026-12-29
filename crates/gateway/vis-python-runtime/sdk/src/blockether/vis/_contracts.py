@@ -29,7 +29,7 @@ if TYPE_CHECKING:
     from blockether.vis._backend._transport import RouteEntry
     from blockether.vis._backend.host import HostBackend
     from blockether.vis._types_generated import SdkTable
-    from blockether.vis._wire import AuthorValue, BuiltNode, JSONObject, JSONValue
+    from blockether.vis._wire import AuthorValue, JSONObject, JSONValue, OpenObject
     from jsonschema import Draft202012Validator
     from jsonschema.exceptions import ValidationError
 
@@ -286,7 +286,7 @@ def lanes_error(lanes: object) -> str | None:
     return joined_lines(lines) if lines else None
 
 
-def checked_lanes(lanes: object) -> list[BuiltNode]:
+def checked_lanes(lanes: object) -> list[OpenObject]:
     """Return timeline lanes with their defaults filled; refuse invalid lanes.
 
     Used by the test recorder when it materializes a timeline.
@@ -332,7 +332,9 @@ def _scene_branch() -> SchemaNode:
     )
 
 
-def scene_objects(held: list[BuiltNode], changes: list[BuiltNode]) -> list[BuiltNode]:
+def scene_objects(
+    held: list[OpenObject], changes: list[OpenObject]
+) -> list[OpenObject]:
     """Merge scene object changes by id, as the host does.
 
     A known object keeps every key that the change leaves out. A new object
@@ -353,7 +355,7 @@ def scene_objects(held: list[BuiltNode], changes: list[BuiltNode]) -> list[Built
     return merged
 
 
-def scene_node(node: BuiltNode) -> str | None:
+def scene_node(node: OpenObject) -> str | None:
     """Fill a scene node's defaults in place; answer what makes it invalid."""
     properties = _scene_branch()["properties"]
     for name in ("background", "fov", "is_wrapping", "tick_ms"):
@@ -370,7 +372,7 @@ def scene_node(node: BuiltNode) -> str | None:
     return scene_error(node)
 
 
-def scene_error(node: BuiltNode) -> str | None:
+def scene_error(node: OpenObject) -> str | None:
     """Answer what makes a scene's meshes or objects invalid, or None."""
     builtin = scene_meshes()
     meshes = node.get("meshes") or []
@@ -648,7 +650,7 @@ def clip(text: str, limit: int, *, is_detail: bool = False) -> str:
     return text[:start] + "\n\u2026\n" + text[len(text) - (limit - 3 - start) :]
 
 
-def log_entry_error(view: BuiltNode, entry: BuiltNode) -> str | None:
+def log_entry_error(view: OpenObject, entry: OpenObject) -> str | None:
     """Answer why `entry` cannot go into the log of `view`, or None.
 
     Only an app takes a log entry, and an entry needs a known level and a message.
@@ -684,7 +686,9 @@ def cut_log_texts(op: object) -> AuthorValue:
     return op
 
 
-def append_log(view: BuiltNode, entry: BuiltNode, *, at: int, source: str) -> BuiltNode:
+def append_log(
+    view: OpenObject, entry: OpenObject, *, at: int, source: str
+) -> OpenObject:
     """Put `entry` at the end of the log of app `view` and answer the new entry.
 
     The entry takes the next `seq`. A long message or detail is cut, so an entry
@@ -812,7 +816,7 @@ def _picture_fault(code: str, **fields: object) -> ValueError:
     return ValueError(schema("view")["x-vis-picture-errors"][code].format(**fields))
 
 
-def read_picture(picture: object) -> BuiltNode:
+def read_picture(picture: object) -> OpenObject:
     """`picture` with `width` and `height` from its header; ValueError when Vis refuses it.
 
     The bytes must start like the media type, the header must give a size within
@@ -902,7 +906,7 @@ def read_media(media: object) -> None:
         raise ValueError(f"media data is not {found} data")
 
 
-def _preview_nodes(node: BuiltNode) -> list[BuiltNode]:
+def _preview_nodes(node: OpenObject) -> list[OpenObject]:
     """The image and media nodes of the previews of diff `node`, else none."""
     previews = node.get("previews") if node.get("type") == "diff" else None
     return [
@@ -912,7 +916,7 @@ def _preview_nodes(node: BuiltNode) -> list[BuiltNode]:
     ]
 
 
-def node_media_bytes(node: BuiltNode) -> int:
+def node_media_bytes(node: OpenObject) -> int:
     """The media bytes of one live node, including the previews of a diff."""
     if node.get("type") == "diff":
         return sum(node_media_bytes(one) for one in _preview_nodes(node))
@@ -924,7 +928,7 @@ def node_media_bytes(node: BuiltNode) -> int:
     )
 
 
-def media_budget_error(nodes: list[BuiltNode]) -> str | None:
+def media_budget_error(nodes: list[OpenObject]) -> str | None:
     """None when the media of live `nodes` (a tree) fit the view bound, else why."""
     total = sum(node_media_bytes(node) for node in _wire_tree(nodes or []))
     most = definition("view", "live_view")["x-vis-max-media-bytes"]
@@ -940,7 +944,7 @@ def picture_byte_count(data: object) -> int:
     return len(data) * 3 // 4 - (len(data[-2:]) - len(data[-2:].rstrip("=")))
 
 
-def node_picture_bytes(node: BuiltNode) -> int:
+def node_picture_bytes(node: OpenObject) -> int:
     """The picture bytes of one live node, including pictures in its items."""
     kind = node.get("type")
     if kind == "diff":
@@ -961,10 +965,10 @@ def node_picture_bytes(node: BuiltNode) -> int:
     return 0
 
 
-def picture_budget_error(nodes: list[BuiltNode]) -> str | None:
+def picture_budget_error(nodes: list[OpenObject]) -> str | None:
     """None when the pictures of live `nodes` (a tree) fit the view bound, else why."""
 
-    def tree(items: Iterable[BuiltNode] | None) -> Iterator[BuiltNode]:
+    def tree(items: Iterable[OpenObject] | None) -> Iterator[OpenObject]:
         for node in items or []:
             yield node
             yield from tree(node.get("children"))
@@ -1027,7 +1031,7 @@ def _json_type(value: object) -> str:
     return "array" if isinstance(value, list) else "object"
 
 
-def _render(template: str, values: Mapping[str, object]) -> str:
+def _render(template: str, values: Mapping[str, str | int]) -> str:
     def value(match: re.Match[str]) -> str:
         found = values.get(match.group(1))
         return "" if found is None else str(found)
@@ -1043,7 +1047,7 @@ def rule_line(path: str, message: str, rule: str) -> str:
 
 
 def named_line(
-    path: str, rule_name: str, values: Mapping[str, object] | None = None
+    path: str, rule_name: str, values: Mapping[str, JSONValue] | None = None
 ) -> str:
     """The line of hand rule `rule_name` of the message table at `path`."""
     template, rule = _messages()["rules"][rule_name]
@@ -1054,7 +1058,7 @@ def named_line(
     return rule_line(path, _render(template, shown), rule)
 
 
-def rule_text(rule_name: str, values: Mapping[str, object]) -> str:
+def rule_text(rule_name: str, values: Mapping[str, JSONValue]) -> str:
     """The message of hand rule `rule_name` of the message table, without a path: the
     reason of a patch refusal that names its node itself."""
     template, _ = _messages()["rules"][rule_name]
@@ -1089,11 +1093,9 @@ def _error_lines(error: ValidationError, prefix: str = "") -> list[str]:
             line(_render(table[keyword], {"property": _clip_name(k)})) for k in missing
         ]
     if keyword == "additionalProperties":
-        properties = cast(dict[str, object], error.schema)
-        known = set(cast(dict[str, object], (properties or {}).get("properties", {})))
-        patterns = list(
-            cast(dict[str, object], (properties or {}).get("patternProperties", {}))
-        )
+        node = cast("SchemaNode", error.schema)
+        known = set(node.get("properties", {}))
+        patterns = list(node.get("patternProperties", {}))
         return [
             line(_render(table[keyword], {"property": _clip_name(key)}))
             for key in instance
@@ -1336,7 +1338,7 @@ def _ref_definition(rule: SchemaNode) -> SchemaNode | None:
     return definition("view", found.group(1)) if found else None
 
 
-def _filled_defaults(item: BuiltNode, shape: SchemaNode) -> BuiltNode:
+def _filled_defaults(item: OpenObject, shape: SchemaNode) -> OpenObject:
     """`item` with the schema default of each required key of `shape` that it leaves
     out, then with each key that `x-vis-fill` fills: `true` takes the schema default,
     a property name takes the value of that property."""
@@ -1385,7 +1387,7 @@ def ordered_choice(options: object, value: object) -> AuthorValue:
     return ordered if len(ordered) == len(picked) == len(value) else value
 
 
-def _wire_option_values(node: BuiltNode) -> list[JSONValue]:
+def _wire_option_values(node: OpenObject) -> list[JSONValue]:
     options = node.get("options")
     if not isinstance(options, list):
         return []
@@ -1401,7 +1403,7 @@ def fill_live_node(node: object) -> AuthorValue:
     if not isinstance(node, dict):
         return node
     many = node.get("type") == "select" and node.get("is_multiple") is True
-    filled: BuiltNode = {
+    filled: OpenObject = {
         key: value
         for key, value in node.items()
         if value is not None or (many and key in ("default", "value"))
@@ -1441,7 +1443,7 @@ _LIVE_ITEMS = {
 }
 
 
-def live_items(key: str, items: list[BuiltNode]) -> list[BuiltNode]:
+def live_items(key: str, items: list[OpenObject]) -> list[OpenObject]:
     """Return appended live items as the host keeps them; refuse a missing key."""
     shape = definition("view", _LIVE_ITEMS[key])
     result = []
@@ -1570,7 +1572,7 @@ def is_datetime_text(mode: object, value: object) -> bool:
     )
 
 
-def datetime_complaint(node: BuiltNode, value: str) -> str | None:
+def datetime_complaint(node: OpenObject, value: str) -> str | None:
     """What makes text `value` no answer of datetime input `node`, or None. Text of one
     mode sorts in time order."""
     mode = node.get("mode") or datetime_default_mode()
@@ -1584,7 +1586,7 @@ def datetime_complaint(node: BuiltNode, value: str) -> str | None:
     return None
 
 
-def _in_domain(node: BuiltNode, value: object, *, is_default: bool) -> bool:
+def _in_domain(node: OpenObject, value: object, *, is_default: bool) -> bool:
     kind = node.get("type")
     if kind == "datetime":
         if value is None:
@@ -1644,12 +1646,12 @@ def _in_domain(node: BuiltNode, value: object, *, is_default: bool) -> bool:
     return False
 
 
-def input_accepts(node: BuiltNode, value: object) -> bool:
+def input_accepts(node: OpenObject, value: object) -> bool:
     """True when an input can hold a value in its declared domain."""
     return _in_domain(node, value, is_default=False)
 
 
-def _input_lines(node: BuiltNode) -> list[str]:
+def _input_lines(node: OpenObject) -> list[str]:
     secret_kinds, _ = _input_kinds()
     kind = node.get("type")
     lines = []
@@ -1701,7 +1703,7 @@ def _input_lines(node: BuiltNode) -> list[str]:
     return lines
 
 
-def _picture_reason(raw: BuiltNode) -> str | None:
+def _picture_reason(raw: OpenObject) -> str | None:
     try:
         read_picture(raw)
     except ValueError as error:
@@ -1710,7 +1712,7 @@ def _picture_reason(raw: BuiltNode) -> str | None:
     return None
 
 
-def _media_reason(raw: BuiltNode) -> str | None:
+def _media_reason(raw: OpenObject) -> str | None:
     try:
         read_media(raw)
     except ValueError as error:
@@ -1740,7 +1742,7 @@ def trim_live_id(value: object) -> AuthorValue:
     return (value.strip(_LIVE_WHITESPACE) or value) if isinstance(value, str) else value
 
 
-def _canvas_card_ids(card: BuiltNode) -> BuiltNode:
+def _canvas_card_ids(card: OpenObject) -> OpenObject:
     card = dict(card, id=trim_live_id(card["id"]))
     if "parent" in card:
         card["parent"] = trim_live_id(card["parent"])
@@ -1751,7 +1753,7 @@ def _canvas_card_ids(card: BuiltNode) -> BuiltNode:
     return card
 
 
-def normalize_canvas_ids(node: BuiltNode) -> None:
+def normalize_canvas_ids(node: OpenObject) -> None:
     """Normalize the item ids and references of a validated canvas in place."""
     if node.get("type") != "canvas":
         return
@@ -1784,7 +1786,7 @@ def _canvas_picture_lines(cards: object, path: str, is_declaration: bool) -> lis
     return lines
 
 
-def _hand_lines(node: BuiltNode, *, is_declaration: bool) -> list[str]:
+def _hand_lines(node: OpenObject, *, is_declaration: bool) -> list[str]:
     """The rules of filled node `node` that JSON Schema cannot say. Each one is a
     case of `live-view-checks.json`."""
     kind = node.get("type")
@@ -2008,7 +2010,7 @@ def live_node_lines(node: object, *, is_declaration: bool = True) -> list[str]:
     return sorted(set(lines))
 
 
-def error_card(node_id: str, text: str) -> BuiltNode:
+def error_card(node_id: str, text: str) -> OpenObject:
     """The node that a host shows in place of node `node_id` with fault `text`. The
     text is not cut, because the schema gives a status text no length bound."""
     return {"id": node_id, "type": "status", "tone": "error", "text": text}
@@ -2061,7 +2063,7 @@ _VIEW_STAMPS = {
 }
 
 
-def _wire_tree(nodes: object, *, commands: bool = True) -> Iterator[BuiltNode]:
+def _wire_tree(nodes: object, *, commands: bool = True) -> Iterator[OpenObject]:
     for node in nodes if isinstance(nodes, list) else []:
         if isinstance(node, dict):
             yield node
@@ -2069,7 +2071,7 @@ def _wire_tree(nodes: object, *, commands: bool = True) -> Iterator[BuiltNode]:
                 yield from _wire_tree(node.get("children"), commands=commands)
 
 
-def _shortcut_lines(view: BuiltNode, nodes: object) -> list[str]:
+def _shortcut_lines(view: OpenObject, nodes: object) -> list[str]:
     """The view faults of the shortcuts: only an app takes shortcuts, a key is bound
     once, and a `node_id` names a button or a selectable card of the view. The
     schema holds the shape of each shortcut."""
@@ -2106,7 +2108,7 @@ def _shortcut_lines(view: BuiltNode, nodes: object) -> list[str]:
     return lines
 
 
-def _header_lines(view: BuiltNode, nodes: object) -> list[str]:
+def _header_lines(view: OpenObject, nodes: object) -> list[str]:
     """The view faults of the header: only an app takes a header, and each id names
     a top node of a header kind. The schema holds the shape of the list."""
     header = view.get("header")
@@ -2140,7 +2142,7 @@ def _header_lines(view: BuiltNode, nodes: object) -> list[str]:
 
 
 def live_op_target_lines(
-    node_type: object, node_id: object, op: BuiltNode
+    node_type: object, node_id: object, op: OpenObject
 ) -> list[str]:
     """The sorted fault lines of wire op `op` on a node of wire type `node_type`, from
     `x-vis-patch-targets`: the op does not apply to that type, or a key of the op that
@@ -2250,7 +2252,7 @@ def _filled_items(key: str, items: object) -> AuthorValue:
     return [_filled_item(shape, key, one) for one in items]
 
 
-def _pruned_selection(node: BuiltNode) -> None:
+def _pruned_selection(node: OpenObject) -> None:
     """A selection names only rows or cards that still exist."""
     if node.get("type") in ("table", "canvas") and "selected_ids" in node:
         held = node.get(live_collection(node["type"]) or "") or []
@@ -2365,7 +2367,7 @@ def stamp_live_threads(node: object, at: int, author: JSONObject | None = None) 
         node["threads"] = [_live_thread(one, author, at) for one in node["threads"]]
 
 
-def owner_live_thread(node: BuiltNode, thread: object) -> AuthorValue:
+def owner_live_thread(node: OpenObject, thread: object) -> AuthorValue:
     """Thread `thread` of an owner's thread op on node `node` as it lands: a message
     that the host stored keeps the stored copy, found by id, and the saved draft of
     the human stays. An owner never writes a draft."""
@@ -2403,12 +2405,12 @@ def owner_live_thread(node: BuiltNode, thread: object) -> AuthorValue:
 
 
 def apply_live_node_op(
-    node: BuiltNode,
-    op: BuiltNode,
+    node: OpenObject,
+    op: OpenObject,
     *,
     author: JSONObject | None = None,
     at: int = 0,
-) -> BuiltNode:
+) -> OpenObject:
     """Node `node` after node op `op`, as every host applies it, on a copy. A
     ValueError carries the fault text when the shared target table refuses the op.
     `apply_live_ops` checks the node after the op. A message of a
@@ -2533,7 +2535,7 @@ def apply_live_node_op(
     return node
 
 
-def _live_tree(nodes: Iterable[BuiltNode] | None) -> Iterator[BuiltNode]:
+def _live_tree(nodes: Iterable[OpenObject] | None) -> Iterator[OpenObject]:
     """Each node of `nodes` and of their children, at any depth."""
     for node in nodes or []:
         yield node
@@ -2541,8 +2543,8 @@ def _live_tree(nodes: Iterable[BuiltNode] | None) -> Iterator[BuiltNode]:
 
 
 def _live_place(
-    nodes: list[BuiltNode] | None, node_id: object, parent: BuiltNode | None = None
-) -> tuple[list[BuiltNode], int, BuiltNode | None] | None:
+    nodes: list[OpenObject] | None, node_id: object, parent: OpenObject | None = None
+) -> tuple[list[OpenObject], int, OpenObject | None] | None:
     """The list that holds the node `node_id` at any depth, its index there and the
     parent that holds the list, or None at the top."""
     for index, node in enumerate(nodes or []):
@@ -2562,13 +2564,13 @@ def _checked_live_node(node: object) -> None:
 
 
 def apply_live_ops(
-    view: BuiltNode,
-    ops: list[BuiltNode],
+    view: OpenObject,
+    ops: list[OpenObject],
     *,
-    kept: Callable[[BuiltNode], BuiltNode],
+    kept: Callable[[OpenObject], OpenObject],
     at: int,
     author: JSONObject | None = None,
-) -> list[BuiltNode | None]:
+) -> list[OpenObject | None]:
     """Apply the ops of a live patch that `live_patch_refusal` accepted to `view` in
     place, as every host applies them, then check the patched view. `kept` gives an
     added node as the host keeps it; `at` is the time of a log entry or a message.
@@ -2582,7 +2584,7 @@ def apply_live_ops(
     The check order is the same in every host: after each op, the node that it
     changed, and for `add-node` or `remove-node` also the parent that holds the node;
     the first fault refuses. After the last op, the view faults."""
-    written: list[BuiltNode | None] = []
+    written: list[OpenObject | None] = []
     for op in ops:
         name = op.get("op")
         if name == "add-node":
@@ -2658,7 +2660,7 @@ def live_view_faults(view: object, *, is_declaration: bool = True) -> ViewFaults
         return ViewFaults([named_line("/", "view_not_map")], {})
     try:
         # The check reads what crosses the wire: a tuple is sent as a list.
-        sent: BuiltNode = deepcopy_json(view)
+        sent: OpenObject = deepcopy_json(view)
     except (TypeError, ValueError):
         return ViewFaults([named_line("/", "view_not_json")], {})
     if "channel_id" in view and "channel_ids" not in view:
@@ -2729,7 +2731,7 @@ def live_view_faults(view: object, *, is_declaration: bool = True) -> ViewFaults
     found: dict[str, str] = {}
     broken: set[object] = set()
 
-    def walk(node: BuiltNode) -> None:
+    def walk(node: OpenObject) -> None:
         node_lines = live_node_lines(node, is_declaration=is_declaration)
         if node_lines:
             found[node["id"]] = fault_text(node["id"], node_lines)

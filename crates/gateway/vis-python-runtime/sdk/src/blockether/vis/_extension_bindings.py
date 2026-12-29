@@ -29,7 +29,15 @@ from ._symbols import (
     _require_sync,
     _SignatureSource,
 )
-from ._wire import AuthorValue, BuiltNode, FrozenObject, apply, freeze, to_wire
+from ._wire import (
+    AuthorValue,
+    FrozenObject,
+    Namespace,
+    OpenObject,
+    apply,
+    freeze,
+    to_wire,
+)
 from .activity import Activity
 
 if TYPE_CHECKING:
@@ -47,7 +55,7 @@ _ANY: _types.SymbolType = {"kind": "any", "name": "Any"}
 _SCALARS = {"boolean": "bool", "integer": "int", "number": "float", "string": "str"}
 
 
-def _type(shape: object, defs: Mapping[str, object]) -> _types.SymbolType:
+def _type(shape: object, defs: Mapping[str, JSONValue]) -> _types.SymbolType:
     """Project JSON Schema into the types shown by Catalog and help."""
     remaining = 512
 
@@ -134,7 +142,7 @@ def _type(shape: object, defs: Mapping[str, object]) -> _types.SymbolType:
 
 
 def _contract(
-    row: _types.ExtensionTool, name: str, defs: Mapping[str, object]
+    row: _types.ExtensionTool, name: str, defs: Mapping[str, JSONValue]
 ) -> _types.SymbolCallable:
     """Use canonical rows for the symbol shape and signature."""
     parameters: list[_types.SymbolParameter] = []
@@ -414,7 +422,7 @@ class PackageBindings:
         self.callbacks: Callbacks = {}
         self.keyword_maps: dict[str, _Keywords] = {}
         self.app_hooks: Callbacks = {}
-        self.exposed: dict[str, object] = {}
+        self.exposed: Namespace = {}
 
     @cached_property
     def normalized(self) -> _types.Extension:
@@ -427,13 +435,13 @@ class PackageBindings:
         self.grants.append(grant)
 
     def _normalize(self, data: _types.Extension) -> _types.Extension:
-        tables = cast("BuiltNode", data)
+        tables = cast("OpenObject", data)
         defs = data.get("$defs", {})
         data["runtime"] = "python"
         data.setdefault("alias", data["name"].removeprefix("vis-").replace("-", "_"))
 
         def rewrite(
-            row: BuiltNode,
+            row: OpenObject,
             field: str,
             kind: str,
             name: str,

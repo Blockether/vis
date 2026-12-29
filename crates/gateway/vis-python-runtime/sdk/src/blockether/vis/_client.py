@@ -14,7 +14,6 @@ from collections.abc import (
     Callable,
     Generator,
     Iterator,
-    Mapping,
     Sequence,
 )
 from contextlib import (
@@ -43,7 +42,7 @@ from blockether.vis._binding import Binding
 if TYPE_CHECKING:
     from blockether.vis import _types_generated as _types
     from blockether.vis._backend._transport import CallOptions
-    from blockether.vis._entities.view import _EventRelay
+    from blockether.vis._entities.view import _Data, _EventRelay
 
 _P = ParamSpec("_P")
 _T = TypeVar("_T")
@@ -156,7 +155,7 @@ class _ViewStop(threading.Event):
 def _watch_view(
     backend: GatewayBackend,
     route: RouteRequest,
-    view: Mapping[str, object],
+    view: _Data,
     callback: _EventRelay,
     binding: Binding,
 ) -> None:

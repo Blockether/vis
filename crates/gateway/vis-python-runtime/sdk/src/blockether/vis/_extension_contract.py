@@ -11,13 +11,19 @@ from ._records import encode_declaration
 from ._wire import AuthorValue, _LazyModule
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable, Mapping, Sequence
     from os import PathLike
 
     from . import _types_generated as _types
     from ._symbols import _NamespaceSpec, _SymbolSpec
 
     _Fn: TypeAlias = Callable[..., object]
+    Trigger: TypeAlias = (
+        _types.AutomationsCronTrigger
+        | _types.AutomationsEveryTrigger
+        | _types.AutomationsOnceTrigger
+    )
+    """What starts an automation of an extension. It cannot have a webhook."""
 
     class SlashSpec(TypedDict):
         """A slash command, with its function. So is each record below: the declaration
@@ -45,14 +51,14 @@ if TYPE_CHECKING:
         title: str
         open: str
         icon: NotRequired[str]
-        surfaces: NotRequired[Mapping[str, object]]
+        surfaces: NotRequired[_types.ViewAppSurfaces]
         roles: NotRequired[list[str]]
 
     class AutomationSpec(TypedDict):
         key: str
         name: str | None
         doc: str | None
-        triggers: list[dict[str, object]]
+        triggers: Sequence[Trigger]
         run: _Fn
         session: str
         push: bool
@@ -135,6 +141,7 @@ if TYPE_CHECKING:
 
 else:
     _types = _LazyModule("blockether.vis._types_generated")
+    Trigger = dict
 
 _Table: TypeAlias = Literal[
     "slash_commands", "keybindings", "automations", "network_filters", "settings"

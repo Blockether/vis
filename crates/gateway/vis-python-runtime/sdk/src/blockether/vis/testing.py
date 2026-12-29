@@ -48,11 +48,11 @@ from blockether.vis._local_shell import (
 )
 from blockether.vis._wire import (
     AuthorValue,
-    BuiltNode,
     FrozenObject,
     JSONInput,
     JSONObject,
     JSONValue,
+    OpenObject,
     apply,
     to_wire,
 )
@@ -125,7 +125,7 @@ class _Process:
 class _ShellWait(NamedTuple):
     request: Args
     binding: Binding
-    result: asyncio.Future[BuiltNode]
+    result: asyncio.Future[OpenObject]
 
 
 class LocalBackend:
@@ -143,7 +143,7 @@ class LocalBackend:
         self._closed = False
         self._state: dict[str, JSONObject] = {}
         self._secrets: dict[str, str] = {}
-        self._answers: deque[BuiltNode] = deque()
+        self._answers: deque[OpenObject] = deque()
         self._listeners: set[_Listener] = set()
         self._sessions: dict[str, JSONObject] = {}
         self._views: dict[str, LiveRecorder] = {}
@@ -157,8 +157,8 @@ class LocalBackend:
         ] = {}
         self._attachments: dict[str, _Attachment] = {}
         self._tools: dict[str, Callable[..., object]] = {}
-        self.notifications: list[BuiltNode] = []
-        self.activities: list[BuiltNode] = []
+        self.notifications: list[OpenObject] = []
+        self.activities: list[OpenObject] = []
 
     def __enter__(self) -> LocalBackend:
         self._check_open()
@@ -540,7 +540,7 @@ class LocalBackend:
                     record.process.wait()
 
     @staticmethod
-    def _shell_status(shell_id: str, record: _Process) -> BuiltNode:
+    def _shell_status(shell_id: str, record: _Process) -> OpenObject:
         code = record.process.poll()
         if code is not None:
             record.close_io()
@@ -565,7 +565,7 @@ class LocalBackend:
             "timed_out": record.timed_out,
         }
 
-    def _wait_shell(self, args: Args) -> BuiltNode:
+    def _wait_shell(self, args: Args) -> OpenObject:
         shell_id = args["self"]["id"]
         with self._lock:
             self._check_open()
@@ -886,10 +886,10 @@ class LocalBackend:
     @staticmethod
     def _open_local_view(
         recorder: LiveRecorder,
-        spec: Mapping[str, object],
-        validators: Mapping[str, object],
+        spec: OpenObject,
+        validators: Iterable[str],
         listen: _WireListener,
-    ) -> BuiltNode:
+    ) -> OpenObject:
         return json.loads(
             recorder.live(
                 _json_text(
@@ -905,7 +905,7 @@ class LocalBackend:
         )
 
     @staticmethod
-    def _view_info(recorder: LiveRecorder) -> BuiltNode:
+    def _view_info(recorder: LiveRecorder) -> OpenObject:
         with recorder._condition:
             view = recorder._copy(recorder._open_view())
             placement = (
@@ -962,13 +962,13 @@ class LocalBackend:
 
     def _poll_shells(
         self, requests: Sequence[_ShellWait]
-    ) -> list[BuiltNode | Exception | None]:
-        results: list[BuiltNode | Exception | None] = []
+    ) -> list[OpenObject | Exception | None]:
+        results: list[OpenObject | Exception | None] = []
         with self._lock:
             for request, binding, _ in requests:
                 try:
                     status = self.call("Shell.poll", request, binding)
-                    results.append(cast("BuiltNode | None", status))
+                    results.append(cast("OpenObject | None", status))
                 except Exception as error:
                     results.append(error)
         return results
@@ -1098,7 +1098,7 @@ class LocalBackend:
                 if not wait.result.done():
                     wait.result.cancel()
 
-    async def _await_shell(self, args: Args, binding: Binding) -> BuiltNode:
+    async def _await_shell(self, args: Args, binding: Binding) -> OpenObject:
         loop = asyncio.get_running_loop()
         with self._lock:
             self._check_open()
@@ -1417,7 +1417,7 @@ class LiveRecorder:
         return json.loads(json.dumps(value))
 
     @staticmethod
-    def _nodes(nodes: Iterable[BuiltNode] | None) -> Iterator[BuiltNode]:
+    def _nodes(nodes: Iterable[OpenObject] | None) -> Iterator[OpenObject]:
         for node in nodes or []:
             yield node
             yield from LiveRecorder._nodes(node.get("children"))
@@ -1444,13 +1444,13 @@ class LiveRecorder:
 
         return json.dumps(self._open_view(), indent=2, sort_keys=True)
 
-    def _open_view(self) -> BuiltNode:
+    def _open_view(self) -> OpenObject:
         """Return the materialized view; a test must open one first."""
         if self._view is None:
             raise AssertionError("no test live view is open")
         return self._view
 
-    def node(self, node_id: str) -> BuiltNode:
+    def node(self, node_id: str) -> OpenObject:
         """Return one materialized node by id, at any depth."""
         return next(
             node
@@ -1458,7 +1458,7 @@ class LiveRecorder:
             if node.get("id") == node_id
         )
 
-    def _materialize(self, view: BuiltNode) -> BuiltNode:
+    def _materialize(self, view: OpenObject) -> OpenObject:
         from blockether.vis import _contracts
 
         view = self._copy(view)
@@ -1492,7 +1492,7 @@ class LiveRecorder:
         return view
 
     @staticmethod
-    def _check_image(node: BuiltNode) -> None:
+    def _check_image(node: OpenObject) -> None:
         # As the engine: the schema, then each picture, which takes its header size.
         # Vis raises VisToolError, a RuntimeError, so the recorder does too.
         from blockether.vis import _contracts
@@ -1510,7 +1510,7 @@ class LiveRecorder:
     def _check_pictures(self) -> None:
         from blockether.vis import _contracts
 
-        nodes = cast("list[BuiltNode]", self._open_view().get("nodes"))
+        nodes = cast("list[OpenObject]", self._open_view().get("nodes"))
         complaint = _contracts.picture_budget_error(
             nodes
         ) or _contracts.media_budget_error(nodes)
@@ -1518,7 +1518,7 @@ class LiveRecorder:
             raise RuntimeError(complaint)
 
     @staticmethod
-    def _check_lanes(node: BuiltNode) -> None:
+    def _check_lanes(node: OpenObject) -> None:
         from blockether.vis import _contracts
 
         # Vis raises VisToolError, a RuntimeError, so the recorder does too.
@@ -1527,11 +1527,11 @@ class LiveRecorder:
         except ValueError as error:
             raise RuntimeError(f"timeline {node.get('id')}: {error}") from None
 
-    def picture(self) -> BuiltNode:
+    def picture(self) -> OpenObject:
         """Return the terminal, layout-free picture surfaces and the model read."""
         from blockether.vis import _contracts
 
-        picture = self._copy(cast("BuiltNode", self._view))
+        picture = self._copy(cast("OpenObject", self._view))
         picture.pop("seq", None)
         leaves = []
         for node in self._nodes(picture.get("nodes")):
@@ -1578,7 +1578,7 @@ class LiveRecorder:
                 self._change_watches.notify()
             return answer
 
-    def _operator(self, raw: str | Mapping[str, object]) -> Outcome:
+    def _operator(self, raw: str | Mapping[str, JSONValue]) -> Outcome:
         row = {"action": raw} if isinstance(raw, str) else dict(raw)
         action = _contracts.validate("view", "operator_action", row)
         kind = action["action"]
@@ -1699,8 +1699,8 @@ class LiveRecorder:
 
     @staticmethod
     def _app_thread(
-        node: BuiltNode, thread_id: str | None, item_id: str | None, anchor: object
-    ) -> BuiltNode:
+        node: OpenObject, thread_id: str | None, item_id: str | None, anchor: object
+    ) -> OpenObject:
         if node["type"] == "thread" and thread_id in (None, node["id"]):
             return node
         if node["type"] in {"diff", "canvas"}:
@@ -1719,7 +1719,7 @@ class LiveRecorder:
         raise KeyError(thread_id or node["id"])
 
     @staticmethod
-    def _receipt(view: BuiltNode, submission_id: str) -> _types.ViewSubmission:
+    def _receipt(view: OpenObject, submission_id: str) -> _types.ViewSubmission:
         for receipt in view.get("submissions", []):
             if receipt["id"] == submission_id:
                 return receipt
@@ -1741,7 +1741,7 @@ class LiveRecorder:
                 receipt["note"] = note
             _contracts.validate("view", "submission", receipt)
 
-    def _app_operation(self, op: str, args: Args) -> BuiltNode:
+    def _app_operation(self, op: str, args: Args) -> OpenObject:
         with self._condition:
             view = self._open_view()
             if view["placement"] != "attachment":
@@ -1803,7 +1803,7 @@ class LiveRecorder:
                 self._change_watches.notify()
             return self._copy({**answer, "seq": self._seq})
 
-    def _dispatch_live(self, envelope: BuiltNode) -> str:
+    def _dispatch_live(self, envelope: OpenObject) -> str:
         import json
 
         action = envelope.get("op")
@@ -2010,7 +2010,7 @@ class LiveRecorder:
                 return self._outcome("activate", reason="disabled")
             return self.activate(node_id)
 
-    def _bound(self, key: str) -> BuiltNode:
+    def _bound(self, key: str) -> OpenObject:
         """The shortcut of the app for `key`, or an empty one."""
         shortcuts = self._open_view().get("shortcuts") or []
         return next((one for one in shortcuts if one.get("key") == key), {})
@@ -2062,9 +2062,7 @@ class LiveRecorder:
             return {first: "The app did not answer. Try again."}
         return {k: v for k, v in errors.items() if k in judged and isinstance(v, str)}
 
-    def _numbered(
-        self, kind: str, node_id: object, **payload: object
-    ) -> dict[str, object]:
+    def _numbered(self, kind: str, node_id: object, **payload: object) -> OpenObject:
         """The next event of the view for its owner."""
         self._cursor += 1
         node = {} if node_id is None else {"node_id": str(node_id)}
@@ -2082,7 +2080,7 @@ class LiveRecorder:
                 self._queue(observer, self._copy(event))
             self._change_watches.notify()
 
-    def _queue(self, listener: _WireListener, event: BuiltNode) -> None:
+    def _queue(self, listener: _WireListener, event: OpenObject) -> None:
         """Keep `event` for `listener` in the outbox of this thread."""
         items = getattr(self._outbox, "items", None)
         if items is None:
@@ -2104,7 +2102,7 @@ class LiveRecorder:
         if first is not None:
             raise first
 
-    def _patch_ops(self, ops: Sequence[Mapping[str, object]]) -> Outcome:
+    def _patch_ops(self, ops: Sequence[OpenObject]) -> Outcome:
         import json
 
         # A surface action has not committed until it queues its event. The
@@ -2206,13 +2204,13 @@ class LiveRecorder:
             self._event("submit", node_id, values=collected)
             return self._outcome("submit", node_id=str(node_id), seq=self._seq)
 
-    def _scope(self, node_id: str) -> list[BuiltNode]:
+    def _scope(self, node_id: str) -> list[OpenObject]:
         """The nodes that a submit button collects from its nearest layout."""
         from blockether.vis import _contracts
 
         def walk(
-            scope: list[BuiltNode] | None, nodes: Iterable[BuiltNode] | None
-        ) -> list[BuiltNode] | None:
+            scope: list[OpenObject] | None, nodes: Iterable[OpenObject] | None
+        ) -> list[OpenObject] | None:
             for node in nodes or []:
                 if node.get("id") == node_id:
                     return scope
@@ -2244,7 +2242,7 @@ class LiveRecorder:
 
     def close(
         self, reason: object = "interrupted", **ending: JSONValue
-    ) -> BuiltNode | str | None:
+    ) -> OpenObject | str | None:
         """Simulate an external close and return its terminal result."""
         import json
 
@@ -2261,11 +2259,11 @@ class LiveRecorder:
         )
         return answer["result"]
 
-    def ops(self) -> list[BuiltNode]:
+    def ops(self) -> list[OpenObject]:
         """Return recorded envelopes with their run-specific view id removed."""
         return [{k: v for k, v in one.items() if k != "view_id"} for one in self.said]
 
-    def patched(self) -> list[BuiltNode]:
+    def patched(self) -> list[OpenObject]:
         """Return every patch op emitted by the extension, in order."""
         ops = [
             op
@@ -2273,22 +2271,22 @@ class LiveRecorder:
             if one.get("op") == "patch"
             for op in (one.get("patch") or {}).get("ops") or []
         ]
-        return cast("list[BuiltNode]", ops)
+        return cast("list[OpenObject]", ops)
 
 
 def assert_tree(actual: object, expected: object, path: str = "view") -> None:
     """Compare a nested golden and report the exact leaf that moved."""
     assert (path, type(expected)) == (path, type(actual))
     if isinstance(expected, dict):
-        actual_dict = cast("dict[str, object]", actual)
-        assert (path, sorted(expected)) == (path, sorted(actual_dict))
+        assert isinstance(actual, dict)
+        assert (path, sorted(expected)) == (path, sorted(actual))
         for key, value in expected.items():
-            assert_tree(actual_dict[key], value, f"{path}.{key}")
+            assert_tree(actual[key], value, f"{path}.{key}")
     elif isinstance(expected, list):
-        actual_list = cast("list[object]", actual)
-        assert (path, len(expected)) == (path, len(actual_list))
+        assert isinstance(actual, list)
+        assert (path, len(expected)) == (path, len(actual))
         for index, value in enumerate(expected):
-            assert_tree(actual_list[index], value, f"{path}[{index}]")
+            assert_tree(actual[index], value, f"{path}[{index}]")
     else:
         assert (path, expected) == (path, actual)
 

@@ -12,6 +12,8 @@ from concurrent.futures import (
 
 import pytest
 from blockether.vis import Client, Council, Shell
+from blockether.vis._contracts import definition
+from blockether.vis._entities._council_tasks import CouncilTask
 from blockether.vis.errors import GatewayError, PermissionDenied, ProtocolError
 from test_client import compatible, endpoint
 
@@ -42,6 +44,11 @@ def council_compatible(method, path, body):
 def _team(client, space=None, *, sid="leader"):
     with client.bind(session=sid):
         return Council(space)
+
+
+def test_the_type_of_a_task_has_the_keys_of_the_contract():
+    contract = definition("agents", "run")["properties"]["tasks"]["items"]
+    assert CouncilTask.__annotations__.keys() == contract["properties"].keys()
 
 
 def _spawn(row):

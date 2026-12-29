@@ -8,7 +8,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, NotRequired, TypedDict, TypeVar, cast
+from typing import TYPE_CHECKING, NotRequired, TypeAlias, TypedDict, TypeVar, cast
 from urllib.parse import quote, urlencode
 
 from blockether.vis._backend._transport_types import ViewJournalEvent
@@ -74,6 +74,13 @@ _TASK_EVENT_PAYLOADS = {
 }
 
 
+PathParams: TypeAlias = Mapping[str, str]
+"""The values of the `:name` parts of a route, by name."""
+QueryValue: TypeAlias = str | int | float | bool | None
+QueryParams: TypeAlias = Mapping[str, QueryValue]
+"""The query of a request, by name. A route takes one value for each name."""
+
+
 class StreamOptions(TypedDict, total=False):
     """How an event stream reconnects and when it stops for silence."""
 
@@ -91,8 +98,8 @@ class SessionStreamOptions(StreamOptions, total=False):
 class CallOptions(TypedDict, total=False):
     """What a caller gives with the method and the route of one request."""
 
-    path: Mapping[str, object]
-    query: Mapping[str, object] | None
+    path: PathParams
+    query: QueryParams | None
     body: object
     content: bytes | None
     timeout: float | None
@@ -172,7 +179,7 @@ def _segment(part: object) -> str:
     return quote(value, safe="")
 
 
-def _query_text(query: Mapping[str, object]) -> str:
+def _query_text(query: QueryParams) -> str:
     """Write a query as the gateway reads it: a flag is `true` or `false`."""
     return urlencode(
         {

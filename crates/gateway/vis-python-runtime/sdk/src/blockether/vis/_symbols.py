@@ -34,7 +34,7 @@ import __main__
 
 from ._activity_runtime import activity_call, activity_spec
 from ._record_wire import _derived_names
-from ._wire import AuthorValue, BuiltNode, _LazyModule
+from ._wire import AuthorValue, Keywords, Namespace, OpenObject, _LazyModule
 from .activity import Activity
 
 if TYPE_CHECKING:
@@ -102,7 +102,7 @@ _ArgumentShape = (
     tuple[Literal["any"]]
     | tuple[Literal["plain"], type]
     | tuple[Literal["literal"], tuple[object, ...]]
-    | tuple[Literal["record"], type, Mapping[str, object]]
+    | tuple[Literal["record"], type, Namespace]
     | tuple[Literal["union"], tuple["_ArgumentShape", ...]]
     | tuple[Literal["fixed"], tuple["_ArgumentShape", ...]]
     | tuple[Literal["sequence"], _SequenceContainer, "_ArgumentShape"]
@@ -207,7 +207,7 @@ def _record_module(cls: type) -> ModuleType | None:
     return sys.modules.get(name, __main__ if name == "__main__" else None)
 
 
-def _annotation_name(node: ast.expr, namespace: Mapping[str, object]) -> object:
+def _annotation_name(node: ast.expr, namespace: Namespace) -> object:
     """Resolve names statically. Never import modules or run annotation expressions."""
     if isinstance(node, ast.Name):
         return namespace.get(
@@ -221,7 +221,7 @@ def _annotation_name(node: ast.expr, namespace: Mapping[str, object]) -> object:
 
 
 def _contract_type(
-    annotation: object, namespace: Mapping[str, object], seen: tuple[object, ...] = ()
+    annotation: object, namespace: Namespace, seen: tuple[object, ...] = ()
 ) -> _types.SymbolType:
     if annotation is inspect.Signature.empty or annotation is AuthorValue:
         return {"kind": "any", "name": "Any"}
@@ -319,7 +319,7 @@ def _contract_type(
 
 
 def _contract_ast(
-    node: ast.expr, namespace: Mapping[str, object], seen: tuple[object, ...]
+    node: ast.expr, namespace: Namespace, seen: tuple[object, ...]
 ) -> _types.SymbolType:
     if isinstance(node, ast.Constant):
         if node.value is None:
@@ -620,8 +620,8 @@ def _misfit(shape: _ArgumentShape, value: object) -> _Unfit:
 
 
 def _call_arguments(
-    fn: Callable[..., object], args: Sequence[object], kwargs: Mapping[str, object]
-) -> tuple[list[object], dict[str, object]]:
+    fn: Callable[..., object], args: Sequence[object], kwargs: Keywords
+) -> tuple[list[object], Keywords]:
     """Rebuild the records a host call carried as JSON data, keeping its call shape.
 
     An argument crosses the host boundary as JSON, so a record arrives as its class
@@ -692,7 +692,7 @@ def _call_arguments(
 
 
 def _argument_shape(
-    annotation: object, namespace: Mapping[str, object], seen: tuple[object, ...] = ()
+    annotation: object, namespace: Namespace, seen: tuple[object, ...] = ()
 ) -> _ArgumentShape:
     """Where `annotation` expects records, as a tuple tree `_fitted_argument` reads.
 
@@ -737,7 +737,7 @@ def _argument_shape(
 
 
 def _argument_node_shape(
-    node: ast.expr, namespace: Mapping[str, object], seen: tuple[object, ...]
+    node: ast.expr, namespace: Namespace, seen: tuple[object, ...]
 ) -> _ArgumentShape:
     """`_argument_shape` of one parsed annotation expression."""
     if isinstance(node, ast.Constant):
@@ -788,7 +788,7 @@ def _container_shape(
     base: object,
     items: Sequence[_ArgumentShape],
     variadic: bool,
-    namespace: Mapping[str, object],
+    namespace: Namespace,
 ) -> _ArgumentShape:
     """A generic annotation's shape from its item shapes, a variadic `...` dropped."""
     actual = get_origin(base) or base
@@ -982,9 +982,7 @@ def _record_misfit(cls: type, value: Mapping[object, object]) -> str | None:
     return "; ".join(reasons) or None
 
 
-def _rebuilt_record(
-    cls: type, value: object, namespace: Mapping[str, object]
-) -> object:
+def _rebuilt_record(cls: type, value: object, namespace: Namespace) -> object:
     """A `cls` record from its sent fields, or an `_Unfit` that says why not.
 
     The fields come as a mapping, or as a sent record of any class name: a record
@@ -1422,7 +1420,7 @@ class Symbol:
         self._spec()  # Pure validation; extension registration installs adapters.
 
     @property
-    def contract(self) -> BuiltNode:
+    def contract(self) -> OpenObject:
         """Fresh portable tool description, including literal defaults but no host access.
 
         Namespace members carry their full public names. Strings in Annotated describe
@@ -1436,7 +1434,7 @@ class Symbol:
                 "name": spec["name"],
                 "members": [item["contract"] for item in spec["methods"]],
             }
-        return cast("BuiltNode", spec["contract"])
+        return cast("OpenObject", spec["contract"])
 
     def _spec(self) -> _SymbolSpec | _NamespaceSpec:
         if inspect.isroutine(self.fn):
@@ -1578,7 +1576,7 @@ class Automation:
 
     key: str
     run: Callable[..., object]
-    triggers: Sequence[Mapping[str, object]]
+    triggers: Sequence[_contract.Trigger]
     name: str | None = None
     doc: str | None = None
     session: str = "temporary"
@@ -1648,7 +1646,7 @@ class Automation:
             "key": self.key,
             "name": self.name,
             "doc": self.doc,
-            "triggers": [dict(trigger) for trigger in self.triggers],
+            "triggers": [trigger.copy() for trigger in self.triggers],
             "run": self.run,
             "session": self.session,
             "push": self.push,
@@ -1793,7 +1791,7 @@ class SessionApp:
     title: str
     open: Callable[..., object]
     icon: str | None = None
-    surfaces: Mapping[str, object] | None = None
+    surfaces: _types.ViewAppSurfaces | None = None
     roles: Sequence[str] | None = None
 
     def __post_init__(self) -> None:
@@ -1844,7 +1842,7 @@ class SessionApp:
         if self.icon is not None:
             spec["icon"] = self.icon
         if self.surfaces is not None:
-            spec["surfaces"] = dict(self.surfaces)
+            spec["surfaces"] = self.surfaces.copy()
         if self.roles is not None:
             spec["roles"] = list(self.roles)
         return spec
@@ -2016,7 +2014,7 @@ def _require_sync(callback: object, name: str) -> None:
         raise TypeError(f"{name} needs a synchronous function")
 
 
-def _app_hook_part(scope: Mapping[str, object], qualname: str) -> object:
+def _app_hook_part(scope: Namespace, qualname: str) -> object:
     """The value that dotted `qualname` names in namespace `scope`."""
     first, *rest = qualname.split(".")
     value = scope[first]
@@ -2065,9 +2063,7 @@ def _app_hook_ref(
     return f"{module}:{qualname}"
 
 
-def _app_hook_function(
-    ref: object, scope: Mapping[str, object]
-) -> Callable[..., object]:
+def _app_hook_function(ref: object, scope: Namespace) -> Callable[..., object]:
     """The function that `ref` from `_app_hook_ref` names in the loaded code.
 
     `scope` is the namespace of the extension file.

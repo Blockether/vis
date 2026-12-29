@@ -24,8 +24,8 @@ from blockether.vis._contracts import (
 from ._ops import operation
 from ._wire import (
     AuthorValue,
-    BuiltNode,
     FrozenObject,
+    OpenObject,
     _LazyModule,
     apply,
     freeze,
@@ -180,7 +180,7 @@ class ActivityRow:
         return apply(
             cls,
             {
-                **cast("Mapping[str, object]", freeze(value)),
+                **cast("FrozenObject", freeze(value)),
                 "resources": tuple(ActivityResource(**r) for r in value["resources"]),
                 "evidence": evidence,
                 **children,
@@ -419,7 +419,7 @@ class _ActivityBlock:
     ]  # Each subclass is a dataclass.
     type: ClassVar[str]
 
-    def to_wire(self) -> BuiltNode:
+    def to_wire(self) -> OpenObject:
         """Return a fresh Activity content block in contract form.
 
         Host lifecycle fields are not included.
@@ -704,7 +704,7 @@ class ActivityShell(_ActivityBlock):
         if self.exit is not None and type(self.exit) is not int:
             raise ValueError("Activity shell exit must be an integer")
 
-    def to_wire(self) -> BuiltNode:
+    def to_wire(self) -> OpenObject:
         """Return the wire dict of this shell activity. Each part has the lines of one stream."""
         # Some runtimes have no `itertools`, and an extension of theirs loads this module too.
         parts: list[tuple[str, list[str]]] = []
@@ -712,7 +712,7 @@ class ActivityShell(_ActivityBlock):
             if not parts or parts[-1][0] != line.stream:
                 parts.append((line.stream, []))
             parts[-1][1].append(line.text)
-        value: BuiltNode = {
+        value: OpenObject = {
             "type": self.type,
             "command": list(self.command),
             "output": [
@@ -811,9 +811,9 @@ class ActivityTally(_ActivityBlock):
                 "Activity tally total must be at least the sum of its counts"
             )
 
-    def to_wire(self) -> BuiltNode:
+    def to_wire(self) -> OpenObject:
         """Return the wire dict of this tally."""
-        value: BuiltNode = {
+        value: OpenObject = {
             "type": self.type,
             "segments": [one.to_wire() for one in self.segments],
         }
@@ -874,7 +874,7 @@ class ActivityCompare(_ActivityBlock):
             )
         object.__setattr__(self, "rows", tuple(self.rows))
 
-    def to_wire(self) -> BuiltNode:
+    def to_wire(self) -> OpenObject:
         """Return the wire dict of this comparison."""
         return {"type": self.type, "rows": [one.to_wire() for one in self.rows]}
 
@@ -944,7 +944,7 @@ class ActivitySteps(_ActivityBlock):
             )
         object.__setattr__(self, "steps", tuple(self.steps))
 
-    def to_wire(self) -> BuiltNode:
+    def to_wire(self) -> OpenObject:
         """Return the wire dict of these steps."""
         return {"type": self.type, "steps": [one.to_wire() for one in self.steps]}
 
@@ -996,7 +996,7 @@ class ActivityBadge(_ActivityBlock):
             )
         object.__setattr__(self, "badges", tuple(self.badges))
 
-    def to_wire(self) -> BuiltNode:
+    def to_wire(self) -> OpenObject:
         """Return the wire dict of these badges."""
         return {"type": self.type, "badges": [one.to_wire() for one in self.badges]}
 

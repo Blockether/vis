@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Generator, Mapping, Sequence
+from collections.abc import Callable, Generator, Sequence
 from typing import TYPE_CHECKING, Literal, TypedDict, cast
 
 import blockether.vis as _vis
@@ -14,6 +14,7 @@ from blockether.vis._wire import _LazyModule
 from ._council_records import CouncilEntry, CouncilMember, CouncilPage, CouncilThread
 from ._council_tasks import (
     AsyncSubagentTask,
+    CouncilTask,
     CouncilWatch,
     Subagent,
     SubagentRecord,
@@ -32,7 +33,7 @@ else:
     _types = _LazyModule("blockether.vis._types_generated")
 
 
-class _CouncilData(TypedDict, total=False):
+class CouncilData(TypedDict, total=False):
     """What a handle keeps of its Council. `CouncilBinding` is the wire answer."""
 
     session_id: str
@@ -92,7 +93,7 @@ def _run_request(args: Args) -> None:
     # A check runs before the call, so `self` is still the handle.
     owner = cast(Council, args["self"])
 
-    def reference(value: object) -> object:
+    def reference(value: str | SubagentTask | AsyncSubagentTask) -> str:
         if isinstance(value, AsyncSubagentTask):
             value = value._subagent
         if isinstance(value, SubagentTask):
@@ -101,12 +102,10 @@ def _run_request(args: Args) -> None:
             return value.session_id
         return value
 
-    def normalize(task: Mapping[str, object]) -> Mapping[str, object]:
-        if not isinstance(task, dict):
-            return task
-        task = task.copy()
-        if isinstance(after := task.get("after"), list):
-            task["after"] = [reference(child) for child in after]
+    def normalize(task: CouncilTask) -> CouncilTask:
+        # The contract refuses a task of another type below.
+        if isinstance(task, dict) and isinstance(after := task.get("after"), list):
+            return {**task, "after": [reference(child) for child in after]}
         return task
 
     if isinstance(tasks := args["tasks"], list):
@@ -129,7 +128,7 @@ def _timeline(raw: _types.AgentsTimeline, maker: Maker) -> _types.AgentsTimeline
     return validate("agents", "timeline", raw)
 
 
-class Council(Entity[_CouncilData]):
+class Council(Entity[CouncilData]):
     """A Council scope in which sessions can exchange messages and work."""
 
     @property
@@ -242,7 +241,7 @@ class Council(Entity[_CouncilData]):
         ...
 
     @operation("Council.run", kind="method", validate=_run_request)
-    def run(self, tasks: Sequence[Mapping[str, object]]) -> list[SubagentTask]:
+    def run(self, tasks: Sequence[CouncilTask]) -> list[SubagentTask]:
         """Start subagent tasks. Each one needs a ``title`` and a ``task``."""
         ...
 

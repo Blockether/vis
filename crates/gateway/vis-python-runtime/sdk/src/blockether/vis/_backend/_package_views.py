@@ -11,12 +11,13 @@ from blockether.vis._backend._live_view_routes import (
     LiveViewRoutes,
 )
 from blockether.vis._binding import Binding
+from blockether.vis._wire import JSONObject
 from blockether.vis.ui import ViewEvent
 
 if TYPE_CHECKING:
     from blockether.vis import _types_generated as _types
     from blockether.vis._backend import Args
-    from blockether.vis._entities.view import _EventRelay
+    from blockether.vis._entities.view import _Answer, _EventRelay
 
     class _ViewEvent(_types.SdkViewEvent):
         """An event of the host, with the view that it belongs to."""
@@ -45,8 +46,8 @@ class PackageViews(LiveViewRoutes):
     def _invoke(self, service: str, payload: object = None) -> object:
         raise NotImplementedError
 
-    def _live(self, request: _types.AppEnvelope) -> Mapping[str, object]:
-        return cast("Mapping[str, object]", self._invoke("live", request))
+    def _live(self, request: _types.AppEnvelope) -> _Answer:
+        return cast("_Answer", self._invoke("live", request))
 
     def _reload_reference(self, key: str, fn: Callable[..., object]) -> str:
         target = f"apps/{key}"
@@ -83,7 +84,8 @@ class PackageViews(LiveViewRoutes):
                         "Close a view before opening another with an app action"
                     )
         reply = self._live(request)
-        view_id = cast(str, reply["view_id"])
+        view_id = reply.get("view_id")
+        assert view_id is not None  # The host names the view that it opens.
         if relay.wants_events:
             assert "view" in request  # This request opens a view.
             view = cast("Mapping[str, str | None]", request["view"])
@@ -118,7 +120,7 @@ class PackageViews(LiveViewRoutes):
             self._view_relays.pop(str(view_id), None)
         return reply
 
-    def view_action(self, target: str, payload: Mapping[str, object]) -> object:
+    def view_action(self, target: str, payload: JSONObject) -> object:
         event = cast("_ViewEvent", payload["event"])
         owner = self._view_relays.get(event["view_id"])
         if owner is None or owner[2] != target:

@@ -8,12 +8,15 @@ from typing import TYPE_CHECKING, TypeVar, cast
 
 from blockether.vis import errors, secrets
 from blockether.vis._ops import Maker, operation
-from blockether.vis._wire import JSONValue
+from blockether.vis._ui_types import NodeInput
+from blockether.vis._wire import JSONValue, _LazyModule
 
 if TYPE_CHECKING:
     from blockether.vis import InputRequest, Session
     from blockether.vis import _types_generated as _types
     from blockether.vis._backend import Args
+else:
+    _types = _LazyModule("blockether.vis._types_generated")
 
 __all__ = ["ask", "pending"]
 _AnswerDefault = TypeVar("_AnswerDefault")
@@ -27,12 +30,11 @@ class Answer:
     not submitted, `values` can be empty.
     """
 
-    def __init__(self, raw: Mapping[str, object] | None) -> None:
-        row = cast("_types.ViewAnswer", raw or {})
-        self.is_submitted: bool = bool(row.get("is_submitted"))
-        self.reason: str = str(row.get("reason") or "cancelled")
-        self.request_id: str | None = row.get("request_id")
-        values = cast("Mapping[str, JSONValue]", row.get("values") or {})
+    def __init__(self, raw: _types.ViewAnswer | None) -> None:
+        self.is_submitted: bool = raw is not None and bool(raw.get("is_submitted"))
+        self.reason: str = str((raw and raw.get("reason")) or "cancelled")
+        self.request_id: str | None = raw.get("request_id") if raw else None
+        values = cast("Mapping[str, JSONValue]", (raw and raw.get("values")) or {})
         self.values: dict[str, JSONValue] = dict(values)
 
     def __bool__(self) -> bool:
@@ -69,7 +71,7 @@ class Answer:
         )
 
 
-def _answer(raw: Mapping[str, object] | Answer | None, _: Maker) -> Answer:
+def _answer(raw: _types.ViewAnswer | Answer | None, _: Maker) -> Answer:
     return raw if isinstance(raw, Answer) else Answer(raw)
 
 
@@ -108,7 +110,7 @@ def _validate_ask(args: Args) -> None:
 
 
 @operation("hitl.ask", result=_answer, validate=_validate_ask)
-def ask(title: str, *nodes: Mapping[str, object], **options: object) -> Answer:
+def ask(title: str, *nodes: NodeInput, **options: object) -> Answer:
     """Show an input form and wait for its answer.
 
     A field can use a synchronous validator that accepts its value and,

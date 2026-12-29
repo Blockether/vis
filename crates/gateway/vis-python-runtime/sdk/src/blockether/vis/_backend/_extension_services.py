@@ -23,7 +23,7 @@ from blockether.vis import _attachments, _binding, _records, errors
 from blockether.vis._backend._extension_waits import ainput, input_answer
 from blockether.vis._backend._package_streams import abus_signals, bus_signals
 from blockether.vis._backend._package_views import _UNHANDLED_VIEW, PackageViews
-from blockether.vis._backend._transport import Response
+from blockether.vis._backend._transport import PathParams, QueryParams, Response
 from blockether.vis._binding import Binding
 from blockether.vis._wire import to_wire
 
@@ -60,7 +60,7 @@ class ServiceBackend(PackageViews):
     def activate(
         self,
         owner: str,
-        request: Mapping[str, object],
+        request: _types.RuntimeProtocolCallRequest,
         exchange: Callable[..., object],
         wait: Callable[..., Awaitable[object]],
     ) -> Iterator[None]:
@@ -129,8 +129,8 @@ class ServiceBackend(PackageViews):
         method: str,
         route: str,
         *,
-        path: Mapping[str, object],
-        query: Mapping[str, object] | None,
+        path: PathParams,
+        query: QueryParams | None,
         body: object = None,
         content: bytes | None = None,
         timeout: float | None = None,
@@ -145,8 +145,8 @@ class ServiceBackend(PackageViews):
         method: str,
         route: str,
         *,
-        path: Mapping[str, object],
-        query: Mapping[str, object] | None,
+        path: PathParams,
+        query: QueryParams | None,
         body: object = None,
         content: bytes | None = None,
         timeout: float | None = None,
@@ -303,7 +303,9 @@ class ServiceBackend(PackageViews):
         from blockether.vis._entities.view import _strip_validators
 
         nodes, validators = _strip_validators(args["nodes"])
-        route = self._dispatch.require("hitl.ask", {**args, "nodes": nodes}, binding)
+        plain = args.copy()
+        plain["nodes"] = nodes
+        route = self._dispatch.require("hitl.ask", plain, binding)
         if route.path_params["sid"] != binding.session_id:
             raise errors.PermissionDenied("Ask for input in the calling session.")
         return cast("_types.SdkInputRequest", route.body), validators

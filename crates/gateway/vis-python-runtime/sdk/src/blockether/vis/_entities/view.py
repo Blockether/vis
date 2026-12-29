@@ -46,11 +46,14 @@ from blockether.vis import _binding, errors, types, ui
 from blockether.vis._backend import WAIT_MS
 from blockether.vis._entities._data import field
 from blockether.vis._ops import Entity, Maker, operation
+from blockether.vis._ui_types import NodeInput
 from blockether.vis._wire import (
     AuthorValue,
     BuiltNode,
     JSONObject,
     JSONValue,
+    Keywords,
+    OpenObject,
     _LazyModule,
 )
 
@@ -65,8 +68,9 @@ _Callback = TypeVar("_Callback", bound=Callable[[ui.ViewEvent], object])
 _Params = ParamSpec("_Params")
 _Return = TypeVar("_Return")
 _View = TypeVar("_View", bound="View")
-_Work = Generator[tuple[str, dict[str, object]], "_Answer", _Return]
-_Op: TypeAlias = dict[str, object]
+_Work = Generator[tuple[str, OpenObject], "_Answer", _Return]
+"""The requests of one call: the name of each and its arguments."""
+_Op: TypeAlias = OpenObject
 """One op of a patch. Its keys come from the keywords of the author, and ops fold into
 each other, so the gateway checks the whole patch."""
 _FLUSH_MS = 100
@@ -195,7 +199,7 @@ def _link_async(
 ) -> Callable[_Params, _Return]:
     signature = inspect.signature(sync)
 
-    def bind(args: tuple[object, ...], kwargs: dict[str, object]) -> None:
+    def bind(args: tuple[object, ...], kwargs: Keywords) -> None:
         try:
             signature.bind(*args, **kwargs)
         except TypeError as error:
@@ -278,10 +282,10 @@ class _Answer(TypedDict, total=False):
     """What the request of a view gives back. Each request gives its own keys."""
 
     watch_id: str
-
+    view_id: str
     is_open: bool
     is_archived: bool
-    result: BuiltNode | str | None
+    result: OpenObject | str | None
     view: _types.ViewSnapshot | None
     seq: int
     cursor: int
@@ -299,7 +303,7 @@ class _Data(TypedDict, total=False):
     placement: str
     events_cursor: int
     seq: int
-    result: BuiltNode | str | None
+    result: OpenObject | str | None
     nodes: list[_types.ViewNode]
     is_open: bool
     is_closed: bool
@@ -375,7 +379,7 @@ def _validator_list(checks: object) -> list[_Validator]:
 
 
 def _verdict(
-    check: _Validator, value: object, values: Mapping[str, object]
+    check: _Validator, value: object, values: Mapping[str, _types.ViewInputValue]
 ) -> str | None:
     # One validator verdict as a message, or None when the value is fine. The
     # wording is the host's: a raise must not accept the value it was meant to judge.
@@ -399,7 +403,8 @@ def _verdict(
 
 
 def _judged(
-    validators: Mapping[str, Sequence[_Validator]], values: Mapping[str, object]
+    validators: Mapping[str, Sequence[_Validator]],
+    values: Mapping[str, _types.ViewInputValue],
 ) -> dict[str, str]:
     # The field errors of `values`: the first message of each judged input. A blank
     # value is never judged; that is the job of is_required.
@@ -416,14 +421,16 @@ def _judged(
     return errors
 
 
-def _strip_validators(nodes: Iterable[object]) -> tuple[list[_Op], _Validators]:
+def _strip_validators(
+    nodes: Iterable[object],
+) -> tuple[list[BuiltNode], _Validators]:
     """Separate local code from the wire tree."""
     validators: _Validators = {}
 
-    def clean(node: object) -> _Op:
+    def clean(node: object) -> BuiltNode:
         if not isinstance(node, Mapping):
-            return cast(_Op, node)  # The host refuses it by its place.
-        spec = dict(node)
+            return cast(BuiltNode, node)  # The host refuses it by its place.
+        spec = BuiltNode(node)
         checks = spec.pop("validate", None)
         if checks is not None:
             ident = str(spec.get("id") or spec.get("name") or "").strip()
@@ -551,7 +558,7 @@ class View(Entity[_Data]):
     _cursor: int
     _seq: int
     _watch_seq: int
-    _result: BuiltNode | str | None
+    _result: OpenObject | str | None
     _is_open: bool
     _is_pushed: bool
     _lock: RLock
@@ -603,7 +610,7 @@ class View(Entity[_Data]):
     def open(
         cls,
         title: str,
-        *nodes: Mapping[str, object] | Sequence[Mapping[str, object]],
+        *nodes: NodeInput | Sequence[NodeInput],
         placement: Placement = "session",
         key: str | None = None,
         on_event: Callable[[ui.ViewEvent], object] | None = None,
@@ -642,7 +649,7 @@ class View(Entity[_Data]):
     @operation("View.attach", kind="classmethod", result=_view)
     def attach(
         cls,
-        app: Mapping[str, object],
+        app: BuiltNode,
         *,
         on_event: Callable[[ui.ViewEvent], object] | None = None,
         on_reload: Callable[[JSONObject], object] | None = None,
@@ -841,9 +848,7 @@ class View(Entity[_Data]):
     flush = _link_async(flush, _aflush)
 
     @_io
-    def update(
-        self, *nodes: Mapping[str, object] | Sequence[Mapping[str, object]]
-    ) -> _Work[None]:
+    def update(self, *nodes: NodeInput | Sequence[NodeInput]) -> _Work[None]:
         """Replace the UI nodes in this view."""
         yield from self._write_buffer()
         clean, validators = _strip_validators(nodes)
@@ -866,10 +871,10 @@ class View(Entity[_Data]):
         ...
 
     @_io
-    def state(self) -> _Work[BuiltNode | None]:
+    def state(self) -> _Work[OpenObject | None]:
         """Return the current view picture."""
         view = yield from self._read_state()
-        return cast("BuiltNode | None", view)
+        return cast("OpenObject | None", view)
 
     def _read_state(self, name: str = "state") -> _Work[_types.ViewSnapshot | None]:
         yield from self._write_buffer()
@@ -1024,7 +1029,7 @@ class View(Entity[_Data]):
         return self._result.get("note") if isinstance(self._result, dict) else None
 
     @property
-    def result(self) -> BuiltNode | str | None:
+    def result(self) -> OpenObject | str | None:
         """The verdict or compact result after close."""
         return self._result
 
@@ -1163,9 +1168,7 @@ class View(Entity[_Data]):
         self._parents = {}
         self._index(nodes)
 
-    def _index(
-        self, nodes: Iterable[Mapping[str, object]], parent: str | None = None
-    ) -> None:
+    def _index(self, nodes: Iterable[NodeInput], parent: str | None = None) -> None:
         # Keep parent ids so a dropped container also drops what it holds.
         for node in nodes:
             if not isinstance(node, dict):
@@ -1326,9 +1329,7 @@ class View(Entity[_Data]):
         return inside
 
     @_io
-    def add(
-        self, node: Mapping[str, object], after: object = None
-    ) -> _Work[ui.Node | Self]:
+    def add(self, node: NodeInput, after: object = None) -> _Work[ui.Node | Self]:
         """Add a node and return its handle, or this view for a layout."""
         (clean,), validators = _strip_validators([node])
         if validators:
@@ -1372,7 +1373,7 @@ class View(Entity[_Data]):
         artifact_id: str | None = None,
         selection_snapshots: Mapping[str, JSONValue] | None = None,
         model_result: str | None = None,
-    ) -> _Work[BuiltNode | str | None]:
+    ) -> _Work[OpenObject | str | None]:
         """Close the view and return its verdict. Repeated closes keep the first result."""
         if not self._is_open:
             return self._result
@@ -1641,7 +1642,7 @@ def _merge_append(earlier: _Op, op: _Op) -> bool:
     return True
 
 
-def _batch_size(op: Mapping[str, object]) -> int:
+def _batch_size(op: _Op) -> int:
     return max((len(v) for v in op.values() if isinstance(v, list)), default=1)
 
 

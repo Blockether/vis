@@ -20,6 +20,8 @@ if TYPE_CHECKING:
 PRIVATE_OP = "Session._history_text"
 
 
+# A node holds JSON and further nodes, so its values have no one type.
+# ast-grep-ignore: sdk-loose-json
 class Node(dict[str, object]):
     """A dict whose keys also read as attributes."""
 

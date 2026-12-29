@@ -112,8 +112,10 @@ def _validate_input(args: Args) -> None:
     )
 
 
+_Record: TypeAlias = "SdkShell"
+
 if TYPE_CHECKING:
-    _Base: TypeAlias = Entity[SdkShell]
+    _Base: TypeAlias = Entity[_Record]
 else:
     # The small runtime cannot subscript a class of its own.
     _Base = Entity

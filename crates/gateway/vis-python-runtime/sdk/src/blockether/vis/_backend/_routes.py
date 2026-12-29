@@ -37,6 +37,9 @@ from blockether.vis._backend._transport import (
     CallOptions,
     Event,
     JobEvent,
+    PathParams,
+    QueryParams,
+    QueryValue,
     Response,
     SessionOptions,
     _decode_route,
@@ -45,7 +48,7 @@ from blockether.vis._backend._transport import (
 from blockether.vis._binding import Binding
 from blockether.vis._contracts import definition
 from blockether.vis._ops import table
-from blockether.vis._wire import JSONObject, apply, to_wire
+from blockether.vis._wire import FrozenObject, JSONObject, OpenObject, apply, to_wire
 
 if TYPE_CHECKING:
     from blockether.vis import Space
@@ -63,8 +66,10 @@ if TYPE_CHECKING:
         UploadRow,
         VoiceRow,
     )
+    from blockether.vis._entities.council import CouncilData
     from blockether.vis._entities.view import _Data, _EventRelay
     from blockether.vis._types_generated import SdkOperation
+    from blockether.vis.speech import _AudioRow, _TranscriptRow
     from pydantic import BaseModel
 
 
@@ -76,7 +81,7 @@ _REFUSALS = (errors.ProtocolError, errors.GatewayError, errors.PermissionDenied)
 _TURN_WAIT_MAX_MS = definition("gateway", "owner_turn_wait_ms")["maximum"]
 
 
-def _is_owner_turn_wait(method: str, route: str, query: Mapping[str, object]) -> bool:
+def _is_owner_turn_wait(method: str, route: str, query: QueryParams) -> bool:
     return (
         method == "GET"
         and route == "/v1/sessions/:sid/turns/:tid"
@@ -84,19 +89,31 @@ def _is_owner_turn_wait(method: str, route: str, query: Mapping[str, object]) ->
     )
 
 
+def _query_values(fields: OpenObject) -> dict[str, QueryValue]:
+    """The arguments of an operation as query values. A flag is `true` or `false`."""
+    return {
+        key: str(item).lower()
+        if type(item) is bool
+        else item
+        if item is None or isinstance(item, (str, int, float))
+        else str(item)
+        for key, item in fields.items()
+    }
+
+
 class RouteRequest(NamedTuple):
     """One request to a route of the gateway."""
 
     method: str
     path: str
-    path_params: Mapping[str, str]
-    query: Mapping[str, object]
+    path_params: PathParams
+    query: QueryParams
     body: object
 
     @property
-    def fields(self) -> Mapping[str, object]:
+    def fields(self) -> OpenObject:
         """The body of a request that sends an object."""
-        return cast("Mapping[str, object]", self.body)
+        return cast("OpenObject", self.body)
 
     @property
     def audio(self) -> str | Path | bytes:
@@ -214,9 +231,9 @@ class RouteDispatch:
                     return _binding.session_id(binding)
             raise errors.VisError(f"{op_id}: no value for {source}")
 
-        def fields(sources: list[str]) -> dict[str, object]:
+        def fields(sources: list[str]) -> OpenObject:
             # Explicit fields win over expanded keyword arguments.
-            result: dict[str, object] = {}
+            result: OpenObject = {}
             for source in sources:
                 if source in expand and (items := value(source)) is not None:
                     if not isinstance(items, Mapping):
@@ -290,7 +307,7 @@ class RouteDispatch:
                 method,
                 "/v1/sessions/actions/search",
                 {},
-                {**fields(op["query"]), "q": args["search"]},
+                {**_query_values(fields(op["query"])), "q": args["search"]},
                 None,
             )
         if op_id == "Session.transcript" and args.get("format", "json") != "json":
@@ -321,7 +338,7 @@ class RouteDispatch:
             for key, source in op["path"].items()
             if not (global_view and key == "sid")
         }
-        named: dict[str, object] = {}
+        named: OpenObject = {}
         body: object = None
         if "body_value" in op:
             body = value(op["body_value"])
@@ -380,15 +397,11 @@ class RouteDispatch:
             and isinstance(body, dict)
         ):
             body["validators"] = args["validators"]
-        query = fields(op["query"])
+        query = _query_values(fields(op["query"]))
         if (include := _SESSION_READ_INCLUDES.get(op_id)) and not global_view:
             query = {"include": include, **query}
-        if op_id == "View.list" and query.get("archived") is False:
+        if op_id == "View.list" and query.get("archived") == "false":
             query.pop("archived")
-        query = {
-            key: str(item).lower() if type(item) is bool else item
-            for key, item in query.items()
-        }
         if op_id == "Shell.attach":
             query.pop("is_jailed", None)
         if op_id == "speech.model" and args["prepare"]:
@@ -718,7 +731,7 @@ def _whole_result(
     return result
 
 
-def _signal(event: object) -> Mapping[str, object] | None:
+def _signal(event: object) -> FrozenObject | None:
     if not isinstance(event, Mapping):
         raise errors.ProtocolError("invalid signal")
     event = (
@@ -913,7 +926,7 @@ def _raw_options(route: RouteRequest, timeout: float) -> CallOptions:
 
 def _speech_plan(
     op: str, route: RouteRequest, args: Args
-) -> Generator[RouteRequest, Response | JobEvent, dict[str, object]]:
+) -> Generator[RouteRequest, Response | JobEvent, _AudioRow | _TranscriptRow]:
     from blockether.vis._backend._transport import _media_type
 
     speak = op == "speech.speak"
@@ -925,7 +938,7 @@ def _speech_plan(
         if seed is not None and not (type(seed) is int and 0 <= seed <= 2147483647):
             raise ValueError("seed must be an integer from 0 to 2147483647")
 
-    def audio(response: Response, engine: str | None) -> dict[str, object]:
+    def audio(response: Response, engine: str | None) -> _AudioRow:
         return {
             "content": response.content,
             "media_type": _media_type(response.headers),
@@ -1277,7 +1290,7 @@ class RouteBackend:
         self, route: RouteRequest, raw: object, args: Args, binding: Binding
     ) -> _Data:
         view = _view_data(route, raw)
-        options: Mapping[str, object] = args.get("options") or args.get("app") or {}
+        options: FrozenObject = args.get("options") or args.get("app") or {}
         if isinstance(flush_ms := options.get("flush_ms"), int):
             view["_flush_ms"] = flush_ms
         return view
@@ -1321,10 +1334,10 @@ class RouteBackend:
         """Deliver pending asynchronous callbacks."""
 
     @staticmethod
-    def _council_binding_error(op: str, error: errors.VisError) -> dict[str, object]:
+    def _council_binding_error(op: str, error: errors.VisError) -> CouncilData:
         if op != "Council":
             raise error
-        status, code = getattr(error, "status", None), getattr(error, "code", None)
+        status, code = getattr(error, "status", 0), getattr(error, "code", None)
         if code in {"disabled", "space-not-found"}:
             return {"_binding_error": (status, code)}
         raise error
@@ -1889,8 +1902,8 @@ class RouteBackend:
     def _poll_routes(
         self,
         path: str,
-        path_params: Mapping[str, str],
-        query: Mapping[str, object],
+        path_params: PathParams,
+        query: QueryParams,
         timeout: float | None,
     ) -> Generator[RouteRequest | tuple[list[object], float], object, None]:
         from blockether.vis._backend._transport import _field
@@ -1935,8 +1948,8 @@ class RouteBackend:
     def _poll_stream(
         self,
         path: str,
-        path_params: Mapping[str, str],
-        query: Mapping[str, object],
+        path_params: PathParams,
+        query: QueryParams,
         timeout: float | None,
     ) -> Iterator[object]:
         with closing(self._poll_routes(path, path_params, query, timeout)) as plan:
@@ -1951,8 +1964,8 @@ class RouteBackend:
     async def _apoll_stream(
         self,
         path: str,
-        path_params: Mapping[str, str],
-        query: Mapping[str, object],
+        path_params: PathParams,
+        query: QueryParams,
         timeout: float | None,
     ) -> AsyncGenerator[object, None]:
         with closing(self._poll_routes(path, path_params, query, timeout)) as plan:
@@ -2167,8 +2180,8 @@ class RouteBackend:
         self,
         method: str,
         path: str,
-        path_params: Mapping[str, str],
-        query: Mapping[str, object],
+        path_params: PathParams,
+        query: QueryParams,
         body: object,
         timeout: float | None,
     ) -> object:
@@ -2192,8 +2205,8 @@ class RouteBackend:
         self,
         method: str,
         path: str,
-        path_params: Mapping[str, str],
-        query: Mapping[str, object],
+        path_params: PathParams,
+        query: QueryParams,
         body: object,
         timeout: float | None,
     ) -> object:
@@ -2217,8 +2230,8 @@ class RouteBackend:
         self,
         method: str,
         path: str,
-        path_params: Mapping[str, str],
-        query: Mapping[str, object],
+        path_params: PathParams,
+        query: QueryParams,
         body: object,
         timeout: float | None,
     ) -> Iterator[object]:
@@ -2228,8 +2241,8 @@ class RouteBackend:
         self,
         method: str,
         path: str,
-        path_params: Mapping[str, str],
-        query: Mapping[str, object],
+        path_params: PathParams,
+        query: QueryParams,
         body: object,
         timeout: float | None,
     ) -> AsyncIterator[object]:
@@ -2240,8 +2253,8 @@ class RouteBackend:
         method: str,
         route: str,
         *,
-        path: Mapping[str, object],
-        query: Mapping[str, object] | None,
+        path: PathParams,
+        query: QueryParams | None,
         body: object = None,
         content: bytes | None = None,
         timeout: float | None = None,
@@ -2253,8 +2266,8 @@ class RouteBackend:
         method: str,
         route: str,
         *,
-        path: Mapping[str, object],
-        query: Mapping[str, object] | None,
+        path: PathParams,
+        query: QueryParams | None,
         body: object = None,
         content: bytes | None = None,
         timeout: float | None = None,

@@ -3,9 +3,7 @@
 
 from blockether.vis import aio as _aio
 from blockether.vis.hitl import Answer
-from blockether.vis.hitl import Mapping
+from blockether.vis.hitl import NodeInput
 
-async def ask(
-    title: str, *nodes: Mapping[str, object], **options: object
-) -> Answer: ...
+async def ask(title: str, *nodes: NodeInput, **options: object) -> Answer: ...
 async def pending(session: _aio.Session | None = ...) -> list[_aio.InputRequest]: ...

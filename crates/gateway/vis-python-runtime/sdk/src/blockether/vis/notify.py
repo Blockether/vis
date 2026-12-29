@@ -6,6 +6,7 @@ import math
 from typing import TYPE_CHECKING, cast
 
 from blockether.vis._ops import operation
+from blockether.vis._wire import OpenObject
 
 if TYPE_CHECKING:
     from blockether.vis._backend import Args
@@ -16,7 +17,7 @@ __all__ = ["info", "success", "warn", "error"]
 def _duration(args: Args) -> None:
     """Turn `duration` in seconds into the `duration_ms` that the gateway takes."""
     # The gateway has no `duration`, so the key does not stay in the arguments.
-    seconds = cast("dict[str, object]", args).pop("duration", None)
+    seconds = cast("OpenObject", args).pop("duration", None)
     args["duration_ms"] = None
     if seconds is None:
         return

@@ -4,11 +4,12 @@
 from blockether.vis import aio as _aio
 from blockether.vis._entities.attachment import AttachmentFigure
 from blockether.vis._entities.attachment import AttachmentImage
+from blockether.vis._entities.attachment import AttachmentRow
+from blockether.vis._entities.attachment import Entity
 from blockether.vis._entities.attachment import PathLike
-from blockether.vis._ops import Entity
 import builtins
 
-class Attachment(Entity[dict[str, object]]):
+class Attachment(Entity[AttachmentRow]):
     @property
     def audience(self) -> str | None: ...
     @property
