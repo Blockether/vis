@@ -1492,7 +1492,7 @@ fn attach_input(user: &mut Message, row: &RequestFile) {
                 user.parts.push(crate::store::ImageReplay::upload_label(
                     name,
                     bytes.len(),
-                    Some(scaled.note()),
+                    Some(&scaled.note()),
                 ));
                 let data = vis_codec::base64::base64_encode(&scaled.bytes);
                 format!("data:{};base64,{data}", scaled.media_type)

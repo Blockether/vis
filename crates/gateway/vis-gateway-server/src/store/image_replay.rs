@@ -1,7 +1,10 @@
 //! Select stored pictures for this request and report omissions in memory.
 use super::pictures::{Loader, Picture, Pictures, Raw};
 use super::*;
-use std::collections::BTreeSet;
+use std::{
+    collections::BTreeSet,
+    fmt::{self, Write as _},
+};
 use vis_contract::context::{OmittedImage, OmittedImages};
 use vis_engine::{
     driver::Run,
@@ -13,6 +16,9 @@ use vis_llm_providers::canonical::{Content, Message, MessageKind, Part, Role};
 const MAX_IMAGES: usize = 96;
 const MAX_BASE64_BYTES: usize = 8 * 1024 * 1024;
 const MAX_IMAGE_BYTES: i64 = 5 * 1024 * 1024;
+
+/// The label of most pictures fits in this many bytes.
+const LABEL_BYTES: usize = 128;
 
 const OVER_BUDGET: &str = "image replay budget";
 
@@ -72,19 +78,13 @@ fn anchor(m: &Message) -> Option<Anchor> {
 
 impl ImageReplay {
     /// Use the same label on first send and replay, even after rescaling.
-    pub(crate) fn upload_label(
-        filename: Option<&str>,
-        size: usize,
-        scaling: Option<String>,
-    ) -> Part {
+    pub(crate) fn upload_label(filename: Option<&str>, size: usize, scaling: Option<&str>) -> Part {
         let name = vis_engine::context::inline(filename.unwrap_or("image"));
-        let prefix = scaling
-            .map(|note| format!("{note}, original "))
-            .unwrap_or_default();
-        Content::Text {
-            text: format!("Image {name}: {prefix}{size} bytes"),
-        }
-        .into()
+        let text = match scaling {
+            Some(note) => format!("Image {name}: {note}, original {size} bytes"),
+            None => format!("Image {name}: {size} bytes"),
+        };
+        Content::Text { text }.into()
     }
 
     /// A removed request or result must take its pictures with it.
@@ -214,7 +214,7 @@ impl ImageReplay {
         let row = OmittedImage {
             id: info.id.clone(),
             filename: info.filename.clone(),
-            scope: scope_label(scope),
+            scope: Label(scope).to_string(),
             reason: reason.into(),
         };
         self.omitted.push((scope, row));
@@ -230,25 +230,25 @@ impl ImageReplay {
     ) {
         if scope.iteration == 0 {
             let name = info.filename.as_deref();
-            let label = Self::upload_label(name, picture.size, picture.scaling.clone());
+            let label = Self::upload_label(name, picture.size, picture.scaling.as_deref());
             self.upload_notes.insert(info.id.clone(), label);
         }
+        let name = vis_engine::context::inline(info.filename.as_deref().unwrap_or("image"));
+        let mut text = String::with_capacity(LABEL_BYTES);
         // Reinspection can evict a different picture. Preserve the earlier
         // description so the model can check it against the original.
-        let source = reopened.map_or_else(String::new, |prior| {
+        if let Some(prior) = reopened {
             self.reopened.insert(scope);
-            format!(
-                "Reopened by show_attachment. Compare the current omission list with the earlier answer to identify any displacement.{prior} "
-            )
-        });
-        let note = picture.scaling.as_ref();
-        let note = note.map_or_else(String::new, |note| format!(", {note}"));
-        let name = vis_engine::context::inline(info.filename.as_deref().unwrap_or("image"));
-        let text = format!(
-            "{source}Image {} ({name}) from {}{note}",
-            info.id,
-            scope_label(scope),
-        );
+            text.push_str("Reopened by show_attachment. Compare the current omission list with the earlier answer to identify any displacement.");
+            text.push_str(&prior);
+            text.push(' ');
+        }
+        // A write to a text does not fail.
+        write!(text, "Image {} ({name}) from {}", info.id, Label(scope)).unwrap_or_default();
+        if let Some(note) = &picture.scaling {
+            text.push_str(", ");
+            text.push_str(note);
+        }
         let url = picture.url.clone();
         let image = Content::Image { url, detail: None };
         let parts = [Content::Text { text }.into(), image.into()];
@@ -565,11 +565,16 @@ fn order(result: &mut [&Candidate]) {
     });
 }
 
-fn scope_label(scope: Scope) -> String {
-    if scope.iteration == 0 {
-        format!("t{}", scope.turn)
-    } else {
-        scope.to_string()
+/// The place of a picture as the model reads it. Step zero is the request of the turn.
+struct Label(Scope);
+
+impl fmt::Display for Label {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.0.iteration == 0 {
+            write!(f, "t{}", self.0.turn)
+        } else {
+            self.0.fmt(f)
+        }
     }
 }
 
@@ -870,6 +875,60 @@ mod tests {
             turn_id: turn,
         }
     }
+
+    #[test]
+    fn a_picture_is_labelled_in_one_text() {
+        let (db, run) = setup();
+        append(&db, &run, vec![image("a.png")]);
+        let rows = db.replay_image_meta(&run.session_id, &run.turn_id);
+        let info = &rows.unwrap()[0].attachment.info;
+        let picture = Picture {
+            url: "data:image/png;base64,AA==".into(),
+            size: 10,
+            scaling: Some("scaled to 1x1".into()),
+        };
+        let mut replay = ImageReplay::default();
+        replay.images.reserve(3);
+        let step = Scope {
+            turn: 1,
+            iteration: 2,
+        };
+        let request = Scope {
+            turn: 3,
+            iteration: 0,
+        };
+        let mut show = |scope, prior: Option<&str>| {
+            let prior = prior.map(str::to_owned);
+            vis_testkit::heap::used(|| replay.show(info, scope, &picture, prior)).1
+        };
+        // The name, the label, the id and the URL.
+        assert_eq!(show(step, None).requests, 4);
+        show(step, Some(" A cat."));
+        show(request, None);
+        let id = &info.id;
+        let texts: Vec<_> = replay
+            .parts()
+            .filter_map(|part| match &part.content {
+                Content::Text { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            texts,
+            [
+                format!("Image {id} (a.png) from t1/i2, scaled to 1x1"),
+                format!(
+                    "Reopened by show_attachment. Compare the current omission list with the earlier answer to identify any displacement. A cat. Image {id} (a.png) from t1/i2, scaled to 1x1"
+                ),
+                format!("Image {id} (a.png) from t3, scaled to 1x1"),
+            ]
+        );
+        let note = &replay.upload_notes[id].content;
+        assert!(
+            matches!(note, Content::Text { text } if text == "Image a.png: scaled to 1x1, original 10 bytes")
+        );
+    }
+
     fn append(db: &dyn db::Store, run: &Run, images: Vec<db::NewAttachment>) {
         db.iteration_append(&db::NewIteration {
             turn_id: run.turn_id.clone(),
