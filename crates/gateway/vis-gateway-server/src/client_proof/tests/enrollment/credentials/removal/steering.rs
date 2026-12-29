@@ -134,6 +134,7 @@ fn isolated(
     member::bind(&root, &row).unwrap();
     let mut desk = open().unwrap();
     share(&mut desk, leader, visitor, Origin::Direct, &Right::SHARED);
+    attachment(&mut desk, leader, visitor, &dir.join("bob-chat"), leader);
     desk.check(visitor, &id, &Origin::Direct, Right::Read)
         .unwrap();
     assert!(open().is_err());
@@ -175,6 +176,71 @@ fn isolated(
     assert!(desk.retire_stale(|_| Validity::Removed).is_err());
 }
 
+fn attachment(
+    desk: &mut Desk<'_, Host>,
+    owner: &Client<'_, Host>,
+    user: &Client<'_, Host>,
+    home: &std::path::Path,
+    member: &Client<'_, Host>,
+) {
+    let (mut chat, local) = crate::store::project_admin::note_share::tests::direct_chat(home);
+    let admission = member
+        .authority
+        .registry(|registry| Ok(registry.admission))
+        .unwrap();
+    let room = chat.share_fixture(&local, member.target.human, admission);
+    let origin = Origin::Space(room.clone());
+    assert!(desk.attach(owner, &mut chat, &room).is_err());
+    share(desk, owner, user, origin.clone(), &[Right::Send]);
+    assert!(desk.attach(user, &mut chat, &room).is_err());
+    assert!(desk.offer(&mut chat, user, &room, None).is_err());
+    let attached = desk.attach(owner, &mut chat, &room).unwrap();
+    let origins = desk.origins(owner, &mut chat).unwrap();
+    assert_eq!(origins.as_slice(), std::slice::from_ref(&room));
+    assert!(desk.attachments(user).is_err());
+    assert_eq!(attached.origin(desk, owner, &mut chat).unwrap(), &room);
+    assert!(attached.origin(desk, user, &mut chat).is_err());
+    let offer = attached.offer(desk, &mut chat, user, None).unwrap();
+    let target = offer.target().clone();
+    assert_eq!(target.space, room);
+    let next = attached.offer(desk, &mut chat, user, None).unwrap();
+    let view = next.view().unwrap();
+    let ask = vis_contract::space_agent::SpaceAgentAsk {
+        scope: view.scope,
+        space: view.space,
+        agent: view.agent,
+        question: "queued".into(),
+        message: None,
+    };
+    let body = vis_codec::json::to_vec(&ask).unwrap();
+    let (queued, accepted) = next.receive(desk, &chat, user, &body).unwrap();
+    assert!(accepted.accepted);
+    assert_eq!(accepted.space, room.as_str());
+    assert_eq!(
+        desk.accept(user, queued.request()).unwrap(),
+        Admission::Retry(Phase::Pending)
+    );
+    assert!(desk.detach(user, &attached).is_err());
+    desk.detach(owner, &attached).unwrap();
+    assert!(desk.start(user, queued.request()).is_err());
+    assert!(attached.origin(desk, owner, &mut chat).is_err());
+    assert!(desk.attach(owner, &mut chat, &room).is_err());
+    share(desk, owner, user, origin.clone(), &[Right::Send]);
+    assert!(desk.detach(owner, &attached).is_err());
+    assert!(attached.offer(desk, &mut chat, user, None).is_err());
+    assert!(offer.ask(desk, &chat, user, &target, "stale").is_err());
+    let fresh = desk.attach(owner, &mut chat, &room).unwrap();
+    fresh.offer(desk, &mut chat, user, None).unwrap();
+    share(desk, owner, user, origin, &[Right::Send]);
+    chat.unshare_fixture(&local, member.target.human, admission);
+    assert!(fresh.origin(desk, owner, &mut chat).is_err());
+    assert!(desk.origins(owner, &mut chat).unwrap().is_empty());
+    let saved = desk.attachments(owner).unwrap().pop().unwrap();
+    assert!(desk.detach(owner, &attached).is_err());
+    desk.detach(owner, &saved).unwrap();
+    assert!(desk.attachments(owner).unwrap().is_empty());
+}
+
 mod executor;
 mod reading;
 pub(super) async fn exercise<'a>(
@@ -206,6 +272,7 @@ pub(super) async fn exercise<'a>(
         Some(&std::fs::File::open(&folder).unwrap())
     ));
     let mut desk = reopen();
+    attachment(&mut desk, &owner, &user, &dir.join("alice-chat"), &user);
     assert!(Desk::open(sessions, &user, id, None, policy, storage(), first).is_err());
     assert!(Desk::open(sessions, &owner, other, None, policy, storage(), first).is_err());
     assert_ne!(

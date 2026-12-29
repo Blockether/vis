@@ -5,7 +5,10 @@ use crate::store::project_admin::note_share::desk::{Desk as Chat, chat_steering:
 pub(crate) mod channel;
 type Stamp = [u8; 32];
 
-pub(super) fn agent(space: &SharedSpaceId, scope: Stamp) -> Stamp {
+pub(in crate::client_proof::session::steering) fn agent(
+    space: &SharedSpaceId,
+    scope: Stamp,
+) -> Stamp {
     Sha256::new()
         .chain_update(b"vis:chat-agent\0")
         .chain_update(space.as_str().as_bytes())
@@ -78,6 +81,7 @@ impl<R: Admissions> Desk<'_, R> {
         let origin = Origin::Space(space.clone());
         let revision = self.live(sender, |live, state, person| {
             let _guard = live.pin_chat(selection.access(), Some(sender.credential))?;
+            super::super::attachment::current(state, selection.access())?;
             if !selection.access().people().contains(&live.owner.human)
                 || person == live.owner.human
             {

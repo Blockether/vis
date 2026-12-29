@@ -94,9 +94,20 @@ const MAX_SNAPSHOT: usize = 8 * 1024 * 1024;
 const INITIAL: &[u8] = br#"{"revision":0,"grants":[],"receipts":[]}"#;
 const ROOT: [u8; 32] = [0; 32];
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SpaceBinding {
+    pub generation: u64,
+    pub audience: [u8; 32],
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct State {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub attachments: BTreeMap<String, SpaceBinding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    finished: Option<[u8; 32]>,
     pub revision: u64,
     pub grants: Vec<Grant>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -203,12 +214,26 @@ impl State {
     }
 
     pub fn withdraw_revoked(&mut self, removed: &std::collections::BTreeSet<([u8; 32], u64)>) {
-        for r in self.receipts.values_mut() {
-            if r.phase == Phase::Pending && removed.contains(&(r.person, r.revision)) {
-                r.phase = Phase::Withdrawn;
+        for (id, r) in &mut self.receipts {
+            if removed.contains(&(r.person, r.revision)) {
+                if r.phase == Phase::Pending {
+                    r.phase = Phase::Withdrawn;
+                } else if r.phase == Phase::Started && self.finished == Some(*id) {
+                    r.phase = Phase::PublicationDenied;
+                    self.finished = None;
+                }
             }
         }
         self.prune_queue();
+    }
+
+    /// The worker has exited. Revocation can now discard the unpublished result.
+    pub fn finished(&mut self, id: [u8; 32]) -> Option<()> {
+        if self.receipts.get(&id)?.phase != Phase::Started || self.finished.is_some() {
+            return None;
+        }
+        self.finished = Some(id);
+        Some(())
     }
 
     /// Record a confirmed outcome. This does not cancel a running worker.
@@ -222,6 +247,7 @@ impl State {
         {
             return None;
         }
+        self.finished = None;
         r.phase = phase;
         Some(())
     }
@@ -278,6 +304,10 @@ impl State {
                 self.rotate_window()?;
             }
             self.revision = self.revision.checked_add(1)?;
+            if let Some(id) = self.finished {
+                self.settle(id, Phase::PublicationDenied)?;
+            }
+            self.attachments.clear();
             self.grants.clear();
             self.invitations.clear();
             for receipt in self.receipts.values_mut() {
@@ -332,6 +362,7 @@ impl State {
         self.prune_queue();
         // Monotonic invitation deadlines are local to one executor.
         self.invitations.clear();
+        self.finished = None;
         self.executor = Some(generation);
         Some(())
     }

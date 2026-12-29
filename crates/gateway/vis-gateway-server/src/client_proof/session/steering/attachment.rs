@@ -1,0 +1,201 @@
+//! A Space binding is distinct from both a private shortcut and a Send grant.
+use super::executor::actions::{Offer, agent};
+use super::{Admissions, Client, Desk, Invalid, Origin, Right, Sha256, SharedSpaceId, State};
+use crate::store::project_admin::note_share::desk::{Desk as Chat, chat_steering::Access};
+use vis_store_sqlite::steering::SpaceBinding;
+
+pub(crate) struct Attachment {
+    scope: [u8; 32],
+    binding: SpaceBinding,
+    space: SharedSpaceId,
+}
+
+fn audience(access: &Access) -> [u8; 32] {
+    let mut hash = Sha256::new().chain_update(b"vis:attached-audience\0");
+    for stamp in access.audience() {
+        hash.update(stamp);
+    }
+    hash.finalize()
+}
+
+pub(super) fn current(state: &State, access: &Access) -> Result<SpaceBinding, Invalid> {
+    state
+        .attachments
+        .get(access.space().as_str())
+        .copied()
+        .filter(|binding| binding.audience == audience(access))
+        .ok_or(Invalid)
+}
+
+fn has_sender<R: Admissions>(
+    live: &super::Live<'_, '_, R>,
+    state: &State,
+    access: &Access,
+) -> bool {
+    let origin = Origin::Space(access.space().clone());
+    access.people().iter().any(|&person| {
+        person != live.owner.human
+            && live
+                .require(state, person, &live.id, &origin, Right::Send)
+                .is_ok()
+    })
+}
+
+impl<R: Admissions> Desk<'_, R> {
+    pub(crate) fn attach(
+        &mut self,
+        owner: &Client<'_, R>,
+        chat: &mut Chat,
+        space: &SharedSpaceId,
+    ) -> Result<Attachment, Invalid> {
+        if owner.target.human != self.access.owner.human {
+            return Err(Invalid);
+        }
+        let (access, _) = chat.select_for_session(owner, space, None)?.into_parts();
+        let binding = self.live(owner, |live, state, actor| {
+            let _guard = live.pin_chat(&access, Some(owner.credential))?;
+            if actor != live.owner.human || !has_sender(live, state, &access) {
+                return Err(Invalid);
+            }
+            if state.attachments.contains_key(space.as_str()) {
+                return current(state, &access);
+            }
+            if state.attachments.len() >= super::GRANT_LIMIT {
+                return Err(Invalid);
+            }
+            state.revision = state.revision.checked_add(1).ok_or(Invalid)?;
+            let binding = SpaceBinding {
+                generation: state.revision,
+                audience: audience(&access),
+            };
+            state.attachments.insert(space.as_str().to_owned(), binding);
+            Ok(binding)
+        })?;
+        Ok(Attachment {
+            scope: self.ledger.scope(),
+            binding,
+            space: space.clone(),
+        })
+    }
+
+    /// Private removal handles survive a closed room. Never use as authorization.
+    pub(crate) fn attachments(
+        &mut self,
+        owner: &Client<'_, R>,
+    ) -> Result<Vec<Attachment>, Invalid> {
+        let scope = self.ledger.scope();
+        self.live(owner, |live, state, actor| {
+            if actor != live.owner.human {
+                return Err(Invalid);
+            }
+            state
+                .attachments
+                .iter()
+                .map(|(id, &binding)| {
+                    Ok(Attachment {
+                        scope,
+                        binding,
+                        space: SharedSpaceId::parse(id).ok_or(Invalid)?,
+                    })
+                })
+                .collect()
+        })
+    }
+
+    pub(crate) fn origins(
+        &mut self,
+        owner: &Client<'_, R>,
+        chat: &mut Chat,
+    ) -> Result<Vec<SharedSpaceId>, Invalid> {
+        Ok(self
+            .attachments(owner)?
+            .iter()
+            .filter_map(|a| a.origin(self, owner, chat).ok().cloned())
+            .collect())
+    }
+
+    /// Use the original generation, not the current Send revisions. Allow removal
+    /// even if the room closed or a sender renewed their grant in the meantime.
+    pub(crate) fn detach(
+        &mut self,
+        owner: &Client<'_, R>,
+        binding: &Attachment,
+    ) -> Result<(), Invalid> {
+        if binding.scope != self.ledger.scope() {
+            return Err(Invalid);
+        }
+        let space = binding.space.as_str();
+        self.live(owner, |live, state, actor| {
+            if actor != live.owner.human || state.attachments.get(space) != Some(&binding.binding) {
+                return Err(Invalid);
+            }
+            state.attachments.remove(space);
+            state.revision = state.revision.checked_add(1).ok_or(Invalid)?;
+            state
+                .invitations
+                .retain(|i| i.proposed.space.as_deref() != Some(space));
+            let mut removed = std::collections::BTreeSet::new();
+            state.grants.retain(|g| {
+                if g.space.as_deref() != Some(space) {
+                    return true;
+                }
+                removed.insert((g.person, g.revision));
+                false
+            });
+            state.withdraw_revoked(&removed);
+            Ok(())
+        })
+    }
+}
+
+impl Attachment {
+    pub(crate) fn agent(&self) -> [u8; 32] {
+        agent(&self.space, self.scope)
+    }
+
+    pub(crate) fn origin<R: Admissions>(
+        &self,
+        desk: &mut Desk<'_, R>,
+        owner: &Client<'_, R>,
+        chat: &mut Chat,
+    ) -> Result<&SharedSpaceId, Invalid> {
+        if self.scope != desk.ledger.scope() || owner.target.human != desk.access.owner.human {
+            return Err(Invalid);
+        }
+        let (access, _) = chat
+            .select_for_session(owner, &self.space, None)?
+            .into_parts();
+        desk.live(owner, |live, state, actor| {
+            if actor != live.owner.human || current(state, &access)? != self.binding {
+                return Err(Invalid);
+            }
+            let _guard = live.pin_chat(&access, Some(owner.credential))?;
+            if !has_sender(live, state, &access) {
+                return Err(Invalid);
+            }
+            Ok(&self.space)
+        })
+    }
+
+    pub(crate) fn offer<R: Admissions>(
+        &self,
+        desk: &mut Desk<'_, R>,
+        chat: &mut Chat,
+        sender: &Client<'_, R>,
+        message: Option<i64>,
+    ) -> Result<Offer, Invalid> {
+        if self.scope != desk.ledger.scope() {
+            return Err(Invalid);
+        }
+        let offer = desk.offer(chat, sender, &self.space, message)?;
+        if offer.target().agent != self.agent() {
+            return Err(Invalid);
+        }
+        desk.live(sender, |_, state, _| {
+            if state.attachments.get(self.space.as_str()) != Some(&self.binding) {
+                return Err(Invalid);
+            }
+            Ok(offer)
+        })
+    }
+}

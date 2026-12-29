@@ -1,5 +1,6 @@
 //! One private, host-owned admission ledger per session. Never replay a send on open.
 //! Disconnected execution and authorized session projections.
+pub(crate) mod attachment;
 pub(crate) mod delivery;
 pub(crate) mod executor;
 pub(crate) mod invitations;
@@ -395,6 +396,9 @@ impl<'a, R: Admissions> Desk<'a, R> {
             |desk, state, person, _| {
                 let (revision, _) =
                     desk.require(state, person, request.session, request.origin, Right::Send)?;
+                if let Some(chat) = request.mention.and_then(|m| m.chat.as_deref()) {
+                    attachment::current(state, chat)?;
+                }
                 if request.operation == [0; 32] || request.text.trim().is_empty() {
                     return Err(Invalid);
                 }
@@ -643,6 +647,9 @@ impl<R: Admissions> Live<'_, '_, R> {
     ) -> Result<(&'s mut Receipt, Current), Invalid> {
         let (revision, current) =
             self.require(state, person, request.session, request.origin, Right::Send)?;
+        if let Some(chat) = request.mention.and_then(|m| m.chat.as_deref()) {
+            attachment::current(state, chat)?;
+        }
         let saved = state.receipts.get_mut(&request.operation).ok_or(Invalid)?;
         if saved.person != *person.as_bytes()
             || saved.revision != revision

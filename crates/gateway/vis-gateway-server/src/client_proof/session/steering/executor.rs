@@ -194,6 +194,12 @@ impl<R: Admissions> Desk<'_, R> {
         let result = tokio::time::timeout_at(deadline, flight.desk.infer(client, permit, deadline))
             .await
             .unwrap_or(Err(Invalid));
+        if matches!(result, Ok(Some(_))) {
+            flight.desk.live(client, |live, state, person| {
+                live.receipt(state, person, permit.request, Phase::Started)?;
+                state.finished(permit.request.operation).ok_or(Invalid)
+            })?;
+        }
         let run = flight.run.take().ok_or(Invalid)?;
         match result {
             Ok(Some((output, vault))) => Ok(Some(Completed {

@@ -275,8 +275,9 @@ impl<R: Admissions> Desk<'_, R> {
             .position(|id| *id == self.access.owner.human)
             .ok_or(Invalid)?;
         let origin = Origin::Space(access.space().clone());
-        let epoch = self.live(client, |live, _, person| {
+        let epoch = self.live(client, |live, state, person| {
             let _guard = live.pin_chat(&access, Some(client.credential))?;
+            super::attachment::current(state, &access)?;
             Ok(live.current(person, &origin)?.epoch)
         })?;
         let window = Window {

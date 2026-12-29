@@ -62,6 +62,48 @@ fn pending() -> Receipt {
 }
 
 #[test]
+fn changing_project_discards_finished_output_but_keeps_the_running_fence() {
+    let id = [1; 32];
+    let mut state = State::default();
+    state.enter_project(NonZeroU64::MIN, [2; 32], 0).unwrap();
+    state.receipts.insert(
+        id,
+        Receipt {
+            phase: Phase::Started,
+            ..pending()
+        },
+    );
+    let mut ready = state.clone();
+    ready.finished(id).unwrap();
+    for snapshot in [&mut state, &mut ready] {
+        snapshot.enter_project(NonZeroU64::MIN, [2; 32], 2).unwrap();
+    }
+    assert_eq!(state.receipts[&id].phase, Phase::Started);
+    assert_eq!(ready.receipts[&id].phase, Phase::PublicationDenied);
+}
+
+#[test]
+fn revoking_send_retires_only_a_finished_worker() {
+    let id = [1; 32];
+    let mut state = State::default();
+    state.receipts.insert(
+        id,
+        Receipt {
+            phase: Phase::Started,
+            ..pending()
+        },
+    );
+    let mut ready = state.clone();
+    ready.finished(id).unwrap();
+    let revoked = [([2; 32], 1)].into_iter().collect();
+    state.withdraw_revoked(&revoked);
+    ready.withdraw_revoked(&revoked);
+    assert_eq!(state.receipts[&id].phase, Phase::Started);
+    assert_eq!(ready.receipts[&id].phase, Phase::PublicationDenied);
+    assert!(ready.settle(id, Phase::Released).is_none());
+}
+
+#[test]
 fn rolling_windows_survive_restart_and_never_reopen_retired_ids() {
     let (dir, slot, mut ledger) = fixture();
     let (first, withdrawn, waiting, running, last, unused) = ledger
@@ -442,6 +484,14 @@ fn round_trip_and_read_without_advancing() {
     assert_eq!(read(&mut ledger).unwrap(), State::default());
     assert_eq!(slot.advances(), 0);
     let expected = State {
+        attachments: BTreeMap::from([(
+            "space:0123456789abcdef0123456789abcdef".into(),
+            SpaceBinding {
+                generation: 1,
+                audience: [7; 32],
+            },
+        )]),
+        finished: None,
         queue: VecDeque::from([Lane {
             person: [2; 32],
             pending: VecDeque::from([[9; 32]]),
