@@ -263,6 +263,8 @@
   display: flex;
   flex: 1;
   min-height: 0;
+  /* The line below the search. The search is a field with a frame of its own and has none. */
+  border-top: 1px solid var(--color-dialog-edge);
 }
 
 @utility picker-column {

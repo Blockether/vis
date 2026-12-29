@@ -167,6 +167,8 @@
 @utility type-document-copy { @apply text-body; }
 @utility type-document-detail { @apply text-ui; }
 @utility type-field { @apply text-ui; }
+/* A chip in a line of text is 16px high, so its words are one step below a caption at every width. */
+@utility type-inline-chip { font-size: calc(var(--text-meta) * 0.9); line-height: var(--text-meta--line-height); }
 @utility type-icon-button { @apply text-ui lg:text-meta; }
 @utility type-media-badge { @apply text-chip; }
 @utility type-media-caption { @apply text-meta; }
