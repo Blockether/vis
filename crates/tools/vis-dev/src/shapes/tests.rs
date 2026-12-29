@@ -287,13 +287,102 @@ fn a_union_of_json_types_has_a_branch_for_each() {
     );
 }
 
+/// The generated file `name` of the contract as it is.
+fn generated(name: &str) -> String {
+    let mut files = edited("task", |_| {}).unwrap().into_iter();
+    files.find(|(file, _)| file == name).unwrap().1
+}
+
 #[test]
-fn a_node_of_a_view_stays_as_it_came() {
+fn a_node_of_a_view_has_its_type() {
     let node = json!({"$ref": "view.json#/$defs/component"});
     let source = probe(json!({"type": "array", "items": node})).unwrap();
     assert!(
-        source.contains("    pub value: Option<Vec<crate::open::Any>>,"),
+        source.contains("Option<Vec<crate::view::Component>>,"),
         "{source}"
+    );
+}
+
+/// One struct for the fields of all nodes would be almost empty.
+#[test]
+fn rust_reads_the_word_of_a_node_before_its_fields() {
+    let view = generated("view_gen.rs");
+    for part in [
+        "#[serde(tag = \"type\")]\npub enum Component {",
+        "    Table(Box<ComponentTable>),\n",
+        "impl crate::open::Tagged for Component {\n    type Word = ComponentWord;",
+        "ComponentWord::Table => crate::open::boxed(fields).map(Self::Table),",
+    ] {
+        assert!(view.contains(part), "{part}");
+    }
+    assert!(!view.contains("struct ComponentFields"));
+}
+
+/// The table `x-vis-patch-targets` says which fields of a node an operation changes.
+#[test]
+fn a_node_takes_the_fields_that_the_contract_names() {
+    let mut files = edited("view", |view| {
+        view["$defs"]["live_op"]["x-vis-patch-targets"]["set"]["code"] = json!(["label"]);
+    });
+    let files = files.as_mut().unwrap();
+    let view = &files
+        .iter()
+        .find(|(name, _)| name == "view_gen.rs")
+        .unwrap()
+        .1;
+    let code = "impl ComponentCode {\n    fn set(&mut self, op: &LiveOpSet) {\n        \
+                crate::open::put_some(&mut self.label, op.label.as_ref());\n    }\n}";
+    assert!(view.contains(code));
+    assert!(!generated("view_gen.rs").contains(code));
+}
+
+/// A client shows `1` and `1.0` in different ways, so a view keeps what its owner sent.
+#[test]
+fn a_view_keeps_the_kind_of_a_number() {
+    let view = generated("view_gen.rs");
+    assert!(view.contains("pub values: Vec<crate::open::Number>,"));
+    let source = probe(json!({"type": "number"})).unwrap();
+    assert!(source.contains("pub value: Option<f64>,"), "{source}");
+}
+
+/// A field that only one of two objects has tells them apart.
+#[test]
+fn two_objects_of_a_union_need_a_mark() {
+    let object = |name: &str, field: &str, required: Value| {
+        json!({"title": name, "type": "object", "additionalProperties": false,
+            "properties": {field: {"type": "string"}, "id": {"type": "string"}},
+            "required": required})
+    };
+    let read = |second: Value| {
+        let mut documents = contract();
+        let task = documents.file("task");
+        task["$defs"]["probe_one"] = object("One", "a", json!(["id"]));
+        task["$defs"]["probe_two"] = object("Two", "b", second);
+        let row = json!({"anyOf": [{"$ref": "#/$defs/probe_one"}, {"$ref": "#/$defs/probe_two"}]});
+        task["$defs"]["probe"] = json!({"type": "object", "properties": {"value": row}});
+        let shape = Shape {
+            name: "Probe",
+            module: "task",
+            file: "task",
+            pointer: "/$defs/probe",
+            derives: &[],
+            ids: &[],
+        };
+        let files = render(&documents, &[shape])?;
+        let source = files.into_iter().find(|(name, _)| name == "task_gen.rs");
+        Ok::<_, String>(source.unwrap().1)
+    };
+    let source = read(json!(["id", "b"])).unwrap();
+    for part in [
+        "    ProbeOne(Box<ProbeOne>),\n    ProbeTwo(Box<ProbeTwo>),",
+        "Any::Object(_) if value.get(\"b\").is_some() =>",
+    ] {
+        assert!(source.contains(part), "{part}\n{source}");
+    }
+    let error = read(json!(["id"])).unwrap_err();
+    assert!(
+        error.contains("tells the values of this union apart"),
+        "{error}"
     );
 }
 

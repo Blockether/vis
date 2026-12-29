@@ -129,6 +129,18 @@ impl Documents {
             .collect()
     }
 
+    /// For each type of node: the keys that a `set` of a patch changes.
+    pub(super) fn patch_targets(&self) -> BTreeMap<String, Vec<String>> {
+        let at = At::new("view", "/$defs/live_op/x-vis-patch-targets/set");
+        let rows = self.value(&at).ok().and_then(Value::as_object);
+        let keys = |keys: &Value| {
+            let keys = keys.as_array().into_iter().flatten();
+            keys.filter_map(Value::as_str).map(str::to_owned).collect()
+        };
+        let rows = rows.into_iter().flatten();
+        rows.map(|(kind, row)| (kind.clone(), keys(row))).collect()
+    }
+
     /// The places of the definitions in one file.
     pub(super) fn definitions(&self, file: &str) -> Vec<At> {
         let at = At::new(file, "").child("$defs");

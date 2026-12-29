@@ -1,12 +1,66 @@
 //! JSON that the contract leaves open, and the readers of the generated unions.
 
-use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
+use serde::{
+    Deserialize, Deserializer, Serialize, Serializer,
+    de::{DeserializeOwned, Error as _, MapAccess, Visitor, value::MapAccessDeserializer},
+};
 use serde_json::{Map, Value};
+use std::{
+    fmt::{self, Formatter},
+    marker::PhantomData,
+};
+
+use crate::nullable::Nullable;
 
 /// Any JSON. Only a place that the contract leaves open has this type.
 pub type Any = Value;
 /// An object whose keys the contract does not know.
 pub type Object = Map<String, Value>;
+
+/// A number that keeps whether it came as a whole one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Number {
+    Whole(i64),
+    Real(f64),
+}
+
+impl Number {
+    #[expect(
+        clippy::as_conversions,
+        clippy::cast_precision_loss,
+        reason = "JavaScript reads the same nearest number"
+    )]
+    #[must_use]
+    pub const fn as_f64(self) -> f64 {
+        match self {
+            Self::Whole(value) => value as f64,
+            Self::Real(value) => value,
+        }
+    }
+
+    #[must_use]
+    pub const fn is_whole(self) -> bool {
+        matches!(self, Self::Whole(_))
+    }
+}
+
+impl Serialize for Number {
+    fn serialize<S: Serializer>(&self, out: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Whole(value) => out.serialize_i64(*value),
+            Self::Real(value) => out.serialize_f64(*value),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Number {
+    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        let number = serde_json::Number::deserialize(from)?;
+        let real = || number.as_f64().map(Self::Real);
+        let value = number.as_i64().map(Self::Whole).or_else(real);
+        value.ok_or_else(|| D::Error::custom("number out of range"))
+    }
+}
 
 /// The fields of a typed row, for a place that the contract leaves open.
 pub fn fields_of(row: impl Serialize) -> Object {
@@ -36,6 +90,83 @@ pub(crate) fn needed_field<T: DeserializeOwned>(
     name: &str,
 ) -> Result<T, String> {
     needed(field(value, name)?, name)
+}
+
+/// Objects that the word in the field [`Self::TAG`] tells apart.
+pub(crate) trait Tagged: Sized {
+    type Word: DeserializeOwned;
+    const TAG: &'static str;
+
+    /// The object with this word, from its other fields.
+    fn read<'de, D: Deserializer<'de>>(word: Self::Word, fields: D) -> Result<Self, D::Error>;
+}
+
+/// Read such an object. Vis writes the word first, so the fields behind it need no copy.
+pub(crate) fn tagged<'de, T: Tagged, D: Deserializer<'de>>(from: D) -> Result<T, D::Error> {
+    from.deserialize_map(Reader(PhantomData))
+}
+
+struct Reader<T>(PhantomData<T>);
+
+impl<'de, T: Tagged> Visitor<'de> for Reader<T> {
+    type Value = T;
+
+    fn expecting(&self, out: &mut Formatter<'_>) -> fmt::Result {
+        write!(out, "an object with the field `{}`", T::TAG)
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut from: A) -> Result<T, A::Error> {
+        let mut fields = Object::new();
+        let word = loop {
+            let key: String = needed(from.next_key()?, T::TAG).map_err(A::Error::custom)?;
+            if key == T::TAG {
+                break from.next_value()?;
+            }
+            fields.insert(key, from.next_value()?);
+        };
+        if fields.is_empty() {
+            return T::read(word, MapAccessDeserializer::new(from));
+        }
+        while let Some((key, value)) = from.next_entry()? {
+            fields.insert(key, value);
+        }
+        T::read(word, Value::Object(fields)).map_err(A::Error::custom)
+    }
+}
+
+/// The fields of one variant.
+pub(crate) fn boxed<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
+    fields: D,
+) -> Result<Box<T>, D::Error> {
+    T::deserialize(fields).map(Box::new)
+}
+
+/// Give a field the value of an operation, when it has one.
+pub(crate) fn put<T: Clone>(field: &mut T, given: Option<&T>) {
+    if let Some(given) = given {
+        field.clone_from(given);
+    }
+}
+
+/// The same for a field that can be absent.
+pub(crate) fn put_some<T: Clone>(field: &mut Option<T>, given: Option<&T>) {
+    if given.is_some() {
+        *field = given.cloned();
+    }
+}
+
+/// The same for a field that can be null.
+pub(crate) fn put_nullable<T: Clone>(field: &mut Nullable<T>, given: &Nullable<T>) {
+    if !given.is_absent() {
+        field.clone_from(given);
+    }
+}
+
+/// The same for a field that the contract leaves open.
+pub(crate) fn put_json(field: &mut Option<Any>, given: Option<impl Serialize>) {
+    if let Some(given) = given {
+        *field = serde_json::to_value(given).ok();
+    }
 }
 
 pub(crate) fn exact<T: DeserializeOwned>(value: Value) -> Result<T, String> {

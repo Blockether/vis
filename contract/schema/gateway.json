@@ -9171,7 +9171,6 @@
   "x-vis-path-parameters": {
     "account-id": "The Vis account id of a provider account.",
     "aid": "The id of the activity row.",
-    "alias": "The decision alias.",
     "automation-id": "The automation id.",
     "call_id": "The id of the client call.",
     "child-id": "The session id of the subagent.",
@@ -9192,7 +9191,6 @@
     "run-id": "The automation run id.",
     "shell-id": "The shell process id.",
     "sid": "The session id.",
-    "subscription-id": "The event subscription id.",
     "task-id": "The task id.",
     "tid": "The turn id.",
     "token": "The device push token.",

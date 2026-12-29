@@ -91,7 +91,6 @@
 //   view.json/$defs/component/oneOf/39/properties/default
 //   view.json/$defs/component/oneOf/39/properties/validate/items
 //   view.json/$defs/expr
-//   view.json/$defs/live_op/oneOf/8/properties/thread
 //   view.json/$defs/view_state
 //   voice.json/$defs/event.session.ready/properties/capabilities
 //   voice.json/$defs/event.session.ready/properties/limits
@@ -7865,6 +7864,16 @@ export interface ViewThread {
   is_resolved?: boolean;
 }
 
+/** A thread that a patch puts into its node. */
+export interface ViewThreadChange {
+  id: CommonNonBlankString;
+  anchor?: ViewAnchor;
+  item_id?: CommonNonBlankString;
+  messages?: ViewMessage[];
+  draft?: string;
+  is_resolved?: boolean;
+}
+
 /** The delivery stage of one Send: stored, handed to the owner, in work, answered or failed. */
 export type ViewSubmissionStatus = 'accepted' | 'delivered' | 'processing' | 'answered' | 'failed';
 
@@ -8942,8 +8951,7 @@ export type ViewLiveOp =
   | {
       op: 'thread';
       node_id: CommonNonBlankString;
-      /** To change only the resolution of an existing thread, give its id and is_resolved without messages. */
-      thread: JsonValue;
+      thread: ViewThreadChange;
     }
   | {
       op: 'submission';
@@ -8972,10 +8980,21 @@ export type ViewLiveOp =
       source?: 'app' | 'host';
     };
 
+/** One operation of a patch as a client gets it. */
+export type ViewClientOp = ViewLiveOp | ViewLiveTable;
+
+/** All columns and rows of a table. */
+export interface ViewLiveTable {
+  op: 'set';
+  node_id: CommonNonBlankString;
+  columns: ViewTableColumn[];
+  rows: ViewRow[];
+}
+
 export interface ViewLivePatch {
   view_id: CommonNonBlankString;
   seq: number;
-  ops: ViewLiveOp[];
+  ops: ViewClientOp[];
 }
 
 export interface ViewView {

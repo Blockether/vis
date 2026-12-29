@@ -45,6 +45,14 @@ pub fn in_pieces(value: &(impl Serialize + ?Sized), piece: &mut dyn FnMut(&[u8])
     value.serialize(&mut Json::new(Out::Pieces(piece), Style::Plain))
 }
 
+/// The UTF-16 units of the texts in `value`, without its keys. `None` when there are more than
+/// `most`.
+pub fn text_units(value: &(impl Serialize + ?Sized), most: usize) -> Option<usize> {
+    let mut left = most;
+    let read = value.serialize(&mut Json::new(Out::Units(&mut left), Style::Plain));
+    read.is_ok().then(|| most.saturating_sub(left))
+}
+
 pub(crate) fn canonical(value: &(impl Serialize + ?Sized)) -> Result<String> {
     let mut out = Vec::with_capacity(128);
     write(&mut out, value, Style::Canonical)?;
@@ -78,6 +86,8 @@ enum Out<'a> {
     Text(&'a mut Vec<u8>),
     Length(&'a mut usize),
     Pieces(&'a mut dyn FnMut(&[u8])),
+    /// Only a count: how many more UTF-16 units the texts may have.
+    Units(&'a mut usize),
 }
 
 /// What the next value is.
@@ -276,6 +286,7 @@ impl<'a> Json<'a> {
             Out::Text(out) => out.extend_from_slice(text.as_bytes()),
             Out::Length(length) => **length = length.saturating_add(text.len()),
             Out::Pieces(piece) => piece(text.as_bytes()),
+            Out::Units(_) => {}
         }
     }
 
@@ -297,6 +308,7 @@ impl<'a> Json<'a> {
                 };
                 **length = length.saturating_add(more);
             }
+            (Out::Units(_), _) => {}
         }
     }
 
@@ -507,10 +519,15 @@ impl<'a, 'o> Serializer for &'a mut Json<'o> {
         self.serialize_str(value.encode_utf8(&mut [0; 4]))
     }
     fn serialize_str(self, value: &str) -> Result<()> {
-        if self.place == Place::Digits {
-            self.digits(value);
-        } else {
-            self.text(value);
+        match (self.place, &mut self.out) {
+            (Place::Digits, _) => self.digits(value),
+            (Place::Value, Out::Units(left)) => {
+                let units = value.encode_utf16().take(left.saturating_add(1)).count();
+                **left = left
+                    .checked_sub(units)
+                    .ok_or_else(|| Error::custom("more text than the limit"))?;
+            }
+            (Place::Value | Place::Key, _) => self.text(value),
         }
         Ok(())
     }
@@ -602,6 +619,9 @@ impl<'a, 'o> Serializer for &'a mut Json<'o> {
         if self.place == Place::Digits {
             self.digits(&value.to_string());
             return Ok(());
+        }
+        if matches!(self.out, Out::Units(_)) {
+            return self.serialize_str(&value.to_string());
         }
         self.raw("\"");
         let written = write!(Escaped(self), "{value}");
@@ -848,5 +868,17 @@ mod tests {
         refused(&HashMap::from([(None::<u8>, 1)]));
         refused(&HashMap::from([(BTreeMap::from([(1, 2)]), 1)]));
         refused(&HashMap::from([((), 1)]));
+    }
+
+    /// JavaScript counts a character beyond U+FFFF twice. Keys and numbers are no text.
+    #[test]
+    fn the_units_of_the_texts_have_a_limit() {
+        let value = json!({"key": "ab", "rows": ["ż", "𝄞", 12, true, null, {"other": ""}]});
+        assert_eq!(text_units(&value, usize::MAX), Some(5));
+        assert_eq!(text_units(&value, 5), Some(5));
+        assert_eq!(text_units(&value, 4), None);
+        assert_eq!(text_units(&json!([1, false]), 0), Some(0));
+        // A map can have numbers as keys.
+        assert_eq!(text_units(&BTreeMap::from([(7, "x")]), 1), Some(1));
     }
 }

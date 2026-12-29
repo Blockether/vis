@@ -1252,6 +1252,28 @@
         "messages"
       ]
     },
+    "thread_change": {
+      "description": "A thread that a patch puts into its node. To change only the resolution of an existing thread, give its id and is_resolved without messages.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "#/$defs/thread/properties/id"},
+        "anchor": {"$ref": "#/$defs/thread/properties/anchor"},
+        "item_id": {"$ref": "#/$defs/thread/properties/item_id"},
+        "messages": {"$ref": "#/$defs/thread/properties/messages"},
+        "draft": {"$ref": "#/$defs/thread/properties/draft"},
+        "is_resolved": {"$ref": "#/$defs/thread/properties/is_resolved"}
+      },
+      "required": ["id"],
+      "if": {
+        "required": ["is_resolved"],
+        "not": {"required": ["messages"]}
+      },
+      "then": {
+        "properties": {"anchor": false, "item_id": false, "draft": false}
+      },
+      "else": {"required": ["messages"]}
+    },
     "submission_status": {
       "description": "The delivery stage of one Send: stored, handed to the owner, in work, answered or failed.",
       "enum": [
@@ -5325,21 +5347,7 @@
               "$ref": "common.json#/$defs/non_blank_string"
             },
             "thread": {
-              "description": "To change only the resolution of an existing thread, give its id and is_resolved without messages.",
-              "if": {
-                "required": ["is_resolved"],
-                "not": {"required": ["messages"]}
-              },
-              "then": {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                  "id": {"$ref": "common.json#/$defs/non_blank_string"},
-                  "is_resolved": {"type": "boolean"}
-                },
-                "required": ["id", "is_resolved"]
-              },
-              "else": {"$ref": "#/$defs/thread"}
+              "$ref": "#/$defs/thread_change"
             }
           },
           "required": [
@@ -5445,6 +5453,50 @@
         }
       ]
     },
+    "client_op": {
+      "description": "One operation of a patch as a client gets it.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/live_op"
+        },
+        {
+          "$ref": "#/$defs/live_table"
+        }
+      ]
+    },
+    "live_table": {
+      "description": "All columns and rows of a table. The gateway adds it to a patch that changed which columns are numeric.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "op": {
+          "const": "set"
+        },
+        "node_id": {
+          "$ref": "common.json#/$defs/non_blank_string"
+        },
+        "columns": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/table_column"
+          },
+          "minItems": 1
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/row"
+          },
+          "maxItems": 5000
+        }
+      },
+      "required": [
+        "op",
+        "node_id",
+        "columns",
+        "rows"
+      ]
+    },
     "live_patch": {
       "type": "object",
       "additionalProperties": false,
@@ -5459,7 +5511,7 @@
         "ops": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/live_op"
+            "$ref": "#/$defs/client_op"
           },
           "minItems": 1
         }

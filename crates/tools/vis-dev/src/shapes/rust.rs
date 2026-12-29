@@ -3,8 +3,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
     model::{At, title},
-    types::{Branch, Field, Form, Item, Joined, Json, Kind, Print, Variant, Word, floats, plain},
+    types::{
+        Branch, Field, Form, Item, Joined, Json, Kind, Print, Reader, Variant, Word, floats, plain,
+    },
 };
+
+mod nodes;
+pub(super) use nodes::Targets;
 
 const DERIVES: &[&str] = &["Clone", "Copy", "Debug", "Default", "Eq", "PartialEq"];
 const WIDTH: usize = 100;
@@ -31,7 +36,11 @@ struct Printer {
 }
 
 /// The file name and the source of each module.
-pub(super) fn print(items: &[Item], requests: BTreeSet<At>) -> Vec<(String, String)> {
+pub(super) fn print(
+    items: &[Item],
+    requests: BTreeSet<At>,
+    targets: &Targets,
+) -> Vec<(String, String)> {
     let mut modules: BTreeMap<&str, Vec<&Item>> = BTreeMap::new();
     for item in items {
         modules.entry(&item.module).or_default().push(item);
@@ -50,7 +59,9 @@ pub(super) fn print(items: &[Item], requests: BTreeSet<At>) -> Vec<(String, Stri
         .into_iter()
         .map(|(module, mut items)| {
             items.sort_by_key(|item| &item.name);
-            (format!("{module}_gen.rs"), printer.module(&items))
+            let mut source = printer.module(&items);
+            source.push_str(&printer.nodes(&items, targets));
+            (format!("{module}_gen.rs"), source)
         })
         .collect()
 }
@@ -97,8 +108,13 @@ impl Printer {
                 Form::Tagged {
                     tag,
                     variants,
-                    fields,
+                    reader: Reader::Joined(fields),
                 } => self.tagged(item, tag, variants, fields),
+                Form::Tagged {
+                    tag,
+                    variants,
+                    reader: Reader::Word,
+                } => self.tagged_by_word(item, tag, variants),
                 Form::Either(branches) => self.either(item, branches),
             }
         }
@@ -262,7 +278,12 @@ impl Printer {
         }
         self.line("}");
         for variant in variants.iter().filter(|variant| variant.is_struct()) {
-            self.variant_struct(item, variant);
+            self.variant_struct(item, variant, &["serde::Serialize"]);
+            let own = format!("{name}{}", title(&plain(&variant.wire)));
+            self.line(&format!("\nimpl From<{own}> for {name} {{"));
+            self.line(&format!("    fn from(fields: {own}) -> Self {{"));
+            let variant_name = title(&plain(&variant.wire));
+            self.line(&format!("        Self::{variant_name}(fields)\n    }}\n}}"));
         }
         self.tag_words(name, variants);
         let is_closed = variants.iter().all(|variant| !variant.is_open);
@@ -270,22 +291,78 @@ impl Printer {
         self.read_variants(name, tag, variants, fields);
     }
 
-    /// The fields of a variant that can leave some out, with a constructor.
-    fn variant_struct(&mut self, item: &Item, variant: &Variant) {
+    /// A union of so many fields that Rust reads its word first. Each variant has its own struct.
+    fn tagged_by_word(&mut self, item: &Item, tag: &str, variants: &[Variant]) {
+        let name = &item.name;
+        self.out.push('\n');
+        self.about(item, "");
+        self.derive(item, item.derives, &["serde::Serialize"]);
+        self.line(&format!("#[serde(tag = {tag:?})]"));
+        self.line(&format!("pub enum {name} {{"));
+        for variant in variants {
+            self.doc("    ", variant.doc.as_deref());
+            let variant_name = title(&plain(&variant.wire));
+            self.line(&format!("    #[serde(rename = {:?})]", variant.wire));
+            self.line(&format!("    {variant_name}(Box<{name}{variant_name}>),"));
+        }
+        self.line("}");
+        for variant in variants {
+            let serde = ["serde::Serialize", "serde::Deserialize"];
+            self.variant_struct(item, variant, &serde);
+        }
+        self.line("\ncrate::vocab::vocabulary! {");
+        self.line(&format!("    /// The word that tells what a `{name}` is."));
+        self.line(&format!("    {name}Word {{"));
+        for Variant { wire, .. } in variants {
+            self.line(&format!("        {} => {wire:?},", title(&plain(wire))));
+        }
+        self.line("    }\n}");
+        self.line(&format!("\nimpl {name} {{"));
+        self.line("    #[must_use]");
+        self.line(&format!("    pub const fn word(&self) -> {name}Word {{"));
+        self.line("        match self {");
+        for Variant { wire, .. } in variants {
+            let word = title(&plain(wire));
+            self.line(&format!(
+                "            Self::{word}(_) => {name}Word::{word},"
+            ));
+        }
+        self.line("        }\n    }\n}");
+        self.line(&format!("\nimpl crate::open::Tagged for {name} {{"));
+        self.line(&format!("    type Word = {name}Word;"));
+        self.line(&format!("    const TAG: &'static str = {tag:?};\n"));
+        self.line("    fn read<'de, D: serde::Deserializer<'de>>(");
+        self.line(&format!("        word: {name}Word,"));
+        self.line("        fields: D,\n    ) -> Result<Self, D::Error> {");
+        self.line("        match word {");
+        for Variant { wire, .. } in variants {
+            let word = title(&plain(wire));
+            self.line(&format!(
+                "            {name}Word::{word} => crate::open::boxed(fields).map(Self::{word}),"
+            ));
+        }
+        self.line("        }\n    }\n}");
+        self.line(&format!(
+            "\nimpl<'de> serde::Deserialize<'de> for {name} {{"
+        ));
+        self.line(
+            "    fn deserialize<D: serde::Deserializer<'de>>(from: D) -> Result<Self, D::Error> {",
+        );
+        self.line("        crate::open::tagged(from)\n    }\n}");
+    }
+
+    fn variant_struct(&mut self, item: &Item, variant: &Variant, serde: &[&str]) {
         let Item { name, module, .. } = item;
         let variant_name = title(&plain(&variant.wire));
         let own = format!("{name}{variant_name}");
         self.line(&format!("\n/// The fields of `{name}::{variant_name}`."));
-        self.derive(item, item.derives, &["serde::Serialize"]);
+        self.derive(item, item.derives, serde);
         self.line(&format!("pub struct {own} {{"));
         for field in &variant.fields {
             self.field(module, field, "    ", "pub ");
         }
         self.line("}");
         self.constructor(&own, module, &variant.fields);
-        self.line(&format!("\nimpl From<{own}> for {name} {{"));
-        self.line(&format!("    fn from(fields: {own}) -> Self {{"));
-        self.line(&format!("        Self::{variant_name}(fields)\n    }}\n}}"));
     }
 
     /// The fields of a variant on one line, where `rustfmt` puts them there.
@@ -416,18 +493,26 @@ impl Printer {
             if branch.json == Json::Object && matches!(branch.kind, Kind::Named(_)) {
                 kind = format!("Box<{kind}>");
             }
-            self.line(&format!("    {:?}({kind}),", branch.json));
+            self.line(&format!("    {}({kind}),", self.branch(branch, branches)));
         }
         self.line("}");
         self.line(&format!("\nimpl TryFrom<crate::open::Any> for {name} {{"));
         self.line("    type Error = String;\n");
         self.line("    fn try_from(value: crate::open::Any) -> Result<Self, String> {");
         self.line("        match value {");
-        for Branch { json, .. } in branches {
-            let form = form_of(*json);
-            self.line(&format!(
-                "            crate::open::Any::{form}(_) => crate::open::exact(value).map(Self::{json:?}),"
-            ));
+        // An object with a mark comes before the one without.
+        let mut marked: Vec<&Branch> = branches.iter().collect();
+        marked.sort_by_key(|branch| branch.mark.is_none());
+        for branch in marked {
+            let form = form_of(branch.json);
+            let name = self.branch(branch, branches);
+            let line = format!("            crate::open::Any::{form}(_)");
+            let read = format!("crate::open::exact(value).map(Self::{name})");
+            let guard = branch.mark.as_ref().map(|mark| {
+                format!(" if value.get({mark:?}).is_some() => {{\n                {read}\n            }}")
+            });
+            let arm = guard.unwrap_or_else(|| format!(" => {read},"));
+            self.line(&format!("{line}{arm}"));
         }
         let all = [
             Json::Flag,
@@ -448,8 +533,14 @@ impl Printer {
             .collect();
         let names = names.join(", ").to_lowercase();
         let refusal = format!("Err(\"The value is not one of: {names}.\".to_owned())");
-        let arm = format!("            {} =>", others.join("\n            | "));
-        // As rustfmt prints it: on the last line when it fits there.
+        let line = format!("            {} =>", others.join(" | "));
+        // As rustfmt prints it: each word on its own line when they do not fit one.
+        let arm = if line.len().saturating_add(2) <= WIDTH {
+            line
+        } else {
+            format!("            {} =>", others.join("\n            | "))
+        };
+        // The refusal stands on the last line when it fits there.
         let last = arm.lines().last().unwrap_or_default();
         self.line(&if format!("{last} {refusal},").len() <= 100 {
             format!("{arm} {refusal},")
@@ -457,6 +548,17 @@ impl Printer {
             format!("{arm} {{\n                {refusal}\n            }}")
         });
         self.line("        }\n    }\n}");
+    }
+
+    /// The name of a form of a union: its JSON type, or its own name beside another object.
+    fn branch(&self, branch: &Branch, all: &[Branch]) -> String {
+        let twins = all.iter().filter(|other| other.json == branch.json);
+        if twins.count() < 2 || !matches!(branch.kind, Kind::Named(_)) {
+            return format!("{:?}", branch.json);
+        }
+        let kind = self.kind("", &branch.kind);
+        let name = kind.rsplit("::").next();
+        name.unwrap_or_default().to_owned()
     }
 
     fn derive(&mut self, item: &Item, more: &[&str], serde: &[&str]) {
@@ -530,6 +632,7 @@ impl Printer {
             Kind::Unsigned => "u64".to_owned(),
             Kind::Unsigned32 => "u32".to_owned(),
             Kind::Float => "f64".to_owned(),
+            Kind::Number => "crate::open::Number".to_owned(),
             Kind::Any => "crate::open::Any".to_owned(),
             Kind::Object => "crate::open::Object".to_owned(),
             Kind::List { item, is_nullable } => format!("Vec<{}>", inner(item, *is_nullable)),

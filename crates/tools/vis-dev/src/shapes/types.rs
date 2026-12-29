@@ -36,11 +36,22 @@ pub(super) enum Form {
     Tagged {
         tag: String,
         variants: Vec<Variant>,
-        /// Each field name of the variants once.
-        fields: Vec<Joined>,
+        reader: Reader,
     },
     /// Values of different JSON types.
     Either(Vec<Branch>),
+}
+
+impl Form {
+    /// The names of the fields that an object of this form can have.
+    fn names(&self) -> Vec<&str> {
+        let fields: Vec<&Field> = match self {
+            Self::Structure { fields, .. } => fields.iter().collect(),
+            Self::Tagged { variants, .. } => variants.iter().flat_map(|row| &row.fields).collect(),
+            Self::Words(_) | Self::Either(_) => Vec::new(),
+        };
+        fields.iter().map(|field| field.name.as_str()).collect()
+    }
 }
 
 #[derive(Clone)]
@@ -88,6 +99,18 @@ impl Variant {
     }
 }
 
+/// How Rust reads objects that one word tells apart.
+pub(super) enum Reader {
+    /// All fields into one struct, before the word is known. It has each field name once.
+    Joined(Vec<Joined>),
+    /// The word first, then the fields of its variant. One struct for so many fields would be
+    /// mostly empty.
+    Word,
+}
+
+/// The most field names of a union that Rust reads into one struct.
+const JOINED: usize = 40;
+
 /// A field of one or more variants.
 pub(super) struct Joined {
     pub field: Field,
@@ -98,6 +121,8 @@ pub(super) struct Joined {
 pub(super) struct Branch {
     pub json: Json,
     pub kind: Kind,
+    /// The field that only this object has, when more forms of the union are objects.
+    pub mark: Option<String>,
 }
 
 /// The type of a JSON value.
@@ -139,6 +164,8 @@ pub(super) enum Kind {
     /// A whole number of 32 bits, by its bounds.
     Unsigned32,
     Float,
+    /// A number that keeps whether it came as a whole one.
+    Number,
     /// A place that the contract leaves open.
     Any,
     /// An object that the contract leaves open.
@@ -165,6 +192,9 @@ impl Kind {
     }
 }
 
+/// The files whose numbers Vis passes on. A whole number has to stay one there.
+const EXACT: &[&str] = &["view"];
+
 /// What one value schema says after its references are followed.
 #[derive(Clone)]
 struct Read {
@@ -177,7 +207,7 @@ struct Read {
 pub(super) struct Types<'a> {
     documents: &'a Documents,
     shapes: &'a [Shape],
-    /// The recursive shape that each copy of it stands for.
+    /// The shape that each copy of it stands for.
     same: &'a [(&'static str, &'static str, &'static str)],
     /// The places that Rust reads as this kind, not as their own type.
     plain: &'a [(&'static str, &'static str, Kind)],
@@ -247,6 +277,11 @@ impl<'a> Types<'a> {
         }
         let schema = self.documents.object(at)?;
         check_keys(at, schema, SHAPE)?;
+        if self.shape_of_copy(at).is_some() {
+            let mut read = Read::of(self.named(at)?);
+            read.is_nullable = has_null(schema);
+            return Ok(read);
+        }
         let union = ["anyOf", "oneOf"].into_iter().find(|key| {
             schema.contains_key(*key) && !(is_rule(schema, key) && schema.contains_key("type"))
         });
@@ -350,6 +385,7 @@ impl<'a> Types<'a> {
         Ok(match kind {
             "string" => Kind::Text,
             "boolean" => Kind::Bool,
+            "number" if EXACT.contains(&at.file.as_str()) => Kind::Number,
             "number" => Kind::Float,
             "integer" if schema.get("minimum").and_then(Value::as_u64).is_some() => {
                 let most = schema.get("maximum").and_then(Value::as_u64);
@@ -435,17 +471,21 @@ impl<'a> Types<'a> {
 
     /// The name of the type at `at`, which is read once.
     fn named(&mut self, at: &At) -> Result<Kind> {
-        let same = self
-            .same
-            .iter()
-            .find(|(file, copy, _)| at.file == *file && at.pointer == *copy);
-        let at = same.map_or_else(|| at.clone(), |(file, _, shape)| At::new(file, shape));
+        let at = self.shape_of_copy(at).unwrap_or_else(|| at.clone());
         if !self.items.contains_key(&at) {
             self.items.insert(at.clone(), None);
             let item = self.item(&at)?;
             self.items.insert(at.clone(), Some(item));
         }
         Ok(Kind::Named(at))
+    }
+
+    /// The shape that the copy at `at` stands for.
+    fn shape_of_copy(&self, at: &At) -> Option<At> {
+        let mut same = self.same.iter();
+        let (file, _, shape) =
+            same.find(|(file, copy, _)| at.file == *file && at.pointer == *copy)?;
+        Some(At::new(file, shape))
     }
 
     fn item(&mut self, at: &At) -> Result<Item> {
@@ -627,11 +667,17 @@ impl<'a> Types<'a> {
                 });
             }
         }
-        let fields = fields_of_all(union, &variants)?;
+        let names = variants.iter().flat_map(|variant| &variant.fields);
+        let names: BTreeSet<&str> = names.map(|field| field.name.as_str()).collect();
+        let reader = if names.len() > JOINED {
+            Reader::Word
+        } else {
+            Reader::Joined(fields_of_all(union, &variants)?)
+        };
         Ok(Form::Tagged {
             tag,
             variants,
-            fields,
+            reader,
         })
     }
 
@@ -648,15 +694,34 @@ impl<'a> Types<'a> {
             let read = self.value(row, &mut Vec::new())?;
             let json = self.json(&read.kind);
             let is_new = json.is_some_and(|json| branches.iter().all(|other| other.json != json));
-            let Some(json) = json.filter(|_| is_new && !read.is_nullable) else {
+            let mark = if is_new {
+                None
+            } else {
+                self.mark(row, &branches)?
+            };
+            let is_known = (is_new || mark.is_some()) && !read.is_nullable;
+            let Some(json) = json.filter(|_| is_known) else {
                 return at.refuse("no field and no JSON type tells the values of this union apart");
             };
-            branches.push(Branch {
-                json,
-                kind: read.kind,
-            });
+            let kind = read.kind;
+            branches.push(Branch { json, kind, mark });
         }
         Ok(Form::Either(branches))
+    }
+
+    /// A field that the object at `row` always has, and no object of `others` ever.
+    fn mark(&self, row: &At, others: &[Branch]) -> Result<Option<String>> {
+        let place = self.documents.resolved(row)?;
+        let others = others.iter().filter_map(|other| {
+            let Kind::Named(at) = &other.kind else {
+                return None;
+            };
+            self.items.get(at)?.as_ref()
+        });
+        let known: BTreeSet<&str> = others.flat_map(|item| item.form.names()).collect();
+        let mut own = required(&place, self.documents.object(&place)?)?.into_iter();
+        let mark = own.find(|name| !known.contains(name));
+        Ok(mark.map(str::to_owned))
     }
 
     /// The JSON type of each value of `kind`, if it has one.
@@ -664,7 +729,9 @@ impl<'a> Types<'a> {
         Some(match kind {
             Kind::Text | Kind::Id(_) => Json::Text,
             Kind::Bool => Json::Flag,
-            Kind::Signed | Kind::Unsigned | Kind::Unsigned32 | Kind::Float => Json::Number,
+            Kind::Signed | Kind::Unsigned | Kind::Unsigned32 | Kind::Float | Kind::Number => {
+                Json::Number
+            }
             Kind::List { .. } => Json::List,
             Kind::Object | Kind::Map { .. } => Json::Object,
             Kind::Any => return None,
@@ -732,15 +799,40 @@ impl<'a> Types<'a> {
         union.refuse(format_args!("{shape} is no form of this union"))
     }
 
-    /// A copy of a recursive shape may have fewer optional fields, and no other difference.
-    /// A union stands for one of its own forms.
+    /// The shape that `at` bounds without another field: `$ref` or `allOf` leads to it.
+    fn bounded(&self, at: &At) -> Result<At> {
+        let mut here = self.documents.resolved(at)?;
+        while let Some(rows) = self.documents.object(&here)?.get("allOf")
+            && rows.pointer("/0/$ref").is_some()
+        {
+            here = self.documents.resolved(&here.child("allOf").child("0"))?;
+        }
+        Ok(here)
+    }
+
+    /// A copy of a shape bounds it, has the same words, or has fewer optional fields and no other
+    /// difference. A union stands for one of its own forms.
     fn check_same(&mut self) -> Result<()> {
         for (file, copy, shape) in self.same {
             let (copy, shape) = (At::new(file, copy), At::new(file, shape));
             if !self.items.contains_key(&shape) {
                 continue;
             }
+            if self.bounded(&copy)? == shape {
+                continue;
+            }
             let schema = self.documents.object(&copy)?;
+            let own = words(self.documents, &copy)?;
+            let known = words(self.documents, &shape)?.unwrap_or_default();
+            if own
+                .as_ref()
+                .is_some_and(|own| spelled(own) != spelled(&known))
+            {
+                return copy.refuse(format_args!("{shape} has other words"));
+            }
+            if own.is_some() {
+                continue;
+            }
             if schema.contains_key("oneOf") {
                 self.check_form(&copy, schema, &shape)?;
                 continue;
@@ -886,7 +978,8 @@ pub(super) fn floats(items: &[Item]) -> BTreeSet<At> {
         for item in items {
             let mut inner = kinds(item).into_iter().flat_map(Kind::all);
             let has = inner.any(|kind| {
-                *kind == Kind::Float || matches!(kind, Kind::Named(at) if found.contains(at))
+                matches!(kind, Kind::Float | Kind::Number)
+                    || matches!(kind, Kind::Named(at) if found.contains(at))
             });
             if has {
                 found.insert(item.place.clone());
@@ -939,7 +1032,8 @@ fn types_of(at: &At, schema: &Map<String, Value>) -> Result<Form> {
                 ));
             }
         };
-        branches.push(Branch { json, kind });
+        let mark = None;
+        branches.push(Branch { json, kind, mark });
     }
     Ok(Form::Either(branches))
 }

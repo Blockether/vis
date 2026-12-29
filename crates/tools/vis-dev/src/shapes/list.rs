@@ -1118,6 +1118,8 @@ pub(super) const SHAPES: &[Shape] = &[
     ),
     shape("view", "/$defs/log_entry/properties/source", "LogSource"),
     shape("view", "/$defs/live_patch", "LivePatch"),
+    shape("view", "/$defs/live_op", "LiveOp"),
+    shape("view", "/$defs/component", "Component"),
     shape("view", "/$defs/thread", "Thread"),
     shape("view", "/$defs/message", "ThreadMessage"),
     shape("view", "/$defs/author", "ThreadAuthor"),
@@ -1557,19 +1559,62 @@ pub(super) const SAME: &[(&str, &str, &str)] = &[
         "/$defs/open_event/oneOf/1/properties/view",
         "/$defs/live_view",
     ),
+    ("view", "/$defs/public_component", "/$defs/component"),
+    ("view", "/$defs/form_component", "/$defs/component"),
+    // A menu and a diff take some types of nodes.
+    (
+        "view",
+        "/$defs/component/oneOf/16/properties/children/items",
+        "/$defs/component",
+    ),
+    (
+        "view",
+        "/$defs/component/oneOf/26/properties/children/items",
+        "/$defs/component",
+    ),
+    (
+        "view",
+        "/$defs/diff_preview/properties/node",
+        "/$defs/component",
+    ),
+    (
+        "view",
+        "/$defs/component/oneOf/30/properties/threads/items",
+        "/$defs/thread",
+    ),
+    (
+        "view",
+        "/$defs/component/oneOf/7/properties/line_tones/items",
+        "/$defs/tone",
+    ),
+    (
+        "view",
+        "/$defs/live_op/oneOf/1/properties/tone",
+        "/$defs/tone",
+    ),
+    (
+        "view",
+        "/$defs/component/oneOf/42/properties/size",
+        "/$defs/canvas_size",
+    ),
     ("activity", "/$defs/row1", "/$defs/row"),
     ("activity", "/$defs/row2", "/$defs/row"),
 ];
 
-/// The places that Rust keeps as they came, so that no key, no digit and no order gets lost: the
-/// nodes of a view and what patches and people put into them. A shortcut key is a character or a
-/// word.
+/// The places that Rust keeps as they came, so that no key, no digit and no order gets lost.
 pub(super) const PLAIN: &[(&str, &str, Kind)] = &[
-    ("view", "/$defs/component", Kind::Any),
-    ("view", "/$defs/public_component", Kind::Any),
-    ("view", "/$defs/form_component", Kind::Any),
-    ("view", "/$defs/live_op", Kind::Any),
+    // `vis-expr` compiles the actions of a node, as it compiles each expression.
+    ("view", "/$defs/actions", Kind::Any),
+    // The gateway reads the nodes, the operations and the values of its views by key.
     ("view", "/$defs/input_value", Kind::Any),
+    ("view", "/$defs/live_view/properties/nodes/items", Kind::Any),
+    ("view", "/$defs/view/properties/nodes/items", Kind::Any),
+    (
+        "view",
+        "/$defs/input_view/properties/nodes/items",
+        Kind::Any,
+    ),
+    ("view", "/$defs/live_patch/properties/ops/items", Kind::Any),
     ("view", "/$defs/answer/properties/values", Kind::Object),
     ("view", "/$defs/shortcut_key", Kind::Text),
     (
