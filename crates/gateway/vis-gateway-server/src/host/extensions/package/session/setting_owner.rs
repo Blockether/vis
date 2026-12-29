@@ -427,7 +427,7 @@ async fn request(
             target,
             kind: CallKind::Callback,
             arguments,
-            context: Object::new(),
+            context: CallContext::default(),
         })),
     )
     .await

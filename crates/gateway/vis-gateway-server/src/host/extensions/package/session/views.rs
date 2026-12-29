@@ -119,7 +119,7 @@ pub(super) fn callback(target: String, session: &str, arguments: Object) -> Opti
         target,
         kind: CallKind::Callback,
         arguments,
-        context: vis_engine::context::SessionContext::extension(session),
+        context: CallContext::of_session(session),
     })
 }
 

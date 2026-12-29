@@ -1,14 +1,14 @@
 //! What a session knows about itself, and the operating context budget.
 
 use serde::Serialize;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use std::{collections::BTreeMap, fmt::Write};
 use vis_contract::{
     context::{
         Access, AccessChangesRequire, AppNote, Environment, OmittedImages,
         SessionContext as Snapshot, Shell, Spaces, Utilization, VersionControlKind,
     },
-    session_peer::context::{self as peer, Council, Identity, Position},
+    session_peer::context::{self as peer, Council, Position},
     sessions::{GoalStatus, SessionAgent},
 };
 mod render;
@@ -19,8 +19,6 @@ pub use render::{SHELL_UPDATE_HEADER, inline, session_snapshot};
 pub use runtime::Root;
 pub use shell::ShellSync;
 pub use sync::{ContextSync, GOAL_CLEARED, GoalNote};
-
-pub type Fields = Map<String, Value>;
 
 /// Authorized session facts. Only the live host can attach filesystem grants.
 #[derive(Clone, Debug, Default)]
@@ -81,18 +79,6 @@ impl SessionContext {
             omitted_images: snapshot.session_omitted_images,
             ..Self::default()
         }
-    }
-
-    /// Extension calls receive identity only, never the worker's filesystem.
-    pub fn extension(id: &str) -> Fields {
-        if id.is_empty() {
-            return Fields::new();
-        }
-        let session = Identity {
-            id: id.to_owned(),
-            ..Identity::default()
-        };
-        Fields::from_iter([("session".into(), json!(session))])
     }
 
     /// The facts to save after a successful configure. An absent fact clears the saved one.

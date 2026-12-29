@@ -713,6 +713,7 @@ fn the_smallest_window_counts_and_a_full_context_always_warns() {
 #[test]
 fn one_context_projects_identity_without_leaking_worker_grants() {
     use context::SessionContext;
+    use vis_contract::worker::CallContext;
     let rows = vec![
         json!({"name":"project","source":"project","path":"/project","mode":"read-write"}),
         json!({"name":"lib","source":"declared","path":"/lib","description":"Library","mode":"read-only"}),
@@ -728,9 +729,9 @@ fn one_context_projects_identity_without_leaking_worker_grants() {
     assert_eq!(runtime["extensions"], json!({}));
     assert_eq!(runtime["access"], wire["access"]);
     assert_eq!(runtime["session"], wire["session"]);
-    let ext = SessionContext::extension(runtime["session"]["id"].as_str().unwrap());
+    let ext = CallContext::of_session(runtime["session"]["id"].as_str().unwrap());
     assert_eq!(json!(ext), json!({"session":{"id":"example"}}));
-    assert!(SessionContext::extension("").is_empty());
+    assert_eq!(json!(CallContext::of_session("")), json!({}));
     let mut call =
         vis_testkit::load_fixture("runtime-protocol")["valid"]["Call a named package"]["value"]
             .clone();

@@ -155,16 +155,23 @@
         "op": {"const": "hello"},
         "protocol_version": {"const": 1},
         "role": {"const": "extension"},
-        "limits": {
-          "$ref": "#/$defs/json_object",
-          "description": "The host sets the limits for this worker or operation.",
-          "properties": {
-            "gateway_stream": {"type": "boolean"},
-            "settings": {"type": "object", "additionalProperties": {"type": "boolean"}}
-          }
-        }
+        "limits": {"$ref": "#/$defs/hello_limits"}
       },
       "required": ["id", "op", "protocol_version", "role", "limits"]
+    },
+    "hello_limits": {
+      "description": "What the host allows this worker.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "settings": {
+          "description": "The `true` and `false` settings of the runtime, by their names.",
+          "type": "object",
+          "additionalProperties": {"type": "boolean"}
+        },
+        "gateway_stream": {"description": "The worker can read a gateway answer in parts.", "type": "boolean"},
+        "frame_bytes": {"description": "The most bytes of one frame.", "type": "integer", "minimum": 1}
+      }
     },
     "cancel_request": {
       "type": "object",
@@ -257,17 +264,25 @@
         "target": {"$ref": "#/$defs/name"},
         "kind": {"enum": ["tool", "callback"]},
         "arguments": {"$ref": "#/$defs/json_object"},
-        "context": {
-          "description": "Call-scoped metadata. Sessionless calls omit session. Never use these facts as proof of permission.",
-          "type": "object",
-          "properties": {
-            "session": {"$ref": "runtime-session.json#/$defs/session_identity", "maxProperties": 1},
-            "has_attachment_store": {"type": "boolean"}
-          },
-          "additionalProperties": false
-        }
+        "context": {"$ref": "#/$defs/call_context"}
       },
       "required": ["id", "op", "call", "target", "kind", "arguments", "context"]
+    },
+    "call_context": {
+      "description": "The facts of one call. They prove no permission.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "session": {"$ref": "#/$defs/call_session"},
+        "has_attachment_store": {"description": "The session can keep a file of this call.", "type": "boolean"}
+      }
+    },
+    "call_session": {
+      "description": "The session of a call. A call outside a session has none.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"id": {"type": "string", "minLength": 1}},
+      "required": ["id"]
     },
     "worker_frame_bytes": {"type": "integer", "minimum": 1, "maximum": 20971520},
     "gateway_stream_limits": {

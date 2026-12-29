@@ -147,7 +147,7 @@ impl Extensions {
         id: &str,
         slot: &str,
         arguments: Object,
-        context: Object,
+        context: CallContext,
         print: Option<AuthPrint>,
     ) -> Result<Value, ApiError> {
         let unavailable = || {
@@ -332,7 +332,7 @@ mod tests {
                     "fixture",
                     "get_token_fn",
                     Object::new(),
-                    Object::new(),
+                    CallContext::default(),
                     None
                 )
                 .await
@@ -340,7 +340,13 @@ mod tests {
         );
         assert!(
             installed
-                .provider_call("other", "status_fn", Object::new(), Object::new(), None)
+                .provider_call(
+                    "other",
+                    "status_fn",
+                    Object::new(),
+                    CallContext::default(),
+                    None
+                )
                 .await
                 .is_err()
         );
@@ -349,14 +355,14 @@ mod tests {
                 "fixture",
                 "status_fn",
                 Object::new(),
-                Object::from_iter([("reason".into(), json!("inspect"))]),
+                CallContext::of_session("s1"),
                 None,
             )
             .await
             .unwrap();
         assert_eq!(
             response,
-            json!({"worker":"first","target":"providers/fixture/status_fn","arguments":{},"context":{"reason":"inspect"}})
+            json!({"worker":"first","target":"providers/fixture/status_fn","arguments":{},"context":{"session":{"id":"s1"}}})
         );
     }
 }

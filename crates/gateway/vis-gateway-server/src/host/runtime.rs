@@ -74,7 +74,7 @@ use vis_contract::{
         self as peer, AllowedCall, Deny, DueReply, Network, NetworkRule, RootMode, RootSource,
     },
     sessions::Reach,
-    worker::{Fault, Hello, PROTOCOL_VERSION},
+    worker::{Fault, HelloLimits},
 };
 use vis_contract::{env::Var, worker::Namespace};
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
@@ -2013,33 +2013,16 @@ fn runtime_settings(raw: &Value, id: &str) -> Object {
         .unwrap_or_default()
 }
 
-/// What the hello of an extension worker says about its lane.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
-pub(crate) struct HelloLimits {
-    #[serde(skip_serializing_if = "Object::is_empty")]
-    settings: Object,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub gateway_stream: bool,
-}
-
-impl HelloLimits {
-    /// The limits with the boolean settings of one runtime. Other values can hold credentials or
-    /// host paths, so they stay in the host.
-    pub(crate) fn of_runtime(raw: &Value, id: &str) -> Self {
-        let settings = runtime_settings(raw, id).into_iter();
-        Self {
-            settings: settings.filter(|(_, value)| value.is_boolean()).collect(),
-            gateway_stream: false,
-        }
-    }
-
-    /// The hello of the host to a worker with these limits.
-    pub(crate) fn hello(&self) -> Hello {
-        Hello {
-            protocol_version: PROTOCOL_VERSION,
-            role: Role::Extension,
-            limits: open::fields_of(self),
-        }
+/// The limits of a worker with the boolean settings of its runtime. Other values can hold
+/// credentials or host paths, so they stay in the host.
+pub(crate) fn hello_limits(raw: &Value, runtime: &str) -> HelloLimits {
+    let settings = runtime_settings(raw, runtime).into_iter();
+    let settings: BTreeMap<_, _> = settings
+        .filter_map(|(name, value)| Some((name, value.as_bool()?)))
+        .collect();
+    HelloLimits {
+        settings: Some(settings).filter(|settings| !settings.is_empty()),
+        ..HelloLimits::default()
     }
 }
 
@@ -4035,15 +4018,15 @@ mod worker_settings_tests {
         let limits = |raw: &Value, stream| {
             let limits = HelloLimits {
                 gateway_stream: stream,
-                ..HelloLimits::of_runtime(raw, "python")
+                ..hello_limits(raw, "python")
             };
-            Value::Object(limits.hello().limits)
+            json!(limits)
         };
         let settings = json!({"settings":{"strict":true,"debug":false}});
-        assert_eq!(limits(&raw, false), settings);
+        assert_eq!(limits(&raw, None), settings);
         assert_eq!(
-            limits(&raw, true).to_string(),
-            r#"{"settings":{"strict":true,"debug":false},"gateway_stream":true}"#
+            limits(&raw, Some(true)).to_string(),
+            r#"{"settings":{"debug":false,"strict":true},"gateway_stream":true}"#
         );
         let secret = json!({"runtime_settings":{"python":{"token":"x"}}});
         for raw in [
@@ -4051,7 +4034,7 @@ mod worker_settings_tests {
             json!({}),
             json!({"runtime_settings":{"python":[true]}}),
         ] {
-            assert_eq!(limits(&raw, false), json!({}));
+            assert_eq!(limits(&raw, None), json!({}));
         }
     }
 }

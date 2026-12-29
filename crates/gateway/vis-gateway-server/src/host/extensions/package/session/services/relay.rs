@@ -12,8 +12,8 @@ use vis_codec::lock::Lock;
 use vis_contract::{
     open::fields_of,
     worker::{
-        CALL_OWNED_INPUT, Call, CallId, CallKind, Capabilities, Fault, INPUT_VALIDATORS, Operation,
-        VIEW_EVENTS,
+        CALL_OWNED_INPUT, Call, CallContext, CallId, CallKind, Capabilities, Fault,
+        INPUT_VALIDATORS, Operation, VIEW_EVENTS,
     },
 };
 use vis_gateway_core::{
@@ -319,7 +319,7 @@ async fn forward(
                     kind: CallKind::Callback,
                     target: "view_event".into(),
                     arguments: fields_of(EventArguments { event }),
-                    context: vis_engine::context::SessionContext::extension(&sid),
+                    context: CallContext::of_session(&sid),
                 })
                 .await;
             if let (Ok(_), Some(delivery)) = (called, delivery) {
@@ -383,7 +383,7 @@ mod tests {
                 target: name.into(),
                 kind: CallKind::Tool,
                 arguments: Object::new(),
-                context: Object::new(),
+                context: CallContext::default(),
             })
         };
         let mut cx = Context::from_waker(Waker::noop());

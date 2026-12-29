@@ -31,7 +31,7 @@ pub(in crate::host) use automation::{AutomationCall, run_automation};
 
 use super::manifest::{Audience, Callable, Manifest, Parameter, Phase, Tool, Whole};
 use super::*;
-use crate::host::{environment, extensions::loose_review, runtime::HelloLimits};
+use crate::host::{environment, extensions::loose_review, runtime::hello_limits};
 use crate::server::Canonical;
 use crate::store::{NativeStore, guest_files::Active};
 use std::{
@@ -47,8 +47,8 @@ use vis_contract::{
     runtime::{ParameterKind, ToolBinding, ToolParameter},
     services::Arguments,
     worker::{
-        Bind, BindOrigin, Bound, CALL_OWNED_BUS, Call, CallId, CallKind, GATEWAY_STREAM, Hello,
-        Operation as Frame, PROTOCOL_VERSION,
+        Bind, BindOrigin, Bound, CALL_OWNED_BUS, Call, CallContext, CallId, CallKind,
+        GATEWAY_STREAM, Hello, HelloLimits, Operation as Frame, PROTOCOL_VERSION,
     },
 };
 use vis_contract::{env::Var, worker::Namespace};
@@ -876,7 +876,7 @@ async fn hello_settings(
     let config = Config::read(Arc::new(NativeConfigFiles::default()), paths, sources).await;
     config.map_or_else(
         |_| HelloLimits::default(),
-        |config| HelloLimits::of_runtime(&config.raw(), runtime),
+        |config| hello_limits(&config.raw(), runtime),
     )
 }
 
@@ -1422,7 +1422,7 @@ fn prepare(
     let discovered = source_dir.is_some();
     let native = native_entry.is_some() || built_in.is_some();
     let run = if discovered || native {
-        scratch.0.join("run")
+        scratch.0.join(crate::host::runtime::scratch::RUN)
     } else {
         scratch.0.clone()
     };
@@ -1530,7 +1530,7 @@ fn prepare(
     };
     let stream_offered = bus.is_some() && !host.session.is_empty();
     let mut hello_limits = worker_settings;
-    hello_limits.gateway_stream = stream_offered;
+    hello_limits.gateway_stream = stream_offered.then_some(true);
     Ok(Prepared {
         discovered,
         native_entry,
@@ -2378,7 +2378,7 @@ impl Extensions {
                             target: target.into(),
                             kind: CallKind::Callback,
                             arguments,
-                            context: vis_engine::context::SessionContext::extension(session),
+                            context: CallContext::of_session(session),
                         }))
                         .await
                         .ok()

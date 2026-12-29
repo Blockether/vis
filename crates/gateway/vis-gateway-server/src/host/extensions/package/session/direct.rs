@@ -310,7 +310,7 @@ async fn call_tool(
             target: permit.operation.clone(),
             kind: CallKind::Tool,
             arguments,
-            context: Object::new(),
+            context: CallContext::default(),
         })
         .await
         .map_err(|_| denied())?;

@@ -91,11 +91,10 @@ pub(super) async fn invoke(
         .shells
         .as_ref()
         .map(|shells| shells.begin(call.clone()));
-    let mut context =
-        vis_engine::context::SessionContext::extension(scope.session.unwrap_or_default());
-    if scope.session.is_some() {
-        context.insert("has_attachment_store".into(), json!(true));
-    }
+    let context = CallContext {
+        has_attachment_store: scope.session.map(|_| true),
+        ..CallContext::of_session(scope.session.unwrap_or_default())
+    };
     let request = Call {
         package: None,
         call: call.clone(),

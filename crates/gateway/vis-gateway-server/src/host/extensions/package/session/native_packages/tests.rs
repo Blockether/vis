@@ -149,7 +149,7 @@ async fn cancel(extensions: &Extensions) {
             ("name".into(), json!("Vis")),
             ("wait_for_cancel".into(), json!(true)),
         ]),
-        context: Object::new(),
+        context: CallContext::default(),
     });
     let stop = async {
         tokio::time::sleep(Duration::from_millis(100)).await;

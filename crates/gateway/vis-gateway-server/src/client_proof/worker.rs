@@ -317,7 +317,7 @@ impl<'a, R: Approved> Worker<'a, R> {
             || call.kind != CallKind::Tool
             || call.package.is_some()
             || !call.arguments.is_empty()
-            || !call.context.is_empty()
+            || call.context != Default::default()
         {
             return Err(Invalid);
         }

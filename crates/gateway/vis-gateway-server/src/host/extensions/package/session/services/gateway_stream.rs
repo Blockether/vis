@@ -494,7 +494,7 @@ mod tests {
             panic!("expected capabilities")
         };
         let capacities: Capabilities = serde_json::from_value(value).unwrap();
-        assert_eq!(hello.limits["gateway_stream"], true);
+        assert_eq!(hello.limits.gateway_stream, Some(true));
         assert!(capacities.supports(GATEWAY_STREAM));
         for (case, rows) in fixture["exchanges"].as_object().unwrap() {
             let streams = Streams::default();

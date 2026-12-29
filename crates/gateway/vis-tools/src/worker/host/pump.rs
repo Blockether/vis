@@ -418,9 +418,7 @@ impl RuntimeWorker for Worker {
 
     fn request(&self, mut op: Operation) -> RuntimeFuture<'_, Value> {
         if let Operation::Hello(hello) = &mut op {
-            hello
-                .limits
-                .insert("frame_bytes".into(), FRAME_BYTES.into());
+            hello.limits.frame_bytes = u64::try_from(FRAME_BYTES).ok();
         }
         self.queue(op, CallMode::Root)
     }

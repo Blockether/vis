@@ -1,18 +1,19 @@
 //! The frames between the gateway and an extension worker:
 //! `contract/schema/runtime-protocol.json`.
 //!
-//! These types are written by hand: they refuse unknown keys, which the generated types let
-//! through.
+//! `vis-gen` writes the types of the values. The frames around them are written by hand.
 
 use crate::{open::Object, package::Role};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{collections::BTreeMap, num::NonZeroU64};
+use std::num::NonZeroU64;
 
 mod frame;
 mod service;
 pub use frame::{HostCall, HostOp, Route, WorkerFrame};
 pub use service::{Refusal, RefusalCode, StreamService};
+
+include!("worker_gen.rs");
 
 pub const PROTOCOL_VERSION: u8 = 1;
 /// The worker takes the arguments of a call as its own.
@@ -118,7 +119,19 @@ pub enum Problem {
 pub struct Hello {
     pub protocol_version: u8,
     pub role: Role,
-    pub limits: Object,
+    pub limits: HelloLimits,
+}
+
+impl HelloLimits {
+    /// The hello of the host to a worker with these limits.
+    #[must_use]
+    pub fn hello(&self) -> Hello {
+        Hello {
+            protocol_version: PROTOCOL_VERSION,
+            role: Role::Extension,
+            limits: self.clone(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
@@ -149,7 +162,7 @@ pub struct Bind {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub package: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub environment: Option<BTreeMap<String, String>>,
+    pub environment: Option<std::collections::BTreeMap<String, String>>,
     pub package_dir: String,
     pub declaration: Object,
     pub implementation: String,
@@ -171,7 +184,20 @@ pub struct Call {
     pub target: String,
     pub kind: CallKind,
     pub arguments: Object,
-    pub context: Object,
+    pub context: CallContext,
+}
+
+impl CallContext {
+    /// A call gets the name of its session only, never the files of the session. An empty name
+    /// is a call outside a session.
+    #[must_use]
+    pub fn of_session(id: &str) -> Self {
+        let session = (!id.is_empty()).then(|| CallSession { id: id.to_owned() });
+        Self {
+            session,
+            has_attachment_store: None,
+        }
+    }
 }
 
 /// Why a runtime request or a host call failed. The worker protocol and the session

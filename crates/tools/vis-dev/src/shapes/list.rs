@@ -37,6 +37,17 @@ const fn runtime_session(pointer: &'static str, name: &'static str) -> Shape {
     }
 }
 
+/// A shape of the frames between the gateway and an extension worker.
+const fn worker(pointer: &'static str, name: &'static str) -> Shape {
+    Shape {
+        module: "worker",
+        ..shape("runtime-protocol", pointer, name)
+    }
+}
+
+/// The files whose readers refuse an unknown key: both ends of a frame come from one contract.
+pub(super) const STRICT: &[&str] = &["runtime-protocol"];
+
 pub(super) const SHAPES: &[Shape] = &[
     event("gateway", "/$defs/session_event_type", "Kind"),
     event("gateway", "/$defs/step_updated_payload", "StepUpdated"),
@@ -1613,6 +1624,9 @@ pub(super) const SHAPES: &[Shape] = &[
     shape("automations", "/$defs/delivery_input", "DeliveryInput"),
     shape("automations", "/$defs/secret_request", "SecretRequest"),
     gateway("decisions", "/$defs/decision_load", "DecisionLoad"),
+    worker("/$defs/hello_limits", "HelloLimits"),
+    worker("/$defs/call_context", "CallContext"),
+    worker("/$defs/call_session", "CallSession"),
     // The words of the query parameters.
     gateway("projects", "/$defs/archive_filter", "ArchiveFilter"),
     gateway("projects", "/$defs/project_list_extra", "ProjectListExtra"),

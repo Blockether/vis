@@ -61,7 +61,13 @@ pub(crate) fn generate(root: &Path) -> io::Result<Vec<(PathBuf, String)>> {
 
 fn render(documents: &Documents, shapes: &[Shape]) -> Result<Vec<(String, String)>, String> {
     let items = types::Types::read(documents, shapes, list::SAME, list::PLAIN)?;
-    let mut files = rust::print(&items, documents.requests(), &documents.patch_targets());
+    let mut strict = documents.requests();
+    strict.extend(
+        list::STRICT
+            .iter()
+            .flat_map(|file| documents.definitions(file)),
+    );
+    let mut files = rust::print(&items, strict, &documents.patch_targets());
     events::add(documents, &items, &mut files)?;
     Ok(files)
 }

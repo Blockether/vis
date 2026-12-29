@@ -59,7 +59,7 @@
     },
     "Open a worker connection": {
       "definition": "hello_request",
-      "value": {"id": 1, "op": "hello", "protocol_version": 1, "role": "extension", "limits": {"deadline_ms": 5000}}
+      "value": {"id": 1, "op": "hello", "protocol_version": 1, "role": "extension", "limits": {"frame_bytes": 8388608}}
     },
     "Cancel a call": {"definition": "cancel_request", "value": {"id": 2, "op": "cancel", "call": "call-5"}},
     "Stop a worker": {"definition": "stop_request", "value": {"id": 3, "op": "stop"}},
@@ -199,12 +199,12 @@
     "A worker request ID must be positive": {
       "definition": "hello_request",
       "rule": "minimum",
-      "value": {"id": 0, "op": "hello", "protocol_version": 1, "role": "extension", "limits": {"deadline_ms": 5000}}
+      "value": {"id": 0, "op": "hello", "protocol_version": 1, "role": "extension", "limits": {"frame_bytes": 8388608}}
     },
     "The worker cannot select another role": {
       "definition": "hello_request",
       "rule": "enum",
-      "value": {"id": 1, "op": "hello", "protocol_version": 1, "role": "custom", "limits": {"deadline_ms": 5000}}
+      "value": {"id": 1, "op": "hello", "protocol_version": 1, "role": "custom", "limits": {"frame_bytes": 8388608}}
     },
     "A worker request cannot include connection identity": {
       "definition": "hello_request",
@@ -214,7 +214,7 @@
         "op": "hello",
         "protocol_version": 1,
         "role": "extension",
-        "limits": {"deadline_ms": 5000},
+        "limits": {"frame_bytes": 8388608},
         "connection": "worker"
       }
     },

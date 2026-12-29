@@ -176,7 +176,7 @@ pub(in crate::host) fn run_automation<'a>(
                     target,
                     kind: CallKind::Callback,
                     arguments: payload,
-                    context: vis_engine::context::SessionContext::extension(&host.session),
+                    context: CallContext::of_session(&host.session),
                 },
                 timeout_ms,
             )

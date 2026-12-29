@@ -427,7 +427,7 @@ fn exercise_pair(resources: Option<&Path>, shared_project: bool) {
                 ..ac.clone()
             },
             Call {
-                context: serde_json::Map::from_iter([("session".into(), other.clone().into())]),
+                context: vis_contract::worker::CallContext::of_session(&other),
                 ..ac.clone()
             },
             Call {

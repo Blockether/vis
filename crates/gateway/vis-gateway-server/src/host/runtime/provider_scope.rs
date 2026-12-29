@@ -10,6 +10,7 @@ use std::sync::{
 };
 use tokio::sync::watch;
 use vis_codec::lock::Lock;
+use vis_contract::worker::CallContext;
 use vis_gateway_core::extensions::{
     AuthPrint, ProviderBindings, ProviderCallback, ProviderDeclaration,
 };
@@ -345,7 +346,7 @@ impl Lease {
         if !self.live() {
             return Err(revoked());
         }
-        let context = SessionContext::extension(&self.session);
+        let context = CallContext::of_session(&self.session);
         let args = Object::from_iter([("args".into(), Value::Array(args))]);
         let limit = if slot == "auth_fn" {
             120_000

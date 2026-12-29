@@ -299,7 +299,7 @@ pub(super) async fn pick(
     )
     .await
     .map_err(io::Error::other)?;
-    let limits = HelloLimits::of_runtime(&config.raw(), &runtime.descriptor().id);
+    let limits = hello_limits(&config.raw(), &runtime.descriptor().id);
     let config = [
         vis_config::Tier::GlobalYaml,
         vis_config::Tier::State,
