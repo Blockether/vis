@@ -280,6 +280,8 @@ function useStoredPreferences() {
   return { pref, setPref, speechPrefs, setSpeechPrefs };
 }
 
+const navigationState = 'text-dialog-hint hover:text-foreground focus-visible:underline focus-visible:outline-none aria-[current=page]:emphasis-strong aria-[current=page]:text-foreground';
+
 function useSearchShortcut(searchInput: RefObject<HTMLInputElement | null>, setIsPageShown: (shown: boolean) => void) {
   useEffect(() => {
     // Handle the shortcut before the session search behind this dialog.
@@ -443,9 +445,10 @@ function useSettingsDialog({
           choose(id);
         }}
         className={cn(
-          'rail-list-row w-full min-w-0 text-left text-dialog-hint transition-colors duration-150 hover:text-foreground focus-visible:underline focus-visible:outline-none hover:bg-hover aria-[current=page]:bg-accent-surface aria-[current=page]:text-accent-ink',
+          'rail-list-row w-full min-w-0 text-left transition-colors duration-150',
+          navigationState,
           id === 'application'
-            ? 'min-h-10 type-navigation-section emphasis-heading mouse:min-h-8'
+            ? 'min-h-10 type-navigation-section emphasis-regular mouse:min-h-8'
             : 'session-row-height type-navigation-detail emphasis-label',
         )}
       >
@@ -536,7 +539,10 @@ function SettingsNavigation({ model, showPage }: { model: SettingsDialogModel; s
               aria-expanded={unavailable ? undefined : open}
               aria-current={!isAdding && unavailable && model.unavailable && model.selected === conn ? 'page' : undefined}
               onClick={() => unavailable ? model.openMachine(conn) : setExpandedId(open ? undefined : id)}
-              className="flex project-row-height min-w-0 flex-1 items-center gap-(--layout-gap) text-left type-navigation-detail emphasis-label text-dialog-hint hover:text-foreground focus-visible:underline focus-visible:outline-none aria-expanded:text-foreground hover:bg-hover aria-[current=page]:bg-accent-surface aria-[current=page]:text-accent-ink">
+              className={cn(
+                'flex project-row-height min-w-0 flex-1 items-center gap-(--layout-gap) text-left type-navigation-detail emphasis-label aria-expanded:text-foreground',
+                navigationState,
+              )}>
               {unavailable ? <CircleAlertIcon className="size-(--vis-icon-row) shrink-0 text-err" />
                 : <AddressIcon className="size-(--vis-icon-row) shrink-0" />}
               <span className="min-w-0 truncate">{label}</span>

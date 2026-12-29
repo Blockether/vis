@@ -64,6 +64,12 @@ describe('adding a machine from the settings dialog', () => {
     await userEvent.click(machine);
     expect(await screen.findByLabelText('Bearer token')).toBeVisible();
     expect(machine).toHaveAttribute('aria-current', 'page');
+    const application = screen.getByRole('button', { name: 'Application' });
+    expect(application).not.toHaveAttribute('aria-current');
+    for (const item of [machine, application]) {
+      expect(item).toHaveClass('aria-[current=page]:emphasis-strong');
+      expect(item.className).not.toMatch(/(?:current=page\]|hover):bg-/);
+    }
     expect(screen.queryByText('Loading settings…')).toBeNull();
     expect(screen.getByRole('button', { name: 'Retry connection to tower' })).toBeVisible();
   });
