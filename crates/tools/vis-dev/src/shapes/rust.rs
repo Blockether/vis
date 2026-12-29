@@ -400,8 +400,8 @@ impl Printer {
         let refusal = format!("Err(\"The value is not one of: {names}.\".to_owned())");
         let arm = format!("            {} =>", others.join("\n            | "));
         // As rustfmt prints it: on the last line when it fits there.
-        let last = arm.lines().last().map_or(0, str::len);
-        self.line(&if last + refusal.len() + 2 <= 100 {
+        let last = arm.lines().last().unwrap_or_default();
+        self.line(&if format!("{last} {refusal},").len() <= 100 {
             format!("{arm} {refusal},")
         } else {
             format!("{arm} {{\n                {refusal}\n            }}")
