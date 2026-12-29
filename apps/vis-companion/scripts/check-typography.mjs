@@ -127,6 +127,14 @@ async function checkModels(page) {
   await page.goto(server.resolvedUrls.local[0] + 'look.html?scene=ModelPicker&state=balanced');
   const model = page.locator('.picker-model').first();
   const search = page.getByRole('searchbox');
+  await page.locator('.level-slider').first().waitFor();
+  // Reported: the words in the foot had three sizes and weights.
+  const foot = await page.locator('.picker-add > span, .level-slider-word').evaluateAll((nodes) => nodes.map((node) => {
+    const style = getComputedStyle(node);
+    return [style.fontSize, style.lineHeight, style.fontWeight].join(' ');
+  }));
+  assert.ok(foot.length >= 5, 'The foot shows the action, the level and its hint');
+  assert.deepEqual([...new Set(foot)], ['12px 18px 700']);
   const before = await search.evaluate((node) => getComputedStyle(node).font);
   await page.addStyleTag({ content: `
     :root { --vis-model-picker-text: 15px; --vis-model-picker-leading: 21px;

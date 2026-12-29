@@ -295,7 +295,7 @@ function AnchoredPicker({ picker, options }: { picker: PickerView; options: Prop
                 className="app-focus-ring picker-add"
               >
                 <PlusIcon className="size-(--vis-icon-row)" />
-                <span className="truncate emphasis-strong max-sm:hidden">Add provider</span>
+                <span className="truncate type-composer-copy emphasis-strong max-sm:hidden">Add provider</span>
               </ButtonBase>
             )}
           </nav>

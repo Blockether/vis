@@ -91,9 +91,9 @@ export function LevelSlider({ label, icon, levels, value, name, hint, onPick, cl
 
   // Drawn twice: on the paper, and in ink inside the block, cut where the block ends.
   const words = (
-    <span aria-hidden="true" className="level-slider-words">
+    <span aria-hidden="true" className="level-slider-words type-composer-copy emphasis-strong">
       {icon}
-      <span className="level-slider-word shrink-0 capitalize type-composer-copy emphasis-heading" style={{ marginLeft: nameShift }}>{word}</span>
+      <span className="level-slider-word shrink-0 capitalize" style={{ marginLeft: nameShift }}>{word}</span>
       <span className="level-slider-word level-slider-hint ml-auto truncate" style={{ marginRight: hintShift }}>{hint?.(shown)}</span>
     </span>
   );
