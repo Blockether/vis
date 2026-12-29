@@ -3,9 +3,18 @@
 from __future__ import annotations
 
 import builtins
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from os import PathLike
-from typing import TYPE_CHECKING, Any, Generic, Literal, TypedDict, TypeVar, cast
+from typing import (
+    TYPE_CHECKING,
+    Generic,
+    Literal,
+    TypeAlias,
+    TypedDict,
+    TypeVar,
+    cast,
+    overload,
+)
 from weakref import WeakSet
 
 import blockether.vis as _vis
@@ -34,10 +43,23 @@ from blockether.vis.types import (
 from .space import Space
 
 if TYPE_CHECKING:
-    from .. import _models
-else:
-    _models = _LazyModule("blockether.vis._models")
+    from blockether.vis._backend import _streams
+    from blockether.vis._types_generated import (
+        SessionHistory,
+        SessionList,
+        SessionModelRecord,
+        SessionRecord,
+        SpaceRecord,
+    )
 
+    from .. import _models
+    from . import history as _histories
+else:
+    _histories = _LazyModule("blockether.vis._entities.history")
+    _models = _LazyModule("blockether.vis._models")
+    _streams = _LazyModule("blockether.vis._backend._streams")
+
+_Events: TypeAlias = "_streams._SyncStream | _streams._AsyncStream"
 _T = TypeVar("_T")
 _ResponseModel = TypeVar("_ResponseModel")
 
@@ -52,49 +74,54 @@ class Page(TypedDict, Generic[_T], total=False):
     next_cursor: str | None
 
 
-def _session(raw: Any, maker: Maker) -> Session:
+def _session(raw: object, maker: Maker) -> Session:
     if isinstance(raw, dict) and "session" in raw:
         raw = raw["session"]
     return maker.make(Session, raw)
 
 
-def _created(raw: Any, maker: Maker) -> Session:
+def _created(raw: object, maker: Maker) -> Session:
     _field(raw, "id", str)
     return maker.make(Session, raw)
 
 
-def _page(raw: dict, maker: Maker) -> Page[Session]:
+def _page(raw: SessionList, maker: Maker) -> Page[Session]:
     return cast(
         Page[Session], {**raw, "sessions": maker.many(Session, raw["sessions"])}
     )
 
 
-def _model(raw: Any, maker: Maker) -> _models.SessionModel:
+def _model(
+    raw: _models.SessionModel | SessionModelRecord, maker: Maker
+) -> _models.SessionModel:
     cls = _models.SessionModel
     return raw if isinstance(raw, cls) else cls.from_wire(raw)
 
 
-def _history(raw: Any, maker: Maker) -> Any:
-    from . import history
+def _history(
+    raw: SessionHistory, maker: Maker
+) -> _histories.History | _histories.Matches:
+    return _histories.convert(raw, maker.binding.backend, maker.binding, maker.flavor)
 
-    return history.convert(raw, maker.binding.backend, maker.binding, maker.flavor)
 
-
-def _spaces(raw: Any, maker: Maker) -> list[Space]:
+def _spaces(raw: list[SpaceRecord], maker: Maker) -> list[Space]:
     from .space import Space
 
     return maker.many(Space, raw)
 
 
-def _event_stream(source: Any, args: dict[str, Any]) -> Any:
-    session = args["self"]
+def _event_stream(source: _Events, args: Mapping[str, object]) -> _Events:
+    session = cast(Session, args["self"])
     if (streams := getattr(session, "_event_streams", None)) is None:
         session._event_streams = streams = WeakSet()
     streams.add(source)
     return source
 
 
-class Session(Entity):
+_Record: TypeAlias = "SessionRecord"
+
+
+class Session(Entity[_Record]):
     """A Vis session that belongs to one client.
 
     Data fields describe the response that returned this handle. Fields absent
@@ -181,6 +208,7 @@ class Session(Entity):
     )
     is_unread: bool | None = field("is_unread", "The session is unread.", None)
     match: SessionMatch | None = field("match", "The session match.", None)
+    _event_streams: WeakSet[_streams._SyncStream | _streams._AsyncStream]
 
     @classmethod
     @operation("Session.list", kind="classmethod", result=_page)
@@ -274,7 +302,7 @@ class Session(Entity):
 
     @operation("Session.send", kind="method")
     def send(
-        self, request: str, *, idempotency_key: str | None = None, **options: Any
+        self, request: str, *, idempotency_key: str | None = None, **options: object
     ) -> _vis.types.Turn:
         """Send a request and return the turn without waiting for it."""
         ...
@@ -287,7 +315,7 @@ class Session(Entity):
         timeout: float = 300,
         response_model: type[_ResponseModel] | None = None,
         max_corrections: int = 2,
-        **options: Any,
+        **options: object,
     ) -> TurnRecord | _ResponseModel:
         """Send a request and wait for the turn result."""
         ...
@@ -299,7 +327,7 @@ class Session(Entity):
         *,
         iteration_budget: int | None = None,
         idempotency_key: str | None = None,
-        **options: Any,
+        **options: object,
     ) -> _vis.types.Turn:
         """Start a turn that works toward this objective."""
         ...
@@ -329,7 +357,7 @@ class Session(Entity):
         ...
 
     @operation("Session.update", kind="method", result=_session)
-    def update(self, **fields: Any) -> Session:
+    def update(self, **fields: object) -> Session:
         """Change the specified fields and return a handle with the updated fields."""
         ...
 
@@ -397,6 +425,26 @@ class Session(Entity):
         """
         ...
 
+    @overload
+    def history(
+        self,
+        *,
+        turn: int | None = None,
+        from_turn: int | None = None,
+        to_turn: int | None = None,
+        search: None = None,
+    ) -> _histories.History: ...
+
+    @overload
+    def history(
+        self,
+        *,
+        turn: int | None = None,
+        from_turn: int | None = None,
+        to_turn: int | None = None,
+        search: str,
+    ) -> _histories.Matches: ...
+
     @operation("Session.history", kind="method", result=_history)
     def history(
         self,
@@ -405,7 +453,7 @@ class Session(Entity):
         from_turn: int | None = None,
         to_turn: int | None = None,
         search: str | None = None,
-    ) -> Any:
+    ) -> _histories.History | _histories.Matches:
         """Read the history of this session, as the sandbox `read_session` does.
 
         The index holds turns, iterations, blocks, shells and routing failures.

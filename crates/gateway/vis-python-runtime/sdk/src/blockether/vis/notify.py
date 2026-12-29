@@ -3,16 +3,20 @@
 from __future__ import annotations
 
 import math
-from typing import Any
+from typing import TYPE_CHECKING, cast
 
 from blockether.vis._ops import operation
+
+if TYPE_CHECKING:
+    from blockether.vis._backend import Args
 
 __all__ = ["info", "success", "warn", "error"]
 
 
-def _duration(args: dict[str, Any]) -> None:
+def _duration(args: Args) -> None:
     """Turn `duration` in seconds into the `duration_ms` that the gateway takes."""
-    seconds = args.pop("duration", None)
+    # The gateway has no `duration`, so the key does not stay in the arguments.
+    seconds = cast("dict[str, object]", args).pop("duration", None)
     args["duration_ms"] = None
     if seconds is None:
         return
@@ -21,7 +25,7 @@ def _duration(args: dict[str, Any]) -> None:
     rule = definition("gateway", "notification_payload")["properties"]["duration_ms"]
     low, high = rule["minimum"] / 1000, rule["maximum"] / 1000
     if (
-        type(seconds) not in (int, float)
+        (type(seconds) is not int and type(seconds) is not float)
         or not math.isfinite(seconds)
         or not low <= seconds <= high
     ):

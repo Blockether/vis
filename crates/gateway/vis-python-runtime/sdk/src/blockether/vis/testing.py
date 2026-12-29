@@ -25,6 +25,7 @@ from collections.abc import (
 )
 from contextlib import AbstractContextManager, suppress
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from queue import Empty, Full, Queue
 from types import TracebackType
@@ -33,13 +34,13 @@ from typing import (
     Any,
     Literal,
     NamedTuple,
+    TypeAlias,
     TypedDict,
     TypeVar,
     cast,
 )
 
 from blockether.vis import _binding, _contracts, _records, errors
-from blockether.vis._backend import Args
 from blockether.vis._binding import Binding, Flavor
 from blockether.vis._local_shell import (
     shell_argv,
@@ -47,10 +48,11 @@ from blockether.vis._local_shell import (
     stdin_bytes,
     stream_text,
 )
-from blockether.vis._wire import JSONValue, to_wire
+from blockether.vis._wire import JSONValue, apply, to_wire
 
 if TYPE_CHECKING:
     from blockether.vis import _types_generated as _types
+    from blockether.vis._backend import Args
 
 __all__ = ["LocalBackend", "LiveRecorder", "assert_tree", "assert_catalog", "bounds"]
 
@@ -223,7 +225,10 @@ class LocalBackend:
         pattern = args["pattern"]
         _event_name("pattern", pattern)
         listener = _Listener(
-            _binding.owner(binding), _event_session(args, binding), pattern, send
+            _binding.owner(binding),
+            _event_session(args["scope"], binding),
+            pattern,
+            send,
         )
         with self._lock:
             self._check_open()
@@ -293,7 +298,7 @@ class LocalBackend:
         if topic.startswith("vis."):
             raise errors.PermissionDenied("only Vis can publish topics below vis.")
         owner = _binding.owner(binding)
-        session = _event_session(args, binding)
+        session = _event_session(args["scope"], binding)
         signal = {
             "topic": topic,
             "scope": args["scope"],
@@ -342,7 +347,9 @@ class LocalBackend:
         if op == "write":
             data = args["data"]
             with path.open("ab" if args["append"] else "wb") as f:
-                return f.write(data.encode() if isinstance(data, str) else data)
+                return f.write(
+                    data.encode() if isinstance(data, str) else cast(bytes, data)
+                )
         if op == "list":
             return [p.name for p in path.iterdir()]
         if op == "exists":
@@ -379,15 +386,15 @@ class LocalBackend:
             key = args["key"]
             return _json(store[key]) if key in store else args["default"]
         if op == "pop":
-            return store.pop(args["key"], args["default"])
+            return store.pop(cast(str, args["key"]), args["default"])
         if op == "keys":
             return list(store)
         if op == "items":
             return [(key, _json(value)) for key, value in store.items()]
         if op == "set":
-            store[args["key"]] = _json(args["value"])
+            store[cast(str, args["key"])] = _json(args["value"])
         elif op == "delete":
-            store.pop(args["key"], None)
+            store.pop(cast(str, args["key"]), None)
         elif op == "clear":
             store.clear()
         elif op == "update":
@@ -400,7 +407,7 @@ class LocalBackend:
         if op == "Shell":
             if args["is_jailed"]:
                 raise errors.PermissionDenied("LocalBackend cannot start jailed shells")
-            session = args["session"]
+            session = cast(str, args["session"])
             shell_id = args.get("id") or uuid.uuid4().hex
             if (previous := self._shells.get(shell_id)) is not None:
                 if previous.session != session:
@@ -423,11 +430,11 @@ class LocalBackend:
                         env[name] = value
             is_login = args["env"] is None and shutil.which("bash") is not None
             proc, writer, copier = spawn_shell(
-                shell_argv(command, args["args"], is_login=is_login),
+                shell_argv(command, cast("list[str]", args["args"]), is_login=is_login),
                 cwd=cwd,
                 env=env,
                 output=output,
-                data=stdin_bytes(args["stdin"]),
+                data=stdin_bytes(cast("str | dict[str, str] | None", args["stdin"])),
                 is_tty=args["is_tty"],
                 is_stdin_open=args["is_stdin_open"],
             )
@@ -451,7 +458,7 @@ class LocalBackend:
                 for key, value in self._shells.items()
                 if value.session == args["session"]
             ]
-        shell_id = args["id"] if op == "Shell.attach" else args["self"]["id"]
+        shell_id = cast(str, args["id"]) if op == "Shell.attach" else args["self"]["id"]
         record = args.get("_record") or self._shells[shell_id]
         if op == "Shell.attach":
             if (
@@ -580,11 +587,11 @@ class LocalBackend:
         if op == "snapshot_manifest":
             from blockether.vis._backend._transport import snapshot_manifest
 
-            return snapshot_manifest(args["data"])
+            return snapshot_manifest(cast(bytes, args["data"]))
         session_id = (
             _binding.session_id(binding)
             if op == "current"
-            else args["id"]
+            else cast(str, args["id"])
             if op == "get"
             else args["self"]["id"]
         )
@@ -651,10 +658,10 @@ class LocalBackend:
         def listener(relay: _EventRelay) -> _WireListener:
             loop = args.get("_loop")
 
-            def listen(event: dict[str, Any]) -> None:
+            def listen(event: _types.SdkViewEvent) -> None:
                 with _binding.bind(binding):
                     result = relay(event)
-                    if result is not None and loop is not None:
+                    if asyncio.iscoroutine(result) and loop is not None:
                         running = None
                         with suppress(RuntimeError):
                             running = asyncio.get_running_loop()
@@ -722,15 +729,16 @@ class LocalBackend:
                 spec["placement"] = "panel"
             elif spec["placement"] == "global":
                 spec.update(placement="attachment", scope="global")
-            spec["nodes"], validators = _strip_validators(spec["nodes"])
+            nodes = cast("Iterable[object]", spec["nodes"])
+            spec["nodes"], validators = _strip_validators(nodes)
             relay = _EventRelay(args["on_event"], validators)
             listen = listener(relay)
 
             with self._lock:
                 self._check_open()
                 owner = _binding.owner(binding)
-                key = spec.setdefault("key", uuid.uuid4().hex)
-                ident = owner, session, spec["placement"], key
+                key = str(spec.setdefault("key", uuid.uuid4().hex))
+                ident = owner, session, str(spec["placement"]), key
                 recorder = self._view_keys.get(ident)
                 if (
                     recorder is None
@@ -775,7 +783,7 @@ class LocalBackend:
                         or self._view_info(recorder)["placement"] == args["placement"]
                     )
                 ]
-            view_id = args["id"] if op == "get" else args["self"]["id"]
+            view_id = cast(str, args["id"]) if op == "get" else args["self"]["id"]
             recorder = self._views[view_id]
         if op == "get":
             if recorder._view_scope != "global" and recorder._session != session:
@@ -785,7 +793,7 @@ class LocalBackend:
             return recorder._operator(args["action"])
         if op in {"reply", "set_status", "archive"}:
             return recorder._app_operation(op, args)
-        envelope = {"op": op, "view_id": view_id}
+        envelope: dict[str, object] = {"op": op, "view_id": view_id}
         if op in {
             "update",
             "flush",
@@ -896,7 +904,10 @@ class LocalBackend:
                 "label": args.get("label"),
                 "audience": args.get("audience"),
             }
-            self._attachments[attachment_id] = {"row": row, "content": bytes(value)}
+            self._attachments[attachment_id] = {
+                "row": row,
+                "content": bytes(cast(bytes, value)),
+            }
             return _json(row)
         if op == "list":
             return [
@@ -905,7 +916,7 @@ class LocalBackend:
                 if item["row"]["session_id"] == args["session"]
                 and (args["name"] is None or item["row"]["name"] == args["name"])
             ]
-        attachment_id = args["target"] if op == "get" else args["self"]["id"]
+        attachment_id = cast(str, args["target"]) if op == "get" else args["self"]["id"]
         item = self._attachments[attachment_id]
         if op == "get" and args["session"] != item["row"]["session_id"]:
             raise KeyError(attachment_id)
@@ -930,7 +941,7 @@ class LocalBackend:
         if op == "tools.call":
             with self._lock:
                 self._check_open()
-                fn = self._tools[args["name"]]
+                fn = self._tools[cast(str, args["name"])]
             result = _records.invoke(fn, args["args"], args["kwargs"])
             if asyncio.iscoroutine(result):
                 result.close()
@@ -942,12 +953,12 @@ class LocalBackend:
         with self._lock:
             self._check_open()
             if domain == "fs":
-                return self._fs(name, args, args["session"])
+                return self._fs(name, args, cast(str, args["session"]))
             if domain == "state":
                 return self._state_call(name, args, binding)
             if domain == "notify":
                 scope = args["scope"] or ("session" if binding.session_id else "global")
-                session = _event_session({"scope": scope}, binding)
+                session = _event_session(scope, binding)
                 notice = {
                     **args,
                     "text": str(args["text"]),
@@ -971,7 +982,7 @@ class LocalBackend:
                 return self._publish(args, binding)
             if op == "hitl.ask":
                 _binding.session_id(binding)
-                _check_form_nodes(args["nodes"])
+                _check_form_nodes(cast("Sequence[Mapping[str, object]]", args["nodes"]))
                 reply = (
                     self._answers.popleft()
                     if self._answers
@@ -1007,7 +1018,7 @@ class LocalBackend:
 
             with self._lock:
                 self._check_open()
-                fn = self._tools[args["name"]]
+                fn = self._tools[cast(str, args["name"])]
             result = await asyncio.to_thread(
                 _records.invoke, fn, args["args"], args["kwargs"]
             )
@@ -1085,20 +1096,16 @@ class LocalBackend:
                 else self._session_root(binding.session_id)
             )
         if op == "context.vc_files":
-            root = self._local("context.session_root", {}, binding)
+            root = self._local("context.session_root", args, binding)
             return sorted(p.relative_to(root) for p in root.rglob("*") if p.is_file())
         if op == "context.env":
-            return os.getenv(args["name"], args["default"])
+            return os.getenv(cast(str, args["name"]), args["default"])
         if op == "context.provider":
             return (binding.call or {}).get("provider")
         if op == "context.is_detached":
             return bool(_binding.call(binding).get("is_detached"))
         if op == "context.call_env":
             return dict(_binding.call(binding).get("env") or {})
-        if op == "context.run_in_thread":
-            from blockether.vis.context import run_in_thread
-
-            return run_in_thread(args["fn"], *args["args"])
         if op == "python.environment":
             return "project"
         if op == "python.dependency_sync":
@@ -1118,22 +1125,22 @@ class LocalBackend:
         if op == "secrets.write_file":
             from blockether.vis.secrets import _write_private_file
 
-            return _write_private_file(args["path"], args["text"])
+            return apply(_write_private_file, args)
         if op.startswith("hooks."):
             _binding.call(binding)
             from blockether.vis import hooks
 
-            return getattr(hooks, "_" + op.split(".", 1)[1])(**args)
+            return apply(getattr(hooks, "_" + op.split(".", 1)[1]), args)
         if op.startswith("slash."):
             _binding.call(binding)
             from blockether.vis.slash import _result
 
-            return _result("ok" if op == "slash.ok" else "error", **args)
+            status = "ok" if op == "slash.ok" else "error"
+            return apply(partial(_result, status), args)
         raise errors.NotSupported(f"{op} has no local implementation")
 
 
-def _event_session(args: Args, binding: Binding) -> str | None:
-    scope = args["scope"]
+def _event_session(scope: str | None, binding: Binding) -> str | None:
     if scope == "global":
         return None
     if scope == "session":
@@ -1173,7 +1180,7 @@ def _check_form_nodes(nodes: Sequence[Mapping[str, Any]], path: str = "/nodes") 
             _check_form_nodes(children, f"{at}/children")
 
 
-_WireListener = Callable[[dict[str, Any]], None]
+_WireListener: TypeAlias = "Callable[[_types.SdkViewEvent], None]"
 
 
 def _log_text(text: object) -> str:
@@ -1717,7 +1724,7 @@ class LiveRecorder:
             candidate = self._copy(view)
             answer = {"view_id": self.view_id, "is_open": True}
             if op == "set_status":
-                receipt = self._receipt(candidate, args["submission_id"])
+                receipt = self._receipt(candidate, str(args["submission_id"]))
                 self._advance(receipt, args["status"], args["note"])
                 answer["submission"] = receipt
             else:
@@ -1727,7 +1734,10 @@ class LiveRecorder:
                     if node["id"] == args["node_id"]
                 )
                 thread = self._app_thread(
-                    node, args["thread_id"], args["item_id"], args["anchor"]
+                    node,
+                    cast("str | None", args["thread_id"]),
+                    args["item_id"],
+                    args["anchor"],
                 )
                 message = {
                     "id": uuid.uuid4().hex,

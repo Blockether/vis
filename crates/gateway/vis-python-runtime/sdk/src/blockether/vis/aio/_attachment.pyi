@@ -6,7 +6,6 @@ from blockether.vis._entities.attachment import AttachmentFigure
 from blockether.vis._entities.attachment import AttachmentImage
 from blockether.vis._entities.attachment import PathLike
 from blockether.vis._ops import Entity
-from typing import Any
 import builtins
 
 class Attachment(Entity):
@@ -34,7 +33,7 @@ class Attachment(Entity):
         cls,
         *,
         name: str | None = ...,
-        turns: Any = ...,
+        turns: object = ...,
         session: _aio.Session | None = ...,
     ) -> builtins.list[Attachment]: ...
     @property

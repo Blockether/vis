@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import fields, is_dataclass
 from importlib import import_module
 from types import MappingProxyType, ModuleType
-from typing import TYPE_CHECKING, TypeAlias, TypedDict, TypeVar, overload
+from typing import TYPE_CHECKING, Any, TypeAlias, TypedDict, TypeVar, overload
 
 if TYPE_CHECKING:
     from _typeshed import DataclassInstance
@@ -15,6 +15,15 @@ if TYPE_CHECKING:
 JSONValue: TypeAlias = (
     str | int | float | bool | None | list["JSONValue"] | dict[str, "JSONValue"]
 )
+JSONObject: TypeAlias = dict[str, JSONValue]
+"""An open JSON object: a person, a project, a model or an extension names its keys."""
+AuthorValue: TypeAlias = Any
+"""A value whose type only the author of an extension knows: what the author stored or
+built, or what a tool gives back. The author uses it without a cast. This is the only
+`Any` of the SDK."""
+BuiltNode: TypeAlias = dict[str, AuthorValue]
+"""A node that a builder of `vis.ui` gives. Its keys depend on the builder, and the author
+can change it before the view opens."""
 JSONInput: TypeAlias = (
     str | int | float | bool | None | Sequence["JSONInput"] | Mapping[str, "JSONInput"]
 )
@@ -112,6 +121,18 @@ def to_wire(value: object) -> object:
     if isinstance(value, (tuple, list)):
         return [to_wire(v) for v in value]
     return value
+
+
+def apply(make: Callable[..., _V], args: Mapping[str, object]) -> _V:
+    """Call `make` with `args`, the checked arguments of an operation, by name."""
+    return make(**args)
+
+
+def build(
+    make: Callable[..., _V], names: Iterable[str], value: Mapping[str, object]
+) -> _V:
+    """Call `make` with the `names` that `value` has. The contract checked the value."""
+    return make(**{name: value[name] for name in names if name in value})
 
 
 def compact_json_bytes(value: object) -> bytes:

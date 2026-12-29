@@ -4,27 +4,39 @@ from __future__ import annotations
 
 import builtins
 from pathlib import Path
-from typing import Any, cast
+from typing import TYPE_CHECKING, TypeAlias, cast
 
 from blockether.vis._entities._data import field
 from blockether.vis._ops import Entity, Maker, operation
+
+if TYPE_CHECKING:
+    from blockether.vis._types_generated import (
+        CapabilitySpeechVoice,
+        SpeechVoice,
+        SpeechVoices,
+    )
 
 _DEFAULT_ENGINE = "pocket-tts-local"
 _UNSET = cast(str | None, object())
 
 
-def _voice(raw: Any, maker: Maker) -> Voice:
+def _voice(raw: SpeechVoice | CapabilitySpeechVoice, maker: Maker) -> Voice:
     return maker.make(Voice, raw.get("voice", raw) if isinstance(raw, dict) else raw)
 
 
-def _voices(raw: Any, maker: Maker) -> list[Voice]:
-    if isinstance(raw, dict):
-        engine = raw["engine"]["id"]
-        raw = [{"engine": engine, **row} for row in raw["voices"]]
-    return maker.many(Voice, raw)
+def _voices(
+    raw: SpeechVoices | list[CapabilitySpeechVoice], maker: Maker
+) -> list[Voice]:
+    if isinstance(raw, list):
+        return maker.many(Voice, raw)
+    engine = raw["engine"]["id"]
+    return maker.many(Voice, [{"engine": engine, **row} for row in raw["voices"]])
 
 
-class Voice(Entity):
+_Record: TypeAlias = "CapabilitySpeechVoice"
+
+
+class Voice(Entity[_Record]):
     """A voice and the speech engine that can use it."""
 
     label: str = field("label", "The name shown for this voice.")

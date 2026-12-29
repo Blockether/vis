@@ -3,16 +3,15 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any
 
-from blockether.vis._ops import operation
-from blockether.vis._wire import JSONInput
+from blockether.vis._ops import Maker, operation
+from blockether.vis._wire import AuthorValue, JSONInput
 
 __all__ = ["get", "set", "delete", "pop", "keys", "items", "clear", "update"]
 
 
 @operation("state.get")
-def get(key: str, default: Any = None) -> Any:
+def get(key: str, default: AuthorValue = None) -> AuthorValue:
     """Read a value, or return the default when the key is absent."""
     ...
 
@@ -30,7 +29,7 @@ def delete(key: str) -> None:
 
 
 @operation("state.pop")
-def pop(key: str, default: Any = None) -> Any:
+def pop(key: str, default: AuthorValue = None) -> AuthorValue:
     """Remove and return a value, or return the default."""
     ...
 
@@ -41,8 +40,15 @@ def keys() -> list[str]:
     ...
 
 
-@operation("state.items", result=lambda raw, _: [(k, v) for k, v in raw])
-def items() -> list[tuple[str, Any]]:
+def _pairs(
+    raw: list[tuple[str, AuthorValue]], _: Maker
+) -> list[tuple[str, AuthorValue]]:
+    # JSON has no tuples, so a pair arrives as a list.
+    return [(key, value) for key, value in raw]
+
+
+@operation("state.items", result=_pairs)
+def items() -> list[tuple[str, AuthorValue]]:
     """Return the key and value pairs in this store."""
     ...
 

@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any
 
-from blockether.vis._backend import Args
 from blockether.vis._backend._live_view_routes import (
     _VIEW_DOORS,
     _VIEW_WATCH_DOORS,
@@ -15,6 +14,7 @@ from blockether.vis._binding import Binding
 from blockether.vis.ui import ViewEvent
 
 if TYPE_CHECKING:
+    from blockether.vis._backend import Args
     from blockether.vis._entities.view import _EventRelay
 
 _UNHANDLED_VIEW = object()
@@ -102,7 +102,7 @@ class PackageViews(LiveViewRoutes):
             )
         reply = self._invoke("live", payload)
         if not reply.get("is_open", True):
-            self._view_relays.pop(view_id, None)
+            self._view_relays.pop(str(view_id), None)
         return reply
 
     def view_action(self, target: str, payload: Mapping[str, Any]) -> Any:

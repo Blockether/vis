@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Awaitable, Mapping
+from typing import cast
 
 from blockether.vis._ops import Maker, _async_twin, operation
+from blockether.vis._wire import AuthorValue
 
 __all__ = ["call", "get"]
 
@@ -26,7 +28,7 @@ class ToolNamespace:
             raise AttributeError(name)
         return type(self)(f"{self._name}.{name}")
 
-    def __call__(self, *args: Any, **kwargs: Any) -> Any:
+    def __call__(self, *args: object, **kwargs: object) -> AuthorValue:
         return call(self._name, args, kwargs)
 
     def __repr__(self) -> str:
@@ -34,12 +36,14 @@ class ToolNamespace:
 
 
 class _AsyncToolNamespace(ToolNamespace):
-    async def __call__(self, *args: Any, **kwargs: Any) -> Any:
-        return await _acall(self._name, args, kwargs)
+    async def __call__(self, *args: object, **kwargs: object) -> AuthorValue:
+        return await cast("Awaitable[AuthorValue]", _acall(self._name, args, kwargs))
 
 
 @operation("tools.call")
-def call(name: str, args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
+def call(
+    name: str, args: tuple[object, ...], kwargs: Mapping[str, object]
+) -> AuthorValue:
     """Call a tool by its full name with its positional and keyword arguments."""
     ...
 

@@ -36,6 +36,7 @@ from blockether.vis._wire import JSONValue
 from blockether.vis.types import TurnCancel, TurnRecord
 
 if TYPE_CHECKING:
+    from blockether.vis._backend import Args
     from blockether.vis._structured import ResponseModel
     from blockether.vis.types import ClientCallsCallsItem
 else:
@@ -198,12 +199,10 @@ class _Turn:
     def _head_cursor(reply: object) -> int:
         return _field(_field(reply, "attach", dict), "cursor", int)
 
-    def _events(self, cursor: int, wait: _TurnWait) -> dict[str, Any]:
-        args = {
-            "self": {"id": self.session.id},
-            "cursor": cursor,
-            "_deadline": wait.deadline,
-        }
+    def _events(self, cursor: int, wait: _TurnWait) -> Args:
+        target = {"id": self.session.id}
+        given = {"self": target, "cursor": cursor, "_deadline": wait.deadline}
+        args = cast("Args", given)
         return {**args, "_replay": _Replay("Session.events", args)}
 
 

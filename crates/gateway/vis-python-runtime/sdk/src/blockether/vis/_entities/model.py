@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import builtins
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Self, TypeAlias
 
 from blockether.vis._entities._data import field
 from blockether.vis._ops import Entity, Maker, operation
@@ -15,13 +15,17 @@ from blockether.vis.types import (
 
 if TYPE_CHECKING:
     from blockether.vis._binding import Binding
+    from blockether.vis._types_generated import ModelsCatalog, ProviderModel
 
 
-def _models(raw: Any, maker: Maker) -> list[Model]:
+def _models(raw: ModelsCatalog | list[ProviderModel], maker: Maker) -> list[Model]:
     return maker.many(Model, raw["models"] if isinstance(raw, dict) else raw)
 
 
-class Model(Entity):
+_Record: TypeAlias = "ProviderModel"
+
+
+class Model(Entity[_Record]):
     """One model and its capabilities, pricing, and limits."""
 
     provider: str = field("provider", "The provider of this model.")
@@ -70,7 +74,7 @@ class Model(Entity):
         return tuple(self._data["reasoning_options"])
 
     @classmethod
-    def _from_wire(cls, data: Any, binding: Binding) -> Model:
+    def _from_wire(cls, data: object, binding: Binding) -> Self:
         if isinstance(data, dict):
             data = {"id": f"{data['provider']}/{data['name']}", **data}
         return super()._from_wire(data, binding)

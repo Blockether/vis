@@ -13,7 +13,6 @@ from contextvars import copy_context
 from dataclasses import dataclass
 from typing import (
     TYPE_CHECKING,
-    Any,
     Generic,
     Literal,
     Protocol,
@@ -24,6 +23,7 @@ from typing import (
 
 from blockether.vis._contracts import validate
 from blockether.vis._task_future import HostFuture
+from blockether.vis._wire import build
 from blockether.vis.errors import GatewayError, ProtocolError, TransportError
 from blockether.vis.types import (
     AgentsAgent,
@@ -34,6 +34,7 @@ from blockether.vis.types import (
     CouncilReadiness,
     CouncilWatchTask,
     Task,
+    TaskCancel,
     TaskKind,
     TaskStatus,
 )
@@ -41,6 +42,7 @@ from blockether.vis.types import (
 if TYPE_CHECKING:
     from blockether.vis._backend._routes import RouteBackend
 
+_AnyTask: TypeAlias = "SubagentTask | CouncilWatch"
 _T = TypeVar("_T")
 
 
@@ -62,7 +64,7 @@ class _TaskSession(Protocol):
         *,
         path: Mapping[str, object],
         query: Mapping[str, str] | None = None,
-    ) -> Any: ...
+    ) -> object: ...
 
 
 class _SessionTask(HostFuture[_T], Generic[_T]):
@@ -99,8 +101,8 @@ class _SessionTask(HostFuture[_T], Generic[_T]):
             )
         )
 
-    def _checked_status(self, raw: Any) -> TaskStatus:
-        answer: TaskStatus = validate("gateway", "task_status", raw)
+    def _checked_status(self, raw: object) -> TaskStatus:
+        answer = cast(TaskStatus, validate("gateway", "task_status", raw))
         task = answer["task"]
         if (task["kind"], task["id"], task["session_id"]) != (
             self._kind,
@@ -134,8 +136,8 @@ class _SessionTask(HostFuture[_T], Generic[_T]):
         )
 
     @staticmethod
-    def _cancel_requested(raw: Any) -> bool:
-        return validate("gateway", "task_cancel", raw)["requested"]
+    def _cancel_requested(raw: object) -> bool:
+        return cast(TaskCancel, validate("gateway", "task_cancel", raw))["requested"]
 
     def _settle_cancelled(self) -> None:
         super().cancel()
@@ -222,12 +224,10 @@ class Subagent:
     elapsed_ms: int | None = None
 
     @classmethod
-    def from_wire(cls, value: AgentsAgent | Mapping[str, Any]) -> Subagent:
+    def from_wire(cls, value: AgentsAgent | Mapping[str, object]) -> Subagent:
         """Make a subagent from its wire form. Raise ValueError when the data does not match the contract schema."""
         validate("agents", "agent", value)
-        return cls(
-            **{key: value[key] for key in cls.__dataclass_fields__ if key in value}
-        )
+        return build(cls, cls.__dataclass_fields__, value)
 
 
 @dataclass(frozen=True, slots=True)
@@ -283,16 +283,14 @@ class SubagentRecord:
     __str__ = __repr__
 
     @classmethod
-    def from_wire(cls, value: AgentsRecord | Mapping[str, Any]) -> SubagentRecord:
+    def from_wire(cls, value: AgentsRecord | Mapping[str, object]) -> SubagentRecord:
         """Make a subagent record from its wire form. Raise ValueError when the data does not match the contract schema."""
         validate("agents", "record", value)
-        return cls(
-            **{key: value[key] for key in cls.__dataclass_fields__ if key in value}
-        )
+        return build(cls, cls.__dataclass_fields__, value)
 
     @classmethod
     def many(
-        cls, value: Sequence[AgentsRecord | Mapping[str, Any]]
+        cls, value: Sequence[AgentsRecord | Mapping[str, object]]
     ) -> tuple[SubagentRecord, ...]:
         """Make a tuple of subagent records from a wire list. Raise ValueError when the data does not match the contract schema."""
         validate("agents", "records", value)
@@ -328,7 +326,7 @@ class SubagentTask(_SessionTask[SubagentRecord]):
         """The session of the child, not the session that owns the Task."""
         return self._descriptor["session_id"]
 
-    def _owns(self, backend: object, session_id: str) -> bool:
+    def _owns(self, backend: object, session_id: str | None) -> bool:
         owner = self._session
         return (
             isinstance(owner, _TaskOwner)
@@ -390,7 +388,7 @@ class _AsyncTask(Generic[_T]):
         """Ask the owning session to interrupt this work."""
         return await self._task._acancel(self._owner)
 
-    def __await__(self) -> Generator[Any, None, _T]:
+    def __await__(self) -> Generator[object, None, _T]:
         return self._wait().__await__()
 
     async def _wait(self) -> _T:
@@ -449,7 +447,7 @@ class _TaskOwner:
         *,
         path: Mapping[str, object],
         query: Mapping[str, str] | None = None,
-    ) -> Any:
+    ) -> object:
         return self.backend._request(
             method,
             "/v1/sessions/:sid" + suffix,
@@ -466,7 +464,7 @@ class _TaskOwner:
         *,
         path: Mapping[str, object],
         query: Mapping[str, str] | None = None,
-    ) -> Any:
+    ) -> object:
         return await self.backend._arequest(
             method,
             "/v1/sessions/:sid" + suffix,
@@ -484,10 +482,10 @@ class _TaskRequest:
     path: Mapping[str, object]
     query: Mapping[str, str] | None = None
 
-    def call(self, owner: _TaskOwner) -> Any:
+    def call(self, owner: _TaskOwner) -> object:
         return owner._call(self.method, self.suffix, path=self.path, query=self.query)
 
-    async def acall(self, owner: _TaskOwner) -> Any:
+    async def acall(self, owner: _TaskOwner) -> object:
         return await owner._acall(
             self.method, self.suffix, path=self.path, query=self.query
         )
@@ -527,7 +525,7 @@ _observers: dict[tuple[RouteBackend, str], _Observer] = {}
 class _Observer:
     def __init__(self, owner: _TaskOwner) -> None:
         self.owner = owner
-        self.pending: dict[str, list[_SessionTask[Any]]] = {}
+        self.pending: dict[str, list[_AnyTask]] = {}
         self.shells: dict[str, list[_ShellReceipt]] = {}
         self.generation = 0
         self.worker: asyncio.Task[None] | None = None
@@ -537,7 +535,7 @@ class _Observer:
 
     def _retries(
         self, request: _TaskRequest
-    ) -> Generator[_TaskRequest | float, Any, Any]:
+    ) -> Generator[_TaskRequest | float, object, object]:
         delay = 0.1
         while True:
             try:
@@ -556,7 +554,7 @@ class _Observer:
 
     def read(
         self, task_id: str, row: Task | None = None
-    ) -> Generator[_TaskRequest | float, Any, None]:
+    ) -> Generator[_TaskRequest | float, object, None]:
         with _lock:
             handles = tuple(self.pending.get(task_id, ()))
         for handle in handles:
@@ -581,13 +579,13 @@ class _Observer:
                 if not group:
                     del self.pending[task_id]
             if state == "done":
-                cast(HostFuture[Any], handle).set_result(value)
+                cast(HostFuture[object], handle).set_result(value)
             elif state == "cancelled":
                 handle._settle_cancelled()
             else:
                 handle.set_exception(cast(BaseException, value))
 
-    def plan(self) -> Generator[_TaskRequest | float, Any, None]:
+    def plan(self) -> Generator[_TaskRequest | float, object, None]:
         from blockether.vis._backend._transport import Event
 
         generation, cursor, barrier = -1, -1, 0
@@ -772,9 +770,7 @@ def _reader(owner: _TaskOwner, is_async: bool) -> _Observer:
     return observer
 
 
-def _observe(
-    owner: _TaskOwner, handles: Sequence[_SessionTask[Any]], *, is_async: bool
-) -> None:
+def _observe(owner: _TaskOwner, handles: Sequence[_AnyTask], *, is_async: bool) -> None:
     with _lock:
         observer = _reader(owner, is_async)
         for handle in handles:
@@ -821,9 +817,9 @@ class _ShellReceipt:
 
 
 def _run(
-    owner: _TaskOwner, raw: Any, count: int, *, is_async: bool = False
+    owner: _TaskOwner, raw: object, count: int, *, is_async: bool = False
 ) -> list[SubagentTask]:
-    rows = validate("agents", "subagent_tasks", raw)
+    rows = cast(list[AgentsSubagentTask], validate("agents", "subagent_tasks", raw))
     if len(rows) != count or len({row["id"] for row in rows}) != count:
         raise ProtocolError("Council.run did not return one Task for each input")
     handles = [SubagentTask(owner, row) for row in rows]
@@ -831,8 +827,8 @@ def _run(
     return handles
 
 
-def _watch(owner: _TaskOwner, raw: Any, *, is_async: bool = False) -> CouncilWatch:
-    row = validate("gateway", "council_watch_task", raw)
+def _watch(owner: _TaskOwner, raw: object, *, is_async: bool = False) -> CouncilWatch:
+    row = cast(CouncilWatchTask, validate("gateway", "council_watch_task", raw))
     watch = CouncilWatch(owner, row["id"], row["kind"])
     if "value" in row:
         watch.set_result(watch._result_from(row))

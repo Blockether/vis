@@ -9,17 +9,17 @@ from blockether.vis._entities.council import CouncilEntry
 from blockether.vis._entities.council import CouncilMember
 from blockether.vis._entities.council import CouncilPage
 from blockether.vis._entities.council import CouncilThread
+from blockether.vis._entities.council import CouncilWatchTask
 from blockether.vis._entities.council import Generator
 from blockether.vis._entities.council import Mapping
 from blockether.vis._entities.council import Sequence
 from blockether.vis._entities.council import Subagent
 from blockether.vis._entities.council import SubagentRecord
 from blockether.vis._ops import Entity
-from typing import Any
 from typing import Literal
 
 class Council(Entity):
-    def __await__(self) -> Generator[Any, None, Council]: ...
+    def __await__(self) -> Generator[object, None, Council]: ...
     def __init__(
         self,
         space: _aio.Space | str | None = ...,
@@ -60,7 +60,7 @@ class Council(Entity):
     async def timeline(self, session_id: str) -> AgentsTimeline: ...
     async def wait(
         self, session_ids: list[str] | None = ..., timeout: float | None = ...
-    ) -> Any: ...
+    ) -> CouncilWatchTask: ...
     async def wake(
         self,
         content: str,

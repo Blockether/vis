@@ -1,4 +1,7 @@
-"""Generate the aio import modules and typing stubs: python -m blockether.vis.aio._generate."""
+"""Generate the aio modules, the stubs and the types of the operation arguments.
+
+Run python -m blockether.vis.aio._generate.
+"""
 
 from __future__ import annotations
 
@@ -9,13 +12,14 @@ import subprocess
 import sys
 import textwrap
 from argparse import ArgumentParser
+from collections.abc import Iterator
 from pathlib import Path
 from types import ModuleType
 from typing import Any, cast, get_overloads
 
 from blockether import vis
 from blockether.vis import aio
-from blockether.vis._ops import is_async_operation
+from blockether.vis._ops import Operation, _unwrapped, is_async_operation
 
 from ._modules import load
 
@@ -383,6 +387,93 @@ def routes_stub() -> str:
     return _write(imports, body)
 
 
+_HOMES = {
+    "Callable": "collections.abc",
+    "JSONInput": "blockether.vis._wire",
+    "JSONValue": "blockether.vis._wire",
+    "Literal": "typing",
+    "Mapping": "collections.abc",
+    "Path": "pathlib",
+    "PathLike": "os",
+    "Sequence": "collections.abc",
+}
+
+
+class _Argument(ast.NodeTransformer):
+    """The type of one argument, with the module of each name."""
+
+    def __init__(self, source: str, homes: dict[str, str]) -> None:
+        self.source = source
+        self.homes = homes
+
+    def visit_Attribute(self, node: ast.Attribute) -> ast.expr:
+        if isinstance(node.value, ast.Name) and node.value.id == "builtins":
+            return ast.Name(id=node.attr)
+        if ast.unparse(node.value) in {"_vis", "ui"}:
+            module = "blockether.vis"
+            home = module if ast.unparse(node.value) == "_vis" else f"{module}.ui"
+            self.homes.setdefault(node.attr, home)
+            return ast.Name(id=node.attr)
+        return node
+
+    def visit_Name(self, node: ast.Name) -> ast.expr:
+        # A result with the type of the caller has no type variable here.
+        if node.id.startswith("_"):
+            return ast.Name(id="object")
+        if not hasattr(builtins, node.id):
+            self.homes.setdefault(node.id, _HOMES.get(node.id, self.source))
+        return node
+
+
+def _members(node: ast.expr) -> list[ast.expr]:
+    if isinstance(node, ast.BinOp):
+        return [*_members(node.left), *_members(node.right)]
+    return [node]
+
+
+def _declared() -> Iterator[tuple[str, Operation]]:
+    """Each loaded operation with the module of its declaration."""
+    for name in (*vis._MODULES, *vis._ENTITIES):
+        value = getattr(vis, name)
+        for member in vars(value).values():
+            fn = _unwrapped(member)[0]
+            if (op := getattr(fn, "__vis_operation__", None)) is not None:
+                yield fn.__module__, op
+
+
+def arguments() -> str:
+    """Return the types of the arguments that the operations declare."""
+    homes: dict[str, str] = {"TypedDict": "typing"}
+    kinds: dict[str, dict[str, None]] = {}
+    for source, op in sorted(_declared(), key=lambda row: row[1].id):
+        parameters = list(op.signature.parameters.values())
+        for parameter in parameters[op.kind != "function" :]:
+            if parameter.name == "session":
+                continue  # The backend gets its id, as `Args` says.
+            node = ast.parse(str(parameter.annotation), mode="eval").body
+            if isinstance(node, ast.Constant):
+                node = ast.parse(str(node.value), mode="eval").body
+            if isinstance(node, ast.Subscript) and ast.unparse(node.value) == "Unpack":
+                node = node.slice
+            if parameter.kind is parameter.VAR_KEYWORD and (
+                ast.unparse(node) in {"object", "str | int | float | bool | None"}
+            ):
+                node = ast.parse(f"Mapping[str, {ast.unparse(node)}]", mode="eval").body
+            node = _Argument(source, homes).visit(node)
+            row = kinds.setdefault(parameter.name, {})
+            row.update((ast.unparse(one), None) for one in _members(node))
+    imports = {f"from {home} import {name}" for name, home in homes.items()}
+    imports.add("from __future__ import annotations")
+    body = [
+        "class OperationArguments(TypedDict):",
+        '    """Each argument name of the operations, with its types."""',
+        "",
+    ]
+    for name, row in sorted(kinds.items()):
+        body.append(f"    {name}: {' | '.join(sorted(row, key=('None'.__eq__)))}")
+    return _write(imports, body)
+
+
 def _modules() -> dict[str, str]:
     return {
         f"{name}.py": _HEADER
@@ -418,6 +509,8 @@ def _main() -> None:
     }
     route_stub = directory.parent / "_backend" / "_route_methods.pyi"
     route_contents = _formatted(route_stub, routes_stub())
+    argument_types = route_stub.with_name("_arguments.py")
+    argument_contents = _formatted(argument_types, arguments())
     existing = {item.name for item in directory.glob("*.pyi")}
     existing.update(
         item.name
@@ -431,11 +524,12 @@ def _main() -> None:
             for name in existing & expected.keys()
             if (directory / name).read_text(encoding="utf-8") != expected[name]
         )
-        if (
-            not route_stub.is_file()
-            or route_stub.read_text(encoding="utf-8") != route_contents
+        for path, contents in (
+            (route_stub, route_contents),
+            (argument_types, argument_contents),
         ):
-            stale.add(str(route_stub.relative_to(directory.parent)))
+            if not path.is_file() or path.read_text(encoding="utf-8") != contents:
+                stale.add(str(path.relative_to(directory.parent)))
         if stale:
             raise SystemExit(f"Stale aio files: {', '.join(sorted(stale))}")
         return
@@ -444,6 +538,7 @@ def _main() -> None:
     for name, contents in expected.items():
         (directory / name).write_text(contents, encoding="utf-8")
     route_stub.write_text(route_contents, encoding="utf-8")
+    argument_types.write_text(argument_contents, encoding="utf-8")
 
 
 if __name__ == "__main__":

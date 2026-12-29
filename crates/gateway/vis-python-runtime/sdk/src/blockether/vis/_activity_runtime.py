@@ -5,11 +5,14 @@ from __future__ import annotations
 import inspect
 from collections.abc import Callable
 from functools import wraps
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 from . import _binding
 from ._wire import JSONValue
 from .activity import Activity, ActivityPresentation
+
+if TYPE_CHECKING:
+    from ._backend import Args
 
 
 def activity_spec(activity: Activity | None) -> dict[str, JSONValue] | None:
@@ -57,7 +60,9 @@ def activity_call(
                 and binding.call is not None
             ):
                 binding.backend.call(
-                    "activity.publish", {"activity": presentation}, binding
+                    "activity.publish",
+                    cast("Args", {"activity": presentation}),
+                    binding,
                 )
         except Exception:
             pass  # Presentation must not change the tool result.
@@ -73,7 +78,7 @@ def activity_call(
                 and binding is not None
                 and binding.call is not None
             ):
-                payload = {"activity": presentation}
+                payload = cast("Args", {"activity": presentation})
                 if binding.flavor == "sync":
                     binding.backend.call("activity.publish", payload, binding)
                 else:

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Generator, Mapping, Sequence
-from typing import Any, Literal, cast
+from typing import TYPE_CHECKING, Literal, TypedDict, cast
 
 import blockether.vis as _vis
 from blockether.vis import _binding, errors
@@ -14,6 +14,7 @@ from blockether.vis.types import (
     CouncilEntryPage,
     CouncilEntryRecord,
     CouncilThreadPage,
+    CouncilWatchTask,
 )
 
 from ._council_records import CouncilEntry, CouncilMember, CouncilPage, CouncilThread
@@ -25,30 +26,44 @@ from ._council_tasks import (
     SubagentTask,
 )
 
+if TYPE_CHECKING:
+    from blockether.vis._backend import Args
+    from blockether.vis._types_generated import (
+        AgentsAgent,
+        AgentsRecord,
+        CouncilMemberRecord,
+    )
 
-def _entry(raw: Any, maker: Maker) -> CouncilEntry:
-    if isinstance(raw, dict):
-        return CouncilEntry.from_wire(cast("CouncilEntryRecord", raw))
-    return raw
+
+class _CouncilData(TypedDict, total=False):
+    """What a handle keeps of its Council. `CouncilBinding` is the wire answer."""
+
+    session_id: str
+    space_id: str | None
+    activation_id: str | None
+    _is_implied: bool
+    _binding_error: tuple[int, str] | None
 
 
-def _members(raw: Any, maker: Maker) -> list[CouncilMember]:
+def _entry(raw: CouncilEntryRecord | CouncilEntry, maker: Maker) -> CouncilEntry:
+    return raw if isinstance(raw, CouncilEntry) else CouncilEntry.from_wire(raw)
+
+
+def _members(
+    raw: list[CouncilMemberRecord | CouncilMember], maker: Maker
+) -> list[CouncilMember]:
     return [CouncilMember(**row) if isinstance(row, dict) else row for row in raw]
 
 
-def _entry_page(raw: Any, maker: Maker) -> CouncilPage[CouncilEntry]:
-    return CouncilPage.from_wire(
-        cast("CouncilEntryPage", raw), CouncilEntry.from_wire, "entry_page"
-    )
+def _entry_page(raw: CouncilEntryPage, maker: Maker) -> CouncilPage[CouncilEntry]:
+    return CouncilPage.from_wire(raw, CouncilEntry.from_wire, "entry_page")
 
 
-def _thread_page(raw: Any, maker: Maker) -> CouncilPage[CouncilThread]:
-    return CouncilPage.from_wire(
-        cast("CouncilThreadPage", raw), lambda row: CouncilThread(**row), "thread_page"
-    )
+def _thread_page(raw: CouncilThreadPage, maker: Maker) -> CouncilPage[CouncilThread]:
+    return CouncilPage.from_wire(raw, lambda row: CouncilThread(**row), "thread_page")
 
 
-def _page_request(args: dict[str, Any]) -> None:
+def _page_request(args: Args) -> None:
     validate(
         "council",
         "page_request",
@@ -60,25 +75,23 @@ def _page_request(args: dict[str, Any]) -> None:
     )
 
 
-def _get_request(args: dict[str, Any]) -> None:
+def _get_request(args: Args) -> None:
     validate("council", "get_request", {"entry_id": args["entry_id"]})
 
 
-def _request(
-    name: str, *keys: str, contract: str = "agents"
-) -> Callable[[dict[str, Any]], None]:
-    def check(args: dict[str, Any]) -> None:
-        validate(
-            contract, name, {key: args[key] for key in keys if args[key] is not None}
-        )
+def _request(name: str, *keys: str, contract: str = "agents") -> Callable[[Args], None]:
+    def check(args: Args) -> None:
+        given = {key: value for key, value in args.items() if key in keys}
+        validate(contract, name, {k: v for k, v in given.items() if v is not None})
 
     return check
 
 
-def _run_request(args: dict[str, Any]) -> None:
-    owner = args["self"]
+def _run_request(args: Args) -> None:
+    # A check runs before the call, so `self` is still the handle.
+    owner = cast(Council, args["self"])
 
-    def reference(value: Any) -> Any:
+    def reference(value: object) -> object:
         if isinstance(value, AsyncSubagentTask):
             value = value._subagent
         if isinstance(value, SubagentTask):
@@ -87,12 +100,12 @@ def _run_request(args: dict[str, Any]) -> None:
             return value.session_id
         return value
 
-    def normalize(task: Any) -> Any:
+    def normalize(task: Mapping[str, object]) -> Mapping[str, object]:
         if not isinstance(task, dict):
             return task
         task = task.copy()
-        if isinstance(task.get("after"), list):
-            task["after"] = [reference(child) for child in task["after"]]
+        if isinstance(after := task.get("after"), list):
+            task["after"] = [reference(child) for child in after]
         return task
 
     if isinstance(tasks := args["tasks"], list):
@@ -100,22 +113,22 @@ def _run_request(args: dict[str, Any]) -> None:
     validate("agents", "run", {"tasks": args["tasks"]})
 
 
-def _spawned(raw: Any, maker: Maker) -> Subagent:
+def _spawned(raw: AgentsAgent, maker: Maker) -> Subagent:
     return Subagent.from_wire(raw)
 
 
-def _record(raw: Any, maker: Maker) -> SubagentRecord:
+def _record(raw: list[AgentsRecord], maker: Maker) -> SubagentRecord:
     rows = SubagentRecord.many(raw)
     if len(rows) != 1:
         raise errors.ProtocolError("Expected one subagent record")
     return rows[0]
 
 
-def _timeline(raw: Any, maker: Maker) -> AgentsTimeline:
+def _timeline(raw: AgentsTimeline, maker: Maker) -> AgentsTimeline:
     return validate("agents", "timeline", raw)
 
 
-class Council(Entity):
+class Council(Entity[_CouncilData]):
     """A Council scope in which sessions can exchange messages and work."""
 
     @property
@@ -145,7 +158,7 @@ class Council(Entity):
         """Get the Council of a Space, or of the only Space of the session."""
         ...
 
-    def _async_await(self) -> Generator[Any, None, Council]:
+    def _async_await(self) -> Generator[object, None, Council]:
         """Wait for the async council handle and return it."""
         if (started := getattr(self, "_started", None)) is not None:
             yield from started.__await__()
@@ -235,7 +248,7 @@ class Council(Entity):
     @operation("Council.wait", kind="method")
     def wait(
         self, session_ids: list[str] | None = None, timeout: float | None = None
-    ) -> Any:
+    ) -> CouncilWatchTask:
         """Wait for an event from the selected sessions."""
         ...
 

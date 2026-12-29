@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, TypedDict, TypeVar, cast
 
 from blockether.vis import errors, secrets
 from blockether.vis._ops import Maker, operation
@@ -12,9 +12,17 @@ from blockether.vis._wire import JSONValue
 
 if TYPE_CHECKING:
     from blockether.vis import InputRequest, Session
+    from blockether.vis._backend import Args
 
 __all__ = ["ask", "pending"]
 _AnswerDefault = TypeVar("_AnswerDefault")
+
+
+class _AnswerRow(TypedDict, total=False):
+    is_submitted: bool
+    reason: str
+    request_id: str
+    values: Mapping[str, JSONValue]
 
 
 class Answer:
@@ -25,12 +33,12 @@ class Answer:
     not submitted, `values` can be empty.
     """
 
-    def __init__(self, raw: Mapping[str, Any] | None) -> None:
-        raw = raw or {}
-        self.is_submitted: bool = bool(raw.get("is_submitted"))
-        self.reason: str = str(raw.get("reason") or "cancelled")
-        self.request_id: str | None = raw.get("request_id")
-        self.values: dict[str, JSONValue] = dict(raw.get("values") or {})
+    def __init__(self, raw: Mapping[str, object] | None) -> None:
+        row = cast("_AnswerRow", raw or {})
+        self.is_submitted: bool = bool(row.get("is_submitted"))
+        self.reason: str = str(row.get("reason") or "cancelled")
+        self.request_id: str | None = row.get("request_id")
+        self.values: dict[str, JSONValue] = dict(row.get("values") or {})
 
     def __bool__(self) -> bool:
         """Return True when the form was submitted."""
@@ -66,7 +74,7 @@ class Answer:
         )
 
 
-def _answer(raw: Mapping[str, Any] | Answer | None, _: Maker) -> Answer:
+def _answer(raw: Mapping[str, object] | Answer | None, _: Maker) -> Answer:
     return raw if isinstance(raw, Answer) else Answer(raw)
 
 
@@ -100,12 +108,12 @@ def _check_node_keys(nodes: object) -> None:
         _check_node_keys(node.get("children"))
 
 
-def _validate_ask(args: dict[str, Any]) -> None:
+def _validate_ask(args: Args) -> None:
     _check_node_keys(args["nodes"])
 
 
 @operation("hitl.ask", result=_answer, validate=_validate_ask)
-def ask(title: str, *nodes: Mapping[str, Any], **options: Any) -> Answer:
+def ask(title: str, *nodes: Mapping[str, object], **options: object) -> Answer:
     """Show an input form and wait for its answer.
 
     A field can use a synchronous validator that accepts its value and,

@@ -12,7 +12,7 @@ from typing import Any, TypeVar, TypeVarTuple
 
 from blockether.vis import _binding, errors
 from blockether.vis._backend._route_methods import AsyncRoutes, Routes
-from blockether.vis._ops import operation
+from blockether.vis._ops import Maker, operation
 
 __all__ = [
     "routes",
@@ -74,16 +74,21 @@ async def _async_run_in_thread(fn: Callable[[*_Args], _R], *args: *_Args) -> _R:
     return await asyncio.to_thread(fn, *args)
 
 
-@operation("context.session_root", result=lambda raw, _: Path(raw))
+def _path(raw: str, _: Maker) -> Path:
+    return Path(raw)
+
+
+def _paths(raw: list[str] | None, _: Maker) -> list[Path] | None:
+    return None if raw is None else [Path(path) for path in raw]
+
+
+@operation("context.session_root", result=_path)
 def session_root() -> Path:
     """Return the root of the active session."""
     ...
 
 
-@operation(
-    "context.vc_files",
-    result=lambda raw, _: None if raw is None else [Path(p) for p in raw],
-)
+@operation("context.vc_files", result=_paths)
 def vc_files() -> list[Path] | None:
     """List the files under the session root that Git knows."""
     ...
@@ -95,7 +100,7 @@ workspace_root = session_root
 workspace_files = vc_files
 
 
-@operation("context.project_root", result=lambda raw, _: Path(raw))
+@operation("context.project_root", result=_path)
 def project_root() -> Path:
     """Return the project root of the current extension."""
     ...

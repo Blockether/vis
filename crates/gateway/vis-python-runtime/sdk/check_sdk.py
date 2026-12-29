@@ -16,9 +16,12 @@ from collections.abc import Iterable, Iterator
 from functools import cache
 from pathlib import Path
 from types import ModuleType
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from jsonschema import Draft202012Validator
+
+if TYPE_CHECKING:
+    from blockether.vis._types_generated import SdkOperation, SdkTable
 
 SDK_ROOT = Path(__file__).resolve().parent
 ROOT = SDK_ROOT.parents[3]
@@ -63,7 +66,7 @@ def schema(name: str) -> dict[str, Any]:
     return json.loads((CONTRACTS / f"{name}.json").read_text(encoding="utf-8"))
 
 
-def operation_routes(op: dict[str, Any]) -> Iterator[str]:
+def operation_routes(op: SdkOperation) -> Iterator[str]:
     if op["route"] is not None:
         yield op["route"]
     yield from op.get("related_routes", ())
@@ -106,7 +109,7 @@ def required_fields(node: dict[str, Any], home: str) -> set[str]:
     return found
 
 
-def route_errors(op: dict[str, Any], route: str, meta: dict[str, Any]) -> Iterator[str]:
+def route_errors(op: SdkOperation, route: str, meta: dict[str, Any]) -> Iterator[str]:
     """Check the sources and required fields of the primary gateway request."""
     path = set(PATH_FIELD.findall(route.split(" ", 1)[1]))
     mapped_path = set(op["path"])
@@ -172,7 +175,7 @@ def served_routes() -> frozenset[str]:
     return frozenset(served)
 
 
-def route_checks(rule: int, table: dict[str, Any]) -> Iterator[tuple[str, str]]:
+def route_checks(rule: int, table: SdkTable) -> Iterator[tuple[str, str]]:
     gateway = gateway_routes()
     ops = table["operations"]
     if rule == 6:
@@ -294,7 +297,7 @@ def public_names(
             yield from public_names(member, f"{qualified}.", lineage | {id(module)})
 
 
-def surface_checks(rule: int, table: dict[str, Any]) -> Iterator[tuple[str, str]]:
+def surface_checks(rule: int, table: SdkTable) -> Iterator[tuple[str, str]]:
     try:
         sync, aio = import_surface()
     except Exception as error:
@@ -382,7 +385,7 @@ def is_api_page(page: Path) -> bool:
     return page.name.endswith("-api.md") or page.name in API_PAGES
 
 
-def docs_checks(table: dict[str, Any]) -> Iterator[tuple[str, str]]:
+def docs_checks(table: SdkTable) -> Iterator[tuple[str, str]]:
     manual = ROOT / "resources/vis-docs"
     pages = sorted(manual.glob("*.md"))
     docs = [page.read_text(encoding="utf-8") for page in pages if is_api_page(page)]

@@ -4,12 +4,12 @@ from __future__ import annotations
 
 from collections.abc import Coroutine, Generator, Mapping
 from dataclasses import dataclass
-from typing import Any, Self
+from typing import NotRequired, Self, TypedDict
 from uuid import uuid4
 
 from blockether.vis._backend._streams import _AsyncStream
 from blockether.vis._ops import Maker, operation
-from blockether.vis._wire import JSONInput
+from blockether.vis._wire import AuthorValue, JSONInput, JSONValue
 
 __all__ = ["publish", "subscribe"]
 
@@ -27,7 +27,7 @@ class Signal:
     """
 
     topic: str
-    data: Any
+    data: AuthorValue
     scope: str
     published_at: int
 
@@ -79,7 +79,7 @@ class Subscription:
             self._closed = True
             raise
 
-    def close(self) -> bool | Coroutine[Any, Any, bool]:
+    def close(self) -> bool | Coroutine[object, object, bool]:
         """End delivery and return False if already closed. In aio, await this call."""
         if isinstance(self._source, _AsyncStream):
             return self.aclose()
@@ -117,11 +117,20 @@ class Subscription:
         return f"Subscription(pattern={self.pattern!r})"
 
 
-def _subscription(source: Any, args: dict[str, Any]) -> Subscription:
-    return Subscription(source, args["pattern"])
+class _SignalRow(TypedDict):
+    topic: str
+    data: NotRequired[JSONValue]
+    scope: str
+    published_at: int
 
 
-def _signal(raw: Mapping[str, Any] | Signal, _: Maker) -> Signal:
+def _subscription(
+    source: Generator[Signal, None, None] | _AsyncStream, args: Mapping[str, object]
+) -> Subscription:
+    return Subscription(source, str(args["pattern"]))
+
+
+def _signal(raw: _SignalRow | Signal, _: Maker) -> Signal:
     if isinstance(raw, Signal):
         return raw
     return Signal(raw["topic"], raw.get("data"), raw["scope"], raw["published_at"])

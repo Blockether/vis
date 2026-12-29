@@ -28,26 +28,34 @@ from threading import Lock, RLock, Thread
 from types import TracebackType
 from typing import (
     TYPE_CHECKING,
-    Any,
     Concatenate,
     Literal,
     Never,
     ParamSpec,
     Self,
+    TypeAlias,
     TypedDict,
     TypeVar,
     Unpack,
     cast,
+    overload,
 )
 
 import blockether.vis as _vis
 from blockether.vis import _binding, errors, types, ui
 from blockether.vis._entities._data import field
 from blockether.vis._ops import Entity, Maker, operation
-from blockether.vis._wire import JSONValue, _LazyModule
+from blockether.vis._wire import (
+    AuthorValue,
+    BuiltNode,
+    JSONObject,
+    JSONValue,
+    _LazyModule,
+)
 
 if TYPE_CHECKING:
     from blockether.vis import _types_generated as _types
+    from blockether.vis._backend import Args, OperationId
     from blockether.vis._binding import Binding
 else:
     _types = _LazyModule("blockether.vis._types_generated")
@@ -56,7 +64,8 @@ _Callback = TypeVar("_Callback", bound=Callable[[ui.ViewEvent], object])
 _Params = ParamSpec("_Params")
 _Return = TypeVar("_Return")
 _View = TypeVar("_View", bound="View")
-_Work = Generator[tuple[str, dict[str, object]], Any, _Return]
+_Work = Generator[tuple[str, dict[str, object]], "_Answer", _Return]
+_Op: TypeAlias = dict[str, object]
 _FLUSH_MS = 100
 _MAX_BATCH = 200
 _LIVE_WAIT_HINT = "Use asyncio.wait([view.changed()], timeout=seconds)."
@@ -80,7 +89,7 @@ class _Watch(Future[str]):
             self._done_callbacks[:] = [c for c in self._done_callbacks if c != fn]
             return before - len(self._done_callbacks)
 
-    def __await__(self) -> Generator[Any, None, str]:
+    def __await__(self) -> Generator[object, None, str]:
         return asyncio.wrap_future(self).__await__()
 
 
@@ -190,6 +199,40 @@ async def _await_twin(result: _Return | Awaitable[_Return]) -> _Return:
 Placement = Literal["session", "global", "attachment"]
 
 
+class _Answer(TypedDict, total=False):
+    """What the request of a view gives back. Each request gives its own keys."""
+
+    watch_id: str
+
+    is_open: bool
+    is_archived: bool
+    result: BuiltNode | str | None
+    view: _types.ViewSnapshot | None
+    seq: int
+    cursor: int
+    events: list[_types.SdkViewEvent]
+    submission: _types.ViewSubmission
+    readiness: str
+
+
+class _Data(TypedDict, total=False):
+    """What a handle keeps of its view."""
+
+    id: str
+    session_id: str
+    events_cursor: int
+    seq: int
+    result: BuiltNode | str | None
+    nodes: list[_types.ViewNode]
+    is_open: bool
+    is_closed: bool
+    is_archived: bool
+    is_persistent: bool
+    settings_key: str
+    _flush_ms: int
+    _is_pushed: bool
+
+
 class _Ending(TypedDict, total=False):
     reason: str
     error: str
@@ -254,7 +297,7 @@ def _validator_list(checks: object) -> list[_Validator]:
 
 
 def _verdict(
-    check: _Validator, value: JSONValue, values: Mapping[str, JSONValue]
+    check: _Validator, value: object, values: Mapping[str, object]
 ) -> str | None:
     # One validator verdict as a message, or None when the value is fine. The
     # wording is the host's: a raise must not accept the value it was meant to judge.
@@ -278,7 +321,7 @@ def _verdict(
 
 
 def _judged(
-    validators: Mapping[str, Sequence[_Validator]], values: Mapping[str, JSONValue]
+    validators: Mapping[str, Sequence[_Validator]], values: Mapping[str, object]
 ) -> dict[str, str]:
     # The field errors of `values`: the first message of each judged input. A blank
     # value is never judged; that is the job of is_required.
@@ -295,13 +338,13 @@ def _judged(
     return errors
 
 
-def _strip_validators(nodes: Iterable[Any]) -> tuple[list[Any], _Validators]:
+def _strip_validators(nodes: Iterable[object]) -> tuple[list[_Op], _Validators]:
     """Separate local code from the wire tree."""
     validators: _Validators = {}
 
-    def clean(node: Any) -> Any:
+    def clean(node: object) -> _Op:
         if not isinstance(node, Mapping):
-            return node
+            return cast(_Op, node)  # The host refuses it by its place.
         spec = dict(node)
         checks = spec.pop("validate", None)
         if checks is not None:
@@ -309,8 +352,8 @@ def _strip_validators(nodes: Iterable[Any]) -> tuple[list[Any], _Validators]:
             if not ident:
                 raise TypeError("an input with validate needs an id")
             validators[ident] = _validator_list(checks)
-        if isinstance(spec.get("children"), (tuple, list)):
-            spec["children"] = [clean(child) for child in spec["children"]]
+        if isinstance(children := spec.get("children"), (tuple, list)):
+            spec["children"] = [clean(child) for child in children]
         return spec
 
     return [
@@ -327,7 +370,7 @@ class _EventRelay:
         self.callback = callback
         self.validators = validators
         self.view: View | None = None
-        self.pending: list[Any] = []
+        self.pending: list[ui.ViewEvent | _types.SdkViewEvent] = []
         self.lock = RLock()
 
     @property
@@ -338,7 +381,7 @@ class _EventRelay:
         view = self.view
         return list(self.validators if view is None else view._validators)
 
-    def __call__(self, raw: Any) -> Any:
+    def __call__(self, raw: ui.ViewEvent | _types.SdkViewEvent) -> object:
         with self.lock:
             if self.view is None:
                 self.pending.append(raw)
@@ -359,8 +402,10 @@ class _EventRelay:
                 asyncio.get_running_loop().create_task(result)
 
 
-def _view(raw: Any, maker: Maker) -> View:
-    relay = raw.pop("_event_relay", None) if isinstance(raw, dict) else None
+def _view(raw: object, maker: Maker) -> View:
+    relay: _EventRelay | None = None
+    if isinstance(raw, dict):
+        relay = raw.pop("_event_relay", None)
     view = maker.make(View, raw)
     if relay is not None:
         if relay.callback is not None:
@@ -392,8 +437,8 @@ def _shortcut_payload(shortcuts: object) -> object:
     ]
 
 
-def _open_options(args: dict[str, Any]) -> None:
-    options = args["options"]
+def _open_options(args: Args) -> None:
+    options = cast(_Op, args["options"])
     ui._seconds_options(options)
     if "shortcuts" in options:
         options["shortcuts"] = _shortcut_payload(options["shortcuts"])
@@ -401,13 +446,13 @@ def _open_options(args: dict[str, Any]) -> None:
         options.pop("state", None)
 
 
-def _operator_action(args: dict[str, Any]) -> None:
+def _operator_action(args: Args) -> None:
     action = args["action"]
     if isinstance(action, str):
         args["action"] = {"action": action}
 
 
-class View(Entity):
+class View(Entity[_Data]):
     """A live UI view with a title and a placement."""
 
     title: str = field("title", "The title of the view.")
@@ -416,9 +461,28 @@ class View(Entity):
     _watches: dict[tuple[int, int], tuple[str, builtins.list[_Watch]]]
     _watch_worker: Thread | None
     _async_watches: dict[tuple[int, int], tuple[asyncio.Task[str], int]]
+    _buffer: builtins.list[_Op]
+    _validators_dirty: bool
+    _batch_depth: int
+    _flush_ms: int
+    _last_flush: float | None
+    _last_read: float | None
+    _nodes: dict[str, str]
+    _order: builtins.list[str]
+    _parents: dict[str, str | None]
+    _listeners: builtins.list[Callable[[ui.ViewEvent], object]]
+    _cursor: int
+    _seq: int
+    _watch_seq: int
+    _result: BuiltNode | str | None
+    _is_open: bool
+    _is_pushed: bool
+    _lock: RLock
+    _watch_lock: Lock
+    _async_lock: _AsyncGate
 
     @classmethod
-    def _from_wire(cls, data: Any, binding: Binding) -> View:
+    def _from_wire(cls, data: object, binding: Binding) -> Self:
         if isinstance(data, dict):
             view = data.get("view") or {}
             data = {
@@ -505,7 +569,7 @@ class View(Entity):
         app: Mapping[str, object],
         *,
         on_event: Callable[[ui.ViewEvent], object] | None = None,
-        on_reload: Callable[[dict[str, Any]], object] | None = None,
+        on_reload: Callable[[JSONObject], object] | None = None,
         session: _vis.Session | None = None,
     ) -> View:
         """Attach to an app, listen for events, or reopen a keyed app after a Vis reload.
@@ -521,9 +585,27 @@ class View(Entity):
         """The id shared by the view and its app record."""
         return self.id
 
-    def _request(self, is_async: bool, name: str, **args: Any) -> Any:
+    @overload
+    def _request(
+        self, is_async: Literal[True], name: str, **args: object
+    ) -> Awaitable[_Answer]: ...
+
+    @overload
+    def _request(
+        self, is_async: Literal[False], name: str, **args: object
+    ) -> _Answer: ...
+
+    @overload
+    def _request(
+        self, is_async: bool, name: str, **args: object
+    ) -> _Answer | Awaitable[_Answer]: ...
+
+    def _request(
+        self, is_async: bool, name: str, **args: object
+    ) -> _Answer | Awaitable[_Answer]:
         if name == "_callback":
-            return args["awaitable"] if is_async else asyncio.run(args["awaitable"])
+            work = cast("Coroutine[object, object, _Answer]", args["awaitable"])
+            return work if is_async else asyncio.run(work)
         active = _binding.current.get()
         own = self._binding
         if active is not None and active.backend is not own.backend:
@@ -536,18 +618,20 @@ class View(Entity):
             )
             raise errors.WrongClient(f"this binding is {bound.flavor}: use {package}")
         call = own.backend.acall if is_async else own.backend.call
-        return call(f"View.{name}", {"self": self._data, **args}, bound)
+        op = cast("OperationId", f"View.{name}")
+        given = cast("Args", {"self": self._data, **args})
+        return cast("_Answer | Awaitable[_Answer]", call(op, given, bound))
 
-    def _judge(self, event: Mapping[str, Any]) -> Any:
-        errors = _judged(self._validators, event["values"])
+    def _judge(self, event: _types.SdkViewEvent) -> object:
+        errors = _judged(self._validators, event.get("values") or {})
         return self._request(
             inspect.iscoroutinefunction(self.state),
             "_validated",
-            request_id=event["request_id"],
+            request_id=event.get("request_id"),
             errors=errors,
         )
 
-    def _settle(self, answer: dict[str, Any]) -> dict[str, Any]:
+    def _settle(self, answer: _Answer) -> _Answer:
         if "is_open" in answer:
             self._is_open = bool(answer["is_open"])
         if "is_archived" in answer:
@@ -592,7 +676,7 @@ class View(Entity):
 
     batch = _link_async(batch, _abatch)
 
-    def _enqueue(self, op: dict[str, Any]) -> bool:
+    def _enqueue(self, op: _Op) -> bool:
         if not self._is_open:
             self._refuse_closed()
         # Outside a batch, keep the last value for each field of adjacent writes.
@@ -623,13 +707,13 @@ class View(Entity):
             or self._since_ms(self._last_flush) >= self._flush_ms
         )
 
-    def _push(self, op: dict[str, Any]) -> Self:
+    def _push(self, op: _Op) -> Self:
         with self._lock:
             if self._enqueue(op):
                 self.flush()
         return self
 
-    async def _apush(self, op: dict[str, Any]) -> Self:
+    async def _apush(self, op: _Op) -> Self:
         async with self._async_lock:
             if self._enqueue(op):
                 await self._aflush_locked()
@@ -637,17 +721,17 @@ class View(Entity):
 
     _push = _link_async(_push, _apush)
 
-    def _take_buffer(self) -> dict[str, Any] | None:
+    def _take_buffer(self) -> _Op | None:
         if not self._buffer:
             return None
         ops, self._buffer = self._buffer, []
-        body: dict[str, Any] = {"ops": ops}
+        body: _Op = {"ops": ops}
         if self._validators_dirty:
             body["validators"] = list(self._validators)
             self._validators_dirty = False
         return body
 
-    def _settle_buffer(self, reply: dict[str, Any]) -> None:
+    def _settle_buffer(self, reply: _Answer) -> None:
         self._settle(reply)
         self._last_flush = time.monotonic()
 
@@ -706,19 +790,18 @@ class View(Entity):
         ...
 
     @_io
-    def state(self) -> _Work[dict[str, Any] | None]:
+    def state(self) -> _Work[BuiltNode | None]:
         """Return the current view picture."""
         view = yield from self._read_state()
-        # The fields of a node depend on its type, so an author reads an open tree.
-        return cast("dict[str, Any] | None", view)
+        return cast("BuiltNode | None", view)
 
-    def _read_state(self, name: str = "state") -> _Work[_types.ViewLiveView | None]:
+    def _read_state(self, name: str = "state") -> _Work[_types.ViewSnapshot | None]:
         yield from self._write_buffer()
         answer = self._settle((yield (name, {})))
         self._last_read = time.monotonic()
         return answer.get("view")
 
-    def _watch_ready(self, reply: _types.SdkViewWatchReply) -> str | None:
+    def _watch_ready(self, reply: _Answer) -> str | None:
         ready = reply.get("readiness")
         if ready == "closed":
             with self._lock:
@@ -790,7 +873,7 @@ class View(Entity):
                 if reply.get("readiness"):
                     immediate = reply
                 else:
-                    self._watches[key] = (reply["watch_id"], [watch])
+                    self._watches[key] = (_watch_id(reply), [watch])
             else:
                 group[1].append(watch)
             if self._watches and self._watch_worker is None:
@@ -811,7 +894,7 @@ class View(Entity):
         reply = await self._request(True, "_watch", after=after, after_seq=seq)
         if ready := self._watch_ready(reply):
             return ready
-        watch_id = reply["watch_id"]
+        watch_id = _watch_id(reply)
         try:
             while True:
                 reply = await self._request(
@@ -864,7 +947,7 @@ class View(Entity):
 
     changed = _link_async(changed, _achanged)
 
-    def __getattr__(self, name: str) -> Any:
+    def __getattr__(self, name: str) -> Never:
         if name in {"sleep", "wait"}:
             raise AttributeError(_LIVE_WAIT_HINT)
         raise AttributeError(
@@ -928,20 +1011,23 @@ class View(Entity):
         return self._result.get("note") if isinstance(self._result, dict) else None
 
     @property
-    def result(self) -> dict[str, Any] | str | None:
+    def result(self) -> BuiltNode | str | None:
         """The verdict or compact result after close."""
         return self._result
 
-    def _node_state(self, node_id: str) -> dict[str, Any]:
-        if not inspect.iscoroutinefunction(self.state):
-            held = self.state()
+    def _node_state(self, node_id: str) -> _types.ViewNode:
+        if inspect.iscoroutinefunction(self.state):
+            nodes = self._data.get("nodes")
         else:
-            held = self._data
-        return self._find_node(held, node_id)
+            held = self.state()
+            nodes = held.get("nodes") if held else None
+        return self._find_node(nodes, node_id)
 
     @staticmethod
-    def _find_node(view: Mapping[str, Any] | None, node_id: str) -> dict[str, Any]:
-        stack = list((view or {}).get("nodes") or [])
+    def _find_node(
+        nodes: Iterable[_types.ViewNode] | None, node_id: str
+    ) -> _types.ViewNode:
+        stack = list(nodes or [])
         while stack:
             node = stack.pop(0)
             if not isinstance(node, dict):
@@ -952,11 +1038,11 @@ class View(Entity):
         raise KeyError(f"this view has no node {node_id!r}")
 
     @_io
-    def values(self) -> _Work[dict[str, Any]]:
+    def values(self) -> _Work[dict[str, _types.ViewInputValue]]:
         """Return the values of non-secret inputs."""
         view = yield from self._read_state("values")
         found = {}
-        stack = list((view or {}).get("nodes") or [])
+        stack = list((view and view.get("nodes")) or [])
         inputs = ui._input_types()
         while stack:
             node = stack.pop(0)
@@ -1088,7 +1174,7 @@ class View(Entity):
             return float("inf")
         return (time.monotonic() - stamp) * 1000.0
 
-    def node(self, node_id: object) -> Any:
+    def node(self, node_id: object) -> AuthorValue:
         """Return the node handle for this id (for example, `Status` or `Table`); use `isinstance` to check its type."""
         name = str(node_id)
         type_name = self._nodes.get(name)
@@ -1105,7 +1191,7 @@ class View(Entity):
             )
         return handle(self, name, type_name)
 
-    def __getitem__(self, node_id: object) -> Any:
+    def __getitem__(self, node_id: object) -> AuthorValue:
         """Return the node handle for this id (for example, `Status` or `Table`); use `isinstance` to check its type.
 
         Raise KeyError when the node is absent.
@@ -1120,7 +1206,7 @@ class View(Entity):
         """Iterate over the node ids in view order."""
         return iter(list(self._order))
 
-    def _only(self, type_name: str, verb: str) -> Any:
+    def _only(self, type_name: str, verb: str) -> AuthorValue:
         ids = [i for i in self._order if self._nodes.get(i) == type_name]
         if len(ids) == 1:
             return self.node(ids[0])
@@ -1273,7 +1359,7 @@ class View(Entity):
         artifact_id: str | None = None,
         selection_snapshots: Mapping[str, JSONValue] | None = None,
         model_result: str | None = None,
-    ) -> _Work[dict[str, Any] | str | None]:
+    ) -> _Work[BuiltNode | str | None]:
         """Close the view and return its verdict. Repeated closes keep the first result."""
         if not self._is_open:
             return self._result
@@ -1336,7 +1422,7 @@ class View(Entity):
         await _await_twin(self.close(**self._ending(kind, error)))
         return False
 
-    def _app_call(self, name: str, **fields: object) -> _Work[dict[str, Any]]:
+    def _app_call(self, name: str, **fields: object) -> _Work[_Answer]:
         yield from self._write_buffer()
         return self._settle((yield (name, fields)))
 
@@ -1350,23 +1436,22 @@ class View(Entity):
         anchor: _types.ViewAnchor | Mapping[str, JSONValue] | None = None,
         item_id: object = None,
         submission_id: object = None,
-    ) -> _Work[dict[str, Any]]:
+    ) -> _Work[JSONObject]:
         """Reply to a person in a thread of this app."""
 
         def optional_id(value: object) -> str | None:
             return None if value is None else str(value)
 
-        return (
-            yield from self._app_call(
-                "reply",
-                node_id=str(node_id),
-                body=body,
-                anchor=anchor,
-                thread_id=optional_id(thread_id),
-                item_id=optional_id(item_id),
-                submission_id=optional_id(submission_id),
-            )
+        answer = yield from self._app_call(
+            "reply",
+            node_id=str(node_id),
+            body=body,
+            anchor=anchor,
+            thread_id=optional_id(thread_id),
+            item_id=optional_id(item_id),
+            submission_id=optional_id(submission_id),
         )
+        return cast("JSONObject", answer)
 
     @_io
     def set_status(
@@ -1415,7 +1500,7 @@ class View(Entity):
     ) -> _Work[_types.ViewThread]:
         """Return a thread of a thread, diff, or canvas node."""
         view = yield from self._read_state("thread")
-        node = self._find_node(view, str(node_id))
+        node = self._find_node(view and view.get("nodes"), str(node_id))
         if node.get("type") == "thread":
             thread = {
                 k: node[k]
@@ -1431,14 +1516,11 @@ class View(Entity):
     @_io
     def set_shortcuts(
         self, shortcuts: Sequence[_types.ViewShortcut | Mapping[str, JSONValue]]
-    ) -> _Work[dict[str, Any]]:
+    ) -> _Work[_types.SdkViewStatus]:
         """Replace the shortcuts of this app."""
-        return (
-            yield from self._app_call(
-                "set_shortcuts",
-                ops=[{"op": "shortcuts", "shortcuts": _shortcut_payload(shortcuts)}],
-            )
-        )
+        op = {"op": "shortcuts", "shortcuts": _shortcut_payload(shortcuts)}
+        answer = yield from self._app_call("set_shortcuts", ops=[op])
+        return cast("_types.SdkViewStatus", answer)
 
     @_io
     def log(
@@ -1450,14 +1532,11 @@ class View(Entity):
         return self
 
     @_io
-    def set_agent_note(self, text: str) -> _Work[dict[str, Any]]:
+    def set_agent_note(self, text: str) -> _Work[_types.SdkViewStatus]:
         """Set the model-facing note of this app."""
-        return (
-            yield from self._app_call(
-                "set_agent_note",
-                ops=[{"op": "agent-note", "text": text}],
-            )
-        )
+        op = {"op": "agent-note", "text": text}
+        answer = yield from self._app_call("set_agent_note", ops=[op])
+        return cast("_types.SdkViewStatus", answer)
 
     def run(self, callback: Callable[[ui.ViewEvent], object]) -> int:
         """Serve app events until close, a false callback result, or Ctrl-C."""
@@ -1501,14 +1580,23 @@ class View(Entity):
     run = _link_async(run, _arun)
 
     @_io
-    def archive(self) -> _Work[dict[str, Any]]:
+    def archive(self) -> _Work[JSONObject]:
         """Close the app and keep it in the archived list."""
         answer = yield from self._app_call("archive")
         self._is_open = False
-        return answer
+        return cast("JSONObject", answer)
 
 
-def _merge_append(earlier: dict[str, Any], op: dict[str, Any]) -> bool:
+def _watch_id(answer: _Answer) -> str:
+    return cast("dict[str, str]", answer)["watch_id"]
+
+
+def _rows(op: _Op, key: str) -> list[_Op]:
+    """The items that an append op adds under `key`."""
+    return list(cast("Iterable[_Op]", op.get(key) or ()))
+
+
+def _merge_append(earlier: _Op, op: _Op) -> bool:
     """Fold the items of `op` into the adjacent `earlier` append, or answer False."""
     if earlier.get("tone") != op.get("tone"):
         return False
@@ -1519,7 +1607,7 @@ def _merge_append(earlier: dict[str, Any], op: dict[str, Any]) -> bool:
         # object change merges onto the change before it, like the engine merge.
         for key in ("meshes", "objects"):
             merged = {}
-            for item in list(earlier.get(key) or []) + list(op.get(key) or []):
+            for item in _rows(earlier, key) + _rows(op, key):
                 old = merged.get(item.get("id"), {}) if key == "objects" else {}
                 merged[item.get("id")] = {**old, **item}
             if merged:
@@ -1529,10 +1617,10 @@ def _merge_append(earlier: dict[str, Any], op: dict[str, Any]) -> bool:
         return False
     key = keys[0]
     if key == "lines":
-        earlier[key] = list(earlier[key]) + list(op[key])
+        earlier[key] = _rows(earlier, key) + _rows(op, key)
         return True
     merged = {}
-    for item in list(earlier[key]) + list(op[key]):
+    for item in _rows(earlier, key) + _rows(op, key):
         # A repeated id keeps its position and takes the newest values, as the
         # engine upsert does.
         merged[item.get("id")] = item

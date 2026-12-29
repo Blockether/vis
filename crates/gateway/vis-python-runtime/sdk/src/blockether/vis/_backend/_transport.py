@@ -115,7 +115,9 @@ def _gateway_error(
     )
 
 
-def _duration(value: float) -> float:
+def _duration(value: float | None) -> float:
+    if value is None:
+        raise TypeError("timeout must be a number of seconds")
     if not math.isfinite(value) or value <= 0:
         raise ValueError("timeout must be positive and finite")
     return value

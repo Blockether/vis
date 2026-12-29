@@ -22,11 +22,12 @@ from blockether.vis._entities.session import TurnCancel
 from blockether.vis._entities.session import TurnCouncil
 from blockether.vis._entities.session import TurnRecord
 from blockether.vis._entities.session import _ResponseModel
+from blockether.vis._entities.session import _histories
 from blockether.vis._entities.session import _models
 from blockether.vis._ops import Entity
 from collections.abc import AsyncIterator
-from typing import Any
 from typing import Literal
+from typing import overload
 import builtins
 
 class Session(Entity):
@@ -90,19 +91,29 @@ class Session(Entity):
         *,
         iteration_budget: int | None = ...,
         idempotency_key: str | None = ...,
-        **options: Any,
+        **options: object,
     ) -> AsyncTurn: ...
     @property
     def goal_state(self) -> SessionGoal | None: ...
     async def goals(self) -> builtins.list[SessionGoal]: ...
+    @overload
     async def history(
         self,
         *,
         turn: int | None = ...,
         from_turn: int | None = ...,
         to_turn: int | None = ...,
-        search: str | None = ...,
-    ) -> Any: ...
+        search: None = ...,
+    ) -> _histories.History: ...
+    @overload
+    async def history(
+        self,
+        *,
+        turn: int | None = ...,
+        from_turn: int | None = ...,
+        to_turn: int | None = ...,
+        search: str,
+    ) -> _histories.Matches: ...
     @property
     def is_awaiting_input(self) -> bool | None: ...
     @property
@@ -165,7 +176,7 @@ class Session(Entity):
         timeout: float = ...,
         response_model: type[_ResponseModel] | None = ...,
         max_corrections: int = ...,
-        **options: Any,
+        **options: object,
     ) -> TurnRecord | _ResponseModel: ...
     @property
     def running_council(self) -> TurnCouncil | None: ...
@@ -183,7 +194,7 @@ class Session(Entity):
     def runtime_id(self) -> str | None: ...
     async def select_model(self, provider: str, model: str) -> _models.SessionModel: ...
     async def send(
-        self, request: str, *, idempotency_key: str | None = ..., **options: Any
+        self, request: str, *, idempotency_key: str | None = ..., **options: object
     ) -> AsyncTurn: ...
     @property
     def server_time_ms(self) -> int | None: ...
@@ -209,7 +220,7 @@ class Session(Entity):
     ) -> builtins.list[TurnRecord]: ...
     @property
     def unread_answers(self) -> int | None: ...
-    async def update(self, **fields: Any) -> Session: ...
+    async def update(self, **fields: object) -> Session: ...
     @property
     def was_failed(self) -> bool | None: ...
     @property

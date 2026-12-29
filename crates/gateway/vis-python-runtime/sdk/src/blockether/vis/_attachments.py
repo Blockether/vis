@@ -59,7 +59,7 @@ _AttachmentSource = (
     | AttachmentFigure
     | Mapping[str, object]
 )
-_AttachmentTarget = str | Mapping[str, object]
+_AttachmentTarget = str | int | Mapping[str, object]
 _AttachmentVersion = SupportsInt | SupportsIndex | float | str | bytes | bytearray
 
 

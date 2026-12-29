@@ -95,7 +95,7 @@ from blockether.vis._ui_types import (
     CanvasValue,
     _EachCopy,
 )
-from blockether.vis._wire import JSONInput, JSONValue, _LazyModule
+from blockether.vis._wire import JSONInput, JSONObject, JSONValue, _LazyModule
 
 if TYPE_CHECKING:
     from blockether.vis import _types_generated as _types
@@ -291,7 +291,7 @@ def _app_surfaces(
     return dict(surfaces)
 
 
-def _log_op(message: str, level: str, detail: str | None) -> dict[str, str]:
+def _log_op(message: str, level: str, detail: str | None) -> dict[str, object]:
     """One `log` op, checked and cut to the bounds of the contract."""
     from blockether.vis import _contracts
 
@@ -310,7 +310,7 @@ def _log_op(message: str, level: str, detail: str | None) -> dict[str, str]:
     # The op bound is 4 times the entry bound. The host redacts secrets and then
     # cuts to the entry bound, which drops this seam with the middle, so a cut
     # here never leaves part of a labelled secret.
-    op = {
+    op: dict[str, object] = {
         "op": "log",
         "level": level,
         "message": _contracts.clip(message.strip(), rule["message"]["maxLength"]),
@@ -1062,9 +1062,10 @@ class Diff(Node):
     @property
     def threads(self) -> list[_types.ViewThread]:
         """The threads on the lines of this diff, as the surfaces paint them."""
-        return list(self._view._node_state(self.node_id).get("threads") or [])
+        threads = self._view._node_state(self.node_id).get("threads") or []
+        return cast("list[_types.ViewThread]", list(threads))
 
-    def reply(self, body: str, **where: Unpack[_ReplyLocation]) -> dict[str, Any]:
+    def reply(self, body: str, **where: Unpack[_ReplyLocation]) -> JSONObject:
         """Answer in a thread of this diff. See `View.reply`."""
         return self._view.reply(self.node_id, body, **where)
 
@@ -1091,7 +1092,7 @@ class Thread(Node):
         """The messages of this thread, oldest first."""
         return list(self._view._node_state(self.node_id).get("messages") or [])
 
-    def reply(self, body: str, **where: Unpack[_ReplyLocation]) -> dict[str, Any]:
+    def reply(self, body: str, **where: Unpack[_ReplyLocation]) -> JSONObject:
         """Answer in this thread. See `View.reply`."""
         return self._view.reply(self.node_id, body, **where)
 
@@ -1209,7 +1210,8 @@ class Canvas(_KeyedNode):
     @property
     def threads(self) -> list[_types.ViewThread]:
         """The threads of the items on this canvas."""
-        return list(self._view._node_state(self.node_id).get("threads") or [])
+        threads = self._view._node_state(self.node_id).get("threads") or []
+        return cast("list[_types.ViewThread]", list(threads))
 
     def reply(
         self,
@@ -1218,7 +1220,7 @@ class Canvas(_KeyedNode):
         thread_id: str | None = None,
         item_id: str | None = None,
         submission_id: str | None = None,
-    ) -> dict[str, Any]:
+    ) -> JSONObject:
         """Answer a thread or start a thread on an item. See `View.reply`."""
         from blockether.vis import _contracts
 

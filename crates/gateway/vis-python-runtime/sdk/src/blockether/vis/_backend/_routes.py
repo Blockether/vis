@@ -24,13 +24,12 @@ from collections.abc import (
 from concurrent.futures import CancelledError
 from contextlib import aclosing, closing, contextmanager
 from contextvars import ContextVar
-from functools import cache
+from functools import cache, partial
 from os import PathLike
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple, cast, overload
 
 from blockether.vis import _binding, _records, errors
-from blockether.vis._backend import Args
 from blockether.vis._backend._streams import _Replay
 from blockether.vis._backend._transport import (
     _OPERATIONS,
@@ -43,14 +42,17 @@ from blockether.vis._backend._transport import (
 from blockether.vis._binding import Binding
 from blockether.vis._contracts import definition
 from blockether.vis._ops import table
-from blockether.vis._wire import to_wire
+from blockether.vis._wire import apply, to_wire
 
 if TYPE_CHECKING:
     from blockether.vis import _types_generated as _types
     from blockether.vis._agent import AsyncTurn, Turn
+    from blockether.vis._backend import Args
     from blockether.vis._backend._route_methods import AsyncRoutes, Routes
     from blockether.vis._backend.gateway import GatewayBackend
     from blockether.vis._client import _ViewStop
+    from blockether.vis._types_generated import SdkOperation
+    from pydantic import BaseModel
 
 
 _task_reader: ContextVar[bool] = ContextVar("vis_task_reader", default=False)
@@ -74,7 +76,7 @@ class RouteRequest(NamedTuple):
 
 
 @cache
-def _entries() -> dict[str, dict[str, Any]]:
+def _entries() -> dict[str, SdkOperation]:
     return {op["id"]: op for op in table()["operations"]}
 
 
@@ -82,7 +84,7 @@ class RouteDispatch:
     """Resolve the primary request of an operation from the shared table."""
 
     @staticmethod
-    def operation(op_id: str) -> dict[str, Any]:
+    def operation(op_id: str) -> SdkOperation:
         try:
             return _entries()[op_id]
         except KeyError:
@@ -280,7 +282,7 @@ class RouteDispatch:
         if global_view:
             path = next(
                 item.split(" ", 1)[1]
-                for item in op["related_routes"]
+                for item in op.get("related_routes", ())
                 if item.startswith(method + " /v1/apps")
             )
         path_params = {
@@ -387,7 +389,7 @@ def _space_id(space: Any, binding: Binding) -> str:
     return space.id
 
 
-def _find_space(raw: object, name: str) -> _types.SpaceRecord | None:
+def _find_space(raw: object, name: str | None) -> _types.SpaceRecord | None:
     rows: list[_types.SpaceRecord] = _field(raw, "spaces", list)
     return next((row for row in rows if row.get("name") == name), None)
 
@@ -418,7 +420,9 @@ def _artifacts(op: str, raw: Any, args: Args, sid: str) -> Any:
         if (name := args["name"]) is not None:
             rows = [row for row in rows if row.get("filename") == name]
         if (turn_ids := args["turns"]) is not None:
-            rows = [row for row in rows if row.get("turn_id") in turn_ids]
+            rows = [
+                row for row in rows if row.get("turn_id") in cast("set[str]", turn_ids)
+            ]
         return rows
     from blockether.vis._attachments import _attachment_target
 
@@ -757,7 +761,9 @@ def _run_turn(
 
     timeout = _duration(args["timeout"])
     model = args.get("response_model")
-    contract = _ResponseContract(model) if model is not None else None
+    contract = (
+        _ResponseContract(cast("type[BaseModel]", model)) if model is not None else None
+    )
     model_name = model.__name__ if model is not None else ""
     corrections = args.get("max_corrections", 2)
     if contract is not None:
@@ -852,7 +858,7 @@ def _speech_plan(
     speak = op == "speech.speak"
     direction = "speech" if speak else "voice"
     if speak:
-        if not args["text"].strip():
+        if not cast(str, args["text"]).strip():
             raise ValueError("text must not be blank")
         seed = args.get("seed")
         if seed is not None and not (type(seed) is int and 0 <= seed <= 2147483647):
@@ -1139,7 +1145,9 @@ class RouteBackend:
             if not view_id:
                 raise ValueError("this app attachment row has no view_id")
             return self._dispatch.require(
-                "View.get", {"id": view_id, "session": args["session"]}, binding
+                "View.get",
+                cast("Args", {"id": view_id, "session": args["session"]}),
+                binding,
             )
         if app.get("placement") != "attachment":
             raise TypeError(
@@ -1191,7 +1199,7 @@ class RouteBackend:
             root = "/v1/apps"
         else:
             root = "/v1/sessions/:sid/views/live"
-            params["sid"] = view["session_id"]
+            params["sid"] = cast(str, view["session_id"])
         return RouteRequest(
             "POST",
             root + "/:view-id/validated",
@@ -1525,7 +1533,8 @@ class RouteBackend:
         return [rows[space_id] for space_id in ids if space_id in rows]
 
     def _space_lookup(self, binding: Binding) -> RouteRequest:
-        return self._dispatch.require("Space.list", {"archived": "include"}, binding)
+        args = cast("Args", {"archived": "include"})
+        return self._dispatch.require("Space.list", args, binding)
 
     def _ensure_space(self, route: RouteRequest, args: Args, binding: Binding) -> Any:
         rows = self._request(*self._space_lookup(binding), None)
@@ -2241,11 +2250,11 @@ class RouteBackend:
                 from blockether.vis import slash
 
                 status = "ok" if op_id == "slash.ok" else "error"
-                return slash._result(status, **args)
+                return apply(partial(slash._result, status), args)
             if op_id.startswith("hooks."):
                 from blockether.vis import hooks
 
-                return getattr(hooks, "_" + op_id.split(".", 1)[1])(**args)
+                return apply(getattr(hooks, "_" + op_id.split(".", 1)[1]), args)
         if op_id == "Session.current":
             return {"id": _binding.session_id(binding)}
         if op_id == "Session.options":
@@ -2253,13 +2262,13 @@ class RouteBackend:
         if op_id == "Space.council":
             return {"space_id": args["self"]["id"], "session_id": binding.session_id}
         if op_id == "context.env":
-            return os.environ.get(args["name"], args.get("default"))
+            return os.environ.get(cast(str, args["name"]), args.get("default"))
         if op_id == "context.provider":
             return (binding.call or {}).get("provider")
         if op_id == "secrets.write_file":
             from blockether.vis.secrets import _write_private_file
 
-            return _write_private_file(args["path"], args["text"])
+            return apply(_write_private_file, args)
         if op_id.startswith("python."):
             from blockether.vis import _outside
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import builtins
 from os import PathLike
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Self, TypeAlias
 
 import blockether.vis as _vis
 from blockether.vis._entities._data import field
@@ -13,17 +13,23 @@ from blockether.vis.types import AttachmentFigure, AttachmentImage
 
 if TYPE_CHECKING:
     from blockether.vis._binding import Binding
+    from blockether.vis._types_generated import SessionArtifactRow, SessionArtifacts
 
 
-def _attachment(raw: Any, maker: Maker) -> Attachment:
+def _attachment(raw: SessionArtifactRow, maker: Maker) -> Attachment:
     return maker.make(Attachment, raw)
 
 
-def _attachments(raw: Any, maker: Maker) -> list[Attachment]:
+def _attachments(
+    raw: SessionArtifacts | list[SessionArtifactRow], maker: Maker
+) -> list[Attachment]:
     return maker.many(Attachment, raw["artifacts"] if isinstance(raw, dict) else raw)
 
 
-class Attachment(Entity):
+_Record: TypeAlias = "SessionArtifactRow"
+
+
+class Attachment(Entity[_Record]):
     """A file with its session and attachment metadata."""
 
     session_id: str | None = field(
@@ -45,7 +51,7 @@ class Attachment(Entity):
     size: int | None = field("size", "The size of the file in bytes, when known.", None)
 
     @classmethod
-    def _from_wire(cls, data: Any, binding: Binding) -> Attachment:
+    def _from_wire(cls, data: object, binding: Binding) -> Self:
         if isinstance(data, dict):
             data = {"id": data.get("attachment_id") or data.get("upload_id"), **data}
         return super()._from_wire(data, binding)
@@ -90,7 +96,7 @@ class Attachment(Entity):
         cls,
         *,
         name: str | None = None,
-        turns: Any = None,
+        turns: object = None,
         session: _vis.Session | None = None,
     ) -> builtins.list[Attachment]:
         """List the attachments that match the name and turns."""

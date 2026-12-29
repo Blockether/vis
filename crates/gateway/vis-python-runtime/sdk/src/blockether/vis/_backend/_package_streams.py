@@ -5,9 +5,11 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncGenerator, Callable, Generator, Iterator
 from contextlib import contextmanager, suppress
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from blockether.vis._backend import Args
+if TYPE_CHECKING:
+    from blockether.vis._backend import Args
+
 
 Invoke = Callable[[str, Any], Any]
 

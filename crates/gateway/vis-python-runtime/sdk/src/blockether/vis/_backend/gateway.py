@@ -22,11 +22,10 @@ from collections.abc import (
 from contextlib import aclosing, contextmanager, suppress
 from os import PathLike
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, Any, Self
+from typing import TYPE_CHECKING, Any, Self, cast
 from urllib.parse import urlencode, urlsplit
 
 from blockether.vis import errors
-from blockether.vis._backend import Args
 from blockether.vis._backend._routes import RouteBackend, RouteRequest
 from blockether.vis._backend._streams import (
     _AsyncStream,
@@ -50,8 +49,10 @@ from blockether.vis._wire import _LazyModule, compact_json_bytes, to_wire
 
 if TYPE_CHECKING:
     import httpx
+    from blockether.vis._backend import Args
     from blockether.vis._backend._transport import SessionOptions
     from blockether.vis._client import _LocalService
+    from blockether.vis._entities.view import _EventRelay
 else:
     httpx = _LazyModule("httpx")
 
@@ -616,7 +617,7 @@ class GatewayBackend(RouteBackend):
         from blockether.vis._client import _watch_view
 
         view = super()._view_opened(route, raw, args, binding)
-        relay = args["on_event"]
+        relay = cast("_EventRelay", args["on_event"])
         if relay.wants_events:
             _watch_view(self, route, view, relay, binding)
         return view

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import builtins
+from typing import TYPE_CHECKING, TypeAlias
 
 import blockether.vis as _vis
 from blockether.vis._backend._transport import _field
@@ -10,18 +11,24 @@ from blockether.vis._entities._data import field
 from blockether.vis._ops import Entity, Maker, operation
 from blockether.vis.types import SpaceDeleted
 
+if TYPE_CHECKING:
+    from blockether.vis._types_generated import SpaceRecord
+
 
 def _spaces(raw: object, maker: Maker) -> list[Space]:
     return maker.many(Space, _field(raw, "spaces", list))
 
 
-def _council(raw: dict, maker: Maker) -> _vis.Council:
+def _council(raw: object, maker: Maker) -> _vis.Council:
     from .council import Council
 
     return maker.make(Council, raw)
 
 
-class Space(Entity):
+_Record: TypeAlias = "SpaceRecord"
+
+
+class Space(Entity[_Record]):
     """A Space. It has its own Council log and holds sessions of any project."""
 
     name: str = field("name", "The name of the Space.")

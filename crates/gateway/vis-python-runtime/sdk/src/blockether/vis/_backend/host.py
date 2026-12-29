@@ -18,14 +18,12 @@ from collections.abc import (
     Mapping,
     Sequence,
 )
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import aclosing
 from os import PathLike
 from pathlib import PurePosixPath
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 from blockether.vis import _attachments, _binding, _records, errors, hooks, secrets
-from blockether.vis._backend import Args
 from blockether.vis._backend._live_view_routes import (
     _VIEW_DOORS,
     _VIEW_WATCH_DOORS,
@@ -38,7 +36,10 @@ from blockether.vis._backend._transport import (
 )
 from blockether.vis._binding import Binding
 from blockether.vis._symbols import _app_hook_ref
-from blockether.vis._wire import JSONValue
+from blockether.vis._wire import JSONValue, apply
+
+if TYPE_CHECKING:
+    from blockether.vis._backend import Args, Target
 
 
 def _compiled_reload_ref(_key: object, callback: Callable[..., object]) -> str:
@@ -145,8 +146,9 @@ class HostBackend(LiveViewRoutes):
         return self.door.setting_declarations(specs)
 
     @staticmethod
-    def _setting_default(setting: dict[str, Any], root: str) -> Any:
-        saved = setting["read"](root)
+    def _setting_default(setting: Target, root: str) -> JSONValue:
+        read = setting["read"]
+        saved = None if read is None else read(root)
         return setting["default"] if saved is None else saved
 
     def request(
@@ -328,13 +330,13 @@ class HostBackend(LiveViewRoutes):
     def _input(self, args: Args) -> tuple[Any, ...]:
         from blockether.vis._entities.view import _validator_arity
 
-        options = dict(args["options"])
+        options = cast("dict[str, JSONValue]", dict(args["options"]))
         if "timeout_ms" in options:
             raise TypeError("hitl.ask takes timeout=<seconds>, not timeout_ms")
         seconds = options.pop("timeout", None)
         if seconds is not None:
             if (
-                type(seconds) not in (int, float)
+                (type(seconds) is not int and type(seconds) is not float)
                 or not math.isfinite(seconds)
                 or seconds < 0
             ):
@@ -343,7 +345,12 @@ class HostBackend(LiveViewRoutes):
                 )
             options["timeout_ms"] = math.ceil(seconds * 1000)
         validators: dict[str, list[Any]] = {}
-        request = _request_spec(args["title"], args["nodes"], options, validators)
+        request = _request_spec(
+            args["title"],
+            cast("Sequence[Mapping[str, object]]", args["nodes"]),
+            options,
+            validators,
+        )
 
         def run(name: str, index: int, value_json: str, values_json: str) -> str:
             check = validators[name][index]
@@ -383,32 +390,26 @@ class HostBackend(LiveViewRoutes):
                 raise ValueError("project must be an absolute path on the host machine")
             return {"root": str(path), "channel": "app"}
         if op == "Session.snapshot_manifest":
-            return snapshot_manifest(args["data"])
+            return snapshot_manifest(cast(bytes, args["data"]))
         if op == "Space.council":
             return {"space_id": args["self"]["id"], "session_id": binding.session_id}
         if op == "Attachment.publish":
             attach, *_ = _attachments._attachment_verbs(lambda: self.door)
-            return attach(**args)
+            return apply(attach, args)
         if op == "Attachment.show":
             *_, show = _attachments._attachment_verbs(lambda: self.door)
             return show(args["self"]["id"])
         if op == "activity.publish":
             return self.door.activity(args["activity"].to_wire())
         if op == "context.env":
-            return os.environ.get(args["name"], args["default"])
-        if op == "context.run_in_thread":
-            from contextvars import copy_context
-
-            ctx = copy_context()
-            with ThreadPoolExecutor(max_workers=1) as executor:
-                return executor.submit(ctx.run, args["fn"], *args["args"]).result()
+            return os.environ.get(cast(str, args["name"]), args["default"])
         if op == "tools.get":
             return args["name"]
         if op == "secrets.write_file":
-            return secrets._write_private_file(**args)
+            return apply(secrets._write_private_file, args)
         mod, name = op.split(".")
         if mod == "hooks":
-            return getattr(hooks, "_" + name)(**args)
+            return apply(getattr(hooks, "_" + name), args)
         if mod == "sounds":
             raise errors.PermissionDenied("An extension cannot change sound presets")
         if mod in {"context", "python"}:
@@ -439,15 +440,11 @@ class HostBackend(LiveViewRoutes):
                 zip(("id", "filename", "media_type", "size"), shown, strict=True)
             )
         if op == "secrets.write_file":
-            return await asyncio.to_thread(secrets._write_private_file, **args)
-        if mod == "python" or (
-            mod == "context" and name not in {"env", "run_in_thread"}
-        ):
+            return await asyncio.to_thread(apply, secrets._write_private_file, args)
+        if mod == "python" or (mod == "context" and name != "env"):
             if self._dispatch.operation(op)["scope"] == "call":
                 _binding.call(binding)
             return await self._door(self._member(mod, name))
-        if op == "context.run_in_thread":
-            return await asyncio.to_thread(args["fn"], *args["args"])
         return self._local(op, args, binding)
 
     async def _publish_attachment(self, args: Args) -> Any:

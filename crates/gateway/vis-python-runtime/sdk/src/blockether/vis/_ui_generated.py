@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 from types import EllipsisType
-from typing import TYPE_CHECKING, Any, Literal, Unpack
+from typing import TYPE_CHECKING, Literal, Unpack
 
 import blockether.vis as _vis
 from blockether.vis import _ui_runtime as _ops
@@ -16,7 +16,7 @@ from blockether.vis._ui_types import (
     _EachSort,
     _MediaInput,
 )
-from blockether.vis._wire import JSONInput, JSONValue, _LazyModule
+from blockether.vis._wire import BuiltNode, JSONInput, JSONValue, _LazyModule
 
 if TYPE_CHECKING:
     from blockether.vis import _types_generated as _types
@@ -39,7 +39,7 @@ def _ui_app(
     state: Mapping[str, JSONInput] | None = None,
     flush: float | None = None,
     **options: JSONValue,
-) -> dict[str, Any]:
+) -> BuiltNode:
     """Build a declaration for a live app that stays in the session.
 
     An app accepts form nodes, diffs, and threads. The owner can reopen an app
@@ -70,7 +70,7 @@ def _ui_app(
     `vis.GlobalApp.open`. Set `is_persistent=False` to let it end at a gateway
     restart. `flush` is how many seconds updates batch; the default is 0.1.
     """
-    request: dict[str, Any] = {str(k): v for k, v in options.items()}
+    request: BuiltNode = {str(k): v for k, v in options.items()}
     if flush is not None:
         request["flush"] = flush
     _vis.ui._seconds_options(request)
@@ -105,7 +105,7 @@ def _ui_shortcut(
     *,
     node_id: object = None,
     label: object = None,
-) -> dict[str, Any]:
+) -> BuiltNode:
     """One app shortcut: `key` sends `action` to the owner, or presses `node_id`.
 
     `key` is one printable ASCII character from `!` to `~` (case-sensitive) or one
@@ -134,7 +134,7 @@ def _ui_avatar(
     when: JSONInput | EllipsisType = ...,
     bind: Mapping[str, JSONInput] | None = None,
     hint: str | None = None,
-) -> dict[str, Any]:
+) -> BuiltNode:
     """Show a person or agent as a round mark with initials. `text` is the full name."""
     return _vis.ui._live_node(
         "avatar",
@@ -158,7 +158,7 @@ def _ui_badge(
     bind: Mapping[str, JSONInput] | None = None,
     hint: str | None = None,
     **spec: JSONInput,
-) -> dict[str, Any]:
+) -> BuiltNode:
     """Build a row of short labels. Each badge has an `id` and `label`, and can have
     a `tone`. Use badges to show the state or kind of an item, such as `Stable`,
     `Beta`, or `3 open`.
@@ -190,7 +190,7 @@ def _ui_button(
     on: Sequence[_types.ViewAction | Mapping[str, JSONInput]] | None = None,
     is_local: bool | None = None,
     **spec: JSONInput,
-) -> dict[str, Any]:
+) -> BuiltNode:
     """Build a button for an operator action. Accepted presses increment `clicks` in
     the view state.
 
@@ -228,7 +228,7 @@ def _ui_canvas(
     bind: Mapping[str, JSONInput] | None = None,
     hint: str | None = None,
     **spec: JSONInput,
-) -> dict[str, Any]:
+) -> BuiltNode:
     """A board of items with arrows that a person can pan and zoom.
 
     Build items with `ui.canvas.card` or a builder for another item kind. An item
@@ -356,7 +356,7 @@ def _ui_card(
     bind: Mapping[str, JSONInput] | None = None,
     hint: str | None = None,
     **spec: JSONInput,
-) -> dict[str, Any]:
+) -> BuiltNode:
     """Build a titled card with optional `text`, `tone`, and one `meta` line. If
     `is_selectable` is true, the person can activate the card like a button. The
     live node tracks the number of activations in `clicks`. `reveals` names an app
@@ -388,7 +388,7 @@ def _ui_chart(
     bind: Mapping[str, JSONInput] | None = None,
     hint: str | None = None,
     **spec: JSONInput,
-) -> dict[str, Any]:
+) -> BuiltNode:
     """Show numbers as bars or lines. `kind` is `bar` (the default) or `line`. Each
     series has an `id`, a `label`, and `values`, with an optional `tone`. `values`
     contains the numbers to show. `categories` names the values of every series in
@@ -420,7 +420,7 @@ def _ui_checkbox(
     bind: Mapping[str, JSONInput] | None = None,
     hint: str | None = None,
     **spec: object,
-) -> dict[str, Any]:
+) -> BuiltNode:
     """Return a checkbox field. The answer is true or false.
 
     In Vis, if `is_required` is true, the box must be ticked.
@@ -442,7 +442,7 @@ def _ui_code(
     bind: Mapping[str, JSONInput] | None = None,
     hint: str | None = None,
     **spec: JSONInput,
-) -> dict[str, Any]:
+) -> BuiltNode:
     """Literal code. Whitespace is kept, and content is never executed.
 
     `start_line` numbers each line from that line number. `marks` holds the line
@@ -475,7 +475,7 @@ def _ui_collapsible(
     when: JSONInput | EllipsisType = ...,
     bind: Mapping[str, JSONInput] | None = None,
     hint: str | None = None,
-) -> dict[str, Any]:
+) -> BuiltNode:
     """A part of the view that a person opens and closes with its label.
 
     Local choices stay through updates. Receipts start closed.
@@ -503,7 +503,7 @@ def _ui_compare(
     bind: Mapping[str, JSONInput] | None = None,
     hint: str | None = None,
     **spec: JSONInput,
-) -> dict[str, Any]:
+) -> BuiltNode:
     """Return labelled values one under the other, such as expected and actual
     values.
 
@@ -531,7 +531,7 @@ def _ui_datetime(
     bind: Mapping[str, JSONInput] | None = None,
     hint: str | None = None,
     **spec: object,
-) -> dict[str, Any]:
+) -> BuiltNode:
     """Return a date, time or date-and-time field. The answer is text or null.
 
     The text has no time zone. Its form is `YYYY-MM-DD` for `mode` `date`, `HH:MM`
@@ -557,7 +557,7 @@ def _ui_dialog(
     bind: Mapping[str, JSONInput] | None = None,
     hint: str | None = None,
     side: Literal["center", "left", "right", "bottom"] | None = None,
-) -> dict[str, Any]:
+) -> BuiltNode:
     """Build a dialog with a `title`. While the dialog is open, it shows its children
     over the view. Change `is_open` to open or close it. When a person closes it,
     the host sets `is_open` to false and sends an `activate` event for the node
@@ -592,7 +592,7 @@ def _ui_diff(
     bind: Mapping[str, JSONInput] | None = None,
     hint: str | None = None,
     **spec: JSONInput,
-) -> dict[str, Any]:
+) -> BuiltNode:
     """A unified diff that people review line by line in an app.
 
     People comment on a line and send their comments. The owner answers in the
@@ -619,7 +619,7 @@ def _ui_diff(
     )
 
 
-def _ui_diff_preview(path: object, node: Mapping[str, object]) -> dict[str, Any]:
+def _ui_diff_preview(path: object, node: Mapping[str, object]) -> BuiltNode:
     """Build a picture, sound, or video preview for the changed file at `path`. Build
     `node` with `vis.ui.image` or `vis.ui.media`. Use `before` to include the old
     version.
@@ -634,7 +634,7 @@ def _ui_divider(
     when: JSONInput | EllipsisType = ...,
     bind: Mapping[str, JSONInput] | None = None,
     hint: str | None = None,
-) -> dict[str, Any]:
+) -> BuiltNode:
     """A horizontal rule. In a menu, it separates commands."""
     return _vis.ui._live_node(
         "divider",
@@ -655,7 +655,7 @@ def _ui_each(
     when: JSONInput | EllipsisType = ...,
     bind: Mapping[str, JSONInput] | None = None,
     hint: str | None = None,
-) -> dict[str, Any]:
+) -> BuiltNode:
     """Repeat the children for each item of an expression's list. `key` is a path
     into each item, like `/id`, that names the item. In the children, `$item`
     reads the item and `$index` its place. `empty` shows when the list is empty.
@@ -690,7 +690,7 @@ def _ui_flex(
     when: JSONInput | EllipsisType = ...,
     bind: Mapping[str, JSONInput] | None = None,
     hint: str | None = None,
-) -> dict[str, Any]:
+) -> BuiltNode:
     """Lay out children in a row or a column. A leading string names this layout.
 
     `align` sets the cross axis. In a row, `justify` sets the main axis, and
@@ -725,7 +725,7 @@ def _ui_grid(
     when: JSONInput | EllipsisType = ...,
     bind: Mapping[str, JSONInput] | None = None,
     hint: str | None = None,
-) -> dict[str, Any]:
+) -> BuiltNode:
     """Lay out children in equal columns. A leading string names this layout.
 
     `columns` caps the number of columns, and `min_width` sets the smallest width
@@ -754,7 +754,7 @@ def _ui_heading(
     bind: Mapping[str, JSONInput] | None = None,
     hint: str | None = None,
     **spec: JSONInput,
-) -> dict[str, Any]:
+) -> BuiltNode:
     """Build a heading for a form or a live view. A live heading has an `id` and
     `text`. The heading `level` ranges from 1 to 6.
 
@@ -786,7 +786,7 @@ def _ui_image(
     when: JSONInput | EllipsisType = ...,
     bind: Mapping[str, JSONInput] | None = None,
     hint: str | None = None,
-) -> dict[str, Any]:
+) -> BuiltNode:
     """Build a picture in an app from bytes or a file path. `alt` says what it shows
     for a person who cannot see it. Set `before` to bytes, a file path, or a
     declaration from `vis.ui.picture` to compare the old picture with the new one.
@@ -821,7 +821,7 @@ def _ui_link(
     bind: Mapping[str, JSONInput] | None = None,
     hint: str | None = None,
     **spec: JSONInput,
-) -> dict[str, Any]:
+) -> BuiltNode:
     """Return a link node. Each link has an `id`, a `label` and a `target`.
 
     Use `target_kind` to mark a path or an attachment.
@@ -848,7 +848,7 @@ def _ui_listing(
     bind: Mapping[str, JSONInput] | None = None,
     hint: str | None = None,
     **spec: JSONInput,
-) -> dict[str, Any]:
+) -> BuiltNode:
     """Build a list. Each item has an `id` and `text`, and can have a `detail` and
     `tone`. If `is_ordered` is true, the list shows item numbers. The wire type is
     `list`.
@@ -884,7 +884,7 @@ def _ui_media(
     when: JSONInput | EllipsisType = ...,
     bind: Mapping[str, JSONInput] | None = None,
     hint: str | None = None,
-) -> dict[str, Any]:
+) -> BuiltNode:
     """A sound or a video in an app, from bytes, a file path or a web address.
 
     `alt` says what it holds, for a person who cannot play it. The media type of
@@ -921,7 +921,7 @@ def _ui_menu(
     when: JSONInput | EllipsisType = ...,
     bind: Mapping[str, JSONInput] | None = None,
     hint: str | None = None,
-) -> dict[str, Any]:
+) -> BuiltNode:
     """Open a list of buttons, submenus and dividers.
 
     A button sends its own `activate` event. `is_selected` marks a current choice.
@@ -947,7 +947,7 @@ def _ui_multiline(
     bind: Mapping[str, JSONInput] | None = None,
     hint: str | None = None,
     **spec: object,
-) -> dict[str, Any]:
+) -> BuiltNode:
     """Return a multiline text field. A text answer keeps its newlines.
 
     An optional field without a value can give null.
@@ -965,7 +965,7 @@ def _ui_otp(
     bind: Mapping[str, JSONInput] | None = None,
     hint: str | None = None,
     **spec: object,
-) -> dict[str, Any]:
+) -> BuiltNode:
     """Build a one-time code field. In Vis, a nonblank answer is a `vis-secret:`
     handle.
 
@@ -986,7 +986,7 @@ def _ui_output(
     bind: Mapping[str, JSONInput] | None = None,
     hint: str | None = None,
     **spec: JSONInput,
-) -> dict[str, Any]:
+) -> BuiltNode:
     """Build durable output that can open and close independently. It starts closed
     by default. Set `default_expanded` to true to open the active log at first.
     Updates keep the local choice. A completed receipt starts closed. Hiding the
@@ -1021,7 +1021,7 @@ def _ui_paragraph(
     bind: Mapping[str, JSONInput] | None = None,
     hint: str | None = None,
     **spec: JSONInput,
-) -> dict[str, Any]:
+) -> BuiltNode:
     """Build Markdown prose for a form or a live view. A live paragraph has an `id`
     and `text` and supports inline Markdown.
 
@@ -1046,7 +1046,7 @@ def _ui_password(
     bind: Mapping[str, JSONInput] | None = None,
     hint: str | None = None,
     **spec: object,
-) -> dict[str, Any]:
+) -> BuiltNode:
     """Return a masked password field. A nonblank answer is a `vis-secret:` handle.
 
     `reveal` the handle on the trusted side, and never log it. An optional field
@@ -1062,7 +1062,7 @@ def _ui_picture(
     data_or_path: _MediaInput,
     *,
     media_type: str | None = None,
-) -> dict[str, Any]:
+) -> BuiltNode:
     """Build a picture declaration from bytes or a file path for `before` in
     `vis.ui.image`. The media type comes from the magic bytes. A given
     `media_type` must match. Width and height come from the header. Vis and this
@@ -1093,7 +1093,7 @@ def _ui_plaintext(
     bind: Mapping[str, JSONInput] | None = None,
     hint: str | None = None,
     **spec: object,
-) -> dict[str, Any]:
+) -> BuiltNode:
     """Return a single-line text field. The answer is text or null.
 
     The answer is a `str` or `None`.
@@ -1109,7 +1109,7 @@ def _ui_progress(
     bind: Mapping[str, JSONInput] | None = None,
     hint: str | None = None,
     **spec: JSONInput,
-) -> dict[str, Any]:
+) -> BuiltNode:
     """Build a progress bar. Give `value` from 0 to 1, or `done` and `total`.
 
     Without them, the bar is indeterminate.
@@ -1137,7 +1137,7 @@ def _ui_scene(
     bind: Mapping[str, JSONInput] | None = None,
     hint: str | None = None,
     **spec: JSONInput,
-) -> dict[str, Any]:
+) -> BuiltNode:
     """A 3D world in an app. Send shapes, places and colours, never code.
 
     Axes: x right, y up, z toward the viewer. The camera fits the rectangle from
@@ -1167,7 +1167,7 @@ def _ui_scene_mesh(
     mesh_id: object,
     vertices: Iterable[Sequence[float]],
     faces: Iterable[Sequence[int]],
-) -> dict[str, Any]:
+) -> BuiltNode:
     """Build a custom scene mesh. Each vertex has three coordinates in X, Y, Z order.
     Each face is a triangle of three vertex indices. List the vertices of each
     face counterclockwise, seen from outside.
@@ -1183,7 +1183,7 @@ def _ui_scene_object(
     object_id: object,
     mesh: object,
     **spec: JSONInput,
-) -> dict[str, Any]:
+) -> BuiltNode:
     """Place and color an object that uses a named built-in or custom mesh. Use `x`,
     `y`, `z`, `rx`, `ry`, `rz`, `scale`, `color`, and `is_emissive`. Rotations are
     in degrees and apply in X, Y, Z order. Give a `color` in `#rrggbb` form. An
@@ -1204,7 +1204,7 @@ def _ui_section(
     when: JSONInput | EllipsisType = ...,
     bind: Mapping[str, JSONInput] | None = None,
     hint: str | None = None,
-) -> dict[str, Any]:
+) -> BuiltNode:
     """Frame children with an optional label, description and icon.
 
     A leading string names this section.
@@ -1233,7 +1233,7 @@ def _ui_select(
     hint: str | None = None,
     display: Literal["menu", "radio"] | None = None,
     **spec: object,
-) -> dict[str, Any]:
+) -> BuiltNode:
     """Build a select field for one or more option values. The answer is one option
     value or null. If `is_multiple` is true, the answer is a list in option order.
 
@@ -1247,7 +1247,7 @@ def _ui_select(
     return _vis.ui._node("select", name, spec)
 
 
-def _ui_option(value: str, label: str | None = None) -> dict[str, Any]:
+def _ui_option(value: str, label: str | None = None) -> BuiltNode:
     """Return one option of a select: the `value` of the answer and the `label` that
     shows.
 
@@ -1264,7 +1264,7 @@ def _ui_skeleton(
     when: JSONInput | EllipsisType = ...,
     bind: Mapping[str, JSONInput] | None = None,
     hint: str | None = None,
-) -> dict[str, Any]:
+) -> BuiltNode:
     """Show a placeholder while content loads: `lines` gray text lines (3 by
     default), or one `block`.
     """
@@ -1282,7 +1282,7 @@ def _ui_slider(
     bind: Mapping[str, JSONInput] | None = None,
     hint: str | None = None,
     **spec: object,
-) -> dict[str, Any]:
+) -> BuiltNode:
     """Build a slider field with a numeric answer. Set `min`, `max`, and `step` to
     change the defaults of 0, 100, and 1. The wire type is `range`. Outside Vis
     the answer can be null.
@@ -1303,7 +1303,7 @@ def _ui_spinner(
     bind: Mapping[str, JSONInput] | None = None,
     hint: str | None = None,
     **spec: JSONInput,
-) -> dict[str, Any]:
+) -> BuiltNode:
     """A braille, dots, line or pulse indicator. Receipts never animate."""
     return _vis.ui._live_node(
         "spinner",
@@ -1328,7 +1328,7 @@ def _ui_status(
     bind: Mapping[str, JSONInput] | None = None,
     hint: str | None = None,
     **spec: JSONInput,
-) -> dict[str, Any]:
+) -> BuiltNode:
     """Return a status node: one line that tells what happens now.
 
     Options: `text`, `tone`, `detail` and `label`.
@@ -1354,7 +1354,7 @@ def _ui_steps(
     bind: Mapping[str, JSONInput] | None = None,
     hint: str | None = None,
     **spec: JSONInput,
-) -> dict[str, Any]:
+) -> BuiltNode:
     """Return a node that shows steps and their status. Give each step an `id` and a
     `label`.
 
@@ -1383,7 +1383,7 @@ def _ui_table(
     bind: Mapping[str, JSONInput] | None = None,
     hint: str | None = None,
     **spec: JSONInput,
-) -> dict[str, Any]:
+) -> BuiltNode:
     """Build a table. Rows have IDs and cells follow the column order. `order` is
     `insertion` (the default), `newest-first`, or an object such as `{"by":
     "column_id", "dir": "desc"}`. Set `is_selectable` to true to let a person
@@ -1415,7 +1415,7 @@ def _ui_table_column(
     column_id: object,
     label: str | None = None,
     **spec: JSONInput,
-) -> dict[str, Any]:
+) -> BuiltNode:
     """Return a table column. Give a nonblank `label` to use it in a table. Alignment
     is optional.
     """
@@ -1426,7 +1426,7 @@ def _ui_table_group(
     group_id: object,
     label: str | None = None,
     **spec: JSONInput,
-) -> dict[str, Any]:
+) -> BuiltNode:
     """Return a table group. Set the `parent` of a row to the group id to put the row
     in it.
 
@@ -1441,7 +1441,7 @@ def _ui_table_row(
     row_id: object,
     cells: Iterable[object],
     **spec: JSONInput,
-) -> dict[str, Any]:
+) -> BuiltNode:
     """Return one row of a table: the id that later updates use, and its cells."""
     return _vis.ui._live_item(
         row_id,
@@ -1461,7 +1461,7 @@ def _ui_tabs(
     when: JSONInput | EllipsisType = ...,
     bind: Mapping[str, JSONInput] | None = None,
     hint: str | None = None,
-) -> dict[str, Any]:
+) -> BuiltNode:
     """Show one child at a time, with a tab for each child. The tab text is the
     child's label, else its id. `default` names the first open child. `state`
     stores the open child's id at a path of the view state.
@@ -1487,7 +1487,7 @@ def _ui_tally(
     bind: Mapping[str, JSONInput] | None = None,
     hint: str | None = None,
     **spec: JSONInput,
-) -> dict[str, Any]:
+) -> BuiltNode:
     """Return counts as one bar of coloured shares, with each count under it.
 
     Give each segment a `label`, a `count` and a `tone`, for example `{"label":
@@ -1515,7 +1515,7 @@ def _ui_thread(
     bind: Mapping[str, JSONInput] | None = None,
     hint: str | None = None,
     **spec: JSONInput,
-) -> dict[str, Any]:
+) -> BuiltNode:
     """One conversation in an app: people write and send, the owner replies."""
     return _vis.ui._live_node(
         "thread",
@@ -1538,7 +1538,7 @@ def _ui_timeline(
     bind: Mapping[str, JSONInput] | None = None,
     hint: str | None = None,
     **spec: JSONInput,
-) -> dict[str, Any]:
+) -> BuiltNode:
     """Show parallel work as bars on one time scale, like a Gantt chart. Each lane
     has an `id`, `label`, `tone`, and `start`. `detail` and `end` are optional.
     Times are integer epoch milliseconds. A lane without `end` still runs, and
@@ -1570,7 +1570,7 @@ def _ui_toggle(
     bind: Mapping[str, JSONInput] | None = None,
     hint: str | None = None,
     **spec: object,
-) -> dict[str, Any]:
+) -> BuiltNode:
     """Choose one option, or a list of options when `is_multiple` is true."""
     spec["options"] = _vis.ui._toggle_options(options)
     spec["is_multiple"] = is_multiple
@@ -1583,7 +1583,7 @@ def _toggle_option(
     label: str | None = None,
     *,
     icon: str | None = None,
-) -> dict[str, Any]:
+) -> BuiltNode:
     """An option with a value and label. An icon replaces the visible label."""
     option: dict[str, object] = {
         "value": value,

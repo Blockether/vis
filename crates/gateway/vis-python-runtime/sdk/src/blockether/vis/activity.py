@@ -26,6 +26,7 @@ from ._wire import _LazyModule, freeze, to_wire
 
 if TYPE_CHECKING:
     from . import _types_generated as _types
+    from ._backend import Args
 else:
     _types = _LazyModule("blockether.vis._types_generated")
 
@@ -1241,7 +1242,7 @@ class ActivityReceipt:
         return self.is_published
 
 
-def _validate_presentation(args: dict[str, Any]) -> None:
+def _validate_presentation(args: Args) -> None:
     if not isinstance(args["activity"], ActivityPresentation):
         raise TypeError("activity.publish requires an ActivityPresentation")
 

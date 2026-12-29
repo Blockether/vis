@@ -8,11 +8,10 @@ from blockether.vis._entities.shell import Sequence
 from blockether.vis._entities.shell import ShellResult
 from blockether.vis._entities.shell import ShellStatus
 from blockether.vis._ops import Entity
-from typing import Any
 import builtins
 
 class Shell(Entity):
-    def __await__(self) -> Generator[Any, None, ShellResult]: ...
+    def __await__(self) -> Generator[object, None, ShellResult]: ...
     def __init__(
         self,
         command: str,

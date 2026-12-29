@@ -5,8 +5,8 @@ from __future__ import annotations
 import base64
 import builtins
 import functools
-from collections.abc import Callable, Generator, Mapping, Sequence
-from typing import Any, Literal, TypedDict
+from collections.abc import Awaitable, Callable, Generator, Mapping, Sequence
+from typing import TYPE_CHECKING, Literal, TypeAlias, TypedDict, cast
 
 import blockether.vis as _vis
 from blockether.vis import _binding
@@ -14,6 +14,11 @@ from blockether.vis._binding import Binding
 from blockether.vis._contracts import validate
 from blockether.vis._ops import Entity, Maker, entity_binding, operation
 from blockether.vis._shell_result import ShellResult
+
+if TYPE_CHECKING:
+    from blockether.vis._backend import Args, OperationId
+    from blockether.vis._types_generated import SdkShell, SdkShellList
+    from blockether.vis._wire import JSONValue
 
 
 class ShellStatus(TypedDict, total=False):
@@ -24,43 +29,44 @@ class ShellStatus(TypedDict, total=False):
     status: str
 
 
-def _shell_result(raw: Any, _maker: Maker) -> ShellResult | None:
-    return None if raw is None else ShellResult(raw)
+def _shell_result(raw: SdkShell | None, _maker: Maker) -> ShellResult | None:
+    return None if raw is None else ShellResult(cast("dict[str, JSONValue]", raw))
 
 
 def _stream(stub: Callable[[Shell], str]) -> Callable[[Shell], str]:
     """Read the whole text of the stream that `stub` names."""
 
-    def request(shell: Shell, binding: Binding) -> tuple[str, dict[str, Any], Binding]:
+    def request(shell: Shell, binding: Binding) -> tuple[OperationId, Args, Binding]:
         session = shell._data.get("session_id") or _binding.session_id(binding, None)
         args = {"self": shell._data, "session": session, "stream": stub.__name__}
-        return "Shell._text", args, binding
+        return "Shell._text", cast("Args", args), binding
 
     @functools.wraps(stub)
     def read(self: Shell) -> str:
         binding = entity_binding(self, "sync") or _binding.get("sync")
-        return binding.backend.call(*request(self, binding))
+        return cast(str, binding.backend.call(*request(self, binding)))
 
     @functools.wraps(stub)
     async def aread(self: Shell) -> str:
         binding = entity_binding(self, "async") or _binding.get("async")
         if (started := getattr(self, "_started", None)) is not None:
             await started
-        return await binding.backend.acall(*request(self, binding))
+        return cast(str, await binding.backend.acall(*request(self, binding)))
 
     vars(read)["__vis_async__"] = aread
     return read
 
 
-def _shell_list(raw: list | dict, maker: Maker) -> list[Shell]:
+def _shell_list(raw: SdkShellList | list[SdkShell], maker: Maker) -> list[Shell]:
     return maker.many(Shell, raw["shell"] if isinstance(raw, dict) else raw)
 
 
-def _validate_start(args: dict[str, Any]) -> None:
+def _validate_start(args: Args) -> None:
     stdin, cwd, env = args["stdin"], args["cwd"], args["env"]
     if isinstance(stdin, (bytes, bytearray, memoryview)):
         # JSON carries text only, so the bytes go as base64.
-        args["stdin"] = {"base64": base64.b64encode(bytes(stdin)).decode("ascii")}
+        text = base64.b64encode(bytes(stdin)).decode("ascii")
+        args["stdin"] = cast(str, {"base64": text})
     elif stdin is not None and not isinstance(stdin, str):
         raise ValueError("Shell stdin must be text, bytes or None")
     if type(args["is_tty"]) is not bool:
@@ -72,7 +78,7 @@ def _validate_start(args: dict[str, Any]) -> None:
         isinstance(word, str) for word in words
     ):
         raise ValueError("Shell args must be a list of strings")
-    args["args"] = list(words)
+    args["args"] = cast("list[str]", list(words))
     if cwd is not None and (not isinstance(cwd, str) or not cwd.strip() or "\0" in cwd):
         raise ValueError("Shell cwd must be a nonblank path string without NUL")
     if env is not None and (
@@ -98,7 +104,7 @@ def _validate_start(args: dict[str, Any]) -> None:
     )
 
 
-def _validate_input(args: dict[str, Any]) -> None:
+def _validate_input(args: Args) -> None:
     validate(
         "gateway",
         "sdk_shell_input",
@@ -106,7 +112,10 @@ def _validate_input(args: dict[str, Any]) -> None:
     )
 
 
-class Shell(Entity):
+_Record: TypeAlias = "SdkShell"
+
+
+class Shell(Entity[_Record]):
     """A process that starts when you make the Shell handle."""
 
     @operation("Shell", kind="constructor", validate=_validate_start)
@@ -209,6 +218,6 @@ class Shell(Entity):
         """Stop the process and return the status."""
         ...
 
-    def _async_await(self) -> Generator[Any, None, ShellResult]:
+    def _async_await(self) -> Generator[object, None, ShellResult]:
         """Wait for the async process to stop and return its result."""
-        return self.wait().__await__()
+        return cast("Awaitable[ShellResult]", self.wait()).__await__()

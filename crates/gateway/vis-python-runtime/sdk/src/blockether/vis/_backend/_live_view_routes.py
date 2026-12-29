@@ -3,15 +3,15 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from blockether.vis import errors
-from blockether.vis._backend import Args
 from blockether.vis._backend._host_routes import HostRoutes
 from blockether.vis._binding import Binding
 from blockether.vis._wire import to_wire
 
 if TYPE_CHECKING:
+    from blockether.vis._backend import Args
     from blockether.vis._entities.view import _EventRelay
 
 _VIEW_WATCH_DOORS = {
@@ -56,8 +56,11 @@ class LiveViewRoutes(HostRoutes):
         )
 
     @staticmethod
-    def _view_watch_payload(op: str, args: Args) -> dict[str, Any]:
-        envelope = {"op": _VIEW_WATCH_DOORS[op], "view_id": args["self"]["id"]}
+    def _view_watch_payload(op: str, args: Args) -> dict[str, object]:
+        envelope: dict[str, object] = {
+            "op": _VIEW_WATCH_DOORS[op],
+            "view_id": args["self"]["id"],
+        }
         envelope.update(
             {
                 key: args[key]
@@ -113,7 +116,7 @@ class LiveViewRoutes(HostRoutes):
         options.pop("placement")
         key = options.pop("key", None)
         placement = "global" if options.get("scope") == "global" else "attachment"
-        return {
+        given = {
             "title": title,
             "nodes": nodes,
             "key": key,
@@ -123,6 +126,7 @@ class LiveViewRoutes(HostRoutes):
             "options": options,
             "on_reload": args.get("on_reload"),
         }
+        return cast("Args", given)
 
     def _view_listener(
         self, args: Args, binding: Binding, reload_ref: Callable[[str, Any], str]
@@ -137,7 +141,7 @@ class LiveViewRoutes(HostRoutes):
         if on_reload is not None:
             if not str(args.get("key") or "").strip():
                 raise ValueError("on_reload needs an app with a key")
-            hooks["reload"] = reload_ref(args["key"], on_reload)
+            hooks["reload"] = reload_ref(str(args["key"]), on_reload)
         if sid is not None and sid != binding.session_id:
             if relay.callback is not None or relay.validators or hooks:
                 raise errors.PermissionDenied("A view callback needs the bound session")
@@ -173,15 +177,12 @@ class LiveViewRoutes(HostRoutes):
         placement = "session" if view["placement"] == "panel" else view["placement"]
         if view.get("scope") == "global":
             placement = "global"
+        flush_ms = args["options"].get("flush_ms")
         return {
             "session_id": view.get("session_id"),
             "placement": placement,
             "_is_pushed": placement != "inline",
             "_event_relay": relay,
-            **(
-                {"_flush_ms": options["flush_ms"]}
-                if (options := args["options"]).get("flush_ms") is not None
-                else {}
-            ),
+            **({} if flush_ms is None else {"_flush_ms": flush_ms}),
             **reply,
         }

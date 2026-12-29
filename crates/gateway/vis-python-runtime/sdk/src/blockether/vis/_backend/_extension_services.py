@@ -10,16 +10,18 @@ from collections.abc import AsyncGenerator, Callable, Generator, Iterator, Mappi
 from contextlib import contextmanager
 from pathlib import Path
 from threading import get_ident
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from blockether.vis import _attachments, _binding, _records, errors
-from blockether.vis._backend import Args
 from blockether.vis._backend._extension_waits import ainput, input_answer
 from blockether.vis._backend._package_streams import abus_signals, bus_signals
 from blockether.vis._backend._package_views import _UNHANDLED_VIEW, PackageViews
 from blockether.vis._backend._transport import Response
 from blockether.vis._binding import Binding
 from blockether.vis._wire import to_wire
+
+if TYPE_CHECKING:
+    from blockether.vis._backend import Args
 
 _CONTEXT = {
     "context.session_root": "session-root",
