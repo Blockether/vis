@@ -2,10 +2,17 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, cast
 
 from blockether.vis._contracts import validate
+from blockether.vis._wire import _LazyModule, build
+
+if TYPE_CHECKING:
+    from blockether.vis import _types_generated as _types
+else:
+    _types = _LazyModule("blockether.vis._types_generated")
 
 
 @dataclass(frozen=True, slots=True)
@@ -25,16 +32,16 @@ class Model:
     provider: str
     name: str
     label: str
-    pricing: dict[str, Any] | None
+    pricing: _types.ProviderPricing | None
     billing: str
     is_reasoning_supported: bool
     reasoning_options: tuple[str, ...]
     is_tools_supported: bool
     is_vision_supported: bool
-    modalities: dict[str, list[str]]
+    modalities: _types.ProviderModelModalities
     is_available: bool
     is_default: bool
-    limits: dict[str, Any]
+    limits: _types.ProviderReport
     pricing_source: str | None = None
     family: str | None = None
     context: int | None = None
@@ -44,21 +51,22 @@ class Model:
     release_date: str | None = None
 
     @classmethod
-    def from_wire(cls, value: dict[str, Any]) -> Model:
+    def from_wire(cls, value: Mapping[str, object]) -> Model:
         """Make a model from its wire form. Raise ValueError when the data does not match the contract schema."""
         validate("provider", "model", value)
-        fields = {key: value[key] for key in cls.__dataclass_fields__ if key in value}
-        fields["reasoning_options"] = tuple(value["reasoning_options"])
-        return cls(**fields)
+        row = cast("_types.ProviderModel", value)
+        options = tuple(row["reasoning_options"])
+        known = {**row, "reasoning_options": options}
+        return build(cls, cls.__dataclass_fields__, known)
 
     @classmethod
-    def many(cls, value: list[dict[str, Any]]) -> tuple[Model, ...]:
+    def many(cls, value: Sequence[Mapping[str, object]]) -> tuple[Model, ...]:
         """Make a tuple of models from a wire list. Raise ValueError when the data does not match the contract schema."""
         validate("provider", "models", value)
         return tuple(cls.from_wire(row) for row in value)
 
 
-def _pair(value: Any, name: str) -> tuple[str | None, str | None]:
+def _pair(value: object, name: str) -> tuple[str | None, str | None]:
     if value is None:
         return None, None
     if not isinstance(value, dict):
@@ -85,7 +93,7 @@ class SessionModel:
     default_model: str | None = None
 
     @classmethod
-    def from_wire(cls, value: Any) -> SessionModel:
+    def from_wire(cls, value: object) -> SessionModel:
         """Read the model and the default of a session from a response.
 
         Raise ValueError when the response is not a dict, an entry is not a dict

@@ -37,6 +37,7 @@ from blockether.vis.types import TurnCancel, TurnRecord
 
 if TYPE_CHECKING:
     from blockether.vis._backend import Args
+    from blockether.vis._binding import CallRecord
     from blockether.vis._structured import ResponseModel
     from blockether.vis.types import ClientCallsCallsItem
 else:
@@ -45,7 +46,7 @@ else:
 
 @contextmanager
 def _callback(
-    binding: Binding, extensions: ClientExtensions, call: Any
+    binding: Binding, extensions: ClientExtensions, call: ClientCallsCallsItem
 ) -> Iterator[None]:
     if not isinstance(call, Mapping):
         raise errors.ProtocolError("invalid client extension call")
@@ -55,7 +56,7 @@ def _callback(
         for declaration in extensions.manifest
         for symbol in declaration["symbols"]
     }
-    local_call = {**call, "_attachments": [], "_tools": tools}
+    local_call = cast("CallRecord", {**call, "_attachments": [], "_tools": tools})
     with _binding.bind(replace(binding, extension=extension, call=local_call)):
         yield
 

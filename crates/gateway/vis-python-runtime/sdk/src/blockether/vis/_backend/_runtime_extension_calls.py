@@ -3,12 +3,28 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any
+from typing import TypedDict
 
-Frame = dict[str, Any]
-Sender = Callable[[Frame], None]
+
+class _Fault(TypedDict):
+    code: str
+    message: str
+
+
+class Frame(TypedDict):
+    """A reply, a nested call or a cancellation from the host. Each has its own keys."""
+
+    id: int
+    op: str
+    call: str
+    value: object
+    error: _Fault
+
+
+Sender = Callable[[Mapping[str, object]], None]
+Dispatch = Callable[[Frame], None]
 
 
 class Cancelled(BaseException):
@@ -21,7 +37,7 @@ class Cancelled(BaseException):
 MAX_CALL_DEPTH = 16
 
 
-def _nested_call(dispatch: Sender, frame: Frame) -> None:
+def _nested_call(dispatch: Dispatch, frame: Frame) -> None:
     """Suspend the caller. A nested async handler needs its own event loop."""
     try:
         asyncio.get_running_loop()
@@ -38,10 +54,10 @@ def service_reply(
     frame_id: int,
     read: Callable[[], Frame | None],
     send: Sender,
-    dispatch: Sender,
+    dispatch: Dispatch,
     active: Sequence[str | None],
     fault: Callable[[str, str], Exception],
-) -> Any:
+) -> object:
     while (frame := read()) is not None:
         if frame.get("op") == "call" and len(active) < MAX_CALL_DEPTH:
             _nested_call(dispatch, frame)

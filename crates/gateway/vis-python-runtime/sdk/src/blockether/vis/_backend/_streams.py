@@ -7,11 +7,13 @@ import math
 import threading
 import time
 from collections.abc import AsyncGenerator, Callable, Generator, Mapping
-from typing import Any, Self
+from typing import Self, cast
+from weakref import WeakSet
 
 from blockether.vis import errors
 from blockether.vis._backend._transport import Event, JobEvent, _duration, _field
 from blockether.vis._contracts import definition
+from blockether.vis._wire import AuthorValue, JSONObject
 
 _EVENTS = definition("gateway", "session_event_type")["oneOf"]
 _TURN_TERMINAL_EVENTS = frozenset(
@@ -33,18 +35,18 @@ _POLL_MAX = 1.0
 class _Replay:
     """Track the cursor, retry budget, and deadlines of one logical stream."""
 
-    def __init__(self, op: str, args: Mapping[str, Any]) -> None:
-        options = args.get("options", args)
+    def __init__(self, op: str, args: Mapping[str, object]) -> None:
+        options = cast("Mapping[str, object]", args.get("options", args))
         cursor = options.get("cursor", 0)
         reconnects = options.get("reconnects", 3)
         delay = options.get("retry_delay", 0.2)
-        idle = options.get("idle_timeout")
+        idle = cast("float | None", options.get("idle_timeout"))
         if type(cursor) is not int or cursor < 0:
             raise ValueError("invalid replay cursor")
         if (
             type(reconnects) is not int
             or reconnects < 0
-            or type(delay) not in (int, float)
+            or (type(delay) is not int and type(delay) is not float)
             or not math.isfinite(delay)
             or delay < 0
         ):
@@ -56,7 +58,7 @@ class _Replay:
         self.delay = delay
         self.idle: float | None = None if idle is None else _duration(idle)
         self.idle_end: float | None = None
-        self.deadline: float | None = args.get("_deadline")
+        self.deadline = cast("float | None", args.get("_deadline"))
         self.closed: threading.Event = threading.Event()
         self._lock = threading.Lock()
         self._interrupt: Callable[[], None] | None = None
@@ -145,7 +147,7 @@ class _Replay:
         self.progress = False
         return True
 
-    def event(self, raw: Any, sid: str) -> Event | None:
+    def event(self, raw: object, sid: str) -> Event | None:
         event = Event.from_wire(raw)
         if event.session_id != sid:
             raise errors.ProtocolError("unexpected event session")
@@ -173,7 +175,7 @@ class _Replay:
         )
         return _JOB_EVENTS[direction]
 
-    def frame(self, name: str | None, raw: Any) -> Any:
+    def frame(self, name: str | None, raw: object) -> object:
         if self.op == "Session.events":
             if name is not None and name != _field(raw, "type", str):
                 raise errors.ProtocolError("event name disagrees with payload")
@@ -181,7 +183,7 @@ class _Replay:
             raise errors.ProtocolError("unexpected job event")
         return raw
 
-    def job(self, raw: Any, ident: str) -> JobEvent | None:
+    def job(self, raw: object, ident: str) -> JobEvent | None:
         if _field(raw, "id", str) != ident:
             raise errors.ProtocolError("unexpected job event")
         item = JobEvent(
@@ -189,16 +191,23 @@ class _Replay:
             ident,
             _field(raw, "phase", str),
             _field(raw, "is_done", bool),
-            {k: v for k, v in raw.items() if k not in {"id", "phase", "is_done"}},
+            {
+                k: v
+                for k, v in cast("JSONObject", raw).items()
+                if k not in {"id", "phase", "is_done"}
+            },
         )
         if item == self.previous:
             return None
         self.previous = item
         return item
 
-    def page(self, raw: Any, sid: str, initial: int) -> Generator[Any, None, None]:
-        yield from _field(raw, "events", list)
-        if "cursor" in raw:
+    def page(
+        self, raw: object, sid: str, initial: int
+    ) -> Generator[object, None, None]:
+        events = _field(raw, "events", list)
+        yield from events
+        if "cursor" in cast("JSONObject", raw):
             cursor = _field(raw, "cursor", int)
             if cursor >= self.cursor:
                 self.cursor = cursor
@@ -209,10 +218,10 @@ class _Replay:
         elif self.deadline is not None and time.monotonic() >= self._next_repair:
             self._next_repair = time.monotonic() + _POLL_MAX
             yield self._unproven(sid)
-        if raw["events"]:
+        if events:
             self.poll_delay = 0.1
 
-    def _unproven(self, sid: str) -> dict[str, Any]:
+    def _unproven(self, sid: str) -> dict[str, object]:
         return {
             "type": "event.elided",
             "session_id": sid,
@@ -231,7 +240,10 @@ class _SyncStream:
     """Close from another thread without closing a running generator."""
 
     def __init__(
-        self, source: Generator[Any, None, None], replay: _Replay, owners: Any
+        self,
+        source: Generator[AuthorValue, None, None],
+        replay: _Replay,
+        owners: WeakSet[_SyncStream | _AsyncStream] | None,
     ) -> None:
         self._source = source
         self._replay = replay
@@ -247,7 +259,7 @@ class _SyncStream:
     def __iter__(self) -> Self:
         return self
 
-    def __next__(self) -> Any:
+    def __next__(self) -> AuthorValue:
         with self._step:
             try:
                 if not self._replay.closed.is_set():
@@ -282,7 +294,7 @@ class _SyncStream:
         self.close()
 
 
-def _cancel_reader(reader: asyncio.Task[Any]) -> None:
+def _cancel_reader(reader: asyncio.Task[object]) -> None:
     if not reader.done() and not reader.cancelling():
         reader.cancel()
 
@@ -291,12 +303,15 @@ class _AsyncStream:
     """Own native async iteration and cancel only the active read."""
 
     def __init__(
-        self, source: AsyncGenerator[Any, None], replay: _Replay, owners: Any
+        self,
+        source: AsyncGenerator[AuthorValue, None],
+        replay: _Replay,
+        owners: WeakSet[_SyncStream | _AsyncStream] | None,
     ) -> None:
         self._source = source
         self._replay = replay
         self._owners = owners
-        self._reader: asyncio.Task[Any] | None = None
+        self._reader: asyncio.Task[object] | None = None
         self._starting = False
         self._finish_lock = asyncio.Lock()
         self._finished = False
@@ -310,7 +325,7 @@ class _AsyncStream:
     def __aiter__(self) -> Self:
         return self
 
-    async def __anext__(self) -> Any:
+    async def __anext__(self) -> AuthorValue:
         if self._starting or self._reader is not None:
             raise RuntimeError("this stream is already being read")
         if self._replay.closed.is_set():

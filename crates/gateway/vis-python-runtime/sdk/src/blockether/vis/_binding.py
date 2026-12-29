@@ -8,17 +8,33 @@ A script sets one with ``with Client.local() as client:`` or
 from __future__ import annotations
 
 import contextvars
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Literal, TypedDict, Unpack, cast
 
 from blockether.vis import errors
 
 if TYPE_CHECKING:
+    from blockether.vis import Session
     from blockether.vis._backend import Backend
 
 Flavor = Literal["sync", "async", "host"]
+
+
+class CallRecord(TypedDict):
+    """What the host or a client says about the running callback. Each of them gives its
+    own keys."""
+
+    id: str
+    name: str
+    env: Mapping[str, str | None]
+    provider: str | None
+    session: Mapping[str, str]
+    is_detached: bool
+    has_attachment_store: bool
+    _attachments: list[str]
+    _tools: Mapping[str, Callable[..., object]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -29,8 +45,8 @@ class Binding:
     flavor: Flavor
     owner: str | None = None
     session_id: str | None = None
-    extension: Any = None
-    call: Any = None
+    extension: str | None = None
+    call: CallRecord | None = None
 
 
 current: contextvars.ContextVar[Binding | None] = contextvars.ContextVar(
@@ -62,8 +78,16 @@ def bind(binding: Binding) -> Iterator[Binding]:
         current.reset(token)
 
 
+class _Changes(TypedDict, total=False):
+    flavor: Flavor
+    owner: str | None
+    session_id: str | None
+    extension: str | None
+    call: CallRecord | None
+
+
 @contextmanager
-def narrow(**changes: Any) -> Iterator[Binding]:
+def narrow(**changes: Unpack[_Changes]) -> Iterator[Binding]:
     """Narrow the active binding (``session_id``, ``extension``, ``call``, ``owner``) for a block."""
     binding = current.get()
     if binding is None:
@@ -72,7 +96,7 @@ def narrow(**changes: Any) -> Iterator[Binding]:
         yield narrowed
 
 
-def session_id(binding: Binding, session: Any = None) -> str:
+def session_id(binding: Binding, session: object = None) -> str:
     """Resolve ``session`` (a Session, an id or None) to an id; None means the bound session."""
     if session is None:
         if binding.session_id is None:
@@ -85,7 +109,7 @@ def session_id(binding: Binding, session: Any = None) -> str:
     owner = getattr(session, "_backend", None)
     if owner is not None and owner is not binding.backend:
         raise errors.WrongClient("this Session belongs to another client")
-    return session.id
+    return cast("Session", session).id
 
 
 def owner(binding: Binding) -> str:
@@ -97,7 +121,7 @@ def owner(binding: Binding) -> str:
     return binding.owner
 
 
-def call(binding: Binding) -> Any:
+def call(binding: Binding) -> CallRecord:
     """Return the callback call record, or raise ``errors.NoCall``."""
     if binding.call is None:
         raise errors.NoCall(

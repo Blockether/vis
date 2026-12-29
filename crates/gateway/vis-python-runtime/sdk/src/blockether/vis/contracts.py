@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from copy import deepcopy
-from typing import Any, TypeVar
+from typing import TypeVar
 
 from blockether.vis import _contracts
 from blockether.vis._contracts import media_type, node_media_bytes, node_picture_bytes
+from blockether.vis._wire import AuthorValue
 
 __all__ = [
     "schema",
@@ -19,12 +20,12 @@ __all__ = [
 _T = TypeVar("_T")
 
 
-def schema(name: str) -> dict[str, Any]:
+def schema(name: str) -> dict[str, AuthorValue]:
     """Return a copy of a shipped JSON Schema."""
     return deepcopy(_contracts.schema(name))
 
 
-def definition(name: str, *path: str | int) -> Any:
+def definition(name: str, *path: str | int) -> AuthorValue:
     """Return a copy of the rule at `path` below a schema's `$defs`."""
     return deepcopy(_contracts.rule(name, *path))
 

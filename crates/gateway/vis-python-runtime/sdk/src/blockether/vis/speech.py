@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Unpack
+from typing import TYPE_CHECKING, NotRequired, TypedDict, Unpack
 
 from blockether.vis._ops import Maker, operation
+from blockether.vis._wire import _LazyModule
 
 if TYPE_CHECKING:
+    from blockether.vis import _types_generated as _types
     from blockether.vis._backend._transport import JobEvent, StreamOptions
     from blockether.vis.types import VoiceModel
+else:
+    _types = _LazyModule("blockether.vis._types_generated")
 
 __all__ = ["speak", "transcribe", "model", "events", "transcription_events"]
 
@@ -40,10 +44,24 @@ class Transcript:
 
     text: str
     engine: str | None
-    segments: tuple[dict[str, Any], ...] = ()
+    segments: tuple[_types.TranscriptionSegment, ...] = ()
 
 
-def _audio(raw: Mapping[str, Any] | SpeechAudio, _: Maker) -> SpeechAudio:
+class _AudioRow(TypedDict):
+    content: bytes
+    media_type: str
+    engine: NotRequired[str]
+    voice: NotRequired[str]
+    seed: NotRequired[int]
+
+
+class _TranscriptRow(TypedDict):
+    text: str
+    engine: NotRequired[str]
+    segments: NotRequired[list[_types.TranscriptionSegment] | None]
+
+
+def _audio(raw: _AudioRow | SpeechAudio, _: Maker) -> SpeechAudio:
     if isinstance(raw, SpeechAudio):
         return raw
     return SpeechAudio(
@@ -55,7 +73,7 @@ def _audio(raw: Mapping[str, Any] | SpeechAudio, _: Maker) -> SpeechAudio:
     )
 
 
-def _transcript(raw: Mapping[str, Any] | Transcript, _: Maker) -> Transcript:
+def _transcript(raw: _TranscriptRow | Transcript, _: Maker) -> Transcript:
     if isinstance(raw, Transcript):
         return raw
     return Transcript(raw["text"], raw.get("engine"), tuple(raw.get("segments") or ()))

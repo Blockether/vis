@@ -5,9 +5,9 @@ from __future__ import annotations
 import inspect
 import math
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field, fields
+from dataclasses import Field, dataclass, field, fields
 from types import MappingProxyType
-from typing import Any, ClassVar, Literal, TypeAlias, TypeVar, cast
+from typing import ClassVar, Literal, TypeAlias, TypeVar, cast
 
 from blockether.vis._wire import JSONInput, to_wire
 
@@ -33,7 +33,7 @@ __all__ = [
 _ProviderRow = TypeVar("_ProviderRow")
 
 
-def _freeze_config(value: object) -> Any:
+def _freeze_config(value: object) -> object:
     if isinstance(value, Mapping):
         if not all(isinstance(key, str) for key in value):
             raise TypeError("provider JSON keys must be strings")
@@ -195,7 +195,9 @@ def _provider_wire(value: object) -> JSONInput:
 
 class _ProviderValue:
     __slots__ = ()
-    __dataclass_fields__: ClassVar[dict[str, Any]]  # Each subclass is a dataclass.
+    __dataclass_fields__: ClassVar[
+        dict[str, Field[object]]
+    ]  # Each subclass is a dataclass.
 
     def to_wire(self) -> dict[str, JSONInput]:
         """Return fresh host data. Declared optional fields are omitted, not null."""

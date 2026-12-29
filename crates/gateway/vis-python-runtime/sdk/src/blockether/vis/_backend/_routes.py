@@ -1028,7 +1028,7 @@ def _sound_plan(
 
 def _callback_tool(args: Args, binding: Binding) -> Any:
     call = _binding.call(binding)
-    tool = call.get("_tools", {}).get(args["name"])
+    tool = call.get("_tools", {}).get(cast(str, args["name"]))
     if tool is None:
         raise LookupError(f"no script tool named {args['name']!r}")
     return _records.invoke(tool, args["args"], args["kwargs"])

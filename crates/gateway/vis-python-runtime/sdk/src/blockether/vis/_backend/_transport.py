@@ -8,13 +8,16 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, NotRequired, TypedDict
+from typing import TYPE_CHECKING, NotRequired, TypedDict, TypeVar, cast
 from urllib.parse import quote
 
 from blockether.vis._backend._transport_types import ViewJournalEvent
 from blockether.vis._contracts import definition, schema, validate
-from blockether.vis._wire import JSONValue
+from blockether.vis._wire import AuthorValue, JSONObject, JSONValue
 from blockether.vis.errors import GatewayError, ProtocolError
+
+if TYPE_CHECKING:
+    from blockether.vis import _types_generated as _types
 
 _DECISION_INPUT_LIMIT_CODE = definition("gateway", "decision_input_limit_code")["const"]
 _PROTOCOL = definition("gateway", "handshake")["properties"]["protocol"]["const"]
@@ -123,14 +126,17 @@ def _duration(value: float | None) -> float:
     return value
 
 
-def _segment(value: Any) -> str:
-    value = str(value)
+_Kind = TypeVar("_Kind")
+
+
+def _segment(part: object) -> str:
+    value = str(part)
     if not value or value in {".", ".."}:
         raise ValueError("path identifiers must be nonempty, non-dot segments")
     return quote(value, safe="")
 
 
-def _field(data: object, name: str, kind: type) -> Any:
+def _field(data: object, name: str, kind: type[_Kind]) -> _Kind:
     """Validate a consumed field without reflecting a potentially sensitive body."""
     value = data.get(name) if isinstance(data, dict) else None
     if type(value) is not kind or (kind is str and not value):
@@ -153,7 +159,7 @@ class Response:
     content: bytes
     headers: dict[str, str]
 
-    def json(self) -> Any:
+    def json(self) -> AuthorValue:
         """Decode `content` as JSON, or raise `ProtocolError` if it is invalid.
 
         The value has no schema here. Typed routes specify their response shapes
@@ -165,7 +171,9 @@ class Response:
             raise ProtocolError("invalid JSON response") from None
 
 
-def _decode_route(path: str, response: Response, operation: Mapping[str, Any]) -> Any:
+def _decode_route(
+    path: str, response: Response, operation: Mapping[str, object]
+) -> object:
     """Keep transcript bytes and headers; decode other replies by media type."""
     if path in {
         "/v1/sessions/:sid/transcript",
@@ -236,11 +244,11 @@ class Event:
     seq: int | None = None
     cursor: int | None = None
     turn_id: str | None = None
-    data: Mapping[str, Any] = field(default_factory=dict)
+    data: Mapping[str, AuthorValue] = field(default_factory=dict)
     view: ViewJournalEvent | None = None
 
     @classmethod
-    def from_wire(cls, value: Any) -> Event:
+    def from_wire(cls, value: object) -> Event:
         """Read an event from the gateway.
 
         Raise ProtocolError when a required field is missing or a checked field
@@ -252,19 +260,21 @@ class Event:
 
         event_type = _field(value, "type", str)
         session_id = _field(value, "session_id", str)
-        for name in ("seq", "cursor"):
-            if name in value:
-                _field(value, name, int)
-        turn_id = value.get("turn_id")
-        if turn_id is not None:
-            _field(value, "turn_id", str)
+        raw = cast("JSONObject", value)
+        seq = _field(raw, "seq", int) if "seq" in raw else None
+        cursor = _field(raw, "cursor", int) if "cursor" in raw else None
+        turn_id = None
+        if raw.get("turn_id") is not None:
+            turn_id = _field(raw, "turn_id", str)
         if event_type == "subscription.ready":
             _field(value, "cursor", int)
-            if "tasks" in value or "tasks_seq" in value:
+            if "tasks" in raw or "tasks_seq" in raw:
                 try:
-                    validate("gateway", "task_list", {"tasks": value.get("tasks")})
+                    listed = {"tasks": raw.get("tasks")}
+                    validate("gateway", "task_list", listed)
                     if _field(value, "tasks_seq", int) < 0 or any(
-                        row["session_id"] != session_id for row in value["tasks"]
+                        row["session_id"] != session_id
+                        for row in cast("_types.TaskList", listed)["tasks"]
                     ):
                         raise ValueError("invalid Task snapshot")
                 except ValueError:
@@ -280,13 +290,14 @@ class Event:
         for name, kind in _STEP_EVENT_FIELDS.get(event_type, ()):
             _field(value, name, kind)
         # An empty text is valid: it removes the text after `offset`.
-        if event_type == "step.text" and type(value.get("text")) is not str:
+        if event_type == "step.text" and type(raw.get("text")) is not str:
             raise ProtocolError("invalid response field: text")
         payload = _TASK_EVENT_PAYLOADS.get(event_type)
         if payload is not None:
             try:
-                validate("gateway", payload, {"task": value.get("task")})
-                if value["task"]["session_id"] != session_id:
+                told = {"task": raw.get("task")}
+                validate("gateway", payload, told)
+                if cast("_types.TaskStatus", told)["task"]["session_id"] != session_id:
                     raise ValueError("foreign Task")
             except ValueError:
                 raise ProtocolError("invalid Task event") from None
@@ -296,7 +307,7 @@ class Event:
             view_fields = {"kind", "view_id", "view", "patch", "result", "first_seq"}
             try:
                 view = ViewJournalEvent.from_wire(
-                    event_type, {k: v for k, v in value.items() if k in view_fields}
+                    event_type, {k: v for k, v in raw.items() if k in view_fields}
                 )
             except ValueError:
                 raise ProtocolError("invalid View event") from None
@@ -304,10 +315,10 @@ class Event:
         return cls(
             type=event_type,
             session_id=session_id,
-            seq=value.get("seq"),
-            cursor=value.get("cursor"),
+            seq=seq,
+            cursor=cursor,
             turn_id=turn_id,
-            data={k: v for k, v in value.items() if k not in envelope},
+            data={k: v for k, v in raw.items() if k not in envelope},
             view=view,
         )
 
@@ -320,7 +331,7 @@ class JobEvent:
     id: str
     phase: str
     is_done: bool
-    data: dict[str, Any] = field(default_factory=dict)
+    data: dict[str, AuthorValue] = field(default_factory=dict)
 
 
 def snapshot_manifest(data: bytes) -> dict[str, JSONValue]:

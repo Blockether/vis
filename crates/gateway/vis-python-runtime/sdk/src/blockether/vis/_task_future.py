@@ -10,7 +10,7 @@ from collections.abc import Callable, Generator
 from concurrent.futures import CancelledError as _FutureCancelledError
 from concurrent.futures import Future, InvalidStateError
 from contextvars import Context, copy_context
-from typing import Any, TypeVar, cast
+from typing import TypeVar, cast
 
 
 class _HostFutureCancelledError(_FutureCancelledError, _CancelledError):
@@ -110,7 +110,7 @@ class HostFuture(Future[_FutureValue]):
         for fn, loop, context in callbacks:
             self._schedule_async_callback(fn, loop, context)
 
-    def __await__(self) -> Generator[Any, None, _FutureValue]:
+    def __await__(self) -> Generator[object, None, _FutureValue]:
         """Wait for the result in an event loop.
 
         For some handles, a cancellation of the wait asks the host to cancel the
@@ -121,7 +121,7 @@ class HostFuture(Future[_FutureValue]):
     async def _await_result(self) -> _FutureValue:
         # asyncio.wait accepts this Future by its asyncio surface; typeshed asks
         # for an asyncio.Future, so the type says what the runtime already does.
-        waitable = cast("asyncio.Future[Any]", self)
+        waitable = cast("asyncio.Future[object]", self)
         try:
             if not self.done():
                 await asyncio.wait([waitable])

@@ -438,7 +438,7 @@ _UNTYPED_RETURNS = {
 def test_public_client_methods_return_known_types():
     # A public method names its return type, and a route method names its
     # generated response type, never a bare JSON value or no type (#487). Only
-    # the methods in `_UNTYPED_RETURNS` can return `Any`.
+    # the methods in `_UNTYPED_RETURNS` can return an open value.
     engine = Path(vis.__file__).resolve().parent
     classes = [
         node
@@ -456,7 +456,7 @@ def test_public_client_methods_return_known_types():
                 and not method.name.startswith("_")
                 and (
                     method.returns is None
-                    or re.search(r"\b(?:JSONValue|Any)\b", ast.unparse(method.returns))
+                    or re.search(r"\b(?:JSONValue|AuthorValue|Any)\b", ast.unparse(method.returns))
                 )
             ):
                 untyped.add((node.name, method.name))

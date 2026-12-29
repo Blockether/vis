@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, TypedDict
+
+if TYPE_CHECKING:
+    from blockether.vis._types_generated import TurnRecord
 
 __all__ = [
     "VisError",
@@ -124,6 +127,22 @@ class GatewayError(VisError, RuntimeError):
         super().__init__(message)
 
 
+class AnswerProblem(TypedDict):
+    """One problem of a structured answer."""
+
+    path: str
+    message: str
+    source: str
+
+
+class TurnAttempt(TypedDict):
+    """One turn of a structured request, with its final answer and its problems."""
+
+    turn: TurnRecord
+    answer: str | None
+    errors: list[AnswerProblem]
+
+
 class StructuredOutputError(VisError, ValueError):
     """No valid structured result: a turn did not complete or answers stayed invalid.
 
@@ -138,12 +157,12 @@ class StructuredOutputError(VisError, ValueError):
     `hide_input_in_errors`, messages include no answer values.
     """
 
-    def __init__(self, reason: str, attempts: list[Any]) -> None:
+    def __init__(self, reason: str, attempts: list[TurnAttempt]) -> None:
         from blockether.vis._structured import _problem_lines
 
-        self.attempts: list[Any] = attempts
-        self.turn: Any = attempts[-1]["turn"]
-        self.errors: list[Any] = attempts[-1]["errors"]
+        self.attempts: list[TurnAttempt] = attempts
+        self.turn: TurnRecord = attempts[-1]["turn"]
+        self.errors: list[AnswerProblem] = attempts[-1]["errors"]
         super().__init__(
             f"{reason} (turn {self.turn.get('turn_id', 'unknown')}, "
             f"status {self.turn.get('status', 'unknown')})"

@@ -12,11 +12,11 @@ or [live-view guide](https://vis.blockether.com/live-views.html).
 from __future__ import annotations
 
 import os
-from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, ClassVar, Self, cast
+from typing import ClassVar, Self, TypedDict, cast
 
 from blockether.vis._contracts import validate as _validate
+from blockether.vis._wire import FrozenObject, JSONValue, build
 from blockether.vis._wire import freeze as _freeze
 from blockether.vis._wire import to_wire as _to_wire
 from blockether.vis.errors import ProtocolError
@@ -27,14 +27,15 @@ class _ViewRecord:
     _definition: ClassVar[str]
 
     @classmethod
-    def from_wire(cls, value: Any) -> Self:
+    def from_wire(cls, value: object) -> Self:
         """Validate a raw mapping and return an immutable record.
 
         Raises:
             ValueError: The mapping does not match this record's View schema.
         """
         _validate("view", cls._definition, value)
-        return cls(**_freeze(cast(dict[str, Any], value)))
+        fields = _freeze(cast(dict[str, object], value))
+        return build(cls, fields, fields)
 
     def to_wire(self) -> dict[str, object]:
         """Return a fresh JSON-compatible copy, including nested mappings and lists."""
@@ -53,7 +54,7 @@ class InputViewRecord(_ViewRecord):
     _definition = "input_view"
     id: str
     title: str
-    nodes: tuple[Mapping[str, Any], ...]
+    nodes: tuple[FrozenObject, ...]
     submit_label: str
     cancel_label: str
     is_cancellable: bool
@@ -62,7 +63,7 @@ class InputViewRecord(_ViewRecord):
     description: str | None = None
     source: str | None = None
     session_id: str | None = None
-    origin: Mapping[str, Any] | None = None
+    origin: FrozenObject | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,7 +77,7 @@ class LiveViewRecord(_ViewRecord):
     _definition = "live_view"
     id: str
     title: str
-    nodes: tuple[Mapping[str, Any], ...]
+    nodes: tuple[FrozenObject, ...]
     timeout_ms: int
     channel_ids: tuple[str, ...]
     seq: int
@@ -84,27 +85,27 @@ class LiveViewRecord(_ViewRecord):
     description: str | None = None
     source: str | None = None
     session_id: str | None = None
-    owner: Mapping[str, Any] | None = None
+    owner: FrozenObject | None = None
     task_id: str | None = None
     placement: str | None = None
     key: str | None = None
     extension: str | None = None
     is_stale: bool | None = None
     is_reconnectable: bool | None = None
-    submissions: tuple[Mapping[str, Any], ...] | None = None
+    submissions: tuple[FrozenObject, ...] | None = None
     is_archived: bool | None = None
     is_closed: bool | None = None
-    shortcuts: tuple[Mapping[str, Any], ...] | None = None
+    shortcuts: tuple[FrozenObject, ...] | None = None
     agent_note: str | None = None
-    surfaces: Mapping[str, Any] | None = None
+    surfaces: FrozenObject | None = None
     icon: str | None = None
     settings_key: str | None = None
     scope: str | None = None
     is_persistent: bool | None = None
-    log: tuple[Mapping[str, Any], ...] | None = None
+    log: tuple[FrozenObject, ...] | None = None
     settings_name: str | None = None
     header: tuple[str, ...] | None = None
-    state: Mapping[str, Any] | None = None
+    state: FrozenObject | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -113,9 +114,9 @@ class ViewSnapshot(_ViewRecord):
 
     _definition = "view"
     title: str
-    nodes: tuple[Mapping[str, Any], ...]
+    nodes: tuple[FrozenObject, ...]
     description: str | None = None
-    state: Mapping[str, Any] | None = None
+    state: FrozenObject | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,7 +130,7 @@ class LivePatch(_ViewRecord):
     _definition = "live_patch"
     view_id: str
     seq: int
-    ops: tuple[Mapping[str, Any], ...]
+    ops: tuple[FrozenObject, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -156,13 +157,13 @@ class LiveResult(_ViewRecord):
     is_from_human: bool
     view: ViewSnapshot | None = None
     note: str | None = None
-    elided: tuple[Mapping[str, Any], ...] | None = None
+    elided: tuple[FrozenObject, ...] | None = None
     summary: str | None = None
     artifact_id: str | None = None
     error: str | None = None
 
     @classmethod
-    def from_wire(cls, value: Any) -> Self:
+    def from_wire(cls, value: object) -> Self:
         """Validate a close receipt and decode its optional `ViewSnapshot`.
 
         Raises:
@@ -170,10 +171,11 @@ class LiveResult(_ViewRecord):
                 schema.
         """
         _validate("view", cls._definition, value)
-        picture = (
-            {"view": ViewSnapshot.from_wire(value["view"])} if "view" in value else {}
-        )
-        return cls(**{**_freeze(cast(dict[str, Any], value)), **picture})
+        raw = cast(dict[str, object], value)
+        fields = dict(_freeze(raw))
+        if "view" in raw:
+            fields["view"] = ViewSnapshot.from_wire(raw["view"])
+        return build(cls, fields, fields)
 
 
 # The view schema definition of the payload of each View event, by event type.
@@ -182,6 +184,17 @@ EVENT_DEFINITIONS = {
     "view.patch": "patch_event",
     "view.close": "close_event",
 }
+
+
+class _EventData(TypedDict):
+    """The payload of a View event. Each event type gives its own keys."""
+
+    kind: str
+    view_id: str
+    view: object
+    patch: object
+    first_seq: int
+    result: object
 
 
 @dataclass(frozen=True, slots=True)
@@ -196,7 +209,7 @@ class ViewJournalEvent:
     first_seq: int | None = None
 
     @classmethod
-    def from_wire(cls, event_type: str, value: Any) -> ViewJournalEvent:
+    def from_wire(cls, event_type: str, value: object) -> ViewJournalEvent:
         """Decode a View event payload, separate from its stream envelope.
 
         Args:
@@ -208,30 +221,28 @@ class ViewJournalEvent:
             ValueError: The payload, view identity or patch sequence is invalid.
         """
         _validate("view", EVENT_DEFINITIONS[event_type], value)
-        payload: dict[str, Any]
+        data = cast("_EventData", value)
+        kind, identity = data["kind"], data["view_id"]
         if event_type == "view.open":
-            model = InputViewRecord if value["kind"] == "input" else LiveViewRecord
-            document = model.from_wire(value["view"])
-            payload, identity = {"view": document}, document.id
+            model = InputViewRecord if kind == "input" else LiveViewRecord
+            view = model.from_wire(data["view"])
+            event, found = cls(kind, identity, view=view), view.id
         elif event_type == "view.patch":
-            document = LivePatch.from_wire(value["patch"])
-            if value["first_seq"] > document.seq:
+            patch, first = LivePatch.from_wire(data["patch"]), data["first_seq"]
+            if first > patch.seq:
                 raise ValueError("invalid View patch sequence")
-            payload, identity = (
-                {"patch": document, "first_seq": value["first_seq"]},
-                document.view_id,
-            )
+            event = cls(kind, identity, patch=patch, first_seq=first)
+            found = patch.view_id
+        elif kind == "input":
+            # The result of a form does not name its view.
+            closed = InputResult.from_wire(data["result"])
+            event, found = cls(kind, identity, result=closed), identity
         else:
-            if value["kind"] == "input":
-                document = InputResult.from_wire(value["result"])
-                identity = value["view_id"]
-            else:
-                document = LiveResult.from_wire(value["result"])
-                identity = document.view_id
-            payload = {"result": document}
-        if value["view_id"] != identity:
+            result = LiveResult.from_wire(data["result"])
+            event, found = cls(kind, identity, result=result), result.view_id
+        if found != identity:
             raise ValueError("invalid View identity")
-        return cls(kind=value["kind"], view_id=identity, **payload)
+        return event
 
     def to_wire(self) -> dict[str, object]:
         """Return this typed View payload as fresh JSON-compatible data."""
@@ -285,6 +296,30 @@ class SoundSettings:
         return tuple(p for p in self.presets if not p.is_builtin)
 
 
+class _SlotsRow(TypedDict, total=False):
+    finish: str
+    input: str
+    error: str
+
+
+class _PresetRow(TypedDict):
+    name: str
+    slots: _SlotsRow
+
+
+class _BuiltinRow(TypedDict):
+    id: str
+
+
+class _PresetOptions(TypedDict, total=False):
+    builtin: list[_BuiltinRow]
+
+
+class _PresetValue(TypedDict, total=False):
+    active: str
+    custom: list[_PresetRow]
+
+
 def _folded(name: str) -> str:
     return name.strip().lower()
 
@@ -293,13 +328,13 @@ def _find(presets: tuple[SoundPreset, ...], name: str) -> SoundPreset | None:
     return next((p for p in presets if _folded(p.name) == _folded(name)), None)
 
 
-def _row(reply: Any, id: str) -> dict[str, Any]:
+def _row(reply: object, id: str) -> dict[str, JSONValue]:
     if not isinstance(reply, dict) or reply.get("id") != id:
         raise ProtocolError(f"invalid {id} setting answer")
     return reply
 
 
-def _name(name: Any) -> str:
+def _name(name: object) -> str:
     if not isinstance(name, str):
         raise TypeError("a preset name must be text")
     name = name.strip()
@@ -308,7 +343,7 @@ def _name(name: Any) -> str:
     return name
 
 
-def _slot_value(slot: str, value: Any) -> str:
+def _slot_value(slot: str, value: object) -> str:
     """The wire value of one slot. None is no sound."""
     if value is None:
         return SILENT
@@ -321,20 +356,24 @@ def _slot_value(slot: str, value: Any) -> str:
     return value.strip()
 
 
-def _custom_wire(preset: SoundPreset) -> dict[str, Any]:
-    return {
-        "name": preset.name,
-        "slots": {slot: getattr(preset, slot) for slot in SLOTS},
+def _custom_wire(preset: SoundPreset) -> _PresetRow:
+    slots: _SlotsRow = {
+        "finish": preset.finish,
+        "input": preset.input,
+        "error": preset.error,
     }
+    return {"name": preset.name, "slots": slots}
 
 
-def _read_sound_settings(enabled: Any, row: Any) -> SoundSettings:
-    enabled = _row(enabled, _ENABLED)
-    row = _row(row, _PRESETS)
-    value = row.get("value")
-    options = row.get("editor_options")
-    if not isinstance(value, dict) or not isinstance(options, dict):
+def _read_sound_settings(switch: object, presets: object) -> SoundSettings:
+    enabled = _row(switch, _ENABLED)
+    row = _row(presets, _PRESETS)
+    if not isinstance(row.get("value"), dict) or not isinstance(
+        row.get("editor_options"), dict
+    ):
         raise ProtocolError(f"invalid {_PRESETS} setting answer")
+    value = cast("_PresetValue", row["value"])
+    options = cast("_PresetOptions", row["editor_options"])
     builtin = tuple(
         SoundPreset(
             name=str(entry["id"]),
@@ -348,7 +387,7 @@ def _read_sound_settings(enabled: Any, row: Any) -> SoundSettings:
     custom = tuple(
         SoundPreset(
             name=str(entry["name"]),
-            finish=str(entry.get("slots", {}).get("finish", SILENT)),
+            finish=entry.get("slots", {}).get("finish", SILENT),
             input=str(entry.get("slots", {}).get("input", SILENT)),
             error=str(entry.get("slots", {}).get("error", SILENT)),
         )

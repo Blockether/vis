@@ -24,6 +24,9 @@ built, or what a tool gives back. The author uses it without a cast. This is the
 BuiltNode: TypeAlias = dict[str, AuthorValue]
 """A node that a builder of `vis.ui` gives. Its keys depend on the builder, and the author
 can change it before the view opens."""
+FrozenObject: TypeAlias = Mapping[str, AuthorValue]
+"""An object of the wire that `freeze` made read-only. Its lists are tuples, so it is not
+the generated type of the object."""
 JSONInput: TypeAlias = (
     str | int | float | bool | None | Sequence["JSONInput"] | Mapping[str, "JSONInput"]
 )

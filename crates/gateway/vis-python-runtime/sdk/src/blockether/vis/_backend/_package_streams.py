@@ -5,26 +5,35 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncGenerator, Callable, Generator, Iterator
 from contextlib import contextmanager, suppress
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, TypedDict, cast
 
 if TYPE_CHECKING:
     from blockether.vis._backend import Args
+    from blockether.vis.events import _SignalRow
 
 
-Invoke = Callable[[str, Any], Any]
+Invoke = Callable[[str, object], object]
+
+
+class _Receipt(TypedDict):
+    id: str
+
+
+class _Poll(TypedDict):
+    signal: _SignalRow | None
 
 
 @contextmanager
-def _subscription(invoke: Invoke, args: Args) -> Iterator[Callable[[int], Any]]:
+def _subscription(
+    invoke: Invoke, args: Args
+) -> Iterator[Callable[[int], _SignalRow | None]]:
     service = "bus-subscribe"
-    receipt = invoke(
-        service, {"op": "open", "pattern": args["pattern"], "scope": args["scope"]}
-    )["id"]
+    opening = {"op": "open", "pattern": args["pattern"], "scope": args["scope"]}
+    receipt = cast(_Receipt, invoke(service, opening))["id"]
 
-    def poll(wait_ms: int) -> Any:
-        return invoke(service, {"op": "poll", "id": receipt, "wait_ms": wait_ms})[
-            "signal"
-        ]
+    def poll(wait_ms: int) -> _SignalRow | None:
+        answer = invoke(service, {"op": "poll", "id": receipt, "wait_ms": wait_ms})
+        return cast(_Poll, answer)["signal"]
 
     try:
         yield poll
@@ -34,14 +43,14 @@ def _subscription(invoke: Invoke, args: Args) -> Iterator[Callable[[int], Any]]:
             invoke(service, {"op": "close", "id": receipt})
 
 
-def bus_signals(invoke: Invoke, args: Args) -> Generator[Any, None, None]:
+def bus_signals(invoke: Invoke, args: Args) -> Generator[_SignalRow, None, None]:
     with _subscription(invoke, args) as poll:
         while True:
             if (signal := poll(1000)) is not None:
                 yield signal
 
 
-async def abus_signals(invoke: Invoke, args: Args) -> AsyncGenerator[Any, None]:
+async def abus_signals(invoke: Invoke, args: Args) -> AsyncGenerator[_SignalRow, None]:
     with _subscription(invoke, args) as poll:
         while True:
             if (signal := poll(0)) is not None:

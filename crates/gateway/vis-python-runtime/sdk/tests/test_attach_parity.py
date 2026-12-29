@@ -218,7 +218,7 @@ def test_attach_sends_a_reference_only_above_the_limit_of_the_host(
     for size in (4096, 4097):
         (tmp_path / f"{size}.bin").write_bytes(bytes(size))
         with _binding.bind(
-            _binding.Binding(HostBackend(_outside.host), "host", call="test")
+            _binding.Binding(HostBackend(_outside.host), "host", call={"id": "test"})
         ):
             Attachment.publish(tmp_path / f"{size}.bin")
 

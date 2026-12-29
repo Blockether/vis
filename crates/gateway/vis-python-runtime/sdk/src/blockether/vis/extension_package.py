@@ -25,7 +25,7 @@ from functools import cache
 from http.client import HTTPException
 from os import PathLike
 from pathlib import Path
-from typing import IO, TYPE_CHECKING, Any, Literal, NotRequired, TypedDict, cast
+from typing import IO, TYPE_CHECKING, Literal, NotRequired, TypedDict, cast
 from urllib.error import HTTPError, URLError
 from urllib.parse import unquote, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -308,7 +308,7 @@ def manifest_metadata(
     vis_version: str | None = None,
     python_version: str | None = None,
     *,
-    descriptor: Mapping[str, Any] | None = None,
+    descriptor: Mapping[str, object] | None = None,
 ) -> _SourceMetadata:
     """Parse and validate manifest metadata without importing publisher code.
 
@@ -400,7 +400,7 @@ def manifest_metadata(
         raise ValueError(f"Declare project {fields}") from exc
 
 
-def _descriptor_problems(data: dict[str, Any]) -> list[str]:
+def _descriptor_problems(data: dict[str, JSONValue]) -> list[str]:
     # The embedded installer has no validator package. The gateway checks the descriptor.
     check = globals().get("_vis_contract_problems")
     if check is None:
@@ -414,7 +414,7 @@ def _descriptor_problems(data: dict[str, Any]) -> list[str]:
     return list(check("extension", None, payload))
 
 
-def _python_descriptor(directory: Path) -> dict[str, Any] | None:
+def _python_descriptor(directory: Path) -> dict[str, JSONValue] | None:
     """Read package metadata without importing the project or choosing a runtime."""
     path = directory / "vis-extension.json"
     if path.is_symlink():

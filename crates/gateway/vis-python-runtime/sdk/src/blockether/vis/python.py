@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal
+from typing import Literal, TypedDict
 
 from blockether.vis._ops import Maker, operation
 
@@ -28,7 +27,13 @@ class PythonRuntime:
     uv_executable: Path | None
 
 
-def _runtime(raw: Mapping[str, Any] | PythonRuntime, _: Maker) -> PythonRuntime:
+class _RuntimeRow(TypedDict, total=False):
+    launcher: list[str]
+    python_executable: str
+    uv_executable: str | None
+
+
+def _runtime(raw: _RuntimeRow | PythonRuntime, _: Maker) -> PythonRuntime:
     if isinstance(raw, PythonRuntime):
         return raw
     return PythonRuntime(

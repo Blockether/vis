@@ -10,7 +10,7 @@ from collections.abc import AsyncGenerator, Callable, Generator, Iterator, Mappi
 from contextlib import contextmanager
 from pathlib import Path
 from threading import get_ident
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from blockether.vis import _attachments, _binding, _records, errors
 from blockether.vis._backend._extension_waits import ainput, input_answer
@@ -22,6 +22,7 @@ from blockether.vis._wire import to_wire
 
 if TYPE_CHECKING:
     from blockether.vis._backend import Args
+    from blockether.vis._binding import CallRecord
 
 _CONTEXT = {
     "context.session_root": "session-root",
@@ -48,7 +49,9 @@ class ServiceBackend(PackageViews):
     def activate(
         self, owner: str, request: Mapping[str, Any], exchange: Callable[..., Any]
     ) -> Iterator[None]:
-        context = {**request.get("context", {}), "id": request.get("call")}
+        context = cast(
+            "CallRecord", {**request.get("context", {}), "id": request.get("call")}
+        )
         parent = self._active
         self._active = (
             lambda service, payload: exchange(context["id"], service, payload),

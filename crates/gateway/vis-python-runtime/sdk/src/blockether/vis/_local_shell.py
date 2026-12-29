@@ -8,7 +8,7 @@ import subprocess
 import threading
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import IO
 
 
 def shell_argv(command: str, args: Sequence[str], *, is_login: bool) -> list[str]:
@@ -24,7 +24,7 @@ def stdin_bytes(stdin: str | Mapping[str, str] | None) -> bytes | None:
     return base64.b64decode(stdin["base64"], validate=True)
 
 
-def _feed(writer: Any, data: bytes, close: bool) -> threading.Thread:
+def _feed(writer: IO[bytes], data: bytes, close: bool) -> threading.Thread:
     """Write `data` to `writer` in a thread; close it after when asked, to give EOF."""
 
     def run() -> None:
@@ -48,7 +48,7 @@ def _feed(writer: Any, data: bytes, close: bool) -> threading.Thread:
 class ShellInput:
     """The open stdin of a process."""
 
-    def __init__(self, writer: Any, data: bytes | None, *, is_tty: bool) -> None:
+    def __init__(self, writer: IO[bytes], data: bytes | None, *, is_tty: bool) -> None:
         self.writer = writer
         self.is_tty = is_tty
         self._lock = threading.Lock()
@@ -76,7 +76,7 @@ class ShellInput:
         return self.writer.closed
 
 
-def _copy(reader: Any, sink: Any) -> None:
+def _copy(reader: IO[bytes], sink: IO[bytes]) -> None:
     with reader, sink:
         while True:
             try:
@@ -170,10 +170,16 @@ def spawn_shell(
             start_new_session=True,
         )
     if keep_open:
-        return process, ShellInput(process.stdin, data, is_tty=is_tty), None
+        return process, ShellInput(_pipe(process), data, is_tty=is_tty), None
     if data:
-        _feed(process.stdin, data, True)
+        _feed(_pipe(process), data, True)
     return process, None, None
+
+
+def _pipe(process: subprocess.Popen[bytes]) -> IO[bytes]:
+    """The input of a process that was started with one."""
+    assert process.stdin is not None
+    return process.stdin
 
 
 def stream_path(output: Path, stream: str) -> Path:
