@@ -4,7 +4,7 @@ import { layoutViewport } from '../lib/viewport-metrics';
 import { menuPosition, type MenuPosition } from '../lib/anchored-menu';
 import { hasHardwarePointer } from '../lib/pointer';
 import type { VisualPick } from '../lib/visualization-selection';
-import { CloseIcon } from './icons';
+import { CloseMark } from './ui/closable';
 import { DraftEditor } from './ReviewDraft';
 import { Button } from './ui/button';
 import { Popover, PopoverContent } from './ui/popover';
@@ -62,7 +62,7 @@ export function VisualizationComment({ pick, members, unselect, frame, box, chan
               <span className="shrink-0 border-l border-edge-strong pl-(--layout-hairline)">
                 <Button nativeClick variant="ghost" size="icon" type="button" aria-label={`Unselect ${item.label}`}
                   onClick={() => unselect(item.path)}>
-                  <CloseIcon className="size-(--vis-icon-action)" />
+                  <CloseMark />
                 </Button>
               </span>
             </div>

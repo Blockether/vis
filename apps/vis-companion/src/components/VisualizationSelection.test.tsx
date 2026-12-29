@@ -55,6 +55,7 @@ it('puts expand in the toolbar and adds only explicit picks from this preview to
   send(pause);
   expect(comment()).toHaveValue('Make smaller');
   const cross = screen.getByRole('button', {name: 'Unselect Pause'});
+  expect(cross.querySelector('svg')).toHaveClass('bg-accent', 'text-accent-foreground');
   const chip = cross.parentElement!.parentElement!;
   expect(within(chip).getByText('button')).toHaveClass('type-control-caption', 'casing-heading', 'emphasis-strong', 'text-accent-ink');
   expect(chip).toHaveTextContent('(Pause)');

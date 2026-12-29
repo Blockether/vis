@@ -242,10 +242,10 @@ describe("FilePanel", () => {
 
     fireEvent.click(screen.getByRole("tab", { name: /NOTES\.md/ }));
     expect(onSelect).toHaveBeenCalledWith(NOTES);
-    // User report: the open file did not stand out. Its name wears the accent, its cross does not.
+    // User report: the open file did not stand out. The fill extends under the cross.
     const open = screen.getByRole("tab", { name: "app.ts" });
     expect(open).toHaveClass("bg-accent", "text-accent-foreground");
-    expect(open.parentElement).not.toHaveClass("bg-accent");
+    expect(open.parentElement).toHaveClass("bg-accent");
     expect(screen.getByRole("tab", { name: "NOTES.md" })).not.toHaveClass("bg-accent");
     for (const tab of screen.getAllByRole("tab")) {
       // User report: the space before the name was larger than the space after it.
@@ -256,8 +256,8 @@ describe("FilePanel", () => {
     for (const name of ["Close app.ts", "Close NOTES.md"])
       expect(screen.getByRole("button", { name })).toHaveClass("w-9", "mouse:w-8");
     // User report: the cross of the open file looked like the rest of the bar.
-    expect(open.parentElement).toHaveClass("bg-accent-surface");
-    expect(screen.getByRole("button", { name: "Close app.ts" })).toHaveClass("text-accent-ink");
+    expect(open.parentElement).not.toHaveClass("bg-accent-surface");
+    expect(screen.getByRole("button", { name: "Close app.ts" }).querySelector("svg")).toHaveClass("bg-accent-foreground", "text-accent");
     expect(screen.getByRole("tab", { name: "NOTES.md" }).parentElement).not.toHaveClass("bg-accent-surface");
     // A thin rule stands before each cross.
     for (const name of ["Close NOTES.md", "Close files"])

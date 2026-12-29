@@ -18,8 +18,7 @@ const box = cva('', {
     },
     selected: { true: '', false: '' },
   },
-  // The quiet accent under the cross keeps it with its tab and apart from the bar and the name.
-  compoundVariants: [{ face: 'tab', selected: true, className: 'bg-accent-surface' }],
+  compoundVariants: [{ face: 'tab', selected: true, className: 'bg-accent' }],
 });
 
 const name = cva('items-center gap-(--layout-xs)', {
@@ -40,26 +39,31 @@ const HOVER_ONLY =
 const rule = cva('h-3 w-px shrink-0 self-center', {
   variants: {
     face: { tab: '', chip: 'bg-code-duration/40' },
-    // The two fills divide a selected tab. The rule keeps its pixel, so the width stays.
-    selected: { true: 'h-auto self-stretch bg-accent', false: '' },
+    selected: { true: 'bg-accent-foreground/40', false: '' },
   },
   compoundVariants: [{ face: 'tab', selected: false, className: ['bg-dialog-hint/40', HOVER_ONLY] }],
 });
 
-const cross = cva('items-center justify-center text-dialog-hint', {
+const cross = cva('items-center justify-center hover:opacity-80', {
   variants: {
     face: {
       // A square cell: as wide as the bar is high.
-      tab: 'flex w-9 shrink-0 hover:text-white focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent-edge mouse:w-8',
-      chip: 'inline-flex h-4 min-w-6 hover:text-err-ink',
+      tab: 'flex w-9 shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent-edge mouse:w-8',
+      chip: 'inline-flex h-4 min-w-6',
     },
     selected: { true: '', false: '' },
   },
   compoundVariants: [
-    { face: 'tab', selected: true, className: 'text-accent-ink' },
     { face: 'tab', selected: false, className: HOVER_ONLY },
   ],
 });
+
+/** Only the glyph changes the fill. The hit area keeps the background of its label. */
+export function CloseMark({ inverted = false }: { inverted?: boolean }) {
+  return <CloseIcon className={cn(iconSize.chip, inverted
+    ? 'bg-accent-foreground text-accent'
+    : 'bg-accent text-accent-foreground')} />;
+}
 
 /** A name that opens something and a cross that closes it: a tab of a bar or a chip in a text. */
 export function Closable({ face, icon, label, selected = false, open, close, ref }: {
@@ -84,7 +88,7 @@ export function Closable({ face, icon, label, selected = false, open, close, ref
       </Button>
       <span aria-hidden="true" data-close-rule className={rule({ face, selected })} />
       <Button variant="plain" title={close['aria-label']} {...close} className={cn(cross({ face, selected }), close.className)}>
-        <CloseIcon className={iconSize.chip} />
+        <CloseMark inverted={selected} />
       </Button>
     </span>
   );
