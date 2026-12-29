@@ -5,7 +5,7 @@ import type { GatewayConn, SpeechPrefs, ThemePref, SettingGroup } from '../lib/t
 import type { Setting } from '../lib/wire.generated';
 import { GatewayClient, normalizeBase } from '../lib/gateway';
 import { pinnedGateway } from '../lib/identity-client';
-import { IDENTITY_HASH, PEOPLE_SETTINGS_HASH } from '../lib/identity-link';
+import { PEOPLE_SETTINGS_HASH } from '../lib/identity-link';
 import { isMemberAt, ROLE } from '../lib/identity-transport';
 import { useBrand } from '../lib/brand';
 import { paintThemePref } from '../lib/theme';
@@ -63,7 +63,7 @@ import { machineLabel } from '../lib/fleet';
 import { SettingsBandsOpen } from './settings/settings-layout-context';
 import { ConnectionPanel } from './settings/SettingsLayout';
 import { SettingsPage } from './settings/settings-page';
-import { PeopleSettings } from './settings/PeopleSettings';
+import { PeopleSettings, type PeopleRole } from './settings/PeopleSettings';
 
 type Page = 'application' | 'people' | MachineSection;
 
@@ -418,14 +418,13 @@ function useSettingsDialog({
     health, retry, hiddenMachines, shownMachines,
   } = useMachineCatalogs({ gateways, recovery, contextSession }, selected, expanded, search, needle);
 
-  const hasPeople = typeof location !== 'undefined' && localStorage.getItem(ROLE) === 'owner' &&
-    Boolean(pinnedGateway()) && gateways.some(conn => normalizeBase(conn.url) === location.origin);
-  const memberProjects = typeof location !== 'undefined' && isMemberAt(location.origin) &&
-    gateways.some(conn => normalizeBase(conn.url) === location.origin) && hit('Shared projects and Council') ? (
-      <Button variant="plain" nativeClick className="rail-list-row w-full min-h-10 text-left type-navigation-section mouse:min-h-8"
-        onClick={() => { location.hash = IDENTITY_HASH; location.reload(); }}>Shared projects and Council</Button>
-    ) : null;
-  const peopleFound = hasPeople && hit('People · Invite person · My devices · Sharing');
+  const hasIdentityGateway = typeof location !== 'undefined' && Boolean(pinnedGateway()) &&
+    gateways.some(conn => normalizeBase(conn.url) === location.origin);
+  const peopleRole: PeopleRole | null = !hasIdentityGateway ? null : isMemberAt(location.origin) ? 'member'
+    : localStorage.getItem(ROLE) === 'owner' ? 'owner' : null;
+  const hasPeople = peopleRole !== null;
+  const peopleFound = hasPeople && hit('People · My profile · My devices · Sharing · Shared projects · Shared Spaces · Collaborators',
+    peopleRole === 'owner' ? 'Invite person' : '');
   const offline = selected && health[selected.url]?.state === 'offline' && requestedPage !== 'application' && requestedPage !== 'people';
   const page: Page = requestedPage === 'people' && hasPeople ? 'people'
     : offline || !selected || requestedPage === 'people' ? 'application' : requestedPage;
@@ -482,7 +481,7 @@ function useSettingsDialog({
     page, isPageShown: isPageShown && !offline, setIsPageShown, setMachineGroups, expandedGroups, failedUrl, setFailedUrl,
     diagOpen, setDiagOpen, health, retry, hiddenMachines, shownMachines, thinkingSave, appRows,
     isEngineShown, hasAppearance, isDiagnosticsShown, isAppEmpty, sectionTitle, navItem,
-    hasIdentity, unavailable, retryCount, setRetryCount, hasPeople, peopleFound, memberProjects,
+    hasIdentity, unavailable, retryCount, setRetryCount, hasPeople, peopleFound, peopleRole,
     openMachine(conn: GatewayConn) {
       setSelectedId(machineId(conn));
       choose('general');
@@ -652,7 +651,6 @@ function SettingsNavigation({ model, showPage }: { model: SettingsDialogModel; s
           </div>
           {navItem('application')}
           {model.hasPeople && navItem('people')}
-          {model.memberProjects}
         </>
       )}
     </nav>
@@ -756,7 +754,6 @@ function SettingsContent({ model, actions, title, machineAvailable, showIdentity
     <SettingsBandsOpen.Provider key="search" value>
       <div className="space-y-(--layout-sm)">
         {model.peopleFound && model.navItem('people')}
-        {model.memberProjects}
         {shownMachines.length > 0 && (
           <MachineRows
             conns={shownMachines}
@@ -791,7 +788,7 @@ function SettingsContent({ model, actions, title, machineAvailable, showIdentity
   ) : (
     <SettingsBandsOpen.Provider key={page} value>
       <SettingsPage.Provider value={pageHeader}>
-        {page === 'people' ? <PeopleSettings /> : page === 'application' || !selected ? application
+        {page === 'people' ? model.peopleRole && <PeopleSettings key={model.peopleRole} role={model.peopleRole} onClose={model.onClose} /> : page === 'application' || !selected ? application
           : (
             <>
               {showIdentity && <MachineIdentity key={`identity:${selected.url}`} conn={selected}

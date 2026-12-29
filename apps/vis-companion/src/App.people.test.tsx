@@ -19,6 +19,62 @@ const markOwner = () => {
   localStorage.setItem(ROLE, 'owner');
 };
 
+it('shows member People without leaving Companion or requesting owner controls', async () => {
+  markOwner();
+  localStorage.setItem(ROLE, 'member');
+  const bearer = ownerLogin();
+  let shared = true;
+  let collaborator = 'Alice';
+  const gateway = mockGateway({
+    identitySigner: () => new Response(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0])),
+    identitySession: { human: Array(32).fill(205), role: 'Member' },
+    identityProjects: { projects: [{ id: 'notes', name: 'Team notes', files: true }] },
+    identityProjectSessions: { sessions: [{ id: 'shared-one', title: 'Planning' }] },
+    identityPersonal: { id: 'mine', total: 1, sessions: [{ id: 'own', title: 'Private work' }] },
+    identityChat: ({ params, headers }) => {
+      expect(headers.get('authorization')).toBe(bearer);
+      if (params.action === 'list') return { spaces: shared ? [{ id: 'design', name: 'Design', publish: true }] : [] };
+      if (params.action === 'history') return {
+        messages: [], more: false, audience: 'team', people: [
+          { id: collaborator, name: collaborator, mine: false }, { id: 'bob', name: 'Bob', mine: true },
+        ],
+      };
+      return reply(403);
+    },
+  });
+  render(<SettingsDialog gateways={[{ url: location.origin }]} onAddMachine={async () => {}} />);
+  expect(screen.queryByRole('button', { name: 'Shared projects and Council' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'People' }));
+  const panel = screen.getByRole('main', { name: 'People' });
+  expect(await within(panel).findByRole('region', { name: 'My profile' })).toHaveTextContent('Member');
+  expect(within(panel).getByRole('region', { name: 'My devices' })).toHaveTextContent('This browser');
+  const projects = await within(panel).findByRole('region', { name: 'Shared projects' });
+  expect(await within(projects).findByRole('button', { name: 'Planning' })).toBeVisible();
+  expect(within(projects).getByRole('button', { name: 'Files in Team notes' })).toBeVisible();
+  const spaces = within(panel).getByRole('region', { name: 'Shared Spaces' });
+  expect(await within(spaces).findByRole('link', { name: 'Design' })).toHaveAttribute('href', '#/space/design');
+  expect(gateway.to('identityChat').map(({ params }) => params.action)).toEqual(['list']);
+  fireEvent.click(within(spaces).getByRole('button', { name: 'Collaborators in Design' }));
+  expect(await within(spaces).findByText('Alice')).toBeVisible();
+  expect(within(spaces).queryByText('Bob')).toBeNull();
+  expect(gateway.to('identityChat').at(-1)).toMatchObject({
+    params: { action: 'history' }, body: { space: 'design', after: Number.MAX_SAFE_INTEGER },
+  });
+  fireEvent.click(await within(panel).findByRole('button', { name: 'Private work' }));
+  expect.soft(within(panel).queryByRole('heading', { name: 'Council' })).toBeNull();
+  collaborator = 'Carol';
+  fireEvent(window, new Event('online'));
+  expect(await within(spaces).findByText('Carol')).toBeVisible();
+  expect(within(spaces).queryByText('Alice')).toBeNull();
+  shared = false;
+  fireEvent(window, new Event('online'));
+  await within(spaces).findByText('No Shared Spaces.');
+  expect(within(spaces).queryByText('Alice')).toBeNull();
+  expect(within(panel).queryByRole('button', { name: 'Invite person' })).toBeNull();
+  expect(gateway.to('identityPeople')).toEqual([]);
+  expect(location.hash).not.toBe('#/identity');
+});
+
 it('puts People under Settings and does not open the enrollment page', async () => {
   markOwner();
   mockGateway({ identitySigner: reply(503) });
@@ -141,23 +197,20 @@ it.each(['close', 'switch section'] as const)('reports an approval after %s and 
   expect(screen.queryByText(result)).toBeNull();
 });
 
-it.each(['member', 'other gateway', 'unpinned'])('hides the People tab for %s', (reason) => {
+it.each(['other gateway', 'unpinned'])('hides the People tab for %s', (reason) => {
   markOwner();
-  if (reason === 'member') localStorage.setItem(ROLE, 'member');
   if (reason === 'unpinned') localStorage.removeItem(PIN);
   const url = reason === 'other gateway' ? 'https://other.example' : location.origin;
   const gateway = mockGateway();
   render(<SettingsDialog gateways={[{ url, token: 'test' }]} onAddMachine={async () => {}} />);
   expect(screen.queryByRole('button', { name: 'People' })).toBeNull();
-  // Production navigation. Keep the member's route to shared projects and Council.
-  const projects = screen.queryByRole('button', { name: 'Shared projects and Council' });
-  if (reason === 'member') expect(projects).toBeVisible();
-  else expect(projects).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Shared projects and Council' })).toBeNull();
   expect(gateway.to('identitySigner')).toEqual([]);
 });
 
-it('opens normal Settings at People after the legacy owner handoff', async () => {
+it.each(['owner', 'member'])('opens normal Settings at People for a pinned %s', async role => {
   markOwner();
+  localStorage.setItem(ROLE, role);
   history.replaceState(null, '', '#/settings/people');
   const view = renderApp({ machines: [{ url: location.origin, routes: { identitySigner: reply(503) } }] });
   try {

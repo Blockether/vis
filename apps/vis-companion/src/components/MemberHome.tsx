@@ -126,7 +126,9 @@ function Transcript({ call, group, session }: { call: Call; group: Group; sessio
 }
 
 /** The workspace of a member: their Personal sessions and projects shared read-only. */
-export function MemberHome({ call, guest = false }: { call: Call; guest?: boolean }) {
+export function MemberHome({ call, guest = false, onOpenSessions }: {
+  call: Call; guest?: boolean; onOpenSessions?: () => void;
+}) {
   const personalGroup = useRef<HTMLElement>(null);
   const [access, setAccess] = useState<'checking' | 'failed' | 'ready'>('checking');
   const [groups, setGroups] = useState<Group[] | null>();
@@ -165,6 +167,7 @@ export function MemberHome({ call, guest = false }: { call: Call; guest?: boolea
   const refresh = <Button variant="link" onClick={reload}>Refresh</Button>;
   const openOwn = () => {
     setNotice('');
+    if (onOpenSessions) return onOpenSessions();
     openSessions().catch(() => setNotice('Could not open sessions. Try again.'));
   };
   if (groups === undefined) return <output>Loading workspace…</output>;
@@ -172,32 +175,40 @@ export function MemberHome({ call, guest = false }: { call: Call; guest?: boolea
   const hasPersonal = groups.some(row => row.personal);
   const group = groups.find(({ id }) => id === open?.project);
   const session = group?.sessions.find(({ id }) => id === open?.session);
+  const renderGroup = ({ id, name, personal: own, files, sessions }: Group) => (
+    <section key={id} aria-label={name} ref={own ? personalGroup : undefined} tabIndex={own ? -1 : undefined}>
+      <h2 className="type-navigation-title"><bdi>{name}</bdi></h2>
+      {!own && <p>Read-only · Shared by the gateway owner</p>}
+      {files && <Button aria-label={`Files in ${name}`} aria-pressed={open?.project === id && !open.session}
+        onClick={() => setOpen({ project: id })}>Files</Button>}
+      {!sessions.length && <p>No sessions</p>}
+      <ul>
+        {sessions.map(row => (
+          <li key={row.id}>
+            <Button variant="plain" aria-pressed={open?.project === id && open.session === row.id}
+              className="flex min-h-11 w-full items-center gap-(--layout-gap) text-left mouse:min-h-8 mouse:hover:bg-hover"
+              onClick={() => setOpen({ project: id, session: row.id })}>
+              <MessageIcon className="size-(--vis-icon-row) shrink-0" />
+              <bdi className="truncate">{sessionTitle(row.title)}</bdi>
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+  const sharedError = access === 'failed' && <output>Shared projects unavailable. Refresh to try again.</output>;
+  const shared = access === 'checking' ? [] : groups.filter(row => !row.personal).map(renderGroup);
   return <div className="grid gap-(--layout-md) md:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]">
     <nav aria-label="Sessions" className="grid content-start gap-(--layout-md)">
       {refresh}
-      {access === 'failed' && <output>Shared projects unavailable. Refresh to try again.</output>}
+      {!onOpenSessions && sharedError}
       {hasPersonal && access !== 'checking' && <Button nativeClick variant="outline" onClick={openOwn}>Open sessions</Button>}
-      {access !== 'checking' && groups.map(({ id, name, personal: own, files, sessions }) => (
-        <section key={id} aria-label={name} ref={own ? personalGroup : undefined} tabIndex={own ? -1 : undefined}>
-          <h2 className="type-navigation-title"><bdi>{name}</bdi></h2>
-          {!own && <p>Read-only · Shared by the gateway owner</p>}
-          {files && <Button aria-label={`Files in ${name}`} aria-pressed={open?.project === id && !open.session}
-            onClick={() => setOpen({ project: id })}>Files</Button>}
-          {!sessions.length && <p>No sessions</p>}
-          <ul>
-            {sessions.map(row => (
-              <li key={row.id}>
-                <Button variant="plain" aria-pressed={open?.project === id && open.session === row.id}
-                  className="flex min-h-11 w-full items-center gap-(--layout-gap) text-left mouse:min-h-8 mouse:hover:bg-hover"
-                  onClick={() => setOpen({ project: id, session: row.id })}>
-                  <MessageIcon className="size-(--vis-icon-row) shrink-0" />
-                  <bdi className="truncate">{sessionTitle(row.title)}</bdi>
-                </Button>
-              </li>
-            ))}
-          </ul>
-        </section>
-      ))}
+      {access !== 'checking' && groups.filter(row => row.personal).map(renderGroup)}
+      {onOpenSessions ? <section aria-label="Shared projects" className="grid gap-(--layout-gap)">
+        <h2 className="type-navigation-title">Shared projects</h2>
+        {sharedError}
+        {access === 'ready' && !shared.length ? <p>No shared projects</p> : shared}
+      </section> : shared}
       {notice && <output>{notice}</output>}
     </nav>
     {group?.files && open && !open.session
@@ -206,7 +217,7 @@ export function MemberHome({ call, guest = false }: { call: Call; guest?: boolea
       ? <Activity mode={access === 'checking' ? 'hidden' : 'visible'}><section aria-label="Session" className="grid min-w-0 content-start gap-(--layout-md)">
         <h2 className="type-navigation-title"><bdi>{sessionTitle(session.title)}</bdi></h2>
         {access !== 'checking' && <Transcript key={`${group.id}/${session.id}/${round}`} call={call} group={group} session={session.id} />}
-        {group.personal && <Council key={session.id} call={call} session={session.id} />}
+        {group.personal && !onOpenSessions && <Council key={session.id} call={call} session={session.id} />}
       </section></Activity>
       : access === 'checking' ? <output>Checking access…</output>
       : access === 'failed' ? null

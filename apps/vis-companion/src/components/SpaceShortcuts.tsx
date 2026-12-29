@@ -39,7 +39,7 @@ export function SpaceShortcuts({ space, source }: { space: string; source: Short
 
   const attached = new Set(pins);
   return <>
-    <Button variant="ghost" aria-expanded={!!rows} disabled={pending}
+    <Button variant="outline" aria-expanded={!!rows} disabled={pending}
       onClick={() => rows ? setRows(undefined) : void refresh()}>My sessions</Button>
     {failed && <p role="alert">Could not confirm your shortcuts. Reopen My sessions to retry.</p>}
     {rows && <section aria-label="Private shortcuts" className="order-last max-h-64 w-full overflow-y-auto">
@@ -50,9 +50,8 @@ export function SpaceShortcuts({ space, source }: { space: string; source: Short
         const pinned = attached.has(id);
         const action = pinned ? 'Detach' : 'Attach';
         return <div key={id} className="flex items-center justify-between gap-(--layout-sm)">
-          {pinned ? <Button variant="ghost" aria-label={`Open ${name}`} onClick={() => source.open(id)}>
-            <bdi className="truncate">{name}</bdi>
-          </Button> : <bdi className="truncate">{name}</bdi>}
+          <bdi className="min-w-0 flex-1 truncate">{name}</bdi>
+          {pinned && <Button variant="ghost" aria-label={`Open ${name}`} onClick={() => source.open(id)}>Open</Button>}
           <Button variant="ghost" aria-label={`${action} ${name}`} disabled={pending}
             onClick={() => void refresh({ session: id, attached: !pinned })}>{action}</Button>
         </div>;

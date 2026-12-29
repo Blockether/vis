@@ -70,6 +70,14 @@ function gateway(chat: (call: GatewayCall) => unknown) {
   });
 }
 
+it('keeps My sessions visible but disabled while checking access', () => {
+  const load = vi.fn();
+  render(<SpaceConversation space={scope} checking shortcuts={{ load, open: vi.fn() }} />);
+  expect(screen.getByRole('button', { name: 'My sessions' })).toBeDisabled();
+  expect(screen.queryByRole('region', { name: 'Private shortcuts' })).toBeNull();
+  expect(load).not.toHaveBeenCalled();
+});
+
 it('keeps session shortcuts out of shared messages', async () => {
   const requests: unknown[] = [];
   gateway(({ params, body }) => {
@@ -81,7 +89,9 @@ it('keeps session shortcuts out of shared messages', async () => {
   render(<SpaceConversation space={scope} shortcuts={{ load: async () => [{ id: session, title: 'Private draft' }], open }} />);
   click('My sessions');
   fireEvent.click(await screen.findByRole('button', { name: 'Attach Private draft' }));
-  fireEvent.click(await screen.findByRole('button', { name: 'Open Private draft' }));
+  const openButton = await screen.findByRole('button', { name: 'Open Private draft' });
+  expect(openButton).toHaveTextContent('Open');
+  fireEvent.click(openButton);
   expect(open).toHaveBeenCalledWith(session);
   click('Detach Private draft');
   await screen.findByRole('button', { name: 'Attach Private draft' });

@@ -178,7 +178,8 @@ export function SpaceConversation({ space, through, shortcuts, checking = false,
   return <section aria-label={checking ? 'Chat' : `Chat in ${space.name}`} className="flex min-h-0 min-w-0 flex-1 flex-col gap-(--layout-sm) wrap-anywhere">
     <div className="flex flex-wrap items-center justify-between gap-(--layout-sm)">
       <h3 ref={heading} tabIndex={-1} className="type-navigation-title"><bdi>{checking ? 'Chat' : space.name}</bdi></h3>
-      {shortcuts && !checking && <SpaceShortcuts key={generation} space={space.id} source={shortcuts} />}
+      {shortcuts && (checking ? <Button variant="outline" disabled>My sessions</Button>
+        : <SpaceShortcuts key={generation} space={space.id} source={shortcuts} />)}
       <Button variant="ghost" disabled={!checking && loading} onClick={checking ? retryAccess : () => requestHistory()}>Refresh chat</Button>
     </div>
     {unconfirmed && <div role="alert">
