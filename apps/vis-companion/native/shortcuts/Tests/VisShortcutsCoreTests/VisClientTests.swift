@@ -262,12 +262,24 @@ final class VisClientTests: XCTestCase {
 
   func testSessionModelReadsThePinOrTheDefault() async throws {
     StubGateway.handler = { call in
-      call.method == "GET"
-        ? (200, #"{"model": null, "default": {"provider": "alpha", "model": "large"}}"#)
-        : (200, #"{"model": {"provider": "beta", "model": "small"}, "default": {"provider": "alpha", "model": "large"}}"#)
+      switch (call.method, call.url.path, call.url.query) {
+      case ("GET", "/v1/sessions/s1", "include=model"):
+        return (
+          200,
+          #"{"id": "s1", "model": "large", "model_settings": {"model": null, "default": {"provider": "alpha", "model": "large"}}}"#
+        )
+      case ("PATCH", "/v1/sessions/s1/model", nil):
+        return (
+          200,
+          #"{"model": {"provider": "beta", "model": "small"}, "default": {"provider": "alpha", "model": "large"}}"#
+        )
+      default:
+        return (404, #"{"error": {"type": "not_found", "message": "no route"}}"#)
+      }
     }
     let current = try await client.session("s1").model()
     XCTAssertEqual(current.model, "large")
+    XCTAssertEqual(current.provider, "alpha")
     XCTAssertFalse(current.isPinned)
     let pinned = try await client.session("s1").setModel(provider: "beta", model: "small")
     XCTAssertTrue(pinned.isPinned)

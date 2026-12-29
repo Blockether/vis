@@ -455,7 +455,12 @@ public struct VisSession {
 
   /// Read the model of the next turn: the pin, else the default pair.
   public func model() async throws -> VisSessionModel {
-    VisSessionModel(try await client.call("GET", path("/model")))
+    let data = try await client.call(
+      "GET", path(), query: [URLQueryItem(name: "include", value: "model")])
+    guard let settings = data["model_settings"] else {
+      throw VisTransportError(message: "the session has no model_settings")
+    }
+    return VisSessionModel(settings)
   }
 
   /// Pin the provider and model of the next turns, or clear the pin with nil.
