@@ -184,6 +184,9 @@ export async function checkSidebars(browser, base) {
         const review = tab('Review');
         const cross = panel.getByRole('button', { name: 'Close Review tab' }).locator('svg');
         await review.hover();
+        const cursor = locator => locator.evaluate(node => getComputedStyle(node).cursor);
+        assert.equal(await cursor(review), 'grab');
+        assert.equal(await cursor(cross), 'pointer');
         // The close target ends exactly where the next tab starts.
         const edges = await review.evaluate(tab => {
           const pair = tab.parentElement;
@@ -206,6 +209,17 @@ export async function checkSidebars(browser, base) {
         assert.equal(await tab('Browser').getAttribute('aria-selected'), 'true');
         await page.mouse.move(0, 200);
         assert.equal(await cross.evaluate(svg => getComputedStyle(svg).opacity), '1', 'Review cross stays visible outside the tab');
+        const browserTab = tab('Browser');
+        await browserTab.hover();
+        await page.mouse.down();
+        try {
+          const box = await browserTab.boundingBox();
+          await page.mouse.move(box.x + box.width / 2 + 8, box.y + box.height / 2);
+          assert.equal(await cursor(browserTab), 'grabbing');
+        } finally {
+          await page.mouse.up();
+        }
+        assert.equal(await cursor(browserTab), 'grab');
       }
       await panel.getByRole('button', { name: 'Close Browser tab' }).click();
       assert.equal(await tab('Browser').count(), 0);

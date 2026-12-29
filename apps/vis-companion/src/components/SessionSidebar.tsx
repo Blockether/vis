@@ -238,7 +238,7 @@ function Workspace({ fileGroup, storage, scope, sid, kinds, selected, onSelect, 
         <Tabs label="Session sidebar" choices={choices} selected={current.id} onSelect={id => activate(tree, id)}
           className="flex min-h-0 flex-1 flex-col space-y-0"
           bar={{ compact: true, className: cn(sessionBarClass(), 'sidebar-header @container relative border-b-0 after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:border-b after:border-edge'),
-            tabClassName: workspaceTabClass,
+            tabClassName: cn(workspaceTabClass, 'cursor-grab active:cursor-grabbing'),
             actions: <div className="flex shrink-0 items-center gap-(--layout-icon-gap) pl-(--layout-compact) edge-end">
               <Button nativeClick size="icon" variant="ghost" aria-label="New browser" title="New browser"
                 onKeyDown={event => {
