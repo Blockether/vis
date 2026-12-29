@@ -81,12 +81,11 @@ macro_rules! place {
 }
 
 fn global_only(request: &Request, place: Place<'_>) -> Result<(), ApiError> {
-    let is_global = match place.scope {
-        Some(scope) => scope == SettingScope::Global,
-        None => request
-            .query_str(QueryKey::Scope)
-            .is_none_or(|scope| scope == SettingScope::Global.wire()),
-    };
+    let asked = request.query_str(QueryKey::Scope);
+    let asked = || asked.is_none_or(|scope| scope == SettingScope::Global.wire());
+    let is_global = place
+        .scope
+        .map_or_else(asked, |scope| scope == SettingScope::Global);
     let target = place.target_id.is_some() || request.query_str(QueryKey::TargetId).is_some();
     if !is_global || target {
         return Err(mcp::fault(
@@ -376,18 +375,18 @@ fn sign_out<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, 
         let scope = Scope::read(g, r, place!(body)).await?;
         let name = name(&path_id(p, Param::Name))?;
         let registry = &g.services().mcp;
-        let owner = match registry.effective(&scope.owners).await?.remove(&name) {
-            Some((owner, _)) => owner,
-            None => {
-                let owner = scope.current();
-                let tokens = registry
-                    .scoped_token_status(owner, name.clone(), None)
-                    .await?;
-                if !tokens.is_authorized && !tokens.has_refresh_token {
-                    return Err(mcp::unknown());
-                }
-                owner.clone()
+        let known = registry.effective(&scope.owners).await?.remove(&name);
+        let owner = if let Some((owner, _)) = known {
+            owner
+        } else {
+            let owner = scope.current();
+            let tokens = registry
+                .scoped_token_status(owner, name.clone(), None)
+                .await?;
+            if !tokens.is_authorized && !tokens.has_refresh_token {
+                return Err(mcp::unknown());
             }
+            owner.clone()
         };
         answer(200, registry.forget_for(owner, name).await?)
     })

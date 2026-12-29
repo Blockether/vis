@@ -250,14 +250,14 @@ pub(super) fn request_target<'a>(
     id: Option<&'a str>,
 ) -> ApiFuture<'a, Target> {
     Box::pin(async move {
-        let scope = match scope {
-            Some(scope) => Some(scope),
-            None => match req.query_raw(QueryKey::Scope) {
-                Some(scope) => SettingScope::from_wire(&scope),
-                None => Some(SettingScope::Global),
-            },
+        let asked = || {
+            let named = req.query_raw(QueryKey::Scope);
+            named.map_or(Some(SettingScope::Global), |scope| {
+                SettingScope::from_wire(&scope)
+            })
         };
         let scope = scope
+            .or_else(asked)
             .filter(|scope| settings::SCOPES.contains(scope))
             .ok_or_else(|| setting_error(400, "invalid-scope", "Unknown settings scope", None))?;
         let asked = req.query_str(QueryKey::TargetId);

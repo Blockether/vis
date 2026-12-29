@@ -3,7 +3,6 @@ use super::*;
 use vis_codec::wire::canonical_json_len;
 use vis_contract::{
     agents::Agent,
-    event::TurnFile,
     steps::{IterationAttachment, IterationAttachmentStorage, SessionArtifact},
     turns::{
         AttachmentAudience, MessageAuthor, RequestFile, TranscriptTurn, TranscriptTurnStatus,

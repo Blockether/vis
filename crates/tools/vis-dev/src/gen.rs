@@ -318,7 +318,7 @@ fn route_parameters(schema: &Value, table: &[openapi::Route], out: &mut String) 
         "A parameter of a route path.",
         "Param",
         &names,
-        |name| Some(&notes[name]),
+        |name| notes.get(name),
     );
     let names = openapi::query_parameters(table);
     names_enum(out, "A parameter of a query.", "QueryKey", &names, |_| None);
@@ -342,11 +342,17 @@ fn names_enum<'a>(
         writeln!(texts, "            Self::{variant} => {name:?},").expect("write to a string");
         writeln!(words, "            {name:?} => Self::{variant},").expect("write to a string");
     }
+    // The two functions have one line for each name.
+    let long = if names.len() > 50 {
+        "#[expect(clippy::too_many_lines, reason = \"One line for each name\")]\n    "
+    } else {
+        ""
+    };
     writeln!(
         out,
         "\n/// {note}\n#[derive(Clone, Copy, Debug, Eq, PartialEq)]\npub enum {title} {{\n{variants}}}\n\n\
-         impl {title} {{\n    #[must_use]\n    pub const fn name(self) -> &'static str {{\n        \
-         match self {{\n{texts}        }}\n    }}\n\n    #[must_use]\n    \
+         impl {title} {{\n    {long}#[must_use]\n    pub const fn name(self) -> &'static str {{\n        \
+         match self {{\n{texts}        }}\n    }}\n\n    {long}#[must_use]\n    \
          pub fn of(name: &str) -> Option<Self> {{\n        Some(match name {{\n{words}            \
          _ => return None,\n        }})\n    }}\n}}",
     )

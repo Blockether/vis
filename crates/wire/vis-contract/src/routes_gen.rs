@@ -517,6 +517,7 @@ pub enum QueryKey {
 }
 
 impl QueryKey {
+    #[expect(clippy::too_many_lines, reason = "One line for each name")]
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
@@ -609,6 +610,7 @@ impl QueryKey {
         }
     }
 
+    #[expect(clippy::too_many_lines, reason = "One line for each name")]
     #[must_use]
     pub fn of(name: &str) -> Option<Self> {
         Some(match name {

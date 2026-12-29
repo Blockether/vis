@@ -592,18 +592,14 @@ fn job<'a>(
 }
 
 pub(super) fn nonnegative_sdk_query(request: &Request, key: QueryKey) -> Result<u64, ApiError> {
-    match request.query_raw(key) {
-        None => Ok(0),
-        Some(raw) => raw
-            .trim()
-            .parse::<i64>()
-            .ok()
-            .and_then(|n| u64::try_from(n).ok())
-            .ok_or_else(|| {
-                ApiError::new(400, "invalid-request", "Check the SDK request arguments.")
-                    .public("Check the SDK request arguments.")
-            }),
-    }
+    let Some(raw) = request.query_raw(key) else {
+        return Ok(0);
+    };
+    let number = raw.trim().parse::<i64>().ok();
+    number.and_then(|n| u64::try_from(n).ok()).ok_or_else(|| {
+        ApiError::new(400, "invalid-request", "Check the SDK request arguments.")
+            .public("Check the SDK request arguments.")
+    })
 }
 
 fn parse_path_sid(raw: Option<&str>) -> Result<String, ApiError> {

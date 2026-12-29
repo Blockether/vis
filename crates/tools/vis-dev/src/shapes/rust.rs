@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
     model::{At, title},
-    types::{Branch, Field, Form, Item, Joined, Json, Kind, Variant, Word, floats, plain},
+    types::{Branch, Field, Form, Item, Joined, Json, Kind, Print, Variant, Word, floats, plain},
 };
 
 const DERIVES: &[&str] = &["Clone", "Copy", "Debug", "Default", "Eq", "PartialEq"];
@@ -61,11 +61,9 @@ fn of_requests(items: &[Item], bodies: BTreeSet<At>) -> BTreeSet<At> {
         let mut found = starts;
         loop {
             let known = found.len();
-            for item in items {
-                if found.contains(&item.place) {
-                    found.extend(item.named().cloned());
-                }
-            }
+            let reached = items.iter().filter(|item| found.contains(&item.place));
+            let named: Vec<_> = reached.flat_map(Item::named).cloned().collect();
+            found.extend(named);
             if found.len() == known {
                 return found;
             }
@@ -159,7 +157,7 @@ impl Printer {
         self.is_request = false;
         self.line("}");
         self.constructor(&item.name, &item.module, fields);
-        if fields.iter().any(|field| field.is_secret) {
+        if fields.iter().any(|field| field.print == Print::Nothing) {
             self.quiet_debug(&item.name);
         }
     }
@@ -464,7 +462,7 @@ impl Printer {
     fn derive(&mut self, item: &Item, more: &[&str], serde: &[&str]) {
         let is_exact = !self.floats.contains(&item.place);
         let is_quiet = matches!(&item.form, Form::Structure { fields, .. }
-            if fields.iter().any(|field| field.is_secret));
+            if fields.iter().any(|field| field.print == Print::Nothing));
         let has = |name: &&&str| match **name {
             "Clone" | "PartialEq" => true,
             "Debug" => !is_quiet,

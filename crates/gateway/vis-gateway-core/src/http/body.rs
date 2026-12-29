@@ -3,7 +3,6 @@ use super::ApiError;
 use crate::rules::{Fault, Shape};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, error::Category};
-use std::fmt::Write as _;
 use vis_contract::open::Object;
 
 /// The object in `body`. An empty body is an object without keys.
@@ -51,12 +50,12 @@ fn bound(fault: &Fault) -> String {
     let mut place = String::new();
     for part in fault.path.split('/').skip(1) {
         let part = part.replace("~1", "/").replace("~0", "~");
-        // Text takes each write.
-        let _ = match part.parse::<usize>() {
-            Ok(index) => write!(place, "[{index}]"),
-            Err(_) if place.is_empty() => write!(place, "{part}"),
-            Err(_) => write!(place, ".{part}"),
-        };
+        if part.parse::<usize>().is_ok() {
+            place.extend(["[", &part, "]"]);
+        } else {
+            let dot = if place.is_empty() { "" } else { "." };
+            place.extend([dot, &part]);
+        }
     }
     let known = match fault.keyword {
         "required" => Some("is missing"),
@@ -99,10 +98,10 @@ fn reason(body: &[u8], error: &serde_json::Error) -> String {
     let wanted = text
         .rsplit_once("expected ")
         .map(|(_, rest)| rest.split(" at line ").next().unwrap_or(rest));
-    match wanted {
-        Some(wanted) => format!("{place} must be {}.", words(wanted)),
-        None => format!("{place} is not valid."),
-    }
+    wanted.map_or_else(
+        || format!("{place} is not valid."),
+        |wanted| format!("{place} must be {}.", words(wanted)),
+    )
 }
 
 /// What a Rust type is to the reader of a refusal.
@@ -161,15 +160,14 @@ fn path(text: &[u8]) -> String {
     }
     let mut out = String::new();
     for level in &levels {
-        // Text takes each write.
-        let _ = match level {
-            Level::Object { key: b"", .. } => Ok(()),
+        match level {
+            Level::Object { key: b"", .. } => {}
             Level::Object { key, .. } => {
                 let dot = if out.is_empty() { "" } else { "." };
-                write!(out, "{dot}{}", String::from_utf8_lossy(key))
+                out.extend([dot, &String::from_utf8_lossy(key)]);
             }
-            Level::List { index } => write!(out, "[{index}]"),
-        };
+            Level::List { index } => out.extend(["[", &index.to_string(), "]"]),
+        }
     }
     out
 }

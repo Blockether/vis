@@ -337,7 +337,7 @@ pub(super) async fn call(g: &Gateway, request: &Request) -> Result<Response, Api
         ));
     }
     let session = session(g, named.as_deref()).await?;
-    let data = data.into_value().map(Value::from).unwrap_or_default();
+    let data = data.into_value().unwrap_or_default();
     if session.is_none() && scope == Reach::Session {
         return Err(refused());
     }

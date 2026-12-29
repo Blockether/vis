@@ -70,9 +70,12 @@ impl Item {
             Form::Either(branches) => branches.iter().map(|branch| &branch.kind).collect(),
         };
         let kinds = kinds.into_iter().flat_map(Kind::all);
-        kinds.filter_map(|kind| match kind {
-            Kind::Named(at) => Some(at),
-            _ => None,
+        kinds.filter_map(|kind| {
+            if let Kind::Named(at) = kind {
+                Some(at)
+            } else {
+                None
+            }
         })
     }
 }
@@ -114,9 +117,16 @@ pub(super) struct Field {
     pub bounds: Vec<String>,
     pub is_required: bool,
     pub is_nullable: bool,
-    /// Nothing may print it.
-    pub is_secret: bool,
+    pub print: Print,
     pub kind: Kind,
+}
+
+/// What `Debug` shows of a field.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(super) enum Print {
+    Value,
+    /// The field holds a secret.
+    Nothing,
 }
 
 #[derive(Clone, Eq, PartialEq)]
@@ -554,7 +564,10 @@ impl<'a> Types<'a> {
             is_required,
             // Null is one of the values of any JSON.
             is_nullable: read.is_nullable || read.kind == Kind::Any,
-            is_secret: self.documents.value(&at)?.get("writeOnly") == Some(&Value::Bool(true)),
+            print: match self.documents.value(&at)?.get("writeOnly") {
+                Some(Value::Bool(true)) => Print::Nothing,
+                _ => Print::Value,
+            },
             kind: read.kind,
         })
     }
