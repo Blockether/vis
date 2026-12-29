@@ -45,7 +45,6 @@ fn etags_hash_the_exact_bytes() {
         etag::weak_etag_bytes(b"abc"),
         "W/\"ba7816bf8f01cfea414140de5dae2223\""
     );
-    assert_eq!(etag::weak_file_etag(42, 900), "W/\"42-900\"");
 }
 
 #[test]

@@ -2674,16 +2674,6 @@ pub fn is_reference(v: &[u8]) -> bool {
                 .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || *c == b'_'))
 }
 
-/// Whether `v` reads as a placeholder rather than a value.
-pub fn is_placeholder(v: &[u8]) -> bool {
-    let mut low = [0u8; 96];
-    let n = v.len().min(low.len());
-    for (d, s) in low.iter_mut().zip(v) {
-        *d = s.to_ascii_lowercase();
-    }
-    hits(&low[..n]) & PLACEHOLDER != 0
-}
-
 /// Pattern groups of [`hits`].
 const PLACEHOLDER: u8 = 1;
 const SQL_WORD: u8 = 2;
@@ -2909,29 +2899,6 @@ fn bigrams() -> &'static [[f32; 26]; 26] {
     })
 }
 
-/// Mean log2 probability of the letter bigrams of `v` inside words, above uniform:
-/// English words score about 4, random letters about 1, no bigrams 0.
-pub fn bigram_score(v: &[u8]) -> f32 {
-    let t = bigrams();
-    let (mut sum, mut k) = (0f32, 0u32);
-    for p in v.windows(2) {
-        let (a, b) = (p[0], p[1]);
-        if a.is_ascii_alphabetic()
-            && b.is_ascii_alphabetic()
-            && !(a.is_ascii_lowercase() && b.is_ascii_uppercase())
-        {
-            sum += t[usize::from(a.to_ascii_lowercase() - b'a')]
-                [usize::from(b.to_ascii_lowercase() - b'a')];
-            k += 1;
-        }
-    }
-    if k == 0 {
-        0.0
-    } else {
-        sum / count_f32(k) + 676f32.log2()
-    }
-}
-
 const SQL: &[&str] = &[
     "select ", "insert ", "update ", "delete ", "create ", " from ", " where ", " table", " values",
 ];
@@ -3035,11 +3002,6 @@ const FIXTURE_WORDS: &[&str] = &[
     "test", "demo", "foo", "bar", "baz", "qux", "quux", "dummy", "fake", "mock", "sample", "asdf",
     "qwerty", "abc", "xyz", "yyy", "zzz", "pwd", "pass1", "secret1", "letmein", "hunter2",
 ];
-
-/// Whether the value reads like test data: `foo123`, `testpwd1`, `asdf`.
-pub fn has_fixture_word(low: &[u8]) -> bool {
-    hits(low) & FIXTURE != 0
-}
 
 /// Whether the value is a stored password hash or an encrypted blob, not the secret:
 /// `sha1$salt$hash`, `md5:...`, `pbkdf2_sha256$...`, `{AQAAAB...}`.

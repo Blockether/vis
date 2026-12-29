@@ -188,10 +188,6 @@ pub fn weak_etag_bytes(body: &[u8]) -> String {
     format!("W/{}", strong_etag(body))
 }
 
-pub fn weak_file_etag(length: u64, mtime: i64) -> String {
-    format!("W/\"{length}-{mtime}\"")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

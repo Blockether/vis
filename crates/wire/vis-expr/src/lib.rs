@@ -31,10 +31,6 @@ pub mod limits {
     pub const PATH_SEGMENTS: usize = 8;
     /// Bytes of the encoded initial state of a view.
     pub const STATE_BYTES: usize = 65_536;
-    /// Items that one `each` node shows.
-    pub const EACH_ITEMS: usize = 500;
-    /// Nodes that all `each` nodes of a view make together.
-    pub const EXPANDED_NODES: usize = 5_000;
     /// Characters of one `$text` result.
     pub const TEXT_CHARS: usize = 20_000;
 }

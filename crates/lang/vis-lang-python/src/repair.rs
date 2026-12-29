@@ -8,32 +8,6 @@ use std::collections::{HashMap, HashSet};
 
 use crate::scanner::{Kind, Problem, Scanner, ident_part, ident_start};
 
-/// The slugs of the repairs, by kind number.
-pub const FIX_KINDS: [&str; 22] = [
-    "triple-quote",
-    "close-quote",
-    "escape-quote",
-    "extend-triple-quote",
-    "swap-triple-quote",
-    "close-triple-quote",
-    "close-brackets",
-    "replace-closer",
-    "remove-closer",
-    "remove-backslash",
-    "trim-continuation",
-    "newline-escapes",
-    "unescape-quotes",
-    "straight-quotes",
-    "double-brace",
-    "remove-brace",
-    "remove-marker",
-    "split-statement",
-    "restore-newline",
-    "literal-braces",
-    "double-backslash",
-    "escape-quotes",
-];
-
 /// The slugs of the problems, by scanner kind.
 pub const PROBLEM_KINDS: [&str; 15] = [
     "unterminated-string",
