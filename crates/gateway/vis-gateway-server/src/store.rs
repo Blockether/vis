@@ -1624,14 +1624,10 @@ impl Store for NativeStore {
                 owner_id: input.owner,
                 ..Default::default()
             })?;
-            if let Some(sources) = input.sources {
-                if vis_config::ConfigSources::of(Some(&sources)) != Default::default() {
-                    w.db.set_session_setting(
-                        &id,
-                        vis_config::SESSION_SOURCES,
-                        Some(&json!(sources)),
-                    )?;
-                }
+            if let Some(sources) = input.sources
+                && vis_config::ConfigSources::of(Some(&sources)) != Default::default()
+            {
+                w.db.set_session_setting(&id, vis_config::SESSION_SOURCES, Some(&json!(sources)))?;
             }
             for gid in &input.space_ids {
                 w.db.space_add_session(gid, &id)?;
