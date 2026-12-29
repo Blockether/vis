@@ -3,7 +3,10 @@ import { list, record, text } from './identity-people';
 
 const IDENTITY_CHAT_PATH = '/v1/identity/chat';
 
-export type SharedSpace = { id: string; name: string; publish: boolean };
+export type SharedSpace = {
+  id: string; name: string; publish: boolean;
+  owner?: string; local?: string; people?: ChatParticipant[]; pins?: { id: string; title: string | null }[];
+};
 export type SharedFile = { name: string; size: number; media_type: string };
 export type ShareSource = { session: string; turn: string; attachment: string };
 export type ShareReview = SharedFile & { ticket: string; space: string; audience: string[] };
@@ -64,6 +67,14 @@ function flag(value: unknown): boolean {
   return value;
 }
 
+function participants(value: unknown): ChatParticipant[] {
+  const people = list(value).map(({ id, name, mine }) => ({ id: text(id), name: text(name), mine: flag(mine) }));
+  if (new Set(people.map(person => person.id)).size !== people.length || people.filter(person => person.mine).length !== 1) {
+    throw new Error('Invalid chat audience');
+  }
+  return people;
+}
+
 function names(value: unknown): string[] {
   if (!Array.isArray(value)) throw new Error('Invalid reply');
   return value.map(text);
@@ -75,7 +86,13 @@ function file(value: Record<string, unknown>): SharedFile {
 
 export async function listSharedSpaces(signal: AbortSignal, onRefusal?: () => void): Promise<SharedSpace[]> {
   const { spaces } = await call('list', {}, signal, onRefusal);
-  return list(spaces).map(({ id, name, publish }) => ({ id: text(id), name: text(name), publish: flag(publish) }));
+  return list(spaces).map(({ id, name, publish, owner, local, people, pins }) => ({
+    id: text(id), name: text(name), publish: flag(publish),
+    ...(owner == null ? {} : { owner: text(owner) }),
+    ...(local == null ? {} : { local: text(local) }),
+    ...(pins == null ? {} : { pins: list(pins).map(pin => ({ id: text(pin.id), title: pin.title == null ? null : text(pin.title) })) }),
+    ...(people == null ? {} : { people: participants(people) }),
+  }));
 }
 
 function opaqueHex(value: unknown): string {
@@ -115,10 +132,7 @@ export async function writeSpaceMessage(body: SpaceWrite, signal: AbortSignal, o
 export async function spaceHistory(space: string, after: number | undefined, signal: AbortSignal, onRefusal?: () => void) {
   const reply = await call('history', { space, after }, signal, onRefusal);
   const audience = text(reply.audience);
-  const people = list(reply.people).map(({ id, name, mine }): ChatParticipant => ({ id: text(id), name: text(name), mine: flag(mine) }));
-  if (new Set(people.map(person => person.id)).size !== people.length || people.filter(person => person.mine).length !== 1) {
-    throw new Error('Invalid chat audience');
-  }
+  const people = participants(reply.people);
   let cursor = after ?? -1;
   const messages = list(reply.messages).map(({ id, sender, mine, sent_at, file: attachment, text: body, mentions }): SpaceMessage => {
     const next = integer(id);

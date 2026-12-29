@@ -25,6 +25,8 @@ import { ChevronIcon, DotsIcon, LoadingIcon, FolderIcon, NewSessionIcon } from '
 import { Button, LoadMore } from '@/components/ui/button';
 import { ALL_SPACES } from '../../lib/gateway';
 import { machineKey } from '../../lib/fleet';
+import { Users, MessageSquare } from 'lucide-react';
+import type { SharedSpace } from '../../lib/identity-chat';
 import { spaceSwatch } from '../../lib/space-colors';
 import { MOTION_KEY } from '../../lib/list-motion';
 import { hasHardwarePointer } from '../../lib/pointer';
@@ -35,6 +37,7 @@ import { SHELF_ROWS, nestAgentSessions } from './agent-nesting';
 import { creationKey, isCreatingInSpace } from './creation-key';
 import { cn } from '@/lib/utils';
 import { fromProjectMenu } from './project-actions';
+import { SharedSpaceProjectSessions } from './SharedProjects';
 import type { Space } from '@/lib/wire.generated';
 import type { SpaceStatusCounts } from './project-rows';
 import type { SectionSelection } from './project-selection';
@@ -369,6 +372,7 @@ function NameField({
 }
 
 function SpaceBand({
+  shared,
   name,
   isOpen,
   onToggle,
@@ -385,13 +389,14 @@ function SpaceBand({
   isOpen: boolean;
   onToggle: () => void;
   color: string | null;
+  shared?: boolean;
   status: SpaceStatusCounts;
   create?: ReactNode;
   isRenaming: boolean;
   selection?: SectionSelection;
   onActions?: (anchor: HTMLElement, point?: { x: number; y: number }) => void;
-  onRename: (name: string) => Promise<void>;
-  onCancelRename: () => void;
+  onRename?: (name: string) => Promise<void>;
+  onCancelRename?: () => void;
 }) {
   const statusId = useId();
   const statuses = [
@@ -444,6 +449,7 @@ function SpaceBand({
         {!isRenaming && (
           <span className="flex min-w-0 flex-1 items-center gap-(--layout-gap)">
             <span className="flex min-w-0 flex-1 items-center">
+              {shared && <Users aria-label="Shared Space" className="mr-(--layout-sm) size-(--vis-icon-row) shrink-0 text-dialog-hint" />}
               <span className="min-w-0 truncate face-app type-copy emphasis-label text-white" title={name}>{name}</span>
               <span aria-hidden className={cn(LIST_MARK, isOpen && HOVER_MARK)}>
                 <ChevronIcon open={isOpen} className="size-(--vis-icon-row) text-dialog-hint" />
@@ -468,7 +474,7 @@ function SpaceBand({
           </span>
         )}
       </Button>
-      {isRenaming && <NameField name={name} onRename={onRename} onCancel={onCancelRename} />}
+      {isRenaming && onRename && onCancelRename && <NameField name={name} onRename={onRename} onCancel={onCancelRename} />}
       {onActions && <HeaderActions align="center">
         {create}
         <Button
@@ -562,7 +568,42 @@ export function ProjectHeader({ view }: { view: ProjectView }) {
   );
 }
 
-export function ProjectBands({ view }: { view: ProjectView }) {
+export type SharedNavigation = {
+  spaces: SharedSpace[];
+  openSession: (id: string) => void;
+  active?: string | null;
+  open: (id: string) => void;
+};
+
+function SharedDetails({ base, space, navigation, shown }: {
+  base: string; space: SharedSpace; navigation: SharedNavigation; shown?: Set<string>;
+}) {
+  const people = space.people ?? [];
+  return <div className="min-w-0 bg-panel">
+    <div className="px-(--layout-gutter) pb-(--layout-xs) type-control-detail text-muted wrap-anywhere">
+      {space.owner && <p dir="auto">Shared by {space.owner}</p>}
+      {people.length > 0 && <p aria-label="Participants">{people.map((person, i) => <span key={person.id}>
+        {i > 0 && ', '}<bdi>{person.name}</bdi>{person.mine && ' (you)'}
+      </span>)}</p>}
+    </div>
+    <Button variant="plain" nativeClick aria-label={`Chat in ${space.name}`}
+      aria-current={space.id === navigation.active ? 'page' : undefined}
+      className="session-row-height flex w-full items-center justify-start gap-(--layout-sm) px-(--layout-gutter) type-navigation-detail hover:bg-panel-2 aria-current:bg-panel-2"
+      onClick={() => navigation.open(space.id)}>
+      <MessageSquare aria-hidden className="size-(--vis-icon-row)" />Chat
+    </Button>
+    {space.pins?.filter(pin => !shown?.has(pin.id)).map(pin => (
+      <Button key={pin.id} variant="plain" nativeClick onClick={() => navigation.openSession(pin.id)}
+        className="session-row-height flex w-full min-w-0 justify-start px-(--layout-gutter) type-navigation-detail hover:bg-panel-2">
+        <bdi className="truncate">{pin.title?.trim() || 'Untitled session'}</bdi>
+      </Button>
+    ))}
+    <SharedSpaceProjectSessions base={base} space={space.id}
+      exclude={new Set([...(shown ?? []), ...(space.pins?.map(pin => pin.id) ?? [])])} />
+  </div>;
+}
+
+export function ProjectBands({ view, shared }: { view: ProjectView; shared?: SharedNavigation }) {
   const { conn, getClient, creating, base, hasOwnerControls } = view.projectSource;
   const { isSpaceRevealing, setShelfLimits } = view.pageWindow;
   const { setSpacesRead, setPresentedSpaces, setSpaces } = view.spacePages;
@@ -587,7 +628,10 @@ export function ProjectBands({ view }: { view: ProjectView }) {
     if (bands.some((band) => band.id === id)) foldSpace(id, true);
     return false;
   }), [bands, foldSpace]);
-  if (!spaceView.isPainted || emptySpaces) return null;
+  const navigation = isSpaceRevealing ? undefined : shared;
+  const local = new Map(navigation?.spaces.filter(space => space.local).map(space => [space.local, space]));
+  const standalone = navigation?.spaces.filter(space => !space.local || !bands.some(band => band.id === space.local));
+  if ((!spaceView.isPainted || emptySpaces) && !standalone?.length) return null;
   return (
     <div role="group" aria-label="Spaces">
       {spaceView.hasHeader && <SetHeader
@@ -600,7 +644,17 @@ export function ProjectBands({ view }: { view: ProjectView }) {
           open: (anchor, point) => openMenu(anchor, { kind: 'root' }, point),
         } : undefined}
       />}
+      {navigation && standalone?.map(space => {
+        const key = `shared:${space.id}`;
+        const open = isSpaceOpen(key);
+        return <div key={key}>
+          <SpaceBand name={space.name} shared isOpen={open} onToggle={() => foldSpace(key, !open)}
+            color={null} status={{ awaiting: 0, live: 0, stopped: 0, unread: 0 }} isRenaming={false} />
+          {open && <SharedDetails base={base} space={space} navigation={navigation} />}
+        </div>;
+      })}
       {bands.map((band) => {
+        const chat = local.get(band.id);
         const shelf = spaceShelf(band.id);
         const hidden = shelf.hidden + (filed.rest.get(band.id)?.sessions ?? 0);
         const busy = isCreatingInSpace(creating?.at, base, band.id);
@@ -612,6 +666,7 @@ export function ProjectBands({ view }: { view: ProjectView }) {
             onDropSession={hasOwnerControls && !isSpaceRevealing ? (ids) => void fileSessions(ids, band.id, true) : undefined}
           >
             <SpaceBand
+              shared={!!chat}
               name={band.name}
               isOpen={isOpen}
               onToggle={() => foldSpace(band.id, !isOpen)}
@@ -639,6 +694,7 @@ export function ProjectBands({ view }: { view: ProjectView }) {
               }}
               onCancelRename={() => setRenamingSpaceId(null)}
             />
+            {isOpen && chat && navigation && <SharedDetails base={base} space={chat} navigation={navigation} shown={new Set(shelf.shown.map(({ session }) => session.id))} />}
             {isOpen && shelf.shown.map(nestedRow(band.id))}
             {isOpen && hidden > 0 && (
               <LoadMore

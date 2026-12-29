@@ -35,7 +35,7 @@ function statusRows(): Session[] {
   ];
 }
 
-function mount(initialRows = statusRows()) {
+function mount(initialRows = statusRows(), shared?: React.ComponentProps<typeof MachineSpaces>['shared']) {
   const server = { rows: initialRows };
   const loose = Array.from({ length: 21 }, (_, index) => row(`loose-${index}`, {
     space_ids: [], is_unread: true, unread_answers: 1,
@@ -79,6 +79,7 @@ function mount(initialRows = statusRows()) {
   const project = () => (
     <>
     <MachineSpaces
+      shared={shared}
       projects={[{ root: ROOT, label: 'Project', projectId: STORY_NEWER_PROJECT.projectId,
         sessions: [], tally: { count: loose.length, live: 99, awaiting: 99, unread: 99 } }]}
       machine={{ conn, sessions: [] }}
@@ -130,6 +131,22 @@ function expectCounts(
 
 beforeEach(() => { localStorage.clear(); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+
+// Production Space bands. Please keep identity matching independent of display names.
+it('keeps the session shelf with its chat, not a same-name guest room', async () => {
+  const open = vi.fn();
+  mount(statusRows(), { open, openSession: vi.fn(), spaces: [
+    { id: 'guest', name: NAME, owner: 'Bob', publish: false },
+    { id: 'linked', name: 'Old name', local: GROUP, pins: [{id: 'input-a', title: 'Duplicate pin'}], owner: 'Alice', publish: true },
+  ] });
+  await waitFor(() => expect(screen.getAllByRole('button', { name: `Space ${NAME}` })).toHaveLength(2));
+  expect(screen.queryByRole('button', { name: 'Space Old name' })).toBeNull();
+  const linked = screen.getByText('Shared by Alice').closest('[data-motion-key]');
+  expect(screen.queryByText('Duplicate pin')).toBeNull();
+  expect(linked?.querySelector('[data-session-id="input-a"]')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Chat in Old name' }));
+  expect(open).toHaveBeenCalledWith('linked');
+});
 
 describe('session group status counts', () => {
 

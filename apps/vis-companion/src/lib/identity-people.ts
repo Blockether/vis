@@ -129,6 +129,7 @@ export async function removePerson(call: Call, human: string): Promise<boolean> 
 export async function projects(call: Call) {
   const reply = record(await call('projects', {}));
   return {
+    ...(reply.owner === undefined ? {} : { owner: text(reply.owner) }),
     projects: list(reply.projects).map(({ id, name, files }) => ({ id: text(id), name: text(name), files: files === true })),
     shares: reply.shares === undefined ? []
       : list(reply.shares).map(({ human, project, files }) => ({ human: key(human), project: text(project), files: files === true })),
@@ -149,8 +150,13 @@ export function projectShare(call: Call, human: string, project: string) {
   };
 }
 
-export async function projectSessions(call: Call, project: string): Promise<Row[]> {
-  return rows(record(await call('projects/sessions', { project })).sessions);
+type ProjectSession = Row & { spaces?: string[] };
+
+export async function projectSessions(call: Call, project: string): Promise<ProjectSession[]> {
+  return list(record(await call('projects/sessions', { project })).sessions).map(({ id, title, spaces }) => {
+    if (spaces !== undefined && !Array.isArray(spaces)) throw new Error('Invalid reply');
+    return { id: text(id), title: optional(title), ...(spaces === undefined ? {} : { spaces: spaces.map(text) }) };
+  });
 }
 
 export async function projectHistory(call: Call, project: string, session: string): Promise<Message[]> {

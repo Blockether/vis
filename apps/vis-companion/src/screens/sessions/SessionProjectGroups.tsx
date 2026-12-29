@@ -31,7 +31,7 @@ import {
 import { useSelectionScope, getRowSelection, useSelectionEvents } from './project-selection';
 import { useSpaceActionsMenu, getSpaceActions, useProjectPicks } from './project-actions';
 import { useSessionFiling, useSpaceMenu, useBulkDrop, useRowCommands } from './session-filing';
-import { ProjectHeader, ProjectBands, LooseSessions } from './ProjectBands';
+import { ProjectHeader, ProjectBands, LooseSessions, type SharedNavigation } from './ProjectBands';
 import { ProjectActionsMenu, SessionSpacesMenu } from './ProjectMenus';
 import type { MenuPosition } from '../../lib/anchored-menu';
 import { ALL_SPACES, type GatewayClient } from '../../lib/gateway';
@@ -438,12 +438,13 @@ export const ProjectGroup = memo(function ProjectGroup(props: ProjectGroupProps)
 });
 
 type MachineSpacesProps = Pick<ProjectGroupProps, 'machine' | 'context' | 'reading' | 'creation'> & {
+  shared?: SharedNavigation;
   /** The projects of the machine; their counts tell when to read the Spaces again. */
   projects: readonly ProjectGroupView[];
 };
 
 /** Every Space of one machine, over its projects. A session shows in each of its Spaces. */
-export const MachineSpaces = memo(function MachineSpaces({ projects, ...props }: MachineSpacesProps) {
+export const MachineSpaces = memo(function MachineSpaces({ projects, shared, ...props }: MachineSpacesProps) {
   const group = useMemo<ProjectGroupView>(() => {
     const sum = (count: (tally: ProjectGroupView['tally']) => number | undefined) =>
       projects.reduce((total, project) => total + (count(project.tally) ?? 0), 0);
@@ -529,7 +530,7 @@ export const MachineSpaces = memo(function MachineSpaces({ projects, ...props }:
         </p>
       )}
       <div ref={rowsRef} hidden={!open} className="[--project-header-height:0px]">
-        <ProjectBands view={view} />
+        <ProjectBands view={view} shared={shared} />
       </div>
       <SessionSpacesMenu view={view} />
       <ProjectActionsMenu view={view} />

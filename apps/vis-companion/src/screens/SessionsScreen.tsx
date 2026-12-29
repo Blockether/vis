@@ -1,7 +1,6 @@
 import { hidesSession, hidesProject, useRemovals } from './sessions/background-delete';
-import { Users } from 'lucide-react';
-import { iconSize } from '@/components/ui/classes';
 import { clientFor } from '../lib/gateway';
+import { SharedProjects, SharedProjectsProvider } from './sessions/SharedProjects';
 import type { SharedSpace } from '../lib/identity-chat';
 import { ExportChoices } from '../components/SessionExportMenu';
 import { SessionImport } from '../components/SessionImport';
@@ -548,6 +547,7 @@ function ProjectsList({ view }: { view: SessionsView }) {
   const { projectActions } = view.projectUpdates;
   const { projectCreation } = view.commands;
   const { setFoldAll, sections, pinned, rowContext } = view.sections;
+  const member = !view.props.share && sections.find(({ machine }) => clientFor(machine.conn).isMember);
   const { isDesk, newSessionAtTop, showStrip, projectsVerb, newSessionRow } = view.layout;
   return (
     <div
@@ -561,36 +561,30 @@ function ProjectsList({ view }: { view: SessionsView }) {
       {!isDesk && onSearch && <SearchRow onPress={onSearch} />}
       {/* Starred sessions stand over every project, under the verb that starts one. */}
       {sessions !== null && <PinnedSessions rows={pinned} context={rowContext} />}
-      {!!view.props.sharedSpaces?.length && !view.props.share && (
-        <nav aria-label="Shared Spaces" className="flex flex-col">
-          <h2 className="edge-start py-(--layout-sm) text-muted">Shared Spaces</h2>
-          {view.props.sharedSpaces.map(space => (
-            <Button key={space.id} variant="ghost" aria-current={space.id === view.props.spaceId ? 'page' : undefined}
-              className="w-full justify-start gap-(--layout-sm) edge-start aria-current:bg-panel-2"
-              onClick={() => view.props.onOpenSpace?.(space.id)}>
-              <Users aria-hidden className={iconSize.action} /><bdi className="truncate">{space.name}</bdi>
-            </Button>
-          ))}
-        </nav>
-      )}
-      {sessions !== null && sections.map(({ machine, groups, reading }) => (
-        <MachineSpaces
-          key={machineKey(machine.conn)}
-          machine={machine}
-          projects={groups}
-          context={rowContext}
-          reading={reading}
-          creation={projectCreation}
-        />
-      ))}
-      <div className="sticky top-0 z-20">
-        <ProjectsHeader onFoldAll={(open) => setFoldAll({ open, at: Date.now() })}>
-          {projectsVerb}
-        </ProjectsHeader>
-      </div>
+      <SharedProjectsProvider client={member ? clientFor(member.machine.conn) : undefined}>
+        {sessions !== null && sections.map(({ machine, groups, reading }) => (
+          <MachineSpaces
+            shared={!view.props.share && clientFor(machine.conn).isSignedIn && view.props.sharedSpaces && view.props.onOpenSpace
+              ? { spaces: view.props.sharedSpaces, active: view.props.spaceId, open: view.props.onOpenSpace,
+                  openSession: id => void view.props.onOpen(machine.conn, id) } : undefined}
+            key={machineKey(machine.conn)}
+            machine={machine}
+            projects={groups}
+            context={rowContext}
+            reading={reading}
+            creation={projectCreation}
+          />
+        ))}
+        <div className="sticky top-0 z-20">
+          <ProjectsHeader onFoldAll={(open) => setFoldAll({ open, at: Date.now() })}>
+            {projectsVerb}
+          </ProjectsHeader>
+        </div>
+        <SharedProjects />
+      </SharedProjectsProvider>
       {sessions === null ? (
         <NavigatorSkeleton />
-      ) : visible?.length === 0 && sections.every(({ groups }) => groups.length === 0) ? (
+      ) : !member && visible?.length === 0 && sections.every(({ groups }) => groups.length === 0) ? (
         // An empty project still renders its own header and New session action.
         <Text as="p" variant="description" className="px-(--layout-gutter) py-(--layout-xxl) text-center">No projects yet</Text>
       ) : (

@@ -29,12 +29,21 @@ it.each([
   const view = renderApp({ machines: [{ url: location.origin, requireFirstToken: true, routes: {
     identitySigner: new Response(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0])),
     identityChat: ({ params }) => outage ? reply(503) : params.action === 'list'
-      ? { spaces: [{ id: 'shared-one', name: 'Design', publish: true }] }
+      ? { spaces: [{ id: 'shared-one', name: 'Design', publish: true, pins: [{id: 'my-own', title: 'Pinned review'}], owner: 'Alice',
+        people: [{ id: 'alice', name: 'Alice', mine: role === 'owner' }, { id: 'bob', name: 'Bob', mine: role === 'member' }] }] }
       : { messages: [], more: false, audience: 'team', people: [{ id: 'me', name: 'Me', mine: true }] },
   } }] });
   try {
-    const list = await screen.findByRole('navigation', { name: 'Shared Spaces' });
-    fireEvent.click(within(list).getByRole('button', { name: 'Design' }));
+    const list = await screen.findByRole('region', { name: 'Spaces' });
+    const band = await within(list).findByRole('button', { name: 'Space Design' });
+    expect(screen.queryByRole('navigation', { name: 'Shared Spaces' })).toBeNull();
+    expect(within(list).getByText('Shared by Alice')).toBeVisible();
+    expect(within(list).getByText('Bob')).toBeVisible();
+    expect(within(list).getByRole('button', { name: 'Pinned review' })).toBeVisible();
+    fireEvent.click(band);
+    expect(within(list).queryByText('Shared by Alice')).toBeNull();
+    fireEvent.click(band);
+    fireEvent.click(within(list).getByRole('button', { name: 'Chat in Design' }));
     const chat = await screen.findByRole('region', { name: 'Chat in Design' });
     expect(chat.closest('[role="dialog"]')).toBeNull();
     expect(await within(chat).findByText('No messages in this chat.')).toBeVisible();
