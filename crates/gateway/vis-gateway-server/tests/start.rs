@@ -782,6 +782,37 @@ fn the_port_opens_before_the_login_shell_answers() {
     test.wait_end();
 }
 
+/// A gateway that is killed runs no code at its end. A signal before it handles signals is the same.
+#[test]
+fn a_killed_gateway_leaves_no_login_shell() {
+    let mut test = TestHome::new("gateway-killed");
+    let shell = test.root.join("shell");
+    // A startup file waits for a program.
+    let script =
+        "#!/bin/sh\nsleep 600 &\necho $! > \"$PIPE.new\"\nmv \"$PIPE.new\" \"$PIPE\"\nwait\n";
+    vis_testkit::write_program(&shell, script).unwrap();
+    let pid = test.root.join("pid");
+    let mut command = cli(&test.root);
+    command
+        .env_remove("VIS_LOGIN_ENV")
+        .env("SHELL", &shell)
+        .env("PIPE", &pid);
+    let folder = test.root.clone();
+    test.start_command(command, &folder);
+    let program: u32 = wait_for("the login shell", || {
+        fs::read_to_string(&pid).ok()?.trim().parse().ok()
+    });
+    let daemon = test.daemon.as_mut().unwrap();
+    daemon.kill().unwrap();
+    daemon.wait().unwrap();
+    let has_ended = vis_tools::worker::host::exit::wait(program, LIMIT).unwrap();
+    if !has_ended {
+        let id = program.to_string();
+        Command::new("kill").args(["-KILL", &id]).status().unwrap();
+    }
+    assert!(has_ended, "the login shell outlives the gateway");
+}
+
 #[test]
 fn gateway_keeps_serving_after_the_launcher_closes_its_output() {
     let mut test = TestHome::new("gateway-pipe");

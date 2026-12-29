@@ -7,10 +7,10 @@
 //! reader that needs a value of the shell waits: see [`vis_contract::env::login`].
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     env,
     ffi::{CStr, CString, c_char},
-    io::{self, Read},
+    io::{self, Read, Write},
     os::{fd::AsRawFd, unix::process::CommandExt},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
@@ -23,7 +23,6 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use vis_codec::lock::Lock;
 use vis_contract::env::{Var, login};
 use vis_tools::worker::host::exit;
 
@@ -36,8 +35,12 @@ const INTERACTIVE: Duration = Duration::from_secs(8);
 /// For the same shell without `-i`, when the first gave no answer.
 const PLAIN: Duration = Duration::from_secs(2);
 
-/// The process groups of the shells that run. `None` when the gateway ends: it starts no more.
-static RUNNING: Lock<Option<BTreeSet<libc::pid_t>>> = Lock::new(Some(BTreeSet::new()));
+/// Start a shell that does not outlive the gateway, however the gateway ends. The system closes
+/// the input of this script then. Its reader wakes and kills the process group. A line says that
+/// the shell is done. The shell takes the place of the script and reads nothing.
+const TIED: &str = r#"exec 3<&0 </dev/null
+{ read -r _ <&3 || kill -KILL 0; } >/dev/null 2>&1 &
+exec "$0" "$@" 3<&-"#;
 
 /// Which shell answered.
 enum Shell {
@@ -62,15 +65,6 @@ pub(crate) fn begin() {
         });
     if let Err(error) = started {
         glog!("Cannot read the login environment: {error}");
-    }
-}
-
-/// Wait no more, and kill the shells that did not answer yet: the gateway ends.
-pub(crate) fn end() {
-    login::give_up();
-    let running = RUNNING.lock().take();
-    for group in running.into_iter().flatten() {
-        kill(group);
     }
 }
 
@@ -124,7 +118,6 @@ fn login_shell(shell: &Path) -> Option<Values> {
     for (interactive, limit) in [(true, INTERACTIVE), (false, PLAIN)] {
         match read(shell, interactive, None, limit) {
             Ok(values) => return Some(values),
-            Err(_) if RUNNING.lock().is_none() => return None,
             Err(error) => glog!(
                 "Cannot read the login environment of {} ({}): {error}",
                 shell.display(),
@@ -263,7 +256,7 @@ fn read(
     home: Option<&Path>,
     limit: Duration,
 ) -> io::Result<Values> {
-    let mut command = Command::new(shell);
+    let mut command = tied(shell);
     command.arg("-l");
     if interactive {
         command.arg("-i");
@@ -273,9 +266,16 @@ fn read(
 
 /// A login Bash reads .bash_profile, not necessarily .bashrc.
 pub(crate) fn bash_profile(home: &Path) -> io::Result<Values> {
-    let mut command = Command::new("/bin/bash");
+    let mut command = tied(Path::new("/bin/bash"));
     command.arg("-i").current_dir(home).env_remove(Var::BashEnv);
     capture(command, Some(home), LIMIT)
+}
+
+/// The start of `shell`, for the arguments that follow.
+fn tied(shell: &Path) -> Command {
+    let mut command = Command::new("/bin/sh");
+    command.args(["-c", TIED]).arg(shell).process_group(0);
+    command
 }
 
 fn capture(mut command: Command, home: Option<&Path>, limit: Duration) -> io::Result<Values> {
@@ -286,7 +286,7 @@ fn capture(mut command: Command, home: Option<&Path>, limit: Duration) -> io::Re
             "printf '%s' '{mark}'; /usr/bin/env -0; printf '%s' '{mark}'"
         ))
         .env(Var::LoginEnv, "1")
-        .stdin(Stdio::null())
+        .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     if !Var::Term.is_set() {
@@ -295,33 +295,21 @@ fn capture(mut command: Command, home: Option<&Path>, limit: Duration) -> io::Re
     if let Some(home) = home {
         command.env(Var::Home, home);
     }
-    let (mut child, group) = start(&mut command)?;
+    let mut child = command.spawn()?;
+    // Closed too early, it kills what the startup files leave in the background.
+    let tie = child.stdin.take();
     let out = collect(&mut child, limit);
-    if out.is_err() {
-        kill(group);
+    if out.is_ok() {
+        // The reader is gone when a startup file killed it.
+        let _told = tie.map(|mut tie| tie.write_all(b"\n"));
+    } else {
+        if let Ok(group) = libc::pid_t::try_from(child.id()) {
+            // SAFETY: the call takes no pointer. The shell leads this group.
+            unsafe { libc::killpg(group, libc::SIGKILL) };
+        }
         let _reaped = child.wait();
     }
-    if let Some(running) = &mut *RUNNING.lock() {
-        running.remove(&group);
-    }
     parse(&out?, &mark).ok_or_else(|| io::Error::other("the shell printed no environment"))
-}
-
-/// Start a shell as the leader of a process group. `end` sees each one that starts here.
-fn start(command: &mut Command) -> io::Result<(Child, libc::pid_t)> {
-    let mut running = RUNNING.lock();
-    let running = running
-        .as_mut()
-        .ok_or_else(|| io::Error::other("the gateway ends"))?;
-    let child = command.process_group(0).spawn()?;
-    let group = libc::pid_t::try_from(child.id()).map_err(io::Error::other)?;
-    running.insert(group);
-    Ok((child, group))
-}
-
-fn kill(group: libc::pid_t) {
-    // SAFETY: the call takes no pointer. A shell of `start` leads this group.
-    unsafe { libc::killpg(group, libc::SIGKILL) };
 }
 
 /// Read stdout until it closes and the shell exits, or fail after `limit`.
