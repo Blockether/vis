@@ -296,6 +296,10 @@
       "description": "A canonical snake_case identifier.",
       "type": "string",
       "pattern": "^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$"
+    },
+    "parameter_kind": {
+      "description": "How a call gives an argument: by its place, by its name or both ways. A `var` parameter takes the other arguments.",
+      "enum": ["positional_only", "positional_or_keyword", "var_positional", "keyword_only", "var_keyword"]
     }
   }
 }

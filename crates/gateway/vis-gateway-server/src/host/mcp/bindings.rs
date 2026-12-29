@@ -15,7 +15,7 @@ use vis_codec::future::BoxFuture;
 use vis_contract::{
     foreign::{self, flag, maybe, object, rows, text, values, word, words},
     mcp::McpMethod,
-    runtime::{ToolParameter, ToolParameterKind},
+    runtime::{ParameterKind, ToolParameter},
     services::SHELL,
 };
 use vis_gateway_core::{
@@ -277,7 +277,7 @@ fn binding(alias: &str, row: &Listed<'_>, kind: McpKind, words: &Names) -> McpTo
             first.push(ToolParameter::new(&**field, true));
         } else {
             later.push(ToolParameter {
-                kind: ToolParameterKind::KeywordOnly,
+                kind: ParameterKind::KeywordOnly,
                 ..ToolParameter::new(&**field, false)
             });
         }
@@ -299,7 +299,7 @@ fn binding(alias: &str, row: &Listed<'_>, kind: McpKind, words: &Names) -> McpTo
     params.extend(later);
     if let Some(rest) = &rest {
         params.push(ToolParameter {
-            kind: ToolParameterKind::VarKeyword,
+            kind: ParameterKind::VarKeyword,
             ..ToolParameter::new(rest, false)
         });
     }

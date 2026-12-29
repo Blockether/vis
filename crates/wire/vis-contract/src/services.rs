@@ -1,7 +1,7 @@
 //! The services that a session calls: one declaration for a runtime, one typed call and one
 //! typed answer for the host. The name that a model writes is the name of the service.
 
-use crate::runtime::{ToolParameter, ToolParameterKind};
+use crate::runtime::{ParameterKind, ToolParameter};
 use crate::{open::Object, runtime::ToolBinding};
 use serde::Deserialize;
 use serde_json::Value;
@@ -74,7 +74,7 @@ pub enum Lane {
 const fn needs(name: &'static str) -> Parameter {
     Parameter {
         name,
-        kind: ToolParameterKind::PositionalOrKeyword,
+        kind: ParameterKind::PositionalOrKeyword,
         required: true,
     }
 }
@@ -90,14 +90,14 @@ const fn may(name: &'static str) -> Parameter {
 /// The arguments with names of their own.
 const fn others(name: &'static str) -> Parameter {
     Parameter {
-        kind: ToolParameterKind::VarKeyword,
+        kind: ParameterKind::VarKeyword,
         ..may(name)
     }
 }
 
 struct Parameter {
     name: &'static str,
-    kind: ToolParameterKind,
+    kind: ParameterKind,
     required: bool,
 }
 

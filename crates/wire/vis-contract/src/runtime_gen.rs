@@ -17,19 +17,21 @@ crate::vocab::vocabulary! {
         OSError => "OSError",
         RuntimeError => "RuntimeError",
     }
-    /// Whether the runtime saves its session state.
-    /// `runtime.json` `/$defs/runtime_descriptor/properties/persistence`.
-    RuntimeDescriptorPersistence {
-        Persistent => "persistent",
-        Ephemeral => "ephemeral",
-    }
-    /// `runtime-session.json` `/$defs/param/properties/kind`.
-    ToolParameterKind {
+    /// How a call gives an argument: by its place, by its name or both ways. A `var` parameter
+    /// takes the other arguments.
+    /// `common.json` `/$defs/parameter_kind`.
+    ParameterKind {
         PositionalOnly => "positional_only",
         PositionalOrKeyword => "positional_or_keyword",
         VarPositional => "var_positional",
         KeywordOnly => "keyword_only",
         VarKeyword => "var_keyword",
+    }
+    /// Whether the runtime saves its session state.
+    /// `runtime.json` `/$defs/runtime_descriptor/properties/persistence`.
+    RuntimeDescriptorPersistence {
+        Persistent => "persistent",
+        Ephemeral => "ephemeral",
     }
 }
 
@@ -211,6 +213,6 @@ impl SessionTool {
 pub struct ToolParameter {
     /// Bounds: `minLength` 1, `maxLength` 128.
     pub name: String,
-    pub kind: ToolParameterKind,
+    pub kind: ParameterKind,
     pub required: bool,
 }

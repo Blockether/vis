@@ -43,7 +43,7 @@ use vis_contract::{
     extensions::ExtensionLayer,
     foreign,
     open::{Object, fields_of},
-    runtime::{ToolBinding, ToolParameter, ToolParameterKind},
+    runtime::{ParameterKind, ToolBinding, ToolParameter},
     services::Arguments,
     worker::{
         Bind, BindOrigin, Bound, CALL_OWNED_BUS, Call, CallId, CallKind, GATEWAY_STREAM, Hello,
@@ -2414,7 +2414,7 @@ fn context_text(reply: Option<Value>, owner: Option<&str>) -> Option<String> {
 // Schema order can put a required argument after a default, as in py.repl_refresh.
 fn by_name(parameters: &mut [ToolParameter]) {
     for parameter in parameters {
-        parameter.kind = ToolParameterKind::KeywordOnly;
+        parameter.kind = ParameterKind::KeywordOnly;
     }
 }
 

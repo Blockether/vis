@@ -234,7 +234,7 @@ pub(in crate::host) struct Callable {
 pub(in crate::host) struct CallableParameter {
     pub name: String,
     pub required: bool,
-    pub kind: vis_contract::runtime::ToolParameterKind,
+    pub kind: vis_contract::runtime::ParameterKind,
     pub has_default: bool,
     pub default_is_none: bool,
 }

@@ -2,7 +2,7 @@
 
 use super::Error;
 use crate::open::Object;
-use crate::runtime::{FileErrorKind, ToolParameter, ToolParameterKind};
+use crate::runtime::{FileErrorKind, ParameterKind, ToolParameter};
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
@@ -47,16 +47,12 @@ impl Arguments {
         let mut places = positional.into_iter();
         for ToolParameter { name, kind, .. } in parameters {
             let value = match kind {
-                ToolParameterKind::PositionalOnly | ToolParameterKind::PositionalOrKeyword => {
-                    places.next()
-                }
-                ToolParameterKind::VarPositional if places.len() > 0 => {
-                    Some(places.by_ref().collect())
-                }
+                ParameterKind::PositionalOnly | ParameterKind::PositionalOrKeyword => places.next(),
+                ParameterKind::VarPositional if places.len() > 0 => Some(places.by_ref().collect()),
                 // Without a rest, the name can still give the list.
-                ToolParameterKind::VarPositional
-                | ToolParameterKind::KeywordOnly
-                | ToolParameterKind::VarKeyword => None,
+                ParameterKind::VarPositional
+                | ParameterKind::KeywordOnly
+                | ParameterKind::VarKeyword => None,
             };
             if let Some(value) = value
                 && named.insert(name.clone(), value).is_some()
@@ -75,12 +71,10 @@ impl Arguments {
         faults.extend(missing.map(|param| format!("missing required \"{}\"", shown(&param.name))));
         let is_open = parameters
             .iter()
-            .any(|param| param.kind == ToolParameterKind::VarKeyword);
+            .any(|param| param.kind == ParameterKind::VarKeyword);
         for (key, value) in &named {
             match parameters.iter().find(|param| param.name == *key) {
-                Some(param)
-                    if param.kind == ToolParameterKind::VarPositional && !value.is_array() =>
-                {
+                Some(param) if param.kind == ParameterKind::VarPositional && !value.is_array() => {
                     faults.push(format!("\"{}\" takes a list", shown(key)));
                 }
                 None if !is_open => faults.push(format!("unknown \"{}\"", shown(key))),
@@ -207,8 +201,8 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn parameters(rows: &[(&str, ToolParameterKind, bool)]) -> Vec<ToolParameter> {
-        let row = |(name, kind, required): &(&str, ToolParameterKind, bool)| ToolParameter {
+    fn parameters(rows: &[(&str, ParameterKind, bool)]) -> Vec<ToolParameter> {
+        let row = |(name, kind, required): &(&str, ParameterKind, bool)| ToolParameter {
             name: (*name).into(),
             kind: *kind,
             required: *required,
@@ -225,7 +219,7 @@ mod tests {
 
     #[test]
     fn places_and_names_give_the_same_call() {
-        use ToolParameterKind::{KeywordOnly, PositionalOnly, PositionalOrKeyword};
+        use ParameterKind::{KeywordOnly, PositionalOnly, PositionalOrKeyword};
         let takes = parameters(&[
             ("path", PositionalOnly, true),
             ("start", PositionalOrKeyword, false),
@@ -262,7 +256,7 @@ mod tests {
 
     #[test]
     fn a_rest_of_places_is_one_list_and_open_names_pass() {
-        use ToolParameterKind::{PositionalOrKeyword, VarKeyword, VarPositional};
+        use ParameterKind::{PositionalOrKeyword, VarKeyword, VarPositional};
         let takes = parameters(&[
             ("a", PositionalOrKeyword, false),
             ("more", VarPositional, false),

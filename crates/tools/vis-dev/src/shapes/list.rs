@@ -1347,7 +1347,10 @@ pub(super) const SHAPES: &[Shape] = &[
     ),
     shape("runtime", "/$defs/file_error_envelope", "FileErrorEnvelope"),
     runtime_session("/$defs/param", "ToolParameter"),
-    runtime_session("/$defs/param/properties/kind", "ToolParameterKind"),
+    Shape {
+        module: "runtime",
+        ..shape("common", "/$defs/parameter_kind", "ParameterKind")
+    },
     runtime_session("/$defs/configure/properties/tools/items", "SessionTool"),
     gateway(
         "gateway",

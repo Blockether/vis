@@ -316,9 +316,7 @@
       "additionalProperties": false,
       "properties": {
         "name": {"type": "string", "minLength": 1, "maxLength": 128, "x-vis-max-bytes": 128},
-        "kind": {
-          "enum": ["positional_only", "positional_or_keyword", "var_positional", "keyword_only", "var_keyword"]
-        },
+        "kind": {"$ref": "common.json#/$defs/parameter_kind"},
         "required": {"type": "boolean"}
       },
       "required": ["name", "kind", "required"]

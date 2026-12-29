@@ -6,7 +6,7 @@ use crate::host::{
 use serde_json::json;
 use vis_contract::worker::Namespace;
 use vis_contract::{
-    runtime::{ToolBinding, ToolParameterKind},
+    runtime::{ParameterKind, ToolBinding},
     services::discovery::{Apropos, Doc, Facts},
     worker::CallId,
 };
@@ -23,9 +23,9 @@ fn server(alias: &str, count: usize, prose: usize) -> Server {
             .enumerate()
             .map(|(at, name)| {
                 let kind = if at < 2 {
-                    ToolParameterKind::PositionalOrKeyword
+                    ParameterKind::PositionalOrKeyword
                 } else {
-                    ToolParameterKind::KeywordOnly
+                    ParameterKind::KeywordOnly
                 };
                 ToolParameter {
                     kind,

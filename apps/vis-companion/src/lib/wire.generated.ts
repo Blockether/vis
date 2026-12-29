@@ -6038,6 +6038,14 @@ export type CommonNonBlankString = string;
 /** A canonical snake_case identifier. */
 export type CommonSnakeCaseId = string;
 
+/** How a call gives an argument: by its place, by its name or both ways. */
+export type CommonParameterKind =
+  | 'positional_only'
+  | 'positional_or_keyword'
+  | 'var_positional'
+  | 'keyword_only'
+  | 'var_keyword';
+
 export type Config = ConfigConfig;
 
 export type ConfigNonBlankString = string;
@@ -7363,12 +7371,7 @@ export interface SymbolParameter {
   default_is_none: boolean;
   /** Inert source text for a representable declared default; null for required parameters or defaults that cannot be rendered within the inspection budget. */
   default_source: string | null;
-  kind:
-    | 'positional_only'
-    | 'positional_or_keyword'
-    | 'var_positional'
-    | 'keyword_only'
-    | 'var_keyword';
+  kind: CommonParameterKind;
 }
 
 export interface SymbolCallable {

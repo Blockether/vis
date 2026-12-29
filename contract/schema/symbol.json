@@ -135,13 +135,7 @@
           "description": "Inert source text for a representable declared default; null for required parameters or defaults that cannot be rendered within the inspection budget. Omission still uses the original callable's default."
         },
         "kind": {
-          "enum": [
-            "positional_only",
-            "positional_or_keyword",
-            "var_positional",
-            "keyword_only",
-            "var_keyword"
-          ]
+          "$ref": "common.json#/$defs/parameter_kind"
         }
       },
       "required": [

@@ -1,10 +1,7 @@
 //! The words that a runtime gives to the wire. `vis-gen` writes the types from
 //! `contract/schema/runtime.json`.
 
-use crate::{
-    extensions::{CallableParameter, CallableParameterKind},
-    steps::SourceSpan,
-};
+use crate::{extensions::CallableParameter, steps::SourceSpan};
 use serde::{Deserialize, Serialize};
 
 include!("runtime_gen.rs");
@@ -75,7 +72,7 @@ impl ToolParameter {
     pub fn new(name: impl Into<String>, required: bool) -> Self {
         Self {
             name: name.into(),
-            kind: ToolParameterKind::PositionalOrKeyword,
+            kind: ParameterKind::PositionalOrKeyword,
             required,
         }
     }
@@ -85,20 +82,8 @@ impl From<&CallableParameter> for ToolParameter {
     fn from(argument: &CallableParameter) -> Self {
         Self {
             name: argument.name.clone(),
-            kind: argument.kind.into(),
+            kind: argument.kind,
             required: argument.required,
-        }
-    }
-}
-
-impl From<CallableParameterKind> for ToolParameterKind {
-    fn from(kind: CallableParameterKind) -> Self {
-        match kind {
-            CallableParameterKind::PositionalOnly => Self::PositionalOnly,
-            CallableParameterKind::PositionalOrKeyword => Self::PositionalOrKeyword,
-            CallableParameterKind::VarPositional => Self::VarPositional,
-            CallableParameterKind::KeywordOnly => Self::KeywordOnly,
-            CallableParameterKind::VarKeyword => Self::VarKeyword,
         }
     }
 }

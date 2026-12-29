@@ -152,7 +152,7 @@ def _content_line_stream():
         ),
         (
             lambda: typing.get_type_hints(sdk_types.ParameterSpec)["kind"],
-            lambda: _contracts.definition("symbol", "parameter")["properties"]["kind"],
+            lambda: _contracts.definition("common", "parameter_kind"),
         ),
     ],
 )
