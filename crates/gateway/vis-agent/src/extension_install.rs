@@ -16,11 +16,11 @@ use std::{
     path::Path,
 };
 use vis_contract::foreign;
+use vis_contract::package::Target;
 use vis_gateway_server::{
     native_extension::{self, ApprovedRelease, ArchiveReview, ProtocolRange, Review},
     vis_cli::{self, Command, Extension, LocalCommand, Name},
 };
-use vis_tools::worker::host::Target;
 
 const ASSET: &str = "vis-extension-release.json";
 const DECLARATION: &str = "vis-extension.json";
@@ -397,7 +397,7 @@ fn prepare_source(
         ArchiveReview {
             source: source.label,
             release: source.release,
-            target: target.tag().into(),
+            target: target.wire().into(),
             size: receipt.size,
             archive_sha256: receipt.hash,
         },

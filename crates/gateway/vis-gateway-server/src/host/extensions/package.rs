@@ -358,8 +358,7 @@ fn package_list(
         let runtime_rows = installed(&store)?
             .into_iter()
             .map(|(name, version)| (name, version, runtime, &store));
-        let base =
-            vis_tools::worker::host::Target::host().map(|target| native::base(&root, target));
+        let base = vis_contract::package::Target::host().map(|target| native::base(&root, target));
         let native_rows = base
             .as_deref()
             .map_or_else(|| Ok(Vec::new()), native::installed)?;
@@ -403,7 +402,7 @@ fn remove_package(
     name: &str,
 ) -> io::Result<String> {
     let store = directory.join(".runtimes").join(runtime);
-    if let Some(target) = vis_tools::worker::host::Target::host() {
+    if let Some(target) = vis_contract::package::Target::host() {
         let base = native::base(directory, target);
         if let Some((_, native_version)) = native::installed(&base)?
             .into_iter()
@@ -1701,7 +1700,7 @@ pub(in crate::host) fn install_for_proof(
     project: &Path,
 ) {
     let package =
-        Package::read_at(runtime, vis_tools::worker::host::Target::host().unwrap()).unwrap();
+        Package::read_at(runtime, vis_contract::package::Target::host().unwrap()).unwrap();
     let id = package.descriptor().id.clone();
     InstallHost {
         home,
@@ -1728,10 +1727,7 @@ mod replace_tests {
     fn remove_refuses_two_package_kinds_in_one_scope() {
         let (_, directory) = crate::host::runtime::scratch::create("vis-remove-package-").unwrap();
         let directory = Scratch(directory);
-        let base = native::base(
-            &directory.0,
-            vis_tools::worker::host::Target::host().unwrap(),
-        );
+        let base = native::base(&directory.0, vis_contract::package::Target::host().unwrap());
         let native = base.join("sample");
         let runtime = directory.0.join(".runtimes/example/sample");
         fs::create_dir_all(&native).unwrap();

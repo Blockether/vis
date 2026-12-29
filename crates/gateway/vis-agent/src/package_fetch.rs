@@ -12,7 +12,7 @@ use std::{
     io::{self, IsTerminal, Read, Write},
     path::{Path, PathBuf},
 };
-use vis_tools::worker::host::Target;
+use vis_contract::package::Target;
 
 pub(crate) const MAX_ARCHIVE: u64 = 2 * 1024 * 1024 * 1024;
 fn invalid(message: &str) -> io::Error {
@@ -229,18 +229,10 @@ pub(crate) fn select_asset<'a>(
     target: Target,
     hash: Option<&str>,
 ) -> io::Result<&'a Asset> {
-    const TARGETS: &[Target] = &[
-        Target::DarwinArm64,
-        Target::DarwinX64,
-        Target::LinuxArm64,
-        Target::LinuxX64,
-        Target::WindowsArm64,
-        Target::WindowsX64,
-    ];
     let mut seen = BTreeSet::new();
     if packages.is_empty()
         || packages.iter().any(|a| {
-            !TARGETS.iter().any(|t| t.tag() == a.target)
+            Target::from_wire(&a.target).is_none()
                 || !seen.insert(&a.target)
                 || !valid_hash(&a.sha256)
                 || !(1..=MAX_ARCHIVE).contains(&a.size)
@@ -253,7 +245,7 @@ pub(crate) fn select_asset<'a>(
     }
     let asset = packages
         .iter()
-        .find(|a| a.target == target.tag())
+        .find(|a| a.target == target.wire())
         .ok_or_else(|| invalid("The manifest has no archive for this platform."))?;
     if hash.is_some_and(|hash| hash != asset.sha256) {
         return Err(invalid("--sha256 does not match the release manifest."));

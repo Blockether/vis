@@ -11,12 +11,12 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use vis_contract::package::Role;
+use vis_contract::package::{Role, Target};
 use vis_contract::worker::Namespace;
 use vis_tools::worker::HostResult;
 use vis_tools::worker::host::{
     CallbackCancel, HostCalls, HostFailure, HostRequest, LaunchPurpose, LaunchStdio, Launcher,
-    Package, PackageRuntime, Target, WorkerProcess,
+    Package, PackageRuntime, WorkerProcess,
 };
 use vis_tools::worker::runtime::Runtime;
 

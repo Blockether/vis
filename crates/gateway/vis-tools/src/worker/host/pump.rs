@@ -2,12 +2,12 @@
 
 mod evidence;
 pub use evidence::LaunchStderr;
-mod frame;
+#[cfg(test)]
+mod frame_tests;
 mod shared;
 mod spares;
 mod writer;
 
-use frame::{HostCall, WorkerFrame};
 use shared::Sharing;
 pub use shared::{SharedExtension, SharedPackage};
 use writer::Writer;
@@ -40,12 +40,12 @@ use std::{
 };
 use vis_contract::worker::Namespace;
 use vis_contract::{
-    package::{Descriptor, PackageOperation, Role},
+    package::{Descriptor, PackageOperation, Role, non_blank},
     worker::{
         BindOrigin, Bound, CALL_OWNED_BUS, Call, CallId, CallKind, Capabilities, DISCOVER,
-        DISCOVER_BYTES, FRAME_BYTES, Fault, FrameId, GATEWAY_STREAM, MAX_ID,
-        MAX_PENDING_HOST_CALLS, Operation, PROTOCOL_VERSION, Reply, Request, VIEW_EVENTS,
-        discovery_entry,
+        DISCOVER_BYTES, FRAME_BYTES, Fault, FrameId, GATEWAY_STREAM, HostCall, MAX_ID,
+        MAX_PENDING_HOST_CALLS, Operation, PROTOCOL_VERSION, Refusal, RefusalCode, Reply, Request,
+        StreamService, VIEW_EVENTS, WorkerFrame, discovery_entry,
     },
 };
 
@@ -576,13 +576,6 @@ impl CallMode {
     }
 }
 
-/// Why a service of the host refused a call. Its other data is for the caller.
-#[derive(Deserialize)]
-struct Refusal<'a> {
-    #[serde(rename = "type")]
-    kind: &'a str,
-}
-
 impl Live {
     fn request(&self, op: Operation) -> Answer {
         self.request_mode(op, CallMode::Root, None)
@@ -695,9 +688,9 @@ impl Live {
                     && state.supports(DISCOVER) =>
             {
                 if !discovery_entry(&discover.entry)
-                    || !valid_text(&discover.package_dir, 4096)
+                    || !non_blank(&discover.package_dir, 4096)
                     || discover.source_dir.as_deref().is_some_and(|path| {
-                        !valid_text(path, 4096) || !std::path::Path::new(path).is_absolute()
+                        !non_blank(path, 4096) || !std::path::Path::new(path).is_absolute()
                     })
                 {
                     return Err(protocol());
@@ -878,7 +871,7 @@ impl Live {
         if let Sharing::Process(packages) = &self.sharing {
             return self.route_package(packages, frame);
         }
-        let frame = WorkerFrame::read(frame)?;
+        let frame = WorkerFrame::read(frame).ok_or_else(protocol)?;
         self.lane_frame(
             self.state.lock().unwrap_or_else(PoisonError::into_inner),
             frame,
@@ -964,7 +957,10 @@ impl Live {
     fn reply(&self, id: FrameId, answer: Result<HostValue, Fault>) -> Result<(), Fault> {
         let frame = match answer {
             Ok(value) => value.frame(id).or_else(|_| {
-                let error = Fault::new("tool_failed", "The host answer is not JSON.");
+                let error = Fault::new(
+                    RefusalCode::ToolFailed.wire(),
+                    "The host answer is not JSON.",
+                );
                 encode(&Reply::Error { id, error }, Framing::Lines)
             }),
             Err(error) => encode(&Reply::Error { id, error }, Framing::Lines),
@@ -983,12 +979,9 @@ impl Live {
         payload: Value,
         cancel: &CallbackCancel,
     ) -> Result<HostValue, Fault> {
-        let failure = || Fault::new("tool_failed", "The host tool call failed.");
+        let failure = || Fault::new(RefusalCode::ToolFailed.wire(), "The host tool call failed.");
         let nested_tool = service == "tool-call";
-        let gateway_stream = matches!(
-            service.as_str(),
-            "gateway-stream-open" | "gateway-stream-read" | "gateway-stream-close"
-        );
+        let gateway_stream = StreamService::from_wire(&service).is_some();
         let request = HostRequest {
             caller: self.namespace.clone(),
             id,
@@ -1000,18 +993,21 @@ impl Live {
         match result.map_err(|_| failure())? {
             HostResult::Value { value } => Ok(value),
             HostResult::Error { error, error_data } => {
-                let kind = error_data
+                let refused = error_data
                     .as_ref()
                     .and_then(|data| Refusal::deserialize(data).ok())
-                    .map(|refusal| refusal.kind);
-                let code = match kind {
-                    Some("unsupported") if nested_tool => "unsupported",
-                    Some(kind @ ("stream-unavailable" | "stream-limit")) if gateway_stream => kind,
-                    _ if nested_tool || gateway_stream => "service-error",
-                    _ => "tool_failed",
-                };
+                    .map(|refusal| refusal.code);
+                let code =
+                    match refused {
+                        Some(code @ RefusalCode::Unsupported) if nested_tool => code,
+                        Some(
+                            code @ (RefusalCode::StreamUnavailable | RefusalCode::StreamLimit),
+                        ) if gateway_stream => code,
+                        _ if nested_tool || gateway_stream => RefusalCode::ServiceError,
+                        _ => RefusalCode::ToolFailed,
+                    };
                 Err(Fault {
-                    code: code.into(),
+                    code: code.wire().into(),
                     message: error.chars().take(4096).collect(),
                     data: (!(nested_tool || gateway_stream))
                         .then_some(error_data)
@@ -1025,8 +1021,8 @@ impl Live {
 
 impl State {
     fn admit_call(&self, call: &Call, mode: &CallMode) -> Result<usize, Fault> {
-        if !valid_text(&call.call.0, 256)
-            || !valid_text(&call.target, 256)
+        if !non_blank(&call.call.0, 256)
+            || !non_blank(&call.target, 256)
             || !matches!(&self.extension, Extension::Bound(targets) if {
                 targets.contains(&call.target)
                     || (call.kind == CallKind::Callback
@@ -1110,7 +1106,7 @@ impl State {
                 let bound = answer.as_ref().map_err(|_| protocol())?;
                 let binding = Bound::deserialize(bound).map_err(|_| protocol())?;
                 if binding.bound.len() > 4096
-                    || binding.bound.iter().any(|target| !valid_text(target, 256))
+                    || binding.bound.iter().any(|target| !non_blank(target, 256))
                 {
                     return Err(protocol());
                 }
@@ -1156,10 +1152,6 @@ impl State {
         let _ = pending.send.send(answer);
         Ok(())
     }
-}
-
-fn valid_text(value: &str, max: usize) -> bool {
-    !value.trim().is_empty() && value.chars().count() <= max
 }
 
 fn check_worker_protocol(role: Role, version: Option<u8>) -> Result<(), Fault> {

@@ -4,10 +4,10 @@ use std::{
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
 };
-use vis_contract::package::PackageOperation;
+use vis_contract::package::{PackageOperation, Target};
 use vis_testkit::{load_fixture, validate_root_schema};
 use vis_tools::worker::host::{
-    CommandPaths, Package, PackageToolCommand, PythonInterpreter, SystemInterpreter, Target,
+    CommandPaths, Package, PackageToolCommand, PythonInterpreter, SystemInterpreter,
     discover_installed,
 };
 

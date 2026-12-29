@@ -1,7 +1,7 @@
 //! Verify a complete package, not only its executable or descriptor.
 
 use crate::worker::host::{Package, package::NAME};
-use vis_contract::package::MAX_DESCRIPTOR_BYTES;
+use vis_contract::package::{InstallRecord, MAX_DESCRIPTOR_BYTES};
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod cache;
@@ -11,9 +11,7 @@ pub(crate) use cache::Cache;
 mod cache_windows;
 #[cfg(windows)]
 pub(crate) use cache_windows::Cache;
-use serde::Deserialize;
 use std::{
-    collections::BTreeMap,
     fmt,
     fs::{self, File, Metadata, OpenOptions},
     io::{self, Read, Write},
@@ -25,19 +23,7 @@ use vis_codec::etag::{Sha256Hex, sha256_hex};
 
 const MAX_ENTRIES: usize = 65_536;
 
-/// The install record of a runtime. The gateway writes it with more fields.
-#[derive(Deserialize)]
-pub(super) struct ManagedRelease {
-    pub selected: Option<String>,
-    pub releases: Option<BTreeMap<String, ApprovedRelease>>,
-}
-
-#[derive(Deserialize)]
-pub(super) struct ApprovedRelease {
-    tree_sha256: String,
-}
-
-pub(super) fn managed_release(store: &Path, id: &str) -> io::Result<Option<ManagedRelease>> {
+pub(super) fn managed_release(store: &Path, id: &str) -> io::Result<Option<InstallRecord>> {
     let path = store.join(format!(".managed-{id}.json"));
     let file = match input(&path) {
         Ok(file) => file,

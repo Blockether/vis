@@ -1,7 +1,8 @@
 //! One-shot package commands at the checked-in contract revision.
 
-use crate::{open::Object, worker::Problem};
+use crate::{foreign, open::Object, worker::Problem};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -59,6 +60,33 @@ pub struct PreparedArtifact {
     pub entries: u32,
     pub largest_file_bytes: u64,
     pub dropped_files: Vec<String>,
+}
+
+/// How the operation of a package tool ended. Each reply says it, next to its own keys.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct Outcome {
+    #[serde(deserialize_with = "foreign::flag")]
+    pub ok: Option<bool>,
+    #[serde(deserialize_with = "foreign::object")]
+    pub error: Refusal,
+}
+
+/// Why the tool refused the operation.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct Refusal {
+    /// `None` for a text without letters too.
+    #[serde(deserialize_with = "foreign::filled")]
+    pub message: Option<String>,
+}
+
+impl Outcome {
+    /// A key of another type counts as absent.
+    #[must_use]
+    pub fn read(reply: &Value) -> Self {
+        foreign::view(reply)
+    }
 }
 
 /// The `ok` of a reply that gives an answer.

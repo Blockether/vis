@@ -55,7 +55,7 @@ fn install(home: &Path) -> PathBuf {
     let sha256 = vis_codec::etag::sha256_hex(&bytes);
     let manifest = stage.0.join("vis-extension-release.json");
     fs::write(&manifest, json!({"id":"greet", "version":"1.0.0", "protocol":{"min":1,"max":1},
-        "packages":[{"target":target.tag(), "url":"greet.tar.gz", "format":"tar.gz", "sha256":sha256, "size":bytes.len()}]}).to_string()).unwrap();
+        "packages":[{"target":target.wire(), "url":"greet.tar.gz", "format":"tar.gz", "sha256":sha256, "size":bytes.len()}]}).to_string()).unwrap();
     let output = Command::new(path("VIS_TEST_NATIVE_AGENT"))
         .env("HOME", home)
         .env("VIS_HOME", home)
@@ -179,7 +179,7 @@ fn review_tree(source: &Path, version: &str, target: Target) -> native::Review {
         native::ArchiveReview {
             source: "fixture".into(),
             release: None,
-            target: target.tag().into(),
+            target: target.wire().into(),
             size: 23,
             archive_sha256: "1".repeat(64),
         },

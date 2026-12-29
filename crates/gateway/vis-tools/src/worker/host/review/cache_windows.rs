@@ -259,7 +259,8 @@ mod watch {
 
 #[cfg(test)]
 mod tests {
-    use crate::worker::host::{PackageDigestInput, Target, package::NAME, review::portable_sha256};
+    use crate::worker::host::{PackageDigestInput, package::NAME, review::portable_sha256};
+    use vis_contract::package::Target;
     use std::{
         fs::{self, FileTimes, OpenOptions},
         io,

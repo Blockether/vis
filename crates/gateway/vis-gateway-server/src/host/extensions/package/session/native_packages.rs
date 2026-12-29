@@ -1,7 +1,7 @@
 //! Select approved native packages without loading a language implementation.
 use super::*;
 use crate::host::extensions::package::native;
-use vis_tools::worker::host::Target;
+use vis_contract::package::Target;
 
 pub(super) fn select(source: &PackageScope<'_>, review: &mut Review) {
     let Review {

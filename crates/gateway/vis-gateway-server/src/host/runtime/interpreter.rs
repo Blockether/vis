@@ -207,7 +207,7 @@ fn trusted_search<'a>(
         return Ok(true);
     }
     let mut reserved = id == SYSTEM;
-    if vis_tools::worker::host::Target::host().is_some() {
+    if vis_contract::package::Target::host().is_some() {
         for root in roots {
             match fs::symlink_metadata(root.join("runtimes")) {
                 Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
@@ -875,7 +875,7 @@ mod tests {
     #[cfg(unix)]
     async fn new_session_prefers_system_and_respects_override() {
         use crate::host::runtime::ScratchDir;
-        use vis_tools::worker::host::Target;
+        use vis_contract::package::Target;
 
         let (_, directory) = crate::host::runtime::scratch::create("vis-select-").unwrap();
         let scratch = ScratchDir(directory);
@@ -1102,7 +1102,7 @@ mod tests {
         }"#,
         )
         .unwrap();
-        Package::read_at(root, vis_tools::worker::host::Target::LinuxArm64).unwrap()
+        Package::read_at(root, vis_contract::package::Target::LinuxArm64).unwrap()
     }
 
     #[test]

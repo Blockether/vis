@@ -225,8 +225,8 @@ pub(super) fn local(name: &str, make: Make, door: Door) -> vis_tools::worker::ho
 /// Add the built-in packages to the global scope. A `.disabled` marker in
 /// the native store turns one off, as for an installed package.
 pub(super) fn select(source: &PackageScope<'_>, review: &mut Review) {
-    let base = vis_tools::worker::host::Target::host()
-        .map(|target| native::base(source.directory, target));
+    let base =
+        vis_contract::package::Target::host().map(|target| native::base(source.directory, target));
     for (name, declaration, make) in PACKAGES {
         let position = review
             .snapshots

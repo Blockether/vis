@@ -14,11 +14,11 @@ pub(super) fn available(descriptor: &Descriptor) -> bool {
     cfg!(any(target_os = "macos", target_os = "linux", windows))
         && descriptor.descriptor_version == 3
         && descriptor.protocol_for(Role::Session) == Some(PROTOCOL)
-        && vis_tools::worker::host::Target::host().is_some_and(|target| {
+        && vis_contract::package::Target::host().is_some_and(|target| {
             !descriptor
                 .platforms
                 .as_ref()
-                .and_then(|platforms| platforms.get(target.tag()))
+                .and_then(|platforms| platforms.get(target.wire()))
                 .and_then(|platform| platform.unavailable.as_ref())
                 .is_some_and(|ops| ops.contains(&vis_contract::package::PackageOperation::Session))
         })

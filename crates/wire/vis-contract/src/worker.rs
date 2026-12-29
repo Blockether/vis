@@ -9,6 +9,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{collections::BTreeMap, num::NonZeroU64};
 
+mod frame;
+mod service;
+pub use frame::{HostCall, HostOp, Route, WorkerFrame};
+pub use service::{Refusal, RefusalCode, StreamService};
+
 pub const PROTOCOL_VERSION: u8 = 1;
 /// The worker takes the arguments of a call as its own.
 pub const CALL_OWNED_INPUT: &str = "call_owned_input";

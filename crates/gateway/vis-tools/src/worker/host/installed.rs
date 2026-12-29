@@ -1,6 +1,6 @@
-use crate::worker::host::{Package, Target};
+use crate::worker::host::Package;
 use std::{fs, io, path::Path};
-use vis_contract::package::Descriptor;
+use vis_contract::package::{Descriptor, Target};
 
 /// Read the installed runtime store. Do not start a package or search elsewhere.
 pub fn discover_installed(vis_home: &Path) -> io::Result<Vec<Package>> {

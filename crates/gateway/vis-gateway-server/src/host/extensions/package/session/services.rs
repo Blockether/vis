@@ -33,7 +33,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
-use vis_contract::worker::CallId;
+use vis_contract::worker::{CallId, StreamService};
 use vis_gateway_core::{ApiError, extensions::AuthPrint, turns::State};
 use vis_tools::worker::HostResult;
 use vis_tools::worker::host::{CallbackCancel, HostCalls, HostFailure, HostRequest};
@@ -206,8 +206,8 @@ impl Service {
             _ => {
                 if let Some(door) = speech::Door::named(name) {
                     Self::Bus(bus::Door::Speech(door))
-                } else if let Some(door) = gateway_stream::Door::named(name) {
-                    Self::Bus(bus::Door::GatewayStream(door))
+                } else if let Some(service) = StreamService::from_wire(name) {
+                    Self::Bus(bus::Door::GatewayStream(service))
                 } else {
                     Self::Attachment(attachments::Door::named(name)?)
                 }

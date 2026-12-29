@@ -3,9 +3,9 @@ use super::center;
 use super::*;
 pub use manifest::ProtocolRange;
 use session::grants::Grant;
+use vis_contract::package::Target;
 use vis_contract::worker::PROTOCOL_VERSION;
 use vis_gateway_core::ports::Random;
-use vis_tools::worker::host::Target;
 
 pub(super) const KIND: &str = "native";
 const DECLARATION: &str = "vis-extension.json";
@@ -231,7 +231,7 @@ pub fn inspect_directory(source: &Path, root: &Path, target: Target) -> io::Resu
         ArchiveReview {
             source: text(&source)?.into(),
             release: None,
-            target: target.tag().into(),
+            target: target.wire().into(),
             size: 0,
             archive_sha256: tree_digest(root)?,
         },
@@ -240,7 +240,7 @@ pub fn inspect_directory(source: &Path, root: &Path, target: Target) -> io::Resu
 }
 
 pub(super) fn base(directory: &Path, target: Target) -> PathBuf {
-    directory.join(".native").join(target.tag())
+    directory.join(".native").join(target.wire())
 }
 
 pub(super) fn installed(base: &Path) -> io::Result<Vec<(String, String)>> {
@@ -272,7 +272,7 @@ pub(super) fn installed(base: &Path) -> io::Result<Vec<(String, String)>> {
 fn identity(snapshot: &Path, target: Target) -> io::Result<Identity> {
     Ok(Identity {
         path: text(snapshot)?.to_owned(),
-        target: target.tag().to_owned(),
+        target: target.wire().to_owned(),
         kind: KIND.to_owned(),
     })
 }
@@ -335,7 +335,7 @@ pub(super) fn publish_in(home: &Path, directory: &Path, reviewed: &Review) -> io
     }
     prepare_directory(directory)?;
     let target = Target::host()
-        .filter(|target| target.tag() == reviewed.archive.target)
+        .filter(|target| target.wire() == reviewed.archive.target)
         .ok_or_else(|| bad("The native archive is not for this platform."))?;
     create_dir(&directory.join(".native"))?;
     let base = create_dir(&base(directory, target))?;
@@ -359,7 +359,7 @@ pub(super) fn publish_in(home: &Path, directory: &Path, reviewed: &Review) -> io
         "Installed {}@{} (native, {}). Reload extensions to use it.",
         reviewed.name,
         reviewed.version,
-        target.tag()
+        target.wire()
     ))
 }
 
@@ -449,7 +449,7 @@ pub(super) fn read(
     let path = approval::receipt_path(&catalog(home), &identity);
     let receipt: NativeApproval = approval::read_row(&path)?;
     if receipt.identity != identity
-        || receipt.archive.target != target.tag()
+        || receipt.archive.target != target.wire()
         || !archive::hex(&receipt.archive.archive_sha256)
         || receipt.tree_sha256 != tree_digest(frozen)?
     {

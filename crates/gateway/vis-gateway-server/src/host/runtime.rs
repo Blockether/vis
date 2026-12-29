@@ -66,7 +66,7 @@ use vis_contract::{
     extensions::{ExtensionLayer, ReloadedScope},
     foreign,
     open::{self, Object},
-    package::{self, Descriptor, Role},
+    package::{self, Descriptor, Role, Target},
     runtime::{RuntimeDescriptor, RuntimeDescriptorPersistence, ToolBinding},
     services::shell::EnvSource,
     sessions::Reach,
@@ -92,7 +92,7 @@ use vis_gateway_core::{
 use vis_tools::jail::files::{Authority, Identity};
 #[cfg(unix)]
 use vis_tools::jail::{Jail, Launcher};
-use vis_tools::worker::host::{ChangedPackage, Package, Target, forget_review};
+use vis_tools::worker::host::{ChangedPackage, Package, forget_review};
 /// Windows loads one copy-in jail per spawn from these resources.
 #[cfg(windows)]
 type Jail = PathBuf;

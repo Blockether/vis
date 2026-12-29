@@ -1,11 +1,8 @@
 //! Package handles share a transport, not host services or call state.
 
-use super::{
-    frame::{Op, Route},
-    *,
-};
+use super::*;
 use std::sync::Weak;
-use vis_contract::worker::{Hello, PACKAGES};
+use vis_contract::worker::{Hello, HostOp, PACKAGES, Route};
 
 #[derive(Default)]
 pub(super) struct Lanes {
@@ -96,7 +93,7 @@ impl SharedExtension {
         if !self.is_active() {
             return Err(stopped());
         }
-        if !valid_text(&name, 128)
+        if !non_blank(&name, 128)
             || packages.active.contains_key(&name)
             || packages.stopped.contains(&name)
         {
@@ -301,10 +298,10 @@ impl Live {
         packages: &Packages,
         frame: Value,
     ) -> Result<(), Fault> {
-        let Route { id, op, package } = Route::read(&frame)?;
-        if let Some(Op::HostCall) = op {
+        let Route { id, op, package } = Route::read(&frame).ok_or_else(protocol)?;
+        if let Some(HostOp::HostCall) = op {
             let package = package
-                .filter(|name| valid_text(name, 128))
+                .filter(|name| non_blank(name, 128))
                 .ok_or_else(protocol)?;
             self.state
                 .lock()
@@ -315,7 +312,7 @@ impl Live {
             let stopped = lane.is_none() && lanes.stopped.contains(&package);
             drop(lanes);
             if stopped {
-                WorkerFrame::read(frame)?;
+                WorkerFrame::read(frame).ok_or_else(protocol)?;
                 return self.reply(
                     id,
                     Err(Fault::new(
@@ -332,7 +329,7 @@ impl Live {
                     )
                 },
                 |lane| {
-                    let frame = WorkerFrame::read(frame)?;
+                    let frame = WorkerFrame::read(frame).ok_or_else(protocol)?;
                     lane.lane_frame(
                         lane.state.lock().unwrap_or_else(PoisonError::into_inner),
                         frame,
@@ -340,7 +337,7 @@ impl Live {
                 },
             );
         }
-        let frame = WorkerFrame::read(frame)?;
+        let frame = WorkerFrame::read(frame).ok_or_else(protocol)?;
         let lanes = packages.lock().unwrap_or_else(PoisonError::into_inner);
         let lane = lanes
             .active

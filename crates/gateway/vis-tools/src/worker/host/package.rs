@@ -1,9 +1,6 @@
 //! Find installed runtime packages. Manifests request resources, not authority.
 
-use crate::worker::host::{
-    PackageEnvironment, PackageSha256, Target,
-    review::{ManagedRelease, portable_sha256},
-};
+use crate::worker::host::{PackageEnvironment, PackageSha256, review::portable_sha256};
 use std::{
     ffi::OsString,
     fs::{self, File, OpenOptions},
@@ -13,8 +10,8 @@ use std::{
     sync::Arc,
 };
 use vis_contract::package::{
-    Commands, Descriptor, DescriptorError, MAX_DESCRIPTOR_BYTES, PackageOperation,
-    parse_descriptor, segment, valid_id,
+    Commands, Descriptor, DescriptorError, InstallRecord, MAX_DESCRIPTOR_BYTES, PackageOperation,
+    Target, parse_descriptor, segment, valid_id,
 };
 
 pub(crate) const NAME: &str = "vis-runtime.json";
@@ -196,7 +193,7 @@ impl Package {
         id: &str,
         target: Target,
         accepts: &impl Fn(&Descriptor) -> bool,
-        state: &ManagedRelease,
+        state: &InstallRecord,
     ) -> io::Result<Option<Self>> {
         let Some(version) = &state.selected else {
             return Ok(None);
@@ -272,7 +269,7 @@ impl Package {
         let platform = descriptor
             .platforms
             .as_ref()
-            .and_then(|p| p.get(target.tag()));
+            .and_then(|p| p.get(target.wire()));
         if let Some(patch) = platform.and_then(|p| p.commands.as_ref()) {
             commands.package = patch.package.clone().or(commands.package);
             commands.session = patch.session.clone().or(commands.session);
@@ -403,7 +400,7 @@ impl Package {
                     "Runtime {} does not support {} on {}.",
                     self.descriptor.id,
                     operation.name(),
-                    self.target.tag(),
+                    self.target.wire(),
                 ),
             ));
         };

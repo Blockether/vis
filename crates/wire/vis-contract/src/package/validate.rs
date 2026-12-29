@@ -262,8 +262,10 @@ fn is_project_guide(guide: &super::ProjectGuide) -> bool {
         && guide.example.contains("{name}")
 }
 
-fn non_blank(text: &str, max: usize) -> bool {
-    !text.trim().is_empty() && text.chars().count() <= max
+/// A text of at most `max` letters that is more than spaces.
+#[must_use]
+pub fn non_blank(text: &str, max: usize) -> bool {
+    !text.trim().is_empty() && (text.len() <= max || text.chars().count() <= max)
 }
 
 /// An environment variable name a package can request: upper case ASCII, digits and `_`, at most 64

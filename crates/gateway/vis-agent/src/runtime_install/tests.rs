@@ -50,7 +50,7 @@ fn release(stage: &Stage, version: &str, body: &[u8]) -> PathBuf {
     doc["id"] = json!("toy");
     doc["version"] = json!(version);
     doc["packages"][0] = json!({
-        "target": target().unwrap().tag(), "url":"./toy.zip", "format":"zip",
+        "target": target().unwrap().wire(), "url":"./toy.zip", "format":"zip",
         "sha256": crate::package_fetch::hex(ring::digest::digest(&SHA256, &zip).as_ref()), "size": zip.len(),
     });
     let manifest = stage.0.join(ASSET);
@@ -148,7 +148,7 @@ fn target_and_protocol_preflight_precede_archive_io() {
     let home = Stage::new(&std::env::temp_dir()).unwrap();
     let path = home.0.join(ASSET);
     let mut doc = fixture();
-    doc["packages"][0]["target"] = json!(if target().unwrap().tag() == "darwin-arm64" {
+    doc["packages"][0]["target"] = json!(if target().unwrap().wire() == "darwin-arm64" {
         "linux-x64"
     } else {
         "darwin-arm64"

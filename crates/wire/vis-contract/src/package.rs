@@ -10,8 +10,24 @@ use std::{
     str::FromStr,
 };
 
+mod target;
 mod validate;
-pub use validate::{environment_name, valid_id};
+pub use target::Target;
+pub use validate::{environment_name, non_blank, valid_id};
+
+/// What a reader needs of the install record of a runtime, `.managed-ID.json`. The gateway
+/// writes it with more fields.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct InstallRecord {
+    pub selected: Option<String>,
+    pub releases: Option<BTreeMap<String, ApprovedRelease>>,
+}
+
+/// A release that a person approved, by the digest of its files.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct ApprovedRelease {
+    pub tree_sha256: String,
+}
 
 /// A SHA-256 digest. Its text has 64 lowercase hexadecimal digits.
 #[derive(Clone, Copy, PartialEq, Eq)]

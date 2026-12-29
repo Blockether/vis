@@ -11,7 +11,11 @@ use std::{
 };
 use tokio::time::{Instant, sleep_until, timeout};
 use vis_codec::lock::Lock;
-use vis_contract::{base64::base64_encode, open::fields_of, worker::CallId};
+use vis_contract::{
+    base64::base64_encode,
+    open::fields_of,
+    worker::{CallId, MAX_ID, Refusal, RefusalCode, StreamService},
+};
 use vis_gateway_core::{
     events::{ByteStream, ExtensionSession},
     ports::BoxFuture,
@@ -20,38 +24,21 @@ use vis_tools::worker::HostResult;
 
 const MAX_STREAMS: usize = 4;
 const MAX_CHUNK: usize = 8192;
-const MAX_ID: u64 = (1 << 53) - 1;
 const READ: Duration = Duration::from_millis(250);
 const OPEN: Duration = Duration::from_secs(10);
 const IDLE: Duration = Duration::from_secs(60);
 
-#[derive(Clone, Copy)]
-pub(super) enum Door {
-    Open,
-    Read,
-    Close,
-}
-
-impl Door {
-    pub(super) fn named(name: &str) -> Option<Self> {
-        Some(match name {
-            "gateway-stream-open" => Self::Open,
-            "gateway-stream-read" => Self::Read,
-            "gateway-stream-close" => Self::Close,
-            _ => return None,
-        })
-    }
-
-    fn invalid(self) -> HostResult {
-        fault(
-            "service-error",
-            match self {
-                Self::Open => "Invalid payload for Vis extension service gateway-stream-open.",
-                Self::Read => "Invalid payload for Vis extension service gateway-stream-read.",
-                Self::Close => "Invalid payload for Vis extension service gateway-stream-close.",
-            },
-        )
-    }
+fn invalid(service: StreamService) -> HostResult {
+    fault(
+        RefusalCode::ServiceError,
+        match service {
+            StreamService::Open => "Invalid payload for Vis extension service gateway-stream-open.",
+            StreamService::Read => "Invalid payload for Vis extension service gateway-stream-read.",
+            StreamService::Close => {
+                "Invalid payload for Vis extension service gateway-stream-close."
+            }
+        },
+    )
 }
 
 /// The payload of `gateway-stream-open_service` in `extension-host.json`.
@@ -106,23 +93,16 @@ struct Fault {
     message: &'static str,
 }
 
-/// The error data of a refused stream call. The worker reads its code.
-#[derive(Serialize)]
-struct Refusal<'a> {
-    #[serde(rename = "type")]
-    kind: &'a str,
-}
-
-fn fault(code: &str, message: &str) -> HostResult {
+fn fault(code: RefusalCode, message: &str) -> HostResult {
     HostResult::Error {
         error: message.into(),
-        error_data: Some(fields_of(Refusal { kind: code })),
+        error_data: Some(fields_of(Refusal { code })),
     }
 }
 
 fn unavailable() -> HostResult {
     fault(
-        "stream-unavailable",
+        RefusalCode::StreamUnavailable,
         "The stream is not available in this call.",
     )
 }
@@ -254,11 +234,11 @@ impl Streams {
         &self,
         scope: ExtensionSession<'_>,
         call: CallId,
-        door: Door,
+        service: StreamService,
         payload: Value,
         current: &(dyn Fn() -> bool + Send + Sync),
     ) -> HostResult {
-        self.command(call, door, payload, current, |cursor| async move {
+        self.command(call, service, payload, current, |cursor| async move {
             match scope.stream(cursor).await {
                 Ok(stream) => (200, "text/event-stream", Source::Events(stream)),
                 Err(error) => (
@@ -274,15 +254,15 @@ impl Streams {
     async fn command<F: Future<Output = (u16, &'static str, Source)>>(
         &self,
         call: CallId,
-        door: Door,
+        service: StreamService,
         payload: Value,
         current: &(dyn Fn() -> bool + Send + Sync),
         source: impl FnOnce(i64) -> F,
     ) -> HostResult {
-        if matches!(door, Door::Open) {
+        if matches!(service, StreamService::Open) {
             let opening = shaped(payload).filter(|row: &Opening| row.cursor <= MAX_ID);
             let Some(opening) = opening else {
-                return door.invalid();
+                return invalid(service);
             };
             return self
                 .open(call, current, source(opening.cursor as i64))
@@ -290,9 +270,9 @@ impl Streams {
         }
         let row = shaped(payload).filter(|row: &StreamRef| (1..=MAX_ID).contains(&row.stream));
         let Some(StreamRef { stream: id }) = row else {
-            return door.invalid();
+            return invalid(service);
         };
-        if matches!(door, Door::Read) {
+        if matches!(service, StreamService::Read) {
             return self.read(call, id).await;
         }
         let mut table = self.0.lock();
@@ -316,7 +296,7 @@ impl Streams {
             }
             if table.rows.len() >= MAX_STREAMS || table.next == MAX_ID {
                 return fault(
-                    "stream-limit",
+                    RefusalCode::StreamLimit,
                     "Open no more than four streams on this connection.",
                 );
             }
@@ -342,7 +322,10 @@ impl Streams {
             keep: false,
         };
         let Ok((status, mime, source)) = timeout(OPEN, source).await else {
-            return fault("service-error", "The source stream did not open in time.");
+            return fault(
+                RefusalCode::ServiceError,
+                "The source stream did not open in time.",
+            );
         };
         {
             let weak = Arc::downgrade(&self.0);
@@ -465,7 +448,7 @@ mod tests {
         let result = streams
             .command(
                 call,
-                Door::named(&service).unwrap(),
+                StreamService::from_wire(&service).unwrap(),
                 payload,
                 &|| true,
                 |cursor| async move {

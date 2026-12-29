@@ -192,7 +192,7 @@ fn list_id(
             id: id.to_owned(),
             version: version.to_owned(),
             display_name: d.display_name.clone(),
-            target: target.tag(),
+            target: target.wire(),
             protocol: d
                 .protocol_for(Role::Session)
                 .or_else(|| d.protocol_for(Role::Extension)),

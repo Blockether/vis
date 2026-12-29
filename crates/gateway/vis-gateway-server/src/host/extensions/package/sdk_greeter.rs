@@ -3,7 +3,7 @@
 use super::*;
 use crate::store::NativeStore;
 use std::sync::Arc;
-use vis_tools::worker::host::Target;
+use vis_contract::package::Target;
 
 fn copy(source: &Path, destination: &Path) {
     assert!(

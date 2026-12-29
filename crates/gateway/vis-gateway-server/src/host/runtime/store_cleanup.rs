@@ -322,7 +322,7 @@ mod tests {
             source: "https://example.test/manifest".to_owned(),
             source_redacted: false,
             release: None,
-            target: Target::host().unwrap().tag().to_owned(),
+            target: Target::host().unwrap().wire().to_owned(),
             size: 1,
             archive_sha256: "0".repeat(64),
             tree_sha256,

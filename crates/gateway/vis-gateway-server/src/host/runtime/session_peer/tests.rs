@@ -148,7 +148,7 @@ fn fake_peer_negotiates_exact_role_version_and_codec() {
 
 #[test]
 fn session_peer_respects_runtime_platform_exclusions() {
-    let Some(target) = vis_tools::worker::host::Target::host() else {
+    let Some(target) = vis_contract::package::Target::host() else {
         return;
     };
     let mut value = peer_descriptor();
@@ -156,7 +156,7 @@ fn session_peer_respects_runtime_platform_exclusions() {
         vis_contract::package::parse_descriptor(&serde_json::to_vec(value).unwrap()).unwrap()
     };
     assert!(available(&parse(&value)));
-    value["platforms"] = json!({(target.tag()): {"unavailable":["session"]}});
+    value["platforms"] = json!({(target.wire()): {"unavailable":["session"]}});
     assert!(!available(&parse(&value)));
 }
 

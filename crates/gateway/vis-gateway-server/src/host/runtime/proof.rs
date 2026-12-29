@@ -1214,8 +1214,8 @@ ext.expose(greet, name="greet")
 
 pub(crate) fn disable_compiler_workers(home: &Path, extra: &[&str]) {
     // Keep these packages out of the prompts and tool lists of the proofs.
-    if let Some(target) = vis_tools::worker::host::Target::host() {
-        let base = home.join("extensions/.native").join(target.tag());
+    if let Some(target) = vis_contract::package::Target::host() {
+        let base = home.join("extensions/.native").join(target.wire());
         for name in ["vis-lang-clojure", "vis-lang-rust"]
             .into_iter()
             .chain(extra.iter().copied())

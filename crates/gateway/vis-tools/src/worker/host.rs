@@ -29,7 +29,6 @@ mod review;
     reason = "Schema fields and checked buffer or UTF-8 boundaries govern wire indexing"
 )]
 pub mod session_peer;
-mod target;
 
 pub use environment::{PackageEnvironment, blocked_env, requestable_worker_env};
 pub use installed::{discover_installed, discover_installed_where};
@@ -44,7 +43,6 @@ pub use process::{ControlPipes, LaunchPurpose, LaunchStdio, Launcher, StopScope,
 #[cfg(any(unix, windows))]
 pub use pump::{LaunchStderr, LocalStart, PackageRuntime, SharedExtension, SharedPackage};
 pub use review::{ChangedPackage, PackageDigestInput, PackageSha256, forget_review};
-pub use target::Target;
 
 #[cfg(any(unix, windows))]
 use std::{fmt, io};

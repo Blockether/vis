@@ -320,7 +320,8 @@ fn ext4(file: &File) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::worker::host::{PackageDigestInput, Target, review::portable_sha256};
+    use crate::worker::host::{PackageDigestInput, review::portable_sha256};
+    use vis_contract::package::Target;
     use std::{
         fs::FileTimes,
         os::unix::fs::symlink,

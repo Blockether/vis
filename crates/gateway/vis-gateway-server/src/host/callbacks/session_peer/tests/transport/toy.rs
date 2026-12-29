@@ -3,8 +3,8 @@
 use crate::host::runtime::{interpreter, scratch};
 use serde_json::json;
 use std::{fs, path::PathBuf, process::Command};
-use vis_contract::package::PackageOperation;
-use vis_tools::worker::host::{CommandPaths, Package, Target};
+use vis_contract::package::{PackageOperation, Target};
+use vis_tools::worker::host::{CommandPaths, Package};
 
 pub(super) struct Toy(PathBuf);
 

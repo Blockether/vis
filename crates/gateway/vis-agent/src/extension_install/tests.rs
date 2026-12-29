@@ -35,7 +35,7 @@ fn archive(entry: &str) -> Vec<u8> {
 fn manifest(target: Target, zip: &[u8]) -> Value {
     let digest = ring::digest::digest(&ring::digest::SHA256, zip);
     json!({"id":"greet", "version":"1.0.0", "protocol":{"min":1,"max":1}, "packages":[{
-        "target":target.tag(), "url":"greet.zip", "format":"zip", "sha256":package_fetch::hex(digest.as_ref()), "size":zip.len()
+        "target":target.wire(), "url":"greet.zip", "format":"zip", "sha256":package_fetch::hex(digest.as_ref()), "size":zip.len()
     }]})
 }
 

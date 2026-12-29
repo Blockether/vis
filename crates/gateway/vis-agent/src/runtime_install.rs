@@ -16,12 +16,12 @@ use std::{
     io::{self, IsTerminal, Write},
     path::Path,
 };
-use vis_contract::package::{Descriptor, valid_id};
+use vis_contract::package::{Descriptor, Target, valid_id};
 use vis_gateway_server::{
     runtime_store::{self, Receipt},
     vis_cli::{self, Command, LocalCommand, Runtime},
 };
-use vis_tools::worker::host::{Package, Target};
+use vis_tools::worker::host::Package;
 
 const ASSET: &str = "vis-runtime-release.json";
 const INSTALL: &str = "vis-agent runtime install LINK [--sha256 DIGEST] [--trust] [--allow-http]";
@@ -245,7 +245,7 @@ fn prepare(
         source: label,
         source_redacted: redacted,
         release,
-        target: target.tag().to_owned(),
+        target: target.wire().to_owned(),
         size: download.size,
         archive_sha256: download.hash,
         tree_sha256: runtime_store::tree_sha256(&package)?,
