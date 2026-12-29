@@ -2,7 +2,7 @@
 
 use super::Installed;
 use vis_gateway_core::{
-    ApiError, Request,
+    ApiError, Header, Request,
     services::{ApiFuture, ExtensionShell, ShellCall, ShellHost, ShellReply, WorkAnswer, WorkCall},
 };
 
@@ -499,7 +499,7 @@ mod native {
         call: ShellCall,
     ) -> Result<ShellReply, ApiError> {
         let lease = || denied("A live named SDK client lease is required");
-        let principal = request.headers.get("x-vis-client-id").ok_or_else(lease)?;
+        let principal = request.headers.get(Header::ClientId).ok_or_else(lease)?;
         let key = (principal.to_owned(), session.clone());
         let ShellCall::Start(body) = call else {
             let saved = host.shells.get(&key);

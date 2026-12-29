@@ -34,7 +34,7 @@ use vis_llm::native::{ConfigChange, HostHooks, NativeOptions, ProviderConfig, na
 use vis_llm_providers::{
     canonical::{CanonicalRequest, FinalResponse, Message, Role, ToolDefinition},
     error::Category,
-    ports::BoxFuture,
+    ports::{BoxFuture, Header},
     presets::PRESETS,
     router::ProbeKey,
 };
@@ -809,13 +809,13 @@ async fn native_routes_validate_with_the_same_fleet_and_credential_state() {
 mod fake {
     use serde_json::Value;
     use std::{
-        collections::BTreeMap,
         pin::Pin,
         task::{Context, Poll},
     };
     use vis_codec::lock::Lock;
     use vis_llm_providers::ports::{
-        Abort, BoxFuture, ByteStream, HttpPort, HttpRequest, HttpResponse, PortError,
+        Abort, BoxFuture, ByteStream, Header, Headers, HttpPort, HttpRequest, HttpResponse,
+        PortError,
     };
 
     struct Bytes(Option<Vec<u8>>);
@@ -850,7 +850,7 @@ mod fake {
             Box::pin(async move {
                 Ok(HttpResponse {
                     status,
-                    headers: BTreeMap::from([("content-type".into(), "application/json".into())]),
+                    headers: Headers::from([(Header::ContentType, "application/json".into())]),
                     chunks: Box::pin(Bytes(Some(reply.to_string().into_bytes()))),
                     abort: Box::new(Close),
                 })
@@ -1011,7 +1011,10 @@ async fn alibaba_config_access_key_reads_the_plan_quota_and_the_prompt_asks_only
                 .starts_with("https://modelstudio.ap-southeast-1.aliyuncs.com/")
         );
         assert!(
-            seen[token].headers["authorization"]
+            seen[token]
+                .headers
+                .get(Header::Authorization)
+                .unwrap()
                 .starts_with("ACS3-HMAC-SHA256 Credential=LTAI-test,")
         );
         assert!(
@@ -1020,7 +1023,7 @@ async fn alibaba_config_access_key_reads_the_plan_quota_and_the_prompt_asks_only
                 .starts_with("https://bailian-singapore-cs.alibabacloud.com/")
         );
         assert_eq!(
-            seen[console].headers["authorization"],
+            seen[console].headers.get(Header::Authorization).unwrap(),
             "Bearer opaque-token"
         );
     }
@@ -1179,15 +1182,25 @@ async fn alibaba_cloud_sign_in_reads_the_plan_quota_without_an_access_key() {
             .iter()
             .find(|r| r.url.ends_with("/v1/exchange"))
             .unwrap();
-        assert_eq!(exchange.headers["authorization"], "Bearer at-1");
+        assert_eq!(
+            exchange.headers.get(Header::Authorization).unwrap(),
+            "Bearer at-1"
+        );
         let token = seen
             .iter()
             .find(|r| r.url.contains("/generateAccessToken"))
             .unwrap();
         assert!(
-            token.headers["authorization"].starts_with("ACS3-HMAC-SHA256 Credential=STS.test-id,")
+            token
+                .headers
+                .get(Header::Authorization)
+                .unwrap()
+                .starts_with("ACS3-HMAC-SHA256 Credential=STS.test-id,")
         );
-        assert_eq!(token.headers["x-acs-security-token"], "sts-token-0001");
+        assert_eq!(
+            token.headers.get(Header::AcsToken).unwrap(),
+            "sts-token-0001"
+        );
     }
 
     let out = call(ProviderOp::Logout(console)).await.unwrap();

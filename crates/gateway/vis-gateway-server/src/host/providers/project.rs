@@ -9,6 +9,7 @@ use vis_contract::{
     provider::ReportStatus,
 };
 use vis_gateway_core::{
+    Header,
     extensions::{ProviderBindings, ProviderCallback, ProviderDeclaration},
     services::Probe,
 };
@@ -118,22 +119,14 @@ fn is_response_path(path: &str) -> bool {
 
 fn headers(given: &Map<String, Value>) -> Headers {
     let headers = given.iter().filter_map(|(name, value)| {
-        let name = name.to_ascii_lowercase();
         let value = value.as_str()?;
         if !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-            || matches!(
-                name.as_str(),
-                "host"
-                    | "content-length"
-                    | "transfer-encoding"
-                    | "connection"
-                    | "proxy-authorization"
-            )
+            || Header::named(name).is_some_and(Header::is_transport)
             || value.bytes().any(|b| b.is_ascii_control())
         {
             return None;
         }
-        Some((name, value.into()))
+        Some((name.as_str(), value.to_owned()))
     });
     headers.take(24).collect()
 }

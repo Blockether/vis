@@ -1,5 +1,5 @@
 use crate::{
-    Request, Response,
+    Header, Request, Response,
     contract_data::{MIN_CLIENT, PROTOCOL},
 };
 use std::cmp::Ordering;
@@ -57,9 +57,9 @@ impl<'a> Verdict<'a> {
     pub(crate) fn new(request: &'a Request, version: Option<&'a str>) -> Self {
         let text = |name| request.headers.get(name).filter(|v| !v.is_empty());
         let number = |name| text(name).and_then(|s| s.trim().parse::<i64>().ok());
-        let client_protocol = number("x-vis-protocol");
-        let client_min_gateway = number("x-vis-min-gateway-protocol").or(client_protocol);
-        let client_version = text("x-vis-client-version");
+        let client_protocol = number(Header::Protocol);
+        let client_min_gateway = number(Header::MinGateway).or(client_protocol);
+        let client_version = text(Header::ClientVersion);
         let (reason, upgrade) = match client_protocol {
             None => (ProtocolVerdict::Unknown, Some(ProtocolSide::Client)),
             Some(pr) if pr < MIN_CLIENT => {
@@ -87,7 +87,7 @@ impl<'a> Verdict<'a> {
             client_protocol,
             client_min_gateway,
             client_version,
-            client_name: text("x-vis-client").unwrap_or("client"),
+            client_name: text(Header::ClientName).unwrap_or("client"),
         }
     }
 

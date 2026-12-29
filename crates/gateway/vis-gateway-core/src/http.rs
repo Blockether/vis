@@ -15,83 +15,12 @@ use std::{
 };
 use vis_codec::lock::Lock;
 use vis_codec::wire::parse_json;
+pub use vis_contract::header::{Header, Headers, Text as HeaderText};
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Peer {
     pub loopback: bool,
     pub jailed: bool,
-}
-
-/// Header names and values. Those that the gateway writes itself are static text.
-pub type HeaderText = Cow<'static, str>;
-
-/// The headers of a request or an answer, sorted by their lower-case name.
-#[derive(Clone, Default, PartialEq, Eq)]
-pub struct Headers(Vec<(HeaderText, HeaderText)>);
-
-impl fmt::Debug for Headers {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_set()
-            .entries(self.0.iter().map(|(name, _)| name))
-            .finish()
-    }
-}
-
-impl Headers {
-    /// An answer with the CORS and cache headers fits in one block.
-    const USUAL: usize = 12;
-
-    fn find(&self, name: &str) -> Result<usize, usize> {
-        self.0.binary_search_by(|(held, _)| {
-            let name = name.bytes().map(|b| b.to_ascii_lowercase());
-            held.bytes().cmp(name)
-        })
-    }
-
-    pub fn insert(&mut self, name: impl Into<HeaderText>, value: impl Into<HeaderText>) {
-        let mut name = name.into();
-        let value = value.into();
-        match self.find(&name) {
-            Ok(at) => {
-                if let Some((_, held)) = self.0.get_mut(at) {
-                    *held = value;
-                }
-            }
-            Err(at) => {
-                if name.bytes().any(|b| b.is_ascii_uppercase()) {
-                    name.to_mut().make_ascii_lowercase();
-                }
-                if self.0.capacity() == 0 {
-                    self.0.reserve_exact(Self::USUAL);
-                }
-                self.0.insert(at, (name, value));
-            }
-        }
-    }
-
-    pub fn get(&self, name: &str) -> Option<&str> {
-        let (_, value) = self.0.get(self.find(name).ok()?)?;
-        Some(value)
-    }
-
-    pub fn remove(&mut self, name: &str) {
-        if let Ok(at) = self.find(name) {
-            self.0.remove(at);
-        }
-    }
-
-    pub fn iter(&self) -> impl Iterator<Item = (&str, &str)> {
-        self.0.iter().map(|(name, value)| (&**name, &**value))
-    }
-}
-
-impl IntoIterator for Headers {
-    type Item = (HeaderText, HeaderText);
-    type IntoIter = std::vec::IntoIter<Self::Item>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.0.into_iter()
-    }
 }
 
 type BodyRead = Result<Vec<u8>, ApiError>;
@@ -458,8 +387,8 @@ impl Request {
 
     pub(crate) fn use_gzip(&mut self) {
         self.gzip = true;
-        self.headers.remove("content-encoding");
-        self.headers.remove("content-length");
+        self.headers.remove(Header::ContentEncoding);
+        self.headers.remove(Header::ContentLength);
     }
 
     pub(crate) fn coding_refusal(&self) -> Option<&ApiError> {
@@ -591,16 +520,18 @@ impl Response {
 
     pub fn bytes(status: u16, media: impl Into<HeaderText>, bytes: Vec<u8>) -> Self {
         let mut response = Self::empty(status);
-        response.headers.insert("content-type", media);
+        response.headers.insert(Header::ContentType, media);
         response.body = Body::Bytes(bytes);
         response
     }
 
     pub fn sse(body: Body) -> Self {
         let mut response = Self::empty(200);
-        for (name, value) in vis_codec::sse::HEADERS {
-            response.headers.insert(name, value);
-        }
+        response.headers.extend([
+            (Header::ContentType, "text/event-stream"),
+            (Header::CacheControl, "no-cache, no-transform"),
+            (Header::AccelBuffering, "no"),
+        ]);
         response.body = body;
         response
     }
@@ -738,7 +669,7 @@ impl ApiError {
             },
         );
         if self.close {
-            response.headers.insert("connection", "close");
+            response.headers.insert(Header::Connection, "close");
         }
         response
     }

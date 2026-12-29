@@ -7,7 +7,7 @@ use super::{
     ByteStream, no_caller, raw_query,
 };
 use crate::{
-    ApiError, Gateway, Params, Request, Response,
+    ApiError, Gateway, Header, Params, Request, Response,
     automation::AutomationSignal,
     services::ApiFuture,
     views::{Sent, strict},
@@ -189,7 +189,7 @@ fn refused() -> ApiError {
 }
 fn lease<'a>(g: &Gateway, r: &'a Request) -> Result<&'a str, ApiError> {
     r.headers
-        .get("x-vis-client-id")
+        .get(Header::ClientId)
         .filter(|_| g.has_named_lease(r))
         .ok_or_else(no_caller)
 }

@@ -1,6 +1,6 @@
 use super::{common::*, sessions};
 use crate::{
-    ApiError, Gateway, Method, Params, Request, Response,
+    ApiError, Gateway, Header, Method, Params, Request, Response,
     services::ApiFuture,
     store::{ForkOutcome, StoredTurn, TranscriptAttachments, TranscriptFind, TranscriptQuery},
 };
@@ -355,7 +355,7 @@ pub(super) fn get_turn<'a>(
         if let Some(wait) = &wait {
             if !req
                 .headers
-                .get("x-vis-client-id")
+                .get(Header::ClientId)
                 .is_some_and(|id| g.leases.lock().contains(id))
             {
                 return Err(ApiError::new(

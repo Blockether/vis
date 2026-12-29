@@ -12,7 +12,9 @@ use crate::{
     Account, Configured, CredentialError, Credentials, Definition, Resolved,
     transport::{Body, before},
 };
-use input::{RateLimit, Refusal};
+use input::Refusal;
+pub use traffic::Measurement;
+use traffic::{Caption, FailedCaption, Measured};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -48,7 +50,7 @@ use vis_llm_providers::{
     context::{self, ContextOverflow},
     error::{Category, Classification, Evidence, FailureKind, Repair, classify, request_repair},
     limits::{RateWindow, rate_windows},
-    ports::{BoxFuture, ClockPort, Headers, HttpPort, HttpRequest, TimerPort},
+    ports::{BoxFuture, ClockPort, Header, Headers, HttpPort, HttpRequest, TimerPort},
     presets::{ApiStyle, CodexTier, preset, prompt_cache_ttl},
     reasoning::{self, Effort},
     router::{self, Accounts, Admission, Health, Listed, Pick, ProbeCache, ProbeKey, RoutePolicy},
@@ -70,10 +72,10 @@ mod retry_tests {
 
     #[test]
     fn retry_after_replaces_the_ladder_delay_only_when_it_fits() {
-        let policy = RetryPolicy::default().overlay(&serde_json::json!({
+        let policy = RetryPolicy::default().overlay(foreign::view(serde_json::json!({"rate_limit":{
             "same_provider_delays_ms":[1000], "fallback_after_ms":2100,
             "is_fallback_provider":false
-        }));
+        }})));
         assert!(!policy.fallback_on_rate_limit);
         for (index, elapsed, header, expected) in [
             (0, 0, Some(100), Some(100)),
@@ -90,7 +92,9 @@ mod retry_tests {
                 "retry {index}, elapsed {elapsed}, header {header:?}"
             );
         }
-        let policy = policy.overlay(&serde_json::json!({"is_respect_retry_after":false}));
+        let policy = policy.overlay(foreign::view(
+            serde_json::json!({"rate_limit":{"is_respect_retry_after":false}}),
+        ));
         assert_eq!(
             policy.delay(&policy.delays_ms, 0, 0, Some(3000)),
             Some(1000)
@@ -134,18 +138,26 @@ impl Default for RetryPolicy {
 }
 
 impl RetryPolicy {
-    /// Read the validated gateway router rate-limit block.
+    /// Apply the `router:` block of the configuration. Absent keys keep their defaults.
     #[must_use]
-    pub fn overlay(mut self, config: &Value) -> Self {
-        let given: RateLimit = foreign::view(config);
-        self.delays_ms = given.same_provider_delays_ms.unwrap_or(self.delays_ms);
-        self.budget_ms = given.fallback_after_ms.unwrap_or(self.budget_ms);
-        if let Some(respect) = given.is_respect_retry_after {
+    pub fn overlay(mut self, router: router::RouterOptions) -> Self {
+        self.breaker = self.breaker.overlay(&router);
+        let limit = router.rate_limit;
+        self.delays_ms = limit.same_provider_delays_ms.unwrap_or(self.delays_ms);
+        self.budget_ms = limit.fallback_after_ms.unwrap_or(self.budget_ms);
+        if let Some(respect) = limit.is_respect_retry_after {
             self.respect_retry_after = respect;
         }
-        if let Some(fallback) = given.is_fallback_provider {
+        if let Some(fallback) = limit.is_fallback_provider {
             self.fallback_on_rate_limit = fallback;
         }
+        if let Some(codes) = router.transient_status_codes {
+            let codes = codes.into_iter();
+            self.transient_status_codes = Some(codes.filter_map(|n| n.try_into().ok()).collect());
+        }
+        self.pricing = router.tokens.pricing;
+        self.max_tokens = router.budget.max_tokens;
+        self.max_cost = router.budget.max_cost;
         self
     }
 
@@ -167,21 +179,6 @@ impl RetryPolicy {
                 | Category::GatewayUnavailable
                 | Category::StreamInterrupted
         ))
-    }
-
-    /// Read the other keys of the validated gateway `router:` block.
-    #[must_use]
-    pub fn router(mut self, router: &Value) -> Self {
-        self.breaker = self.breaker.overlay(router);
-        let given: input::Router = foreign::view(router);
-        if let Some(codes) = given.transient_status_codes {
-            let codes = codes.into_iter();
-            self.transient_status_codes = Some(codes.filter_map(|n| n.try_into().ok()).collect());
-        }
-        self.pricing = given.tokens.pricing;
-        self.max_tokens = given.budget.max_tokens;
-        self.max_cost = given.budget.max_cost;
-        self
     }
 
     /// The rates that `model` costs.
@@ -254,7 +251,7 @@ pub trait Observer: Send + Sync {
     fn traffic_detail(&self) -> Option<bool> {
         None
     }
-    fn traffic(&self, _run: &Run, _iteration: u64, _data: Value) {}
+    fn traffic(&self, _run: &Run, _iteration: u64, _data: Measurement<'_>) {}
 }
 impl Observer for () {}
 
@@ -789,14 +786,11 @@ impl Slot {
         }
         let code = failed.failure.code.as_deref();
         let reason = vis_llm_providers::error::watchdog_reason(code).map_or_else(
-            || match serde_json::to_value(failed.class.category) {
-                Ok(Value::String(name)) => name,
-                _ => String::new(),
-            },
-            Into::into,
+            || failed.class.category.wire(),
+            |reason| reason,
         );
         self.emit(ProviderFrame::Retry(Box::new(Retry {
-            reason,
+            reason: reason.to_owned(),
             message: failed.failure.message.clone(),
             model: model.name.clone(),
             attempt,
@@ -905,8 +899,8 @@ impl Provider for ModelDriver {
                             reply,
                         );
                     }
-                    let report = serde_json::json!(report);
-                    driver.0.observer.traffic(&call.run, call.iteration, report);
+                    let data = Measured::Call(&report).into();
+                    driver.0.observer.traffic(&call.run, call.iteration, data);
                 }
                 result
             });
@@ -1785,13 +1779,9 @@ impl ModelDriver {
             let mut facts = def.facts(style, resolved);
             if !def.project
                 && style == ApiStyle::Messages
-                && messages::supports_server_fallback(id, &model.name)
                 && features.refusal_fallback != Some(false)
             {
-                facts
-                    .extra_body
-                    .entry("fallbacks")
-                    .or_insert_with(|| Value::from("default"));
+                messages::offer_server_fallback(id, &model.name, &mut facts.extra_body);
             }
             for (key, value) in &controls {
                 facts
@@ -1849,7 +1839,7 @@ impl ModelDriver {
             if id == "opencode-go" && !call.run.session_id.is_empty() {
                 facts
                     .headers
-                    .insert("x-opencode-session".into(), thread.clone());
+                    .insert(Header::OpencodeSession, thread.clone());
             }
             let sent_at = self.0.clock.wall_ms();
             let prepared = prompt_cache::prepare(call, &request, &facts, style, sent_at);
@@ -2270,7 +2260,7 @@ impl ModelDriver {
         // Read a requested stream as SSE. Codex can omit the content type.
         let streamed = wire
             .headers
-            .get("accept")
+            .get(Header::Accept)
             .is_some_and(|s| s.contains("text/event-stream"));
         let now = self.now();
         let wall = deadline(now, timeout.wall);
@@ -2286,7 +2276,7 @@ impl ModelDriver {
                             .request(false, &wire.body, bytes.len(), self.now());
                     }
                     let mut headers = wire.headers.clone();
-                    headers.insert("content-encoding".into(), "zstd".into());
+                    headers.insert(Header::ContentEncoding, "zstd");
                     let reply = self
                         .0
                         .http
@@ -2365,7 +2355,9 @@ impl ModelDriver {
                 "provider_http",
             ));
         }
-        let content_type = headers.get("content-type").map(|s| s.to_ascii_lowercase());
+        let content_type = headers
+            .get(Header::ContentType)
+            .map(|s| s.to_ascii_lowercase());
         let sse = style != ApiStyle::CloudCode
             && content_type.as_deref().map_or(streamed, |s| {
                 s.contains("text/event-stream") || (streamed && !s.contains("json"))
@@ -2731,7 +2723,7 @@ mod duplicate_tests {
             Box::pin(async move {
                 Ok(HttpResponse {
                     status: 200,
-                    headers: Headers::from([("content-type".into(), "application/json".into())]),
+                    headers: Headers::from([(Header::ContentType, "application/json".into())]),
                     chunks: Box::pin(Chunks(Arc::new(Lock::new(VecDeque::from([body]))))),
                     abort: Box::new(NoAbort),
                 })
@@ -2978,7 +2970,7 @@ mod duplicate_tests {
             Box::pin(async move {
                 Ok(HttpResponse {
                     status: 200,
-                    headers: Headers::from([("content-type".into(), "text/event-stream".into())]),
+                    headers: Headers::from([(Header::ContentType, "text/event-stream".into())]),
                     chunks: Box::pin(Chunks(Arc::new(Lock::new(chunks)))),
                     abort: Box::new(NoAbort),
                 })

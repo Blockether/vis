@@ -6,6 +6,7 @@ use vis_engine::{
     driver::CallRequest,
     request_health::size,
 };
+use vis_llm_providers::ports::Header;
 use vis_llm_providers::{
     canonical::{
         CacheTtl, CanonicalRequest, Content, FinalResponse, FinishReason, Message, MessageKind,
@@ -197,16 +198,12 @@ pub(super) fn namespace(
     let headers: Vec<_> = facts
         .headers
         .iter()
-        .filter(|(k, _)| {
-            let name = k.to_ascii_lowercase();
-            name.contains("account")
-                || name.contains("organization")
-                || name.contains("project")
+        .filter(|(name, _)| {
+            ["account", "organization", "project"]
+                .iter()
+                .any(|part| name.contains(part))
                 || (request.cache_account.is_none()
-                    && matches!(
-                        name.as_str(),
-                        "authorization" | "x-api-key" | "x-goog-api-key"
-                    ))
+                    && Header::named(name).is_some_and(Header::is_auth))
         })
         .collect();
     // The material holds credentials and headers. Only its digest leaves this function.

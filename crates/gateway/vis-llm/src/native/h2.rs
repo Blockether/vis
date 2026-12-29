@@ -2,7 +2,7 @@
 
 use http::{HeaderName, HeaderValue, Uri};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use vis_llm_providers::ports::{HttpRequest, Method, PortError};
+use vis_llm_providers::ports::{Header, HttpRequest, Method, PortError};
 
 use crate::native::wire::Stream;
 mod hpack;
@@ -42,14 +42,11 @@ pub(super) fn request_head(request: &HttpRequest, uri: &Uri) -> Result<Vec<u8>, 
     let length = request.body.len().to_string();
     list_size += 32 + "content-length".len() + length.len();
     hpack::put_field(&mut out, "content-length", &length);
-    for (name, value) in &request.headers {
+    for (name, value) in request.headers.iter() {
         let name = HeaderName::from_bytes(name.as_bytes()).map_err(|_| PortError::Unavailable)?;
         let value = value.trim_matches([' ', '\t']);
         if hpack::connection_field(name.as_ref())
-            || matches!(
-                name.as_str(),
-                "host" | "content-length" | "proxy-authorization" | "expect"
-            )
+            || Header::named(name.as_str()).is_some_and(Header::is_transport)
         {
             continue;
         }

@@ -1,4 +1,5 @@
 use super::*;
+use vis_gateway_core::Header;
 
 use serde::Deserialize;
 use vis_contract::{
@@ -90,9 +91,9 @@ fn control_bytes(gw: &Gateway, hello: &Value, bytes: Vec<u8>, client: Option<&st
         &format!("/v1/attach/{}", hello["stream_id"].as_str().unwrap()),
     )
     .with_body(bytes);
-    request.headers.insert("x-vis-protocol", "26");
+    request.headers.insert(Header::Protocol, "26");
     if let Some(client) = client {
-        request.headers.insert("x-vis-client-id", client.to_owned());
+        request.headers.insert(Header::ClientId, client.to_owned());
     }
     ready(gw.handle(request))
 }
@@ -274,7 +275,7 @@ fn fleet_and_session_share_the_owner_connection() {
     gw.events().ensure_session(A);
     let lease = || {
         let mut req = Request::new("POST", "/v1/clients");
-        req.headers.insert("x-vis-protocol", "26");
+        req.headers.insert(Header::Protocol, "26");
         json_body(ready(gw.handle(req)))["client_id"]
             .as_str()
             .unwrap()
@@ -347,13 +348,13 @@ fn a_late_terminal_event_does_not_replace_the_current_turn() {
 fn body_cap_stream_secret_and_disconnect() {
     let (gw, _) = setup();
     let mut lease = Request::new("POST", "/v1/clients");
-    lease.headers.insert("x-vis-protocol", "26");
+    lease.headers.insert(Header::Protocol, "26");
     let lease = json_body(ready(gw.handle(lease)));
     let client = lease["client_id"].as_str().unwrap();
     let (stream, hello) = start(&gw, false, Some(client));
     let refused = control(&gw, &hello, json!({}));
     assert_eq!(refused.status, 404);
-    assert_eq!(refused.headers.get("connection"), Some("close"));
+    assert_eq!(refused.headers.get(Header::Connection), Some("close"));
     let mut body = b"{}".to_vec();
     body.resize(vis_events::ATTACH_CONTROL_BODY_BYTES, b' ');
     assert_eq!(
@@ -558,7 +559,7 @@ fn delete_tree_fences_descendants_and_failed_delete_releases_fence() {
     }
     let (mut stream, hello) = start(&gw, false, None);
     let mut delete = Request::new("DELETE", &format!("/v1/sessions/{A}"));
-    delete.headers.insert("x-vis-protocol", "26");
+    delete.headers.insert(Header::Protocol, "26");
     let mut delete = std::pin::pin!(gw.handle(delete));
     let mut cx = Context::from_waker(Waker::noop());
     assert!(delete.as_mut().poll(&mut cx).is_pending());
@@ -667,7 +668,7 @@ fn delete_or_close_wins_while_capture_is_loading() {
             &format!("/v1/attach/{}", hello["stream_id"].as_str().unwrap()),
         )
         .with_body(serde_json::to_vec(&json!({"attach":[selector(A,1)]})).unwrap());
-        request.headers.insert("x-vis-protocol", "26");
+        request.headers.insert(Header::Protocol, "26");
         let mut future = std::pin::pin!(gw.handle(request));
         let mut cx = Context::from_waker(Waker::noop());
         assert!(future.as_mut().poll(&mut cx).is_pending());
@@ -790,7 +791,7 @@ fn rejects_oversized_start_fields_but_accepts_long_prompt_text() {
     let post = |body: Value| {
         let mut r = Request::new("POST", &format!("/v1/sessions/{A}/turns"))
             .with_body(serde_json::to_vec(&body).unwrap());
-        r.headers.insert("x-vis-protocol", "26");
+        r.headers.insert(Header::Protocol, "26");
         ready(gw.handle(r))
     };
     let bad_key = "漢".repeat(1025);
@@ -889,7 +890,7 @@ fn a_direct_block_holds_its_activation_while_it_runs() {
     });
     let mut request = Request::new("POST", &format!("/v1/sessions/{A}/run"))
         .with_body(serde_json::to_vec(&json!({"code":"print(1)"})).unwrap());
-    request.headers.insert("x-vis-protocol", "26");
+    request.headers.insert(Header::Protocol, "26");
     let response = ready(gw.handle(request));
     assert_eq!(response.status, 200);
     assert_eq!(json_body(response)["result"], "true");
@@ -1073,10 +1074,11 @@ fn live_close_with_artifact_keeps_explicit_null_on_all_sockets() {
     gw.events().ensure_session(A);
     let post = |path: &str, body: Value, client: Option<&str>, status| {
         let mut req = Request::new("POST", path).with_body(serde_json::to_vec(&body).unwrap());
-        req.headers.insert("x-vis-protocol", "26");
-        req.headers.insert("authorization", "Bearer test-token");
+        req.headers.insert(Header::Protocol, "26");
+        req.headers
+            .insert(Header::Authorization, "Bearer test-token");
         if let Some(client) = client {
-            req.headers.insert("x-vis-client-id", client.to_owned());
+            req.headers.insert(Header::ClientId, client.to_owned());
         }
         let response = ready(gw.handle(req));
         let actual = response.status;
@@ -1132,13 +1134,10 @@ fn stale_lease_ends_attach_before_ready() {
     let (gw, _) = setup();
     let retired = "expired-client";
     let response = ready(gw.handle(get("/v1/attach", &[("x-vis-client-id", retired)])));
-    assert_eq!(
-        response.headers.get("x-vis-client-lease-unknown"),
-        Some(retired)
-    );
+    assert_eq!(response.headers.get(Header::LeaseUnknown), Some(retired));
     assert_eq!(response.status, 200);
     assert_eq!(
-        response.headers.get("content-type"),
+        response.headers.get(Header::ContentType),
         Some("text/event-stream")
     );
     assert!(matches!(response.body, Body::Empty));

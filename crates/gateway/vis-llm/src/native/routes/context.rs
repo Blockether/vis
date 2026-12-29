@@ -9,6 +9,7 @@ use std::{
 };
 use vis_contract::{
     foreign::{count, flag, object, text, words},
+    open::fitting_rows,
     provider::{LimitRow, SignInAnswer, SignInFlow, SignInKind, SignInStatus},
 };
 use vis_gateway_core::{
@@ -132,7 +133,7 @@ struct Reported<'a> {
     #[serde(deserialize_with = "object")]
     dynamic: ReportedQuota,
     #[serde(deserialize_with = "limit_rows")]
-    limits: Option<Vec<LimitRow>>,
+    limits: Vec<LimitRow>,
 }
 
 #[derive(Default, Deserialize)]
@@ -148,17 +149,14 @@ struct Rates {
 #[serde(default)]
 struct ReportedQuota {
     #[serde(deserialize_with = "limit_rows")]
-    limits: Option<Vec<LimitRow>>,
+    limits: Vec<LimitRow>,
 }
 
 /// The rows of a list that are limits.
-fn limit_rows<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Vec<LimitRow>>, D::Error> {
-    let Value::Array(rows) = Value::deserialize(from)? else {
-        return Ok(None);
-    };
-    let rows = rows.into_iter();
-    let limits = rows.filter_map(|row| serde_json::from_value(row).ok());
-    Ok(Some(limits.take(32).collect()))
+fn limit_rows<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<LimitRow>, D::Error> {
+    let mut rows = fitting_rows(from)?;
+    rows.truncate(32);
+    Ok(rows)
 }
 
 struct BoundProvider {
@@ -242,8 +240,8 @@ pub fn bound_limits(id: &str, result: Option<&Value>, now: i64) -> LimitsReport 
     };
     report.r#static.rpm = given.fixed.rpm.or(given.rpm);
     report.r#static.tpm = given.fixed.tpm.or(given.tpm);
-    let limits = given.dynamic.limits.or(given.limits);
-    report.dynamic.limits = limits.unwrap_or_default();
+    let mut lists = [given.dynamic.limits, given.limits].into_iter();
+    report.dynamic.limits = lists.find(|rows| !rows.is_empty()).unwrap_or_default();
     report
 }
 

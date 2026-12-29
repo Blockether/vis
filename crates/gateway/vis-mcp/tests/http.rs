@@ -17,7 +17,7 @@ use vis_gateway_core::{
     testing::{InlineSpawner, ManualClock, ready},
 };
 use vis_llm_providers::ports::{
-    Abort, ByteStream, Headers, HttpPort, HttpRequest, HttpResponse, Method, PortError,
+    Abort, ByteStream, Header, Headers, HttpPort, HttpRequest, HttpResponse, Method, PortError,
 };
 use vis_mcp::HttpMcp;
 
@@ -40,7 +40,7 @@ fn response(status: u16, headers: &[(&str, &str)], data: &[u8]) -> HttpResponse 
         status,
         headers: headers
             .iter()
-            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .map(|(k, v)| (*k, v.to_string()))
             .collect::<Headers>(),
         chunks: Box::pin(Bytes(data.chunks(13).map(<[u8]>::to_vec).collect())),
         abort: Box::new(Stop),
@@ -67,16 +67,19 @@ impl HttpPort for Peer {
             let method = m["method"].as_str().unwrap();
             self.requests.lock().push(method.into());
             if method == "server/discover" {
-                assert_eq!(r.headers["mcp-method"], method);
+                assert_eq!(r.headers.get(Header::McpMethod).unwrap(), method);
                 return Ok(response(200, &[("content-type", "application/json")],
                     json!({"jsonrpc":"2.0","id":m["id"],"error":{"code":-32601,"message":"Method not found"}}).to_string().as_bytes()));
             }
             if method == "initialize" {
-                assert!(!r.headers.contains_key("mcp-protocol-version"));
-                assert!(!r.headers.contains_key("mcp-session-id"));
+                assert!(!r.headers.has(Header::McpProtocolVersion));
+                assert!(!r.headers.has(Header::McpSessionId));
             } else {
-                assert_eq!(r.headers["mcp-session-id"], "example");
-                assert_eq!(r.headers["mcp-protocol-version"], "2025-06-18");
+                assert_eq!(r.headers.get(Header::McpSessionId).unwrap(), "example");
+                assert_eq!(
+                    r.headers.get(Header::McpProtocolVersion).unwrap(),
+                    "2025-06-18"
+                );
             }
             let result = match method {
                 "initialize" => json!({"protocolVersion":"2025-06-18","capabilities":{"tools":{}}}),
@@ -156,9 +159,12 @@ impl HttpPort for TaskPeer {
             let method = frame["method"].as_str().unwrap();
             let params = &frame["params"];
             let meta = &params["_meta"];
-            assert_eq!(request.headers["mcp-protocol-version"], "2026-07-28");
-            assert_eq!(request.headers["mcp-method"], method);
-            assert!(!request.headers.contains_key("mcp-session-id"));
+            assert_eq!(
+                request.headers.get(Header::McpProtocolVersion).unwrap(),
+                "2026-07-28"
+            );
+            assert_eq!(request.headers.get(Header::McpMethod).unwrap(), method);
+            assert!(!request.headers.has(Header::McpSessionId));
             assert_eq!(
                 meta["io.modelcontextprotocol/protocolVersion"],
                 "2026-07-28"
@@ -193,11 +199,20 @@ impl HttpPort for TaskPeer {
                     }}}
                 ]}),
                 "tools/call" => {
-                    assert_eq!(request.headers["mcp-name"], "=?base64?Y2Fmw6k=?=");
-                    assert_eq!(request.headers["mcp-param-text"], "=?base64?IGhpIA==?=");
-                    assert_eq!(request.headers["mcp-param-count"], "-2");
-                    assert_eq!(request.headers["mcp-param-enabled"], "false");
-                    assert!(!request.headers.contains_key("mcp-param-absent"));
+                    assert_eq!(
+                        request.headers.get(Header::McpName).unwrap(),
+                        "=?base64?Y2Fmw6k=?="
+                    );
+                    assert_eq!(
+                        request.headers.get_named("mcp-param-text").unwrap(),
+                        "=?base64?IGhpIA==?="
+                    );
+                    assert_eq!(request.headers.get_named("mcp-param-count").unwrap(), "-2");
+                    assert_eq!(
+                        request.headers.get_named("mcp-param-enabled").unwrap(),
+                        "false"
+                    );
+                    assert!(request.headers.get_named("mcp-param-absent").is_none());
                     assert_eq!(params["name"], "café");
                     json!({"resultType":"task","taskId":"fixture","status":"working","pollIntervalMs":1})
                 }
@@ -288,7 +303,7 @@ fn legacy_sse_never_posts_credentials_to_an_endpoint_at_another_origin() {
     let peer = Arc::new(CrossOrigin(AtomicUsize::new(0)));
     let host = HttpMcp::new(peer.clone(), Arc::new(ManualClock::default()));
     let mut definition = def("mcp", "sse");
-    let headers = [("Authorization".into(), "Bearer fixture-private".into())];
+    let headers = [("authorization".into(), "Bearer fixture-private".into())];
     definition.spec.remote_mut().unwrap().headers = Some(headers.into());
     assert!(ready(host.connect(&definition)).is_err());
     assert_eq!(peer.0.load(Ordering::SeqCst), 1);
@@ -502,13 +517,19 @@ impl HttpPort for ListenPeer {
         Box::pin(async move {
             if req.method == Method::Get {
                 assert_eq!(req.url, "http://127.0.0.1:19001/listen");
-                assert_eq!(req.headers["mcp-session-id"], "fixture");
-                assert_eq!(req.headers["mcp-protocol-version"], "2025-11-25");
-                assert_eq!(req.headers["accept"], "text/event-stream");
+                assert_eq!(req.headers.get(Header::McpSessionId).unwrap(), "fixture");
+                assert_eq!(
+                    req.headers.get(Header::McpProtocolVersion).unwrap(),
+                    "2025-11-25"
+                );
+                assert_eq!(
+                    req.headers.get(Header::Accept).unwrap(),
+                    "text/event-stream"
+                );
                 if self.resume {
                     let attempt = self.resume_gets.load(Ordering::SeqCst);
                     self.resume_gets.store(attempt + 1, Ordering::SeqCst);
-                    assert_eq!(req.headers["last-event-id"], "call-2");
+                    assert_eq!(req.headers.get(Header::LastEventId).unwrap(), "call-2");
                     if attempt < self.refused_gets {
                         return Err(PortError::Transport);
                     }
@@ -526,11 +547,11 @@ impl HttpPort for ListenPeer {
                         events.as_bytes(),
                     ));
                 }
-                assert!(!req.headers.contains_key("last-event-id"));
+                assert!(!req.headers.has(Header::LastEventId));
                 let request = elicitation();
                 return Ok(HttpResponse {
                     status: 200,
-                    headers: [("content-type".into(), "text/event-stream".into())].into(),
+                    headers: [(Header::ContentType, "text/event-stream".into())].into(),
                     chunks: Box::pin(OpenStream(Some(
                         format!("data: {request}\n\n").into_bytes(),
                     ))),
@@ -554,7 +575,7 @@ impl HttpPort for ListenPeer {
                     if let Some(bytes) = self.cut {
                         return Ok(HttpResponse {
                             status: 200,
-                            headers: [("content-type".into(), "text/event-stream".into())].into(),
+                            headers: [(Header::ContentType, "text/event-stream".into())].into(),
                             chunks: Box::pin(CutStream(Some(bytes.into()))),
                             abort: Box::new(Stop),
                         });
@@ -568,7 +589,7 @@ impl HttpPort for ListenPeer {
                     }
                     return Ok(HttpResponse {
                         status: 200,
-                        headers: [("content-type".into(), "text/event-stream".into())].into(),
+                        headers: [(Header::ContentType, "text/event-stream".into())].into(),
                         chunks: Box::pin(OpenStream(
                             self.direct
                                 .then(|| format!("data: {}\n\n", elicitation()).into_bytes()),
@@ -578,7 +599,7 @@ impl HttpPort for ListenPeer {
                 }
                 None => {
                     assert_eq!(req.url, "http://127.0.0.1:19001/listen");
-                    assert_eq!(req.headers["mcp-session-id"], "fixture");
+                    assert_eq!(req.headers.get(Header::McpSessionId).unwrap(), "fixture");
                     self.replies.lock().push(frame);
                     return Ok(response(202, &[], &[]));
                 }
@@ -769,10 +790,10 @@ impl HttpPort for DpopPeer {
         Box::pin(async move {
             let m: Value = serde_json::from_slice(&r.body).unwrap();
             let method = m["method"].as_str().unwrap().to_owned();
-            let proof = r.headers.get("dpop").cloned().unwrap_or_default();
+            let proof = r.headers.get(Header::Dpop).unwrap_or_default().to_owned();
             self.seen.lock().push((
                 method.clone(),
-                r.headers["authorization"].clone(),
+                r.headers.get(Header::Authorization).unwrap().to_owned(),
                 proof.clone(),
             ));
             if !proof.ends_with("|abc") {
@@ -949,7 +970,7 @@ impl HttpPort for InputPeer {
                         // The server waits for the answer of the person.
                         return Ok(HttpResponse {
                             status: 200,
-                            headers: [("content-type".into(), "text/event-stream".into())].into(),
+                            headers: [(Header::ContentType, "text/event-stream".into())].into(),
                             chunks: Box::pin(OpenStream(Some(
                                 format!("data: {request}\n\n").into_bytes(),
                             ))),

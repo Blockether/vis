@@ -4,7 +4,10 @@ use hyper::{Method, Request, Version, body::Incoming};
 use ring::digest::{SHA1_FOR_LEGACY_USE_ONLY, digest};
 use std::io;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
-use vis_contract::base64::{base64_decode, base64_encode};
+use vis_contract::{
+    base64::{base64_decode, base64_encode},
+    header::Header,
+};
 
 const MAX_FRAME: usize = 8192;
 
@@ -13,10 +16,18 @@ pub(super) fn accept(request: &Request<Incoming>) -> Option<String> {
         return None;
     }
     let headers = request.headers();
-    let key = headers.get("sec-websocket-key")?.to_str().ok()?;
-    if headers.get("sec-websocket-version")?.to_str().ok()? != "13"
-        || headers.get_all("sec-websocket-key").iter().count() != 1
-        || headers.get_all("sec-websocket-version").iter().count() != 1
+    let key = headers.get(Header::WebSocketKey.name())?.to_str().ok()?;
+    if headers
+        .get(Header::WebSocketVersion.name())?
+        .to_str()
+        .ok()?
+        != "13"
+        || headers.get_all(Header::WebSocketKey.name()).iter().count() != 1
+        || headers
+            .get_all(Header::WebSocketVersion.name())
+            .iter()
+            .count()
+            != 1
         || key.len() != 24
         || base64_decode(key)?.len() != 16
     {

@@ -28,7 +28,7 @@ use vis_llm::native::{
     HostHooks, NativeHttp, NativeOptions, OAuthClient, ProjectProviderRow, ProviderConfig,
     native_providers_with_http,
 };
-use vis_llm_providers::ports::{BoxFuture, HttpPort, HttpRequest, HttpResponse, PortError};
+use vis_llm_providers::ports::{BoxFuture, Header, HttpPort, HttpRequest, HttpResponse, PortError};
 use vis_testkit::assert_schema;
 
 /// The primary account file of a provider kind; creates its directory.
@@ -217,10 +217,10 @@ fn gateway_for_host(host: vis_llm::native::NativeProviders) -> Gateway {
 
 async fn send(g: &Gateway, method: &str, path: String, body: Value, status: u16) -> Value {
     let mut request = Request::new(method, &path).with_body(body.to_string().into_bytes());
-    request.headers.insert("x-vis-protocol", "26");
+    request.headers.insert(Header::Protocol, "26");
     request
         .headers
-        .insert("authorization", "Bearer fixture-gateway");
+        .insert(Header::Authorization, "Bearer fixture-gateway");
     let res = g.handle(request).await;
     let Body::Bytes(bytes) = res.body else {
         panic!("expected JSON bytes")
@@ -623,7 +623,7 @@ async fn pkce_callback_validates_state_and_status_refreshes_the_saved_token() {
             assert_ne!(verifier, challenge);
             assert!(!url.contains(verifier));
             assert_eq!(serde_json::from_slice::<Value>(&requests[1].body).unwrap(), json!({"grant_type":"refresh_token","client_id":"fixture-client","refresh_token":"fixture-refresh"}));
-            assert_eq!(requests[2].headers["authorization"], "Bearer sk-ant-oat-next");
+            assert_eq!(requests[2].headers.get(Header::Authorization).unwrap(), "Bearer sk-ant-oat-next");
         }
         let logout = send(&g, "POST", format!("/v1/providers/{ANTHROPIC}/logout"), Value::Null, 200).await;
         assert_eq!(logout["status"], "logged-out");
@@ -776,9 +776,9 @@ async fn copilot_device_login_exchanges_the_saved_github_token_for_a_lease() {
             let requests = script.sent.lock();
             let form = std::str::from_utf8(&requests[1].body).unwrap();
             assert!(form.contains("device_code=private-device"));
-            assert_eq!(requests[2].headers["authorization"], "Bearer fixture-github");
-            assert_eq!(requests[3].headers["authorization"], "Bearer fixture-lease");
-            assert_eq!(requests[4].headers["authorization"], "Bearer fixture-lease");
+            assert_eq!(requests[2].headers.get(Header::Authorization).unwrap(), "Bearer fixture-github");
+            assert_eq!(requests[3].headers.get(Header::Authorization).unwrap(), "Bearer fixture-lease");
+            assert_eq!(requests[4].headers.get(Header::Authorization).unwrap(), "Bearer fixture-lease");
         }
         let secret: Value = serde_json::from_slice(&std::fs::read(&saved).unwrap()).unwrap();
         assert_eq!(secret["oauth_token"], "fixture-github");
@@ -816,8 +816,8 @@ async fn copilot_enterprise_uses_only_the_configured_realm_and_its_credential() 
         }
         let status = send(&g, "GET", format!("/v1/providers/{COPILOT}/status"), Value::Null, 200).await;
         assert_eq!(status["status"]["is_authenticated"], true);
-        assert_eq!(script.sent.lock()[2].headers["authorization"], "Bearer fixture-enterprise");
-        assert_eq!(script.sent.lock()[3].headers["authorization"], "Bearer fixture-lease");
+        assert_eq!(script.sent.lock()[2].headers.get(Header::Authorization).unwrap(), "Bearer fixture-enterprise");
+        assert_eq!(script.sent.lock()[3].headers.get(Header::Authorization).unwrap(), "Bearer fixture-lease");
         let limits = send(&g, "GET", format!("/v1/providers/{COPILOT}/limits"), Value::Null, 200).await;
         assert_eq!(limits["report"]["status"], "unsupported");
         assert_eq!(script.sent.lock().len(), 4, "no public GitHub quota request");
@@ -852,7 +852,7 @@ async fn antigravity_manual_callback_saves_user_info_without_exposing_the_client
             assert!(form.contains("code=pasted%2Bcode"));
             assert!(form.contains("code_verifier="));
             assert!(form.contains("client_secret=fixture-secret"));
-            assert_eq!(requests[1].headers["authorization"], "Bearer fixture-access");
+            assert_eq!(requests[1].headers.get(Header::Authorization).unwrap(), "Bearer fixture-access");
         }
         let saved = auth_path(home.path(), "antigravity");
         let credentials: Value = serde_json::from_slice(&std::fs::read(&saved).unwrap()).unwrap();
@@ -1048,8 +1048,14 @@ async fn expiry_during_stream_does_not_replay_and_new_login_replaces_rejected_ac
         }
         {
             let sent = script.sent.lock();
-            assert_eq!(sent[0].headers["authorization"], "Bearer sk-ant-oat-a");
-            assert_eq!(sent[3].headers["authorization"], "Bearer sk-ant-oat-b");
+            assert_eq!(
+                sent[0].headers.get(Header::Authorization).unwrap(),
+                "Bearer sk-ant-oat-a"
+            );
+            assert_eq!(
+                sent[3].headers.get(Header::Authorization).unwrap(),
+                "Bearer sk-ant-oat-b"
+            );
             let refresh: Value = serde_json::from_slice(&sent[1].body).unwrap();
             assert_eq!(refresh["refresh_token"], "fixture-refresh-a");
         }
@@ -1092,7 +1098,7 @@ async fn anthropic_limits_refresh_once_on_rejection() {
             } else {
                 assert_eq!(report["status"], "unauthenticated");
             }
-            assert_eq!(script.sent.lock()[2].headers["authorization"], "Bearer sk-ant-oat-b");
+            assert_eq!(script.sent.lock()[2].headers.get(Header::Authorization).unwrap(), "Bearer sk-ant-oat-b");
             server.await.unwrap();
         }
     }.await;

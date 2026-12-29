@@ -21,7 +21,8 @@ use vis_codec::lock::Lock;
 const MAX_MESSAGE_HEADER: &str = "x-codex-websocket-max-message-bytes";
 use vis_llm_providers::{
     ports::{
-        Abort, BoxFuture, ByteStream, Headers, PortError, SocketLease, SocketSender, WebSocketPort,
+        Abort, BoxFuture, ByteStream, Header, Headers, PortError, SocketLease, SocketSender,
+        WebSocketPort,
     },
     sse::MAX_EVENT_BYTES,
 };
@@ -183,11 +184,12 @@ fn upgrade_request(url: String, headers: Headers) -> Result<http::Request<()>, P
         .into_client_request()
         .map_err(|_| PortError::Unavailable)?;
     let owned = |key: &str| {
-        let key = key.to_ascii_lowercase();
-        matches!(key.as_str(), "host" | "connection" | "upgrade")
-            || key.starts_with("sec-websocket-")
+        matches!(
+            Header::named(key),
+            Some(Header::Host | Header::Connection | Header::Upgrade)
+        ) || key.starts_with("sec-websocket-")
     };
-    for (key, value) in headers.into_iter().filter(|(key, _)| !owned(key)) {
+    for (key, value) in headers.iter().filter(|(key, _)| !owned(key)) {
         request.headers_mut().insert(
             key.parse::<http::header::HeaderName>()
                 .map_err(|_| PortError::Unavailable)?,
@@ -209,7 +211,7 @@ fn upgrade_error(error: WsError) -> PortError {
         headers: response
             .headers()
             .iter()
-            .filter_map(|(k, v)| Some((k.as_str().to_owned(), v.to_str().ok()?.to_owned())))
+            .filter_map(|(k, v)| Some((k.as_str(), v.to_str().ok()?.to_owned())))
             .collect(),
     }
 }

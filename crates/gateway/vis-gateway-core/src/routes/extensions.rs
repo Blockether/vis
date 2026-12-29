@@ -6,7 +6,7 @@ use super::{
     sessions, settings,
 };
 use crate::{
-    ApiError, Gateway, Method, Params, Request, Response,
+    ApiError, Gateway, Header, Method, Params, Request, Response,
     extensions::{Channel, Keybinding, client},
     services::ApiFuture,
     store::SessionFacts,
@@ -156,7 +156,7 @@ fn launch_app<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a
 
 fn lease<'a>(g: &Gateway, r: &'a Request) -> Result<&'a str, ApiError> {
     if g.has_named_lease(r)
-        && let Some(id) = r.headers.get("x-vis-client-id")
+        && let Some(id) = r.headers.get(Header::ClientId)
     {
         Ok(id)
     } else {

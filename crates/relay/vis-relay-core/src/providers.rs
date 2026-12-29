@@ -1,5 +1,5 @@
 //! Provider credentials and short-lived provider tokens never enter a grant.
-use super::{Body, Config, Host, Post, Response, Unavailable, answer, var};
+use super::{Body, Config, Header, Headers, Host, Post, Response, Unavailable, answer, var};
 use base64::{
     Engine,
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
@@ -211,7 +211,7 @@ impl Provider {
             Self::Google { .. } => {
                 let (status, body) = host.post(Post {
                     url: OAUTH.into(),
-                    headers: [("content-type".into(), "application/x-www-form-urlencoded".into())].into(),
+                    headers: [(Header::ContentType, "application/x-www-form-urlencoded".into())].into(),
                     body: format!("grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion={jwt}"),
                 }).await?;
                 if !(200..300).contains(&status) {
@@ -284,19 +284,19 @@ impl Delivery<'_> {
     }
 
     fn request(&self, auth: String, env: &str) -> Post {
-        let mut headers = std::collections::BTreeMap::from([
-            ("authorization".into(), auth),
-            ("content-type".into(), "application/json".into()),
+        let mut headers = Headers::from([
+            (Header::Authorization, auth.into()),
+            (Header::ContentType, "application/json".into()),
         ]);
         let url = match &self.provider {
             Provider::Apple { topic, .. } => {
-                headers.insert("apns-topic".into(), topic.clone());
-                headers.insert("apns-push-type".into(), "alert".into());
-                headers.insert("apns-priority".into(), "10".into());
+                headers.insert(Header::ApnsTopic, topic.clone());
+                headers.insert(Header::ApnsPushType, "alert");
+                headers.insert(Header::ApnsPriority, "10");
                 if let Some(id) = self.collapse {
                     let end = id.floor_char_boundary(id.len().min(64));
                     let id = id.get(..end).unwrap_or_default();
-                    headers.insert("apns-collapse-id".into(), id.into());
+                    headers.insert(Header::ApnsCollapseId, id.to_owned());
                 }
                 let domain = if env == "sandbox" {
                     "api.sandbox.push.apple.com"

@@ -7,7 +7,7 @@ use std::sync::atomic::Ordering;
 use vis_engine::transcript::text_message;
 use vis_llm_providers::{
     canonical::Role,
-    ports::{Abort, ByteStream, HttpResponse, PortError},
+    ports::{Abort, ByteStream, Header, HttpResponse, PortError},
 };
 
 struct Time;
@@ -61,7 +61,7 @@ impl HttpPort for Host {
             return Box::pin(async move {
                 Ok(HttpResponse {
                     status: 200,
-                    headers: Headers::from([("content-type".into(), "text/event-stream".into())]),
+                    headers: Headers::from([(Header::ContentType, "text/event-stream".into())]),
                     chunks: Box::pin(Chunks(VecDeque::from([events.into()]), finished)),
                     abort: Box::new(NoAbort),
                 })
@@ -83,7 +83,7 @@ impl HttpPort for Host {
         Box::pin(async move {
             Ok(HttpResponse {
                 status: 200,
-                headers: Headers::from([("content-type".into(), "application/json".into())]),
+                headers: Headers::from([(Header::ContentType, "application/json".into())]),
                 chunks: Box::pin(Chunks(
                     VecDeque::from([body.to_string().into_bytes()]),
                     finished,

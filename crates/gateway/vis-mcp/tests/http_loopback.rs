@@ -14,6 +14,7 @@ use tokio::net::TcpListener;
 use vis_contract::config::McpServer;
 use vis_gateway_core::{mcp::Definition, testing::ManualClock};
 use vis_llm::native::NativeHttp;
+use vis_llm_providers::ports::Header;
 use vis_mcp::HttpMcp;
 
 async fn peer(req: Request<Incoming>) -> Result<Response<Full<Bytes>>, Infallible> {
@@ -26,7 +27,7 @@ async fn peer(req: Request<Incoming>) -> Result<Response<Full<Bytes>>, Infallibl
         String::new()
     } else {
         assert_eq!(req.uri().path(), "/mcp");
-        let session = req.headers().get("mcp-session-id").cloned();
+        let session = req.headers().get(Header::McpSessionId.name()).cloned();
         let call: Value =
             serde_json::from_slice(&req.into_body().collect().await.unwrap().to_bytes()).unwrap();
         let method = call["method"].as_str().unwrap();

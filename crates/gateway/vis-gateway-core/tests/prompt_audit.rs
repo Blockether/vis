@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use vis_codec::lock::Lock;
 use vis_contract::sessions::SessionRole;
 use vis_gateway_core::{
-    ApiError, Body, Config, Gateway, Ports, Request, Response,
+    ApiError, Body, Config, Gateway, Header, Ports, Request, Response,
     ports::Readiness,
     services::{ApiFuture, AuditLedger, AuditWrite, PromptOptions, PromptReply, Services},
     store::{
@@ -319,7 +319,7 @@ async fn call(
     };
     request
         .headers
-        .insert("x-vis-protocol", g.protocol().protocol.to_string());
+        .insert(Header::Protocol, g.protocol().protocol.to_string());
     if let Some(session) = caller {
         request = request.with_agent_session(session);
     }
@@ -435,9 +435,9 @@ fn socket_headers_do_not_set_audit_provenance() {
             .into_bytes(),
         );
         req.headers
-            .insert("x-vis-protocol", g.protocol().protocol.to_string());
-        req.headers.insert("x-vis-caller", "agent");
-        req.headers.insert("x-vis-caller-session", session);
+            .insert(Header::Protocol, g.protocol().protocol.to_string());
+        req.headers.insert_named("x-vis-caller", "agent");
+        req.headers.insert_named("x-vis-caller-session", session);
         let reply = vis_gateway_core::testing::ready(g.handle(req));
         assert_eq!(reply.status, 200);
         assert_eq!(body(&reply)["by"], "human");
@@ -525,7 +525,7 @@ fn as_caller(
         Request::new(method, &path).with_body(serde_json::to_vec(&payload).expect("a body"));
     request
         .headers
-        .insert("x-vis-protocol", g.protocol().protocol.to_string());
+        .insert(Header::Protocol, g.protocol().protocol.to_string());
     vis_gateway_core::testing::ready(g.handle(request.with_agent_session(caller)))
 }
 

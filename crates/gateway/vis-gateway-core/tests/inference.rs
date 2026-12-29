@@ -23,7 +23,7 @@ use vis_contract::{
     },
 };
 use vis_gateway_core::{
-    Body, Config, Gateway, Ports, Request, Response,
+    Body, Config, Gateway, Header, Ports, Request, Response,
     ports::{
         Audio, DecisionFuture, DecisionRefusal, Inference, JobUpdates, LiveReadiness,
         LocalDecision, LocalGeneration, Precision, QuestionKind, Readiness, Residency, SpeechBatch,
@@ -139,7 +139,7 @@ fn request(method: &str, path: &str) -> Request {
 }
 
 fn header(mut req: Request, key: &str, val: &str) -> Request {
-    req.headers.insert(key.to_owned(), val.to_owned());
+    req.headers.insert_named(key, val.to_owned());
     req
 }
 
@@ -375,27 +375,19 @@ fn live_missing_assets_preserve_protocol_auth_lease_and_readiness_order() {
     let no_protocol = data(no_protocol, 426, "incompatible_protocol");
     assert_eq!(no_protocol["error"]["type"], "incompatible_protocol");
     let blocked = ready(g.handle(stale(request("POST", &start))));
-    assert!(blocked.headers.get("x-vis-client-lease-unknown").is_none());
+    assert!(blocked.headers.get(Header::LeaseUnknown).is_none());
     assert_eq!(
         data(blocked, 401, "error_response")["error"]["type"],
         "unauthorized"
     );
     let invalid_ticket = ready(g.handle(stale(upgrade(&media, "bad"))));
-    assert!(
-        invalid_ticket
-            .headers
-            .get("x-vis-client-lease-unknown")
-            .is_none()
-    );
+    assert!(invalid_ticket.headers.get(Header::LeaseUnknown).is_none());
     assert_eq!(
         data(invalid_ticket, 401, "error_response")["error"]["type"],
         "invalid-voice-ticket"
     );
     let starting = ready(g.handle(stale(auth(body(request("POST", &start), &live_start())))));
-    assert_eq!(
-        starting.headers.get("x-vis-client-lease-unknown"),
-        Some(CLIENT)
-    );
+    assert_eq!(starting.headers.get(Header::LeaseUnknown), Some(CLIENT));
     assert_eq!(
         data(starting, 503, "error_response")["error"]["type"],
         "store-starting"
@@ -1080,9 +1072,9 @@ fn installed_batch_uses_readiness_prepare_job_and_voice_ports() {
     );
     let inline = ready(g.handle(post(&"😀".repeat(140), 21)));
     assert_eq!(inline.status, 200);
-    assert_eq!(inline.headers.get("content-type"), Some("audio/wav"));
-    assert_eq!(inline.headers.get("content-length"), Some("8"));
-    assert_eq!(inline.headers.get("cache-control"), Some("no-store"));
+    assert_eq!(inline.headers.get(Header::ContentType), Some("audio/wav"));
+    assert_eq!(inline.headers.get(Header::ContentLength), Some("8"));
+    assert_eq!(inline.headers.get(Header::CacheControl), Some("no-store"));
     assert!(matches!(inline.body, Body::Bytes(b) if b == b"scripted"));
     for text in ["a".repeat(281), "😀".repeat(10_000)] {
         check(&g, post(&text, 21), 202, "voice_job");
@@ -1148,7 +1140,7 @@ fn installed_batch_uses_readiness_prepare_job_and_voice_ports() {
     let response = ready(g.handle(request("GET", "/v1/voice/jobs/voice-job/events")));
     assert_eq!(response.status, 200);
     assert_eq!(
-        response.headers.get("content-type"),
+        response.headers.get(Header::ContentType),
         Some("text/event-stream")
     );
     let Body::Stream(mut stream) = response.body else {
@@ -1308,7 +1300,7 @@ fn live_host_can_claim_a_scoped_ticket_before_bearer_auth() {
         request("POST", &scoped("voice/live")),
         &live_start(),
     )))));
-    assert_eq!(start.headers.get("Cache-Control"), Some("no-store"));
+    assert_eq!(start.headers.get(Header::CacheControl), Some("no-store"));
     assert_eq!(
         data(start, 201, "voice_live_start")["media_path"],
         media_path
@@ -1328,10 +1320,10 @@ fn live_host_can_claim_a_scoped_ticket_before_bearer_auth() {
     let response = ready(g.handle(origin(upgrade(&media_path, "test-ticket"))));
     assert_eq!(response.status, 101);
     assert_eq!(
-        response.headers.get("sec-websocket-protocol"),
+        response.headers.get(Header::WebSocketProtocol),
         Some("vis-voice.v1")
     );
-    assert_eq!(response.headers.get("cache-control"), Some("no-store"));
+    assert_eq!(response.headers.get(Header::CacheControl), Some("no-store"));
     assert!(matches!(response.body, Body::Empty));
     refusal(
         &g,

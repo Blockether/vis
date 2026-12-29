@@ -3,6 +3,7 @@
 use super::steps::{Held, copy_dir, harness, held_turn};
 use super::*;
 use std::sync::atomic::Ordering;
+use vis_gateway_core::Header;
 use vis_llm_providers::canonical::Message;
 
 /// The messages of a request, one line each: the role and what the model reads.
@@ -83,7 +84,7 @@ fn verified_sender_matches_live_and_replayed_initial_and_steered_input() {
                 .with_owner_login()
                 .with_body(vis_codec::json::to_vec(&json!({"request":request})).unwrap());
             req.headers
-                .insert("x-vis-protocol", crate::client::PROTOCOL.to_string());
+                .insert(Header::Protocol, crate::client::PROTOCOL.to_string());
             let response = h.gateway.handle(req).await;
             assert!(matches!(response.status, 200 | 202));
             let Body::Bytes(bytes) = response.body else {

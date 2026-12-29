@@ -1,7 +1,7 @@
 //! Model discovery and normalized catalog facts. The host owns the live cache.
 use crate::{
     codec::ProviderFacts,
-    ports::{HttpRequest, Method},
+    ports::{Header, HttpRequest, Method},
     presets::{ApiStyle, CatalogSource, Preset},
 };
 use serde::{Deserialize, Deserializer};
@@ -54,9 +54,9 @@ pub fn model_request(
     let mut headers = facts.headers.clone();
     if preset.style == ApiStyle::Messages {
         // Anthropic answers 400 without it, and the probe then calls the account degraded.
-        headers
-            .entry("anthropic-version".into())
-            .or_insert_with(|| "2023-06-01".into());
+        if !headers.has(Header::AnthropicVersion) {
+            headers.insert(Header::AnthropicVersion, "2023-06-01");
+        }
     }
     Some(HttpRequest {
         method: Method::Get,

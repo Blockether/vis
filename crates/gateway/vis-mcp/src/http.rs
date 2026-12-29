@@ -36,7 +36,7 @@ use vis_gateway_core::{
     ports::{Clock, Spawner},
     services::ApiFuture,
 };
-use vis_llm_providers::ports::{Headers, HttpPort, HttpRequest, HttpResponse, Method, header};
+use vis_llm_providers::ports::{Header, Headers, HttpPort, HttpRequest, HttpResponse, Method};
 
 const PROBE_MS: u64 = 10_000;
 
@@ -133,7 +133,7 @@ impl HttpMcp {
         let mut headers = headers(remote.headers.iter().flatten())?;
         let scheme = if prover.is_some() { "DPoP" } else { "Bearer" };
         if let Some(token) = access_token {
-            headers.insert("authorization".into(), format!("{scheme} {token}"));
+            headers.insert(Header::Authorization, format!("{scheme} {token}"));
         }
         let rpc = HttpRpc {
             host: self.clone(),
@@ -214,7 +214,7 @@ impl HttpRpc {
             #[serde(borrow, deserialize_with = "word")]
             uri: Option<Cow<'a, str>>,
         }
-        let mut headers = Headers::from([("mcp-method".into(), method.into())]);
+        let mut headers = Headers::from([(Header::McpMethod, method.to_owned().into())]);
         let target: Target<'_> = foreign::view(params);
         let target = match method {
             "tools/call" | "prompts/get" => target.name,
@@ -222,7 +222,7 @@ impl HttpRpc {
             _ => None,
         };
         if let Some(target) = target {
-            headers.insert("mcp-name".into(), header_value(&target));
+            headers.insert(Header::McpName, header_value(&target));
             if method == "tools/call" {
                 self.parameters.lock().write(&target, params, &mut headers);
             }
@@ -460,29 +460,28 @@ impl HttpRpc {
     ) -> ApiFuture<'_, HttpResponse> {
         Box::pin(async move {
             let mut headers = self.headers.clone();
-            headers.extend(more);
+            headers.merge(more);
             let mut body = Vec::new();
             headers.insert(
-                "accept".into(),
+                Header::Accept,
                 if frame.is_some() {
                     "application/json, text/event-stream"
                 } else {
                     "text/event-stream"
-                }
-                .into(),
+                },
             );
             if let Some(frame) = frame {
-                headers.insert("content-type".into(), "application/json".into());
+                headers.insert(Header::ContentType, "application/json");
                 body = vis_codec::wire::ordered_json_str(&frame).into_bytes();
                 if body.len() > WIRE_LIMIT {
                     return Err(limit());
                 }
             }
             if let Some(version) = &*self.version.lock() {
-                headers.insert("mcp-protocol-version".into(), version.clone());
+                headers.insert(Header::McpProtocolVersion, version.clone());
             }
             if let Some(id) = &*self.session.lock() {
-                headers.insert("mcp-session-id".into(), id.clone());
+                headers.insert(Header::McpSessionId, id.clone());
             }
             let again = self
                 .prover
@@ -507,7 +506,9 @@ impl HttpRpc {
             {
                 self.expired.store(true, Ordering::SeqCst);
             }
-            let challenge = header(&response.headers, "www-authenticate")
+            let challenge = response
+                .headers
+                .get(Header::WwwAuthenticate)
                 .map(|value| {
                     value
                         .split_once(|ch: char| ch.is_ascii_whitespace())
@@ -516,7 +517,7 @@ impl HttpRpc {
                 .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("bearer"))
                 .map(|(_, parameters)| parameters);
             response.abort.abort();
-            let bearer = !self.headers.contains_key("authorization") && challenge.is_some();
+            let bearer = !self.headers.has(Header::Authorization) && challenge.is_some();
             let scope = missing_scope(status, &response.headers);
             if status == 401 && (bearer || self.oauth) {
                 *self.resource_metadata.lock() = challenge.and_then(metadata_hint);
@@ -551,7 +552,7 @@ impl HttpRpc {
         if let Some(prover) = &self.prover {
             let nonce = self.nonce.lock().clone();
             let proof = prover(method.as_str(), url, nonce.as_deref()).ok_or_else(transport)?;
-            headers.insert("dpop".into(), proof);
+            headers.insert(Header::Dpop, proof);
         }
         let response = self
             .host
@@ -564,10 +565,14 @@ impl HttpRpc {
             })
             .await
             .map_err(|_| transport())?;
-        if let Some(nonce) = header(&response.headers, "dpop-nonce").filter(|n| valid_nonce(n)) {
+        if let Some(nonce) = response
+            .headers
+            .get(Header::DpopNonce)
+            .filter(|n| valid_nonce(n))
+        {
             *self.nonce.lock() = Some(nonce.into());
         }
-        let challenge = header(&response.headers, "www-authenticate");
+        let challenge = response.headers.get(Header::WwwAuthenticate);
         if let Some(challenge) = challenge.filter(|_| !(200..300).contains(&response.status)) {
             self.host.remember(&self.url, challenge);
         }
@@ -577,7 +582,9 @@ impl HttpRpc {
     fn nonce_refusal(&self, response: &HttpResponse) -> bool {
         response.status == 401
             && self.prover.is_some()
-            && header(&response.headers, "www-authenticate")
+            && response
+                .headers
+                .get(Header::WwwAuthenticate)
                 .is_some_and(|c| c.contains("use_dpop_nonce"))
     }
 
@@ -623,7 +630,7 @@ impl HttpRpc {
     async fn get_stream(&self, cursor: &Cursor) -> Result<HttpResponse, ApiError> {
         let mut headers = Headers::new();
         if !cursor.id.is_empty() {
-            headers.insert("last-event-id".into(), cursor.id.clone());
+            headers.insert(Header::LastEventId, cursor.id.clone());
         }
         deadline(
             &*self.host.clock,
@@ -764,8 +771,10 @@ impl HttpRpc {
         let mut response = self
             .send_with(Method::Post, self.url.clone(), Some(frame), headers)
             .await?;
-        if let Some(session) =
-            header(&response.headers, "mcp-session-id").filter(|_| !self.stateless())
+        if let Some(session) = response
+            .headers
+            .get(Header::McpSessionId)
+            .filter(|_| !self.stateless())
         {
             if !session.bytes().all(|b| (0x21..=0x7e).contains(&b))
                 || session.is_empty()
@@ -959,7 +968,9 @@ fn valid_nonce(nonce: &str) -> bool {
 
 /// What a 403 `insufficient_scope` challenge says that the sign-in lacks.
 fn missing_scope(status: u16, headers: &Headers) -> Option<String> {
-    let challenge = header(headers, "www-authenticate").filter(|_| status == 403)?;
+    let challenge = headers
+        .get(Header::WwwAuthenticate)
+        .filter(|_| status == 403)?;
     if crate::challenge_param(challenge, "error").as_deref() != Some("insufficient_scope") {
         return None;
     }
@@ -985,7 +996,9 @@ fn transport() -> ApiError {
     fault(400, "mcp/http-error", "MCP HTTP transport is unavailable")
 }
 fn content_type(response: &HttpResponse) -> &str {
-    header(&response.headers, "content-type")
+    response
+        .headers
+        .get(Header::ContentType)
         .unwrap_or("")
         .split(';')
         .next()
@@ -996,7 +1009,6 @@ fn content_type(response: &HttpResponse) -> &str {
 fn headers<'a>(input: impl Iterator<Item = (&'a String, &'a String)>) -> Result<Headers, ApiError> {
     let mut out = Headers::new();
     for (name, value) in input {
-        let name = name.to_ascii_lowercase();
         let invalid_header = || {
             fault(
                 400,
@@ -1009,21 +1021,15 @@ fn headers<'a>(input: impl Iterator<Item = (&'a String, &'a String)>) -> Result<
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
             || value.bytes().any(|b| b < 0x20 && b != b'\t' || b == 0x7f)
-            || matches!(
-                name.as_str(),
-                "host"
-                    | "connection"
-                    | "upgrade"
-                    | "content-length"
-                    | "transfer-encoding"
-                    | "mcp-session-id"
-                    | "mcp-protocol-version"
-                    | "proxy-authorization"
-            )
-            || out.insert(name, value.clone()).is_some()
+            || Header::named(name).is_some_and(|header| {
+                header.is_transport()
+                    || matches!(header, Header::McpSessionId | Header::McpProtocolVersion)
+            })
+            || out.get_named(name).is_some()
         {
             return Err(invalid_header());
         }
+        out.insert_named(name, value.clone());
     }
     Ok(out)
 }

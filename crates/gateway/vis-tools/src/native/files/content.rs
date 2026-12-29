@@ -3,7 +3,7 @@ use std::{
     io::{Seek, SeekFrom},
     sync::Condvar,
 };
-use vis_gateway_core::{Body, byte_range};
+use vis_gateway_core::{Body, Header, byte_range};
 
 pub(super) fn media(data: &[u8]) -> Option<&'static str> {
     let at = |i: usize, s: &[u8]| data.get(i..).is_some_and(|tail| tail.starts_with(s));
@@ -174,23 +174,25 @@ impl Answer {
             length,
         } = self;
         let mut reply = Response::empty(status);
-        reply.headers.insert("content-type", media);
-        for (name, value) in [
-            ("accept-ranges", "bytes"),
-            ("x-content-type-options", "nosniff"),
-            ("content-security-policy", "sandbox"),
-            ("cache-control", cache),
-        ] {
-            reply.headers.insert(name, value);
-        }
+        reply.headers.insert(Header::ContentType, media);
+        reply.headers.extend([
+            (Header::AcceptRanges, "bytes"),
+            (Header::ContentTypeOptions, "nosniff"),
+            (Header::ContentSecurityPolicy, "sandbox"),
+            (Header::CacheControl, cache),
+        ]);
         if let Some(range) = range {
-            reply.headers.insert("content-range", range);
+            reply.headers.insert(Header::ContentRange, range);
         }
         if let Some(disposition) = disposition {
-            reply.headers.insert("content-disposition", disposition);
+            reply
+                .headers
+                .insert(Header::ContentDisposition, disposition);
         }
         if status != 416 {
-            reply.headers.insert("content-length", length.to_string());
+            reply
+                .headers
+                .insert(Header::ContentLength, length.to_string());
         }
         if length > 0 {
             reply.body = match stream(file, length) {

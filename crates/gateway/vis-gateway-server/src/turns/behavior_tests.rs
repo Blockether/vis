@@ -30,7 +30,7 @@ use vis_engine::{
     transcript::ToolResult,
 };
 use vis_gateway_core::{
-    Body, Config, Ports, Request,
+    Body, Config, Header, Ports, Request,
     ports::{Inference, Readiness, SpeechBatch, SpeechCatalog},
     services::{ProviderRoutes, Routing, Services},
     store::ModelPin,
@@ -595,7 +595,7 @@ impl Harness {
         let mut request = Request::new(method, path).with_body(serde_json::to_vec(&body).unwrap());
         request
             .headers
-            .insert("x-vis-protocol", crate::client::PROTOCOL.to_string());
+            .insert(Header::Protocol, crate::client::PROTOCOL.to_string());
         let response = self.gateway.handle(request).await;
         let data = match response.body {
             Body::Bytes(bytes) if bytes.is_empty() => Value::Null,
@@ -2218,7 +2218,7 @@ fn a_member_attachment_survives_a_missing_provider_and_restart() {
                 .with_body(data);
             request
                 .headers
-                .insert("x-vis-protocol", crate::client::PROTOCOL.to_string());
+                .insert(Header::Protocol, crate::client::PROTOCOL.to_string());
             let response = h.gateway.handle(request).await;
             let Body::Bytes(bytes) = response.body else {
                 panic!("no bytes")
@@ -2332,7 +2332,7 @@ fn a_member_talks_to_the_agent_only_in_an_own_session() {
                 Request::new(method, &path).with_body(serde_json::to_vec(&body).unwrap());
             request
                 .headers
-                .insert("x-vis-protocol", crate::client::PROTOCOL.to_string());
+                .insert(Header::Protocol, crate::client::PROTOCOL.to_string());
             let response = h.gateway.handle(request.with_member(&bob)).await;
             let Body::Bytes(bytes) = response.body else {
                 panic!("no bytes")
@@ -2405,7 +2405,7 @@ fn a_member_talks_to_the_agent_only_in_an_own_session() {
             });
             request
                 .headers
-                .insert("x-vis-protocol", crate::client::PROTOCOL.to_string());
+                .insert(Header::Protocol, crate::client::PROTOCOL.to_string());
             let answer = h.gateway.handle(request.with_member(&bob)).await;
             assert_eq!((answer.status, read.load(Ordering::SeqCst)), (413, 3));
         }
@@ -2539,7 +2539,7 @@ fn a_member_hears_only_an_own_session_live() {
             }
             request
                 .headers
-                .insert("x-vis-protocol", crate::client::PROTOCOL.to_string());
+                .insert(Header::Protocol, crate::client::PROTOCOL.to_string());
             if let Some(row) = who {
                 request = request.with_member(row);
             }
@@ -4661,7 +4661,7 @@ fn a_secret_of_a_member_never_reaches_the_model() {
             .with_body(serde_json::to_vec(&body).unwrap());
         request
             .headers
-            .insert("x-vis-protocol", crate::client::PROTOCOL.to_string());
+            .insert(Header::Protocol, crate::client::PROTOCOL.to_string());
         let answer = h.gateway.handle(request.with_member(&bob)).await;
         assert!(matches!(answer.status, 200 | 202), "{}", answer.status);
         h.until(async || !script.calls.lock().is_empty()).await;
@@ -4761,7 +4761,7 @@ async fn upload(h: &Harness, sid: &str, name: &str, media: &str, bytes: Vec<u8>)
     let mut request = Request::new("POST", &path).with_body(bytes);
     request
         .headers
-        .insert("x-vis-protocol", crate::client::PROTOCOL.to_string());
+        .insert(Header::Protocol, crate::client::PROTOCOL.to_string());
     let response = h.gateway.handle(request).await;
     let body = match response.body {
         Body::Bytes(bytes) => serde_json::from_slice::<Value>(&bytes).unwrap(),

@@ -4,14 +4,15 @@ use crate::{
     catalog::cloud_model_enabled,
     codec::{ProviderFacts, json_bytes},
     error::{date_ms, duration_ms, epoch_or_iso_ms, iso_ms},
-    ports::{Headers, HttpRequest, Method},
+    ports::{Header, Headers, HttpRequest, Method},
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 use std::{borrow::Cow, collections::BTreeMap};
 use vis_contract::{
     foreign::{
-        count, fields, flag, integer, number, object, present, read, rows, text, view, word,
+        count, fields, flag, integer, number, object, present, read, rows, text, trimmed, view,
+        word,
     },
     provider::{
         LimitFooterCell, LimitKind, LimitPrecision, LimitPresentation, LimitRow, LimitScope,
@@ -162,32 +163,32 @@ pub fn usage_request(
     };
     let authorization = if facts.provider == "github-copilot" {
         format!("Bearer {}", copilot_oauth?)
-    } else if let Some(value) = facts.headers.get("authorization") {
-        value.clone()
+    } else if let Some(value) = facts.headers.get(Header::Authorization) {
+        value.to_owned()
     } else {
-        format!("Bearer {}", facts.headers.get("x-api-key")?)
+        format!("Bearer {}", facts.headers.get(Header::ApiKey)?)
     };
     let mut headers = Headers::from([
-        ("authorization".into(), authorization),
-        ("accept".into(), "application/json".into()),
+        (Header::Authorization, authorization.into()),
+        (Header::Accept, "application/json".into()),
     ]);
     match facts.provider.as_str() {
         "anthropic-coding-plan" => {
-            headers.insert("anthropic-beta".into(), "oauth-2025-04-20".into());
-            headers.insert("content-type".into(), "application/json".into());
+            headers.insert(Header::AnthropicBeta, "oauth-2025-04-20");
+            headers.insert(Header::ContentType, "application/json");
         }
         "openai-codex" => {
             headers.insert(
-                "chatgpt-account-id".into(),
-                facts.headers.get("chatgpt-account-id")?.clone(),
+                Header::ChatgptAccountId,
+                facts.headers.get(Header::ChatgptAccountId)?.to_owned(),
             );
-            headers.insert("accept".into(), "*/*".into());
+            headers.insert(Header::Accept, "*/*");
         }
         "github-copilot" => {
             if let Some(p) = crate::presets::preset("github-copilot") {
-                headers.extend(p.headers.iter().map(|(k, v)| ((*k).into(), (*v).into())));
+                headers.extend(p.headers.iter().copied());
             }
-            headers.insert("x-github-api-version".into(), "2025-04-01".into());
+            headers.insert(Header::GithubApiVersion, "2025-04-01");
         }
         _ => {}
     }
@@ -491,7 +492,8 @@ struct ZaiUsage<'a> {
 struct ZaiPlan<'a> {
     #[serde(borrow, deserialize_with = "rows")]
     limits: Vec<ZaiLimit<'a>>,
-    level: Value,
+    #[serde(deserialize_with = "shown")]
+    level: Option<String>,
 }
 
 #[derive(Default, Deserialize)]
@@ -571,21 +573,23 @@ fn zai_row((i, d): (usize, &ZaiLimit<'_>)) -> LimitRow {
 }
 
 /// A value for a person: a text as it is, other JSON as JSON. `None` for null.
-pub(crate) fn shown(value: &Value) -> Option<String> {
-    let text = || {
-        value
-            .as_str()
-            .map_or_else(|| value.to_string(), str::to_owned)
-    };
-    (!value.is_null()).then(text)
+pub(crate) fn shown<'de, D: Deserializer<'de>>(from: D) -> Result<Option<String>, D::Error> {
+    Ok(match Value::deserialize(from)? {
+        Value::Null => None,
+        Value::String(text) => Some(text),
+        value @ (Value::Bool(_) | Value::Number(_) | Value::Array(_) | Value::Object(_)) => {
+            Some(value.to_string())
+        }
+    })
 }
 
-fn zai(plan: &ZaiPlan<'_>) -> Quota {
+fn zai(plan: ZaiPlan<'_>) -> Quota {
     let rows: Vec<_> = plan.limits.iter().enumerate().map(zai_row).collect();
     let note = if rows.is_empty() {
         Some("Z.ai coding plan quota endpoint did not return quota windows.".into())
     } else {
-        shown(&plan.level).map(|level| format!("Z.ai coding plan level: {level}."))
+        plan.level
+            .map(|level| format!("Z.ai coding plan level: {level}."))
     };
     Quota {
         note,
@@ -594,6 +598,8 @@ fn zai(plan: &ZaiPlan<'_>) -> Quota {
 }
 
 /// The keys in snake case. The backend also writes `rateLimit` for `rate_limit`.
+///
+/// A `serde` alias cannot do it: one reply can have both spellings, and a struct refuses that.
 fn snake_case(value: Value) -> Value {
     match value {
         Value::Array(rows) => rows.into_iter().map(snake_case).collect(),
@@ -625,17 +631,26 @@ fn snake_case(value: Value) -> Value {
 struct CodexUsage {
     #[serde(deserialize_with = "object")]
     rate_limit: CodexBucket,
-    /// A list, or an object with a row for each model.
-    additional_rate_limits: Value,
+    #[serde(deserialize_with = "each_model")]
+    additional_rate_limits: Vec<CodexExtra>,
     #[serde(deserialize_with = "object")]
     rate_limit_reset_credits: CodexCredits,
 }
 
+/// A list, or an object with a row for each model.
+fn each_model<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<CodexExtra>, D::Error> {
+    Ok(match Value::deserialize(from)? {
+        Value::Array(rows) => rows.iter().map(view).collect(),
+        Value::Object(rows) => rows.values().map(view).collect(),
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => Vec::new(),
+    })
+}
+
 #[derive(Default, Deserialize)]
 #[serde(default)]
-struct CodexExtra<'a> {
-    #[serde(borrow, deserialize_with = "text")]
-    limit_name: Cow<'a, str>,
+struct CodexExtra {
+    #[serde(deserialize_with = "trimmed")]
+    limit_name: Option<String>,
     #[serde(deserialize_with = "object")]
     rate_limit: CodexBucket,
 }
@@ -684,14 +699,9 @@ impl CodexUsage {
         if !model.is_some_and(|name| name.eq_ignore_ascii_case("gpt-5.3-codex-spark")) {
             return self.rate_limit;
         }
-        let rows: Vec<_> = match &self.additional_rate_limits {
-            Value::Array(rows) => rows.iter().collect(),
-            Value::Object(rows) => rows.values().collect(),
-            Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => Vec::new(),
-        };
-        rows.into_iter()
-            .map(view::<CodexExtra<'_>>)
-            .find(|extra| extra.limit_name.trim() == "GPT-5.3-Codex-Spark")
+        self.additional_rate_limits
+            .into_iter()
+            .find(|extra| extra.limit_name.as_deref() == Some("GPT-5.3-Codex-Spark"))
             .map(|extra| extra.rate_limit)
             .unwrap_or_default()
     }
@@ -949,24 +959,24 @@ pub fn reset_credit_request(
 ) -> Option<(HttpRequest, u64)> {
     if facts.provider != "openai-codex"
         || account_id.trim().is_empty()
-        || facts.headers.get("chatgpt-account-id")?.as_str() != account_id
+        || facts.headers.get(Header::ChatgptAccountId)? != account_id
     {
         return None;
     }
     let url = "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits";
     let mut headers = Headers::from([
-        ("accept".into(), "application/json".into()),
-        ("chatgpt-account-id".into(), account_id.into()),
+        (Header::Accept, "application/json".into()),
+        (Header::ChatgptAccountId, account_id.to_owned().into()),
         (
-            "authorization".into(),
-            facts.headers.get("authorization")?.clone(),
+            Header::Authorization,
+            facts.headers.get(Header::Authorization)?.to_owned().into(),
         ),
     ]);
     let (url, method, body, timeout) = if let Some(key) = consume {
         if key.trim().is_empty() {
             return None;
         }
-        headers.insert("content-type".into(), "application/json".into());
+        headers.insert(Header::ContentType, "application/json");
         (
             format!("{url}/consume"),
             Method::Post,
@@ -1124,7 +1134,7 @@ pub fn parse_usage(
         }
         "zai-coding-plan" => {
             let plan = zai_usage.data.or_else(|| read(body).ok());
-            zai(&plan.unwrap_or_default())
+            zai(plan.unwrap_or_default())
         }
         "openai-codex" => codex(codex_reply(body), model, account, now),
         "github-copilot" => copilot(&read(body).unwrap_or_default()),
@@ -1446,7 +1456,7 @@ const LIMIT_HEADERS: [LimitHeaders; 3] = [
 ];
 
 pub fn rate_windows(headers: &Headers, now: i64) -> BTreeMap<&'static str, RateWindow> {
-    let header = |name: &str| crate::ports::header(headers, name).map(str::trim);
+    let header = |name: &str| headers.get_named(name).map(str::trim);
     let mut out = BTreeMap::new();
     for (kind, limit, remaining, reset, status) in LIMIT_HEADERS {
         let first = |names: [&str; 2]| names.into_iter().find_map(header);

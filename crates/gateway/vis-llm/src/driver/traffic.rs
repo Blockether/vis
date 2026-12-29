@@ -1,5 +1,6 @@
 //! Count provider payloads, excluding headers, framing and TLS. No content leaves this module.
 use super::*;
+use vis_llm_providers::{canonical::Usage, ports::Header};
 mod prefix;
 pub(super) use prefix::Prefixes;
 use serde::{Deserialize, Serialize};
@@ -29,7 +30,7 @@ pub(super) struct Traffic {
 }
 
 /// What one model call sent and received, as the log line shows it.
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 pub(super) struct Report {
     http_requests: Saturating<usize>,
     websocket_requests: Saturating<usize>,
@@ -61,6 +62,40 @@ pub(super) struct Report {
     cache_write_tokens: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     prefix: Option<prefix::Change>,
+}
+
+/// The log of a description that failed.
+#[derive(Debug, Serialize)]
+pub(super) struct FailedCaption {
+    pub(super) caption_failure: String,
+}
+
+/// The log of a description: the model that wrote it and its cost.
+#[derive(Debug, Serialize)]
+pub(super) struct Caption<'a> {
+    pub(super) caption_usage: Option<&'a Usage>,
+    pub(super) caption_model: &'a str,
+    pub(super) caption_provider: &'a str,
+    pub(super) caption_cost_usd: Option<f64>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+pub(super) enum Measured<'a> {
+    Call(&'a Report),
+    Caption(Caption<'a>),
+    FailedCaption(FailedCaption),
+}
+
+/// What the driver measured, for the log of the host.
+#[derive(Debug, Serialize)]
+#[serde(transparent)]
+pub struct Measurement<'a>(Measured<'a>);
+
+impl<'a> From<Measured<'a>> for Measurement<'a> {
+    fn from(data: Measured<'a>) -> Self {
+        Self(data)
+    }
 }
 
 /// The parts of a request that the report measures. Each API has its own names for them.
@@ -106,14 +141,13 @@ struct Turn<'a> {
     role: Cow<'a, str>,
 }
 
-impl Turn<'_> {
-    fn role(&self) -> Option<prefix::Kind> {
-        match &*self.role {
-            "user" => Some(prefix::Kind::User),
-            "assistant" => Some(prefix::Kind::Assistant),
-            "system" | "developer" => Some(prefix::Kind::System),
-            _ => None,
-        }
+/// The sender that a role names.
+fn sender(role: &str) -> Option<prefix::Kind> {
+    match role {
+        "user" => Some(prefix::Kind::User),
+        "assistant" => Some(prefix::Kind::Assistant),
+        "system" | "developer" => Some(prefix::Kind::System),
+        _ => None,
     }
 }
 
@@ -149,7 +183,7 @@ impl Traffic {
             let turns = turns.and_then(Value::as_array).into_iter().flatten();
             let embedded = turns
                 .filter(|turn| {
-                    foreign::view::<Turn<'_>>(*turn).role() == Some(prefix::Kind::System)
+                    sender(&foreign::view::<Turn<'_>>(*turn).role) == Some(prefix::Kind::System)
                 })
                 .map(|turn| Saturating(turn.to_string().len()))
                 .sum::<Saturating<usize>>();
@@ -230,9 +264,8 @@ pub(super) fn compressed(request: &HttpRequest, provider: &str) -> Option<Vec<u8
     if provider != "openai-codex"
         || request.url != "https://chatgpt.com/backend-api/codex/responses"
         || request.body.len() < 4096
-        || request.headers.keys().any(|k| {
-            k.eq_ignore_ascii_case("content-encoding") || k.eq_ignore_ascii_case("content-length")
-        })
+        || request.headers.has(Header::ContentEncoding)
+        || request.headers.has(Header::ContentLength)
     {
         return None;
     }
@@ -260,10 +293,9 @@ mod tests {
             req.body
         );
         assert!(compressed(&req, "openai").is_none());
-        req.headers
-            .insert("Content-Encoding".into(), "other".into());
+        req.headers.insert(Header::ContentEncoding, "other");
         assert!(compressed(&req, "openai-codex").is_none());
-        req.headers.clear();
+        req.headers.remove(Header::ContentEncoding);
         req.url.push_str("/other");
         assert!(compressed(&req, "openai-codex").is_none());
     }

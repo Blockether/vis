@@ -18,7 +18,7 @@ use vis_contract::{
         SpeechModelStatus, SpeechVoices, VoiceEdit,
     },
 };
-use vis_gateway_core::{Body, Gateway, Request, Response};
+use vis_gateway_core::{Body, Gateway, Header, Request, Response};
 use vis_guest::{HostResult, HostValue, native::CallbackCancel};
 
 type Result<T> = std::result::Result<T, Failure>;
@@ -199,9 +199,9 @@ struct Transcript {
 
 fn request(method: &str, path: &str, body: Option<(Vec<u8>, &'static str)>) -> Request {
     let mut req = Request::new(method, path).owned_stdio();
-    req.headers.insert("x-vis-protocol", PROTOCOL.to_string());
+    req.headers.insert(Header::Protocol, PROTOCOL.to_string());
     if let Some((bytes, media_type)) = body {
-        req.headers.insert("content-type", media_type);
+        req.headers.insert(Header::ContentType, media_type);
         req = req.with_body(bytes);
     }
     req

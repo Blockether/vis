@@ -268,7 +268,7 @@ fn claimed_role_never_transfers_a_private_session() {
                     &format!("/v1/sessions/{sid}/events-since?cursor=1"),
                     credential,
                 );
-                req.headers.insert("x-vis-role", "owner");
+                req.headers.insert_named("x-vis-role", "owner");
                 let before = source.reads.load(Ordering::SeqCst);
                 assert_eq!(
                     ready(gw.handle(req)).status,

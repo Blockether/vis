@@ -1,7 +1,7 @@
 //! Limits for the heap requests of the paths that each request or step takes.
 
 use crate::{
-    Config, Gateway, Ports, Request, Response,
+    Config, Gateway, Header, Ports, Request, Response,
     ports::Readiness,
     testing::{CountedIds, InlineSpawner, ManualClock, ready},
 };
@@ -28,14 +28,14 @@ fn gateway() -> Gateway {
 fn get(path: &str) -> Request {
     let mut request = Request::new("GET", path);
     for (name, value) in [
-        ("authorization", "Bearer test-token"),
-        ("accept-encoding", "gzip"),
-        ("x-vis-client-version", "1.9.2"),
+        (Header::Authorization, "Bearer test-token"),
+        (Header::AcceptEncoding, "gzip"),
+        (Header::ClientVersion, "1.9.2"),
     ] {
         request.headers.insert(name, value);
     }
     let protocol = crate::contract_data::PROTOCOL.to_string();
-    request.headers.insert("x-vis-protocol", protocol);
+    request.headers.insert(Header::Protocol, protocol);
     request
 }
 

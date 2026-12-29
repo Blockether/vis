@@ -287,7 +287,7 @@ fn function_tools<'a>(request: &'a CanonicalRequest, body: &mut Fields<'a>) {
     let functions = Functions {
         function_declarations,
     };
-    body.set("tools", Field::Functions([functions]));
+    body.set(Key::Tools, Field::Functions([functions]));
     let function_calling_config = FunctionCalling {
         mode,
         allowed_function_names: only,
@@ -295,7 +295,7 @@ fn function_tools<'a>(request: &'a CanonicalRequest, body: &mut Fields<'a>) {
     let config = ToolConfig {
         function_calling_config,
     };
-    body.set("toolConfig", Field::Calling(config));
+    body.set(Key::ToolConfig, Field::Calling(config));
 }
 
 pub(super) fn request_body<'a>(
@@ -319,38 +319,38 @@ pub(super) fn request_body<'a>(
         names,
         cloud_code,
     };
-    body.set("contents", Field::Contents(contents));
+    body.set(Key::Contents, Field::Contents(contents));
     if let Some(text) = system {
         let parts = [SystemPart { text }];
         let instruction = SystemInstruction { parts };
-        body.set("systemInstruction", Field::Instruction(instruction));
+        body.set(Key::SystemInstruction, Field::Instruction(instruction));
     }
     let extra = Extra::from(&facts.extra_body);
     let given = extra.generation_config.and_then(Value::as_object);
     let mut config = given.map(Fields::from).unwrap_or_default();
     let limit = extra.output_limit().or(request.max_tokens);
-    config.set_some("maxOutputTokens", limit);
-    config.set_some("temperature", extra.temperature);
-    config.set_some("thinkingConfig", extra.thinking_config);
+    config.set_some(Key::GeminiMaxOutputTokens, limit);
+    config.set_some(Key::Temperature, extra.temperature);
+    config.set_some(Key::ThinkingConfig, extra.thinking_config);
     if !config.is_empty() {
-        body.set("generationConfig", Field::Fields(config));
+        body.set(Key::GenerationConfig, Field::Fields(config));
     }
     function_tools(request, &mut body);
     body.merge(
         &facts.extra_body,
         &[
-            "tools",
-            "toolConfig",
-            "generationConfig",
-            "max_tokens",
-            "max_output_tokens",
-            "temperature",
-            "thinkingConfig",
-            "reasoning_effort",
-            "reasoning",
-            "response_format",
-            "stream_options",
-            "prompt_cache_key",
+            Key::Tools,
+            Key::ToolConfig,
+            Key::GenerationConfig,
+            Key::MaxTokens,
+            Key::MaxOutputTokens,
+            Key::Temperature,
+            Key::ThinkingConfig,
+            Key::ReasoningEffort,
+            Key::Reasoning,
+            Key::ResponseFormat,
+            Key::StreamOptions,
+            Key::PromptCacheKey,
         ],
     );
     body
@@ -405,8 +405,8 @@ struct Frame<'a> {
     error: Option<Fault<'a>>,
     #[serde(borrow, deserialize_with = "rows")]
     candidates: Vec<Candidate<'a>>,
-    #[serde(deserialize_with = "given")]
-    prompt_feedback: Option<Value>,
+    #[serde(borrow, deserialize_with = "object")]
+    prompt_feedback: Feedback<'a>,
     #[serde(deserialize_with = "maybe")]
     usage_metadata: Option<Counts>,
     /// Cloud Code puts the reply in an envelope.
@@ -423,10 +423,6 @@ struct Candidate<'a> {
     content: Option<Reply<'a>>,
     #[serde(borrow, deserialize_with = "word")]
     finish_reason: Option<Cow<'a, str>>,
-    #[serde(deserialize_with = "given")]
-    safety_ratings: Option<Value>,
-    #[serde(deserialize_with = "given")]
-    finish_message: Option<Value>,
 }
 
 #[derive(Default, Deserialize)]
@@ -539,8 +535,6 @@ impl Stream {
         let finish = candidate.finish_reason;
         if let Some(finish) = finish.filter(|raw| raw != "FINISH_REASON_UNSPECIFIED") {
             self.pending_finish = Some(finish.into_owned());
-            self.output.data.continuation.stop_details =
-                candidate.safety_ratings.or(candidate.finish_message);
         } else if is_whole {
             self.pending_finish = Some("STOP".into());
         }
@@ -654,11 +648,12 @@ impl StreamCodec for Stream {
         let mut candidates = frame.candidates.into_iter();
         if let Some(candidate) = candidates.find(|row| row.index.unwrap_or(0) == 0) {
             self.candidate(candidate, &mut events);
-        } else if let Some(feedback) = frame.prompt_feedback
-            && view::<Feedback<'_>>(&feedback).block_reason.is_some()
-        {
+        } else if let Some(reason) = frame.prompt_feedback.block_reason {
             self.pending_finish = Some("SAFETY".into());
-            self.output.data.continuation.stop_details = Some(feedback);
+            self.output.data.continuation.stop_details = Some(StopDetails {
+                reason: Some(reason.into_owned()),
+                ..StopDetails::default()
+            });
         }
         if let Some(counts) = frame.usage_metadata {
             self.output.usage(counts.into(), &mut events);

@@ -29,7 +29,7 @@ use vis_contract::{
     },
 };
 use vis_gateway_core::{
-    ApiError, Gateway,
+    ApiError, Gateway, Header,
     ports::{ASR_LANGUAGES, LiveReadiness, Random, SpeechLanguage, SpeechSession},
     services::{ApiFuture, LiveKind, LiveStart, LiveTalk, VoiceMedia, VoiceTicket},
     voice_session::{TicketAdmission, close_state, initial_state},
@@ -377,31 +377,34 @@ impl Upgrade {
             return Ok(None);
         };
         let headers = raw.headers();
-        let header = |name| {
+        let text = |header: Header| {
             headers
-                .get(name)
+                .get(header.name())
                 .and_then(|h| h.to_str().ok())
                 .unwrap_or_default()
         };
         if raw.method() != hyper::Method::GET
-            || !header("upgrade").eq_ignore_ascii_case("websocket")
-            || !header("connection")
+            || !text(Header::Upgrade).eq_ignore_ascii_case("websocket")
+            || !text(Header::Connection)
                 .split(',')
                 .any(|p| p.trim().eq_ignore_ascii_case("upgrade"))
-            || !header("sec-websocket-protocol")
+            || !text(Header::WebSocketProtocol)
                 .split(',')
                 .any(|p| p.trim() == "vis-voice.v1")
         {
             return Ok(None);
         }
         // Reject ambiguous security-sensitive headers before the core can claim a ticket.
-        if ["origin", "upgrade", "connection", "sec-websocket-protocol"]
-            .into_iter()
-            .any(|name| {
-                headers.get_all(name).iter().count() > 1
-                    || headers.get(name).is_some_and(|h| h.to_str().is_err())
-            })
-        {
+        let single = [
+            Header::Origin,
+            Header::Upgrade,
+            Header::Connection,
+            Header::WebSocketProtocol,
+        ];
+        if single.map(Header::name).into_iter().any(|name| {
+            headers.get_all(name).iter().count() > 1
+                || headers.get(name).is_some_and(|h| h.to_str().is_err())
+        }) {
             return Err(refusal(400, "invalid_media"));
         }
         let accept = socket::accept(raw).ok_or_else(|| refusal(400, "invalid_media"))?;

@@ -1,7 +1,8 @@
 //! Only bounded digests survive the request. Never publish hashes or payload text.
 use super::*;
-use serde_json::json;
-use vis_codec::etag::sha256;
+use serde_json::Map;
+use vis_codec::{etag::sha256, json};
+use vis_contract::foreign::string;
 
 #[derive(Default)]
 pub(in crate::driver) struct Prefixes(Vec<(String, Prefix)>);
@@ -73,6 +74,36 @@ struct Block {
     anchor: bool,
 }
 
+/// A row of the history, or one part of its content. `rest` has the keys without a use here.
+#[derive(Default, Deserialize, Serialize)]
+#[serde(default)]
+struct Part {
+    #[serde(rename = "type", deserialize_with = "string")]
+    kind: Option<String>,
+    #[serde(deserialize_with = "string")]
+    role: Option<String>,
+    content: Option<Value>,
+    text: Option<Value>,
+    cache_control: Option<Value>,
+    tool_use_id: Option<Value>,
+    call_id: Option<Value>,
+    id: Option<Value>,
+    #[serde(flatten)]
+    rest: Map<String, Value>,
+}
+
+impl Part {
+    /// The id of a tool call, taken out. Each API has its own name for it.
+    fn take_call_id(&mut self) -> Option<Value> {
+        let ids = [&mut self.tool_use_id, &mut self.call_id, &mut self.id];
+        ids.into_iter().find_map(Option::take)
+    }
+}
+
+fn digest(value: &impl Serialize) -> [u8; 32] {
+    sha256(&json::to_vec(value).unwrap_or_default())
+}
+
 impl Block {
     /// Why the block `next` at the same position is not this block.
     fn difference(&self, next: &Self) -> Option<Reason> {
@@ -89,28 +120,18 @@ impl Block {
 }
 
 impl Prefix {
-    fn push(&mut self, kind: Kind, mut value: Value) {
+    fn push(&mut self, kind: Kind, mut part: Part) {
         if self.blocks.len() >= 4096 {
             self.truncated = true;
             return;
         }
-        let fields = value.as_object_mut();
-        let mut anchor = false;
-        let mut id = None;
-        if let Some(fields) = fields {
-            anchor = fields.remove("cache_control").is_some();
-            if matches!(kind, Kind::ToolCall | Kind::ToolResult) {
-                id = fields
-                    .remove("tool_use_id")
-                    .or_else(|| fields.remove("call_id"))
-                    .or_else(|| fields.remove("id"))
-                    .map(|v| sha256(v.to_string().as_bytes()));
-            }
-        }
+        let anchor = part.cache_control.take().is_some();
+        let is_tool = matches!(kind, Kind::ToolCall | Kind::ToolResult);
+        let id = is_tool.then(|| part.take_call_id()).flatten();
         self.blocks.push(Block {
             kind,
-            digest: sha256(value.to_string().as_bytes()),
-            id,
+            digest: digest(&part),
+            id: id.as_ref().map(digest),
             anchor,
         });
     }
@@ -121,15 +142,20 @@ impl Prefix {
             ..Self::default()
         };
         for (kind, value) in [
-            (Kind::Model, body.model),
-            (Kind::Tools, body.tools),
-            (Kind::ToolChoice, body.tool_choice),
-            (Kind::Instructions, body.instructions),
-            (Kind::System, body.system),
-            (Kind::SystemInstruction, body.system_instruction),
+            (Kind::Model, &body.model),
+            (Kind::Tools, &body.tools),
+            (Kind::ToolChoice, &body.tool_choice),
+            (Kind::Instructions, &body.instructions),
+            (Kind::System, &body.system),
+            (Kind::SystemInstruction, &body.system_instruction),
         ] {
             if let Some(value) = value {
-                p.push(kind, value);
+                p.blocks.push(Block {
+                    kind,
+                    digest: digest(value),
+                    id: None,
+                    anchor: false,
+                });
             }
         }
         for (is_messages, items) in [
@@ -144,54 +170,48 @@ impl Prefix {
                 if p.truncated {
                     break;
                 }
-                p.item(is_messages, item);
+                p.item(is_messages, foreign::view(item));
             }
         }
         p
     }
 
-    fn item(&mut self, is_message: bool, mut item: Value) {
-        let role = foreign::view::<Turn<'_>>(&item)
-            .role()
-            .unwrap_or(Kind::Item);
-        match item.get_mut("content").map(Value::take) {
+    fn item(&mut self, is_message: bool, mut item: Part) {
+        let role = item.role.as_deref().and_then(sender).unwrap_or(Kind::Item);
+        match item.content.take() {
             // Messages encodes a lone unmarked text block as a string.
             // Moving its cache mark must not look like a content rewrite.
             Some(text @ Value::String(_)) if is_message => {
                 self.push(role, item);
-                self.part(role, json!({"type":"text","text":text}));
+                let part = Part {
+                    kind: Some("text".into()),
+                    text: Some(text),
+                    ..Part::default()
+                };
+                self.part(role, part);
             }
             Some(Value::Array(parts)) => {
                 self.push(role, item);
                 for part in parts {
-                    self.part(role, part);
+                    self.part(role, foreign::view(part));
                 }
             }
-            Some(content) => {
-                if let Some(held) = item.get_mut("content") {
-                    *held = content;
-                }
+            content => {
+                item.content = content;
                 self.part(role, item);
             }
-            None => self.part(role, item),
         }
     }
 
-    fn part(&mut self, role: Kind, value: Value) {
-        #[derive(Default, Deserialize)]
-        #[serde(default)]
-        struct Part<'a> {
-            #[serde(rename = "type", borrow, deserialize_with = "text")]
-            kind: Cow<'a, str>,
-        }
-        let kind = match &*foreign::view::<Part<'_>>(&value).kind {
+    fn part(&mut self, role: Kind, part: Part) {
+        let kind = match part.kind.as_deref().unwrap_or_default() {
             "input_image" | "image" | "image_url" => Kind::Image,
             "tool_use" | "function_call" => Kind::ToolCall,
             "tool_result" | "function_call_output" => Kind::ToolResult,
             "thinking" | "redacted_thinking" | "reasoning" => Kind::Thinking,
             _ => role,
         };
-        self.push(kind, value);
+        self.push(kind, part);
     }
 
     pub(super) fn images(&self) -> usize {
@@ -283,6 +303,7 @@ impl Prefixes {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     #[test]
     fn text_cache_mark_does_not_shift_pixels() {
         let wire = |text: Value| {

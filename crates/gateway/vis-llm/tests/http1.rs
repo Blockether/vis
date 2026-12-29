@@ -57,7 +57,7 @@ async fn streams_chunk_data_and_reuses_one_connection_after_eof() {
             socket.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 2\r\n\r\nok").await.unwrap();
         });
         let mut response = client.send(first).await.unwrap();
-        assert_eq!(response.headers["x-test"], "one, two");
+        assert_eq!(response.headers.get_named("x-test").unwrap(), "one, two");
         let mut prefix = Vec::new();
         while prefix.len() < 6 {
             prefix.extend(chunk(&mut response).await.unwrap().unwrap());

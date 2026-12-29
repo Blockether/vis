@@ -10,7 +10,7 @@ use vis_engine::{
 };
 use vis_llm_providers::{
     canonical::{Message, MessageKind, Role, ToolCall, ToolDefinition},
-    ports::{Abort, ByteStream, HttpResponse, PortError},
+    ports::{Abort, ByteStream, Header, HttpResponse, PortError},
 };
 
 /// The model answers each request with a signed thought and one text. It answers the question
@@ -104,7 +104,7 @@ impl HttpPort for Host {
         Box::pin(async move {
             Ok(HttpResponse {
                 status: 200,
-                headers: Headers::from([("content-type".into(), "application/json".into())]),
+                headers: Headers::from([(Header::ContentType, "application/json".into())]),
                 chunks: Box::pin(Bytes(Some(reply.to_string().into_bytes()))),
                 abort: Box::new(Close),
             })
@@ -463,9 +463,12 @@ fn a_suggestion_is_the_last_request_with_the_answer_and_a_question() {
             let [last, guess] = [0, 1].map(|at| bodies[at][field].take());
             let place = format!("{provider} turn {turn}");
             assert_eq!(bodies[1], bodies[0], "{place}: tools, rules or effort");
-            assert_eq!(headers[1].get("session-id"), headers[0].get("session-id"));
+            assert_eq!(
+                headers[1].get(Header::SessionId),
+                headers[0].get(Header::SessionId)
+            );
             // Codex finds its cache by this header.
-            let has_id = headers[0].contains_key("session-id");
+            let has_id = headers[0].has(Header::SessionId);
             assert_eq!(has_id, provider == "openai-codex");
             let (last, guess) = (last.as_array().unwrap(), guess.as_array().unwrap());
             // Codex takes no marks.

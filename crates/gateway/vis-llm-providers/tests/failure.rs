@@ -1,7 +1,8 @@
 use serde_json::{Value, json};
 use vis_llm_providers::{
+    canonical::StopDetails,
     error::{Category::*, *},
-    ports::Headers,
+    ports::{Header, Headers},
 };
 
 #[test]
@@ -297,10 +298,7 @@ fn cooldowns_use_the_supplied_wall_clock() {
         (&[("retry-after", "0.5")], 500),
         (&[("retry-after", "3"), ("retry-after-ms", "120.4")], 120),
     ] {
-        let headers: Headers = headers
-            .iter()
-            .map(|(name, value)| ((*name).into(), (*value).into()))
-            .collect();
+        let headers: Headers = headers.iter().copied().collect();
         let evidence = Evidence {
             headers: Some(&headers),
             ..Evidence::default()
@@ -330,14 +328,8 @@ fn cooldowns_use_the_supplied_wall_clock() {
         Some(2500)
     );
     let headers = Headers::from([
-        (
-            "anthropic-ratelimit-unified-status".into(),
-            "rejected".into(),
-        ),
-        (
-            "anthropic-ratelimit-unified-reset".into(),
-            "1994-11-06T08:49:37Z".into(),
-        ),
+        (Header::UnifiedStatus, "rejected".into()),
+        (Header::UnifiedReset, "1994-11-06T08:49:37Z".into()),
     ]);
     assert_eq!(
         retry_after_ms(
@@ -369,8 +361,8 @@ fn retry_delay_fits_the_progress_schema() {
         serde_json::from_str(include_str!("../../../../contract/schema/gateway.json")).unwrap();
     let schema = &schema["$defs"]["turn_progress_payload"];
     let headers = Headers::from([
-        ("Retry-After".into(), "2".into()),
-        ("x-request-id".into(), "req_test".into()),
+        (Header::RetryAfter, "2".into()),
+        (Header::XRequestId, "req_test".into()),
     ]);
     let failure = classify(
         &Evidence {
@@ -412,7 +404,11 @@ fn filter_keeps_provider_categories_and_refusal_details() {
     assert_eq!(error.category, ContentFiltered);
     assert_eq!(error.reached_model, Some(false));
     assert_eq!(error.filter.unwrap().categories, vec!["violence (medium)"]);
-    let stop = json!({"type":"refusal","category":"cyber","explanation":"Declined: could enable cyber harm."});
+    let stop = StopDetails {
+        category: Some("cyber".into()),
+        explanation: Some("Declined: could enable cyber harm.".into()),
+        ..StopDetails::default()
+    };
     let error = classify(
         &Evidence {
             kind: Some(FailureKind::Refusal),

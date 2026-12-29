@@ -2,7 +2,7 @@
 
 use super::common::answer;
 use crate::{
-    ApiError, Body, Gateway, Handler, Method, Params, Request, Response,
+    ApiError, Body, Gateway, Handler, Header, Method, Params, Request, Response,
     ports::{BoxFuture, Clock},
 };
 use futures_core::Stream;
@@ -166,7 +166,7 @@ fn raw_cursor(request: &Request) -> Option<(String, i64)> {
     }
     let after = request
         .headers
-        .get("last-event-id")
+        .get(Header::LastEventId)
         .and_then(|value| value.trim().parse::<i64>().ok())
         .or_else(|| after.map_or(Some(0), |value| value.parse().ok()))?;
     (after >= 0).then_some((sid, after))
@@ -185,7 +185,7 @@ impl Request {
     // A caller-supplied lease is never the identity of a scoped reader.
     fn event_client(&self) -> Option<&str> {
         self.headers
-            .get("x-vis-client-id")
+            .get(Header::ClientId)
             .filter(|_| self.can_use_lease())
     }
 
@@ -422,10 +422,7 @@ pub fn events<'a>(
         drop(loaded);
         gw.flush_session_notices(&sid, stamp).await?;
         let mut stream = Sse::raw(subscription, clock);
-        if ["cf-ray", "cf-connecting-ip", "x-forwarded-for", "via"]
-            .iter()
-            .any(|name| request.headers.get(name).is_some())
-        {
+        if is_proxied(request) {
             stream = stream.with_initial(proxy_pad(gzip));
         }
         Ok(sse_response(Box::pin(stream), gzip))
@@ -441,7 +438,7 @@ pub fn events_since<'a>(
         let sid = parse_path_sid(params.get("sid"))?;
         let tasks = request.query_str("tasks").as_deref() == Some("true");
         let cursor = since_cursor(
-            request.headers.get("last-event-id"),
+            request.headers.get(Header::LastEventId),
             raw_query(request, "cursor").as_deref(),
         );
         if request.query_raw("snapshot").is_some()
@@ -528,7 +525,7 @@ pub fn view<'a>(
             Some(reader) => reader,
             None => super::views::owned_reader(gw, request, params).await?,
         };
-        let stream = request.headers.get("accept").is_some_and(|accept| {
+        let stream = request.headers.get(Header::Accept).is_some_and(|accept| {
             accept.split(',').any(|entry| {
                 entry
                     .split(';')
@@ -640,7 +637,7 @@ fn unknown_session(raw: Option<&str>) -> ApiError {
 fn accepts_gzip(request: &Request) -> bool {
     request
         .headers
-        .get("accept-encoding")
+        .get(Header::AcceptEncoding)
         .is_some_and(|header| {
             header.to_ascii_lowercase().split(',').any(|token| {
                 let mut fields = token.split(';').map(str::trim);
@@ -648,6 +645,18 @@ fn accepts_gzip(request: &Request) -> bool {
                     && !fields.any(|field| matches!(field, "q=0" | "q=0.0" | "q=0.00" | "q=0.000"))
             })
         })
+}
+
+/// Whether a proxy passed the request on.
+fn is_proxied(request: &Request) -> bool {
+    [
+        Header::CfRay,
+        Header::CfConnectingIp,
+        Header::ForwardedFor,
+        Header::Via,
+    ]
+    .into_iter()
+    .any(|header| request.headers.has(header))
 }
 
 fn proxy_pad(gzip: bool) -> Vec<u8> {
@@ -677,8 +686,8 @@ fn proxy_pad(gzip: bool) -> Vec<u8> {
 fn sse_response(stream: ByteStream, gzip: bool) -> Response {
     if gzip {
         let mut response = Response::sse(Body::Stream(Box::pin(GzipStream::new(stream))));
-        response.headers.insert("content-encoding", "gzip");
-        response.headers.insert("vary", "Accept-Encoding");
+        response.headers.insert(Header::ContentEncoding, "gzip");
+        response.headers.insert(Header::Vary, "Accept-Encoding");
         response
     } else {
         Response::sse(Body::Stream(stream))

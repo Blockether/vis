@@ -17,7 +17,7 @@ use std::{
     sync::Arc,
 };
 use vis_gateway_core::{
-    Body, Config, Gateway, Ports, Request,
+    Body, Config, Gateway, Header, Ports, Request,
     ports::{Clock, Readiness},
     testing::{CountedIds, InlineSpawner, ManualClock, ready},
 };
@@ -309,8 +309,8 @@ fn replay_one_use_and_expiry_against_web_launches() {
                     let mut request = Request::new("POST", "/v1/web/launches");
                     request
                         .headers
-                        .insert("x-vis-protocol", gateway.protocol().protocol.to_string());
-                    request.headers.insert("x-vis-gateway-secret", "fixture");
+                        .insert(Header::Protocol, gateway.protocol().protocol.to_string());
+                    request.headers.insert(Header::GatewaySecret, "fixture");
                     let response = ready(gateway.handle(request));
                     let Body::Bytes(bytes) = response.body else {
                         panic!("missing code")

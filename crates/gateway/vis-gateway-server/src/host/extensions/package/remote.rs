@@ -2,7 +2,7 @@
 
 use super::{Duration, bad, io};
 use std::future::poll_fn;
-use vis_llm_providers::ports::{HttpPort, HttpRequest, Method};
+use vis_llm_providers::ports::{Header, HttpPort, HttpRequest, Method};
 
 pub(super) struct Download {
     pub accept: &'static str,
@@ -24,7 +24,7 @@ impl Download {
             .send(HttpRequest {
                 method: Method::Get,
                 url,
-                headers: [("accept".into(), self.accept.into())].into(),
+                headers: [(Header::Accept, self.accept.into())].into(),
                 body: vec![],
             })
             .await

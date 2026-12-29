@@ -4,7 +4,7 @@
 use bytes::Bytes;
 use http_body_util::Full;
 use hyper::body::Incoming;
-use hyper::header::{HeaderName, HeaderValue};
+use hyper::header::HeaderValue;
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper::{Request as WireRequest, Response as WireResponse, StatusCode};
@@ -16,7 +16,7 @@ use std::net::SocketAddr;
 use std::rc::Rc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::net::{TcpListener, TcpStream};
-use vis_relay_core::{Relay, Request, Response};
+use vis_relay_core::{Header, Relay, Request, Response};
 
 use crate::config::{Settings, Setup};
 use crate::limits::RateLimits;
@@ -147,16 +147,16 @@ fn describe<B>(request: &WireRequest<B>, peer: SocketAddr, settings: &Settings) 
         path: request.uri().path().to_owned(),
         origin: settings.origin().to_owned(),
         address: peer.ip().to_string(),
-        authorization: header(request, "authorization"),
-        length: header(request, "content-length").parse::<u64>().ok(),
+        authorization: header(request, Header::Authorization),
+        length: header(request, Header::ContentLength).parse::<u64>().ok(),
         now: now_ms(),
     }
 }
 
-fn header<B>(request: &WireRequest<B>, name: &str) -> String {
+fn header<B>(request: &WireRequest<B>, header: Header) -> String {
     request
         .headers()
-        .get(name)
+        .get(header.name())
         .and_then(|value| value.to_str().ok())
         .unwrap_or_default()
         .trim()
@@ -183,14 +183,10 @@ fn reply(answer: &Response) -> WireResponse<Full<Bytes>> {
     };
     let mut response = WireResponse::new(Full::new(body));
     *response.status_mut() = status;
-    for (name, value) in answer.headers() {
-        let Ok(name) = HeaderName::from_bytes(name.as_bytes()) else {
-            continue;
-        };
-        let Ok(value) = HeaderValue::from_str(value) else {
-            continue;
-        };
-        response.headers_mut().insert(name, value);
+    for (header, value) in answer.headers() {
+        response
+            .headers_mut()
+            .insert(header.name(), HeaderValue::from_static(value));
     }
     response
 }

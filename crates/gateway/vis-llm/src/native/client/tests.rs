@@ -12,6 +12,7 @@ use tokio::{
     time::timeout,
 };
 use tokio_rustls::TlsAcceptor;
+use vis_llm_providers::ports::Header;
 use vis_llm_providers::ports::HttpPort;
 
 async fn read_head(socket: &mut (impl AsyncRead + Unpin)) -> String {
@@ -95,8 +96,8 @@ async fn connect_auth_stays_at_the_proxy_and_tls_reaches_the_origin() {
                 url: format!("https://localhost:{port}/target"),
                 method: Method::Get,
                 headers: [
-                    ("authorization".into(), "Bearer fixture".into()),
-                    ("proxy-authorization".into(), "injected".into()),
+                    (Header::Authorization, "Bearer fixture".into()),
+                    (Header::ProxyAuthorization, "injected".into()),
                 ]
                 .into(),
                 body: vec![],

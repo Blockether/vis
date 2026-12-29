@@ -2,7 +2,7 @@
 
 use super::common::{answer, invalid, not_found, path_id};
 use crate::{
-    ApiError, Body, Gateway, HeaderText, Method, Params, Request, Response,
+    ApiError, Body, Gateway, Header, HeaderText, Method, Params, Request, Response,
     ports::{
         Audio, Inference, SpeechBatch, SpeechCatalog, SpeechEngine, SpeechModel, SpeechSession,
         SpeechWork, VoiceClip,
@@ -367,8 +367,10 @@ fn audio_response(audio: Audio) -> Response {
             .map_or("audio/wav".into(), HeaderText::Owned),
         audio.bytes,
     );
-    response.headers.insert("content-length", len.to_string());
-    response.headers.insert("cache-control", "no-store");
+    response
+        .headers
+        .insert(Header::ContentLength, len.to_string());
+    response.headers.insert(Header::CacheControl, "no-store");
     response
 }
 

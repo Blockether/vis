@@ -70,7 +70,7 @@ impl Parameters {
                     }
                     _ => continue,
                 };
-                headers.insert(format!("mcp-param-{name}"), text);
+                headers.insert_named(&format!("mcp-param-{name}"), text);
             }
         }
     }

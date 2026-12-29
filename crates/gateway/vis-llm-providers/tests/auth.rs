@@ -4,7 +4,7 @@ use vis_llm_providers::auth::{
     OAuth, OAuthToken, Pkce, antigravity_email, codex_poll, copilot_cache_account,
     copilot_exchange, copilot_poll, device_start, key_file, read_key, refresh_request,
 };
-use vis_llm_providers::ports::Method;
+use vis_llm_providers::ports::{Header, Method};
 
 const CLIENT: ClientCredentials<'_> = ClientCredentials {
     id: "local-fixture",
@@ -101,7 +101,7 @@ fn codex_device_steps_and_account_claim() {
 fn copilot_github_credential_is_not_the_inference_lease() {
     let req = device_start(OAuth::Copilot, CLIENT.id, Some("example.test")).unwrap();
     assert_eq!(req.url, "https://example.test/login/device/code");
-    assert!(req.headers.contains_key("editor-version"));
+    assert!(req.headers.has(Header::EditorVersion));
     let device = DeviceCode::parse(OAuth::Copilot, 200, &json!({"user_code":"CODE","device_code":"private","verification_uri":"https://example.test/activate","interval":1}).to_string()).unwrap();
     assert_eq!(device.interval_ms, 5000);
     assert!(matches!(
@@ -121,7 +121,10 @@ fn copilot_github_credential_is_not_the_inference_lease() {
     );
     let req = copilot_exchange(&oauth.oauth_token, None).unwrap();
     assert_eq!(req.method, Method::Get);
-    assert_eq!(req.headers["authorization"], "Bearer mock");
+    assert_eq!(
+        req.headers.get(Header::Authorization).unwrap(),
+        "Bearer mock"
+    );
     let value = json!({"token":"new-short-lease","expires_at":1800,"refresh_in":400,"endpoints":{"api":"https://other.example.test/v1/"}}).to_string();
     let lease = CopilotLease::parse(200, &value, oauth.account_type, None, 300_000, |host| {
         host == "other.example.test"

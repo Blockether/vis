@@ -16,7 +16,7 @@ use tokio::{
     net::TcpStream,
 };
 use tokio_rustls::TlsConnector;
-use vis_llm_providers::ports::{HttpRequest, Method, PortError};
+use vis_llm_providers::ports::{Header, HttpRequest, Method, PortError};
 
 use crate::native::wire::{Body, HeadError, Response, Stream, Wire};
 
@@ -348,18 +348,11 @@ fn encode(
         request.body.len()
     );
     let mut head = head.into_bytes();
-    for (name, value) in &request.headers {
+    for (name, value) in request.headers.iter() {
         let name = HeaderName::from_bytes(name.as_bytes()).map_err(|_| PortError::Unavailable)?;
-        match name.as_str() {
-            // These fields belong to the transport. Never forward a proxy key to the origin.
-            "host"
-            | "content-length"
-            | "transfer-encoding"
-            | "connection"
-            | "proxy-authorization"
-            | "expect"
-            | "upgrade" => continue,
-            _ => {}
+        // Never forward a proxy key to the origin.
+        if Header::named(name.as_str()).is_some_and(Header::is_transport) {
+            continue;
         }
         let value =
             HeaderValue::from_bytes(value.as_bytes()).map_err(|_| PortError::Unavailable)?;

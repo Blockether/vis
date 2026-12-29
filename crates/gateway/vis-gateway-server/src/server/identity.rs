@@ -14,6 +14,7 @@ use std::{
     task::{Context, Poll},
 };
 use vis_codec::lock::Lock;
+use vis_gateway_core::Header;
 
 const PREFIX: &str = "/v1/identity/";
 /// Public code that signs with the keys in the browser. It holds no secret.
@@ -201,7 +202,7 @@ fn denied() -> HttpResponse<WireBody> {
     let mut response = HttpResponse::new(WireBody(Body::Empty));
     *response.status_mut() = hyper::StatusCode::FORBIDDEN;
     response.headers_mut().insert(
-        "cache-control",
+        Header::CacheControl.name(),
         hyper::header::HeaderValue::from_static("no-store"),
     );
     response
@@ -212,24 +213,24 @@ fn signer() -> HttpResponse<WireBody> {
         return denied();
     };
     HttpResponse::builder()
-        .header("cache-control", "no-store")
-        .header("content-type", "application/wasm")
-        .header("x-content-type-options", "nosniff")
+        .header(Header::CacheControl.name(), "no-store")
+        .header(Header::ContentType.name(), "application/wasm")
+        .header(Header::ContentTypeOptions.name(), "nosniff")
         .body(WireBody(Body::Bytes(code.to_vec())))
         .unwrap_or_else(|_| denied())
 }
 
 /// Browsers send Origin with every POST. A foreign page never gets an answer.
 fn same_origin(headers: &hyper::HeaderMap) -> bool {
-    let one = |name: &str| {
-        let mut values = headers.get_all(name).iter();
+    let one = |header: Header| {
+        let mut values = headers.get_all(header.name()).iter();
         let first = values.next().map(|value| value.to_str().ok());
         (first, values.next().is_none())
     };
-    let (Some(Some(host)), true) = one("host") else {
+    let (Some(Some(host)), true) = one(Header::Host) else {
         return false;
     };
-    match one("origin") {
+    match one(Header::Origin) {
         (None, _) => true,
         (Some(Some(origin)), true) => ["https://", "http://"]
             .iter()
@@ -392,7 +393,7 @@ impl Login {
     }
     /// The only login of a request from the same origin. It is not checked yet.
     pub(crate) fn read(headers: &hyper::HeaderMap) -> Option<Self> {
-        let mut logins = headers.get_all("authorization").iter();
+        let mut logins = headers.get_all(Header::Authorization.name()).iter();
         let (Some(login), None) = (logins.next(), logins.next()) else {
             return None;
         };
@@ -560,7 +561,7 @@ where
     }
     let json = parts
         .headers
-        .get("content-type")
+        .get(Header::ContentType.name())
         .is_some_and(|value| value == "application/json");
     if parts.method != hyper::Method::POST
         || parts.uri.query().is_some()
@@ -569,7 +570,7 @@ where
     {
         return denied();
     }
-    let given = parts.headers.get("authorization");
+    let given = parts.headers.get(Header::Authorization.name());
     let login = || given.and_then(|value| Bearer::parse(value.to_str().ok()?));
     if given.is_some() && login().is_none() {
         return denied();
@@ -625,10 +626,10 @@ where
     };
     let work_ms = started.elapsed().as_millis();
     HttpResponse::builder()
-        .header("cache-control", "no-store")
-        .header("content-type", "application/json")
-        .header("x-vis-gateway-work-ms", work_ms.to_string())
-        .header("x-vis-gateway-time-ms", super::wall_ms())
+        .header(Header::CacheControl.name(), "no-store")
+        .header(Header::ContentType.name(), "application/json")
+        .header(Header::WorkMs.name(), work_ms.to_string())
+        .header(Header::TimeMs.name(), super::wall_ms())
         .body(WireBody(body))
         .unwrap_or_else(|_| denied())
 }
@@ -843,7 +844,7 @@ mod tests {
         install(Box::new(Slow(Arc::new(AtomicBool::new(false)))));
         let request = HttpRequest::post("/v1/identity/status")
             .header("host", "gateway")
-            .header("content-type", "application/json")
+            .header(Header::ContentType.name(), "application/json")
             .body(http_body_util::Full::new(hyper::body::Bytes::from("{}")))
             .unwrap();
         let before = super::super::wall_ms();
@@ -851,13 +852,13 @@ mod tests {
         close();
         assert_eq!(response.status(), hyper::StatusCode::OK);
         assert!(
-            response.headers()["x-vis-gateway-work-ms"]
+            response.headers()[Header::WorkMs.name()]
                 .to_str()
                 .unwrap()
                 .parse::<u64>()
                 .is_ok()
         );
-        let time = response.headers()["x-vis-gateway-time-ms"]
+        let time = response.headers()[Header::TimeMs.name()]
             .to_str()
             .unwrap()
             .parse::<u64>()
@@ -873,7 +874,7 @@ mod tests {
             install(Box::new(Slow(finished.clone())));
             let request = HttpRequest::post("/v1/identity/council/invite")
                 .header("host", "gateway")
-                .header("content-type", "application/json")
+                .header(Header::ContentType.name(), "application/json")
                 .body(http_body_util::Full::new(hyper::body::Bytes::from("{}")))
                 .unwrap();
             {

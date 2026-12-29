@@ -12,7 +12,7 @@ pub(super) use view::{SessionView, soul};
 use super::events::Notice;
 use super::{common::*, extensions, models, projects, spaces, transcripts, views};
 use crate::{
-    ApiError, Gateway, Method, Params, Request, Response,
+    ApiError, Gateway, Header, Method, Params, Request, Response,
     services::{ApiFuture, PromptOptions},
     store::{ArchiveFilter, SessionFacts, SessionLookup, SessionPatch, Space},
 };
@@ -151,9 +151,9 @@ fn runtimes<'a>(g: &'a Gateway, request: &'a Request, _: Params<'a>) -> ApiFutur
         let mut response = validated(request, &payload)?;
         response
             .headers
-            .insert("cache-control", "private, max-age=1, must-revalidate");
+            .insert(Header::CacheControl, "private, max-age=1, must-revalidate");
         response.headers.insert(
-            "vary",
+            Header::Vary,
             "Authorization, X-Vis-Gateway-Secret, X-Vis-Protocol, X-Vis-Client-Id",
         );
         Ok(response)
@@ -632,7 +632,7 @@ fn prompt<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, 
             reply.micros / 1000,
             reply.micros % 1000
         );
-        response.headers.insert("server-timing", timing);
+        response.headers.insert(Header::ServerTiming, timing);
         Ok(response)
     })
 }

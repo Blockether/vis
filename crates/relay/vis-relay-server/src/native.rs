@@ -131,7 +131,7 @@ async fn send(client: &Client, request: Post) -> Result<(u16, String), Unavailab
         return Err(Unavailable);
     }
     let mut builder = client.post(request.url).body(request.body);
-    for (name, value) in request.headers {
+    for (name, value) in request.headers.iter() {
         builder = builder.header(name, value);
     }
     let mut response = builder.send().await.map_err(|_| Unavailable)?;
@@ -161,7 +161,7 @@ fn shorten(body: &str) -> String {
 mod tests {
     use super::*;
     use http_body_util::Full;
-    use std::collections::BTreeMap;
+    use vis_relay_core::Header;
 
     fn host(body: Full<Bytes>) -> NativeHost<Full<Bytes>> {
         NativeHost::new(body, Rc::new(RateLimits::new()), client().unwrap())
@@ -172,11 +172,9 @@ mod tests {
     }
 
     fn post(url: &str) -> Post {
-        let mut headers = BTreeMap::new();
-        headers.insert("authorization".to_owned(), "bearer secret".to_owned());
         Post {
             url: url.to_owned(),
-            headers,
+            headers: [(Header::Authorization, "bearer secret".into())].into(),
             body: "{}".to_owned(),
         }
     }

@@ -1,14 +1,13 @@
 //! Short-lived Messages cursors. This is separate from credentials and replay rows.
 use crate::native::credentials::{random_tag, write_at};
 use crate::{ThreadCursor, ThreadCursors};
-use serde_json::json;
 use std::{
     fs::{self, File},
     io::Read,
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
-use vis_codec::lock::Lock;
+use vis_codec::{json, lock::Lock};
 
 const MAX_BYTES: u64 = 4096;
 const PRUNE: Duration = Duration::from_secs(300);
@@ -87,10 +86,10 @@ impl ThreadCursors for ThreadFiles {
 
     fn put(&self, session: &str, cursor: &ThreadCursor) {
         if let Some(path) = self.path(session) {
-            let bytes = json!(cursor).to_string();
-            if bytes.len() as u64 <= MAX_BYTES {
+            let bytes = json::to_vec(cursor).unwrap_or_default();
+            if !bytes.is_empty() && bytes.len() as u64 <= MAX_BYTES {
                 self.prune();
-                let _ = write_at(&path, bytes.as_bytes());
+                let _ = write_at(&path, &bytes);
             }
         }
     }

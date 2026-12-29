@@ -5,7 +5,7 @@ use std::sync::{
 };
 use vis_codec::lock::Lock;
 use vis_gateway_core::{
-    Body, Config, Gateway, Ports, Request, Response,
+    Body, Config, Gateway, Header, Ports, Request, Response,
     ports::Readiness,
     secrets::{Origin, SecretRow, Source},
     services::{ApiFuture, Events, Services},
@@ -120,7 +120,7 @@ fn request(method: &str, path: &str, body: Option<Value>) -> Request {
     if let Some(body) = body {
         request = request.with_body(body.to_string().into_bytes());
     }
-    request.headers.insert("x-vis-protocol", "26");
+    request.headers.insert(Header::Protocol, "26");
     request
 }
 

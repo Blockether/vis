@@ -6,7 +6,7 @@ use vis_codec::lock::Lock;
 use vis_engine::transcript::text_message;
 use vis_llm_providers::{
     canonical::{Role, Usage},
-    ports::{Abort, ByteStream, HttpResponse, PortError},
+    ports::{Abort, ByteStream, Header, HttpResponse, PortError},
 };
 
 thread_local! {
@@ -119,7 +119,7 @@ impl HttpPort for Http {
                 .expect("scripted HTTP reply");
             Ok(HttpResponse {
                 status,
-                headers: Headers::from([("content-type".into(), "application/json".into())]),
+                headers: Headers::from([(Header::ContentType, "application/json".into())]),
                 chunks: Box::pin(Bytes(Some(reply.to_string().into_bytes()))),
                 abort: Box::new(Close),
             })
@@ -296,11 +296,15 @@ fn replay_keeps_the_wire_prefix_and_refreshes_only_the_same_account() {
     assert_eq!(real.url, warm.url);
     assert_eq!(warm.url, "https://pinned.example/v1/messages");
     assert_eq!(
-        warm.headers.get("anthropic-beta"),
-        real.headers.get("anthropic-beta")
+        warm.headers.get(Header::AnthropicBeta),
+        real.headers.get(Header::AnthropicBeta)
     );
-    assert!(!warm.headers.contains_key("accept"));
-    assert!(warm.headers.values().any(|value| value.contains("renewed")));
+    assert!(!warm.headers.has(Header::Accept));
+    assert!(
+        warm.headers
+            .iter()
+            .any(|(_, value)| value.contains("renewed"))
+    );
     let parse = |wire: &HttpRequest| serde_json::from_slice::<Value>(&wire.body).unwrap();
     let (mut real, warm) = (parse(real), parse(warm));
     let fields = real.as_object_mut().unwrap();
@@ -462,8 +466,8 @@ fn a_refresh_goes_to_the_account_of_the_turn() {
             assert!(
                 request
                     .headers
-                    .values()
-                    .any(|value| value.contains("second")),
+                    .iter()
+                    .any(|(_, value)| value.contains("second")),
                 "{provider}"
             );
         }
@@ -529,7 +533,7 @@ fn chat_replays_the_same_body_with_one_output_token() {
         seen[1].url,
         "https://alibaba-token-plan.example/v1/chat/completions"
     );
-    assert!(!seen[1].headers.contains_key("accept"));
+    assert!(!seen[1].headers.has(Header::Accept));
     let parse = |wire: &HttpRequest| serde_json::from_slice::<Value>(&wire.body).unwrap();
     let mut real = parse(&seen[0]);
     let warm = parse(&seen[1]);
@@ -578,7 +582,7 @@ fn gemini_and_cloud_code_keep_the_prefix_and_use_the_native_output_limit() {
         let seen = h.http.seen.lock();
         assert_eq!(seen.len(), 2, "{provider}");
         assert!(seen[1].url.ends_with(suffix), "{provider}: {}", seen[1].url);
-        assert!(!seen[1].headers.contains_key("accept"));
+        assert!(!seen[1].headers.has(Header::Accept));
         let parse = |wire: &HttpRequest| serde_json::from_slice::<Value>(&wire.body).unwrap();
         let mut real = parse(&seen[0]);
         let warm = parse(&seen[1]);

@@ -12,13 +12,13 @@
 //! `bailian-cli-commands`). Do the same for the console calls in `alibaba_console.rs`.
 use super::{AccessKey, Site};
 use crate::{
-    auth::{Pkce, form, post_form},
-    ports::{Headers, HttpRequest, Method},
+    auth::{Pkce, form, post_form, seconds},
+    codec::json_bytes,
+    ports::{Header, Headers, HttpRequest, Method},
 };
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use std::borrow::Cow;
-use vis_contract::foreign::{flag, given, integer, read, text, trimmed, word};
+use vis_contract::foreign::{flag, integer, read, text, trimmed, word};
 
 /// The loopback port of the sign-in callback. `bailian-cli` registers this redirect.
 pub const CALLBACK_PORT: u16 = 12_345;
@@ -112,18 +112,19 @@ pub fn exchange_request(site: Site, access_token: &str) -> HttpRequest {
         method: Method::Post,
         url: format!("{base}/v1/exchange"),
         headers: Headers::from([
-            ("authorization".into(), format!("Bearer {access_token}")),
-            ("content-type".into(), "application/json".into()),
-            ("accept".into(), "application/json".into()),
+            (
+                Header::Authorization,
+                format!("Bearer {access_token}").into(),
+            ),
+            (Header::ContentType, "application/json".into()),
+            (Header::Accept, "application/json".into()),
         ]),
         body: Vec::new(),
     }
 }
 
 fn accept_json(mut request: HttpRequest) -> HttpRequest {
-    request
-        .headers
-        .insert("accept".into(), "application/json".into());
+    request.headers.insert(Header::Accept, "application/json");
     request
 }
 
@@ -151,10 +152,10 @@ struct Reply<'a> {
     refresh_token: Option<String>,
     #[serde(deserialize_with = "integer")]
     expires_at_ms: Option<i64>,
-    #[serde(deserialize_with = "given")]
-    expires_in: Option<Value>,
-    #[serde(deserialize_with = "given")]
-    token_type: Option<Value>,
+    #[serde(deserialize_with = "seconds")]
+    expires_in: Option<i64>,
+    #[serde(borrow, deserialize_with = "word")]
+    token_type: Option<Cow<'a, str>>,
     #[serde(borrow, deserialize_with = "word")]
     scope: Option<Cow<'a, str>>,
     #[serde(borrow, deserialize_with = "text")]
@@ -163,7 +164,7 @@ struct Reply<'a> {
 
 impl Session {
     pub fn file_bytes(&self) -> Vec<u8> {
-        serde_json::json!(self).to_string().into_bytes()
+        json_bytes(self)
     }
 
     pub fn from_file(bytes: &[u8]) -> Option<Self> {
@@ -203,21 +204,15 @@ pub fn parse_session(status: u16, body: &str, previous: Option<&str>, now_ms: i6
             Grant::Failed(status)
         };
     }
-    let expires_in = match reply.expires_in {
-        Some(Value::String(text)) => text.trim().parse::<f64>().ok().map(seconds),
-        value => value.and_then(|value| value.as_i64()),
-    };
-    let bearer = reply.token_type.is_none_or(|kind| {
-        kind.as_str()
-            .is_some_and(|kind| kind.eq_ignore_ascii_case("bearer"))
-    });
+    let kind = reply.token_type;
+    let bearer = kind.is_none_or(|kind| kind.eq_ignore_ascii_case("bearer"));
     let granted = reply.scope.is_none_or(|scope| {
         SCOPE
             .split(' ')
             .all(|want| scope.split_whitespace().any(|have| have == want))
     });
     let refresh = reply.refresh_token.or_else(|| previous.map(str::to_owned));
-    match (reply.access_token, refresh, expires_in) {
+    match (reply.access_token, refresh, reply.expires_in) {
         (Some(access_token), Some(refresh_token), Some(secs)) if secs > 0 && bearer && granted => {
             Grant::Session(Session {
                 access_token,
@@ -227,15 +222,6 @@ pub fn parse_session(status: u16, body: &str, previous: Option<&str>, now_ms: i6
         }
         _ => Grant::Failed(status),
     }
-}
-
-#[expect(
-    clippy::cast_possible_truncation,
-    clippy::as_conversions,
-    reason = "a token lifetime in seconds is far inside i64"
-)]
-fn seconds(n: f64) -> i64 {
-    if n.is_finite() { n as i64 } else { 0 }
 }
 
 /// An exchange answer. The service writes the keys in two forms.

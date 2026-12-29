@@ -15,7 +15,7 @@ use vis_contract::{
 };
 use vis_gateway_core::devices::{Alert, AlertData, Verdict};
 use vis_llm::native::NativeHttp;
-use vis_llm_providers::ports::{Headers, HttpRequest, Method, PortError};
+use vis_llm_providers::ports::{Header, Headers, HttpRequest, Method, PortError};
 
 const SUBJECT: &str = "mailto:vis@localhost";
 const BEGIN: &str = "-----BEGIN PRIVATE KEY-----\n";
@@ -327,10 +327,10 @@ fn request(home: &Path, token: &str, alert: &Alert) -> Result<HttpRequest, Verdi
         method: Method::Post,
         url: target.endpoint.to_string(),
         headers: Headers::from([
-            ("authorization".into(), authorization),
-            ("ttl".into(), "86400".into()),
-            ("content-encoding".into(), "aes128gcm".into()),
-            ("content-type".into(), "application/octet-stream".into()),
+            (Header::Authorization, authorization.into()),
+            (Header::Ttl, "86400".into()),
+            (Header::ContentEncoding, "aes128gcm".into()),
+            (Header::ContentType, "application/octet-stream".into()),
         ]),
         body,
     })

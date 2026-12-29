@@ -365,7 +365,6 @@ fn session_peer_limits(schema: &Value) -> Option<String> {
 struct Lease {
     touch_ms: u64,
     ttl_ms: u64,
-    unknown_header: String,
 }
 
 fn contract_data(schema: &Value, voice: &Value) -> String {
@@ -379,14 +378,12 @@ fn contract_data(schema: &Value, voice: &Value) -> String {
          pub(crate) const MIN_CLIENT: i64 = {};\n\
          pub(crate) const MIN_GATEWAY: i64 = {};\n\
          pub(crate) const LEASE_TOUCH_MS: u64 = {};\n\
-         pub(crate) const LEASE_TTL_MS: u64 = {};\n\
-         pub(crate) const LEASE_UNKNOWN_HEADER: &str = {:?};",
+         pub(crate) const LEASE_TTL_MS: u64 = {};",
         protocol.version,
         protocol.min_client,
         protocol.min_gateway,
         lease.touch_ms,
         lease.ttl_ms,
-        lease.unknown_header,
     )
     .unwrap();
     let limits = "/$defs/attachment_capabilities/properties";

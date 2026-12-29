@@ -1,5 +1,5 @@
 use crate::{
-    ApiError, Gateway, HeaderText, Method, Params, Request, Response, services::ApiFuture,
+    ApiError, Gateway, Header, HeaderText, Method, Params, Request, Response, services::ApiFuture,
 };
 
 pub(super) const ROUTES: super::Area = &[
@@ -53,7 +53,7 @@ fn page<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, Resp
         }
         let mut answer = Response::bytes(200, media, bytes);
         if let Some(cache) = cache {
-            answer.headers.insert("cache-control", cache);
+            answer.headers.insert(Header::CacheControl, cache);
         }
         Ok(answer)
     })
@@ -127,7 +127,7 @@ fn runtime_alias(bytes: &[u8]) -> Option<&str> {
 
 fn redirect(to: impl Into<HeaderText>) -> Response {
     let mut response = Response::empty(301);
-    response.headers.insert("location", to);
+    response.headers.insert(Header::Location, to);
     response
 }
 

@@ -14,7 +14,7 @@ use vis_contract::{
 };
 use vis_events::{Kind, Payload};
 use vis_gateway_core::{
-    Body, Config, Gateway, Ports, Request, Response,
+    Body, Config, Gateway, Header, Ports, Request, Response,
     automation::AutomationSignal,
     ports::Readiness,
     testing::{CountedIds, InlineSpawner, ManualClock, ready},
@@ -45,9 +45,9 @@ fn setup_with(services: vis_gateway_core::services::Services) -> (Gateway, Arc<M
 
 fn get(target: &str, headers: &[(&str, &str)]) -> Request {
     let mut request = Request::new("GET", target);
-    request.headers.insert("x-vis-protocol", "26");
+    request.headers.insert(Header::Protocol, "26");
     for (name, value) in headers {
-        request.headers.insert(name.to_string(), value.to_string());
+        request.headers.insert_named(name, value.to_string());
     }
     request
 }
@@ -55,14 +55,14 @@ fn get(target: &str, headers: &[(&str, &str)]) -> Request {
 fn open(response: Response) -> Pin<Box<dyn Stream<Item = Vec<u8>>>> {
     assert_eq!(response.status, 200);
     assert_eq!(
-        response.headers.get("content-type"),
+        response.headers.get(Header::ContentType),
         Some("text/event-stream")
     );
     assert_eq!(
-        response.headers.get("cache-control"),
+        response.headers.get(Header::CacheControl),
         Some("no-cache, no-transform")
     );
-    assert_eq!(response.headers.get("x-accel-buffering"), Some("no"));
+    assert_eq!(response.headers.get(Header::AccelBuffering), Some("no"));
     let Body::Stream(stream) = response.body else {
         panic!("expected a stream")
     };
@@ -120,7 +120,7 @@ fn emit(gw: &Gateway, sid: &str) {
 
 fn register_client(gw: &Gateway, pid: i64) -> String {
     let mut request = Request::new("POST", "/v1/clients");
-    request.headers.insert("x-vis-protocol", "26");
+    request.headers.insert(Header::Protocol, "26");
     let response =
         ready(gw.handle(request.with_body(json!({"pid": pid}).to_string().into_bytes())));
     assert_eq!(response.status, 200);
@@ -162,7 +162,7 @@ fn ending_a_lease_discards_unread_replay_and_live_frames() {
                 }
                 if !replace {
                     let mut request = Request::new("DELETE", &format!("/v1/clients/{first}"));
-                    request.headers.insert("x-vis-protocol", "26");
+                    request.headers.insert(Header::Protocol, "26");
                     assert_eq!(ready(gw.handle(request)).status, 200, "{case}");
                     assert_eq!(poll(&mut ended), Poll::Ready(None), "{case}");
                 }
@@ -359,7 +359,7 @@ fn gzip_flushes_ready_and_live_frames_without_waiting_for_close() {
     let path = format!("/v1/events?sids={A}");
     let request = get(&path, &[("Accept-Encoding", "gzip"), ("CF-Ray", "example")]);
     let resp = ready(gw.handle(request));
-    assert_eq!(resp.headers.get("content-encoding"), Some("gzip"));
+    assert_eq!(resp.headers.get(Header::ContentEncoding), Some("gzip"));
     let mut stream = open(resp);
     let pad = bytes(&mut stream);
     assert!(pad.len() >= 8192);
@@ -384,7 +384,7 @@ fn gzip_flushes_ready_and_live_frames_without_waiting_for_close() {
     emit(&gw, A);
     assert!(yield_chunk(&bytes(&mut stream)).contains("event: session.title_updated\n"));
     let plain = ready(gw.handle(get(&path, &[("Accept-Encoding", "gzip;q=0.000")])));
-    assert_eq!(plain.headers.get("content-encoding"), None);
+    assert_eq!(plain.headers.get(Header::ContentEncoding), None);
 }
 
 #[derive(Debug, Default)]
@@ -579,10 +579,10 @@ fn sdk_topic_stream_shares_the_lease_bus_with_publish() {
             if path == "/v1/clients" {
                 r = r.owned_stdio();
             }
-            r.headers.insert("x-vis-protocol", "26");
-            r.headers.insert("content-type", "application/json");
+            r.headers.insert(Header::Protocol, "26");
+            r.headers.insert(Header::ContentType, "application/json");
             if let Some(id) = lease {
-                r.headers.insert("x-vis-client-id", id.to_owned());
+                r.headers.insert(Header::ClientId, id.to_owned());
             }
             g.handle(r).await
         }

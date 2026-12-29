@@ -99,7 +99,11 @@ impl Worker {
         let reply = self.0.handle(req, &env, &mut host).await;
         let answer = Answer {
             status: reply.status,
-            headers: reply.headers(),
+            headers: reply
+                .headers()
+                .into_iter()
+                .map(|(header, value)| (header.name(), value))
+                .collect(),
             body: &reply.body,
         };
         serde_json::to_string(&answer).map_err(|_| JsValue::NULL)

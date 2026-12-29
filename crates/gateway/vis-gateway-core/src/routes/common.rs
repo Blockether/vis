@@ -1,4 +1,4 @@
-use crate::{ApiError, Params, Request, Response, store::ArchiveFilter};
+use crate::{ApiError, Header, Params, Request, Response, store::ArchiveFilter};
 use serde::Serialize;
 use serde_json::Value;
 use std::borrow::Cow;
@@ -35,13 +35,13 @@ pub(super) fn tagged(
     tag: String,
     answer: impl FnOnce() -> Response,
 ) -> Response {
-    let mut response = if request.headers.get("if-none-match") == Some(&tag) {
+    let mut response = if request.headers.get(Header::IfNoneMatch) == Some(&tag) {
         Response::empty(304)
     } else {
         answer()
     };
-    response.headers.insert("etag", tag);
-    response.headers.insert("cache-control", "no-cache");
+    response.headers.insert(Header::Etag, tag);
+    response.headers.insert(Header::CacheControl, "no-cache");
     response
 }
 

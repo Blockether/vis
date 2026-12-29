@@ -1,7 +1,7 @@
 use serde_json::Value;
 use std::sync::Arc;
 use vis_gateway_core::{
-    Body, Config, Gateway, Ports, Request,
+    Body, Config, Gateway, Header, Ports, Request,
     testing::{CountedIds, InlineSpawner, ManualClock, ready},
 };
 
@@ -21,9 +21,9 @@ fn default_settings_nest_their_toggles_and_answer_in_batches() {
     );
     let get = |path: &str| {
         let mut req = Request::new("GET", path);
-        req.headers.insert("x-vis-protocol", "26");
-        req.headers.insert("x-vis-min-gateway-protocol", "26");
-        req.headers.insert("x-vis-client", "vis-tui");
+        req.headers.insert(Header::Protocol, "26");
+        req.headers.insert(Header::MinGateway, "26");
+        req.headers.insert(Header::ClientName, "vis-tui");
         let answer = ready(gateway.handle(req));
         assert_eq!(answer.status, 200);
         let Body::Bytes(bytes) = answer.body else {

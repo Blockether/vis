@@ -5,6 +5,7 @@ use crate::{
     pricing,
 };
 use vis_codec::etag::{hex, json_sha256};
+use vis_llm_providers::ports::Header;
 use vis_llm_providers::{
     codec::{Refresh, has_budget},
     presets::refreshes_short_marks,
@@ -142,7 +143,9 @@ impl ModelDriver {
             return None;
         }
         let mut wire = replay.wire.clone();
-        wire.headers.extend(signing_headers(&facts));
+        let mut signed = facts.headers.clone();
+        signed.retain(is_auth);
+        wire.headers.merge(signed);
         let request = CanonicalRequest {
             model: replay.route.model.clone(),
             ..Default::default()
@@ -236,7 +239,7 @@ impl Replay {
             return None;
         }
         let mut wire = refresh.into_request(facts);
-        wire.headers.retain(|name, _| !auth_header(name));
+        wire.headers.retain(|name| !is_auth(name));
         let scope = scope(&def.facts(style, resolved), resolved);
         let upkeep = Upkeep::of(facts);
         Some((
@@ -259,26 +262,15 @@ impl Replay {
     }
 }
 
-/// The auth headers of `facts` with lowercase names, to sign a replayed request.
-fn signing_headers(facts: &ProviderFacts) -> impl Iterator<Item = (String, String)> + '_ {
-    facts.headers.iter().filter_map(|(name, value)| {
-        let name = name.to_ascii_lowercase();
-        auth_header(&name).then(|| (name, value.clone()))
-    })
-}
-
-fn auth_header(name: &str) -> bool {
-    matches!(
-        name,
-        "authorization" | "x-api-key" | "x-goog-api-key" | "proxy-authorization"
-    )
+fn is_auth(name: &str) -> bool {
+    Header::named(name).is_some_and(Header::is_auth)
 }
 
 fn scope(facts: &ProviderFacts, resolved: &Resolved) -> String {
     let headers: Vec<_> = facts
         .headers
         .iter()
-        .filter(|(name, _)| resolved.account.is_none() || !auth_header(&name.to_ascii_lowercase()))
+        .filter(|(name, _)| resolved.account.is_none() || !is_auth(name))
         .collect();
     hex(&json_sha256(&(
         &facts.base_url,

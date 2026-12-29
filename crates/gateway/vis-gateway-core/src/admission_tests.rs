@@ -3,6 +3,7 @@ mod oracle;
 
 use super::*;
 use crate::{
+    Header,
     services::{Events, Services},
     testing::{CountedIds, InlineSpawner, ManualClock, ready},
 };
@@ -40,7 +41,7 @@ fn verify(req: &Request) -> Result<Principal, ApiError> {
     if !allowed {
         return Err(unauthorized());
     }
-    let actor = match req.headers.get("authorization") {
+    let actor = match req.headers.get(Header::Authorization) {
         Some("Bearer a") => alice("local"),
         Some("Bearer b") => bob("local"),
         Some("Bearer foreign") => alice("remote"),
@@ -361,19 +362,19 @@ fn fixture_with(blocks: bool) -> (Gateway, Arc<Source>) {
 fn event_request(method: &str, path: &str, proof: &str) -> Request {
     let mut req = Request::new(method, path);
     req.headers
-        .insert("x-vis-protocol", contract_data::PROTOCOL.to_string());
+        .insert(Header::Protocol, contract_data::PROTOCOL.to_string());
     if !proof.is_empty() {
         req.headers
-            .insert("authorization", format!("Bearer {proof}"));
+            .insert(Header::Authorization, format!("Bearer {proof}"));
     }
-    req.headers.insert("x-vis-role", "admin");
-    req.headers.insert("x-vis-owner", "bob");
+    req.headers.insert_named("x-vis-role", "admin");
+    req.headers.insert_named("x-vis-owner", "bob");
     req
 }
 
 fn request(method: &str, topic: &str, proof: &str) -> Request {
     let mut req = event_request(method, &format!("/v1/events?topic={topic}"), proof);
-    req.headers.insert("x-vis-client-id", "desktop");
+    req.headers.insert(Header::ClientId, "desktop");
     req
 }
 
@@ -394,7 +395,7 @@ fn a_target_or_host_transport_cannot_replace_the_actor() {
                 let req = request(method, target, proof);
                 let response = ready(gateway.handle(if native { req.owned_stdio() } else { req }));
                 assert_eq!(response.status, 401);
-                assert_eq!(response.headers.get("x-vis-client-lease-unknown"), None);
+                assert_eq!(response.headers.get(Header::LeaseUnknown), None);
             }
         }
     }
@@ -405,7 +406,7 @@ fn a_target_or_host_transport_cannot_replace_the_actor() {
                 let req = request(method, target, proof);
                 let response = ready(gateway.handle(if native { req.owned_stdio() } else { req }));
                 assert_eq!(response.status, 200);
-                assert_eq!(response.headers.get("x-vis-client-lease-unknown"), None);
+                assert_eq!(response.headers.get(Header::LeaseUnknown), None);
             }
         }
     }
@@ -465,7 +466,7 @@ fn replay_checks_the_session_before_loading_or_subscribing() {
                 "",
             ] {
                 let mut req = event_request("GET", &path, proof);
-                req.headers.insert("last-event-id", "1");
+                req.headers.insert(Header::LastEventId, "1");
                 assert_eq!(ready(gw.handle(req)).status, 401);
             }
             assert_eq!(source.reads.load(Ordering::SeqCst), before);
@@ -565,8 +566,8 @@ fn an_unsupported_host_refuses_a_verified_block_before_reading_it() {
 fn a_foreign_actor_cannot_start_a_direct_block() {
     let (gw, _) = sessions();
     let mut req = event_request("POST", &format!("/v1/sessions/{A}/run"), "b");
-    req.headers.insert("x-vis-owner", "alice");
-    req.headers.insert("x-vis-caller-session", A);
+    req.headers.insert_named("x-vis-owner", "alice");
+    req.headers.insert_named("x-vis-caller-session", A);
     let req = req.with_body_reader(Box::pin(async { panic!("foreign block body was read") }));
     assert_eq!(ready(gw.handle(req)).status, 401);
 }
@@ -650,13 +651,13 @@ fn a_direct_block_authority_ends_when_its_request_is_dropped() {
 
 fn block_request(sid: &str, proof: &str) -> Request {
     let mut req = event_request("POST", &format!("/v1/sessions/{sid}/run"), proof);
-    req.headers.insert("x-vis-client-id", "forged");
+    req.headers.insert(Header::ClientId, "forged");
     req.with_body(br#"{"code":"pass"}"#.to_vec())
 }
 
 fn open_stream(gw: &Gateway) -> (events::ByteStream, String) {
     let mut req = event_request("GET", "/v1/attach", "a");
-    req.headers.insert("x-vis-client-id", "desktop");
+    req.headers.insert(Header::ClientId, "desktop");
     let response = ready(gw.handle(req));
     let Body::Stream(mut stream) = response.body else {
         panic!("expected stream")
@@ -685,7 +686,7 @@ fn a_stream_id_is_not_authority_to_control_it() {
     for proof in ["b", "alternate-key", "other-client"] {
         let mut req = event_request("POST", &path, proof)
             .with_body_reader(Box::pin(async { panic!("read foreign control body") }));
-        req.headers.insert("x-vis-client-id", "phone");
+        req.headers.insert(Header::ClientId, "phone");
         assert_eq!(ready(gw.handle(req)).status, 404);
     }
     let id = path.strip_prefix("/v1/attach/").unwrap();

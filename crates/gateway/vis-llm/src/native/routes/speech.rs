@@ -4,7 +4,6 @@ use super::Routes;
 use crate::Definition;
 use crate::transport::{Body, before};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use std::borrow::Cow;
 use vis_contract::{
     base64::{base64_decode, base64_encode},
@@ -17,8 +16,8 @@ use vis_gateway_core::{
     services::ApiFuture,
 };
 use vis_llm_providers::{
-    codec::json_bytes,
-    ports::{Headers, HttpRequest, Method},
+    codec::{chat::Prose, json_bytes},
+    ports::{Header, Headers, HttpRequest, Method},
 };
 
 const TIMEOUT_MS: u64 = 120_000;
@@ -117,10 +116,8 @@ fn multipart(fields: &[(&str, &str)], wav: &[u8]) -> Vec<u8> {
 }
 
 fn with_type(mut headers: Headers, content_type: &str) -> Headers {
-    headers.retain(|key, _| {
-        !key.eq_ignore_ascii_case("content-type") && !key.eq_ignore_ascii_case("accept")
-    });
-    headers.insert("content-type".into(), content_type.into());
+    headers.remove(Header::Accept);
+    headers.insert(Header::ContentType, content_type.to_owned());
     headers
 }
 
@@ -303,24 +300,32 @@ fn answer<'a, T: Deserialize<'a> + Default>(body: &'a [u8]) -> Option<T> {
     foreign::read(str::from_utf8(body).ok()?).ok()
 }
 
-/// The error of a provider: `{"error": text}` or `{"error": {"message": text}}`, or a text beside
-/// it.
+/// The error of a provider: `{"error": text}`, or a text beside it.
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct Refusal<'a> {
-    error: Value,
+    #[serde(borrow, deserialize_with = "word")]
+    error: Option<Cow<'a, str>>,
     #[serde(borrow, deserialize_with = "word")]
     message: Option<Cow<'a, str>>,
     #[serde(borrow, deserialize_with = "word")]
     detail: Option<Cow<'a, str>>,
 }
 
+/// The other form of the error: `{"error": {"message": text}}`.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Nested<'a> {
+    #[serde(borrow, deserialize_with = "object")]
+    error: Said<'a>,
+}
+
 /// The provider's own error text, bounded, or the status.
 fn error_text(status: u16, body: &[u8]) -> String {
     let refusal: Refusal<'_> = answer(body).unwrap_or_default();
-    let nested: Said<'_> = foreign::view(&refusal.error);
-    let detail = nested.message.or(refusal.message).or(refusal.detail);
-    let detail = detail.as_deref().or_else(|| refusal.error.as_str());
+    let nested: Nested<'_> = answer(body).unwrap_or_default();
+    let texts = [nested.error.message, refusal.message, refusal.detail];
+    let detail = texts.into_iter().flatten().next().or(refusal.error);
     let detail = detail.unwrap_or_default();
     let detail: String = detail.chars().take(300).collect();
     if detail.is_empty() {
@@ -377,7 +382,7 @@ struct Choice {
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct Message {
-    content: Value,
+    content: Option<Prose>,
 }
 
 impl<'a> Heard<'a> {
@@ -385,15 +390,8 @@ impl<'a> Heard<'a> {
         if let Some(text) = self.text.or(self.sentence.text) {
             return Some(text);
         }
-        match self.choices.into_iter().next()?.message.content {
-            Value::String(text) => Some(text.into()),
-            Value::Array(parts) => {
-                let parts = parts.iter().map(foreign::view::<Spelled<'_>>);
-                let text: String = parts.filter_map(|part| part.text).collect();
-                Some(text.into())
-            }
-            Value::Null | Value::Bool(_) | Value::Number(_) | Value::Object(_) => None,
-        }
+        let Prose(text) = self.choices.into_iter().next()?.message.content?;
+        Some(text.into())
     }
 }
 
@@ -584,8 +582,8 @@ mod tests {
 
     fn auth() -> Headers {
         Headers::from([
-            ("authorization".into(), "Bearer t".into()),
-            ("content-type".into(), "text/event-stream".into()),
+            (Header::Authorization, "Bearer t".into()),
+            (Header::ContentType, "text/event-stream".into()),
         ])
     }
 
@@ -628,9 +626,12 @@ mod tests {
             request.url,
             "https://api.openai.com/v1/audio/transcriptions"
         );
-        assert_eq!(request.headers["authorization"], "Bearer t");
         assert_eq!(
-            request.headers["content-type"],
+            request.headers.get(Header::Authorization).unwrap(),
+            "Bearer t"
+        );
+        assert_eq!(
+            request.headers.get(Header::ContentType).unwrap(),
             format!("multipart/form-data; boundary={BOUNDARY}")
         );
         let body = String::from_utf8_lossy(&request.body);
@@ -672,7 +673,10 @@ mod tests {
             request.url,
             "https://token-plan.ap-southeast-1.maas.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation"
         );
-        assert_eq!(request.headers["content-type"], "application/json");
+        assert_eq!(
+            request.headers.get(Header::ContentType).unwrap(),
+            "application/json"
+        );
         let audio = base64_encode(&wav(24_000));
         assert!(audio.starts_with("UklGR"));
         let start = r#"{"model":"qwen-audio-3.0-asr-flash","input":{"messages":[{"role":"user","content":[{"type":"input_audio","input_audio":{"data":"data:audio/wav;base64,"#;

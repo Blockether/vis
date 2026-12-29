@@ -1,7 +1,7 @@
 //! Pure credential adapters. The host owns consent, callbacks, time, and private storage.
 use crate::{
     codec::json_bytes,
-    ports::{EntropyPort, Headers, HttpRequest, Method, PortError},
+    ports::{EntropyPort, Header, Headers, HttpRequest, Method, PortError},
 };
 use base64::{
     Engine as _,
@@ -9,7 +9,7 @@ use base64::{
 };
 use core::fmt::{self, Write};
 use serde::{Deserialize, Deserializer, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 use vis_codec::etag::Sha256;
 use vis_contract::foreign::{count, filled, flag, object, read};
 
@@ -96,11 +96,15 @@ fn required(field: Option<String>) -> Result<String, AuthError> {
     field.ok_or(AuthError::MissingField)
 }
 
-/// A number as whole units.
-fn whole<'de, D: Deserializer<'de>>(from: D) -> Result<Option<i64>, D::Error> {
+/// Whole seconds. Some services write them as a text.
+pub(crate) fn seconds<'de, D: Deserializer<'de>>(from: D) -> Result<Option<i64>, D::Error> {
     let value = Value::deserialize(from)?;
     let whole = value.as_i64();
-    Ok(whole.or_else(|| value.as_f64().filter(|v| v.is_finite()).map(|v| v as i64)))
+    Ok(whole.or_else(|| {
+        let text = || value.as_str()?.trim().parse().ok();
+        let seconds: Option<f64> = value.as_f64().or_else(text);
+        seconds.filter(|n| n.is_finite()).map(|n| n as i64)
+    }))
 }
 
 /// The answer of a token endpoint. A device poll without a token has an `error`.
@@ -111,7 +115,7 @@ struct TokenReply {
     access_token: Option<String>,
     #[serde(deserialize_with = "filled")]
     refresh_token: Option<String>,
-    #[serde(deserialize_with = "whole")]
+    #[serde(deserialize_with = "seconds")]
     expires_in: Option<i64>,
     #[serde(deserialize_with = "object")]
     account: Owner,
@@ -165,13 +169,13 @@ pub(crate) fn form(fields: &[(&str, &str)]) -> String {
         .join("&")
 }
 
-fn post(url: String, kind: &str, body: Vec<u8>) -> HttpRequest {
+fn post(url: String, kind: &'static str, body: Vec<u8>) -> HttpRequest {
     HttpRequest {
         method: Method::Post,
         url,
         headers: Headers::from([
-            ("content-type".into(), kind.into()),
-            ("accept".into(), "application/json".into()),
+            (Header::ContentType, kind.into()),
+            (Header::Accept, "application/json".into()),
         ]),
         body,
     }
@@ -224,8 +228,8 @@ fn bearer_get(url: String, token: &str) -> HttpRequest {
         method: Method::Get,
         url,
         headers: Headers::from([
-            ("accept".into(), "application/json".into()),
-            ("authorization".into(), format!("Bearer {token}")),
+            (Header::Accept, "application/json".into()),
+            (Header::Authorization, format!("Bearer {token}").into()),
         ]),
         body: Vec::new(),
     }
@@ -535,7 +539,7 @@ impl OAuthToken {
             access_token: Option<String>,
             #[serde(deserialize_with = "filled")]
             refresh_token: Option<String>,
-            #[serde(deserialize_with = "whole")]
+            #[serde(deserialize_with = "seconds")]
             expires_at_ms: Option<i64>,
             #[serde(deserialize_with = "filled")]
             account_uuid: Option<String>,
@@ -562,6 +566,24 @@ impl OAuthToken {
             expires_at_ms: saved.expires_at_ms.ok_or(AuthError::MissingField)?,
             account,
         })
+    }
+
+    /// The credential file after the provider ended the sign-in: `read_file` refuses it from now
+    /// on. The other fields stay, also those that Vis does not know.
+    pub fn ended_file(bytes: &[u8]) -> serde_json::Result<Vec<u8>> {
+        #[derive(Default, Deserialize, Serialize)]
+        #[serde(default)]
+        struct Ended {
+            #[serde(flatten)]
+            saved: Map<String, Value>,
+            #[serde(deserialize_with = "flag")]
+            reauth_required: Option<bool>,
+        }
+        let ended = Ended {
+            reauth_required: Some(true),
+            ..serde_json::from_slice(bytes)?
+        };
+        serde_json::to_vec_pretty(&ended)
     }
 
     pub fn file_bytes(&self, adapter: OAuth, now: i64) -> Result<Vec<u8>, AuthError> {
@@ -671,12 +693,7 @@ fn github_url(enterprise: Option<&str>, path: &str) -> Result<String, AuthError>
 
 fn copilot_headers(mut request: HttpRequest) -> HttpRequest {
     if let Some(preset) = crate::presets::preset("github-copilot") {
-        request.headers.extend(
-            preset
-                .headers
-                .iter()
-                .map(|(key, value)| ((*key).into(), (*value).into())),
-        );
+        request.headers.extend(preset.headers.iter().copied());
     }
     request
 }
@@ -713,8 +730,8 @@ struct DeviceReply {
     device_auth_id: Option<String>,
     #[serde(deserialize_with = "filled")]
     device_code: Option<String>,
-    /// Codex can write the seconds as a text.
-    interval: Value,
+    #[serde(deserialize_with = "seconds")]
+    interval: Option<i64>,
     #[serde(deserialize_with = "count")]
     expires_in: Option<u64>,
 }
@@ -725,11 +742,7 @@ impl DeviceCode {
         let reply: DeviceReply = read(body).unwrap_or_default();
         match adapter {
             OAuth::Codex => {
-                let interval = &reply.interval;
-                let interval = interval
-                    .as_str()
-                    .map_or_else(|| interval.as_i64(), |text| text.parse().ok());
-                let seconds = interval.unwrap_or(5).clamp(1, 60).unsigned_abs();
+                let seconds = reply.interval.unwrap_or(5).clamp(1, 60).unsigned_abs();
                 Ok(Self {
                     user_code: required(reply.user_code.or(reply.usercode))?,
                     verification_uri: "https://auth.openai.com/codex/device".into(),
@@ -743,9 +756,9 @@ impl DeviceCode {
                 verification_uri: required(reply.verification_uri)?,
                 interval_ms: reply
                     .interval
-                    .as_u64()
                     .unwrap_or(5)
                     .max(5)
+                    .unsigned_abs()
                     .saturating_mul(1000),
                 expires_in_ms: reply.expires_in.unwrap_or(900).saturating_mul(1000),
                 device: required(reply.device_code)?,
@@ -934,9 +947,9 @@ impl fmt::Debug for CopilotLease {
 struct LeaseReply {
     #[serde(deserialize_with = "filled")]
     token: Option<String>,
-    #[serde(deserialize_with = "whole")]
+    #[serde(deserialize_with = "seconds")]
     expires_at: Option<i64>,
-    #[serde(deserialize_with = "whole")]
+    #[serde(deserialize_with = "seconds")]
     refresh_in: Option<i64>,
     #[serde(deserialize_with = "object")]
     endpoints: Endpoints,

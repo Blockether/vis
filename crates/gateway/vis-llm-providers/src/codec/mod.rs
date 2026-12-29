@@ -2,9 +2,12 @@
 mod arguments;
 mod body;
 mod cache_key;
+mod key;
 mod refresh;
 mod replay;
 use body::{DataUrl, Field, Fields, JsonText, Schema};
+pub(crate) use key::Key;
+use key::Name;
 use refresh::shortest;
 pub use refresh::{Refresh, has_budget};
 use replay::{Piece, Replay, Shown, Turn, normal_id, wire_id};
@@ -16,12 +19,12 @@ pub mod responses;
 
 use crate::{
     canonical::*,
-    ports::{Headers, HttpRequest, Method, header},
+    ports::{Header, Headers, HttpRequest, Method},
     presets::ApiStyle,
     sse::{Error, Event},
 };
 use serde::{Deserialize, Deserializer, Serialize};
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 use std::{
     borrow::Cow,
     collections::{BTreeMap, HashMap, HashSet},
@@ -29,7 +32,7 @@ use std::{
 use vis_contract::{
     base64::base64_decode,
     foreign::{
-        count, flag, given, list, maybe, object, present, read, rows, text, values, view, word,
+        count, filled, flag, given, list, maybe, object, present, read, rows, text, view, word,
     },
 };
 
@@ -100,18 +103,14 @@ fn post_bytes(
     stream: bool,
     defaults: Headers,
 ) -> HttpRequest {
-    let mut headers = Headers::from([("content-type".into(), "application/json".into())]);
+    let mut headers = Headers::from([(Header::ContentType, "application/json".into())]);
     if stream {
-        headers.insert("accept-encoding".into(), "identity".into());
+        headers.insert(Header::AcceptEncoding, "identity");
     }
-    headers.extend(defaults);
-    headers.extend(
-        f.headers
-            .iter()
-            .map(|(k, v)| (k.to_ascii_lowercase(), v.clone())),
-    );
+    headers.merge(defaults);
+    headers.merge(f.headers.clone());
     if stream {
-        headers.insert("accept".into(), "text/event-stream".into());
+        headers.insert(Header::Accept, "text/event-stream");
     }
     HttpRequest {
         method: Method::Post,
@@ -182,13 +181,10 @@ fn inference_post_bytes(
                 vision |= matches!(part.content, Content::Image { .. });
             }
         }
-        defaults.insert(
-            "x-initiator".into(),
-            if agent { "agent" } else { "user" }.into(),
-        );
-        defaults.insert("openai-intent".into(), "conversation-edits".into());
+        defaults.insert(Header::Initiator, if agent { "agent" } else { "user" });
+        defaults.insert(Header::OpenaiIntent, "conversation-edits");
         if vision {
-            defaults.insert("copilot-vision-request".into(), "true".into());
+            defaults.insert(Header::CopilotVisionRequest, "true");
         }
     }
     let mut http = post_bytes(facts, path, body, stream, defaults);
@@ -296,7 +292,6 @@ fn valid_inline(data: &str) -> bool {
 }
 
 /// The options of the user that a codec gives another name or place.
-#[derive(Default)]
 struct Extra<'a> {
     max_tokens: Option<&'a Value>,
     max_output_tokens: Option<&'a Value>,
@@ -310,21 +305,17 @@ struct Extra<'a> {
 
 impl<'a> From<&'a Object> for Extra<'a> {
     fn from(options: &'a Object) -> Self {
-        let mut extra = Self::default();
-        for (name, value) in options {
-            match name.as_str() {
-                "max_tokens" => extra.max_tokens = Some(value),
-                "max_output_tokens" => extra.max_output_tokens = Some(value),
-                "reasoning_effort" => extra.reasoning_effort = value.as_str(),
-                "verbosity" => extra.verbosity = value.as_str(),
-                "response_format" => extra.response_format = Some(value),
-                "generationConfig" => extra.generation_config = Some(value),
-                "temperature" => extra.temperature = Some(value),
-                "thinkingConfig" => extra.thinking_config = Some(value),
-                _ => {}
-            }
+        let text = |key: Key| key.of(options).and_then(Value::as_str);
+        Self {
+            max_tokens: Key::MaxTokens.of(options),
+            max_output_tokens: Key::MaxOutputTokens.of(options),
+            reasoning_effort: text(Key::ReasoningEffort),
+            verbosity: text(Key::Verbosity),
+            response_format: Key::ResponseFormat.of(options),
+            generation_config: Key::GenerationConfig.of(options),
+            temperature: Key::Temperature.of(options),
+            thinking_config: Key::ThinkingConfig.of(options),
         }
-        extra
     }
 }
 
@@ -423,9 +414,9 @@ fn tools<'a>(
             ToolRow::Plain(tool)
         }
     });
-    body.set("tools", Field::Tools(tools.collect()));
+    body.set(Key::Tools, Field::Tools(tools.collect()));
     let choice = Choice::of(&request.tool_choice, style);
-    body.set("tool_choice", Field::Choice(choice));
+    body.set(Key::ToolChoice, Field::Choice(choice));
 }
 
 impl<'a> Choice<'a> {
@@ -557,14 +548,6 @@ fn kind<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Cow<'de, str>>, D::
     struct Kind<'a>(#[serde(borrow, deserialize_with = "text")] Cow<'a, str>);
 
     Ok(Option::<Kind<'_>>::deserialize(from)?.map(|kind| kind.0))
-}
-
-/// Why a model stopped, in `stop_details`.
-#[derive(Default, Deserialize, Serialize)]
-#[serde(default)]
-struct StopDetails<'a> {
-    #[serde(borrow, deserialize_with = "word")]
-    reason: Option<Cow<'a, str>>,
 }
 
 /// What a provider says about a failure.
@@ -898,7 +881,7 @@ impl Output {
             let input = settled.unwrap_or_else(|error| {
                 let broken = &mut self.data.continuation.broken_calls;
                 broken.insert(b.id.clone(), error);
-                json!({})
+                Map::new().into()
             });
             let call = ToolCall {
                 id: b.id.clone(),
@@ -981,12 +964,12 @@ impl Output {
 
     fn set_http_facts(&mut self, status: u16, headers: &Headers) {
         let facts = &mut self.data.continuation;
-        let header = |name| header(headers, name).map(str::to_owned);
+        let header = |header| headers.get(header).map(str::to_owned);
         facts.http_status = Some(status);
-        facts.request_id = header("x-request-id")
-            .or_else(|| header("request-id"))
-            .or_else(|| header("x-litellm-call-id"));
-        facts.turn_state = header("x-codex-turn-state");
+        facts.request_id = header(Header::XRequestId)
+            .or_else(|| header(Header::RequestId))
+            .or_else(|| header(Header::LitellmCallId));
+        facts.turn_state = header(Header::CodexTurnState);
     }
 
     fn served_model(&mut self, model: Option<&str>) {

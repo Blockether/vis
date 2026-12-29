@@ -15,8 +15,8 @@ use vis_llm::{
     Account, Configured, CredentialError, Credentials, Definition, ModelDriver, Resolved,
 };
 use vis_llm_providers::ports::{
-    Abort, ByteStream, ClockPort, Headers, HttpPort, HttpRequest, HttpResponse, PortError,
-    TimerPort, header,
+    Abort, ByteStream, ClockPort, Header, Headers, HttpPort, HttpRequest, HttpResponse, PortError,
+    TimerPort,
 };
 
 const A: &str = "00000000-0000-4000-8000-00000000000a";
@@ -60,7 +60,9 @@ impl Abort for NoAbort {
 
 impl HttpPort for Fake {
     fn send(&self, request: HttpRequest) -> BoxFuture<'_, Result<HttpResponse, PortError>> {
-        let token = header(&request.headers, "authorization")
+        let token = request
+            .headers
+            .get(Header::Authorization)
             .unwrap_or_default()
             .trim_start_matches("Bearer ")
             .to_owned();
@@ -81,8 +83,8 @@ impl HttpPort for Fake {
             Ok(HttpResponse {
                 status,
                 headers: Headers::from([
-                    ("content-type".into(), "application/json".into()),
-                    ("retry-after".into(), "60".into()),
+                    (Header::ContentType, "application/json".into()),
+                    (Header::RetryAfter, "60".into()),
                 ]),
                 chunks: Box::pin(Chunks(Some(body))),
                 abort: Box::new(NoAbort),

@@ -11,6 +11,14 @@ pub const DEFAULT_MAX_TOKENS: u64 = 32_000;
 const TTL_BETA: &str = "extended-cache-ttl-2025-04-11";
 const FALLBACK_BETA: &str = "server-side-fallback-2026-07-01";
 
+/// Ask Anthropic for its own fallback after a refusal, unless the options name one already.
+pub fn offer_server_fallback(provider: &str, model: &str, options: &mut Map<String, Value>) {
+    if supports_server_fallback(provider, model) {
+        let fallbacks = options.entry(Key::Fallbacks.wire());
+        fallbacks.or_insert_with(|| "default".into());
+    }
+}
+
 /// Only these Anthropic models accept the server-side fallback option.
 pub fn supports_server_fallback(provider: &str, model: &str) -> bool {
     matches!(provider, "anthropic" | "anthropic-coding-plan")
@@ -355,20 +363,23 @@ struct ThinkingOption<'a> {
 /// Vis can fold earlier tool results. Keep matching signatures across folds.
 /// Keep the thread identity stable from the first adaptive request.
 fn bind_thinking(body: &mut Fields<'_>, signed_history: bool) {
-    let is_unset = matches!(body.get("thinking"), None | Some(Field::Given(Value::Null)));
+    let is_unset = matches!(
+        body.get(Key::Thinking),
+        None | Some(Field::Given(Value::Null))
+    );
     if signed_history && is_unset {
-        body.set("thinking", adaptive(None));
+        body.set(Key::Thinking, adaptive(None));
     }
-    match body.get("thinking") {
+    match body.get(Key::Thinking) {
         Some(Field::Thinking(Thinking::Adaptive { .. })) => {
-            body.set("thinking", adaptive(Some(BlockBinding::DropBlock)));
+            body.set(Key::Thinking, adaptive(Some(BlockBinding::DropBlock)));
         }
         Some(Field::Given(Value::Object(given)))
-            if !given.contains_key("block_binding")
+            if !Key::BlockBinding.is_in(given)
                 && view::<ThinkingOption<'_>>(given).kind == "adaptive" =>
         {
             let binding = Field::Binding(BlockBinding::DropBlock);
-            body.set_in("thinking", "block_binding", binding);
+            body.set_in(Key::Thinking, Key::BlockBinding, binding);
         }
         _ => {}
     }
@@ -383,7 +394,7 @@ fn adaptive(block_binding: Option<BlockBinding>) -> Thinking {
 
 /// A thinking budget needs more room than itself. An effort goes with adaptive thinking only.
 fn fit_thinking<'a>(body: &mut Fields<'a>, given: Option<&Value>, effort: Option<&'a str>) {
-    let (is_adaptive, budget) = match body.get("thinking") {
+    let (is_adaptive, budget) = match body.get(Key::Thinking) {
         Some(Field::Thinking(Thinking::Adaptive { .. })) => (true, None),
         Some(Field::Thinking(Thinking::Enabled { budget_tokens, .. })) => (false, *budget_tokens),
         Some(Field::Given(_) | Field::Fields(_)) => {
@@ -394,16 +405,16 @@ fn fit_thinking<'a>(body: &mut Fields<'a>, given: Option<&Value>, effort: Option
         _ => (false, None),
     };
     if let Some(budget) = budget.filter(|budget| *budget > 0) {
-        let max = match body.get("max_tokens") {
+        let max = match body.get(Key::MaxTokens) {
             Some(Field::Number(max)) => Some(*max),
             Some(Field::Given(max)) => max.as_u64(),
             _ => None,
         };
         let room = max.unwrap_or(DEFAULT_MAX_TOKENS);
-        body.set("max_tokens", room.max(budget.saturating_add(1024)));
+        body.set(Key::MaxTokens, room.max(budget.saturating_add(1024)));
     }
     if is_adaptive && let Some(effort) = effort {
-        body.set_in("output_config", "effort", effort);
+        body.set_in(Key::OutputConfig, Key::Effort, effort);
     }
 }
 
@@ -461,42 +472,42 @@ fn shape<'a>(request: &'a CanonicalRequest, facts: &'a ProviderFacts) -> Fields<
     }
     let system = system(facts, &replay);
     let mut body = Fields::default();
-    body.set("model", request.model.as_str());
+    body.set(Key::Model, request.model.as_str());
     let messages = Conversation { replay, preserve };
-    body.set("messages", Field::Messages(messages));
+    body.set(Key::Messages, Field::Messages(messages));
     let limit = request.max_tokens.unwrap_or(DEFAULT_MAX_TOKENS);
-    body.set("max_tokens", limit);
+    body.set(Key::MaxTokens, limit);
     let is_stream = stream_requested(request, facts);
-    body.set_some("stream", is_stream.then_some(true));
+    body.set_some(Key::Stream, is_stream.then_some(true));
     let thinking = facts.anthropic_thinking.as_ref().map(thinking_field);
-    body.set_some("thinking", thinking);
+    body.set_some(Key::Thinking, thinking);
     body.merge(
         &facts.extra_body,
         &[
-            "system",
-            "tools",
-            "tool_choice",
-            "stream_options",
-            "prompt_cache_key",
-            "text",
-            "reasoning_effort",
+            Key::System,
+            Key::Tools,
+            Key::ToolChoice,
+            Key::StreamOptions,
+            Key::PromptCacheKey,
+            Key::Text,
+            Key::ReasoningEffort,
         ],
     );
     if matches!(
         facts.provider.as_str(),
         "zai" | "zai-coding-plan" | "zai-coding"
     ) {
-        let effort = facts.extra_body.get("reasoning_effort");
-        body.set_some("reasoning_effort", effort);
+        let effort = Key::ReasoningEffort.of(&facts.extra_body);
+        body.set_some(Key::ReasoningEffort, effort);
     }
-    let tier = body.given("service_tier").and_then(Value::as_str);
+    let tier = body.given(Key::ServiceTier).and_then(Value::as_str);
     if matches!(tier, Some("priority" | "ultrafast")) {
-        body.remove("service_tier");
+        body.remove(Key::ServiceTier);
     }
     if preserve {
         bind_thinking(&mut body, signed_history);
     }
-    let given = facts.extra_body.get("thinking");
+    let given = Key::Thinking.of(&facts.extra_body);
     fit_thinking(&mut body, given, request.reasoning_effort.as_deref());
     tools(
         request,
@@ -504,7 +515,7 @@ fn shape<'a>(request: &'a CanonicalRequest, facts: &'a ProviderFacts) -> Fields<
         ApiStyle::Messages,
         facts.strip_additional_properties,
     );
-    body.set_some("system", system);
+    body.set_some(Key::System, system);
     body
 }
 
@@ -520,7 +531,7 @@ fn holds_long_cache(value: &Value) -> bool {
     match value {
         Value::Array(rows) => rows.iter().any(holds_long_cache),
         Value::Object(fields) => {
-            let mark = fields.get("cache_control");
+            let mark = Key::CacheControl.of(fields);
             mark.is_some_and(|mark| view::<CacheMark<'_>>(mark).ttl == "1h")
                 || fields.values().any(holds_long_cache)
         }
@@ -537,7 +548,7 @@ fn is_long(block: &MarkedBlock<'_>) -> bool {
 
 fn has_long_cache(body: &Fields<'_>, request: &CanonicalRequest) -> bool {
     body.iter().any(|(name, field)| match field {
-        Field::Given(mark) if name == "cache_control" => {
+        Field::Given(mark) if name.is(Key::CacheControl) => {
             view::<CacheMark<'_>>(*mark).ttl == "1h" || holds_long_cache(mark)
         }
         Field::Given(value) => holds_long_cache(value),
@@ -570,7 +581,7 @@ impl Body<'_> {
     }
 
     fn has_binding(&self) -> bool {
-        let Some(thinking) = self.0.get("thinking") else {
+        let Some(thinking) = self.0.get(Key::Thinking) else {
             return false;
         };
         if let Field::Thinking(thinking) = thinking {
@@ -583,11 +594,12 @@ impl Body<'_> {
             );
         }
         if let Field::Fields(thinking) = thinking {
-            return thinking.get("block_binding").is_some();
+            return thinking.has(Key::BlockBinding);
         }
         self.0
-            .given("thinking")
-            .is_some_and(|thinking| thinking.get("block_binding").is_some())
+            .given(Key::Thinking)
+            .and_then(Value::as_object)
+            .is_some_and(|thinking| Key::BlockBinding.is_in(thinking))
     }
 }
 
@@ -597,7 +609,7 @@ fn build<'a>(
     is_count: bool,
 ) -> (HttpRequest, Body<'a>) {
     let mut body = Body(shape(request, facts));
-    let mut headers = Headers::from([("anthropic-version".into(), "2023-06-01".into())]);
+    let mut headers = Headers::from([(Header::AnthropicVersion, "2023-06-01".into())]);
     let mut beta = String::new();
     for (enabled, value) in [
         (
@@ -605,7 +617,7 @@ fn build<'a>(
             "claude-code-20250219,oauth-2025-04-20",
         ),
         (body.has_binding(), "thinking-binding-controls-2026-08-01"),
-        (body.0.get("fallbacks").is_some(), FALLBACK_BETA),
+        (body.0.has(Key::Fallbacks), FALLBACK_BETA),
         (has_long_cache(&body.0, request), TTL_BETA),
     ] {
         if enabled {
@@ -616,23 +628,20 @@ fn build<'a>(
         }
     }
     if !beta.is_empty() {
-        headers.insert("anthropic-beta".into(), beta);
+        headers.insert(Header::AnthropicBeta, beta);
     }
     if is_count {
         // Keep the prepared input. The count endpoint does not take generation options.
-        body.0.retain(|name| {
-            matches!(
-                name,
-                "model"
-                    | "messages"
-                    | "system"
-                    | "tools"
-                    | "tool_choice"
-                    | "thinking"
-                    | "output_config"
-                    | "context_management"
-            )
-        });
+        body.0.keep(&[
+            Key::Model,
+            Key::Messages,
+            Key::System,
+            Key::Tools,
+            Key::ToolChoice,
+            Key::Thinking,
+            Key::OutputConfig,
+            Key::ContextManagement,
+        ]);
     }
     let wire = inference_post_bytes(
         request,
@@ -796,8 +805,8 @@ struct Delta<'a> {
     partial_json: Cow<'a, str>,
     #[serde(borrow, deserialize_with = "word")]
     stop_reason: Option<Cow<'a, str>>,
-    #[serde(deserialize_with = "given")]
-    stop_details: Option<Value>,
+    #[serde(deserialize_with = "maybe")]
+    stop_details: Option<StopDetails>,
     #[serde(borrow, deserialize_with = "list")]
     input_transformations: Option<Vec<Transformation<'a>>>,
 }
@@ -835,7 +844,7 @@ struct Served<'a> {
     model: Option<Cow<'a, str>>,
 }
 
-/// Why a model refused: the trigger of a fallback or the stop details.
+/// Why a model refused: the trigger of a fallback.
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct Refusal<'a> {
@@ -882,8 +891,8 @@ struct Reply<'a> {
     content: Vec<Block<'a>>,
     #[serde(borrow, deserialize_with = "word")]
     stop_reason: Option<Cow<'a, str>>,
-    #[serde(deserialize_with = "given")]
-    stop_details: Option<Value>,
+    #[serde(deserialize_with = "maybe")]
+    stop_details: Option<StopDetails>,
 }
 
 fn free_refusal(usage: &Usage, category: Option<&str>) -> bool {
@@ -1118,8 +1127,8 @@ impl Stream {
             && let Some(mut usage) = self.output.data.usage.clone()
         {
             let details = facts.stop_details.as_ref();
-            let refusal: Refusal<'_> = details.map(view).unwrap_or_default();
-            usage.unbilled = free_refusal(&usage, refusal.category.as_deref());
+            let category = details.and_then(|details| details.category.as_deref());
+            usage.unbilled = free_refusal(&usage, category);
             self.output.usage(usage, events);
         }
         self.output

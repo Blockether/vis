@@ -1,8 +1,9 @@
 use serde_json::Value;
+use std::collections::BTreeMap;
 use vis_llm_providers::{
     canonical::{CanonicalRequest, Content, FinishReason, Message, Role, StreamEvent},
     codec::{ProviderFacts, StreamCodec, chat, cloud_code, gemini, messages, responses},
-    ports::Method,
+    ports::{Header, Method},
     presets::{ApiStyle, preset},
     sse::{Event, Reader},
 };
@@ -174,11 +175,11 @@ fn fleet_requests_match_the_recorded_requests() {
         assert_eq!(http.method, Method::Post, "{label}");
         assert_eq!(http.url, text(&row["url"]), "{label}");
         // The native host requests identity transfer encoding for its SSE reader.
-        if let Some(encoding) = http.headers.remove("accept-encoding") {
+        if let Some(encoding) = http.headers.remove(Header::AcceptEncoding) {
             assert_eq!(encoding, "identity", "{label}");
         }
         assert_eq!(
-            serde_json::to_value(http.headers).unwrap(),
+            serde_json::to_value(http.headers.iter().collect::<BTreeMap<_, _>>()).unwrap(),
             row["headers"],
             "{label}"
         );
@@ -266,7 +267,7 @@ fn anthropic_fallback_keeps_the_text_and_reports_the_serving_model() {
         .insert("fallbacks".into(), json!("default"));
     let wire = messages::build_request(&input, &facts);
     assert_eq!(
-        wire.headers["anthropic-beta"],
+        wire.headers.get(Header::AnthropicBeta).unwrap(),
         "server-side-fallback-2026-07-01"
     );
     assert_eq!(

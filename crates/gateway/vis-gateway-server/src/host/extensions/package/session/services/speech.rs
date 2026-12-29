@@ -9,7 +9,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use vis_contract::base64::base64_encode;
-use vis_gateway_core::{Body, Gateway, Request, Response};
+use vis_gateway_core::{Body, Gateway, Header, Request, Response};
 use vis_guest::HostResult;
 
 /// The payload of `speech-events_service` and `speech-transcription-events_service`.
@@ -109,7 +109,7 @@ impl Door {
                     .into(),
             );
         }
-        req.headers.insert("x-vis-protocol", PROTOCOL.to_string());
+        req.headers.insert(Header::Protocol, PROTOCOL.to_string());
         self.result(gateway.handle(req).await)
     }
 

@@ -7,7 +7,7 @@ use std::{
     path::Path,
 };
 use vis_llm::native::NativeHttp;
-use vis_llm_providers::ports::{Headers, HttpPort, HttpRequest, HttpResponse, Method, header};
+use vis_llm_providers::ports::{Header, Headers, HttpPort, HttpRequest, HttpResponse, Method};
 
 const CONNECT: Duration = Duration::from_secs(30);
 const IDLE: Duration = Duration::from_secs(60);
@@ -47,15 +47,12 @@ impl Http {
 
     fn headers(&self, url: &str) -> Headers {
         let mut headers = Headers::new();
-        headers.insert("user-agent".to_owned(), "vis-agent".to_owned());
+        headers.insert(Header::UserAgent, "vis-agent".to_owned());
         // A token goes only to the GitHub API, never to a redirect target.
         if url.starts_with("https://api.github.com/") {
-            headers.insert(
-                "accept".to_owned(),
-                "application/vnd.github+json".to_owned(),
-            );
+            headers.insert(Header::Accept, "application/vnd.github+json".to_owned());
             if let Some(token) = &self.token {
-                headers.insert("authorization".to_owned(), format!("Bearer {token}"));
+                headers.insert(Header::Authorization, format!("Bearer {token}"));
             }
         }
         headers
@@ -180,7 +177,7 @@ impl Http {
     pub(crate) fn get(&self, url: &str, limit: usize) -> io::Result<Answer> {
         self.runtime.block_on(async {
             let mut response = self.send(url).await?;
-            let location = header(&response.headers, "location").map(str::to_owned);
+            let location = response.headers.get(Header::Location).map(str::to_owned);
             let body = if (200..300).contains(&response.status) {
                 Self::body(&mut response, url, limit).await?
             } else {
@@ -240,7 +237,7 @@ impl Http {
         response.abort.abort();
         match response.status {
             301 | 302 | 303 | 307 | 308 => {
-                let location = header(&response.headers, "location").map(str::to_owned);
+                let location = response.headers.get(Header::Location).map(str::to_owned);
                 Ok(Step::Next(redirect(url, location)?))
             }
             404 => Ok(Step::Done(false)),
@@ -260,7 +257,9 @@ fn asset_redirect(
             response.status
         )));
     }
-    let next = header(&response.headers, "location")
+    let next = response
+        .headers
+        .get(Header::Location)
         .and_then(|location| from.join(location).ok())
         .or_else(|| s3_region(from, response))
         .ok_or_else(|| io::Error::other(format!("Invalid redirect from {label}")))?;
@@ -274,7 +273,7 @@ fn s3_region(from: &url::Url, response: &HttpResponse) -> Option<url::Url> {
     if from.host_str()? != "s3.amazonaws.com" || from.query().is_some() {
         return None;
     }
-    let region = header(&response.headers, "x-amz-bucket-region")?;
+    let region = response.headers.get(Header::BucketRegion)?;
     if !(3..=40).contains(&region.len())
         || !region
             .bytes()

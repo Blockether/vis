@@ -1,5 +1,5 @@
 //! Read the arguments text of a tool call.
-use serde_json::{Value, json};
+use serde_json::{Map, Value};
 
 /// How much of bad arguments the model gets back.
 const SENT_CHARS: usize = 2000;
@@ -8,7 +8,7 @@ const SENT_CHARS: usize = 2000;
 /// repaired, as in Pi. `Err` is the text for the model.
 pub(super) fn whole(text: &str) -> Result<Value, String> {
     if text.trim().is_empty() {
-        return Ok(json!({}));
+        return Ok(Map::new().into());
     }
     let error = match serde_json::from_str(text).or_else(|_| serde_json::from_str(&repair(text))) {
         Ok(input @ Value::Object(_)) => return Ok(input),
@@ -96,5 +96,5 @@ pub(super) fn cut(args: &str) -> Value {
     serde_json::from_str(&text)
         .ok()
         .filter(Value::is_object)
-        .unwrap_or_else(|| json!({}))
+        .unwrap_or_else(|| Map::new().into())
 }

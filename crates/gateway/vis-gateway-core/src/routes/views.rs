@@ -5,7 +5,7 @@ use super::{
     events::{self, no_caller, nonnegative_sdk_query},
 };
 use crate::{
-    ApiError, Gateway, Handler, Method, Params, Request, Response,
+    ApiError, Gateway, Handler, Header, Method, Params, Request, Response,
     events::ViewReader,
     rules::Shape,
     services::ApiFuture,
@@ -130,7 +130,7 @@ fn sdk_session_not_found() -> ApiError {
 }
 fn caller(gw: &Gateway, req: &Request) -> Result<Owner, ApiError> {
     req.headers
-        .get("x-vis-client-id")
+        .get(Header::ClientId)
         .filter(|_| gw.has_named_lease(req))
         .map(|id| Owner::Lease(id.to_owned()))
         .ok_or_else(no_caller)

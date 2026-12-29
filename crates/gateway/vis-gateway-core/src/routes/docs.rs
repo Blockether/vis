@@ -1,6 +1,6 @@
 pub(super) const ROUTES: super::Area = &[(crate::Method::Get, "/openapi.json", openapi)];
 
-use crate::{ApiError, Gateway, Params, Request, Response, coding, ports::BoxFuture};
+use crate::{ApiError, Gateway, Header, Params, Request, Response, coding, ports::BoxFuture};
 
 const ETAG: &str = include_str!("openapi-etag.gen.txt");
 
@@ -10,19 +10,19 @@ pub(super) fn openapi<'a>(
     _: Params<'a>,
 ) -> BoxFuture<'a, Result<Response, ApiError>> {
     Box::pin(async move {
-        let mut response = if request.headers.get("if-none-match") == Some(ETAG) {
+        let mut response = if request.headers.get(Header::IfNoneMatch) == Some(ETAG) {
             Response::empty(304)
         } else {
             let gzip = coding::request_accepts_gzip(request);
             let mut answer = Response::bytes(200, "application/json", embedded(gzip)?);
             if gzip {
-                answer.headers.insert("content-encoding", "gzip");
-                answer.headers.insert("vary", "Accept-Encoding");
+                answer.headers.insert(Header::ContentEncoding, "gzip");
+                answer.headers.insert(Header::Vary, "Accept-Encoding");
             }
             answer
         };
-        response.headers.insert("etag", ETAG);
-        response.headers.insert("cache-control", "no-cache");
+        response.headers.insert(Header::Etag, ETAG);
+        response.headers.insert(Header::CacheControl, "no-cache");
         Ok(response)
     })
 }

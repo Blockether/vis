@@ -1,6 +1,6 @@
 use super::common::answer;
 use crate::{
-    ApiError, Gateway, Method, Params, Request, Response,
+    ApiError, Gateway, Header, Method, Params, Request, Response,
     services::ApiFuture,
     views::{Exact, Sent, fields},
 };
@@ -111,7 +111,7 @@ fn redeem<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
             machine_name: g.status().await.machine_name,
         };
         let mut response = answer(200, grant)?;
-        response.headers.insert("cache-control", "no-store");
+        response.headers.insert(Header::CacheControl, "no-store");
         Ok(response)
     })
 }
@@ -130,7 +130,7 @@ fn brand<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, R
                     None => brand,
                 };
                 let mut response = answer(200, brand)?;
-                response.headers.insert("cache-control", "no-cache");
+                response.headers.insert(Header::CacheControl, "no-cache");
                 Ok(response)
             }
             "PUT" => {
@@ -314,9 +314,9 @@ mod tests {
         let mint = |authenticated| {
             let mut req = Request::new("POST", "/v1/web/launches");
             req.headers
-                .insert("x-vis-protocol", g.protocol().protocol.to_string());
+                .insert(Header::Protocol, g.protocol().protocol.to_string());
             if authenticated {
-                req.headers.insert("x-vis-gateway-secret", "private");
+                req.headers.insert(Header::GatewaySecret, "private");
             }
             ready(g.handle(req))
         };
@@ -340,7 +340,7 @@ mod tests {
         let launch = json(mint(true));
         assert!(!g.managed_idle());
         let grant = redeem(&launch["code"]);
-        assert_eq!(grant.headers.get("cache-control"), Some("no-store"));
+        assert_eq!(grant.headers.get(Header::CacheControl), Some("no-store"));
         assert_eq!(json(grant)["token"], "private");
         assert_eq!(redeem(&launch["code"]).status, 404);
         let expired = json(mint(true));

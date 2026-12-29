@@ -3,19 +3,12 @@ use core::{
     pin::Pin,
     task::{Context, Poll},
 };
-use std::collections::BTreeMap;
 
 pub use vis_codec::future::BoxFuture;
-pub use vis_contract::Method;
-pub type Headers = BTreeMap<String, String>;
-
-/// The value of the header `name` in any letter case. HTTP header names ignore case.
-pub fn header<'a>(headers: &'a Headers, name: &str) -> Option<&'a str> {
-    headers
-        .iter()
-        .find(|(k, _)| k.eq_ignore_ascii_case(name))
-        .map(|(_, v)| v.as_str())
-}
+pub use vis_contract::{
+    Method,
+    header::{Header, Headers},
+};
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct HttpRequest {

@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use vis_contract::steps::{FaultDetail, SourceSpan};
 use vis_llm::{Configured, CredentialError, Credentials, Definition, ModelDriver, Resolved};
 use vis_llm_providers::ports::{
-    Abort, ByteStream, ClockPort, Headers, HttpPort, HttpRequest, HttpResponse, PortError,
+    Abort, ByteStream, ClockPort, Header, Headers, HttpPort, HttpRequest, HttpResponse, PortError,
     TimerPort,
 };
 
@@ -297,7 +297,7 @@ impl HttpPort for Vendor {
         if request.body.is_empty() {
             return Box::pin(async { Err(PortError::Transport) });
         }
-        let packed = request.headers.contains_key("content-encoding");
+        let packed = request.headers.has(Header::ContentEncoding);
         let bytes = if packed {
             vis_codec::compression::decompress(&request.body, 1 << 24).unwrap()
         } else {
@@ -311,7 +311,7 @@ impl HttpPort for Vendor {
         Box::pin(async move {
             Ok(HttpResponse {
                 status,
-                headers: Headers::from([("content-type".into(), kind.into())]),
+                headers: Headers::from([(Header::ContentType, kind.into())]),
                 chunks: Box::pin(Chunks(Some(body.into_bytes()), is_silent)),
                 abort: Box::new(NoAbort),
             })

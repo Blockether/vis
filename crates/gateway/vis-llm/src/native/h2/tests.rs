@@ -1,4 +1,5 @@
 use super::*;
+use vis_llm_providers::ports::Header;
 
 async fn expect(io: &mut dyn Stream, kind: u8, flags: u8, stream: u32) -> Vec<u8> {
     let mut data = Vec::new();
@@ -93,7 +94,7 @@ async fn respects_window_changes_and_reads_fragmented_padded_reply() {
     let request = HttpRequest {
         method: Method::Post,
         url: String::new(),
-        headers: [("authorization".into(), "redacted".into())].into(),
+        headers: [(Header::Authorization, "redacted".into())].into(),
         body: body.clone(),
     };
     let head = request_head(&request, &Uri::from_static("https://example.test/a?b=c")).unwrap();

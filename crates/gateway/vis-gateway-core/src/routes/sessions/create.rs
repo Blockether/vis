@@ -5,7 +5,7 @@ use super::{
     snapshot_cursor, spaces, transcripts, views, warn_names,
 };
 use crate::{
-    ApiError, Gateway, Params, Request, Response,
+    ApiError, Gateway, Header, Params, Request, Response,
     extensions::client,
     services::ApiFuture,
     store::{ArchiveFilter, ModelPin, NewSession, SessionCreation, StoreError},
@@ -395,7 +395,7 @@ fn registration(
     let Some(wire) = wire else {
         return Ok(None);
     };
-    let owner = req.headers.get("x-vis-client-id");
+    let owner = req.headers.get(Header::ClientId);
     let owner = owner
         .filter(|_| g.has_named_lease(req))
         .ok_or_else(lease_error)?;

@@ -91,7 +91,7 @@ async fn call(version: &'static SupportedProtocolVersion) {
     .await
     .unwrap()
     .unwrap();
-    assert_eq!(response.headers["x-test"], "stream");
+    assert_eq!(response.headers.get_named("x-test").unwrap(), "stream");
     let mut body = Vec::new();
     while let Some(chunk) = timeout(
         Duration::from_secs(3),

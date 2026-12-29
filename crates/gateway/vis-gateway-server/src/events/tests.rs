@@ -15,7 +15,7 @@ use vis_contract::{
 };
 use vis_events::{Sleep, Sse, StreamClock, Subscription};
 use vis_gateway_core::{
-    events::ByteStream, ports::Random, store::NewSession, testing::ManualClock,
+    Header, events::ByteStream, ports::Random, store::NewSession, testing::ManualClock,
 };
 use vis_testkit::assert_schema;
 
@@ -223,7 +223,7 @@ async fn sdk_notices_wait_for_a_live_stream_and_never_replay() {
     let req = |method, path, body| {
         let mut r = Request::new(method, path).owned_stdio().with_body(body);
         r.headers
-            .insert("x-vis-protocol", crate::client::PROTOCOL.to_string());
+            .insert(Header::Protocol, crate::client::PROTOCOL.to_string());
         r
     };
     let register = g
@@ -247,15 +247,15 @@ async fn sdk_notices_wait_for_a_live_stream_and_never_replay() {
             }))
             .unwrap(),
         );
-        r.headers.insert("x-vis-client-id", lease.to_owned());
+        r.headers.insert(Header::ClientId, lease.to_owned());
         assert_eq!(g.handle(r).await.status, 200);
     }
     let path = format!("/v1/events?sids={sid}&replay=full");
     let open = || {
         let mut r = Request::new("GET", &path);
         r.headers
-            .insert("x-vis-protocol", crate::client::PROTOCOL.to_string());
-        r.headers.insert("x-vis-client-id", lease.to_owned());
+            .insert(Header::Protocol, crate::client::PROTOCOL.to_string());
+        r.headers.insert(Header::ClientId, lease.to_owned());
         g.handle(r)
     };
     let Body::Stream(mut stream) = open().await.body else {

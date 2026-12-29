@@ -81,7 +81,7 @@ fn request(facts: &ProviderFacts, method: &str, body: &impl Serialize) -> HttpRe
         &format!("/v1internal:{method}"),
         body,
         false,
-        Headers::from([("user-agent".into(), UA.into())]),
+        Headers::from([(Header::UserAgent, UA.into())]),
     )
 }
 
@@ -105,9 +105,9 @@ pub enum Project {
 
 #[derive(Default, Deserialize)]
 #[serde(default)]
-struct Tier<'a> {
-    #[serde(borrow, deserialize_with = "word")]
-    id: Option<Cow<'a, str>>,
+struct Tier {
+    #[serde(deserialize_with = "filled")]
+    id: Option<String>,
     #[serde(rename = "isDefault", deserialize_with = "flag")]
     is_default: Option<bool>,
 }
@@ -116,11 +116,12 @@ struct Tier<'a> {
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 struct Account {
-    #[serde(rename = "cloudaicompanionProject")]
-    project: Value,
-    #[serde(deserialize_with = "values")]
-    allowed_tiers: Vec<Value>,
-    current_tier: Value,
+    #[serde(rename = "cloudaicompanionProject", deserialize_with = "project_id")]
+    project: Option<String>,
+    #[serde(deserialize_with = "rows")]
+    allowed_tiers: Vec<Tier>,
+    #[serde(deserialize_with = "object")]
+    current_tier: Tier,
 }
 
 #[derive(Default, Deserialize)]
@@ -132,27 +133,26 @@ struct Onboarding {
     response: Account,
 }
 
-/// The ID of a project or a tier: a text, or an object that has it.
-fn name(value: &Value) -> Option<String> {
-    let id = value.as_str().map(Cow::Borrowed);
-    let id = id.or_else(|| view::<Tier<'_>>(value).id);
-    id.filter(|id| !id.trim().is_empty()).map(Cow::into_owned)
+/// The ID of a project: a text, or an object that has it.
+fn project_id<'de, D: Deserializer<'de>>(from: D) -> Result<Option<String>, D::Error> {
+    let project = Value::deserialize(from)?;
+    if let Value::String(id) = project {
+        return Ok(Some(id).filter(|id| !id.trim().is_empty()));
+    }
+    Ok(view::<Tier>(&project).id)
 }
 
 /// `Err` means that the body is not JSON.
 pub fn parse_project(body: &str) -> Result<Project, Error> {
     let account: Account = read(body).map_err(|_| Error::InvalidJson)?;
-    if let Some(project) = name(&account.project) {
+    if let Some(project) = account.project {
         return Ok(Project::Ready(project));
     }
-    let tiers = account.allowed_tiers.iter();
-    let mut defaults = tiers
-        .clone()
-        .filter(|tier| view::<Tier<'_>>(*tier).is_default == Some(true));
-    let tier = defaults
-        .find_map(name)
-        .or_else(|| tiers.clone().find_map(name))
-        .or_else(|| name(&account.current_tier));
+    let mut tiers = account.allowed_tiers;
+    // The default tiers come first. The rest keep their order.
+    tiers.sort_by_key(|tier| tier.is_default != Some(true));
+    let mut tiers = tiers.into_iter().chain([account.current_tier]);
+    let tier = tiers.find_map(|tier| tier.id);
     Ok(Project::Onboard(tier.unwrap_or_else(|| "free-tier".into())))
 }
 
@@ -174,7 +174,7 @@ pub fn onboard(facts: &ProviderFacts, tier: &str) -> HttpRequest {
 /// The project, when the onboarding is done.
 pub fn parse_onboard(body: &str) -> Option<String> {
     let reply: Onboarding = read(body).ok()?;
-    name(&reply.response.project).filter(|_| reply.done == Some(true))
+    reply.response.project.filter(|_| reply.done == Some(true))
 }
 
 pub fn fetch_models(facts: &ProviderFacts, project: &str) -> HttpRequest {
@@ -183,7 +183,7 @@ pub fn fetch_models(facts: &ProviderFacts, project: &str) -> HttpRequest {
 
 /// The request of a model call, without its body.
 pub(super) fn inference(facts: &ProviderFacts) -> HttpRequest {
-    let headers = Headers::from([("user-agent".into(), UA.into())]);
+    let headers = Headers::from([(Header::UserAgent, UA.into())]);
     let path = "/v1internal:generateContent";
     post_bytes(facts, path, Vec::new(), false, headers)
 }

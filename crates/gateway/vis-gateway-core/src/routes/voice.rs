@@ -5,7 +5,7 @@ use super::{
     speech,
 };
 use crate::{
-    ApiError, Gateway, Method, Params, Request, Response,
+    ApiError, Gateway, Header, Method, Params, Request, Response,
     ports::{LiveReadiness, remote_engine},
     services::{ApiFuture, LiveKind, LiveStart, LiveTalk, VoiceTicket},
     views::Sent,
@@ -38,7 +38,7 @@ pub(super) const ROUTES: super::Area = &[
 
 fn scopes(req: &Request) -> impl Iterator<Item = &str> {
     req.headers
-        .get("sec-websocket-protocol")
+        .get(Header::WebSocketProtocol)
         .into_iter()
         .flat_map(|header| header.split(','))
         .map(str::trim)
@@ -49,9 +49,9 @@ pub(crate) fn upgrade(req: &Request) -> Option<Params<'_>> {
     if req.method != "GET"
         || !req
             .headers
-            .get("upgrade")
+            .get(Header::Upgrade)
             .is_some_and(|h| h.eq_ignore_ascii_case("websocket"))
-        || !req.headers.get("connection").is_some_and(|h| {
+        || !req.headers.get(Header::Connection).is_some_and(|h| {
             h.split(',')
                 .any(|p| p.trim().eq_ignore_ascii_case("upgrade"))
         })
@@ -83,7 +83,7 @@ pub(crate) async fn claim(g: &Gateway, req: &Request, p: Params<'_>) -> bool {
     host.claim(VoiceTicket {
         session: p.get("sid").unwrap_or_default().into(),
         voice: p.get("vid").unwrap_or_default().into(),
-        origin: req.headers.get("origin").map(str::to_owned),
+        origin: req.headers.get(Header::Origin).map(str::to_owned),
         ticket: ticket.into(),
     })
     .await
@@ -115,7 +115,7 @@ fn dictation<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'
                 kind: LiveKind::Dictation {
                     title: session.title,
                 },
-                origin: req.headers.get("origin").map(str::to_owned),
+                origin: req.headers.get(Header::Origin).map(str::to_owned),
                 readiness: LiveReadiness::default(),
             })
             .await?;
@@ -124,7 +124,7 @@ fn dictation<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'
             ticket: started.ticket,
         };
         let mut response = answer(201, started)?;
-        response.headers.insert("cache-control", "no-store");
+        response.headers.insert(Header::CacheControl, "no-store");
         Ok(response)
     })
 }
@@ -228,12 +228,12 @@ fn start<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
                     asr_engine: form.asr_engine.into_value(),
                     tts_engine: form.tts_engine.into_value(),
                 }),
-                origin: req.headers.get("origin").map(str::to_owned),
+                origin: req.headers.get(Header::Origin).map(str::to_owned),
                 readiness,
             })
             .await?;
         let mut response = answer(201, started)?;
-        response.headers.insert("cache-control", "no-store");
+        response.headers.insert(Header::CacheControl, "no-store");
         Ok(response)
     })
 }
@@ -273,10 +273,10 @@ fn media<'a>(_: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, R
             return Err(invalid_ticket());
         }
         let mut response = Response::empty(101);
-        response.headers.insert("cache-control", "no-store");
+        response.headers.insert(Header::CacheControl, "no-store");
         response
             .headers
-            .insert("sec-websocket-protocol", MEDIA_PROTOCOL);
+            .insert(Header::WebSocketProtocol, MEDIA_PROTOCOL);
         Ok(response)
     })
 }

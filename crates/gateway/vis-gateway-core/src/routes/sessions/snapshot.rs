@@ -1,6 +1,6 @@
 use super::{answer, lookup, not_found, path_id, soul, valid_uuid};
 use crate::{
-    ApiError, Gateway, Params, Request, Response,
+    ApiError, Gateway, Header, Params, Request, Response,
     services::{ApiFuture, SnapshotImport},
 };
 
@@ -49,9 +49,9 @@ pub(super) fn export<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFu
         let mut response = Response::bytes(200, "application/octet-stream", bytes);
         response
             .headers
-            .insert("content-length", length.to_string());
+            .insert(Header::ContentLength, length.to_string());
         response.headers.insert(
-            "content-disposition",
+            Header::ContentDisposition,
             format!("attachment; filename=\"{id}.vissnap\""),
         );
         Ok(response)
@@ -76,7 +76,7 @@ pub(super) fn import<'a>(
         };
         if req
             .headers
-            .get("content-length")
+            .get(Header::ContentLength)
             .and_then(|s| s.parse::<usize>().ok())
             .is_some_and(|size| size > limit)
         {

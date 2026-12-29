@@ -36,7 +36,7 @@ use tokio::{
 use vis_codec::lock::Lock;
 use vis_contract::runtime::RuntimeDescriptor;
 use vis_gateway_core::{
-    Body, BuildKind, Config, DEFAULT_HOST, Gateway, Peer, Ports, Request, Response,
+    Body, BuildKind, Config, DEFAULT_HOST, Gateway, Header, Peer, Ports, Request, Response,
     ports::{BoxFuture, Clock, Random, Readiness, Spawner},
     services::{ApiFuture, ExtensionCounts, Services, SessionHost},
 };
@@ -1250,13 +1250,17 @@ async fn connection(
 
 // Check before copying to the single-value core header map.
 fn ambiguous_credentials(headers: &hyper::HeaderMap) -> bool {
-    ["authorization", "x-vis-gateway-secret", "x-vis-client-id"]
-        .iter()
-        .any(|name| {
-            let values = headers.get_all(*name);
-            let mut values = values.iter();
-            values.next().is_some_and(|v| v.to_str().is_err()) || values.next().is_some()
-        })
+    [
+        Header::Authorization,
+        Header::GatewaySecret,
+        Header::ClientId,
+    ]
+    .into_iter()
+    .any(|header| {
+        let values = headers.get_all(header.name());
+        let mut values = values.iter();
+        values.next().is_some_and(|v| v.to_str().is_err()) || values.next().is_some()
+    })
 }
 
 #[cfg(all(
@@ -1271,11 +1275,13 @@ fn copy_headers(from: &hyper::HeaderMap, request: &mut Request) {
         let Ok(value) = value.to_str() else {
             continue;
         };
-        let previous = request.headers.get(name.as_str());
-        let value = previous
-            .filter(|_| name == "accept-encoding")
-            .map_or_else(|| value.to_owned(), |known| format!("{known}, {value}"));
-        request.headers.insert(name.as_str().to_owned(), value);
+        if name.as_str() == Header::AcceptEncoding.name() {
+            request.headers.append_named(name.as_str(), value);
+        } else {
+            request
+                .headers
+                .insert_named(name.as_str(), value.to_owned());
+        }
     }
 }
 
@@ -1405,7 +1411,7 @@ async fn answer(
     }
     let heal = parts.method == hyper::Method::GET
         && matches!(request.path.as_str(), "/healthz" | "/readyz")
-        && request.headers.get("x-vis-suppress-registry-recovery") != Some("true");
+        && request.headers.get(Header::SuppressRecovery) != Some("true");
     let stopping = parts.method == hyper::Method::POST && request.path == "/v1/admin/stop";
     let request = request.with_body_chunks(move |cx| {
         loop {
@@ -1461,11 +1467,11 @@ async fn answer(
         && let Some(upgrade) = upgrade
     {
         let mut response = response;
-        response.headers.insert("connection", "upgrade");
-        response.headers.insert("upgrade", "websocket");
+        response.headers.insert(Header::Connection, "upgrade");
+        response.headers.insert(Header::Upgrade, "websocket");
         response
             .headers
-            .insert("sec-websocket-accept", upgrade.accept.clone());
+            .insert(Header::WebSocketAccept, upgrade.accept.clone());
         voice.attach(upgrade, gateway);
         return Ok(into_http(response));
     }
@@ -1477,7 +1483,7 @@ fn into_http(response: Response) -> HttpResponse<WireBody> {
     *out.status_mut() = hyper::StatusCode::from_u16(response.status)
         .unwrap_or(hyper::StatusCode::INTERNAL_SERVER_ERROR);
     for (name, value) in response.headers {
-        if name == "vary" {
+        if name.text() == Header::Vary.name() {
             // Jetty sends each selector as a separate field.
             for field in value.split(',').map(str::trim) {
                 if let Ok(value) = hyper::header::HeaderValue::try_from(field) {
@@ -1492,7 +1498,7 @@ fn into_http(response: Response) -> HttpResponse<WireBody> {
             Cow::Owned(value) => Bytes::from(value),
         };
         if let (Ok(name), Ok(value)) = (
-            hyper::header::HeaderName::try_from(&*name),
+            hyper::header::HeaderName::try_from(name.text()),
             hyper::header::HeaderValue::from_maybe_shared(value),
         ) {
             out.headers_mut().insert(name, value);

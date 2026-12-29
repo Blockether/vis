@@ -7,7 +7,7 @@ use vis_codec::lock::Lock;
 use vis_engine::transcript::text_message;
 use vis_llm_providers::{
     canonical::{Role, ToolDefinition},
-    ports::{Abort, ByteStream, HttpResponse, PortError},
+    ports::{Abort, ByteStream, Header, HttpResponse, PortError},
 };
 
 #[derive(Default)]
@@ -65,14 +65,16 @@ impl Default for Accounts {
 }
 impl HttpPort for Accounts {
     fn send(&self, request: HttpRequest) -> BoxFuture<'_, Result<HttpResponse, PortError>> {
-        let token = vis_llm_providers::ports::header(&request.headers, "authorization")
+        let token = request
+            .headers
+            .get(Header::Authorization)
             .map(|v| v.trim_start_matches("Bearer ").to_owned())
             .unwrap_or_default();
         let body: Value = serde_json::from_slice(&request.body).unwrap_or_default();
         let route = format!("{token}/{}", body["model"].as_str().unwrap_or_default());
         self.sent.lock().push(route.clone());
-        if let Some(session) = request.headers.get("x-opencode-session") {
-            self.sessions.lock().push(session.clone());
+        if let Some(session) = request.headers.get(Header::OpencodeSession) {
+            self.sessions.lock().push(session.to_owned());
         }
         let (status, body) = if self.spent.lock().contains(&route) {
             (
@@ -102,7 +104,7 @@ impl HttpPort for Accounts {
         Box::pin(async move {
             Ok(HttpResponse {
                 status,
-                headers: Headers::from([("content-type".into(), "application/json".into())]),
+                headers: Headers::from([(Header::ContentType, "application/json".into())]),
                 chunks: Box::pin(Chunks(VecDeque::from([body]))),
                 abort: Box::new(NoAbort),
             })

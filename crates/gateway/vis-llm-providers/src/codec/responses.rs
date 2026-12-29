@@ -162,8 +162,8 @@ struct Item<'a> {
     phase: Cow<'a, str>,
     #[serde(borrow, deserialize_with = "rows")]
     summary: Vec<Passage<'a>>,
-    #[serde(deserialize_with = "values")]
-    content: Vec<Value>,
+    #[serde(borrow, deserialize_with = "rows")]
+    content: Vec<Passage<'a>>,
     #[serde(borrow, deserialize_with = "text")]
     result: Cow<'a, str>,
     #[serde(borrow, deserialize_with = "text")]
@@ -181,6 +181,8 @@ struct Passage<'a> {
     kind: Cow<'a, str>,
     #[serde(borrow, deserialize_with = "word")]
     text: Option<Cow<'a, str>>,
+    #[serde(borrow, deserialize_with = "word")]
+    refusal: Option<Cow<'a, str>>,
 }
 
 impl Passage<'_> {
@@ -212,11 +214,11 @@ fn reasoning_item<'a>(thought: &Thought<'a>, stateless: bool) -> Option<Reasonin
     };
     let fields = item.as_object_mut()?;
     if let Some(id) = id {
-        fields.insert("id".into(), id.into());
+        fields.insert(Key::Id.wire().into(), id.into());
     }
     if stateless {
-        fields.remove("id");
-        fields.remove("encrypted_content");
+        fields.remove(Key::Id.wire());
+        fields.remove(Key::EncryptedContent.wire());
         if is_bare {
             return None;
         }
@@ -411,7 +413,7 @@ fn request_parts<'a>(
         .map(|turn| lines(texts_of(turn.parts), "\n"))
         .filter(|text| !text.trim().is_empty());
     let mut body = Fields::default();
-    body.set("model", request.model.as_str());
+    body.set(Key::Model, request.model.as_str());
     let input = Input {
         replay,
         rules,
@@ -419,51 +421,54 @@ fn request_parts<'a>(
         explicit,
         comments: (codex || facts.provider == "openai") && model_version >= (5, 3),
     };
-    body.set("input", Field::Input(input));
-    body.set_some("instructions", instructions);
+    body.set(Key::Input, Field::Input(input));
+    body.set_some(Key::Instructions, instructions);
     let stream = codex || stream_requested(request, facts);
-    body.set_some("stream", stream.then_some(true));
+    body.set_some(Key::Stream, stream.then_some(true));
     if codex {
         // What Vis asks of Codex. The options of the user can replace each field.
-        body.set("store", false);
-        body.set("include", Field::Include(["reasoning.encrypted_content"]));
-        body.set_in("reasoning", "summary", "auto");
-        body.set_in("text", "verbosity", "low");
+        body.set(Key::Store, false);
+        body.set(
+            Key::Include,
+            Field::Include(["reasoning.encrypted_content"]),
+        );
+        body.set_in(Key::Reasoning, Key::Summary, "auto");
+        body.set_in(Key::Text, Key::Verbosity, "low");
     }
     let key = cache_key::cache_key(request);
     // The ChatGPT backend keys cache affinity on `session-id`, not on `prompt_cache_key`.
     let mut defaults = Headers::new();
     if codex && let Some(key) = &key {
-        defaults.insert("session-id".into(), key.clone());
+        defaults.insert(Header::SessionId, key.clone());
     }
-    body.set_some("prompt_cache_key", key);
+    body.set_some(Key::PromptCacheKey, key);
     body.merge(
         &facts.extra_body,
         &[
-            "tools",
-            "tool_choice",
-            "max_tokens",
-            "max_output_tokens",
-            "reasoning_effort",
-            "verbosity",
-            "response_format",
-            "provider-state",
-            "stream_options",
-            "messages",
+            Key::Tools,
+            Key::ToolChoice,
+            Key::MaxTokens,
+            Key::MaxOutputTokens,
+            Key::ReasoningEffort,
+            Key::Verbosity,
+            Key::ResponseFormat,
+            Key::ProviderState,
+            Key::StreamOptions,
+            Key::Messages,
         ],
     );
     let extra = Extra::from(&facts.extra_body);
     if !codex {
         let limit = extra.output_limit().or(request.max_tokens);
-        body.set_some("max_output_tokens", limit);
+        body.set_some(Key::MaxOutputTokens, limit);
     }
     let effort = extra.reasoning_effort;
     if let Some(effort) = effort.or(request.reasoning_effort.as_deref()) {
-        body.set_in("reasoning", "effort", effort);
+        body.set_in(Key::Reasoning, Key::Effort, effort);
     }
     text_options(&mut body, extra.verbosity, extra.response_format);
     if codex {
-        body.set("stream", true);
+        body.set(Key::Stream, true);
     }
     let strip = codex || facts.strip_additional_properties;
     tools(request, &mut body, ApiStyle::Responses, strip);
@@ -477,10 +482,10 @@ fn request_parts<'a>(
 /// The `response_format` of Chat Completions. The Responses API has it in `text.format`.
 fn text_format(chat: &Value) -> Option<Field<'_>> {
     let format = Fields::from(chat.as_object()?);
-    match format.given("type")?.as_str()? {
+    match format.given(Key::Type)?.as_str()? {
         kind @ "json_schema" => {
-            let mut fields = Fields::from(format.given("json_schema")?.as_object()?);
-            fields.set("type", kind);
+            let mut fields = Fields::from(format.given(Key::JsonSchema)?.as_object()?);
+            fields.set(Key::Type, kind);
             Some(Field::Fields(fields))
         }
         "json_object" | "text" => Some(chat.into()),
@@ -489,24 +494,22 @@ fn text_format(chat: &Value) -> Option<Field<'_>> {
 }
 
 fn text_options<'a>(body: &mut Fields<'a>, verbosity: Option<&'a str>, chat: Option<&'a Value>) {
-    let given = body.given("text").and_then(Value::as_object);
+    let given = body.given(Key::Text).and_then(Value::as_object);
     let given = given.map(Fields::from).unwrap_or_default();
-    let default = matches!(body.get("text"), Some(Field::Fields(_))).then_some("low");
+    let default = matches!(body.get(Key::Text), Some(Field::Fields(_))).then_some("low");
     let word = verbosity
-        .or_else(|| given.given("verbosity")?.as_str())
+        .or_else(|| given.given(Key::Verbosity)?.as_str())
         .or(default);
     let words = ["low", "medium", "high"];
     let verbosity = word.and_then(|word| words.into_iter().find(|w| w.eq_ignore_ascii_case(word)));
     if let Some(verbosity) = verbosity {
-        body.set_in("text", "verbosity", verbosity);
+        body.set_in(Key::Text, Key::Verbosity, verbosity);
     }
-    let is_set = given.given("format").is_some_and(Value::is_object);
+    let is_set = given.given(Key::Format).is_some_and(Value::is_object);
     if !is_set && let Some(format) = chat.and_then(text_format) {
-        body.set_in("text", "format", format);
+        body.set_in(Key::Text, Key::Format, format);
     }
 }
-
-const TURN_STATE: &str = "x-codex-turn-state";
 
 /// The host gives each physical connection a new, session-local generation.
 /// Keep this request and its cursor in memory only.
@@ -605,7 +608,7 @@ impl<'a> CodexSocketRequest<'a> {
         assistant: usize,
     ) -> Option<Self> {
         if facts.stateless_items
-            || facts.extra_body.contains_key("input")
+            || Key::Input.is_in(&facts.extra_body)
             || (!facts.codex && facts.provider != "openai-codex")
         {
             return None;
@@ -668,26 +671,27 @@ impl<'a> CodexSocketRequest<'a> {
         } else {
             format!("ws://{}", http.url.strip_prefix("http://")?)
         };
-        let mut headers: Headers = http
-            .headers
-            .into_iter()
-            .filter(|(k, _)| !matches!(k.as_str(), "content-type" | "accept" | "accept-encoding"))
-            .collect();
-        headers
-            .entry("openai-beta".into())
-            .or_insert_with(|| "responses_websockets=2026-02-06".into());
-        if let Some(key) = cache_key::cache_key(request) {
-            headers.entry("session-id".into()).or_insert(key);
+        let mut headers = http.headers;
+        for header in [Header::ContentType, Header::Accept, Header::AcceptEncoding] {
+            headers.remove(header);
+        }
+        if !headers.has(Header::OpenaiBeta) {
+            headers.insert(Header::OpenaiBeta, "responses_websockets=2026-02-06");
+        }
+        if !headers.has(Header::SessionId)
+            && let Some(key) = cache_key::cache_key(request)
+        {
+            headers.insert(Header::SessionId, key);
         }
         let scope = SocketScope {
             url,
-            account: header(&headers, "chatgpt-account-id")?.to_owned(),
-            session: header(&headers, "session-id")?.to_owned(),
+            account: headers.get(Header::ChatgptAccountId)?.to_owned(),
+            session: headers.get(Header::SessionId)?.to_owned(),
             disable_reasoning_echo: facts.disable_reasoning_echo,
-            input_override: facts.extra_body.contains_key("input"),
+            input_override: Key::Input.is_in(&facts.extra_body),
             generation,
         };
-        let input = stable.remove("input")?;
+        let input = stable.remove(Key::Input)?;
         let input = if let Some(given) = input.given() {
             SocketInput::Given(given.as_array()?)
         } else if let Field::Input(input) = input {
@@ -696,10 +700,10 @@ impl<'a> CodexSocketRequest<'a> {
             return None;
         };
         for key in [
-            "previous_response_id",
-            "max_tokens",
-            "max_output_tokens",
-            "stream",
+            Key::PreviousResponseId,
+            Key::MaxTokens,
+            Key::MaxOutputTokens,
+            Key::Stream,
         ] {
             stable.remove(key);
         }
@@ -737,20 +741,20 @@ impl<'a> CodexSocketRequest<'a> {
                 && self.input.has(*start)
         });
         let mut body = self.stable.view();
-        body.set("type", "response.create");
-        body.set("stream", true);
+        body.set(Key::Type, "response.create");
+        body.set(Key::Stream, true);
         let id = next.map(|(cursor, _)| cursor.response_id.as_str());
-        body.set_some("previous_response_id", id);
+        body.set_some(Key::PreviousResponseId, id);
         let rest = Rest {
             input: &self.input,
             start: next.map_or(0, |(_, start)| start),
         };
-        body.set("input", Field::Rest(rest));
+        body.set(Key::Input, Field::Rest(rest));
         if let Some(turn_state) = turn_state {
-            body.set_in("client_metadata", TURN_STATE, turn_state);
+            body.set_in(Key::ClientMetadata, Key::CodexTurnState, turn_state);
         }
         if warmup {
-            body.set("generate", false);
+            body.set(Key::Generate, false);
         }
         json_bytes(&body)
     }
@@ -851,8 +855,8 @@ struct Reply<'a> {
     output: Option<Value>,
     #[serde(deserialize_with = "maybe")]
     usage: Option<OpenAiUsage>,
-    #[serde(deserialize_with = "given")]
-    incomplete_details: Option<Value>,
+    #[serde(deserialize_with = "maybe")]
+    incomplete_details: Option<StopDetails>,
     #[serde(deserialize_with = "given")]
     headers: Option<Value>,
 }
@@ -864,7 +868,7 @@ impl Frame<'_> {
             .into_iter()
             .flatten()
             .flat_map(|headers| headers.as_object().into_iter().flatten())
-            .filter(|(key, _)| key.eq_ignore_ascii_case(TURN_STATE))
+            .filter(|(key, _)| key.eq_ignore_ascii_case(Key::CodexTurnState.wire()))
             .map(|(_, value)| value)
             .chain(&self.turn_state)
             .chain(&self.turn_state_header)
@@ -1038,10 +1042,12 @@ impl Stream {
                     self.commentary.insert(i);
                 }
                 let content = item.content.into_iter().filter(|_| complete);
-                for (part_index, raw) in (0_u64..).zip(content) {
-                    let part: Passage<'_> = view(&raw);
+                for (part_index, part) in (0_u64..).zip(content) {
                     if part.is_refusal() {
-                        self.output.data.continuation.stop_details = Some(raw);
+                        self.output.data.continuation.stop_details = Some(StopDetails {
+                            reason: part.refusal.map(Cow::into_owned),
+                            ..StopDetails::default()
+                        });
                     } else {
                         self.message_text(index(n, part_index), part.text(), true, events);
                     }
@@ -1066,15 +1072,14 @@ impl Stream {
     }
 
     /// The whole text of a reasoning item: its summary, or its content when there is none.
-    fn reasoning_text(&self, n: u64, summary: &[Passage<'_>], content: &[Value]) -> String {
+    fn reasoning_text(&self, n: u64, summary: &[Passage<'_>], content: &[Passage<'_>]) -> String {
         let summary: Vec<_> = summary
             .iter()
             .map(Passage::text)
             .filter(|text| !text.is_empty())
             .collect();
         if summary.is_empty() {
-            let parts = content.iter().map(view::<Passage<'_>>);
-            let texts: Vec<_> = parts.map(|part| part.text.unwrap_or_default()).collect();
+            let texts: Vec<_> = content.iter().map(Passage::text).collect();
             return texts.join("\n");
         }
         let text = summary.join("\n\n");
@@ -1117,16 +1122,17 @@ impl Stream {
             // Calls that did not arrive whole settle with the finish reason.
             let is_whole = !incomplete || item.kind != "function_call";
             self.item(n, raw, is_whole, events);
-            let mut parts = item.content.iter().map(view::<Passage<'_>>);
-            refused |= parts.any(|part| part.is_refusal());
+            refused |= item.content.iter().any(Passage::is_refusal);
         }
         if let Some(usage) = reply.usage {
             self.output.usage(usage.into(), events);
         }
         let details = reply.incomplete_details;
-        let why: StopDetails<'_> = details.as_ref().map(view).unwrap_or_default();
+        let reason = details
+            .as_ref()
+            .and_then(|details| details.reason.as_deref());
         let raw = if incomplete {
-            why.reason.as_deref().unwrap_or("incomplete")
+            reason.unwrap_or("incomplete")
         } else if refused {
             "refusal"
         } else if self.output.slots.values().any(|slot| {
@@ -1214,16 +1220,14 @@ impl StreamCodec for Stream {
             }
             "response.refusal.delta" | "response.refusal.done" => {
                 if let Some(text) = frame.refusal {
-                    let reason = Some(text);
-                    self.output.data.continuation.stop_details =
-                        Some(json!(StopDetails { reason }));
+                    self.output.data.continuation.stop_details = Some(StopDetails {
+                        reason: Some(text.into_owned()),
+                        ..StopDetails::default()
+                    });
                 }
             }
             "response.completed" | "response.done" | "response.incomplete" | "response.failed" => {
                 self.terminal_response(kind, frame.response, &mut events);
-            }
-            "codex.rate_limits" => {
-                self.output.data.continuation.rate_limits = serde_json::from_str(data).ok();
             }
             "error" => {
                 // Some hosts put the fields of the error in the event itself.

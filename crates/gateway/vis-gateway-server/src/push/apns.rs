@@ -10,7 +10,7 @@ use std::{
 use vis_contract::{foreign, push::ApnsStatus};
 use vis_gateway_core::devices::{Alert, AlertData, Device, Verdict, usable_relay};
 use vis_llm::native::NativeHttp;
-use vis_llm_providers::ports::{BoxFuture, Headers, HttpRequest, Method};
+use vis_llm_providers::ports::{BoxFuture, Header, Headers, HttpRequest, Method};
 
 /// `apns.json`. An environment variable goes before its key.
 #[derive(Default, Deserialize)]
@@ -227,11 +227,11 @@ pub(super) fn send<'a>(
             return failed("invalid-device-token");
         };
         let mut headers = Headers::from([
-            ("authorization".into(), format!("bearer {jwt}")),
-            ("apns-topic".into(), topic.into()),
-            ("apns-push-type".into(), "alert".into()),
-            ("apns-priority".into(), "10".into()),
-            ("content-type".into(), "application/json".into()),
+            (Header::Authorization, format!("bearer {jwt}").into()),
+            (Header::ApnsTopic, topic.to_owned().into()),
+            (Header::ApnsPushType, "alert".into()),
+            (Header::ApnsPriority, "10".into()),
+            (Header::ContentType, "application/json".into()),
         ]);
         if let Some(collapse) = alert.collapse_id() {
             let mut end = collapse.len().min(64);
@@ -239,7 +239,7 @@ pub(super) fn send<'a>(
                 end -= 1;
             }
             let collapse = collapse.get(..end).unwrap_or_default();
-            headers.insert("apns-collapse-id".into(), collapse.into());
+            headers.insert(Header::ApnsCollapseId, collapse.to_owned());
         }
         let body = crate::json_text(&Push::new(alert)).into_bytes();
         let mut environment = if device.environment.is_empty() {

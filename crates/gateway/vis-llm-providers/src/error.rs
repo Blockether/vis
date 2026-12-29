@@ -1,28 +1,46 @@
 //! Classify evidence, without transport, replay, or rendering side effects.
-use crate::{canonical::StreamFailure, ports::Headers};
+use crate::{
+    canonical::{StopDetails, StreamFailure},
+    ports::{Header, Headers},
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{borrow::Cow, time::Duration};
-use vis_contract::foreign::{flag, given, number, object, rows, text, view, word};
+use vis_contract::foreign::{flag, number, object, rows, text, view, word};
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Category {
-    Auth,
-    QuotaExhausted,
-    RateLimited,
-    TransportDrop,
-    ConnectTimeout,
-    UpstreamTimeout,
-    GatewayUnavailable,
-    ModelUnavailable,
-    ResourceMismatch,
-    ToolSchemaUnsupported,
-    ContextLengthExceeded,
-    ContentFiltered,
-    StreamInterrupted,
-    InvalidRequest,
-    Unknown,
+macro_rules! categories {
+    ($($name:ident => $word:literal,)*) => {
+        #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+        pub enum Category {
+            $(#[serde(rename = $word)] $name,)*
+        }
+
+        impl Category {
+            pub const fn wire(self) -> &'static str {
+                match self {
+                    $(Self::$name => $word,)*
+                }
+            }
+        }
+    };
+}
+
+categories! {
+    Auth => "auth",
+    QuotaExhausted => "quota-exhausted",
+    RateLimited => "rate-limited",
+    TransportDrop => "transport-drop",
+    ConnectTimeout => "connect-timeout",
+    UpstreamTimeout => "upstream-timeout",
+    GatewayUnavailable => "gateway-unavailable",
+    ModelUnavailable => "model-unavailable",
+    ResourceMismatch => "resource-mismatch",
+    ToolSchemaUnsupported => "tool-schema-unsupported",
+    ContextLengthExceeded => "context-length-exceeded",
+    ContentFiltered => "content-filtered",
+    StreamInterrupted => "stream-interrupted",
+    InvalidRequest => "invalid-request",
+    Unknown => "unknown",
 }
 
 /// The host or protocol adapter supplies typed evidence before text heuristics run.
@@ -62,7 +80,7 @@ pub struct Evidence<'a> {
     pub error_type: Option<&'a str>,
     pub headers: Option<&'a Headers>,
     pub request_id: Option<&'a str>,
-    pub stop_details: Option<&'a Value>,
+    pub stop_details: Option<&'a StopDetails>,
     /// Visible answer or complete tool output, not merely reasoning or a ping.
     pub reached_output: bool,
     pub attempts: &'a [Classification],
@@ -361,12 +379,8 @@ fn hay(e: &Evidence<'_>) -> String {
     )
     .to_ascii_lowercase()
 }
-fn header<'a>(e: &Evidence<'a>, name: &str) -> Option<&'a str> {
-    let headers = e.headers?;
-    headers
-        .get(name)
-        .map(String::as_str)
-        .or_else(|| crate::ports::header(headers, name))
+fn header<'a>(e: &Evidence<'a>, header: Header) -> Option<&'a str> {
+    e.headers?.get(header)
 }
 
 fn uuid(text: &str) -> Option<&str> {
@@ -392,12 +406,12 @@ struct Body<'a> {
     error: Fault<'a>,
     #[serde(borrow, deserialize_with = "word")]
     code: Option<Cow<'a, str>>,
-    #[serde(deserialize_with = "given")]
-    stop_reason: Option<Value>,
+    #[serde(borrow, deserialize_with = "word")]
+    stop_reason: Option<Cow<'a, str>>,
     #[serde(deserialize_with = "object")]
-    incomplete_details: Incomplete,
-    #[serde(borrow, deserialize_with = "object")]
-    stop_details: Stop<'a>,
+    incomplete_details: StopDetails,
+    #[serde(deserialize_with = "object")]
+    stop_details: StopDetails,
 }
 
 #[derive(Default, Deserialize)]
@@ -449,22 +463,6 @@ struct Detail<'a> {
 struct DetailData<'a> {
     #[serde(rename = "quotaResetDelay", borrow, deserialize_with = "text")]
     quota_reset_delay: Cow<'a, str>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Incomplete {
-    #[serde(deserialize_with = "given")]
-    reason: Option<Value>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Stop<'a> {
-    #[serde(borrow, deserialize_with = "word")]
-    category: Option<Cow<'a, str>>,
-    #[serde(borrow, deserialize_with = "text")]
-    explanation: Cow<'a, str>,
 }
 
 /// The verdict of a content filter for one category.
@@ -529,9 +527,8 @@ fn content_filter(
     let details = body
         .incomplete_details
         .reason
-        .as_ref()
-        .or(body.stop_reason.as_ref())
-        .and_then(Value::as_str);
+        .as_deref()
+        .or(body.stop_reason.as_deref());
     let known = |s: &str| {
         matches!(
             s,
@@ -553,17 +550,10 @@ fn content_filter(
                 .then_some("content_policy_violation")
             })?,
     };
-    let given: Stop<'_>;
-    let stop = if let Some(details) = e.stop_details {
-        given = view(details);
-        &given
-    } else {
-        &body.stop_details
-    };
-    let mut categories: Vec<_> = stop.category.iter().map(|s| s.to_string()).collect();
+    let stop = e.stop_details.unwrap_or(&body.stop_details);
+    let mut categories: Vec<_> = stop.category.iter().cloned().collect();
     flagged(json, 0, &mut categories);
-    let explanation = Some(&stop.explanation).filter(|s| !s.is_empty());
-    let explanation = explanation.map(|s| s.to_string());
+    let explanation = stop.explanation.clone().filter(|s| !s.is_empty());
     Some(FilterEvidence {
         reason: reason.into(),
         categories,
@@ -668,9 +658,9 @@ pub fn classify(e: &Evidence<'_>, now_ms: i64) -> Classification {
     let request_id = e
         .request_id
         .or_else(|| {
-            ["x-request-id", "x-litellm-call-id", "request-id"]
-                .iter()
-                .find_map(|k| header(e, k))
+            [Header::XRequestId, Header::LitellmCallId, Header::RequestId]
+                .into_iter()
+                .find_map(|name| header(e, name))
         })
         .or_else(|| uuid(e.body))
         .or_else(|| uuid(e.message))
@@ -858,9 +848,9 @@ pub(crate) fn epoch_or_iso_ms(raw: &str) -> Option<i64> {
 }
 
 fn cooldown(e: &Evidence<'_>, error: &Fault<'_>, now_ms: i64) -> Option<u64> {
-    let delay = header(e, "retry-after-ms")
+    let delay = header(e, Header::RetryAfterMs)
         .and_then(|raw| positive(raw, 0.001))
-        .or_else(|| parse_retry_after(header(e, "retry-after")?, now_ms));
+        .or_else(|| parse_retry_after(header(e, Header::RetryAfter)?, now_ms));
     if delay.is_some() {
         return delay;
     }
@@ -884,10 +874,10 @@ fn cooldown(e: &Evidence<'_>, error: &Fault<'_>, now_ms: i64) -> Option<u64> {
         return Some(delay);
     }
     if e.status == Some(429)
-        && header(e, "anthropic-ratelimit-unified-status")
+        && header(e, Header::UnifiedStatus)
             .is_some_and(|s| s.trim().eq_ignore_ascii_case("rejected"))
     {
-        let raw = header(e, "anthropic-ratelimit-unified-reset")?;
+        let raw = header(e, Header::UnifiedReset)?;
         return remaining(epoch_or_iso_ms(raw)?, now_ms);
     }
     None

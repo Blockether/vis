@@ -2,6 +2,7 @@
 use super::*;
 use serde::{Deserialize, Serialize};
 use vis_codec::etag::hex;
+use vis_llm_providers::ports::Header;
 use vis_llm_providers::{
     codec::messages::{Body, Change, Link, Past},
     ports::HttpRequest,
@@ -358,14 +359,15 @@ impl Cursor {
 }
 
 fn ask_for_threads(headers: &mut Headers) {
-    let beta = headers.entry("anthropic-beta".into()).or_default();
+    let beta = headers.get(Header::AnthropicBeta).unwrap_or_default();
     if beta.split(',').any(|v| v.trim() == BETA) {
         return;
     }
-    if !beta.is_empty() {
-        beta.push(',');
-    }
-    beta.push_str(BETA);
+    let beta = match beta {
+        "" => BETA.into(),
+        others => format!("{others},{BETA}"),
+    };
+    headers.insert(Header::AnthropicBeta, beta);
 }
 
 impl Plan<'_> {
@@ -472,7 +474,7 @@ mod tests {
             facts: ProviderFacts {
                 provider: "anthropic".into(),
                 base_url: "http://loopback.test/v1".into(),
-                headers: Headers::from([("anthropic-beta".into(), "cache-beta".into())]),
+                headers: Headers::from([(Header::AnthropicBeta, "cache-beta".into())]),
                 ..ProviderFacts::default()
             },
         }
@@ -580,7 +582,7 @@ mod tests {
             let saved = Arc::new(Saved::default());
             let first = Pool::persistent(saved.clone(), Arc::new(Time(9)));
             let key = |call: &mut Call, key: &str| {
-                call.facts.headers.insert("x-api-key".into(), key.into());
+                call.facts.headers.insert(Header::ApiKey, key.to_owned());
             };
             let mut input = input();
             key(&mut input, "sample-key");
@@ -653,7 +655,11 @@ mod tests {
         let original = input();
         let plan = original.plan(&pool, "a", 0);
         assert_eq!(
-            original.wire(&plan).headers["anthropic-beta"],
+            original
+                .wire(&plan)
+                .headers
+                .get(Header::AnthropicBeta)
+                .unwrap(),
             format!("cache-beta,{BETA}")
         );
         assert_eq!(original.body(&plan)["thread"], json!({"type":"create"}));
@@ -689,7 +695,7 @@ mod tests {
                 "changed-history" => next.request.messages[1] = text(Role::User, "changed"),
                 "different-key" => {
                     let headers = &mut next.facts.headers;
-                    headers.insert("x-api-key".into(), "another-key".into());
+                    headers.insert(Header::ApiKey, "another-key");
                 }
                 _ => {}
             }
@@ -717,7 +723,10 @@ mod tests {
         assert_eq!(replay["messages"], full);
         assert_eq!(replay["thread"]["type"], "create");
         assert!(plan.recover(Repair::Disable));
-        assert_eq!(next.wire(&plan).headers["anthropic-beta"], "cache-beta");
+        assert_eq!(
+            next.wire(&plan).headers.get(Header::AnthropicBeta).unwrap(),
+            "cache-beta"
+        );
         assert_eq!(next.body(&plan)["messages"], full);
         pool.accept("a", plan, Some(&accepted()), false, 1);
         let plan = next.plan(&pool, "a", 2);
@@ -826,7 +835,10 @@ mod tests {
         options.insert("thread".into(), Value::Null);
         let plan = original.plan(&pool, "a", 0);
         let output = original.wire(&plan);
-        assert_eq!(output.headers["anthropic-beta"], "cache-beta");
+        assert_eq!(
+            output.headers.get(Header::AnthropicBeta).unwrap(),
+            "cache-beta"
+        );
         assert!(original.body(&plan).get("thread").is_none());
     }
 

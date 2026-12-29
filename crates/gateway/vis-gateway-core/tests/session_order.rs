@@ -10,7 +10,7 @@ use std::{
 };
 use vis_config::MemoryConfigFiles;
 use vis_gateway_core::{
-    Body, Config, Gateway, Ports, Request,
+    Body, Config, Gateway, Header, Ports, Request,
     ports::Readiness,
     services::{Configuration, Events, Services},
     store::{
@@ -126,7 +126,7 @@ fn call(services: Services, path: &str) -> Value {
         services,
     );
     let mut req = Request::new("GET", path);
-    req.headers.insert("x-vis-protocol", "26");
+    req.headers.insert(Header::Protocol, "26");
     let res = ready(g.handle(req));
     let Body::Bytes(bytes) = &res.body else {
         panic!("expected JSON bytes")

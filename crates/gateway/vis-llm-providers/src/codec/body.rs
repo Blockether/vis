@@ -6,7 +6,7 @@ use serde::Serializer;
 /// An object whose fields the options of the user can replace. The order of the fields is the
 /// order on the wire, and a cache of a provider reads the bytes: each change here must keep it.
 #[derive(Default)]
-pub(super) struct Fields<'a>(Vec<(&'a str, Field<'a>)>);
+pub(super) struct Fields<'a>(Vec<(Name<'a>, Field<'a>)>);
 
 #[derive(Serialize)]
 #[serde(untagged)]
@@ -96,38 +96,40 @@ impl<'a> Field<'a> {
 
 impl<'a> Fields<'a> {
     /// Add the field, or replace it in its place.
-    pub(super) fn set(&mut self, name: &'a str, field: impl Into<Field<'a>>) {
-        let field = field.into();
-        match self.get_mut(name) {
-            Some(old) => *old = field,
+    pub(super) fn set(&mut self, key: Key, field: impl Into<Field<'a>>) {
+        self.put(key.into(), field.into());
+    }
+
+    pub(super) fn set_some(&mut self, key: Key, field: Option<impl Into<Field<'a>>>) {
+        if let Some(field) = field {
+            self.set(key, field);
+        }
+    }
+
+    fn put(&mut self, name: Name<'a>, field: Field<'a>) {
+        match self.0.iter_mut().find(|(other, _)| *other == name) {
+            Some((_, old)) => *old = field,
             None => self.0.push((name, field)),
         }
     }
 
-    pub(super) fn set_some(&mut self, name: &'a str, field: Option<impl Into<Field<'a>>>) {
-        if let Some(field) = field {
-            self.set(name, field);
-        }
-    }
-
-    pub(super) fn get(&self, name: &str) -> Option<&Field<'a>> {
+    pub(super) fn get(&self, key: Key) -> Option<&Field<'a>> {
         let mut fields = self.0.iter();
-        fields.find_map(|(other, field)| (*other == name).then_some(field))
+        fields.find_map(|(name, field)| name.is(key).then_some(field))
     }
 
-    fn get_mut(&mut self, name: &str) -> Option<&mut Field<'a>> {
-        let mut fields = self.0.iter_mut();
-        fields.find_map(|(other, field)| (*other == name).then_some(field))
+    pub(super) fn has(&self, key: Key) -> bool {
+        self.get(key).is_some()
     }
 
     /// An option of the user in this body.
-    pub(super) fn given(&self, name: &str) -> Option<&'a Value> {
-        self.get(name)?.given()
+    pub(super) fn given(&self, key: Key) -> Option<&'a Value> {
+        self.get(key)?.given()
     }
 
     /// The last field takes the free place. The wire has had this order since the first body.
-    pub(super) fn remove(&mut self, name: &str) -> Option<Field<'a>> {
-        let at = self.0.iter().position(|(other, _)| *other == name)?;
+    pub(super) fn remove(&mut self, key: Key) -> Option<Field<'a>> {
+        let at = self.0.iter().position(|(name, _)| name.is(key))?;
         Some(self.0.swap_remove(at).1)
     }
 
@@ -146,26 +148,30 @@ impl<'a> Fields<'a> {
         self.0.is_empty()
     }
 
-    pub(super) fn retain(&mut self, mut is_wanted: impl FnMut(&str) -> bool) {
-        self.0.retain(|(name, _)| is_wanted(name));
+    /// Only the fields `keys` stay.
+    pub(super) fn keep(&mut self, keys: &[Key]) {
+        self.0.retain(|(name, _)| name.is_one_of(keys));
     }
 
-    pub(super) fn iter(&self) -> impl Iterator<Item = (&'a str, &Field<'a>)> {
+    pub(super) fn iter(&self) -> impl Iterator<Item = (Name<'a>, &Field<'a>)> {
         self.0.iter().map(|(name, field)| (*name, field))
     }
 
     /// The options of the user, but the ones that a codec sends in another way.
-    pub(super) fn merge(&mut self, extra: &'a Object, excluded: &[&str]) {
+    pub(super) fn merge(&mut self, extra: &'a Object, excluded: &[Key]) {
         for (name, value) in extra {
-            if !excluded.contains(&name.as_str()) {
-                self.set(name, value);
+            let name = Name::from(name.as_str());
+            if !name.is_one_of(excluded) {
+                self.put(name, value.into());
             }
         }
     }
 
-    /// Set a field in the object `name`. An object replaces a value of another type.
-    pub(super) fn set_in(&mut self, name: &'a str, inner: &'a str, field: impl Into<Field<'a>>) {
-        let mut section = match self.get_mut(name) {
+    /// Set a field in the object `key`. An object replaces a value of another type.
+    pub(super) fn set_in(&mut self, key: Key, inner: Key, field: impl Into<Field<'a>>) {
+        let mut fields = self.0.iter_mut();
+        let old = fields.find_map(|(name, field)| name.is(key).then_some(field));
+        let mut section = match old {
             Some(Field::Fields(fields)) => core::mem::take(fields),
             Some(
                 Field::Given(Value::Object(given))
@@ -175,7 +181,7 @@ impl<'a> Fields<'a> {
             _ => Self::default(),
         };
         section.set(inner, field);
-        self.set(name, Field::Fields(section));
+        self.set(key, Field::Fields(section));
     }
 }
 

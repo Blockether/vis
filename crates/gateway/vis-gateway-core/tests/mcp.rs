@@ -9,7 +9,7 @@ use std::{
 use vis_codec::lock::Lock;
 use vis_contract::config::McpServer;
 use vis_gateway_core::{
-    ApiError, Body, Config, Gateway, Ports, Request,
+    ApiError, Body, Config, Gateway, Header, Ports, Request,
     mcp::{Catalog, Connection, Definition, Host, MemoryHost, Registry},
     ports::Readiness,
     services::{ApiFuture, Services},
@@ -319,7 +319,7 @@ fn request(g: &Gateway, method: &str, path: &str, body: Value, status: u16, sche
     if !body.is_null() {
         r = r.with_body(serde_json::to_vec(&body).unwrap());
     }
-    r.headers.insert("x-vis-protocol", "26");
+    r.headers.insert(Header::Protocol, "26");
     let response = ready(g.handle(r));
     let Body::Bytes(bytes) = response.body else {
         panic!("expected a finite reply");

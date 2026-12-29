@@ -1,6 +1,7 @@
 //! Prove confined runtime behavior with installed packages.
 
 use super::*;
+use vis_gateway_core::Header;
 
 mod reload_stress;
 
@@ -1165,11 +1166,11 @@ ext.expose(greet, name="greet")
     async fn call(g: &Gateway, method: &str, path: &str, lease: &str, body: Value) -> (u16, Value) {
         let mut req = Request::new(method, path).with_body(vis_codec::json::to_vec(&body).unwrap());
         req.headers
-            .insert("x-vis-protocol", crate::client::PROTOCOL.to_string());
+            .insert(Header::Protocol, crate::client::PROTOCOL.to_string());
         req.headers
-            .insert("authorization", "Bearer extension-conflict-test");
+            .insert(Header::Authorization, "Bearer extension-conflict-test");
         if !lease.is_empty() {
-            req.headers.insert("x-vis-client-id", lease.to_owned());
+            req.headers.insert(Header::ClientId, lease.to_owned());
         }
         let reply = g.handle(req).await;
         let Body::Bytes(bytes) = reply.body else {

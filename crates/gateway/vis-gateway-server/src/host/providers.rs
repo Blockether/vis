@@ -1,13 +1,16 @@
 use crate::store::NativeStore;
-use serde::{Deserialize, Deserializer, Serialize};
-use serde_json::{Map, Value, json};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use std::{borrow::Cow, io, path::PathBuf, sync::Arc};
 
-const REMOVED: &str = "removed_providers";
-use vis_config::{Config, ConfigError, ConfigSources, Tier};
+use vis_config::{
+    Config, ConfigError, ConfigSources, Tier,
+    document::{self, Key, Step},
+};
 use vis_contract::{
-    config::{DefaultModels, NetworkTimeouts},
+    config::DefaultModels,
     foreign::{self, trimmed, word},
+    open::fields_of,
     sessions::ModelPref,
 };
 use vis_engine::driver::Run;
@@ -16,13 +19,13 @@ use vis_gateway_core::{
     services::{ApiFuture, Configuration, Routing, ThinkingSetting},
     store::{Binding, ModelPin, SessionFacts, Store as _},
 };
-use vis_llm::Observer;
+use vis_llm::{Measurement, Observer};
 use vis_llm::native::accounts::{self, AccountEntry, AccountOrder};
 use vis_llm::native::{
     ConfigChange, HostHooks, NativeOptions, NativeProviders, OAuthClient, ProviderConfig,
     native_providers_with_http,
 };
-use vis_llm_providers::ports::HttpPort;
+use vis_llm_providers::{ports::HttpPort, router::RouterOptions};
 
 #[cfg(any(
     all(
@@ -119,9 +122,8 @@ fn native_options(home: PathBuf, config: &Config) -> NativeOptions {
     }
     {
         let RouterConfig { router } = foreign::view(config.expanded());
-        let limits: RouterLimits = foreign::view(&router);
-        options.timeouts = options.timeouts.overlay(&limits.network);
-        options.retry = options.retry.overlay(&limits.rate_limit).router(&router);
+        options.timeouts = options.timeouts.overlay(&router.network);
+        options.retry = options.retry.overlay(router);
     }
     options
 }
@@ -295,21 +297,15 @@ impl Hooks {
                 file = local;
             }
         }
-        let suppressed = config
-            .global_raw()
-            .get(REMOVED)
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(|v| v.as_str().map(str::to_owned))
-            .collect::<Vec<_>>();
+        let global = config.global_raw();
+        let suppressed = foreign::view::<Saved>(&global).removed_providers;
         file.providers
             .retain(|entry| !suppressed.contains(&entry.id));
         Ok(ProviderConfig {
             providers: file.providers,
             default_models: file.default_models,
             suppressed,
-            accounts: account_order(&config.global_raw()),
+            accounts: account_order(&global),
         })
     }
 
@@ -421,8 +417,6 @@ fn config_error(err: ConfigError) -> ApiError {
     }
 }
 
-const ACCOUNTS: &str = "provider_accounts";
-
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct SavedAccount {
@@ -434,8 +428,7 @@ struct SavedAccount {
 
 /// `provider_accounts` from `state.yml`. Rows without a UUID or label are skipped.
 fn account_order(raw: &Value) -> AccountOrder {
-    raw.get(ACCOUNTS)
-        .and_then(Value::as_object)
+    document::fields(raw, &[Key::ProviderAccounts.into()])
         .into_iter()
         .flatten()
         .map(|(provider, rows)| {
@@ -464,68 +457,60 @@ fn update(state: &mut Value, raw: &Value, change: ConfigChange) {
     } else {
         saved.providers
     };
-    let mut removed = saved.removed_providers.clone().unwrap_or_default();
+    let mut removed = saved.removed_providers.clone();
     match change {
         ConfigChange::Add(entry) => {
             removed.retain(|v| v != &entry.id);
             let models = entry.models.into_iter().map(|model| model.name);
-            providers.push(json!(NewProvider {
+            let entry = fields_of(NewProvider {
                 id: entry.id,
                 base_url: entry.base_url,
                 api_style: entry.api_style,
                 models: models.collect(),
-            }));
+            });
+            providers.push(entry.into());
         }
         ConfigChange::Remove(id) => {
-            if fallback_provider(&foreign::view(&*state), &providers) == Some(&id)
-                && let Some(fields) = state.as_object_mut()
-            {
-                fields.remove("fallback_provider");
-                fields.remove("fallback_model");
+            if fallback_provider(&foreign::view(&*state), &providers) == Some(&id) {
+                for key in [Key::FallbackProvider, Key::FallbackModel] {
+                    document::remove(state, &[key.into()]);
+                }
             }
             providers.retain(|entry| !is_provider(entry, &id));
-            if !removed.iter().any(|v| v == &id) {
-                removed.push(json!(id));
+            if !removed.contains(&id) {
+                removed.push(id);
             }
         }
-        ConfigChange::Key(id, key) => set_provider(&mut providers, &id, "api_key", key),
-        ConfigChange::Secret(id, field, value) => set_provider(&mut providers, &id, field, value),
+        ConfigChange::Key(id, key) => {
+            set_provider(&mut providers, &id, Key::ApiKey.into(), key);
+        }
+        ConfigChange::Secret(id, field, value) => {
+            set_provider(&mut providers, &id, field.into(), value);
+        }
         ConfigChange::Thinking(edit) => {
             let field = match edit.setting {
-                ThinkingSetting::Level => "reasoning_level",
-                ThinkingSetting::Effort => "reasoning_effort",
+                ThinkingSetting::Level => Key::ReasoningLevel,
+                ThinkingSetting::Effort => Key::ReasoningEffort,
             };
-            set_provider(&mut providers, &edit.provider, field, edit.value);
+            set_provider(&mut providers, &edit.provider, field.into(), edit.value);
         } // The default models returned above.
         ConfigChange::Accounts(..) => {}
     }
     if membership && providers.is_empty() {
-        if let Some(fields) = state.as_object_mut() {
-            fields.remove("providers");
-        }
+        document::remove(state, &[Key::Providers.into()]);
     } else {
-        set(state, "providers", Value::Array(providers));
+        document::put(state, &[Key::Providers.into()], providers.into());
     }
-    if saved.removed_providers.as_ref() != Some(&removed)
-        && (!removed.is_empty() || raw.get(REMOVED).is_some())
-    {
-        set(state, REMOVED, Value::Array(removed));
+    if saved.removed_providers != removed {
+        document::set(state, &[Key::RemovedProviders.into()], removed);
     }
 }
 
-/// `router` of the configuration. The router reads its other keys itself.
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct RouterConfig {
-    router: Value,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct RouterLimits {
     #[serde(deserialize_with = "foreign::object")]
-    network: NetworkTimeouts,
-    rate_limit: Value,
+    router: RouterOptions,
 }
 
 /// The provider lists of `state.yml`. An entry keeps the keys that Vis does not know.
@@ -534,16 +519,8 @@ struct RouterLimits {
 struct Saved {
     #[serde(deserialize_with = "foreign::values")]
     providers: Vec<Value>,
-    #[serde(deserialize_with = "listed")]
-    removed_providers: Option<Vec<Value>>,
-}
-
-/// The rows of a list as they are. `None` when it is not a list.
-fn listed<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Vec<Value>>, D::Error> {
-    let Value::Array(rows) = Value::deserialize(from)? else {
-        return Ok(None);
-    };
-    Ok(Some(rows))
+    #[serde(deserialize_with = "foreign::words")]
+    removed_providers: Vec<String>,
 }
 
 /// A provider that the user adds in Settings.
@@ -579,44 +556,30 @@ fn is_provider(entry: &Value, id: &str) -> bool {
     foreign::view::<Named<'_>>(entry).id.as_deref() == Some(id)
 }
 
-/// Set one key of `state.yml`. The file keeps the keys that Vis does not know.
-fn set(state: &mut Value, key: &str, value: Value) {
-    if state.is_null() {
-        *state = Value::Object(Map::new());
-    }
-    if let Some(fields) = state.as_object_mut() {
-        fields.insert(key.into(), value);
-    }
-}
-
 fn set_accounts(state: &mut Value, provider: &str, rows: &[AccountEntry]) {
-    if !state.get(ACCOUNTS).is_some_and(Value::is_object) {
-        set(state, ACCOUNTS, Value::Object(Map::new()));
-    }
-    let Some(all) = state.get_mut(ACCOUNTS).and_then(Value::as_object_mut) else {
-        return;
-    };
+    let place = [Key::ProviderAccounts.into(), provider.into()];
     if rows.is_empty() {
-        all.remove(provider);
+        document::remove(state, &place);
     } else {
-        all.insert(provider.into(), json!(rows));
-    }
-    if all.is_empty()
-        && let Some(fields) = state.as_object_mut()
-    {
-        fields.remove(ACCOUNTS);
+        document::set(state, &place, rows);
     }
 }
 
-fn set_provider(providers: &mut Vec<Value>, id: &str, key: &str, value: Option<String>) {
-    if let Some(entry) = providers.iter_mut().find(|entry| is_provider(entry, id)) {
-        if let Some(value) = value {
-            set(entry, key, Value::String(value));
-        } else if let Some(fields) = entry.as_object_mut() {
-            fields.remove(key);
+/// Set one key of a provider in `state.yml`, or remove it. The entry keeps its other keys.
+fn set_provider(providers: &mut Vec<Value>, id: &str, key: Step<'_>, value: Option<String>) {
+    let known = providers.iter_mut().find(|entry| is_provider(entry, id));
+    match (known, value) {
+        (Some(entry), Some(value)) => document::put(entry, &[key], value.into()),
+        (Some(entry), None) => {
+            document::remove(entry, &[key]);
         }
-    } else if let Some(value) = value {
-        providers.push(json!({"id":id, (key):value}));
+        (None, Some(value)) => {
+            let mut entry = Value::Null;
+            document::set(&mut entry, &[Key::Id.into()], id);
+            document::put(&mut entry, &[key], value.into());
+            providers.push(entry);
+        }
+        (None, None) => {}
     }
 }
 
@@ -624,7 +587,7 @@ fn set_provider(providers: &mut Vec<Value>, id: &str, key: &str, value: Option<S
 #[derive(Serialize)]
 struct Traffic<'a> {
     #[serde(flatten)]
-    data: Value,
+    data: Measurement<'a>,
     turn_id: &'a str,
     iteration: u64,
 }
@@ -639,13 +602,15 @@ impl Observer for Journal {
         }
     }
 
-    fn traffic(&self, run: &Run, iteration: u64, data: Value) {
-        let report = json!(Traffic {
+    fn traffic(&self, run: &Run, iteration: u64, data: Measurement<'_>) {
+        let report = vis_codec::json::to_string(&Traffic {
             data,
             turn_id: &run.turn_id,
             iteration,
         });
-        glog!(session = run.session_id; "LLM transport {report}");
+        if let Ok(report) = report {
+            glog!(session = run.session_id; "LLM transport {report}");
+        }
     }
 }
 
@@ -708,7 +673,7 @@ mod tests {
         let entry = vis_config::ProviderConfig::read(&raw).providers.remove(0);
         assert_eq!(
             vis_llm::Definition::from(&entry).extra_headers,
-            [("x-test-header".into(), "test-value".into())].into()
+            [("x-test-header", "test-value")].into_iter().collect()
         );
     }
 

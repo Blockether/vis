@@ -1,4 +1,5 @@
 use super::*;
+use crate::Header;
 use std::fmt::Write as _;
 use vis_contract::gateway::GatewayMetrics;
 
@@ -78,7 +79,7 @@ pub(super) fn get<'a>(
 ) -> BoxFuture<'a, Result<Response, ApiError>> {
     Box::pin(async move {
         let metrics = read(g);
-        let accepts = req.headers.get("accept");
+        let accepts = req.headers.get(Header::Accept);
         if accepts.is_some_and(|kinds| kinds.contains("application/json")) {
             return answer(200, metrics);
         }

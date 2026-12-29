@@ -1,5 +1,9 @@
 //! Preset data from the Vis picker and provider table.
-use crate::{canonical::CacheTtl, codec::ProviderFacts, ports::Headers};
+use crate::{
+    canonical::CacheTtl,
+    codec::{Key, ProviderFacts},
+    ports::{Header, Headers},
+};
 use serde::Serialize;
 use serde_json::{Map, Value};
 use vis_contract::{
@@ -37,7 +41,7 @@ impl CodexTier {
             return None;
         }
         match mode {
-            None => Self::from_wire(extras?.get("service_tier")?),
+            None => Self::from_wire(Key::ServiceTier.of(extras?)?),
             Some(CodexFastMode::Flag(true) | CodexFastMode::Text(CodexSpeed::Fast)) => {
                 Some(Self::Fast)
             }
@@ -54,16 +58,15 @@ impl CodexTier {
         body: &mut Map<String, Value>,
     ) {
         for (key, value) in extras.into_iter().flatten() {
-            // Vis itself keeps to this limit. A provider refuses a field that it does not know.
-            if key == "max_context_tokens" {
+            if Key::MaxContextTokens.is(key) {
                 continue;
             }
-            if key != "service_tier" || Self::from_wire(value).is_none() {
+            if !Key::ServiceTier.is(key) || Self::from_wire(value).is_none() {
                 body.insert(key.clone(), value.clone());
             }
         }
         if let Some(tier) = Self::requested(provider, extras, mode) {
-            body.insert("service_tier".into(), tier.wire().into());
+            body.insert(Key::ServiceTier.wire().into(), tier.wire().into());
         }
     }
 
@@ -260,14 +263,14 @@ pub struct Preset {
     pub defaults: &'static [&'static str],
     pub catalog: CatalogSource,
     pub responses_path: Option<&'static str>,
-    pub headers: &'static [(&'static str, &'static str)],
+    pub headers: &'static [(Header, &'static str)],
 }
 
-const COPILOT_HEADERS: &[(&str, &str)] = &[
-    ("editor-version", "vscode/1.100.0"),
-    ("editor-plugin-version", "copilot-chat/0.26.7"),
-    ("copilot-integration-id", "vscode-chat"),
-    ("user-agent", "GitHubCopilotChat/0.26.7"),
+const COPILOT_HEADERS: &[(Header, &str)] = &[
+    (Header::EditorVersion, "vscode/1.100.0"),
+    (Header::EditorPluginVersion, "copilot-chat/0.26.7"),
+    (Header::CopilotIntegrationId, "vscode-chat"),
+    (Header::UserAgent, "GitHubCopilotChat/0.26.7"),
 ];
 
 /// Newest and strongest first; the picker lists them in this order.
@@ -829,41 +832,34 @@ impl Preset {
         credential: Option<&str>,
         account: Option<&str>,
     ) -> ProviderFacts {
-        let mut headers: Headers = self
-            .headers
-            .iter()
-            .map(|(k, v)| ((*k).into(), (*v).into()))
-            .collect();
+        let mut headers: Headers = self.headers.iter().copied().collect();
         if let Some(key) = credential
             .filter(|s| !s.trim().is_empty())
             .or_else(|| (self.auth == AuthKind::Local).then_some(self.id))
         {
             if self.id == "cloudflare-ai-gateway" {
-                headers.insert("cf-aig-authorization".into(), format!("Bearer {key}"));
+                headers.insert(Header::CfAigAuthorization, format!("Bearer {key}"));
             } else if self.auth != AuthKind::OAuth && style == ApiStyle::Messages {
-                headers.insert("x-api-key".into(), key.into());
+                headers.insert(Header::ApiKey, key.to_owned());
             } else if style == ApiStyle::Gemini && self.auth != AuthKind::OAuth {
-                headers.insert("x-goog-api-key".into(), key.into());
+                headers.insert(Header::GoogApiKey, key.to_owned());
             } else {
-                headers.insert("authorization".into(), format!("Bearer {key}"));
+                headers.insert(Header::Authorization, format!("Bearer {key}"));
             }
         }
         if self.id == "openai-codex"
             && let Some(account) = account
         {
-            headers.insert("chatgpt-account-id".into(), account.into());
+            headers.insert(Header::ChatgptAccountId, account.to_owned());
         }
         let oauth_claude = self.id == "anthropic-coding-plan"
             && credential.is_some_and(|s| s.contains("sk-ant-oat"));
         if oauth_claude {
             headers.extend([
-                (
-                    "anthropic-dangerous-direct-browser-access".into(),
-                    "true".into(),
-                ),
-                ("user-agent".into(), "claude-cli/2.1.322".into()),
-                ("x-app".into(), "cli".into()),
-                ("accept".into(), "application/json".into()),
+                (Header::BrowserAccess, "true"),
+                (Header::UserAgent, "claude-cli/2.1.322"),
+                (Header::App, "cli"),
+                (Header::Accept, "application/json"),
             ]);
         }
         let mut facts = ProviderFacts {

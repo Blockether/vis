@@ -1,6 +1,6 @@
 //! Request and response gzip. Limits apply to the decoded bytes.
 
-use crate::{ApiError, Body, Request, Response};
+use crate::{ApiError, Body, Header, Request, Response};
 use crc32fast::hash as crc32;
 use miniz_oxide::{
     DataFormat, MZError, MZFlush, MZStatus,
@@ -166,10 +166,10 @@ fn accepts_gzip(value: &str) -> bool {
 }
 
 pub(crate) fn request_accepts_gzip(request: &Request) -> bool {
-    request.headers.get("range").is_none()
+    request.headers.get(Header::Range).is_none()
         && request
             .headers
-            .get("accept-encoding")
+            .get(Header::AcceptEncoding)
             .is_some_and(accepts_gzip)
 }
 
@@ -180,15 +180,15 @@ pub(crate) fn compressed_media_type(media: &str) -> bool {
 
 /// Compress a text answer for a client that takes gzip.
 pub fn compress(request: &Request, response: &mut Response) {
-    if request.headers.get("range").is_some()
-        || response.headers.get("content-range").is_some()
+    if request.headers.get(Header::Range).is_some()
+        || response.headers.get(Header::ContentRange).is_some()
         || response.status == 206
-        || response.headers.get("content-encoding").is_some()
+        || response.headers.get(Header::ContentEncoding).is_some()
         || crate::Method::parse(&request.method).is_none()
     {
         return;
     }
-    let Some(media) = response.headers.get("content-type") else {
+    let Some(media) = response.headers.get(Header::ContentType) else {
         return;
     };
     if !compressed_media_type(media) {
@@ -202,8 +202,8 @@ pub fn compress(request: &Request, response: &mut Response) {
     }
     if request_accepts_gzip(request) {
         *bytes = gzip(bytes);
-        response.headers.remove("content-length");
-        response.headers.insert("content-encoding", "gzip");
+        response.headers.remove(Header::ContentLength);
+        response.headers.insert(Header::ContentEncoding, "gzip");
     }
 }
 
@@ -231,13 +231,13 @@ mod tests {
 
     fn register(gateway: &Gateway, encoding: &'static str, data: Vec<u8>) -> Response {
         let mut request = Request::new("POST", "/v1/clients").with_body(data);
-        request.headers.insert("content-encoding", encoding);
+        request.headers.insert(Header::ContentEncoding, encoding);
         request
             .headers
-            .insert("content-type", "application/x-www-form-urlencoded");
+            .insert(Header::ContentType, "application/x-www-form-urlencoded");
         request
             .headers
-            .insert("x-vis-protocol", crate::contract_data::PROTOCOL.to_string());
+            .insert(Header::Protocol, crate::contract_data::PROTOCOL.to_string());
         ready(gateway.handle(request))
     }
 
@@ -247,7 +247,7 @@ mod tests {
         let input = br#"{"kind":"tui-client","pid":10}"#;
         let first = register(&gateway, " GZIP ", gzip(input));
         assert_eq!(first.status, 200);
-        assert_eq!(first.headers.get("accept-encoding"), Some("gzip"));
+        assert_eq!(first.headers.get(Header::AcceptEncoding), Some("gzip"));
         let next = register(&gateway, "identity", input.to_vec());
         let Body::Bytes(bytes) = next.body else {
             unreachable!()
@@ -293,8 +293,8 @@ mod tests {
         ] {
             let response = register(&gateway, encoding, bytes);
             assert_eq!(response.status, status);
-            assert_eq!(response.headers.get("connection"), Some("close"));
-            assert_eq!(response.headers.get("accept-encoding"), Some("gzip"));
+            assert_eq!(response.headers.get(Header::Connection), Some("close"));
+            assert_eq!(response.headers.get(Header::AcceptEncoding), Some("gzip"));
             let Body::Bytes(bytes) = response.body else {
                 unreachable!()
             };
@@ -343,12 +343,12 @@ mod tests {
                 (200, "text/event-stream", 4000, "gzip", false),
             ] {
                 let mut request = Request::new(method, "/type");
-                request.headers.insert("accept-encoding", coding);
+                request.headers.insert(Header::AcceptEncoding, coding);
                 let original = vec![b'x'; size];
                 let mut response = Response::bytes(status, media, original.clone());
                 compress(&request, &mut response);
                 assert_eq!(
-                    response.headers.get("content-encoding"),
+                    response.headers.get(Header::ContentEncoding),
                     expected.then_some("gzip")
                 );
                 if expected {

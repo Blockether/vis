@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use std::{borrow::Cow, fs, path::Path};
 use vis_contract::{foreign, push::FcmStatus};
 use vis_gateway_core::devices::{Alert, Verdict, usable_relay};
-use vis_llm_providers::ports::{BoxFuture, Headers, HttpPort, HttpRequest, Method};
+use vis_llm_providers::ports::{BoxFuture, Header, Headers, HttpPort, HttpRequest, Method};
 
 const OAUTH: &str = "https://oauth2.googleapis.com/token";
 const FCM: &str = "https://fcm.googleapis.com";
@@ -216,7 +216,7 @@ async fn access(http: &dyn HttpPort, cache: &mobile::Token, config: &Config) -> 
     let (status, grant): (_, Grant) = mobile::request(http, HttpRequest {
         method: Method::Post,
         url: uri.into(),
-        headers: Headers::from([("content-type".into(), "application/x-www-form-urlencoded".into())]),
+        headers: Headers::from([(Header::ContentType, "application/x-www-form-urlencoded".into())]),
         body: format!("grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion={assertion}").into_bytes(),
     }).await?;
     if status != 200 {
@@ -289,8 +289,8 @@ pub(super) fn send<'a>(
                 method: Method::Post,
                 url: format!("{base}/v1/projects/{project}/messages:send"),
                 headers: Headers::from([
-                    ("authorization".into(), format!("Bearer {access}")),
-                    ("content-type".into(), "application/json".into()),
+                    (Header::Authorization, format!("Bearer {access}").into()),
+                    (Header::ContentType, "application/json".into()),
                 ]),
                 body: body.into_bytes(),
             },

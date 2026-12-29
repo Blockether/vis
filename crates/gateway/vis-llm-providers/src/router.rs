@@ -1,17 +1,17 @@
 //! Pure fleet selection, probe decisions and request health.
 use crate::catalog::{Model, offered, offered_models};
 use crate::presets::{ApiStyle, preset};
-use serde::Deserialize;
-use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     sync::Arc,
 };
 use vis_contract::{
     config::DefaultModels,
-    foreign::{count, view},
     provider::{AuthState, AuthStatus, LimitsReport, RouterAuthKind, RouterProvider},
 };
+
+mod options;
+pub use options::RouterOptions;
 
 pub const HEALTH_WINDOW_MS: u64 = 60_000;
 pub const MAX_ROUTE_WAIT_MS: u64 = 30_000;
@@ -491,24 +491,9 @@ impl Default for Breaker {
 }
 
 impl Breaker {
-    /// Read the validated `router:` block. Absent keys keep their defaults.
+    /// Apply the `router:` block of the configuration. Absent keys keep their defaults.
     #[must_use]
-    pub fn overlay(self, router: &Value) -> Self {
-        #[derive(Default, Deserialize)]
-        #[serde(default)]
-        struct Options {
-            #[serde(deserialize_with = "count")]
-            failure_threshold: Option<u64>,
-            #[serde(deserialize_with = "count")]
-            recovery_ms: Option<u64>,
-            #[serde(deserialize_with = "count")]
-            cooldown_ms: Option<u64>,
-            #[serde(deserialize_with = "count")]
-            window_ms: Option<u64>,
-            #[serde(deserialize_with = "count")]
-            max_wait_ms: Option<u64>,
-        }
-        let options: Options = view(router);
+    pub fn overlay(self, options: &RouterOptions) -> Self {
         let or = |count: Option<u64>, default| count.filter(|n| *n > 0).unwrap_or(default);
         let failures = options.failure_threshold.filter(|n| *n > 0);
         Self {

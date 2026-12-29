@@ -1,26 +1,10 @@
 //! Describe images out of band without moving the conversation to the helper.
 use super::*;
-use serde::Serialize;
 use vis_codec::etag::sha256_hex;
 use vis_llm_providers::canonical::{Message, Role, Usage};
 
 const MAX_BYTES: usize = 16 * 1024;
 const UNAVAILABLE: &str = "[Image unavailable: no description. Do not infer its contents.]";
-
-/// The log of a description that failed.
-#[derive(Serialize)]
-struct Failed {
-    caption_failure: String,
-}
-
-/// The log of a description: the model that wrote it and its cost.
-#[derive(Serialize)]
-struct Caption<'a> {
-    caption_usage: Option<&'a Usage>,
-    caption_model: &'a str,
-    caption_provider: &'a str,
-    caption_cost_usd: Option<f64>,
-}
 
 #[derive(Default)]
 pub(super) struct Descriptions {
@@ -376,11 +360,9 @@ impl ModelDriver {
                         Ok(Err(failure)) => format!("{:?}", failure.class.category),
                         _ => "timeout".to_owned(),
                     };
-                    self.0.observer.traffic(
-                        &parent.run,
-                        parent.iteration,
-                        serde_json::json!(Failed { caption_failure }),
-                    );
+                    let data = Measured::FailedCaption(FailedCaption { caption_failure });
+                    let observer = &self.0.observer;
+                    observer.traffic(&parent.run, parent.iteration, data.into());
                 }
                 continue;
             };
@@ -399,15 +381,14 @@ impl ModelDriver {
                     .zip(reply.usage.as_ref())
                     .and_then(|(rates, usage)| crate::pricing::price(rates, usage))
                     .map(crate::pricing::Breakdown::total);
-                let stats = serde_json::json!(Caption {
+                let data = Measured::Caption(Caption {
                     caption_usage: reply.usage.as_ref(),
                     caption_model: pick.model,
                     caption_provider: pick.provider,
                     caption_cost_usd: cost,
                 });
-                self.0
-                    .observer
-                    .traffic(&parent.run, parent.iteration, stats);
+                let observer = &self.0.observer;
+                observer.traffic(&parent.run, parent.iteration, data.into());
             }
             if let Some(note) = image_note(reply, pick) {
                 return Some(note);

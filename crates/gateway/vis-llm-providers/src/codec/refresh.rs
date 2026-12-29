@@ -57,11 +57,14 @@ pub(super) fn shortest(ttls: impl Iterator<Item = CacheTtl>) -> Option<CacheTtl>
 }
 
 /// The shortest lifetime of the marks that the user set in the field `name`.
-fn given_ttl(name: &str, value: &Value) -> Option<CacheTtl> {
-    let blocks: Vec<Marked> = match name {
-        "cache_control" => return view::<Marker>(value).ttl(),
-        "system" | "tools" => rows(value).ok()?,
-        "messages" => {
+fn given_ttl(name: Name<'_>, value: &Value) -> Option<CacheTtl> {
+    let Name::Known(key) = name else {
+        return None;
+    };
+    let blocks: Vec<Marked> = match key {
+        Key::CacheControl => return view::<Marker>(value).ttl(),
+        Key::System | Key::Tools => rows(value).ok()?,
+        Key::Messages => {
             let messages: Vec<MarkedMessage> = rows(value).ok()?;
             messages.into_iter().flat_map(|m| m.content).collect()
         }
@@ -76,7 +79,7 @@ fn given_ttl(name: &str, value: &Value) -> Option<CacheTtl> {
 /// Whether the options ask for a thinking budget. A budget must be less than the output
 /// limit, and a refresh has a limit of one token.
 pub fn has_budget(options: &Map<String, Value>) -> bool {
-    options.get("thinking").is_some_and(is_budget)
+    Key::Thinking.of(options).is_some_and(is_budget)
 }
 
 fn is_budget(thinking: &Value) -> bool {
@@ -142,7 +145,7 @@ impl<'a> Refresh<'a> {
     }
 
     pub fn has_budget(&self) -> bool {
-        match self.fields.get("thinking") {
+        match self.fields.get(Key::Thinking) {
             Some(Field::Thinking(Thinking::Enabled { budget_tokens, .. })) => {
                 budget_tokens.is_some()
             }
@@ -159,25 +162,25 @@ impl<'a> Refresh<'a> {
             cloud,
             stream,
         } = self;
-        for name in ["thread", "fallbacks"] {
-            fields.remove(name);
+        for key in [Key::Thread, Key::Fallbacks] {
+            fields.remove(key);
         }
         if !stream {
-            fields.remove("stream");
-            fields.remove("stream_options");
-            wire.headers.remove("accept");
+            fields.remove(Key::Stream);
+            fields.remove(Key::StreamOptions);
+            wire.headers.remove(Header::Accept);
         }
         if matches!(style, ApiStyle::Gemini | ApiStyle::CloudCode) {
-            fields.set_in("generationConfig", "maxOutputTokens", 1);
+            fields.set_in(Key::GenerationConfig, Key::GeminiMaxOutputTokens, 1);
         } else {
             let has_new_limit =
-                facts.completion_token_limit || fields.get("max_completion_tokens").is_some();
-            fields.remove("max_tokens");
-            fields.remove("max_completion_tokens");
+                facts.completion_token_limit || fields.has(Key::MaxCompletionTokens);
+            fields.remove(Key::MaxTokens);
+            fields.remove(Key::MaxCompletionTokens);
             let limit = if style == ApiStyle::Chat && has_new_limit {
-                "max_completion_tokens"
+                Key::MaxCompletionTokens
             } else {
-                "max_tokens"
+                Key::MaxTokens
             };
             fields.set(limit, 1);
         }

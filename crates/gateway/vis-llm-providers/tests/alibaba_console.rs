@@ -1,6 +1,7 @@
 //! The Alibaba console adapter against `contract/fixtures/alibaba-console.json`.
 use serde_json::{Value, json};
 use vis_contract::provider::ReportStatus;
+use vis_llm_providers::ports::Header;
 use vis_llm_providers::{
     alibaba_console::{
         self, AccessKey, Answer, Site,
@@ -190,7 +191,10 @@ fn the_quota_read_names_the_plan_and_the_region() {
         request.url,
         "https://bailian-cs.console.aliyun.com/cli/api.json?action=BroadScopeAspnGateway&product=sfm_bailian&api=zeldaEasy.broadscope-bailian.codingPlan.queryCodingPlanInstanceInfoV2"
     );
-    assert_eq!(request.headers["authorization"], "Bearer tok");
+    assert_eq!(
+        request.headers.get(Header::Authorization).unwrap(),
+        "Bearer tok"
+    );
     let body = String::from_utf8(request.body).unwrap();
     assert!(body.ends_with("&region=cn-beijing"), "{body}");
     assert!(body.contains("sfm_codingplan_public_cn"), "{body}");
@@ -228,15 +232,13 @@ fn both_key_kinds_sign_like_the_official_cli() {
             case["nonce"].as_str().unwrap(),
         );
         assert_eq!(
-            request.headers["authorization"], case["authorization"],
+            request.headers.get(Header::Authorization).unwrap(),
+            case["authorization"],
             "{}",
             case["name"]
         );
         assert_eq!(
-            request
-                .headers
-                .get("x-acs-security-token")
-                .map(String::as_str),
+            request.headers.get(Header::AcsToken),
             case["security_token"].as_str(),
             "{}",
             case["name"]
@@ -347,7 +349,10 @@ fn the_sign_in_uses_the_cli_client_of_each_site() {
     );
     let exchange = oauth::exchange_request(intl, "at");
     assert_eq!(exchange.url, "https://oauth.alibabacloud.com/v1/exchange");
-    assert_eq!(exchange.headers["authorization"], "Bearer at");
+    assert_eq!(
+        exchange.headers.get(Header::Authorization).unwrap(),
+        "Bearer at"
+    );
 
     let session = Session {
         access_token: "at".into(),

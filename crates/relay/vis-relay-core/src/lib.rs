@@ -10,9 +10,10 @@
     )
 )]
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer};
 use serde_json::Value;
 use std::collections::BTreeMap;
+pub use vis_contract::header::{Header, Headers};
 
 // Requests, provider posts and responses may contain bearer credentials.
 macro_rules! redacted {
@@ -46,32 +47,35 @@ pub struct Response {
 }
 
 impl Response {
-    pub fn headers(&self) -> Vec<(&'static str, &'static str)> {
+    pub fn headers(&self) -> Vec<(Header, &'static str)> {
         let mut headers = vec![
-            ("content-type", "application/json; charset=utf-8"),
-            ("cache-control", "no-store"),
-            ("x-content-type-options", "nosniff"),
-            ("referrer-policy", "no-referrer"),
-            ("access-control-allow-origin", "*"),
+            (Header::ContentType, "application/json; charset=utf-8"),
+            (Header::CacheControl, "no-store"),
+            (Header::ContentTypeOptions, "nosniff"),
+            (Header::ReferrerPolicy, "no-referrer"),
+            (Header::AllowOrigin, "*"),
         ];
         if self.status == 204 {
             headers.extend([
-                ("access-control-allow-methods", "GET, POST, OPTIONS"),
-                (
-                    "access-control-allow-headers",
-                    "authorization, content-type",
-                ),
-                ("access-control-max-age", "86400"),
+                (Header::AllowMethods, "GET, POST, OPTIONS"),
+                (Header::AllowHeaders, "authorization, content-type"),
+                (Header::MaxAge, "86400"),
             ]);
         }
         headers
     }
 }
 
+/// The headers as an object, for the host of the Worker.
+fn fields<S: Serializer>(headers: &Headers, to: S) -> Result<S::Ok, S::Error> {
+    to.collect_map(headers.iter())
+}
+
 #[derive(Serialize, Clone)]
 pub struct Post {
     pub url: String,
-    pub headers: BTreeMap<String, String>,
+    #[serde(serialize_with = "fields")]
+    pub headers: Headers,
     pub body: String,
 }
 

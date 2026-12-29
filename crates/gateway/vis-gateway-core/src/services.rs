@@ -1,7 +1,7 @@
 //! Optional services supplied by slices that do not own HTTP admission.
 
 use crate::{
-    ApiError, Request, Response,
+    ApiError, Header, Request, Response,
     events::Sources,
     ports::{BoxFuture, Inference, LiveReadiness},
     store::{ModelPin, NewSession, SessionFacts, Store, UnavailableStore},
@@ -803,9 +803,9 @@ impl ResourceReport {
             compressed.unwrap_or(&self.json).to_vec(),
         );
         if compressed.is_some() {
-            response.headers.insert("content-encoding", "gzip");
+            response.headers.insert(Header::ContentEncoding, "gzip");
         }
-        response.headers.insert("cache-control", "no-store");
+        response.headers.insert(Header::CacheControl, "no-store");
         response
     }
 }

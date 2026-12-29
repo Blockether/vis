@@ -4,7 +4,7 @@ use super::{
 };
 use crate::store::SessionFacts;
 use crate::{
-    ApiError, Gateway, Method, Params, Request, Response,
+    ApiError, Gateway, Header, Method, Params, Request, Response,
     secrets::{SecretError, SecretRow, Source},
     services::ApiFuture,
     views::{Sent, fields},
@@ -221,7 +221,7 @@ fn secret<'a>(
     Box::pin(async move {
         if !req
             .headers
-            .get("x-vis-client-id")
+            .get(Header::ClientId)
             .is_some_and(|id| g.leases.lock().named(id, g.ports.clock.monotonic_ms()))
         {
             return Err(ApiError::new(
@@ -248,7 +248,7 @@ fn secret<'a>(
             answer(200, Held { value })
         };
         let mut response = response?;
-        response.headers.insert("cache-control", "no-store");
+        response.headers.insert(Header::CacheControl, "no-store");
         Ok(response)
     })
 }

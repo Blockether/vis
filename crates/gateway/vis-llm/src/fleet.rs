@@ -166,13 +166,8 @@ impl Definition {
         );
         facts.provider.clone_from(&self.id);
         facts.extra_body.extend(self.extra_body.clone());
-        facts.headers.extend(
-            resolved
-                .headers
-                .as_ref()
-                .unwrap_or(&self.extra_headers)
-                .clone(),
-        );
+        let extra = resolved.headers.as_ref().unwrap_or(&self.extra_headers);
+        facts.headers.merge(extra.clone());
         if let Some(path) = resolved
             .responses_path
             .as_ref()

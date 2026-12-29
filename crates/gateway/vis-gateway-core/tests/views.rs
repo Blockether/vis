@@ -88,7 +88,7 @@ use std::{
 };
 use vis_contract::agents::Agent;
 use vis_gateway_core::{
-    ApiError, Body, Config, Gateway, Ports, Request, Response,
+    ApiError, Body, Config, Gateway, Header, Ports, Request, Response,
     ports::Readiness,
     services::{ApiFuture, Services},
     store::{SessionFacts, SessionRecord, Store, StoreFuture},
@@ -212,10 +212,11 @@ fn setup_store(clock: Arc<ManualClock>, store: Arc<dyn Store>) -> Gateway {
 
 fn request(method: &str, path: &str, lease: &str, body: Value) -> Request {
     let mut req = Request::new(method, path).with_body(serde_json::to_vec(&body).unwrap());
-    req.headers.insert("x-vis-protocol", "26");
-    req.headers.insert("authorization", "Bearer test-token");
+    req.headers.insert(Header::Protocol, "26");
+    req.headers
+        .insert(Header::Authorization, "Bearer test-token");
     if !lease.is_empty() {
-        req.headers.insert("x-vis-client-id", lease.to_owned());
+        req.headers.insert(Header::ClientId, lease.to_owned());
     }
     req
 }

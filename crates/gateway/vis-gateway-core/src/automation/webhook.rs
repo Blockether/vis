@@ -1,4 +1,5 @@
 //! Verify a delivery before it can consume a rate limit or start a run.
+use crate::Header;
 use crate::http::Headers;
 use serde_json::Value;
 use vis_codec::etag::hmac_sha256;
@@ -72,13 +73,13 @@ pub fn verify(
     let valid = match kind {
         WebhookTriggerSignature::Github => confirmed(
             hmac_sha256(secret.as_bytes(), &[body]),
-            get("x-hub-signature-256")?
+            get(Header::HubSignature)?
                 .strip_prefix("sha256=")
                 .and_then(hex),
         ),
         WebhookTriggerSignature::Generic => {
-            let time = get("x-webhook-timestamp")?.trim();
-            let sig = get("x-webhook-signature-v2")?.trim();
+            let time = get(Header::GenericTimestamp)?.trim();
+            let sig = get(Header::GenericSignature)?.trim();
             if !fresh(time) {
                 return Err(OLD);
             }
@@ -88,9 +89,9 @@ pub fn verify(
             )
         }
         WebhookTriggerSignature::Standard => {
-            let id = get("webhook-id")?;
-            let time = get("webhook-timestamp")?;
-            let sig = get("webhook-signature")?;
+            let id = get(Header::WebhookId)?;
+            let time = get(Header::WebhookTimestamp)?;
+            let sig = get(Header::WebhookSignature)?;
             if !fresh(time) {
                 return Err(OLD);
             }
@@ -101,10 +102,10 @@ pub fn verify(
         }
         WebhookTriggerSignature::Token => {
             let token = headers
-                .get("x-gitlab-token")
-                .or_else(|| headers.get("x-webhook-token"))
+                .get(Header::GitlabToken)
+                .or_else(|| headers.get(Header::WebhookToken))
                 .or_else(|| {
-                    headers.get("authorization").map(|a| {
+                    headers.get(Header::Authorization).map(|a| {
                         a.get(..7)
                             .filter(|s| s.eq_ignore_ascii_case("bearer "))
                             .and_then(|_| a.get(7..))
@@ -119,11 +120,11 @@ pub fn verify(
 
 pub fn delivery_id(headers: &Headers) -> Option<&str> {
     [
-        "x-github-delivery",
-        "webhook-id",
-        "x-gitlab-event-uuid",
-        "idempotency-key",
-        "x-request-id",
+        Header::GithubDelivery,
+        Header::WebhookId,
+        Header::GitlabEventUuid,
+        Header::IdempotencyKey,
+        Header::XRequestId,
     ]
     .into_iter()
     .filter_map(|name| headers.get(name).map(str::trim))
@@ -136,14 +137,18 @@ pub fn event_passes(events: &[String], headers: &Headers, payload: &Value) -> bo
         return true;
     }
     let text = |key| payload.get(key).and_then(Value::as_str);
-    let event = ["x-github-event", "x-gitlab-event", "x-webhook-event"]
-        .into_iter()
-        .find_map(|name| headers.get(name))
-        .or_else(|| {
-            ["type", "event_type", "object_kind"]
-                .into_iter()
-                .find_map(text)
-        });
+    let event = [
+        Header::GithubEvent,
+        Header::GitlabEvent,
+        Header::WebhookEvent,
+    ]
+    .into_iter()
+    .find_map(|name| headers.get(name))
+    .or_else(|| {
+        ["type", "event_type", "object_kind"]
+            .into_iter()
+            .find_map(text)
+    });
     event.is_some_and(|event| {
         let exact = text("action").map(|action| format!("{event}.{action}"));
         events
@@ -236,9 +241,9 @@ mod tests {
     fn signs_raw_bytes_checks_time_and_accepts_a_rotation_list() {
         let mut h = Headers::default();
         let sig = standard_signature("secret", "test-id", "50", b"{\"a\":1}").unwrap();
-        h.insert("webhook-id", "test-id");
-        h.insert("webhook-timestamp", "50");
-        h.insert("webhook-signature", format!("v1,invalid {sig}"));
+        h.insert(Header::WebhookId, "test-id");
+        h.insert(Header::WebhookTimestamp, "50");
+        h.insert(Header::WebhookSignature, format!("v1,invalid {sig}"));
         for (body, time, expected) in [
             (r#"{"a":1}"#, 50_000, Ok(())),
             (r#"{"a": 1}"#, 50_000, Err(BAD)),

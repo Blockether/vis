@@ -12,7 +12,7 @@ use std::{
     task::{Context, Wake, Waker},
 };
 use vis_gateway_core::{
-    Body, Config, Gateway, Ports, Request,
+    Body, Config, Gateway, Header, Ports, Request,
     ports::{Clock, Readiness},
     testing::{CountedIds, InlineSpawner, ManualClock, ready},
 };
@@ -43,8 +43,8 @@ fn register(g: &Gateway, body: Vec<u8>) -> String {
         Request::new("POST", "/v1/clients").with_body_reader(Box::pin(async move { Ok(body) }));
     request
         .headers
-        .insert("x-vis-protocol", g.protocol().protocol.to_string());
-    request.headers.insert("x-vis-gateway-secret", "fixture");
+        .insert(Header::Protocol, g.protocol().protocol.to_string());
+    request.headers.insert(Header::GatewaySecret, "fixture");
     let response = ready(g.handle(request));
     assert_eq!(response.status, 200);
     let Body::Bytes(bytes) = response.body else {

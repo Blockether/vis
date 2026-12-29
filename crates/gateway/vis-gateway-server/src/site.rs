@@ -8,6 +8,7 @@ use vis_gateway_core::{
     ApiError,
     services::{ApiFuture, SiteHost},
 };
+use vis_llm_providers::ports::Header;
 
 pub(crate) struct NativeSite {
     docs: Option<PathBuf>,
@@ -177,10 +178,11 @@ async fn the_gateway_serves_the_bundled_web_app() {
         );
         let get = async |path: &str| {
             let mut headers = hyper::HeaderMap::new();
-            headers.insert("accept-encoding", "gzip, br".parse().unwrap());
+            headers.insert(Header::AcceptEncoding.name(), "gzip, br".parse().unwrap());
             let response = web_asset(&hyper::Method::GET, path, &headers).await;
             let headers = response.unwrap().headers;
-            ["cache-control", "content-encoding"].map(|name| headers.get(name).map(str::to_owned))
+            [Header::CacheControl, Header::ContentEncoding]
+                .map(|name| headers.get(name).map(str::to_owned))
         };
         let kept = "public, max-age=31536000, immutable".to_owned();
         assert_eq!(
@@ -295,9 +297,12 @@ pub(crate) async fn web_asset(
     let file = file.to_owned();
     let head = method == hyper::Method::HEAD;
     let mut request = vis_gateway_core::Request::new(method.as_str(), path);
-    for name in ["accept-encoding", "range"] {
-        if let Some(value) = headers.get(name).and_then(|value| value.to_str().ok()) {
-            request.headers.insert(name, value.to_owned());
+    for header in [Header::AcceptEncoding, Header::Range] {
+        if let Some(value) = headers
+            .get(header.name())
+            .and_then(|value| value.to_str().ok())
+        {
+            request.headers.insert(header, value.to_owned());
         }
     }
     let mut response = tokio::task::spawn_blocking(move || {
@@ -309,9 +314,9 @@ pub(crate) async fn web_asset(
         let bytes = optional_read(&file, 32 * 1024 * 1024).ok().flatten()?;
         if head {
             let mut response = vis_gateway_core::Response::empty(200);
-            response.headers.insert("content-type", mime);
+            response.headers.insert(Header::ContentType, mime);
             let len = bytes.len().to_string();
-            response.headers.insert("content-length", len);
+            response.headers.insert(Header::ContentLength, len);
             return Some(response);
         }
         let mut response = vis_gateway_core::Response::bytes(200, mime, bytes);
@@ -320,10 +325,14 @@ pub(crate) async fn web_asset(
     })
     .await
     .ok()??;
-    response.headers.insert("cache-control", cache);
-    response.headers.insert("vary", "accept-encoding");
-    response.headers.insert("x-content-type-options", "nosniff");
-    response.headers.insert("referrer-policy", "no-referrer");
+    response.headers.insert(Header::CacheControl, cache);
+    response.headers.insert(Header::Vary, "accept-encoding");
+    response
+        .headers
+        .insert(Header::ContentTypeOptions, "nosniff");
+    response
+        .headers
+        .insert(Header::ReferrerPolicy, "no-referrer");
     Some(response)
 }
 

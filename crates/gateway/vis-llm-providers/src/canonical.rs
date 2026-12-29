@@ -5,7 +5,10 @@ use std::{
     ops::{Deref, DerefMut},
     sync::{Arc, OnceLock},
 };
-use vis_contract::{foreign::given, nullable::Nullable};
+use vis_contract::{
+    foreign::{given, string},
+    nullable::Nullable,
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -715,6 +718,18 @@ pub struct ExactInputCount {
     pub tokens: u64,
 }
 
+/// Why a model stopped. A provider fills some of the fields.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StopDetails {
+    #[serde(deserialize_with = "string")]
+    pub reason: Option<String>,
+    #[serde(deserialize_with = "string")]
+    pub category: Option<String>,
+    #[serde(deserialize_with = "string")]
+    pub explanation: Option<String>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ContinuationFacts {
     /// Counts and first validated paths by reason. Never retain provider input.
@@ -735,9 +750,8 @@ pub struct ContinuationFacts {
     pub terminal_event_type: Option<String>,
     pub last_event_type: Option<String>,
     pub raw_finish_reason: Option<String>,
-    pub stop_details: Option<Value>,
+    pub stop_details: Option<StopDetails>,
     pub http_status: Option<u16>,
-    pub rate_limits: Option<Value>,
     pub turn_state: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_fallback: Option<ModelFallback>,

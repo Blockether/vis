@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 use std::{fs, sync::Arc};
 use vis_contract::{Method, extensions::StateEntry, routes::ROUTES};
 use vis_gateway_core::{
-    Body, Config, Gateway, Ports, Request, Response, handler_for,
+    Body, Config, Gateway, Header, Ports, Request, Response, handler_for,
     ports::Readiness,
     services::{ApiFuture, Services},
     testing::{CountedIds, InlineSpawner, ManualClock, ready},
@@ -42,7 +42,7 @@ fn call(method: &str, path: &str) -> Request {
 }
 
 fn header(mut request: Request, name: &str, value: &str) -> Request {
-    request.headers.insert(name.to_owned(), value.to_owned());
+    request.headers.insert_named(name, value.to_owned());
     request
 }
 
@@ -275,7 +275,7 @@ fn openapi_operations_and_validator() {
         }
     }
     refs(&document, &document);
-    let etag = first.headers.get("etag").unwrap();
+    let etag = first.headers.get(Header::Etag).unwrap();
     let Body::Bytes(bytes) = first.body else {
         unreachable!()
     };
@@ -285,10 +285,13 @@ fn openapi_operations_and_validator() {
         "Accept-Encoding",
         "gzip",
     )));
-    assert_eq!(compressed.headers.get("etag"), Some(etag));
-    assert_eq!(compressed.headers.get("content-encoding"), Some("gzip"));
+    assert_eq!(compressed.headers.get(Header::Etag), Some(etag));
     assert_eq!(
-        compressed.headers.get("vary"),
+        compressed.headers.get(Header::ContentEncoding),
+        Some("gzip")
+    );
+    assert_eq!(
+        compressed.headers.get(Header::Vary),
         Some("Accept-Encoding, Origin")
     );
     let Body::Bytes(zipped) = compressed.body else {
@@ -306,8 +309,8 @@ fn openapi_operations_and_validator() {
             &header_value,
         )));
         assert_eq!(response.status, expected);
-        assert_eq!(response.headers.get("cache-control"), Some("no-cache"));
-        assert_eq!(response.headers.get("etag"), Some(etag));
+        assert_eq!(response.headers.get(Header::CacheControl), Some("no-cache"));
+        assert_eq!(response.headers.get(Header::Etag), Some(etag));
         if expected == 304 {
             assert!(matches!(response.body, Body::Empty));
         }
@@ -364,32 +367,26 @@ fn auth_and_cors_run_in_order() {
     let response = ready(gateway.handle(header(options, "Content-Encoding", "br")));
     assert_eq!(response.status, 204);
     assert_eq!(
-        response.headers.get("access-control-allow-headers"),
+        response.headers.get(Header::AllowHeaders),
         Some("authorization,content-type")
     );
-    assert_eq!(
-        response.headers.get("access-control-allow-credentials"),
-        Some("true")
-    );
-    assert_eq!(response.headers.get("accept-encoding"), None);
-    assert_eq!(response.headers.get("vary"), Some("Origin"));
+    assert_eq!(response.headers.get(Header::AllowCredentials), Some("true"));
+    assert_eq!(response.headers.get(Header::AcceptEncoding), None);
+    assert_eq!(response.headers.get(Header::Vary), Some("Origin"));
     let no_protocol = ready(gateway.handle(Request::new("GET", "/v1/admin/status")));
     assert_eq!(no_protocol.status, 426);
     assert_eq!(
-        no_protocol.headers.get("vary"),
+        no_protocol.headers.get(Header::Vary),
         Some("Accept-Encoding, Origin")
     );
     let response = ready(gateway.handle(header(call("GET", "/v1/admin/status"), "Origin", origin)));
     assert_eq!(response.status, 401);
+    assert_eq!(response.headers.get(Header::AllowOrigin), Some(origin));
     assert_eq!(
-        response.headers.get("access-control-allow-origin"),
-        Some(origin)
-    );
-    assert_eq!(
-        response.headers.get("access-control-expose-headers"),
+        response.headers.get(Header::ExposeHeaders),
         Some("ETag, Accept-Encoding")
     );
-    assert_eq!(response.headers.get("access-control-max-age"), Some("600"));
+    assert_eq!(response.headers.get(Header::MaxAge), Some("600"));
     for (name, value) in [
         ("Authorization", "Bearer sekret"),
         ("X-Vis-Gateway-Secret", " sekret "),
@@ -419,14 +416,8 @@ fn auth_and_cors_run_in_order() {
     )));
     assert_eq!(response.status, 200);
     assert_eq!(data(&response)["secret_match"], false);
-    assert_eq!(
-        response.headers.get("access-control-allow-origin"),
-        Some("*")
-    );
-    assert_eq!(
-        response.headers.get("access-control-allow-credentials"),
-        None
-    );
+    assert_eq!(response.headers.get(Header::AllowOrigin), Some("*"));
+    assert_eq!(response.headers.get(Header::AllowCredentials), None);
     let response = ready(gateway.handle(header(
         Request::new("GET", "/healthz"),
         "X-Vis-Gateway-Secret",
@@ -476,7 +467,7 @@ fn protocol_verdict_reports_both_versions_and_release_order() {
             ("x-vis-client-version", "0.1.9-rc1"),
             ("x-vis-client", "TUI"),
         ] {
-            request.headers.insert(k, v);
+            request.headers.insert_named(k, v);
         }
         let verdict = gateway.verdict(&request);
         assert_eq!(json!(verdict.reason), reason);
@@ -497,7 +488,7 @@ fn protocol_verdict_reports_both_versions_and_release_order() {
 fn register(gateway: &Gateway, body: &[u8], auth: bool) -> Response {
     let mut request = call("POST", "/v1/clients").with_body(body.to_vec());
     if auth {
-        request.headers.insert("x-vis-gateway-secret", TOKEN);
+        request.headers.insert(Header::GatewaySecret, TOKEN);
     }
     ready(gateway.handle(request))
 }
@@ -516,10 +507,7 @@ fn readiness_precedes_router_but_allows_lifecycle() {
         ready(gateway.handle(header(call("GET", "/no-route"), "X-Vis-Client-Id", "old")));
     assert_eq!(response.status, 503);
     assert_eq!(data(&response)["error"]["type"], "store-starting");
-    assert_eq!(
-        response.headers.get("x-vis-client-lease-unknown"),
-        Some("old")
-    );
+    assert_eq!(response.headers.get(Header::LeaseUnknown), Some("old"));
     assert!(
         data(&ready(gateway.handle(call("GET", "/v1/admin/status"))))
             .get("extensions")
@@ -593,7 +581,7 @@ fn leases_reap_only_after_timeout_and_never_resurrect() {
     };
     let remote = || gateway.reap_leases(&|_| true);
     clock.advance(5_001);
-    assert_eq!(touch().headers.get("x-vis-client-lease-unknown"), None);
+    assert_eq!(touch().headers.get(Header::LeaseUnknown), None);
     clock.advance(5_000);
     touch(); // At exactly the interval the gateway does not write.
     clock.advance(115_000);
@@ -602,7 +590,7 @@ fn leases_reap_only_after_timeout_and_never_resurrect() {
     clock.advance_monotonic(1);
     touch(); // Expired, but not yet removed. The request cannot renew it.
     assert_eq!(remote(), [id]);
-    assert_eq!(touch().headers.get("x-vis-client-lease-unknown"), Some(id));
+    assert_eq!(touch().headers.get(Header::LeaseUnknown), Some(id));
     assert_eq!(data(&touch())["version"], 1);
 }
 
@@ -616,12 +604,11 @@ fn conflicting_credentials_do_not_refresh_a_lease() {
     let request = |bearer: &str, secret: &str| {
         let mut req = call("GET", "/v1/admin/status");
         req.headers
-            .insert("authorization", format!("Bearer {bearer}"));
-        req.headers
-            .insert("x-vis-gateway-secret", secret.to_owned());
-        req.headers.insert("x-vis-client-id", id.clone());
-        req.headers.insert("x-vis-owner", "owner");
-        req.headers.insert("x-vis-role", "admin");
+            .insert(Header::Authorization, format!("Bearer {bearer}"));
+        req.headers.insert(Header::GatewaySecret, secret.to_owned());
+        req.headers.insert(Header::ClientId, id.clone());
+        req.headers.insert_named("x-vis-owner", "owner");
+        req.headers.insert_named("x-vis-role", "admin");
         ready(gateway.handle(req))
     };
     assert_eq!(request(TOKEN, TOKEN).status, 200);
@@ -629,7 +616,7 @@ fn conflicting_credentials_do_not_refresh_a_lease() {
     for (bearer, secret) in [(TOKEN, "other"), ("other", TOKEN), ("other", "other")] {
         let response = request(bearer, secret);
         assert_eq!(response.status, 401);
-        assert_eq!(response.headers.get("x-vis-client-lease-unknown"), None);
+        assert_eq!(response.headers.get(Header::LeaseUnknown), None);
     }
     for (name, value) in [
         ("authorization", "Bearer sekret, Bearer other"),
@@ -664,7 +651,7 @@ fn protocol_and_auth_refusals_do_not_touch_leases() {
     ] {
         let response = ready(gateway.handle(header(request, "x-vis-client-id", id)));
         assert_eq!(response.status, status);
-        assert_eq!(response.headers.get("x-vis-client-lease-unknown"), None);
+        assert_eq!(response.headers.get(Header::LeaseUnknown), None);
     }
     clock.advance(115_000);
     assert_eq!(gateway.reap_leases(&|_| true), [id]);
@@ -819,7 +806,7 @@ fn query_and_router_keep_the_wire_rules() {
     let response = ready(gateway.handle(request));
     assert_eq!(response.status, 301);
     assert_eq!(
-        response.headers.get("location"),
+        response.headers.get(Header::Location),
         Some("/v1/sessions?limit=1&limit=+%2D2+&id=a&id=+&invalid=++no++&q=caf%C3%A9")
     );
     assert_eq!(
@@ -953,14 +940,14 @@ fn media_tickets_admit_only_the_signed_action_and_path() {
     assert!(url.starts_with(&path));
     let valid = ready(open().handle(header(Request::new("GET", url), "range", "bytes=1-3")));
     assert_eq!(valid.status, 206);
-    assert_eq!(valid.headers.get("content-range"), Some("bytes 1-3/9"));
+    assert_eq!(valid.headers.get(Header::ContentRange), Some("bytes 1-3/9"));
     assert!(matches!(valid.body, Body::Bytes(bytes) if bytes == b"D3 "));
     let wrong = ready(gateway.handle(header(
         Request::new("GET", &url.replace("a%2Bb", "x")),
         "x-vis-client-id",
         "unknown",
     )));
-    assert_eq!(wrong.headers.get("x-vis-client-lease-unknown"), None);
+    assert_eq!(wrong.headers.get(Header::LeaseUnknown), None);
     assert_eq!(data(&wrong)["error"]["type"], "invalid-ticket");
     let wrong = ready(gateway.handle(call("PUT", url)));
     assert_eq!(data(&wrong)["error"]["type"], "unauthorized");
@@ -984,7 +971,7 @@ fn resources_without_live_owners_are_empty() {
     assert_eq!(body["processes"], json!([]));
     assert_eq!(body["partial"], true);
     assert_eq!(body["gateway"]["rss_bytes"], Value::Null);
-    assert_eq!(response.headers.get("cache-control"), Some("no-store"));
+    assert_eq!(response.headers.get(Header::CacheControl), Some("no-store"));
 }
 
 #[test]
@@ -1009,7 +996,7 @@ fn metrics_count_registrations_and_negotiate_prometheus() {
     assert_eq!(data(&r)["gateway_client_registrations_total"], 1);
     let r = ready(gateway.handle(call("GET", "/metrics")));
     assert_eq!(
-        r.headers.get("content-type"),
+        r.headers.get(Header::ContentType),
         Some("text/plain; version=0.0.4")
     );
     assert!(matches!(r.body, Body::Bytes(v) if {

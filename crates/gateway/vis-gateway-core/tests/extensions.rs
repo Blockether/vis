@@ -3,7 +3,7 @@ use std::sync::{Arc, atomic::Ordering};
 use vis_contract::open::Object;
 use vis_contract::{agents::Agent, extensions::KeybindingResult, sessions::SlashCommand};
 use vis_gateway_core::{
-    Body, Config, Gateway, Ports, Request,
+    Body, Config, Gateway, Header, Ports, Request,
     extensions::{Channel, Host, Keybinding, Reload, ReloadTarget, client},
     ports::Readiness,
     services::{ApiFuture, Services},
@@ -142,10 +142,10 @@ fn call(g: &Gateway, method: &str, path: &str, lease: &str, body: Value, status:
     if !body.is_null() {
         r = r.with_body(serde_json::to_vec(&body).unwrap());
     }
-    r.headers.insert("x-vis-protocol", "26");
-    r.headers.insert("authorization", "Bearer test-token");
+    r.headers.insert(Header::Protocol, "26");
+    r.headers.insert(Header::Authorization, "Bearer test-token");
     if !lease.is_empty() {
-        r.headers.insert("x-vis-client-id", lease.to_owned());
+        r.headers.insert(Header::ClientId, lease.to_owned());
     }
     let reply = ready(g.handle(r));
     let Body::Bytes(bytes) = reply.body else {

@@ -1,4 +1,5 @@
 use super::*;
+use vis_gateway_core::Header;
 
 #[test]
 fn a_store_that_is_away_for_a_moment_is_not_lost() {
@@ -14,7 +15,11 @@ fn a_store_that_is_away_for_a_moment_is_not_lost() {
 
 #[test]
 fn credential_headers_must_be_single_and_readable() {
-    for name in ["authorization", "x-vis-gateway-secret", "x-vis-client-id"] {
+    for name in [
+        Header::Authorization.name(),
+        Header::GatewaySecret.name(),
+        Header::ClientId.name(),
+    ] {
         let mut headers = hyper::HeaderMap::new();
         headers.insert(name, "one".parse().unwrap());
         assert!(!ambiguous_credentials(&headers));

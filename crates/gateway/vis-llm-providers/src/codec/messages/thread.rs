@@ -7,6 +7,15 @@ use vis_codec::etag::{Sha256Hex, json_sha256};
 /// The longest history that a thread keeps, in bytes of JSON.
 const MAX_HISTORY_BYTES: usize = 256 * 1024;
 
+/// Headers that only a digest reads. They can have a key.
+struct Digested<'a>(&'a Headers);
+
+impl Serialize for Digested<'_> {
+    fn serialize<S: serde::Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
+        to.collect_map(self.0.iter())
+    }
+}
+
 /// The messages that a request sent, as the next request compares them: each one as JSON,
 /// with commas between them. A thread keeps only a small history, so the text ends soon after
 /// the limit.
@@ -190,7 +199,7 @@ impl Serialize for Changed<'_, '_> {
         let fields = self
             .body
             .iter()
-            .filter(|(name, _)| known.is_none() || !matches!(*name, "system" | "tools"));
+            .filter(|(name, _)| known.is_none() || !name.is_one_of(&[Key::System, Key::Tools]));
         let fields = fields.map(|(name, field)| {
             let field = match field {
                 Field::Messages(messages) => ChangedField::Messages(ChangedMessages {
@@ -203,7 +212,7 @@ impl Serialize for Changed<'_, '_> {
             (name, field)
         });
         let link = self.change.link.map(ChangedField::Thread);
-        out.collect_map(fields.chain(link.map(|link| ("thread", link))))
+        out.collect_map(fields.chain(link.map(|link| (Name::from(Key::Thread), link))))
     }
 }
 
@@ -225,14 +234,14 @@ struct Mismatch<'a> {
 /// Whether a request with these options goes out in full, without a thread. Only such a
 /// request can be sent again to refresh its prefix.
 pub fn bypasses_threads(options: &Map<String, Value>) -> bool {
-    options.get("thread").is_some_and(Value::is_null) || options.contains_key("fallbacks")
+    Key::Thread.of(options).is_some_and(Value::is_null) || Key::Fallbacks.is_in(options)
 }
 
 impl Body<'_> {
     /// The messages of Vis. Without them, for example when the user set their own, there is
     /// no thread.
     pub fn past(&self) -> Option<Past> {
-        let Some(Field::Messages(messages)) = self.0.get("messages") else {
+        let Some(Field::Messages(messages)) = self.0.get(Key::Messages) else {
             return None;
         };
         let mut past = Past::default();
@@ -244,13 +253,13 @@ impl Body<'_> {
 
     /// Whether this request goes out in full. The `thread` option of the user goes away.
     pub fn take_bypass(&mut self) -> bool {
-        let thread = self.0.remove("thread");
-        matches!(thread, Some(Field::Given(Value::Null))) || self.0.get("fallbacks").is_some()
+        let thread = self.0.remove(Key::Thread);
+        matches!(thread, Some(Field::Given(Value::Null))) || self.0.has(Key::Fallbacks)
     }
 
     /// The model that the request names.
     pub fn model(&self) -> Option<&str> {
-        match self.0.get("model") {
+        match self.0.get(Key::Model) {
             Some(Field::Text(model)) => Some(model),
             Some(Field::Given(model)) => model.as_str(),
             _ => None,
@@ -262,7 +271,7 @@ impl Body<'_> {
         if !preserves_thinking("anthropic", self.model().unwrap_or_default()) {
             return false;
         }
-        match self.0.get("thinking") {
+        match self.0.get(Key::Thinking) {
             Some(Field::Thinking(Thinking::Adaptive { block_binding, .. })) => {
                 block_binding.is_some()
             }
@@ -270,7 +279,7 @@ impl Body<'_> {
                 let bound: Bound<'_> = view(*thinking);
                 bound.block_binding.prefix_mismatch_behavior == "drop_block"
             }
-            Some(Field::Fields(thinking)) => match thinking.get("block_binding") {
+            Some(Field::Fields(thinking)) => match thinking.get(Key::BlockBinding) {
                 Some(Field::Binding(BlockBinding::DropBlock)) => true,
                 Some(Field::Given(binding)) => {
                     view::<Mismatch<'_>>(*binding).prefix_mismatch_behavior == "drop_block"
@@ -283,24 +292,24 @@ impl Body<'_> {
 
     /// The digest of the rules and the tools.
     pub fn standing(&self) -> [u8; 32] {
-        json_sha256(&[self.0.get("system"), self.0.get("tools")])
+        json_sha256(&[self.0.get(Key::System), self.0.get(Key::Tools)])
     }
 
     /// The digest of the URL, the headers and the fields that a thread keeps. The headers can
     /// have a key, so only the digest stays.
     pub fn identity(&self, wire: &HttpRequest) -> [u8; 32] {
-        let field = |name| self.0.get(name);
+        let field = |key| self.0.get(key);
         let kept = Kept {
-            model: field("model"),
-            system: field("system"),
-            tools: field("tools"),
-            tool_choice: field("tool_choice"),
-            thinking: field("thinking"),
-            context_management: field("context_management"),
-            output_config: field("output_config"),
-            cache_control: field("cache_control"),
+            model: field(Key::Model),
+            system: field(Key::System),
+            tools: field(Key::Tools),
+            tool_choice: field(Key::ToolChoice),
+            thinking: field(Key::Thinking),
+            context_management: field(Key::ContextManagement),
+            output_config: field(Key::OutputConfig),
+            cache_control: field(Key::CacheControl),
         };
-        json_sha256(&(&wire.url, &wire.headers, kept))
+        json_sha256(&(&wire.url, Digested(&wire.headers), kept))
     }
 
     /// The full body with this change.

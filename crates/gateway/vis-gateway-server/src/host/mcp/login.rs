@@ -33,7 +33,7 @@ use vis_gateway_core::{
     },
     store::SettingOwner,
 };
-use vis_llm_providers::ports::{BoxFuture, Headers, HttpPort, HttpRequest, Method, header};
+use vis_llm_providers::ports::{BoxFuture, Header, Headers, HttpPort, HttpRequest, Method};
 use vis_mcp::challenge_param;
 
 mod dpop;
@@ -136,7 +136,7 @@ impl Target {
         Ok(Self {
             url: remote.url.clone(),
             auth: remote.auth.clone().unwrap_or_default(),
-            has_header: headers.any(|(key, _)| key.eq_ignore_ascii_case("authorization")),
+            has_header: headers.any(|(key, _)| Header::named(key) == Some(Header::Authorization)),
         })
     }
 
@@ -419,7 +419,9 @@ impl Login {
                     })
                     .await
                     .map_err(|_| refuse("no endpoint reply"))?;
-                let nonce = header(&response.headers, "dpop-nonce")
+                let nonce = response
+                    .headers
+                    .get(Header::DpopNonce)
                     .filter(|n| n.len() <= 1024 && n.bytes().all(|b| (0x21..=0x7e).contains(&b)))
                     .map(str::to_owned);
                 let mut data = Vec::new();
@@ -465,7 +467,7 @@ impl Login {
     }
 
     async fn get<T: DeserializeOwned>(&self, url: &str) -> Result<Option<T>, ApiError> {
-        let accept = Headers::from([("accept".into(), "application/json".into())]);
+        let accept = Headers::from([(Header::Accept, "application/json".into())]);
         self.request(Method::Get, url, accept, vec![]).await
     }
 
@@ -482,17 +484,14 @@ impl Login {
         let mut retried = false;
         loop {
             let mut sent = headers.clone();
-            sent.insert(
-                "content-type".into(),
-                "application/x-www-form-urlencoded".into(),
-            );
-            sent.insert("accept".into(), "application/json".into());
+            sent.insert(Header::ContentType, "application/x-www-form-urlencoded");
+            sent.insert(Header::Accept, "application/json");
             if let Some(key) = key {
                 let nonce = self.nonces.lock().get(endpoint).cloned();
                 let proof = key
                     .proof("POST", endpoint, None, nonce.as_deref(), now())
                     .ok_or_else(|| refuse("cannot make a proof"))?;
-                sent.insert("dpop".into(), proof);
+                sent.insert(Header::Dpop, proof);
             }
             let reply = self
                 .fetch(Method::Post, endpoint, sent, form(fields).into_bytes())
@@ -633,7 +632,7 @@ impl Login {
             token_endpoint_auth_method: "none",
             scope,
         });
-        let json = Headers::from([("content-type".into(), "application/json".into())]);
+        let json = Headers::from([(Header::ContentType, "application/json".into())]);
         self.request::<Client>(Method::Post, endpoint, json, body.into_bytes())
             .await?
             .ok_or_else(|| refuse("no registration endpoint"))?
@@ -1120,7 +1119,7 @@ fn client_auth<'a>(
         (ClientAuth::ClientSecretBasic, Some(secret)) => {
             let credentials = format!("{}:{}", encode(client), encode(secret));
             headers.insert(
-                "authorization".into(),
+                Header::Authorization,
                 format!(
                     "Basic {}",
                     vis_contract::base64::base64_encode(credentials.as_bytes())

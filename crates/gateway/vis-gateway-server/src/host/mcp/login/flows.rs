@@ -9,7 +9,7 @@ use std::{
 };
 use vis_contract::config::McpServer;
 use vis_gateway_core::testing::ManualClock;
-use vis_llm_providers::ports::{Abort, ByteStream, HttpResponse, PortError};
+use vis_llm_providers::ports::{Abort, ByteStream, Header, HttpResponse, PortError};
 use vis_mcp::HttpMcp;
 
 const MCP: &str = "https://mcp.example.test/mcp";
@@ -104,7 +104,7 @@ impl HttpPort for Fake {
             };
             self.seen.lock().push(seen.clone());
             let (status, headers, body): Answer = if r.url == MCP {
-                match seen.headers.get("authorization").map(String::as_str) {
+                match seen.headers.get(Header::Authorization) {
                     Some("Bearer narrow") => (
                         403,
                         vec![(
@@ -138,8 +138,7 @@ impl HttpPort for Fake {
                 status,
                 headers: headers
                     .into_iter()
-                    .map(|(k, v)| (k.to_owned(), v))
-                    .chain([("content-type".into(), "application/json".into())])
+                    .chain([("content-type", "application/json".into())])
                     .collect(),
                 chunks: Box::pin(Bytes(VecDeque::from([data]))),
                 abort: Box::new(Stop),
@@ -303,11 +302,11 @@ async fn a_dpop_sign_in_binds_its_token_and_refreshes_with_a_proof() {
     let posts = fake.at(TOKEN);
     assert_eq!(posts.len(), 2);
     assert!(
-        proof_claims(&posts[0].headers["dpop"], &jwk)
+        proof_claims(&posts[0].headers.get(Header::Dpop).unwrap(), &jwk)
             .get("nonce")
             .is_none()
     );
-    let claims = proof_claims(&posts[1].headers["dpop"], &jwk);
+    let claims = proof_claims(&posts[1].headers.get(Header::Dpop).unwrap(), &jwk);
     assert_eq!(claims["htm"], "POST");
     assert_eq!(claims["htu"], TOKEN);
     assert_eq!(claims["nonce"], "n1");
@@ -333,7 +332,7 @@ async fn a_dpop_sign_in_binds_its_token_and_refreshes_with_a_proof() {
     assert_eq!(next.as_deref(), Some("d2"));
     let refresh = fake.at(TOKEN).pop().unwrap();
     assert_eq!(refresh.fields()["grant_type"], "refresh_token");
-    let claims = proof_claims(&refresh.headers["dpop"], &jwk);
+    let claims = proof_claims(refresh.headers.get(Header::Dpop).unwrap(), &jwk);
     assert_eq!(claims["nonce"], "n1");
     let row = saved(&login).await;
     assert_eq!(row["dpop"]["jwk"], json!(jwk));
@@ -352,7 +351,7 @@ async fn a_bearer_answer_to_a_dpop_request_keeps_no_key() {
     let def = def(json!({"client_id":"fixed","dpop":true}));
     let (_, done) = sign_in(&login, &transport, def.clone()).await;
     assert_eq!(json!(done.unwrap())["status"], "ok");
-    assert!(fake.at(TOKEN)[0].headers.contains_key("dpop"));
+    assert!(fake.at(TOKEN)[0].headers.has(Header::Dpop));
     let row = saved(&login).await;
     assert_eq!(row["token_type"], "Bearer");
     assert!(row.get("dpop").is_none());

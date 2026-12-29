@@ -1,5 +1,6 @@
 use super::*;
 use std::sync::atomic::Ordering;
+use vis_llm_providers::ports::Header;
 use vis_llm_providers::{canonical::ToolDefinition, ports::Method};
 
 struct Key(&'static str);
@@ -72,7 +73,7 @@ fn unbuilt(
         replies.push_back((status, Headers::new(), bytes.to_vec()));
     }
     if generation {
-        replies.push_back((200, Headers::from([("content-type".into(), "text/event-stream".into())]), concat!(
+        replies.push_back((200, Headers::from([(Header::ContentType, "text/event-stream".into())]), concat!(
             "event: message_start\ndata: {\"message\":{\"model\":\"claude-sonnet-5-5\",\"usage\":{\"input_tokens\":81}}}\n\n",
             "event: content_block_start\ndata: {\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"answer\"}}\n\n",
             "event: message_delta\ndata: {\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"input_tokens\":81,\"output_tokens\":3}}\n\n",
@@ -103,7 +104,7 @@ fn unbuilt(
                     .into(),
                 ),
                 style: Some(ApiStyle::Messages),
-                extra_headers: Headers::from([("x-test".into(), "same".into())]),
+                extra_headers: [("x-test", "same")].into_iter().collect(),
                 models: vec![model],
                 ..Definition::default()
             }],
@@ -158,11 +159,23 @@ fn sends_count_for_prepared_oauth_request_and_uses_it() {
     assert_eq!(count.method, Method::Post);
     assert_eq!(count.url, COUNT_URL);
     assert_eq!(message.url, MESSAGE_URL);
-    assert_eq!(count.headers["authorization"], "Bearer sk-ant-oat-test");
-    assert_eq!(count.headers["anthropic-version"], "2023-06-01");
-    assert!(count.headers["anthropic-beta"].contains("oauth-2025-04-20"));
-    assert_eq!(count.headers["x-app"], "cli");
-    assert_eq!(count.headers["x-test"], "same");
+    assert_eq!(
+        count.headers.get(Header::Authorization).unwrap(),
+        "Bearer sk-ant-oat-test"
+    );
+    assert_eq!(
+        count.headers.get(Header::AnthropicVersion).unwrap(),
+        "2023-06-01"
+    );
+    assert!(
+        count
+            .headers
+            .get(Header::AnthropicBeta)
+            .unwrap()
+            .contains("oauth-2025-04-20")
+    );
+    assert_eq!(count.headers.get(Header::App).unwrap(), "cli");
+    assert_eq!(count.headers.get_named("x-test").unwrap(), "same");
     for key in [
         "authorization",
         "anthropic-version",
@@ -171,9 +184,13 @@ fn sends_count_for_prepared_oauth_request_and_uses_it() {
         "x-app",
         "x-test",
     ] {
-        assert_eq!(count.headers[key], message.headers[key]);
+        assert!(count.headers.get_named(key).is_some(), "{key}");
+        assert_eq!(count.headers.get_named(key), message.headers.get_named(key));
     }
-    assert_ne!(count.headers.get("accept"), message.headers.get("accept"));
+    assert_ne!(
+        count.headers.get(Header::Accept),
+        message.headers.get(Header::Accept)
+    );
     let counted: Value = serde_json::from_slice(&count.body).unwrap();
     let sent: Value = serde_json::from_slice(&message.body).unwrap();
     for key in [
@@ -228,7 +245,10 @@ fn overflow_stops_before_generation_and_reports_fold_inputs() {
         panic!("expected only a count request")
     };
     assert_eq!(count.url, COUNT_URL);
-    assert_eq!(count.headers["x-api-key"], "sk-ant-key-test");
+    assert_eq!(
+        count.headers.get(Header::ApiKey).unwrap(),
+        "sk-ant-key-test"
+    );
 }
 
 #[test]

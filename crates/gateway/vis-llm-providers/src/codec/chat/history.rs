@@ -102,7 +102,7 @@ impl HistorySpan {
         request: &'a CanonicalRequest,
         facts: &ProviderFacts,
     ) -> Option<Split<'a>> {
-        if facts.extra_body.contains_key("messages") {
+        if Key::Messages.is_in(&facts.extra_body) {
             return None;
         }
         let head = request.messages.get(..self.start)?;
@@ -173,13 +173,13 @@ impl Split<'_> {
     pub(super) fn encode(&self, body: &Fields<'_>, facts: &ProviderFacts) -> Vec<u8> {
         let mut out = Vec::with_capacity(self.bytes.len().saturating_add(1024));
         out.push(b'{');
-        for (i, (key, field)) in body.iter().enumerate() {
+        for (i, (name, field)) in body.iter().enumerate() {
             if i != 0 {
                 out.push(b',');
             }
-            write_json(&mut out, key);
+            write_json(&mut out, &name);
             out.push(b':');
-            if key != "messages" {
+            if !name.is(Key::Messages) {
                 write_json(&mut out, field);
                 continue;
             }
@@ -202,6 +202,7 @@ impl Split<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn text(role: Role, text: &str) -> Message {
         Message::new(role, vec![Content::Text { text: text.into() }.into()])

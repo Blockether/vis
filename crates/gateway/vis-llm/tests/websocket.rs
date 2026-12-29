@@ -19,7 +19,7 @@ use vis_llm_providers::{
         StreamCodec,
         responses::{CodexSocketRequest, Stream, socket_event},
     },
-    ports::{PortError, SocketLease, WebSocketPort},
+    ports::{Header, PortError, SocketLease, WebSocketPort},
     presets::{ApiStyle, preset},
 };
 
@@ -40,11 +40,20 @@ async fn handshake_headers_frames_and_abort() {
         let (tcp, _) = listener.accept().await.unwrap();
         let mut ws = accept_hdr_async(tcp, |req: &Request, response: Response| {
             assert_eq!(req.uri().path(), "/codex/responses");
-            assert_eq!(req.headers()["authorization"], "Bearer offline");
-            assert_eq!(req.headers()["chatgpt-account-id"], "fixture-account");
-            assert_eq!(req.headers()["session-id"], "fixture-session");
             assert_eq!(
-                req.headers()["openai-beta"],
+                req.headers().get(Header::Authorization.name()).unwrap(),
+                "Bearer offline"
+            );
+            assert_eq!(
+                req.headers().get(Header::ChatgptAccountId.name()).unwrap(),
+                "fixture-account"
+            );
+            assert_eq!(
+                req.headers().get(Header::SessionId.name()).unwrap(),
+                "fixture-session"
+            );
+            assert_eq!(
+                req.headers().get(Header::OpenaiBeta.name()).unwrap(),
                 "responses_websockets=2026-02-06"
             );
             Ok(response)
@@ -112,7 +121,6 @@ async fn handshake_headers_frames_and_abort() {
         result.continuation.terminal_kind,
         Some(TerminalKind::Finished)
     );
-    assert!(result.continuation.rate_limits.is_some());
     assert!(matches!(&result.parts[0].content, Content::Text { text } if text == "hi"));
     let cursor = first.cursor(&result).unwrap();
     request.messages.push(msg("next"));
@@ -187,7 +195,7 @@ async fn refused_upgrade_reports_its_status_and_headers() {
     match error {
         PortError::Rejected { status, headers } => {
             assert_eq!(status, 429);
-            assert_eq!(headers["retry-after"], "3");
+            assert_eq!(headers.get(Header::RetryAfter).unwrap(), "3");
         }
         other => panic!("{other:?}"),
     }

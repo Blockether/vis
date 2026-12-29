@@ -7,6 +7,7 @@ use vis_contract::{
         ReportStatus, ResetCreditsStatus,
     },
 };
+use vis_llm_providers::ports::Header;
 use vis_llm_providers::{
     catalog::{CODEX_MODELS, Catalog, Model, model_request, parse_models},
     limits::{empty_report, parse_usage, present_report, rate_windows, reset_credit_detail},
@@ -83,7 +84,7 @@ fn listing_uses_vendor_path_and_live_caps() {
         None,
         None,
     );
-    assert_eq!(facts.headers["x-api-key"], "lmstudio");
+    assert_eq!(facts.headers.get(Header::ApiKey).unwrap(), "lmstudio");
     assert_eq!(
         model_request(lm, &facts, None).unwrap().url,
         "http://localhost:9000/api/v0/models"
@@ -139,7 +140,10 @@ fn anthropic_model_probe_sends_api_version() {
         let facts = p.facts(None, p.style, Some("sk-ant-oat-test"), None);
         let request = model_request(p, &facts, None).unwrap();
         assert_eq!(request.url, "https://api.anthropic.com/v1/models");
-        assert_eq!(request.headers["anthropic-version"], "2023-06-01");
+        assert_eq!(
+            request.headers.get(Header::AnthropicVersion).unwrap(),
+            "2023-06-01"
+        );
     }
 }
 
@@ -380,18 +384,13 @@ fn quota_pool_lowest_and_codex_spark_are_not_guesses() {
     );
     let rates = rate_windows(
         &[
-            ("X-Ratelimit-Reset-Requests".into(), "1m30s".into()),
-            ("Anthropic-Ratelimit-Tokens-Remaining".into(), "10".into()),
-            (
-                "anthropic-ratelimit-unified-reset".into(),
-                "1700003600".into(),
-            ),
-            (
-                "anthropic-ratelimit-tokens-reset".into(),
-                "1700003600000".into(),
-            ),
+            ("X-Ratelimit-Reset-Requests", "1m30s"),
+            ("Anthropic-Ratelimit-Tokens-Remaining", "10"),
+            ("anthropic-ratelimit-unified-reset", "1700003600"),
+            ("anthropic-ratelimit-tokens-reset", "1700003600000"),
         ]
-        .into(),
+        .into_iter()
+        .collect(),
         17,
     );
     assert_eq!(rates["requests"].resets_at, Some(90_017));
@@ -435,16 +434,31 @@ fn copilot_uses_wire_specific_paths_and_transcript_headers() {
             wire.url,
             format!("https://api.business.githubcopilot.com{suffix}")
         );
-        assert_eq!(wire.headers["authorization"], "Bearer offline");
-        assert_eq!(wire.headers["openai-intent"], "conversation-edits");
-        assert_eq!(wire.headers["x-initiator"], "user");
+        assert_eq!(
+            wire.headers.get(Header::Authorization).unwrap(),
+            "Bearer offline"
+        );
+        assert_eq!(
+            wire.headers.get(Header::OpenaiIntent).unwrap(),
+            "conversation-edits"
+        );
+        assert_eq!(wire.headers.get(Header::Initiator).unwrap(), "user");
         // A call that Vis starts is billed as started by an agent.
         let background = CanonicalRequest {
             background: true,
             ..request.clone()
         };
-        assert_eq!(build(&background, &facts).headers["x-initiator"], "agent");
-        assert_eq!(wire.headers["accept"], "text/event-stream");
+        assert_eq!(
+            build(&background, &facts)
+                .headers
+                .get(Header::Initiator)
+                .unwrap(),
+            "agent"
+        );
+        assert_eq!(
+            wire.headers.get(Header::Accept).unwrap(),
+            "text/event-stream"
+        );
         assert_eq!(
             serde_json::from_slice::<serde_json::Value>(&wire.body).unwrap()["stream"],
             true
@@ -471,11 +485,17 @@ fn copilot_uses_wire_specific_paths_and_transcript_headers() {
     );
     let mut facts = copilot.facts(Some(base), ApiStyle::Messages, Some("offline"), None);
     let wire = messages::build_request(&request, &facts);
-    assert_eq!(wire.headers["x-initiator"], "agent");
-    assert_eq!(wire.headers["copilot-vision-request"], "true");
-    facts.headers.insert("X-Initiator".into(), "user".into());
+    assert_eq!(wire.headers.get(Header::Initiator).unwrap(), "agent");
     assert_eq!(
-        messages::build_request(&request, &facts).headers["x-initiator"],
+        wire.headers.get(Header::CopilotVisionRequest).unwrap(),
+        "true"
+    );
+    facts.headers.insert(Header::Initiator, "user");
+    assert_eq!(
+        messages::build_request(&request, &facts)
+            .headers
+            .get(Header::Initiator)
+            .unwrap(),
         "user"
     );
 }
@@ -490,7 +510,10 @@ fn alibaba_token_plan_checks_key_without_claiming_quota() {
     };
     let (request, timeout) = usage_request(&facts(token), None, None).unwrap();
     assert_eq!(request.url, format!("{}/models", token.base_url));
-    assert_eq!(request.headers["authorization"], "Bearer offline");
+    assert_eq!(
+        request.headers.get(Header::Authorization).unwrap(),
+        "Bearer offline"
+    );
     assert_eq!(timeout, 30_000);
     assert!(usage_request(&facts(coding), None, None).is_none());
     for (status, verdict) in [
@@ -567,10 +590,10 @@ fn a_refused_usage_check_backs_off_behind_the_last_good_report() {
 #[test]
 fn router_options_set_the_circuit_breaker_as_in_vis() {
     use vis_llm_providers::router::Breaker;
-    let breaker = Breaker::default().overlay(&json!({
+    let breaker = Breaker::default().overlay(&foreign::view(json!({
         "failure_threshold": 2, "recovery_ms": 1000, "cooldown_ms": 5000,
         "window_ms": 100, "max_wait_ms": 7
-    }));
+    })));
     assert_eq!(breaker.max_wait_ms, 7);
     let mut h = Health::new(breaker);
     h.transient_failure("p", 0);
@@ -586,7 +609,7 @@ fn router_options_set_the_circuit_breaker_as_in_vis() {
     h.routed_failure("p", 20, true);
     h.routed_failure("p", 21, true);
     assert_eq!(h.admission("p", 22, true), Admission::WaitUntil(5021));
-    assert_eq!(Breaker::default().overlay(&json!({})), Breaker::default());
+    assert_eq!(Breaker::default().overlay(&Default::default()), Breaker::default());
 }
 
 #[test]
@@ -1023,11 +1046,11 @@ fn api_presets_have_model_metadata_and_send_the_selected_key() {
     for p in PRESETS.iter().skip_while(|p| p.id != "deepseek") {
         let facts = p.facts(None, p.style, Some("sample"), None);
         let (header, value) = match (p.id, p.style) {
-            ("cloudflare-ai-gateway", _) => ("cf-aig-authorization", "Bearer sample"),
-            (_, ApiStyle::Messages) => ("x-api-key", "sample"),
-            _ => ("authorization", "Bearer sample"),
+            ("cloudflare-ai-gateway", _) => (Header::CfAigAuthorization, "Bearer sample"),
+            (_, ApiStyle::Messages) => (Header::ApiKey, "sample"),
+            _ => (Header::Authorization, "Bearer sample"),
         };
-        assert_eq!(facts.headers[header], value, "{}", p.id);
+        assert_eq!(facts.headers.get(header), Some(value), "{}", p.id);
         for name in p.defaults {
             let model = catalog.lookup(*p, name);
             assert!(

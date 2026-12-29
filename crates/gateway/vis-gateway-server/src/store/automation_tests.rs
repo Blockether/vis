@@ -9,6 +9,7 @@ use vis_contract::automations::{
 use vis_contract::ids::TurnId;
 use vis_gateway_core::automation::AutomationSignal;
 use vis_gateway_core::{
+    Header,
     automation::{AutomationIo, Scheduler, deliver_due, webhook},
     turns::{Call, Operation, Submission, Turns},
 };
@@ -186,10 +187,10 @@ async fn automation_hook_claim_turn_and_callback_use_the_same_durable_run() {
     let timestamp = "1750000000";
     let request = |signature: &str| {
         let mut req = Request::new("POST", &hook).with_body(body.to_vec());
-        req.headers.insert("webhook-id", "delivery-1");
-        req.headers.insert("webhook-timestamp", timestamp);
+        req.headers.insert(Header::WebhookId, "delivery-1");
+        req.headers.insert(Header::WebhookTimestamp, timestamp);
         req.headers
-            .insert("webhook-signature", signature.to_owned());
+            .insert(Header::WebhookSignature, signature.to_owned());
         req
     };
     assert_eq!(g.handle(request("v1,invalid")).await.status, 401);

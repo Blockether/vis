@@ -68,7 +68,7 @@ impl HttpPort for Host {
         let headers = [("content-type", "text/event-stream")]
             .into_iter()
             .chain(headers)
-            .map(|(name, value)| (name.into(), value.into()))
+            .map(|(name, value)| (name, value.to_owned()))
             .collect();
         let chunks = Chunks(chunks, self.now.clone(), self.pace);
         Box::pin(async move {

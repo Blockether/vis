@@ -12,7 +12,7 @@ use vis_contract::{
     sessions::ModelPref,
 };
 use vis_gateway_core::{
-    Body, Config, Gateway, Ports, Request, Response,
+    Body, Config, Gateway, Header, Ports, Request, Response,
     ports::Readiness,
     services::{
         ApiFuture, NewProvider, Probe, ProviderAnswer, ProviderOp, ProviderRoutes, ProviderTarget,
@@ -213,7 +213,7 @@ fn gateway() -> (Gateway, Arc<Host>) {
 
 fn request(method: &str, path: &str, body: Value) -> Request {
     let mut request = Request::new(method, path).with_body(body.to_string().into_bytes());
-    request.headers.insert("x-vis-protocol", "26");
+    request.headers.insert(Header::Protocol, "26");
     request
 }
 
@@ -443,24 +443,26 @@ fn vault_needs_a_live_named_lease_and_refuses_caching() {
         403
     );
     let mut lease = request("POST", "/v1/clients", json!({"name":"sdk"}));
-    lease.headers.insert("authorization", "Bearer test-token");
+    lease
+        .headers
+        .insert(Header::Authorization, "Bearer test-token");
     let lease = value(&ready(g.handle(lease)))["client_id"]
         .as_str()
         .unwrap()
         .to_owned();
     let named = |method, path| {
         let mut req = request(method, path, json!({}));
-        req.headers.insert("x-vis-client-id", lease.clone());
+        req.headers.insert(Header::ClientId, lease.clone());
         req
     };
     let res = ready(g.handle(named("POST", path)));
-    assert_eq!(res.headers.get("cache-control"), Some("no-store"));
+    assert_eq!(res.headers.get(Header::CacheControl), Some("no-store"));
     let revealed = value(&res);
     assert_schema("gateway", "sdk_secret_value", &revealed);
     assert_eq!(revealed["value"], "test secret");
     for expected in [true, false] {
         let res = ready(g.handle(named("DELETE", "/v1/secrets/vis-secret:example/cache")));
-        assert_eq!(res.headers.get("cache-control"), Some("no-store"));
+        assert_eq!(res.headers.get(Header::CacheControl), Some("no-store"));
         let forgot = value(&res);
         assert_schema("gateway", "sdk_fs_boolean", &forgot);
         assert_eq!(forgot["value"], expected);

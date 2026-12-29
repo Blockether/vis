@@ -6,7 +6,7 @@
 use crate::{
     auth::{encoded, form},
     limits::{row, shown, window},
-    ports::{Headers, HttpRequest, Method},
+    ports::{Header, Headers, HttpRequest, Method},
 };
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
@@ -14,7 +14,7 @@ use serde_json::{Map, Value};
 use std::{borrow::Cow, fmt::Write as _};
 use vis_codec::etag::Sha256;
 use vis_contract::{
-    foreign::{flag, integer, number, object, read, rows, text, view},
+    foreign::{flag, integer, maybe, number, object, read, rows, text},
     provider::{
         LimitKind, LimitPrecision, LimitRow, LimitScope, ReportStatus, WindowKind, WindowUnit,
     },
@@ -174,20 +174,20 @@ pub fn token_request(site: Site, key: &AccessKey, now_ms: i64, nonce: &str) -> H
     let host = site.model_studio_host();
     let body_hash = hex(&Sha256::digest(b""));
     let mut headers = Headers::from([
-        ("host".into(), host.clone()),
-        ("x-acs-action".into(), TOKEN_ACTION.into()),
-        ("x-acs-version".into(), TOKEN_VERSION.into()),
-        ("x-acs-date".into(), acs_date(now_ms)),
-        ("x-acs-signature-nonce".into(), nonce.into()),
-        ("x-acs-content-sha256".into(), body_hash.clone()),
-        ("content-type".into(), "application/json".into()),
+        (Header::Host, host.clone().into()),
+        (Header::AcsAction, TOKEN_ACTION.into()),
+        (Header::AcsVersion, TOKEN_VERSION.into()),
+        (Header::AcsDate, acs_date(now_ms).into()),
+        (Header::AcsNonce, nonce.to_owned().into()),
+        (Header::AcsBodyHash, body_hash.clone().into()),
+        (Header::ContentType, "application/json".into()),
     ]);
     if let Some(token) = &key.security_token {
-        headers.insert("x-acs-security-token".into(), token.clone());
+        headers.insert(Header::AcsToken, token.clone());
     }
-    // Headers is a sorted map, so this is the canonical header order.
+    // `Headers` is a sorted list, so this is the canonical header order.
     let canonical: String = headers.iter().map(|(k, v)| format!("{k}:{v}\n")).collect();
-    let signed = headers.keys().cloned().collect::<Vec<_>>().join(";");
+    let signed = headers.iter().map(|(k, _)| k).collect::<Vec<_>>().join(";");
     let request = format!("POST\n{TOKEN_PATH}\n\n{canonical}\n{signed}\n{body_hash}");
     let to_sign = format!(
         "ACS3-HMAC-SHA256\n{}",
@@ -195,14 +195,14 @@ pub fn token_request(site: Site, key: &AccessKey, now_ms: i64, nonce: &str) -> H
     );
     let signature = hex(&hmac_sha256(key.secret.as_bytes(), to_sign.as_bytes()));
     headers.insert(
-        "authorization".into(),
+        Header::Authorization,
         format!(
             "ACS3-HMAC-SHA256 Credential={},SignedHeaders={signed},Signature={signature}",
             key.id
         ),
     );
-    headers.insert("accept".into(), "application/json".into());
-    headers.remove("host");
+    headers.insert(Header::Accept, "application/json");
+    headers.remove(Header::Host);
     HttpRequest {
         method: Method::Post,
         url: format!("https://{host}{TOKEN_PATH}"),
@@ -338,10 +338,10 @@ pub fn usage_request(provider: &str, site: Site, token: &str) -> Option<HttpRequ
         method: Method::Post,
         url,
         headers: Headers::from([
-            ("authorization".into(), format!("Bearer {token}")),
-            ("accept".into(), "application/json".into()),
+            (Header::Authorization, format!("Bearer {token}").into()),
+            (Header::Accept, "application/json".into()),
             (
-                "content-type".into(),
+                Header::ContentType,
                 "application/x-www-form-urlencoded".into(),
             ),
         ]),
@@ -366,36 +366,43 @@ pub enum Answer {
     Silent(ReportStatus),
 }
 
-/// One layer of the console envelope.
+/// One layer of the console envelope, or the payload in it.
 #[derive(Default, Deserialize)]
 #[serde(default)]
-struct Envelope {
+struct Layer<'a> {
     #[serde(deserialize_with = "flag")]
     success: Option<bool>,
-    #[serde(rename = "errorCode")]
-    error_code: Value,
-    #[serde(rename = "DataV2")]
-    data_v2: Value,
-    data: Value,
+    #[serde(rename = "errorCode", deserialize_with = "shown")]
+    error_code: Option<String>,
+    #[serde(rename = "DataV2", borrow, deserialize_with = "maybe")]
+    data_v2: Option<Box<Layer<'a>>>,
+    #[serde(borrow, deserialize_with = "maybe")]
+    data: Option<Box<Layer<'a>>>,
+    #[serde(rename = "codingPlanInstanceInfos", borrow, deserialize_with = "rows")]
+    coding_plans: Vec<CodingPlan<'a>>,
+    /// The windows of a Token Plan. Their names have the window in them.
+    #[serde(flatten)]
+    windows: Map<String, Value>,
 }
 
-/// The payload inside the console envelope, as `unwrapResponse` of the CLI reads it.
-/// A layer without an inner one is the payload.
-fn unwrap(reply: Value) -> Value {
-    let inner = |outer: Value| {
-        let data = view::<Envelope>(&outer).data;
-        if data.is_null() { outer } else { data }
-    };
-    let data = view::<Envelope>(&reply).data;
-    if data.is_null() {
-        return reply;
+impl Layer<'_> {
+    /// The payload, as `unwrapResponse` of the CLI finds it: `data`, `data.data`,
+    /// `data.DataV2` or `data.DataV2.data.data`. A layer without an inner one is the payload.
+    fn payload(mut self) -> Self {
+        let Some(mut data) = self.data.take() else {
+            return self;
+        };
+        if let Some(mut data_v2) = data.data_v2.take() {
+            let Some(inner) = data_v2.data.take() else {
+                return *data_v2;
+            };
+            data = inner;
+        }
+        match data.data.take() {
+            Some(inner) => *inner,
+            None => *data,
+        }
     }
-    let data_v2 = view::<Envelope>(&data).data_v2;
-    if data_v2.is_null() {
-        return inner(data);
-    }
-    let data = view::<Envelope>(&data_v2).data;
-    if data.is_null() { data_v2 } else { inner(data) }
 }
 
 /// One plan window. The amounts are `[used, limit]`.
@@ -416,13 +423,6 @@ fn plan_row(
         remaining: Some((limit - used).max(0.0)),
         ..row(id, label, LimitScope::Plan, kind, LimitPrecision::Exact)
     }
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct CodingPlans<'a> {
-    #[serde(rename = "codingPlanInstanceInfos", borrow, deserialize_with = "rows")]
-    plans: Vec<CodingPlan<'a>>,
 }
 
 #[derive(Default, Deserialize)]
@@ -457,8 +457,7 @@ struct CodingQuota {
     per_bill_month_quota_next_refresh_time: Option<i64>,
 }
 
-fn coding_rows(payload: &Value) -> (Vec<LimitRow>, Option<&'static str>) {
-    let plans = view::<CodingPlans<'_>>(payload).plans;
+fn coding_rows(plans: &[CodingPlan<'_>]) -> (Vec<LimitRow>, Option<&'static str>) {
     let Some(plan) = plans.iter().find(|plan| plan.status == "VALID") else {
         return (
             Vec::new(),
@@ -577,10 +576,10 @@ fn token_rows(fields: &Map<String, Value>) -> (Vec<LimitRow>, Option<&'static st
 
 /// Read one console answer for `provider`. A `body` that is not JSON has no keys.
 pub fn parse_usage(provider: &str, status: u16, body: &str) -> Answer {
-    let reply: Value = serde_json::from_str(body).unwrap_or_default();
-    let data: Envelope = view(&view::<Envelope>(&reply).data);
-    if data.success == Some(false) {
-        let code = shown(&data.error_code);
+    let reply: Option<Layer<'_>> = serde_json::from_str(body).ok();
+    let data = reply.as_ref().and_then(|reply| reply.data.as_deref());
+    if let Some(data) = data.filter(|data| data.success == Some(false)) {
+        let code = data.error_code.clone();
         if code.as_deref().is_some_and(|c| c.contains("NotLogined")) {
             return Answer::SignedOut;
         }
@@ -592,10 +591,11 @@ pub fn parse_usage(provider: &str, status: u16, body: &str) -> Answer {
     if !(200..300).contains(&status) {
         return Answer::Failed(status, None);
     }
-    let (rows, note) = match (provider, unwrap(reply)) {
-        ("alibaba-coding-plan", payload) => coding_rows(&payload),
-        ("alibaba-token-plan", Value::Object(fields)) => token_rows(&fields),
-        ("alibaba-token-plan", _) => (
+    let payload = reply.map(Layer::payload);
+    let (rows, note) = match (provider, payload) {
+        ("alibaba-coding-plan", payload) => coding_rows(&payload.unwrap_or_default().coding_plans),
+        ("alibaba-token-plan", Some(payload)) => token_rows(&payload.windows),
+        ("alibaba-token-plan", None) => (
             Vec::new(),
             Some("The Alibaba console returned no Token Plan quota."),
         ),

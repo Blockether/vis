@@ -5,7 +5,6 @@ pub(crate) const MIN_CLIENT: i64 = 26;
 pub(crate) const MIN_GATEWAY: i64 = 26;
 pub(crate) const LEASE_TOUCH_MS: u64 = 5000;
 pub(crate) const LEASE_TTL_MS: u64 = 120000;
-pub(crate) const LEASE_UNKNOWN_HEADER: &str = "x-vis-client-lease-unknown";
 pub(crate) const MAX_AUDIO_BYTES: u64 = 67108864;
 pub(crate) const MAX_FILE_BYTES: u64 = 26214400;
 pub(crate) const MAX_FILES: u64 = 8;

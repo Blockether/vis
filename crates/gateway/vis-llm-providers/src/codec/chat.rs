@@ -1,5 +1,6 @@
 //! OpenAI-compatible Chat Completions.
 use super::*;
+use serde::de::{MapAccess, SeqAccess, Visitor, value::MapAccessDeserializer};
 
 mod history;
 
@@ -287,29 +288,29 @@ fn parts_with<'a>(
     facts: &'a ProviderFacts,
 ) -> (HttpRequest, Fields<'a>) {
     let mut body = Fields::default();
-    body.set("model", request.model.as_str());
-    body.set("messages", Field::Chat(messages));
+    body.set(Key::Model, request.model.as_str());
+    body.set(Key::Messages, Field::Chat(messages));
     let effort = request.reasoning_effort.as_deref();
-    body.set_some("reasoning_effort", effort);
+    body.set_some(Key::ReasoningEffort, effort);
     let limit = if facts.completion_token_limit {
-        "max_completion_tokens"
+        Key::MaxCompletionTokens
     } else {
-        "max_tokens"
+        Key::MaxTokens
     };
     body.set_some(limit, request.max_tokens);
-    body.set_some("prompt_cache_key", cache_key::cache_key(request));
+    body.set_some(Key::PromptCacheKey, cache_key::cache_key(request));
     let is_stream = stream_requested(request, facts);
-    body.set_some("stream", is_stream.then_some(true));
+    body.set_some(Key::Stream, is_stream.then_some(true));
     if is_stream && !facts.disable_stream_usage {
         let include_usage = true;
         body.set(
-            "stream_options",
+            Key::StreamOptions,
             Field::Usage(StreamOptions { include_usage }),
         );
     }
-    body.merge(&facts.extra_body, &["tools", "tool_choice"]);
+    body.merge(&facts.extra_body, &[Key::Tools, Key::ToolChoice]);
     if facts.disable_stream_usage {
-        body.remove("stream_options");
+        body.remove(Key::StreamOptions);
     }
     let strip = facts.strip_additional_properties;
     tools(request, &mut body, ApiStyle::Chat, strip);
@@ -371,10 +372,10 @@ struct Choice<'a> {
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct Delta<'a> {
-    reasoning_content: Value,
-    reasoning: Value,
-    thinking: Value,
-    content: Value,
+    reasoning_content: Prose,
+    reasoning: Prose,
+    thinking: Prose,
+    content: Prose,
     #[serde(borrow, deserialize_with = "text")]
     refusal: Cow<'a, str>,
     #[serde(borrow, deserialize_with = "rows")]
@@ -417,33 +418,80 @@ struct Function<'a> {
     arguments: Cow<'a, str>,
 }
 
+/// The text of a content: a text, a part, or a list of them. Another value has no text.
+#[derive(Debug, Default)]
+pub struct Prose(pub String);
+
 /// One part of a content that is not a text.
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct Passage<'a> {
     #[serde(rename = "type", borrow, deserialize_with = "word")]
     kind: Option<Cow<'a, str>>,
-    content: Value,
+    content: Prose,
     #[serde(deserialize_with = "given")]
-    text: Option<Value>,
-    delta: Value,
+    text: Option<Prose>,
+    delta: Prose,
 }
 
-fn content_text(value: &Value, out: &mut String) {
-    match value {
-        Value::String(s) => out.push_str(s),
-        Value::Array(values) => values.iter().for_each(|v| content_text(v, out)),
-        Value::Object(fields) => {
-            let part: Passage<'_> = view(fields);
-            match part.kind.as_deref() {
-                Some("message") => content_text(&part.content, out),
-                Some("text" | "input_text" | "output_text" | "text_delta") | None => {
-                    content_text(&part.text.unwrap_or(part.delta), out);
+impl From<Passage<'_>> for Prose {
+    fn from(part: Passage<'_>) -> Self {
+        match part.kind.as_deref() {
+            Some("message") => part.content,
+            Some("text" | "input_text" | "output_text" | "text_delta") | None => {
+                part.text.unwrap_or(part.delta)
+            }
+            Some(_) => Self::default(),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Prose {
+    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        struct Read;
+        impl<'de> Visitor<'de> for Read {
+            type Value = Prose;
+
+            fn expecting(&self, out: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+                out.write_str("a text, a part or a list")
+            }
+            fn visit_str<E>(self, text: &str) -> Result<Prose, E> {
+                Ok(Prose(text.to_owned()))
+            }
+            fn visit_string<E>(self, text: String) -> Result<Prose, E> {
+                Ok(Prose(text))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut rows: A) -> Result<Prose, A::Error> {
+                let mut all = Prose::default();
+                while let Some(Prose(text)) = rows.next_element()? {
+                    if all.0.is_empty() {
+                        all.0 = text;
+                    } else {
+                        all.0.push_str(&text);
+                    }
                 }
-                Some(_) => {}
+                Ok(all)
+            }
+            fn visit_map<A: MapAccess<'de>>(self, fields: A) -> Result<Prose, A::Error> {
+                Passage::deserialize(MapAccessDeserializer::new(fields)).map(Prose::from)
+            }
+            fn visit_unit<E>(self) -> Result<Prose, E> {
+                Ok(Prose::default())
+            }
+            fn visit_bool<E>(self, _: bool) -> Result<Prose, E> {
+                Ok(Prose::default())
+            }
+            fn visit_i64<E>(self, _: i64) -> Result<Prose, E> {
+                Ok(Prose::default())
+            }
+            fn visit_u64<E>(self, _: u64) -> Result<Prose, E> {
+                Ok(Prose::default())
+            }
+            fn visit_f64<E>(self, _: f64) -> Result<Prose, E> {
+                Ok(Prose::default())
             }
         }
-        Value::Null | Value::Bool(_) | Value::Number(_) => {}
+        from.deserialize_any(Read)
     }
 }
 
@@ -463,23 +511,16 @@ impl Stream {
 impl Output {
     fn choice(&mut self, choice: Choice<'_>, events: &mut Vec<StreamEvent>) {
         let delta = choice.delta.or(choice.message).unwrap_or_default();
-        for thought in [&delta.reasoning_content, &delta.reasoning, &delta.thinking] {
-            let mut reasoning = String::new();
-            content_text(thought, &mut reasoning);
-            if !reasoning.is_empty() {
-                self.text(0, &reasoning, true, events);
-                break;
-            }
+        let thoughts = [&delta.reasoning_content, &delta.reasoning, &delta.thinking];
+        if let Some(Prose(thought)) = thoughts.into_iter().find(|Prose(text)| !text.is_empty()) {
+            self.text(0, thought, true, events);
         }
         if !delta.refusal.is_empty() {
             let details = &mut self.data.continuation.stop_details;
-            let earlier: StopDetails<'_> = details.as_ref().map(view).unwrap_or_default();
-            let reason = Some(earlier.reason.unwrap_or_default() + delta.refusal);
-            *details = Some(json!(StopDetails { reason }));
+            let reason = &mut details.get_or_insert_default().reason;
+            reason.get_or_insert_default().push_str(&delta.refusal);
         }
-        let mut content = String::new();
-        content_text(&delta.content, &mut content);
-        self.text(1, &content, false, events);
+        self.text(1, &delta.content.0, false, events);
         for image in &delta.images {
             if let Some((media, data)) = image
                 .image_url

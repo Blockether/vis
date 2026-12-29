@@ -1,4 +1,5 @@
 use super::*;
+use crate::Header;
 use crate::contract_data::{MAX_AUDIO_BYTES, MAX_FILE_BYTES, MAX_FILES, MAX_VIDEO_BYTES};
 use std::collections::VecDeque;
 use vis_codec::lock::Lock;
@@ -249,7 +250,7 @@ impl Gateway {
         };
         if req
             .headers
-            .get("content-length")
+            .get(Header::ContentLength)
             .and_then(|s| s.parse::<u64>().ok())
             .is_some_and(|size| size > limit)
         {

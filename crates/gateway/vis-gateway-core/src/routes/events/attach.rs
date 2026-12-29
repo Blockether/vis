@@ -59,10 +59,7 @@ pub(super) fn open<'a>(
             }),
         );
         let gzip = accepts_gzip(request);
-        if ["cf-ray", "cf-connecting-ip", "x-forwarded-for", "via"]
-            .iter()
-            .any(|name| request.headers.get(name).is_some())
-        {
+        if is_proxied(request) {
             stream = stream.with_initial(proxy_pad(gzip));
         }
         Ok(sse_response(Box::pin(stream), gzip))

@@ -259,7 +259,7 @@ mod tests {
     };
     use vis_gateway_core::testing::race;
     use vis_llm_providers::{
-        ports::{Abort, BoxFuture, ByteStream, HttpResponse, Method, PortError},
+        ports::{Abort, BoxFuture, ByteStream, Header, HttpResponse, Method, PortError},
         presets::PRESETS,
     };
     use vis_testkit::assert_schema;
@@ -289,9 +289,12 @@ mod tests {
             assert_eq!(req.url, format!("https://openrouter.ai/api/v1/{path}"));
             assert_eq!(req.method, Method::Get);
             if path == "models" {
-                assert!(!req.headers.contains_key("authorization"));
+                assert!(!req.headers.has(Header::Authorization));
             } else {
-                assert_eq!(req.headers["authorization"], "Bearer fixture-key");
+                assert_eq!(
+                    req.headers.get(Header::Authorization).unwrap(),
+                    "Bearer fixture-key"
+                );
             }
             Box::pin(async move {
                 // Let other readers run while this request is in flight.

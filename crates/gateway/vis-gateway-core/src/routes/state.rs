@@ -1,4 +1,4 @@
-use crate::{ApiError, Gateway, Method, Params, Request, Response, turns::State};
+use crate::{ApiError, Gateway, Header, Method, Params, Request, Response, turns::State};
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::Value;
 use vis_contract::open::Object;
@@ -75,7 +75,7 @@ async fn sent<T: DeserializeOwned>(r: &Request) -> Result<Option<T>, ApiError> {
 async fn run(g: &Gateway, r: &Request, p: Params<'_>, op: Op) -> Result<Response, ApiError> {
     let caller = r
         .headers
-        .get("x-vis-client-id")
+        .get(Header::ClientId)
         .and_then(|id| g.leases.lock().owner(id, g.ports().clock.monotonic_ms()))
         .ok_or_else(|| denied("A live named SDK client lease is required"))?;
     let owner = super::common::path_id(p, "owner");

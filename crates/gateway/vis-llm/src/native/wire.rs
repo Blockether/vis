@@ -3,7 +3,7 @@
 use std::task::{Context, Poll, ready};
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, ReadBuf};
-use vis_llm_providers::ports::{Headers, PortError};
+use vis_llm_providers::ports::{Header, Headers, PortError};
 
 pub(super) const MAX_HEAD: usize = 16 * 1024;
 const MAX_LINE: usize = 1024;
@@ -251,22 +251,21 @@ fn parse(input: &[u8], connect: bool) -> Result<Option<(usize, Response)>, PortE
     let mut length = None;
     let mut headers = Headers::new();
     for field in parse.headers {
-        let name = field.name.to_ascii_lowercase();
         let raw = field.value;
-        match name.as_str() {
-            "content-length" => {
+        match Header::named(field.name) {
+            Some(Header::ContentLength) => {
                 let size = parse_length(raw)?;
                 if length.replace(size).is_some_and(|prior| prior != size) {
                     return Err(PortError::Transport);
                 }
             }
-            "transfer-encoding" => {
+            Some(Header::TransferEncoding) => {
                 if transfer || !raw.eq_ignore_ascii_case(b"chunked") {
                     return Err(PortError::Transport);
                 }
                 transfer = true;
             }
-            "connection" => {
+            Some(Header::Connection) => {
                 for token in raw.split(|&b| b == b',') {
                     close |= token.trim_ascii().eq_ignore_ascii_case(b"close");
                     keep_alive |= token.trim_ascii().eq_ignore_ascii_case(b"keep-alive");
@@ -275,13 +274,7 @@ fn parse(input: &[u8], connect: bool) -> Result<Option<(usize, Response)>, PortE
             _ => {}
         }
         if let Ok(value) = std::str::from_utf8(raw) {
-            headers
-                .entry(name)
-                .and_modify(|previous| {
-                    previous.push_str(", ");
-                    previous.push_str(value);
-                })
-                .or_insert_with(|| value.into());
+            headers.append_named(field.name, value);
         }
     }
     let (body, framed) =

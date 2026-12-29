@@ -22,7 +22,7 @@ use vis_contract::{
     worker::CallId,
 };
 use vis_gateway_core::{
-    ApiError, Gateway,
+    ApiError, Gateway, Header,
     events::{ExtensionSignalOwner, Notice, SignalReply},
     services::{ExtensionShell, ProviderAnswer, ProviderOp, ProviderTarget, ShellCall, ShellReply},
 };
@@ -174,8 +174,8 @@ impl Binding {
         }
         if call.is_inference() {
             let mut req = call.into_request(sid)?.owned_stdio();
-            req.headers.insert("x-vis-protocol", PROTOCOL.to_string());
-            req.headers.insert("content-type", "application/json");
+            req.headers.insert(Header::Protocol, PROTOCOL.to_string());
+            req.headers.insert(Header::ContentType, "application/json");
             return json_answer(gateway.handle(req).await).map(json);
         }
         if call.is_audit() {

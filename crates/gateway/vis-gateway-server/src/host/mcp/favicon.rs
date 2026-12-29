@@ -5,7 +5,7 @@ use std::{collections::BTreeMap, io::Cursor, path::PathBuf, sync::Arc, time::Dur
 use vis_codec::{etag::sha256_hex, lock::Lock};
 use vis_contract::base64::base64_encode;
 use vis_llm::native::NativeHttp;
-use vis_llm_providers::ports::{Headers, HttpRequest, Method, header};
+use vis_llm_providers::ports::{Header, Headers, HttpRequest, Method};
 
 const DAY_MS: u64 = 86_400_000;
 const LIMIT: usize = 256 * 1024;
@@ -120,10 +120,10 @@ impl Entry {
         let mut headers = Headers::new();
         if self.source == host && self.icon.is_some() {
             if let Some(value) = &self.etag {
-                headers.insert("If-None-Match".into(), value.clone());
+                headers.insert(Header::IfNoneMatch, value.clone());
             }
             if let Some(value) = &self.modified {
-                headers.insert("If-Modified-Since".into(), value.clone());
+                headers.insert(Header::IfModifiedSince, value.clone());
             }
         }
         HttpRequest {
@@ -168,7 +168,8 @@ impl Entry {
 
     fn revalidate(&mut self, headers: &Headers, now: u64) {
         let mut ttl = DAY_MS;
-        for directive in header(headers, "cache-control")
+        for directive in headers
+            .get(Header::CacheControl)
             .unwrap_or_default()
             .split(',')
         {
@@ -189,10 +190,10 @@ impl Entry {
         }
         self.next_at = now.saturating_add(ttl);
         for (name, slot) in [
-            ("etag", &mut self.etag),
-            ("last-modified", &mut self.modified),
+            (Header::Etag, &mut self.etag),
+            (Header::LastModified, &mut self.modified),
         ] {
-            if let Some(value) = header(headers, name).filter(|s| s.len() <= 512) {
+            if let Some(value) = headers.get(name).filter(|s| s.len() <= 512) {
                 *slot = Some(value.to_owned());
             }
         }
@@ -245,9 +246,9 @@ mod tests {
         };
         entry.revalidate(
             &Headers::from([
-                ("ETag".into(), "previous".into()),
-                ("Last-Modified".into(), "date".into()),
-                ("Cache-Control".into(), "max-age=0".into()),
+                (Header::Etag, "previous".into()),
+                (Header::LastModified, "date".into()),
+                (Header::CacheControl, "max-age=0".into()),
             ]),
             1,
         );
@@ -255,14 +256,14 @@ mod tests {
         let cached: Entry = serde_json::from_slice(&serde_json::to_vec(&entry).unwrap()).unwrap();
         let req = cached.request(&host);
         assert_eq!(req.url, "https://mcp.example.com/favicon.ico");
-        assert_eq!(req.headers["If-None-Match"], "previous");
-        assert_eq!(req.headers["If-Modified-Since"], "date");
+        assert_eq!(req.headers.get(Header::IfNoneMatch).unwrap(), "previous");
+        assert_eq!(req.headers.get(Header::IfModifiedSince).unwrap(), "date");
         assert!(cached.request("example.com").headers.is_empty());
         entry.revalidate(&Headers::new(), DAY_MS + 2);
         assert_eq!(entry.icon.as_deref(), Some("png"));
         assert_eq!(entry.etag.as_deref(), Some("previous"));
         entry.revalidate(
-            &Headers::from([("Cache-Control".into(), "no-store".into())]),
+            &Headers::from([(Header::CacheControl, "no-store".into())]),
             3,
         );
         assert!(entry.icon.is_none());

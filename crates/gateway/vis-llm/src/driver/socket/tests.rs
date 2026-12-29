@@ -11,7 +11,10 @@ use vis_codec::lock::Lock;
 use vis_engine::transcript::text_message;
 use vis_llm_providers::{
     canonical::Part,
-    ports::{Abort, ByteStream, HttpRequest, HttpResponse, PortError, SocketSender, WebSocketPort},
+    ports::{
+        Abort, ByteStream, Header, HttpRequest, HttpResponse, PortError, SocketSender,
+        WebSocketPort,
+    },
 };
 
 #[derive(Default)]
@@ -170,7 +173,7 @@ impl WebSocketPort for Mock {
         headers: Headers,
     ) -> BoxFuture<'_, Result<SocketLease, PortError>> {
         self.handshakes.fetch_add(1, Ordering::SeqCst);
-        assert_eq!(headers["chatgpt-account-id"], "account");
+        assert_eq!(headers.get(Header::ChatgptAccountId).unwrap(), "account");
         Box::pin(async {
             if self.reject.load(Ordering::SeqCst) {
                 return Err(PortError::Rejected {
@@ -203,13 +206,16 @@ impl HttpPort for Mock {
         let mut status = 200;
         if self.reject_encoding.load(Ordering::SeqCst) {
             if self.http.load(Ordering::SeqCst) == 1 {
-                assert_eq!(request.headers["content-encoding"], "zstd");
+                assert_eq!(
+                    request.headers.get(Header::ContentEncoding).unwrap(),
+                    "zstd"
+                );
                 self.sent_bodies
                     .lock()
                     .push(vis_codec::compression::decompress(&request.body, 200_000).unwrap());
                 status = 415;
             } else {
-                assert!(!request.headers.contains_key("content-encoding"));
+                assert!(!request.headers.has(Header::ContentEncoding));
                 self.sent_bodies.lock().push(request.body.clone());
             }
         }
@@ -220,7 +226,10 @@ impl HttpPort for Mock {
         }
         let bytes = match self.opencode_style {
             Some(style) => {
-                assert_eq!(request.headers["x-opencode-session"], "session");
+                assert_eq!(
+                    request.headers.get(Header::OpencodeSession).unwrap(),
+                    "session"
+                );
                 if style == ApiStyle::Messages {
                     assert!(request.url.ends_with("/messages"));
                     concat!(
@@ -235,7 +244,7 @@ impl HttpPort for Mock {
             }
             None => {
                 assert!(request.url.ends_with("/codex/responses"));
-                assert!(!request.headers.contains_key("x-opencode-session"));
+                assert!(!request.headers.has(Header::OpencodeSession));
                 format!("data: {}\n\n", terminal("first")).into_bytes()
             }
         };
@@ -245,7 +254,7 @@ impl HttpPort for Mock {
                 headers: if self.untyped_body.load(Ordering::SeqCst) {
                     Headers::new()
                 } else {
-                    Headers::from([("content-type".into(), "text/event-stream".into())])
+                    Headers::from([(Header::ContentType, "text/event-stream".into())])
                 },
                 chunks: if self.hold_body.load(Ordering::SeqCst) {
                     Box::pin(Holding) as Pin<Box<dyn ByteStream>>
@@ -617,7 +626,7 @@ fn scripted_reply(driver: &ModelDriver, input: CallRequest) -> FinalResponse {
 
 fn vision_driver(replies: &[&str]) -> (ModelDriver, Arc<ScriptedHttp>) {
     let transport = Arc::new(ScriptedHttp {
-        replies: Lock::new(replies.iter().map(|text| (200, Headers::from([("content-type".into(), "application/json".into())]), json!({"choices":[{"index":0,"message":{"role":"assistant","content":text},"finish_reason":"stop"}]}).to_string().into_bytes())).collect()),
+        replies: Lock::new(replies.iter().map(|text| (200, Headers::from([(Header::ContentType, "application/json".into())]), json!({"choices":[{"index":0,"message":{"role":"assistant","content":text},"finish_reason":"stop"}]}).to_string().into_bytes())).collect()),
         ..ScriptedHttp::default()
     });
     let mut eyes = Model::from_name("eyes");
@@ -758,7 +767,7 @@ mod preflight;
 #[test]
 fn quota_blocks_the_provider_across_turns_until_reset() {
     let ok = || {
-        (200, Headers::from([("content-type".into(), "application/json".into())]), br#"{"choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}"#.to_vec())
+        (200, Headers::from([(Header::ContentType, "application/json".into())]), br#"{"choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}"#.to_vec())
     };
     let transport = Arc::new(ScriptedHttp {
         replies: Lock::new(VecDeque::from([
@@ -826,12 +835,14 @@ fn fallback_trace_matches_the_recorded_routing() {
     assert_eq!(rows.len(), 4);
     for row in rows {
         let status = u16::try_from(row["status"].as_u64().unwrap()).unwrap();
-        let headers = serde_json::from_value(row["headers"].clone()).unwrap_or_default();
+        let given: BTreeMap<String, String> =
+            serde_json::from_value(row["headers"].clone()).unwrap_or_default();
+        let headers = given.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
         let model_error = status == 400;
         let transport = Arc::new(ScriptedHttp {
             replies: Lock::new(VecDeque::from([
                 (status, headers, row["body"].as_str().unwrap().as_bytes().to_vec()),
-                (200, Headers::from([("content-type".into(), "application/json".into())]), br#"{"choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}"#.to_vec()),
+                (200, Headers::from([(Header::ContentType, "application/json".into())]), br#"{"choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}"#.to_vec()),
             ])),
             ..ScriptedHttp::default()
         });
@@ -1105,7 +1116,7 @@ fn routed_to(
     replies: Vec<(u16, &'static [u8])>,
     policy: RetryPolicy,
 ) -> (ModelDriver, Arc<ScriptedHttp>) {
-    let json = || Headers::from([("content-type".into(), "application/json".into())]);
+    let json = || Headers::from([(Header::ContentType, "application/json".into())]);
     let transport = Arc::new(ScriptedHttp {
         replies: Lock::new(
             replies
@@ -1147,17 +1158,17 @@ const ROUTED_OK: &[u8] = br#"{"choices":[{"index":0,"message":{"role":"assistant
 
 #[test]
 fn router_budget_refuses_calls_after_the_spend_limit() {
-    let policy = RetryPolicy::default().router(&json!({"budget":{"max_tokens":20}}));
+    let policy = RetryPolicy::default().overlay(foreign::view(json!({"budget":{"max_tokens":20}})));
     let (driver, transport) = routed(vec![(200, ROUTED_OK), (200, ROUTED_OK)], policy);
     assert!(scripted_frames(&driver, call(vec![text_message(Role::User, "hi")])).is_ok());
     let refused = scripted_frames(&driver, call(vec![text_message(Role::User, "hi")])).unwrap_err();
     assert!(refused.contains("Token budget exhausted"), "{refused}");
     assert_eq!(transport.calls.lock().len(), 1);
     // `tokens.pricing` prices the model for the cost limit: 15 + 5 tokens at 1 USD per token.
-    let policy = RetryPolicy::default().router(&json!({
+    let policy = RetryPolicy::default().overlay(foreign::view(json!({
         "budget":{"max_cost":20.0},
         "tokens":{"pricing":{"m1":{"input":1_000_000,"output":1_000_000}}}
-    }));
+    })));
     let (driver, _) = routed(vec![(200, ROUTED_OK), (200, ROUTED_OK)], policy);
     assert!(scripted_frames(&driver, call(vec![text_message(Role::User, "hi")])).is_ok());
     let refused = scripted_frames(&driver, call(vec![text_message(Role::User, "hi")])).unwrap_err();
@@ -1190,13 +1201,13 @@ fn router_transient_status_codes_decide_the_fallback() {
     // 418 is not transient by default, but the option makes it so.
     let policy = base
         .clone()
-        .router(&json!({"transient_status_codes":[418]}));
+        .overlay(foreign::view(json!({"transient_status_codes":[418]})));
     let (driver, transport) = routed(vec![(418, error), (200, ROUTED_OK)], policy);
     let reply = scripted_frames(&driver, call(vec![text_message(Role::User, "hi")])).unwrap();
     assert_eq!(reply.route.unwrap().model, "m2");
     assert_eq!(routed_ids(&transport), ["p1", "p2"]);
     // 503 is transient by default, but a list without it stops at the first provider.
-    let policy = base.router(&json!({"transient_status_codes":[418]}));
+    let policy = base.overlay(foreign::view(json!({"transient_status_codes":[418]})));
     let (driver, transport) = routed(vec![(503, error), (200, ROUTED_OK)], policy);
     assert!(scripted_frames(&driver, call(vec![text_message(Role::User, "hi")])).is_err());
     assert_eq!(routed_ids(&transport), ["p1"]);
@@ -1344,7 +1355,7 @@ fn busy_websocket_upgrade_keeps_its_retry_after_across_the_switch_to_http() {
         .lock()
         .extend((0..6).map(|_| PortError::Rejected {
             status: 429,
-            headers: Headers::from([("retry-after".into(), "3".into())]),
+            headers: Headers::from([(Header::RetryAfter, "3".into())]),
         }));
     let (parts, sleeps) = run_sleeping(&mock, 1);
     assert!(texts(&parts).contains("first"));
@@ -1455,7 +1466,7 @@ fn partial_or_duplicate_tool_results_never_advance_the_cursor() {
         codex: true,
         provider: "openai-codex".into(),
         base_url: "https://chatgpt.com/backend-api".into(),
-        headers: Headers::from([("chatgpt-account-id".into(), "account".into())]),
+        headers: Headers::from([(Header::ChatgptAccountId, "account".into())]),
         ..ProviderFacts::default()
     };
     let mut request = CanonicalRequest {

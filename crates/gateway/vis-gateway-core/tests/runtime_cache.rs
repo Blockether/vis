@@ -5,7 +5,7 @@ use std::sync::{
 };
 use vis_contract::runtime::RuntimeDescriptor;
 use vis_gateway_core::{
-    Body, Config, Gateway, Ports, Request,
+    Body, Config, Gateway, Header, Ports, Request,
     ports::Readiness,
     services::{ApiFuture, Services, SessionHost},
     testing::{CountedIds, InlineSpawner, ManualClock, ready},
@@ -50,29 +50,34 @@ fn runtime_cache_revalidates_current_availability_after_auth() {
     );
     let get = |token: Option<&str>, tag: Option<&str>| {
         let mut request = Request::new("GET", "/v1/runtimes");
-        request.headers.insert("X-Vis-Protocol", "26");
+        request.headers.insert(Header::Protocol, "26");
         if let Some(token) = token {
-            request.headers.insert("Authorization", token.to_owned());
+            request
+                .headers
+                .insert(Header::Authorization, token.to_owned());
         }
         if let Some(tag) = tag {
-            request.headers.insert("If-None-Match", tag.to_owned());
+            request.headers.insert(Header::IfNoneMatch, tag.to_owned());
         }
         ready(gateway.handle(request))
     };
     let auth = Some("Bearer secret");
     let first = get(auth, None);
     assert_eq!(first.status, 200);
-    let tag = first.headers.get("etag").expect("runtime list validator");
+    let tag = first
+        .headers
+        .get(Header::Etag)
+        .expect("runtime list validator");
     let cached = get(auth, Some(tag));
     assert_eq!(cached.status, 304);
     assert!(matches!(cached.body, Body::Empty));
     for response in [&first, &cached] {
-        assert_eq!(response.headers.get("etag"), Some(tag));
+        assert_eq!(response.headers.get(Header::Etag), Some(tag));
         assert_eq!(
-            response.headers.get("cache-control"),
+            response.headers.get(Header::CacheControl),
             Some("private, max-age=1, must-revalidate")
         );
-        let vary = response.headers.get("vary").unwrap();
+        let vary = response.headers.get(Header::Vary).unwrap();
         for name in [
             "Authorization",
             "X-Vis-Gateway-Secret",
@@ -84,12 +89,12 @@ fn runtime_cache_revalidates_current_availability_after_auth() {
     }
     let denied = get(None, Some(tag));
     assert_eq!(denied.status, 401);
-    assert_eq!(denied.headers.get("etag"), None);
+    assert_eq!(denied.headers.get(Header::Etag), None);
 
     host.0.store(false, Ordering::SeqCst);
     let changed = get(auth, Some(tag));
     assert_eq!(changed.status, 200);
-    assert_ne!(changed.headers.get("etag").unwrap(), tag);
+    assert_ne!(changed.headers.get(Header::Etag).unwrap(), tag);
     let Body::Bytes(bytes) = changed.body else {
         panic!("expected a fresh runtime list")
     };

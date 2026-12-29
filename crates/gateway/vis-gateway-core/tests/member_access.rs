@@ -5,7 +5,7 @@ use vis_contract::{
     routes::ROUTES,
 };
 use vis_gateway_core::{
-    ApiError, Body, Config, Gateway, Ports, Request,
+    ApiError, Body, Config, Gateway, Header, Ports, Request,
     ports::Readiness,
     services::{ApiFuture, Services, SessionHost},
     store::{
@@ -163,8 +163,10 @@ fn project_gateway(root: Option<&'static str>) -> Gateway {
 
 fn json_request(method: &str, target: &str, body: serde_json::Value) -> Request {
     let mut request = Request::new(method, target).with_body(body.to_string().into_bytes());
-    request.headers.insert("x-vis-protocol", "26");
-    request.headers.insert("content-type", "application/json");
+    request.headers.insert(Header::Protocol, "26");
+    request
+        .headers
+        .insert(Header::ContentType, "application/json");
     request
 }
 
@@ -342,8 +344,8 @@ fn a_login_that_the_host_did_not_check_never_gets_the_rights_of_the_owner() {
             .filter(|r| !OPEN.contains(&(r.method.as_str(), r.path)))
         {
             let mut request = Request::new(route.method.as_str(), &filled(route.path));
-            request.headers.insert("x-vis-protocol", "26");
-            request.headers.insert("authorization", login);
+            request.headers.insert(Header::Protocol, "26");
+            request.headers.insert(Header::Authorization, login);
             let status = ready(gateway.handle(request)).status;
             if status != 401 {
                 passed.push(format!(
@@ -373,9 +375,9 @@ fn an_unchecked_login_is_refused_before_anything_else() {
         let mut request = Request::new("GET", target);
         request
             .headers
-            .insert("authorization", "Vis-Identity aa.bb");
+            .insert(Header::Authorization, "Vis-Identity aa.bb");
         for (name, value) in headers {
-            request.headers.insert(name.to_string(), value.to_string());
+            request.headers.insert_named(name, value.to_string());
         }
         ready(gateway.handle(request))
     };
@@ -440,11 +442,11 @@ fn a_checked_member_reaches_no_route_that_is_not_opened_for_members() {
     let ask =
         |gateway: &Gateway, route: &vis_contract::routes::Route, owner: &str, secret: bool| {
             let mut request = Request::new(route.method.as_str(), &filled(route.path));
-            request.headers.insert("x-vis-protocol", "26");
+            request.headers.insert(Header::Protocol, "26");
             if secret {
                 request
                     .headers
-                    .insert("authorization", format!("Bearer {token}"));
+                    .insert(Header::Authorization, format!("Bearer {token}"));
             }
             ready(gateway.handle(request.with_member(owner))).status
         };
@@ -499,16 +501,16 @@ fn a_checked_owner_needs_no_token_and_gets_none() {
     );
     let request = |method: &str, path: &str| {
         let mut request = Request::new(method, path);
-        request.headers.insert("x-vis-protocol", "26");
+        request.headers.insert(Header::Protocol, "26");
         request
             .headers
-            .insert("authorization", "Vis-Identity aa.bb");
+            .insert(Header::Authorization, "Vis-Identity aa.bb");
         request
     };
     let ask = |request: Request| ready(gateway.handle(request)).status;
     let settings = || request("GET", "/v1/settings");
     let mut with_token = settings().with_owner_login();
-    with_token.headers.insert("x-vis-gateway-secret", token);
+    with_token.headers.insert(Header::GatewaySecret, token);
     let answers = [
         ask(settings()),
         ask(settings().with_owner_login()),
@@ -533,8 +535,10 @@ fn a_route_that_reads_the_body_stops_when_the_login_ends_meanwhile() {
         let was_read = Arc::new(AtomicBool::new(false));
         let seen = was_read.clone();
         let mut request = Request::new(route.method.as_str(), &filled(route.path));
-        request.headers.insert("x-vis-protocol", "26");
-        request.headers.insert("content-type", "application/json");
+        request.headers.insert(Header::Protocol, "26");
+        request
+            .headers
+            .insert(Header::ContentType, "application/json");
         let request =
             request.with_owner_login().with_body_chunks(move |_| {
                 let is_first = !seen.swap(true, Ordering::Relaxed);
@@ -561,7 +565,7 @@ fn a_member_without_a_row_is_refused_everywhere() {
     let mut passed = Vec::new();
     for route in ROUTES {
         let mut request = Request::new(route.method.as_str(), &filled(route.path));
-        request.headers.insert("x-vis-protocol", "26");
+        request.headers.insert(Header::Protocol, "26");
         let status = ready(gateway.handle(request.with_member(""))).status;
         if status != 401 {
             passed.push(format!("{status} {} {}", route.method.as_str(), route.path));

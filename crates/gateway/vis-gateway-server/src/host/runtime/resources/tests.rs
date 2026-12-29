@@ -10,7 +10,7 @@ use std::{
 };
 use vis_contract::runtime::{RunningProcess, RunningProcesses};
 use vis_gateway_core::{
-    Body, Config, Gateway, Ports, Request, Response,
+    Body, Config, Gateway, Header, Ports, Request, Response,
     ports::Readiness,
     services::{ApiFuture, Services, ShellHost},
     testing::{CountedIds, InlineSpawner, ManualClock},
@@ -84,7 +84,7 @@ fn request(path: &str) -> Request {
     let mut request = Request::new("GET", path);
     request
         .headers
-        .insert("x-vis-protocol", crate::client::PROTOCOL.to_string());
+        .insert(Header::Protocol, crate::client::PROTOCOL.to_string());
     request
 }
 
@@ -104,7 +104,7 @@ async fn resource_burst_shares_one_scan_and_does_not_block_health() {
     for i in 0..512 {
         let mut req = request("/v1/resources");
         if i % 2 == 0 {
-            req.headers.insert("accept-encoding", "gzip");
+            req.headers.insert(Header::AcceptEncoding, "gzip");
         }
         let mut read = Box::pin(gateway.handle(req));
         assert!(matches!(
@@ -122,9 +122,9 @@ async fn resource_burst_shares_one_scan_and_does_not_block_health() {
         let response = read.await;
         assert_eq!(response.status, 200);
         if i % 2 == 0 {
-            assert_eq!(response.headers.get("content-encoding"), Some("gzip"));
+            assert_eq!(response.headers.get(Header::ContentEncoding), Some("gzip"));
         } else {
-            assert!(response.headers.get("content-encoding").is_none());
+            assert!(response.headers.get(Header::ContentEncoding).is_none());
         }
     }
     let latest = body(gateway.handle(request("/v1/resources")).await);

@@ -16,7 +16,7 @@ use vis_contract::{
     turns::AttachmentAudience,
 };
 use vis_gateway_core::{
-    Body, Config, Gateway, Ports, Request, Response,
+    Body, Config, Gateway, Header, Ports, Request, Response,
     ports::Readiness,
     services::{ApiFuture, Events, Probe, Routing, Services},
     testing::{CountedIds, InlineSpawner, ManualClock, provider_row},
@@ -136,7 +136,7 @@ impl Drop for Shadow {
 fn request(method: &str, path: &str, body: Value) -> Request {
     let mut req = Request::new(method, path).with_body(serde_json::to_vec(&body).unwrap());
     req.headers
-        .insert("x-vis-protocol", crate::client::PROTOCOL.to_string());
+        .insert(Header::Protocol, crate::client::PROTOCOL.to_string());
     req
 }
 
@@ -1265,8 +1265,8 @@ async fn m1_schema_answers_and_store_writes() {
     assert_eq!(listed["space_sessions"][0]["id"], sid);
     let response = g.handle(request("GET", &projects, Value::Null)).await;
     let mut revalidate = request("GET", &projects, Value::Null);
-    let etag = response.headers.get("etag").unwrap().to_owned();
-    revalidate.headers.insert("if-none-match", etag);
+    let etag = response.headers.get(Header::Etag).unwrap().to_owned();
+    revalidate.headers.insert(Header::IfNoneMatch, etag);
     assert_eq!(g.handle(revalidate).await.status, 304);
     let group_path = format!("/v1/spaces/{gid}");
     let absent = call(
@@ -1398,7 +1398,7 @@ async fn session_create_rejects_bad_manifests_before_writing_and_attaches_valid_
     let authorize = |method, route, body| {
         let mut req = request(method, route, body);
         req.headers
-            .insert("authorization", "Bearer manifest-test-token");
+            .insert(Header::Authorization, "Bearer manifest-test-token");
         req
     };
     let response = g
@@ -1420,7 +1420,7 @@ async fn session_create_rejects_bad_manifests_before_writing_and_attaches_valid_
             "/v1/sessions",
             json!({"client_extensions":manifest}),
         );
-        req.headers.insert("x-vis-client-id", client.to_owned());
+        req.headers.insert(Header::ClientId, client.to_owned());
         g.handle(req)
     };
     let valid = json!({"extensions":[{"name":"fixture","description":"Fixture extension.","alias":"fixture",
@@ -2064,24 +2064,27 @@ async fn transcript_hydrates_visible_artifacts_and_exports_markdown() {
     .await;
     for address in [artifact, format!("{user_attachments}/{aid}")] {
         let mut range = request("GET", &address, Value::Null);
-        range.headers.insert("range", "bytes=1-2");
+        range.headers.insert(Header::Range, "bytes=1-2");
         let partial = g.handle(range).await;
         assert_eq!(partial.status, 206);
-        assert_eq!(partial.headers.get("content-range"), Some("bytes 1-2/3"));
         assert_eq!(
-            partial.headers.get("content-security-policy"),
+            partial.headers.get(Header::ContentRange),
+            Some("bytes 1-2/3")
+        );
+        assert_eq!(
+            partial.headers.get(Header::ContentSecurityPolicy),
             Some("sandbox")
         );
         assert_eq!(
-            partial.headers.get("x-content-type-options"),
+            partial.headers.get(Header::ContentTypeOptions),
             Some("nosniff")
         );
         assert!(matches!(partial.body,Body::Bytes(bytes) if bytes==[2,3]));
         let mut range = request("GET", &address, Value::Null);
-        range.headers.insert("range", "bytes=3-");
+        range.headers.insert(Header::Range, "bytes=3-");
         let past = g.handle(range).await;
         assert_eq!(past.status, 416);
-        assert_eq!(past.headers.get("content-range"), Some("bytes */3"));
+        assert_eq!(past.headers.get(Header::ContentRange), Some("bytes */3"));
     }
     let response = g
         .handle(request(
@@ -2092,7 +2095,7 @@ async fn transcript_hydrates_visible_artifacts_and_exports_markdown() {
         .await;
     assert_eq!(response.status, 200);
     assert_eq!(
-        response.headers.get("content-type"),
+        response.headers.get(Header::ContentType),
         Some("text/markdown; charset=utf-8")
     );
     let Body::Bytes(bytes) = response.body else {
@@ -2533,7 +2536,8 @@ async fn input_receipt_stays_private_and_never_reaches_durable_rows() {
     };
     let named = |name| {
         let mut req = request("POST", "/v1/clients", json!({"name":name}));
-        req.headers.insert("authorization", "Bearer test-token");
+        req.headers
+            .insert(Header::Authorization, "Bearer test-token");
         g.handle(req)
     };
     let a = body_json(named("views-test-a").await);
@@ -2542,7 +2546,7 @@ async fn input_receipt_stays_private_and_never_reaches_durable_rows() {
     let b = b["client_id"].as_str().unwrap();
     let owned = |method: &str, path: &str, lease: &str, body| {
         let mut req = request(method, path, body);
-        req.headers.insert("x-vis-client-id", lease.to_owned());
+        req.headers.insert(Header::ClientId, lease.to_owned());
         g.handle(req)
     };
     let root = format!("/v1/sessions/{sid}/views/input");
@@ -3009,9 +3013,10 @@ async fn sdk_input_secret_is_returned_only_by_its_handle() {
         status: u16,
     ) -> Value {
         let mut req = request(method, path, value);
-        req.headers.insert("authorization", "Bearer input-test");
+        req.headers
+            .insert(Header::Authorization, "Bearer input-test");
         if !client.is_empty() {
-            req.headers.insert("x-vis-client-id", client.to_owned());
+            req.headers.insert(Header::ClientId, client.to_owned());
         }
         let answer = g.handle(req).await;
         let Body::Bytes(bytes) = answer.body else {

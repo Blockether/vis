@@ -58,7 +58,7 @@ pub mod views;
 pub mod voice_pcm;
 pub mod voice_session;
 
-pub use http::{ApiError, Body, HeaderText, Headers, Peer, Request, Response, byte_range};
+pub use http::{ApiError, Body, Header, HeaderText, Headers, Peer, Request, Response, byte_range};
 // The generator uses the same gzip encoder as the gateway.
 pub use protocol::Verdict;
 pub use vis_contract::{Method, refs, relay, routes::Params};
@@ -235,7 +235,7 @@ fn is_open(request: &Request, found: Found) -> bool {
 fn names_person(request: &Request) -> bool {
     request
         .headers
-        .get("authorization")
+        .get(Header::Authorization)
         .and_then(|value| value.split_whitespace().next())
         .is_some_and(|scheme| scheme.eq_ignore_ascii_case("vis-identity"))
 }
@@ -333,7 +333,7 @@ impl Gateway {
 
     pub fn has_named_lease(&self, request: &Request) -> bool {
         request.can_use_lease()
-            && request.headers.get("x-vis-client-id").is_some_and(|id| {
+            && request.headers.get(Header::ClientId).is_some_and(|id| {
                 self.leases
                     .lock()
                     .named(id, self.ports.clock.monotonic_ms())
@@ -408,10 +408,10 @@ impl Gateway {
 
     // The CLI and TUI send both forms of the same proof. Neither may override the other.
     fn gateway_proof(&self, request: &Request) -> Result<Option<bool>, ApiError> {
-        let bearer = request.headers.get("authorization");
-        let secret = request.headers.get("x-vis-gateway-secret");
+        let bearer = request.headers.get(Header::Authorization);
+        let secret = request.headers.get(Header::GatewaySecret);
         // A proxy can join repeated fields before the HTTP adapter sees them.
-        if [bearer, secret, request.headers.get("x-vis-client-id")]
+        if [bearer, secret, request.headers.get(Header::ClientId)]
             .into_iter()
             .flatten()
             .any(|value| value.contains(','))
@@ -442,7 +442,7 @@ impl Gateway {
         let found = contract_routes::find(&request.path);
         let coding = request
             .headers
-            .get("content-encoding")
+            .get(Header::ContentEncoding)
             .unwrap_or_default()
             .trim()
             .to_ascii_lowercase();
@@ -467,19 +467,20 @@ impl Gateway {
             .closing()
             .response(),
         };
-        response.headers.insert("accept-encoding", "gzip");
+        response.headers.insert(Header::AcceptEncoding, "gzip");
         cors(&request, &mut response);
         coding::compress(&request, &mut response);
         if Method::parse(&request.method).is_some() {
-            let vary = match response.headers.get("vary") {
+            let vary = match response.headers.get(Header::Vary) {
                 None | Some("Origin") => Some("Accept-Encoding, Origin".into()),
                 Some(vary) => (!vary
                     .split(',')
-                    .any(|v| v.trim().eq_ignore_ascii_case("accept-encoding")))
+                    .any(|v| v.trim()
+                        .eq_ignore_ascii_case(Header::AcceptEncoding.name())))
                 .then(|| HeaderText::from(format!("Accept-Encoding, {vary}"))),
             };
             if let Some(vary) = vary {
-                response.headers.insert("vary", vary);
+                response.headers.insert(Header::Vary, vary);
             }
         }
         response
@@ -562,7 +563,7 @@ impl Gateway {
         request.admission = Some(admission);
         let lost = request
             .headers
-            .get("x-vis-client-id")
+            .get(Header::ClientId)
             .filter(|id| request.can_use_lease() && !id.is_empty())
             .filter(|id| {
                 self.leases
@@ -591,9 +592,7 @@ impl Gateway {
             return error.response();
         }
         if let Some(id) = lost {
-            response
-                .headers
-                .insert(contract_data::LEASE_UNKNOWN_HEADER, id.to_owned());
+            response.headers.insert(Header::LeaseUnknown, id.to_owned());
         }
         response
     }
@@ -642,7 +641,7 @@ impl Gateway {
                     location.push('?');
                     location.push_str(query);
                 }
-                response.headers.insert("location", location);
+                response.headers.insert(Header::Location, location);
                 return Ok(response);
             }
             Err(ApiError::new(404, "not-found", "no such route"))
@@ -731,31 +730,31 @@ fn digest_eq(expected: Sha256, supplied: &str) -> bool {
 fn cors(request: &Request, response: &mut Response) {
     let headers = &mut response.headers;
     headers.insert(
-        "access-control-allow-methods",
+        Header::AllowMethods,
         "GET, POST, PUT, PATCH, DELETE, OPTIONS",
     );
-    let asked = request.headers.get("access-control-request-headers");
+    let asked = request.headers.get(Header::RequestHeaders);
     headers.insert(
-        "access-control-allow-headers",
+        Header::AllowHeaders,
         asked.map_or(
             HeaderText::Borrowed("Authorization, Content-Type, X-Vis-Gateway-Secret"),
             |names| names.to_owned().into(),
         ),
     );
-    headers.insert("access-control-expose-headers", "ETag, Accept-Encoding");
-    headers.insert("access-control-max-age", "600");
-    let origin = request.headers.get("origin");
+    headers.insert(Header::ExposeHeaders, "ETag, Accept-Encoding");
+    headers.insert(Header::MaxAge, "600");
+    let origin = request.headers.get(Header::Origin);
     headers.insert(
-        "access-control-allow-origin",
+        Header::AllowOrigin,
         origin.map_or(HeaderText::Borrowed("*"), |origin| origin.to_owned().into()),
     );
     if origin.is_some() {
-        headers.insert("access-control-allow-credentials", "true");
+        headers.insert(Header::AllowCredentials, "true");
     }
     let vary = headers
-        .get("vary")
+        .get(Header::Vary)
         .map_or(HeaderText::Borrowed("Origin"), |value| {
             format!("{value}, Origin").into()
         });
-    headers.insert("vary", vary);
+    headers.insert(Header::Vary, vary);
 }

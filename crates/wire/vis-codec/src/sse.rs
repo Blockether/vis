@@ -9,11 +9,6 @@ mod limits_gen;
 pub use limits_gen::MAX_FRAME_BYTES;
 pub const HEARTBEAT_MS: u64 = 15_000;
 pub const HEARTBEAT: &str = ": ping\n\n";
-pub const HEADERS: [(&str, &str); 3] = [
-    ("Content-Type", "text/event-stream"),
-    ("Cache-Control", "no-cache, no-transform"),
-    ("X-Accel-Buffering", "no"),
-];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {

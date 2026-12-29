@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    HeaderText,
+    Header, HeaderText,
     coding::compressed_media_type,
     routes::tickets,
     rules::Shape,
@@ -383,7 +383,7 @@ fn send(req: &Request, artifact: ArtifactBytes) -> Response {
     let ranges = !compressed_media_type(&media);
     let len = artifact.bytes.len();
     let wanted = ranges
-        .then(|| req.headers.get("range"))
+        .then(|| req.headers.get(Header::Range))
         .flatten()
         .and_then(|h| crate::http::byte_range(h, len as u64));
     let wanted = wanted.map(|range| {
@@ -399,35 +399,36 @@ fn send(req: &Request, artifact: ArtifactBytes) -> Response {
             let mut response = Response::bytes(206, media, part);
             response
                 .headers
-                .insert("content-range", format!("bytes {first}-{last}/{len}"));
+                .insert(Header::ContentRange, format!("bytes {first}-{last}/{len}"));
             response
         }
         Some(None) => {
             let mut response = Response::bytes(416, media, Vec::new());
             response
                 .headers
-                .insert("content-range", format!("bytes */{len}"));
+                .insert(Header::ContentRange, format!("bytes */{len}"));
             response
         }
     };
     if ranges {
-        res.headers.insert("accept-ranges", "bytes");
+        res.headers.insert(Header::AcceptRanges, "bytes");
     }
     if res.status != 416
         && let crate::Body::Bytes(body) = &res.body
     {
-        res.headers.insert("content-length", body.len().to_string());
+        res.headers
+            .insert(Header::ContentLength, body.len().to_string());
     }
     res.headers.insert(
-        "cache-control",
+        Header::CacheControl,
         if req.member().is_some() {
             "private, no-store"
         } else {
             "private, max-age=31536000, immutable"
         },
     );
-    res.headers.insert("content-security-policy", "sandbox");
-    res.headers.insert("x-content-type-options", "nosniff");
+    res.headers.insert(Header::ContentSecurityPolicy, "sandbox");
+    res.headers.insert(Header::ContentTypeOptions, "nosniff");
     res
 }
 

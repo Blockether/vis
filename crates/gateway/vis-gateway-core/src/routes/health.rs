@@ -4,7 +4,7 @@ pub(super) const ROUTES: super::Area = &[
 ];
 
 use super::common::answer;
-use crate::{ApiError, Gateway, Params, Request, Response, ports::BoxFuture, secret_eq};
+use crate::{ApiError, Gateway, Header, Params, Request, Response, ports::BoxFuture, secret_eq};
 use vis_contract::gateway::GatewayState;
 
 pub(super) fn health<'a>(
@@ -22,7 +22,7 @@ pub(super) fn health<'a>(
         }
         let mut status = gateway.status().await;
         status.status = GatewayState::Ok;
-        let secret = request.headers.get("x-vis-gateway-secret");
+        let secret = request.headers.get(Header::GatewaySecret);
         status.secret_match = Some(secret.is_some_and(|s| secret_eq(&gateway.config.token, s)));
         answer(200, status)
     })

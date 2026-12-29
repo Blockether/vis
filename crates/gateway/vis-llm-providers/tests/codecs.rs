@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 use vis_llm_providers::{
     canonical::*,
     codec::{ProviderFacts, StreamCodec, chat, gemini, messages, responses},
-    ports::HttpRequest,
+    ports::{Header, HttpRequest},
     sse::{Event, Reader},
 };
 
@@ -312,22 +312,22 @@ fn codex_http_sends_the_cache_key_as_the_session_affinity_header() {
         ..ProviderFacts::default()
     };
     let wire = responses::build_request(&request, &codex);
-    assert_eq!(wire.headers["session-id"], "session-key");
+    assert_eq!(wire.headers.get(Header::SessionId).unwrap(), "session-key");
     assert_eq!(body(wire)["prompt_cache_key"], "session-key");
 
     let caller = ProviderFacts {
-        headers: [("Session-Id".into(), "caller".into())].into(),
+        headers: [(Header::SessionId, "caller".into())].into(),
         ..codex
     };
     let wire = responses::build_request(&request, &caller);
-    assert_eq!(wire.headers["session-id"], "caller");
+    assert_eq!(wire.headers.get(Header::SessionId).unwrap(), "caller");
 
     let openai = ProviderFacts {
         provider: "openai".into(),
         ..ProviderFacts::default()
     };
     let wire = responses::build_request(&request, &openai);
-    assert!(!wire.headers.contains_key("session-id"));
+    assert!(!wire.headers.has(Header::SessionId));
 }
 
 #[test]
@@ -447,7 +447,7 @@ fn messages_preserves_leading_signature_but_demotes_interior_thinking() {
     };
     let http = messages::build_request(&request, &facts);
     assert_eq!(
-        http.headers["anthropic-beta"],
+        http.headers.get(Header::AnthropicBeta).unwrap(),
         "extended-cache-ttl-2025-04-11"
     );
     assert_eq!(
@@ -461,7 +461,10 @@ fn messages_preserves_leading_signature_but_demotes_interior_thinking() {
         count.url,
         "https://api.anthropic.com/v1/messages/count_tokens"
     );
-    assert_eq!(count.headers["anthropic-version"], "2023-06-01");
+    assert_eq!(
+        count.headers.get(Header::AnthropicVersion).unwrap(),
+        "2023-06-01"
+    );
     let count = body(count);
     for key in ["max_tokens", "stream", "stream_options"] {
         assert!(count.get(key).is_none());
@@ -754,7 +757,10 @@ fn replay_and_image_wires_use_the_same_canonical_turn() {
         ..ProviderFacts::default()
     };
     let chat = chat::build_request(&request, &target);
-    assert_eq!(chat.headers["accept-encoding"], "identity");
+    assert_eq!(
+        chat.headers.get(Header::AcceptEncoding).unwrap(),
+        "identity"
+    );
     let chat = body(chat);
     assert_eq!(chat["messages"][1]["tool_calls"][0]["id"], "call_a_fc_a");
     assert_eq!(chat["messages"][2]["tool_call_id"], "call_a_fc_a");
@@ -1023,8 +1029,19 @@ fn thinking_summaries_keep_the_cache_beta() {
         json!({"type":"adaptive","display":"summarized"}),
     );
     let http = messages::build_request(&request, &facts);
-    assert!(!http.headers["anthropic-beta"].contains("thinking-display"));
-    assert!(http.headers["anthropic-beta"].contains("extended-cache-ttl"));
+    assert!(
+        !http
+            .headers
+            .get(Header::AnthropicBeta)
+            .unwrap()
+            .contains("thinking-display")
+    );
+    assert!(
+        http.headers
+            .get(Header::AnthropicBeta)
+            .unwrap()
+            .contains("extended-cache-ttl")
+    );
     assert_eq!(body(http)["thinking"]["display"], "summarized");
 }
 

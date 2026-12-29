@@ -367,7 +367,7 @@ impl From<&ConfiguredProvider> for Definition {
             extra_headers: options
                 .headers
                 .iter()
-                .filter_map(|(k, v)| v.as_str().map(|s| (k.to_ascii_lowercase(), s.into())))
+                .filter_map(|(k, v)| Some((k.as_str(), v.as_str()?.to_owned())))
                 .collect(),
             reasoning_level: entry.reasoning_level.clone(),
             reasoning_effort: entry.reasoning_effort.clone(),

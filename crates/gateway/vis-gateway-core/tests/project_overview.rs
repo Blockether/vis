@@ -2,7 +2,7 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use vis_gateway_core::{
-    Body, Config, Gateway, Ports, Request,
+    Body, Config, Gateway, Header, Ports, Request,
     ports::Readiness,
     services::Services,
     store::{
@@ -125,7 +125,7 @@ fn overview_counts_only_unread_sessions_as_stopped() {
         },
     );
     let mut req = Request::new("GET", "/v1/projects/overview");
-    req.headers.insert("x-vis-protocol", "26");
+    req.headers.insert(Header::Protocol, "26");
     let res = ready(g.handle(req));
     let Body::Bytes(bytes) = &res.body else {
         panic!("expected JSON bytes")

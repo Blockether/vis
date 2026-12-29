@@ -4,6 +4,7 @@ use super::*;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::future::poll_fn;
+use vis_gateway_core::Header;
 use vis_llm_providers::canonical::StreamEvent;
 
 const SESSIONS: usize = 24;
@@ -156,7 +157,7 @@ async fn read(h: &Harness, sid: &str, seen: &Seen, events: usize) {
     let mut request = Request::new("GET", &format!("/v1/events?sids={sid}:{after}"));
     request
         .headers
-        .insert("x-vis-protocol", crate::client::PROTOCOL.to_string());
+        .insert(Header::Protocol, crate::client::PROTOCOL.to_string());
     let Body::Stream(mut stream) = h.gateway.handle(request).await.body else {
         panic!("expected an event stream")
     };
@@ -223,7 +224,7 @@ async fn get(h: &Harness, path: &str) -> Value {
     let mut request = Request::new("GET", path);
     request
         .headers
-        .insert("x-vis-protocol", crate::client::PROTOCOL.to_string());
+        .insert(Header::Protocol, crate::client::PROTOCOL.to_string());
     let answer = h.gateway.handle(request).await;
     // 501 and 503 name a service that the harness does not have.
     let known = answer.status < 500 || matches!(answer.status, 501 | 503);

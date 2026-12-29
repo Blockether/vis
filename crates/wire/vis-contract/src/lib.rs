@@ -33,6 +33,7 @@ pub mod folds;
 pub mod foreign;
 pub mod gateway;
 pub mod generation;
+pub mod header;
 pub mod history;
 pub mod ids;
 pub mod language;

@@ -15,7 +15,7 @@ use vis_gateway_core::{
     services::ApiFuture,
 };
 use vis_llm::native::NativeHttp;
-use vis_llm_providers::ports::{Headers, HttpPort, HttpRequest, Method};
+use vis_llm_providers::ports::{Header, Headers, HttpPort, HttpRequest, Method};
 
 mod alerts;
 pub(crate) mod apns;
@@ -92,8 +92,8 @@ impl NativePush {
             collapse_id: alert.collapse_id(),
         };
         let headers = Headers::from([
-            ("authorization".into(), format!("Bearer {grant}")),
-            ("content-type".into(), "application/json".into()),
+            (Header::Authorization, format!("Bearer {grant}").into()),
+            (Header::ContentType, "application/json".into()),
         ]);
         let request = HttpRequest {
             method: Method::Post,
@@ -229,13 +229,13 @@ impl vis_gateway_core::automation::AutomationIo for NativeCallbacks {
     ) -> ApiFuture<'_, Option<u16>> {
         Box::pin(async move {
             let mut headers = Headers::from([
-                ("content-type".into(), "application/json".into()),
-                ("user-agent".into(), "Vis-Automations".into()),
-                ("webhook-id".into(), id),
-                ("webhook-timestamp".into(), timestamp),
+                (Header::ContentType, "application/json".into()),
+                (Header::UserAgent, "Vis-Automations".into()),
+                (Header::WebhookId, id.into()),
+                (Header::WebhookTimestamp, timestamp.into()),
             ]);
             if let Some(s) = signature {
-                headers.insert("webhook-signature".into(), s);
+                headers.insert(Header::WebhookSignature, s);
             }
             let request = HttpRequest {
                 method: Method::Post,
@@ -287,8 +287,14 @@ mod tests {
                     let n = seen.fetch_add(1, Ordering::SeqCst);
                     async move {
                         assert_eq!(request.uri().path(), "/v1/push");
-                        assert_eq!(request.headers()["authorization"], "Bearer fixture-secret");
-                        assert_eq!(request.headers()["content-type"], "application/json");
+                        assert_eq!(
+                            request.headers().get(Header::Authorization).unwrap(),
+                            "Bearer fixture-secret"
+                        );
+                        assert_eq!(
+                            request.headers().get(Header::ContentType).unwrap(),
+                            "application/json"
+                        );
                         let bytes = request.into_body().collect().await.unwrap().to_bytes();
                         let body: Value = serde_json::from_slice(&bytes).unwrap();
                         assert_eq!(
