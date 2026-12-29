@@ -71,6 +71,8 @@ if TYPE_CHECKING:
 _task_reader: ContextVar[bool] = ContextVar("vis_task_reader", default=False)
 _T = TypeVar("_T")
 _Reply = TypeVar("_Reply")
+# A new request gets the same answer, so the stream ends with it.
+_REFUSALS = (errors.ProtocolError, errors.GatewayError, errors.PermissionDenied)
 _TURN_WAIT_MAX_MS = definition("gateway", "owner_turn_wait_ms")["maximum"]
 
 
@@ -2041,7 +2043,7 @@ class RouteBackend:
                             yield item
                             if isinstance(item, JobEvent) and item.is_done:
                                 return
-            except (errors.ProtocolError, errors.GatewayError):
+            except _REFUSALS:
                 if not replay.running():
                     return
                 raise
@@ -2099,7 +2101,7 @@ class RouteBackend:
                             yield item
                             if isinstance(item, JobEvent) and item.is_done:
                                 return
-            except (errors.ProtocolError, errors.GatewayError):
+            except _REFUSALS:
                 if not replay.running():
                     return
                 raise

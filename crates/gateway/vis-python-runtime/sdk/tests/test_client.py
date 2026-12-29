@@ -613,6 +613,27 @@ def test_endpoint_validation_happens_without_network(url):
         Client.gateway(url)
 
 
+@pytest.mark.parametrize("is_async", [False, True], ids=["sync", "async"])
+def test_a_refused_stream_raises_permission_denied_at_once(is_async):
+    refusal = {"error": {"type": "owner-only", "message": "Only the owner reads this."}}
+
+    async def read_async(url):
+        async with AsyncClient.gateway(url) as client:
+            async with client.bind(session="s"):
+                session = await aio.Session.current()
+                async for _ in session.events():
+                    pass
+
+    with endpoint(lambda *_: (403, refusal), handshake=True) as (url, calls):
+        with pytest.raises(PermissionDenied, match=r"403 \(owner-only\)"):
+            if is_async:
+                asyncio.run(read_async(url))
+            else:
+                with Client.gateway(url) as client:
+                    list(_session(client, "s").events())
+    assert [call[1].split("?")[0] for call in calls] == ["/v1/events"]
+
+
 def test_reconnect_exhaustion_and_client_close_release_streams():
     def respond(method, path, body):
         return compatible(method, path, body) or (200, b"", "text/event-stream")
