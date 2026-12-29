@@ -15,7 +15,7 @@ type InputProps = Omit<InputHTMLAttributes<HTMLInputElement>, 'size'> & {
   htmlSize?: number;
 };
 
-// The wrapper gives the 32px field a 44px touch target and holds the icon and action.
+// The wrapper extends short fields to the touch target and holds the icon and action.
 // Placement classes apply to the wrapper. Use inputClassName to style the field.
 type FieldProps =
   | (InputProps & { multiline?: false; ref?: ComponentPropsWithRef<'input'>['ref'] })
@@ -57,7 +57,7 @@ function SingleLineInput(field: Extract<FieldProps, { multiline?: false }>) {
       onBlurCapture={secret ? (event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) setRevealed(false);
       } : undefined}
-      className={cn("relative block w-full min-w-0 self-center before:absolute before:inset-x-0 before:-top-1.5 before:h-1.5 before:content-[''] after:absolute after:inset-x-0 after:-bottom-1.5 after:h-1.5 after:content-[''] mouse:before:content-none mouse:after:content-none", actionOutside && "flex items-center gap-(--layout-md)", className)}
+      className={cn("relative block w-full min-w-0 self-center before:absolute before:inset-x-0 before:bottom-full before:h-(--layout-input-reach) before:content-[''] after:absolute after:inset-x-0 after:top-full after:h-(--layout-input-reach) after:content-[''] mouse:before:content-none mouse:after:content-none", actionOutside && "flex items-center gap-(--layout-md)", className)}
       onPointerDown={(event) => {
         // Focus the input on presses in the outer strips. Keep native caret placement inside it.
         if (event.target === event.currentTarget) {

@@ -75,7 +75,6 @@
     --layout-menu-padding: var(--vis-menu-padding);
 
     --layout-field: --spacing(8);
-    --layout-input-height: max(var(--layout-control-min), var(--vis-field-height, var(--layout-field)));
     --layout-field-inset: var(--vis-field-inset, var(--layout-gutter));
     --layout-field-nested: calc(var(--layout-field-inset) + var(--layout-indent));
     --layout-field-block: var(--vis-field-padding, var(--layout-compact));
@@ -113,6 +112,9 @@
       --layout-visible-min: var(--layout-control-min);
     }
     --layout-compact-height: max(var(--layout-visible-min), var(--vis-compact-height));
+    --layout-input-height: max(var(--layout-visible-min), var(--vis-field-height, var(--layout-compact-height)));
+    --layout-input-reach: max(0px, calc((var(--vis-touch-target) - var(--layout-input-height)) / 2));
+    --layout-input-gap: max(var(--layout-sm), calc(2 * var(--layout-input-reach)));
     --layout-picker-height: max(var(--layout-visible-min), var(--vis-picker-height, var(--layout-compact-height)));
     --layout-settings-picker-width: var(--vis-settings-picker-width, auto);
     --layout-inline-reach: max(0px, calc((var(--vis-touch-target) - var(--layout-inline-height)) / 2));
@@ -152,12 +154,12 @@
     --layout-gap: var(--vis-row-gap, var(--layout-sm));
     --layout-icon: max(var(--layout-lg), var(--vis-icon-row));
     --layout-row: var(--vis-row-height);
-    --layout-project-row: var(--vis-project-row-height, var(--layout-row));
-    --layout-session-row: var(--vis-session-row-height, var(--layout-row));
+    --layout-navigation-row: var(--vis-navigation-row-height, var(--layout-row));
+    --layout-project-row: var(--vis-project-row-height, var(--layout-navigation-row));
+    --layout-session-row: var(--vis-session-row-height, var(--layout-navigation-row));
 
     @variant pointer-fine {
-      --layout-project-row: var(--vis-project-row-height, --spacing(7));
-      --layout-session-row: var(--vis-session-row-height, --spacing(6.5));
+      --layout-navigation-row: var(--vis-navigation-row-height, --spacing(8));
     }
     --layout-indent: calc(var(--layout-icon) + var(--layout-gap));
     /* Keep room for names in deep trees, even in a narrow sidebar. */
@@ -253,10 +255,10 @@
 }
 
 @utility rail-header-layout {
-  --rail-band: var(--layout-header);
+  --rail-band: var(--vis-session-header-height, var(--layout-header));
 
   @variant window-top {
-    --rail-band: var(--layout-touch);
+    --rail-band: max(var(--layout-touch), var(--layout-header));
     --rail-leading: --spacing(22);
   }
 }
@@ -313,6 +315,12 @@
 }
 
 /* Compact fields share a baseline and keep the full touch target. */
+@utility input-height {
+  height: var(--layout-input-height);
+  /* Leave the whole line visible, including the larger iOS field font. */
+  padding-block: clamp(0px, calc((var(--layout-input-height) - 1lh) / 2 - var(--layout-pixel)), var(--layout-field-block));
+}
+
 @utility picker-height {
   &[data-slot], &[role="tab"] {
     height: var(--layout-compact-height);
@@ -326,7 +334,7 @@
 @utility search-band {
   --layout-icon: var(--vis-icon-row);
   --layout-rail-inset: var(--vis-search-inset, var(--layout-gutter));
-  --layout-rail-gap: var(--vis-search-gap, var(--layout-gap));
+  --layout-rail-gap: var(--vis-search-gap, var(--layout-icon-gap));
   --layout-compact-height: max(var(--layout-visible-min), var(--vis-search-height, var(--vis-compact-height)));
 
   background: var(--color-input);
@@ -481,11 +489,7 @@
 }
 
 @utility project-list {
-  --layout-row: var(--vis-project-item-height, var(--vis-row-height));
-
-  @variant pointer-fine {
-    --layout-row: var(--vis-project-item-height, --spacing(8));
-  }
+  --layout-row: var(--vis-project-item-height, var(--layout-navigation-row));
 }
 
 @utility project-row-height {
@@ -500,17 +504,10 @@
 }
 
 @utility settings-view {
-  --layout-project-row: var(--vis-settings-row-height, var(--layout-row));
-
-  @variant pointer-fine {
-    --layout-project-row: var(--vis-settings-row-height, --spacing(8));
-  }
+  --layout-project-row: var(--vis-settings-row-height, var(--layout-navigation-row));
 
   & > [data-slot="dialog-header"] {
     --layout-header: var(--vis-settings-header-height, var(--vis-header-height));
-    @variant mouse {
-      --layout-header: var(--vis-settings-header-height, --spacing(10));
-    }
   }
 
   & [data-slot="select-trigger"] {
@@ -632,14 +629,28 @@
 }
 
 /* The session title must not size the bar to the height of its hit area. */
-[data-session-header] {
+[data-session-header], .sidebar-header {
   --layout-header: var(--vis-session-header-height, var(--vis-header-height));
+}
+
+/* The tab strip is the panel header. Its divider is painted inside the bar. */
+.sidebar-header {
+  --layout-compact-height: var(--layout-header);
+  min-height: var(--layout-header);
+}
+
+.session-sidebar .pane-header {
+  min-height: var(--layout-session-row);
+  padding-inline: var(--layout-gutter);
+}
+.session-sidebar [data-diff-band] {
+  --diff-control-height: calc(var(--layout-session-row) - var(--layout-pixel));
 }
 
 @media (width < 40rem), (pointer: coarse) {
   /* Reserve the rest of the header's target before the first field. Grow
      downwards from the safe area, never into the notch or the first row. */
-  [data-session-header], [data-slot='dialog-header'] {
+  [data-session-header], [data-slot='dialog-header'], .sidebar-header {
     --layout-header-reach: max(0px, calc(var(--vis-touch-target) - var(--layout-header)));
     position: relative;
     z-index: 1;
@@ -647,6 +658,7 @@
     margin-block-end: var(--layout-header-reach);
   }
   [data-session-header] [data-slot='button'].icon-control::after,
+  .sidebar-header .icon-control::after,
   [data-session-title] h1 button::after,
   [data-slot='dialog-header'] [data-slot='button'].icon-control::after {
     top: calc(50% + (var(--layout-header-reach) + var(--layout-pixel)) / 2);
@@ -661,6 +673,19 @@
   /* Split the gap evenly between neighbouring buttons. */
   [data-session-header] .icon-control::after {
     width: calc(100% + var(--layout-icon-gap));
+  }
+  /* The horizontally scrollable tab list clips targets outside its box. */
+  .sidebar-header [role='tablist'] {
+    padding-bottom: var(--layout-header-reach);
+    margin-bottom: calc(-1 * var(--layout-header-reach));
+  }
+  .sidebar-header [role='tab'] {
+    position: relative;
+  }
+  .sidebar-header [role='tab']::after {
+    content: '';
+    position: absolute;
+    inset: 0 0 calc(-1 * var(--layout-header-reach));
   }
   [data-slot='dialog-header'] [data-slot='close-button']::after {
     content: '';

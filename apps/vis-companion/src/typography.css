@@ -88,13 +88,11 @@
   --control-leading: var(--text-ui--line-height);
 }
 
-/* Both search controls use the field role. Settings uses the larger title step. */
+/* Search keeps the same type when the trigger becomes the editable field. */
 .search-band.type-field, [data-slot="search-input"] > .type-field {
   --font-sans: var(--vis-search-font, var(--vis-font-app));
-  --text-ui: var(--vis-search-text, var(--control-text));
-  --text-ui--line-height: var(--vis-search-leading, var(--control-leading));
-  --text-title: var(--vis-search-text, var(--vis-text-title));
-  --text-title--line-height: var(--vis-search-leading, var(--vis-leading-title));
+  --text-ui: var(--vis-search-text, var(--vis-text-title));
+  --text-ui--line-height: var(--vis-search-leading, var(--vis-leading-title));
   font-weight: var(--vis-search-weight, inherit);
 }
 
@@ -176,9 +174,9 @@
 @utility type-navigation-badge { @apply text-chip; }
 @utility type-navigation-caption { @apply text-meta; }
 @utility type-navigation-copy { @apply text-body; }
+@utility type-navigation-heading { @apply text-message; }
 @utility type-navigation-detail { @apply text-ui; }
 @utility type-navigation-section { @apply text-(length:--vis-small-label-text)/(--vis-leading-chip); }
-.project-list .type-navigation-section { @apply text-ui; }
 @utility type-navigation-title { @apply text-title; }
 @utility type-page { @apply text-head; }
 @utility type-pane-heading { @apply text-title lg:text-body; }
@@ -192,8 +190,7 @@
 @utility type-session-caption { @apply text-meta; }
 @utility type-session-copy { @apply text-body; }
 @utility type-session-detail { @apply text-ui; }
-.type-appearance,
-.settings-view [data-slot="search-input"] input:not([data-transcript-preview] *) {
+.type-appearance {
   @apply text-title;
 }
 
@@ -212,8 +209,9 @@
   line-height: inherit;
 }
 .settings-view > [data-slot="dialog-header"] [data-slot="text"].type-label { @apply text-message; }
-.settings-view .type-navigation-section { @apply text-message; }
-.settings-view nav .type-navigation-detail { @apply text-body; }
+:is(.settings-view, .project-list, [data-slot="sidebar-search"]) .type-navigation-section { @apply text-message; }
+:is(.settings-view nav, .project-list, [data-slot="sidebar-search"]) .type-navigation-detail { @apply text-body; }
+.sidebar-header [role="tab"] { @apply text-body; }
 @utility type-settings-detail { @apply text-ui; }
 @utility type-swipe-action { @apply text-(length:--vis-small-label-text); }
 @utility type-team { @apply text-meta sm:text-ui; }

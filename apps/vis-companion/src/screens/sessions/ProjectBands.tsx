@@ -181,7 +181,7 @@ function SetHeader({
         event.preventDefault();
         action.open(event.currentTarget, { x: event.clientX, y: event.clientY });
       }}
-      className="sticky top-[var(--project-header-height,3.5rem)] z-5 flex min-h-9 flex-wrap items-center gap-x-(--layout-gap) gap-y-0 bg-panel pl-(--layout-button) mouse:static mouse:min-h-7"
+      className="sticky top-[var(--project-header-height,3.5rem)] z-5 flex project-row-height flex-wrap items-center gap-x-(--layout-gap) gap-y-0 bg-panel pl-(--layout-button) mouse:static"
     >
       {/* Sessions is drawn as a Space band without a colour: the loose rows are the set
           that belongs to no group. A 1px strong rule cuts it from the last group. */}
@@ -420,7 +420,7 @@ function SpaceBand({
   // its own heading; otherwise the next Space or set supplies that boundary.
   return (
     <div
-      className="group/header sticky top-[calc(var(--project-header-height,3.5rem)+var(--spaces-header-height,0px))] z-1 flex items-stretch bg-panel mouse:static"
+      className="group/header sticky top-[calc(var(--project-header-height,3.5rem)+var(--spaces-header-height,0px))] z-1 flex project-row-height items-stretch bg-panel mouse:static"
       onContextMenu={(event) => {
         if (!hasHardwarePointer() || event.target instanceof HTMLInputElement) return;
         event.preventDefault();

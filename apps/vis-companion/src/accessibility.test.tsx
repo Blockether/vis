@@ -72,8 +72,10 @@ it('gives list and settings rows the 44px height of a finger, and menu rows 32px
   // User report: rows of 44px made each menu too tall on a phone.
   expect(tokens).toContain('--vis-menu-row-height: --spacing(8);');
   expect(layout).toContain('--layout-menu-row: var(--vis-menu-row-height);');
-  expect(layout).toContain('--layout-project-row: var(--vis-project-row-height, var(--layout-row));');
-  expect(layout).toContain('--layout-project-row: var(--vis-settings-row-height, var(--layout-row));');
+  expect(layout).toContain('--layout-navigation-row: var(--vis-navigation-row-height, var(--layout-row));');
+  expect(layout).toContain('--layout-project-row: var(--vis-project-row-height, var(--layout-navigation-row));');
+  expect(layout).toContain('--layout-project-row: var(--vis-settings-row-height, var(--layout-navigation-row));');
+  expect(layout).toContain('--layout-session-row: var(--vis-session-row-height, var(--layout-navigation-row));');
 });
 
 it('gives the search row, the project options and the machine switch the reach of a finger', () => {
@@ -81,8 +83,8 @@ it('gives the search row, the project options and the machine switch the reach o
   expect(trigger('src/components/ui/search-input.tsx', 'function SearchTrigger')).toContain('cn(searchRow,');
   expect(trigger('src/layout.css', '@utility picker-height')).toContain('height: var(--layout-compact-height)');
   expect(read('src/layout.css')).toContain('--layout-compact-min: var(--vis-touch-target);');
-  expect(trigger('src/components/SessionNavigator.tsx', 'label="Project list options"')).toContain('min-h-(--vis-touch-target)');
-  expect(trigger('src/components/SessionNavigator.tsx', 'MACHINE_TAB_CLASS =')).toContain('min-h-(--vis-touch-target)');
+  expect(trigger('src/components/SessionNavigator.tsx', 'label="Project list options"')).toContain('project-row-height');
+  expect(trigger('src/components/SessionNavigator.tsx', 'MACHINE_TAB_CLASS =')).toContain('session-row-height');
 });
 
 // User decision: on a phone the composer and the bands above it reach both edges, without a frame.

@@ -553,7 +553,7 @@ function ProjectsList({ view }: { view: SessionsView }) {
   return (
     <div
       ref={listRef}
-      className={`@container project-list min-h-0 flex-1 touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain [overflow-anchor:auto] [scrollbar-color:color-mix(in_srgb,var(--vis-color-dialog-hint)_12%,transparent)_transparent] ${showStrip ? 'pb-(--layout-md)' : 'pb-(--layout-safe-bottom-plus-md)'} ${isDesk ? '[scrollbar-width:none] [&::-webkit-scrollbar]:hidden' : '[scrollbar-gutter:stable_both-edges]'}`}
+      className={`@container project-list min-h-0 flex-1 touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain [overflow-anchor:auto] [scrollbar-color:color-mix(in_srgb,var(--vis-color-dialog-hint)_12%,transparent)_transparent] ${showStrip ? 'pb-(--layout-md)' : 'pb-(--layout-safe-bottom-plus-md)'} ${isDesk ? '[scrollbar-width:none] [&::-webkit-scrollbar]:hidden' : ''}`}
     >
       {/* The caption over every project, with the plus that adds one. Above it, the
           one verb a person opens this list for: start a session, no menu in the way. */}
@@ -650,7 +650,7 @@ function MachineBar({ view }: { view: SessionsView }) {
   );
   if (!showStrip) return null;
   return (
-    <div role="group" aria-label="Machine bar" className="relative z-10 flex min-h-(--vis-pane-header-height) shrink-0 flex-wrap items-center gap-x-(--layout-gap) gap-y-(--layout-gap) border-t border-edge-strong bg-panel-2 py-(--layout-control) edge-start edge-end">
+    <div role="group" aria-label="Machine bar" className="relative z-10 flex min-h-(--layout-header) shrink-0 flex-wrap items-center gap-(--layout-gap) border-t border-edge-strong bg-panel-2 edge-start edge-end">
       {machineSwitch}
       <div className="flex shrink-0 items-center gap-(--layout-gap)">
         {/* Only when no button can speak for it: a create started from this row's

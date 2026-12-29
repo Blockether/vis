@@ -16,7 +16,7 @@
   --vis-color-code-bg: color-mix(in oklab, var(--vis-color-surface), var(--vis-color-fg) 1%);
   --vis-color-result-bg: var(--vis-color-code-bg);
   --vis-color-cancelled-bg: var(--vis-color-code-bg);
-  --vis-color-input-field-bg: var(--vis-color-surface);
+  --vis-color-input-field-bg: color-mix(in srgb, var(--vis-color-surface), var(--vis-color-fg) 8%);
   --vis-color-turn-separator-bg: color-mix(in oklab, var(--vis-color-bg), var(--vis-color-fg) 5%);
   --vis-color-hover: color-mix(in oklab, var(--vis-color-bg), var(--vis-color-fg) 6%);
   --vis-color-code-ok-bg: color-mix(in oklab, var(--vis-color-bg), var(--vis-color-ok) 12%);
@@ -354,6 +354,7 @@
 
 [data-theme='solarized-dark'] {
   color-scheme: dark;
+  --vis-color-input-field-bg: var(--vis-color-bg);
   --vis-color-bg: #002b36;
   --vis-color-surface: #073642;
   --vis-color-fg: #cfd6d6;
@@ -473,7 +474,7 @@
   --vis-color-link-fg: #654380;
 
   --vis-color-code-bg: var(--vis-color-surface);
-  --vis-color-input-field-bg: var(--vis-color-surface);
+  --vis-color-input-field-bg: var(--vis-color-bg);
   --vis-color-code-syntax-keyword: var(--vis-color-link-fg);
   --vis-color-code-syntax-number: var(--vis-color-primary);
   --vis-color-code-syntax-special: color-mix(in oklab, var(--vis-color-primary), var(--vis-color-err) 45%);
@@ -482,6 +483,7 @@
 
 [data-theme='tokyonight-moon'] {
   color-scheme: dark;
+  --vis-color-input-field-bg: var(--vis-color-bg);
   --vis-color-bg: #222436;
   --vis-color-surface: #191b29;
   --vis-color-fg: #c8d3f5;

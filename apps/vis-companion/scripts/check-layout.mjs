@@ -1,5 +1,7 @@
 // Check real controls, including portalled menus, at both density breakpoints.
 import { checkSessionSizes } from './check-session-sizes.mjs';
+import { checkMachineFields } from './check-machine-fields.mjs';
+import { checkSidebars } from './check-sidebars.mjs';
 import assert from 'node:assert/strict';
 import { checkPhones } from './check-phones.mjs';
 import { resolve } from 'node:path';
@@ -158,7 +160,7 @@ async function checkControls(page, width, touch, modern) {
   assert.deepEqual(initial, {
     search: [compact, 12, radius], trigger: [compact, 12, radius],
     theme: [compact, 8, radius], mode: [compact, 0, radius],
-    select: [control, 8, radius], field: [32, 12, radius], button: [control, inset, radius],
+    select: [control, 8, radius], field: [compact, 12, radius], button: [control, inset, radius],
     track: [20, 2, radius], thumb: [16, 0, radius], icon: [mark, 0, 0],
   });
   const inline = page.getByRole('button', { name: 'Edit', exact: true });
@@ -188,8 +190,8 @@ async function checkControls(page, width, touch, modern) {
     await override(page, '--vis-control-height: 18px; --vis-field-height: 16px; --vis-compact-height: 20px;', async () => {
       const adjusted = await read();
       const floor = width < 640 ? 32 : 44;
-      for (const name of ['search', 'trigger', 'theme', 'mode']) assert.equal(adjusted[name][0], floor);
-      for (const name of ['select', 'field', 'button']) assert.deepEqual(adjusted[name], initial[name]);
+      for (const name of ['search', 'trigger', 'theme', 'mode', 'field']) assert.equal(adjusted[name][0], floor);
+      for (const name of ['select', 'button']) assert.deepEqual(adjusted[name], initial[name]);
     });
   }
   const preview = page.locator('[data-transcript-preview]');
@@ -199,7 +201,7 @@ async function checkControls(page, width, touch, modern) {
     const edited = await read();
     assert.deepEqual(edited.search, [48, 16, 6]);
     assert.deepEqual(edited.mode, [48, 0, 6]);
-    assert.deepEqual(edited.field, [32, 16, 6]);
+    assert.deepEqual(edited.field, [48, 16, 6]);
     assert.deepEqual(edited.icon, initial.icon);
     assert.equal(await corner(preview), '15px');
     await override(page, '--vis-search-margin: 11px; --vis-search-height: 50px; --vis-search-inset: 17px; --vis-search-radius: 3px;', async () => {
@@ -241,7 +243,7 @@ async function checkControls(page, width, touch, modern) {
     --vis-button-height: 36px; --vis-button-inset: 14px; --vis-button-radius: 2px;
     --vis-switch-height: 24px; --vis-switch-radius: 9px;
   `, async () => {
-    assert.deepEqual(await read(), { ...initial, field: [40, 19, 4], button: [36, 14, 2],
+    assert.deepEqual(await read(), { ...initial, field: [!mouse && width >= 640 ? 44 : 40, 19, 4], button: [36, 14, 2],
       track: [24, 2, 9], thumb: [20, 0, 9] });
   });
   assert.deepEqual(await read(), initial);
@@ -388,7 +390,7 @@ async function checkSession(page, width, touch) {
   });
   const mouse = width >= 640 && !touch;
   const defaults = {
-    session: touch ? 44 : 26, project: touch ? 44 : 28, settings: touch ? 44 : 32,
+    session: touch ? 44 : 32, project: touch ? 44 : 32, settings: touch ? 44 : 32,
     header: expectedScale(width, mouse).header, section: width < 640 ? 12 : 16, choice: mouse ? 28 : 44,
   };
   assert.deepEqual(await rows(), defaults);
@@ -425,6 +427,8 @@ try {
   for (const engine of [chromium, webkit]) {
     const browser = await engine.launch();
     try {
+      await checkMachineFields(browser, server.resolvedUrls.local[0]);
+      await checkSidebars(browser, server.resolvedUrls.local[0]);
       await checkSessionSizes(browser, server.resolvedUrls.local[0]);
       await checkPhones(browser, server.resolvedUrls.local[0]);
       for (const [width, touch] of [[320, true], [390, true], [768, true], [520, false], [1280, false]]) {

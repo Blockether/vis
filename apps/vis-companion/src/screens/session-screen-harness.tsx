@@ -18,7 +18,7 @@ import type { RunningTurn } from './session/live-turn';
 import { stepRevisions, storyStep, type StoryStep } from '../dev/story-steps';
 import { SessionTranscript } from '../lib/session-transcript';
 import { attachAction } from '../lib/transcript-store';
-import type { AttachTranscript, Session, Step, StepBlock, TurnProgressPayload, TurnSteps } from '../lib/wire.generated';
+import type { AttachTranscript, ReviewSnapshot, Session, Step, StepBlock, TurnProgressPayload, TurnSteps } from '../lib/wire.generated';
 import type { SessionAttached, SseEvent, HeldTurn } from '../lib/types';
 
 /** The parts of the gateway client and hub this screen touches. */
@@ -140,6 +140,7 @@ export function renderSessionScreen({
     cachedSentAttachments: () => [],
     // Everything it may ask the gateway for while the test looks at it.
     session: () => Promise.resolve(session),
+    sessionReview: async (): Promise<ReviewSnapshot> => ({ revision: 'r', files: [], checkpoints: [] }),
     transcript: () => Promise.resolve([]),
     transcriptWindow: () => Promise.resolve([]),
     transcriptIfMoved: () => Promise.resolve(null),

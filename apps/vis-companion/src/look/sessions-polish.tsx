@@ -171,6 +171,7 @@ export function SessionsPolishScene({ state: asked, ready }: { state: string; re
             : row)
         : state === 'chip' || state === 'real' || state === 'line' || state.startsWith('rows') ? ROWS.map((row, i) => (i === 0 || i === 3 ? { ...row, is_unread: true } : row)) : ROWS;
       const view = renderSessionsScreen({
+        onSearch: () => view.openSearch(),
         machines: [
           { label: 'mac', sessions: rows, spaces: GROUPS, projects: [projectTally({ root: ROOT, project_id: 'p-vis', name: 'vis', session_count: rows.length, live_count: 0, awaiting_count: 0, last_activity_ms: Date.now() })] },
           ...(state === 'chip' || state === 'mark' || state === 'real' || state === 'line' || state.startsWith('rows') ? [{ label: 'tower', sessions: TOWER }] : []),

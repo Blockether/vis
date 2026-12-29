@@ -57,7 +57,7 @@ function FilePathBar({
   const [folder, name] = splitPath(homeifyPath(path));
   if (!onClose && !folder && !children) return null;
   return (
-    <div className="edge-start edge-end flex min-h-8 shrink-0 items-center icon-row border-b border-edge face-app type-caption mouse:min-h-7">
+    <div className="edge-start edge-end flex session-row-height shrink-0 items-center icon-row border-b border-edge face-app type-caption">
       <div className="flex min-w-0 flex-1 items-center icon-row">
         {children}
         <p className="flex min-w-0 items-baseline" title={homeifyPath(path)}>
@@ -339,7 +339,7 @@ export function FilePanel({
       className="flex h-full min-h-0 min-w-0 flex-col bg-panel"
     >
       {/* A low bar: the file gets the room. */}
-      <div className="flex min-h-9 shrink-0 items-center icon-row shadow-file-bar edge-end mouse:min-h-6">
+      <div className="flex session-row-height shrink-0 items-center icon-row shadow-file-bar edge-end">
         {tabArrow(true)}
         <div className="relative min-w-0 flex-1 self-stretch">
           <div
@@ -425,7 +425,7 @@ export function FilePanel({
       )}
       {/* The comments wait at the foot, so the tabs keep the bar. */}
       {onPrompt && comments.length > 0 && (
-        <div className="flex min-h-9 shrink-0 items-center gap-(--layout-md) border-t border-edge-strong edge-start edge-end pb-(--layout-safe-bottom) mouse:min-h-8">
+        <div className="flex session-row-height shrink-0 items-center gap-(--layout-md) border-t border-edge-strong edge-start edge-end pb-(--layout-safe-bottom)">
           <p className="min-w-0 flex-1 truncate face-app type-caption text-dialog-hint">
             {comments.length === 1
               ? "1 comment"

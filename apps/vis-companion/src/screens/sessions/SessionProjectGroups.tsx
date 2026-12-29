@@ -103,7 +103,7 @@ export function PinnedSessions({ rows, context }: { rows: PinnedRow[]; context: 
   };
   return (
     <section aria-label="Pinned">
-      <div className="group/header relative flex project-row-height items-center bg-panel px-(--layout-gutter) mouse:min-h-8 mouse:hover:bg-hover">
+      <div className="group/header relative flex project-row-height items-center bg-panel px-(--layout-gutter) mouse:hover:bg-hover">
         <Button
           variant="plain"
           nativeClick
@@ -489,7 +489,7 @@ export const MachineSpaces = memo(function MachineSpaces({ projects, ...props }:
   return (
     <section aria-label="Spaces" className="@container">
       <div
-        className="group/header flex project-row-height items-stretch bg-panel mouse:min-h-8"
+        className="group/header flex project-row-height items-stretch bg-panel"
         onContextMenu={(event) => {
           if (!hasHardwarePointer()) return;
           event.preventDefault();

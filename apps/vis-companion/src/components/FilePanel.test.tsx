@@ -332,7 +332,7 @@ describe("FilePanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "Close NOTES.md" }));
     expect(onCloseFile).toHaveBeenCalledWith(NOTES);
     const bar = screen.getByLabelText("Close files").parentElement!;
-    expect(bar).toHaveClass("min-h-9", "mouse:min-h-6");
+    expect(bar).toHaveClass("session-row-height");
     // User report: the bar needs its lines, and the fill of the open tab covers them.
     // An inset shadow paints under the children; a border would leave a gap around the fill.
     expect(bar).toHaveClass("shadow-file-bar");

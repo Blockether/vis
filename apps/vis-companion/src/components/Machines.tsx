@@ -1047,6 +1047,7 @@ function ConnectionForm({ onAdd, initialAddress = '', tokenNote, onInvite, revie
         )}
         <Input
           actionOutside
+          inputClassName="border border-field-edge focus:border-accent-edge"
           action={(
             <Button
               variant="ghost"
@@ -1080,8 +1081,9 @@ function ConnectionForm({ onAdd, initialAddress = '', tokenNote, onInvite, revie
         />
         {asksToken && (
           <Input
-            className="mt-(--layout-sm)"
+            className="mt-(--layout-input-gap)"
             actionOutside
+            inputClassName="border border-field-edge focus:border-accent-edge"
             type="password"
             autoComplete="off"
             aria-label="Bearer token"

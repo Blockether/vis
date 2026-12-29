@@ -19,7 +19,8 @@ export async function checkSessionSizes(browser, base) {
         await page.setViewportSize({ width, height });
         const style = pane && await page.addStyleTag({ content: '[data-session-surface] { max-width: ' + pane + 'px; }' });
         const mouse = !touch && width >= 640;
-        const scale = expectedScale(Math.min(pane ?? width, touch && height < 480 ? 639 : width), mouse);
+        const scale = expectedScale(width, mouse);
+        const conversation = expectedScale(Math.min(pane ?? width, touch && height < 480 ? 639 : width), mouse);
         const metrics = await page.evaluate((mouse) => {
           const surface = document.querySelector('[data-session-surface]');
           const header = surface.querySelector('[data-session-header]');
@@ -41,10 +42,11 @@ export async function checkSessionSizes(browser, base) {
             const box = node.getBoundingClientRect();
             return box.left >= bounds.left - 1 && box.right <= bounds.right + 1 && box.bottom <= innerHeight + 1;
           });
-          return { header: bar.height, action: icon(header, '.lucide-panel-right'), row: icon(header, '.lucide-chevron-down'),
+          return { header: bar.height, title: getComputedStyle(header.querySelector('h1')).fontSize,
+            action: icon(header, '.lucide-panel-right'), row: icon(header, '.lucide-chevron-down'),
             send: icon(card, '.lucide-arrow-up'), contained, missed };
         }, mouse);
-        assert.deepEqual(metrics, { header: mouse ? 32 : scale.header, action: scale.action, row: scale.row, send: scale.action,
+        assert.deepEqual(metrics, { header: scale.header, title: '14px', action: scale.action, row: scale.row, send: conversation.action,
           contained: true, missed: [] }, JSON.stringify({ width, height, pane, touch, metrics }));
         if (style) await style.evaluate((node) => node.remove());
       }

@@ -1,7 +1,7 @@
 import { cva } from 'class-variance-authority';
 import { fieldClass } from './classes';
 
-const field = [fieldClass, 'h-(--layout-input-height) py-(--layout-field-block)'];
+const field = [fieldClass, 'input-height'];
 
 export const inputVariants = cva('', {
   variants: {

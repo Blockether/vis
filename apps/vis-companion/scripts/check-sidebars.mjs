@@ -1,0 +1,126 @@
+import assert from 'node:assert/strict';
+import { expectedScale } from './check-icons.mjs';
+
+// Compare the actual search faces, including the space reserved by scrollbars.
+async function search(face) {
+  return face.evaluate((node) => {
+    const rect = node.getBoundingClientRect();
+    const parent = node.parentElement.getBoundingClientRect();
+    const style = getComputedStyle(node);
+    const text = getComputedStyle(node.querySelector('input') ?? node);
+    const glass = node.querySelector('.lucide-search').getBoundingClientRect();
+    return {
+      height: rect.height, edges: [rect.left - parent.left, parent.right - rect.right],
+      glass: [glass.left - rect.left, glass.width], gap: style.columnGap, radius: style.borderRadius,
+      type: [text.fontSize, text.lineHeight, text.fontWeight],
+    };
+  });
+}
+
+export async function checkSidebars(browser, base) {
+  for (const touch of [true, false]) {
+    const page = await browser.newPage({ viewport: { width: 390, height: 900 }, isMobile: touch, hasTouch: touch, reducedMotion: 'reduce' });
+    const scene = async (name, state) => {
+      await page.goto(base + 'look.html?scene=' + name + '&state=' + state + '&theme=modern-light');
+      await page.waitForSelector('body[data-look-ready=' + state + ']');
+      await page.evaluate(() => { document.documentElement.dataset.style = 'modern'; });
+      await page.evaluate(() => document.fonts.ready);
+    };
+    const widths = touch ? [320, 359, 360, 390, 639, 640, 767, 768, 1024] : [320, 520, 640, 1280, 1440];
+    const resize = async (width) => {
+      await page.setViewportSize({ width, height: 900 });
+      // Changing the docking mode remounts the panel after the media query fires.
+      await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    };
+    const settings = new Map();
+    const rowHeight = touch ? 44 : 32;
+    try {
+      await scene('Settings', 'navigation');
+      for (const width of widths) {
+        await resize(width);
+        settings.set(width, await search(page.locator('.settings-view nav .search-band')));
+        const application = page.getByRole('button', { name: 'Application', exact: true });
+        assert.equal(await application.evaluate((el) => el.offsetHeight), rowHeight);
+        const close = page.locator('.settings-view > [data-slot=dialog-header] [data-slot=close-button] svg');
+        assert.equal(await close.evaluate((el) => el.getBoundingClientRect().width), expectedScale(width, !touch && width >= 640).action);
+      }
+      await resize(390);
+      await scene('SessionsPolish', 'now');
+      for (const width of widths) {
+        await resize(width);
+        const trigger = page.locator('.project-list .search-band');
+        if (width < 1024) assert.deepEqual(await search(trigger), settings.get(width), 'Search sessions at ' + width);
+        else await trigger.waitFor({ state: 'hidden' });
+        const rows = await page.locator('.project-list :is(.project-row-height, .session-row-height):visible')
+          .evaluateAll((nodes) => [...new Set(nodes.map((el) => el.offsetHeight))]);
+        assert.deepEqual(rows, [rowHeight], 'Project and session rows at ' + width);
+        const machine = page.locator('[aria-label="Machines"] button').first();
+        assert.deepEqual(await machine.evaluate((el) => [el.offsetHeight, getComputedStyle(el).fontSize]),
+          [rowHeight, '12px'], 'Machine at ' + width);
+      }
+      await resize(390);
+      await page.getByRole('button', { name: 'Search sessions' }).click();
+      const field = page.locator('[data-slot=sidebar-search] .search-band');
+      await field.waitFor();
+      const recent = page.locator('[data-slot=sidebar-search] .type-navigation-section').first();
+      assert.equal(await recent.evaluate((el) => getComputedStyle(el).fontSize), '14px');
+      for (const width of widths) {
+        await resize(width);
+        assert.deepEqual(await search(field), settings.get(width), 'Open search at ' + width);
+      }
+
+      await resize(390);
+      await scene('SessionFooter', 'sidebar');
+      await page.getByRole('button', { name: 'Right sidebar', exact: true }).click();
+      const panel = page.getByRole('complementary', { name: 'Session sidebar' });
+      const tab = (name) => panel.getByRole('tab', { name, exact: true });
+      await tab('Live').waitFor();
+      await tab('Files').click();
+      await panel.getByTitle('src/').waitFor();
+      for (const width of widths) {
+        await resize(width);
+        const { header, row, action, mark } = expectedScale(width, !touch && width >= 640);
+        assert.deepEqual(await search(panel.locator('.search-band')), settings.get(width), 'Find files at ' + width);
+        const metrics = await panel.evaluate((node, touch) => {
+          const box = (selector) => node.querySelector(selector).getBoundingClientRect();
+          const bar = box('header');
+          const actions = [...node.querySelectorAll('header button, .search-actions button:enabled')];
+          const missed = actions.filter((button) => {
+            const rect = button.getBoundingClientRect();
+            const top = button.closest('header') ? bar.top : rect.top + rect.height / 2 - 22;
+            return touch && ![1, 43].every((y) => button.contains(document.elementFromPoint(rect.left + rect.width / 2, top + y)));
+          }).map((button) => button.ariaLabel ?? button.textContent);
+          return {
+            bar: bar.height, tabs: [...new Set([...node.querySelectorAll('header [role=tab]')].map((tab) => tab.offsetHeight))],
+            rows: [...node.querySelectorAll('nav button')].map((el) => el.offsetHeight),
+            labels: [...node.querySelectorAll('header [role=tab]')].every((el) => el.innerText.trim() && el.clientWidth >= el.scrollWidth),
+            icons: ['[data-slot=close-button] svg', '.search-actions svg', '[title="src/"] svg', '[title="src/"] .lucide-folder'].map((selector) => box(selector).width),
+            missed,
+          };
+        }, touch);
+        assert.deepEqual(metrics, { bar: header, tabs: [header], rows: [rowHeight, rowHeight], labels: true, icons: [action, action, mark, row], missed: [] },
+          'Session sidebar at ' + width);
+        if ([320, 390, 768, 1280].includes(width)) {
+          for (const [name, selector] of [
+            ['Review', '.pane-header'],
+            ['Tasks', '[role=region][aria-label=Tasks] > div:first-child'],
+            ['Live', 'aside[aria-label="Live views"] > div:first-child'],
+          ]) {
+            await tab(name).click();
+            const height = await panel.locator(selector).first().evaluate((el) => el.offsetHeight);
+            assert.equal(height, rowHeight, name + ' at ' + width);
+          }
+          await tab('Files').click();
+        }
+      }
+      const style = await page.addStyleTag({ content: ':root { --vis-navigation-row-height: 48px; --vis-header-height: 52px; --vis-sidebar-icon-row: 17px; }' });
+      assert.deepEqual(await panel.evaluate((node) => [
+        node.querySelector('header').offsetHeight, node.querySelector('nav button').offsetHeight,
+        node.querySelector('nav button .lucide-folder').getBoundingClientRect().width,
+      ]), [52, 48, 17]);
+      await style.evaluate((node) => node.remove());
+    } finally {
+      await page.close();
+    }
+  }
+}

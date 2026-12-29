@@ -448,7 +448,7 @@ function useSettingsDialog({
           'rail-list-row w-full min-w-0 text-left transition-colors',
           navigationState,
           id === 'application'
-            ? 'min-h-10 type-navigation-section emphasis-regular mouse:min-h-8'
+            ? 'project-row-height type-navigation-section emphasis-regular'
             : 'session-row-height type-navigation-detail emphasis-label',
         )}
       >
@@ -624,7 +624,7 @@ function SettingsNavigation({ model, showPage }: { model: SettingsDialogModel; s
       {!needle && (
         <>
           <div role="group" aria-label="Machines" className="pb-(--layout-xs)">
-            <div className="flex min-h-10 items-center justify-between px-(--layout-gutter) mouse:min-h-8">
+            <div className="flex project-row-height items-center justify-between px-(--layout-gutter)">
               <h3 className="type-navigation-section emphasis-heading">Machines</h3>
               <Button size="icon" variant={isAdding ? 'cancel' : 'ghost'} aria-label={addLabel} title={addLabel} aria-expanded={isAdding}
                 onClick={() => {

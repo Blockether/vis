@@ -118,6 +118,7 @@
 
     /* === Rows and controls === */
     --vis-row-height: --spacing(11);
+    --vis-navigation-row-height: initial;
     --vis-project-row-height: initial;
     --vis-project-item-height: initial;
     --vis-session-row-height: initial;
@@ -273,7 +274,7 @@
     --vis-icon-text: 1em;
 
     /* Keep a component on its enclosing scale until it has an explicit size. */
-    --vis-settings-close-icon: 1rem;
+    --vis-settings-close-icon: initial;
     --vis-transcript-icon-action: initial;
     --vis-transcript-icon-row: initial;
     --vis-transcript-icon-mark: initial;
@@ -571,7 +572,7 @@
 
     @variant mouse {
       --vis-control-height: --spacing(7);
-      --vis-compact-height: --spacing(6);
+      --vis-compact-height: --spacing(7);
       --vis-inline-button-height: --spacing(5);
       --vis-item-small-height: --spacing(8);
       --vis-disclosure-height: --spacing(6);
@@ -585,7 +586,7 @@
       --vis-icon-mark: --spacing(3);
       --vis-icon-chip: --spacing(2.75);
       --vis-touch-target: --spacing(8);
-      --vis-header-height: --spacing(8);
+      --vis-header-height: --spacing(10);
     }
   }
 
@@ -600,7 +601,6 @@
       --vis-icon-row: var(--phone-icon-row);
       --vis-icon-mark: var(--phone-icon-mark);
       --vis-icon-chip: var(--phone-icon-chip);
-      --vis-settings-close-icon: --spacing(4);
       --vis-settings-picker-width: --spacing(44);
       --vis-picker-inset: var(--vis-space-sm);
       --vis-settings-gap: --spacing(1.5);
@@ -616,7 +616,6 @@
       --vis-icon-row: var(--narrow-icon-row);
       --vis-icon-mark: var(--narrow-icon-mark);
       --vis-icon-chip: var(--narrow-icon-chip);
-      --vis-settings-close-icon: --spacing(3.5);
       --vis-settings-picker-width: --spacing(40);
       --vis-settings-gap: --spacing(1);
     }
@@ -631,16 +630,15 @@
     --vis-font-code: 'JetBrains Mono Variable', monospace;
   }
 
-  /* A tablet can show the session list and another panel beside a conversation.
-     Scope its scale to the surface. Keep compact desktop controls on a mouse. */
+  /* The top bars share the viewport scale. Only the conversation below
+     them adapts to a narrow split or a short landscape window. */
   @media (width >= 40rem) and (pointer: coarse) {
     [data-session-surface] {
       container: session / size;
     }
 
     @container session (width < 40rem) or (height < 30rem) {
-      [data-session-surface] > * {
-        --vis-header-height: var(--phone-header-height);
+      [data-session-surface] > :not([data-session-header]) {
         --panel-icon-action: var(--phone-icon-action);
         --panel-icon-row: var(--phone-icon-row);
         --panel-icon-mark: var(--phone-icon-mark);
@@ -648,8 +646,7 @@
       }
     }
     @container session (width < 22.5rem) {
-      [data-session-surface] > * {
-        --vis-header-height: var(--narrow-header-height);
+      [data-session-surface] > :not([data-session-header]) {
         --panel-icon-action: var(--narrow-icon-action);
         --panel-icon-row: var(--narrow-icon-row);
         --panel-icon-mark: var(--narrow-icon-mark);
@@ -674,7 +671,7 @@
     --vis-icon-mark: var(--vis-status-icon-mark, var(--vis-transcript-icon-mark, var(--panel-icon-mark, inherit)));
   }
 
-  [data-session-header], [data-slot="dialog-header"], [data-slot="dialog-pane-header"] {
+  [data-session-header], [data-slot="dialog-header"], [data-slot="dialog-pane-header"], .sidebar-header, [data-window-band] {
     --vis-icon-action: var(--vis-header-icon-action, var(--panel-icon-action, inherit));
     --vis-icon-row: var(--vis-header-icon-row, var(--panel-icon-row, inherit));
     --vis-icon-mark: var(--vis-header-icon-mark, var(--panel-icon-mark, inherit));
@@ -686,7 +683,7 @@
     --vis-icon-mark: var(--vis-settings-icon-mark, inherit);
   }
 
-  .project-list {
+  .project-list, [data-slot="sidebar-search"], .session-sidebar {
     --vis-icon-action: var(--vis-sidebar-icon-action, inherit);
     --vis-icon-row: var(--vis-sidebar-icon-row, inherit);
     --vis-icon-mark: var(--vis-sidebar-icon-mark, inherit);

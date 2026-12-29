@@ -58,9 +58,13 @@ Keep component defaults at `initial` when they inherit a shared value. Resolve f
 - `--vis-space-*` sets the shared scale. Use `--vis-edge`, `--vis-row-gap` and `--vis-section-gap`
   for pane insets and gaps. Override one component with names such as `--vis-search-margin`,
   `--vis-transcript-inset` or `--vis-composer-inset`. The queue and draft share the composer inset.
-- `--vis-control-height` sizes buttons and selects. `--vis-compact-height` sizes search and the
-  theme and mode pickers. Use `--vis-choice-height` for checkboxes, segments and ranges.
-  A field, menu row, session row and model row each have their own height.
+- `--vis-control-height` sizes buttons and selects. `--vis-compact-height` sizes search,
+  single-line inputs and the theme and mode pickers. Override inputs with `--vis-field-height`
+  or search with `--vis-search-height`. Use `--vis-choice-height` for checkboxes, segments and ranges.
+  Settings, projects, sessions and files share `--vis-navigation-row-height`.
+  The default is 44px on touch and 32px with a fine pointer. Use
+  `--vis-settings-row-height`, `--vis-project-row-height` or `--vis-session-row-height`
+  to override one group. File rows follow sessions.
 - `--vis-control-radius` and `--vis-surface-radius` set the two corner defaults. Use a component
   role such as `--vis-button-radius` or `--vis-menu-radius` for exceptions. The composer starts
   square in every theme. Icon buttons and full screens stay flat.
@@ -83,16 +87,18 @@ Run `npm run test:layout` for the defaults, component overrides and reset in Chr
 Set the default scale and both phone widths in `src/tokens.css`. The breakpoint is the
 viewport width. A narrow desktop window gets the same visible controls as a phone.
 List density follows the pointer. A wide desktop keeps its compact controls even
-when the conversation is narrow. On touch tablets, the conversation uses its own
-width and the same two phone steps. Below 480px of height a wide touch conversation
-also uses the phone step. Set `--vis-session-header-height` to override the header.
+when the conversation is narrow. Settings, the list, the session and its sidebar
+align their headers to the viewport. Set `--vis-session-header-height` to override
+the session bars together. On touch tablets the transcript and composer use the
+conversation width and the same two phone steps. Below 480px of height a wide
+touch conversation also uses the phone step.
 
-| Width | Settings header | Search and picker | Action icon | Row icon | Small mark |
+| Width | Header | Input, search and picker | Action icon | Row icon | Small mark |
 |---|---:|---:|---:|---:|---:|
 | Below 360px | 36 | 32 | 16 | 14 | 12 |
 | 360 to 639px | 40 | 36 | 18 | 15 | 13 |
 | 640px and up, touch | 44 | 44 | 20 | 16 | 14 |
-| 640px and up, mouse | 40 | 24 | 16 | 14 | 12 |
+| 640px and up, mouse | 40 | 28 | 16 | 14 | 12 |
 
 These are CSS pixels at the default root size. Keep 44px of vertical reach for touch.
 Reserve space between rows for the invisible part. Align Theme and Mode
@@ -105,7 +111,8 @@ on the same column. A diagnostics row has no hit target.
   fixed size in the size test with its group. `npm run lint` runs the token checks.
 - Run `npm run test:layout` for Chromium and WebKit. It checks the Settings dialog,
   touch reach, menu bounds and both sides of each breakpoint. Include new phone
-  controls in `scripts/check-phones.mjs`. Cover the session header, composer and
+  controls in `scripts/check-phones.mjs`. Compare the session list and panel tabs
+  with Settings in `scripts/check-sidebars.mjs`. Cover the session header, composer and
   transcript in `scripts/check-session-sizes.mjs`. Resize the same session through
   portrait, landscape, split panes and desktop sizes.
 

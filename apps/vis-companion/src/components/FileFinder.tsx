@@ -292,7 +292,7 @@ export function FileFinder({ client, sid, onOpen, hasFiles }: Props) {
         />
       )}
       {show && <nav ref={tree}
-        aria-label="Project files" className={`sidebar-scroll min-h-0 pb-(--layout-sm) type-detail ${hasFiles ? 'max-h-[45%]' : 'flex-1'}`}>
+        aria-label="Project files" className={`sidebar-scroll min-h-0 pb-(--layout-sm) type-navigation-copy ${hasFiles ? 'max-h-[45%]' : 'flex-1'}`}>
         {contents()}
       </nav>}
     </>

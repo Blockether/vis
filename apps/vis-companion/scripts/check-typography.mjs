@@ -57,7 +57,7 @@ async function check(page, width, modern) {
     address: [...(width < 1280 ? ['16px', '24px'] : small), '400', family],
     meta: [...(width < 640 ? small : base), '700', family],
     settings: [...title, '400', family],
-    search: [...small, '400', family], trigger: [...small, '400', family],
+    search: [...title, '400', family], trigger: [...title, '400', family],
     theme: strong, mode: regular, active: strong,
   });
 
@@ -66,7 +66,7 @@ async function check(page, width, modern) {
     return [style.fontSize, style.lineHeight];
   }));
   const detail = width < 640 ? small : base;
-  assert.deepEqual(await embedded(), [detail, detail]);
+  assert.deepEqual(await embedded(), [title, detail]);
 
   const baseEdit = await page.addStyleTag({ content: `
     :root { --vis-text-body: 15px; --vis-leading-body: 23px; --vis-font-app: serif;

@@ -909,7 +909,7 @@ export function NavigatorSkeleton() {
               {rows.map((width, row) => (
                 <div
                   key={row}
-                  className={`flex min-h-12 w-full items-center py-(--layout-compact) [&+&]:border-t [&+&]:border-edge mouse:min-h-8 mouse:py-(--layout-xs) ${LIST_EDGE}`}
+                  className={`flex session-row-height w-full items-center py-(--layout-compact) [&+&]:border-t [&+&]:border-edge mouse:py-(--layout-xs) ${LIST_EDGE}`}
                 >
                   <span className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-(--layout-md) gap-y-(--layout-xs) mouse:@3xl:grid-cols-[minmax(0,1fr)_5.5rem_4.5rem_4.5rem_7.25rem_6rem] mouse:@3xl:gap-y-0">
                     <span className="col-start-1 row-start-1 mouse:@3xl:col-start-auto mouse:@3xl:row-start-auto">

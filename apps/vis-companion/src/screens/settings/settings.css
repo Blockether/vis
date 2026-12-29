@@ -1,5 +1,5 @@
 /* Shared controls keep their normal style outside the settings dialogs. */
-.settings-view :is([data-slot="input"], [data-slot="select-trigger"], [data-slot="alert"], [data-slot="item-choice"], button, textarea):not(.picker-height, [data-transcript-preview] *),
+.settings-view :is([data-slot="select-trigger"], [data-slot="alert"], [data-slot="item-choice"], button, textarea):not(.picker-height, [data-transcript-preview] *),
 .settings-view .divide-y > :not(.settings-expanded, [data-transcript-preview] *) {
   border-width: 0;
 }
@@ -39,8 +39,8 @@
 }
 
 .settings-view > [data-slot="dialog-header"] [data-slot="close-button"] svg {
-  width: var(--vis-settings-close-icon);
-  height: var(--vis-settings-close-icon);
+  width: var(--vis-settings-close-icon, var(--vis-icon-action));
+  height: var(--vis-settings-close-icon, var(--vis-icon-action));
 }
 
 [data-transcript-preview] :is([data-assistant-footer], [data-message-actions], [data-slot="copy-button"]) {

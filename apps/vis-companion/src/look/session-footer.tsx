@@ -1,6 +1,9 @@
 import './session-footer.css';
 import { useEffect } from 'react';
 import { storyStep } from '../dev/story-steps';
+import { STORY_LIVE_VIEW } from '../dev/story-data';
+import type { BackgroundTask } from '../lib/gateway';
+import task from '../../../../contract/fixtures/task.json';
 import { renderSessionScreen, sessionFixture, subscriptionHub } from '../screens/session-screen-harness';
 import type { TurnQueuedPayload } from '../lib/wire.generated';
 import type { QueuedTurn } from '../lib/types';
@@ -8,7 +11,8 @@ import type { SceneView } from './registry';
 import { live as liveTeam } from './team-data';
 
 function mountFooter(state: string) {
-  const team = state !== 'running' && state !== 'queued';
+  const sidebar = state === 'sidebar';
+  const team = !sidebar && state !== 'running' && state !== 'queued';
   const agents = team ? liveTeam : [];
   const started = agents[0]?.created_at ?? Date.now() - 72_000;
   const session = sessionFixture({
@@ -17,9 +21,10 @@ function mountFooter(state: string) {
     running_position: 1, running_request: 'Separate the vote tables and check the migration.',
   });
   const events = subscriptionHub();
+  const tasks: BackgroundTask[] = [{ ...task, session_id: session.id, kind: 'tool', state: 'running', started_at: started }];
   let seq = 0;
   const messages = ['Check the mobile layout too.', 'Test the migration rollback.', 'Summarize the changes.'];
-  let turns: QueuedTurn[] = state === 'running' || state === 'team' ? [] :
+  let turns: QueuedTurn[] = sidebar || state === 'running' || state === 'team' ? [] :
     messages.map((request, i) => ({ turnId: `next-${i}`, request, preview: request, attachments: [] }));
   const mark = (id: string, deliver: TurnQueuedPayload['deliver']) => {
     turns = turns.map(row => row.turnId === id ? { ...row, deliver } : row);
@@ -30,13 +35,19 @@ function mountFooter(state: string) {
   return renderSessionScreen({
     session, attachSteps: [storyStep({ id: 'turn-2:1', status: 'running' })],
     subscriptions: {
-      subscribeSession: events.subscribeSession,
+      tasks: () => sidebar ? tasks : undefined,
+      ...(!sidebar && { subscribeSession: events.subscribeSession }),
       subscribeConnection: (notify: (connected: boolean) => void) => {
         notify(true);
         return () => {};
       },
     },
     client: {
+      liveViews: async () => sidebar ? [{ ...STORY_LIVE_VIEW, placement: 'panel' }] : [],
+      suggestFiles: async () => [
+        { name: 'src/', size: '', status: 'clean', age: '1d' },
+        { name: 'routes.ts', size: '1KB', status: 'modified', age: '2m' },
+      ],
       cachedAgents: () => agents,
       cachedQueuedTurns: () => turns,
       queuedTurns: async () => ({ turns, paused: null }),

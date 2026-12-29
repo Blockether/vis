@@ -423,7 +423,7 @@ function sessionNavigation(
   );
   const railTop = isRailUp && (
     <div className="shrink-0 bg-panel-2 inert:invisible" inert={searching} aria-hidden={searching || undefined}>
-      <div data-window-band data-window-top data-tauri-drag-region className="flex h-[var(--rail-band)] items-center gap-(--layout-gap) edge-start edge-end window-top:pl-(--layout-sheet)">
+      <div data-window-band data-window-top data-tauri-drag-region className="flex h-[var(--rail-band)] items-center gap-(--layout-gap) border-b border-edge edge-start edge-end window-top:pl-(--layout-sheet)">
         <AppName onSettings={openSettings} onMachines={() => setSettingsDestination({ machines: true })} />
         <Button
           size="icon"
@@ -826,7 +826,7 @@ function AppName({ onSettings, onMachines }: {
         aria-haspopup="dialog"
         aria-expanded={menu !== null}
         onClick={openMenu}
-        className="flex min-w-0 items-center gap-(--layout-compact) type-page emphasis-heading text-white outline-none focus-visible:ring-(length:--vis-focus-thin-width) focus-visible:ring-accent-edge"
+        className="flex min-w-0 items-center gap-(--layout-compact) type-navigation-heading emphasis-heading text-white outline-none focus-visible:ring-(length:--vis-focus-thin-width) focus-visible:ring-accent-edge"
       >
         <span className="truncate">{name}</span>
         <ChevronIcon open className="size-(--vis-icon-row) shrink-0 text-dialog-hint" />

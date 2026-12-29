@@ -105,14 +105,14 @@ export async function checkPhones(browser, base) {
     await desktop.getByRole('button', { name: 'Application', exact: true }).click();
     await desktop.locator('th[scope=row]').first().waitFor();
     await desktop.evaluate(() => document.fonts.ready);
-    await checkApplicationRows(desktop, 24);
+    await checkApplicationRows(desktop, 28);
     const override = await desktop.addStyleTag({ content: ':root { --vis-picker-height: 38px; }' });
     await checkApplicationRows(desktop, 38);
     const table = await desktop.addStyleTag({ content: ':root { --vis-diagnostics-row-height: 28px; }' });
     await checkApplicationRows(desktop, 38, 28);
     await table.evaluate((el) => el.remove());
     await override.evaluate((el) => el.remove());
-    await checkApplicationRows(desktop, 24);
+    await checkApplicationRows(desktop, 28);
     await desktop.setViewportSize({ width: 320, height: 800 });
     await checkApplicationRows(desktop, 32);
   } finally {

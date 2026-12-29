@@ -37,12 +37,12 @@ const PROJECT_DISCLOSURE_CLASS =
 
 // The strip clips the tab, so put the focus outline inside its frame.
 const MACHINE_TAB_CLASS =
-  "relative inline-flex min-h-(--vis-touch-target) mouse:min-h-8 shrink-0 items-center gap-(--layout-compact) rounded-none px-(--layout-sm) first:pl-0 face-app type-navigation-caption transition-colors after:absolute after:inset-x-0 after:-inset-y-1.5 after:content-[''] focus-visible:outline-(length:--vis-focus-width) focus-visible:-outline-offset-1 motion-reduce:transition-none mouse:h-7 mouse:after:content-none";
+  "relative inline-flex session-row-height shrink-0 items-center gap-(--layout-compact) rounded-none px-(--layout-sm) first:pl-0 face-app type-navigation-copy transition-colors after:absolute after:inset-x-0 after:-inset-y-1.5 after:content-[''] focus-visible:outline-(length:--vis-focus-width) focus-visible:-outline-offset-1 motion-reduce:transition-none mouse:after:content-none";
 
 const HEADER_TYPE = 'type-navigation-title';
 
 /**
- * Project headings stay taller than their groups and session rows.
+ * Project headings share the navigation row height.
  * A lower rule separates each sticky heading from the content below.
  */
 const HEADER_BAND = 'project-row-height items-stretch z-10';
@@ -404,7 +404,7 @@ export function Pager({
       </span>
       {step(page - 1, true)}
       <label
-        className={`group grid min-h-11 min-w-11 items-center face-app type-compact-control figures-table mouse:min-h-6 mouse:min-w-6 ${disabled ? 'cursor-not-allowed text-muted' : 'cursor-text text-white'}`}
+        className={`group grid project-row-height min-w-(--layout-project-row) items-center face-app type-compact-control figures-table ${disabled ? 'cursor-not-allowed text-muted' : 'cursor-text text-white'}`}
       >
         <span aria-hidden="true" className="invisible col-start-1 row-start-1">
           {pageCount}/{pageCount}
@@ -805,7 +805,7 @@ export function NewSessionRow({
       aria-busy={isBusy || undefined}
       title={where ? `New session in ${where}` : 'New session'}
       onClick={onPress}
-      className="flex min-h-11 w-full items-center gap-(--layout-gap) bg-panel px-(--layout-gutter) text-left type-navigation-copy emphasis-label text-white active:bg-hover disabled:opacity-(--vis-disabled-action-opacity) mouse:min-h-8 mouse:hover:bg-hover"
+      className="flex session-row-height w-full items-center gap-(--layout-gap) bg-panel px-(--layout-gutter) text-left type-navigation-copy emphasis-label text-white active:bg-hover disabled:opacity-(--vis-disabled-action-opacity) mouse:hover:bg-hover"
     >
       <span className={LIST_MARK}>
         {isBusy ? <LoadingIcon className="size-(--vis-icon-row)" /> : <NewSessionIcon className="size-(--vis-icon-row)" />}
@@ -840,14 +840,14 @@ export function ProjectsHeader({
     <div
       role="group"
       aria-label="Projects"
-      className="flex project-row-height shrink-0 items-center gap-(--layout-xs) bg-panel pl-(--layout-gutter) mouse:min-h-8"
+      className="flex project-row-height shrink-0 items-center gap-(--layout-xs) bg-panel pl-(--layout-gutter)"
     >
       <span className="flex min-w-0 flex-1 items-center">
         <DropdownMenu
           label="Project list options"
           variant="band"
           align="start"
-          className="min-h-(--vis-touch-target) mouse:min-h-0 gap-(--layout-xs) face-app type-navigation-section emphasis-label text-dialog-hint"
+          className="project-row-height gap-(--layout-xs) face-app type-navigation-section emphasis-label text-dialog-hint"
           icon={<span className="flex items-center gap-(--layout-xs)">Projects<DropdownChevronIcon className="size-(--vis-icon-mark)!" /></span>}
           items={[
             { id: 'collapse', label: 'Collapse all projects', icon: <CollapseAllIcon className="size-(--vis-icon-row)" /> },
