@@ -123,6 +123,9 @@ describe('live inputs and cards', () => {
       });
     }
     expect(screen.getByText(why)).toBeInTheDocument();
+    // The text belongs to its input, and not to the top of the panel.
+    expect(screen.getByLabelText('Token')).toHaveAccessibleDescription(why);
+    expect(screen.getByLabelText('Name')).not.toHaveAccessibleDescription(why);
   });
 
   // User report 2026-11-14: a row of buttons that are tabs did not show the open tab.

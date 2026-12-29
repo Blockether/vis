@@ -464,7 +464,7 @@ function FieldShell({
       )}
       {children}
       {error && (
-        <p id={controlId ? `${controlId}-error` : undefined} className="face-app type-composer-detail text-err">
+        <p id={controlId ? `${controlId}-error` : undefined} className="face-app type-composer-detail text-err [overflow-wrap:anywhere]">
           {error}
         </p>
       )}
