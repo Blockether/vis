@@ -198,8 +198,7 @@ impl Package {
         let Some(version) = &state.selected else {
             return Ok(None);
         };
-        let releases = state.releases.as_ref();
-        if !segment(version) || !releases.is_some_and(|rows| rows.contains_key(version)) {
+        if !segment(version) || !state.releases.contains_key(version) {
             return Err(bad("Invalid selected runtime release"));
         }
         let package = Self::installed(id_dir, id, version, target)?;

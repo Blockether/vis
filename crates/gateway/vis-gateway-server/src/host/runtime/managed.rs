@@ -1,29 +1,8 @@
 //! Publication and removal of user-approved runtime releases.
 use super::{Package, Target, digest, store_cleanup};
-use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, fs, io, path::Path};
-use vis_contract::package::{Role, valid_id};
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct Receipt {
-    pub source: String,
-    pub source_redacted: bool,
-    pub release: Option<String>,
-    pub target: String,
-    pub size: u64,
-    pub archive_sha256: String,
-    pub tree_sha256: String,
-}
-
-#[derive(Default, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-struct State {
-    selected: Option<String>,
-    #[serde(default)]
-    pending: Option<String>,
-    releases: BTreeMap<String, Receipt>,
-}
+use serde::Serialize;
+use std::{fs, io, path::Path};
+use vis_contract::package::{ApprovedRelease, InstallRecord, Role, Sha256, valid_id};
 
 /// The release number is safe as a directory name on all supported platforms.
 pub fn valid_version(name: &str) -> bool {
@@ -36,10 +15,10 @@ pub fn valid_version(name: &str) -> bool {
 }
 
 fn path(store: &Path, id: &str) -> std::path::PathBuf {
-    store.join(format!(".managed-{id}.json"))
+    store.join(InstallRecord::file_name(id))
 }
 
-fn read(store: &Path, id: &str) -> io::Result<Option<State>> {
+fn read(store: &Path, id: &str) -> io::Result<Option<InstallRecord>> {
     if !valid_id(id) {
         return Err(invalid("Invalid runtime ID."));
     }
@@ -56,7 +35,7 @@ fn read(store: &Path, id: &str) -> io::Result<Option<State>> {
     }
 }
 
-fn write(store: &Path, id: &str, state: &State) -> io::Result<()> {
+fn write(store: &Path, id: &str, state: &InstallRecord) -> io::Result<()> {
     crate::discovery::write_atomic(&path(store, id), &vis_codec::json::to_vec(state)?)?;
     #[cfg(unix)]
     fs::File::open(store)?.sync_all()?;
@@ -76,8 +55,9 @@ fn check_id_version(id: &str, version: &str) -> io::Result<()> {
 }
 
 /// Compute the canonical review digest with the host's native hasher.
-pub fn tree_sha256(package: &Package) -> io::Result<String> {
-    package.clone().with_sha256(digest::sha256).digest()
+pub fn tree_sha256(package: &Package) -> io::Result<Sha256> {
+    let digest = package.clone().with_sha256(digest::sha256).digest()?;
+    digest.parse().map_err(io::Error::other)
 }
 
 /// Whether at least one runtime wire in the release can run on this host.
@@ -112,12 +92,21 @@ pub(super) fn overrides(store: &Path, id: &str) -> bool {
 }
 
 /// The selected managed release and its update source, if any.
-pub fn current(home: &Path, id: &str) -> io::Result<Option<(String, Receipt)>> {
+pub fn current(home: &Path, id: &str) -> io::Result<Option<(String, ApprovedRelease)>> {
     Ok(read(&home.join("runtimes"), id)?.and_then(|mut state| {
         let version = state.selected?;
         let receipt = state.releases.remove(&version)?;
         Some((version, receipt))
     }))
+}
+
+vis_contract::vocabulary! {
+    /// Where a release of the store comes from.
+    Origin {
+        Managed => "managed",
+        Bundle => "bundle",
+        Local => "local",
+    }
 }
 
 /// One installed runtime release, whether or not selected for use.
@@ -126,10 +115,10 @@ pub struct ListRow {
     pub id: String,
     pub version: String,
     pub display_name: String,
-    pub target: &'static str,
+    pub target: Target,
     pub protocol: Option<u8>,
-    pub origin: &'static str,
-    pub approval: Option<Receipt>,
+    pub origin: Origin,
+    pub approval: Option<ApprovedRelease>,
     pub selected: bool,
 }
 
@@ -182,17 +171,17 @@ fn list_id(
         let bundled = store_cleanup::bundle_owns(home, bundle, id, version)?;
         let approval = state.releases.get(version);
         let origin = if approval.is_some() {
-            "managed"
+            Origin::Managed
         } else if bundled {
-            "bundle"
+            Origin::Bundle
         } else {
-            "local"
+            Origin::Local
         };
         rows.push(ListRow {
             id: id.to_owned(),
             version: version.to_owned(),
             display_name: d.display_name.clone(),
-            target: target.wire(),
+            target,
             protocol: d
                 .protocol_for(Role::Session)
                 .or_else(|| d.protocol_for(Role::Extension)),
@@ -209,7 +198,7 @@ pub fn publish(
     home: &Path,
     bundle: Option<&Path>,
     package: &Package,
-    approval: Receipt,
+    approval: ApprovedRelease,
     previous: Option<&str>,
 ) -> io::Result<bool> {
     check_package(package)?;
@@ -268,11 +257,11 @@ pub fn publish(
 
 fn publish_tree(
     store: &Path,
-    mut state: State,
+    mut state: InstallRecord,
     package: &Package,
     destination: &Path,
-    approval: &Receipt,
-) -> io::Result<State> {
+    approval: &ApprovedRelease,
+) -> io::Result<InstallRecord> {
     let d = package.descriptor();
     let pending = state.pending.replace(d.version.clone());
     let old = state.releases.insert(d.version.clone(), approval.clone());
@@ -307,7 +296,7 @@ fn real_directory(path: &Path) -> io::Result<()> {
     }
 }
 
-fn same_tree(home: &Path, id: &str, version: &str, approval: &Receipt) -> io::Result<bool> {
+fn same_tree(home: &Path, id: &str, version: &str, approval: &ApprovedRelease) -> io::Result<bool> {
     let target = Target::host().ok_or_else(|| invalid("Unsupported runtime platform."))?;
     let destination = home.join("runtimes").join(id).join(version);
     match fs::symlink_metadata(destination) {
@@ -315,9 +304,7 @@ fn same_tree(home: &Path, id: &str, version: &str, approval: &Receipt) -> io::Re
         Err(error) => Err(error),
         Ok(meta)
             if meta.is_dir()
-                && Package::resolve_at(home, id, version, target)?
-                    .with_sha256(digest::sha256)
-                    .digest()?
+                && tree_sha256(&Package::resolve_at(home, id, version, target)?)?
                     == approval.tree_sha256 =>
         {
             Ok(true)

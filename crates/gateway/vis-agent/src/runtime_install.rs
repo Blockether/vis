@@ -16,9 +16,9 @@ use std::{
     io::{self, IsTerminal, Write},
     path::Path,
 };
-use vis_contract::package::{Descriptor, Target, valid_id};
+use vis_contract::package::{ApprovedRelease, Descriptor, Sha256, Target, valid_id};
 use vis_gateway_server::{
-    runtime_store::{self, Receipt},
+    runtime_store,
     vis_cli::{self, Command, LocalCommand, Runtime},
 };
 use vis_tools::worker::host::Package;
@@ -192,7 +192,7 @@ fn prepare(
     stage: &Stage,
     target: Target,
     update: Option<(&str, &str)>,
-) -> io::Result<(Package, Receipt, bool)> {
+) -> io::Result<(Package, ApprovedRelease, bool)> {
     let Source {
         location,
         label,
@@ -241,13 +241,13 @@ fn prepare(
         manifest.check_descriptor(d)?;
     }
     check_update(&d.id, &d.version, update)?;
-    let receipt = Receipt {
+    let receipt = ApprovedRelease {
         source: label,
         source_redacted: redacted,
         release,
-        target: target.wire().to_owned(),
+        target,
         size: download.size,
-        archive_sha256: download.hash,
+        archive_sha256: download.hash.parse().map_err(invalid)?,
         tree_sha256: runtime_store::tree_sha256(&package)?,
     };
     Ok((package, receipt, insecure))
@@ -295,7 +295,7 @@ fn target() -> io::Result<Target> {
     Target::host().ok_or_else(|| invalid("Unsupported runtime platform."))
 }
 
-fn approve(package: &Package, receipt: &Receipt, insecure: bool) -> io::Result<()> {
+fn approve(package: &Package, receipt: &ApprovedRelease, insecure: bool) -> io::Result<()> {
     let d = package.descriptor();
     let note = if insecure {
         " (insecure HTTP)"
@@ -311,7 +311,7 @@ fn approve(package: &Package, receipt: &Receipt, insecure: bool) -> io::Result<(
         receipt.release.as_deref().unwrap_or("not tagged"),
         d.id,
         d.version,
-        receipt.target,
+        receipt.target.wire(),
         receipt.archive_sha256,
         receipt.tree_sha256,
     )?;
@@ -332,12 +332,12 @@ fn list(ctx: &Ctx, args: &[String]) -> io::Result<()> {
         ui::print_raw(&format!("{}\n", serde_json::to_string(&rows)?));
     } else {
         for row in rows {
-            let (archive, tree) = row.approval.as_ref().map_or(("-", "-"), |approval| {
-                (
-                    approval.archive_sha256.as_str(),
-                    approval.tree_sha256.as_str(),
-                )
-            });
+            let digest = |digest: fn(&ApprovedRelease) -> Sha256| {
+                let approval = row.approval.as_ref();
+                approval.map_or_else(|| "-".to_owned(), |row| digest(row).to_string())
+            };
+            let archive = digest(|row| row.archive_sha256);
+            let tree = digest(|row| row.tree_sha256);
             let protocol = row
                 .protocol
                 .map_or_else(|| "-".to_owned(), |v| v.to_string());
@@ -345,8 +345,8 @@ fn list(ctx: &Ctx, args: &[String]) -> io::Result<()> {
                 "{}\t{}\t{}\tprotocol {protocol}\t{}{}\t{archive}\t{tree}\n",
                 row.id,
                 row.version,
-                row.target,
-                row.origin,
+                row.target.wire(),
+                row.origin.wire(),
                 if row.selected { " (selected)" } else { "" }
             ));
         }

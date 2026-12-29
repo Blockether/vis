@@ -24,7 +24,7 @@ use vis_codec::etag::{Sha256Hex, sha256_hex};
 const MAX_ENTRIES: usize = 65_536;
 
 pub(super) fn managed_release(store: &Path, id: &str) -> io::Result<Option<InstallRecord>> {
-    let path = store.join(format!(".managed-{id}.json"));
+    let path = store.join(InstallRecord::file_name(id));
     let file = match input(&path) {
         Ok(file) => file,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -41,10 +41,8 @@ fn managed_digest(package: &Package, store: &Path) -> io::Result<Option<String>>
     let Some(state) = managed_release(store, &d.id)? else {
         return Ok(None);
     };
-    let mut releases = state
-        .releases
-        .ok_or_else(|| bad("Invalid runtime install record."))?;
-    Ok(releases.remove(&d.version).map(|row| row.tree_sha256))
+    let approved = state.releases.get(&d.version);
+    Ok(approved.map(|row| row.tree_sha256.to_string()))
 }
 
 fn check_managed_digest(package: &Package, store: &Path, digest: &str) -> io::Result<()> {

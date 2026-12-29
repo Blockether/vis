@@ -62,7 +62,7 @@ fn local_prepare(
     home: &Path,
     manifest: &Path,
     update: Option<(&str, &str)>,
-) -> io::Result<(Stage, Package, Receipt)> {
+) -> io::Result<(Stage, Package, ApprovedRelease)> {
     let stage = Stage::new(home)?;
     let (package, receipt, _) = prepare(
         manifest.to_str().unwrap(),
@@ -245,7 +245,7 @@ fn bare_archive_and_local_file_url() {
         ..Options::default()
     };
     let (_, receipt, _) = prepare(url.as_str(), &options, &home, target().unwrap(), None).unwrap();
-    assert_eq!(receipt.archive_sha256, hash);
+    assert_eq!(receipt.archive_sha256.to_string(), hash);
 }
 
 #[test]

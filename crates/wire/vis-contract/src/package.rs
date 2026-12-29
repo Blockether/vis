@@ -15,18 +15,37 @@ mod validate;
 pub use target::Target;
 pub use validate::{environment_name, non_blank, valid_id};
 
-/// What a reader needs of the install record of a runtime, `.managed-ID.json`. The gateway
-/// writes it with more fields.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+/// The install record of a runtime: the releases that a person approved, by their version.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct InstallRecord {
+    /// The version that sessions use.
     pub selected: Option<String>,
-    pub releases: Option<BTreeMap<String, ApprovedRelease>>,
+    /// The version whose files are not in their place yet.
+    #[serde(default)]
+    pub pending: Option<String>,
+    pub releases: BTreeMap<String, ApprovedRelease>,
+}
+
+impl InstallRecord {
+    /// The name of the file in the runtime store.
+    #[must_use]
+    pub fn file_name(id: &str) -> String {
+        format!(".managed-{id}.json")
+    }
 }
 
 /// A release that a person approved, by the digest of its files.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct ApprovedRelease {
-    pub tree_sha256: String,
+    pub source: String,
+    pub source_redacted: bool,
+    pub release: Option<String>,
+    pub target: Target,
+    pub size: u64,
+    pub archive_sha256: Sha256,
+    pub tree_sha256: Sha256,
 }
 
 /// A SHA-256 digest. Its text has 64 lowercase hexadecimal digits.

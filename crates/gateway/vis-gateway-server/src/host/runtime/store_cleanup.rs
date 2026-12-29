@@ -310,7 +310,8 @@ mod tests {
 
     #[test]
     fn a_release_installs_beside_a_gateway_and_a_pending_one_is_not_selected() {
-        use super::super::managed::{self, Receipt};
+        use super::super::managed;
+        use vis_contract::package::{ApprovedRelease, Sha256};
         let home = Home::new();
         let bundle = home.select("chosen", "");
         let bundled = write_package(&bundle, "1.0.0", 1);
@@ -318,13 +319,13 @@ mod tests {
         let staged_home = Home::new();
         let package = write_package(&staged_home.0, "2.0.0", 1);
         let tree_sha256 = managed::tree_sha256(&package).unwrap();
-        let approval = Receipt {
+        let approval = ApprovedRelease {
             source: "https://example.test/manifest".to_owned(),
             source_redacted: false,
             release: None,
-            target: Target::host().unwrap().wire().to_owned(),
+            target: Target::host().unwrap(),
             size: 1,
-            archive_sha256: "0".repeat(64),
+            archive_sha256: Sha256([0; 32]),
             tree_sha256,
         };
         let gateway = hold(&home.0).unwrap();

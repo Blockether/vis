@@ -510,7 +510,7 @@ struct NativeLocal<F>(F);
 /// Local runtime package operations used by the selected `vis-agent` engine.
 pub mod runtime_store {
     pub use crate::host::runtime::managed::{
-        ListRow, Receipt, check_package, current, list, publish, remove, supports_protocol_range,
+        ListRow, check_package, current, list, publish, remove, supports_protocol_range,
         tree_sha256, valid_version,
     };
 }
