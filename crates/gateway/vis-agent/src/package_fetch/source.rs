@@ -7,6 +7,7 @@ use std::{
     path::PathBuf,
 };
 use url::Url;
+use vis_contract::foreign;
 
 pub(crate) const MANIFEST_BYTES: u64 = 256 * 1024;
 
@@ -218,20 +219,23 @@ impl Forge {
     }
 
     fn release(self, bytes: &[u8], asset_name: &str) -> io::Result<(String, Url)> {
+        let body = std::str::from_utf8(bytes).map_err(io::Error::other)?;
         let (tag, assets) = match self {
             Self::GitHub => {
-                let release: Release<Vec<Asset>> = serde_json::from_slice(bytes)?;
-                (release.tag_name, release.assets)
+                let GitHubRelease { tag_name, assets } = foreign::read(body)?;
+                (tag_name, assets)
             }
             Self::GitLab => {
-                let release: Release<Links> = serde_json::from_slice(bytes)?;
-                (release.tag_name, release.assets.links)
+                let GitLabRelease { tag_name, assets } = foreign::read(body)?;
+                (tag_name, assets.links)
             }
         };
-        if !tag_valid(&tag) {
-            return Err(invalid("The forge release does not have a valid tag."));
-        }
-        let mut assets = assets.into_iter().filter(|asset| asset.name == asset_name);
+        let tag = tag
+            .filter(|tag| tag_valid(tag))
+            .ok_or_else(|| invalid("The forge release does not have a valid tag."))?;
+        let mut assets = assets
+            .into_iter()
+            .filter(|asset| asset.name.as_deref() == Some(asset_name));
         let asset = assets
             .next()
             .filter(|_| assets.next().is_none())
@@ -251,27 +255,43 @@ impl Forge {
     }
 }
 
-/// The part of a release of GitHub or GitLab that names its files.
+/// The part of a release that names its files. The forge owns the document.
 #[derive(Default, Deserialize)]
 #[serde(default)]
-struct Release<T> {
-    tag_name: String,
-    assets: T,
+struct GitHubRelease {
+    #[serde(deserialize_with = "foreign::string")]
+    tag_name: Option<String>,
+    #[serde(deserialize_with = "foreign::rows")]
+    assets: Vec<Asset>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct GitLabRelease {
+    #[serde(deserialize_with = "foreign::string")]
+    tag_name: Option<String>,
+    #[serde(deserialize_with = "foreign::object")]
+    assets: Links,
 }
 
 /// GitLab keeps the files of a release in a list of links.
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct Links {
+    #[serde(deserialize_with = "foreign::rows")]
     links: Vec<Asset>,
 }
 
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct Asset {
-    name: String,
+    #[serde(deserialize_with = "foreign::string")]
+    name: Option<String>,
+    #[serde(deserialize_with = "foreign::string")]
     browser_download_url: Option<String>,
+    #[serde(deserialize_with = "foreign::string")]
     direct_asset_url: Option<String>,
+    #[serde(deserialize_with = "foreign::string")]
     url: Option<String>,
 }
 
@@ -330,6 +350,17 @@ mod tests {
                 .unwrap();
             assert_eq!(tag, "v1");
             assert_eq!(url.as_str(), "https://example.test/manifest");
+        }
+        // A forge owns its answer, so a file of another shape does not hide the others.
+        let odd = r#"{"tag_name":"v1","assets":[null,{"name":null},{"name":"a","browser_download_url":"https://example.test/a","url":7}]}"#;
+        let (_, url) = Forge::GitHub.release(odd.as_bytes(), "a").unwrap();
+        assert_eq!(url.as_str(), "https://example.test/a");
+        for body in [r#"{"tag_name":null,"assets":[]}"#, "[]"] {
+            let error = Forge::GitLab.release(body.as_bytes(), "a").unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                "The forge release does not have a valid tag."
+            );
         }
         assert!(Forge::GitHub.release(br#"{"tag_name":"v1","assets":[{"name":"vis-runtime-release.json"},{"name":"vis-runtime-release.json"}]}"#, "vis-runtime-release.json").is_err());
     }

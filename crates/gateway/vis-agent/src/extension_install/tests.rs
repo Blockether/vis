@@ -336,6 +336,25 @@ fn a_catalog_id_installs_only_the_release_extension_center_approved() {
     )
     .unwrap();
     assert!(!declares_native(&declaration));
+    for (json, is_index, is_native) in [
+        (
+            r#"{"packages":null,"protocol":1,"implementations":null}"#,
+            true,
+            false,
+        ),
+        (
+            r#"{"packages":[],"implementations":{"native":null}}"#,
+            false,
+            true,
+        ),
+        (r#"{"implementations":["native"]}"#, false, false),
+        ("[1,2,{}]", false, false),
+        ("{", false, false),
+    ] {
+        let kind = Kind::read(json.as_bytes());
+        assert_eq!(kind.packages && kind.protocol, is_index, "{json}");
+        assert_eq!(kind.implementations.native, is_native, "{json}");
+    }
     let approved = |version: &str| ApprovedRelease {
         name: "greet".into(),
         version: version.into(),

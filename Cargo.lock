@@ -3803,6 +3803,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "url",
+ "vis-contract",
  "vis-gateway-server",
  "vis-guest",
  "vis-llm",

@@ -11,9 +11,10 @@ use crate::{
 use serde::{Deserialize, Deserializer, de::IgnoredAny};
 use std::{
     fs,
-    io::{self, BufReader, IsTerminal, Read},
+    io::{self, IsTerminal, Read},
     path::Path,
 };
+use vis_contract::foreign;
 use vis_gateway_server::{
     native_extension::{self, ApprovedRelease, ArchiveReview, ProtocolRange, Review},
     vis_cli::{self, Command, LocalCommand},
@@ -55,6 +56,7 @@ struct Kind {
     packages: bool,
     #[serde(deserialize_with = "is_there")]
     protocol: bool,
+    #[serde(deserialize_with = "foreign::object")]
     implementations: Implementations,
 }
 
@@ -71,8 +73,9 @@ fn is_there<'de, D: Deserializer<'de>>(from: D) -> Result<bool, D::Error> {
 
 impl Kind {
     /// JSON of another shape is of no kind.
-    fn read(file: impl Read) -> Self {
-        serde_json::from_reader(BufReader::new(file)).unwrap_or_default()
+    fn read(json: &[u8]) -> Self {
+        let json = std::str::from_utf8(json).unwrap_or_default();
+        foreign::read(json).unwrap_or_default()
     }
 }
 
@@ -83,8 +86,10 @@ fn declares_native(path: &Path) -> bool {
     {
         return false;
     }
+    let mut json = Vec::new();
     fs::File::open(path)
-        .is_ok_and(|file| Kind::read(file.take(MANIFEST_BYTES)).implementations.native)
+        .and_then(|file| file.take(MANIFEST_BYTES).read_to_end(&mut json))
+        .is_ok_and(|_| Kind::read(&json).implementations.native)
 }
 
 fn candidate(link: &str, home: Option<&Path>) -> Option<Candidate> {
@@ -423,8 +428,9 @@ fn inspect_bare_archive(
 }
 
 fn read_index(path: &Path, is_release: bool) -> io::Result<Option<Manifest>> {
+    let json = fs::read(path)?;
     if !is_release {
-        let kind = Kind::read(fs::File::open(path)?);
+        let kind = Kind::read(&json);
         if !kind.packages || !kind.protocol {
             if kind.implementations.native {
                 return Err(invalid(
@@ -434,7 +440,7 @@ fn read_index(path: &Path, is_release: bool) -> io::Result<Option<Manifest>> {
             return Ok(None);
         }
     }
-    serde_json::from_reader(BufReader::new(fs::File::open(path)?))
+    serde_json::from_slice(&json)
         .map(Some)
         .map_err(|_| invalid("Invalid native release manifest; signature is not supported."))
 }
