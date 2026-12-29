@@ -32,13 +32,15 @@ export function shouldCollapsePaste(text: string): boolean {
   return text.includes('\n') || (text.length > PASTE_INLINE_MAX_CHARS && !isMessageLink(text));
 }
 
+export type AnnotationSource = 'Design' | 'Browser';
+
 export function designLabel(token: string): string | undefined {
-  return /^\[Pasted #\d+: (Design · [^\]\n]+)\]$/.exec(token)?.[1];
+  return /^\[Pasted #\d+: ((?:Design|Browser) · [^\]\n]+)\]$/.exec(token)?.[1];
 }
 
-export function designAnnotation(id: number, content: string, label: string): ComposerPaste {
+export function designAnnotation(id: number, content: string, label: string, source: AnnotationSource = 'Design'): ComposerPaste {
   const title = label.replace(/[\][\r\n\u2028\u2029]/g, ' ').trim().slice(0, 80);
-  return { id, content, token: `[Pasted #${id}: Design · ${title || 'Preview'}]` };
+  return { id, content, token: `[Pasted #${id}: ${source} · ${title || 'Preview'}]` };
 }
 
 export function createComposerPaste(id: number, content: string): ComposerPaste {

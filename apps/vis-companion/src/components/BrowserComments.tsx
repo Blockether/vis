@@ -8,8 +8,36 @@ import { Textarea } from './ui/textarea';
 export type BrowserComment = Selection & { id: string; url: string; comment: string };
 
 // Send only reviewed notes. Keep query strings, fragments and page HTML out of the draft.
+function clean(text: string) {
+  return text.replace(/[\u200b-\u200f\u2028-\u202e\u2066-\u2069]/g, '');
+}
+
+function BrowserQuote({ add }: { add: (text: string, label: string) => void }) {
+  const [value, setValue] = useState('');
+  const text = clean(value).trim();
+  const limit = 8000;
+  return (
+    <>
+      <Textarea autoGrow aria-label="Selected text" placeholder="Drop or paste selected text here…"
+        value={value} onChange={event => setValue(event.target.value)}
+        onDragOver={event => event.preventDefault()}
+        onDrop={event => {
+          event.preventDefault();
+          event.stopPropagation();
+          const dropped = clean(event.dataTransfer.getData('text/plain')).trim();
+          if (dropped) setValue(dropped);
+        }} />
+      {text.length > limit && <span role="alert">Shorten the quote to {limit} characters.</span>}
+      <Button size="sm" className="self-end" disabled={!text || text.length > limit}
+        onClick={() => add('Browser quote\n' + JSON.stringify(text), text.replace(/\s+/g, ' ').slice(0, 80))}>
+        Add selection to chat
+      </Button>
+    </>
+  );
+}
+
 function describe(notes: BrowserComment[]) {
-  const quote = (text: string) => JSON.stringify(text.replace(/[\u200b-\u200f\u2028-\u202e\u2066-\u2069]/g, ''));
+  const quote = (text: string) => JSON.stringify(clean(text));
   return ['Browser feedback', ...notes.map(({ url, label, path, comment }) => {
     const page = new URL(url);
     return '- ' + quote(page.origin + page.pathname) + ' ' + quote(label) + ' ' + quote(path) + '\n  Comment: ' + quote(comment);
@@ -51,6 +79,10 @@ export function BrowserComments({ notes, edit, onEdit, onChange, onClose }: Prop
         </>
       ) : (
         <>
+          {prepare && <BrowserQuote add={(body, label) => {
+            prepare(body, label, 'Browser');
+            onClose();
+          }} />}
           {!notes.length && <span className="text-dialog-hint">Use Annotate to leave a comment on the page.</span>}
           {notes.map((note, index) => (
             <div key={note.id} className="flex items-center gap-(--layout-icon-gap)">

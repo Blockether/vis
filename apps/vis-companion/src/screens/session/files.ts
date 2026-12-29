@@ -2,7 +2,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { fileComment, type FileComment } from '../../lib/file-comments';
 import { returnFocus } from '../../lib/keyboard';
 import { nextActiveFile, type OpenFile, withOpenFile } from '../../lib/open-files';
-import { designAnnotation } from '../../lib/paste';
+import { designAnnotation, type AnnotationSource } from '../../lib/paste';
 import { useVisitState } from '../../lib/review-memory';
 import type { SessionParts } from './model';
 
@@ -73,9 +73,9 @@ export function useSessionFiles({
   const codeComments = useMemo(() => ({
     comments: fileComments, onAdd: addFileComment, onDrop: dropFileComment, onPrompt: promptFileComments,
   }), [fileComments, addFileComment, dropFileComment, promptFileComments]);
-  const promptDesign = useCallback((text: string, label: string) => {
+  const promptDesign = useCallback((text: string, label: string, source?: AnnotationSource) => {
     closeArtifacts();
-    const annotation = designAnnotation(++pasteCounterRef.current, text, label);
+    const annotation = designAnnotation(++pasteCounterRef.current, text, label, source);
     setPastes(current => new Map(current).set(annotation.id, annotation));
     setPrompt(current => current.trim() === text ? annotation.token :
       [current.trimEnd(), annotation.token].filter(Boolean).join(' '));

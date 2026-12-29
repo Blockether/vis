@@ -1,9 +1,10 @@
+import type { AnnotationSource } from './paste';
 import type { VisualPick } from './visualization-selection';
 import { createContext } from 'react';
 import type { GatewayClient } from './gateway';
 import type { VisualControls, VisualEdit, VisualField } from './visualization-settings';
 
-export const VisualizationPrompt = createContext<((text: string, label: string) => void) | null>(null);
+export const VisualizationPrompt = createContext<((text: string, label: string, source?: AnnotationSource) => void) | null>(null);
 
 // Quote labels as data. The preview cannot add lines or hide text with direction marks.
 function quote(text: string) {
