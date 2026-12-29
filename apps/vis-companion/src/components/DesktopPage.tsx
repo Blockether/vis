@@ -2,17 +2,19 @@ import { useEffectEvent, useImperativeHandle, useLayoutEffect, useRef, useSyncEx
 import { currentPrivateRoute, proxyOptions, watchPrivateLinks, type HostInvoke } from '../lib/private-links';
 
 export type Selection = { label: string; path: string };
-export type PageEvent = { kind: 'load'; url: string; loading: boolean } | ({ kind: 'selection' } & Selection) | { kind: 'cancel' };
+export type PageEvent = { kind: 'load'; url: string; loading: boolean } | ({ kind: 'selection'; url: string } & Selection) | { kind: 'cancel' };
 type Bounds = { x: number; y: number; width: number; height: number };
 type Navigation = { kind: 'back' | 'forward' | 'reload' } | { kind: 'navigate'; url: string }
   | { kind: 'annotate'; active: boolean } | { kind: 'zoom'; factor: number };
-type Action = Navigation | { kind: 'hide' | 'close' } | { kind: 'place'; bounds: Bounds };
+type Action = Navigation | { kind: 'route'; route: ReturnType<typeof proxyOptions> | null } | { kind: 'hide' | 'close' } | { kind: 'place'; bounds: Bounds };
 export type PageHandle = { send: (action: Navigation) => void };
 
 type Props = {
   ref: Ref<PageHandle>;
   invoke: HostInvoke;
   active: boolean;
+  userAgent: string | null;
+  scale: number;
   url: string;
   onPage: (event: PageEvent) => void;
   onError: () => void;
@@ -31,11 +33,13 @@ function measure(node: HTMLElement): Bounds | null {
   return { x: pixels(box.left), y: pixels(box.top), width: pixels(box.width), height: pixels(box.height) };
 }
 
-export function DesktopPage({ ref, invoke, active, url, onPage, onError }: Props) {
+export function DesktopPage({ ref, invoke, active, url, userAgent, scale, onPage, onError }: Props) {
   const slot = useRef<HTMLDivElement>(null);
   const position = useRef<() => void>(() => {});
   const route = useSyncExternalStore(watchPrivateLinks, currentPrivateRoute);
-  const current = useEffectEvent(() => ({ active, url, onPage, onError }));
+  const current = useEffectEvent(() => ({ active, url, route, scale, onPage, onError }));
+  const attached = useRef(false);
+  const connected = useRef(route);
   useImperativeHandle(ref, () => ({
     send(action) {
       enqueue(() => invoke('browser_panel_update', { action }), onError);
@@ -45,18 +49,20 @@ export function DesktopPage({ ref, invoke, active, url, onPage, onError }: Props
   useLayoutEffect(() => {
     const node = slot.current!;
     let disposed = false;
-    let opened = false;
+    attached.current = false;
     let previous: Bounds | null = null;
+    let lastScale = 1;
     const failed = () => { if (!disposed) current().onError(); };
     const update = (action: Action) => enqueue(() => invoke('browser_panel_update', { action }), failed);
     const place = () => {
       // A native child sits above the HTML layer, including menus and dialogs.
-      const covered = document.querySelector('[role="dialog"],[role="alertdialog"],[role="menu"],[data-slot="popover-content"]');
+      const covered = document.querySelector('[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"],[data-slot="popover-content"]');
       const bounds = current().active && !covered ? measure(node) : null;
       if (!bounds) {
         if (previous) update({ kind: 'hide' });
-      } else if (!opened) {
-        opened = true;
+      } else if (!attached.current) {
+        attached.current = true;
+        connected.current = current().route;
         enqueue(async () => {
           if (disposed) return;
           type Host = Window & { __TAURI__?: { core: { Channel: new(handler: (page: PageEvent) => void) => unknown } } };
@@ -65,11 +71,16 @@ export function DesktopPage({ ref, invoke, active, url, onPage, onError }: Props
           const events = new Channel((page) => {
             if (!disposed) current().onPage(page);
           });
-          return invoke('browser_panel_open', { url: current().url, bounds, events, route: route && proxyOptions(route) });
+          const route = current().route;
+          return invoke('browser_panel_open', { url: current().url, bounds, events, userAgent, route: route && proxyOptions(route) });
         }, failed);
       } else if (!previous || bounds.x !== previous.x || bounds.y !== previous.y ||
         bounds.width !== previous.width || bounds.height !== previous.height) {
         update({ kind: 'place', bounds });
+      }
+      if (bounds && lastScale !== current().scale) {
+        lastScale = current().scale;
+        update({ kind: 'zoom', factor: lastScale });
       }
       previous = bounds;
     };
@@ -87,9 +98,17 @@ export function DesktopPage({ ref, invoke, active, url, onPage, onError }: Props
       overlays.disconnect();
       window.removeEventListener('resize', place);
       document.removeEventListener('visibilitychange', place);
-      if (opened) update({ kind: 'close' });
+      if (attached.current) update({ kind: 'close' });
+      attached.current = false;
     };
-  }, [invoke, route]);
-  useLayoutEffect(() => position.current(), [active]);
+  }, [invoke, userAgent]);
+
+  useLayoutEffect(() => {
+    if (!attached.current || route === connected.current) return;
+    connected.current = route;
+    const action: Action = { kind: 'route', route: route && proxyOptions(route) };
+    enqueue(() => invoke('browser_panel_update', { action }), onError);
+  }, [invoke, route, onError]);
+  useLayoutEffect(() => position.current(), [active, scale]);
   return <div ref={slot} className="min-h-0 flex-1" />;
 }

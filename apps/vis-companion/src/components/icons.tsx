@@ -32,6 +32,7 @@ import {
   ScanSearch,
   ScanQrCode,
   Monitor,
+  MonitorSmartphone,
   Minimize2,
   FolderOpen,
   GitPullRequest,
@@ -241,6 +242,10 @@ export function KeepAwakeIcon() {
 
 export function ScanPairingIcon({ className }: { className?: string }) {
   return <Mark icon={ScanQrCode} className={className} />;
+}
+
+export function DeviceIcon({ className }: { className?: string }) {
+  return <Mark icon={MonitorSmartphone} className={className} />;
 }
 
 export function MachineIcon({ className }: { className?: string }) {

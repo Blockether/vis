@@ -142,11 +142,11 @@ impl Relay {
     }
 
     /// Start the relay, use `route`, and give the proxy URL for the web view.
-    fn open(&self, route: Route) -> Result<tauri::Url, String> {
+    fn open(&self, route: Option<Route>) -> Result<tauri::Url, String> {
         let port = self.port().map_err(|error| error.to_string())?;
         let url = tauri::Url::parse(&format!("http://127.0.0.1:{port}"))
             .map_err(|error| error.to_string())?;
-        self.set_route(Some(route));
+        self.set_route(route);
         Ok(url)
     }
 }
@@ -190,17 +190,16 @@ pub struct ProxyBrowserOptions {
     route: ProxyRouteOptions,
 }
 
-/// Set the route of the Browser panel and give the proxy URL for its web view. `None` clears
-/// the route: a web view that still uses the relay then opens all hosts direct. After an
-/// error the earlier route stays. Check `proxy_browser_available` first.
-pub fn panel_proxy(options: Option<ProxyRouteOptions>) -> Result<Option<tauri::Url>, String> {
-    match options {
-        Some(options) => PANEL.open(Route::new(options)?).map(Some),
-        None => {
-            PANEL.set_route(None);
-            Ok(None)
-        }
-    }
+/// Keep the same proxy argument for the lifetime of the browser profile.
+/// With no gateway policy, connections go directly to the host.
+pub fn panel_proxy(options: Option<ProxyRouteOptions>) -> Result<tauri::Url, String> {
+    PANEL.open(options.map(Route::new).transpose()?)
+}
+
+/// Updating a live policy must preserve form input, zoom and history.
+pub fn set_panel_route(options: Option<ProxyRouteOptions>) -> Result<(), String> {
+    PANEL.set_route(options.map(Route::new).transpose()?);
+    Ok(())
 }
 
 /// Retire the private window's old gateway credentials as soon as Vis changes routes.
@@ -224,7 +223,7 @@ pub async fn proxy_browser_open(
     if !matches!(page.scheme(), "http" | "https") {
         return Err("The private link is not valid.".into());
     }
-    let proxy = PRIVATE_LINKS.open(Route::new(options.route)?)?;
+    let proxy = PRIVATE_LINKS.open(Some(Route::new(options.route)?))?;
     let title = page.host_str().unwrap_or("Private link").to_string();
     if let Some(window) = app.get_webview_window(LABEL) {
         window.navigate(page).map_err(|error| error.to_string())?;
@@ -423,7 +422,7 @@ async fn relay(mut client: TcpStream, mut routes: watch::Receiver<SharedRoute>) 
     tokio::select! {
         biased;
         _ = routes.changed(), if route.is_some() => Ok(()),
-        result = copy_bidirectional(&mut client, &mut upstream) => result.map(|_| ()) ,
+        result = copy_bidirectional(&mut client, &mut upstream) => result.map(|_| ()),
     }
 }
 
@@ -619,7 +618,7 @@ mod tests {
         let (origin, origin_heads) = server();
         let window_options = options(window_gateway, "window-token", "both.test", &[443]);
         let window_url = PRIVATE_LINKS
-            .open(Route::new(window_options).unwrap())
+            .open(Some(Route::new(window_options).unwrap()))
             .unwrap();
         let window = window_url.port().unwrap();
         // The panel also sends the origin through its gateway. The window does not.
@@ -627,7 +626,7 @@ mod tests {
             allowed_domains: vec!["both.test".into(), "127.0.0.1".into()],
             ..options(panel_gateway, "panel-token", "", &[443, origin])
         };
-        let url = panel_proxy(Some(panel_options())).unwrap().unwrap();
+        let url = panel_proxy(Some(panel_options())).unwrap();
         let panel = url.port().unwrap();
         assert_eq!(url.host_str(), Some("127.0.0.1"));
         assert_ne!(window, panel);
@@ -656,7 +655,7 @@ mod tests {
         // An error keeps the route. A cleared panel goes direct and leaves the window alone.
         assert!(panel_proxy(Some(options(1, "", "both.test", &[443]))).is_err());
         assert!(PANEL.route.borrow().is_some());
-        assert_eq!(panel_proxy(None), Ok(None));
+        assert_eq!(set_panel_route(None), Ok(()));
         send(panel, &get);
         let head = origin_heads.recv_timeout(WAIT).unwrap();
         assert!(!head.contains("Proxy-Authorization"));
@@ -665,8 +664,9 @@ mod tests {
         assert!(head.contains(&authorization("window-token")));
 
         // The panel keeps its port after a clear.
-        assert_eq!(panel_proxy(Some(panel_options())), Ok(Some(url)));
-        assert_eq!(panel_proxy(None), Ok(None));
+        assert_eq!(panel_proxy(None), Ok(url.clone()));
+        assert_eq!(panel_proxy(Some(panel_options())), Ok(url));
+        assert_eq!(set_panel_route(None), Ok(()));
         proxy_browser_clear();
         assert!(PRIVATE_LINKS.route.borrow().is_none());
         assert!(window_heads.try_recv().is_err());
@@ -679,7 +679,7 @@ mod tests {
         let (origin, _origin_heads) = server();
         let route = |token| Route::new(options(gateway, token, "corp.test", &[443])).unwrap();
         let relay = Relay::new();
-        let port = relay.open(route("first")).unwrap().port().unwrap();
+        let port = relay.open(Some(route("first"))).unwrap().port().unwrap();
         let connect = "CONNECT corp.test:443 HTTP/1.1\r\n\r\n";
         let (mut tunnel, _) = send(port, connect);
         let direct = format!("CONNECT 127.0.0.1:{origin} HTTP/1.1\r\n\r\n");

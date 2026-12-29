@@ -9,7 +9,7 @@ function point(event: PointerEvent<HTMLDivElement>) {
 }
 
 // Embedded pages on the web cannot expose their DOM to Vis. Pick a viewport region instead.
-export function BrowserRegion({ select }: { select: (area: Selection) => void }) {
+export function BrowserRegion({ select, scale }: { scale: number; select: (area: Selection) => void }) {
   const [start, setStart] = useState<ReturnType<typeof point>>();
   const [end, setEnd] = useState<ReturnType<typeof point>>();
   const box = start && end && {
@@ -28,9 +28,10 @@ export function BrowserRegion({ select }: { select: (area: Selection) => void })
       onPointerUp={(event) => {
         if (!box) return;
         const { clientWidth, clientHeight } = event.currentTarget;
+        const px = (value: number) => Math.round(value / scale);
         select({
-          label: box.width || box.height ? `Area ${box.width} × ${box.height}` : 'Point',
-          path: `viewport(x=${box.left}, y=${box.top}, width=${box.width}, height=${box.height}) of ${clientWidth} × ${clientHeight}`,
+          label: box.width || box.height ? `Area ${px(box.width)} × ${px(box.height)}` : 'Point',
+          path: `viewport(x=${px(box.left)}, y=${px(box.top)}, width=${px(box.width)}, height=${px(box.height)}) of ${px(clientWidth)} × ${px(clientHeight)}`,
         });
       }}>
       {box && <div className="pointer-events-none absolute border border-accent-edge bg-accent/20" style={box} />}

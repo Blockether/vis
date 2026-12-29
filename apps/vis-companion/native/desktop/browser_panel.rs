@@ -1,7 +1,9 @@
 //! A single child webview lives under the address bar of the main window.
 //! Only the owner receives page events. The page has no Vis command access.
 
-use crate::proxy_browser::{ProxyRouteOptions, panel_proxy};
+use crate::proxy_browser::{
+    ProxyRouteOptions, panel_proxy, proxy_browser_available, set_panel_route,
+};
 use tauri::{
     Manager, PhysicalPosition, PhysicalSize, Url, Webview, WebviewUrl, Wry,
     ipc::{Channel, Invoke},
@@ -57,14 +59,21 @@ impl Bounds {
 #[derive(serde::Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Page {
-    Load { url: String, loading: bool },
-    Selection { label: String, path: String },
+    Load {
+        url: String,
+        loading: bool,
+    },
+    Selection {
+        label: String,
+        path: String,
+        url: String,
+    },
     Cancel,
 }
 
 // Intercept the picker locally. Treat every value from the page as untrusted text.
 // No page can submit a comment or issue a command.
-fn selection(url: &Url) -> Option<Page> {
+fn selection(url: &Url, page: &Url) -> Option<Page> {
     if url.scheme() != "vis-pick" || url.as_str().len() > 4096 {
         return None;
     }
@@ -81,6 +90,7 @@ fn selection(url: &Url) -> Option<Page> {
                 (!text.is_empty()).then_some(text)
             };
             Some(Page::Selection {
+                url: page.to_string(),
                 label: field("label", 80)?,
                 path: field("path", 320)?,
             })
@@ -97,6 +107,7 @@ pub enum Action {
     Forward,
     Reload,
     Annotate { active: bool },
+    Route { route: Option<ProxyRouteOptions> },
     Zoom { factor: f64 },
     Place { bounds: Bounds },
     Hide,
@@ -107,7 +118,7 @@ fn close(owner: &Webview) -> Result<(), String> {
     if let Some(view) = owner.get_webview(LABEL) {
         view.close().map_err(|error| error.to_string())?;
     }
-    panel_proxy(None)?;
+    set_panel_route(None)?;
     Ok(())
 }
 
@@ -118,18 +129,25 @@ pub async fn browser_panel_open(
     url: String,
     bounds: Bounds,
     route: Option<ProxyRouteOptions>,
+    user_agent: Option<String>,
     events: Channel<Page>,
 ) -> Result<(), String> {
     let page = address(&url)?;
     close(&webview)?;
     let app = webview.app_handle().clone();
     let picks = events.clone();
+    let source = app.clone();
     let mut builder = WebviewBuilder::new(LABEL, WebviewUrl::External(page))
         .on_navigation(move |url| {
-            if let Some(pick) = selection(url) {
+            if url.scheme() != "vis-pick" {
+                return allowed(url);
+            }
+            // Read the current URL from the view, including client-side navigation.
+            let page = source.get_webview(LABEL).and_then(|view| view.url().ok());
+            if let Some(pick) = page.filter(allowed).and_then(|page| selection(url, &page)) {
                 let _ = picks.send(pick);
             }
-            allowed(url)
+            false
         })
         .on_new_window(move |url, _| {
             if allowed(&url) {
@@ -140,12 +158,16 @@ pub async fn browser_panel_open(
             NewWindowResponse::Deny
         })
         .on_page_load(move |_, payload| {
-            if allowed(payload.url()) {
-                let _ = events.send(Page::Load {
-                    url: payload.url().to_string(),
-                    loading: matches!(payload.event(), PageLoadEvent::Started),
-                });
+            let started = matches!(payload.event(), PageLoadEvent::Started);
+            // On macOS Wry emits Started at didCommitNavigation. The real page is already
+            // available then. Waiting for third-party resources can take minutes.
+            if !allowed(payload.url()) || (cfg!(target_os = "macos") && !started) {
+                return;
             }
+            let _ = events.send(Page::Load {
+                url: payload.url().to_string(),
+                loading: !cfg!(target_os = "macos") && started,
+            });
         });
 
     // A named store is persistent and separate from Vis and the private-link window.
@@ -164,17 +186,22 @@ pub async fn browser_panel_open(
             .map_err(|error| error.to_string())?;
         builder = builder.data_directory(root.join("browser"));
     }
-    if route.is_some() && !crate::proxy_browser::proxy_browser_available() {
-        return Err("This build does not support a gateway proxy.".into());
+    if let Some(agent) = user_agent {
+        if agent.len() > 512 || agent.chars().any(char::is_control) {
+            return Err("Invalid user agent.".into());
+        }
+        builder = builder.user_agent(&agent);
     }
-    if let Some(proxy) = panel_proxy(route)? {
-        builder = builder.proxy_url(proxy);
+    if proxy_browser_available() {
+        builder = builder.proxy_url(panel_proxy(route)?);
+    } else if route.is_some() {
+        return Err("This build does not support a gateway proxy.".into());
     }
     if let Err(error) = webview
         .window()
         .add_child(builder, bounds.position(), bounds.size())
     {
-        panel_proxy(None)?;
+        set_panel_route(None)?;
         return Err(error.to_string());
     }
     Ok(())
@@ -191,12 +218,12 @@ pub async fn browser_panel_update(webview: Webview, action: Action) -> Result<()
         Action::Back => view.eval("history.back()"),
         Action::Forward => view.eval("history.forward()"),
         Action::Reload => view.reload(),
-        Action::Annotate { active } => view.eval(if active {
-            include_str!("browser_selection.js")
-        } else {
-            "window.__visCancelPick?.()"
-        }),
-        Action::Zoom { factor } => view.set_zoom(factor.clamp(0.5, 2.0)),
+        Action::Annotate { active: true } => view
+            .set_focus()
+            .and_then(|_| view.eval(include_str!("browser_selection.js"))),
+        Action::Annotate { active: false } => view.eval("window.__visCancelPick?.()"),
+        Action::Route { route } => return set_panel_route(route),
+        Action::Zoom { factor } => view.set_zoom(factor.clamp(0.025, 3.0)),
         Action::Place { bounds } => view
             .set_bounds(tauri::Rect {
                 position: bounds.position().into(),
@@ -217,12 +244,25 @@ mod tests {
     fn selections_are_local_bounded_data() {
         let url = Url::parse("vis-pick://selection/?label=Save%0A&path=button%23save").unwrap();
         assert!(!allowed(&url));
-        let Some(Page::Selection { label, path }) = selection(&url) else {
+        let page = address("https://site.test/details").unwrap();
+        let Some(Page::Selection { label, path, .. }) = selection(&url, &page) else {
             panic!("missing pick")
         };
         assert_eq!((label.as_str(), path.as_str()), ("Save", "button#save"));
-        assert!(selection(&Url::parse("vis-pick://selection/?path=button").unwrap()).is_none());
-        assert!(selection(&Url::parse("https://selection/?label=x&path=y").unwrap()).is_none());
+        assert!(
+            selection(
+                &Url::parse("vis-pick://selection/?path=button").unwrap(),
+                &page
+            )
+            .is_none()
+        );
+        assert!(
+            selection(
+                &Url::parse("https://selection/?label=x&path=y").unwrap(),
+                &page
+            )
+            .is_none()
+        );
     }
 
     #[test]

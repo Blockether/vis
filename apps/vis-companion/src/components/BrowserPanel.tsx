@@ -1,12 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
 import { desktopInvoke, openExternalUrl } from '../lib/desktop';
 import { randomUuid } from '../lib/uuid';
+import { userAgentFor } from '../lib/browser-viewport';
+import { shellHost } from '../lib/host';
 import { isPrivateLink } from '../lib/private-links';
 import { useVisitState } from '../lib/review-memory';
+import { useBrowserHistory } from '../lib/browser-history';
+import { BrowserHistory } from './BrowserHistory';
 import { BrowserComments, type BrowserComment } from './BrowserComments';
+import { PageSurface, type Viewport } from './BrowserViewport';
 import { BrowserRegion } from './BrowserRegion';
 import { DesktopPage, type PageEvent, type PageHandle, type Selection } from './DesktopPage';
-import { ArrowOutIcon, CopyIcon, KeyArrowIcon, MoreIcon, RefreshIcon, SelectIcon, ThinkingIcon, WebLinkIcon } from './icons';
+import { ArrowOutIcon, CopyIcon, DeviceIcon, KeyArrowIcon, MoreIcon, RefreshIcon, SelectIcon, ThinkingIcon, WebLinkIcon } from './icons';
 import { Button } from './ui/button';
 import { iconSize } from './ui/classes';
 import { DropdownMenu } from './ui/dropdown-menu';
@@ -15,10 +20,11 @@ import { Input } from './ui/input';
 function webAddress(text: string): string | null {
   const value = text.trim();
   if (!value || /[\r\n\\]/.test(value)) return null;
-  if (/^[^.:/?#@]+$/.test(value) && /\s/.test(value)) {
+  const local = /^(localhost|127(?:\.\d+){3}|\[::1\]|0\.0\.0\.0)(?:[:/?#]|$)/i.test(value);
+  if (!local && !value.includes(':') && !value.includes('@') && !isPrivateLink('https://' + value)
+    && (/\s/.test(value.split('/')[0]) || !/[./?#]/.test(value))) {
     return 'https://www.google.com/search?' + new URLSearchParams({ q: value });
   }
-  const local = /^(localhost|127(?:\.\d+){3}|\[::1\]|0\.0\.0\.0)(?:[:/?#]|$)/i.test(value);
   const scheme = /^[a-z][\w+.-]*:/i.test(value) && !/^[\w.-]+:\d+(?:[/?#]|$)/.test(value);
   try {
     const url = new URL(scheme ? value : (local ? 'http://' : 'https://') + value);
@@ -35,23 +41,40 @@ function visit(history: History, url: string): History {
   return { pages, index: pages.length - 1 };
 }
 
-export function BrowserPanel({ active, session }: { active: boolean; session: string }) {
+export function BrowserPanel({ active, session, scope }: { active: boolean; session: string; scope: string }) {
   const invoke = desktopInvoke();
+  const recent = useBrowserHistory(scope);
+  const [showHistory, setShowHistory] = useState(false);
   const field = useRef<HTMLInputElement>(null);
   const native = useRef<PageHandle>(null);
   const [last, remember] = useVisitState(session, '');
+  const requested = useRef(Boolean(invoke && last));
   const [history, setHistory] = useState<History>(() => ({ pages: last ? [last] : [], index: last ? 0 : -1 }));
   const [draft, setDraft] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(!!last);
   const [error, setError] = useState('');
   const [picking, setPicking] = useState(false);
   const [comments, setComments] = useState(false);
   const [edit, setEdit] = useState<BrowserComment | null>(null);
   const [notes, setNotes] = useVisitState<BrowserComment[]>(session + ':comments', []);
+  const [device, setDevice] = useVisitState<Viewport>(session + ':viewport', null);
+  const [devices, showDevices] = useVisitState(session + ':devices', false);
+  const agent = userAgentFor(!devices || device === 'width' ? null : device);
   const [zoom, setZoom] = useState(1);
   const [reload, setReload] = useState(0);
   const url = history.pages[history.index] ?? '';
   const privateLink = !invoke && isPrivateLink(url);
+  const allowStorage = !!url && shellHost() === 'web' && url.startsWith('https://') && new URL(url).origin !== window.location.origin;
+
+  useEffect(() => {
+    if (!loading) return;
+    const timeout = setTimeout(() => {
+      requested.current = false;
+      setLoading(false);
+      setError('This page is taking too long. Reload it or open it in your browser.');
+    }, 20000);
+    return () => clearTimeout(timeout);
+  }, [loading, url]);
 
   useEffect(() => {
     if (!active) return;
@@ -67,26 +90,33 @@ export function BrowserPanel({ active, session }: { active: boolean; session: st
 
   function annotate(enabled: boolean) {
     setPicking(enabled);
+    setShowHistory(false);
     setComments(false);
     setEdit(null);
     native.current?.send({ kind: 'annotate', active: enabled });
   }
 
-  function selected({ label, path }: Selection) {
+  function selected({ label, path, url: page = url }: Selection & { url?: string }) {
     if (!active || !picking) return;
     setPicking(false);
-    setEdit({ id: randomUuid(), label, path, url, comment: '' });
+    setEdit({ id: randomUuid(), label, path, url: page, comment: '' });
     setComments(true);
   }
 
   function pageChanged(page: PageEvent) {
     if (page.kind === 'selection') return selected(page);
     if (page.kind === 'cancel') return setPicking(false);
-    if (page.loading) setPicking(false);
+    setPicking(false);
     setLoading(page.loading);
     if (!page.loading) {
+      setError('');
       remember(page.url);
-      setHistory((previous) => visit(previous, page.url));
+      recent.visit(page.url);
+      const replace = requested.current;
+      requested.current = false;
+      setHistory((previous) => replace
+        ? { ...previous, pages: previous.pages.map((item, index) => index === previous.index ? page.url : item) }
+        : visit(previous, page.url));
     }
   }
 
@@ -94,17 +124,22 @@ export function BrowserPanel({ active, session }: { active: boolean; session: st
     if (picking) annotate(false);
     setDraft(null);
     setError('');
-    if (!invoke && isPrivateLink(destination)) {
+    setShowHistory(false);
+    // These sites refuse embedding. A desktop child loads them as a top-level document.
+    const host = new URL(destination).hostname.replace(/^www\./, '');
+    if (!invoke) recent.visit(destination);
+    if (!invoke && (isPrivateLink(destination) || host === 'wp.pl' || host === 'google.com')) {
       openExternalUrl(destination);
       return;
     }
+    requested.current = !!invoke;
     setLoading(true);
     remember(destination);
     if (delta) {
       setHistory({ ...history, index: history.index + delta });
       native.current?.send({ kind: delta < 0 ? 'back' : 'forward' });
     } else if (url === destination) {
-      if (invoke) native.current?.send({ kind: 'reload' });
+      if (invoke && !error) native.current?.send({ kind: 'reload' });
       else setReload((value) => value + 1);
     } else {
       setHistory(visit(history, destination));
@@ -112,10 +147,32 @@ export function BrowserPanel({ active, session }: { active: boolean; session: st
     }
   }
 
+  function chooseDevice(next: Viewport) {
+    if (picking) annotate(false);
+    if (invoke && url && userAgentFor(next === 'width' ? null : next) !== agent) {
+      // Changing identity creates a fresh native view with the same profile.
+      requested.current = true;
+      setHistory({ pages: [url], index: 0 });
+      setLoading(true);
+    }
+    setZoom(1);
+    setDevice(next);
+  }
+
   function menu(id: string) {
+    if (id === 'history') {
+      if (picking) annotate(false);
+      setComments(false);
+      setShowHistory(true);
+    }
     if (id === 'open') openExternalUrl(url);
-    if (id === 'copy') void navigator.clipboard.writeText(url).catch(() => setError('Could not copy the address.'));
+    if (id === 'copy') {
+      const failed = () => setError('Could not copy the address.');
+      if (navigator.clipboard) void navigator.clipboard.writeText(url).catch(failed);
+      else failed();
+    }
     if (id === 'new') {
+      setShowHistory(false);
       remember('');
       setHistory({ pages: [], index: -1 });
       setDraft(null);
@@ -129,7 +186,6 @@ export function BrowserPanel({ active, session }: { active: boolean; session: st
     if (id === 'in' || id === 'out' || id === 'reset') {
       const factor = id === 'reset' ? 1 : zoom + (id === 'in' ? 0.25 : -0.25);
       setZoom(factor);
-      native.current?.send({ kind: 'zoom', factor });
     }
   }
 
@@ -153,11 +209,7 @@ export function BrowserPanel({ active, session }: { active: boolean; session: st
           onClick={() => go(history.pages[history.index + 1], 1)}><KeyArrowIcon direction="right" /></Button>
         <Button size="icon" variant="ghost" aria-label="Reload" title="Reload" disabled={!url}
           onClick={() => go(url)}><RefreshIcon isBusy={loading} /></Button>
-        <Button size="icon" variant="ghost" aria-label="Annotate" title={invoke ? 'Annotate an element or area' : 'Annotate an area'}
-          aria-pressed={picking} className="aria-pressed:text-accent-ink" disabled={!url} onClick={() => annotate(!picking)}>
-          <SelectIcon />
-        </Button>
-        <Input ref={field} className="flex-1" htmlSize={1} aria-label="Address" placeholder="Enter URL"
+        <Input ref={field} className="flex-1" htmlSize={1} aria-label="Address" placeholder="URL or search"
           value={draft ?? url} spellCheck={false} autoCorrect="off" autoCapitalize="none" inputMode="url" autoComplete="off"
           onFocus={(event) => event.target.select()} onChange={(event) => { setError(''); setDraft(event.target.value); }}
           onKeyDown={(event) => {
@@ -168,17 +220,28 @@ export function BrowserPanel({ active, session }: { active: boolean; session: st
               field.current?.blur();
             }
           }} />
+        <Button size="icon" variant="ghost" aria-label="Annotate" title={invoke ? 'Annotate an element or area' : 'Annotate an area'}
+          aria-pressed={picking} className="aria-pressed:text-accent-ink" disabled={!url} onClick={() => annotate(!picking)}>
+          <SelectIcon />
+        </Button>
         <Button size="icon" variant="ghost" aria-label="Comments" title="Comments" aria-expanded={comments}
           className="aria-expanded:text-accent-ink" onClick={() => {
             if (picking) annotate(false);
+            setShowHistory(false);
             setEdit(null);
             setComments(!comments);
           }}>
           <ThinkingIcon />
           {notes.length > 0 && <span className="type-control-caption text-accent-ink">{notes.length}</span>}
         </Button>
+        <Button size="icon" variant="ghost" aria-label="Toggle device toolbar" title="Toggle device toolbar"
+          aria-pressed={devices} className="aria-pressed:text-accent-ink" onClick={() => {
+            if (devices) chooseDevice(null);
+            showDevices(!devices);
+          }}><DeviceIcon /></Button>
         <DropdownMenu label="Browser options" icon={<MoreIcon />} align="end" onSelect={menu} items={[
           { id: 'new', label: 'New page' },
+          { id: 'history', label: 'History' },
           { id: 'open', label: 'Open in browser', icon: <ArrowOutIcon />, disabled: !url },
           { id: 'copy', label: 'Copy URL', icon: <CopyIcon />, disabled: !url },
           ...(invoke ? [
@@ -191,22 +254,33 @@ export function BrowserPanel({ active, session }: { active: boolean; session: st
       {comments && <BrowserComments key={edit ? 'edit' : 'list'} notes={notes} edit={edit} onEdit={setEdit}
         onChange={setNotes} onClose={() => { setEdit(null); setComments(false); }} />}
       {error && <div role="alert" className="edge-start edge-end py-(--layout-sm) type-control-detail text-fg">{error}</div>}
-      {!url || privateLink ? (
-        <div className="flex flex-1 flex-col items-center justify-center gap-(--layout-md) text-dialog-hint">
-          <WebLinkIcon className={iconSize.mark} />
-          <span className="type-control-detail">{privateLink ? 'Open this private link in the app.' : 'Enter a URL to start browsing'}</span>
-        </div>
-      ) : invoke ? (
-        <DesktopPage ref={native} invoke={invoke} active={active} url={url} onPage={pageChanged}
-          onError={() => { setLoading(false); setError('Could not open this page. Try opening it in your browser.'); }} />
-      ) : (
-        <div className="relative flex min-h-0 flex-1">
-          <iframe key={reload} title="Browser page" src={url} referrerPolicy="no-referrer"
-            sandbox="allow-forms allow-scripts" className="min-h-0 w-full flex-1 border-0"
-            onLoad={() => setLoading(false)} />
-          {picking && <BrowserRegion select={selected} />}
-        </div>
-      )}
+      {showHistory && <BrowserHistory recent={recent} open={go} close={() => setShowHistory(false)} />}
+      <PageSurface enabled={devices} device={device} choose={chooseDevice} native={!!invoke}>{fit =>
+        !url || privateLink ? !showHistory && (
+          <div className="flex h-full w-full flex-col">
+            {!privateLink && recent.pages.length > 0 ? <BrowserHistory recent={recent} open={go} /> : (
+              <div className="flex flex-1 flex-col items-center justify-center gap-(--layout-md) text-dialog-hint">
+                <WebLinkIcon className={iconSize.mark} />
+                <span className="type-control-detail">{privateLink ? 'Open this private link in the app.' : 'Search Google or enter a URL'}</span>
+              </div>
+            )}
+          </div>
+        ) : invoke ? (
+          <DesktopPage key={reload} ref={native} invoke={invoke} active={active && !showHistory} url={url} onPage={pageChanged}
+            userAgent={agent} scale={(fit?.scale ?? 1) * zoom}
+            onError={() => { setLoading(false); setError('Could not open this page. Try opening it in your browser.'); }} />
+        ) : (
+          <>
+            <iframe key={String(allowStorage) + reload} title="Browser page" src={url} referrerPolicy="no-referrer"
+              sandbox={allowStorage ? 'allow-forms allow-scripts allow-same-origin' : 'allow-forms allow-scripts'}
+              hidden={showHistory} className="absolute left-0 top-0 h-full w-full max-w-none origin-top-left border-0"
+              style={fit ? { width: Math.round(fit.width / fit.scale), height: Math.round(fit.height / fit.scale),
+                transform: 'scale(' + fit.scale + ')' } : undefined}
+              onLoad={() => setLoading(false)} />
+            {picking && <BrowserRegion scale={fit?.scale ?? 1} select={selected} />}
+          </>
+        )}
+      </PageSurface>
     </section>
   );
 }

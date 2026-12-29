@@ -60,6 +60,7 @@ function SessionPanels({ model }: { model: SessionViewModel }) {
   const rightPanel = (processes: ReactNode) => (
     <SessionSidebar
       key={JSON.stringify([panelKey, session?.root])}
+      spaceIds={session?.space_ids}
       under={docksPanel ? undefined : surfaceRef}
       client={client}
       sid={sid}

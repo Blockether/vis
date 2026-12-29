@@ -7,9 +7,9 @@ import { VisualizationPrompt } from '../lib/visualization-prompt';
 import type { PageEvent } from './DesktopPage';
 import { SessionSidebar } from './SessionSidebar';
 
-function Sidebar({ sid }: { sid: string }) {
+function Sidebar({ sid, space }: { sid: string; space?: string }) {
   const [selected, select] = useState('browser');
-  return <SessionSidebar client={{ suggestFiles: async () => [] }} sid={sid} selected={selected}
+  return <SessionSidebar client={{ suggestFiles: async () => [] }} sid={sid} spaceIds={space ? [space] : []} selected={selected}
     onSelect={select} onOpen={vi.fn()} onClose={vi.fn()} files={null} review={null} processes={null} live={null} />;
 }
 
@@ -115,4 +115,55 @@ it('uses the active gateway route in the desktop view and hides it on tab change
   await waitFor(() => expect(invoke).toHaveBeenCalledWith('browser_panel_update', { action: { kind: 'hide' } }));
   panel.unmount();
   await waitFor(() => expect(invoke).toHaveBeenCalledWith('browser_panel_update', { action: { kind: 'close' } }));
+});
+
+it('sends a single search term to Google and allows embedded HTTPS sites to use their own storage', () => {
+  const open = vi.spyOn(window, 'open').mockReturnValue(null);
+  render(<Sidebar sid="search" />);
+  expect(address()).not.toHaveAttribute('list');
+  enter('warszawa');
+  expect(open).toHaveBeenCalledWith('https://www.google.com/search?q=warszawa', '_blank', 'noopener,noreferrer');
+  enter('wp.pl');
+  expect(open).toHaveBeenCalledWith('https://wp.pl/', '_blank', 'noopener,noreferrer');
+  expect(screen.queryByTitle('Browser page')).toBeNull();
+  enter('onet.pl');
+  expect(page()).toHaveAttribute('src', 'https://onet.pl/');
+  expect(page().getAttribute('sandbox')).toContain('allow-same-origin');
+  enter(window.location.origin);
+  expect(page().getAttribute('sandbox')).not.toContain('allow-same-origin');
+});
+
+it('shares recent pages within the same Space and supports removing one or clearing all', () => {
+  const panel = render(<Sidebar sid="history-first" space="alpha" />);
+  enter('example.org/one');
+  enter('example.org/two');
+  enter('example.org/two');
+  panel.rerender(<Sidebar sid="history-second" space="beta" />);
+  expect(screen.queryByText('https://example.org/two')).toBeNull();
+  panel.rerender(<Sidebar sid="history-third" space="alpha" />);
+  expect(screen.getByText('https://example.org/two')).toBeVisible();
+  click('Remove https://example.org/two');
+  expect(screen.queryByText('https://example.org/two')).toBeNull();
+  expect(screen.getByText('https://example.org/one')).toBeVisible();
+  click('Clear history');
+  panel.rerender(<Sidebar sid="history-fourth" space="alpha" />);
+  expect(screen.queryByText('https://example.org/one')).toBeNull();
+});
+
+it('offers one device list and changes size without replacing the live frame', () => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(600);
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(720);
+  render(<Sidebar sid="devices" />);
+  enter('https://render.test');
+  const first = page();
+  click('Toggle device toolbar');
+  fireEvent.click(screen.getByRole('combobox', { name: 'Dimensions' }));
+  fireEvent.click(screen.getByRole('option', { name: 'iPhone 15 Pro' }));
+  expect(first).toHaveStyle({ width: '393px', height: '852px' });
+  click('Rotate viewport');
+  expect(first).toHaveStyle({ width: '852px', height: '393px' });
+  expect(page()).toBe(first);
+  click('Toggle device toolbar');
+  expect(first.style.transform).toBe('');
 });
