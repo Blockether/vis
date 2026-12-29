@@ -54,7 +54,9 @@ const address = () => screen.getByRole('button', { name: 'Address agent' });
 it('validates every shared message and rejects extra keys even on acknowledgement and history', () => {
   const listing = { ticket: otherId, alias: 'Research', attached: false, audience: otherId };
   const discovery = { alias: 'Research', human: otherId, offer: memberBinding, audience: otherId };
-  const frames = { offer, ask, ownerView, accepted, entry, listing, discovery, changed: { accepted: true } };
+  const catalog = { audience: otherId, own: [{ session: 'private', handle: otherId }], peers: [] };
+  const access = { audience: otherId, rows: [{ ticket: otherId, human: otherId, alias: 'Research', kind: 'invited' }] };
+  const frames = { offer, ask, ownerView, accepted, entry, listing, discovery, catalog, access, changed: { accepted: true } };
   expect(spaceAgentWire.discovery({ ...discovery, offer })).toBe(false);
   expect(spaceAgentWire.listing({ ...listing, alias: '../Research' })).toBe(false);
   for (const kind of Object.keys(spaceAgentWire) as (keyof typeof spaceAgentWire)[]) {

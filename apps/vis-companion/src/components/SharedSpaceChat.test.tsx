@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// @vitest-environment-options {"url":"https://demo.invalid/"}
 
 import { useState } from 'react';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
@@ -52,7 +53,7 @@ beforeEach(async () => {
   localStorage.setItem(PIN, 'cd'.repeat(32));
   localStorage.setItem(ROLE, 'member');
 });
-afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); localStorage.clear(); });
+afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.restoreAllMocks(); localStorage.clear(); });
 
 function gateway(chat: (call: GatewayCall) => unknown) {
   return mockGateway({
@@ -79,6 +80,64 @@ it('keeps My sessions visible but disabled while checking access', () => {
 });
 
 const agentRoom = { ...scope, id: `space:${'a'.repeat(32)}` };
+it('refreshes agent choices on Send acceptance and login rotation without replaying the decision', async () => {
+  vi.stubEnv('VITE_VIS_SPACE_AGENTS', '1');
+  const audience = '1'.repeat(64);
+  const human = '2'.repeat(64);
+  const handle = '3'.repeat(64);
+  const row = { human, alias: 'Planner', ticket: '4'.repeat(64), kind: 'invited' };
+  const offer = { space: agentRoom.id, scope: '5'.repeat(64), agent: '6'.repeat(64), audience: [human, handle] };
+  const history = { ...chatPage([]), audience, people: [{ id: human, name: 'Alice', mine: false }, people[1]] };
+  gateway(() => history);
+  const ordinary = fetch;
+  const calls: string[] = [];
+  let granted = false;
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input);
+    if (!path.startsWith('/v1/identity/agents/')) return ordinary(input, init);
+    const action = path.slice(path.lastIndexOf('/') + 1);
+    calls.push(action);
+    if (action === 'catalog') return Response.json({ audience, own: [], peers: granted ? [handle] : [] });
+    if (action === 'access') return Response.json({ audience, rows: granted ? [] : [row] });
+    if (action === 'accept') {
+      granted = true;
+      return Response.json({ accepted: true });
+    }
+    if (action === 'discover') {
+      offer.scope = String(calls.filter(item => item === 'discover').length).repeat(64);
+      return Response.json({ audience, alias: row.alias, human, offer });
+    }
+    if (action === 'ask') {
+      expect(init?.body).toBe(JSON.stringify({ scope: offer.scope, space: offer.space, agent: offer.agent,
+        question: calls.filter(item => item === 'ask').length === 1 ? 'First' : 'Second' }));
+      return Response.json({ space: offer.space, scope: offer.scope, accepted: true });
+    }
+    throw new Error('Unplanned action');
+  });
+  render(<SpaceConversation space={agentRoom} shortcuts={{ load: async () => [], open: vi.fn() }} />);
+  await vi.waitFor(() => expect(calls).toContain('catalog'));
+  click('My sessions');
+  fireEvent.click(await screen.findByRole('button', { name: 'Accept Send for @Alice/Planner' }));
+  await vi.waitFor(() => expect(calls).toContain('discover'));
+  const editor = screen.getByRole('textbox', { name: 'Message' });
+  fireEvent.change(editor, { target: { value: '@Alice/' } });
+  expect(await screen.findByRole('option', { name: 'Alice/Planner · Agent' })).toBeVisible();
+  offered = `Vis-Identity ${'ab'.repeat(32)}.${'cd'.repeat(64)}`;
+  await act(async () => { await (await import('../lib/identity-transport')).identityLogin(credential, true); });
+  await vi.waitFor(() => expect(calls.filter(action => action === 'discover')).toHaveLength(2));
+  for (const question of ['First', 'Second']) {
+    const message = screen.getByRole('textbox', { name: 'Message' });
+    fireEvent.change(message, { target: { value: question === 'First' ? '@Alice/P' : '@Alice/Pl' } });
+    fireEvent.click(await screen.findByRole('option', { name: 'Alice/Planner · Agent' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Question for @Alice/Planner' }), { target: { value: question } });
+    click('Send question');
+    await screen.findByText('Question accepted.');
+    click('Back to chat');
+  }
+  expect(calls.filter(action => action === 'ask')).toHaveLength(2);
+  expect(calls.filter(action => action === 'accept')).toHaveLength(1);
+});
+
 function agentHost() {
   const binding = { space: agentRoom.id, scope: '1'.repeat(64), agent: '2'.repeat(64), audience: ['3'.repeat(64), '4'.repeat(64)] };
   const pin = { role: 'member', binding, frame: binding } as const;
@@ -124,6 +183,39 @@ it('attaches and detaches only the reviewed agent and never publishes the privat
   click('Detach Private draft');
   await screen.findByRole('button', { name: 'Attach Private draft' });
   expect(host.change).toHaveBeenCalledTimes(2);
+  expect(server.to('identityChat').map(c => c.params.action)).toEqual(['history']);
+});
+
+it('updates an open My sessions panel when the directory arrives late', async () => {
+  gateway(() => chatPage([]));
+  const host = agentHost();
+  const shortcuts = { load: async () => [{ id: session, title: 'Private draft' }], open: vi.fn() };
+  const view = render(<SpaceConversation space={agentRoom} shortcuts={shortcuts} />);
+  click('My sessions');
+  await screen.findByRole('button', { name: 'Open Private draft' });
+  expect(host.list).not.toHaveBeenCalled();
+  view.rerender(<SpaceConversation space={agentRoom} agents={host.agents} shortcuts={shortcuts} />);
+  expect(await screen.findByRole('button', { name: 'Attach Private draft' })).toBeVisible();
+  expect(host.list).toHaveBeenCalledOnce();
+  expect(host.change).not.toHaveBeenCalled();
+});
+
+it('accepts Send explicitly without attaching or posting to chat', async () => {
+  const host = agentHost();
+  const original = host.agents.current();
+  const decide = vi.fn(async () => {});
+  const access = vi.fn(async () => [{ alias: 'Planner', human: 'alice', kind: 'invited' as const, decide }]);
+  if (!original) throw new Error('Missing host');
+  const roster = { ...original, access };
+  const agents = { ...host.agents, current: () => roster };
+  const server = gateway(() => chatPage([]));
+  render(<SpaceConversation space={agentRoom} agents={agents} shortcuts={{ load: async () => [], open: vi.fn() }} />);
+  click('My sessions');
+  const accept = await screen.findByRole('button', { name: 'Accept Send for @Alice/Planner' });
+  expect(decide).not.toHaveBeenCalled();
+  fireEvent.click(accept);
+  await vi.waitFor(() => expect(decide).toHaveBeenCalledWith('accept', expect.any(AbortSignal)));
+  expect(host.change).not.toHaveBeenCalled();
   expect(server.to('identityChat').map(c => c.params.action)).toEqual(['history']);
 });
 

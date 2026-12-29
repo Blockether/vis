@@ -10,7 +10,7 @@ const disconnected = () => null;
 export function SpaceAgentQuestion({ choice, current, close }: {
   choice: AgentChoice;
   current: boolean;
-  close: () => void;
+  close: (used: boolean) => void;
 }) {
   const { address: { channel, pin }, name } = choice;
   const [question, setQuestion] = useState('');
@@ -47,7 +47,7 @@ export function SpaceAgentQuestion({ choice, current, close }: {
     {status === 'unknown' && <p role="alert">Delivery unknown. Check before sending another question.</p>}
     <div className="flex flex-wrap gap-(--layout-sm)">
       <Button type="submit" disabled={!ready}>{status === 'pending' ? 'Sending…' : 'Send question'}</Button>
-      <Button type="button" variant="ghost" disabled={status === 'pending'} onClick={close}>Back to chat</Button>
+      <Button type="button" variant="ghost" disabled={status === 'pending'} onClick={() => close(lock.current)}>Back to chat</Button>
     </div>
   </form>;
 }

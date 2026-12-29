@@ -1,7 +1,7 @@
 import type { SpaceAgentPort } from '../components/SpaceAgent';
 import type {
   SpaceAgentAccepted as Accepted, SpaceAgentAsk as Ask, SpaceAgentEntry as Entry,
-  SpaceAgentFile, SpaceAgentOffer as Offer, SpaceAgentListing, SpaceAgentChanged, SpaceAgentDiscovery,
+  SpaceAgentFile, SpaceAgentOffer as Offer, SpaceAgentListing, SpaceAgentChanged, SpaceAgentDiscovery, SpaceAgentCatalog, SpaceAgentOwn, SpaceAgentAccess, SpaceAgentPermission,
 } from './wire.generated';
 
 import type { Unchecked } from './unchecked';
@@ -118,6 +118,31 @@ function alias(value: unknown): value is string {
 }
 
 export const spaceAgentWire = {
+  access(value: unknown): value is SpaceAgentAccess {
+    if (!fields<SpaceAgentAccess>(value, ['audience', 'rows']) || !opaque(value.audience) || !Array.isArray(value.rows)) return false;
+    const tickets = new Set<string>();
+    for (const row of value.rows) {
+      if (!fields<SpaceAgentPermission>(row, ['ticket', 'alias', 'human', 'kind']) || !alias(row.alias) ||
+        !opaque(row.human) || !opaque(row.ticket) || tickets.has(row.ticket) ||
+        !(row.kind === 'propose' || row.kind === 'pending' || row.kind === 'granted' || row.kind === 'invited')) return false;
+      tickets.add(row.ticket);
+    }
+    return true;
+  },
+  catalog(value: unknown): value is SpaceAgentCatalog {
+    if (!fields<SpaceAgentCatalog>(value, ['audience', 'own', 'peers']) || !opaque(value.audience) ||
+      !Array.isArray(value.peers) || !Array.isArray(value.own) || !value.peers.every(opaque)) return false;
+    const handles = new Set(value.peers);
+    const sessions = new Set<string>();
+    if (handles.size !== value.peers.length) return false;
+    for (const item of value.own) {
+      if (!fields<SpaceAgentOwn>(item, ['handle', 'session']) || !opaque(item.handle) ||
+        typeof item.session !== 'string' || !item.session || sessions.has(item.session) || handles.has(item.handle)) return false;
+      handles.add(item.handle);
+      sessions.add(item.session);
+    }
+    return true;
+  },
   listing(value: unknown): value is SpaceAgentListing {
     return fields<SpaceAgentListing>(value, ['ticket', 'alias', 'attached', 'audience']) && opaque(value.ticket) &&
       alias(value.alias) && typeof value.attached === 'boolean' && opaque(value.audience);

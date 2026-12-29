@@ -4,6 +4,7 @@ import {
   type SharedFile, type SharedSpace, type SpaceAudience, type SpaceMessage, type SpaceWrite,
 } from '../lib/identity-chat';
 import { SpaceAgents, type AgentDirectory, type AgentRoster } from '../lib/space-agent-directory';
+import { useAgentCatalog } from '../lib/space-agent-catalog';
 import { choices, useRoster, type AgentChoice } from '../lib/space-agent-choices';
 import { SpaceAgentQuestion } from './SpaceAgentQuestion';
 import { randomUuid } from '../lib/uuid';
@@ -38,7 +39,9 @@ export function SpaceConversation({ space, through, shortcuts, agents, checking 
   if (pageSet && !history) setHistory(undefined);
   const [stale, setStale] = useState(false);
   const host = useContext(SpaceAgents);
-  const directory = agents ?? host;
+  const [catalogRevision, setCatalogRevision] = useState(0);
+  const catalog = useAgentCatalog(space.id, agents || host || checking || stale ? undefined : history?.audience, catalogRevision);
+  const directory = agents ?? host ?? catalog;
   const roster = useRoster(directory, space.id, stale || checking ? undefined : history?.audience);
   const scroll = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
@@ -145,6 +148,7 @@ export function SpaceConversation({ space, through, shortcuts, agents, checking 
 
   function requestHistory(nextPage = false) {
     if (nextPage) follow.current = false;
+    else setCatalogRevision(value => value + 1);
     void reload(nextPage);
   }
 
@@ -189,7 +193,8 @@ export function SpaceConversation({ space, through, shortcuts, agents, checking 
       <h3 ref={heading} tabIndex={-1} className="type-navigation-title min-w-0 flex-1 truncate" title={space.name}><bdi>{checking ? 'Chat' : space.name}</bdi></h3>
       {shortcuts && (checking ? <Button variant="outline" disabled>My sessions</Button>
         : <SpaceShortcuts key={generation} source={shortcuts} directory={directory} roster={roster} reviewing={!history && loading}
-            name={history?.people.find(person => person.mine)?.name} />)}
+            onAccessChange={catalog && directory === catalog ? () => setCatalogRevision(value => value + 1) : undefined}
+            people={history?.people} name={history?.people.find(person => person.mine)?.name} />)}
       <Button variant="ghost" size="icon" aria-label="Refresh chat" title="Refresh chat" disabled={!checking && loading}
         onClick={checking ? retryAccess : () => requestHistory()}><RefreshIcon isBusy={!checking && loading} /></Button>
     </div>
@@ -208,7 +213,8 @@ export function SpaceConversation({ space, through, shortcuts, agents, checking 
           <MessageRow onRefusal={deny} stale={stale} key={message.id} space={space.id} message={message} onWithdraw={withdraw} />)}</ol>}
       {!checking && history?.more && <Button variant="outline" disabled={loading} onClick={() => requestHistory(true)}>Load more messages</Button>}
     </div>
-    {space.publish && <MessageComposer roster={roster} key={space.id} space={space.id} members={stale || checking ? undefined : history}
+    {space.publish && <MessageComposer roster={roster}
+      renewOffer={catalog && directory === catalog ? () => setCatalogRevision(value => value + 1) : undefined} key={space.id} space={space.id} members={stale || checking ? undefined : history}
       loading={loading} onRefusal={deny} refresh={id => {
         if (id !== undefined) follow.current = true;
         else setHistory(undefined);
@@ -237,7 +243,8 @@ function hasMention(text: string, name: string) {
   return false;
 }
 
-function MessageComposer({ space, members, roster, loading, refresh, onRefusal }: {
+function MessageComposer({ space, members, roster, renewOffer, loading, refresh, onRefusal }: {
+  renewOffer?: () => void;
   roster?: AgentRoster;
   onRefusal: () => void;
   space: string;
@@ -403,7 +410,8 @@ function MessageComposer({ space, members, roster, loading, refresh, onRefusal }
   }
 
   if (choice) return <SpaceAgentQuestion choice={choice} current={choice.roster === roster &&
-    agents.some(item => item.address === choice.address && item.name === choice.name)} close={() => {
+    agents.some(item => item.address === choice.address && item.name === choice.name)} close={used => {
+      if (used) renewOffer?.();
       setChoice(undefined);
       requestAnimationFrame(() => editor.current?.focus());
     }} />;

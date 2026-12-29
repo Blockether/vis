@@ -1,7 +1,7 @@
 import { createContext } from 'react';
 import { spaceAgentWire, type AuthenticatedSpaceAgentChannel, type SpaceAgentSnapshot } from './space-agent';
 import { bounded, spaceAgentTransport } from './space-agent-transport';
-import type { SpaceAgentChange, SpaceAgentListing } from './wire.generated';
+import type { SpaceAgentChange, SpaceAgentListing, SpaceAgentPermission } from './wire.generated';
 
 export interface AgentAddress {
   readonly person: string;
@@ -15,7 +15,13 @@ export interface AgentSession extends Pick<SpaceAgentListing, 'alias' | 'attache
   change(signal: AbortSignal): Promise<void>;
 }
 
+export type SendDecision = 'invite' | 'cancel' | 'revoke' | 'accept' | 'decline';
+export interface SendPermission extends Omit<SpaceAgentPermission, 'ticket'> {
+  decide(action: SendDecision, signal: AbortSignal): Promise<void>;
+}
+
 export interface AgentRoster {
+  access?(signal: AbortSignal): Promise<readonly SendPermission[]>;
   readonly space: string;
   readonly audience: string;
   readonly agents: readonly AgentAddress[];

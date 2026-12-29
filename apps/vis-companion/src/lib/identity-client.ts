@@ -267,18 +267,35 @@ function isFresh(login: Login | null): login is Login {
   return age >= 0 && age < RENEW_MS;
 }
 
+/** Never renew a login in the middle of a one-use agent exchange. */
+export function currentAgentLogin(): string | null {
+  return isFresh(held) && !ended.has(held.bearer) ? held.bearer : null;
+}
+
+const agentListeners = new Set<() => void>();
+export function onAgentLoginChange(listener: () => void) {
+  agentListeners.add(listener);
+  return () => { agentListeners.delete(listener); };
+}
+
+function replaceLogin(login: Login | null) {
+  const changed = held?.bearer !== login?.bearer;
+  held = login;
+  if (changed) for (const listener of agentListeners) listener();
+}
+
 function hear(data: unknown) {
   if (!data || typeof data !== 'object') return;
   if ('dead' in data) {
     if (typeof data.dead === 'string') ended.add(data.dead);
-    if (held?.bearer === data.dead) held = null;
+    if (held?.bearer === data.dead) replaceLogin(null);
     if (isFresh(held)) tabs?.postMessage(held);
     return;
   }
   const { bearer, since } = data as Partial<Login>;
   if (typeof bearer !== 'string' || typeof since !== 'number' || ended.has(bearer)) return;
   const login = { bearer, since };
-  if (isFresh(login) && (!isFresh(held) || held.since < since)) held = login;
+  if (isFresh(login) && (!isFresh(held) || held.since < since)) replaceLogin(login);
 }
 
 /** The login of another tab, if one answers. `dead` is a login that the gateway refused. */
@@ -302,8 +319,9 @@ async function renew(module: WebAssembly.Module, dead: string | null): Promise<s
   const bearer = await within(prove(module, end), end);
   // The gateway knows this device now.
   localStorage.removeItem(ADDING);
-  held = { bearer, since };
-  tabs?.postMessage(held);
+  const login = { bearer, since };
+  replaceLogin(login);
+  tabs?.postMessage(login);
   return bearer;
 }
 
@@ -314,7 +332,7 @@ export function sharedLogin(module: WebAssembly.Module, refused: string | null =
   if (held && held.bearer === refused && (confirmedEnded || Date.now() - held.since >= YOUNG_MS)) {
     ended.add(refused);
     dead = refused;
-    held = null;
+    replaceLogin(null);
   }
   if (isFresh(held)) return Promise.resolve(held.bearer);
   const work = () => renew(module, dead);
