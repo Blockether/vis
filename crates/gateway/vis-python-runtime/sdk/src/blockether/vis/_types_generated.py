@@ -7157,10 +7157,16 @@ class ExtensionPermissions(TypedDict):
     executables: NotRequired[dict[str, ExtensionExecutable]]
 
 
+class ConfigNetworkTimeout(TypedDict):
+    timeout_ms: NotRequired[float]
+    ttft_timeout_ms: NotRequired[float]
+    first_byte_timeout_ms: NotRequired[float]
+    idle_timeout_ms: NotRequired[float]
+    semantic_timeout_ms: NotRequired[float]
+
+
 class ExtensionProviderPreset(TypedDict):
-    """How to call the models of the provider. The extension can add settings of the
-    router.
-    """
+    """How to call the models of a provider."""
 
     default_models: NotRequired[list[str]]
     base_url: NotRequired[str]
@@ -7168,6 +7174,7 @@ class ExtensionProviderPreset(TypedDict):
     responses_path: NotRequired[str]
     llm_headers: NotRequired[dict[str, str]]
     extra_body: NotRequired[dict[str, JSONValue]]
+    network: NotRequired[ConfigNetworkTimeout]
     is_hidden: NotRequired[bool]
 
 

@@ -47,18 +47,20 @@ def credential() -> ProviderCredential | None:
    [gateway startup environment](extension-api.md#environment). Keep it out of Git.
 3. Start Vis in the project or run `/reload`. Check for a key with
    `vis-agent providers status example`.
-4. Add `example` in **Add provider** or `providers`. Select the real model and send a request to
-   test the key.
+4. Open a session in the project. Its model list shows `Example AI`, so **Add provider** does not
+   list it. Select the real model and send a request to test the key.
 
 ## Records
 
 | Record | Fields |
 | --- | --- |
-| `ProviderPreset` | `base_url`, `api_style`, `default_models`, `responses_path`, `llm_headers`, `extra_body`, `is_hidden`, JSON-only `extra` |
+| `ProviderPreset` | `base_url`, `api_style`, `default_models`, `responses_path`, `llm_headers`, `extra_body`, `network`, `is_hidden` |
 | `ProviderCredential` | `token`, optional `api_url`, `api_style`, `responses_path`, `llm_headers`, `source` |
 | `ProviderStatus` | `is_authenticated`, `source`, display-only `extra` |
 | `ProviderModel` | `name`, `context`, `is_tools_supported`, `is_vision_supported`, JSON-only `extra` |
 | `ProviderLimits` | `limits` (list of `ProviderLimit`), `rpm`, `tpm`, `note`, `error` |
+
+An unknown field of a preset is an error that names the field.
 
 Configuration overrides credentials, which override the preset. Vis takes the entire header map from
 the first source with headers.
@@ -67,6 +69,8 @@ the first source with headers.
 | --- | --- |
 | Provider or model `api_style` | `anthropic`, `openai`, `openai-responses`, `gemini`, or aliases. An unknown model format logs a warning, drops the whole `enrich_models_fn` list, and keeps configured models. |
 | Per-model override | Set `extra={"api_style": "anthropic"}` on a `ProviderModel` to serve Claude on `/messages` and other models on the Responses API. |
+| `ProviderPreset.network` | The [timeouts](configuration.md#router) of a slow service, such as `{"ttft_timeout_ms": 600000}`. |
+| `ProviderPreset.is_hidden` | `True` leaves the provider out of the provider and model lists until `providers` in `vis.yml` has an entry with its `id`. |
 | [`ProviderModel.is_vision_supported`](configuration.md#images) | `True` sends pictures, `False` sends descriptions, and `None` follows the catalog. |
 
 A record's `repr` hides tokens and headers. Keep credentials out of logs and status metadata. Return
@@ -84,16 +88,14 @@ ProviderModel(
     context=1000000,
     is_tools_supported=True,
     extra={"pricing": {"input": 0.11, "output": 0.55,
-                       "input_over_100k": 0.55, "output_over_100k": 2.75}},
+                       "tiers": [{"above_tokens": 100000, "input": 0.55, "output": 2.75}]}},
 )
 ```
 
-Use USD per 1 million tokens. Keys are `input`, `output`, `cached_input`, `cache_write`,
-`cache_write_5m`, and `cache_write_1h`. Add `_over_100k`, `_over_200k`, or `_over_272k` for
-rates above those prompt sizes.
-
-Vis uses the responding provider's prices. Every rate must be a nonnegative number. Otherwise Vis
-drops the model list and logs a warning.
+Use USD per 1 million tokens. `input` and `output` are required: without one of them Vis keeps the
+built-in price. Optional keys are `cache_read`, `cache_write`, `cache_write_5m` and
+`cache_write_1h`. A row of `tiers` has the rates for prompts above `above_tokens`. A rate that is
+negative or not a number counts as absent. Vis uses the prices of the provider that answers.
 
 ## Callbacks
 
@@ -154,9 +156,8 @@ def issued_token() -> ProviderCredential | None:
 
 | | Ordinary provider | Managed |
 | --- | --- | --- |
-| Owner | User configuration | Extension |
-| **Add provider** | Listed | Hidden |
-| Available | After configuration | At extension load |
+| In the model list | In each session that loads the extension | The same |
+| Default model of a new session | After an entry in `providers` | At extension load |
 | Sign-in | Configured flow | Runtime credential or `auth_fn` |
 
 | Set up | What to provide |

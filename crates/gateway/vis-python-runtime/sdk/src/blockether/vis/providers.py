@@ -7,9 +7,12 @@ import math
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import Field, dataclass, field, fields
 from types import MappingProxyType
-from typing import ClassVar, Literal, TypeAlias, TypeVar, cast
+from typing import TYPE_CHECKING, ClassVar, Literal, TypeAlias, TypeVar, cast
 
 from blockether.vis._wire import JSONInput, to_wire
+
+if TYPE_CHECKING:
+    from blockether.vis._types_generated import ConfigNetworkTimeout
 
 __all__ = [
     "ProviderAPIStyle",
@@ -164,7 +167,7 @@ def _provider_mapping(
     return cast(Mapping[str, JSONInput], _freeze_config(value))
 
 
-def _provider_extra(record: ProviderPreset | ProviderStatus | ProviderModel) -> None:
+def _provider_extra(record: ProviderStatus | ProviderModel) -> None:
     extra = _provider_mapping(record.extra, "extra")
     if extra is not None and {key.replace("-", "_") for key in extra} & {
         f.name for f in fields(record)
@@ -216,7 +219,8 @@ class _ProviderValue:
 class ProviderPreset(_ProviderValue):
     """Endpoint defaults, not credentials. Opaque API payload keys remain unchanged.
 
-    extra carries additional router settings as JSON, never overriding named fields.
+    network has the timeouts of a provider in vis.yml. A provider with is_hidden stays
+    out of the lists of a session until `providers` in the configuration names it.
     Use enrich_models_fn for typed model metadata beyond default model names.
     """
 
@@ -226,8 +230,8 @@ class ProviderPreset(_ProviderValue):
     responses_path: str | None = None
     llm_headers: Mapping[str, str] | None = field(default=None, repr=False)
     extra_body: Mapping[str, JSONInput] | None = None
+    network: ConfigNetworkTimeout | None = None
     is_hidden: bool | None = None
-    extra: Mapping[str, JSONInput] | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         _provider_text(self.base_url, "base_url")
@@ -247,7 +251,11 @@ class ProviderPreset(_ProviderValue):
         object.__setattr__(
             self, "extra_body", _provider_mapping(self.extra_body, "extra_body")
         )
-        _provider_extra(self)
+        if self.network is not None:
+            from blockether.vis import _contracts
+
+            network = _contracts.validate("config", "networkTimeout", self.network)
+            object.__setattr__(self, "network", _freeze_config(network))
 
 
 @dataclass(frozen=True, slots=True)

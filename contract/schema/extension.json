@@ -438,6 +438,27 @@
       "required": ["handler"],
       "properties": {"id": {"$ref": "#/$defs/identifier"}, "handler": {"$ref": "#/$defs/handler"}}
     },
+    "provider_preset": {
+      "description": "How to call the models of a provider.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "default_models": {"type": "array", "items": {"type": "string"}},
+        "base_url": {"type": "string"},
+        "api_style": {"type": "string"},
+        "responses_path": {"type": "string"},
+        "llm_headers": {"type": "object", "additionalProperties": {"type": "string"}},
+        "extra_body": {
+          "description": "The provider defines these fields. The gateway puts them into each request.",
+          "type": "object"
+        },
+        "network": {"$ref": "config.json#/$defs/networkTimeout"},
+        "is_hidden": {
+          "description": "The provider and model lists of a session leave the provider out until `providers` in the configuration names it.",
+          "type": "boolean"
+        }
+      }
+    },
     "provider": {
       "type": "object",
       "additionalProperties": false,
@@ -445,22 +466,7 @@
       "properties": {
         "id": {"$ref": "common.json#/$defs/non_blank_string"},
         "label": {"$ref": "common.json#/$defs/non_blank_string"},
-        "preset": {
-          "description": "How to call the models of the provider. The extension can add settings of the router.",
-          "type": "object",
-          "properties": {
-            "default_models": {"type": "array", "items": {"type": "string"}},
-            "base_url": {"type": "string"},
-            "api_style": {"type": "string"},
-            "responses_path": {"type": "string"},
-            "llm_headers": {"type": "object", "additionalProperties": {"type": "string"}},
-            "extra_body": {
-              "description": "The provider defines these fields. The gateway puts them into each request.",
-              "type": "object"
-            },
-            "is_hidden": {"type": "boolean"}
-          }
-        },
+        "preset": {"$ref": "#/$defs/provider_preset"},
         "is_managed": {"type": "boolean"},
         "callbacks": {
           "type": "object",

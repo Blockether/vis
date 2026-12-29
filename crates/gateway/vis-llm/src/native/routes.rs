@@ -568,7 +568,7 @@ impl Routes {
         for row in &project {
             if let Some(base) = fleet.iter_mut().find(|p| p.id == row.provider.id) {
                 *base = row.provider.clone();
-            } else {
+            } else if !row.is_hidden {
                 fleet.push(row.provider.clone());
             }
         }

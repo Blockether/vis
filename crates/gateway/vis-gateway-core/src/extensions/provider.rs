@@ -1,7 +1,10 @@
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use std::fmt;
-use vis_contract::foreign::{self, fields, filled, flag, object, trimmed, words};
+use vis_contract::{
+    config::NetworkTimeouts,
+    foreign::{self, fields, filled, flag, object, trimmed, words},
+};
 
 /// What an extension declares of a provider: the row of `ProviderBindings::provider`.
 /// A field of another type counts as absent. A header can hold a key, so there is no `Serialize`,
@@ -21,9 +24,10 @@ pub struct ProviderDeclaration {
     pub preset: DeclaredPreset,
 }
 
-/// How to call the models of a declared provider.
-#[derive(Default, Deserialize)]
-#[serde(default)]
+/// How to call the models of a declared provider. An unknown key is an error, so that its author
+/// gets to know that it does nothing.
+#[derive(Clone, Default, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct DeclaredPreset {
     #[serde(deserialize_with = "words")]
     pub default_models: Vec<String>,
@@ -37,6 +41,11 @@ pub struct DeclaredPreset {
     pub llm_headers: Option<Map<String, Value>>,
     #[serde(deserialize_with = "fields")]
     pub extra_body: Option<Map<String, Value>>,
+    #[serde(deserialize_with = "object")]
+    pub network: NetworkTimeouts,
+    /// The lists of a session leave the provider out until the configuration names it.
+    #[serde(deserialize_with = "flag")]
+    pub is_hidden: Option<bool>,
 }
 
 impl ProviderDeclaration {

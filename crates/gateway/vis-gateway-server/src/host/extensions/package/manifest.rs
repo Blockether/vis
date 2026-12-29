@@ -5,7 +5,7 @@ use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned, de::Erro
 use serde_json::Value;
 use std::{collections::BTreeMap, io, ops::Deref};
 use vis_contract::{foreign, view::AppSurfaces};
-use vis_gateway_core::automation;
+use vis_gateway_core::{automation, extensions::DeclaredPreset};
 
 /// Top-level keys that moved into `permissions`.
 pub(in crate::host::extensions) const MOVED: [&str; 4] =
@@ -461,7 +461,14 @@ pub(in crate::host) struct AppAction {
 pub(in crate::host) struct Provider {
     pub id: String,
     pub label: String,
+    #[serde(default, deserialize_with = "preset")]
+    pub preset: Option<DeclaredPreset>,
     pub callbacks: Option<BTreeMap<String, String>>,
+}
+
+fn preset<'de, D: Deserializer<'de>>(from: D) -> Result<Option<DeclaredPreset>, D::Error> {
+    let preset = Option::deserialize(from);
+    preset.map_err(|error| D::Error::custom(format!("the preset of a provider: {error}")))
 }
 
 #[cfg(test)]
@@ -477,6 +484,26 @@ mod tests {
             assert_eq!(read.json, json, "{name}");
             assert_eq!(json["name"], read.name, "{name}");
         }
+    }
+
+    #[test]
+    fn an_unknown_key_of_a_preset_is_refused_by_its_name() {
+        let read = |preset: Value| {
+            let provider = json!({"id":"example","label":"Example","preset":preset});
+            Declaration::read(json!({"name":"demo","providers":[provider]}))
+        };
+        let known = json!({"base_url":"https://models.example/v1", "is_hidden":true,
+            "network":{"ttft_timeout_ms":60_000}});
+        let declaration = read(known).unwrap();
+        let preset = declaration.providers[0].preset.as_ref().unwrap();
+        assert_eq!(preset.is_hidden, Some(true));
+        assert_eq!(preset.network.ttft_timeout_ms, Some(60_000));
+        let error = read(json!({"base-url":"https://models.example/v1"})).unwrap_err();
+        let error = error.to_string();
+        assert!(
+            error.contains("the preset of a provider: unknown field `base-url`"),
+            "{error}"
+        );
     }
 
     #[test]

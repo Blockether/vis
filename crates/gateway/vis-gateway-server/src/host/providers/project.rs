@@ -205,6 +205,7 @@ fn definition(declared: ProviderDeclaration, enrich: Option<&Value>) -> Option<D
     def.responses_path = preset.responses_path.filter(|path| is_response_path(path));
     def.extra_headers = preset.llm_headers.as_ref().map(headers).unwrap_or_default();
     def.extra_body = preset.extra_body.unwrap_or_default();
+    def.network = preset.network;
     Some(def)
 }
 
@@ -241,6 +242,7 @@ pub(in crate::host) async fn fleet(
             .unwrap_or_default();
         rows.push(vis_llm::native::ProjectProviderRow {
             provider,
+            is_hidden: declared.preset.is_hidden == Some(true),
             auth,
             status,
             limits: if quota.is_some() {
@@ -387,5 +389,22 @@ impl ScopedCredentials {
             }
             Err(CredentialError::Missing)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ProviderDeclaration, definition};
+    use serde_json::json;
+
+    #[test]
+    fn the_timeouts_of_a_preset_reach_the_requests() {
+        let declared = ProviderDeclaration::read(&json!({
+            "id": "example",
+            "preset": {"default_models": ["slow"], "network": {"ttft_timeout_ms": 600_000}},
+        }));
+        let network = definition(declared, None).unwrap().network;
+        assert_eq!(network.ttft_timeout_ms, Some(600_000));
+        assert_eq!(network.idle_timeout_ms, None);
     }
 }

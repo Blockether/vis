@@ -872,15 +872,15 @@ impl Installed {
 }
 
 /// The model of a new session that names none: the default provider of the config, or the
-/// first one of an extension that is managed or has an entry in the config.
+/// first one of an extension that has an entry in the config, or is managed and not hidden.
 fn default_model(
     installed: &super::extensions::Installed,
     config: &ProviderConfig,
 ) -> Option<ModelPin> {
     let usable = |id: &&str| {
-        installed
-            .provider(id)
-            .is_some_and(|row| ProviderDeclaration::read(row).is_managed == Some(true))
+        let declared = installed.provider(id).map(ProviderDeclaration::read);
+        declared
+            .is_some_and(|row| row.is_managed == Some(true) && row.preset.is_hidden != Some(true))
             || config.providers.iter().any(|entry| entry.id == *id)
     };
     let defaults = &config.default_models;

@@ -79,6 +79,8 @@ impl std::fmt::Debug for ConfigChange {
 #[derive(Debug)]
 pub struct ProjectProviderRow {
     pub provider: Provider,
+    /// The list leaves it out until the configuration names it.
+    pub is_hidden: bool,
     pub auth: Option<AuthKind>,
     pub status: AuthStatus,
     pub limits: LimitsReport,

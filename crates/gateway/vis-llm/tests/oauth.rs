@@ -367,9 +367,10 @@ async fn project_auth_uses_the_starting_registration_even_without_context() {
                 if !matches!(session, "one" | "two") {
                     return Ok(Vec::new());
                 }
-                Ok(vec![ProjectProviderRow {
+                // The configuration names only the first one.
+                let row = |id: &str, is_hidden| ProjectProviderRow {
                     provider: vis_llm_providers::router::Provider {
-                        id: "fixture-provider".into(),
+                        id: id.into(),
                         label: format!("Project {session}"),
                         managed: true,
                         models: vec![vis_llm_providers::catalog::Model {
@@ -379,14 +380,19 @@ async fn project_auth_uses_the_starting_registration_even_without_context() {
                         .into(),
                         ..Default::default()
                     },
+                    is_hidden,
                     auth: Some(vis_llm_providers::presets::AuthKind::OAuth),
                     status: AuthStatus::new(AuthState::Verified, true),
                     limits: vis_llm_providers::limits::empty_report(
-                        "fixture-provider",
+                        id,
                         ReportStatus::Unsupported,
                         0,
                     ),
-                }])
+                };
+                Ok(vec![
+                    row("fixture-provider", session == "two"),
+                    row("hidden-provider", true),
+                ])
             })
         }
         fn project_provider<'a>(

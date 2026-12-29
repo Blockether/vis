@@ -45,6 +45,14 @@ def test_provider_values_are_frozen_and_preserve_opaque_payloads():
     assert preset.extra_body["nested"]["keep_this_key"] == (1, 2)
 
 
+def test_a_preset_carries_the_timeouts_of_a_slow_model():
+    preset = vis.ProviderPreset(network={"ttft_timeout_ms": 600_000}, is_hidden=True)
+    wire = preset.to_wire()
+    assert wire["network"] == {"ttft_timeout_ms": 600_000}
+    assert wire["is_hidden"] is True
+    assert _contracts.validate("extension", "provider_preset", wire) == wire
+
+
 @pytest.mark.parametrize("api_style", ["openai-responses"])
 def test_responses_path_defaults_to_inheritance(api_style):
     for record in (
@@ -131,7 +139,8 @@ def test_provider_limits_match_the_shared_schema():
         lambda: vis.ProviderPreset(llm_headers={"X-Test": 3}),
         lambda: vis.ProviderPreset(extra_body={"number": float("nan")}),
         lambda: vis.ProviderPreset(extra={"base_url": "shadow"}),
-        lambda: vis.ProviderPreset(extra={"base-url": "shadow"}),
+        lambda: vis.ProviderPreset(network={"ttft_timeout": 60}),
+        lambda: vis.ProviderPreset(network={"ttft_timeout_ms": -1}),
         lambda: vis.ProviderCredential(""),
         lambda: vis.ProviderCredential(None),
         lambda: vis.ProviderStatus("false"),
