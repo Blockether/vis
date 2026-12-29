@@ -146,7 +146,7 @@ fn save(
     scope: &str,
     target: Option<&str>,
 ) -> io::Result<()> {
-    if vis_config::validate(&json!({"mcp": {"servers": {name: spec}}})).is_err() {
+    if vis_config::validate_at(&["mcp", "servers", name], spec.clone()).is_err() {
         return Err(argument(&format!(
             "Invalid MCP server configuration for {name}."
         )));

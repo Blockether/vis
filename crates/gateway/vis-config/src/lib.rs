@@ -29,7 +29,7 @@ pub use legacy::model_key;
 pub use notices::{Notice, Severity, report, root_alias_valid};
 pub use providers::ProviderConfig;
 pub use sandbox::Sandboxes;
-pub use schema::{Problem, distribution_runtime, validate, validate_setting_value};
+pub use schema::{Problem, distribution_runtime, validate, validate_at, validate_setting_value};
 
 pub use settings::SettingSpec;
 

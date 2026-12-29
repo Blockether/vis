@@ -1,4 +1,4 @@
-use crate::{Problem, ProviderConfig, schema::removed_runtime_setting, validate};
+use crate::{Problem, ProviderConfig, schema::removed_runtime_setting, validate, validate_at};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value, json};
 use std::{
@@ -380,7 +380,7 @@ pub(crate) fn prune_machine(raw: &mut Value) {
     state.shift_remove("environment");
     if state
         .get("vision_memory")
-        .is_some_and(|v| validate(&json!({"vision_memory":v})).is_err())
+        .is_some_and(|v| validate_at(&["vision_memory"], v.clone()).is_err())
     {
         state.shift_remove("vision_memory");
     }
@@ -529,7 +529,7 @@ impl Config {
         match raw.get("runtime") {
             None => Ok(crate::distribution_runtime().into()),
             Some(id) => {
-                validate(&json!({"runtime": id}))?;
+                validate_at(&["runtime"], id.clone())?;
                 #[expect(clippy::expect_used, reason = "the schema accepts only a string ID")]
                 Ok(id.as_str().expect("Validated runtime ID").into())
             }
@@ -867,7 +867,7 @@ fn merge_mcp(project: &mut Value, text: &str, host: &dyn ConfigFiles) {
         let Some(spec) = claude_spec(&entry) else {
             continue;
         };
-        if validate(&json!({"mcp":{"servers":{&name:spec}}})).is_ok() {
+        if validate_at(&["mcp", "servers", &name], spec.clone()).is_ok() {
             shared.insert(name, spec);
         }
     }

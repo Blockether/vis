@@ -1,6 +1,6 @@
 //! Resolve typed setting rows without file or store access.
 
-use crate::{Config, Tier, validate, validate_setting_value};
+use crate::{Config, Tier, validate_at, validate_setting_value};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -772,7 +772,7 @@ pub fn revision(input: RevisionInput<'_>, key: &[u8; 32]) -> String {
 
 pub fn checked_name(id: &str, value: &Value) -> Option<String> {
     let value = value.as_str()?;
-    validate(&json!({id:value})).ok()?;
+    validate_at(&[id], value).ok()?;
     Some(value.trim().to_owned())
 }
 

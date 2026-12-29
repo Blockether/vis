@@ -105,6 +105,12 @@ pub fn validate(config: &Value) -> Result<(), Vec<Problem>> {
     }
 }
 
+/// Validate `value` as the only member of a config, at the keys of `path`.
+pub fn validate_at(path: &[&str], value: impl Into<Value>) -> Result<(), Vec<Problem>> {
+    let within = |inner, key: &&str| Value::from_iter([(*key, inner)]);
+    validate(&path.iter().rfold(value.into(), within))
+}
+
 /// Check a setting value or envelope against a definition in the wire contract.
 pub fn validate_setting_value(def: &str, value: &Value) -> bool {
     let gateway = &SCHEMAS.gateway;

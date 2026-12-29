@@ -8,7 +8,7 @@ use vis_cli::{Arguments, Globals, Output};
 use vis_config::{Config, ConfigPaths, ConfigSources, Tier};
 
 fn checked(id: &str) -> io::Result<&str> {
-    if vis_config::validate(&json!({"runtime": id})).is_err() {
+    if vis_config::validate_at(&["runtime"], id).is_err() {
         return Err(argument(&format!(
             "Invalid runtime ID: {}. Use 1 to 40 lowercase letters, digits or hyphens. Start with a letter.",
             Value::from(id)
