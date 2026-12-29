@@ -1,6 +1,5 @@
 //! Test-only Chat adapter. It can only connect to a loopback fixture.
 use super::{Execution, Factories, Gateway, Turn};
-use serde_json::json;
 use std::{
     collections::VecDeque,
     io,

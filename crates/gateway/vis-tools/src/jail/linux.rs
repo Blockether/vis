@@ -6,7 +6,6 @@ pub(super) mod landlock;
 use crate::jail::{abi::LaunchPolicy, files::real_or_missing};
 use std::{
     collections::BTreeSet,
-    env,
     ffi::OsString,
     fs, io,
     path::{Component, Path, PathBuf},

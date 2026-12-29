@@ -1,5 +1,6 @@
 //! Session-local projection only. A Space ID in ctx does not authorize an operation.
 use super::{Installed, SessionFacts, peer, retained::Lease};
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 use crate::client_proof::session::steering::attachment::WorkerScope;
 use std::{sync::Arc, time::Duration};
 use tokio::sync::oneshot;
@@ -76,6 +77,7 @@ impl WorkerQuery {
         &self.session
     }
 
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub(crate) fn with_scope<T>(&self, work: impl FnOnce(WorkerScope<'_>) -> T) -> T {
         work(WorkerScope {
             session: &self.session,
@@ -121,7 +123,7 @@ impl WorkerQuery {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
 mod tests {
     use super::super::{SessionContext, retained::Cache};
     use super::*;

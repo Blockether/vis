@@ -289,11 +289,11 @@ mod tests {
                     async move {
                         assert_eq!(request.uri().path(), "/v1/push");
                         assert_eq!(
-                            request.headers().get(Header::Authorization).unwrap(),
+                            request.headers().get(Header::Authorization.name()).unwrap(),
                             "Bearer fixture-secret"
                         );
                         assert_eq!(
-                            request.headers().get(Header::ContentType).unwrap(),
+                            request.headers().get(Header::ContentType.name()).unwrap(),
                             "application/json"
                         );
                         let bytes = request.into_body().collect().await.unwrap().to_bytes();
