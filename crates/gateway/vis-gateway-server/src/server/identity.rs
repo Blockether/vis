@@ -427,9 +427,12 @@ impl Login {
         self.checked().await == Some(entrant)
     }
 
-    /// Recheck both the live login and the operator's private grant after discovery.
+    /// Recheck both the live login and the owner's admission grant after discovery.
     pub(crate) async fn model_choice(self, entrant: Entrant, row: String) -> bool {
-        if !matches!(entrant, Entrant::Member(_)) || !self.is_still(entrant).await {
+        let Entrant::Member(admission) = entrant else {
+            return false;
+        };
+        if row.is_empty() || row == "local" || !self.is_still(entrant).await {
             return false;
         }
         crate::host::spawn_blocking(move || {
@@ -438,7 +441,8 @@ impl Login {
                 .as_ref()
                 .and_then(|p| p.identity_root().map(Path::to_owned));
             root.is_some_and(|root| {
-                crate::identity_files::protection::host::model_choice(&root, &row)
+                crate::identity_files::protection::host::model_choice(&root, &admission, None)
+                    .unwrap_or(false)
             })
         })
         .await

@@ -47,8 +47,6 @@ pub(super) struct Grant {
     owner: Option<PathBuf>,
     owner_projects: Option<PathBuf>,
     #[serde(default)]
-    model_choosers: Vec<String>,
-    #[serde(default)]
     folders: Vec<crate::client_proof::authority::picker::Approval>,
 }
 
@@ -117,18 +115,45 @@ impl Grant {
     }
 }
 
-/// Only an explicit operator grant to this gateway's member row allows model choice.
-pub(crate) fn model_choice(root: &Path, row: &str) -> bool {
-    let Ok(files) = LocalFiles::open(root, Custodian::Gateway) else {
-        return false;
+/// A fresh admission never inherits a previous member's model choice.
+pub(crate) fn model_choice(
+    root: &Path,
+    admission: &[u8; 32],
+    change: Option<bool>,
+) -> Result<bool, StoreError> {
+    let files = LocalFiles::open(root, Custodian::Gateway)?;
+    let (grant, _lock) = Grant::locked(&files)?;
+    if !matches!(grant.mode, Mode::Remote) || *admission == [0; 32] {
+        return Err(Corrupt);
+    }
+    let name = std::ffi::CString::new(format!(
+        "model-choice-{}",
+        crate::client_proof::portal::hex(admission)
+    ))
+    .map_err(|_| Corrupt)?;
+    if change == Some(false) {
+        files.discard(&name)?;
+        files.sync_dir()?;
+        return Ok(false);
+    }
+    let mut file = match open_at(files.dir.as_raw_fd(), &name, READ | libc::O_NONBLOCK) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            if change == Some(true) {
+                files.install(&name, &[admission])?;
+                return Ok(true);
+            }
+            return Ok(false);
+        }
+        Err(_) => return Err(Unreadable),
     };
-    let Ok(grant) = Grant::read(&files) else {
-        return false;
-    };
-    matches!(grant.mode, Mode::Remote)
-        && !row.is_empty()
-        && row != "local"
-        && grant.model_choosers.iter().any(|allowed| allowed == row)
+    private(&file, false)?;
+    let mut data = [0; 33];
+    let n = file.read(&mut data).map_err(|_| Unreadable)?;
+    if n != 32 || data.get(..n) != Some(admission.as_slice()) {
+        return Err(Corrupt);
+    }
+    Ok(true)
 }
 
 type Lease = Option<(Folder, Option<Folder>)>;

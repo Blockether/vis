@@ -1,15 +1,16 @@
-import { type ComponentProps, useEffect, useState } from 'react';
+import { type ComponentProps, useEffect, useId, useRef, useState } from 'react';
 import type { Call } from '../lib/identity-client';
 import { councilAccess, councilLinks, type Attach } from '../lib/identity-council';
 import { ownerDevices } from '../lib/identity-devices';
 import type { Decide } from '../lib/people-decisions';
-import { invitations, people, projects, projectShare, removePerson } from '../lib/identity-people';
+import { invitations, people, projects, projectShare, removePerson, setPeopleModels } from '../lib/identity-people';
 import { CouncilAttachments } from './CouncilAttachments';
 import { InvitePerson } from './InvitePerson';
 import { OwnerDevices } from './OwnerDevices';
 import { ProjectSharing } from './ProjectSharing';
 import { RemoveMember } from './RemoveMember';
 import { Button } from './ui/button';
+import { Switch } from './ui/switch';
 
 type Props = {
   call: Call;
@@ -24,6 +25,7 @@ type Member = {
   human: string;
   name: string;
   removal: ComponentProps<typeof RemoveMember>['access'];
+  models: ModelAccess | null;
   shares: { project: string; access: ComponentProps<typeof ProjectSharing>['access'] }[];
   links: { session: string; access: ComponentProps<typeof CouncilAttachments>['access'] }[];
 };
@@ -33,11 +35,15 @@ async function load({ call, attach }: Pick<Props, 'call' | 'attach'>): Promise<M
   const [everyone, { projects: owned, shares }, links] = await Promise.all([
     people(call), projects(call), councilLinks(call),
   ]);
-  return Promise.all(everyone.filter(({ role }) => role === 'Member').map(async ({ human, name: signed }) => {
+  return Promise.all(everyone.filter(({ role }) => role === 'Member').map(async ({ human, name: signed, admission, allow_models }) => {
     const name = signed ?? `Member ${human.slice(0, 8)}`;
     return {
       human, name,
       removal: { person: signed, human, role: 'Member', surface: 'Browser', remove: id => removePerson(call, id) },
+      models: admission === undefined ? null : {
+        allowed: allow_models,
+        setAllowed: allow => setPeopleModels(call, human, admission, allow),
+      },
       shares: owned.map(project => ({
         project: project.id,
         access: {
@@ -53,6 +59,53 @@ async function load({ call, attach }: Pick<Props, 'call' | 'attach'>): Promise<M
       })),
     };
   }));
+}
+
+type ModelAccess = { allowed: boolean; setAllowed: (allow: boolean) => Promise<boolean> };
+
+function MemberModelAccess({ access }: { access: ModelAccess }) {
+  const [scope, setScope] = useState({ access, key: 0 });
+  if (scope.access !== access) {
+    setScope({ access, key: scope.key + 1 });
+    return null;
+  }
+  return <ModelAccessSwitch key={scope.key} access={access} />;
+}
+
+function ModelAccessSwitch({ access }: { access: ModelAccess }) {
+  const id = useId();
+  const description = `${id}-description`;
+  const [allowed, setAllowed] = useState(access.allowed);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const flight = useRef(false);
+
+  async function change(allow: boolean) {
+    if (flight.current) return;
+    flight.current = true;
+    setBusy(true);
+    setFailed(false);
+    try {
+      setAllowed(await access.setAllowed(allow));
+    } catch {
+      setFailed(true);
+    }
+    flight.current = false;
+    setBusy(false);
+  }
+
+  const label = 'Allow gateway models';
+  return <div>
+    <div className="flex min-h-(--layout-navigation-row) items-center gap-(--layout-md)">
+      <label htmlFor={id} className="flex min-w-0 flex-1 cursor-pointer flex-col justify-center self-stretch">
+        <span className="emphasis-label">{label}</span>
+        <span id={description} className="type-control-detail text-muted">Lets this member choose a model. Turning this off does not disable inference.</span>
+      </label>
+      <Switch id={id} label={label} aria-describedby={description} checked={allowed}
+        disabled={busy} isBusy={busy} onCheckedChange={allow => void change(allow)} />
+    </div>
+    {failed && <output>Could not change model access. Try again.</output>}
+  </div>;
 }
 
 /** What the gateway owner manages: people, their read-only projects and Council links. */
@@ -99,6 +152,7 @@ export function OwnerHome(props: Props) {
     {Array.isArray(members) && members.map(member => (
       <section key={member.human} aria-label={member.name} className="flex flex-col gap-(--layout-gap) border-t border-edge pt-(--layout-md)">
         <RemoveMember access={member.removal} />
+        {member.models && <MemberModelAccess access={member.models} />}
         {member.shares.map(({ project, access }) => <ProjectSharing key={project} access={access} />)}
         {member.links.map(({ session, access }) => <CouncilAttachments key={session} access={access} />)}
       </section>

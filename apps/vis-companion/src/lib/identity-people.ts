@@ -4,7 +4,9 @@ import { toHex, type Call } from './identity-client';
 import { gatewayWindow, type GatewayTime } from './identity-client-clock';
 import { downloadedBlob } from './shared-download';
 
-export type Person = { human: string; name: string | null; role: string };
+type ModelAdmission = { admission: string; allow_models: boolean };
+export type Person = { human: string; name: string | null; role: string }
+  & (ModelAdmission | { admission?: never; allow_models?: never });
 type Row = { id: string; title: string | null };
 type Message = { turn_id: string; question: string; answer: string | null };
 
@@ -70,7 +72,18 @@ function messages(value: unknown): Message[] {
 
 export async function people(call: Call): Promise<Person[]> {
   return list(record(await call('people', {})).people)
-    .map(({ human, name, role }) => ({ human: key(human), name: optional(name), role: text(role) }));
+    .map(({ human, name, role, admission, allow_models }) => {
+      const person = { human: key(human), name: optional(name), role: text(role) };
+      if (person.role === 'Member' && typeof admission === 'string' && /^[a-f0-9]{64}$/.test(admission)
+        && typeof allow_models === 'boolean') return { ...person, admission, allow_models };
+      return person;
+    });
+}
+
+export async function setPeopleModels(call: Call, human: string, admission: string, allow: boolean): Promise<boolean> {
+  const { allowed } = record(await call('people/models', { human, admission, allow }));
+  if (typeof allowed !== 'boolean') throw new Error('Invalid reply');
+  return allowed;
 }
 
 /** The addresses of a one-time code, each with its link and QR code. */

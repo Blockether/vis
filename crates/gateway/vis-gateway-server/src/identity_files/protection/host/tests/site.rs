@@ -779,7 +779,7 @@ async fn the_owner_admits_one_person_who_never_manages_the_gateway() {
             people["people"],
             json!([
                 {"human": hex(alice.id.as_bytes()), "name": null, "role": "Owner"},
-                {"human": hex(bob.id.as_bytes()), "name": "Bob", "role": "Member"},
+                {"human": hex(bob.id.as_bytes()), "name": "Bob", "role": "Member", "admission": people["people"][1]["admission"], "allow_models":false},
             ])
         );
         assert!(login(&tablet).await.is_none());
@@ -1792,17 +1792,33 @@ async fn a_member_keeps_one_own_row_in_the_main_store() {
     let open = |name: &str| SqliteStore::open(host.home.join(name)).unwrap();
     binding.verify(&open("main")).unwrap();
 
-    // Production host grant. Please keep default denial, isolation and withdrawal covered.
-    let file = host.root.join("host.json");
-    let original = fs::read(&file).unwrap();
-    let mut settings: serde_json::Value = serde_json::from_slice(&original).unwrap();
-    assert!(!model_choice(&host.root, &row));
-    settings["model_choosers"] = serde_json::to_value([&row]).unwrap();
-    fs::write(&file, serde_json::to_vec(&settings).unwrap()).unwrap();
-    assert!(model_choice(&host.root, &row));
-    assert!(!model_choice(&host.root, "other"));
-    fs::write(&file, original).unwrap();
-    assert!(!model_choice(&host.root, &row));
+    // Production owner switch. Please keep default denial, restart and withdrawal covered.
+    let mut headers = hyper::HeaderMap::new();
+    headers.insert("host", "gateway".parse().unwrap());
+    headers.insert("authorization", member.parse().unwrap());
+    let live = crate::server::identity::Login::read(&headers).unwrap();
+    let entrant = live.checked().await.unwrap();
+    let allowed = || live.clone().model_choice(entrant, row.clone());
+    assert!(!allowed().await);
+    let list = post("people", &auth, json!({})).await.unwrap();
+    let person = &list["people"][1];
+    assert_eq!(person["allow_models"], false);
+    let decision = |allow: bool| json!({"human": hex(bob.id.as_bytes()), "admission":person["admission"], "allow":allow});
+    let change = "people/models";
+    assert!(
+        post(change, &[("authorization", &member)], decision(true))
+            .await
+            .is_none()
+    );
+    let mut stale = decision(true);
+    stale["admission"] = hex(&[0; 32]).into();
+    assert!(post(change, &auth, stale).await.is_none());
+    assert!(!allowed().await);
+    for value in [true, true, false, false, true] {
+        let updated = post(change, &auth, decision(value)).await.unwrap();
+        assert_eq!(updated["allowed"], value);
+        assert_eq!(allowed().await, value);
+    }
 
     // The folder of the member belongs to that row alone.
     let files = fs::read_dir(&host.root)
@@ -1899,6 +1915,8 @@ async fn a_member_keeps_one_own_row_in_the_main_store() {
     assert_eq!(seat(&member).await, Some(row.clone()));
     ENDED_WORK.lock().clear();
     let auth = [("authorization", owner.as_str())];
+    let again = post("people", &auth, json!({})).await.unwrap();
+    assert_eq!(again["people"][1]["allow_models"], true);
     let remove = json!({"human": hex(bob.id.as_bytes())});
     // A store that does not answer must not keep the work of the person alive.
     let (free, stuck) = std::sync::mpsc::channel::<()>();

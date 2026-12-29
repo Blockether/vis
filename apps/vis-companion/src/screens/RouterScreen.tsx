@@ -552,6 +552,9 @@ export function ProviderRouterDialog(props: Props) {
     : <ModelDialog picker={picker} options={props} />;
 }
 
+// A visible member session checks for grants and revocations without a reconnect.
+const MEMBER_CATALOG_REFRESH_MS = 30_000;
+
 /** Members see only the gateway's chat catalog and write only this session's model. */
 export function MemberModelPicker({ client, sid, pin, onPicked }: {
   client: GatewayClient;
@@ -567,7 +570,10 @@ export function MemberModelPicker({ client, sid, pin, onPicked }: {
   const loadCatalog = useCallback(async (signal: AbortSignal) => {
     try {
       const { models } = await client.modelsCatalog(signal);
-      if (!signal.aborted) setCatalog({ client, models, signal });
+      if (!signal.aborted) {
+        setCatalog({ client, models, signal });
+        if (!models.length) setOpen(false);
+      }
     } catch {
       if (!signal.aborted) { setCatalog(undefined); setOpen(false); }
     }
@@ -576,15 +582,19 @@ export function MemberModelPicker({ client, sid, pin, onPicked }: {
     const controller = new AbortController();
     let reading = false;
     const refresh = () => {
-      if (reading) return;
+      if (reading || document.visibilityState === 'hidden') return;
       reading = true;
       void loadCatalog(controller.signal).finally(() => { reading = false; });
     };
     refresh();
     window.addEventListener('focus', refresh);
     window.addEventListener('online', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    const timer = window.setInterval(refresh, MEMBER_CATALOG_REFRESH_MS);
     return () => {
       controller.abort();
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
       window.removeEventListener('focus', refresh);
       window.removeEventListener('online', refresh);
     };

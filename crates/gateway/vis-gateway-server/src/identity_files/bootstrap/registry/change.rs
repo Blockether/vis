@@ -76,8 +76,8 @@ impl LocalFiles {
         tests::interrupt()?;
         self.dir.sync_all().map_err(|_| Unreadable)
     }
-    fn discard(&self, name: &CStr) -> Result<(), StoreError> {
-        // SAFETY: fixed non-authoritative staging name in the locked directory.
+    pub(in crate::identity_files) fn discard(&self, name: &CStr) -> Result<(), StoreError> {
+        // SAFETY: a single private name relative to the pinned directory.
         if unsafe { libc::unlinkat(self.dir.as_raw_fd(), name.as_ptr(), 0) } != 0
             && std::io::Error::last_os_error().kind() != std::io::ErrorKind::NotFound
         {

@@ -50,6 +50,7 @@ pub(crate) struct Shown {
 }
 
 pub(crate) struct Person {
+    pub admission: Option<[u8; 32]>,
     pub id: IdentityId,
     pub role: Role,
     pub name: Option<String>,
@@ -117,15 +118,21 @@ impl<I: Installation> Site<I> {
         let parties = state.people.parties(target)?;
         let rows = state
             .authority
-            .administer(
-                credential,
-                target,
-                &parties,
-                |roster, _| Ok(roster.people()),
-            )?;
+            .administer(credential, target, &parties, |roster, _| {
+                roster
+                    .people()
+                    .into_iter()
+                    .map(|(id, role)| {
+                        let admission =
+                            (role == Role::Member).then_some(roster.person(id)?.admission);
+                        Ok((id, role, admission))
+                    })
+                    .collect::<Result<Vec<_>, Invalid>>()
+            })?;
         Ok(rows
             .into_iter()
-            .map(|(id, role)| Person {
+            .map(|(id, role, admission)| Person {
+                admission,
                 id,
                 role,
                 name: state.name(id),

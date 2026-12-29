@@ -4,7 +4,7 @@ import type { Call } from './identity-client';
 
 import {
   invitations, people, personal, personalHistory, projectHistory, projects,
-  projectSessions, projectShare, removePerson,
+  projectSessions, projectShare, removePerson, setPeopleModels,
 } from './identity-people';
 
 const bob = 'b'.repeat(64);
@@ -19,6 +19,21 @@ it('lists and removes people', async () => {
   expect(await removePerson(call, bob)).toBe(true);
   expect(call).toHaveBeenLastCalledWith('people/remove', { human: bob });
   expect(await removePerson(call, bob)).toBe(false);
+});
+
+it('reads model access only from an eligible member and writes it for the same admission', async () => {
+  const admission = 'a'.repeat(64);
+  const member = { human: bob, name: 'Bob', role: 'Member' };
+  const eligible = { ...member, admission, allow_models: false };
+  const call = answers({ people: [eligible, { ...member, admission }, { ...member, allow_models: true },
+    { ...member, admission: 'short', allow_models: true }, { ...eligible, role: 'Admin' }] },
+  { allowed: true }, { allowed: false }, { allowed: 'false' });
+  expect(await people(call)).toEqual([eligible, member, member, member, { ...member, role: 'Admin' }]);
+  expect(await setPeopleModels(call, bob, admission, true)).toBe(true);
+  expect(call).toHaveBeenLastCalledWith('people/models', { human: bob, admission, allow: true });
+  expect(await setPeopleModels(call, bob, admission, false)).toBe(false);
+  expect(call).toHaveBeenLastCalledWith('people/models', { human: bob, admission, allow: false });
+  await expect(setPeopleModels(call, bob, admission, true)).rejects.toThrow('Invalid reply');
 });
 
 it('issues, scans and decides one invitation', async () => {

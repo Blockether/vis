@@ -117,6 +117,43 @@ it('finds models after reconnect and hides them after withdrawal', async () => {
   await waitFor(() => expect(screen.queryByRole('button', { name: modelButton })).toBeNull());
 });
 
+it('refreshes model choice in the foreground without getting focus again', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  try {
+    let answer = Promise.resolve(reply(403));
+    const { read } = open(() => answer, 'model-choice-changed');
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole('button', { name: modelButton })).toBeNull();
+    let grant!: (response: Response) => void;
+    answer = new Promise(resolve => { grant = resolve; });
+    await act(async () => vi.advanceTimersByTimeAsync(30_000));
+    expect(read).toHaveBeenCalledTimes(2);
+    await act(async () => vi.advanceTimersByTimeAsync(30_000));
+    expect(read).toHaveBeenCalledTimes(2);
+    await act(async () => grant(Response.json(catalog)));
+    fireEvent.click(await screen.findByRole('button', { name: modelButton }));
+    expect(screen.getByRole('dialog', { name: 'Model' })).toBeVisible();
+    answer = Promise.resolve(reply(403));
+    await act(async () => vi.advanceTimersByTimeAsync(30_000));
+    expect(screen.queryByRole('dialog', { name: 'Model' })).toBeNull();
+    expect(screen.queryByRole('button', { name: modelButton })).toBeNull();
+    visibility.mockReturnValue('hidden');
+    await act(async () => vi.advanceTimersByTimeAsync(60_000));
+    expect(read).toHaveBeenCalledTimes(3);
+    visibility.mockReturnValue('visible');
+    await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+    expect(read).toHaveBeenCalledTimes(4);
+    close();
+    close = () => {};
+    await act(async () => vi.advanceTimersByTimeAsync(30_000));
+    expect(read).toHaveBeenCalledTimes(4);
+  } finally {
+    visibility.mockRestore();
+    vi.useRealTimers();
+  }
+});
+
 it('does not mark a refused write as selected', async () => {
   const { gateway } = open(() => Response.json(catalog), 'refused-write');
   gateway.answer({ setSessionModel: reply(403) });

@@ -285,6 +285,35 @@ struct Decide {
     allow: bool,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ModelDecision {
+    human: String,
+    admission: String,
+    allow: bool,
+}
+#[derive(serde::Serialize)]
+struct ModelResult {
+    allowed: bool,
+}
+#[derive(serde::Serialize)]
+struct ModelChoice {
+    admission: String,
+    allow_models: bool,
+}
+#[derive(serde::Serialize)]
+struct PersonRow {
+    human: String,
+    name: Option<String>,
+    role: &'static str,
+    #[serde(flatten)]
+    choice: Option<ModelChoice>,
+}
+#[derive(serde::Serialize)]
+struct People {
+    people: Vec<PersonRow>,
+}
+
 fn role(role: Role) -> &'static str {
     match role {
         Role::Owner => "Owner",
@@ -789,8 +818,59 @@ impl<I: Installation> Site<I> {
             "people" => {
                 empty(body)?;
                 let rows = self.people(target, credential)?;
-                let row = |p: Person| json!({"human": hex(p.id.as_bytes()), "name": p.name, "role": role(p.role)});
-                Ok(json!({"people": rows.into_iter().map(row).collect::<Vec<_>>()}))
+                let people = rows
+                    .into_iter()
+                    .map(|p: Person| {
+                        let choice = p
+                            .admission
+                            .map(|admission| {
+                                let allow_models =
+                                    crate::identity_files::protection::host::model_choice(
+                                        &self.root, &admission, None,
+                                    )
+                                    .map_err(|_| Invalid)?;
+                                Ok::<_, Invalid>(ModelChoice {
+                                    admission: hex(&admission),
+                                    allow_models,
+                                })
+                            })
+                            .transpose()?;
+                        Ok::<_, Invalid>(PersonRow {
+                            human: hex(p.id.as_bytes()),
+                            name: p.name,
+                            role: role(p.role),
+                            choice,
+                        })
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                serde_json::to_value(People { people }).map_err(|_| Invalid)
+            }
+            "people/models" => {
+                let ModelDecision {
+                    human,
+                    admission,
+                    allow,
+                } = read(body)?;
+                let person = self.human(&human)?.id();
+                let admission = unhex::<32>(&admission).ok_or(Invalid)?;
+                let state = self.state.as_ref().ok_or(Invalid)?;
+                let parties = state.people.parties(target)?;
+                let allowed =
+                    state
+                        .authority
+                        .administer(credential, target, &parties, |roster, _| {
+                            let current = roster.person(person)?;
+                            if current.role != Role::Member || current.admission != admission {
+                                return Err(Invalid);
+                            }
+                            crate::identity_files::protection::host::model_choice(
+                                &self.root,
+                                &admission,
+                                Some(allow),
+                            )
+                            .map_err(|_| Invalid)
+                        })?;
+                serde_json::to_value(ModelResult { allowed }).map_err(|_| Invalid)
             }
             "invite" => {
                 let Invite { page } = read(body)?;
