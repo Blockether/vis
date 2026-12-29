@@ -2,8 +2,12 @@
 //! a large account. SQLite counts its virtual machine steps, so these tests need no clock.
 //! A few steps depend on the place of a random id in an index.
 use crate::{SqliteStore, agents, aggregates, attachments, steps, turns, usage};
-use rusqlite::{StatementStatus::VmStep, ToSql};
-use vis_contract::steps::StepRecord;
+use rusqlite::{StatementStatus::VmStep, ToSql, ffi};
+use std::{collections::BTreeMap, ffi::CStr};
+use vis_contract::{
+    ids::StepId,
+    steps::{Step, StepRecord, StepStatus},
+};
 use vis_store::*;
 
 /// A turn with an image, two saved steps and an open one.
@@ -191,4 +195,95 @@ fn a_turn_summary_does_not_read_each_turn() {
             .turn_count,
         21
     );
+}
+
+/// What each statement that the connection keeps made since the last call, in steps of SQLite.
+fn statement_costs(store: &SqliteStore) -> BTreeMap<String, i32> {
+    store
+        .read(|db| {
+            let mut costs = BTreeMap::new();
+            let mut statement = std::ptr::null_mut();
+            loop {
+                // SAFETY: the connection is locked, so its list of statements stays the same, and
+                // SQLite owns the text of a statement as long as the statement lives.
+                let (sql, steps) = unsafe {
+                    statement = ffi::sqlite3_next_stmt(db.handle(), statement);
+                    if statement.is_null() {
+                        return Ok(costs);
+                    }
+                    let steps = ffi::sqlite3_stmt_status(statement, VmStep as i32, 1);
+                    (CStr::from_ptr(ffi::sqlite3_sql(statement)), steps)
+                };
+                costs.insert(sql.to_string_lossy().into_owned(), steps);
+            }
+        })
+        .unwrap()
+}
+
+/// The store calls of one step of a running turn.
+fn run_step(store: &SqliteStore, session: &str, turn: &str, state: &TurnStateId, position: u64) {
+    let branch = store.session_latest_state_id(session).unwrap().unwrap();
+    let step = |status| {
+        let id = StepId::at(turn, position);
+        let step = Step::new(id, position, 1, status, Vec::new());
+        PackedStep::new(&step.into()).unwrap()
+    };
+    assert!(
+        store
+            .step_put(turn, Some(state), &step(StepStatus::Running))
+            .unwrap()
+    );
+    let input = NewIteration {
+        turn_id: turn.into(),
+        assistant_prose: Some(format!("Step {position}.")),
+        step_position: i64::try_from(position).ok(),
+        ..Default::default()
+    };
+    let replay = ReplayStep {
+        session: session.into(),
+        state: state.clone(),
+        position,
+        content: PackedJson::from_text("{}".into()),
+    };
+    let forms = PackedForms::new(&input).unwrap();
+    store
+        .iteration_append_checkpoint(&input, &forms, state, &replay)
+        .unwrap()
+        .unwrap();
+    store
+        .session_set_prompt_cache(&branch, "{}", i64::MAX)
+        .unwrap();
+    assert!(store.session_prompt_cache(&branch).unwrap().is_some());
+    assert!(store.turn_last_call(turn).unwrap().is_some());
+    assert!(store.session_get(session).unwrap().is_some());
+    assert!(store.session_turn(session, turn).unwrap().is_some());
+}
+
+#[test]
+fn a_step_costs_the_same_in_a_long_turn_and_in_a_large_store() {
+    let store = SqliteStore::memory().unwrap();
+    let session = add_session(&store);
+    let turn = add_turn(&store, &session);
+    let state = store.turn_states(&turn).unwrap().remove(0).state_id;
+    let run = |position| run_step(&store, &session, &turn, &state, position);
+    run(4);
+    statement_costs(&store);
+    run(5);
+    let short = statement_costs(&store);
+    for position in 6..200 {
+        run(position);
+    }
+    for _ in 0..20 {
+        add_team(&store);
+    }
+    statement_costs(&store);
+    run(200);
+    let long = statement_costs(&store);
+    assert!(short.values().filter(|steps| **steps > 0).count() > 10);
+    let grown: Vec<_> = short
+        .into_iter()
+        .map(|(sql, before)| (before, long.get(&sql).copied().unwrap_or_default(), sql))
+        .filter(|(before, after, _)| *after > before + 40)
+        .collect();
+    assert!(grown.is_empty(), "{grown:#?}");
 }

@@ -285,6 +285,8 @@ pub trait IterationStore {
         &self,
         ids: &[String],
     ) -> Result<BTreeMap<String, Vec<IterationUsage>>>;
+    /// The last model call of the latest attempt and its route.
+    fn turn_last_call(&self, id: &str) -> Result<Option<(String, Option<Routing>)>>;
     /// Reads no code, text or output.
     fn turn_measures(&self, id: &str) -> Result<TurnMeasures>;
     fn iterations_meta(&self, ids: &[String]) -> Result<BTreeMap<String, Vec<IterationMeta>>>;

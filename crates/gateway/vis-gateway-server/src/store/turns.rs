@@ -727,18 +727,12 @@ impl NativeStore {
     /// Which model the last call of the turn chose and which one ran it.
     pub(crate) fn turn_route(&self, sid: String, turn: String) -> StoreFuture<'_, CallRoute> {
         self.read(move |r| {
-            let calls =
-                r.db.turns_iteration_usage(std::slice::from_ref(&turn))?
-                    .remove(&turn)
-                    .unwrap_or_default();
-            let last = calls
-                .last()
-                .map(|call| (call.id.as_str(), call.llm_routing.as_ref()));
-            Ok(steps::last_route(
-                &crate::runtime_dir::logs(r.home),
-                &sid,
-                last,
-            ))
+            let last = r.db.turn_last_call(&turn)?;
+            let last = last
+                .as_ref()
+                .map(|(id, route)| (id.as_str(), route.as_ref()));
+            let logs = crate::runtime_dir::logs(r.home);
+            Ok(steps::last_route(&logs, &sid, last))
         })
     }
 

@@ -103,6 +103,9 @@ fn route(provider: Option<String>, model: Option<String>) -> Option<ModelRoute> 
 }
 
 /// The five columns of a route.
+const ROUTING: &str = "i.llm_selected_provider,i.llm_selected_model,i.llm_actual_provider,\
+    i.llm_actual_model,i.is_llm_fallback";
+
 fn routing(cells: &mut Cells<'_>) -> rusqlite::Result<Option<Routing>> {
     let selected = route(cells.get()?, cells.get()?);
     let actual = route(cells.get()?, cells.get()?);
@@ -456,8 +459,7 @@ const USAGE: Columns<IterationUsage> = columns!(IterationUsage {
         FROM json_each(i.request_health,'$.cache_warms') w)",
     finished_at: "i.finished_at",
     llm_full_duration_ms: "i.llm_full_duration_ms",
-    llm_routing: "i.llm_selected_provider,i.llm_selected_model,i.llm_actual_provider,i.llm_actual_model,
-        i.is_llm_fallback" => routing,
+    llm_routing: ROUTING => routing,
 });
 const LATEST_STATES: &str = "s.session_turn_soul_id IN (SELECT value FROM json_each(?1)) AND s.version=(
         SELECT max(x.version) FROM session_turn_state x WHERE x.session_turn_soul_id=s.session_turn_soul_id)";
@@ -468,6 +470,12 @@ const USAGE_OF_TURNS: Select<(String, IterationUsage)> = select!(
     "FROM session_turn_state s JOIN session_turn_iteration i ON i.session_turn_state_id=s.id WHERE ",
     LATEST_STATES,
     " ORDER BY i.position"
+);
+
+const LAST_CALL: Columns<(String, Option<Routing>)> = columns!(("i.id", ROUTING => routing));
+const LAST_CALL_OF_STATE: Select<(String, Option<Routing>)> = select!(
+    LAST_CALL,
+    "FROM session_turn_iteration i WHERE i.session_turn_state_id=?1 ORDER BY i.position DESC LIMIT 1"
 );
 
 const MEASURES: Columns<TurnMeasures> = columns!(TurnMeasures {
@@ -559,6 +567,14 @@ impl IterationStore for SqliteStore {
         self.read(|db| {
             USAGE_OF_TURNS.group(db, [ids], &mut result)?;
             Ok(result)
+        })
+    }
+
+    fn turn_last_call(&self, id: &str) -> vis_store::Result<Option<(String, Option<Routing>)>> {
+        self.read(|db| {
+            let state = latest_turn(db, id)?;
+            let call = state.map(|state| LAST_CALL_OF_STATE.one(db, [state.as_str()]));
+            Ok(call.transpose()?.flatten())
         })
     }
 

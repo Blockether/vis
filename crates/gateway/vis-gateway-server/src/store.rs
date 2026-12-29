@@ -1524,8 +1524,19 @@ impl Store for NativeStore {
             if r.db.session_turn(&id, &turn)?.is_none() {
                 return Ok(None);
             }
-            let authors = r.db.message_authors(&id, std::slice::from_ref(&turn))?;
             let ids = std::slice::from_ref(&turn);
+            // A revision needs no sender, no usage and no file. A turn reads only these when it
+            // starts and when it ends.
+            if read == StepRead::NONE {
+                let stored = r.db.turns_steps(ids, &read)?.remove(&turn);
+                let stored = stored.unwrap_or_default().into_iter();
+                return Ok(Some(TurnSteps {
+                    turn_id: turn.into(),
+                    revisions: stored.map(|step| step.revision).collect(),
+                    steps: Vec::new(),
+                }));
+            }
+            let authors = r.db.message_authors(&id, ids)?;
             let mut found = steps::load(r.db, ids, &authors, &read)?;
             let found = found.remove(&turn).unwrap_or_default();
             Ok(Some(TurnSteps {
