@@ -197,7 +197,7 @@ it('accounts for every component size at both phone widths', () => {
     'row-height', 'application-row-height', 'control-height', 'inline-button-height', 'item-height', 'item-small-height',
     'disclosure-height', 'action-row-height', 'radio-row-height', 'menu-row-height',
     'model-picker-row-height', 'slider-height', 'composer-min-height',
-    'textarea-height', 'small-action-size', 'touch-target',
+    'textarea-height', 'small-action-size', 'touch-target', 'session-header-height',
     // Marks, meters and image sizes stay independent of screen width.
     'switch-height', 'switch-small-height', 'choice-mark-size', 'range-thumb-size', 'range-track-size',
     'avatar-small-size', 'avatar-size', 'avatar-large-size', 'toast-meter-size', 'status-mark-size',

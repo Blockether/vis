@@ -211,7 +211,7 @@
 .settings-view > [data-slot="dialog-header"] [data-slot="text"].type-label { @apply text-message; }
 :is(.settings-view, .project-list, [data-slot="sidebar-search"]) .type-navigation-section { @apply text-message; }
 :is(.settings-view nav, .project-list, [data-slot="sidebar-search"]) .type-navigation-detail { @apply text-body; }
-.sidebar-header [role="tab"] { @apply text-body; }
+:is(.sidebar-header, .file-tab-bar) [role="tab"] { @apply text-ui; }
 @utility type-settings-detail { @apply text-ui; }
 @utility type-swipe-action { @apply text-(length:--vis-small-label-text); }
 @utility type-team { @apply text-meta sm:text-ui; }

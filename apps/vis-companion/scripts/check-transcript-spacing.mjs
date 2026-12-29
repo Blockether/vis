@@ -9,13 +9,21 @@ const root = resolve(import.meta.dirname, '..');
 const cases = JSON.parse(readFileSync(resolve(root, 'src/look/run-cases.json'), 'utf8'));
 const notes = [...cases.settled, ...cases.live].map((step) => step.assistant_prose).filter(Boolean);
 
-/** The cross stands in the middle of a field at the tab edge. With a mouse its ink mirrors the file icon. */
+/** Check the icon insets and the full touch area of the first close button. */
 async function checkFileTabs(page, device) {
   await page.goto(`${server.resolvedUrls.local[0]}look.html?scene=FilePanel&state=code&theme=blockether-light`);
   await page.waitForSelector('body[data-look-ready="code"]');
   await checkTabClose(page, page.getByRole('tablist', { name: 'Open files' }), !device.endsWith('desktop'));
   await page.evaluate(() => document.fonts.ready);
-  for (const tokens of ['', '--vis-space-sm: 12px;', '--vis-file-tab-icon-chip: 15px;']) {
+  if (!device.endsWith('desktop')) {
+    const reachable = await page.getByRole('tablist', { name: 'Open files' }).locator('.lucide-x').first().evaluate(icon => {
+      const button = icon.closest('button');
+      const { right, top } = button.getBoundingClientRect();
+      return [1, 35].every(dx => [1, 43].every(dy => button.contains(document.elementFromPoint(right - dx, top + dy))));
+    });
+    assert.ok(reachable, device + '/file tab: 36 by 44 close target');
+  }
+  for (const tokens of ['', '--vis-space-compact: 8px;', '--vis-tab-icon-row: 15px;']) {
     const style = await page.addStyleTag({ content: `:root { ${tokens} }` });
     const tabs = await page.getByRole('tablist', { name: 'Open files' }).locator('[data-slot="closable"]').evaluateAll((items) =>
       items.map((item) => {
@@ -27,15 +35,14 @@ async function checkFileTabs(page, device) {
         const end = tab.right - parseFloat(getComputedStyle(item).borderRightWidth);
         const name = getComputedStyle(item.querySelector('[role="tab"]'));
         const paint = getComputedStyle(button);
-        // In its 24 units a page starts at 4 and a cross ends at 18.
         return {
-          left: lead.left - tab.left + lead.width * 4 / 24,
-          right: end - cross.right + cross.width * 6 / 24,
-          centre: (cross.left + cross.right - field.left - field.right) / 2,
+          left: lead.left - tab.left,
+          right: end - cross.right,
+          centre: (cross.top + cross.bottom - lead.top - lead.bottom) / 2,
           gap: end - field.right,
           // Reported: a pale line stood between a cross and the next tab.
           seam: (item.nextElementSibling?.getBoundingClientRect().left ?? tab.right) - field.right,
-          target: field.width,
+          target: Math.max(field.width, parseFloat(getComputedStyle(button, '::after').width) || 0),
           matchesTab: paint.color === name.color && paint.backgroundColor === 'rgba(0, 0, 0, 0)',
         };
       }));

@@ -559,10 +559,6 @@
    about 2. It gives back the difference, so the gaps of a bar look equal. */
 @utility narrow-glyph { margin-inline: calc(var(--vis-icon-action) * -4 / 24); }
 
-/* The cross stands in the middle of its field. It is 2 of 24 units emptier at its side than a
-   file icon. The field gives it back, so with a mouse both stand equally far from the tab edges. */
-@utility px-tab-cross { padding-inline: calc(var(--layout-sm) + var(--vis-icon-chip) * 4 / 24 - var(--vis-icon-action) * 6 / 24); }
-
 /* Separators split the crop toolbar gap. The hit areas follow the icons. */
 @utility crop-tools {
   --layout-icon-gap: var(--layout-lg);
@@ -761,12 +757,12 @@
 }
 
 /* The session title must not size the bar to the height of its hit area. */
-[data-session-header], .sidebar-header {
+[data-session-header], .sidebar-header, .file-tab-bar {
   --layout-header: var(--vis-session-header-height, var(--vis-header-height));
 }
 
 /* The tab strip is the panel header. Its divider is painted inside the bar. */
-.sidebar-header {
+.sidebar-header, .file-tab-bar {
   --layout-compact-height: var(--layout-header);
   min-height: var(--layout-header);
 }
@@ -800,7 +796,7 @@
 @media (width < 40rem), (pointer: coarse) {
   /* Reserve the rest of the header's target before the first field. Grow
      downwards from the safe area, never into the notch or the first row. */
-  [data-session-header], [data-slot='dialog-header'], .sidebar-header {
+  [data-session-header], [data-slot='dialog-header'], .sidebar-header, .file-tab-bar {
     --layout-header-reach: max(0px, calc(var(--vis-touch-target) - var(--layout-header)));
     position: relative;
     z-index: 1;
@@ -808,7 +804,7 @@
     margin-block-end: var(--layout-header-reach);
   }
   [data-session-header] [data-slot='button'].icon-control::after,
-  .sidebar-header .icon-control::after,
+  :is(.sidebar-header, .file-tab-bar) .icon-control::after,
   [data-session-title] h1 button::after,
   [data-slot='dialog-header'] [data-slot='button'].icon-control::after {
     top: calc(50% + (var(--layout-header-reach) + var(--layout-pixel)) / 2);
@@ -825,7 +821,7 @@
     width: calc(100% + var(--layout-icon-gap));
   }
   /* The horizontally scrollable tab list clips targets outside its box. */
-  .sidebar-header [role='tablist'] {
+  :is(.sidebar-header, .file-tab-bar) [role='tablist'] {
     padding-bottom: var(--layout-header-reach);
     margin-bottom: calc(-1 * var(--layout-header-reach));
   }
@@ -833,13 +829,16 @@
   .sidebar-header [role='tablist'] .icon-control::after {
     width: calc(100% + var(--layout-compact));
   }
-  .sidebar-header [role='tab'] {
+  :is(.sidebar-header, .file-tab-bar) [role='tab'] {
     position: relative;
   }
-  .sidebar-header [role='tab']::after {
+  :is(.sidebar-header, .file-tab-bar) [role='tab']::after {
     content: '';
     position: absolute;
     inset: 0 0 calc(-1 * var(--layout-header-reach));
+  }
+  .file-tab-bar [role='tab'] + button::after {
+    bottom: calc(-1 * var(--layout-header-reach));
   }
   [data-slot='dialog-header'] [data-slot='close-button']::after {
     content: '';

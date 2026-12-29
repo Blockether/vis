@@ -182,7 +182,7 @@ export async function checkSessionSizes(browser, base) {
             action: icon(header, '.lucide-panel-right'), row: icon(header, '.lucide-chevron-down'),
             send: icon(card, '.lucide-arrow-up'), contained, missed };
         }, mouse);
-        assert.deepEqual(metrics, { header: scale.header, title: '14px', action: scale.action, row: scale.row, send: conversation.action,
+        assert.deepEqual(metrics, { header: 32, title: '13px', action: scale.action, row: scale.row, send: conversation.action,
           contained: true, missed: [] }, JSON.stringify({ width, height, pane, touch, metrics }));
         await checkComposer(page, conversation, mouse, { width, height, pane, touch });
         if (style) await style.evaluate((node) => node.remove());

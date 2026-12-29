@@ -321,15 +321,14 @@ export function FilePanel({
       aria-label="Files"
       className="flex h-full min-h-0 min-w-0 flex-col bg-panel"
     >
-      {/* A low bar: the file gets the room. */}
-      <div className="flex session-row-height shrink-0 items-center icon-row shadow-file-bar edge-end">
+      <div className="flex file-tab-bar shrink-0 items-center icon-row bg-panel-2 shadow-file-bar edge-end">
         {tabArrow(true)}
         <div className="relative min-w-0 flex-1 self-stretch">
           <TabList
             ref={tabStrip}
             onScroll={measureTabs}
             aria-label="Open files"
-            className="absolute inset-0 flex items-stretch overflow-x-auto"
+            className="absolute inset-0 flex items-stretch overflow-x-auto overflow-y-hidden"
             onActivate={(index) => onSelect(files[index].path)}
           >
             {files.map((file) => {

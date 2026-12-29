@@ -37,7 +37,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { iconSize } from '@/components/ui/classes';
 
-const titleTypography = 'type-navigation-heading emphasis-heading';
+const titleTypography = 'type-control-title emphasis-heading';
 const GOAL_STATUS = Object.fromEntries(GOAL_STATUSES.map(({ status, title }) => [status, title]));
 
 

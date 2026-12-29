@@ -318,15 +318,14 @@ describe("FilePanel", () => {
     expect(open.parentElement).toHaveClass("bg-accent");
     expect(screen.getByRole("tab", { name: "NOTES.md" })).not.toHaveClass("bg-accent");
     for (const tab of screen.getAllByRole("tab")) {
-      // User report: the space before the name was larger than the space after it.
-      expect(tab).toHaveClass("px-(--layout-sm)", "type-control-caption", "emphasis-heading");
-      expect(tab.className).not.toMatch(/(^| )p[lr]-/);
+      expect(tab).toHaveClass("picker-height", "face-app", "rhythm-tab");
+      expect(tab).not.toHaveClass("emphasis-heading");
     }
     // Keep the full touch target. The cross has its own field and no rule before it.
     const active = screen.getByRole("button", { name: "Close app.ts" });
     const inactive = screen.getByRole("button", { name: "Close NOTES.md" });
     for (const close of [active, inactive]) {
-      expect(close).toHaveClass("w-9", "pointer-fine:w-auto", "px-tab-cross", "justify-center");
+      expect(close).toHaveClass("pointer-coarse:after:w-9", "pr-(--layout-compact)", "justify-center");
       expect(close).not.toHaveClass("mouse:opacity-0");
       expect(close.previousElementSibling).not.toHaveAttribute("data-close-rule");
     }
@@ -337,7 +336,7 @@ describe("FilePanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "Close NOTES.md" }));
     expect(onCloseFile).toHaveBeenCalledWith(NOTES);
     const bar = screen.getByLabelText("Close files").parentElement!;
-    expect(bar).toHaveClass("session-row-height");
+    expect(bar).toHaveClass("file-tab-bar");
     // User report: the bar needs its lines, and the fill of the open tab covers them.
     // An inset shadow paints under the children; a border would leave a gap around the fill.
     expect(bar).toHaveClass("shadow-file-bar");

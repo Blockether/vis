@@ -2,6 +2,7 @@ import { cva } from 'class-variance-authority';
 import type { ButtonHTMLAttributes, ReactNode, Ref } from 'react';
 
 import { cn } from '@/lib/utils';
+import { workspaceTabClass } from '../session-bar';
 import { CloseIcon } from '../icons';
 import { Button } from './button';
 import { iconSize } from './classes';
@@ -24,8 +25,7 @@ const box = cva('', {
 const name = cva('items-center gap-(--layout-xs)', {
   variants: {
     face: {
-      // The same space on both sides keeps the name in the middle of its fill.
-      tab: 'flex min-w-0 px-(--layout-sm) face-app type-control-caption emphasis-heading focus-visible:outline-none focus-visible:ring-(length:--vis-focus-thin-width) focus-visible:ring-inset focus-visible:ring-accent-edge',
+      tab: [workspaceTabClass, 'flex min-w-0 app-focus-ring'],
       chip: 'inline-flex h-4 pl-(--layout-compact) pr-(--layout-sm) hover:text-dialog-foreground',
     },
     selected: { true: 'bg-accent text-accent-foreground', false: '' },
@@ -36,7 +36,7 @@ const name = cva('items-center gap-(--layout-xs)', {
 const cross = cva('group/close shrink-0 items-center justify-center', {
   variants: {
     face: {
-      tab: 'flex w-9 pointer-fine:w-auto px-tab-cross focus-visible:outline-none focus-visible:ring-(length:--vis-focus-thin-width) focus-visible:ring-inset focus-visible:ring-accent-edge',
+      tab: 'relative flex pr-(--layout-compact) pointer-coarse:after:absolute pointer-coarse:after:inset-y-0 pointer-coarse:after:right-0 pointer-coarse:after:w-9 focus-visible:outline-none focus-visible:ring-(length:--vis-focus-thin-width) focus-visible:ring-inset focus-visible:ring-accent-edge',
       chip: 'inline-flex h-4 w-6 mouse:w-(--layout-lg) hover:opacity-(--vis-hover-opacity)',
     },
     selected: { true: '', false: '' },
@@ -88,7 +88,8 @@ export function Closable({ face, icon, label, selected = false, open, close, ref
   return (
     <span ref={ref} data-slot="closable" className={box({ face, selected })}>
       <Button variant="plain" {...tab} {...open} className={cn(name({ face, selected }), open.className)}>
-        <span aria-hidden="true" className="contents [&_svg]:size-(--vis-icon-chip) [&_svg]:shrink-0">{icon}</span>
+        <span aria-hidden="true" className={cn('contents [&_svg]:shrink-0', face === 'tab'
+          ? '[&_svg]:size-(--vis-icon-row)' : '[&_svg]:size-(--vis-icon-chip)')}>{icon}</span>
         <span className={cn('truncate', face === 'tab' ? 'min-w-0' : 'max-w-[46vw]')}>{label}</span>
       </Button>
       <CloseAction face={face} selected={selected} {...close} />

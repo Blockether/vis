@@ -103,7 +103,8 @@ export async function checkSidebars(browser, base) {
       await checkTabClose(page, panel.getByRole('tablist', { name: 'Session sidebar' }), touch);
       for (const width of widths) {
         await resize(width);
-        const { header, row, action, mark } = expectedScale(width, !touch && width >= 640);
+        const header = 32;
+        const { row, action, mark } = expectedScale(width, !touch && width >= 640);
         assert.deepEqual(await search(panel.locator('.search-band')), settings.get(width), 'Find files at ' + width);
         const spacing = await panel.getByRole('tab').evaluateAll(tabs => tabs.map(tab => {
           const close = tab.nextElementSibling;
@@ -149,7 +150,29 @@ export async function checkSidebars(browser, base) {
           await tab('Files').click();
         }
       }
-      const style = await page.addStyleTag({ content: ':root { --vis-navigation-row-height: 48px; --vis-header-height: 52px; --vis-sidebar-icon-row: 17px; }' });
+      await panel.getByText('routes.ts', { exact: true }).click();
+      const file = tab('routes.ts');
+      await file.waitFor();
+      const dimensions = (button) => button.evaluate(node => {
+        const style = getComputedStyle(node);
+        const box = node.getBoundingClientRect();
+        const icon = node.querySelector('svg').getBoundingClientRect();
+        const close = node.nextElementSibling.querySelector('svg').getBoundingClientRect();
+        return {
+          height: box.height, font: style.fontFamily, size: style.fontSize, weight: style.fontWeight, leading: style.lineHeight, gap: style.columnGap,
+          inset: icon.left - box.left, icon: icon.width, close: close.width,
+          after: close.left - box.right + parseFloat(style.paddingRight),
+          end: node.nextElementSibling.getBoundingClientRect().right - close.right,
+        };
+      });
+      for (const width of touch ? [390, 768] : [740, 1280]) {
+        await resize(width);
+        assert.equal((await dimensions(file)).size, '11px');
+        assert.deepEqual(await dimensions(file), await dimensions(tab('Files')), 'File and sidebar tabs at ' + width);
+      }
+      await panel.getByRole('button', { name: 'Close routes.ts' }).click();
+      await resize(widths.at(-1));
+      const style = await page.addStyleTag({ content: ':root { --vis-navigation-row-height: 48px; --vis-session-header-height: 52px; --vis-sidebar-icon-row: 17px; }' });
       assert.deepEqual(await panel.evaluate((node) => [
         node.querySelector('header').offsetHeight, node.querySelector('nav button').offsetHeight,
         node.querySelector('nav button .lucide-folder').getBoundingClientRect().width,

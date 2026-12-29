@@ -128,7 +128,7 @@
     --vis-application-row-height: --spacing(7);
     --vis-diagnostics-row-height: initial;
     --vis-settings-header-height: initial;
-    --vis-session-header-height: initial;
+    --vis-session-header-height: --spacing(8);
     --vis-settings-gap: initial;
     --vis-settings-picker-width: initial;
     --vis-footer-height: initial;
