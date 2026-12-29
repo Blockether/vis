@@ -11,6 +11,20 @@ mod simulation;
 const SCOPE: [u8; 32] = [1; 32];
 
 #[test]
+fn old_permissions_never_gain_history_or_live_access() {
+    #[derive(Deserialize)]
+    struct Rights(#[serde(deserialize_with = "read_rights")] Vec<Right>);
+    let decode = |s: &str| serde_json::from_str::<Rights>(s).unwrap().0;
+    assert_eq!(decode(r#"["Send","Observe"]"#), vec![Right::Send]);
+    assert!(decode(r#"["Read"]"#).is_empty());
+    assert_eq!(decode(r#"["Observe","Read"]"#), vec![Right::Read]);
+    assert_eq!(
+        decode(&serde_json::to_string(&Right::SHARED).unwrap()),
+        Right::SHARED
+    );
+}
+
+#[test]
 fn space_delete_drains_only_its_own_handoffs() {
     use vis_store::NavigationStore;
     let dir = Directory::new();

@@ -318,21 +318,14 @@ pub(super) async fn exercise<'a>(
     assert!(desk.respond(&user, &stale, Decision::Accept).is_err());
     generation.set(3);
     drop(other_connection);
-    for right in [
-        Right::Send,
-        Right::Read,
-        Right::Observe,
-        Right::Interrupt,
-        Right::Approve,
-    ] {
+    for right in [Right::Send, Right::Read, Right::Interrupt, Right::Approve] {
         share(&mut desk, &owner, &user, direct.clone(), &[right]);
-        for action in [
-            Right::Send,
-            Right::Read,
-            Right::Observe,
-            Right::Interrupt,
-            Right::Approve,
-        ] {
+        // History and each live event are gated by the same current Read.
+        for item in ["history", "live"] {
+            let delivered = desk.read_session(&user, id, || item);
+            assert_eq!(delivered.ok(), (right == Right::Read).then_some(item));
+        }
+        for action in [Right::Send, Right::Read, Right::Interrupt, Right::Approve] {
             assert_eq!(
                 desk.check(&user, id, &direct, action).is_ok(),
                 action == right

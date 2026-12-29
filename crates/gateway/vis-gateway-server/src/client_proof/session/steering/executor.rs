@@ -59,6 +59,7 @@ pub(crate) struct Completed<'a> {
     run: Run,
     permit: &'a Permit<'a>,
     text: String,
+    files: Vec<vis_store_sqlite::spaces::chat::File>,
     vault: Vault,
 }
 /// Only created after owner consent and the irreversible release commit.
@@ -104,7 +105,7 @@ impl Completed<'_> {
         desk.release_checked(
             sender,
             request,
-            &self.text,
+            super::result_digest(&self.text, &self.files),
             || self.vault.pin(request.session),
             |current| {
                 let Ok(sent_at) = i64::try_from(crate::server::wall_ms()) else {
@@ -116,6 +117,7 @@ impl Completed<'_> {
                     audience: &mention.audience,
                     sent_at,
                     body: &self.text,
+                    files: &self.files,
                 };
                 if chat.record(Publication { access, post }, current).is_ok() {
                     Delivery::Accepted
@@ -146,7 +148,7 @@ impl Completed<'_> {
         desk.release_checked(
             sender,
             request,
-            &self.text,
+            super::result_digest(&self.text, &[]),
             || self.vault.pin(request.session),
             |_| receiver.accept(self.permit.reply(owner, &self.text)),
         )
@@ -187,6 +189,7 @@ impl<R: Admissions> Desk<'_, R> {
         let run = flight.run.take().ok_or(Invalid)?;
         match result {
             Ok((text, vault)) => Ok(Completed {
+                files: Vec::new(),
                 decided: Default::default(),
                 run,
                 permit,

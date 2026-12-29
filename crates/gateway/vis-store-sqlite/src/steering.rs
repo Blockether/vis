@@ -403,6 +403,7 @@ pub struct Grant {
     pub admissions: Option<SeatPins>,
     pub person: [u8; 32],
     pub space: Option<String>,
+    #[serde(deserialize_with = "read_rights")]
     pub rights: Vec<Right>,
     pub epoch: NonZeroU64,
     pub revision: u64,
@@ -419,14 +420,48 @@ pub struct Receipt {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Right {
     Send,
+    /// Session history and live activity. Never implied by Send.
+    #[serde(rename = "ReadLive")]
     Read,
-    Observe,
     Interrupt,
     Approve,
 }
 
+// Old grants may authorize history or observation alone. Neither may grow
+// into both without fresh consent. Preserve unrelated rights and decode the
+// original combined grant without relying on the order of its fields.
+fn read_rights<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> std::result::Result<Vec<Right>, D::Error> {
+    #[derive(Deserialize)]
+    enum Stored {
+        Send,
+        Read,
+        Observe,
+        ReadLive,
+        Interrupt,
+        Approve,
+    }
+    let mut history = false;
+    let mut observe = false;
+    let mut rights = Vec::new();
+    for value in Vec::<Stored>::deserialize(input)? {
+        match value {
+            Stored::Read => history = true,
+            Stored::Observe => observe = true,
+            Stored::Send => rights.push(Right::Send),
+            Stored::ReadLive => rights.push(Right::Read),
+            Stored::Interrupt => rights.push(Right::Interrupt),
+            Stored::Approve => rights.push(Right::Approve),
+        }
+    }
+    if history && observe && !rights.contains(&Right::Read) {
+        rights.push(Right::Read)
+    }
+    Ok(rights)
+}
 impl Right {
-    pub const SHARED: [Self; 3] = [Self::Send, Self::Read, Self::Observe];
+    pub const SHARED: [Self; 2] = [Self::Send, Self::Read];
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -568,6 +603,8 @@ fn load(
         return Err(denied());
     }
     let mut state: State = serde_json::from_slice(snapshot)?;
+    state.grants.retain(|g| !g.rights.is_empty());
+    state.invitations.retain(|i| !i.proposed.rights.is_empty());
     state.restore_order();
     let snapshot = snapshot.to_vec();
     if rows.next()?.is_some() {

@@ -340,6 +340,28 @@ impl Desk {
         if after < 0 {
             return Err(Invalid);
         }
+        self.with_reader(client, space, |db, stamp| {
+            db.private_history(space, stamp, after)
+        })
+    }
+    /// Only the Space copy, under the same current audience checks as history.
+    pub(crate) fn result_file<R: Admissions>(
+        &mut self,
+        client: &Client<'_, R>,
+        space: &SharedSpaceId,
+        message: i64,
+        index: usize,
+    ) -> Result<File, Invalid> {
+        self.with_reader(client, space, |db, stamp| {
+            db.approved_file(space, stamp, message, index)
+        })
+    }
+    fn with_reader<R: Admissions, T>(
+        &mut self,
+        client: &Client<'_, R>,
+        space: &SharedSpaceId,
+        read: impl FnOnce(&mut vis_store_sqlite::spaces::Spaces, &Stamp) -> vis_store_sqlite::Result<T>,
+    ) -> Result<T, Invalid> {
         let (access, _) = self.select_for_session(client, space, None)?.into_parts();
         client.authority.interactive_registry(
             client.credential,
@@ -362,10 +384,8 @@ impl Desk {
                     .ok_or(Invalid)?;
                 crate::host::hand_over(|| {
                     let _pin = access.pin(&admissions, Some(client.credential))?;
-                    let entries = self
-                        .spaces
-                        .private_history(space, &access.audience()[index], after)
-                        .map_err(|_| Invalid)?;
+                    let entries =
+                        read(&mut self.spaces, &access.audience()[index]).map_err(|_| Invalid)?;
                     proof.current().then_some(entries).ok_or(Invalid)
                 })
             },

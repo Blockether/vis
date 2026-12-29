@@ -104,6 +104,19 @@ pub(crate) struct Publication {
     reply: [u8; 32],
 }
 
+/// Freeze ordered copies, not paths. Bind the entire owner preview to the
+/// publication decision, including filenames, media types and exact bytes.
+fn result_digest(text: &str, files: &[vis_store_sqlite::spaces::chat::File]) -> [u8; 32] {
+    let mut hash = Sha256::new()
+        .chain_update(b"vis:approved-result\0")
+        .chain_update(Sha256::digest(text.as_bytes()));
+    for file in files {
+        hash.update(Sha256::digest(file.name.as_bytes()));
+        hash.update(Sha256::digest(file.media_type.as_bytes()));
+        hash.update(Sha256::digest(&file.bytes));
+    }
+    hash.finalize()
+}
 pub(crate) struct Current {
     pub epoch: NonZeroU64,
 }
@@ -352,6 +365,30 @@ impl<'a, R: Admissions> Desk<'a, R> {
             desk.require(state, person, id, origin, right).map(|_| ())
         })
     }
+    /// Read gates every history page and every live handoff, not just subscribe.
+    /// A synchronous callback must not reenter the authority or retain a permit.
+    pub(crate) fn read_session<T>(
+        &mut self,
+        client: &Client<'_, R>,
+        id: &str,
+        deliver: impl FnOnce() -> T,
+    ) -> Result<T, Invalid> {
+        self.pinned(
+            client,
+            || None,
+            |live, state, person, _| {
+                live.require(state, person, id, &Origin::Direct, Right::Read)
+                    .map(|(_, policy)| policy.epoch)
+            },
+            |epoch, live, current| {
+                if live.current(client.target.human, &Origin::Direct)?.epoch != epoch || !current()
+                {
+                    return Err(Invalid);
+                }
+                Ok(deliver())
+            },
+        )
+    }
     /// Only for a new send. Retrying or reconnecting must use the original ID.
     pub(crate) fn operation(
         &mut self,
@@ -460,7 +497,7 @@ impl<'a, R: Admissions> Desk<'a, R> {
             }
             let (saved, current) = desk.receipt(state, sender, request, Phase::Started)?;
             let _chat = request.chat(desk, None)?;
-            desk.publication(request, *saved, current.epoch, reply)
+            desk.publication(request, *saved, current.epoch, result_digest(reply, &[]))
         })
     }
     pub(crate) fn start(
@@ -617,7 +654,7 @@ impl<'a, R: Admissions> Desk<'a, R> {
         self.release_checked(
             client,
             request,
-            reply,
+            result_digest(reply, &[]),
             || Ok(()),
             |_| delivery::Delivery::Accepted,
         )?;
@@ -627,7 +664,7 @@ impl<'a, R: Admissions> Desk<'a, R> {
         &mut self,
         client: &Client<'_, R>,
         request: Send<'_>,
-        reply: &str,
+        reply: [u8; 32],
         pin: impl FnOnce() -> Result<T, Invalid>,
         deliver: impl FnOnce(&dyn Fn() -> bool) -> delivery::Delivery,
     ) -> Result<delivery::Delivery, Invalid> {
@@ -695,7 +732,7 @@ impl<R: Admissions> Live<'_, '_, R> {
         request: Send<'_>,
         started: Receipt,
         epoch: NonZeroU64,
-        reply: &str,
+        reply: [u8; 32],
     ) -> Result<Publication, Invalid> {
         let Origin::Space(space) = request.origin else {
             return Err(Invalid);
@@ -706,7 +743,7 @@ impl<R: Admissions> Live<'_, '_, R> {
             epoch,
             operation: request.operation,
             started,
-            reply: Sha256::digest(reply.as_bytes()),
+            reply,
         })
     }
     fn current(&self, person: IdentityId, origin: &Origin) -> Result<Current, Invalid> {

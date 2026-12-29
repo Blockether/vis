@@ -120,6 +120,7 @@ pub(crate) struct Preview<'a> {
     pub agent: Stamp,
     pub audience: &'a [Stamp],
     pub body: &'a str,
+    pub files: &'a [vis_store_sqlite::spaces::chat::File],
 }
 pub(crate) struct Review {
     login: Login,
@@ -128,6 +129,20 @@ pub(crate) struct Review {
     expected: Publication,
 }
 impl Completed<'_> {
+    /// The trusted host supplies already authorized owner-selected copies,
+    /// never a session path, attachment handle or input file by default.
+    pub(crate) fn select_files<R: Admissions>(
+        &mut self,
+        desk: &mut Desk<'_, R>,
+        sender: &Client<'_, R>,
+        owner: &Client<'_, R>,
+        files: Vec<vis_store_sqlite::spaces::chat::File>,
+    ) -> Result<(), Invalid> {
+        vis_store_sqlite::spaces::chat::agent::validate_files(&files).map_err(|_| Invalid)?;
+        self.preview(desk, sender, owner, |_| {})?;
+        self.files = files;
+        Ok(())
+    }
     /// Display only inside the authority, chat, route and vault guards. Never
     /// retain a second copy of the proposed reply in the review handle.
     /// Synchronous local handoff under authority, vault, route and chat pins.
@@ -159,7 +174,12 @@ impl Completed<'_> {
                 }
                 let (saved, current) =
                     live.receipt(state, sender.target.human, request, Phase::Started)?;
-                let expected = live.publication(request, *saved, current.epoch, &self.text)?;
+                let expected = live.publication(
+                    request,
+                    *saved,
+                    current.epoch,
+                    super::super::result_digest(&self.text, &self.files),
+                )?;
                 let vault = self.vault.pin(request.session)?;
                 let chat = live.pin_chat(access, Some(sender.credential))?;
                 Ok((expected, vault, chat))
@@ -174,6 +194,7 @@ impl Completed<'_> {
                     agent: agent(space, self.run.scope),
                     audience: &mention.audience,
                     body: &self.text,
+                    files: &self.files,
                 });
                 Ok(Review {
                     sender: sender.target.human,
@@ -217,8 +238,12 @@ impl Review {
                 }
                 let person = self.sender;
                 let (saved, current) = live.receipt(state, person, request, Phase::Started)?;
-                let publication =
-                    live.publication(request, *saved, current.epoch, &completed.text)?;
+                let publication = live.publication(
+                    request,
+                    *saved,
+                    current.epoch,
+                    super::super::result_digest(&completed.text, &completed.files),
+                )?;
                 if completed.decided.get().is_some() || publication != self.expected {
                     return Err(Invalid);
                 }

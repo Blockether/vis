@@ -113,6 +113,10 @@ impl Completed<'_> {
         owner: &Client<'_, R>,
         show: impl FnOnce(SpaceAgentReview),
     ) -> Result<PendingReview, Invalid> {
+        // A text-only preview cannot authorize unseen files.
+        if !self.files.is_empty() {
+            return Err(Invalid);
+        }
         let scope = hex(&token()?);
         let review = self.preview(desk, sender, owner, |preview| {
             let space = preview.space.as_str();
@@ -166,6 +170,7 @@ impl PendingReview {
 pub(crate) fn entry(row: Entry) -> Result<Option<SpaceAgentEntry>, Invalid> {
     match row {
         Entry::Person(_) => Ok(None),
+        Entry::Agent { files, .. } if !files.is_empty() => Err(Invalid),
         Entry::Agent {
             id, agent, body, ..
         } => Ok(Some(SpaceAgentEntry {

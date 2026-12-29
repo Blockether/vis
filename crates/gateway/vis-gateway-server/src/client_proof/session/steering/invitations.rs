@@ -282,7 +282,7 @@ impl<R: Admissions> Desk<'_, R> {
             if actor != desk.owner.human
                 || actor == person
                 || rights.is_empty()
-                || rights.len() > 5
+                || rights.len() > 4
                 || rights
                     .iter()
                     .enumerate()
