@@ -4,7 +4,7 @@ import { attached } from '../lib/attach-test-fixture';
 import { describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 
-import { attachedTurn, blockUpdated, renderSessionScreen, sessionFixture, turnStep } from './session-screen-harness';
+import { attachedTurn, blockUpdated, renderSessionScreen, sessionFixture, subscriptionHub, turnRow, turnStep } from './session-screen-harness';
 import activityFixture from '../../../../contract/fixtures/activity.json';
 import { STORY_LIVE_VIEW } from '../dev/story-data';
 import type { ActivityProjection } from '../lib/wire.generated';
@@ -190,14 +190,14 @@ it('toggles native review without a live app and switches to Files', async () =>
   const tab = await screen.findByRole('tab', { name: 'Review' });
   expect(tab).toHaveAttribute('aria-selected', 'true');
   expect(tab.closest('header')).toHaveClass('after:border-b');
-  expect(screen.getByText('do poprawki')).toBeVisible();
-  expect(read).not.toHaveBeenCalled();
+  expect(await screen.findByText(/No net changes/)).toBeVisible();
+  expect(read).toHaveBeenCalledOnce();
   const bar = tab.closest('header')!;
   expect(bar).toBeInTheDocument();
   expect(tab).toHaveClass('bg-accent', 'text-accent-foreground');
   expect(tab).not.toHaveClass('border-b');
   for (const item of [files, tab]) expect(item).toHaveClass('px-(--layout-tab)', 'gap-(--layout-xs)', 'rhythm-tab');
-  expect(within(bar).queryByRole('button', { name: 'Refresh' })).toBeNull();
+  expect(within(bar).getByRole('button', { name: 'Refresh' })).toBeVisible();
   expect(within(bar).queryByRole('button', { name: 'More actions' })).toBeNull();
   fireEvent.keyDown(tab, { key: 'ArrowLeft' });
   expect(files).toHaveAttribute('aria-selected', 'true');
@@ -205,6 +205,58 @@ it('toggles native review without a live app and switches to Files', async () =>
   fireEvent.keyDown(document.body, { key: 'd', metaKey: true });
   expect(toggle).toHaveAttribute('aria-expanded', 'false');
   expect(tab).not.toBeInTheDocument();
+});
+
+it('refreshes only the visible Review once per turn, including a queued handoff', async () => {
+  const hub = subscriptionHub();
+  const read = vi.fn(sessionReview);
+  const rows: ReturnType<typeof turnRow>[] = [];
+  renderSessionScreen({
+    session: sessionFixture({ id: 'review-on-settle' }),
+    client: { sessionReview: read, suggestFiles: async () => [], transcript: async () => [...rows] },
+    subscriptions: { ...hub, subscribeConnection: connected },
+  });
+  let seq = 0;
+  const emit = (type: string, turn_id: string) => hub.emit({ type, turn_id, seq: ++seq, request: turn_id });
+  const finish = (id: string, next?: string) => act(async () => {
+    rows.push(turnRow({ turn_id: id }));
+    emit('turn.completed', id);
+    if (next) emit('turn.started', next);
+    // A detail frame flushes the session batch immediately.
+    hub.emit({ type: 'session.detail', seq: ++seq });
+  });
+  const toggle = await screen.findByRole('button', { name: 'Right sidebar' });
+  await finish('hidden', 'first');
+  fireEvent.click(toggle);
+  expect(read).not.toHaveBeenCalled();
+  fireEvent.click(await screen.findByRole('tab', { name: 'Review' }));
+  await screen.findByText(/No net changes/);
+  const panel = screen.getByRole('region', { name: 'Review changes' });
+  fireEvent.keyDown(panel, { key: '2' });
+  await screen.findByRole('button', { name: 'Unstaged' });
+  expect(read).toHaveBeenCalledTimes(2);
+  await act(async () => {
+    hub.emit({ type: 'step.updated', turn_id: 'first', seq: ++seq, step: turnStep('first') });
+    hub.emit({ type: 'session.detail', seq: ++seq });
+  });
+  expect(read).toHaveBeenCalledTimes(2);
+  await finish('first', 'second');
+  expect(read).toHaveBeenCalledTimes(3);
+  expect(read).toHaveBeenLastCalledWith('review-on-settle', { action: 'read', scope: 'unstaged' }, expect.any(AbortSignal));
+  await act(async () => {
+    emit('turn.completed', 'first');
+    hub.emit({ type: 'session.detail', seq: ++seq });
+  });
+  expect(read).toHaveBeenCalledTimes(3);
+  fireEvent.click(screen.getByRole('tab', { name: 'Files' }));
+  await finish('second', 'third');
+  expect(read).toHaveBeenCalledTimes(3);
+  fireEvent.click(screen.getByRole('tab', { name: 'Review' }));
+  await screen.findByRole('button', { name: 'Unstaged' });
+  expect(read).toHaveBeenCalledTimes(4);
+  fireEvent.click(screen.getByRole('button', { name: 'Close right sidebar' }));
+  await finish('third');
+  expect(read).toHaveBeenCalledTimes(4);
 });
 
 // User report: the session menu lists each app by its name, with no dialog between.
@@ -266,9 +318,14 @@ it('closes a restored session app when the first list read says it is disconnect
   await waitFor(() => expect(screen.queryByRole('button', { name: 'Split' })).toBeNull());
 });
 
-it('opens the Review placeholder without expanding the inline patch', async () => {
+it('opens the selected file in Review without expanding the inline patch', async () => {
   const path = 'src/change.ts';
-  const sessionReview = vi.fn();
+  const sessionReview = vi.fn(async () => ({
+    revision: 'r', checkpoints: [], files: [
+      { path, diff: '@@ -1 +1 @@\n-old\n+new', added: 1, removed: 1 },
+      { path: 'other.ts', diff: '@@ -2 +2 @@\n-x\n+y', added: 1, removed: 1 },
+    ],
+  }));
   const activity: ActivityProjection = {
     state: 'succeeded', counts: { succeeded: 1, running: 0, failed: 0, cancelled: 0 },
     rows: [{
@@ -294,7 +351,35 @@ it('opens the Review placeholder without expanding the inline patch', async () =
   fireEvent.click(await screen.findByRole('button', { name: /^Expand steps/ }));
   fireEvent.click(await screen.findByRole('button', { name: `Review ${path}` }));
   expect(await screen.findByRole('tab', { name: 'Review' })).toHaveAttribute('aria-selected', 'true');
-  expect(screen.getByText('do poprawki')).toBeVisible();
-  expect(sessionReview).not.toHaveBeenCalled();
+  expect(await screen.findByRole('region', { name: path })).toBeVisible();
+  expect(screen.queryByRole('region', { name: 'other.ts' })).toBeNull();
+  expect(sessionReview).toHaveBeenCalledOnce();
   expect(screen.queryByLabelText('Unified diff')).toBeNull();
+});
+
+it('appends a native review note to the draft without submitting a turn', async () => {
+  const submitTurn = vi.fn();
+  const read = vi.fn(async () => ({
+    revision: 'r', checkpoints: [], files: [
+      { path: 'src/a.ts', added: 1, removed: 1, diff: 'diff --git a/src/a.ts b/src/a.ts\n@@ -3 +8 @@\n-old\n+new' },
+    ],
+  }));
+  renderSessionScreen({
+    session: sessionFixture({ id: 'native-review-note' }),
+    client: { sessionReview: read, submitTurn },
+    subscriptions: { subscribeConnection: connected },
+  });
+  const composer = await screen.findByRole('textbox', { name: 'Message Vis' });
+  fireEvent.change(composer, { target: { value: 'Existing draft' } });
+  fireEvent.keyDown(document.body, { key: 'd', ctrlKey: true });
+  fireEvent.click(await screen.findByRole('button', { name: 'Comment on src/a.ts old line 3' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Add comment' }));
+  const editor = screen.getByRole('textbox', { name: 'Comment on src/a.ts line 3' });
+  fireEvent.keyDown(editor, { key: 'r' });
+  fireEvent.change(editor, { target: { value: 'Restore this line' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Comment' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Add to prompt' }));
+  expect(composer).toHaveTextContent(/Existing draft.*src\/a.ts.*old line 3.*Restore this line/);
+  expect(read).toHaveBeenCalledOnce();
+  expect(submitTurn).not.toHaveBeenCalled();
 });

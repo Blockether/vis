@@ -2159,7 +2159,7 @@ export function queuedTurnFromWire(row: Record<string, unknown>): QueuedTurn {
       ? row.display_request
       : preview || request,
     attachments,
-    deliver: row.deliver === 'next_iteration' ? 'next_iteration' : 'turn_end',
+    deliver: row.deliver === 'next_iteration' || row.deliver === 'next_turn' ? row.deliver : 'turn_end',
   };
 }
 
@@ -5759,11 +5759,7 @@ export class GatewayClient {
 
   async sessionReview(sid: string, input: ReviewRequest, signal?: AbortSignal): Promise<ReviewSnapshot> {
     const path = `/v1/sessions/${encodeURIComponent(sid)}/review`;
-    // Language checks and model calls may take longer than an ordinary API request.
-    const runsTools = input.action === 'checks' || input.action === 'tests' || input.action === 'ai';
-    const { data } = await this.requestFull<ReviewSnapshot>(
-      'POST', path, input, signal, undefined, true, 0, undefined, runsTools ? 600_000 : undefined,
-    );
+    const { data } = await this.requestFull<ReviewSnapshot>('POST', path, input, signal, undefined, true);
     if (!data || typeof data.revision !== 'string' || !Array.isArray(data.files) || !Array.isArray(data.checkpoints)) {
       throw new Error('The gateway did not return a Review snapshot.');
     }
@@ -7332,7 +7328,8 @@ export class GatewayClient {
 
   /**
    * `→` on one queued row: `next_iteration` delivers it into the running turn at
-   * its next step, `turn_end` keeps it for the turn end. The gateway mirrors the
+   * its next step, `next_turn` joins the other such rows in one next turn, and
+   * `turn_end` keeps it for its own turn. The gateway mirrors the
    * change to every channel with `turn.queued.updated`.
    */
   markQueuedTurn(sid: string, tid: string, deliver: TurnQueuedPayload['deliver']): Promise<unknown> {

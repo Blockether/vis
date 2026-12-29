@@ -237,7 +237,7 @@ pub struct SaveArtifactResult {
 #[tauri::command]
 pub async fn save_artifact_as(
     app: tauri::AppHandle,
-    window: tauri::WebviewWindow,
+    window: tauri::Window,
     filename: String,
     data: Vec<u8>,
 ) -> Result<SaveArtifactResult, String> {

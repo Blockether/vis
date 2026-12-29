@@ -10,6 +10,7 @@ import {
   packageDesktop,
   prepareDesktopHost,
   ARTIFACT_COMMANDS,
+  BROWSER_PANEL_COMMANDS,
   ENGINE_COMMANDS,
   LIVE_URL,
   PAKE_VERSION,
@@ -45,7 +46,7 @@ vi.mock('node:fs', async (importOriginal) => {
         return `    {\n        window_builder = window_builder.title_bar_style(title_bar_style);\n    }\n`;
       }
       if (String(args[0]).endsWith('Cargo.toml')) {
-        return '[package]\n\n[dependencies]\nserde = "1"\n';
+        return '[package]\n\n[dependencies]\nserde = "1"\ntauri = { version = "2", features = [\n  "tray-icon",\n] }\n';
       }
       if (String(args[0]).endsWith('tauri.windows.conf.json')) {
         return JSON.stringify({
@@ -53,7 +54,7 @@ vi.mock('node:fs', async (importOriginal) => {
         });
       }
       if (String(args[0]).endsWith('default.json')) {
-        return JSON.stringify({ remote: { urls: ['https://*.*'] }, permissions: [] });
+        return JSON.stringify({ webviews: ['pake'], remote: { urls: ['https://*.*'] }, permissions: [] });
       }
       return original.readFileSync(...args);
     }),
@@ -144,7 +145,7 @@ describe('desktop package', () => {
       'mod artifact;\nuse artifact::{open_xlsx, reveal_artifact, reveal_kept_artifact, save_artifact_as, open_remote_artifact};',
     );
     expect(lib).toContain(
-      '.invoke_handler(tauri::generate_handler![\n            open_xlsx,\n            reveal_artifact,\n            reveal_kept_artifact,\n            save_artifact_as,\n            open_remote_artifact,\n            engine_status,',
+      '.invoke_handler(browser_panel::protect(tauri::generate_handler![\n            open_xlsx,\n            reveal_artifact,\n            reveal_kept_artifact,\n            save_artifact_as,\n            open_remote_artifact,\n            engine_status,',
     );
     const [, cargo] = writeFileSync.mock.calls.find(([path]) => String(path).endsWith('Cargo.toml'));
     expect(cargo).toContain(`[dependencies]\n${RFD_DEPENDENCY}\nserde = "1"`);
@@ -175,7 +176,7 @@ describe('desktop package', () => {
         return 'mod util;\nmod web_content;\nmod artifact;\nuse artifact::{open_xlsx, reveal_artifact};\nmod artifact;\nuse artifact::open_xlsx;\nfn run() { builder.invoke_handler(tauri::generate_handler![\n            open_xlsx,\n            reveal_artifact,download_file,]); }\nfn setup() {\n            let window = set_window(app.app_handle(), &pake_config, &tauri_config)?;\n            web_content::reload_after_web_content_exit(&window);\n}\n';
       }
       if (String(path).endsWith('Cargo.toml')) {
-        return `[package]\n\n[dependencies]\n${RFD_DEPENDENCY}\nserde = "1"\n`;
+        return `[package]\n\n[dependencies]\n${RFD_DEPENDENCY}\nserde = "1"\ntauri = { version = "2", features = [\n  "unstable",\n] }\n`;
       }
       return fresh(path, ...rest);
     });
@@ -189,12 +190,75 @@ describe('desktop package', () => {
       expect(lib).toContain(`use artifact::{${ARTIFACT_COMMANDS.join(', ')}};`);
       expect(lib).toContain(`use engine::{${ENGINE_COMMANDS.join(', ')}};`);
       expect(lib).toContain(`use proxy_browser::{${PROXY_BROWSER_COMMANDS.join(', ')}};`);
-      for (const name of [...ARTIFACT_COMMANDS, ...ENGINE_COMMANDS, ...PROXY_BROWSER_COMMANDS]) {
+      for (const name of [
+        ...ARTIFACT_COMMANDS,
+        ...ENGINE_COMMANDS,
+        ...PROXY_BROWSER_COMMANDS,
+        ...BROWSER_PANEL_COMMANDS,
+      ]) {
         expect(lib.match(new RegExp(`\\n {12}${name},`, 'g'))).toHaveLength(1);
       }
       expect(writeFileSync.mock.calls.some(([path]) => String(path).endsWith('Cargo.toml'))).toBe(
         false,
       );
+    } finally {
+      readFileSync.mockImplementation(fresh);
+    }
+  });
+
+  // The panel shows foreign pages in a child webview. `protect` keeps the app commands from
+  // them. The capability keeps the plugin commands from them.
+  it('registers the browser panel behind its guard and patches a kept template only once', () => {
+    expect(BROWSER_PANEL_COMMANDS).toEqual(['browser_panel_open', 'browser_panel_update']);
+    const fresh = readFileSync.getMockImplementation();
+    const kept = new Map();
+    readFileSync.mockImplementation((path, ...rest) => kept.get(String(path)) ?? fresh(path, ...rest));
+    const prepare = () => {
+      vi.clearAllMocks();
+      prepareDesktopHost({ npmCli: '/npm-cli.js', toolsDir: '/tools', env: process.env });
+      for (const [path, content] of writeFileSync.mock.calls) kept.set(String(path), content);
+    };
+    const file = (name) => [...kept].find(([path]) => path.endsWith(name))?.[1];
+    try {
+      prepare();
+      const lib = file('lib.rs');
+      expect(lib).toContain(
+        'mod browser_panel;\nuse browser_panel::{browser_panel_open, browser_panel_update};',
+      );
+      expect(lib).toMatch(
+        /\.invoke_handler\(browser_panel::protect\(tauri::generate_handler!\[[^\]]*\n {12}browser_panel_open,\n {12}browser_panel_update,download_file,\]\)\);/,
+      );
+      expect(file('browser_panel.rs')).toContain('fn protect');
+      expect(file('Cargo.toml')).toContain('features = [\n  "unstable",\n  "tray-icon",\n] }');
+      const capability = JSON.parse(file('default.json'));
+      expect(capability.webviews).toEqual(['pake']);
+      expect(capability.windows).toBeUndefined();
+
+      const first = new Map(kept);
+      prepare();
+      expect(kept).toEqual(first);
+    } finally {
+      readFileSync.mockImplementation(fresh);
+    }
+  });
+
+  // A `windows` entry or a wider webview list also gives the plugin commands to child webviews.
+  it.each([
+    [{ webviews: ['*'] }],
+    [{ webviews: ['pake', 'browser-panel'] }],
+    [{ webviews: ['pake'], windows: ['pake'] }],
+    [{}],
+  ])('refuses a capability that is not only for the main webview: %j', (scope) => {
+    const fresh = readFileSync.getMockImplementation();
+    readFileSync.mockImplementation((path, ...rest) =>
+      String(path).endsWith('default.json')
+        ? JSON.stringify({ ...scope, remote: { urls: [] }, permissions: [] })
+        : fresh(path, ...rest),
+    );
+    try {
+      expect(() =>
+        prepareDesktopHost({ npmCli: '/npm-cli.js', toolsDir: '/tools', env: process.env }),
+      ).toThrow('Pake capability changed');
     } finally {
       readFileSync.mockImplementation(fresh);
     }
@@ -315,7 +379,7 @@ describe('desktop package', () => {
     const read = readFileSync.getMockImplementation();
     readFileSync.mockImplementation((...args) =>
       String(args[0]).endsWith('default.json')
-        ? JSON.stringify({ remote: { urls: ['https://*.*', LIVE_URL] }, permissions: [] })
+        ? JSON.stringify({ webviews: ['pake'], remote: { urls: ['https://*.*', LIVE_URL] }, permissions: [] })
         : read(...args),
     );
     try {

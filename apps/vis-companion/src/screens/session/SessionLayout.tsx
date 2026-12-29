@@ -52,6 +52,7 @@ function SessionPanels({ model }: { model: SessionViewModel }) {
     addFileComment,
     dropFileComment,
     promptFileComments,
+    promptReviewComments,
   } = model.sessionFiles;
   const { isSubagent } = model.headerModel;
   const { closeApp } = model.sessionShortcuts;
@@ -87,7 +88,10 @@ function SessionPanels({ model }: { model: SessionViewModel }) {
           />
         ) : null
       }
-      review={reviewAvailable ? <SessionReview key={sid} client={client} sid={sid} target={reviewTarget} /> : null}
+      review={reviewAvailable ? (
+        <SessionReview key={sid} client={client} sid={sid} target={reviewTarget}
+          lastSettledTurnId={model.turnState.lastSettledTurnId} onPrompt={promptReviewComments} />
+      ) : null}
       live={
         panelViews.length ? (
           <LivePanel

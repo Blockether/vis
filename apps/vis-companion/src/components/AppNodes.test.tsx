@@ -515,6 +515,16 @@ describe('selected line comments', () => {
     expect(container.querySelectorAll('tr[data-selected-line]')).toHaveLength(0);
   });
 
+  it('keeps the editor through the click following a press on Add comment', () => {
+    render(<DiffNodeView node={LINES} actions={actions()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Comment on a.txt line 2' }));
+    const add = screen.getByRole('button', { name: 'Add comment' });
+    fireEvent.pointerDown(add, { button: 0, pointerType: 'mouse' });
+    fireEvent.pointerUp(add);
+    fireEvent.click(add);
+    expect(screen.getByRole('textbox', { name: 'Comment on a.txt line 2' })).toHaveFocus();
+  });
+
   it('opens one editor on the lines that a drag from the control reaches, without Shift', () => {
     const { container } = render(<DiffNodeView node={LINES} actions={actions()} />);
     const control = (line: number) =>
@@ -679,6 +689,17 @@ describe('a long diff', () => {
     expect(far.querySelector('[data-diff-scroll]')).not.toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Split' }));
     expect(far.querySelector('[data-diff-scroll]')).toBeNull();
+  });
+
+  it('keeps the visible chunks mounted when a refresh changes an earlier file', () => {
+    const show = stubViewport();
+    const view = render(<DiffNodeView node={longDiff()} />);
+    const far = screen.getByRole('region', { name: 'far.txt' });
+    show(far.querySelector('.diff-chunk-gap')!, true);
+    show(far.querySelector('.diff-chunk-gap')!, true);
+    const row = screen.getByText('remote');
+    view.rerender(<DiffNodeView node={longDiff(620)} />);
+    expect(row).toBeInTheDocument();
   });
 
   // Report: after a resize, the scroll length kept the old width and the rows jumped by thousands of pixels.

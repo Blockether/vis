@@ -1,7 +1,9 @@
 /** Review work survives navigation, scoped to one gateway, session and app. */
-import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useState, useSyncExternalStore, type Dispatch, type RefObject, type SetStateAction } from 'react';
+import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useState, useSyncExternalStore, type Dispatch, type Ref, type RefObject, type SetStateAction } from 'react';
 
 export const ReviewMemoryContext = createContext<string | null>(null);
+/** Keep the displayed changes stable for the lifetime of an inline comment form. */
+export const ReviewEditorContext = createContext<Ref<HTMLFormElement>>(null);
 /** The identity of an app that outlives its view: gateway, session and app key. */
 export const ReviewPrefsContext = createContext<string | null>(null);
 

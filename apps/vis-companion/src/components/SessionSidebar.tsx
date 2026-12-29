@@ -3,6 +3,7 @@ import { EDGE_EASING, EDGE_PARALLAX, EDGE_SETTLE_MS } from '../lib/edge-back';
 import type { GatewayClient } from '../lib/gateway';
 import { cn } from '../lib/utils';
 import { SidebarTabIcon } from './icons';
+import { BrowserPanel } from './BrowserPanel';
 import { FileFinder } from './FileFinder';
 import { CloseButton } from './ui/button';
 import { sessionBarClass } from './session-bar';
@@ -11,7 +12,7 @@ import { Tabs } from './ui/tabs';
 
 type Props = {
   under?: RefObject<HTMLElement | null>;
-  client: Pick<GatewayClient, 'suggestFiles'>;
+  client: Pick<GatewayClient, 'suggestFiles'> & Partial<Pick<GatewayClient, 'base'>>;
   sid: string;
   selected: string;
   onSelect: (id: string) => void;
@@ -40,9 +41,11 @@ export function SessionSidebar({ under, client, sid, selected, onSelect, onOpen,
   const [actions, setActions] = useState<HTMLDivElement | null>(null);
   const choices = [{ id: 'files', label: 'Files', icon: <SidebarTabIcon tab="files" /> }];
   if (review) choices.push({ id: 'review', label: 'Review', icon: <SidebarTabIcon tab="review" /> });
+  choices.push({ id: 'browser', label: 'Browser', icon: <SidebarTabIcon tab="browser" /> });
   if (processes) choices.push({ id: 'processes', label: 'Tasks', icon: <SidebarTabIcon tab="processes" /> });
   if (live) choices.push({ id: 'live', label: 'Live', icon: <SidebarTabIcon tab="live" /> });
   const active = choices.some((item) => item.id === selected) ? selected : 'files';
+  const session = JSON.stringify(['browser', client.base, sid]);
   return (
     <aside ref={pane} aria-label="Session sidebar" className={cn(
       'session-sidebar flex h-full min-h-0 min-w-0 flex-col bg-panel text-fg',
@@ -50,14 +53,15 @@ export function SessionSidebar({ under, client, sid, selected, onSelect, onOpen,
     )}>
       <Tabs label="Session sidebar" choices={choices} selected={active} onSelect={onSelect}
         className="flex min-h-0 flex-1 flex-col space-y-0"
-        bar={{ className: cn(sessionBarClass(), 'sidebar-header relative border-b-0 after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:border-b after:border-edge'), tabClassName: 'picker-height px-(--layout-tab) first:pl-(--layout-edge) gap-(--layout-xs) rhythm-tab', actions: (
+        bar={{ compact: true, className: cn(sessionBarClass(), 'sidebar-header @container relative border-b-0 after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:border-b after:border-edge'), tabClassName: 'picker-height px-(--layout-tab) first:pl-(--layout-edge) gap-(--layout-xs) rhythm-tab', actions: (
           <div className="flex shrink-0 items-center gap-(--layout-icon-gap) edge-end">
             <div className="contents" ref={setActions} />
             <CloseButton aria-label="Close right sidebar" onClick={onClose} />
           </div>
         ) }}
         panelClassName="flex min-h-0 flex-1 flex-col">
-        {active === 'processes' ? processes : active === 'live' ? live : active === 'review' ? <BandActionsContext value={actions}>{review}</BandActionsContext> : (
+        <BrowserPanel key={session} session={session} active={active === 'browser'} />
+        {active === 'browser' ? null : active === 'processes' ? processes : active === 'live' ? live : active === 'review' ? <BandActionsContext value={actions}>{review}</BandActionsContext> : (
           <>
             <FileFinder key={sid} client={client} sid={sid} onOpen={onOpen} hasFiles={!!files} />
             {files && <div className="min-h-0 flex-1">{files}</div>}

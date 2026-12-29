@@ -146,3 +146,12 @@ it('keeps the route of the last call when an earlier call completes later', asyn
 
   expect(click('https://corp.internal/').defaultPrevented).toBe(false);
 });
+
+it('retires the old desktop route when the active gateway changes', async () => {
+  const invoke = vi.fn(async (command: string) => command === 'proxy_browser_available');
+  await setPrivateLinkRoute(route, invoke);
+  await setPrivateLinkRoute({ ...route }, invoke);
+  expect(invoke).not.toHaveBeenCalledWith('proxy_browser_clear');
+  await setPrivateLinkRoute(null);
+  expect(invoke).toHaveBeenCalledWith('proxy_browser_clear');
+});

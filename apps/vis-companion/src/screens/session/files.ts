@@ -85,6 +85,6 @@ export function useSessionFiles({
   return {
     sessionRoots, previewed, setPreviewed, openFiles, setOpenFiles, activeFile, setActiveFile, openPath,
     closeFile, fileComments, addFileComment, dropFileComment, promptFileComments, codeComments,
-    promptDesign,
+    promptDesign, promptReviewComments: appendToPrompt,
   };
 }

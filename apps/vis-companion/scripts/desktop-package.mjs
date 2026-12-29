@@ -144,14 +144,21 @@ export const ENGINE_COMMANDS = [
 ];
 
 /** Vis's own commands in `native/desktop/proxy_browser.rs`: the browser for private links. */
-export const PROXY_BROWSER_COMMANDS = ['proxy_browser_available', 'proxy_browser_open'];
+export const PROXY_BROWSER_COMMANDS = ['proxy_browser_available', 'proxy_browser_open', 'proxy_browser_clear'];
+
+/** Vis's own commands in `native/desktop/browser_panel.rs`: the page in a child webview. */
+export const BROWSER_PANEL_COMMANDS = ['browser_panel_open', 'browser_panel_update'];
 
 /** Each Vis module with commands, in the order of its registration. */
 const HOST_MODULES = [
   ['artifact', ARTIFACT_COMMANDS],
   ['engine', ENGINE_COMMANDS],
   ['proxy_browser', PROXY_BROWSER_COMMANDS],
+  ['browser_panel', BROWSER_PANEL_COMMANDS],
 ];
+
+/** The start of the Tauri feature list in Pake's Cargo.toml, and the list itself. */
+const TAURI_FEATURES = /^(tauri = \{[^}\n]*features = \[)([^\]]*)\]/m;
 
 /** The Pake line that creates the main window. */
 export const WINDOW_SETUP =
@@ -228,7 +235,11 @@ export function prepareDesktopHost({ npmCli, toolsDir, env, windowsSigning = fal
   }
   const sourceDir = join(pakeDir, 'src-tauri', 'src');
   const libPath = join(sourceDir, 'lib.rs');
-  let lib = readFileSync(libPath, 'utf8');
+  // A kept tools directory has the guard of an earlier build. Drop it, then add it again below.
+  let lib = readFileSync(libPath, 'utf8').replace(
+    /\.invoke_handler\(browser_panel::protect\((tauri::generate_handler!\[[^\]]*\])\)\)/,
+    '.invoke_handler($1)',
+  );
   const module = 'mod util;';
   const handler = '.invoke_handler(tauri::generate_handler![';
   if (!lib.includes(module) || !lib.includes(handler)) {
@@ -253,6 +264,14 @@ export function prepareDesktopHost({ npmCli, toolsDir, env, windowsSigning = fal
     lib = lib.replace(module, `${module}\nmod ${name};\nuse ${name}::{${names.join(', ')}};`);
     lib = lib.replace(handler, `${handler}${names.map((command) => `\n            ${command},`).join('')}`);
   }
+  // Tauri lets each webview call the app commands. The guard refuses them to child webviews.
+  lib = lib.replace(
+    /\.invoke_handler\((tauri::generate_handler!\[[^\]]*\])\)/,
+    '.invoke_handler(browser_panel::protect($1))',
+  );
+  if (!lib.includes('.invoke_handler(browser_panel::protect(')) {
+    throw new Error('Pake native command registration changed');
+  }
   lib = lib.replace(module, `${module}\nmod web_content;`);
   lib = lib.replace(WINDOW_SETUP, `${WINDOW_SETUP}\n            ${WEB_CONTENT_RELOAD}`);
   writeFileSync(libPath, lib);
@@ -273,16 +292,35 @@ export function prepareDesktopHost({ npmCli, toolsDir, env, windowsSigning = fal
   }
   const cargoPath = join(pakeDir, 'src-tauri', 'Cargo.toml');
   const cargo = readFileSync(cargoPath, 'utf8');
+  let patchedCargo = cargo;
   if (!/^rfd = /m.test(cargo)) {
     if (!cargo.includes('\n[dependencies]\n')) throw new Error('Pake Cargo.toml changed');
-    writeFileSync(cargoPath, cargo.replace('\n[dependencies]\n', `\n[dependencies]\n${RFD_DEPENDENCY}\n`));
+    patchedCargo = cargo.replace('\n[dependencies]\n', `\n[dependencies]\n${RFD_DEPENDENCY}\n`);
   }
+  // `Window::add_child`, which makes the browser panel, is behind this feature.
+  const tauriFeatures = TAURI_FEATURES.exec(cargo);
+  if (!tauriFeatures) throw new Error('Pake Cargo.toml changed');
+  if (!tauriFeatures[2].includes('"unstable"')) {
+    patchedCargo = patchedCargo.replace(TAURI_FEATURES, '$1\n  "unstable",$2]');
+  }
+  // The shared browser relay uses the host's runtime for all active connections.
+  patchedCargo = patchedCargo.replace(
+    /^(tokio = \{[^}\n]*features = )\["time"\]/m,
+    '$1["time", "net", "sync", "io-util", "macros"]',
+  );
+  if (patchedCargo !== cargo) writeFileSync(cargoPath, patchedCargo);
   // Tauri gives plugin commands (shell, notification) only to the remote origins of a
   // capability. Pake allows HTTPS only, so the live app adds the HTTP dev server. The same
   // tools directory serves later release builds, so each build sets the list again.
   const capabilityPath = join(pakeDir, 'src-tauri', 'capabilities', 'default.json');
   const capability = JSON.parse(readFileSync(capabilityPath, 'utf8'));
-  if (!Array.isArray(capability.remote?.urls) || !Array.isArray(capability.permissions)) {
+  // The capability is only for the main webview: a child webview gets no plugin commands.
+  if (
+    !Array.isArray(capability.remote?.urls) ||
+    !Array.isArray(capability.permissions) ||
+    JSON.stringify(capability.webviews) !== '["pake"]' ||
+    capability.windows?.length
+  ) {
     throw new Error('Pake capability changed');
   }
   capability.remote.urls = [
@@ -291,7 +329,7 @@ export function prepareDesktopHost({ npmCli, toolsDir, env, windowsSigning = fal
   ];
   if (!capability.permissions.includes(ZOOM_PERMISSION)) capability.permissions.push(ZOOM_PERMISSION);
   writeFileSync(capabilityPath, `${JSON.stringify(capability, null, 2)}\n`);
-  for (const name of ['artifact.rs', 'engine.rs', 'proxy_browser.rs', 'web_content.rs']) {
+  for (const name of [...HOST_MODULES.map(([host]) => `${host}.rs`), 'browser_selection.js', 'web_content.rs']) {
     writeFileSync(
       join(sourceDir, name),
       readFileSync(new URL(`../native/desktop/${name}`, import.meta.url), 'utf8'),

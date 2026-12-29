@@ -83,6 +83,8 @@ export interface AppNodeActions {
     target: { threadId?: string; anchor?: ViewAnchor; itemId?: string; body: string | null },
     baseSeq?: number,
   ) => Promise<AppActionResult>;
+  /** A local draft needs an explicit action to move it to the composer. */
+  draftLabel?: (id: string) => string;
   /** The version of the draft shown by the app. */
   baseSeq?: number;
   /** The app is closed or its owner is not connected: show, do not act. */
@@ -116,11 +118,11 @@ function Messages({ messages }: MessagesProps) {
   );
 }
 
-function ThreadDraft({ draft, isFinding }: { draft: string; isFinding: boolean }) {
+function ThreadDraft({ draft, isFinding, label }: { draft: string; isFinding: boolean; label?: string }) {
   return (
     <div className="min-w-0">
       <span className="block face-app type-detail text-dialog-hint">
-        {isFinding ? 'In the next message' : 'Comment · in the next message'}
+        {label ?? (isFinding ? 'In the next message' : 'Comment · in the next message')}
       </span>
       {draft !== '' && (
         <p className="whitespace-pre-wrap face-app type-copy text-dialog-foreground [overflow-wrap:anywhere]">
@@ -188,7 +190,7 @@ function ThreadBlock({ thread, nodeId, actions, title }: ThreadBlockProps) {
       data-thread-id={thread.id}
     >
       <Messages messages={thread.messages} />
-      {isAdded && !isEditing && <ThreadDraft draft={draft} isFinding={isFinding} />}
+      {isAdded && !isEditing && <ThreadDraft draft={draft} isFinding={isFinding} label={actions?.draftLabel?.(thread.id)} />}
       {isEditing && actions ? (
         <DraftEditor
           memoryId={`${nodeId}:${thread.id}:${draft}`}
@@ -330,6 +332,7 @@ function Gutter({
           nativeClick
           // The gutter sets when this comment action is visible.
           className="diff-add-comment app-focus-ring"
+          data-keep-draft
           {...(selected ? { 'aria-label': 'Add comment' } : { 'aria-hidden': true, tabIndex: -1, 'data-hover-only': '' })}
           onClick={() => onComment(line)}
           onPointerDown={(event) => {
@@ -443,7 +446,7 @@ function LineCode({ line, words, match, language }: LineCodeProps) {
 
 interface HunkProps {
   hunk: AppDiffHunk;
-  store: ChunkStore;
+  layout: ChunkLayout;
   /** The anchor keys of the open editor, the current match and the selection: their chunks stay mounted. */
   pinned: ReadonlySet<string>;
   file: AppDiffFile;
@@ -556,7 +559,7 @@ function HunkView(model: HunkProps) {
       {chunks.map((chunk) => (
         <NearChunk
           key={chunk.key}
-          store={model.store}
+          layout={model.layout}
           chunk={chunk.key}
           isPinned={chunk.anchors.some((key) => model.pinned.has(key))}
           estimate={(columns) =>
@@ -893,12 +896,14 @@ class ChunkStore {
   private observer: IntersectionObserver | null = null;
   private readonly elements = new Set<HTMLElement>();
   private readonly listeners = new Map<string, Set<() => void>>();
-  private readonly near: Set<string>;
+  private readonly near = new Map<string, boolean>();
   /** The painted height of each chunk, and the estimate of the rows that it measured. */
   private readonly heights = new Map<string, { height: number; estimate: number }>();
   private readonly layoutListeners = new Set<() => void>();
   /** False in an engine that cannot observe: it mounts every chunk. */
   readonly isObserved: boolean;
+  readonly split: boolean;
+  readonly eagerLines: number;
   private readonly wrap: boolean;
   private columns: number | null = null;
   private resizer: ResizeObserver | null = null;
@@ -911,8 +916,9 @@ class ChunkStore {
   /** The chunks inside a selection while the browser copies it. */
   private readonly copied = new Set<string>();
 
-  constructor(eager: ReadonlySet<string>, isObserved: boolean, wrap: boolean) {
-    this.near = new Set(eager);
+  constructor(split: boolean, eagerLines: number, isObserved: boolean, wrap: boolean) {
+    this.split = split;
+    this.eagerLines = eagerLines;
     this.isObserved = isObserved;
     this.wrap = wrap;
   }
@@ -946,8 +952,18 @@ class ChunkStore {
     });
   }
 
-  isNear(key: string): boolean {
-    return !this.isObserved || this.near.has(key) || this.focused.has(key) || this.copied.has(key);
+  isNear(key: string, eager: boolean): boolean {
+    return !this.isObserved || (this.near.get(key) ?? eager) || this.focused.has(key) || this.copied.has(key);
+  }
+
+  keepFiles(files: readonly AppDiffFile[]) {
+    if (!this.near.size) return;
+    const paths = new Set(files.map((file) => file.path));
+    for (const key of this.near.keys()) {
+      if (paths.has(key.slice(0, key.indexOf('\u0000')))) continue;
+      this.near.delete(key);
+      this.heights.delete(key);
+    }
   }
 
   private notify(keys: Iterable<string>) {
@@ -1074,9 +1090,8 @@ class ChunkStore {
             }
           }
           if (entry.isIntersecting) this.measureWrap(el);
-          if (entry.isIntersecting === this.near.has(key)) continue;
-          if (entry.isIntersecting) this.near.add(key);
-          else this.near.delete(key);
+          if (entry.isIntersecting === this.near.get(key)) continue;
+          this.near.set(key, entry.isIntersecting);
           changed.add(key);
         }
         this.notify(changed);
@@ -1117,34 +1132,38 @@ class ChunkStore {
 }
 
 /**
- * The chunk store of a diff. A long diff mounts its rows only near the viewport, a
+ * A long diff mounts its rows only near the viewport, a
  * chunk at a time: all rows at once block the page. 19,000 lines are 139,000 elements,
  * and one file of 7,000 lines took 4 seconds to paint and scrolled at 15 frames a
- * second in WebKit. Other files, another layout or another wrap start again from the eager lines.
+ * second in WebKit. Keep measured heights and mounted rows across patch updates.
  */
-function useChunkStore(
+type ChunkLayout = { store: ChunkStore; eager: ReadonlySet<string> };
+
+function useChunkLayout(
   files: readonly AppDiffFile[],
   split: boolean,
   wrap: boolean,
   container: { current: HTMLElement | null },
-): ChunkStore {
+): ChunkLayout {
   const eagerLines = useMediaMatch(WIDE_SCREEN) ? DIFF_EAGER_LINES : DIFF_EAGER_LINES_PHONE;
   const isObserved = typeof IntersectionObserver !== 'undefined';
   // The layout cuts and measures the chunks, so a new layout starts a new store.
   const store = useMemo(
-    () => new ChunkStore(eagerChunks(files, split, eagerLines), isObserved, wrap),
-    [files, split, wrap, eagerLines, isObserved],
+    () => new ChunkStore(split, eagerLines, isObserved, wrap),
+    [split, wrap, eagerLines, isObserved],
   );
+  const eager = useMemo(() => eagerChunks(files, store.split, store.eagerLines), [files, store]);
+  useEffect(() => store.keepFiles(files), [store, files]);
   useEffect(() => {
     if (!store.isObserved) return;
     store.start(scrollerOf(container.current ?? undefined), container.current);
     return () => store.stop();
   }, [store, container]);
-  return store;
+  return { store, eager };
 }
 
 interface NearChunkProps {
-  store: ChunkStore;
+  layout: ChunkLayout;
   chunk: string;
   /** The chunk mounts wherever the scroll is: it has the open editor, the current match or the selection. */
   isPinned: boolean;
@@ -1155,9 +1174,9 @@ interface NearChunkProps {
 }
 
 /** The rows of a chunk near the viewport, else a gap of their height. */
-function NearChunk({ store, chunk, isPinned, estimate, children }: NearChunkProps) {
+function NearChunk({ layout: { store, eager }, chunk, isPinned, estimate, children }: NearChunkProps) {
   const subscribe = (listener: () => void) => store.subscribe(chunk, listener);
-  const isNear = useSyncExternalStore(subscribe, () => store.isNear(chunk));
+  const isNear = useSyncExternalStore(subscribe, () => store.isNear(chunk, eager.has(chunk)));
   const columns = useSyncExternalStore(store.subscribeLayout, () => store.wrapColumns());
   const estimated = estimate(columns);
   const height = useSyncExternalStore(subscribe, () => store.heightOf(chunk, estimated));
@@ -1303,7 +1322,7 @@ export function DiffNodeView({ node, heading, actions, commands }: DiffNodeViewP
     return map;
   }, [node.threads]);
 
-  const store = useChunkStore(files, split, wrap, container);
+  const layout = useChunkLayout(files, split, wrap, container);
   const pinnedAnchors = [opened, selected, currentResult?.line.anchor].filter((anchor) => anchor != null);
   const pinned = new Set(pinnedAnchors.map(anchorKey));
 
@@ -1338,7 +1357,7 @@ export function DiffNodeView({ node, heading, actions, commands }: DiffNodeViewP
       data-wrap={wrap}
       data-split={split}
       data-dragging={isDragging || undefined}
-      onCopy={store.copySelection}
+      onCopy={layout.store.copySelection}
       onKeyDown={(event) => {
         if (event.nativeEvent.isComposing || event.keyCode === 229 || event.altKey) return;
         if (event.key.toLowerCase() === 'f' && !event.shiftKey && (event.metaKey || event.ctrlKey)) {
@@ -1468,7 +1487,7 @@ export function DiffNodeView({ node, heading, actions, commands }: DiffNodeViewP
               ))}
               {file.hunks.length > 0 && (
                 <NearChunk
-                  store={store}
+                  layout={layout}
                   chunk={fileChunkKey(file.path)}
                   isPinned={pinnedAnchors.some((anchor) => anchor.path === file.path)}
                   estimate={(columns) => estimatedFileHeight(file, columns) - DIFF_FILE_HEADER_HEIGHT}
@@ -1478,7 +1497,7 @@ export function DiffNodeView({ node, heading, actions, commands }: DiffNodeViewP
                     <HunkView
                       key={`${hunk.header}:${at}`}
                       hunk={hunk}
-                      store={store}
+                      layout={layout}
                       pinned={pinned}
                       file={file}
                       at={at}

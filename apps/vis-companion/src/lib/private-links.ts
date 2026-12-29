@@ -102,16 +102,30 @@ let plugin: ProxyBrowserPlugin | undefined;
 const proxyBrowser = () => (plugin ??= registerPlugin<ProxyBrowserPlugin>('ProxyBrowser'));
 
 /** Where the in-app browser is: the desktop channel, the native plugin, or nowhere. */
-type Opener = { open: (options: ProxyBrowserOptions) => Promise<unknown> };
+type Opener = {
+  open: (options: ProxyBrowserOptions) => Promise<unknown>;
+  clear?: () => Promise<unknown>;
+};
 
 let active: { route: PrivateLinkRoute; opener: Opener } | null = null;
 let generation = 0;
+const listeners = new Set<() => void>();
+
+export function watchPrivateLinks(notify: () => void) {
+  listeners.add(notify);
+  return () => { listeners.delete(notify); };
+}
+
+export const currentPrivateRoute = () => active?.route ?? null;
 
 async function findOpener(invoke: HostInvoke | undefined): Promise<Opener | null> {
   if (invoke) {
     const available = await invoke('proxy_browser_available').catch(() => false);
     return available === true
-      ? { open: (options) => invoke('proxy_browser_open', { options }) }
+      ? {
+        open: (options) => invoke('proxy_browser_open', { options }),
+        clear: () => invoke('proxy_browser_clear'),
+      }
       : null;
   }
   if (!Capacitor.isNativePlatform() || !Capacitor.isPluginAvailable('ProxyBrowser')) return null;
@@ -119,6 +133,12 @@ async function findOpener(invoke: HostInvoke | undefined): Promise<Opener | null
     .isAvailable()
     .catch(() => ({ available: false }));
   return available ? { open: (options) => proxyBrowser().open(options) } : null;
+}
+
+function sameRoute(a: PrivateLinkRoute, b: PrivateLinkRoute) {
+  const equal = <T>(left: T[], right: T[]) => left.length === right.length && left.every((value, i) => value === right[i]);
+  return a.host === b.host && a.port === b.port && a.token === b.token && equal(a.ports, b.ports)
+    && equal(a.allowed_domains, b.allowed_domains) && equal(a.denied_domains, b.denied_domains);
 }
 
 /**
@@ -133,7 +153,15 @@ export async function setPrivateLinkRoute(
   const call = ++generation;
   const opener = route ? await findOpener(invoke) : null;
   if (call !== generation) return;
+  // A visibility refresh with the same rules must not reload the open page.
+  const previous = active;
+  if (previous && route && opener && sameRoute(previous.route, route)) {
+    active = { route: previous.route, opener };
+    return;
+  }
   active = route && opener ? { route, opener } : null;
+  if (previous || active) listeners.forEach((notify) => notify());
+  await previous?.opener.clear?.().catch(() => undefined);
 }
 
 /** True when a click on `href` must open the in-app browser. */
@@ -147,13 +175,16 @@ export const isPrivateLink = (href: string): boolean =>
 export async function openPrivateLink(href: string): Promise<void> {
   if (!active || !proxyCovers(active.route, href)) throw new Error('Not a private link.');
   const { route, opener } = active;
-  await opener.open({
-    url: href,
+  await opener.open({ url: href, ...proxyOptions(route) });
+}
+
+export function proxyOptions(route: PrivateLinkRoute): Omit<ProxyBrowserOptions, 'url'> {
+  return {
     proxyHost: route.host,
     proxyPort: route.port,
     token: route.token,
     allowedDomains: route.allowed_domains,
     deniedDomains: route.denied_domains,
     ports: route.ports,
-  });
+  };
 }

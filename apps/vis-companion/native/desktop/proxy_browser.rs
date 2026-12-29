@@ -1,39 +1,48 @@
-//! The in-app browser for private links: links to hosts that only the gateway can reach.
+//! The in-app browsers for private links: links to hosts that only the gateway can reach.
 //!
 //! A web view proxy cannot send credentials, and the proxy of the gateway needs the gateway
-//! token. So a relay on the loopback interface is the proxy of the browser window. The relay
-//! sends the allowed domains to the gateway proxy with the token, and the other hosts direct.
-//! The relay starts once and keeps its port, because WebView2 starts each browser of one data
-//! directory with the same proxy argument. Only the browser window uses the relay.
+//! token. So a relay on the loopback interface is the proxy of the browser. The relay sends
+//! the allowed domains to the gateway proxy with the token, and the other hosts direct.
+//!
+//! The private link window and the Browser panel each have a relay with its own port and
+//! route. A relay starts once and keeps its port, because WebView2 starts each browser of one
+//! data directory with the same proxy argument.
 //!
 //! The rules are the rules of the gateway and of `src/lib/private-links.ts`. The shared cases
-//! are in `vis-contract/fixtures/proxy-routes.json`.
+//! are in `contract/fixtures/proxy-routes.json`.
 
-use std::io::{self, Read, Write};
-use std::net::{Shutdown, TcpListener, TcpStream};
-use std::sync::{OnceLock, RwLock};
-use std::thread;
+use std::io;
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
+use tokio::io::{AsyncReadExt, AsyncWriteExt, copy_bidirectional};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::watch;
 
 /// The label of the browser window. The capability of the main window does not name it, so
 /// the pages in it get no Vis commands.
 const LABEL: &str = "vis-private-link";
 /// The largest request head that the relay reads.
 const MAX_HEAD: usize = 64 * 1024;
+/// The time that a client has to send its request head.
+const HEAD_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// The proxy of the gateway and its rules. `token` is secret: keep it out of logs.
-#[derive(Clone)]
+/// The relay of the private link window.
+static PRIVATE_LINKS: LazyLock<Relay> = LazyLock::new(Relay::new);
+/// The relay of the Browser panel.
+static PANEL: LazyLock<Relay> = LazyLock::new(Relay::new);
+
+/// The proxy of the gateway and its rules. All connections share one route.
+#[derive(PartialEq)]
 struct Route {
     host: String,
     port: u16,
-    token: String,
+    /// The `Proxy-Authorization` value with the gateway token. Secret: keep it out of logs.
+    authorization: String,
+    /// Domains from `domain_key`.
     allowed: Vec<String>,
     denied: Vec<String>,
     ports: Vec<u16>,
 }
-
-static ROUTE: RwLock<Option<Route>> = RwLock::new(None);
-static RELAY_PORT: OnceLock<u16> = OnceLock::new();
 
 fn host_key(host: &str) -> String {
     host.trim()
@@ -44,20 +53,113 @@ fn host_key(host: &str) -> String {
         .to_string()
 }
 
-/// `example.com` and `*.example.com` match example.com and each subdomain.
-fn matches(pattern: &str, host: &str) -> bool {
+/// The domain of `example.com` or `*.example.com`. A pattern without a domain matches nothing.
+fn domain_key(pattern: &str) -> Option<String> {
     let key = host_key(pattern);
-    let base = key.strip_prefix("*.").unwrap_or(&key);
-    !base.is_empty() && base != "*" && (host == base || host.ends_with(&format!(".{base}")))
+    let domain = key.strip_prefix("*.").unwrap_or(&key);
+    (!domain.is_empty() && domain != "*").then(|| domain.to_string())
+}
+
+/// True when `host` is one of the domains or a subdomain of one.
+fn in_domains(domains: &[String], host: &str) -> bool {
+    domains.iter().any(|domain| {
+        host.strip_suffix(domain.as_str())
+            .is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))
+    })
 }
 
 impl Route {
+    fn new(options: ProxyRouteOptions) -> Result<Self, String> {
+        let host = host_key(&options.proxy_host);
+        if host.is_empty() || options.token.is_empty() {
+            return Err("The gateway proxy is not valid.".into());
+        }
+        let domains = |patterns: &[String]| -> Vec<String> {
+            patterns.iter().filter_map(|p| domain_key(p)).collect()
+        };
+        let credentials = format!("{}:vis", options.token);
+        Ok(Self {
+            host,
+            port: options.proxy_port,
+            authorization: format!("Basic {}", base64(credentials.as_bytes())),
+            allowed: domains(&options.allowed_domains),
+            denied: domains(&options.denied_domains),
+            ports: options.ports,
+        })
+    }
+
     /// True when the gateway opens this host and port.
     fn covers(&self, host: &str, port: u16) -> bool {
         let host = host_key(host);
-        !self.denied.iter().any(|p| matches(p, &host))
-            && self.allowed.iter().any(|p| matches(p, &host))
-            && self.ports.contains(&port)
+        self.ports.contains(&port)
+            && !in_domains(&self.denied, &host)
+            && in_domains(&self.allowed, &host)
+    }
+}
+
+type SharedRoute = Option<Arc<Route>>;
+
+/// One loopback proxy with its own port and route.
+struct Relay {
+    route: watch::Sender<SharedRoute>,
+    port: Mutex<Option<u16>>,
+}
+
+impl Relay {
+    fn new() -> Self {
+        Self {
+            route: watch::Sender::new(None),
+            port: Mutex::new(None),
+        }
+    }
+
+    /// Use `route` from now on. A different route closes the gateway connections of the old one.
+    fn set_route(&self, route: Option<Route>) {
+        self.route.send_if_modified(|current| {
+            let changed = current.as_deref() != route.as_ref();
+            if changed {
+                *current = route.map(Arc::new);
+            }
+            changed
+        });
+    }
+
+    /// The port of the relay. The first call starts it.
+    fn port(&self) -> io::Result<u16> {
+        let mut started = self.port.lock().unwrap_or_else(|error| error.into_inner());
+        if let Some(port) = *started {
+            return Ok(port);
+        }
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0))?;
+        listener.set_nonblocking(true)?;
+        let port = listener.local_addr()?.port();
+        let runtime = tauri::async_runtime::handle();
+        let _context = runtime.inner().enter();
+        let listener = TcpListener::from_std(listener)?;
+        tauri::async_runtime::spawn(accept(listener, self.route.subscribe()));
+        *started = Some(port);
+        Ok(port)
+    }
+
+    /// Start the relay, use `route`, and give the proxy URL for the web view.
+    fn open(&self, route: Route) -> Result<tauri::Url, String> {
+        let port = self.port().map_err(|error| error.to_string())?;
+        let url = tauri::Url::parse(&format!("http://127.0.0.1:{port}"))
+            .map_err(|error| error.to_string())?;
+        self.set_route(Some(route));
+        Ok(url)
+    }
+}
+
+async fn accept(listener: TcpListener, routes: watch::Receiver<SharedRoute>) {
+    loop {
+        match listener.accept().await {
+            Ok((client, _)) => {
+                tauri::async_runtime::spawn(relay(client, routes.clone()));
+            }
+            // For example no free file descriptors. Give open connections time to close.
+            Err(_) => tokio::time::sleep(Duration::from_millis(100)).await,
+        }
     }
 }
 
@@ -68,17 +170,43 @@ pub fn proxy_browser_available() -> bool {
     cfg!(any(not(target_os = "macos"), feature = "macos-proxy"))
 }
 
-/// The desktop command receives the same options as the phone plugin.
+/// The gateway proxy, its token and its rules. `token` is secret: keep it out of logs.
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ProxyBrowserOptions {
-    url: String,
+pub struct ProxyRouteOptions {
     proxy_host: String,
     proxy_port: u16,
     token: String,
     allowed_domains: Vec<String>,
     denied_domains: Vec<String>,
     ports: Vec<u16>,
+}
+
+/// The desktop command receives the same options as the phone plugin.
+#[derive(serde::Deserialize)]
+pub struct ProxyBrowserOptions {
+    url: String,
+    #[serde(flatten)]
+    route: ProxyRouteOptions,
+}
+
+/// Set the route of the Browser panel and give the proxy URL for its web view. `None` clears
+/// the route: a web view that still uses the relay then opens all hosts direct. After an
+/// error the earlier route stays. Check `proxy_browser_available` first.
+pub fn panel_proxy(options: Option<ProxyRouteOptions>) -> Result<Option<tauri::Url>, String> {
+    match options {
+        Some(options) => PANEL.open(Route::new(options)?).map(Some),
+        None => {
+            PANEL.set_route(None);
+            Ok(None)
+        }
+    }
+}
+
+/// Retire the private window's old gateway credentials as soon as Vis changes routes.
+#[tauri::command]
+pub fn proxy_browser_clear() {
+    PRIVATE_LINKS.set_route(None);
 }
 
 /// Open `url` in the browser window, through the gateway proxy for the allowed domains.
@@ -89,31 +217,14 @@ pub async fn proxy_browser_open(
 ) -> Result<(), String> {
     use tauri::Manager;
 
-    let ProxyBrowserOptions {
-        url,
-        proxy_host,
-        proxy_port,
-        token,
-        allowed_domains,
-        denied_domains,
-        ports,
-    } = options;
     if !proxy_browser_available() {
         return Err("This build cannot send a window through a proxy.".into());
     }
-    let page = tauri::Url::parse(&url).map_err(|error| error.to_string())?;
-    if !matches!(page.scheme(), "http" | "https") || proxy_host.is_empty() || token.is_empty() {
-        return Err("The private link or the gateway proxy is not valid.".into());
+    let page = tauri::Url::parse(&options.url).map_err(|error| error.to_string())?;
+    if !matches!(page.scheme(), "http" | "https") {
+        return Err("The private link is not valid.".into());
     }
-    *ROUTE.write().unwrap_or_else(|error| error.into_inner()) = Some(Route {
-        host: host_key(&proxy_host),
-        port: proxy_port,
-        token,
-        allowed: allowed_domains,
-        denied: denied_domains,
-        ports,
-    });
-    let relay = relay_port().map_err(|error| error.to_string())?;
+    let proxy = PRIVATE_LINKS.open(Route::new(options.route)?)?;
     let title = page.host_str().unwrap_or("Private link").to_string();
     if let Some(window) = app.get_webview_window(LABEL) {
         window.navigate(page).map_err(|error| error.to_string())?;
@@ -121,8 +232,6 @@ pub async fn proxy_browser_open(
         let _ = window.unminimize();
         return window.set_focus().map_err(|error| error.to_string());
     }
-    let proxy = tauri::Url::parse(&format!("http://127.0.0.1:{relay}"))
-        .map_err(|error| error.to_string())?;
     let builder = tauri::WebviewWindowBuilder::new(&app, LABEL, tauri::WebviewUrl::External(page))
         .title(title)
         .inner_size(1100.0, 800.0)
@@ -144,229 +253,183 @@ pub async fn proxy_browser_open(
         .map_err(|error| error.to_string())
 }
 
-/// The port of the relay. The first call starts it.
-fn relay_port() -> io::Result<u16> {
-    if let Some(port) = RELAY_PORT.get() {
-        return Ok(*port);
-    }
-    let listener = TcpListener::bind(("127.0.0.1", 0))?;
-    let port = listener.local_addr()?.port();
-    if RELAY_PORT.set(port).is_err() {
-        // Another call started the relay first. Its port is the port of the window.
-        return Ok(*RELAY_PORT.get().unwrap_or(&port));
-    }
-    thread::spawn(move || {
-        for client in listener.incoming().flatten() {
-            thread::spawn(move || {
-                let _ = relay(client);
-            });
-        }
-    });
-    Ok(port)
-}
-
 /// The parts of one proxy request head.
-struct Head {
-    method: String,
-    host: String,
+struct Head<'a> {
+    method: &'a str,
+    host: &'a str,
     port: u16,
     /// The path of a plain HTTP request. A CONNECT request has none.
-    path: Option<String>,
-    version: String,
+    path: Option<&'a str>,
+    version: &'a str,
     /// The header lines without the request line.
-    headers: Vec<String>,
+    headers: &'a str,
 }
 
-fn split_host_port(authority: &str, default_port: u16) -> Option<(String, u16)> {
+fn split_host_port(authority: &str, default_port: u16) -> Option<(&str, u16)> {
     if let Some(rest) = authority.strip_prefix('[') {
         let (host, tail) = rest.split_once(']')?;
         let port = match tail.strip_prefix(':') {
             Some(port) => port.parse().ok()?,
             None => default_port,
         };
-        return Some((host.to_string(), port));
+        return Some((host, port));
     }
     match authority.rsplit_once(':') {
-        Some((host, port)) => Some((host.to_string(), port.parse().ok()?)),
-        None => Some((authority.to_string(), default_port)),
+        Some((host, port)) => Some((host, port.parse().ok()?)),
+        None => Some((authority, default_port)),
     }
 }
 
-fn parse_head(text: &str) -> Option<Head> {
-    let mut lines = text.split("\r\n");
-    let mut request = lines.next()?.split(' ');
+fn parse_head(text: &str) -> Option<Head<'_>> {
+    let (request, headers) = text.split_once("\r\n")?;
+    let mut request = request.split(' ');
     let (method, target, version) = (request.next()?, request.next()?, request.next()?);
-    let headers = lines
-        .filter(|line| !line.is_empty())
-        .map(str::to_string)
-        .collect();
-    if method.eq_ignore_ascii_case("CONNECT") {
-        let (host, port) = split_host_port(target, 443)?;
-        return Some(Head {
-            method: method.into(),
-            host,
-            port,
-            path: None,
-            version: version.into(),
-            headers,
-        });
-    }
-    // A browser sends plain HTTP to a proxy in absolute form. It sends HTTPS through CONNECT.
-    let rest = target.strip_prefix("http://")?;
-    let (authority, path) = match rest.find('/') {
-        Some(at) => (&rest[..at], &rest[at..]),
-        None => (rest, "/"),
+    let (authority, path, default_port) = if method.eq_ignore_ascii_case("CONNECT") {
+        (target, None, 443)
+    } else {
+        // A browser sends plain HTTP to a proxy in absolute form. It sends HTTPS through CONNECT.
+        let rest = target.strip_prefix("http://")?;
+        let (authority, path) = match rest.find('/') {
+            Some(at) => rest.split_at(at),
+            None => (rest, "/"),
+        };
+        (authority, Some(path), 80)
     };
-    let (host, port) = split_host_port(authority, 80)?;
+    let (host, port) = split_host_port(authority, default_port)?;
     Some(Head {
-        method: method.into(),
+        method,
         host,
         port,
-        path: Some(path.into()),
-        version: version.into(),
+        path,
+        version,
         headers,
     })
 }
 
-/// The header lines that go on: no proxy headers, and one request on each connection, so
-/// that a second request to another host does not use the route of the first.
-fn kept_headers(headers: &[String]) -> String {
-    let mut text = String::new();
-    for line in headers {
-        let name = line
-            .split(':')
-            .next()
-            .unwrap_or("")
-            .trim()
-            .to_ascii_lowercase();
-        if !matches!(
-            name.as_str(),
-            "proxy-authorization" | "proxy-connection" | "connection" | "keep-alive"
-        ) {
-            text.push_str(line);
-            text.push_str("\r\n");
+impl Head<'_> {
+    /// The head that goes on, to the gateway when there is a route. A direct CONNECT has none.
+    fn forwarded(&self, route: Option<&Route>) -> Option<String> {
+        let Self {
+            method,
+            host,
+            port,
+            version,
+            ..
+        } = self;
+        let mut text = match (route, self.path) {
+            (None, None) => return None,
+            (None, Some(path)) => format!("{method} {path} {version}\r\n"),
+            (Some(route), path) => {
+                let authority = if host.contains(':') {
+                    format!("[{host}]:{port}")
+                } else {
+                    format!("{host}:{port}")
+                };
+                let (scheme, path) = path.map_or(("", ""), |path| ("http://", path));
+                let authorization = &route.authorization;
+                format!(
+                    "{method} {scheme}{authority}{path} {version}\r\n\
+                     Proxy-Authorization: {authorization}\r\n"
+                )
+            }
+        };
+        let plain = self.path.is_some();
+        for line in self.headers.split("\r\n").filter(|line| !line.is_empty()) {
+            let name = line.split(':').next().unwrap_or("").trim();
+            let is = |other: &str| name.eq_ignore_ascii_case(other);
+            let dropped = is("proxy-authorization")
+                || (plain && (is("proxy-connection") || is("connection") || is("keep-alive")));
+            if !dropped {
+                text.push_str(line);
+                text.push_str("\r\n");
+            }
         }
+        // One plain request on each connection, so that a second request to another host does
+        // not use the route of the first.
+        text.push_str(if plain {
+            "Connection: close\r\n\r\n"
+        } else {
+            "\r\n"
+        });
+        Some(text)
     }
-    text.push_str("Connection: close\r\n");
-    text
 }
 
-fn relay(mut client: TcpStream) -> io::Result<()> {
-    client.set_read_timeout(Some(Duration::from_secs(30)))?;
-    let mut buffer = Vec::new();
-    let mut chunk = [0u8; 8192];
-    let end = loop {
-        let read = client.read(&mut chunk)?;
-        if read == 0 {
-            return Ok(());
+/// Read until the end of the request head and give its length, or `None` when it is too large.
+async fn read_head(client: &mut TcpStream, buffer: &mut Vec<u8>) -> io::Result<Option<usize>> {
+    let mut searched = 0;
+    loop {
+        if client.read_buf(buffer).await? == 0 {
+            return Err(io::ErrorKind::UnexpectedEof.into());
         }
-        buffer.extend_from_slice(&chunk[..read]);
-        if let Some(at) = buffer.windows(4).position(|window| window == b"\r\n\r\n") {
-            break at + 4;
+        let end = buffer[searched..]
+            .windows(4)
+            .position(|window| window == b"\r\n\r\n");
+        if let Some(at) = end {
+            let size = searched + at + 4;
+            return Ok((size <= MAX_HEAD).then_some(size));
         }
         if buffer.len() > MAX_HEAD {
-            return refuse(&mut client, "431 Request Header Fields Too Large");
+            return Ok(None);
         }
+        // The end can start in the last three bytes.
+        searched = buffer.len().saturating_sub(3);
+    }
+}
+
+async fn relay(mut client: TcpStream, mut routes: watch::Receiver<SharedRoute>) -> io::Result<()> {
+    let _ = client.set_nodelay(true);
+    let mut buffer = Vec::with_capacity(8192);
+    let read = tokio::time::timeout(HEAD_TIMEOUT, read_head(&mut client, &mut buffer)).await;
+    let Ok(end) = read else {
+        return Ok(());
     };
-    client.set_read_timeout(None)?;
+    let Some(end) = end? else {
+        return refuse(&mut client, "431 Request Header Fields Too Large").await;
+    };
     let Some(head) = std::str::from_utf8(&buffer[..end])
         .ok()
         .and_then(parse_head)
     else {
-        return refuse(&mut client, "400 Bad Request");
+        return refuse(&mut client, "400 Bad Request").await;
     };
-    let body = &buffer[end..];
-    let route = ROUTE
-        .read()
-        .unwrap_or_else(|error| error.into_inner())
-        .clone();
-    let through_gateway = route
-        .as_ref()
-        .filter(|route| route.covers(&head.host, head.port));
-    let connect = head.path.is_none();
-    let mut upstream = match through_gateway {
-        Some(route) => {
-            let mut upstream = TcpStream::connect((route.host.as_str(), route.port))?;
-            let target = match &head.path {
-                None => format!("{}:{}", authority_host(&head.host), head.port),
-                Some(path) => format!(
-                    "http://{}:{}{}",
-                    authority_host(&head.host),
-                    head.port,
-                    path
-                ),
-            };
-            let headers = if connect {
-                let mut text = String::new();
-                for line in head.headers.iter().filter(|line| {
-                    !line
-                        .to_ascii_lowercase()
-                        .starts_with("proxy-authorization:")
-                }) {
-                    text.push_str(line);
-                    text.push_str("\r\n");
-                }
-                text
-            } else {
-                kept_headers(&head.headers)
-            };
-            let auth = base64(format!("{}:vis", route.token).as_bytes());
-            write!(
-                upstream,
-                "{} {} {}\r\nProxy-Authorization: Basic {}\r\n{}\r\n",
-                head.method, target, head.version, auth, headers
-            )?;
-            upstream
-        }
+    let route = routes
+        .borrow_and_update()
+        .clone()
+        .filter(|route| route.covers(head.host, head.port));
+    let address = match &route {
+        Some(route) => (route.host.as_str(), route.port),
+        None => (head.host, head.port),
+    };
+    let connected = tokio::select! {
+        biased;
+        _ = routes.changed(), if route.is_some() => return Ok(()),
+        stream = TcpStream::connect(address) => stream,
+    };
+    let Ok(mut upstream) = connected else {
+        return refuse(&mut client, "502 Bad Gateway").await;
+    };
+    let _ = upstream.set_nodelay(true);
+    match head.forwarded(route.as_deref()) {
+        Some(text) => upstream.write_all(text.as_bytes()).await?,
         None => {
-            let Ok(mut upstream) = TcpStream::connect((head.host.as_str(), head.port)) else {
-                return refuse(&mut client, "502 Bad Gateway");
-            };
-            match &head.path {
-                None => client.write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")?,
-                Some(path) => write!(
-                    upstream,
-                    "{} {} {}\r\n{}\r\n",
-                    head.method,
-                    path,
-                    head.version,
-                    kept_headers(&head.headers)
-                )?,
-            }
-            upstream
+            client
+                .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+                .await?
         }
-    };
-    upstream.write_all(body)?;
-    pipe(client, upstream)
-}
-
-fn authority_host(host: &str) -> String {
-    if host.contains(':') {
-        format!("[{host}]")
-    } else {
-        host.to_string()
+    }
+    upstream.write_all(&buffer[end..]).await?;
+    drop(buffer);
+    tokio::select! {
+        biased;
+        _ = routes.changed(), if route.is_some() => Ok(()),
+        result = copy_bidirectional(&mut client, &mut upstream) => result.map(|_| ()) ,
     }
 }
 
-fn refuse(client: &mut TcpStream, status: &str) -> io::Result<()> {
-    write!(
-        client,
-        "HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-    )
-}
-
-/// Copy both ways until one side closes.
-fn pipe(client: TcpStream, upstream: TcpStream) -> io::Result<()> {
-    let (mut client_read, mut upstream_write) = (client.try_clone()?, upstream.try_clone()?);
-    let up = thread::spawn(move || {
-        let _ = io::copy(&mut client_read, &mut upstream_write);
-        let _ = upstream_write.shutdown(Shutdown::Write);
-    });
-    let (mut upstream_read, mut client_write) = (upstream, client);
-    let _ = io::copy(&mut upstream_read, &mut client_write);
-    let _ = client_write.shutdown(Shutdown::Both);
-    let _ = up.join();
-    Ok(())
+async fn refuse(client: &mut TcpStream, status: &str) -> io::Result<()> {
+    let text = format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    client.write_all(text.as_bytes()).await
 }
 
 fn base64(bytes: &[u8]) -> String {
@@ -386,4 +449,272 @@ fn base64(bytes: &[u8]) -> String {
         }
     }
     text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::net::{TcpListener, TcpStream};
+    use std::sync::mpsc::{Receiver, channel};
+    use std::thread;
+
+    const WAIT: Duration = Duration::from_secs(10);
+
+    fn options(port: u16, token: &str, allowed: &str, ports: &[u16]) -> ProxyRouteOptions {
+        ProxyRouteOptions {
+            proxy_host: "127.0.0.1".into(),
+            proxy_port: port,
+            token: token.into(),
+            allowed_domains: vec![allowed.into()],
+            denied_domains: Vec::new(),
+            ports: ports.to_vec(),
+        }
+    }
+
+    fn receive_head(stream: &mut TcpStream) -> String {
+        let (mut head, mut byte) = (Vec::new(), [0]);
+        while !head.ends_with(b"\r\n\r\n") {
+            stream.read_exact(&mut byte).unwrap();
+            head.push(byte[0]);
+        }
+        String::from_utf8(head).unwrap()
+    }
+
+    fn echo(stream: &mut TcpStream, sender: std::sync::mpsc::Sender<String>) {
+        let _ = sender.send(receive_head(stream));
+        let _ = stream.write_all(b"HTTP/1.1 200 OK\r\n\r\n");
+        let mut input = stream.try_clone().unwrap();
+        let _ = io::copy(&mut input, stream);
+    }
+
+    /// A server that reports each request head, answers 200 and then echoes.
+    fn server() -> (u16, Receiver<String>) {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (sender, heads) = channel();
+        thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let sender = sender.clone();
+                thread::spawn(move || echo(&mut stream, sender));
+            }
+        });
+        (port, heads)
+    }
+
+    /// Send a request head to a relay. The result is the stream and the answer head.
+    fn send(relay: u16, request: &str) -> (TcpStream, String) {
+        let mut stream = TcpStream::connect(("127.0.0.1", relay)).unwrap();
+        stream.set_read_timeout(Some(WAIT)).unwrap();
+        stream.write_all(request.as_bytes()).unwrap();
+        let answer = receive_head(&mut stream);
+        (stream, answer)
+    }
+
+    fn check_echo(stream: &mut TcpStream) {
+        let mut answer = [0; 4];
+        stream.write_all(b"ping").unwrap();
+        stream.read_exact(&mut answer).unwrap();
+        assert_eq!(&answer, b"ping");
+    }
+
+    /// Wait for the end of the stream. A timeout is not an end.
+    fn is_closed(stream: &mut TcpStream) -> bool {
+        match stream.read(&mut [0; 1]) {
+            Ok(read) => read == 0,
+            Err(error) => error.kind() == io::ErrorKind::ConnectionReset,
+        }
+    }
+
+    fn authorization(token: &str) -> String {
+        let credentials = base64(format!("{token}:vis").as_bytes());
+        format!("Proxy-Authorization: Basic {credentials}\r\n")
+    }
+
+    #[derive(serde::Deserialize)]
+    struct Fixture {
+        groups: Vec<Group>,
+    }
+
+    #[derive(serde::Deserialize)]
+    struct Group {
+        allowed_domains: Vec<String>,
+        denied_domains: Vec<String>,
+        ports: Vec<u16>,
+        cases: Vec<Case>,
+    }
+
+    #[derive(serde::Deserialize)]
+    struct Case {
+        url: String,
+        is_proxied: bool,
+    }
+
+    /// The tests run in the Pake crate, which is in `build/` of the Companion.
+    fn fixture() -> Fixture {
+        let start = std::env::current_dir().unwrap();
+        let path = start
+            .ancestors()
+            .map(|parent| parent.join("contract/fixtures/proxy-routes.json"))
+            .find(|path| path.is_file())
+            .expect("run the tests in the Vis checkout");
+        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+    }
+
+    fn is_proxied(route: &Route, text: &str) -> bool {
+        tauri::Url::parse(text).is_ok_and(|url| {
+            matches!(url.scheme(), "http" | "https")
+                && route.covers(
+                    url.host_str().unwrap(),
+                    url.port_or_known_default().unwrap(),
+                )
+        })
+    }
+
+    #[test]
+    fn follows_the_shared_rules() {
+        for group in fixture().groups {
+            let route = Route::new(ProxyRouteOptions {
+                allowed_domains: group.allowed_domains,
+                denied_domains: group.denied_domains,
+                ports: group.ports,
+                ..options(1, "token", "", &[])
+            })
+            .unwrap();
+            for case in group.cases {
+                let is_proxied = is_proxied(&route, &case.url);
+                assert_eq!(is_proxied, case.is_proxied, "{}", case.url);
+            }
+        }
+    }
+
+    #[test]
+    fn a_pattern_without_a_domain_matches_nothing() {
+        for pattern in ["", "*", "*.", " . "] {
+            let route = Route::new(options(1, "token", pattern, &[443])).unwrap();
+            assert!(!route.covers("example.com", 443), "{pattern:?}");
+        }
+    }
+
+    #[test]
+    fn both_browsers_read_the_same_option_names() {
+        let json = r#"{"url":"https://wiki.corp/","proxyHost":"gateway","proxyPort":7000,
+            "token":"token","allowedDomains":["corp"],"deniedDomains":["no.corp"],"ports":[443]}"#;
+        let window: ProxyBrowserOptions = serde_json::from_str(json).unwrap();
+        let panel: ProxyRouteOptions = serde_json::from_str(json).unwrap();
+        assert_eq!(window.url, "https://wiki.corp/");
+        let route = Route::new(panel).unwrap();
+        assert!(Route::new(window.route).unwrap() == route);
+        assert_eq!((route.host.as_str(), route.port), ("gateway", 7000));
+        assert_eq!(route.authorization, "Basic dG9rZW46dmlz");
+        assert!(route.covers("wiki.corp", 443));
+        assert!(!route.covers("no.corp", 443));
+    }
+
+    /// The only test that uses the two static relays.
+    #[test]
+    fn the_panel_and_the_window_share_no_route() {
+        let (window_gateway, window_heads) = server();
+        let (panel_gateway, panel_heads) = server();
+        let (origin, origin_heads) = server();
+        let window_options = options(window_gateway, "window-token", "both.test", &[443]);
+        let window_url = PRIVATE_LINKS
+            .open(Route::new(window_options).unwrap())
+            .unwrap();
+        let window = window_url.port().unwrap();
+        // The panel also sends the origin through its gateway. The window does not.
+        let panel_options = || ProxyRouteOptions {
+            allowed_domains: vec!["both.test".into(), "127.0.0.1".into()],
+            ..options(panel_gateway, "panel-token", "", &[443, origin])
+        };
+        let url = panel_proxy(Some(panel_options())).unwrap().unwrap();
+        let panel = url.port().unwrap();
+        assert_eq!(url.host_str(), Some("127.0.0.1"));
+        assert_ne!(window, panel);
+
+        let connect = "CONNECT both.test:443 HTTP/1.1\r\nHost: both.test:443\r\n\r\n";
+        send(window, connect);
+        let head = window_heads.recv_timeout(WAIT).unwrap();
+        assert!(head.starts_with("CONNECT both.test:443 HTTP/1.1\r\n"));
+        assert!(head.contains(&authorization("window-token")));
+        send(panel, connect);
+        let head = panel_heads.recv_timeout(WAIT).unwrap();
+        assert!(head.contains(&authorization("panel-token")));
+
+        let get = format!("GET http://127.0.0.1:{origin}/a HTTP/1.1\r\nHost: x\r\n\r\n");
+        send(panel, &get);
+        let head = panel_heads.recv_timeout(WAIT).unwrap();
+        assert!(head.starts_with(&format!("GET http://127.0.0.1:{origin}/a HTTP/1.1\r\n")));
+        assert!(head.contains(&authorization("panel-token")));
+        send(window, &get);
+        let head = origin_heads.recv_timeout(WAIT).unwrap();
+        assert_eq!(
+            head,
+            "GET /a HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"
+        );
+
+        // An error keeps the route. A cleared panel goes direct and leaves the window alone.
+        assert!(panel_proxy(Some(options(1, "", "both.test", &[443]))).is_err());
+        assert!(PANEL.route.borrow().is_some());
+        assert_eq!(panel_proxy(None), Ok(None));
+        send(panel, &get);
+        let head = origin_heads.recv_timeout(WAIT).unwrap();
+        assert!(!head.contains("Proxy-Authorization"));
+        send(window, connect);
+        let head = window_heads.recv_timeout(WAIT).unwrap();
+        assert!(head.contains(&authorization("window-token")));
+
+        // The panel keeps its port after a clear.
+        assert_eq!(panel_proxy(Some(panel_options())), Ok(Some(url)));
+        assert_eq!(panel_proxy(None), Ok(None));
+        proxy_browser_clear();
+        assert!(PRIVATE_LINKS.route.borrow().is_none());
+        assert!(window_heads.try_recv().is_err());
+        assert!(panel_heads.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_new_route_closes_only_the_gateway_connections_of_the_old_route() {
+        let (gateway, _gateway_heads) = server();
+        let (origin, _origin_heads) = server();
+        let route = |token| Route::new(options(gateway, token, "corp.test", &[443])).unwrap();
+        let relay = Relay::new();
+        let port = relay.open(route("first")).unwrap().port().unwrap();
+        let connect = "CONNECT corp.test:443 HTTP/1.1\r\n\r\n";
+        let (mut tunnel, _) = send(port, connect);
+        let direct = format!("CONNECT 127.0.0.1:{origin} HTTP/1.1\r\n\r\n");
+        let (mut direct, answer) = send(port, &direct);
+        assert!(answer.starts_with("HTTP/1.1 200 Connection Established"));
+        direct.write_all(b"HEAD\r\n\r\n").unwrap();
+        receive_head(&mut direct);
+
+        relay.set_route(Some(route("first")));
+        check_echo(&mut tunnel);
+        relay.set_route(Some(route("second")));
+        assert!(is_closed(&mut tunnel));
+        let (mut tunnel, _) = send(port, connect);
+        check_echo(&mut tunnel);
+        relay.set_route(None);
+        assert!(is_closed(&mut tunnel));
+        check_echo(&mut direct);
+    }
+
+    #[test]
+    fn drops_proxy_headers_and_refuses_bad_requests() {
+        let (origin, heads) = server();
+        let relay = Relay::new();
+        let port = relay.port().unwrap();
+        let get = format!(
+            "GET http://127.0.0.1:{origin} HTTP/1.1\r\nproxy-authorization: Basic eA==\r\n\
+             Keep-Alive: 5\r\nAccept: */*\r\n\r\n"
+        );
+        send(port, &get);
+        assert_eq!(
+            heads.recv_timeout(WAIT).unwrap(),
+            "GET / HTTP/1.1\r\nAccept: */*\r\nConnection: close\r\n\r\n"
+        );
+        // A page that uses the relay as a web server gets nothing.
+        let (_, answer) = send(port, "GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+        assert!(answer.starts_with("HTTP/1.1 400 "));
+    }
 }

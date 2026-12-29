@@ -16,7 +16,7 @@ export function Tabs({ label, choices, selected, onSelect, children, className, 
   className?: string;
   /** The panel that holds the chosen tab; a screen that scrolls inside it sizes it here. */
   panelClassName?: string;
-  bar?: { className: string; tabClassName?: string; actions?: ReactNode };
+  bar?: { compact?: boolean; className: string; tabClassName?: string; actions?: ReactNode };
 }) {
   const id = useId();
   const selectedAt = choices.findIndex((choice) => choice.id === selected);
@@ -79,7 +79,8 @@ export function Tabs({ label, choices, selected, onSelect, children, className, 
           }}
         >
           {choice.icon}
-          {digest ? <span className="inline-flex items-center">{choice.label}</span> : choice.label}
+          {digest ? <span className="inline-flex items-center">{choice.label}</span> : bar?.compact && choice.icon && index !== selectedAt
+            ? <span className="@max-sm:sr-only">{choice.label}</span> : choice.label}
         </ButtonBase>
       ))}
     </div>

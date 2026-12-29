@@ -1,8 +1,8 @@
-import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react';
+import { useContext, useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react';
 import { APP_ACTION_WORDS, isRetryable, type AppActionResult, type AppActionStatus } from '../lib/app-actions';
 import { LIVE_MESSAGE_CHARS, isBlankDraft } from '../lib/live-view';
 import { isSubmitEnter } from '../lib/keyboard';
-import { useReviewState } from '../lib/review-memory';
+import { ReviewEditorContext, useReviewState } from '../lib/review-memory';
 import { DraftActions } from './ui/draft-actions';
 import { Textarea } from './ui/textarea';
 
@@ -87,6 +87,7 @@ export function DraftEditor({
   onCancel = onClose,
   isFocusedOnOpen = true,
 }: DraftEditorProps) {
+  const editor = useContext(ReviewEditorContext);
   const [text, setText] = useReviewState(`${memoryId}:text`, saved);
   // A diff mounts an open editor again when it scrolls back: only the first open takes the focus.
   const [wasFocused, setFocused] = useReviewState(`${memoryId}:focused`, false);
@@ -147,6 +148,7 @@ export function DraftEditor({
   };
   return (
     <form
+      ref={editor}
       className="diff-draft draft-row flex min-w-0 flex-wrap items-center icon-row bg-input px-(--layout-field-inset) text-muted [&>p]:basis-full [&>span]:basis-full"
       onSubmit={(event) => {
         event.preventDefault();

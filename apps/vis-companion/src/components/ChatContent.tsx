@@ -2399,6 +2399,7 @@ function DeliveredMessage({
   const chips = previews.filter((preview) => !painted.has(preview.filename));
   return (
     <div
+      data-queued-turn={message.queued_turn_id}
       className={`min-w-0 break-words ${PROSE} ${index > 0 ? 'mt-(--layout-sm) border-t border-edge pt-(--layout-sm)' : ''}`}
     >
       {author && <div className="face-app type-turn-meta emphasis-strong text-code-syntax-number" data-message-author>{author}</div>}
@@ -3365,7 +3366,7 @@ export function TurnPhaseLine({
   return (
     <>
       <div
-        className={`${docked ? '' : terminal ? 'mt-(--layout-xs)' : 'mt-(--layout-xl)'} flex select-none items-center gap-(--layout-gap) ${FOOTER_TITLE} text-vis-message`}
+        className={`${docked ? 'footer-row-height' : terminal ? 'mt-(--layout-xs)' : 'mt-(--layout-xl)'} flex select-none items-center gap-(--layout-gap) ${FOOTER_TITLE} text-vis-message`}
       >
         <span aria-hidden="true" className={cn('min-w-0 select-none truncate', ticking && 'shimmer-text')}>
           {phase}
@@ -3375,7 +3376,7 @@ export function TurnPhaseLine({
       </div>
       {ticking && (wait || busy) ? (
         <div
-          className="mt-(--layout-xs) select-none truncate whitespace-nowrap face-app type-trace-detail text-footer-muted"
+          className={`${docked ? 'pb-(--layout-xs)' : 'mt-(--layout-xs)'} select-none truncate whitespace-nowrap face-app type-trace-detail text-footer-muted`}
           aria-hidden="true"
         >
           {waitDetail(now, wait, busy)}
