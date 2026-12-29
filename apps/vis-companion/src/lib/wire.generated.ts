@@ -294,6 +294,24 @@ export interface SdkViewOpen {
   placement?: 'session' | 'global' | 'attachment';
   key?: string | null;
   validators?: string[];
+  description?: CommonNonBlankString;
+  source?: CommonNonBlankString;
+  state?: ViewViewState;
+  timeout_ms?: number;
+  /** The ids of the top nodes that an app shows in its header, in this order. */
+  header?: CommonNonBlankString[];
+  /** The keyboard shortcuts of an app, with unique keys. */
+  shortcuts?: ViewShortcut[];
+  icon?: ViewAppIcon;
+  surfaces?: ViewAppSurfaces;
+  /** The name of the settings of an app. */
+  settings_name?: CommonNonBlankString;
+  /** The route decides it: a view of a session, or a global app. */
+  scope?: ViewAppScope;
+  /** Whether a global app comes back after a gateway restart. */
+  is_persistent?: boolean;
+  /** The app state that the model reads with the next user message. */
+  agent_note?: string;
 }
 
 export type SdkViewUpdate =

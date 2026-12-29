@@ -14,6 +14,7 @@ import pytest
 from blockether.vis import AsyncClient, Client, View, aio, errors, ui
 from blockether.vis._contracts import validate
 from blockether.vis.testing import LiveRecorder, LocalBackend
+from contract_requests import request_errors
 from test_attachments import attachment_gateway as attachment_gateway
 from test_attachments import invoke
 from test_client import compatible, endpoint
@@ -199,6 +200,25 @@ def wait_for(predicate, seconds=30.0):
             return True
         time.sleep(0.01)
     return False
+
+
+def test_the_request_that_opens_an_app_follows_the_contract(open_gateway):
+    gateway = open_gateway()
+    spec = app(
+        header=[ui.status("state", "Ready")],
+        icon="review",
+        settings_name="review",
+        description="Diffs",
+    )
+    view = gateway.attach(spec, owner="bot")
+    (sent,) = [
+        (method, path, body)
+        for method, path, _, body in gateway.requests
+        if method == "POST" and path.endswith("/views/live")
+    ]
+    assert json.loads(sent[2])["shortcuts"][0]["key"] == "r"
+    assert request_errors(*sent) == []
+    view.close()
 
 
 def test_shortcut_builder_follows_the_contract():

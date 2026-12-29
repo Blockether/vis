@@ -58,24 +58,39 @@ def _query_errors(schema: dict[str, Any], text: str) -> list[str]:
     return _errors(schema, value)
 
 
-def request_errors(method: str, target: str, body: bytes) -> list[str]:
-    """Name each part of the request that the contract refuses."""
-    parts = urlsplit(target)
-    operation = next(
-        (
-            route["operations"][method.lower()]
-            for pattern, route in _ROUTES
-            if pattern.fullmatch(parts.path) and method.lower() in route["operations"]
-        ),
-        None,
+def _operation(method: str, path: str) -> dict[str, Any] | None:
+    found = (
+        route["operations"][method.lower()]
+        for pattern, route in _ROUTES
+        if pattern.fullmatch(path) and method.lower() in route["operations"]
     )
-    if operation is None:
-        return [f"{method} {parts.path} is not a route"]
-    declared = {
+    return next(found, None)
+
+
+def _query(operation: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """The query parameters that the operation declares, by name."""
+    return {
         parameter["name"]: parameter
         for parameter in operation.get("parameters", ())
         if parameter["in"] == "query"
     }
+
+
+def undeclared_query(method: str, target: str) -> set[str]:
+    """Name the query parameters that the contract does not declare for the route."""
+    parts = urlsplit(target)
+    sent = dict(parse_qsl(parts.query, keep_blank_values=True))
+    operation = _operation(method, parts.path)
+    return set() if operation is None else sent.keys() - _query(operation).keys()
+
+
+def request_errors(method: str, target: str, body: bytes) -> list[str]:
+    """Name each part of the request that the contract refuses."""
+    parts = urlsplit(target)
+    operation = _operation(method, parts.path)
+    if operation is None:
+        return [f"{method} {parts.path} is not a route"]
+    declared = _query(operation)
     sent = parse_qsl(parts.query, keep_blank_values=True)
     errors = [
         f"query {name} is missing"

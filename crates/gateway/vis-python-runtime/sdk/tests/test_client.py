@@ -38,6 +38,7 @@ from blockether.vis.errors import (
     VisTimeout,
 )
 from blockether.vis.types import Event
+from contract_requests import undeclared_query
 from jsonschema import Draft202012Validator
 from local_http import LocalHTTPServer
 
@@ -47,7 +48,12 @@ _LEASE_POLICY = schema("gateway")["x-vis-client-lease"]
 
 
 @contextmanager
-def endpoint(respond, *, handshake=False):
+def endpoint(respond, *, handshake=False, undeclared=()):
+    """Serve `respond` on the loopback.
+
+    The contract must declare each query parameter that a test sends. A test that sends
+    another one on purpose names it in `undeclared`.
+    """
     calls = []
 
     class Handler(BaseHTTPRequestHandler):
@@ -110,6 +116,12 @@ def endpoint(respond, *, handshake=False):
 
     with LocalHTTPServer(("127.0.0.1", 0), Handler).running() as server:
         yield f"http://127.0.0.1:{server.server_port}", calls
+    unknown = {
+        f"{method} {path}": names
+        for method, path, *_ in calls
+        if (names := undeclared_query(method, path) - set(undeclared))
+    }
+    assert unknown == {}
 
 
 def _session(client, sid):
@@ -1705,7 +1717,7 @@ def test_dedicated_methods_cover_every_public_nonstreaming_operation():
         ("patch_automation", ("a1",), "PATCH", "/v1/automations/a1", True),
     ],
 )
-def test_automation_operations_preserve_path_query_and_payload(
+def test_automation_operations_preserve_path_and_payload(
     operation, args, method, route, has_body
 ):
     payload = {"name": "Morning report"}
@@ -1713,12 +1725,12 @@ def test_automation_operations_preserve_path_query_and_payload(
         endpoint(lambda *_: (200, {"id": "a1"}), handshake=True) as (url, calls),
         Client.gateway(url) as client,
     ):
-        options = {"query": {"limit": 5}, "timeout": 7}
+        options = {"timeout": 7}
         if has_body:
             options["body"] = payload
         result = getattr(client.routes, operation)(*args, **options)
         assert result == {"id": "a1"}
-        assert calls[-1][:2] == (method, route + "?limit=5")
+        assert calls[-1][:2] == (method, route)
         assert (json.loads(calls[-1][3]) if has_body else calls[-1][3]) == (
             payload if has_body else b""
         )

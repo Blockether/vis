@@ -162,7 +162,11 @@ def gateway(request):
         )
         return status, value
 
-    with endpoint(measure) as (url, calls), Client.gateway(url) as client:
+    # One test sends the wait of the turn route to another route.
+    with (
+        endpoint(measure, undeclared=["owner_wait_ms"]) as (url, calls),
+        Client.gateway(url) as client,
+    ):
         state["url"] = url
         yield client, state, calls
 

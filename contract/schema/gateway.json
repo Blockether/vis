@@ -8243,6 +8243,16 @@
           "response": "json",
           "extension": "callback",
           "response_schema": "forgotten",
+          "parameters": [
+            {
+              "name": "engine",
+              "in": "query",
+              "schema": {
+                "type": "string"
+              },
+              "description": "The engine id to use. Absent uses the gateway default. An unknown id answers 400."
+            }
+          ],
           "tag": "mutation",
           "summary": "Delete an imported voice",
           "description": "Forgets an imported voice. Answers 404 when the engine holds no imported voice with that id, which tells a client with a stale catalogue that the voice is gone.",
@@ -8259,6 +8269,16 @@
           "extension": "callback",
           "response_schema": "speech_voice",
           "request_schema": "speech_voice_edit",
+          "parameters": [
+            {
+              "name": "engine",
+              "in": "query",
+              "schema": {
+                "type": "string"
+              },
+              "description": "The engine id to use. Absent uses the gateway default. An unknown id answers 400."
+            }
+          ],
           "tag": "mutation",
           "summary": "Edit an imported voice",
           "description": "Changes the label, the language or the clip transcript of an imported voice; a key the body leaves out keeps its value and the id stays. Answers 400 when the body holds no allowed key, and 404 when the engine holds no imported voice with that id.",
@@ -8287,6 +8307,16 @@
               "description": "The audio sample of the voice."
             }
           },
+          "parameters": [
+            {
+              "name": "engine",
+              "in": "query",
+              "schema": {
+                "type": "string"
+              },
+              "description": "The engine id to use. Absent uses the gateway default. An unknown id answers 400."
+            }
+          ],
           "tag": "observation",
           "summary": "Hear an imported voice",
           "description": "Returns a sample of the voice as audio and forbids caching, because a voice imported again under the same name is a different recording. Prepares a sample when the catalogue says it is cheap to prepare. Answers 404 when the voice has no sample, and 502 when the preparation fails.",
@@ -9973,6 +10003,60 @@
             "type": "string",
             "minLength": 1
           }
+        },
+        "description": {
+          "$ref": "common.json#/$defs/non_blank_string"
+        },
+        "source": {
+          "$ref": "common.json#/$defs/non_blank_string"
+        },
+        "state": {
+          "$ref": "view.json#/$defs/view_state"
+        },
+        "timeout_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "header": {
+          "description": "The ids of the top nodes that an app shows in its header, in this order.",
+          "type": "array",
+          "items": {
+            "$ref": "common.json#/$defs/non_blank_string"
+          },
+          "uniqueItems": true,
+          "maxItems": 8
+        },
+        "shortcuts": {
+          "description": "The keyboard shortcuts of an app, with unique keys.",
+          "type": "array",
+          "items": {
+            "$ref": "view.json#/$defs/shortcut"
+          },
+          "maxItems": 32
+        },
+        "icon": {
+          "$ref": "view.json#/$defs/app_icon"
+        },
+        "surfaces": {
+          "$ref": "view.json#/$defs/app_surfaces"
+        },
+        "settings_name": {
+          "description": "The name of the settings of an app. Absent means the key.",
+          "$ref": "common.json#/$defs/non_blank_string"
+        },
+        "scope": {
+          "description": "The route decides it: a view of a session, or a global app.",
+          "$ref": "view.json#/$defs/app_scope"
+        },
+        "is_persistent": {
+          "description": "Whether a global app comes back after a gateway restart. Absent means true.",
+          "type": "boolean"
+        },
+        "agent_note": {
+          "description": "The app state that the model reads with the next user message.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
         }
       },
       "required": [
