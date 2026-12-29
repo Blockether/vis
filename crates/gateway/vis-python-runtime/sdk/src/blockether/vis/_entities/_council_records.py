@@ -7,11 +7,13 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Generic, Literal, Self, TypeVar, overload
 
 from blockether.vis._contracts import validate
-from blockether.vis._wire import _LazyModule, apply
+from blockether.vis._wire import apply
 
 if TYPE_CHECKING:
     from blockether.vis import _types_generated as _types
 else:
+    from blockether.vis._wire import _LazyModule
+
     # `types` gives the classes of this file, so it cannot load first.
     _types = _LazyModule("blockether.vis._types_generated")
 
