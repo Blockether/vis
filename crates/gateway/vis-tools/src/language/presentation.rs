@@ -4,10 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use vis_contract::{
     activity::{Content, ContentCode, ContentTable, Presentation, Section, Verdict},
-    language::{
-        BuildResult, Diagnostic, FormatResult, Level, LintResult, ReplResult, ReplSession,
-        SyntaxResult,
-    },
+    language::{Diagnostic, FormatResult, Level, LintResult, SyntaxResult},
 };
 
 mod tests_run;
@@ -380,107 +377,6 @@ pub(crate) fn size(bytes: u64) -> String {
     } else {
         format!("{:.1} MB", bytes as f64 / 1_000_000.0)
     }
-}
-
-pub fn build_presentation(label: &str, result: &BuildResult) -> Presentation {
-    let seconds = seconds(result.duration_ms);
-    let status = if !result.is_built {
-        "build failed".into()
-    } else if result.artifacts.is_empty() {
-        "nothing to build".into()
-    } else {
-        count(result.artifacts.len(), "artifact")
-    };
-    let mut content = Vec::new();
-    if !result.artifacts.is_empty() {
-        content.push(table(
-            &["Artifact", "Kind", "Size"],
-            result
-                .artifacts
-                .iter()
-                .take(MAX_ROWS)
-                .map(|row| vec![row.path.clone(), row.kind.clone(), size(row.size_bytes)]),
-        ));
-    }
-    if !result.diagnostics.is_empty() {
-        content.push(table(
-            &["Location", "Level", "Message"],
-            result.diagnostics.iter().take(MAX_ROWS).map(|row| {
-                vec![
-                    if row.path.is_empty() {
-                        row.line.to_string()
-                    } else {
-                        format!("{}:{}", row.path, row.line)
-                    },
-                    row.level.as_str().into(),
-                    row.message.clone(),
-                ]
-            }),
-        ));
-    } else if result.artifacts.is_empty() && !result.output.is_empty() {
-        content.push(text(clip(&result.output)));
-    }
-    presentation(label, &format!("{status} in {seconds:.1} s"), content)
-}
-
-#[expect(
-    clippy::cast_precision_loss,
-    clippy::as_conversions,
-    reason = "The time label deliberately shows one decimal place"
-)]
-fn seconds(ms: u64) -> f64 {
-    ms as f64 / 1000.0
-}
-
-fn repl_summary(result: &ReplResult) -> String {
-    let ms = result.duration_ms;
-    let mut took = if ms < 1000 {
-        format!("{ms} ms")
-    } else {
-        format!("{:.1} s", seconds(ms))
-    };
-    if !result.repairs.is_empty() {
-        took.push_str(&format!(" after {}", count(result.repairs.len(), "repair")));
-    }
-    if let Some(error) = result.error.trim().lines().next() {
-        return format!("failed in {took} · {error}");
-    }
-    let value = result.value.trim();
-    let lines = value.lines().count();
-    let action = if lines > 1 {
-        format!("returned a {lines}-line value")
-    } else if value.is_empty() {
-        "finished".into()
-    } else if value.chars().count() > 80 {
-        "returned a value".into()
-    } else {
-        format!("returned {value}")
-    };
-    format!("{action} in {took}")
-}
-
-pub fn repl_presentation(label: &str, result: &ReplResult) -> Presentation {
-    let mut content = Vec::new();
-    block(&mut content, "Code", &result.code, Some(&result.language));
-    block(&mut content, "Repairs", &result.repairs.join("\n"), None);
-    block(&mut content, "Output", &result.output, None);
-    block(&mut content, "Error", &result.error, None);
-    block(&mut content, "Value", &result.value, Some(&result.language));
-    presentation(label, &repl_summary(result), content)
-}
-
-pub fn session_presentation(label: &str, session: &ReplSession) -> Presentation {
-    let state = if session.is_running {
-        "running"
-    } else {
-        "not running"
-    };
-    let happened = if session.detail.is_empty() {
-        state
-    } else {
-        &session.detail
-    };
-    presentation(label, &format!("{} · {happened}", session.id), Vec::new())
 }
 
 #[cfg(test)]

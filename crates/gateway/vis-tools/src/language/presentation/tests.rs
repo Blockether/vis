@@ -1,7 +1,7 @@
 use super::*;
 use serde_json::{Value, json};
 use vis_contract::language::{
-    BuildArtifact, CoverageGap, CoverageResult, FileCoverage, GapKind, TestFailure, TestResult,
+    CoverageGap, CoverageResult, FileCoverage, GapKind, TestFailure, TestResult,
 };
 use vis_testkit::assert_schema;
 
@@ -184,59 +184,6 @@ fn a_run_without_a_report_names_its_runner_in_the_head_line() {
         value["content"][1]["text"],
         "vitest exited with status 0 and wrote no report."
     );
-}
-
-#[test]
-fn build_repl_and_session_keep_content_in_reader_order() {
-    let value = shown(&build_presentation(
-        "Build",
-        &BuildResult {
-            language: "Go".into(),
-            target: "wheel".into(),
-            artifacts: vec![BuildArtifact {
-                path: "app.whl".into(),
-                kind: "wheel".into(),
-                size_bytes: 4200,
-            }],
-            duration_ms: 80,
-            is_built: true,
-            ..BuildResult::default()
-        },
-    ));
-    assert_eq!(
-        value["content"][0]["rows"][0],
-        json!(["app.whl", "wheel", "4.2 kB"])
-    );
-    let repl = ReplResult {
-        language: "go".into(),
-        id: "sample".into(),
-        value: "2".into(),
-        output: "printed".into(),
-        error: String::new(),
-        duration_ms: 2,
-        is_running: true,
-        code: "  x".into(),
-        repairs: vec!["repaired".into()],
-    };
-    let value = shown(&repl_presentation("Evaluate", &repl));
-    assert_eq!(value["summary"], "returned 2 in 2 ms after 1 repair");
-    assert_eq!(value["content"][1]["text"], "  x");
-    assert_eq!(value["content"][2]["text"], "Repairs");
-    assert_eq!(value["content"][4]["text"], "Output");
-    assert_eq!(value["content"][6]["text"], "Value");
-    let value = shown(&session_presentation(
-        "REPL",
-        &ReplSession {
-            language: repl.language,
-            id: repl.id,
-            directory: "/sample".into(),
-            command: vec!["go".into()],
-            is_running: true,
-            state: "ready".into(),
-            detail: "already running".into(),
-        },
-    ));
-    assert_eq!(value["summary"], "sample · already running");
 }
 
 #[test]
