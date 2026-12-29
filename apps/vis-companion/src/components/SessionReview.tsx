@@ -1,5 +1,4 @@
-import { Component, startTransition, useCallback, useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
-import { createPortal } from 'react-dom';
+import { Component, startTransition, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import type { GatewayClient } from '../lib/gateway';
 import { reviewAnchor, reviewLines, reviewLocation, type ReviewLocation } from '../lib/review-comments';
 import { ReviewEditorContext, ReviewMemoryContext, ReviewPrefsContext, useReviewScroll, useVisitState } from '../lib/review-memory';
@@ -9,7 +8,7 @@ import { applyScrollAnchor, scrollAnchorFor, type ScrollAnchor } from '../lib/vi
 import type { ReviewRequest, ReviewSnapshot, ViewAnchor } from '../lib/wire.generated';
 import { DiffNodeView, type AppNodeActions } from './AppNodes';
 import { AppIcon, KeyArrowIcon, MessageIcon, PencilIcon, RefreshIcon } from './icons';
-import { BandActionsContext, BandSlotContext } from './ui/band-slot';
+import { BandSlotContext } from './ui/band-slot';
 import { Button } from './ui/button';
 import { iconSize } from './ui/classes';
 import { DropdownMenu } from './ui/dropdown-menu';
@@ -87,7 +86,6 @@ export function SessionReview({ client, sid, lastSettledTurnId, target, onPrompt
   const [filePath, setFilePath] = useVisitState(`${range}:file`, '');
   const [drafts, setDrafts] = useVisitState<Draft[]>(`${range}:drafts`, []);
   const [band, setBand] = useState<HTMLDivElement | null>(null);
-  const actionsSlot = useContext(BandActionsContext);
   const surface = useRef<HTMLDivElement>(null);
 
   // Read only while the panel is open. An old scope must never replace a newer reply.
@@ -210,7 +208,7 @@ export function SessionReview({ client, sid, lastSettledTurnId, target, onPrompt
           <span className="hidden whitespace-nowrap @[30rem]/app-header:inline">Add to prompt</span>
         </Button>}
         <div className="contents" ref={setBand} />
-        {actionsSlot ? createPortal(reload, actionsSlot) : reload}
+        {reload}
       </div>
       <div ref={surface} onScroll={rememberScroll} data-app-surface="review" aria-busy={busy} className="sidebar-scroll min-h-0 min-w-0 flex-1">
         {busy && !showDiff && <p role="status" className="p-(--layout-lg) text-center type-document-detail text-dialog-hint">Loading changes…</p>}

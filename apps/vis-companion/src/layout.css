@@ -778,8 +778,8 @@
 
 /* Keep the close target in the tab order without shifting neighbouring tabs. */
 @media (hover: hover) and (pointer: fine) {
-  :is(.sidebar-header, [data-slot='closable']) [role='tab'][aria-selected='false']:not(:hover, :focus-visible)
-    + :not(:hover, :focus-within) svg {
+  :is(.sidebar-header, .file-tab-bar) [role='tablist'] > :not(:hover, :focus-within)
+    > [role='tab'][aria-selected='false'] + * svg {
     opacity: 0;
   }
 }

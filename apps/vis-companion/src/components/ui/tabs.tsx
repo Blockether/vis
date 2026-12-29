@@ -1,4 +1,4 @@
-import { Fragment, useId, type ButtonHTMLAttributes, type ComponentPropsWithRef, type ReactNode, type Ref } from 'react';
+import { useId, type ButtonHTMLAttributes, type ComponentPropsWithRef, type ReactNode, type Ref } from 'react';
 import { cn } from '@/lib/utils';
 import { ButtonBase } from './button';
 
@@ -57,9 +57,8 @@ export function Tabs({ label, choices, selected, onSelect, children, className, 
       // Right under the sticky row of its step, and as wide as the code that scrolls under both.
       digest && 'sticky top-(--step-row-height) z-9 bg-ink bleed gap-(--layout-lg) @lg:gap-(--layout-xl)',
     )}>
-      {choices.map((choice, index) => (
-        <Fragment key={choice.id}>
-        <ButtonBase
+      {choices.map((choice, index) => {
+        const tab = <ButtonBase key={choice.id}
           {...choice.events}
           id={`${id}-${index}`}
           type="button"
@@ -94,10 +93,9 @@ export function Tabs({ label, choices, selected, onSelect, children, className, 
           {choice.icon}
           {digest ? <span className="inline-flex items-center">{choice.label}</span> : bar?.compact && choice.icon && index !== selectedAt
             ? <span className="@max-sm:sr-only">{choice.label}</span> : choice.label}
-        </ButtonBase>
-        {choice.after}
-        </Fragment>
-      ))}
+        </ButtonBase>;
+        return choice.after ? <span key={choice.id} className="flex shrink-0">{tab}{choice.after}</span> : tab;
+      })}
     </TabList>
   );
   return (

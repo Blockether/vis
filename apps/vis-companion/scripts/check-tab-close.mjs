@@ -20,6 +20,15 @@ export async function checkTabClose(page, strip, touch) {
   const tab = strip.getByRole('tab', { selected: false }).first();
   await tab.hover();
   assert.equal(await opacity(false), '1');
+  // Moving across one tab must not flash the cross or change its colour.
+  const ink = () => close(false).evaluate(svg => [getComputedStyle(svg).color, getComputedStyle(svg).opacity]);
+  const initial = await ink();
+  const box = await tab.boundingBox();
+  const cross = await close(false).boundingBox();
+  for (const x of [box.x + box.width - 1, box.x + box.width, cross.x + cross.width / 2, box.x + box.width - 1]) {
+    await page.mouse.move(x, box.y + box.height / 2);
+    assert.deepEqual(await ink(), initial, 'Stable tab close while crossing the label boundary');
+  }
   await close(false).locator('xpath=ancestor::button[1]').hover();
   assert.equal(await opacity(false), '1');
   await page.mouse.move(0, 200);

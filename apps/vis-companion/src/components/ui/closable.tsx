@@ -42,8 +42,8 @@ const cross = cva('group/close shrink-0 items-center justify-center', {
     selected: { true: '', false: '' },
   },
   compoundVariants: [
-    { face: 'tab', selected: true, className: 'text-accent-foreground hover:opacity-(--vis-hover-opacity)' },
-    { face: 'tab', selected: false, className: 'text-dialog-hint hover:text-accent-ink' },
+    { face: 'tab', selected: true, className: 'text-accent-foreground' },
+    { face: 'tab', selected: false, className: 'text-dialog-hint' },
   ],
 });
 

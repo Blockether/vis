@@ -14,7 +14,6 @@ import { BrowserPanel } from './BrowserPanel';
 import { FileFinder } from './FileFinder';
 import { Button, CloseButton } from './ui/button';
 import { sessionBarClass, workspaceTabClass } from './session-bar';
-import { BandActionsContext } from './ui/band-slot';
 import { Tabs } from './ui/tabs';
 
 type Props = {
@@ -80,7 +79,6 @@ function Workspace({ fileGroup, storage, scope, sid, kinds, selected, onSelect, 
   const [tree, setTree] = useState(saved.tree);
   const [focus, setFocus] = useState(saved.focus);
   const [zoom, setZoom] = useState(false);
-  const [actions, setActions] = useState<HTMLDivElement | null>(null);
   const available = kinds.join(',');
   const previous = useRef(saved.available);
   const shown = visible(tree, kinds) ?? initial(kinds, 'files');
@@ -214,7 +212,7 @@ function Workspace({ fileGroup, storage, scope, sid, kinds, selected, onSelect, 
       const choices = group.tabs.map(tab => ({
         id: tab.id, label: titles[tab.kind], icon: <SidebarTabIcon tab={tab.kind} />,
         after: <span className={cn('flex shrink-0 items-center pr-(--layout-compact)', tab === current && 'bg-accent text-accent-foreground')}>
-          <CloseButton aria-label={'Close ' + titles[tab.kind] + ' tab'} onClick={() => close(group, tab.id)} />
+          <CloseButton className="transition-none enabled:hover:text-current" aria-label={'Close ' + titles[tab.kind] + ' tab'} onClick={() => close(group, tab.id)} />
         </span>,
         events: {
           ...handlers(tab),
@@ -242,7 +240,6 @@ function Workspace({ fileGroup, storage, scope, sid, kinds, selected, onSelect, 
           bar={{ compact: true, className: cn(sessionBarClass(), 'sidebar-header @container relative border-b-0 after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:border-b after:border-edge'),
             tabClassName: workspaceTabClass,
             actions: <div className="flex shrink-0 items-center gap-(--layout-icon-gap) pl-(--layout-compact) edge-end">
-              {current.kind === 'review' && <div className="contents" ref={setActions} />}
               <Button nativeClick size="icon" variant="ghost" aria-label="New browser" title="New browser"
                 onKeyDown={event => {
                   if (event.repeat && event.key === 'Enter') event.preventDefault();
@@ -273,8 +270,7 @@ function Workspace({ fileGroup, storage, scope, sid, kinds, selected, onSelect, 
                 <CloseButton aria-label="Close right sidebar" onClick={onClose} />}
             </div> }}
           panelClassName="flex min-h-0 flex-1 flex-col">
-          {current.kind === 'review' ? <BandActionsContext value={actions}>{panels.review}</BandActionsContext>
-            : current.kind === 'files' && current.id !== 'files' && fileGroup ? fileGroup(current.id)
+          {current.kind === 'files' && current.id !== 'files' && fileGroup ? fileGroup(current.id)
             : current.kind !== 'browser' && panels[current.kind]}
         </Tabs>
         {moving && preview?.group.id === group.id && <div className="pointer-events-none absolute inset-x-0 bottom-0 top-(--vis-header-height) z-20">
