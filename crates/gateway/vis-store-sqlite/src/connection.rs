@@ -154,7 +154,7 @@ struct Pool {
     writer: Mutex<Connection>,
     revisions: Mutex<Revisions>,
     #[cfg(feature = "authority")]
-    spaces: Mutex<BTreeMap<String, Weak<Mutex<u64>>>>,
+    spaces: Mutex<BTreeMap<String, Weak<crate::steering::SpaceGate>>>,
     #[cfg(feature = "authority")]
     session_gates: Mutex<BTreeMap<String, Weak<Mutex<u64>>>>,
     #[cfg(feature = "authority")]
@@ -347,13 +347,13 @@ impl SqliteStore {
     // Independent handles of the same store must drain the same Space.
     // Never hold the map while waiting for an active handoff or a DB writer.
     #[cfg(feature = "authority")]
-    pub(crate) fn space_gate(&self, id: &str) -> Result<Arc<Mutex<u64>>> {
+    pub(crate) fn space_gate(&self, id: &str) -> Result<Arc<crate::steering::SpaceGate>> {
         let mut spaces = self.pool()?.spaces.lock().map_err(|_| Error::Closed)?;
         if let Some(gate) = spaces.get(id).and_then(Weak::upgrade) {
             return Ok(gate);
         }
         spaces.retain(|_, g| g.strong_count() > 0);
-        let gate = Arc::new(Mutex::new(0));
+        let gate = Arc::new(crate::steering::SpaceGate::default());
         spaces.insert(id.to_owned(), Arc::downgrade(&gate));
         Ok(gate)
     }

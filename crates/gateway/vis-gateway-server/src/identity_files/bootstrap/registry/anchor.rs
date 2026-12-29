@@ -16,7 +16,7 @@ use vis_store_sqlite::{
     expect(dead_code, reason = "Private steering has no runtime entry point")
 )]
 mod steering;
-pub(crate) use steering::{Protected as SteeringRoots, SteeringStorage};
+pub(crate) use steering::{AssignmentRoots, Protected as SteeringRoots, SteeringStorage};
 
 const INTENT: &CStr = c"credentials.intent";
 const HEAD: &CStr = c"credentials.head";

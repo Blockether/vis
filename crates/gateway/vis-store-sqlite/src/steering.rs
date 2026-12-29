@@ -54,33 +54,46 @@ impl SessionGate {
 }
 /// Live selections do not survive restart. Navigation changes drain the
 /// current handoff before writing and invalidate even on uncertain failure.
+#[derive(Default, Debug)]
+pub(crate) struct SpaceGate(Mutex<Arc<()>>);
+impl SpaceGate {
+    pub(crate) fn changing(&self) -> Result<SpacePin<'_>> {
+        let mut guard = self.0.lock().map_err(|_| denied())?;
+        *guard = Arc::new(());
+        Ok(SpacePin { _guard: guard })
+    }
+}
 #[derive(Debug)]
 pub struct SpaceLease {
-    gate: Arc<Mutex<u64>>,
-    epoch: u64,
+    gate: Arc<SpaceGate>,
+    epoch: std::sync::Weak<()>,
 }
 #[derive(Debug)]
 pub struct SpacePin<'a> {
-    _guard: MutexGuard<'a, u64>,
+    _guard: MutexGuard<'a, Arc<()>>,
 }
 impl SpaceLease {
     pub fn capture(store: &crate::SqliteStore, id: &str) -> Result<Self> {
         let gate = store.space_gate(id)?;
-        let epoch = *gate.lock().map_err(|_| denied())?;
+        let epoch = Arc::downgrade(&*gate.0.lock().map_err(|_| denied())?);
         Ok(Self { gate, epoch })
     }
+    /// A negative check for policies that may already hold a pin. Handoffs still pin.
+    pub fn retired(&self) -> bool {
+        self.gate.0.is_poisoned() || self.epoch.strong_count() == 0
+    }
     pub fn pin(&self) -> Result<SpacePin<'_>> {
-        let guard = self.gate.lock().map_err(|_| denied())?;
-        if *guard != self.epoch {
+        let guard = self.gate.0.lock().map_err(|_| denied())?;
+        if self.retired() {
             return Err(denied());
         }
         Ok(SpacePin { _guard: guard })
     }
 }
-pub(crate) fn changing(gate: &Mutex<u64>) -> Result<SpacePin<'_>> {
+pub(crate) fn changing(gate: &Mutex<u64>) -> Result<MutexGuard<'_, u64>> {
     let mut guard = gate.lock().map_err(|_| denied())?;
     *guard = guard.checked_add(1).ok_or_else(denied)?;
-    Ok(SpacePin { _guard: guard })
+    Ok(guard)
 }
 
 pub const FILE: &str = "steering.sqlite";
@@ -336,6 +349,11 @@ impl State {
         Some(())
     }
 
+    /// The caller holds the exclusive lease through enter_project.
+    pub fn next_executor(&self) -> Option<NonZeroU64> {
+        self.executor
+            .map_or(Some(NonZeroU64::MIN), |last| last.checked_add(1))
+    }
     /// A new host lease must advance even if the previous executor was clean.
     pub fn accepts_fresh_executor(&self, executor: NonZeroU64) -> bool {
         self.executor.is_none_or(|old| executor > old)

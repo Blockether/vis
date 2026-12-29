@@ -49,7 +49,9 @@ impl Controller {
         chat: &mut Chat,
         request: &Request<Vec<u8>>,
     ) -> Option<Reply> {
-        if request.uri().path() == Action::Ask.as_str() {
+        if request.uri().path() == Action::Ask.as_str()
+            || request.uri().path() == Action::Read.as_str()
+        {
             return active.dispatch(
                 client,
                 chat,

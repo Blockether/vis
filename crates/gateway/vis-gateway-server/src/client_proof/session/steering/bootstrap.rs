@@ -1,5 +1,6 @@
 //! One explicitly installed, exclusive host per assignment. No startup hook.
 pub(crate) mod controller;
+pub(crate) mod registry;
 use super::{
     Admissions, Client, Desk, Invalid, Sessions, SharedSpaceId, SteeringStorage,
     delivery::{Delivery, Host, Route, Routes},
@@ -73,7 +74,7 @@ impl<'a, R: Admissions> Service<'a, R> {
         storage
             .require_fresh(assignment.executor)
             .map_err(|_| Invalid)?;
-        let mut desk = Desk::open(
+        let desk = Desk::open(
             sessions,
             owner,
             assignment.session,
@@ -82,6 +83,49 @@ impl<'a, R: Admissions> Service<'a, R> {
             storage,
             assignment.executor,
         )?;
+        self.launch(desk, owner, origin, routes)
+    }
+    /// A separately provisioned pair of roots is mandatory. Never initialize on open failure.
+    pub(crate) fn reopen(
+        &mut self,
+        sessions: &'a Sessions<'a, R>,
+        owner: &Client<'_, R>,
+        host: &'a Host<'a>,
+        roots: &crate::identity_files::bootstrap::AssignmentRoots,
+        assignment: &super::operator::Assignment,
+        origin: &'a str,
+    ) -> Result<(), Invalid> {
+        if self.active.is_some()
+            || !std::ptr::eq(owner.authority, sessions.authority)
+            || !super::operator::canonical_origin(origin)
+        {
+            return Err(Invalid);
+        }
+        owner
+            .authority
+            .interactive(owner.credential, owner.target, owner.parties, |_| ())?;
+        let key = scope_key(owner.target, &assignment.session, None);
+        let mut storage = roots.open(owner.target.gateway, key).map_err(|_| Invalid)?;
+        let executor = storage.next_executor().map_err(|_| Invalid)?;
+        let desk = Desk::open(
+            sessions,
+            owner,
+            &assignment.session,
+            None,
+            host,
+            storage,
+            executor,
+        )?;
+        self.launch(desk, owner, origin, Vec::new())
+    }
+    fn launch(
+        &mut self,
+        mut desk: Desk<'a, R>,
+        owner: &Client<'_, R>,
+        origin: &'a str,
+        routes: Vec<Route<'a>>,
+    ) -> Result<(), Invalid> {
+        let host = desk.access.host;
         let routes = host.configure(&mut desk, owner, routes)?;
         let (sender, requests) = mpsc::channel(32);
         *self.directory.0.lock().map_err(|_| Invalid)? = Some(sender);

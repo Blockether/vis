@@ -1,4 +1,5 @@
 mod controller;
+mod registry;
 use super::*;
 use crate::client_proof::session::steering::{
     bootstrap::{Assignment, Service},
@@ -316,6 +317,7 @@ pub(super) async fn exercise<'a>(
     );
 
     service.stop();
+    registry::exercise(sessions, owner, other, id, home, host.base, route().model);
     assert!(
         service
             .install(sessions, owner, host, assignment(1), ORIGIN, Vec::new())

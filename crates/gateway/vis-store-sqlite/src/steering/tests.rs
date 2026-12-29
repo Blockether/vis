@@ -49,6 +49,7 @@ fn space_delete_drains_only_its_own_handoffs() {
     drop(pin);
     assert!(rx.recv_timeout(Duration::from_secs(5)).unwrap());
     worker.join().unwrap();
+    assert!(lease.retired());
     assert!(lease.pin().is_err());
 }
 

@@ -223,7 +223,47 @@ impl Permit<'_> {
         Ok(self)
     }
 }
-impl Routes<'_> {
+impl<'model> Routes<'model> {
+    /// Bind an operator-selected model only to a currently granted revision.
+    pub(super) fn bind_space<R: Admissions>(
+        &mut self,
+        desk: &mut Desk<'_, R>,
+        client: &Client<'_, R>,
+        space: &vis_codec::id::SharedSpaceId,
+        model: Model<'model>,
+    ) -> Result<(), Invalid> {
+        let generation = self.issuer.read().map_err(|_| Invalid)?;
+        if *generation != self.generation
+            || !std::ptr::eq(self.issuer, &desk.access.host.generation)
+            || self.scope != desk.ledger.scope()
+            || self.executor != desk.executor
+        {
+            return Err(Invalid);
+        }
+        let origin = Origin::Space(space.clone());
+        let (revision, current) = desk.live(client, |live, state, actor| {
+            if !live.gate.current(&live.pin, &self.session) {
+                return Err(Invalid);
+            }
+            model.matches(live)?;
+            live.require(state, actor, &live.id, &origin, super::Right::Send)
+        })?;
+        let sender = client.target.human;
+        self.bound
+            .retain(|b| b.route.sender != sender || b.route.origin != origin);
+        self.bound.push(BoundRoute {
+            revision,
+            route: Route {
+                sender,
+                origin,
+                model,
+                epoch: current.epoch,
+                destination: Destination::History,
+            },
+        });
+        Ok(())
+    }
+
     /// Only a live Space history route can admit a new HTTP job.
     pub(super) fn ready<R: Admissions>(
         &self,

@@ -46,6 +46,7 @@ struct Gate {
     source: Source,
     people: Vec<IdentityId>,
     live: Weak<Lock<bool>>,
+    lifetime: Arc<()>,
 }
 impl Fences {
     fn register(
@@ -74,6 +75,7 @@ impl Fences {
             Gate {
                 source,
                 people: room.people.clone(),
+                lifetime: Arc::new(()),
                 live: Arc::downgrade(&live),
             },
         );
@@ -146,6 +148,11 @@ impl Access {
     }
     pub(crate) fn space(&self) -> &SharedSpaceId {
         &self.room.space
+    }
+    pub(crate) fn retired(&self) -> bool {
+        self.local
+            .as_ref()
+            .is_none_or(vis_store_sqlite::steering::SpaceLease::retired)
     }
     pub(crate) fn alive(&self) -> bool {
         self.hold().is_ok()
@@ -350,6 +357,19 @@ impl Desk {
             return Err(Invalid);
         }
         self.select(client, space, message, Some(room))
+    }
+    /// Expires even if the same audience rejoins before the next request.
+    /// A policy check may already hold the message lock; never reacquire it.
+    pub(crate) fn continuity(&self, access: &Access) -> Result<Weak<()>, Invalid> {
+        if access.message.is_some() || !self.owns_selection(access) {
+            return Err(Invalid);
+        }
+        let gate = self
+            .steering
+            .0
+            .get(&(access.space().as_str().to_owned(), None))
+            .ok_or(Invalid)?;
+        Ok(Arc::downgrade(&gate.lifetime))
     }
     pub(crate) fn owns_selection(&self, access: &Access) -> bool {
         self.steering
@@ -573,6 +593,7 @@ mod tests {
             Gate {
                 source: Source::Linked(session.into()),
                 people: Vec::new(),
+                lifetime: Arc::new(()),
                 live: Arc::downgrade(&live),
             },
         );

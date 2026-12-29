@@ -7,6 +7,7 @@ pub(crate) mod executor;
 pub(crate) mod invitations;
 mod membership;
 pub(crate) mod mention;
+pub(crate) mod operator;
 mod reading;
 use super::{IdentityId, Invalid, Sessions, Target, session};
 use crate::client_proof::authority::Client;

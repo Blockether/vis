@@ -42,7 +42,7 @@ pub(crate) enum Decision {
 // Only continuous elapsed time can authorize. Calendar timestamps are for
 // display. The host must fence the executor on boot or clock-domain change.
 #[cfg(target_os = "linux")]
-fn continuous_ms() -> Result<u64, Invalid> {
+pub(super) fn continuous_ms() -> Result<u64, Invalid> {
     let mut time = std::mem::MaybeUninit::uninit();
     // SAFETY: CLOCK_BOOTTIME writes a timespec on success, including suspend.
     if unsafe { libc::clock_gettime(libc::CLOCK_BOOTTIME, time.as_mut_ptr()) } != 0 {
@@ -57,12 +57,12 @@ fn continuous_ms() -> Result<u64, Invalid> {
         .ok_or(Invalid)
 }
 #[cfg(target_os = "macos")]
-fn continuous_ms() -> Result<u64, Invalid> {
+pub(super) fn continuous_ms() -> Result<u64, Invalid> {
     // Darwin CLOCK_MONOTONIC includes time asleep.
     crate::client_proof::credentials::ticks()
 }
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-fn continuous_ms() -> Result<u64, Invalid> {
+pub(super) fn continuous_ms() -> Result<u64, Invalid> {
     Err(Invalid)
 }
 #[derive(Clone, Copy)]

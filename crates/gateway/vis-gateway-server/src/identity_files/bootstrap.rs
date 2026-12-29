@@ -19,7 +19,7 @@ pub use registry::{
     Migration, Permission, ProtectionChange, ProtectionGrant, ProtectionHost, SessionPins, Startup,
     StoragePlan, verify_genesis,
 };
-pub(crate) use registry::{OwnerPins, SteeringRoots, SteeringStorage};
+pub(crate) use registry::{AssignmentRoots, OwnerPins, SteeringRoots, SteeringStorage};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Installation {

@@ -354,7 +354,7 @@ impl NavigationStore for SqliteStore {
         #[cfg(feature = "authority")]
         let gate = self.space_gate(id)?;
         #[cfg(feature = "authority")]
-        let _change = crate::steering::changing(&gate)?;
+        let _change = gate.changing()?;
         self.write(|db| {
             db.execute(
                 "UPDATE space SET name=coalesce(?2,name),color=coalesce(?3,color),
@@ -369,7 +369,7 @@ impl NavigationStore for SqliteStore {
         #[cfg(feature = "authority")]
         let gate = self.space_gate(id)?;
         #[cfg(feature = "authority")]
-        let _change = crate::steering::changing(&gate)?;
+        let _change = gate.changing()?;
         self.write(|db| Ok(db.execute("DELETE FROM space WHERE id=?1", [id])? != 0))
     }
 
