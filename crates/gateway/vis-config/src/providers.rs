@@ -1,15 +1,17 @@
-use serde::{Deserialize, Deserializer};
+use serde::Deserialize;
 use serde_json::Value;
 use vis_contract::{
     config::{ConfiguredProvider, DefaultModels},
     foreign,
+    open::fitting_rows,
 };
 
 /// The configured fleet, before the router adds built-in provider metadata.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct ProviderConfig {
-    #[serde(deserialize_with = "providers")]
+    /// A bad entry does not hide the rest of the fleet.
+    #[serde(deserialize_with = "fitting_rows")]
     pub providers: Vec<ConfiguredProvider>,
     #[serde(flatten)]
     pub default_models: DefaultModels,
@@ -44,14 +46,6 @@ impl ProviderConfig {
     pub fn read(value: &Value) -> Self {
         foreign::view(value)
     }
-}
-
-/// A bad entry does not hide the rest of the fleet.
-fn providers<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<ConfiguredProvider>, D::Error> {
-    let rows = foreign::values(from)?.into_iter();
-    Ok(rows
-        .filter_map(|row| serde_json::from_value(row).ok())
-        .collect())
 }
 
 #[cfg(test)]

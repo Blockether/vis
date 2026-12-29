@@ -1,10 +1,15 @@
 //! The sandbox of the config layers, read once as types.
 
-use crate::{Config, ConfigError, Problem, Tier, files::deep_merge, validate};
+use crate::{
+    Config, ConfigError, Problem, Tier,
+    document::{self, Key},
+    files::deep_merge,
+    validate,
+};
 use serde_json::{Map, Value};
 use vis_contract::config::Sandbox;
 
-const KEYS: [&str; 2] = ["jail", "filesystem"];
+const KEYS: [Key; 2] = [Key::Jail, Key::Filesystem];
 const GLOBAL: [Tier; 2] = [Tier::GlobalYaml, Tier::State];
 const ALL: [Tier; 4] = [
     Tier::GlobalYaml,
@@ -45,11 +50,12 @@ impl Config {
         let mut keys = Map::new();
         for key in KEYS {
             let mut merged = Value::Null;
-            for layer in tiers.iter().filter_map(|tier| self.layer(*tier).get(key)) {
+            let layers = tiers.iter().map(|tier| self.layer(*tier));
+            for layer in layers.filter_map(|layer| document::get(layer, &[key.into()])) {
                 deep_merge(&mut merged, layer, 2);
             }
             if !merged.is_null() {
-                keys.insert(key.into(), merged);
+                keys.insert(key.wire().into(), merged);
             }
         }
         Value::Object(keys)
@@ -66,7 +72,7 @@ impl Config {
                 .and_then(|tier| self.source_file(*tier))
                 .unwrap_or_default(),
             problems: problems.unwrap_or_else(|| {
-                let path = KEYS[0].into();
+                let path = Key::Jail.wire().into();
                 vec![Problem { path, message }]
             }),
         }

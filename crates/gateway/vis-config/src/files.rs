@@ -1,4 +1,8 @@
-use crate::{Problem, ProviderConfig, validate, validate_at};
+use crate::{
+    Problem, ProviderConfig,
+    document::{self, Key, Step},
+    validate, validate_at,
+};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value, json};
 use std::{
@@ -11,11 +15,11 @@ use std::{
 use vis_codec::{future::BoxFuture, lock::Lock};
 use vis_contract::foreign;
 
-pub(crate) const ROUTER_KEYS: [&str; 4] = [
-    "default_provider",
-    "default_model",
-    "fallback_provider",
-    "fallback_model",
+pub(crate) const ROUTER_KEYS: [Key; 4] = [
+    Key::DefaultProvider,
+    Key::DefaultModel,
+    Key::FallbackProvider,
+    Key::FallbackModel,
 ];
 pub(crate) const GLOBAL_FILES: [&str; 4] = ["config.yml", "config.yaml", "vis.yml", "vis.yaml"];
 pub(crate) const PROJECT_FILES: [&str; 2] = ["vis.yml", "vis.yaml"];
@@ -326,15 +330,11 @@ fn first_map(host: &dyn ConfigFiles, files: &FileSet, folder: Folder<'_>, names:
 }
 
 pub(crate) fn prune_machine(raw: &mut Value) {
-    let Some(state) = raw.as_object_mut() else {
-        return;
-    };
-    state.shift_remove("environment");
-    if state
-        .get("vision_memory")
-        .is_some_and(|v| validate_at(&["vision_memory"], v.clone()).is_err())
-    {
-        state.shift_remove("vision_memory");
+    document::remove(raw, &[Key::Environment.into()]);
+    let memory = [Key::VisionMemory.into()];
+    let is_bad = |v: &Value| validate_at(&[Key::VisionMemory.wire()], v.clone()).is_err();
+    if document::get(raw, &memory).is_some_and(is_bad) {
+        document::remove(raw, &memory);
     }
 }
 
@@ -348,7 +348,7 @@ pub(crate) fn deep_merge(left: &mut Value, right: &Value, depth: usize) {
                 deep_merge(
                     before,
                     v,
-                    if depth == 0 && k == "extensions" {
+                    if depth == 0 && Key::Extensions.is(k) {
                         1
                     } else {
                         2
@@ -380,7 +380,8 @@ impl Config {
                 .filter_map(Value::as_object_mut)
             {
                 v.retain(|k, _| {
-                    ROUTER_KEYS.contains(&k.as_str()) || k == "providers" || k == "vision_memory"
+                    let more = [Key::Providers, Key::VisionMemory];
+                    ROUTER_KEYS.into_iter().chain(more).any(|key| key.is(k))
                 });
             }
         }
@@ -391,10 +392,8 @@ impl Config {
         {
             let folder = Folder::new(root);
             project = first_map(host.as_ref(), &files, folder, &PROJECT_FILES);
-            if let Some(project) = project.as_object_mut() {
-                for key in ROUTER_KEYS {
-                    project.shift_remove(key);
-                }
+            for key in ROUTER_KEYS {
+                document::remove(&mut project, &[key.into()]);
             }
             if let Some((_, text)) = files.file(folder, MCP_FILE[0]) {
                 merge_mcp(&mut project, text, host.as_ref());
@@ -439,7 +438,9 @@ impl Config {
         deep_merge(&mut raw, self.layer(Tier::Overlay), 0);
         raw
     }
-    pub fn provenance(&self, keys: &[&str]) -> Option<Tier> {
+    pub fn provenance<'a>(&self, keys: &[impl Into<Step<'a>> + Copy]) -> Option<Tier> {
+        let keys: Vec<&str> = keys.iter().map(|key| (*key).into().text()).collect();
+        let is_extension = keys.first().is_some_and(|key| Key::Extensions.is(key));
         // A non-map ancestor replaces the entire previous subtree.
         for tier in [
             Tier::Overlay,
@@ -454,7 +455,7 @@ impl Config {
                     if i + 1 == keys.len() {
                         return Some(tier);
                     }
-                    if !v.is_object() || (keys.first() == Some(&"extensions") && i == 1) {
+                    if !v.is_object() || (is_extension && i == 1) {
                         let rest = keys.get(i + 1..).unwrap_or_default();
                         if rest.iter().try_fold(v, |v, k| v.get(k)).is_some() {
                             return Some(tier);
@@ -477,10 +478,10 @@ impl Config {
     /// Select the configured runtime ID or the distribution default.
     pub fn runtime(&self) -> Result<String, Vec<Problem>> {
         let raw = self.raw();
-        match raw.get("runtime") {
+        match document::get(&raw, &[Key::Runtime.into()]) {
             None => Ok(crate::distribution_runtime().into()),
             Some(id) => {
-                validate_at(&["runtime"], id.clone())?;
+                validate_at(&[Key::Runtime.wire()], id.clone())?;
                 #[expect(clippy::expect_used, reason = "the schema accepts only a string ID")]
                 Ok(id.as_str().expect("Validated runtime ID").into())
             }
@@ -556,16 +557,11 @@ impl Config {
             }
             let mut after = before.clone();
             edit(&mut after);
-            if tier == Tier::Overlay
-                && toggles(&after).is_some_and(Map::is_empty)
-                && let Some(after) = after.as_object_mut()
-            {
-                after.shift_remove("toggles");
+            if tier == Tier::Overlay && toggles(&after).is_some_and(Map::is_empty) {
+                document::remove(&mut after, &[Key::Toggles.into()]);
             }
-            if tier == Tier::State
-                && let Some(after) = after.as_object_mut()
-            {
-                after.shift_remove("environment");
+            if tier == Tier::State {
+                document::remove(&mut after, &[Key::Environment.into()]);
             }
             validate(&after).map_err(|problems| ConfigError::Invalid {
                 path: path.clone(),
@@ -589,7 +585,7 @@ impl Config {
 
 /// The values of the built-in settings in one config file.
 pub(crate) fn toggles(raw: &Value) -> Option<&Map<String, Value>> {
-    raw.get("toggles")?.as_object()
+    document::fields(raw, &[Key::Toggles.into()])
 }
 
 fn expand(value: &mut Value, host: &dyn ConfigFiles, defaults: bool) {
@@ -793,23 +789,18 @@ fn merge_mcp(project: &mut Value, text: &str, host: &dyn ConfigFiles) {
         let Some(spec) = claude_spec(&entry) else {
             continue;
         };
-        if validate_at(&["mcp", "servers", &name], spec.clone()).is_ok() {
+        if validate_at(&[Key::Mcp.wire(), Key::Servers.wire(), &name], spec.clone()).is_ok() {
             shared.insert(name, spec);
         }
     }
-    let Some(project) = project.as_object_mut().filter(|_| !shared.is_empty()) else {
+    // An `mcp` of another type stays, so that the notices report it.
+    let mcp = document::get(project, &[Key::Mcp.into()]);
+    if shared.is_empty() || mcp.is_some_and(|mcp| !mcp.is_null() && !mcp.is_object()) {
         return;
-    };
-    let mcp = project.entry("mcp").or_insert(Value::Null);
-    if mcp.is_null() {
-        *mcp = object();
     }
-    if let Some(mcp) = mcp.as_object_mut() {
-        if let Some(configured) = mcp.get("servers").and_then(Value::as_object) {
-            shared.extend(configured.clone());
-        }
-        mcp.insert("servers".into(), Value::Object(shared));
-    }
+    let servers = document::fields_mut(project, &[Key::Mcp.into(), Key::Servers.into()]);
+    shared.extend(std::mem::take(servers));
+    *servers = shared;
 }
 
 #[cfg(test)]

@@ -3,11 +3,14 @@
 
 use crate::{
     Config, Tier,
+    document::{self, Key},
     files::{Folder, GLOBAL_FILES, OVERLAY_FILES, PROJECT_FILES, ROUTER_KEYS, STATE_FILE},
     validate,
 };
-use serde_json::Value;
-use std::{collections::BTreeSet, fmt};
+use serde::Deserialize;
+use serde_json::{Map, Value};
+use std::{borrow::Cow, collections::BTreeSet, fmt};
+use vis_contract::foreign;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Severity {
@@ -165,7 +168,7 @@ impl Config {
         }
     }
 
-    fn file_of(&self, keys: &[&str]) -> String {
+    fn file_of(&self, keys: &[Key]) -> String {
         self.provenance(keys)
             .and_then(|tier| self.source_file(tier))
             .unwrap_or_default()
@@ -173,12 +176,13 @@ impl Config {
 
     fn root_notices(&self, out: &mut Vec<Notice>) {
         let raw = self.raw();
-        let file = self.file_of(&["filesystem", "roots"]);
+        let access: Access<'_> = foreign::view(&raw);
+        let file = self.file_of(&[Key::Filesystem, Key::Roots]);
         let mut ids = BTreeSet::new();
         let mut aliases = BTreeSet::new();
-        for (i, entry) in list(&raw, "/filesystem/roots").enumerate() {
-            if let Some(id) = entry.get("id").and_then(Value::as_str)
-                && !ids.insert(id.trim().to_owned())
+        for (i, root) in access.filesystem.roots.iter().enumerate() {
+            if let Some(id) = &root.id
+                && !ids.insert(id.trim())
             {
                 let message = format!("The ID {id} is declared more than once.");
                 out.push(notice(
@@ -188,16 +192,13 @@ impl Config {
                     &message,
                 ));
             }
-            let aliases_of = entry
-                .get("runtime_settings")
-                .and_then(Value::as_object)
-                .into_iter()
-                .flatten()
-                .filter_map(|(runtime, settings)| Some((runtime, settings.get("root_alias")?)))
-                .filter_map(|(runtime, alias)| {
-                    Some((runtime, alias_problem(alias, runtime, &mut aliases)?))
-                });
-            for (runtime, message) in aliases_of {
+            for (runtime, settings) in root.runtime_settings.iter().flatten() {
+                let RootSettings { root_alias } = foreign::view(settings);
+                let Some(message) =
+                    root_alias.and_then(|alias| alias_problem(&alias, runtime, &mut aliases))
+                else {
+                    continue;
+                };
                 let key = format!("filesystem.roots[{i}].runtime_settings.{runtime}.root_alias");
                 out.push(notice(Severity::Error, &file, &key, &message));
             }
@@ -206,12 +207,12 @@ impl Config {
 
     fn allow_notices(&self, out: &mut Vec<Notice>) {
         let raw = self.raw();
-        let ids: BTreeSet<&str> = list(&raw, "/filesystem/roots")
-            .filter_map(|entry| entry.get("id").and_then(Value::as_str))
-            .map(str::trim)
-            .collect();
-        let file = self.file_of(&["jail", "filesystem", "allow"]);
-        for (i, id) in list(&raw, "/jail/filesystem/allow").enumerate() {
+        let access: Access<'_> = foreign::view(&raw);
+        let roots = access.filesystem.roots.iter();
+        let ids = roots.filter_map(|root| root.id.as_deref());
+        let ids: BTreeSet<&str> = ids.map(str::trim).collect();
+        let file = self.file_of(&[Key::Jail, Key::Filesystem, Key::Allow]);
+        for (i, id) in access.jail.filesystem.allow.iter().enumerate() {
             if let Some(id) = id.as_str().filter(|id| !ids.contains(id.trim())) {
                 let message = format!(
                     "No filesystem.roots entry has the ID {id}. A jailed process cannot start until you declare it or remove it."
@@ -225,6 +226,55 @@ impl Config {
             }
         }
     }
+}
+
+/// The access keys that the notices compare. A value of another type counts as absent here: the
+/// schema reports it.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Access<'a> {
+    #[serde(borrow, deserialize_with = "foreign::object")]
+    filesystem: Roots<'a>,
+    #[serde(deserialize_with = "foreign::object")]
+    jail: Jail,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Roots<'a> {
+    #[serde(borrow, deserialize_with = "foreign::rows")]
+    roots: Vec<Root<'a>>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Root<'a> {
+    #[serde(borrow, deserialize_with = "foreign::word")]
+    id: Option<Cow<'a, str>>,
+    #[serde(deserialize_with = "foreign::fields")]
+    runtime_settings: Option<Map<String, Value>>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct RootSettings {
+    #[serde(deserialize_with = "foreign::given")]
+    root_alias: Option<Value>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Jail {
+    #[serde(deserialize_with = "foreign::object")]
+    filesystem: JailFilesystem,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct JailFilesystem {
+    /// Each item keeps its place, because a notice names it.
+    #[serde(deserialize_with = "foreign::values")]
+    allow: Vec<Value>,
 }
 
 /// Why a `root_alias` value cannot name a root, if it cannot.
@@ -252,30 +302,23 @@ fn notice(severity: Severity, file: &str, key: &str, message: &str) -> Notice {
     }
 }
 
-fn list<'a>(value: &'a Value, pointer: &str) -> impl Iterator<Item = &'a Value> {
-    value
-        .pointer(pointer)
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-}
-
 /// The notices of the file that supplies one tier.
 fn file_notices(tier: Tier, path: &str, mut value: Value, out: &mut Vec<Notice>) {
-    if tier == Tier::State && value.get("environment").is_some() {
+    let has = |key: Key| document::get(&value, &[key.into()]).is_some();
+    if tier == Tier::State && has(Key::Environment) {
         out.push(notice(
             Severity::Warning,
             path,
-            "environment",
+            Key::Environment.wire(),
             "Vis ignores this key in state.yml. Put it in config.yml or a project file.",
         ));
     }
     if tier == Tier::ProjectYaml {
-        for key in ROUTER_KEYS.iter().filter(|key| value.get(**key).is_some()) {
+        for key in ROUTER_KEYS.into_iter().filter(|key| has(*key)) {
             out.push(notice(
                 Severity::Warning,
                 path,
-                key,
+                key.wire(),
                 "Vis ignores this key in a committed project file. Put it in .vis/config.yml or the global config.yml.",
             ));
         }

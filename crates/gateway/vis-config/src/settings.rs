@@ -1,8 +1,12 @@
 //! Resolve typed setting rows without file or store access.
 
-use crate::{Config, Tier, validate_at, validate_setting_value};
+use crate::{
+    Config, Tier,
+    document::{self, Key},
+    validate_at, validate_setting_value,
+};
 use serde::{Deserialize, Deserializer, Serialize};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::{
     borrow::Cow,
     collections::{BTreeMap, BTreeSet},
@@ -230,11 +234,11 @@ pub struct AccessField {
     parent: bool,
 }
 macro_rules! access {
-    ($id:literal, $sec:literal, $key:literal, $label:literal, $kind:ident, $editor:ident, $desc:expr, $parent:literal) => {
+    ($id:literal, $sec:ident, $key:ident, $label:literal, $kind:ident, $editor:ident, $desc:expr, $parent:literal) => {
         AccessField {
             id: $id,
-            section: $sec,
-            key: $key,
+            section: Key::$sec.wire(),
+            key: Key::$key.wire(),
             label: $label,
             kind: SettingType::$kind,
             editor: SettingEditor::$editor,
@@ -246,8 +250,8 @@ macro_rules! access {
 pub const ACCESS: [AccessField; 6] = [
     access!(
         "filesystem_roots",
-        "filesystem",
-        "roots",
+        Filesystem,
+        Roots,
         "Filesystem roots",
         Array,
         Paths,
@@ -256,8 +260,8 @@ pub const ACCESS: [AccessField; 6] = [
     ),
     access!(
         "jail_enabled",
-        "jail",
-        "enabled",
+        Jail,
+        Enabled,
         "Process jail",
         Boolean,
         Switch,
@@ -266,8 +270,8 @@ pub const ACCESS: [AccessField; 6] = [
     ),
     access!(
         "jail_filesystem",
-        "jail",
-        "filesystem",
+        Jail,
+        Filesystem,
         "Filesystem access",
         Object,
         Filesystem,
@@ -276,8 +280,8 @@ pub const ACCESS: [AccessField; 6] = [
     ),
     access!(
         "jail_network",
-        "jail",
-        "network",
+        Jail,
+        Network,
         "Network access",
         Object,
         Network,
@@ -286,8 +290,8 @@ pub const ACCESS: [AccessField; 6] = [
     ),
     access!(
         "jail_deny_exec",
-        "jail",
-        "deny_exec",
+        Jail,
+        DenyExec,
         "Denied executables",
         Array,
         List,
@@ -296,8 +300,8 @@ pub const ACCESS: [AccessField; 6] = [
     ),
     access!(
         "jail_keychain",
-        "jail",
-        "keychain",
+        Jail,
+        Keychain,
         "Keychain access",
         Boolean,
         Switch,
@@ -312,9 +316,9 @@ impl AccessField {
     fn default(self) -> Value {
         match self.kind {
             SettingType::Boolean => Value::Bool(false),
-            SettingType::Array => json!([]),
+            SettingType::Array => Value::Array(Vec::new()),
             SettingType::Enum | SettingType::Number | SettingType::Object | SettingType::String => {
-                json!({})
+                Value::Object(Map::new())
             }
         }
     }
@@ -377,14 +381,16 @@ impl<'a> Layer<'a> {
             return None;
         }
         let values = super::files::toggles(self.raw)?;
-        let v = values
-            .get(&spec.id)
-            .or_else(|| (spec.id == "bash").then(|| values.get("shell")).flatten())?;
-        spec.coerce(v)
+        let old_name = || {
+            Key::Bash
+                .is(&spec.id)
+                .then(|| values.get(Key::Shell.wire()))
+        };
+        spec.coerce(values.get(&spec.id).or_else(|| old_name().flatten())?)
     }
     fn access(&self, field: AccessField) -> Option<Cow<'a, Value>> {
         let value = self.stored.map_or_else(
-            || self.raw[field.section].get(field.key),
+            || document::get(self.raw, &[field.section.into(), field.key.into()]),
             |stored| stored.get(&field.store_key()),
         );
         value.map(Cow::Borrowed)
@@ -791,38 +797,50 @@ pub const AGENT_ENV_LOCK: &str =
 pub const AGENT_CONFIG_LOCK: &str =
     "The operator of this gateway locked the agent name. You cannot change it here.";
 
+/// The names of this gateway in one config layer. The schema reports a value of another type.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Names<'a> {
+    #[serde(borrow, deserialize_with = "foreign::word")]
+    agent_name: Option<Cow<'a, str>>,
+    #[serde(deserialize_with = "foreign::flag")]
+    agent_name_locked: Option<bool>,
+    #[serde(borrow, deserialize_with = "foreign::word")]
+    machine_name: Option<Cow<'a, str>>,
+}
+
+/// The name in `text` when the schema accepts it for `key`.
+fn valid_name(key: Key, text: &str) -> Option<String> {
+    validate_at(&[key.wire()], text).ok()?;
+    Some(text.trim().to_owned())
+}
+
 pub fn agent_name(config: &Config) -> Setting {
-    let state = config.layer(Tier::State);
-    let yaml = config.layer(Tier::GlobalYaml);
-    let own = state.get("agent_name");
-    let inherited = yaml.get("agent_name").cloned().unwrap_or(json!("Vis"));
+    let state: Names<'_> = foreign::view(config.layer(Tier::State));
+    let yaml: Names<'_> = foreign::view(config.layer(Tier::GlobalYaml));
     let env = config
         .env("VIS_AGENT_NAME")
-        .and_then(|v| checked_name("agent_name", &Value::from(v.trim())));
-    let locked = state
-        .get("agent_name_locked")
-        .or_else(|| yaml.get("agent_name_locked"))
-        == Some(&Value::Bool(true));
+        .and_then(|name| valid_name(Key::AgentName, name.trim()));
+    let locked = state.agent_name_locked.or(yaml.agent_name_locked) == Some(true);
     let merged = config.raw();
-    let raw = own
-        .or_else(|| {
-            if locked {
-                yaml.get("agent_name")
-            } else {
-                merged.get("agent_name")
-            }
-        })
-        .unwrap_or(&Value::Null);
+    let merged: Names<'_> = foreign::view(&merged);
+    let shared = if locked {
+        &yaml.agent_name
+    } else {
+        &merged.agent_name
+    };
+    let saved = state.agent_name.as_ref().or(shared.as_ref());
     let name = env
         .clone()
-        .or_else(|| checked_name("agent_name", raw))
+        .or_else(|| valid_name(Key::AgentName, saved?))
         .unwrap_or_else(|| "Vis".into());
+    let inherited = yaml.agent_name.unwrap_or("Vis".into());
     let lock = if env.is_some() {
         Some(AGENT_ENV_LOCK)
     } else {
         locked.then_some(AGENT_CONFIG_LOCK)
     };
-    let own = own.cloned();
+    let own = state.agent_name.map(|name| Value::from(name.into_owned()));
     Setting {
         description: Some("Shared by all clients of this gateway. Overrides project names.".into()),
         value: Nullable::Value(name.into()),
@@ -830,12 +848,12 @@ pub fn agent_name(config: &Config) -> Setting {
         editor: Some(SettingEditor::Text),
         is_override: Some(own.is_some()),
         own_value: own.into(),
-        inherited_value: Nullable::Value(inherited),
+        inherited_value: Nullable::Value(inherited.into_owned().into()),
         inherited_source: Some(SettingSource::Default),
         applies: Some(SettingApplies::NextTurn),
         lock_reason: lock.map(str::to_owned),
         ..Setting::new(
-            "agent_name".into(),
+            Key::AgentName.wire().into(),
             "Agent name".into(),
             SettingType::String,
         )
@@ -861,17 +879,15 @@ pub fn effective_machine_name(config: &Config) -> Option<String> {
 }
 
 fn saved_machine_name(config: &Config) -> Option<String> {
-    config
-        .layer(Tier::State)
-        .get("machine_name")
-        .or_else(|| config.layer(Tier::GlobalYaml).get("machine_name"))
-        .and_then(|v| checked_name("machine_name", v))
+    let name = |tier| foreign::view::<Names<'_>>(config.layer(tier)).machine_name;
+    let name = name(Tier::State).or_else(|| name(Tier::GlobalYaml))?;
+    valid_name(Key::MachineName, &name)
 }
 
 fn machine_environment(config: &Config) -> Option<String> {
     config
         .env("VIS_MACHINE_NAME")
-        .and_then(|v| checked_name("machine_name", &Value::from(v.trim())))
+        .and_then(|name| valid_name(Key::MachineName, name.trim()))
 }
 
 pub fn machine_name(config: &Config) -> Setting {
@@ -895,7 +911,7 @@ pub fn machine_name(config: &Config) -> Setting {
         inherited_source: Some(SettingSource::Default),
         applies: Some(SettingApplies::Immediate),
         ..Setting::new(
-            "machine_name".into(),
+            Key::MachineName.wire().into(),
             "Machine name".into(),
             SettingType::String,
         )

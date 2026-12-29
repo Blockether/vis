@@ -1,6 +1,9 @@
-use serde::Deserialize;
-use serde_json::Value;
-use std::sync::LazyLock;
+use serde::{
+    Deserialize, Deserializer, Serialize,
+    de::{MapAccess, Visitor, value::MapAccessDeserializer},
+};
+use serde_json::{Map, Value};
+use std::{borrow::Cow, cmp::Reverse, collections::BTreeMap, fmt, sync::LazyLock};
 
 static SCHEMAS: LazyLock<Schemas> =
     LazyLock::new(|| super::read_generated(include_bytes!("schema.gen.json.zst")));
@@ -10,13 +13,13 @@ static SCHEMAS: LazyLock<Schemas> =
 #[serde(rename_all = "kebab-case")]
 struct Schemas {
     distribution: Distribution,
-    config: Value,
-    gateway: Value,
-    toggle: Value,
+    config: Rule,
+    gateway: Rule,
+    toggle: Rule,
     #[serde(default)]
-    runtime: Value,
+    runtime: Rule,
     #[serde(default)]
-    runtime_package: Value,
+    runtime_package: Rule,
 }
 
 /// A part of `distribution.json`.
@@ -26,7 +29,7 @@ struct Distribution {
 }
 
 impl Schemas {
-    fn document(&self, file: &str) -> Option<&Value> {
+    fn document(&self, file: &str) -> Option<&Rule> {
         match file {
             "config.json" => Some(&self.config),
             "gateway.json" => Some(&self.gateway),
@@ -35,6 +38,162 @@ impl Schemas {
             "runtime-package.json" => Some(&self.runtime_package),
             _ => None,
         }
+    }
+}
+
+/// The words of JSON Schema that the contract uses. Another word does not load.
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+struct Rule {
+    #[serde(rename = "$ref")]
+    reference: Option<Reference>,
+    #[serde(rename = "$defs")]
+    definitions: BTreeMap<String, Rule>,
+    #[serde(rename = "type")]
+    kinds: Option<Kinds>,
+    #[serde(rename = "const")]
+    constant: Option<Value>,
+    #[serde(rename = "enum")]
+    words: Option<Vec<String>>,
+    any_of: Option<Vec<Rule>>,
+    one_of: Option<Vec<Rule>>,
+    all_of: Vec<Rule>,
+    not: Option<Box<Rule>>,
+    r#if: Option<Box<Rule>>,
+    then: Option<Box<Rule>>,
+    r#else: Option<Box<Rule>>,
+    required: Vec<String>,
+    properties: BTreeMap<String, Rule>,
+    pattern_properties: BTreeMap<String, Rule>,
+    property_names: Option<Box<Rule>>,
+    additional_properties: Option<Additional>,
+    items: Option<Box<Rule>>,
+    unique_items: bool,
+    pattern: Option<String>,
+    minimum: Option<f64>,
+    maximum: Option<f64>,
+    min_length: Option<usize>,
+    max_length: Option<usize>,
+    min_items: Option<usize>,
+    max_items: Option<usize>,
+    min_properties: Option<usize>,
+    max_properties: Option<usize>,
+}
+
+/// `file#/$defs/name` or `file#/$defs/name/properties/field`. No file is the same document.
+#[derive(Deserialize)]
+#[serde(try_from = "Cow<'_, str>")]
+struct Reference {
+    file: String,
+    definition: String,
+    property: Option<String>,
+}
+
+impl TryFrom<Cow<'_, str>> for Reference {
+    type Error = &'static str;
+
+    fn try_from(text: Cow<'_, str>) -> Result<Self, Self::Error> {
+        let (file, pointer) = text.split_once("#/$defs/").ok_or("a Vis reference")?;
+        let (definition, property) = match pointer.split_once("/properties/") {
+            Some((definition, property)) => (definition, Some(property.to_owned())),
+            None => (pointer, None),
+        };
+        Ok(Self {
+            file: file.to_owned(),
+            definition: definition.to_owned(),
+            property,
+        })
+    }
+}
+
+impl Reference {
+    /// The document of the rule, and the rule.
+    fn find<'a>(&self, document: &'a Rule) -> Option<(&'a Rule, &'a Rule)>
+    where
+        'static: 'a,
+    {
+        let document = if self.file.is_empty() {
+            document
+        } else {
+            SCHEMAS.document(&self.file)?
+        };
+        let rule = document.definitions.get(&self.definition)?;
+        let rule = match &self.property {
+            Some(property) => rule.properties.get(property)?,
+            None => rule,
+        };
+        Some((document, rule))
+    }
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Kind {
+    Object,
+    Array,
+    String,
+    Integer,
+    Number,
+    Null,
+    Boolean,
+}
+
+impl Kind {
+    fn holds(self, value: &Value) -> bool {
+        match self {
+            Self::Object => value.is_object(),
+            Self::Array => value.is_array(),
+            Self::String => value.is_string(),
+            Self::Integer => value.is_number() && value.as_f64().is_some_and(|n| n.fract() == 0.0),
+            Self::Number => value.is_number(),
+            Self::Null => value.is_null(),
+            Self::Boolean => value.is_boolean(),
+        }
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(untagged)]
+enum Kinds {
+    One(Kind),
+    Some(Vec<Kind>),
+}
+
+impl Kinds {
+    fn list(&self) -> &[Kind] {
+        match self {
+            Self::One(kind) => std::slice::from_ref(kind),
+            Self::Some(kinds) => kinds,
+        }
+    }
+}
+
+/// What `additionalProperties` says about a field with no rule of its own.
+enum Additional {
+    Allowed(bool),
+    Rule(Box<Rule>),
+}
+
+impl<'de> Deserialize<'de> for Additional {
+    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        // An untagged enum cannot do it: with `arbitrary_precision`, it refuses the numbers of
+        // a rule.
+        struct Read;
+        impl<'de> Visitor<'de> for Read {
+            type Value = Additional;
+
+            fn expecting(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+                out.write_str("a boolean or a rule")
+            }
+            fn visit_bool<E>(self, is_allowed: bool) -> Result<Additional, E> {
+                Ok(Additional::Allowed(is_allowed))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, rule: A) -> Result<Additional, A::Error> {
+                let rule = Rule::deserialize(MapAccessDeserializer::new(rule))?;
+                Ok(Additional::Rule(Box::new(rule)))
+            }
+        }
+        from.deserialize_any(Read)
     }
 }
 
@@ -58,7 +217,7 @@ pub struct Problem {
 pub fn validate(config: &Value) -> Result<(), Vec<Problem>> {
     let mut errors = Vec::new();
     let schema = &SCHEMAS.config;
-    check(schema, schema, config, "", &mut errors);
+    schema.check(schema, config, "", &mut errors);
     if errors.is_empty() {
         Ok(())
     } else {
@@ -75,31 +234,8 @@ pub fn validate_at(path: &[&str], value: impl Into<Value>) -> Result<(), Vec<Pro
 /// Check a setting value or envelope against a definition in the wire contract.
 pub fn validate_setting_value(def: &str, value: &Value) -> bool {
     let gateway = &SCHEMAS.gateway;
-    let rules = gateway.get("$defs");
-    rules
-        .and_then(|rules| rules.get(def))
-        .is_some_and(|rule| matches(gateway, rule, value))
-}
-
-fn matches(doc: &Value, schema: &Value, value: &Value) -> bool {
-    let mut errors = Vec::new();
-    check(doc, schema, value, "", &mut errors);
-    errors.is_empty()
-}
-
-fn expected(kind: &Value, value: &Value) -> bool {
-    match kind.as_str() {
-        Some("object") => value.is_object(),
-        Some("array") => value.is_array(),
-        Some("string") => value.is_string(),
-        Some("integer") => value.is_number() && value.as_f64().is_some_and(|n| n.fract() == 0.0),
-        Some("number") => value.is_number(),
-        Some("null") => value.is_null(),
-        Some("boolean") => value.is_boolean(),
-        _ => kind
-            .as_array()
-            .is_none_or(|kinds| kinds.iter().any(|k| expected(k, value))),
-    }
+    let rule = gateway.definitions.get(def);
+    rule.is_some_and(|rule| rule.accepts(gateway, value))
 }
 
 fn error(out: &mut Vec<Problem>, path: &str, message: impl Into<String>) {
@@ -126,177 +262,235 @@ fn edit_distance(a: &str, b: &str) -> usize {
     row[b.len()]
 }
 
-#[expect(
-    clippy::expect_used,
-    reason = "each reference comes from the embedded schemas"
-)]
-fn check(doc: &Value, s: &Value, v: &Value, path: &str, out: &mut Vec<Problem>) {
-    if let Some(reference) = s.get("$ref").and_then(Value::as_str) {
-        let (file, pointer) = reference.split_once('#').expect("Vis contract reference");
-        let doc = if file.is_empty() {
-            doc
-        } else {
-            SCHEMAS.document(file).expect("Vis schema")
-        };
-        check(
-            doc,
-            doc.pointer(pointer).expect("Vis contract schema pointer"),
-            v,
-            path,
-            out,
-        );
+/// A size with the lowest and the highest one that a rule accepts.
+struct Range<T> {
+    size: T,
+    min: Option<T>,
+    max: Option<T>,
+}
+
+impl<T: PartialOrd + fmt::Display> Range<T> {
+    fn check(self, path: &str, out: &mut Vec<Problem>) {
+        let Self { size, min, max } = self;
+        if let Some(min) = min.filter(|min| size < *min) {
+            error(out, path, format!("Minimum is {min}"));
+        }
+        if let Some(max) = max.filter(|max| size > *max) {
+            error(out, path, format!("Maximum is {max}"));
+        }
     }
-    if let Some(kind) = s.get("type").filter(|k| !expected(k, v)) {
-        error(out, path, format!("Expected {kind}"));
-        return;
+}
+
+impl Rule {
+    /// `document` has the definitions that this rule names without a file.
+    fn accepts(&'static self, document: &'static Self, value: &Value) -> bool {
+        let mut errors = Vec::new();
+        self.check(document, value, "", &mut errors);
+        errors.is_empty()
     }
-    if s.get("const").is_some_and(|c| c != v)
-        || s.get("enum")
-            .and_then(Value::as_array)
-            .is_some_and(|a| !a.contains(v))
-    {
-        error(out, path, "Value not in the accepted vocabulary");
+
+    #[expect(
+        clippy::expect_used,
+        reason = "each reference comes from the embedded schemas"
+    )]
+    fn check(
+        &'static self,
+        document: &'static Self,
+        value: &Value,
+        path: &str,
+        out: &mut Vec<Problem>,
+    ) {
+        if let Some(reference) = &self.reference {
+            let (document, rule) = reference.find(document).expect("Vis contract reference");
+            rule.check(document, value, path, out);
+        }
+        if let Some(kinds) = &self.kinds
+            && !kinds.list().iter().any(|kind| kind.holds(value))
+        {
+            error(
+                out,
+                path,
+                format!("Expected {}", vis_codec::wire::canonical_json_str(kinds)),
+            );
+            return;
+        }
+        let is_known = |words: &Vec<String>| words.iter().any(|word| value == word);
+        if self
+            .constant
+            .as_ref()
+            .is_some_and(|constant| constant != value)
+            || self.words.as_ref().is_some_and(|words| !is_known(words))
+        {
+            error(out, path, "Value not in the accepted vocabulary");
+        }
+        self.check_combinations(document, value, path, out);
+        match value {
+            Value::Object(fields) => self.check_fields(document, fields, path, out),
+            Value::Array(items) => self.check_items(document, items, path, out),
+            Value::String(text) => self.check_text(text, path, out),
+            Value::Number(number) => {
+                if let Some(size) = number.as_f64() {
+                    Range {
+                        size,
+                        min: self.minimum,
+                        max: self.maximum,
+                    }
+                    .check(path, out);
+                }
+            }
+            Value::Null | Value::Bool(_) => {}
+        }
     }
-    for (name, count) in [("anyOf", 1..=usize::MAX), ("oneOf", 1..=1)] {
-        if let Some(choices) = s.get(name).and_then(Value::as_array) {
-            let mut candidates = Vec::new();
+
+    fn check_combinations(
+        &'static self,
+        document: &'static Self,
+        value: &Value,
+        path: &str,
+        out: &mut Vec<Problem>,
+    ) {
+        let choices = [(&self.any_of, usize::MAX), (&self.one_of, 1)];
+        for (rules, most) in choices
+            .iter()
+            .filter_map(|(rules, most)| Some((rules.as_ref()?, most)))
+        {
             let mut passed = 0;
-            for choice in choices {
+            let mut best: Option<Vec<Problem>> = None;
+            for rule in rules {
                 let mut problems = Vec::new();
-                check(doc, choice, v, path, &mut problems);
+                rule.check(document, value, path, &mut problems);
                 if problems.is_empty() {
                     passed += 1;
-                }
-                candidates.push(problems);
-            }
-            if !count.contains(&passed) {
-                let best = candidates
-                    .into_iter()
-                    .filter(|x| !x.is_empty())
-                    .min_by_key(|x| {
-                        (
-                            x.len(),
-                            usize::MAX - x.iter().map(|p| p.path.len()).max().unwrap_or(0),
-                        )
-                    });
-                if passed == 0
-                    && let Some(best) = best
+                } else if best
+                    .as_ref()
+                    .is_none_or(|best| rank(&problems) < rank(best))
                 {
-                    out.extend(best);
-                } else {
-                    error(out, path, "Value must match one accepted form");
+                    best = Some(problems);
                 }
             }
-        }
-    }
-    if let Some(rules) = s.get("allOf").and_then(Value::as_array) {
-        for rule in rules {
-            check(doc, rule, v, path, out);
-        }
-    }
-    if s.get("not").is_some_and(|rule| matches(doc, rule, v)) {
-        error(out, path, "Value is not permitted");
-    }
-    if s.get("if").is_some_and(|rule| matches(doc, rule, v)) {
-        if let Some(rule) = s.get("then") {
-            check(doc, rule, v, path, out);
-        }
-    } else if let Some(rule) = s.get("else") {
-        check(doc, rule, v, path, out);
-    }
-    if let Some(map) = v.as_object() {
-        range(s, path, out, "Properties", map.len() as f64);
-        if let Some(required) = s.get("required").and_then(Value::as_array) {
-            for key in required.iter().filter_map(Value::as_str) {
-                if !map.contains_key(key) {
-                    error(out, &format!("{path}.{key}"), "Required field");
-                }
-            }
-        }
-        for (key, value) in map {
-            let field = format!("{path}.{key}");
-            if let Some(rule) = s.get("propertyNames") {
-                check(doc, rule, &Value::String(key.clone()), &field, out);
-            }
-            let mut known = false;
-            if let Some(rule) = s.get("properties").and_then(|p| p.get(key)) {
-                known = true;
-                check(doc, rule, value, &field, out);
-            }
-            if let Some(rules) = s.get("patternProperties").and_then(Value::as_object) {
-                for (re, rule) in rules {
-                    if super::patterns::matches(re, key) {
-                        known = true;
-                        check(doc, rule, value, &field, out);
-                    }
-                }
-            }
-            if !known {
-                let rule = s.get("additionalProperties");
-                if rule.and_then(Value::as_bool) == Some(false) {
-                    let nearest = s
-                        .get("properties")
-                        .and_then(Value::as_object)
-                        .into_iter()
-                        .flatten()
-                        .map(|(k, _)| (edit_distance(k, key), k))
-                        .min()
-                        .filter(|(dist, _)| *dist <= 3);
-                    error(
-                        out,
-                        &field,
-                        nearest.map_or_else(
-                            || "Unknown field".into(),
-                            |(_, k)| format!("Unknown field. Did you mean {k}?"),
-                        ),
-                    );
-                } else if let Some(rule) = rule.filter(|rule| rule.is_object()) {
-                    check(doc, rule, value, &field, out);
-                }
-            }
-        }
-    }
-    if let Some(items) = v.as_array() {
-        range(s, path, out, "Items", items.len() as f64);
-        for (i, item) in items.iter().enumerate() {
-            if let Some(rule) = s.get("items") {
-                check(doc, rule, item, &format!("{path}[{i}]"), out);
-            }
-            if s.get("uniqueItems").and_then(Value::as_bool) == Some(true)
-                && items.get(..i).is_some_and(|before| before.contains(item))
+            if passed == 0
+                && let Some(best) = best
             {
+                out.extend(best);
+            } else if passed == 0 || passed > *most {
+                error(out, path, "Value must match one accepted form");
+            }
+        }
+        for rule in &self.all_of {
+            rule.check(document, value, path, out);
+        }
+        let holds = |rule: &'static Self| rule.accepts(document, value);
+        if self.not.as_deref().is_some_and(holds) {
+            error(out, path, "Value is not permitted");
+        }
+        let next = if self.r#if.as_deref().is_some_and(holds) {
+            &self.then
+        } else {
+            &self.r#else
+        };
+        if let Some(rule) = next {
+            rule.check(document, value, path, out);
+        }
+    }
+
+    fn check_fields(
+        &'static self,
+        document: &'static Self,
+        fields: &Map<String, Value>,
+        path: &str,
+        out: &mut Vec<Problem>,
+    ) {
+        Range {
+            size: fields.len(),
+            min: self.min_properties,
+            max: self.max_properties,
+        }
+        .check(path, out);
+        for key in self
+            .required
+            .iter()
+            .filter(|key| !fields.contains_key(*key))
+        {
+            error(out, &format!("{path}.{key}"), "Required field");
+        }
+        for (key, value) in fields {
+            let field = format!("{path}.{key}");
+            if let Some(rule) = &self.property_names {
+                rule.check(document, &Value::String(key.clone()), &field, out);
+            }
+            let patterns = self.pattern_properties.iter();
+            let patterns = patterns.filter(|(re, _)| super::patterns::matches(re, key));
+            let mut known = false;
+            for rule in self
+                .properties
+                .get(key)
+                .into_iter()
+                .chain(patterns.map(|(_, r)| r))
+            {
+                known = true;
+                rule.check(document, value, &field, out);
+            }
+            match &self.additional_properties {
+                Some(Additional::Allowed(false)) if !known => {
+                    error(out, &field, self.unknown_field(key));
+                }
+                Some(Additional::Rule(rule)) if !known => rule.check(document, value, &field, out),
+                Some(Additional::Allowed(_) | Additional::Rule(_)) | None => {}
+            }
+        }
+    }
+
+    fn unknown_field(&self, key: &str) -> String {
+        let known = self.properties.keys();
+        let nearest = known.map(|known| (edit_distance(known, key), known)).min();
+        nearest.filter(|(distance, _)| *distance <= 3).map_or_else(
+            || "Unknown field".into(),
+            |(_, known)| format!("Unknown field. Did you mean {known}?"),
+        )
+    }
+
+    fn check_items(
+        &'static self,
+        document: &'static Self,
+        items: &[Value],
+        path: &str,
+        out: &mut Vec<Problem>,
+    ) {
+        Range {
+            size: items.len(),
+            min: self.min_items,
+            max: self.max_items,
+        }
+        .check(path, out);
+        for (i, item) in items.iter().enumerate() {
+            if let Some(rule) = &self.items {
+                rule.check(document, item, &format!("{path}[{i}]"), out);
+            }
+            if self.unique_items && items.iter().take(i).any(|before| before == item) {
                 error(out, path, "Items must be distinct");
                 break;
             }
         }
     }
-    if let Some(text) = v.as_str() {
-        range(s, path, out, "Length", text.chars().count() as f64);
-        if let Some(re) = s
-            .get("pattern")
-            .and_then(Value::as_str)
-            .filter(|re| !super::patterns::matches(re, text))
-        {
+
+    fn check_text(&self, text: &str, path: &str, out: &mut Vec<Problem>) {
+        Range {
+            size: text.chars().count(),
+            min: self.min_length,
+            max: self.max_length,
+        }
+        .check(path, out);
+        let pattern = self.pattern.as_deref();
+        if let Some(re) = pattern.filter(|re| !super::patterns::matches(re, text)) {
             error(out, path, format!("Expected pattern {re}"));
         }
     }
-    if let Some(n) = v.as_f64() {
-        range(s, path, out, "", n);
-    }
 }
 
-fn range(s: &Value, path: &str, out: &mut Vec<Problem>, suffix: &str, n: f64) {
-    let (a, b) = if suffix.is_empty() {
-        ("minimum".into(), "maximum".into())
-    } else {
-        (format!("min{suffix}"), format!("max{suffix}"))
-    };
-    if let Some(min) = s.get(&a).and_then(Value::as_f64).filter(|min| n < *min) {
-        error(out, path, format!("Minimum is {min}"));
-    }
-    if let Some(max) = s.get(&b).and_then(Value::as_f64).filter(|max| n > *max) {
-        error(out, path, format!("Maximum is {max}"));
-    }
+/// The fewest problems first, then the deepest place.
+fn rank(problems: &[Problem]) -> (usize, Reverse<usize>) {
+    let deepest = problems.iter().map(|problem| problem.path.len()).max();
+    (problems.len(), Reverse(deepest.unwrap_or(0)))
 }
 
 #[cfg(test)]
@@ -307,38 +501,44 @@ mod tests {
     /// reference or pattern. Every one in the embedded schemas must resolve.
     #[test]
     fn every_embedded_reference_and_pattern_resolves() {
-        fn walk(doc: &Value, value: &Value) {
-            match value {
-                Value::Object(fields) => {
-                    for (key, child) in fields {
-                        if key == "pattern"
-                            && let Some(re) = child.as_str()
-                        {
-                            super::super::patterns::matches(re, "");
-                        }
-                        if key == "patternProperties"
-                            && let Some(rules) = child.as_object()
-                        {
-                            for re in rules.keys() {
-                                super::super::patterns::matches(re, "");
-                            }
-                        }
-                        if key == "$ref"
-                            && let Some(reference) = child.as_str()
-                        {
-                            let (file, pointer) = reference.split_once('#').unwrap();
-                            let target = if file.is_empty() {
-                                doc
-                            } else {
-                                SCHEMAS.document(file).unwrap()
-                            };
-                            assert!(target.pointer(pointer).is_some(), "{reference}");
-                        }
-                        walk(doc, child);
-                    }
-                }
-                Value::Array(rows) => rows.iter().for_each(|row| walk(doc, row)),
-                _ => {}
+        fn walk(document: &'static Rule, rule: &'static Rule) {
+            if let Some(reference) = &rule.reference {
+                assert!(
+                    reference.find(document).is_some(),
+                    "{}",
+                    reference.definition
+                );
+            }
+            let patterns = rule.pattern.iter().chain(rule.pattern_properties.keys());
+            for re in patterns {
+                super::super::patterns::matches(re, "");
+            }
+            let additional = match &rule.additional_properties {
+                Some(Additional::Rule(rule)) => Some(rule),
+                Some(Additional::Allowed(_)) | None => None,
+            };
+            let one = [
+                &rule.not,
+                &rule.r#if,
+                &rule.then,
+                &rule.r#else,
+                &rule.property_names,
+                &rule.items,
+            ];
+            let some = [&rule.any_of, &rule.one_of].into_iter().flatten().flatten();
+            let named = [
+                &rule.definitions,
+                &rule.properties,
+                &rule.pattern_properties,
+            ];
+            let inner = one
+                .into_iter()
+                .flatten()
+                .chain(additional)
+                .map(|rule| &**rule);
+            let inner = inner.chain(some).chain(&rule.all_of);
+            for rule in inner.chain(named.into_iter().flat_map(BTreeMap::values)) {
+                walk(document, rule);
             }
         }
         let Schemas {
@@ -349,8 +549,8 @@ mod tests {
             runtime_package,
             ..
         } = &*SCHEMAS;
-        for doc in [config, gateway, toggle, runtime, runtime_package] {
-            walk(doc, doc);
+        for document in [config, gateway, toggle, runtime, runtime_package] {
+            walk(document, document);
         }
         assert!(!distribution_runtime().is_empty());
     }

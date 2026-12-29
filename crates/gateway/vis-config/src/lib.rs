@@ -11,6 +11,7 @@
     )
 )]
 
+pub mod document;
 mod files;
 mod notices;
 mod patterns;
