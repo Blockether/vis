@@ -7,6 +7,8 @@ import { APP_BUILD_COMMIT, APP_BUILD_NUMBER } from './build-info';
 import { APP_MIN_GATEWAY_PROTOCOL, APP_PROTOCOL, APP_VERSION } from './compat';
 import { createWebLog, type WebLogEntry } from './diagnostics-web';
 import { onAway, onWake, type WakeInfo } from './wake';
+import type { JsonObject } from './unchecked';
+import type { JsonValue } from './wire.generated';
 
 export type DiagnosticLevel = 'debug' | 'info' | 'warn' | 'error';
 
@@ -125,7 +127,7 @@ function safeValue(
   key = '',
   depth = 0,
   seen: WeakSet<object> = new WeakSet<object>(),
-): unknown {
+): JsonValue {
   if (SECRET_KEY.test(key)) return '[REDACTED]';
   if (value === null || value === undefined || typeof value === 'boolean') return value ?? null;
   if (typeof value === 'string') return redactText(value);
@@ -137,7 +139,7 @@ function safeValue(
     return {
       name: value.name,
       message: redactText(value.message),
-      stack: value.stack ? redactText(value.stack) : undefined,
+      ...(value.stack ? { stack: redactText(value.stack) } : {}),
     };
   }
   if (typeof value !== 'object') return String(value);
@@ -146,7 +148,7 @@ function safeValue(
   if (Array.isArray(value)) {
     return value.slice(0, 40).map((item) => safeValue(item, '', depth + 1, seen));
   }
-  const result: Record<string, unknown> = {};
+  const result: JsonObject = {};
   for (const [entryKey, entryValue] of Object.entries(value).slice(0, 60)) {
     result[entryKey] = safeValue(entryValue, entryKey, depth + 1, seen);
   }
@@ -444,14 +446,14 @@ export function watchComposerInputDiagnostics(
   };
 }
 
-function trackedRequestDetails(request: TrackedGatewayRequest): Record<string, unknown> {
+function trackedRequestDetails(request: TrackedGatewayRequest) {
   return {
     request_id: request.request_id,
     ...request.start,
   };
 }
 
-function inflightRequestDetails(now: number): Array<Record<string, unknown>> {
+function inflightRequestDetails(now: number) {
   return [...inflightGatewayRequests.values()].map((request) => ({
     ...trackedRequestDetails(request),
     age_ms: Math.max(0, now - request.started_at),
@@ -556,7 +558,7 @@ export async function flushDiagnostics(): Promise<void> {
   await writeQueue;
 }
 
-function exportManifest(): Record<string, unknown> {
+function exportManifest() {
   return {
     kind: 'vis-app-diagnostics',
     schema: SCHEMA,

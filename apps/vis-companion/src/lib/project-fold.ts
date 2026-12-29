@@ -1,5 +1,7 @@
 /** Persist project folds and each set's archive view in guarded localStorage. */
 
+import { flag, savedMap } from './unchecked';
+
 /** Where the folds live: one entry per project — or group inside one — a reader has ever folded. */
 const STORE_KEY = 'vis.projectFolds';
 
@@ -23,15 +25,7 @@ export function projectRevealKey(machine: string, root: string, set: 'spaces' | 
 
 function readFolds(): Record<string, boolean> {
   try {
-    const raw = globalThis.localStorage?.getItem(STORE_KEY);
-    if (!raw) return {};
-    const parsed: unknown = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
-    const folds: Record<string, boolean> = {};
-    for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
-      if (typeof value === 'boolean') folds[key] = value;
-    }
-    return folds;
+    return savedMap(globalThis.localStorage?.getItem(STORE_KEY), flag);
   } catch {
     return {};
   }

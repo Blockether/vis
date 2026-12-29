@@ -53,7 +53,7 @@ function numericSchema(pointer?: string): NumericSchema {
   let node: unknown = configSchema;
   for (const key of (pointer?.split('#')[1] ?? '').split('/').slice(1)) {
     if (!node || typeof node !== 'object') return {};
-    node = (node as Record<string, unknown>)[key.replace(/~1/g, '/').replace(/~0/g, '~')];
+    node = Reflect.get(node, key.replace(/~1/g, '/').replace(/~0/g, '~'));
   }
   return node && typeof node === 'object' && pointer ? (node as NumericSchema) : {};
 }

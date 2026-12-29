@@ -17,21 +17,14 @@
 // `snapshot-store.ts`). It is a cache — a browser that has none simply goes back
 // to `Checking…`.
 
+import { flag, savedMap } from './unchecked';
 import type { Device } from './wire.generated';
 
 const STORAGE_KEY = 'vis.notify-verdicts.v1';
 
 function readAll(): Record<string, boolean> {
   try {
-    const raw = globalThis.localStorage?.getItem(STORAGE_KEY);
-    if (!raw) return {};
-    const parsed: unknown = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object') return {};
-    const out: Record<string, boolean> = {};
-    for (const [url, value] of Object.entries(parsed as Record<string, unknown>)) {
-      if (typeof value === 'boolean') out[url] = value;
-    }
-    return out;
+    return savedMap(globalThis.localStorage?.getItem(STORAGE_KEY), flag);
   } catch {
     return {};
   }

@@ -18,6 +18,7 @@ import {
   upsertConnection,
 } from './storage';
 import type { GatewayConn } from './types';
+import type { WebLaunchGrant } from './wire.generated';
 
 /** A launch read from the address bar: the code and the gateway that minted it. */
 export interface WebLaunch {
@@ -25,15 +26,6 @@ export interface WebLaunch {
   gatewayId: string;
   /** The session route to open after the launch connects (`#/s/...`). */
   open?: string;
-}
-
-/** What the gateway gives for a redeemed code. */
-export interface WebLaunchGrant {
-  gatewayId: string;
-  token: string;
-  requireToken: boolean;
-  /** Machine name that the gateway reports. Absent without a name. */
-  machineName?: string;
 }
 
 /** A launch that cannot connect this browser. The message is for the reader. */
@@ -90,20 +82,13 @@ export async function redeemWebLaunch(
     throw new WebLaunchError(
       `The gateway refused to connect this browser (HTTP ${response.status}). Run \`vis-agent web\` again.`,
     );
-  const body = (await response.json().catch(() => null)) as Record<string, unknown> | null;
-  const gatewayId = typeof body?.gateway_id === 'string' ? body.gateway_id : '';
-  const token = typeof body?.token === 'string' ? body.token : '';
-  if (!gatewayId || gatewayId !== launch.gatewayId)
+  // Another program can answer at this address with any body.
+  const grant = (await response.json().catch(() => null)) as WebLaunchGrant | null;
+  if (grant?.gateway_id !== launch.gatewayId)
     throw new WebLaunchError(
       `The gateway at ${origin} is not the one that \`vis-agent web\` started. Nothing was saved.`,
     );
-  const machineName = typeof body?.machine_name === 'string' ? body.machine_name.trim() : '';
-  return {
-    gatewayId,
-    token,
-    requireToken: body?.require_token === true,
-    ...(machineName ? { machineName } : {}),
-  };
+  return grant;
 }
 
 /** How a grant changes the saved machines. */
@@ -123,8 +108,8 @@ export type WebLaunchPlan =
 /** The id, the token and the reported machine name. No name removes a saved one. */
 function credentials(grant: WebLaunchGrant): Partial<GatewayConn> {
   return {
-    id: grant.gatewayId,
-    name: grant.machineName,
+    id: grant.gateway_id,
+    name: grant.machine_name?.trim(),
     ...(grant.token ? { token: grant.token } : {}),
   };
 }
@@ -143,7 +128,7 @@ export function planWebLaunch(
   const patch = credentials(grant);
   const occupant = conns.find((conn) => normalizeAddress(conn.url) === address);
   if (occupant) {
-    if (occupant.id && occupant.id !== grant.gatewayId)
+    if (occupant.id && occupant.id !== grant.gateway_id)
       return {
         kind: 'replace',
         stale: occupant.url,
@@ -155,7 +140,7 @@ export function planWebLaunch(
       };
     return { kind: 'update', url: occupant.url, patch };
   }
-  const same = conns.find((conn) => conn.id === grant.gatewayId);
+  const same = conns.find((conn) => conn.id === grant.gateway_id);
   if (same) {
     // A hand-picked address stays; this browser's address becomes an alternate.
     if (same.pinned)

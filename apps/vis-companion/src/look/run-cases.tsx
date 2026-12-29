@@ -2,16 +2,15 @@ import { useEffect } from 'react';
 import runCases from './run-cases.json';
 import { AssistantMessage, StepTrace, UserMessage } from '../components/ChatContent';
 import { transcriptColumnClass } from '../components/transcript-column';
-import type { GatewayClient } from '../lib/gateway';
-import { storySteps, storyTrace } from '../dev/story-steps';
-import type { Step } from '../lib/wire.generated';
+import { stepsFrom, storySteps, storyTrace } from '../dev/story-steps';
 import { iterationAttachment } from '../test-wire';
+import { fakeClient } from './fake-client';
 
 const preview = 'data:text/html,' + encodeURIComponent('<p>Preview</p>');
-const client = {
+const client = fakeClient({
   retainAttachment: () => () => {},
   attachmentUrl: async () => preview,
-} as unknown as GatewayClient;
+});
 // Two steps share the first frame. One frame stands above a note, one above the answer.
 const previews = storySteps(['Here is the first draft.', '', 'Now the last one.'].map((note, index) => ({
   id: `preview-${index}`,
@@ -81,7 +80,7 @@ export function RunCasesScene({ state, ready }: { state: string; ready: () => vo
     );
   }
   const live = state === 'live';
-  const steps = state === 'failed' ? failures : (live ? runCases.live : runCases.settled) as unknown as Step[];
+  const steps = state === 'failed' ? failures : stepsFrom(live ? runCases.live : runCases.settled);
   return (
     <div className="transcript-column mx-auto max-w-3xl p-(--layout-lg)">
       <StepTrace whole live={live} steps={steps} />

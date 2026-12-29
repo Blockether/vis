@@ -1,17 +1,18 @@
 import {
-  applyActions, compareSortKeys, compileActions, compileExpr, ExprError, exprText, jsonObject, readPath, setStatePath, truthy,
+  applyActions, compareSortKeys, compileActions, compileExpr, ExprError, exprText, readPath, setStatePath, truthy,
   type Expr, type ExprEnv, type LocalAction, type StatePath,
 } from './live-expr';
 import {
   bindingAllowed, isLiveInputNode, liveLogicPath, nestedLiveNodes, type LiveNode,
 } from './live-view';
 import { isViewTone } from './view-detail';
-import type { ViewEachCopy } from './wire.generated';
+import { jsonObject } from './unchecked';
+import type { JsonValue, ViewEachCopy } from './wire.generated';
 
 type State = ExprEnv['state'];
-type IndexedItem = { item: unknown; index: number };
+type IndexedItem = { item: JsonValue; index: number };
 type Item = IndexedItem & { prefix: string; copy: ViewEachCopy };
-type Eval = ((env: ExprEnv, prefix: string) => unknown) & Pick<Expr, 'reads'>;
+type Eval = ((env: ExprEnv, prefix: string) => JsonValue) & Pick<Expr, 'reads'>;
 type Tabs = { selected?: string; choices: { id: string; label: string; hint?: string }[]; path?: StatePath };
 type Entry = {
   node: LiveNode; templateId: string; actions?: LocalAction[]; item?: Item; tabs?: Tabs;
@@ -46,7 +47,7 @@ function checked<T>(compile: () => T): T | undefined {
 }
 
 function memoExpr(expr: Expr): Eval {
-  type Held = { env: ExprEnv; result: unknown };
+  type Held = { env: ExprEnv; result: JsonValue };
   const copies = new Map<string, Held>();
   let shared: Held | undefined;
   return Object.assign((env: ExprEnv, prefix: string) => {
@@ -70,7 +71,7 @@ function memoExpr(expr: Expr): Eval {
 const expressions = new WeakMap<object, [Expr?, Expr?]>();
 const actions = new WeakMap<object, [LocalAction[]?, LocalAction[]?]>();
 
-function compileCached<T>(cache: WeakMap<object, [T?, T?]>, raw: unknown, hasItem: boolean, compile: (raw: unknown, hasItem: boolean) => T): T {
+function compileCached<T>(cache: WeakMap<object, [T?, T?]>, raw: JsonValue, hasItem: boolean, compile: (raw: JsonValue, hasItem: boolean) => T): T {
   if (!raw || typeof raw !== 'object') return compile(raw, hasItem);
   const slots = cache.get(raw) ?? [];
   cache.set(raw, slots);
@@ -85,8 +86,8 @@ function compileEachOrder(raw: unknown) {
     const path = liveLogicPath(field?.path);
     return path ? [[key, { path, kind: field?.kind === 'number' ? 'number' : 'string' }] as const] : [];
   }));
-  let held: { items: unknown[]; key: unknown; dir: unknown; ordered: IndexedItem[] } | undefined;
-  return (items: unknown[], state: State): IndexedItem[] => {
+  let held: { items: JsonValue[]; key?: JsonValue; dir?: JsonValue; ordered: IndexedItem[] } | undefined;
+  return (items: JsonValue[], state: State): IndexedItem[] => {
     const order = slot && jsonObject(readPath(state, slot));
     const key = order?.by;
     const dir = order?.dir;
@@ -103,7 +104,8 @@ function compileEachOrder(raw: unknown) {
 }
 
 function compileNode(node: LiveNode, hasItem: boolean) {
-  const memo = (raw: unknown) => checked(() => memoExpr(compileCached(expressions, raw, hasItem, compileExpr)));
+  const presses = node.type === 'button' ? node.on : undefined;
+  const memo = (raw: JsonValue) => checked(() => memoExpr(compileCached(expressions, raw, hasItem, compileExpr)));
   const bindings = Object.entries(node.bind ?? {}).flatMap(([key, raw]) => {
     if (!bindingAllowed(node.type, key) || (key === 'value' && node.type !== 'progress')) return [];
     const evalField = memo(raw);
@@ -112,8 +114,8 @@ function compileNode(node: LiveNode, hasItem: boolean) {
   return {
     when: node.when === undefined ? undefined : memo(node.when),
     bindings,
-    actions: node.type === 'button' && node.on !== undefined ? checked(() => compileCached(actions, node.on, hasItem, compileActions)) : undefined,
-    items: node.type === 'each' && !hasItem ? memo(node.items) : undefined,
+    actions: presses === undefined ? undefined : checked(() => compileCached(actions, presses, hasItem, compileActions)),
+    items: node.type === 'each' && node.items !== undefined && !hasItem ? memo(node.items) : undefined,
     key: node.type === 'each' ? liveLogicPath(node.key) : undefined,
     eachOrder: node.type === 'each' ? compileEachOrder(node.sort) : undefined,
     sortPath: node.type === 'each' ? liveLogicPath(jsonObject(node.sort)?.state) : undefined,

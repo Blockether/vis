@@ -8,7 +8,8 @@
 
 import { MCP_APP_PROTOCOL, MCP_APP_SERVER_METHODS } from './gateway-vocabulary.generated';
 import { VIEW_AGENT_NOTE_MAX } from './view';
-import type { McpAppEnvelope, McpAppRpcAnswer } from './wire.generated';
+import { jsonObject, keyed, record } from './unchecked';
+import type { JsonValue, McpAppEnvelope, McpAppRpcAnswer } from './wire.generated';
 
 export const MCP_APP_MEDIA = 'application/vnd.vis.mcp-app+json';
 export { MCP_APP_PROTOCOL };
@@ -18,25 +19,25 @@ export { MCP_APP_PROTOCOL };
 export const MCP_APP_DISPLAY_MODES = ['inline', 'fullscreen'] as const;
 export type McpAppDisplayMode = (typeof MCP_APP_DISPLAY_MODES)[number];
 
-const isObject = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
+const ENVELOPE_TEXTS = ['call_id', 'server', 'resource_uri', 'html', 'content_security_policy', 'allow'] as const;
+
+function isEnvelope(value: unknown): value is McpAppEnvelope {
+  const envelope = record<McpAppEnvelope>(value);
+  return envelope?.protocol_version === MCP_APP_PROTOCOL &&
+    ENVELOPE_TEXTS.every((key) => typeof envelope[key] === 'string') &&
+    typeof record<McpAppEnvelope['tool']>(envelope.tool)?.name === 'string' &&
+    [envelope.arguments, envelope.result, envelope.csp, envelope.permissions].every((part) => jsonObject(part) !== null) &&
+    typeof envelope.prefers_border === 'boolean';
+}
 
 /** The envelope in the text of an MCP App attachment, or null when the text is not one. */
 export function parseMcpAppEnvelope(text: string): McpAppEnvelope | null {
-  let value: unknown;
   try {
-    value = JSON.parse(text);
+    const value: unknown = JSON.parse(text);
+    return isEnvelope(value) ? value : null;
   } catch {
     return null;
   }
-  if (!isObject(value)) return null;
-  const strings = ['call_id', 'server', 'resource_uri', 'html', 'content_security_policy', 'allow'];
-  if (value.protocol_version !== MCP_APP_PROTOCOL) return null;
-  if (!strings.every((key) => typeof value[key] === 'string')) return null;
-  if (!isObject(value.tool) || typeof value.tool.name !== 'string') return null;
-  if (!isObject(value.arguments) || !isObject(value.result) || !isObject(value.csp)) return null;
-  if (!isObject(value.permissions) || typeof value.prefers_border !== 'boolean') return null;
-  return value as unknown as McpAppEnvelope;
 }
 
 const escapeAttribute = (text: string): string =>
@@ -104,7 +105,7 @@ export const MCP_APP_PROXY_HTML = `<!doctype html><html><head><meta charset="utf
 /** What the bridge needs from the app around the view. */
 export interface McpAppHost {
   /** One MCP request to the server of the view, through the gateway. */
-  rpc(method: string, params: unknown): Promise<McpAppRpcAnswer>;
+  rpc(method: string, params: JsonValue): Promise<McpAppRpcAnswer>;
   /** Open an http(s) URL outside the app. */
   openLink(url: string): void;
   /** Ask the person, then send a user message to the session. False: the person refused. */
@@ -127,7 +128,10 @@ export interface McpAppContext {
   containerDimensions?: Record<string, number>;
 }
 
-type Message = { jsonrpc?: string; id?: string | number; method?: string; params?: unknown; result?: unknown; error?: unknown };
+type MessageId = string | number;
+type Message = { jsonrpc?: string; id?: MessageId; method?: string; params?: object; result?: unknown; error?: unknown };
+
+const isMessageId = (id: unknown): id is MessageId => typeof id === 'string' || typeof id === 'number';
 
 const METHOD_NOT_FOUND = -32601;
 const INVALID_PARAMS = -32602;
@@ -140,10 +144,8 @@ const TEARDOWN_WAIT_MS = 1500;
 /** The text blocks of MCP content, joined. */
 function contentText(content: unknown): string {
   const blocks = Array.isArray(content) ? content : content === undefined ? [] : [content];
-  return blocks
-    .filter((block): block is { type: string; text: string } => isObject(block) && block.type === 'text' && typeof block.text === 'string')
-    .map((block) => block.text)
-    .join('\n');
+  return keyed<{ type: string; text: string }, string>(blocks, ({ type, text }) =>
+    type === 'text' && typeof text === 'string' ? text : null).join('\n');
 }
 
 /**
@@ -158,7 +160,7 @@ export class McpAppBridge {
   private closed = false;
   private viewModes: string[] = [];
   private nextId = 1;
-  private readonly waiting = new Map<string | number, (message: Message) => void>();
+  private readonly waiting = new Map<MessageId, () => void>();
   private context: McpAppContext;
   private readonly envelope: McpAppEnvelope;
   private readonly host: McpAppHost;
@@ -191,17 +193,17 @@ export class McpAppBridge {
 
   /** Handle one message from the proxy frame. */
   async handle(data: unknown): Promise<void> {
-    if (this.closed || !isObject(data)) return;
-    const message = data as Message;
-    if (message.method === undefined) {
-      if (message.id !== undefined) this.waiting.get(message.id)?.(message);
+    const message = record<Message>(data);
+    if (this.closed || !message) return;
+    const { id, method, params } = message;
+    if (method === undefined) {
+      if (isMessageId(id)) this.waiting.get(id)?.();
       return;
     }
-    if (typeof message.method !== 'string') return;
-    const isRequest = message.id !== undefined && message.id !== null;
-    const answer = await this.dispatch(message.method, message.params, isRequest);
-    if (!isRequest || answer === undefined || this.closed) return;
-    this.post({ jsonrpc: '2.0', id: message.id, ...answer });
+    if (typeof method !== 'string') return;
+    const answer = await this.dispatch(method, params, isMessageId(id));
+    if (!isMessageId(id) || answer === undefined || this.closed) return;
+    this.post({ jsonrpc: '2.0', id, ...answer });
   }
 
   /** Give the view a changed part of the host context. */
@@ -221,7 +223,7 @@ export class McpAppBridge {
     if (this.initialized) {
       const id = `host-${this.nextId++}`;
       const answered = new Promise<void>((resolve) => {
-        this.waiting.set(id, () => resolve());
+        this.waiting.set(id, resolve);
         setTimeout(resolve, TEARDOWN_WAIT_MS);
       });
       this.post({ jsonrpc: '2.0', id, method: 'ui/resource-teardown', params: { reason } });
@@ -231,7 +233,7 @@ export class McpAppBridge {
     this.closed = true;
   }
 
-  private hostContext(): Record<string, unknown> {
+  private hostContext() {
     return {
       toolInfo: { id: this.envelope.call_id, tool: this.envelope.tool },
       availableDisplayModes: [...MCP_APP_DISPLAY_MODES],
@@ -242,10 +244,10 @@ export class McpAppBridge {
 
   private async dispatch(
     method: string,
-    params: unknown,
+    params: JsonValue | undefined,
     isRequest: boolean,
   ): Promise<{ result: unknown } | { error: { code: number; message: string } } | undefined> {
-    const given = isObject(params) ? params : {};
+    const given = jsonObject(params) ?? {};
     switch (method) {
       case 'ui/notifications/sandbox-proxy-ready':
         this.post({
@@ -261,7 +263,7 @@ export class McpAppBridge {
         });
         return undefined;
       case 'ui/initialize': {
-        const capabilities = isObject(given.appCapabilities) ? given.appCapabilities : {};
+        const capabilities = jsonObject(given.appCapabilities) ?? {};
         this.viewModes = Array.isArray(capabilities.availableDisplayModes)
           ? capabilities.availableDisplayModes.filter((mode): mode is string => typeof mode === 'string')
           : [];
@@ -323,11 +325,10 @@ export class McpAppBridge {
         return sent ? { result: {} } : { error: { code: DENIED, message: 'Message sending denied' } };
       }
       case 'ui/request-display-mode': {
-        const mode = given.mode;
-        const known = (MCP_APP_DISPLAY_MODES as readonly string[]).includes(String(mode));
-        if (known && this.viewModes.includes(String(mode)) && mode !== this.context.displayMode) {
-          this.context = { ...this.context, displayMode: mode as McpAppDisplayMode };
-          this.host.setDisplayMode(mode as McpAppDisplayMode);
+        const mode = MCP_APP_DISPLAY_MODES.find((known) => known === given.mode);
+        if (mode && this.viewModes.includes(mode) && mode !== this.context.displayMode) {
+          this.context = { ...this.context, displayMode: mode };
+          this.host.setDisplayMode(mode);
         }
         return { result: { mode: this.context.displayMode } };
       }

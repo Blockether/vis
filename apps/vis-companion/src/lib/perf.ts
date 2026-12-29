@@ -20,6 +20,22 @@
 const STORAGE_KEY = 'vis.perf';
 
 /** The `perf` build (`npm run perf`), which always has instrumentation on. */
+declare global {
+  interface Window {
+    /** The report of the probes, for a script that drives the page. */
+    __visPerf?: { report: typeof perfReport };
+  }
+}
+
+/** The timers of a page. The types of Node give the same names another id. */
+type Timers = Pick<WindowOrWorkerGlobalScope, 'setInterval' | 'clearInterval' | 'setTimeout' | 'clearTimeout'>;
+
+interface ObserverMethods {
+  observe(target: Node, options?: object): void;
+  unobserve?(target: Node): void;
+  disconnect(): void;
+}
+
 export const PERF_BUILD = import.meta.env.MODE === 'perf';
 
 /**
@@ -393,12 +409,7 @@ export function installPerfProbes(
 
   // Timers. Browsers share one id space between timeouts and intervals, and either
   // clear function cancels either kind.
-  const timers = scope as unknown as {
-    setInterval: (handler: TimerHandler, timeout?: number, ...rest: unknown[]) => number;
-    clearInterval: (id?: number) => void;
-    setTimeout: (handler: TimerHandler, timeout?: number, ...rest: unknown[]) => number;
-    clearTimeout: (id?: number) => void;
-  };
+  const timers: Timers = scope;
   const nativeSetInterval = timers.setInterval;
   const nativeClearInterval = timers.clearInterval;
   const nativeSetTimeout = timers.setTimeout;
@@ -445,21 +456,15 @@ export function installPerfProbes(
 
   // Observers hold every element they observe until it is unobserved.
   for (const kind of ['ResizeObserver', 'IntersectionObserver', 'MutationObserver'] as const) {
-    const ctor = (scope as unknown as Record<string, { prototype: Record<string, unknown> } | undefined>)[
-      kind
-    ];
+    const ctor: { prototype: ObserverMethods } | undefined = scope[kind];
     if (!ctor?.prototype) continue;
-    const observerProto = ctor.prototype as {
-      observe: (target: Node, options?: unknown) => void;
-      unobserve?: (target: Node) => void;
-      disconnect: () => void;
-    };
+    const observerProto = ctor.prototype;
     const nativeObserve = observerProto.observe;
     const nativeUnobserve = observerProto.unobserve;
     const nativeDisconnect = observerProto.disconnect;
     const live = new Set<WeakRef<object>>();
     state.observers.set(kind, live);
-    observerProto.observe = function visPerfObserve(this: object, target: Node, options?: unknown) {
+    observerProto.observe = function visPerfObserve(this: object, target: Node, options?: object) {
       let targets = state.observed.get(this);
       if (!targets) {
         targets = new Set();
@@ -508,9 +513,8 @@ export function installPerfProbes(
   }
 
   if (typeof window !== 'undefined') {
-    const hook = window as unknown as { __visPerf?: unknown };
-    hook.__visPerf = { report: perfReport };
-    undo.push(() => delete hook.__visPerf);
+    window.__visPerf = { report: perfReport };
+    undo.push(() => delete window.__visPerf);
   }
 
   return () => {
@@ -601,9 +605,9 @@ export function approxBytes(value: unknown): number {
     } else if (next instanceof Promise || typeof (next as { then?: unknown }).then === 'function') {
       bytes += 32;
     } else {
-      const keys = Object.keys(next);
-      bytes += 24 + keys.length * 8;
-      for (const key of keys) stack.push((next as Record<string, unknown>)[key]);
+      const fields: unknown[] = Object.values(next);
+      bytes += 24 + fields.length * 8;
+      for (const field of fields) stack.push(field);
     }
   }
   measured.set(value, { bytes, size: hint });

@@ -11,18 +11,17 @@ import {
 } from './gateway-vocabulary.generated.ts';
 import viewSchema from '../../../../contract/schema/view.json' with { type: 'json' };
 import { BRAND_THEMES } from './themes.generated.ts';
+import { jsonObject, record } from './unchecked.ts';
 import type { WebBrand } from './wire.generated.ts';
 
 const ICONS: readonly string[] = viewSchema.$defs.app_icon.enum;
+
+type BrandLink = NonNullable<WebBrand['links']>[number];
 
 interface TextRule {
   minLength?: number;
   maxLength?: number;
   pattern?: string;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function textFault(name: string, value: unknown, rule: TextRule): string | null {
@@ -39,7 +38,7 @@ function textFault(name: string, value: unknown, rule: TextRule): string | null 
   return null;
 }
 
-function keyFault(name: string, value: Record<string, unknown>, known: object): string | null {
+function keyFault(name: string, value: object, known: object): string | null {
   const extra = Object.keys(value).find((key) => !(key in known));
   return extra === undefined ? null : `${name} has the unknown key ${extra}`;
 }
@@ -47,9 +46,10 @@ function keyFault(name: string, value: Record<string, unknown>, known: object): 
 function linksFault(links: unknown): string | null {
   if (!Array.isArray(links)) return 'links must be a list';
   if (links.length > BRAND.links.maxItems) return `links has more than ${BRAND.links.maxItems} items`;
-  for (const [index, link] of links.entries()) {
+  for (const [index, item] of links.entries()) {
     const at = `links[${index}]`;
-    if (!isRecord(link)) return `${at} must be an object`;
+    const link = record<BrandLink>(item);
+    if (!link) return `${at} must be an object`;
     const fault =
       keyFault(at, link, LINK) ??
       (ICONS.includes(link.icon as string) ? null : `${at}.icon is not an app icon`) ??
@@ -60,16 +60,18 @@ function linksFault(links: unknown): string | null {
   return null;
 }
 
-function themeFault(theme: unknown): string | null {
-  if (!isRecord(theme)) return 'theme must be an object';
-  const { label, base, colors } = theme;
+function themeFault(value: unknown): string | null {
+  const theme = record<NonNullable<WebBrand['theme']>>(value);
+  if (!theme) return 'theme must be an object';
+  const { label, base } = theme;
   const fault =
     keyFault('theme', theme, THEME) ??
     textFault('theme.base', base, THEME.base) ??
     (BRAND_THEMES.some((choice) => choice.id === base) ? null : `theme.base is not a shipped theme: ${String(base)}`) ??
     (label === undefined ? null : textFault('theme.label', label, THEME.label));
-  if (fault || colors === undefined) return fault;
-  if (!isRecord(colors)) return 'theme.colors must be an object';
+  if (fault || theme.colors === undefined) return fault;
+  const colors = jsonObject(theme.colors);
+  if (!colors) return 'theme.colors must be an object';
   if (Object.keys(colors).length > THEME.colors.maxProperties) {
     return `theme.colors has more than ${THEME.colors.maxProperties} keys`;
   }
@@ -84,10 +86,11 @@ function themeFault(theme: unknown): string | null {
 
 /** Why `value` is not a brand, or null when it is one. */
 export function brandFault(value: unknown): string | null {
-  if (!isRecord(value)) return 'the brand must be an object';
-  const { name, logo, href, links, theme } = value;
+  const brand = record<WebBrand>(value);
+  if (!brand) return 'the brand must be an object';
+  const { name, logo, href, links, theme } = brand;
   return (
-    keyFault('the brand', value, BRAND) ??
+    keyFault('the brand', brand, BRAND) ??
     (name === undefined ? null : textFault('name', name, BRAND.name)) ??
     (logo === undefined ? null : textFault('logo', logo, BRAND.logo)) ??
     (href === undefined ? null : textFault('href', href, HREF)) ??

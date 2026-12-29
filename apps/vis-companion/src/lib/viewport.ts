@@ -376,12 +376,12 @@ type AnchorRect = { top: number; bottom: number };
 type AnchorElement = {
   isConnected: boolean;
   getBoundingClientRect(): AnchorRect;
-  children: ArrayLike<Element>;
+  children: ArrayLike<AnchorElement>;
   // `data-anchor="skip"` marks chrome that sits above the content it mutates —
   // the "load earlier" row — whose position says nothing about the reader.
   dataset?: { anchor?: string };
   classList?: DOMTokenList;
-  nextElementSibling?: Element | null;
+  nextElementSibling?: AnchorElement | null;
   querySelectorAll?(selectors: string): ArrayLike<Element>;
 };
 type AnchorScroller = {
@@ -497,12 +497,12 @@ function crossingChild(host: AnchorElement, target: number): AnchorElement | nul
   let hi = children.length - 1;
   while (lo <= hi) {
     const mid = (lo + hi) >> 1;
-    const child = children[mid] as unknown as AnchorElement;
+    const child = children[mid];
     if (child.getBoundingClientRect().bottom > target) hi = mid - 1;
     else lo = mid + 1;
   }
   for (let index = lo; index < children.length; index += 1) {
-    const child = children[index] as unknown as AnchorElement;
+    const child = children[index];
     // Reading at the very top means the top-most child IS the "load earlier"
     // row, which is pinned above the history it loads: it measures zero drift
     // while 40 000 px lands underneath it. Take the first real turn instead.
@@ -522,15 +522,15 @@ function crossingChild(host: AnchorElement, target: number): AnchorElement | nul
  */
 function isInFlow(node: AnchorElement): boolean {
   if (typeof getComputedStyle !== 'function') return true;
-  const position = getComputedStyle(node as unknown as Element).position;
+  const position = getComputedStyle(node as Element).position;
   return position !== 'absolute' && position !== 'fixed' && position !== 'sticky';
 }
 
 /** The next sibling in the normal flow, or null. */
 function nextInFlow(node: AnchorElement): AnchorElement | null {
-  let next = node.nextElementSibling as unknown as AnchorElement | null | undefined;
+  let next = node.nextElementSibling;
   while (next && !isInFlow(next)) {
-    next = next.nextElementSibling as unknown as AnchorElement | null | undefined;
+    next = next.nextElementSibling;
   }
   return next ?? null;
 }

@@ -20,6 +20,9 @@ export function storyStep(spec: StoryStep = {}, at = 0): Step {
   };
 }
 
+/** Steps that a JSON file holds, as a gateway wrote them. */
+export const stepsFrom = (json: object[]): Step[] => json as Step[];
+
 export const storySteps = (specs: readonly StoryStep[]): Step[] => specs.map(storyStep);
 
 export const stepRevisions = (steps: readonly Step[]): StepRevision[] =>

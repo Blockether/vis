@@ -1,11 +1,11 @@
-import type { GatewayClient } from '../lib/gateway';
 import { SessionEventsContext } from '../lib/session-events';
-import type { SessionSubscriptionHub } from '../lib/subscriptions';
 import { useEffect } from 'react';
 import { AssistantMessage } from '../components/ChatContent';
 import { OpenSessionContext } from '../lib/open-session';
 import { storyTrace } from '../dev/story-steps';
 import type { HeldTurn } from '../lib/types';
+import { sessionRow } from '../test-wire';
+import { fakeClient, fakeHub } from './fake-client';
 const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 
 const MESSAGE = [
@@ -41,11 +41,11 @@ const turn: HeldTurn = {
   content: [{ id: 'answer', type: 'prose', markdown: ANSWER }],
 };
 
-const hub = { subscribeFleet: () => () => {} } as unknown as SessionSubscriptionHub;
+const hub = fakeHub({ subscribeFleet: () => () => {} });
 
 /** The reply opens the message; the sender links to its session. */
 export function CouncilReplyScene({ state, ready }: { state: string; ready: () => void }) {
-  const client = { session: async () => ({ live: state === 'running', was_failed: state === 'failed' }) } as unknown as GatewayClient;
+  const client = fakeClient({ session: async () => sessionRow({ live: state === 'running', was_failed: state === 'failed' }) });
   useEffect(() => {
     void (async () => {
       await frame();

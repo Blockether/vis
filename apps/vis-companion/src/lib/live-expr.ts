@@ -1,9 +1,10 @@
-import type { ViewSortDirection } from './wire.generated';
+import { jsonObject, type JsonObject } from './unchecked';
+import type { JsonValue, ViewSortDirection } from './wire.generated';
 
-type State = Record<string, unknown>;
+type State = JsonObject;
 export type StatePath = readonly string[];
-export type ExprEnv = { state: State; item?: unknown; index?: number };
-type Eval = (env: ExprEnv) => unknown;
+export type ExprEnv = { state: State; item?: JsonValue; index?: number };
+type Eval = (env: ExprEnv) => JsonValue;
 export type Expr = { eval: Eval; reads: readonly StatePath[]; usesItem: boolean };
 export type LocalAction = { path: StatePath; value?: Expr; sortKey?: string };
 export type SortSlot = { by: string; dir: ViewSortDirection };
@@ -24,11 +25,7 @@ export class ExprError extends Error {
   }
 }
 
-export function jsonObject(value: unknown): State | undefined {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as State : undefined;
-}
-
-function oneEntry(value: unknown, at: string): [string, unknown] {
+function oneEntry(value: unknown, at: string): [string, JsonValue] {
   const entries = Object.entries(jsonObject(value) ?? {});
   if (entries.length !== 1) throw new ExprError('expr_shape', at);
   return entries[0];
@@ -44,20 +41,20 @@ export function parsePath(value: unknown, at = ''): StatePath {
   return segments.map((segment) => segment.replace(/~1/g, '/').replace(/~0/g, '~'));
 }
 
-export function readPath(root: unknown, path: StatePath): unknown {
-  let value = root;
+export function readPath(root: JsonValue | undefined, path: StatePath): JsonValue {
+  let value = root ?? null;
   for (const key of path) {
     if (Array.isArray(value)) {
-      value = /^\+?[0-9]+$/.test(key) ? value[Number(key)] : null;
+      value = (/^\+?[0-9]+$/.test(key) ? value[Number(key)] : null) ?? null;
     } else {
       const object = jsonObject(value);
       value = object && Object.hasOwn(object, key) ? object[key] : null;
     }
   }
-  return value ?? null;
+  return value;
 }
 
-function writePath(state: State, path: StatePath, value: unknown): State | undefined {
+function writePath(state: State, path: StatePath, value: JsonValue): State | undefined {
   const write = (object: State, index: number): State | undefined => {
     const key = path[index];
     const hasKey = Object.hasOwn(object, key);
@@ -65,9 +62,9 @@ function writePath(state: State, path: StatePath, value: unknown): State | undef
     let after = value;
     if (index + 1 < path.length) {
       const child = hasKey ? jsonObject(before) : {};
-      if (!child) return undefined;
-      after = write(child, index + 1);
-      if (after === undefined) return undefined;
+      const written = child && write(child, index + 1);
+      if (!written) return undefined;
+      after = written;
     }
     return hasKey && before === after ? object : { ...object, [key]: after };
   };
@@ -86,7 +83,7 @@ function boundedState(before: State, after: State): State {
     ? after : before;
 }
 
-export function setStatePath(state: State, path: StatePath, value: unknown): State {
+export function setStatePath(state: State, path: StatePath, value: JsonValue): State {
   return boundedState(state, writePath(state, path, value) ?? state);
 }
 
@@ -145,11 +142,11 @@ function count(value: unknown): number {
   return Object.keys(jsonObject(value) ?? {}).length;
 }
 
-export function compileExpr(value: unknown, hasItem = false, at = ''): Expr {
+export function compileExpr(value: JsonValue, hasItem = false, at = ''): Expr {
   const reads: StatePath[] = [];
   let usesItem = false;
   let ops = 0;
-  const build = (raw: unknown, path: string, depth: number): Eval => {
+  const build = (raw: JsonValue, path: string, depth: number): Eval => {
     if (Array.isArray(raw)) throw new ExprError('expr_shape', path);
     if (!jsonObject(raw)) return () => raw;
     if (depth >= 16) throw new ExprError('expr_depth', path);
@@ -222,7 +219,7 @@ export function compileActions(value: unknown, hasItem = false, at = ''): LocalA
   return value.map((raw, index) => {
     const here = `${at}/${index}`;
     const [op, arg] = oneEntry(raw, here);
-    const target = (rawPath: unknown) => {
+    const target = (rawPath: JsonValue) => {
       const path = parsePath(rawPath, here);
       if (!path.length) throw new ExprError('expr_path', here);
       return path;
@@ -231,7 +228,7 @@ export function compileActions(value: unknown, hasItem = false, at = ''): LocalA
     if (op !== '$set' && op !== '$sort') throw new ExprError('expr_op', here);
     if (!Array.isArray(arg) || arg.length !== 2) throw new ExprError('expr_shape', here);
     if (op === '$sort') {
-      const key: unknown = arg[1];
+      const key = arg[1];
       if (typeof key !== 'string' || !key || [...key].length > 40) throw new ExprError('expr_shape', here);
       return { path: target(arg[0]), sortKey: key };
     }

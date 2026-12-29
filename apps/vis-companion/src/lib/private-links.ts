@@ -38,7 +38,7 @@ type ProxyBrowserPlugin = {
 };
 
 /** The command channel of the desktop window (`desktopInvoke` in `desktop.ts`). */
-export type HostInvoke = (command: string, payload?: Record<string, unknown>) => Promise<unknown>;
+export type HostInvoke = (command: string, payload?: object) => Promise<unknown>;
 
 const DEFAULT_PORTS: Record<string, number> = { 'http:': 80, 'https:': 443 };
 

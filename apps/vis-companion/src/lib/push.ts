@@ -17,11 +17,15 @@ import { PushNotifications } from '@capacitor/push-notifications';
 import type { PushNotificationSchema } from '@capacitor/push-notifications';
 import { APP_NAME, APP_VERSION } from './compat';
 import type { DeviceRegistration } from './wire.generated';
+import { record } from './unchecked';
 
 /** OS permission for alerts, plus the platform verdict browsers get. */
 export type PushPermission = 'granted' | 'denied' | 'prompt' | 'unsupported';
 
 /** What a tapped notification tells the app to open. */
+/** What the gateway puts into the data of an alert. */
+type PushData = Record<'session_id' | 'gateway_id' | 'turn_id' | 'status' | 'type', string>;
+
 export interface PushTap {
   sessionId?: string;
   /**
@@ -207,7 +211,7 @@ export function onPushTap(handler: (tap: PushTap) => void): () => void {
   let handle: { remove: () => Promise<void> } | null = null;
   let cancelled = false;
   void PushNotifications.addListener('pushNotificationActionPerformed', (action) => {
-    const data = (action?.notification?.data ?? {}) as Record<string, unknown>;
+    const data = record<PushData>(action?.notification?.data) ?? {};
     handler({
       sessionId: str(data.session_id),
       gatewayId: str(data.gateway_id),

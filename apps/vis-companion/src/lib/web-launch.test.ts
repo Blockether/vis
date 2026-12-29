@@ -192,7 +192,7 @@ describe('connecting a launched browser', () => {
     const stale: GatewayConn = { url: LOCAL, id: OTHER, token: 'theirs' };
     const elsewhere: GatewayConn = { url: 'http://10.0.0.5:7890', id: GATEWAY, token: 'old' };
     expect(
-      planWebLaunch([stale, elsewhere], LOCAL, { gatewayId: GATEWAY, token: 'tok', requireToken: true }),
+      planWebLaunch([stale, elsewhere], LOCAL, { gateway_id: GATEWAY, token: 'tok', require_token: true }),
     ).toEqual({
       kind: 'replace',
       stale: LOCAL,
@@ -208,7 +208,7 @@ describe('connecting a launched browser', () => {
   it('respects a hand-picked address of the same gateway', () => {
     const pinned: GatewayConn = { url: 'https://gateway.example.com', id: GATEWAY, pinned: true };
     expect(
-      planWebLaunch([pinned], LOCAL, { gatewayId: GATEWAY, token: 'tok', requireToken: true }),
+      planWebLaunch([pinned], LOCAL, { gateway_id: GATEWAY, token: 'tok', require_token: true }),
     ).toEqual({
       kind: 'update',
       url: 'https://gateway.example.com',
@@ -219,7 +219,7 @@ describe('connecting a launched browser', () => {
   it('takes this address away from a machine that only listed it as an alternate', () => {
     const lan: GatewayConn = { url: 'http://10.0.0.5:7890', id: OTHER, alts: [LOCAL, 'http://10.0.0.6:7890'] };
     expect(
-      planWebLaunch([lan], LOCAL, { gatewayId: GATEWAY, token: 'tok', requireToken: false }),
+      planWebLaunch([lan], LOCAL, { gateway_id: GATEWAY, token: 'tok', require_token: false }),
     ).toEqual({
       kind: 'add',
       conn: { url: LOCAL, label: 'localhost:7890', id: GATEWAY, token: 'tok' },

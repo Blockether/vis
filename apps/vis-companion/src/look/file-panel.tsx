@@ -2,9 +2,9 @@ import { useEffect } from "react";
 import { FilePanel } from "../components/FilePanel";
 import { FilePreview } from "../components/FilePreview";
 import { Markdown } from "../components/Markdown";
-import type { GatewayClient } from "../lib/gateway";
 import type { FileComment } from "../lib/file-comments";
 import { OpenPathContext } from "../lib/open-path";
+import { fakeClient } from "./fake-client";
 
 const frame = () => new Promise<void>((resolve) => setTimeout(resolve, 50));
 
@@ -55,7 +55,7 @@ const COMMENTS: FileComment[] = [
 ];
 
 /** A fake gateway that reads every path as the same Rust file. */
-const client = {
+const client = fakeClient({
   readPath: (_sid: string, path: string, line?: number) =>
     Promise.resolve({
       kind: "text",
@@ -74,7 +74,7 @@ const client = {
       { id: "zed", label: "Zed" },
       { id: "terminal", label: "Terminal" },
     ]),
-} as unknown as GatewayClient;
+});
 
 /** The side panel of open files, the file sheet, and links in an answer. States: code, preview, links. */
 export function FilePanelScene({

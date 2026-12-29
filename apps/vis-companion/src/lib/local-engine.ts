@@ -104,7 +104,7 @@ export function useLocalEngine(): LocalEngineState {
 
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-async function host<T>(command: string, payload?: Record<string, unknown>): Promise<T> {
+async function host<T>(command: string, payload?: object): Promise<T> {
   const invoke = desktopInvoke();
   if (!invoke) throw new Error('This is not the desktop app.');
   return (await invoke(command, payload)) as T;

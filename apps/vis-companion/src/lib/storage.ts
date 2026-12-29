@@ -10,6 +10,7 @@ import { bridged } from './bridge';
 import { forgetNotifyVerdict } from './notify-verdict';
 import { AUTO_THEME_PREF } from './themes.generated';
 import type { GatewayConn, SpeechPrefs, ThemePref } from './types';
+import { flag, record, savedMap } from './unchecked';
 
 const CONNS_KEY = 'vis.connections';
 const PRIMARY_KEY = 'vis.primaryConnection';
@@ -384,19 +385,7 @@ const NOTIFY_KEY = 'vis.gatewayNotifications';
 type NotifyStore = Record<string, boolean>;
 
 async function loadNotifyStore(): Promise<NotifyStore> {
-  const raw = await getRaw(NOTIFY_KEY);
-  if (!raw) return {};
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
-    const store: NotifyStore = {};
-    for (const [url, on] of Object.entries(parsed as Record<string, unknown>)) {
-      if (typeof on === 'boolean') store[url] = on;
-    }
-    return store;
-  } catch {
-    return {};
-  }
+  return savedMap(await getRaw(NOTIFY_KEY), flag);
 }
 
 async function saveNotifyStore(store: NotifyStore): Promise<void> {
@@ -549,9 +538,8 @@ export interface RelayGrant {
 type GrantStore = Record<string, RelayGrant>;
 
 function asGrant(value: unknown): RelayGrant | null {
-  if (!value || typeof value !== 'object') return null;
-  const row = value as Record<string, unknown>;
-  if (typeof row.grant !== 'string' || !row.grant) return null;
+  const row = record<RelayGrant>(value);
+  if (typeof row?.grant !== 'string' || !row.grant) return null;
   if (typeof row.token !== 'string') return null;
   return {
     token: row.token,
@@ -561,20 +549,7 @@ function asGrant(value: unknown): RelayGrant | null {
 }
 
 async function loadGrantStore(): Promise<GrantStore> {
-  const raw = await getRaw(GRANT_KEY);
-  if (!raw) return {};
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
-    const store: GrantStore = {};
-    for (const [url, value] of Object.entries(parsed as Record<string, unknown>)) {
-      const grant = asGrant(value);
-      if (grant) store[url] = grant;
-    }
-    return store;
-  } catch {
-    return {};
-  }
+  return savedMap(await getRaw(GRANT_KEY), asGrant);
 }
 
 /** The grant this device already holds for one relay, if any. */

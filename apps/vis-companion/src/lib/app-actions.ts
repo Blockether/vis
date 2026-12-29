@@ -6,7 +6,7 @@
  */
 
 import { GatewayError } from './gateway';
-import { submissionFromWire } from './live-view';
+import { record } from './unchecked';
 import { randomUuid } from './uuid';
 import type { ViewOutcome, ViewSubmission } from './wire.generated';
 
@@ -61,16 +61,10 @@ export function isRetryable(status: AppActionStatus): boolean {
   return status === 'offline' || status === 'failed';
 }
 
-function record(value: unknown): Record<string, unknown> | undefined {
-  return value && typeof value === 'object' && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
-}
+type Refusal = Pick<ViewOutcome, 'reason' | 'seq' | 'revision' | 'errors'>;
 
-function refusal(raw: Record<string, unknown>): AppActionResult {
-  const seq = typeof raw.seq === 'number' ? raw.seq : undefined;
-  const revision = typeof raw.revision === 'string' ? raw.revision : undefined;
-  switch (raw.reason) {
+function refusal({ reason, seq, revision, errors }: Refusal): AppActionResult {
+  switch (reason) {
     case 'conflict':
       return { status: 'conflict', ...(seq === undefined ? {} : { seq }) };
     case 'stale_revision':
@@ -86,29 +80,26 @@ function refusal(raw: Record<string, unknown>): AppActionResult {
     // The owner is gone, such as after a restart: the app is read only until it comes back.
     case 'disconnected':
       return { status: 'disconnected' };
-    case 'invalid': {
-      const errors = record(raw.errors) as Record<string, string> | undefined;
+    case 'invalid':
       return { status: 'invalid', ...(errors ? { errors } : {}) };
-    }
     default:
-      return {
-        status: 'failed',
-        message: typeof raw.reason === 'string' ? raw.reason : 'The app refused the action.',
-      };
+      return { status: 'failed', message: reason ?? 'The app refused the action.' };
   }
+}
+
+/** A refusal in the body of a failed request. Another server between the app and the gateway can send any body. */
+function isRefusal(body: unknown): body is Refusal {
+  return typeof record<Refusal>(body)?.reason === 'string';
 }
 
 /** The state that one host answer puts a Save or a Send in. */
 export function settleAppAction(outcome: ViewOutcome): AppActionResult {
-  const raw = outcome as unknown as Record<string, unknown>;
-  if (!outcome.is_accepted) return refusal(raw);
-  const wire = record(outcome.submission);
-  const submission = wire ? submissionFromWire(wire) : null;
+  if (!outcome.is_accepted) return refusal(outcome);
   return {
     status: 'saved',
-    ...(typeof outcome.seq === 'number' ? { seq: outcome.seq } : {}),
+    ...(outcome.seq === undefined ? {} : { seq: outcome.seq }),
     ...(outcome.thread_id ? { threadId: outcome.thread_id } : {}),
-    ...(submission ? { submission } : {}),
+    ...(outcome.submission ? { submission: outcome.submission } : {}),
   };
 }
 
@@ -116,8 +107,7 @@ export function settleAppAction(outcome: ViewOutcome): AppActionResult {
 export function failAppAction(error: unknown): AppActionResult {
   if (error instanceof GatewayError) {
     if (error.status === 0) return { status: 'offline', message: error.message };
-    const body = record(error.body);
-    if (body && typeof body.reason === 'string') return refusal(body);
+    if (isRefusal(error.body)) return refusal(error.body);
     return { status: 'failed', message: error.message };
   }
   return { status: 'failed', message: error instanceof Error ? error.message : String(error) };

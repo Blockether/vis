@@ -179,6 +179,7 @@ import type {
   VoiceProgress,
   VoiceTranscript,
 } from './types';
+import type { JsonObject } from './unchecked';
 import { PROTOCOL_HEADERS } from './compat';
 import { SessionTranscript } from './session-transcript';
 import { humanInputRequestFromWire, type HumanInputRequest } from './human-input';
@@ -1600,8 +1601,8 @@ function sameJson(a: unknown, b: unknown): boolean {
     if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
     return a.every((item, index) => sameJson(item, b[index]));
   }
-  const left = a as Record<string, unknown>;
-  const right = b as Record<string, unknown>;
+  const left = a as JsonObject;
+  const right = b as JsonObject;
   const keys = Object.keys(left);
   if (keys.length !== Object.keys(right).length) return false;
   return keys.every(
@@ -6760,7 +6761,7 @@ export class GatewayClient {
       model?: string;
       displayRequest?: string;
       attachments?: GatewayAttachment[];
-      extraBody?: Record<string, unknown>;
+      extraBody?: JsonObject;
       turnFeatures?: TurnFeatures;
       /** Reuse the key of an earlier attempt, so the gateway takes a retry as the same turn. */
       idempotencyKey?: string;

@@ -1,22 +1,28 @@
 import { expect, it } from 'vitest';
 import fixture from '../../../../contract/fixtures/expr-cases.json';
 import { applyActions, compileActions, compileExpr } from './live-expr';
+import type { JsonObject } from './unchecked';
+import type { JsonValue } from './wire.generated';
 
-it.each(fixture.cases)('evaluates $name', (test) => {
-  const { expr, state, expect: result } = test;
-  const item = 'item' in test ? test.item : undefined;
+type Case = { name: string; state: JsonObject; item?: JsonValue; expect: JsonValue };
+const rows = <T,>(json: object[]) => json as T[];
+const cases = rows<Case & { expr: JsonValue }>(fixture.cases);
+const errors = rows<{ name: string; expr: JsonValue; has_item?: boolean; error: object }>(fixture.errors);
+const actions = rows<Case & { on: JsonValue; is_refused?: boolean }>(fixture.actions);
+
+it.each(cases)('evaluates $name', (test) => {
+  const { expr, state, item, expect: result } = test;
   expect(compileExpr(expr, 'item' in test).eval({ state, item, index: 3 })).toEqual(result);
 });
 
-it.each(fixture.errors)('refuses $name', (test) => {
+it.each(errors)('refuses $name', (test) => {
   expect(() => compileExpr(test.expr, test.has_item)).toThrow(expect.objectContaining(test.error));
 });
 
-it.each(fixture.actions)('applies $name', (test) => {
-  const item = 'item' in test ? test.item : undefined;
-  const next = applyActions(compileActions(test.on, 'item' in test), { state: test.state, item, index: 3 });
+it.each(actions)('applies $name', (test) => {
+  const next = applyActions(compileActions(test.on, 'item' in test), { state: test.state, item: test.item, index: 3 });
   expect(next).toEqual(test.expect);
-  if ('is_refused' in test && test.is_refused) expect(next).toBe(test.state);
+  if (test.is_refused) expect(next).toBe(test.state);
 });
 
 it.each(fixture.action_errors)('refuses $name', (test) => {

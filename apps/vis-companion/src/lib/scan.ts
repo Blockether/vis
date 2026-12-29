@@ -138,8 +138,21 @@ const NATIVE_HINT_QR_CODE = 0;
 const NATIVE_CAMERA_BACK = 1;
 const NATIVE_ORIENTATION_ADAPTIVE = 3;
 
+interface NativeScanOptions {
+  hint: number;
+  cameraDirection: number;
+  scanOrientation: number;
+  scanInstructions: string;
+  scanButton: boolean;
+  android: { scanningLibrary: 'zxing' };
+  scanText: string;
+  cancelButtonAccessibilityLabel: string;
+  torchButtonOnAccessibilityLabel: string;
+  torchButtonOffAccessibilityLabel: string;
+}
+
 interface NativeScannerPlugin {
-  scanBarcode(options: Record<string, unknown>): Promise<{ ScanResult?: string }>;
+  scanBarcode(options: NativeScanOptions): Promise<{ ScanResult?: string }>;
 }
 
 let nativeScanner: NativeScannerPlugin | null = null;

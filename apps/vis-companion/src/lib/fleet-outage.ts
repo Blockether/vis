@@ -2,6 +2,8 @@
 // hide a machine until it answers. Starting another probe does not restore it.
 // The session list reads this state synchronously, before its first render.
 
+import { record, savedMap } from './unchecked';
+
 /** A machine's last failure and consecutive failed attempts. */
 export interface MachineOutage {
   why: string;
@@ -21,23 +23,19 @@ function storage(): Storage | null {
   }
 }
 
+function outageOf(value: unknown): MachineOutage | null {
+  const entry = record<MachineOutage>(value);
+  if (typeof entry?.why !== 'string' || typeof entry.at !== 'number') return null;
+  const misses =
+    typeof entry.misses === 'number' && Number.isSafeInteger(entry.misses) && entry.misses > 0
+      ? Math.min(entry.misses, HIDING_MISSES)
+      : 1;
+  return { why: entry.why, at: entry.at, misses };
+}
+
 function readAll(): Record<string, MachineOutage> {
   try {
-    const raw = storage()?.getItem(STORAGE_KEY);
-    if (!raw) return {};
-    const parsed: unknown = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object') return {};
-    const out: Record<string, MachineOutage> = {};
-    for (const [url, value] of Object.entries(parsed as Record<string, unknown>)) {
-      const entry = value as Partial<MachineOutage> | null;
-      if (!entry || typeof entry.why !== 'string' || typeof entry.at !== 'number') continue;
-      const misses =
-        typeof entry.misses === 'number' && Number.isSafeInteger(entry.misses) && entry.misses > 0
-          ? Math.min(entry.misses, HIDING_MISSES)
-          : 1;
-      out[url] = { why: entry.why, at: entry.at, misses };
-    }
-    return out;
+    return savedMap(storage()?.getItem(STORAGE_KEY), outageOf);
   } catch {
     return {};
   }

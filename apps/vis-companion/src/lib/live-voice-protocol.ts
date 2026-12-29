@@ -1,4 +1,5 @@
 import schema from '../../../../contract/schema/voice.json';
+import { jsonObject } from './unchecked';
 import type { VoiceServerEvent } from './wire.generated';
 
 export const LIVE_VOICE_LIMITS = schema['x-vis-voice-limits'];
@@ -33,9 +34,8 @@ function valid(rule: Rule, value: unknown): boolean {
     return typeof value === 'string' && value.length <= (rule.maxLength ?? Infinity);
   if (rule.type === 'boolean') return typeof value === 'boolean';
   if (rule.type === 'object') {
-    if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-    const row = value as Record<string, unknown>;
-    return (
+    const row = jsonObject(value);
+    return row !== null && (
       (rule.required ?? []).every((key) => key in row) &&
       Object.entries(row).every(([key, item]) =>
         rule.properties && Object.hasOwn(rule.properties, key)

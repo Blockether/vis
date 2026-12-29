@@ -3,8 +3,8 @@ import { PlusIcon, MicIcon, SendIcon } from '../components/icons';
 import { Button } from '../components/ui/button';
 import { QueuedTurnsTray } from '../components/QueuedTurnsTray';
 import { QueueEditDialog } from '../components/QueueEditDialog';
-import type { GatewayClient } from '../lib/gateway';
 import { collapsePastePlaceholders, createComposerPaste, expandPastePlaceholders } from '../lib/paste';
+import { fakeClient } from './fake-client';
 
 const noop = () => {};
 const paste = createComposerPaste(1, 'Steps to reproduce:\n1. Paste a screenshot.\n2. Queue a message.\n3. Click the pencil.\n\nExpected: caret at end of message.');
@@ -15,12 +15,12 @@ const item = {
   turnId: 'q', request: expandPastePlaceholders(text, pastes), preview,
   attachments: [{ filename: 'screen.png', mediaType: 'image/png', sizeLabel: '' }],
 };
-const client = {
+const client = fakeClient({
   fetchTurnAttachments: async () => [{
     filename: 'screen.png', media_type: 'image/png', base64: 'iVBORw0KGgo=', reference: '[IMAGE #1]',
   }],
   editQueuedTurn: async () => item,
-} as unknown as GatewayClient;
+});
 
 export function QueueEditScene({ ready, state }: { ready: () => void; state: string }) {
   useEffect(() => {

@@ -4,6 +4,8 @@ import type {
   SpaceAgentFile, SpaceAgentOffer as Offer,
 } from './wire.generated';
 
+import type { Unchecked } from './unchecked';
+
 export interface SpaceAgentBinding {
   readonly scope: string;
   readonly space: string;
@@ -36,28 +38,29 @@ const maxSpaceAgentQuestion = 4096;
 const maxSpaceAgentFiles = 8;
 const maxFileBytes = 1024 * 1024;
 
-function fields(value: unknown, required: readonly string[], optional?: string): value is Record<string, unknown> {
+/** `value` has each key of `required`, maybe `optional`, and no other key. */
+function fields<T>(value: unknown, required: readonly (keyof T & string)[], optional?: keyof T & string): value is Unchecked<T> {
   if (!value || typeof value !== 'object') return false;
   const prototype: unknown = Object.getPrototypeOf(value);
   if (prototype !== Object.prototype && prototype !== null) return false;
   return required.every(key => Object.hasOwn(value, key)) && Reflect.ownKeys(value)
-    .every(key => typeof key === 'string' && (required.includes(key) || key === optional));
+    .every(key => key === optional || required.some(name => name === key));
 }
 
 function opaque(value: unknown): value is string {
   return typeof value === 'string' && value.length === 64 && !/[^0-9a-f]/.test(value);
 }
 
-function scope(value: Record<string, unknown>) {
+function scope(value: Unchecked<Pick<SpaceAgentBinding, 'scope' | 'space'>>) {
   return opaque(value.scope) && typeof value.space === 'string' && value.space.length === 38 &&
     value.space.startsWith('space:') && !/[^0-9a-f]/.test(value.space.slice(6));
 }
 
-function target(value: Record<string, unknown>) {
+function target(value: Unchecked<Pick<SpaceAgentBinding, 'scope' | 'space' | 'agent'>>) {
   return scope(value) && opaque(value.agent);
 }
 
-function binding(value: Record<string, unknown>) {
+function binding(value: Unchecked<SpaceAgentBinding>) {
   if (!target(value) || !Array.isArray(value.audience)) return false;
   const audience: unknown[] = Array.from(value.audience);
   return audience.length >= 2 && audience.every(opaque) && new Set(audience).size === audience.length;
@@ -67,7 +70,7 @@ function messageId(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
 }
 
-function optionalMessage(value: Record<string, unknown>) {
+function optionalMessage(value: Unchecked<Pick<Ask, 'message'>>) {
   return !Object.hasOwn(value, 'message') || messageId(value.message);
 }
 
@@ -92,7 +95,7 @@ function isMetadataText(value: unknown): value is string {
 }
 
 function isSpaceAgentFile(value: unknown): value is SpaceAgentFile {
-  return fields(value, ['name', 'media_type', 'size']) && isMetadataText(value.name) && value.name.length > 0 &&
+  return fields<SpaceAgentFile>(value, ['name', 'media_type', 'size']) && isMetadataText(value.name) && value.name.length > 0 &&
     !/^\p{White_Space}|\p{White_Space}$/u.test(value.name) && !value.name.endsWith('.') && !/[\\/:]/u.test(value.name) &&
     isMetadataText(value.media_type) && /\P{White_Space}/u.test(value.media_type) &&
     typeof value.size === 'number' && Number.isInteger(value.size) && value.size >= 0 && value.size <= maxFileBytes;
@@ -112,20 +115,20 @@ function validFiles(value: unknown) {
 
 export const spaceAgentWire = {
   offer(value: unknown): value is Offer {
-    return fields(value, bindingKeys, 'message') && binding(value) && optionalMessage(value);
+    return fields<Offer>(value, bindingKeys, 'message') && binding(value) && optionalMessage(value);
   },
   ask(value: unknown): value is Ask {
-    return fields(value, [...targetKeys, 'question'], 'message') && target(value) &&
+    return fields<Ask>(value, [...targetKeys, 'question'], 'message') && target(value) &&
       isSpaceAgentQuestion(value.question) && optionalMessage(value);
   },
   ownerView(value: unknown): value is SpaceAgentBinding {
-    return fields(value, bindingKeys) && binding(value);
+    return fields<SpaceAgentBinding>(value, bindingKeys) && binding(value);
   },
   accepted(value: unknown): value is Accepted {
-    return fields(value, [...scopeKeys, 'accepted']) && scope(value) && value.accepted === true;
+    return fields<Accepted>(value, [...scopeKeys, 'accepted']) && scope(value) && value.accepted === true;
   },
   entry(value: unknown): value is Entry {
-    return fields(value, ['agent', 'id', 'body'], 'files') && opaque(value.agent) && messageId(value.id) &&
+    return fields<Entry>(value, ['agent', 'id', 'body'], 'files') && opaque(value.agent) && messageId(value.id) &&
       typeof value.body === 'string' && value.body.length > 0 &&
       (!Object.hasOwn(value, 'files') || validFiles(value.files));
   },
@@ -172,7 +175,7 @@ type View = { revision: number; entries: readonly Entry[]; readFile: SpaceAgentF
 
 export function boundFrame(pin: SpaceAgentSnapshot) {
   const { binding: expected, frame, role } = pin;
-  if (!fields(expected, bindingKeys) || !binding(expected)) return null;
+  if (!spaceAgentWire.ownerView(expected)) return null;
   if (role === 'member' && spaceAgentWire.offer(frame) && sameBinding(frame, expected)) {
     return { role, offer: frame } as const;
   }

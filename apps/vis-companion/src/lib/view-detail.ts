@@ -1,6 +1,7 @@
 import viewSchema from '../../../../contract/schema/view.json';
 
 import { LIVE_VOCABULARY } from './live-vocabulary.generated';
+import { record, type Unchecked } from './unchecked';
 import type { ViewComponentOf } from './view';
 import type { ViewCompareRow, ViewTallySegment, ViewTone } from './wire.generated';
 
@@ -12,11 +13,7 @@ export type TallyDetail = Pick<ViewComponentOf<'tally'>, 'segments' | 'total'>;
 /** The line numbers of a code block, in a view and in an activity. */
 export type CodeLines = Pick<ViewComponentOf<'code'>, 'start_line' | 'marks'>;
 
-function object(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
-
-function keys(value: Record<string, unknown>, properties: object): boolean {
+function keys(value: object, properties: object): boolean {
   return Object.keys(value).every((key) => Object.hasOwn(properties, key));
 }
 
@@ -36,15 +33,19 @@ function integerAtLeast(value: unknown, minimum: number): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= minimum;
 }
 
+function isSegment(value: unknown, shape: typeof schema.tally_segment.properties): value is ViewTallySegment {
+  const segment = record<ViewTallySegment>(value);
+  return segment !== null && keys(segment, shape) && label(segment.label, shape.label.maxLength) &&
+    integerAtLeast(segment.count, shape.count.minimum) && isViewTone(segment.tone);
+}
+
 /** The sum keeps the unfilled part of a bounded tally non-negative. */
-export function validTally<T extends Record<string, unknown>>(value: T): value is T & TallyDetail {
+export function validTally<T extends Unchecked<TallyDetail>>(value: T): value is T & TallyDetail {
   const { segments, total } = value;
   const bounds = schema.tally_segments;
   const shape = schema.tally_segment.properties;
   if (!Array.isArray(segments) || segments.length < bounds.minItems || segments.length > bounds.maxItems ||
-    !segments.every((item) => object(item) && keys(item, shape) &&
-      label(item.label, shape.label.maxLength) && integerAtLeast(item.count, shape.count.minimum) &&
-      isViewTone(item.tone))) return false;
+    !segments.every((item) => isSegment(item, shape))) return false;
   const sum = tallySum(segments);
   return Number.isFinite(sum) && (total === undefined ||
     (integerAtLeast(total, schema.tally_total.minimum) && sum <= total));
@@ -54,13 +55,16 @@ export function validCompareRows(value: unknown): value is ViewCompareRow[] {
   const bounds = schema.compare_rows;
   const shape = schema.compare_row.properties;
   return Array.isArray(value) && value.length >= bounds.minItems && value.length <= bounds.maxItems &&
-    value.every((item) => object(item) && keys(item, shape) && label(item.label, shape.label.maxLength) &&
-      boundedText(item.text, shape.text.maxLength) &&
-      (item.tone === undefined || isViewTone(item.tone)) &&
-      (item.language === undefined || label(item.language, shape.language.maxLength)));
+    value.every((item) => {
+      const row = record<ViewCompareRow>(item);
+      return row !== null && keys(row, shape) && label(row.label, shape.label.maxLength) &&
+        boundedText(row.text, shape.text.maxLength) &&
+        (row.tone === undefined || isViewTone(row.tone)) &&
+        (row.language === undefined || label(row.language, shape.language.maxLength));
+    });
 }
 
-export function validCodeLines<T extends Record<string, unknown>>(value: T): value is T & CodeLines {
+export function validCodeLines<T extends Unchecked<CodeLines & { text: string }>>(value: T): value is T & CodeLines {
   const { start_line, marks, text } = value;
   const bounds = schema.code_marks;
   // Each mark is a line of the code: from start_line to start_line + the count of newlines.

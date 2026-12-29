@@ -55,7 +55,7 @@ type MarkdownNode = {
   url?: string;
   children?: MarkdownNode[];
   position?: { start: { offset?: number }; end: { offset?: number } };
-  data?: { hProperties?: Record<string, unknown> };
+  data?: { hProperties?: { dataBare: boolean } };
 };
 
 /** A bare link says so in the page, `data-bare`, so it can keep the words of its URL. */

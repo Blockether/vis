@@ -11,6 +11,7 @@ import type { ComposerPaste } from './paste';
 import type { PendingAttachment } from './attachments';
 import { readerAt } from './identity-transport';
 import { insertImageReferences, referencedAttachments, restoreImageReferences } from './composer-images';
+import { keyed, optionalNumber, record, savedMap, type Unchecked } from './unchecked';
 import type { AttachmentOrigin } from './wire.generated';
 
 const DRAFT_MESSAGES_KEY = 'vis.draftMessages';
@@ -173,18 +174,7 @@ export function subscribe(listener: () => void): () => void {
 
 /** The bytes half of the store: attachment id -> base64 data URL. */
 function parseBytes(raw: string | null): StoredBytes {
-  if (!raw) return {};
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
-    const out: StoredBytes = {};
-    for (const [id, value] of Object.entries(parsed as Record<string, unknown>)) {
-      if (typeof value === 'string' && value) out[id] = value;
-    }
-    return out;
-  } catch {
-    return {};
-  }
+  return savedMap(raw, (value) => (typeof value === 'string' && value ? value : null));
 }
 
 /**
@@ -197,8 +187,8 @@ function parseAttachments(value: unknown, bytes: StoredBytes): PendingAttachment
   if (!Array.isArray(value)) return [];
   const out: PendingAttachment[] = [];
   for (const item of value) {
-    const attachment = (item ?? {}) as Partial<PendingAttachment>;
-    if (typeof attachment.id !== 'string') continue;
+    const attachment = record<PendingAttachment>(item);
+    if (typeof attachment?.id !== 'string') continue;
     const base64 = bytes[attachment.id];
     if (!base64) continue;
     if (typeof attachment.filename !== 'string' || typeof attachment.media_type !== 'string')
@@ -219,43 +209,43 @@ function parseAttachments(value: unknown, bytes: StoredBytes): PendingAttachment
 }
 
 function parseOrigin(value: unknown): AttachmentOrigin | undefined {
-  const { author, delivery, version } = (value ?? {}) as Partial<AttachmentOrigin>;
+  const { author, delivery, version } = record<AttachmentOrigin>(value) ?? {};
   if (typeof author !== 'string' || typeof delivery !== 'string' || typeof version !== 'number') return undefined;
   return { author, delivery, version };
 }
 
 function parseAttempt(value: unknown): SendAttempt | undefined {
-  const { key, content, comments } = (value ?? {}) as Partial<SendAttempt>;
+  const { key, content, comments } = record<SendAttempt>(value) ?? {};
   if (typeof key !== 'string' || typeof content !== 'string' || typeof comments !== 'string') return undefined;
   return { key, content, comments };
 }
 
+function parsePaste(raw: Unchecked<ComposerPaste>): ComposerPaste | null {
+  const { id, content, token } = raw;
+  return typeof id === 'number' && typeof content === 'string' && typeof token === 'string' ? { id, content, token } : null;
+}
+
+function parseMessage(value: unknown, bytes: StoredBytes): DraftMessage | null {
+  const message = record<DraftMessage>(value);
+  if (typeof message?.text !== 'string') return null;
+  const { attachments } = message;
+  return {
+    text: message.text,
+    pastes: keyed(message.pastes, parsePaste),
+    attachments: parseAttachments(attachments, bytes),
+    missingRecording: message.missingRecording === true || Array.isArray(attachments) && attachments.some((item) => {
+      const file = record<PendingAttachment>(item);
+      return file?.native_input === true && !(typeof file.id === 'string' && bytes[file.id]);
+    }),
+    counter: optionalNumber(message.counter) ?? 0,
+    imageCounter: optionalNumber(message.imageCounter) ?? 0,
+    at: optionalNumber(message.at) ?? 0,
+    attempt: parseAttempt(message.attempt),
+  };
+}
+
 function parseStore(raw: string | null, bytes: StoredBytes): DraftMessageStore {
-  if (!raw) return {};
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
-    const out: DraftMessageStore = {};
-    for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
-      const message = value as Partial<DraftMessage>;
-      if (!message || typeof message.text !== 'string') continue;
-      out[key] = {
-        text: message.text,
-        pastes: Array.isArray(message.pastes) ? (message.pastes as ComposerPaste[]) : [],
-        attachments: parseAttachments(message.attachments, bytes),
-        missingRecording: message.missingRecording === true || Array.isArray(message.attachments) && message.attachments.some(
-          (file) => file?.native_input === true && !bytes[file.id],
-        ),
-        counter: typeof message.counter === 'number' ? message.counter : 0,
-        imageCounter: typeof message.imageCounter === 'number' ? message.imageCounter : 0,
-        at: typeof message.at === 'number' ? message.at : 0,
-        attempt: parseAttempt(message.attempt),
-      };
-    }
-    return out;
-  } catch {
-    return {};
-  }
+  return savedMap(raw, (value) => parseMessage(value, bytes));
 }
 
 /**

@@ -128,7 +128,7 @@ export async function readPendingVoice(key: string): Promise<Blob | null> {
 
 /** The words landed in the composer (or the user threw them away). */
 export async function clearPendingVoice(key: string): Promise<void> {
-  await run('readwrite', (store) => store.delete(key) as unknown as IDBRequest<undefined>);
+  await run('readwrite', (store) => store.delete(key));
 }
 
 /** Drop stale and surplus audio, newest kept. Best effort, never awaited by callers. */
