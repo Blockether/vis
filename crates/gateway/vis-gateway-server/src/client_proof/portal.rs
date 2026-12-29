@@ -3,6 +3,14 @@
 mod chat;
 mod council;
 pub(crate) mod pages;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "Private Space agent transport has no registered endpoint"
+    )
+)]
+pub(crate) mod steering;
 use super::{
     Invalid, Kind,
     credentials::Credential,

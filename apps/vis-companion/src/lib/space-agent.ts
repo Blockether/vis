@@ -170,7 +170,7 @@ type View = { revision: number; entries: readonly Entry[]; readFile: SpaceAgentF
   | { role: 'owner'; ownerView: SpaceAgentBinding }
 );
 
-function boundFrame(pin: SpaceAgentSnapshot) {
+export function boundFrame(pin: SpaceAgentSnapshot) {
   const { binding: expected, frame, role } = pin;
   if (!fields(expected, bindingKeys) || !binding(expected)) return null;
   if (role === 'member' && spaceAgentWire.offer(frame) && sameBinding(frame, expected)) {

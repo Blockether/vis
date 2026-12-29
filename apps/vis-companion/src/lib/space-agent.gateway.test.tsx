@@ -8,7 +8,8 @@ import { act, render, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { SpaceAgentPanel } from '../components/SpaceAgentPanel';
-import { spaceAgentWire, type AuthenticatedSpaceAgentChannel, type SpaceAgentSnapshot } from './space-agent';
+import { spaceAgentTransport } from './space-agent-transport';
+import { spaceAgentWire, type SpaceAgentSnapshot } from './space-agent';
 
 const binary = process.env.VIS_SPACE_AGENT_TEST_BIN;
 const scenario = 'client_proof::tests::enrollment::credentials::removal::owner_removal_cuts_off_all_devices_and_outstanding_proofs_across_restart';
@@ -51,31 +52,32 @@ function gateway(executable: string) {
 
 // The two actors are authenticated by the Rust fixture. No identity or
 // role is accepted from a UI action. Only the expected turn can write.
-function panel(io: ReturnType<typeof gateway>, initial: SpaceAgentSnapshot, message?: number) {
+function panel(io: ReturnType<typeof gateway>, login: unknown, initial: SpaceAgentSnapshot, message?: number) {
   let current = initial;
   let connected = true;
   const listeners = new Set<() => void>();
-  const channel: AuthenticatedSpaceAgentChannel = {
-    // Bind each view to its own role throughout this exchange.
+  if (typeof login !== 'string') throw new Error('Missing fixture login');
+  const channel = spaceAgentTransport({
+    login: () => connected ? login : null,
     current: () => connected ? current : null,
     subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
-    async read(message, index, pin, signal) {
-      if (!connected || current !== pin || signal.aborted) throw new Error('Retired view');
-      const file = await io.send({ message, index }, 'file');
-      signal.throwIfAborted();
+    async exchange(action, request) {
+      const authorization = new Headers(request.headers).get('Authorization');
+      const body = request.body;
+      if (!authorization || typeof body !== 'string') throw new Error('Missing envelope');
+      const packet = { authorization, body };
+      if (action === 'ask') return Response.json(await io.send(packet, 'asked'));
+      const file = await io.send(packet, 'file');
+      const { index } = JSON.parse(body) as { index: number };
       if (!Array.isArray(file) || typeof file[0] !== 'string' || !Array.isArray(file[1])) throw new Error('Invalid copy');
       if (index === 0) {
         expect(new TextDecoder().decode(Uint8Array.from(file[1]))).toMatch(/^%PDF-1\.7[\s\S]+%%EOF\n$/);
       } else {
         expect(file[1]).toEqual(Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgDT0BAAGFASOgl7CaAAAAAElFTkSuQmCC'), char => char.charCodeAt(0)));
       }
-      return new Blob([Uint8Array.from(file[1])], { type: file[0] });
+      return new Response(Uint8Array.from(file[1]), { headers: { 'Content-Type': file[0] } });
     },
-    async ask(request, pin) {
-      if (!connected || current !== pin || pin.role !== 'member') throw new Error('Not the sender');
-      return io.send(request, 'asked');
-    },
-  };
+  });
   const { space, scope } = initial.binding;
   const file = message === undefined ? undefined : { space, scope, message, label: 'notes.txt' };
   const view = render(<SpaceAgentPanel channel={channel} labels={new Map()} file={file} />);
@@ -135,11 +137,12 @@ it.skipIf(!binary)('exchanges agent-published Space replies with the isolated Ru
     for (const question of ['chat file', 'withhold reply', 'withdraw send', 'restart', 'logout', 'disconnect'] as const) {
       const selected = await io.next('selected');
       if (typeof selected !== 'number' || !Number.isSafeInteger(selected) || selected < 1) throw new Error('Invalid selection');
+      const login = await io.next('login');
       const frame = await io.next('offer');
       if (!spaceAgentWire.offer(frame) || !frame.message) throw new Error('Expected file offer');
       const { message, ...binding } = frame;
       expect(message).toBe(selected);
-      const member = panel(io, { role: 'member', binding, frame }, selected);
+      const member = panel(io, login, { role: 'member', binding, frame }, selected);
       expect(member.ui.queryByRole('textbox')).toBeNull();
       await user.click(member.ui.getByRole('button', { name: 'Address agent' }));
       await user.type(member.ui.getByRole('textbox'), question);
@@ -161,11 +164,12 @@ it.skipIf(!binary)('exchanges agent-published Space replies with the isolated Ru
         member.close();
         continue;
       }
+      const ownerLogin = await io.next('owner-login');
       const ownerView = await io.next('owner-view');
       if (!spaceAgentWire.ownerView(ownerView)) throw new Error('Expected owner history view');
       expect(ownerView.scope).not.toBe(frame.scope);
       expect(ownerView).toEqual({ ...binding, scope: ownerView.scope });
-      const owner = panel(io, { role: 'owner', binding: ownerView, frame: ownerView });
+      const owner = panel(io, ownerLogin, { role: 'owner', binding: ownerView, frame: ownerView });
       expect(owner.ui.queryByRole('button')).toBeNull();
       const shouldPublish = question === 'chat file';
       const published = await member.history(shouldPublish);

@@ -23,6 +23,44 @@ use vis_llm_providers::{
 };
 // Only the opt-in Companion integration test runs this binary with stdin.
 // Keep libtest output distinct from frames. No gateway listener or real model.
+use crate::client_proof::portal::{hex, steering::Post};
+const ORIGIN: &str = "https://test.invalid";
+fn authorization(client: &Client<'_, Host>) -> String {
+    format!(
+        "Vis-Identity {}.{}",
+        hex(client.target.client.as_bytes()),
+        hex(client.credential.ticket())
+    )
+}
+fn packet(header: &str, bytes: Vec<u8>) -> hyper::Request<Vec<u8>> {
+    use hyper::header::{AUTHORIZATION, CONTENT_TYPE, HOST, ORIGIN as SOURCE};
+    hyper::Request::post("/")
+        .header(HOST, "test.invalid")
+        .header(SOURCE, ORIGIN)
+        .header(CONTENT_TYPE, "application/json")
+        .header(AUTHORIZATION, header)
+        .body(bytes)
+        .unwrap()
+}
+fn incoming<T: serde::Serialize>(
+    client: &Client<'_, Host>,
+    fallback: &T,
+) -> hyper::Request<Vec<u8>> {
+    if !companion() {
+        return packet(
+            &authorization(client),
+            vis_codec::json::to_vec(fallback).unwrap(),
+        );
+    }
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Envelope {
+        authorization: String,
+        body: String,
+    }
+    let envelope: Envelope = serde_json::from_slice(&input(&())).unwrap();
+    packet(&envelope.authorization, envelope.body.into_bytes())
+}
 fn companion() -> bool {
     std::env::var_os("VIS_TEST_SPACE_AGENT").as_deref() == Some(std::ffi::OsStr::new("stdio"))
 }
@@ -811,6 +849,7 @@ pub(super) async fn exercise<'a>(
             assert_eq!(view.space, room.as_str());
             assert_eq!(view.audience.len(), 2);
             assert_eq!(view.message, Some(selected_id.try_into().unwrap()));
+            emit("login", &authorization(user));
             emit("offer", &view);
             let ask = vis_contract::space_agent::SpaceAgentAsk {
                 scope: view.scope.clone(),
@@ -819,8 +858,46 @@ pub(super) async fn exercise<'a>(
                 question: text.into(),
                 message: view.message,
             };
-            let bytes = input(&ask);
-            let (accepted, ack) = offer.receive(desk, &chat, user, &bytes).unwrap();
+            let mut slot = Some(offer);
+            let mut duplicate = packet(&authorization(user), vec![]);
+            duplicate.headers_mut().append(
+                hyper::header::AUTHORIZATION,
+                hyper::header::HeaderValue::from_static("duplicate"),
+            );
+            let mut tampered = authorization(user);
+            let last = tampered.pop().unwrap();
+            tampered.push(if last == '0' { '1' } else { '0' });
+            for invalid in [
+                duplicate,
+                packet(&tampered, vec![]),
+                packet(&authorization(phone), vec![]),
+                packet("Bearer invalid", vec![]),
+            ] {
+                assert!(
+                    Post {
+                        origin: ORIGIN,
+                        request: &invalid
+                    }
+                    .send(user, desk, &chat, &mut slot)
+                    .is_err()
+                );
+                assert!(slot.is_some());
+            }
+            let wire = incoming(user, &ask);
+            assert!(
+                Post {
+                    origin: "https://other.invalid",
+                    request: &wire
+                }
+                .send(user, desk, &chat, &mut slot)
+                .is_err()
+            );
+            let post = Post {
+                origin: ORIGIN,
+                request: &wire,
+            };
+            let (accepted, ack) = post.send(user, desk, &chat, &mut slot).unwrap();
+            assert!(post.send(user, desk, &chat, &mut slot).is_err());
             assert!(ack.accepted && ack.scope == ask.scope && ack.space == ask.space);
             emit("asked", &ack);
             let mut history = view;
@@ -1304,6 +1381,7 @@ pub(super) async fn exercise<'a>(
             let outcome = future.await.unwrap();
             assert_eq!(host.pending_count(), 0);
             if let Some(view) = owner_view {
+                emit("owner-login", &authorization(owner));
                 emit("owner-view", &view);
             }
             if text == "withhold reply" {
@@ -1397,23 +1475,20 @@ pub(super) async fn exercise<'a>(
                     assert_eq!(item.agent.len(), 64);
                     emit(kind, &items);
                     if companion() {
-                        #[derive(serde::Deserialize)]
-                        #[serde(deny_unknown_fields)]
-                        struct Read {
-                            message: i64,
-                            index: usize,
-                        }
-                        for expected in [1, 0] {
-                            let read: Read = serde_json::from_slice(&input(&())).unwrap();
-                            assert_eq!((read.message, read.index), (result, expected));
-                            chat.result_file(
-                                viewer,
-                                &room,
-                                &agent,
-                                read.message,
-                                read.index,
-                                |file| emit("file", &(file.media_type, file.bytes)),
-                            )
+                        for expected in [chart.clone(), report.clone()] {
+                            let wire = incoming(viewer, &());
+                            let post = Post {
+                                origin: ORIGIN,
+                                request: &wire,
+                            };
+                            assert!(
+                                post.read(phone, &mut chat, &room, &agent, |_| panic!())
+                                    .is_err()
+                            );
+                            post.read(viewer, &mut chat, &room, &agent, |file| {
+                                assert_eq!(file, expected);
+                                emit("file", &(file.media_type, file.bytes));
+                            })
                             .unwrap();
                         }
                     }
