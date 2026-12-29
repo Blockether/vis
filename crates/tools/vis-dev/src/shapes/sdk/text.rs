@@ -1,5 +1,5 @@
 //! The text of one type or class of the SDK, with the line breaks of `ruff format`.
-use std::fmt;
+use std::{collections::BTreeMap, fmt};
 
 use serde_json::Value;
 
@@ -44,6 +44,26 @@ impl Type {
         match self {
             Self::Word(_) => Vec::new(),
             Self::Of(_, kinds) | Self::Union(kinds) => kinds,
+        }
+    }
+
+    /// The names of the types in a union.
+    pub(super) fn words(&self) -> Vec<&str> {
+        match self {
+            Self::Word(name) => vec![name],
+            Self::Of(..) => Vec::new(),
+            Self::Union(kinds) => kinds.iter().flat_map(Self::words).collect(),
+        }
+    }
+
+    /// This type with the name of each copy instead of its source, and without `NotRequired`.
+    pub(super) fn to_read(&self, copies: &BTreeMap<String, &str>) -> Self {
+        let all = |kinds: &[Self]| kinds.iter().map(|kind| kind.to_read(copies)).collect();
+        match self {
+            Self::Word(name) => word(copies.get(name).unwrap_or(&name.as_str())),
+            Self::Of("NotRequired", kinds) => one_of(all(kinds)),
+            Self::Of(head, kinds) => Self::Of(head, all(kinds)),
+            Self::Union(kinds) => one_of(all(kinds)),
         }
     }
 }

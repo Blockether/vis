@@ -6806,6 +6806,456 @@ class ExtensionParameter(TypedDict):
     doc: NotRequired[str]
 
 
+SdkNames: TypeAlias = list[str]
+
+
+class SdkOperation(TypedDict):
+    id: str
+    kind: Literal["function", "classmethod", "method", "constructor"]
+    scope: Literal["global", "session", "extension", "call", "local"]
+    params: SdkNames
+    returns: str
+    stream: bool
+    route: str | None
+    path: dict[str, str]
+    query: SdkNames
+    body: SdkNames | None
+    rename: NotRequired[dict[str, str]]
+    script_session_route: NotRequired[str]
+    related_routes: NotRequired[list[str]]
+    defaults: NotRequired[dict[str, JSONValue]]
+    derived: NotRequired[dict[str, SdkNames]]
+    expand: NotRequired[SdkNames]
+    keep_null: NotRequired[SdkNames]
+    body_value: NotRequired[str]
+    host_mode: NotRequired[Literal["background", "callback", "created", "door"]]
+
+
+class SdkTable(TypedDict):
+    operations: list[SdkOperation]
+    local: list[str]
+    low_level_routes: list[str]
+    host_denied: list[str]
+
+
+class ViewNode(TypedDict):
+    """A node of any type, with the fields of all types. A node has those of its
+    `type`.
+    """
+
+    action: Literal["activate", "submit"]
+    align: ViewFlexAlign
+    alt: str
+    anchor: ViewAnchor
+    background: ViewSceneColor
+    badges: list[ViewBadgeItem]
+    before: ViewPicture | ViewMedia
+    bind: ViewBind
+    bytes: int
+    cards: list[ViewCanvasCard]
+    categories: list[CommonNonBlankString]
+    children: list[ViewNode]
+    clicks: int
+    columns: int | list[ViewTableColumn]
+    data: str
+    default: JSONValue
+    default_expanded: bool
+    description: CommonNonBlankString
+    detail: CommonNonBlankString
+    direction: ViewFlexDirection
+    display: Literal["menu", "radio"]
+    done: int
+    draft: str
+    empty: CommonNonBlankString
+    flow: ViewCanvasFlow
+    focus: str
+    fov: float
+    gap: ViewGap
+    groups: list[ViewTableGroup]
+    height: int | float
+    hint: ViewHint
+    icon: ViewCommandIcon
+    id: CommonNonBlankString
+    is_active: bool
+    is_disabled: bool
+    is_growing: ViewIsGrowing
+    is_local: bool
+    is_locked: bool
+    is_multiple: bool
+    is_open: bool
+    is_ordered: bool
+    is_reorderable: bool
+    is_required: bool
+    is_resolved: bool
+    is_secret: Literal[False, True]
+    is_selectable: bool
+    is_selected: bool
+    is_sortable: bool
+    is_wrapping: bool
+    items: ViewExpr | list[ViewListItem]
+    justify: ViewFlexJustify
+    key: ViewStatePath
+    kind: Literal["video", "audio"] | ViewChartKind
+    label: CommonNonBlankString
+    lanes: list[ViewLane]
+    language: CommonNonBlankString
+    level: int
+    line_tones: list[Literal["idle", "running", "ok", "warn", "error"] | None]
+    lines: int | list[str]
+    links: list[ViewLink]
+    marks: ViewCodeMarks
+    max: ViewDatetimeText | float
+    max_length: int
+    max_rows: int
+    media_type: Literal[
+        "image/png",
+        "image/jpeg",
+        "image/gif",
+        "image/webp",
+        "audio/mpeg",
+        "audio/mp4",
+        "audio/aac",
+        "audio/wav",
+        "audio/ogg",
+        "audio/flac",
+        "audio/webm",
+        "video/mp4",
+        "video/webm",
+        "video/ogg",
+    ]
+    meshes: list[ViewSceneMesh]
+    messages: list[ViewMessage]
+    meta: CommonNonBlankString
+    min: ViewDatetimeText | float
+    min_length: int
+    min_width: ViewSize
+    mode: ViewDatetimeMode
+    name: CommonNonBlankString
+    new_revision: CommonNonBlankString
+    objects: list[ViewSceneObject]
+    old_revision: CommonNonBlankString
+    on: ViewActions
+    options: (
+        list[ViewComponentVariant18OptionsItem]
+        | list[ViewComponentVariant40OptionsItem]
+    )
+    order: ViewTableOrder | ViewComponentVariant9Order2
+    patch: str
+    pattern: ViewCanvasPattern
+    placeholder: CommonNonBlankString
+    previews: list[ViewDiffPreview]
+    reveals: ViewReveals
+    rows: ViewCompareRows | list[ViewRow]
+    segments: ViewTallySegments
+    selected_ids: list[CommonNonBlankString]
+    series: list[ViewChartSeries]
+    side: Literal["center", "left", "right", "bottom"]
+    size: Literal["small", "medium", "large"]
+    sort: ViewEachSort
+    start_line: ViewCodeStartLine
+    state: ViewStatePath
+    step: float
+    steps: list[ViewStep]
+    text: CommonNonBlankString | str
+    threads: list[ViewThread] | list[ViewComponentVariant31ThreadsItem]
+    tick_ms: int
+    title: CommonNonBlankString
+    tone: ViewTone
+    total: int | ViewTallyTotal
+    total_lines: int
+    type: Literal[
+        "status",
+        "link",
+        "card",
+        "flex",
+        "grid",
+        "section",
+        "collapsible",
+        "dialog",
+        "menu",
+        "toggle",
+        "paragraph",
+        "progress",
+        "heading",
+        "code",
+        "tally",
+        "compare",
+        "spinner",
+        "button",
+        "divider",
+        "diff",
+        "image",
+        "media",
+        "steps",
+        "scene",
+        "canvas",
+        "thread",
+        "checkbox",
+        "datetime",
+        "multiline",
+        "otp",
+        "password",
+        "plaintext",
+        "range",
+        "timeline",
+        "select",
+        "each",
+        "tabs",
+        "avatar",
+        "skeleton",
+        "badge",
+        "list",
+        "chart",
+        "log",
+        "table",
+    ]
+    url: str
+    validate: list[JSONValue]
+    value: ViewInputValue | None | float
+    variant: (
+        Literal["primary", "secondary", "destructive", "text", "block"]
+        | ViewSpinnerVariant
+    )
+    when: ViewExpr
+    width: int | float
+    window_lines: int
+    zoom: float
+
+
+class ViewSnapshot(TypedDict):
+    """A live view to read. A view leaves out the keys without a value."""
+
+    agent_note: str
+    channel_ids: list[CommonNonBlankString]
+    created_at: int
+    description: CommonNonBlankString
+    extension: CommonNonBlankString
+    header: list[CommonNonBlankString]
+    icon: ViewAppIcon
+    id: CommonNonBlankString
+    is_archived: bool
+    is_closed: bool
+    is_persistent: bool
+    is_reconnectable: bool
+    is_stale: bool
+    key: CommonNonBlankString
+    log: list[ViewLogEntry]
+    nodes: list[ViewNode]
+    owner: ViewLiveOwner
+    placement: ViewPlacement
+    scope: ViewAppScope
+    seq: int
+    session_id: CommonNonBlankString
+    settings_key: str
+    settings_name: CommonNonBlankString
+    shortcuts: list[ViewShortcut]
+    source: CommonNonBlankString
+    state: ViewViewState
+    submissions: list[ViewSubmission]
+    surfaces: ViewAppSurfaces
+    task_id: CommonNonBlankString
+    timeout_ms: int
+    title: CommonNonBlankString
+
+
+class ViewFinalSnapshot(TypedDict):
+    """The last state of a view to read. It leaves out the keys without a value."""
+
+    description: CommonNonBlankString
+    nodes: list[ViewNode]
+    state: ViewViewState
+    title: CommonNonBlankString
+
+
+class ViewVerdict(TypedDict):
+    """The end of a view to read. It leaves out the keys without a value."""
+
+    artifact_id: CommonNonBlankString
+    elided: list[ViewElided]
+    error: CommonNonBlankString
+    is_completed: bool
+    is_from_human: bool
+    note: str
+    reason: ViewSettlementReason
+    summary: CommonNonBlankString
+    view: ViewFinalSnapshot
+    view_id: CommonNonBlankString
+
+
+SdkOperationId: TypeAlias = Literal[
+    "Attachment.get",
+    "Attachment.list",
+    "Attachment.publish",
+    "Attachment.read",
+    "Attachment.show",
+    "Attachment.upload",
+    "Council",
+    "Council.answer",
+    "Council.changed",
+    "Council.get",
+    "Council.members",
+    "Council.publish",
+    "Council.read",
+    "Council.run",
+    "Council.spawn",
+    "Council.threads",
+    "Council.timeline",
+    "Council.wake",
+    "Council.wait",
+    "Space.council",
+    "Space.create",
+    "Space.delete",
+    "Space.ensure",
+    "Space.get",
+    "Space.list",
+    "Space.update",
+    "InputRequest.cancel",
+    "InputRequest.reply",
+    "Model.limits",
+    "Model.list",
+    "Session.artifacts",
+    "Session.add_space",
+    "Session.cancel",
+    "Session.create",
+    "Session.current",
+    "Session.delete",
+    "Session.events",
+    "Session.export",
+    "Session.fork",
+    "Session.get",
+    "Session.goal",
+    "Session.goals",
+    "Session.control_goal",
+    "Session.spaces",
+    "Session.history",
+    "Session.list",
+    "Session.list_runtimes",
+    "Session.model",
+    "Session.options",
+    "Session.read",
+    "Session.reset_model",
+    "Session.remove_space",
+    "Session.restore",
+    "Session.run",
+    "Session.select_model",
+    "Session.send",
+    "Session.snapshot_manifest",
+    "Session.transcript",
+    "Session.turn",
+    "Session.turns",
+    "Session.update",
+    "Setting.get",
+    "Shell",
+    "Shell.attach",
+    "Shell.list",
+    "Shell.poll",
+    "Shell.stop",
+    "Shell.type",
+    "Shell.wait",
+    "View.action",
+    "View.attach",
+    "View.close",
+    "View.archive",
+    "View.reply",
+    "View.set_status",
+    "View.state",
+    "View.values",
+    "View.thread",
+    "View.submissions",
+    "View.submission",
+    "View.events",
+    "View.changed",
+    "View.run",
+    "View.flush",
+    "View.set_shortcuts",
+    "View.set_agent_note",
+    "View.log",
+    "View.add",
+    "View.drop",
+    "View.get",
+    "View.list",
+    "View.open",
+    "View.update",
+    "Voice.create",
+    "Voice.delete",
+    "Voice.get",
+    "Voice.list",
+    "Voice.sample",
+    "Voice.update",
+    "activity.publish",
+    "brand.clear",
+    "brand.get",
+    "brand.set",
+    "context.call_env",
+    "context.env",
+    "context.is_detached",
+    "context.project_root",
+    "context.provider",
+    "context.run_in_thread",
+    "context.session_root",
+    "context.vc_files",
+    "events.publish",
+    "events.subscribe",
+    "fs.copy",
+    "fs.exists",
+    "fs.list",
+    "fs.mkdir",
+    "fs.move",
+    "fs.read",
+    "fs.read_text",
+    "fs.remove",
+    "fs.stat",
+    "fs.write",
+    "hitl.ask",
+    "hitl.pending",
+    "hooks.block",
+    "hooks.env",
+    "hooks.repair",
+    "keybindings.list",
+    "keybindings.run",
+    "machine.agent_name",
+    "machine.clear_name",
+    "machine.name",
+    "machine.set_agent_name",
+    "machine.set_name",
+    "notify.error",
+    "notify.info",
+    "notify.success",
+    "notify.warn",
+    "python.dependency_sync",
+    "python.environment",
+    "python.runtime",
+    "secrets.forget",
+    "secrets.reveal",
+    "secrets.get",
+    "secrets.list",
+    "secrets.write_file",
+    "slash.error",
+    "slash.ok",
+    "sounds.activate_preset",
+    "sounds.delete_preset",
+    "sounds.get",
+    "sounds.preview",
+    "sounds.save_preset",
+    "sounds.set",
+    "speech.events",
+    "speech.model",
+    "speech.speak",
+    "speech.transcribe",
+    "speech.transcription_events",
+    "state.clear",
+    "state.delete",
+    "state.get",
+    "state.items",
+    "state.keys",
+    "state.pop",
+    "state.set",
+    "state.update",
+    "tools.call",
+    "tools.get",
+]
+
+
 class BlockUpdatedData(TypedDict):
     """The `data` of an event of type `block.updated`."""
 

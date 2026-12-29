@@ -42,6 +42,35 @@ const NAMED: &[(&str, &str)] = &[
     (GATEWAY, "/$defs/client_call_result"),
     (GATEWAY, "/$defs/subscription_ready"),
     ("extension", "/$defs/parameter"),
+    (SDK, "/$defs/table"),
+];
+
+/// The contract of the operations of the SDK.
+const SDK: &str = "sdk";
+
+/// The types that code reads before it knows the type of a node: the name of each copy, what it
+/// copies and its text for people. The fields of a union are one class, and each key is there.
+const READING: &[(&str, &str, &str)] = &[
+    (
+        "ViewNode",
+        "ViewComponent",
+        "A node of any type, with the fields of all types. A node has those of its `type`.",
+    ),
+    (
+        "ViewSnapshot",
+        "ViewLiveView",
+        "A live view to read. A view leaves out the keys without a value.",
+    ),
+    (
+        "ViewFinalSnapshot",
+        "ViewView",
+        "The last state of a view to read. It leaves out the keys without a value.",
+    ),
+    (
+        "ViewVerdict",
+        "ViewLiveResult",
+        "The end of a view to read. It leaves out the keys without a value.",
+    ),
 ];
 
 /// The definitions of `view` that take fewer components than `component`. No class can say "this
@@ -79,6 +108,10 @@ pub(super) struct Printer<'a> {
     names: BTreeMap<At, String>,
     /// The schema of each type. `None` for an alias.
     types: BTreeMap<String, Option<Rc<Schema<'a>>>>,
+    /// The fields of each class.
+    rows: BTreeMap<String, Vec<(String, Type)>>,
+    /// The members of each alias of a union.
+    members: BTreeMap<String, Type>,
     /// The text of each type. A type stands after those that it names.
     pub blocks: Vec<String>,
     /// The references without a name that this place goes through.
@@ -120,6 +153,18 @@ fn operations(documents: &Documents) -> Result<Vec<(String, Operation)>> {
     Ok(all)
 }
 
+/// The id of each row in the operation table of the SDK, in the order of the file.
+fn operation_ids(documents: &Documents) -> Result<Vec<Type>> {
+    #[derive(Deserialize)]
+    struct Row {
+        id: String,
+    }
+    let at = At::new(SDK, "/x-vis-sdk/operations");
+    let rows = Vec::<Row>::deserialize(documents.value(&at)?);
+    let rows = rows.or_else(|error| at.refuse(error))?;
+    Ok(rows.iter().map(|row| word(&quoted(&row.id))).collect())
+}
+
 /// The answer that a status of success has instead of the usual one.
 fn other_answer<'s>((code, status): (&String, &'s Status)) -> Option<&'s str> {
     status.schema.as_deref().filter(|_| code.starts_with('2'))
@@ -137,6 +182,8 @@ impl<'a> Printer<'a> {
             open: BTreeSet::new(),
             names: BTreeMap::new(),
             types: BTreeMap::new(),
+            rows: BTreeMap::new(),
+            members: BTreeMap::new(),
             blocks: Vec::new(),
             inlined: Vec::new(),
         }
@@ -150,6 +197,9 @@ impl<'a> Printer<'a> {
         for (file, pointer) in NAMED {
             self.named(&At::new(file, pointer))?;
         }
+        self.reading()?;
+        let ids = Type::Of("Literal", operation_ids(self.reader.documents)?);
+        self.blocks.push(alias_text("SdkOperationId", &ids));
         let events = self.events()?;
         Ok(format!(
             "{HEAD}\n{}\n\nRESPONSE_TYPES: dict[str, str] = {{\n{routes}}}\n\
@@ -203,6 +253,7 @@ impl<'a> Printer<'a> {
             }
             let kind = self.value(&whole, &format!("{title}Variant"))?;
             self.blocks.push(alias_text(&name, &kind));
+            self.members.insert(name.clone(), kind);
         }
         Ok(name)
     }
@@ -432,7 +483,41 @@ impl<'a> Printer<'a> {
             class_text(&name, doc, &rows)
         };
         self.blocks.push(text);
+        let rows = rows.into_iter().map(|(key, kind)| (key.to_owned(), kind));
+        self.rows.insert(name.clone(), rows.collect());
         Ok(name)
+    }
+
+    /// Write the classes of `READING`.
+    fn reading(&mut self) -> Result<()> {
+        // A member of a union gets the name of the copy too.
+        let copies = READING.iter().flat_map(|(name, source, _)| {
+            let members = self
+                .members
+                .get(*source)
+                .map(Type::words)
+                .unwrap_or_default();
+            let sources = members.into_iter().chain([*source]);
+            sources.map(|source| (source.to_owned(), *name))
+        });
+        let copies: BTreeMap<String, &str> = copies.collect();
+        for (name, _, doc) in READING {
+            let mut fields: BTreeMap<&str, Vec<Type>> = BTreeMap::new();
+            let sources = copies.iter().filter(|(_, copy)| *copy == name);
+            for (key, kind) in sources
+                .filter_map(|(name, _)| self.rows.get(name))
+                .flatten()
+            {
+                fields.entry(key).or_default().push(kind.to_read(&copies));
+            }
+            if fields.is_empty() {
+                return Err(format!("no fields for {name}"));
+            }
+            let rows = fields.into_iter().map(|(key, kinds)| (key, one_of(kinds)));
+            let text = class_text(name, Some(doc), &rows.collect::<Vec<_>>());
+            self.blocks.push(text);
+        }
+        Ok(())
     }
 
     /// A class for each session event, so that a check of `event.type` narrows `event.data`.
