@@ -68,16 +68,16 @@ use vis_contract::{
     package::{self, Descriptor, Role, Target},
     runtime::{RuntimeDescriptor, RuntimeDescriptorPersistence, ToolBinding},
     services::shell::EnvSource,
+    session_peer::context::{
+        self as peer, AllowedCall, Deny, DueReply, Network, NetworkRule, RootMode, RootSource,
+    },
     sessions::Reach,
     worker::{Fault, Hello, PROTOCOL_VERSION},
 };
 use vis_contract::{env::Var, worker::Namespace};
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 use vis_engine::{
-    context::{
-        AllowedCall, DueReply, NetworkAccess, NetworkRule, Root, RootMode, RootSource,
-        SessionContext, WorkerAccess,
-    },
+    context::{Root, SessionContext},
     driver::{Cancel, Invocation, Run, Tools},
     prompt,
     transcript::ToolResult,
@@ -1973,8 +1973,8 @@ pub(crate) fn worker_log_dir(home: &Path) -> Option<PathBuf> {
 fn due(pending: Vec<vis_store::OpenRequest>, iteration: u64) -> Vec<DueReply> {
     let due_iteration = iteration.saturating_add(1);
     let rows = pending.into_iter().map(|request| DueReply {
-        entry_id: request.entry_id,
-        thread_id: request.thread_id,
+        entry_id: request.entry_id.cast_unsigned(),
+        thread_id: request.thread_id.cast_unsigned(),
         author_session_id: request.author_session_id,
         due_iteration,
     });
@@ -3080,23 +3080,17 @@ fn allowed_call(call: &vis_policy::Method) -> AllowedCall {
     }
 }
 
-fn worker_access(policy: &Policy) -> WorkerAccess {
-    let mut access = WorkerAccess {
+fn worker_access(policy: &Policy) -> peer::Access {
+    let texts = |rules: &[Rule]| rules.iter().map(|rule| rule.as_str().to_owned()).collect();
+    let mut access = peer::Access {
         jailed: policy.enabled,
-        ..WorkerAccess::default()
+        deny: Deny {
+            read: texts(&policy.deny_read),
+            write: texts(&policy.deny_write),
+            exec: texts(&policy.deny_exec),
+        },
+        ..peer::Access::default()
     };
-    for (key, rules) in [
-        ("read", &policy.deny_read),
-        ("write", &policy.deny_write),
-        ("exec", &policy.deny_exec),
-    ] {
-        if !rules.is_empty() {
-            access.deny.insert(
-                key.into(),
-                rules.iter().map(|rule| rule.as_str().to_owned()).collect(),
-            );
-        }
-    }
     let net = &policy.network;
     if *net != Default::default() {
         let rules = net.rules.iter().map(|rule| NetworkRule {
@@ -3105,7 +3099,7 @@ fn worker_access(policy: &Policy) -> WorkerAccess {
             ports: rule.ports.clone(),
             allow: rule.allow.iter().map(allowed_call).collect(),
         });
-        access.network = Some(NetworkAccess {
+        access.network = Some(Network {
             allowed_domains: net.allowed_domains.clone(),
             denied_domains: net.denied_domains.clone(),
             exclude_domains: net.exclude_domains.clone(),
@@ -4189,9 +4183,10 @@ mod named_roots_tests {
         add_worker_roots(&mut rows, temp, vec![]);
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].path, canonicalize("/tmp").unwrap());
-        let wire = SessionContext::live("s", None, None, WorkerAccess::default(), rows)
+        let wire = SessionContext::live("s", None, None, peer::Access::default(), rows)
             .unwrap()
             .runtime();
+        let wire = json!(wire);
         assert_eq!(wire["filesystem"]["system_tmp"]["source"], "session");
         assert_eq!(wire["access"]["filesystem"]["system_tmp"], "read-only");
     }
@@ -4207,9 +4202,10 @@ mod named_roots_tests {
         let mut rows = Vec::from_iter(session_temp(&jailed, scratch));
         let shared = worker_temp(Path::new("/home/test/.vis"), &jailed);
         add_worker_roots(&mut rows, shared, vec![]);
-        let wire = SessionContext::live("s", None, None, WorkerAccess::default(), rows)
+        let wire = SessionContext::live("s", None, None, peer::Access::default(), rows)
             .unwrap()
             .runtime();
+        let wire = json!(wire);
         assert_eq!(
             wire["filesystem"]["session_tmp"]["path"],
             "/var/tmp/vis-turn-test"
@@ -4258,7 +4254,7 @@ mod named_roots_tests {
         let config = Sandbox::read(&raw).unwrap();
         let rows = named_roots(&config, &scope, &policy).unwrap();
         let context = SessionContext::live("s", None, None, worker_access(&policy), rows).unwrap();
-        let wire = context.runtime();
+        let wire = json!(context.runtime());
         assert_eq!(
             wire["filesystem"],
             json!({

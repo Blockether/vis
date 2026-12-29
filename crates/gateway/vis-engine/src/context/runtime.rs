@@ -1,173 +1,64 @@
 //! Runtime projection. Grants only come from the live worker policy.
-use super::{Council, DueReply, Fields, Position, SessionContext, Value, WorkerAccess, json};
-use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use super::SessionContext;
+use serde::Deserialize;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+};
 use vis_contract::{
-    agents::AgentStatus,
-    context::{
-        AccessChangesRequire, AppNote, AppNoteKind, Environment, OmittedImages, ProjectKind, Shell,
-        VersionControlKind,
+    context::{AppNote, Environment, Shell, VersionControlKind},
+    session_peer::context::{
+        self as peer, Access, Context, Council, DueReply, HomeRoot, Identity, Position, RootMode,
+        RootSource,
     },
-    ids::{SessionId, TurnId},
-    sessions::{GoalStatus, SessionAgent, SessionRole},
+    sessions::{SessionAgent, SessionRole},
 };
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum RootMode {
-    ReadOnly,
-    ReadWrite,
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-pub enum RootSource {
-    Project,
-    Declared,
-    BuiltIn,
-    Session,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
+/// A folder of the session with its name and its grant.
+#[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Root {
-    #[serde(skip_serializing)]
     pub name: String,
-    pub path: std::path::PathBuf,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: PathBuf,
     pub description: Option<String>,
     pub source: RootSource,
-    #[serde(skip_serializing)]
     pub mode: Option<RootMode>,
 }
 
-fn validate_roots(roots: &BTreeMap<String, Root>) -> Result<(), &'static str> {
+const INVALID_ROOT: &str = "Invalid or duplicate root";
+
+/// The roots of the view, and the grant of each one.
+type Roots = (BTreeMap<String, peer::Root>, BTreeMap<String, RootMode>);
+
+fn read_roots(rows: Vec<Root>) -> Result<Roots, &'static str> {
+    let (mut roots, mut grants) = Roots::default();
     let mut paths = BTreeSet::new();
-    for (id, root) in roots {
-        if id.trim().is_empty()
-            || !root.path.is_absolute()
-            || root.path.to_str().is_none()
-            || !paths.insert(&root.path)
-            || (id == "project") != (root.source == RootSource::Project)
-            || root.mode.is_none() != (root.source == RootSource::BuiltIn)
+    for row in rows {
+        if row.name.trim().is_empty()
+            || !row.path.is_absolute()
+            || (row.name == HomeRoot::Project.wire()) != (row.source == RootSource::Project)
+            || row.mode.is_none() != (row.source == RootSource::BuiltIn)
+            || !paths.insert(row.path.clone())
         {
-            return Err("Invalid or duplicate root");
+            return Err(INVALID_ROOT);
+        }
+        if let Some(mode) = row.mode {
+            grants.insert(row.name.clone(), mode);
+        }
+        let root = peer::Root {
+            path: row
+                .path
+                .into_os_string()
+                .into_string()
+                .map_err(|_| INVALID_ROOT)?,
+            description: row.description,
+            source: row.source,
+        };
+        if roots.insert(row.name, root).is_some() {
+            return Err("Duplicate root ID");
         }
     }
-    Ok(())
-}
-
-/// The session as code in a block sees it (`session_context` of `runtime-session.json`). A fact
-/// that nobody knows is left out, and so is a part without a fact. The field order is the order on
-/// the wire.
-#[derive(Serialize)]
-struct View {
-    session: Identity,
-    filesystem: BTreeMap<String, Root>,
-    access: AccessView,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    scope: Option<Position>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    agent: Option<AgentView>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    environment: Option<EnvironmentView>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    project: Option<ProjectView>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    goal: Option<GoalView>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    budget: Option<BudgetView>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    council: Option<Council>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    omitted_images: Option<OmittedImages>,
-    /// The notes of the apps by their id, in the order of the snapshot.
-    apps: Fields,
-    shells: BTreeMap<String, Shell>,
-    extensions: Fields,
-}
-
-/// Who the session is.
-#[derive(Default, Serialize)]
-pub(super) struct Identity {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) runtime: Option<String>,
-    /// The id of the root where the session works.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) root: Option<&'static str>,
-}
-
-/// The worker policy with the grant of each root.
-#[derive(Serialize)]
-struct AccessView {
-    #[serde(flatten)]
-    policy: WorkerAccess,
-    filesystem: BTreeMap<String, RootMode>,
-    changes_require: AccessChangesRequire,
-}
-
-#[derive(Serialize)]
-struct AgentView {
-    role: SessionRole,
-    interactive: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    parent_id: Option<SessionId>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    leader_id: Option<SessionId>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    team_id: Option<TurnId>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    iterations_used: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    status: Option<AgentStatus>,
-}
-
-#[derive(Default, PartialEq, Serialize)]
-struct EnvironmentView {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    os: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    shell: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    clock: Option<String>,
-}
-
-#[derive(Default, PartialEq, Serialize)]
-struct ProjectView {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    kind: Option<ProjectKind>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    language: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    vc: Option<VersionControlKind>,
-}
-
-#[derive(Default, PartialEq, Serialize)]
-struct GoalView {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    status: Option<GoalStatus>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    objective: Option<String>,
-}
-
-#[derive(Default, PartialEq, Serialize)]
-struct BudgetView {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    input: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    limit: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    compress_at: Option<u64>,
-}
-
-/// The note of one app. Its id is the key.
-#[derive(Serialize)]
-struct AppView {
-    kind: AppNoteKind,
-    title: Option<String>,
-    agent_note: String,
+    Ok((roots, grants))
 }
 
 /// A part of the view, unless it has no fact.
@@ -175,20 +66,10 @@ fn known<T: Default + PartialEq>(part: T) -> Option<T> {
     (part != T::default()).then_some(part)
 }
 
-fn access_view(policy: WorkerAccess, roots: &BTreeMap<String, Root>) -> AccessView {
-    let grants = roots.iter();
-    let grants = grants.filter_map(|(id, root)| Some((id.clone(), root.mode?)));
-    AccessView {
-        policy,
-        filesystem: grants.collect(),
-        changes_require: AccessChangesRequire::Reload,
-    }
-}
-
 /// The session as code in a block sees it. The ID of a leader of itself says nothing.
-fn agent_view(agent: SessionAgent) -> AgentView {
+fn agent_view(agent: SessionAgent) -> peer::Agent {
     let leader = Some(agent.leader_id).filter(|leader| *leader != agent.session_id);
-    AgentView {
+    peer::Agent {
         role: agent.role,
         interactive: agent.interactive,
         parent_id: agent.parent_id,
@@ -199,13 +80,13 @@ fn agent_view(agent: SessionAgent) -> AgentView {
     }
 }
 
-fn app_view(app: AppNote) -> (String, Value) {
-    let view = AppView {
+fn app_view(app: AppNote) -> (String, peer::App) {
+    let view = peer::App {
         kind: app.kind,
         title: app.title,
         agent_note: app.agent_note,
     };
-    (app.id, json!(view))
+    (app.id, view)
 }
 
 impl SessionContext {
@@ -213,18 +94,13 @@ impl SessionContext {
         id: &str,
         runtime: Option<String>,
         vc: Option<VersionControlKind>,
-        access: WorkerAccess,
+        mut access: Access,
         rows: Vec<Root>,
     ) -> Result<Self, &'static str> {
-        let mut roots = BTreeMap::new();
-        for row in rows {
-            if roots.insert(row.name.clone(), row).is_some() {
-                return Err("Duplicate root ID");
-            }
-        }
-        validate_roots(&roots)?;
+        let (roots, grants) = read_roots(rows)?;
+        access.filesystem = grants;
         Ok(Self {
-            id: Some(id.into()),
+            id: id.into(),
             runtime,
             vc,
             access: Some(access),
@@ -234,7 +110,8 @@ impl SessionContext {
     }
 
     pub fn project_root(&self) -> Option<&str> {
-        self.roots.get("project")?.path.to_str()
+        let root = self.roots.get(HomeRoot::Project.wire())?;
+        Some(&root.path)
     }
 
     pub fn set_scope(&mut self, turn: u64, iter: u64, form: u64) {
@@ -258,7 +135,7 @@ impl SessionContext {
     }
 
     pub fn set_agent(&mut self, interactive: bool, child: Option<&vis_contract::agents::Agent>) {
-        let id = self.id.as_deref().unwrap_or_default();
+        let id = self.id.as_str();
         let agent = self.agent.get_or_insert_with(|| {
             SessionAgent::new(SessionRole::Leader, id.into(), id.into(), interactive)
         });
@@ -272,8 +149,9 @@ impl SessionContext {
         }
     }
 
-    pub fn runtime(self) -> Value {
-        let has_project = self.roots.contains_key("project");
+    pub fn runtime(self) -> Context {
+        let home = HomeRoot::Project;
+        let root = self.roots.contains_key(home.wire()).then_some(home);
         let (host, project) = self
             .env
             .map_or((None, None), |env| (Some(env.host), env.project));
@@ -283,32 +161,32 @@ impl SessionContext {
         });
         // A fold made a stale budget wrong.
         let budget = self.budget.filter(|budget| budget.stale != Some(true));
-        json!(View {
+        Context {
             session: Identity {
                 id: self.id,
                 runtime: self.runtime,
-                root: has_project.then_some("project"),
+                root,
             },
-            access: access_view(self.access.unwrap_or_default(), &self.roots),
             filesystem: self.roots,
+            access: self.access.unwrap_or_default(),
             scope: self.scope,
             agent: self.agent.map(agent_view),
-            environment: known(EnvironmentView {
+            environment: known(peer::Environment {
                 os,
                 shell,
                 clock: self.clock,
             }),
-            project: known(ProjectView {
+            project: known(peer::Project {
                 kind,
                 language,
                 vc: self.vc,
             }),
-            goal: known(GoalView {
+            goal: known(peer::Goal {
                 status: self.goal_status,
                 objective: self.goal_objective,
             }),
             budget: budget.and_then(|budget| {
-                known(BudgetView {
+                known(peer::Budget {
                     input: budget.latest_measured_input_tokens,
                     limit: budget.model_input_limit,
                     compress_at: budget.auto_compress_above,
@@ -318,8 +196,8 @@ impl SessionContext {
             omitted_images: self.omitted_images,
             apps: self.apps.into_iter().map(app_view).collect(),
             shells: self.shells,
-            extensions: self.extensions,
-        })
+            extensions: BTreeMap::new(),
+        }
     }
 }
 
@@ -327,18 +205,24 @@ impl SessionContext {
 mod tests {
     use super::*;
     use crate::context::Snapshot;
-    use vis_contract::context::{Access, Host, Position as Place};
+    use serde_json::{Value, json};
+    use vis_contract::context::{
+        Access as SavedAccess, AccessChangesRequire, Host, Position as Place,
+    };
     use vis_testkit::{load_fixture, validate_schema};
 
-    fn worker(access: Value, rows: Vec<Value>) -> Result<SessionContext, &'static str> {
+    fn worker(access: Access, rows: Vec<Value>) -> Result<SessionContext, &'static str> {
         let rows = rows
             .into_iter()
             .map(serde_json::from_value)
             .collect::<Result<_, _>>()
             .map_err(|_| "Invalid root")?;
-        let access = serde_json::from_value(access).map_err(|_| "Invalid access")?;
         let vc = Some(VersionControlKind::Git);
         SessionContext::live("s", Some("example".into()), vc, access, rows)
+    }
+
+    fn view(context: SessionContext) -> Value {
+        json!(context.runtime())
     }
 
     fn snapshot() -> Snapshot {
@@ -361,7 +245,7 @@ mod tests {
         for interactive in [false, true] {
             context.set_agent(interactive, None);
             assert_eq!(
-                context.clone().runtime()["agent"],
+                view(context.clone())["agent"],
                 json!({"role":"leader","interactive":interactive})
             );
         }
@@ -375,10 +259,14 @@ mod tests {
             "rules":[{"host":"example.org","methods":["GET"],"ports":[443],
                 "allow":[{"method":"POST","path":null}]}]
         });
-        let access = json!({"jailed":true,"network":network});
+        let access = Access {
+            jailed: true,
+            network: Some(serde_json::from_value(network.clone()).unwrap()),
+            ..Access::default()
+        };
         let mut context = worker(access, vec![])?;
         context.set_environment(linux(), "now".into());
-        let view = context.runtime();
+        let view = view(context);
         assert_eq!(
             view.get("session"),
             Some(&json!({"id":"s","runtime":"example"}))
@@ -402,20 +290,20 @@ mod tests {
     fn only_a_live_context_has_a_clock_and_grants() {
         let mut saved = snapshot();
         saved.session_env = Some(linux());
-        saved.session_access = Some(Access {
+        saved.session_access = Some(SavedAccess {
             is_jailed: true,
             changes_require: AccessChangesRequire::Reload,
         });
         let mut context = SessionContext::from_snapshot(saved.clone());
-        let view = context.clone().runtime();
-        assert!(view["environment"].get("clock").is_none());
-        assert_eq!(view["access"]["filesystem"], json!({}));
-        assert_eq!(view["scope"], json!({"turn":2,"iter":3,"form":4}));
+        let wire = view(context.clone());
+        assert!(wire["environment"].get("clock").is_none());
+        assert_eq!(wire["access"]["filesystem"], json!({}));
+        assert_eq!(wire["scope"], json!({"turn":2,"iter":3,"form":4}));
         context.set_environment(linux(), "now".into());
         let public = context.public_facts();
         assert_eq!(public.env, saved.session_env);
         assert_eq!(public.access, saved.session_access);
-        assert_eq!(context.runtime()["environment"]["clock"], "now");
+        assert_eq!(view(context)["environment"]["clock"], "now");
     }
 
     #[test]
@@ -423,7 +311,7 @@ mod tests {
         let row = json!({
             "name":"cache","path":std::env::temp_dir(),"source":"built-in","mode":"read-only"
         });
-        assert!(worker(json!({}), vec![row]).is_err());
+        assert!(worker(Access::default(), vec![row]).is_err());
     }
 
     #[test]
@@ -433,7 +321,7 @@ mod tests {
                 "name":name,"path":"/same","source":"declared","mode":"read-only"
             })
         });
-        assert!(worker(json!({"jailed":true}), rows.into()).is_err());
+        assert!(worker(Access::default(), rows.into()).is_err());
     }
 
     #[test]
@@ -458,7 +346,7 @@ mod tests {
                     .collect();
                 assert!(
                     grants.keys().any(|id| !roots.contains_key(id))
-                        || worker(json!({}), rows).is_err(),
+                        || worker(Access::default(), rows).is_err(),
                     "accepted {case}"
                 );
             }

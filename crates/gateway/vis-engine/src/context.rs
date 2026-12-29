@@ -1,6 +1,6 @@
 //! What a session knows about itself, and the operating context budget.
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::{Map, Value, json};
 use std::{collections::BTreeMap, fmt::Write};
 use vis_contract::{
@@ -8,6 +8,7 @@ use vis_contract::{
         Access, AccessChangesRequire, AppNote, Environment, OmittedImages,
         SessionContext as Snapshot, Shell, Spaces, Utilization, VersionControlKind,
     },
+    session_peer::context::{self as peer, Council, Identity, Position},
     sessions::{GoalStatus, SessionAgent},
 };
 mod render;
@@ -15,85 +16,21 @@ mod runtime;
 mod shell;
 mod sync;
 pub use render::{SHELL_UPDATE_HEADER, inline, session_snapshot};
-use runtime::Identity;
-pub use runtime::{Root, RootMode, RootSource};
+pub use runtime::Root;
 pub use shell::ShellSync;
 pub use sync::{ContextSync, GOAL_CLEARED, GoalNote};
 
 pub type Fields = Map<String, Value>;
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
-pub struct WorkerAccess {
-    #[serde(default)]
-    pub jailed: bool,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub deny: BTreeMap<String, Vec<String>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub network: Option<NetworkAccess>,
-}
-
-/// What code in a block can reach (`network` of `runtime-session.json`).
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
-#[serde(default)]
-pub struct NetworkAccess {
-    pub allowed_domains: Vec<String>,
-    pub denied_domains: Vec<String>,
-    pub exclude_domains: Vec<String>,
-    pub allow_private: bool,
-    pub inbound_ports: Vec<u16>,
-    pub rules: Vec<NetworkRule>,
-}
-
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
-#[serde(default)]
-pub struct NetworkRule {
-    pub host: String,
-    pub methods: Vec<String>,
-    pub ports: Vec<u16>,
-    pub allow: Vec<AllowedCall>,
-}
-
-/// A request that a rule allows. Without a path it allows each path.
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
-#[serde(default)]
-pub struct AllowedCall {
-    pub method: String,
-    pub path: Option<String>,
-}
-
-/// The place of a block in the worker context.
-#[derive(Clone, Debug, Serialize)]
-struct Position {
-    turn: u64,
-    iter: u64,
-    form: u64,
-}
-
-/// A Council request that waits for the session, and the step that must answer it.
-#[derive(Clone, Debug, Serialize)]
-pub struct DueReply {
-    pub entry_id: i64,
-    pub thread_id: i64,
-    pub author_session_id: String,
-    pub due_iteration: u64,
-}
-
-#[derive(Clone, Debug, Serialize)]
-struct Council {
-    space_ids: Vec<String>,
-    /// The replies that the session owes.
-    pending: Vec<DueReply>,
-}
-
 /// Authorized session facts. Only the live host can attach filesystem grants.
 #[derive(Clone, Debug, Default)]
 pub struct SessionContext {
-    id: Option<String>,
+    id: String,
     runtime: Option<String>,
     scope: Option<Position>,
     vc: Option<VersionControlKind>,
-    roots: BTreeMap<String, Root>,
-    access: Option<WorkerAccess>,
+    roots: BTreeMap<String, peer::Root>,
+    access: Option<peer::Access>,
     env: Option<Environment>,
     clock: Option<String>,
     agent: Option<SessionAgent>,
@@ -104,7 +41,6 @@ pub struct SessionContext {
     apps: Vec<AppNote>,
     shells: BTreeMap<String, Shell>,
     omitted_images: Option<OmittedImages>,
-    pub extensions: Fields,
 }
 
 /// The facts of a live worker that the snapshot of its session shows. Permissions and pending
@@ -120,16 +56,16 @@ impl SessionContext {
     pub fn from_snapshot(snapshot: Snapshot) -> Self {
         let scope = snapshot.session_scope;
         Self {
-            id: Some(snapshot.session_id.to_string()),
+            id: snapshot.session_id.to_string(),
             scope: Some(Position {
                 turn: scope.turn,
                 iter: scope.iter,
                 form: scope.next_form,
             }),
             vc: snapshot.session_vc.map(|vc| vc.kind),
-            access: snapshot.session_access.map(|access| WorkerAccess {
+            access: snapshot.session_access.map(|access| peer::Access {
                 jailed: access.is_jailed,
-                ..WorkerAccess::default()
+                ..peer::Access::default()
             }),
             env: snapshot.session_env,
             agent: Some(snapshot.session_agent),
@@ -153,7 +89,7 @@ impl SessionContext {
             return Fields::new();
         }
         let session = Identity {
-            id: Some(id.to_owned()),
+            id: id.to_owned(),
             ..Identity::default()
         };
         Fields::from_iter([("session".into(), json!(session))])

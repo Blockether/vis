@@ -3,7 +3,7 @@
 use super::super::super::{Package, Target, interpreter, launcher, prepare};
 use serde_json::{Value, json};
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex, mpsc},
     thread,
     time::{Duration, Instant},
@@ -11,7 +11,7 @@ use std::{
 use vis_contract::{
     config::Sandbox,
     runtime::{SessionTool, ToolParameter},
-    session_peer::{Codec, InterruptReason, Limits, REUSE_TOOLS},
+    session_peer::{Codec, InterruptReason, Limits, REUSE_TOOLS, context::Context},
 };
 use vis_tools::worker::host::session_peer::supervise::{
     Call, CallHandler, CallReply, EvalKey, Launch, Offer, Session, SessionError,
@@ -160,12 +160,16 @@ fn launch_at(
         || super::super::live::session_command(&package, &scope.root, &scope.home, &scratch),
     )
     .unwrap();
-    let mut context = vis_testkit::load_fixture("session-context");
+    let mut context = context();
+    let mut place = |id, path: &Path| {
+        let root = context.filesystem.get_mut(id).unwrap();
+        root.path = path.to_str().unwrap().into();
+    };
     if probe_home || has_root {
-        context["filesystem"]["project"]["path"] = json!(scope.root);
+        place("project", &scope.root);
     }
     if probe_home {
-        context["filesystem"]["lib"]["path"] = json!(scope.home);
+        place("lib", &scope.home);
     }
     peer.configure(
         1,
@@ -180,6 +184,10 @@ fn launch_at(
     )
     .unwrap();
     (peer, codec, authority)
+}
+
+fn context() -> Context {
+    serde_json::from_value(vis_testkit::load_fixture("session-context")).unwrap()
 }
 
 pub(super) fn check_home(source: &str) {
@@ -256,12 +264,9 @@ fn real_session_context_replaces_roots_and_grants_together() {
         assert_eq!(output.trim(), expected);
     };
     check("example /lib read-only");
-    let mut next = vis_testkit::load_fixture("session-context");
-    next["filesystem"].as_object_mut().unwrap().remove("lib");
-    next["access"]["filesystem"]
-        .as_object_mut()
-        .unwrap()
-        .remove("lib");
+    let mut next = context();
+    next.filesystem.remove("lib");
+    next.access.filesystem.remove("lib");
     let tools: Option<&[SessionTool]> = (!peer.reuses_tools()).then_some(&[]);
     peer.configure(2, &next, tools, deadline()).unwrap();
     check("example absent absent");

@@ -70,6 +70,11 @@ impl CallHandler for Calls {
     }
 }
 
+/// A context that a block can get.
+fn context() -> Context {
+    serde_json::from_value(vis_testkit::load_fixture("session-context")).unwrap()
+}
+
 fn deadline() -> Instant {
     Instant::now() + Duration::from_secs(4)
 }
@@ -122,12 +127,7 @@ fn make_session(
     let (session, fake) = connect(offer(), handler, body);
     let session = session.unwrap();
     session
-        .configure(
-            1,
-            &vis_testkit::load_fixture("session-context"),
-            Some(&[]),
-            deadline(),
-        )
+        .configure(1, &context(), Some(&[]), deadline())
         .unwrap();
     (session, fake)
 }
@@ -213,7 +213,7 @@ fn configure_omits_tools_only_after_negotiation_and_ack() {
             peer.send(json!({"id":done["id"],"value":{}}));
         });
         assert_eq!(session.reuses_tools(), reuse);
-        let context = json!({"cwd":"."});
+        let context = context();
         if !reuse {
             assert!(session.configure(2, &context, None, deadline()).is_err());
         }

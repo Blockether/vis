@@ -163,7 +163,7 @@ fn connect(bridge: Bridge, tools: &[SessionTool]) -> Session {
     session
         .configure(
             1,
-            &vis_testkit::load_fixture("session-context"),
+            &serde_json::from_value(vis_testkit::load_fixture("session-context")).unwrap(),
             Some(tools),
             Instant::now() + IO_LIMIT,
         )

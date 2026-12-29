@@ -1,335 +1,292 @@
 //! The session as code in a block sees it: `session_context` of `runtime-session.json`.
 //!
-//! The engine makes this value. These types only check it, so they borrow their texts.
-#![expect(dead_code, reason = "the reader checks the shape of each field")]
+//! The engine fills a [`Context`] before each block. A fact that nobody knows is left out, and so
+//! is a part without a fact.
 
 use super::is_id;
-use crate::strict;
-use core::fmt;
-use serde::{
-    Deserialize, Deserializer,
-    de::{Error, IgnoredAny, MapAccess, Visitor},
+use crate::{
+    agents::AgentStatus,
+    context::{
+        AccessChangesRequire, AppNoteKind, OmittedImages, ProjectKind, Shell, VersionControlKind,
+    },
+    ids::{SessionId, TurnId},
+    open::Object,
+    sessions::{GoalStatus, SessionRole},
+    vocab::vocabulary,
 };
-use serde_json::Value;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-type Names<'a, T> = BTreeMap<&'a str, T>;
-type Texts<'a> = Vec<&'a str>;
-
-#[derive(Deserialize)]
-struct Context<'a> {
-    cwd: Option<&'a str>,
-    #[serde(borrow)]
-    session: Option<Identity<'a>>,
-    scope: Option<Scope>,
-    #[serde(borrow)]
-    filesystem: Option<Names<'a, Root<'a>>>,
-    #[serde(borrow)]
-    access: Option<Access<'a>>,
-    #[serde(borrow)]
-    agent: Option<Agent<'a>>,
-    #[serde(borrow)]
-    environment: Option<Environment<'a>>,
-    #[serde(borrow)]
-    project: Option<Project<'a>>,
-    #[serde(borrow)]
-    goal: Option<Goal<'a>>,
-    budget: Option<Budget>,
-    #[serde(borrow)]
-    council: Option<Council<'a>>,
-    #[serde(borrow)]
-    shells: Option<Shells<'a>>,
-    #[serde(borrow)]
-    apps: Option<Names<'a, AnyObject>>,
-    #[serde(borrow)]
-    extensions: Option<Names<'a, AnyObject>>,
-    symbols: Option<AnyObject>,
-    #[serde(borrow)]
-    omitted_images: Option<OmittedImages<'a>>,
+vocabulary! {
+    /// The root where the session works.
+    HomeRoot {
+        Project => "project",
+    }
+    /// Where a root comes from.
+    RootSource {
+        BuiltIn => "built-in",
+        Declared => "declared",
+        Session => "session",
+        Project => "project",
+    }
+    /// What the tools can do in a root.
+    RootMode {
+        ReadOnly => "read-only",
+        ReadWrite => "read-write",
+    }
 }
 
-#[derive(Deserialize)]
-struct Identity<'a> {
-    id: &'a str,
-    runtime: Option<&'a str>,
-    root: Option<&'a str>,
+/// The whole view of a block. The field order is the order on the wire.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+pub struct Context {
+    pub session: Identity,
+    /// The roots by their ID.
+    pub filesystem: BTreeMap<String, Root>,
+    pub access: Access,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scope: Option<Position>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent: Option<Agent>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub environment: Option<Environment>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project: Option<Project>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub goal: Option<Goal>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub budget: Option<Budget>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub council: Option<Council>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub omitted_images: Option<OmittedImages>,
+    /// The notes of the apps by their ID.
+    pub apps: BTreeMap<String, App>,
+    /// The live shells by their ID.
+    pub shells: BTreeMap<String, Shell>,
+    /// What each extension tells, by its ID.
+    pub extensions: BTreeMap<String, Object>,
 }
 
-#[derive(Deserialize)]
-struct Scope {
-    turn: Option<u64>,
-    iter: Option<u64>,
-    form: Option<u64>,
+/// Who the session is.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+pub struct Identity {
+    pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub runtime: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub root: Option<HomeRoot>,
 }
 
-#[derive(Deserialize)]
-struct Root<'a> {
-    path: &'a str,
-    description: Option<&'a str>,
-    source: Option<RootSource>,
+/// The place of a block.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+pub struct Position {
+    pub turn: u64,
+    pub iter: u64,
+    pub form: u64,
 }
 
-#[derive(Deserialize, Eq, PartialEq)]
-#[serde(rename_all = "kebab-case")]
-enum RootSource {
-    BuiltIn,
-    Declared,
-    Session,
-    Project,
+/// A folder that has a name.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Root {
+    pub path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    pub source: RootSource,
 }
 
-#[derive(Deserialize)]
-struct Access<'a> {
-    jailed: Option<bool>,
-    changes_require: Option<ChangesRequire>,
-    #[serde(borrow)]
-    deny: Option<Deny<'a>>,
-    #[serde(borrow)]
-    network: Option<Network<'a>>,
-    #[serde(borrow)]
-    filesystem: Names<'a, Grant>,
+/// The worker policy, and the grant of each root.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Access {
+    pub jailed: bool,
+    #[serde(default, skip_serializing_if = "Deny::is_empty")]
+    pub deny: Deny,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub network: Option<Network>,
+    pub filesystem: BTreeMap<String, RootMode>,
+    pub changes_require: AccessChangesRequire,
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum ChangesRequire {
-    Reload,
+impl Default for Access {
+    fn default() -> Self {
+        Self {
+            jailed: false,
+            deny: Deny::default(),
+            network: None,
+            filesystem: BTreeMap::new(),
+            changes_require: AccessChangesRequire::Reload,
+        }
+    }
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "kebab-case")]
-enum Grant {
-    ReadOnly,
-    ReadWrite,
+/// The path rules that close a file or a program.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct Deny {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub read: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub write: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub exec: Vec<String>,
 }
 
-#[derive(Deserialize)]
-struct Deny<'a> {
-    #[serde(borrow)]
-    read: Option<Texts<'a>>,
-    #[serde(borrow)]
-    write: Option<Texts<'a>>,
-    #[serde(borrow)]
-    exec: Option<Texts<'a>>,
+impl Deny {
+    const fn is_empty(&self) -> bool {
+        self.read.is_empty() && self.write.is_empty() && self.exec.is_empty()
+    }
 }
 
-#[derive(Deserialize)]
-struct Network<'a> {
-    #[serde(borrow)]
-    allowed_domains: Option<Texts<'a>>,
-    #[serde(borrow)]
-    denied_domains: Option<Texts<'a>>,
-    #[serde(borrow)]
-    exclude_domains: Option<Texts<'a>>,
-    allow_private: Option<bool>,
-    inbound_ports: Option<Vec<u16>>,
-    #[serde(borrow)]
-    rules: Option<Vec<NetworkRule<'a>>>,
+/// What code in a block can reach.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Network {
+    pub allowed_domains: Vec<String>,
+    pub denied_domains: Vec<String>,
+    pub exclude_domains: Vec<String>,
+    pub allow_private: bool,
+    pub inbound_ports: Vec<u16>,
+    pub rules: Vec<NetworkRule>,
 }
 
-#[derive(Deserialize)]
-struct NetworkRule<'a> {
-    host: &'a str,
-    #[serde(borrow)]
-    methods: Option<Texts<'a>>,
-    ports: Option<Vec<u16>>,
-    #[serde(borrow)]
-    allow: Option<Vec<AllowedCall<'a>>>,
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct NetworkRule {
+    pub host: String,
+    pub methods: Vec<String>,
+    pub ports: Vec<u16>,
+    pub allow: Vec<AllowedCall>,
 }
 
-#[derive(Deserialize)]
-struct AllowedCall<'a> {
-    method: &'a str,
-    path: Option<TextOrNull>,
+/// A request that a rule allows. Without a path it allows each path.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct AllowedCall {
+    pub method: String,
+    pub path: Option<String>,
 }
 
-#[derive(Deserialize)]
-struct Agent<'a> {
-    role: Option<&'a str>,
-    interactive: Option<bool>,
-    parent_id: Option<&'a str>,
-    leader_id: Option<&'a str>,
-    team_id: Option<&'a str>,
-    iterations_used: Option<u64>,
-    status: Option<&'a str>,
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Agent {
+    pub role: SessionRole,
+    pub interactive: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<SessionId>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub leader_id: Option<SessionId>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub team_id: Option<TurnId>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub iterations_used: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<AgentStatus>,
 }
 
-#[derive(Deserialize)]
-struct Environment<'a> {
-    os: Option<&'a str>,
-    shell: Option<&'a str>,
-    clock: Option<&'a str>,
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+pub struct Environment {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub os: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shell: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clock: Option<String>,
 }
 
-#[derive(Deserialize)]
-struct Project<'a> {
-    kind: Option<&'a str>,
-    language: Option<&'a str>,
-    vc: Option<&'a str>,
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+pub struct Project {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<ProjectKind>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vc: Option<VersionControlKind>,
 }
 
-#[derive(Deserialize)]
-struct Goal<'a> {
-    status: Option<&'a str>,
-    objective: Option<&'a str>,
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+pub struct Goal {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<GoalStatus>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub objective: Option<String>,
 }
 
-#[derive(Deserialize)]
-struct Budget {
-    input: Option<u64>,
-    limit: Option<u64>,
-    compress_at: Option<u64>,
+/// How full the context is, in tokens.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+pub struct Budget {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub compress_at: Option<u64>,
 }
 
-#[derive(Deserialize)]
-struct Council<'a> {
-    #[serde(borrow)]
-    space_ids: Option<Texts<'a>>,
-    #[serde(borrow)]
-    pending: Option<Vec<DueReply<'a>>>,
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Council {
+    pub space_ids: Vec<String>,
+    /// The replies that the session owes.
+    pub pending: Vec<DueReply>,
 }
 
-#[derive(Deserialize)]
-struct DueReply<'a> {
-    entry_id: Option<u64>,
-    thread_id: Option<u64>,
-    author_session_id: Option<&'a str>,
-    due_iteration: Option<u64>,
+/// A Council request that waits for the session, and the step that must answer it.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct DueReply {
+    pub entry_id: u64,
+    pub thread_id: u64,
+    pub author_session_id: String,
+    pub due_iteration: u64,
 }
 
-/// The live shells by their ID, and the others.
-#[derive(Default)]
-struct Shells<'a> {
-    live: BTreeSet<&'a str>,
-    more: Option<Overflow<'a>>,
+/// The note of an app or a page.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct App {
+    pub kind: AppNoteKind,
+    pub title: Option<String>,
+    pub agent_note: String,
 }
 
-#[derive(Deserialize)]
-struct Shell<'a> {
-    command: Option<&'a str>,
-    shell: Option<&'a str>,
-    started_at: Option<u64>,
-    uptime_ms: Option<u64>,
-    idle_ms: Option<u64>,
-    new_bytes: Option<u64>,
-    is_tty: Option<bool>,
-}
-
-/// The shells that the context only names.
-#[derive(Deserialize)]
-struct Overflow<'a> {
-    count: usize,
-    #[serde(borrow)]
-    items: Vec<NamedShell<'a>>,
-}
-
-#[derive(Deserialize)]
-struct NamedShell<'a> {
-    id: &'a str,
-}
-
-#[derive(Deserialize)]
-struct OmittedImages<'a> {
-    meaning: Option<&'a str>,
-    recover: Option<&'a str>,
-    #[serde(borrow)]
-    items: Option<Vec<OmittedImage<'a>>>,
-}
-
-#[derive(Deserialize)]
-struct OmittedImage<'a> {
-    id: Option<&'a str>,
-    filename: Option<TextOrNull>,
-    scope: Option<&'a str>,
-    reason: Option<&'a str>,
-}
-
-/// An object whose keys the contract does not know.
-struct AnyObject;
-
-/// A field that can say that there is no text.
-struct TextOrNull;
-
-/// Whether a block can get this context. The names in it agree with each other.
-pub(super) fn is_valid(context: &Value) -> bool {
-    let Value::Object(fields) = context else {
-        return false;
-    };
-    // A path alone replaces the whole view.
-    let is_alone = |cwd: &str| fields.len() == 1 && is_filled(cwd) && !cwd.contains('\0');
-    strict::read(context)
-        .is_ok_and(|context: Context<'_>| context.cwd.map_or_else(|| context.agrees(), is_alone))
-}
-
-fn is_filled(text: &str) -> bool {
-    !text.trim().is_empty()
-}
-
-impl Context<'_> {
-    /// Each name means something in this view.
-    fn agrees(&self) -> bool {
-        let Self {
-            session: Some(session),
-            filesystem: Some(roots),
-            access: Some(access),
-            shells: Some(shells),
-            apps: Some(apps),
-            extensions: Some(extensions),
-            ..
-        } = self
-        else {
-            return false;
-        };
+impl Context {
+    /// Whether a block can get this context. Each name means something in this view.
+    #[must_use]
+    pub fn is_valid(&self) -> bool {
         let is_available = |id: &str| {
-            roots
-                .get(id)
-                .is_some_and(|root| root.source != Some(RootSource::BuiltIn))
+            let root = self.filesystem.get(id);
+            root.is_some_and(|root| root.source != RootSource::BuiltIn)
         };
         let mut paths = BTreeSet::new();
-        session.is_valid()
-            && session.root.is_none_or(is_available)
-            && roots.iter().all(|(id, root)| {
-                is_filled(id)
-                    && is_absolute(root.path)
-                    && path_key(root.path).is_some_and(|key| paths.insert(key))
-            })
-            && access.filesystem.keys().all(|id| is_available(id))
-            && shells.agrees()
-            && apps.keys().chain(extensions.keys()).all(|id| is_filled(id))
+        self.session.is_valid()
             && self
-                .scope
-                .as_ref()
-                .is_none_or(|scope| scope.form != Some(0))
+                .session
+                .root
+                .is_none_or(|root| is_available(root.wire()))
+            && self.filesystem.iter().all(|(id, root)| {
+                is_filled(id)
+                    && is_absolute(&root.path)
+                    && path_key(&root.path).is_some_and(|key| paths.insert(key))
+            })
+            && self.access.filesystem.keys().all(|id| is_available(id))
+            && self.shells.keys().all(|id| is_shell_id(id))
+            && self
+                .apps
+                .keys()
+                .chain(self.extensions.keys())
+                .all(|id| is_filled(id))
+            && self.scope.is_none_or(|scope| scope.form != 0)
             && self.council.as_ref().is_none_or(Council::is_valid)
     }
 }
 
-impl Identity<'_> {
+impl Identity {
     fn is_valid(&self) -> bool {
-        is_filled(self.id)
-            && self.runtime.is_none_or(is_filled)
-            && self.root.is_none_or(|root| root == "project")
+        is_filled(&self.id) && self.runtime.as_deref().is_none_or(is_filled)
     }
 }
 
-impl Council<'_> {
+impl Council {
     fn is_valid(&self) -> bool {
-        let mut pending = self.pending.iter().flatten();
-        pending.all(|reply| reply.entry_id.is_none_or(is_id) && reply.thread_id.is_none_or(is_id))
+        let mut pending = self.pending.iter();
+        pending.all(|reply| is_id(reply.entry_id) && is_id(reply.thread_id))
     }
 }
 
-impl Shells<'_> {
-    fn agrees(&self) -> bool {
-        let Some(more) = &self.more else {
-            return true;
-        };
-        let mut seen = BTreeSet::new();
-        more.count == more.items.len()
-            && more.items.iter().all(|shell| {
-                is_shell_id(shell.id) && !self.live.contains(shell.id) && seen.insert(shell.id)
-            })
-    }
+fn is_filled(text: &str) -> bool {
+    !text.trim().is_empty()
 }
 
 /// `p` and a number from one.
@@ -390,80 +347,6 @@ fn path_key(path: &str) -> Option<String> {
         count = count.saturating_add(1);
     }
     (!unc || count >= 2).then_some(key)
-}
-
-struct ReadShells;
-
-impl<'de> Visitor<'de> for ReadShells {
-    type Value = Shells<'de>;
-
-    fn expecting(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        out.write_str("shells by their ID")
-    }
-
-    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
-        let mut shells = Shells::default();
-        while let Some(id) = map.next_key::<&str>()? {
-            if id == "_more" {
-                shells.more = Some(map.next_value()?);
-            } else if is_shell_id(id) {
-                map.next_value::<Shell<'_>>()?;
-                shells.live.insert(id);
-            } else {
-                return Err(A::Error::custom("not the ID of a shell"));
-            }
-        }
-        Ok(shells)
-    }
-}
-
-impl<'de: 'a, 'a> Deserialize<'de> for Shells<'a> {
-    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
-        from.deserialize_map(ReadShells)
-    }
-}
-
-struct ReadObject;
-
-impl<'de> Visitor<'de> for ReadObject {
-    type Value = AnyObject;
-
-    fn expecting(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        out.write_str("an object")
-    }
-
-    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
-        while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
-        Ok(AnyObject)
-    }
-}
-
-impl<'de> Deserialize<'de> for AnyObject {
-    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
-        from.deserialize_map(ReadObject)
-    }
-}
-
-impl<'de> Deserialize<'de> for TextOrNull {
-    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
-        struct Read;
-        impl Visitor<'_> for Read {
-            type Value = TextOrNull;
-
-            fn expecting(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-                out.write_str("a text or null")
-            }
-
-            fn visit_unit<E: Error>(self) -> Result<TextOrNull, E> {
-                Ok(TextOrNull)
-            }
-
-            fn visit_str<E: Error>(self, _: &str) -> Result<TextOrNull, E> {
-                Ok(TextOrNull)
-            }
-        }
-        from.deserialize_any(Read)
-    }
 }
 
 #[test]

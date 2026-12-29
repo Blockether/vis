@@ -1,9 +1,9 @@
 //! The types take exactly what `runtime-session.json` allows.
 
-use super::*;
+use super::{context::Context, *};
 use crate::{package::Role, runtime::ToolParameter, worker::Fault};
 use serde_json::{Map, Value, json};
-use vis_testkit::validate_schema;
+use vis_testkit::{load_fixture, validate_schema};
 
 mod context;
 
@@ -209,7 +209,8 @@ fn a_request_is_valid_when_the_contract_allows_it() {
     let name = |size| "x".repeat(size);
     let (long, longer) = (name(1024), name(1025));
     let (text, more_text) = (name(65_536), name(65_537));
-    let cwd = json!({"cwd":"."});
+    let named: Context = serde_json::from_value(load_fixture("session-context")).unwrap();
+    let nameless = Context::default();
     let tool = |id: &str, path: &[String], param: &str, doc: Option<String>| SessionTool {
         id: id.into(),
         path: path.to_vec(),
@@ -261,17 +262,17 @@ fn a_request_is_valid_when_the_contract_allows_it() {
         },
         Request::Configure {
             revision: 1,
-            context: &cwd,
+            context: &named,
             tools: None,
         },
         Request::Configure {
             revision: 0,
-            context: &cwd,
+            context: &named,
             tools: None,
         },
         Request::Configure {
             revision: 1,
-            context: &Value::Null,
+            context: &nameless,
             tools: Some(&[]),
         },
         eval(1, Source::Text(""), None),
@@ -307,7 +308,7 @@ fn a_request_is_valid_when_the_contract_allows_it() {
     }));
     requests.extend(tools.chunks(1).map(|tools| Request::Configure {
         revision: 1,
-        context: &cwd,
+        context: &named,
         tools: Some(tools),
     }));
     let mut valid = 0;

@@ -23,7 +23,7 @@ use vis_contract::{
     env::Var,
     package::{Descriptor, PackageOperation, Role},
     runtime::{BlockFault, Eval, Evaluation},
-    session_peer::{Codec, InterruptReason, Limits, REUSE_TOOLS, Repair, Seal},
+    session_peer::{Codec, InterruptReason, Limits, REUSE_TOOLS, Repair, Seal, context::Context},
     worker::{CallId, Fault, Operation},
 };
 use vis_gateway_core::store::SessionFacts;
@@ -334,10 +334,7 @@ impl Peer {
         self.relay.set(None);
     }
 
-    pub(in super::super) async fn configure(&self, context: Value) -> io::Result<()> {
-        if !context.is_object() {
-            return Err(io::Error::other("Missing session context."));
-        }
+    pub(in super::super) async fn configure(&self, context: Context) -> io::Result<()> {
         let revision = self
             .revision
             .load(Ordering::SeqCst)

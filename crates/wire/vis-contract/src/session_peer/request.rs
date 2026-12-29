@@ -1,12 +1,11 @@
 //! What the host sends.
 
 use super::{
-    AnswerKind, Codec, LABEL_BYTES, Limits, PROTOCOL, Seal, are_features, context, holds,
+    AnswerKind, Codec, LABEL_BYTES, Limits, PROTOCOL, Seal, are_features, context::Context, holds,
     is_at_most, is_id, is_tool,
 };
 use crate::{package::Role, runtime::SessionTool, worker::Fault};
 use serde::Serialize;
-use serde_json::Value;
 
 /// What the host asks the peer to do.
 #[derive(Debug, Serialize)]
@@ -21,7 +20,7 @@ pub enum Request<'a> {
     Configure {
         revision: u64,
         /// The session as code in a block sees it.
-        context: &'a Value,
+        context: &'a Context,
         /// Absent when the peer keeps its last tools.
         #[serde(skip_serializing_if = "Option::is_none")]
         tools: Option<&'a [SessionTool]>,
@@ -122,7 +121,7 @@ impl Request<'_> {
                 tools,
             } => {
                 is_id(*revision)
-                    && context::is_valid(context)
+                    && context.is_valid()
                     && tools.is_none_or(|tools| tools.iter().all(is_tool))
             }
             Self::Eval {

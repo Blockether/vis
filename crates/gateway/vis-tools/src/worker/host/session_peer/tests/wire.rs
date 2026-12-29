@@ -1,7 +1,15 @@
 use super::super::wire::{decode, encode, encode_request, read};
 use serde_json::{Value, json};
 use std::io;
-use vis_contract::session_peer::{InterruptReason, Limits, Numbered, Request};
+use vis_contract::session_peer::{InterruptReason, Limits, Numbered, Request, context::Context};
+
+/// A context that a block can get, in the project `path`.
+fn context(path: &str) -> Context {
+    let mut context: Context =
+        serde_json::from_value(vis_testkit::load_fixture("session-context")).unwrap();
+    context.filesystem.get_mut("project").unwrap().path = path.into();
+    context
+}
 
 fn tree(input: &[u8], limits: Limits) -> io::Result<(Value, usize)> {
     read(&mut &*input, limits, |line, budget| {
@@ -52,7 +60,7 @@ fn literal_number_marker_stays_a_map() {
 
 #[test]
 fn configure_byte_budget_includes_the_request_envelope() {
-    let context = json!({"cwd":"é"});
+    let context = context("/é");
     let request = Request::Configure {
         revision: 2,
         context: &context,
@@ -90,7 +98,7 @@ fn a_request_that_the_contract_forbids_is_not_written() {
         depth: 1,
         ..Limits::MAX
     };
-    let context = json!({"cwd":"."});
+    let context = context("/project");
     let configure = Request::Configure {
         revision: 1,
         context: &context,

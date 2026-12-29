@@ -1,6 +1,11 @@
-use super::{super::context::is_valid, allows, mutations};
+use super::{super::context::Context, allows, mutations};
 use serde_json::{Value, json};
 use vis_testkit::load_fixture;
+
+/// Whether a context can say this, and a block can get it.
+fn is_valid(context: &Value) -> bool {
+    serde_json::from_value(context.clone()).is_ok_and(|context: Context| context.is_valid())
+}
 
 fn in_schema(context: &Value) -> bool {
     allows("session_context", context)
@@ -15,15 +20,14 @@ fn full() -> Value {
         "agent": {"role":"leader","interactive":true,"parent_id":"a","leader_id":"b",
             "team_id":"c","iterations_used":0,"status":"running"},
         "environment": {"os":"linux","shell":"bash","clock":"now"},
-        "project": {"kind":"git","language":"rust","vc":"git"},
+        "project": {"kind":"single","language":"rust","vc":"git"},
         "goal": {"status":"active","objective":"x"},
         "council": {"space_ids":["a"],"pending":[{"entry_id":1,"thread_id":1,
             "author_session_id":"a","due_iteration":0}]},
         "shells": {"p1":{"command":"ls","shell":"bash","started_at":1,"uptime_ms":1,"idle_ms":0,
-            "new_bytes":0,"is_tty":true},"_more":{"count":1,"items":[{"id":"p2"}]}},
-        "apps": {"a":{"kind":"x"}},
+            "new_bytes":0,"is_tty":true}},
+        "apps": {"a":{"kind":"app","title":null,"agent_note":"n"}},
         "extensions": {"b":{}},
-        "symbols": {"c":1},
         "omitted_images": {"meaning":"a","recover":"b","items":[{"id":"a","filename":null,
             "scope":"t1","reason":"old"}]},
     });
@@ -38,48 +42,41 @@ fn full() -> Value {
 }
 
 #[test]
-fn a_changed_context_is_valid_when_the_contract_allows_it() {
+fn a_context_that_a_block_can_get_is_in_the_contract() {
     let base = full();
-    assert!(in_schema(&base) && is_valid(&base));
-    // The names in these parts must also agree with each other, which the schema only tells.
-    let has_links = |change: &str| {
-        [
-            "/filesystem",
-            "/access/filesystem",
-            "/shells/_more",
-            "/session/root",
-        ]
-        .iter()
-        .any(|part| change.starts_with(part))
-            || change.starts_with(" without")
-    };
-    let (mut exact, mut accepted) = (0, 0);
+    let context: Context = serde_json::from_value(base.clone()).unwrap();
+    assert!(context.is_valid() && in_schema(&base));
+    assert_eq!(json!(context), base);
+    let (mut sent, mut refused) = (0, 0);
     for (change, context) in mutations(&base) {
-        let allowed = in_schema(&context);
-        if has_links(&change) {
-            assert!(allowed || !is_valid(&context), "{change}");
+        let Ok(context) = serde_json::from_value::<Context>(context) else {
+            continue;
+        };
+        if context.is_valid() {
+            assert!(in_schema(&json!(context)), "{change}");
+            sent += 1;
         } else {
-            assert_eq!(is_valid(&context), allowed, "{change}");
-            exact += 1;
-            accepted += usize::from(allowed);
+            refused += 1;
         }
     }
-    assert!(exact > 1500 && accepted > 300, "{exact} {accepted}");
+    assert!(sent > 300 && refused > 20, "{sent} {refused}");
 }
 
 #[test]
-fn an_overlay_that_the_contract_refuses_is_invalid() {
+fn an_overlay_that_the_contract_refuses_is_not_sent() {
     for (name, overlay) in load_fixture("session-context-invalid").as_object().unwrap() {
-        let mut context = load_fixture("session-context");
-        let fields = context.as_object_mut().unwrap();
+        let mut wire = load_fixture("session-context");
+        let fields = wire.as_object_mut().unwrap();
         fields.extend(overlay.as_object().unwrap().clone());
-        assert!(!is_valid(&context), "{name}");
+        let context = serde_json::from_value::<Context>(wire.clone());
+        // The type has no place for an unknown field, so what is left of the context is right.
+        let is_lost = context.is_ok_and(|context| context.is_valid() && json!(context) == wire);
+        assert!(!is_lost, "{name}");
     }
 }
 
 #[test]
-fn a_context_is_a_full_view_or_a_path_alone() {
-    assert!(is_valid(&json!({"cwd":"."})));
+fn a_context_has_all_its_parts_and_each_part_a_name() {
     for name in [
         "session",
         "filesystem",
@@ -92,53 +89,17 @@ fn a_context_is_a_full_view_or_a_path_alone() {
         context.as_object_mut().unwrap().remove(name);
         assert!(!is_valid(&context), "{name}");
     }
-    for (context, allowed) in [
-        (json!({"cwd":"a\0b"}), true),
-        (json!({"cwd":" "}), false),
-        (json!({"cwd":".","apps":{}}), false),
-        (json!({}), false),
-        (json!([]), false),
-    ] {
-        assert_eq!(in_schema(&context), allowed, "{context}");
-        assert!(!is_valid(&context), "{context}");
-    }
-}
-
-#[test]
-fn the_other_shells_are_distinct_and_have_their_count() {
-    for (shells, valid) in [
-        (json!({}), true),
-        (
-            json!({"p1":{"command":"ls","new_bytes":18_446_744_073_709_551_615_u64}}),
-            true,
-        ),
-        (json!({"_more":{"count":0,"items":[]}}), true),
-        (json!({"_more":{"count":1}}), false),
-        (json!({"_more":null}), false),
-        (
-            json!({"_more":{"count":18_446_744_073_709_551_615_u64,"items":[]}}),
-            false,
-        ),
-        (
-            json!({"p1":{},"_more":{"count":1,"items":[{"id":"p2"}]}}),
-            true,
-        ),
-        (
-            json!({"p1":{},"_more":{"count":2,"items":[{"id":"p2"}]}}),
-            false,
-        ),
-        (
-            json!({"_more":{"count":2,"items":[{"id":"p2"},{"id":"p2"}]}}),
-            false,
-        ),
-        (
-            json!({"p1":{},"_more":{"count":1,"items":[{"id":"p1"}]}}),
-            false,
-        ),
+    let shell = full()["shells"]["p1"].clone();
+    for (id, valid) in [
+        ("p1", true),
+        ("p20", true),
+        ("p0", false),
+        ("p01", false),
+        ("x", false),
     ] {
         let mut context = load_fixture("session-context");
-        context["shells"] = shells;
-        assert_eq!(is_valid(&context), valid, "{}", context["shells"]);
+        context["shells"] = json!({id: shell});
+        assert_eq!(is_valid(&context), valid, "{id}");
     }
 }
 

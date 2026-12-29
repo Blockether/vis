@@ -30,7 +30,8 @@ use vis_contract::{
     runtime::SessionTool,
     session_peer::{
         Answer, AnswerKind, CaptureAnswer, Codec, EvalAnswer, HelloAnswer, InterruptReason, Limits,
-        Omission, Output, PROTOCOL, REUSE_TOOLS, Request, Seal, Sink, are_features, is_id,
+        Omission, Output, PROTOCOL, REUSE_TOOLS, Request, Seal, Sink, are_features,
+        context::Context, is_id,
     },
     worker::Fault,
 };
@@ -552,7 +553,7 @@ impl Session {
     pub fn configure(
         &self,
         revision: u64,
-        context: &Value,
+        context: &Context,
         tools: Option<&[SessionTool]>,
         deadline: Instant,
     ) -> Result<()> {

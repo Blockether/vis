@@ -8,6 +8,7 @@ use vis_contract::{
         SessionContext as Snapshot, Shell, Utilization, VersionControl, VersionControlKind,
     },
     event::Payload,
+    session_peer::context::Access,
     sessions::{SessionAgent, SessionRole},
     shell::Interpreter,
     turns::{AttachmentPreview, TurnQueueEdit, TurnRequest},
@@ -73,7 +74,7 @@ fn worker(
         session["id"].as_str().unwrap(),
         session["runtime"].as_str().map(str::to_owned),
         None,
-        serde_json::from_value(session["access"].clone()).unwrap(),
+        Access::default(),
         rows.iter()
             .map(|row| serde_json::from_value(row.clone()).unwrap())
             .collect(),
@@ -632,8 +633,8 @@ fn a_worker_gets_no_budget_that_a_fold_made_stale() {
             stale,
             projected_input_tokens: stale.map(|_| 121_000),
         });
-        let mut context = context::SessionContext::from_snapshot(session).runtime();
-        context["budget"].take()
+        let context = context::SessionContext::from_snapshot(session).runtime();
+        json!(context.budget)
     };
     assert_eq!(
         budget(None),
@@ -716,14 +717,14 @@ fn one_context_projects_identity_without_leaking_worker_grants() {
         json!({"name":"project","source":"project","path":"/project","mode":"read-write"}),
         json!({"name":"lib","source":"declared","path":"/lib","description":"Library","mode":"read-only"}),
     ];
-    let session = json!({"id":"example","runtime":"example","access":{"jailed":false}});
+    let session = json!({"id":"example","runtime":"example"});
     assert!(worker(&session, &[rows[0].clone(), rows[0].clone()]).is_err());
     let worker = worker(&session, &rows).unwrap();
-    let wire = worker.clone().runtime();
+    let wire = json!(worker.clone().runtime());
     assert_eq!(wire, vis_testkit::load_fixture("session-context"));
     assert_schema("runtime-session", "session_context", &wire);
     let snapshot = SessionContext::from_snapshot(snapshot(SessionRole::Leader, true));
-    let runtime = snapshot.with_worker(&worker).runtime();
+    let runtime = json!(snapshot.with_worker(&worker).runtime());
     assert_eq!(runtime["extensions"], json!({}));
     assert_eq!(runtime["access"], wire["access"]);
     assert_eq!(runtime["session"], wire["session"]);
@@ -779,9 +780,9 @@ fn fold_open_range_excludes_future_steps_and_keep_live_boundaries() {
 
 #[test]
 fn built_in_caches_are_not_worker_grants() {
-    let session = json!({"id":"s","access":{}});
+    let session = json!({"id":"s"});
     let cache = json!({"name":"cache","source":"built-in","path":"/cache"});
-    let wire = worker(&session, &[cache]).unwrap().runtime();
+    let wire = json!(worker(&session, &[cache]).unwrap().runtime());
     assert_eq!(wire["filesystem"]["cache"]["path"], "/cache");
     assert_eq!(wire["access"]["filesystem"], json!({}));
     assert!(wire["session"].get("root").is_none());

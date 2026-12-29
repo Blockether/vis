@@ -347,7 +347,7 @@ fn a_configure_request_has_its_own_byte_limit() {
         }]
     };
     let error = session
-        .configure(2, &json!({"cwd":"."}), Some(&tools(4096)), deadline())
+        .configure(2, &context(), Some(&tools(4096)), deadline())
         .unwrap_err();
     assert_eq!(error.to_string(), "session byte limit exceeded");
     // The limit is only for this request.

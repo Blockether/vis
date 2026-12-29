@@ -88,12 +88,7 @@ fn exercise(
     outside: &Path,
     reaped: mpsc::Receiver<u64>,
 ) -> Result<()> {
-    session.configure(
-        1,
-        &vis_testkit::load_fixture("session-context"),
-        Some(&[]),
-        deadline(),
-    )?;
+    session.configure(1, &context(), Some(&[]), deadline())?;
     let bytes = b"checkpoint";
     session
         .restore(&bytes[..], bulk::seal(bytes), &codec, deadline())

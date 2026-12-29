@@ -4,7 +4,6 @@ use super::{AttachmentOwner, Policy, Session};
 #[cfg(windows)]
 use crate::compat::fs::MetadataExt;
 use crate::host::callbacks::TaskHandles;
-use serde_json::Value;
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
 use std::{
@@ -20,7 +19,7 @@ use std::{
 };
 use tokio::time::Instant;
 use vis_codec::lock::Lock;
-use vis_contract::env::Var;
+use vis_contract::{env::Var, session_peer::context::Context};
 
 const DEFAULT_TTL_MS: i64 = 60_000;
 const DEFAULT_REAPER_MS: i64 = 1_000;
@@ -289,7 +288,7 @@ pub(super) struct Worker {
 }
 
 impl Worker {
-    pub(super) async fn configure_context(&self, data: Value) -> io::Result<()> {
+    pub(super) async fn configure_context(&self, data: Context) -> io::Result<()> {
         let peer = self
             .peer
             .as_ref()
@@ -394,7 +393,7 @@ mod tests {
             }
             self.alive.load(Ordering::SeqCst)
         }
-        fn request(&self, _: Operation) -> RuntimeFuture<'_, Value> {
+        fn request(&self, _: Operation) -> RuntimeFuture<'_, serde_json::Value> {
             panic!("Use only the worker lifetime.")
         }
     }
