@@ -11,6 +11,8 @@ pub use stream::{ChunkStream, chunks};
 
 pub const CONTROL_BYTES: usize = 20 * 1024 * 1024;
 pub const CHUNK_BYTES: usize = 64 * 1024;
+pub(crate) const INVALID_JSON: &str = "Invalid control JSON.";
+pub(crate) const NO_OBJECT: &str = "A control frame must be a JSON object.";
 
 #[derive(Debug, PartialEq)]
 pub enum Frame {
@@ -20,6 +22,12 @@ pub enum Frame {
         stream: u64,
         bytes: Vec<u8>,
     },
+}
+
+/// A frame whose JSON is not read yet.
+pub(crate) enum Raw {
+    Control(Vec<u8>),
+    Chunk { stream: u64, bytes: Vec<u8> },
 }
 
 #[derive(Debug)]
@@ -32,15 +40,28 @@ impl<R: AsyncRead + Unpin> Reader<R> {
 
     /// Read one complete frame. Do not cancel a read and then reuse the reader.
     pub async fn read(&mut self) -> io::Result<Option<Frame>> {
+        let line = match self.next().await? {
+            None => return Ok(None),
+            Some(Raw::Chunk { stream, bytes }) => return Ok(Some(Frame::Chunk { stream, bytes })),
+            Some(Raw::Control(line)) => line,
+        };
+        let value: Value = serde_json::from_slice(&line).map_err(|_| invalid(INVALID_JSON))?;
+        if !value.is_object() {
+            return Err(invalid(NO_OBJECT));
+        }
+        Ok(Some(Frame::Control(value)))
+    }
+
+    pub(crate) async fn next(&mut self) -> io::Result<Option<Raw>> {
         let prefix = self.0.fill_buf().await?.first().copied();
         match prefix {
             None => Ok(None),
             Some(0) => self.chunk().await.map(Some),
-            Some(_) => self.control().await.map(Some),
+            Some(_) => self.control().await.map(Raw::Control).map(Some),
         }
     }
 
-    async fn chunk(&mut self) -> io::Result<Frame> {
+    async fn chunk(&mut self) -> io::Result<Raw> {
         self.0.consume(1);
         let stream = self.0.read_u64().await?;
         let size = usize::try_from(self.0.read_u32().await?)
@@ -50,10 +71,10 @@ impl<R: AsyncRead + Unpin> Reader<R> {
         }
         let mut bytes = vec![0; size];
         self.0.read_exact(&mut bytes).await?;
-        Ok(Frame::Chunk { stream, bytes })
+        Ok(Raw::Chunk { stream, bytes })
     }
 
-    async fn control(&mut self) -> io::Result<Frame> {
+    async fn control(&mut self) -> io::Result<Vec<u8>> {
         let mut line = Vec::new();
         let limit =
             u64::try_from(CONTROL_BYTES).map_err(|_| invalid("Invalid control frame limit."))?;
@@ -66,12 +87,7 @@ impl<R: AsyncRead + Unpin> Reader<R> {
                 "The control frame exceeds the pipe limit or is incomplete.",
             ));
         }
-        let value: Value =
-            serde_json::from_slice(&line).map_err(|_| invalid("Invalid control JSON."))?;
-        if !value.is_object() {
-            return Err(invalid("A control frame must be a JSON object."));
-        }
-        Ok(Frame::Control(value))
+        Ok(line)
     }
 }
 
@@ -108,9 +124,13 @@ impl<W: AsyncWrite + Unpin> Writer<W> {
 }
 
 pub(crate) fn encode(frame: &impl Serialize) -> io::Result<Vec<u8>> {
-    let mut bytes = serde_json::to_vec(frame)?;
+    finish(serde_json::to_vec(frame)?)
+}
+
+/// Make a control frame of its JSON.
+pub(crate) fn finish(mut bytes: Vec<u8>) -> io::Result<Vec<u8>> {
     if bytes.first() != Some(&b'{') {
-        return Err(invalid("A control frame must be a JSON object."));
+        return Err(invalid(NO_OBJECT));
     }
     if bytes.len() >= CONTROL_BYTES {
         return Err(invalid("The control frame exceeds the pipe limit."));
@@ -119,6 +139,6 @@ pub(crate) fn encode(frame: &impl Serialize) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-fn invalid(message: &'static str) -> io::Error {
+pub(crate) fn invalid(message: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
 }

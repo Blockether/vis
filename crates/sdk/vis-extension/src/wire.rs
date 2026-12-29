@@ -1,7 +1,11 @@
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize, Deserializer, Serialize,
+    de::{IgnoredAny, IntoDeserializer},
+};
 use serde_json::{Map, Value};
+use vis_contract::foreign;
 
-use crate::{Error, Fault, Result};
+use crate::{Error, Fault, Result, frame};
 
 pub(crate) const MAX_ID: u64 = (1 << 53) - 1;
 const NAME_CHARS: usize = 256;
@@ -31,31 +35,128 @@ impl CallId {
     }
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "snake_case", tag = "op", deny_unknown_fields)]
-pub(crate) enum Request {
-    Hello {
-        protocol_version: u8,
-        role: String,
-        limits: Object,
-    },
-    Bind {
-        package_dir: String,
-        declaration: Object,
-        implementation: String,
-        prepared: Object,
-    },
-    Call {
-        call: CallId,
-        kind: Kind,
-        target: String,
-        arguments: Object,
-        context: Object,
-    },
-    Cancel {
-        call: CallId,
-    },
+/// An operation that the host asks for.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Op {
+    Hello,
+    Bind,
+    Call,
+    Cancel,
     Stop,
+    #[serde(other)]
+    Unknown,
+}
+
+/// What tells the frames of the host apart. A frame without an operation is a reply.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub(crate) struct Head {
+    #[serde(deserialize_with = "foreign::count")]
+    id: Option<u64>,
+    #[serde(deserialize_with = "operation")]
+    pub(crate) op: Option<Op>,
+    /// A frame for a worker that serves more than one package.
+    #[serde(rename = "package", deserialize_with = "is_there")]
+    pub(crate) has_package: bool,
+}
+
+impl Head {
+    pub(crate) fn read(line: &str) -> Result<Self> {
+        let head = foreign::read(line).map_err(|_| frame::invalid(frame::INVALID_JSON))?;
+        if !line.trim_start().starts_with('{') {
+            return Err(frame::invalid(frame::NO_OBJECT).into());
+        }
+        Ok(head)
+    }
+
+    pub(crate) fn id(&self) -> Result<u64> {
+        let id = self.id.filter(|id| (1..=MAX_ID).contains(id));
+        id.ok_or(Error::Protocol("Invalid frame ID."))
+    }
+}
+
+fn operation<'de, D: Deserializer<'de>>(from: D) -> std::result::Result<Option<Op>, D::Error> {
+    let name = foreign::text(from)?;
+    Op::deserialize(name.into_deserializer()).map(Some)
+}
+
+fn is_there<'de, D: Deserializer<'de>>(from: D) -> std::result::Result<bool, D::Error> {
+    IgnoredAny::deserialize(from).map(|_| true)
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Hello {
+    #[serde(rename = "id")]
+    _id: IgnoredAny,
+    #[serde(rename = "op")]
+    _op: IgnoredAny,
+    pub(crate) protocol_version: u8,
+    pub(crate) role: String,
+    pub(crate) limits: Object,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Bind {
+    #[serde(rename = "id")]
+    _id: IgnoredAny,
+    #[serde(rename = "op")]
+    _op: IgnoredAny,
+    pub(crate) package_dir: String,
+    pub(crate) declaration: Object,
+    pub(crate) implementation: String,
+    #[serde(rename = "prepared")]
+    _prepared: Object,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Call {
+    #[serde(rename = "id")]
+    _id: IgnoredAny,
+    #[serde(rename = "op")]
+    _op: IgnoredAny,
+    pub(crate) call: CallId,
+    pub(crate) kind: Kind,
+    pub(crate) target: String,
+    pub(crate) arguments: Object,
+    pub(crate) context: Object,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Cancel {
+    #[serde(rename = "id")]
+    _id: IgnoredAny,
+    #[serde(rename = "op")]
+    _op: IgnoredAny,
+    pub(crate) call: CallId,
+}
+
+#[derive(Debug)]
+pub(crate) enum Request {
+    Hello(Hello),
+    Bind(Bind),
+    Call(Call),
+    Cancel(Cancel),
+    Stop,
+}
+
+impl Request {
+    /// None when the frame does not have exactly the keys of its operation.
+    pub(crate) fn read(op: Op, line: &str) -> Option<Self> {
+        let request = match op {
+            Op::Hello => serde_json::from_str(line).map(Self::Hello),
+            Op::Bind => serde_json::from_str(line).map(Self::Bind),
+            Op::Call => serde_json::from_str(line).map(Self::Call),
+            Op::Cancel => serde_json::from_str(line).map(Self::Cancel),
+            Op::Stop => Ok(Self::Stop),
+            Op::Unknown => return None,
+        };
+        request.ok()
+    }
 }
 
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -65,62 +166,66 @@ pub(crate) enum Kind {
     Callback,
 }
 
-pub(crate) fn take_id(frame: &mut Object) -> Result<u64> {
-    frame
-        .remove("id")
-        .and_then(|id| id.as_u64())
-        .filter(|id| (1..=MAX_ID).contains(id))
-        .ok_or(Error::Protocol("Invalid frame ID."))
+/// The keys of a reply. The call that waits for it reads the value itself.
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Reply {
+    #[serde(rename = "id")]
+    _id: IgnoredAny,
+    #[serde(rename = "value", deserialize_with = "is_there")]
+    has_value: bool,
+    #[serde(deserialize_with = "foreign::given")]
+    error: Option<Value>,
 }
 
-pub(crate) fn reply(frame: &mut Object) -> Result<Result<Value>> {
-    if frame.len() == 1 {
-        if let Some(value) = frame.remove("value") {
-            return Ok(Ok(value));
-        }
-        if let Some(error) = frame.remove("error") {
-            let fault: Fault = serde_json::from_value(error)
-                .map_err(|_| Error::Protocol("Invalid host fault."))?;
-            if valid_name(&fault.code)
-                && !fault.message.trim().is_empty()
-                && fault.message.chars().count() <= MESSAGE_CHARS
-            {
-                return Ok(Err(Error::Remote(Box::new(fault))));
-            }
-        }
-    }
-    Err(Error::Protocol("Invalid reply envelope."))
+/// The value of a reply that has one.
+#[derive(Deserialize)]
+pub(crate) struct Answer<T> {
+    pub(crate) value: T,
+}
+
+/// Check the envelope of a reply. The answer is the fault of the host, if there is one.
+pub(crate) fn reply(line: &str) -> Result<Option<Fault>> {
+    const INVALID: Error = Error::Protocol("Invalid reply envelope.");
+    let reply: Reply = serde_json::from_str(line).map_err(|_| INVALID)?;
+    let error = match reply.error {
+        None if reply.has_value => return Ok(None),
+        Some(error) if !reply.has_value => error,
+        _ => return Err(INVALID),
+    };
+    let fault = Fault::deserialize(error).map_err(|_| Error::Protocol("Invalid host fault."))?;
+    let is_valid = valid_name(&fault.code)
+        && !fault.message.trim().is_empty()
+        && fault.message.chars().count() <= MESSAGE_CHARS;
+    is_valid.then_some(Some(fault)).ok_or(INVALID)
 }
 
 /// What this worker sends to the host.
 #[derive(Serialize)]
 #[serde(untagged)]
-pub(crate) enum Outgoing<'a> {
-    Value {
-        id: u64,
-        value: Value,
-    },
-    Error {
-        id: u64,
-        error: Fault,
-    },
-    HostCall {
-        id: u64,
-        op: HostCall,
-        call: &'a CallId,
-        service: &'a str,
-        payload: Value,
-    },
+pub(crate) enum Outgoing {
+    Value { id: u64, value: Value },
+    Error { id: u64, error: Fault },
+}
+
+/// A question of this worker to a service of the host.
+#[derive(Serialize)]
+pub(crate) struct HostCall<'a, P> {
+    pub(crate) id: u64,
+    pub(crate) op: HostOp,
+    pub(crate) call: &'a CallId,
+    pub(crate) service: &'a str,
+    pub(crate) payload: P,
 }
 
 /// The operation that a worker can ask of the host.
 #[derive(Serialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum HostCall {
+pub(crate) enum HostOp {
     HostCall,
 }
 
-pub(crate) fn response(id: u64, result: Result<Value>) -> Outgoing<'static> {
+pub(crate) fn response(id: u64, result: Result<Value>) -> Outgoing {
     match result {
         Ok(value) => Outgoing::Value { id, value },
         Err(error) => Outgoing::Error {
@@ -157,13 +262,12 @@ mod tests {
     use serde_json::json;
 
     fn sent_fault(error: Error) -> Fault {
-        let mut frame = json!(response(7, Err(error)));
-        let row = frame.as_object_mut().unwrap();
-        assert_eq!(take_id(row).unwrap(), 7);
-        let Err(Error::Remote(fault)) = reply(row).expect("valid fault envelope") else {
-            panic!("expected a fault")
-        };
-        *fault
+        let line = serde_json::to_string(&response(7, Err(error))).unwrap();
+        let head = Head::read(&line).unwrap();
+        assert!(head.op.is_none());
+        assert_eq!(head.id().unwrap(), 7);
+        let fault = reply(&line).expect("valid fault envelope");
+        fault.expect("a fault")
     }
 
     #[test]
@@ -185,8 +289,8 @@ mod tests {
         let fault = sent_fault(Error::fault(&code, &message, None));
         assert_eq!(fault.code, code);
         assert_eq!(fault.message, message);
-        let mut invalid = json!({"error":{"code":code,"message":format!("{message}!")}});
-        assert!(reply(invalid.as_object_mut().unwrap()).is_err());
+        let long = json!({"id":1,"error":{"code":code,"message":format!("{message}!")}});
+        assert!(reply(&long.to_string()).is_err());
     }
 
     #[test]

@@ -9,7 +9,7 @@ use std::{
     task::Poll,
 };
 
-use serde::{Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use tokio::{
     io::{AsyncRead, AsyncWrite},
@@ -20,10 +20,16 @@ use tokio::{
 
 use crate::{
     Error, Extension, Result, encode_result,
-    frame::{self, Frame, Reader, Writer},
-    wire::{self, CallId, HostCall, Kind, Object, Outgoing, Request},
+    frame::{self, Raw, Reader, Writer},
+    wire::{
+        self, Answer, Bind, Call, CallId, Cancel, Head, Hello, HostCall, HostOp, Kind, Object,
+        Request,
+    },
 };
-use vis_contract::worker::{CALL_OWNED_BUS, CALL_OWNED_INPUT, Capabilities, PROTOCOL_VERSION};
+use vis_contract::{
+    foreign,
+    worker::{CALL_OWNED_BUS, CALL_OWNED_INPUT, Capabilities, PROTOCOL_VERSION},
+};
 
 const MAX_CALLS: usize = 32;
 const MAX_PENDING: usize = 128;
@@ -65,7 +71,18 @@ impl CallContext {
 
     /// The host omits the session for calls outside one.
     pub fn session_id(&self) -> Option<&str> {
-        self.context.get("session")?.get("id")?.as_str()
+        #[derive(Default, Deserialize)]
+        #[serde(default)]
+        struct Session<'a> {
+            id: Option<&'a str>,
+        }
+        #[derive(Default, Deserialize)]
+        #[serde(default)]
+        struct Known<'a> {
+            #[serde(borrow, deserialize_with = "foreign::object")]
+            session: Session<'a>,
+        }
+        foreign::view::<Known<'_>>(&self.context).session.id
     }
 
     pub fn limits(&self) -> &Object {
@@ -79,7 +96,6 @@ impl CallContext {
         payload: impl Serialize,
     ) -> Result<T> {
         self.check_cancelled()?;
-        let payload = serde_json::to_value(payload).map_err(|_| Error::BadArguments)?;
         let (pending, reply) = self.peer.host_call(&self.id, service, payload)?;
         let result = tokio::select! {
             biased;
@@ -87,7 +103,10 @@ impl CallContext {
             reply = reply => reply.map_err(|_| Error::Closed)?,
         };
         drop(pending);
-        serde_json::from_value(result?).map_err(|_| Error::InvalidResult)
+        let answer = serde_json::from_str::<Answer<T>>(&result?);
+        answer
+            .map(|answer| answer.value)
+            .map_err(|_| Error::InvalidResult)
     }
 }
 
@@ -95,7 +114,9 @@ enum Output {
     Control(Vec<u8>),
     Stop,
 }
-type Replies = HashMap<u64, oneshot::Sender<Result<Value>>>;
+/// The JSON of a reply that has a value.
+type Reply = Result<String>;
+type Replies = HashMap<u64, oneshot::Sender<Reply>>;
 type Calls = HashMap<CallId, watch::Sender<bool>>;
 
 struct Peer {
@@ -138,8 +159,8 @@ impl Peer {
         &self,
         call: &CallId,
         service: &str,
-        payload: Value,
-    ) -> Result<(Pending<'_>, oneshot::Receiver<Result<Value>>)> {
+        payload: impl Serialize,
+    ) -> Result<(Pending<'_>, oneshot::Receiver<Reply>)> {
         let mut pending = self.pending.borrow_mut();
         if pending.len() >= MAX_PENDING {
             return Err(Error::Busy);
@@ -150,24 +171,27 @@ impl Peer {
             .checked_add(1)
             .filter(|id| *id <= wire::MAX_ID)
             .ok_or(Error::Protocol("Host call IDs are exhausted."))?;
-        self.enqueue(Output::Control(frame::encode(&Outgoing::HostCall {
+        let question = HostCall {
             id,
-            op: HostCall::HostCall,
+            op: HostOp::HostCall,
             call,
             service,
             payload,
-        })?))?;
+        };
+        let question = serde_json::to_vec(&question).map_err(|_| Error::BadArguments)?;
+        self.enqueue(Output::Control(frame::finish(question)?))?;
         let (tx, rx) = oneshot::channel();
         pending.insert(id, tx);
         self.last.set(id);
         Ok((Pending { peer: self, id }, rx))
     }
 
-    fn receive_reply(&self, id: u64, frame: &mut Object) -> Result<()> {
+    fn receive_reply(&self, id: u64, line: String) -> Result<()> {
         if id > self.last.get() {
             return Err(Error::Protocol("Unexpected host reply ID."));
         }
-        let reply = wire::reply(frame)?;
+        let fault = wire::reply(&line)?;
+        let reply = fault.map_or(Ok(line), |fault| Err(Error::Remote(Box::new(fault))));
         // A cancelled or dropped service future can still receive a late wire reply.
         if let Some(waiter) = self.pending.borrow_mut().remove(&id) {
             drop(waiter.send(reply));
@@ -187,28 +211,30 @@ struct Connection {
 
 impl Connection {
     async fn read<R: AsyncRead + Unpin>(&mut self, mut reader: Reader<R>) -> Result<()> {
-        while let Some(frame) = reader.read().await? {
-            let Frame::Control(Value::Object(mut object)) = frame else {
+        while let Some(frame) = reader.next().await? {
+            let Raw::Control(line) = frame else {
                 return Err(Error::Protocol("No extension bulk stream was opened."));
             };
-            if self.dispatch(&mut object)? {
+            let line = String::from_utf8(line).map_err(|_| frame::invalid(frame::INVALID_JSON))?;
+            if self.dispatch(line)? {
                 break;
             }
         }
         Ok(())
     }
 
-    fn dispatch(&mut self, object: &mut Object) -> Result<bool> {
-        let id = wire::take_id(object)?;
-        if !object.contains_key("op") {
-            self.peer.receive_reply(id, object)?;
+    fn dispatch(&mut self, line: String) -> Result<bool> {
+        let head = Head::read(&line)?;
+        let id = head.id()?;
+        let Some(op) = head.op else {
+            self.peer.receive_reply(id, line)?;
             return Ok(false);
-        }
+        };
         if id <= self.last {
             return Err(Error::Protocol("Host request IDs must increase."));
         }
         self.last = id;
-        if object.contains_key("package") {
+        if head.has_package {
             self.peer.respond(
                 id,
                 Err(Error::fault(
@@ -219,24 +245,17 @@ impl Connection {
             )?;
             return Ok(false);
         }
-        let request = serde_json::from_value::<Request>(Value::Object(std::mem::take(object)));
-        let result = match request {
-            Ok(Request::Stop) => {
+        let result = match Request::read(op, &line) {
+            Some(Request::Stop) => {
                 self.peer.respond(id, Ok(Value::Null))?;
                 return Ok(true);
             }
-            Ok(Request::Call {
-                call,
-                kind,
-                target,
-                arguments,
-                context,
-            }) => match self.start(id, call, kind, &target, arguments, context) {
+            Some(Request::Call(call)) => match self.start(id, call) {
                 Ok(()) => return Ok(false),
                 Err(error) => Err(error),
             },
-            Ok(request) => self.handle(request),
-            Err(_) => Err(Error::fault(
+            Some(request) => self.handle(request),
+            None => Err(Error::fault(
                 "unsupported",
                 "Expected a dedicated extension operation.",
                 None,
@@ -248,11 +267,12 @@ impl Connection {
 
     fn handle(&mut self, request: Request) -> Result<Value> {
         match request {
-            Request::Hello {
+            Request::Hello(Hello {
                 protocol_version,
                 role,
                 limits,
-            } if self.limits.is_none()
+                ..
+            }) if self.limits.is_none()
                 && protocol_version == PROTOCOL_VERSION
                 && role == "extension" =>
             {
@@ -262,12 +282,12 @@ impl Connection {
                     capabilities: vec![CALL_OWNED_INPUT.into(), CALL_OWNED_BUS.into()],
                 })
             }
-            Request::Bind {
+            Request::Bind(Bind {
                 package_dir,
                 declaration,
                 implementation,
-                prepared: _prepared,
-            } if self.limits.is_some()
+                ..
+            }) if self.limits.is_some()
                 && !self.bound
                 && !package_dir.trim().is_empty()
                 && !implementation.trim().is_empty() =>
@@ -276,37 +296,30 @@ impl Connection {
                 self.bound = true;
                 encode_result(bound)
             }
-            Request::Cancel { call } if call.valid() => {
+            Request::Cancel(Cancel { call, .. }) if call.valid() => {
                 if let Some(cancelled) = self.peer.calls.borrow().get(&call) {
                     cancelled.send_replace(true);
                 }
                 Ok(Value::Null)
             }
-            Request::Hello { .. }
-            | Request::Bind { .. }
-            | Request::Call { .. }
-            | Request::Cancel { .. }
+            Request::Hello(_)
+            | Request::Bind(_)
+            | Request::Call(_)
+            | Request::Cancel(_)
             | Request::Stop => Err(Error::Protocol(
                 "Operation does not match the worker state or protocol.",
             )),
         }
     }
 
-    fn start(
-        &self,
-        id: u64,
-        call: CallId,
-        kind: Kind,
-        target: &str,
-        arguments: Object,
-        context: Object,
-    ) -> Result<()> {
-        let Some(limits) = self.limits.clone().filter(|_| self.bound && call.valid()) else {
+    fn start(&self, id: u64, request: Call) -> Result<()> {
+        let is_ready = self.bound && request.call.valid();
+        let Some(limits) = self.limits.clone().filter(|_| is_ready) else {
             return Err(Error::Protocol(
                 "Bind the worker before calling a registered target.",
             ));
         };
-        let handler: crate::Handler = match (kind, target) {
+        let handler: crate::Handler = match (request.kind, request.target.as_str()) {
             (Kind::Tool, name) => self.extension.tools.get(name).cloned().map(tool_handler),
             (Kind::Callback, "context") => self.extension.context.clone(),
             (Kind::Callback, name) => name
@@ -315,18 +328,22 @@ impl Connection {
                 .cloned(),
         }
         .ok_or_else(|| Error::fault("unknown-target", "Select a bound target.", None))?;
-        self.spawn(id, call, arguments, context, limits, handler)
+        self.spawn(id, request, limits, handler)
     }
 
     fn spawn(
         &self,
         id: u64,
-        call: CallId,
-        arguments: Object,
-        context: Object,
+        request: Call,
         limits: Rc<Object>,
         handler: crate::Handler,
     ) -> Result<()> {
+        let Call {
+            call,
+            arguments,
+            context,
+            ..
+        } = request;
         let (cancel, cancelled) = watch::channel(false);
         {
             let mut active = self.peer.calls.borrow_mut();
