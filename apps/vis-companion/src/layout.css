@@ -640,6 +640,12 @@
   }
 }
 
+/* A queue action is as tall as the chips in its row. Its touch target stays full. */
+@utility queue-action {
+  --layout-inline-height: var(--vis-queue-action-height, --spacing(4));
+  --layout-inline-reach: max(0px, calc((var(--vis-touch-target) - var(--layout-inline-height)) / 2));
+}
+
 @utility settings-content {
   --layout-diagnostics-row: var(--vis-diagnostics-row-height, var(--layout-application-row));
   --layout-row: var(--layout-project-row);

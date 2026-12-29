@@ -115,6 +115,7 @@ The composer actions and status line use the conversation's compact height.
 Override them separately with `--vis-composer-action-height` and `--vis-footer-height`.
 `--vis-composer-model-inset` moves the model label and its divider together.
 Expanded queue rows use the navigation height unless `--vis-queue-row-height` is set.
+Steer is as tall as a chip (16px) unless `--vis-queue-action-height` is set.
 Message headings, answer actions and tool rows share `--vis-transcript-row-height`.
 Their default leaves room for the gaps on both sides of the touch target.
 Use `--vis-activity-row-height` for tool rows alone. Their icons follow the row centre.

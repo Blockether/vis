@@ -208,6 +208,14 @@ async function checkQueue(page) {
         return box.right <= line.right + 1 && middle < 3 ? 'whole' : box.top >= label.firstElementChild.getBoundingClientRect().bottom - 1 ? 'hidden' : 'cut';
       });
     });
+    // User report: Steer was much taller than its word and the chips beside it.
+    const steer = await page.locator('[data-chip-frame] li [aria-pressed]').first().evaluate((node) => {
+      const chip = node.closest('li').querySelector('[class*=type-inline-chip]');
+      const reach = parseFloat(getComputedStyle(node, '::after').height);
+      return { height: node.offsetHeight, chip: chip.offsetHeight, reach };
+    });
+    assert.equal(steer.height, steer.chip, 'Steer is as tall as a chip');
+    assert.ok(steer.reach >= 42, `Steer keeps its touch reach: ${steer.reach}`);
     assert.ok(chips.length > 1 && chips[0] === 'whole' && !chips.includes('cut'), `Queue chips at ${width}: ${chips}`);
   }
 }

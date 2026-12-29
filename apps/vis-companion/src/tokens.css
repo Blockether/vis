@@ -133,6 +133,7 @@
     --vis-settings-picker-width: initial;
     --vis-footer-height: initial;
     --vis-queue-row-height: initial;
+    --vis-queue-action-height: initial;
     --vis-control-height: --spacing(8);
     --vis-compact-height: --spacing(11);
     --vis-choice-height: initial;
