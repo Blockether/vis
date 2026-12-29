@@ -13,8 +13,6 @@ use crate::{
     transport::{Body, before},
 };
 use input::Refusal;
-pub use traffic::Measurement;
-use traffic::{Caption, FailedCaption, Measured};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -26,6 +24,8 @@ use std::{
     },
     task::{Context, Poll},
 };
+pub use traffic::Measurement;
+use traffic::{Caption, FailedCaption, Measured};
 use vis_codec::lock::Lock;
 use vis_contract::{
     config::NetworkTimeouts,
@@ -72,10 +72,11 @@ mod retry_tests {
 
     #[test]
     fn retry_after_replaces_the_ladder_delay_only_when_it_fits() {
-        let policy = RetryPolicy::default().overlay(foreign::view(serde_json::json!({"rate_limit":{
-            "same_provider_delays_ms":[1000], "fallback_after_ms":2100,
-            "is_fallback_provider":false
-        }})));
+        let policy =
+            RetryPolicy::default().overlay(foreign::view(serde_json::json!({"rate_limit":{
+                "same_provider_delays_ms":[1000], "fallback_after_ms":2100,
+                "is_fallback_provider":false
+            }})));
         assert!(!policy.fallback_on_rate_limit);
         for (index, elapsed, header, expected) in [
             (0, 0, Some(100), Some(100)),
@@ -785,10 +786,8 @@ impl Slot {
             return;
         }
         let code = failed.failure.code.as_deref();
-        let reason = vis_llm_providers::error::watchdog_reason(code).map_or_else(
-            || failed.class.category.wire(),
-            |reason| reason,
-        );
+        let reason = vis_llm_providers::error::watchdog_reason(code)
+            .map_or_else(|| failed.class.category.wire(), |reason| reason);
         self.emit(ProviderFrame::Retry(Box::new(Retry {
             reason: reason.to_owned(),
             message: failed.failure.message.clone(),

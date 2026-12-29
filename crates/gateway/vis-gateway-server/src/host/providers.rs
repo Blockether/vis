@@ -19,12 +19,12 @@ use vis_gateway_core::{
     services::{ApiFuture, Configuration, Routing, ThinkingSetting},
     store::{Binding, ModelPin, SessionFacts, Store as _},
 };
-use vis_llm::{Measurement, Observer};
 use vis_llm::native::accounts::{self, AccountEntry, AccountOrder};
 use vis_llm::native::{
     ConfigChange, HostHooks, NativeOptions, NativeProviders, OAuthClient, ProviderConfig,
     native_providers_with_http,
 };
+use vis_llm::{Measurement, Observer};
 use vis_llm_providers::{ports::HttpPort, router::RouterOptions};
 
 #[cfg(any(

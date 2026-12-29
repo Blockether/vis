@@ -609,7 +609,10 @@ fn router_options_set_the_circuit_breaker_as_in_vis() {
     h.routed_failure("p", 20, true);
     h.routed_failure("p", 21, true);
     assert_eq!(h.admission("p", 22, true), Admission::WaitUntil(5021));
-    assert_eq!(Breaker::default().overlay(&Default::default()), Breaker::default());
+    assert_eq!(
+        Breaker::default().overlay(&Default::default()),
+        Breaker::default()
+    );
 }
 
 #[test]

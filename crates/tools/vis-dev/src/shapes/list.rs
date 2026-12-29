@@ -1345,11 +1345,7 @@ pub(super) const SHAPES: &[Shape] = &[
         derives: &["Default"],
         ..gateway("gateway", "/$defs/gateway_metrics", "GatewayMetrics")
     },
-    gateway(
-        "turns",
-        "/$defs/visualization_state",
-        "VisualizationState",
-    ),
+    gateway("turns", "/$defs/visualization_state", "VisualizationState"),
     gateway(
         "turns",
         "/$defs/visualization_state/properties/edits/items",
