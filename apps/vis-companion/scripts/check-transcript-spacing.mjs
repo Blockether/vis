@@ -25,6 +25,9 @@ async function checkFileTabs(page, device) {
         const end = tab.right - parseFloat(getComputedStyle(item).borderRightWidth);
         const name = getComputedStyle(item.querySelector('[role="tab"]'));
         const paint = getComputedStyle(button);
+        // A closed tab has no fill of its own, so the panel shows through.
+        const isOpen = item.querySelector('[role="tab"]').ariaSelected === 'true';
+        const fill = isOpen ? name.backgroundColor : getComputedStyle(item.closest('aside')).backgroundColor;
         // In its 24 units a page starts at 4 and a cross ends at 18.
         return {
           left: lead.left - tab.left + lead.width * 4 / 24,
@@ -32,14 +35,13 @@ async function checkFileTabs(page, device) {
           centre: (cross.left + cross.right - field.left - field.right) / 2,
           gap: end - field.right,
           target: field.width,
-          isOpen: item.querySelector('[role="tab"]').ariaSelected === 'true',
-          isSwapped: paint.color === name.backgroundColor && paint.backgroundColor === name.color,
+          isSwapped: paint.color === fill && paint.backgroundColor === name.color,
         };
       }));
     assert.equal(tabs.length, 3);
-    for (const { left, right, centre, gap, target, isOpen, isSwapped } of tabs) {
+    for (const { left, right, centre, gap, target, isSwapped } of tabs) {
       assert.ok(Math.abs(centre) < 0.1 && Math.abs(gap) < 0.1, `${device}/file tab ${tokens}: cross off centre by ${centre}, gap ${gap}`);
-      assert.equal(isSwapped, isOpen, `${device}/file tab ${tokens}: colours of the cross`);
+      assert.ok(isSwapped, `${device}/file tab ${tokens}: colours of the cross`);
       if (device === 'desktop') assert.ok(Math.abs(left - right) < 0.1, `${device}/file tab ${tokens}: left ${left}, right ${right}`);
       else assert.ok(target >= 36, `${device}/file tab ${tokens}: close target ${target}`);
     }

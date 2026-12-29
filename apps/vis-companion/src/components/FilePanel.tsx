@@ -55,7 +55,7 @@ function FilePathBar({
 }) {
   // The home folder shows as `~`, as in the TUI.
   const [folder, name] = splitPath(homeifyPath(path));
-  if (!onClose && !folder) return null;
+  if (!onClose && !folder && !children) return null;
   return (
     <div className="edge-start edge-end flex min-h-8 shrink-0 items-center icon-row border-b border-edge face-app type-caption mouse:min-h-7">
       <div className="flex min-w-0 flex-1 items-center icon-row">
@@ -97,35 +97,25 @@ function useFilePreview(client: GatewayClient, sid: string, path: string) {
   );
 }
 
-function PreviewButton({ client, sid, path, format, onSelect, phone = false, disabled = false }: {
+function PreviewButton({ client, sid, path, format }: {
   client: GatewayClient;
   sid: string;
   path: string;
   format: "Markdown" | "HTML";
-  onSelect?: (path: string) => void;
-  phone?: boolean;
-  disabled?: boolean;
 }) {
   const [preview, setPreview] = useFilePreview(client, sid, path);
   return (
     <Button
-      variant={phone ? "ghost" : "plain"}
-      size={phone ? "icon" : undefined}
+      variant="ghost"
+      size="icon"
       data-keep-draft=""
-      aria-label={onSelect ? `${format} preview for ${path}` : `${format} preview`}
+      aria-label={`${format} preview`}
       aria-pressed={preview}
-      disabled={disabled}
       title={preview ? "Show source" : "Show preview"}
-      className={phone ? "aria-pressed:text-accent-ink" : cn(
-        "flex w-9 shrink-0 items-center justify-center hover:opacity-(--vis-hover-opacity) mouse:w-5",
-        !onSelect && "text-accent-foreground",
-      )}
-      onClick={() => {
-        setPreview(!preview);
-        onSelect?.(path);
-      }}
+      className="aria-pressed:text-accent-ink"
+      onClick={() => setPreview(!preview)}
     >
-      <VisibilityIcon shown={preview} className={phone ? undefined : "size-(--vis-icon-chip)"} />
+      <VisibilityIcon shown={preview} />
     </Button>
   );
 }
@@ -205,7 +195,7 @@ export function SessionFileView({
         line={file.line}
         onFailure={read.setFailure}
       >
-        {onClose && format && <PreviewButton phone client={client} sid={sid} path={file.path} format={format} />}
+        {format && <PreviewButton client={client} sid={sid} path={file.path} format={format} />}
       </FilePathBar>
       <div ref={scroll} className={cn("min-h-0 flex-1 overflow-auto overscroll-contain", preview ? "bg-panel" : "bg-code py-(--layout-xs) face-code type-trace-detail")}>
         <FileBody
@@ -363,7 +353,6 @@ export function FilePanel({
             {files.map((file) => {
               const isSelected = file === shown;
               const name = fileName(file.path);
-              const format = previewKind(file.path);
               return (
                 <Closable
                   key={file.path}
@@ -372,14 +361,8 @@ export function FilePanel({
                   icon={<FileTypeIcon path={file.path} />}
                   label={name}
                   selected={isSelected}
-                  action={format && (
-                    <PreviewButton client={client} sid={sid} path={file.path} format={format}
-                      disabled={isSelected && !previewFormat(read, file)}
-                      onSelect={isSelected ? undefined : onSelect} />
-                  )}
                   open={{
                     ...{ "data-file-tab": file.path },
-                    className: format ? "mouse:pr-0" : undefined,
                     title: homeifyPath(file.path),
                     onClick: () => onSelect(file.path),
                   }}

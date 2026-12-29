@@ -213,18 +213,17 @@ describe("FilePanel", () => {
     expect(await eye()).toHaveAttribute("aria-pressed", "false");
   });
 
-  it("shows a compact preview action on inactive files without reading them", async () => {
-    const client = gateway();
-    const onSelect = vi.fn();
-    show(client, [{ path: APP }, { path: "guide.md" }, { path: "index.html" }], APP, { onSelect });
+  it("keeps the preview action above the content and out of every tab", async () => {
+    const files = [{ path: APP }, { path: "guide.md" }];
+    show(gateway(), files, APP);
     await screen.findByText("const");
-    const eye = screen.getByRole("button", { name: "Markdown preview for guide.md" });
-    expect(eye.querySelector("svg")).toHaveClass("size-(--vis-icon-chip)");
-    expect(screen.getByRole("button", { name: "HTML preview for index.html" })).toBeVisible();
-    expect(client.readPath).toHaveBeenCalledTimes(1);
-    fireEvent.click(eye);
-    expect(onSelect).toHaveBeenCalledWith("guide.md");
-    expect(eye).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByRole("button", { name: /preview/ })).toBeNull();
+    cleanup();
+    // A file without a folder has no path to show, but it keeps its preview.
+    show(gateway(), files, "guide.md");
+    const eye = await screen.findByRole("button", { name: "Markdown preview" });
+    expect(screen.getByRole("tabpanel")).toContainElement(eye);
+    expect(screen.getByRole("tablist")).not.toContainElement(eye);
   });
 
   it("renders Markdown and keeps a pending line comment when returning to source", async () => {
@@ -233,7 +232,8 @@ describe("FilePanel", () => {
     expect(toggle).toHaveAttribute("aria-pressed", "false");
 
     const tab = screen.getByRole("tab", { name: "NOTES.md" });
-    expect(toggle.closest('[data-slot="closable"]')).toBe(tab.parentElement);
+    expect(screen.getByRole("tabpanel")).toContainElement(toggle);
+    expect(tab.parentElement).not.toContainElement(toggle);
     expect(tab.querySelector(".lucide-file-text")).toBeVisible();
     fireEvent.click(await screen.findByLabelText("Mark line 1"));
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "Draft" } });
@@ -322,12 +322,12 @@ describe("FilePanel", () => {
       expect(close).not.toHaveClass("mouse:opacity-0");
       expect(close.previousElementSibling).not.toHaveAttribute("data-close-rule");
     }
-    // The open tab swaps its two colours under the cross. Another tab does so only on hover.
+    // Each tab swaps its own two colours under the cross.
     expect(open.parentElement).not.toHaveClass("bg-accent-surface");
     expect(active).toHaveClass("bg-accent-foreground", "text-accent");
     expect(inactive.parentElement).not.toHaveClass("bg-accent-surface");
     expect(inactive).not.toHaveClass("bg-accent");
-    expect(inactive).toHaveClass("hover:bg-accent", "hover:text-accent-foreground");
+    expect(inactive).toHaveClass("bg-dialog-hint", "text-panel", "hover:bg-accent", "hover:text-accent-foreground");
     expect(screen.getByRole("button", { name: "Close files" }).previousElementSibling).toHaveAttribute("data-close-rule");
     fireEvent.click(screen.getByRole("button", { name: "Close NOTES.md" }));
     expect(onCloseFile).toHaveBeenCalledWith(NOTES);

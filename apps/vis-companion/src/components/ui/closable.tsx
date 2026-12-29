@@ -42,9 +42,9 @@ const cross = cva('group/close shrink-0 items-center justify-center', {
     selected: { true: '', false: '' },
   },
   compoundVariants: [
-    // The field of the cross swaps the two colours of the open tab, so it needs no rule before it.
+    // The field of the cross swaps the two colours of its tab, so it needs no rule before it.
     { face: 'tab', selected: true, className: 'bg-accent-foreground text-accent' },
-    { face: 'tab', selected: false, className: 'hover:bg-accent hover:text-accent-foreground' },
+    { face: 'tab', selected: false, className: 'bg-dialog-hint text-panel hover:bg-accent hover:text-accent-foreground' },
   ],
 });
 
@@ -72,14 +72,13 @@ export function CloseAction({ face, selected = false, className, ...props }: Act
 }
 
 /** A name that opens something and a cross that closes it: a tab of a bar or a chip in a text. */
-export function Closable({ face, icon, label, selected = false, open, close, action, ref }: {
+export function Closable({ face, icon, label, selected = false, open, close, ref }: {
   face: Face;
   /** The mark before the name. The component sets its size. */
   icon: ReactNode;
   label: string;
   /** Only for a tab: this tab shows its content now. */
   selected?: boolean;
-  action?: ReactNode;
   /** The button with the name. */
   open: Action;
   /** The button with the cross. It has no visible word, so it needs a label. */
@@ -93,7 +92,6 @@ export function Closable({ face, icon, label, selected = false, open, close, act
         <span aria-hidden="true" className="contents [&_svg]:size-(--vis-icon-chip) [&_svg]:shrink-0">{icon}</span>
         <span className={cn('truncate', face === 'tab' ? 'min-w-0' : 'max-w-[46vw]')}>{label}</span>
       </Button>
-      {action}
       <CloseAction face={face} selected={selected} {...close} />
     </span>
   );

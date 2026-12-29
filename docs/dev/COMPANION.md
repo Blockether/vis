@@ -11,7 +11,7 @@
 - Icon buttons: glyph only. No background, border, box, shadow or padding on icons or toolbars.
   Use ink colour for hover, pressed and selected states. Space icons with row gap.
   Use the shared icon button for an invisible hit area.
-  One exception: the cross of a file tab has its own field. The open tab swaps its two colours there.
+  One exception: the cross of a file tab has its own field. Each tab swaps its own two colours there.
 - Apply these rules to mockups too. Test rendered controls, including open and active states.
 - Companion relay: no device tokens or OAuth callbacks.
 - Take the client of a gateway from `clientFor(conn)`: the list and the open session then share their reads.
