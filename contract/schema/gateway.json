@@ -750,10 +750,7 @@
               "in": "query",
               "required": true,
               "schema": {
-                "enum": [
-                  "stdout",
-                  "stderr"
-                ]
+                "$ref": "shell-result.json#/$defs/shell_stream"
               },
               "description": "The stream to read: stdout or stderr."
             },
@@ -2123,6 +2120,10 @@
           "statuses": {
             "200": {
               "description": "The list of global apps or app summaries."
+            },
+            "400": {
+              "schema": "error_response",
+              "description": "A query parameter has a value that it does not take."
             }
           }
         },
@@ -2466,8 +2467,7 @@
               "name": "app_patches",
               "in": "query",
               "schema": {
-                "type": "string",
-                "const": "elided"
+                "$ref": "#/$defs/app_patches_form"
               },
               "description": "Send `elided` to drop the payload of a large app patch."
             },
@@ -2475,8 +2475,7 @@
               "name": "app_opens",
               "in": "query",
               "schema": {
-                "type": "string",
-                "const": "summary"
+                "$ref": "#/$defs/app_opens_form"
               },
               "description": "Send `summary` to reduce the event of a large app to its summary."
             }
@@ -2484,6 +2483,10 @@
           "statuses": {
             "200": {
               "description": "One server-sent event stream."
+            },
+            "400": {
+              "schema": "error_response",
+              "description": "A query parameter has a value that it does not take."
             }
           }
         }
@@ -2546,8 +2549,7 @@
               "name": "replay",
               "in": "query",
               "schema": {
-                "type": "string",
-                "const": "full"
+                "$ref": "#/$defs/replay_range"
               },
               "description": "Return all stored events after the cursor."
             },
@@ -2571,11 +2573,7 @@
               "name": "scope",
               "in": "query",
               "schema": {
-                "type": "string",
-                "enum": [
-                  "global",
-                  "session"
-                ]
+                "$ref": "#/$defs/reach"
               },
               "description": "Scope of a bus subscription. Only used with `topic`."
             },
@@ -2724,7 +2722,8 @@
               "name": "scope",
               "in": "query",
               "schema": {
-                "type": "string"
+                "$ref": "#/$defs/target_scope",
+                "default": "global"
               },
               "description": "The settings scope to read: global, project or session."
             },
@@ -2744,6 +2743,10 @@
           "statuses": {
             "200": {
               "description": "The MCP servers of the scope."
+            },
+            "400": {
+              "schema": "error_response",
+              "description": "A query parameter has a value that it does not take."
             }
           }
         },
@@ -2757,7 +2760,8 @@
               "name": "scope",
               "in": "query",
               "schema": {
-                "type": "string"
+                "$ref": "#/$defs/target_scope",
+                "default": "global"
               },
               "description": "The settings scope to read: global, project or session."
             },
@@ -2777,6 +2781,10 @@
           "statuses": {
             "200": {
               "description": "The saved server with its new connection state."
+            },
+            "400": {
+              "schema": "error_response",
+              "description": "A query parameter has a value that it does not take."
             }
           }
         }
@@ -2795,7 +2803,8 @@
               "name": "scope",
               "in": "query",
               "schema": {
-                "type": "string"
+                "$ref": "#/$defs/target_scope",
+                "default": "global"
               },
               "description": "The settings scope to read: global, project or session."
             },
@@ -2815,6 +2824,10 @@
           "statuses": {
             "200": {
               "description": "The deleted server name and `is_deleted` true."
+            },
+            "400": {
+              "schema": "error_response",
+              "description": "A query parameter has a value that it does not take."
             }
           }
         }
@@ -2834,7 +2847,8 @@
               "name": "scope",
               "in": "query",
               "schema": {
-                "type": "string"
+                "$ref": "#/$defs/target_scope",
+                "default": "global"
               },
               "description": "The settings scope to read: global, project or session."
             },
@@ -2854,6 +2868,10 @@
           "statuses": {
             "200": {
               "description": "The server with its new enabled and connection state."
+            },
+            "400": {
+              "schema": "error_response",
+              "description": "A query parameter has a value that it does not take."
             }
           }
         }
@@ -2885,6 +2903,10 @@
           "statuses": {
             "200": {
               "description": "The server, now killed and disconnected."
+            },
+            "400": {
+              "schema": "error_response",
+              "description": "A query parameter has a value that it does not take."
             }
           }
         }
@@ -2916,6 +2938,10 @@
           "statuses": {
             "200": {
               "description": "The server with its new connection state."
+            },
+            "400": {
+              "schema": "error_response",
+              "description": "A query parameter has a value that it does not take."
             }
           }
         }
@@ -3016,7 +3042,8 @@
               "name": "scope",
               "in": "query",
               "schema": {
-                "type": "string"
+                "$ref": "#/$defs/target_scope",
+                "default": "global"
               },
               "description": "The settings scope to read: global, project or session."
             },
@@ -3036,6 +3063,10 @@
           "statuses": {
             "200": {
               "description": "The token status of the server after the sign-out."
+            },
+            "400": {
+              "schema": "error_response",
+              "description": "A query parameter has a value that it does not take."
             }
           }
         }
@@ -3117,7 +3148,8 @@
               "name": "scope",
               "in": "query",
               "schema": {
-                "type": "string"
+                "$ref": "#/$defs/target_scope",
+                "default": "global"
               },
               "description": "The settings scope to read: global, project or session."
             },
@@ -3137,6 +3169,10 @@
           "statuses": {
             "200": {
               "description": "The connection verdict of the definition and its tools."
+            },
+            "400": {
+              "schema": "error_response",
+              "description": "A query parameter has a value that it does not take."
             }
           }
         }
@@ -3184,8 +3220,7 @@
               "name": "include",
               "in": "query",
               "schema": {
-                "type": "string",
-                "const": "spaces"
+                "$ref": "#/$defs/project_list_extra"
               },
               "description": "Set to `spaces` to add every Space."
             },
@@ -3193,12 +3228,7 @@
               "name": "archived",
               "in": "query",
               "schema": {
-                "type": "string",
-                "enum": [
-                  "exclude",
-                  "include",
-                  "only"
-                ],
+                "$ref": "#/$defs/archive_filter",
                 "default": "exclude"
               },
               "description": "Which projects to return: `exclude` for live projects, `include` for live and archived, `only` for archived."
@@ -3211,6 +3241,10 @@
           "statuses": {
             "200": {
               "description": "The projects, each with its session count, and with `include=spaces` every Space."
+            },
+            "400": {
+              "schema": "error_response",
+              "description": "A query parameter has a value that it does not take."
             }
           }
         },
@@ -3265,6 +3299,10 @@
               "transport": "json",
               "schema": "error_response",
               "description": "The project ID is not a valid UUID for a recursive request."
+            },
+            "400": {
+              "schema": "error_response",
+              "description": "A query parameter has a value that it does not take."
             }
           }
         },
@@ -3327,6 +3365,10 @@
                 "ETag"
               ],
               "description": "No Space has changed since the ETag was issued."
+            },
+            "400": {
+              "schema": "error_response",
+              "description": "A query parameter has a value that it does not take."
             }
           },
           "parameters": [
@@ -3350,12 +3392,7 @@
               "name": "archived",
               "in": "query",
               "schema": {
-                "type": "string",
-                "enum": [
-                  "exclude",
-                  "include",
-                  "only"
-                ],
+                "$ref": "#/$defs/archive_filter",
                 "default": "exclude"
               },
               "description": "Which Spaces to return: `exclude` for live Spaces, `include` for live and archived, `only` for archived."
@@ -3412,11 +3449,8 @@
               "name": "sessions",
               "in": "query",
               "schema": {
-                "type": "string",
-                "enum": [
-                  "detach",
-                  "delete"
-                ]
+                "$ref": "#/$defs/space_sessions_action",
+                "default": "detach"
               },
               "description": "What happens to the sessions of the Space: `detach` keeps them, `delete` deletes the sessions that are in no other Space."
             }
@@ -3428,6 +3462,10 @@
           "statuses": {
             "200": {
               "description": "The Space id, the sessions scattered, the sessions deleted and the count."
+            },
+            "400": {
+              "schema": "error_response",
+              "description": "A query parameter has a value that it does not take."
             }
           }
         },
@@ -4227,11 +4265,7 @@
               "name": "probe",
               "in": "query",
               "schema": {
-                "type": "string",
-                "enum": [
-                  "changed",
-                  "all"
-                ]
+                "$ref": "#/$defs/router_probe"
               },
               "description": "Send `changed` to probe only the providers that are new or changed, or `all` to probe every provider now."
             },
@@ -4252,6 +4286,10 @@
           "statuses": {
             "200": {
               "description": "The provider fleet and both router tags."
+            },
+            "400": {
+              "schema": "error_response",
+              "description": "A query parameter has a value that it does not take."
             }
           }
         },
@@ -4298,6 +4336,10 @@
                 "ETag"
               ],
               "description": "The session list has not changed. The response has no body."
+            },
+            "400": {
+              "schema": "error_response",
+              "description": "A query parameter has a value that it does not take."
             }
           },
           "parameters": [
@@ -4377,8 +4419,7 @@
               "name": "spaces",
               "in": "query",
               "schema": {
-                "type": "string",
-                "description": "Use aside to list the Spaces beside the page."
+                "$ref": "#/$defs/session_list_spaces"
               },
               "description": "Set to `aside` to put sessions of a Space outside the loose session page."
             },
@@ -4419,12 +4460,7 @@
               "name": "archived",
               "in": "query",
               "schema": {
-                "type": "string",
-                "enum": [
-                  "exclude",
-                  "include",
-                  "only"
-                ],
+                "$ref": "#/$defs/archive_filter",
                 "default": "exclude"
               },
               "description": "The archive filter: `exclude` for active sessions, `include` for both, or `only` for archived sessions."
@@ -4462,9 +4498,14 @@
               "name": "include",
               "in": "query",
               "schema": {
-                "type": "string"
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/session_section"
+                }
               },
-              "description": "Comma-separated sections: queued, resume, transcript, live_views, input_views, model, slashes, keybindings. The model section is returned as `model_settings`."
+              "description": "The sections of the answer, separated by commas. The model section is returned as `model_settings`.",
+              "style": "form",
+              "explode": false
             },
             {
               "name": "limit",
@@ -4495,7 +4536,7 @@
               "name": "attachments",
               "in": "query",
               "schema": {
-                "type": "string"
+                "$ref": "#/$defs/attachments_form"
               },
               "description": "Set to `descriptors` to omit inline transcript attachments."
             },
@@ -4503,7 +4544,7 @@
               "name": "summary",
               "in": "query",
               "schema": {
-                "type": "string"
+                "type": "boolean"
               },
               "description": "Set to `true` for live View summaries."
             },
@@ -4511,7 +4552,7 @@
               "name": "placement",
               "in": "query",
               "schema": {
-                "type": "string"
+                "$ref": "view.json#/$defs/placement"
               },
               "description": "Filter live Views by placement."
             },
@@ -4519,7 +4560,7 @@
               "name": "archived",
               "in": "query",
               "schema": {
-                "type": "string"
+                "type": "boolean"
               },
               "description": "Set to `true` to include archived live Views."
             },
@@ -4527,9 +4568,10 @@
               "name": "channel",
               "in": "query",
               "schema": {
-                "type": "string"
+                "$ref": "#/$defs/slash_channel",
+                "default": "web"
               },
-              "description": "Use `tui` or `web` for slash commands. Default: `web`."
+              "description": "The client that shows the slash commands."
             }
           ],
           "description": "Create a session in the specified root, optional project and optional Spaces. Reuse an `idempotency_key` to retry without creating another session. Supply both `provider` and `model` to pin the model. A new session emits `session.created`. When `include` is supplied, the reply includes `attach.epoch` and `attach.cursor`, which is zero. Replay after that cursor only in the same epoch. Replayed events can overlap the snapshot.",
@@ -4565,9 +4607,14 @@
               "name": "include",
               "in": "query",
               "schema": {
-                "type": "string"
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/session_section"
+                }
               },
-              "description": "Comma-separated sections: queued, resume, transcript, live_views, input_views, model, slashes, keybindings. The model section is returned as `model_settings`."
+              "description": "The sections of the answer, separated by commas. The model section is returned as `model_settings`.",
+              "style": "form",
+              "explode": false
             },
             {
               "name": "limit",
@@ -4598,7 +4645,7 @@
               "name": "attachments",
               "in": "query",
               "schema": {
-                "type": "string"
+                "$ref": "#/$defs/attachments_form"
               },
               "description": "Set to `descriptors` to omit inline transcript attachments."
             },
@@ -4606,7 +4653,7 @@
               "name": "summary",
               "in": "query",
               "schema": {
-                "type": "string"
+                "type": "boolean"
               },
               "description": "Set to `true` for live View summaries."
             },
@@ -4614,7 +4661,7 @@
               "name": "placement",
               "in": "query",
               "schema": {
-                "type": "string"
+                "$ref": "view.json#/$defs/placement"
               },
               "description": "Filter live Views by placement."
             },
@@ -4622,7 +4669,7 @@
               "name": "archived",
               "in": "query",
               "schema": {
-                "type": "string"
+                "type": "boolean"
               },
               "description": "Set to `true` to include archived live Views."
             },
@@ -4630,9 +4677,10 @@
               "name": "channel",
               "in": "query",
               "schema": {
-                "type": "string"
+                "$ref": "#/$defs/slash_channel",
+                "default": "web"
               },
-              "description": "Use `tui` or `web` for slash commands. Default: `web`."
+              "description": "The client that shows the slash commands."
             }
           ],
           "tag": "observation",
@@ -4832,11 +4880,7 @@
               "name": "audience",
               "in": "query",
               "schema": {
-                "type": "string",
-                "enum": [
-                  "leader",
-                  "subagent"
-                ],
+                "$ref": "#/$defs/session_role",
                 "default": "leader"
               },
               "description": "The role whose extension prompts to render. `subagent` is the prompt of a child that starts without a handoff."
@@ -4845,11 +4889,7 @@
               "name": "interactive",
               "in": "query",
               "schema": {
-                "type": "string",
-                "enum": [
-                  "true",
-                  "false"
-                ]
+                "type": "boolean"
               },
               "description": "Keep or remove the rules for a person who reads progress notes. Absent uses the channel of the session."
             }
@@ -5246,6 +5286,10 @@
           "statuses": {
             "200": {
               "description": "The Task state and optional record."
+            },
+            "400": {
+              "schema": "error_response",
+              "description": "A query parameter has a value that it does not take."
             }
           }
         }
@@ -5348,11 +5392,7 @@
               "name": "reason",
               "in": "query",
               "schema": {
-                "type": "string",
-                "enum": [
-                  "question",
-                  "answer"
-                ]
+                "$ref": "#/$defs/alert_reason"
               },
               "description": "Set to `question` for pending input or `answer` for the latest answer, which is the default."
             }
@@ -5364,6 +5404,10 @@
           "statuses": {
             "200": {
               "description": "The alert title and body."
+            },
+            "400": {
+              "schema": "error_response",
+              "description": "A query parameter has a value that it does not take."
             }
           }
         }
@@ -5916,6 +5960,10 @@
               "transport": "json",
               "schema": "error_response",
               "description": "The content ticket is missing, invalid, or expired. Get a new signed link."
+            },
+            "400": {
+              "schema": "error_response",
+              "description": "A query parameter has a value that it does not take."
             }
           },
           "parameters": [
@@ -6427,8 +6475,7 @@
               "name": "kind",
               "in": "query",
               "schema": {
-                "type": "string",
-                "const": "file"
+                "$ref": "#/$defs/suggest_kind"
               },
               "description": "The type of suggestion, which is `file`."
             },
@@ -6472,6 +6519,10 @@
           "statuses": {
             "200": {
               "description": "Suggested file rows with names and file metadata."
+            },
+            "400": {
+              "schema": "error_response",
+              "description": "A query parameter has a value that it does not take."
             }
           }
         }
@@ -6491,8 +6542,7 @@
               "name": "attachments",
               "in": "query",
               "schema": {
-                "type": "string",
-                "const": "descriptors"
+                "$ref": "#/$defs/attachments_form"
               },
               "description": "Set to `descriptors` to omit the bytes of user attachments."
             },
@@ -6528,6 +6578,10 @@
           "statuses": {
             "200": {
               "description": "Transcript turns and the window metadata."
+            },
+            "400": {
+              "schema": "error_response",
+              "description": "A query parameter has a value that it does not take."
             }
           }
         }
@@ -6661,8 +6715,7 @@
               "name": "status",
               "in": "query",
               "schema": {
-                "type": "string",
-                "const": "queued"
+                "$ref": "#/$defs/turn_list_filter"
               },
               "description": "Set to `queued` to return pending turns and queue pause state."
             }
@@ -6674,6 +6727,10 @@
           "statuses": {
             "200": {
               "description": "The turn history or the pending turns."
+            },
+            "400": {
+              "schema": "error_response",
+              "description": "A query parameter has a value that it does not take."
             }
           }
         },
@@ -6857,6 +6914,10 @@
           "statuses": {
             "200": {
               "description": "The turn attachment rows."
+            },
+            "400": {
+              "schema": "error_response",
+              "description": "A query parameter has a value that it does not take."
             }
           }
         }
@@ -6903,6 +6964,10 @@
               "transport": "json",
               "schema": "error_response",
               "description": "The content ticket is missing, invalid, or expired. Get a new signed link."
+            },
+            "400": {
+              "schema": "error_response",
+              "description": "A query parameter has a value that it does not take."
             }
           },
           "parameters": [
@@ -7314,6 +7379,10 @@
               "transport": "json",
               "schema": "error_response",
               "description": "The engine is not ready. The body carries its state."
+            },
+            "400": {
+              "schema": "error_response",
+              "description": "A query parameter has a value that it does not take."
             }
           },
           "request_media": [
@@ -7608,12 +7677,7 @@
               "name": "archived",
               "in": "query",
               "schema": {
-                "type": "string",
-                "enum": [
-                  "exclude",
-                  "include",
-                  "only"
-                ],
+                "$ref": "#/$defs/archive_filter",
                 "default": "exclude"
               },
               "description": "The archive filter: `exclude` for active sessions, `include` for both, or `only` for archived sessions."
@@ -7626,6 +7690,10 @@
           "statuses": {
             "200": {
               "description": "A page of session rows with match details when available."
+            },
+            "400": {
+              "schema": "error_response",
+              "description": "A query parameter has a value that it does not take."
             }
           }
         }
@@ -7644,7 +7712,8 @@
               "name": "scope",
               "in": "query",
               "schema": {
-                "type": "string"
+                "$ref": "#/$defs/target_scope",
+                "default": "global"
               },
               "description": "The settings scope: `global`, `project` or `session`."
             },
@@ -7712,7 +7781,8 @@
               "name": "scope",
               "in": "query",
               "schema": {
-                "type": "string"
+                "$ref": "#/$defs/target_scope",
+                "default": "global"
               },
               "description": "The settings scope: `global`, `project` or `session`."
             },
@@ -7778,7 +7848,8 @@
               "name": "scope",
               "in": "query",
               "schema": {
-                "$ref": "toggle.json#/$defs/scope"
+                "$ref": "#/$defs/target_scope",
+                "default": "global"
               },
               "description": "The settings scope: `global`, `project` or `session`."
             },
@@ -8073,6 +8144,10 @@
           "statuses": {
             "200": {
               "description": "The state of the engine after the request."
+            },
+            "400": {
+              "schema": "error_response",
+              "description": "A query parameter has a value that it does not take."
             }
           }
         }
@@ -8423,6 +8498,10 @@
               "transport": "json",
               "schema": "error_response",
               "description": "The engine is not ready. The body carries its state."
+            },
+            "400": {
+              "schema": "error_response",
+              "description": "A query parameter has a value that it does not take."
             }
           },
           "request_media": [
@@ -8746,7 +8825,7 @@
               "name": "status",
               "in": "query",
               "schema": {
-                "type": "string"
+                "$ref": "automations.json#/$defs/run_status"
               },
               "description": "Return the runs of this status only."
             },
@@ -8774,6 +8853,10 @@
           "statuses": {
             "200": {
               "description": "The runs that match the filter."
+            },
+            "400": {
+              "schema": "error_response",
+              "description": "A query parameter has a value that it does not take."
             }
           }
         }
@@ -28398,6 +28481,126 @@
             "turn_id"
           ]
         }
+      ]
+    },
+    "archive_filter": {
+      "description": "Which rows a list has. exclude: the rows that are not archived. include: all rows. only: the archived rows.",
+      "type": "string",
+      "enum": [
+        "exclude",
+        "include",
+        "only"
+      ]
+    },
+    "app_patches_form": {
+      "description": "elided: leave out the payload of a large app patch.",
+      "type": "string",
+      "enum": [
+        "elided"
+      ]
+    },
+    "app_opens_form": {
+      "description": "summary: send only the summary of a large app.",
+      "type": "string",
+      "enum": [
+        "summary"
+      ]
+    },
+    "replay_range": {
+      "description": "full: all stored events after the cursor.",
+      "type": "string",
+      "enum": [
+        "full"
+      ]
+    },
+    "project_list_extra": {
+      "description": "spaces: add every Space.",
+      "type": "string",
+      "enum": [
+        "spaces"
+      ]
+    },
+    "space_sessions_action": {
+      "description": "What happens to the sessions of a deleted Space. detach: they stay without the Space. delete: the ones that are in no other Space are deleted with it.",
+      "type": "string",
+      "enum": [
+        "detach",
+        "delete"
+      ]
+    },
+    "router_probe": {
+      "description": "Which providers to ask before the answer. changed: those with a changed setup or sign-in. all: every provider.",
+      "type": "string",
+      "enum": [
+        "changed",
+        "all"
+      ]
+    },
+    "alert_reason": {
+      "description": "What a push message tells. question: the open form of the session. answer: its last answer.",
+      "type": "string",
+      "enum": [
+        "question",
+        "answer"
+      ]
+    },
+    "suggest_kind": {
+      "description": "What to suggest. file: a file or a folder.",
+      "type": "string",
+      "enum": [
+        "file"
+      ]
+    },
+    "turn_list_filter": {
+      "description": "queued: only the turns that wait, with the pause state of the queue.",
+      "type": "string",
+      "enum": [
+        "queued"
+      ]
+    },
+    "attachments_form": {
+      "description": "descriptors: leave out the bytes of the attachments.",
+      "type": "string",
+      "enum": [
+        "descriptors"
+      ]
+    },
+    "session_list_spaces": {
+      "description": "aside: list the Spaces beside the page, so that the page has no session of a Space.",
+      "type": "string",
+      "enum": [
+        "aside"
+      ]
+    },
+    "session_section": {
+      "description": "A part of the answer of an opened session.",
+      "type": "string",
+      "enum": [
+        "queued",
+        "resume",
+        "transcript",
+        "live_views",
+        "input_views",
+        "model",
+        "slashes",
+        "keybindings"
+      ]
+    },
+    "slash_channel": {
+      "description": "The client that shows the slash commands.",
+      "type": "string",
+      "enum": [
+        "web",
+        "tui"
+      ]
+    },
+    "target_scope": {
+      "description": "Where a setting applies. global: this machine. project: one project. session: one session.",
+      "type": "string",
+      "enum": [
+        "global",
+        "project",
+        "session"
       ]
     }
   },

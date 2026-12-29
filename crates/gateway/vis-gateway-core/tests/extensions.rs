@@ -7,7 +7,7 @@ use vis_contract::{
 };
 use vis_gateway_core::{
     Body, Config, Gateway, Header, Ports, Request,
-    extensions::{Channel, Host, Reload, ReloadTarget, client},
+    extensions::{Host, Reload, ReloadTarget, client},
     ports::Readiness,
     services::{ApiFuture, Services},
     store::{SessionFacts, SessionRecord, Store, StoreFuture},
@@ -70,7 +70,7 @@ impl Host for Extensions {
     fn commands<'a>(
         &'a self,
         facts: &'a SessionFacts,
-        _: Channel,
+        _: vis_contract::extensions::SlashChannel,
     ) -> ApiFuture<'a, Vec<SlashCommand>> {
         Box::pin(async move {
             assert_eq!(facts.session.runtime_id, "future-runtime");
@@ -572,7 +572,7 @@ const CALLBACK_CASES: &str = r#"[
     ["PUT", "/v1/sessions/${session}/client-extensions", "a", {"extensions": [{"alias": "fixture", "description": "A fixture.", "grants": [], "name": "fixture-client", "symbols": [{"activity": {"label": "Echo", "presenter": "observation", "show_start": false}, "contract": {"description": "Return text.", "name": "fixture.echo", "parameters": [], "returns": {"kind": "any", "name": "Any"}, "signature": "(*args, **kwargs)", "tag": "observation", "version": 1}, "doc": "Return text.", "hidden": false, "name": "fixture.echo", "params": [], "tag": "observation", "varargs": true}]}]}, 400, {"error": {"is_public": true, "manifest_field": "grants", "message": "A client extension cannot declare grants.", "type": "invalid_client_extension"}}],
     ["DELETE", "/v1/sessions/${session}/client-extensions", "b", null, 403, {"error": {"is_public": true, "message": "The client does not own these session extensions", "type": "client_extension_owner"}}],
     ["DELETE", "/v1/sessions/${session}/client-extensions", "a", null, 200, {}],
-    ["GET", "/v1/sessions/${session}?include=slashes&channel=invalid", "", null, 400, {"error": {"message": "channel must be web or tui", "type": "invalid-request"}}],
+    ["GET", "/v1/sessions/${session}?include=slashes&channel=invalid", "", null, 400, {"error": {"is_public": true, "message": "channel must be one of `web`, `tui`.", "type": "invalid-query"}}],
     ["POST", "/v1/sessions/${session}/keybindings/run", "", {"extension": "fixture-client", "key": "x"}, 404, {"error": {"extension": "fixture-client", "key": "x", "message": "no such run key binding", "type": "keybinding-not-found"}}],
     ["POST", "/v1/extensions/reload", "", {"scope": "unknown"}, 400, {"error": {"is_public": true, "message": "scope must be one of `global`, `project`, `group`, `session`.", "type": "invalid-request"}}]
 ]"#;

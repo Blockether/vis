@@ -9,7 +9,7 @@ use crate::{
 use vis_contract::{
     nullable::Nullable,
     sessions::{GoalControl, SessionGoals},
-    turns::{CancelCurrent, RequestFile, TurnQueueEdit, TurnRequest},
+    turns::{CancelCurrent, RequestFile, TurnListFilter, TurnQueueEdit, TurnRequest},
 };
 
 pub(super) const ROUTES: super::Area = &[
@@ -66,9 +66,15 @@ route!(drain, Drain);
 route!(resume, Resume);
 route!(send_now, SendNow);
 
+/// Whether the list has only the turns that wait.
+pub(super) fn queued_only(r: &Request) -> Result<bool, ApiError> {
+    let filter = r.query_word(QueryKey::Status)?;
+    Ok(filter == Some(TurnListFilter::Queued))
+}
+
 fn list<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     // The list of all turns has no pages.
-    if r.member().is_some() && r.query_raw(QueryKey::Status).as_deref() != Some("queued") {
+    if r.member().is_some() && !matches!(queued_only(r), Ok(true)) {
         return Box::pin(async { Err(crate::member_closed()) });
     }
     if !g.services().turns.live_reads() {
@@ -291,7 +297,7 @@ async fn call(
     let is_get = op == Operation::Get;
     let wait = |key| if is_get { wait_arg(r, key) } else { Ok(None) };
     let query = Query {
-        queued_only: r.query_str(QueryKey::Status).as_deref() == Some("queued"),
+        queued_only: queued_only(r)?,
         owner_wait_ms: wait(QueryKey::OwnerWaitMs)?,
         wait_ms: wait(QueryKey::WaitMs)?,
         ..Query::for_request(r)

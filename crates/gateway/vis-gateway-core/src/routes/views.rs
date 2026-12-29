@@ -179,14 +179,6 @@ pub(super) async fn owned_reader(
     Ok(ViewRegistry::reader(gw, entry))
 }
 
-fn list_flag(req: &Request, key: QueryKey) -> Result<bool, ApiError> {
-    match req.query_str(key).as_deref() {
-        None | Some("false") => Ok(false),
-        Some("true") => Ok(true),
-        _ => Err(bad(&format!("{} must be true or false", key.name()))),
-    }
-}
-
 pub(super) fn list<'a>(
     gw: &'a Gateway,
     req: &'a Request,
@@ -219,15 +211,13 @@ pub(super) fn live_filters(
     req: &Request,
     has_session: bool,
 ) -> Result<(Option<Placement>, bool, bool), ApiError> {
-    let word = has_session
-        .then(|| req.query_str(QueryKey::Placement))
-        .flatten();
-    let placement = word.as_deref().and_then(Placement::from_wire);
-    if word.is_some() && placement.is_none() {
-        return Err(bad("placement must be one of attachment, inline, panel"));
-    }
-    let archived = list_flag(req, QueryKey::Archived)?;
-    let summary = list_flag(req, QueryKey::Summary)?;
+    let placement = if has_session {
+        req.query_word(QueryKey::Placement)?
+    } else {
+        None
+    };
+    let archived = req.query_flag(QueryKey::Archived)? == Some(true);
+    let summary = req.query_flag(QueryKey::Summary)? == Some(true);
     Ok((placement, archived, summary))
 }
 

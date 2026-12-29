@@ -1,5 +1,5 @@
 use super::{
-    common::{answer, invalid, not_found, path_id},
+    common::{answer, not_found, path_id},
     sessions,
 };
 use crate::{
@@ -46,10 +46,9 @@ fn list<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, Resp
     work(g, p, WorkCall::Tasks)
 }
 fn read<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
-    let include_record = match req.query_str(QueryKey::IncludeRecord).as_deref() {
-        None | Some("false") => false,
-        Some("true") => true,
-        _ => return Box::pin(async { Err(invalid("include_record must be true or false")) }),
+    let include_record = match req.query_flag(QueryKey::IncludeRecord) {
+        Ok(flag) => flag == Some(true),
+        Err(error) => return Box::pin(async { Err(error) }),
     };
     let id = path_id(p, Param::TaskId);
     work(g, p, WorkCall::Task { id, include_record })

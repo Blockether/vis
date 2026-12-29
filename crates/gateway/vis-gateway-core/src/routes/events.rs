@@ -21,8 +21,9 @@ use std::{
 };
 use vis_codec::sse;
 use vis_contract::{
-    event::{Notification, Payload},
+    event::{Notification, Payload, ReplayRange},
     foreign, routes,
+    sessions::Reach,
     view::{ViewEvent, ViewEvents},
 };
 use vis_events::{JobKind, Sleep, Sse, StreamClock, StreamOptions, session_id, since_cursor};
@@ -374,12 +375,9 @@ pub fn events<'a>(
                 "The host needs a topic",
             ));
         }
-        if request.query_raw(QueryKey::Scope).is_some()
-            || request.query_raw(QueryKey::Session).is_some()
-            || request
-                .query_str(QueryKey::Replay)
-                .is_some_and(|value| value != "full")
-        {
+        let (None | Some(ReplayRange::Full)) = request.query_word(QueryKey::Replay)?;
+        let scope: Option<Reach> = request.query_word(QueryKey::Scope)?;
+        if scope.is_some() || request.query_raw(QueryKey::Session).is_some() {
             return Err(ApiError::new(
                 400,
                 "bad-request",
@@ -422,17 +420,16 @@ pub fn events_since<'a>(
 ) -> BoxFuture<'a, Result<Response, ApiError>> {
     Box::pin(async move {
         let sid = parse_path_sid(params.get(Param::Sid))?;
-        let tasks = request.query_str(QueryKey::Tasks).as_deref() == Some("true");
+        let tasks = request.query_flag(QueryKey::Tasks)? == Some(true);
         let cursor = since_cursor(
             request.headers.get(Header::LastEventId),
             request.query_raw(QueryKey::Cursor).as_deref(),
         );
-        let replay = request.query_str(QueryKey::Replay);
-        if !tasks && (cursor < 0 || replay.is_some_and(|value| value != "full")) {
+        if !tasks && cursor < 0 {
             return Err(ApiError::new(
                 400,
                 "bad-request",
-                "The replay parameters are not valid.",
+                "The cursor must be a whole number from 0.",
             ));
         }
         request.require_session(&sid)?;
@@ -481,6 +478,7 @@ pub fn view<'a>(
     params: Params<'a>,
 ) -> BoxFuture<'a, Result<Response, ApiError>> {
     Box::pin(async move {
+        let public_only = request.query_flag(QueryKey::IncludeValidations)? != Some(true);
         let source = gw.services().events.sources();
         let external = if let Some(source) = source {
             let sid = params
@@ -514,8 +512,6 @@ pub fn view<'a>(
                     .is_some_and(|mime| mime.trim() == "text/event-stream")
             })
         });
-        let public_only =
-            request.query_raw(QueryKey::IncludeValidations).as_deref() != Some("true");
         let after = nonnegative_sdk_query(request, QueryKey::After)?;
         if stream {
             let body = ViewStream {

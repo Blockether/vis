@@ -9,8 +9,7 @@ use serde::Serialize;
 use serde_json::Value;
 use vis_contract::automations::{
     Automation, AutomationDeleted, AutomationList, AutomationPatch, AutomationRecord, RunList,
-    RunStatus, RunTriggerKind, SecretKind, SecretRequest, Target, WebhookReason, WebhookResult,
-    WebhookStatus,
+    RunTriggerKind, SecretKind, SecretRequest, Target, WebhookReason, WebhookResult, WebhookStatus,
 };
 
 pub(super) const ROUTES: super::Area = &[
@@ -197,24 +196,14 @@ fn create_secret<'a>(
 
 fn runs<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let status = req.query_str(QueryKey::Status);
-        let known = status.as_deref().map(RunStatus::from_wire);
-        let records = if known == Some(None) {
-            // No run has a status that the contract does not know.
-            Vec::new()
-        } else {
-            let filter = RunFilter {
-                automation_id: req.query_owned(QueryKey::AutomationId),
-                status: known.flatten(),
-                session_id: req.query_owned(QueryKey::SessionId),
-                limit: Some(
-                    req.query::<i64>(QueryKey::Limit)
-                        .unwrap_or(50)
-                        .clamp(1, 200),
-                ),
-            };
-            g.services().store.automation_runs(filter).await?
+        let limit = req.query::<i64>(QueryKey::Limit).unwrap_or(50);
+        let filter = RunFilter {
+            automation_id: req.query_owned(QueryKey::AutomationId),
+            status: req.query_word(QueryKey::Status)?,
+            session_id: req.query_owned(QueryKey::SessionId),
+            limit: Some(limit.clamp(1, 200)),
         };
+        let records = g.services().store.automation_runs(filter).await?;
         let runs = records.into_iter().map(|record| record.run).collect();
         Ok(Response::json(200, &RunList { runs }))
     })

@@ -9,7 +9,7 @@ use crate::{
 use serde::de::DeserializeOwned;
 use vis_contract::files::{
     DataEncoding, FileOpen, FilePreview, FolderCreate, SdkFilePair, SdkFileWrite, SdkPath,
-    SdkTextPath,
+    SdkTextPath, SuggestKind,
 };
 
 pub(super) const ROUTES: super::Area = &[
@@ -186,17 +186,11 @@ fn suggest<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a,
         let facts = sessions::lookup(g, &raw)
             .await?
             .ok_or_else(|| not_found("session", &raw))?;
-        if let Some(kind) = req.query_str(QueryKey::Kind).filter(|k| k != "file") {
-            return Err(ApiError::new(
-                400,
-                "invalid-request",
-                format!("unknown suggest kind: {kind}"),
-            ));
-        }
+        let (None | Some(SuggestKind::File)) = req.query_word(QueryKey::Kind)?;
         root_required(facts.root.is_some())?;
         let call = FileCall::Suggest {
             folder: req.query_owned(QueryKey::Folder),
-            hidden: req.query_str(QueryKey::IsHidden).as_deref() == Some("true"),
+            hidden: req.query_flag(QueryKey::IsHidden)? == Some(true),
             query: req.query_owned(QueryKey::Q).unwrap_or_default(),
             limit: req
                 .query::<i64>(QueryKey::Limit)

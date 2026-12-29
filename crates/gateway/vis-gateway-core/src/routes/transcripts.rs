@@ -12,7 +12,9 @@ use vis_contract::{
     nullable::Nullable,
     sessions::{ForkPoints, SessionFork},
     steps::{SessionArtifact, Step, StepLimit, StepRead, StepRevision},
-    turns::{ForkPoint, ModelRoute, TranscriptTurn, TranscriptTurnStatus, TurnList},
+    turns::{
+        AttachmentsForm, ForkPoint, ModelRoute, TranscriptTurn, TranscriptTurnStatus, TurnList,
+    },
 };
 
 mod attachments;
@@ -150,8 +152,8 @@ fn search<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, 
                 "Search text must be at most 256 characters",
             ));
         }
-        let match_case = search_flag(req, QueryKey::Case)?;
-        let regex = search_flag(req, QueryKey::Regex)?;
+        let match_case = req.query_flag(QueryKey::Case)? == Some(true);
+        let regex = req.query_flag(QueryKey::Regex)? == Some(true);
         let find = TranscriptFind {
             query,
             match_case,
@@ -165,18 +167,6 @@ fn search<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, 
             .ok_or_else(|| not_found("session", &id))?;
         answer(200, page)
     })
-}
-
-fn search_flag(req: &Request, key: QueryKey) -> Result<bool, ApiError> {
-    match req.query_raw(key).as_deref() {
-        None | Some("false") => Ok(false),
-        Some("true") => Ok(true),
-        Some(_) => Err(ApiError::new(
-            400,
-            "invalid-query",
-            "case and regex must be true or false",
-        )),
-    }
 }
 
 fn search_bound(req: &Request, key: QueryKey) -> Result<Option<usize>, ApiError> {
@@ -311,11 +301,14 @@ pub(super) fn transcript_window(
         offset,
         step_limit,
         page_bytes: limit.map(|_| page_bytes),
-        attachments: if req.query_raw(QueryKey::Attachments).as_deref() == Some("descriptors") {
-            TranscriptAttachments::Descriptors
-        } else {
-            TranscriptAttachments::InlineSmall
-        },
+        attachments: attachments_form(req)?,
+    })
+}
+
+pub(super) fn attachments_form(req: &Request) -> Result<TranscriptAttachments, ApiError> {
+    Ok(match req.query_word(QueryKey::Attachments)? {
+        Some(AttachmentsForm::Descriptors) => TranscriptAttachments::Descriptors,
+        None => TranscriptAttachments::InlineSmall,
     })
 }
 
@@ -330,7 +323,7 @@ pub(super) fn list_turns<'a>(
             .await?
             .ok_or_else(|| not_found("session", &raw))?;
         let id = facts.session.id;
-        if req.query_raw(QueryKey::Status).as_deref() == Some("queued") {
+        if super::turns::queued_only(req)? {
             let events = &g.services().events;
             return answer(
                 200,

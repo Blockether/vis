@@ -7,8 +7,8 @@ use crate::{
 use serde::Serialize;
 use std::collections::BTreeSet;
 use vis_contract::projects::{
-    ProjectCreate, ProjectDeleted, ProjectEdit, ProjectEnsure, ProjectOrder, ProjectOverview,
-    ProjectSessionsMoved, ProjectSummary,
+    ProjectCreate, ProjectDeleted, ProjectEdit, ProjectEnsure, ProjectListExtra, ProjectOrder,
+    ProjectOverview, ProjectSessionsMoved, ProjectSummary,
 };
 
 pub(super) const ROUTES: super::Area = &[
@@ -84,7 +84,8 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
                 project.root = None;
             }
         }
-        let spaces = if req.query_raw(QueryKey::Include).as_deref() == Some("spaces") {
+        let extra = req.query_word(QueryKey::Include)?;
+        let spaces = if extra == Some(ProjectListExtra::Spaces) {
             Some(spaces::visible(g, member, owner.as_deref(), ArchiveFilter::Include).await?)
         } else {
             None
@@ -165,7 +166,7 @@ fn patch<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
 fn delete<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let id = path_id(p, Param::Pid);
-        let recursive = req.query_raw(QueryKey::IsRecursive).as_deref() == Some("true");
+        let recursive = req.query_flag(QueryKey::IsRecursive)? == Some(true);
         if !valid_uuid(&id) {
             return if recursive {
                 Err(not_found("project", &id))

@@ -154,6 +154,7 @@ pub(super) fn iteration<'a>(
     p: Params<'a>,
 ) -> ApiFuture<'a, Response> {
     Box::pin(async move {
+        req.is_download()?;
         let sid = path_id(p, Param::Sid);
         let iid = path_id(p, Param::Iid);
         let idx = path_id(p, Param::Idx).parse::<i64>().ok();
@@ -222,7 +223,7 @@ pub(super) fn turn_list<'a>(
         if !valid_uuid(&sid) {
             return Err(not_found("session", &sid));
         }
-        let descriptors = req.query_str(QueryKey::TranscriptionOnly).as_deref() == Some("true");
+        let descriptors = req.query_flag(QueryKey::TranscriptionOnly)? == Some(true);
         let found = g
             .services()
             .store
@@ -248,6 +249,7 @@ pub(super) fn turn_bytes<'a>(
     p: Params<'a>,
 ) -> ApiFuture<'a, Response> {
     Box::pin(async move {
+        req.is_download()?;
         let sid = path_id(p, Param::Sid);
         let tid = path_id(p, Param::Tid).to_ascii_lowercase();
         let aid = path_id(p, Param::Aid);

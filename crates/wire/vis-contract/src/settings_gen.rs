@@ -84,6 +84,13 @@ crate::vocab::vocabulary! {
         Stale => "stale",
         Failed => "failed",
     }
+    /// Where a setting applies. global: this machine. project: one project. session: one session.
+    /// `gateway.json` `/$defs/target_scope`.
+    TargetScope {
+        Global => "global",
+        Project => "project",
+        Session => "session",
+    }
     /// `gateway.json` `/$defs/router_edit/properties/setting`.
     ThinkingSetting {
         ReasoningLevel => "reasoning_level",

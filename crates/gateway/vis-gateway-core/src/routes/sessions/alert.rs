@@ -5,15 +5,21 @@ use crate::{
     services::ApiFuture,
     store::{TranscriptAttachments, TranscriptQuery},
 };
-use vis_contract::{content, sessions::SessionAlert, steps::StepLimit, turns::RequestKind};
+use vis_contract::{
+    content,
+    sessions::{AlertReason, SessionAlert},
+    steps::StepLimit,
+    turns::RequestKind,
+};
 
 pub(super) fn route<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
+        let reason = r.query_word(QueryKey::Reason)?;
         let id = path_id(p, Param::Sid);
         let facts = lookup(g, &id)
             .await?
             .ok_or_else(|| not_found("session", &id))?;
-        if r.query_str(QueryKey::Reason).as_deref() == Some("question") {
+        if reason == Some(AlertReason::Question) {
             let forms = g.views().inputs(&facts.session.id);
             let form = forms.first();
             let (title, body) = question_banner(

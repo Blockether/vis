@@ -5,7 +5,7 @@ use serde_json::Value;
 use std::sync::Arc;
 use vis_contract::{
     event::{ExtensionsReloaded, Payload},
-    extensions::{KeybindingResult, KeybindingRow, KeybindingRun, ReloadedScope},
+    extensions::{KeybindingResult, KeybindingRow, KeybindingRun, ReloadedScope, SlashChannel},
     sessions::SlashCommand,
 };
 
@@ -52,12 +52,6 @@ pub async fn reload(
         )
         .await?;
     Ok((id, report))
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Channel {
-    Web,
-    Tui,
 }
 
 /// The group of a run binding that names none.
@@ -147,7 +141,7 @@ pub trait Host: Send + Sync {
     fn commands<'a>(
         &'a self,
         _session: &'a SessionFacts,
-        _channel: Channel,
+        _channel: SlashChannel,
     ) -> ApiFuture<'a, Vec<SlashCommand>> {
         Box::pin(async { Ok(Vec::new()) })
     }

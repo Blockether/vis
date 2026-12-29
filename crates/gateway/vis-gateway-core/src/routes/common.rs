@@ -45,16 +45,8 @@ pub(super) fn tagged(
 }
 
 pub(super) fn archived(request: &Request) -> Result<ArchiveFilter, ApiError> {
-    match request.query_str(QueryKey::Archived).as_deref() {
-        None | Some("exclude") => Ok(ArchiveFilter::Exclude),
-        Some("only") => Ok(ArchiveFilter::Only),
-        Some("include") => Ok(ArchiveFilter::Include),
-        _ => Err(ApiError::new(
-            400,
-            "invalid-archived",
-            "archived must be exclude, include or only",
-        )),
-    }
+    let filter = request.query_word(QueryKey::Archived)?;
+    Ok(filter.unwrap_or(ArchiveFilter::Exclude))
 }
 
 pub(crate) use vis_codec::id::is_uuid as valid_uuid;

@@ -1613,6 +1613,30 @@ pub(super) const SHAPES: &[Shape] = &[
     shape("automations", "/$defs/delivery_input", "DeliveryInput"),
     shape("automations", "/$defs/secret_request", "SecretRequest"),
     gateway("decisions", "/$defs/decision_load", "DecisionLoad"),
+    // The words of the query parameters.
+    gateway("projects", "/$defs/archive_filter", "ArchiveFilter"),
+    gateway("projects", "/$defs/project_list_extra", "ProjectListExtra"),
+    gateway(
+        "projects",
+        "/$defs/space_sessions_action",
+        "SpaceSessionsAction",
+    ),
+    gateway("event", "/$defs/app_patches_form", "AppPatchesForm"),
+    gateway("event", "/$defs/app_opens_form", "AppOpensForm"),
+    gateway("event", "/$defs/replay_range", "ReplayRange"),
+    gateway("routing", "/$defs/router_probe", "RouterProbe"),
+    gateway("sessions", "/$defs/alert_reason", "AlertReason"),
+    gateway(
+        "sessions",
+        "/$defs/session_list_spaces",
+        "SessionListSpaces",
+    ),
+    gateway("sessions", "/$defs/session_section", "SessionSection"),
+    gateway("files", "/$defs/suggest_kind", "SuggestKind"),
+    gateway("turns", "/$defs/turn_list_filter", "TurnListFilter"),
+    gateway("turns", "/$defs/attachments_form", "AttachmentsForm"),
+    gateway("extensions", "/$defs/slash_channel", "SlashChannel"),
+    gateway("settings", "/$defs/target_scope", "TargetScope"),
 ];
 
 /// The places that have the type of a shape: the file, the place and the shape. A place is a copy

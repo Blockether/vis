@@ -256,11 +256,7 @@ pub(super) async fn stream(
     if !valid_topic(&topic, true) {
         return Err(invalid());
     }
-    let scope = request
-        .query_raw(QueryKey::Scope)
-        .as_deref()
-        .map(reach)
-        .transpose()?;
+    let scope = request.query_word(QueryKey::Scope)?;
     let session = session(g, request.query_raw(QueryKey::Session).as_deref()).await?;
     if session.is_none() && scope == Some(Reach::Session) {
         return Err(invalid());

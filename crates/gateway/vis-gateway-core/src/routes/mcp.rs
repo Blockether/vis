@@ -81,13 +81,10 @@ macro_rules! place {
 }
 
 fn global_only(request: &Request, place: Place<'_>) -> Result<(), ApiError> {
-    let asked = request.query_str(QueryKey::Scope);
-    let asked = || asked.is_none_or(|scope| scope == SettingScope::Global.wire());
-    let is_global = place
-        .scope
-        .map_or_else(asked, |scope| scope == SettingScope::Global);
+    let asked = settings::asked_scope(request)?;
+    let scope = place.scope.unwrap_or(asked);
     let target = place.target_id.is_some() || request.query_str(QueryKey::TargetId).is_some();
-    if !is_global || target {
+    if scope != SettingScope::Global || target {
         return Err(mcp::fault(
             400,
             "mcp/global-only",

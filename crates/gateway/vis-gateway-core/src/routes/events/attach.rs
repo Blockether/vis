@@ -2,7 +2,10 @@ use super::*;
 use crate::QueryKey;
 use crate::views::Sent;
 use std::collections::HashSet;
-use vis_contract::sessions::{AttachAnswer, AttachSelector};
+use vis_contract::{
+    event::{AppOpensForm, AppPatchesForm},
+    sessions::{AttachAnswer, AttachSelector},
+};
 use vis_events::{
     ATTACH_CONTROL_BODY_BYTES, ATTACH_MAX_SESSIONS, ATTACH_MAX_WIRE_INTEGER, AttachError,
     AttachRequest,
@@ -21,7 +24,7 @@ pub(super) fn open<'a>(
             return Err(host_refusal());
         }
         let owner = request.attach_owner()?;
-        let fleet = fleet_param(request)?;
+        let fleet = request.query_flag(QueryKey::Fleet)? == Some(true);
         if fleet && matches!(owner, Some(vis_events::AttachOwner::Bound { .. })) {
             return Err(crate::unauthorized());
         }
@@ -37,6 +40,8 @@ pub(super) fn open<'a>(
             ));
         }
         let key = stream_key(gw)?;
+        let patches = request.query_word(QueryKey::AppPatches)?;
+        let opens = request.query_word(QueryKey::AppOpens)?;
         let epoch = gw.ports().random.uuid().ok_or_else(random_error)?;
         let clock = Arc::new(EventClock(gw.ports().clock.clone()));
         if let Some(vis_events::AttachOwner::Lease(id)) = &owner
@@ -52,10 +57,8 @@ pub(super) fn open<'a>(
         let registry = gw.views().clone();
         let mut stream = Sse::attach(attachment, clock).with_options(
             StreamOptions {
-                elide_app_patches: request.query_str(QueryKey::AppPatches).as_deref()
-                    == Some("elided"),
-                summarize_app_opens: request.query_str(QueryKey::AppOpens).as_deref()
-                    == Some("summary"),
+                elide_app_patches: patches == Some(AppPatchesForm::Elided),
+                summarize_app_opens: opens == Some(AppOpensForm::Summary),
             },
             Arc::new(move |sid, id| {
                 registry.is_app(sid, id) || producers.as_ref().is_some_and(|p| p.is_app(sid, id))
@@ -79,18 +82,6 @@ fn stream_key(gw: &Gateway) -> Result<String, ApiError> {
         .trim_end_matches('=')
         .replace('+', "-")
         .replace('/', "_"))
-}
-
-fn fleet_param(request: &Request) -> Result<bool, ApiError> {
-    match request.query_str(QueryKey::Fleet).as_deref() {
-        None | Some("false") => Ok(false),
-        Some("true") => Ok(true),
-        Some(_) => Err(ApiError::new(
-            400,
-            "bad-request",
-            "The fleet parameter must be true or false.",
-        )),
-    }
 }
 
 /// Publish the held notices of a new attachment and load its detail in the background.

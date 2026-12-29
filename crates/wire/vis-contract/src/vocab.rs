@@ -3,6 +3,18 @@
 //! `vis-gen` writes the lists from `contract/schema` into the module of their file. Match the
 //! enum. Never compare its word, so there is no `Display` and no `PartialEq<str>`.
 
+/// A closed word list, for code that reads one without knowing which.
+pub trait Vocabulary: Copy + 'static {
+    const ALL: &'static [Self];
+
+    #[must_use]
+    fn wire(self) -> &'static str;
+
+    /// `None` for a word that the contract does not have.
+    #[must_use]
+    fn from_wire(text: &str) -> Option<Self>;
+}
+
 /// A closed word list as an enum, with `ALL`, `wire()` and `from_wire()`.
 #[macro_export]
 macro_rules! vocabulary {
@@ -33,6 +45,18 @@ macro_rules! vocabulary {
                     $($wire => Some(Self::$variant),)*
                     _ => None,
                 }
+            }
+        }
+
+        impl $crate::vocab::Vocabulary for $name {
+            const ALL: &'static [Self] = Self::ALL;
+
+            fn wire(self) -> &'static str {
+                Self::wire(self)
+            }
+
+            fn from_wire(text: &str) -> Option<Self> {
+                Self::from_wire(text)
             }
         }
     )*};

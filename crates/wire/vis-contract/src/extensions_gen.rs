@@ -20,6 +20,12 @@ crate::vocab::vocabulary! {
         Leader => "leader",
         Subagent => "subagent",
     }
+    /// The client that shows the slash commands.
+    /// `gateway.json` `/$defs/slash_channel`.
+    SlashChannel {
+        Web => "web",
+        Tui => "tui",
+    }
     /// `symbol.json` `/$defs/callable/properties/tag`.
     ToolTag {
         Observation => "observation",

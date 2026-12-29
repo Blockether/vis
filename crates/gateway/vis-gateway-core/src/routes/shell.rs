@@ -60,7 +60,7 @@ fn read<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Re
 }
 fn output<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let output = ShellCall::output(id(p), |name| req.query_raw(name))?;
+        let output = ShellCall::output(id(p), req.query_text())?;
         call(g, req, p, output).await
     })
 }

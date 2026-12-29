@@ -104,7 +104,7 @@ pub(super) async fn caps(g: Option<&Gateway>, dir: SpeechDirection) -> Capabilit
     {
         if let Some(engine) = selected(&cat) {
             chosen = Some(engine.id.clone());
-            model = read_model(port, model_query(dir, engine, None), false).await;
+            model = read_model(port, model_query(dir, engine), false).await;
         }
         for engine in &cat.engines {
             let voices = match dir {
@@ -262,22 +262,13 @@ pub(super) async fn check_session(
     })
 }
 
-fn model_query(dir: SpeechDirection, engine: &SpeechEngine, req: Option<&Request>) -> SpeechModel {
-    let voice = req
-        .filter(|_| dir == SpeechDirection::Synthesize)
-        .and_then(|req| req.query_owned(QueryKey::VoiceId));
-    // An engine whose own assets are opt-in needs the same acceptance as a named voice,
-    // so a client can accept terms before a download that starts without a voice.
-    let license_accepted = dir == SpeechDirection::Synthesize
-        && req
-            .and_then(|req| req.query_str(QueryKey::IsLicenseAccepted))
-            .as_deref()
-            == Some("true");
+/// The model of the engine itself, without an opt-in voice.
+fn model_query(direction: SpeechDirection, engine: &SpeechEngine) -> SpeechModel {
     SpeechModel {
-        direction: dir,
+        direction,
         engine: engine.id.clone(),
-        voice,
-        license_accepted,
+        voice: None,
+        license_accepted: false,
     }
 }
 
@@ -312,6 +303,7 @@ pub(super) fn model<'a>(
 ) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let dir = direction(req);
+        let is_accepted = req.query_flag(QueryKey::IsLicenseAccepted)? == Some(true);
         if g.services().inference.is_none() {
             if req.method == "GET" {
                 return absent::model(req, dir);
@@ -328,12 +320,14 @@ pub(super) fn model<'a>(
             }
         }
         let (port, engine) = engine(g, req, dir).await?;
-        let state = read_model(
-            port,
-            model_query(dir, &engine, Some(req)),
-            req.method == "POST",
-        )
-        .await;
+        let mut query = model_query(dir, &engine);
+        // An engine whose own assets are opt-in needs the same acceptance as a named voice,
+        // so a client can accept terms before a download that starts without a voice.
+        if dir == SpeechDirection::Synthesize {
+            query.voice = req.query_owned(QueryKey::VoiceId);
+            query.license_accepted = is_accepted;
+        }
+        let state = read_model(port, query, req.method == "POST").await;
         answer(200, model_of(engine.id, state))
     })
 }
@@ -400,6 +394,7 @@ pub(super) fn submit<'a>(
     p: Params<'a>,
 ) -> ApiFuture<'a, Response> {
     Box::pin(async move {
+        let preserve_audio = req.query_flag(QueryKey::PreserveAudio)? == Some(true);
         let session = if p.get(Param::Sid).is_some() {
             Some(check_session(g, &path_id(p, Param::Sid), false).await?)
         } else {
@@ -407,7 +402,7 @@ pub(super) fn submit<'a>(
         };
         let dir = direction(req);
         let (port, engine) = engine(g, req, dir).await?;
-        let query = model_query(dir, &engine, None);
+        let query = model_query(dir, &engine);
         let job = match dir {
             SpeechDirection::Transcribe => {
                 check_model(port, query).await?;
@@ -423,11 +418,7 @@ pub(super) fn submit<'a>(
                     engine: engine.id,
                     wav: bytes.to_vec(),
                     session,
-                    preserve_audio: match req.query_str(QueryKey::PreserveAudio).as_deref() {
-                        None | Some("false") => false,
-                        Some("true") => true,
-                        _ => return Err(invalid("preserve_audio must be true or false")),
-                    },
+                    preserve_audio,
                 })
                 .await
                 .map_err(|e| ApiError::new(400, "transcription-failed", e.message()))?

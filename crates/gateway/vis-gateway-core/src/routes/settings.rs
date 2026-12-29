@@ -28,7 +28,7 @@ use vis_contract::{
         PreviewPlayed, ProjectExtensions, Setting, SettingAction, SettingChange,
         SettingChangeAction, SettingLevel, SettingOverride, SettingPreview, SettingScope,
         SettingSource, SettingType, SettingWrite, Settings, SettingsBatch, SettingsExtension,
-        SettingsExtensionOrigin, SettingsExtensionStatus, SettingsGroup,
+        SettingsExtensionOrigin, SettingsExtensionStatus, SettingsGroup, TargetScope,
     },
     turns::TurnFeatures,
 };
@@ -243,6 +243,16 @@ fn resolve_target<'a>(
     })
 }
 
+/// The scope of the query. Without one it is the machine.
+pub(super) fn asked_scope(req: &Request) -> Result<SettingScope, ApiError> {
+    let scope = req.query_word(QueryKey::Scope)?;
+    Ok(match scope {
+        None | Some(TargetScope::Global) => SettingScope::Global,
+        Some(TargetScope::Project) => SettingScope::Project,
+        Some(TargetScope::Session) => SettingScope::Session,
+    })
+}
+
 /// The target that a body names. The query has what the body leaves out.
 pub(super) fn request_target<'a>(
     g: &'a Gateway,
@@ -251,16 +261,12 @@ pub(super) fn request_target<'a>(
     id: Option<&'a str>,
 ) -> ApiFuture<'a, Target> {
     Box::pin(async move {
-        let asked = || {
-            let named = req.query_raw(QueryKey::Scope);
-            named.map_or(Some(SettingScope::Global), |scope| {
-                SettingScope::from_wire(&scope)
-            })
-        };
-        let scope = scope
-            .or_else(asked)
-            .filter(|scope| settings::SCOPES.contains(scope))
-            .ok_or_else(|| setting_error(400, "invalid-scope", "Unknown settings scope", None))?;
+        let asked = asked_scope(req)?;
+        let scope = scope.unwrap_or(asked);
+        if !settings::SCOPES.contains(&scope) {
+            let message = "Unknown settings scope";
+            return Err(setting_error(400, "invalid-scope", message, None));
+        }
         let asked = req.query_str(QueryKey::TargetId);
         resolve_target(g, scope, id.or(asked.as_deref()), Some(req)).await
     })
@@ -995,10 +1001,8 @@ async fn read_items(
         false,
     )
     .await?;
-    let global_scope = req.query_str(QueryKey::TargetId).is_none()
-        && req
-            .query_raw(QueryKey::Scope)
-            .is_none_or(|scope| scope == "global");
+    let global_scope =
+        req.query_str(QueryKey::TargetId).is_none() && asked_scope(req)? == SettingScope::Global;
     let global = if global_ids.is_some() || (ids.is_some() && global_scope) {
         let t = target(g, SettingScope::Global, None).await?;
         Some(Resolved::read(g, t).await?)

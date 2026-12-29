@@ -5,7 +5,7 @@ use crate::{
     store::{ArchiveFilter, Space, SpacePatch},
 };
 use serde::Serialize;
-use vis_contract::projects::{SpaceCreate, SpaceEdit};
+use vis_contract::projects::{SpaceCreate, SpaceEdit, SpaceSessionsAction};
 
 pub(super) const ROUTES: super::Area = &[
     (Method::Get, "/v1/spaces", list),
@@ -203,12 +203,14 @@ fn delete<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, 
     Box::pin(async move {
         let owner = req.member().unwrap_or("local");
         let raw = path_id(p, Param::Gid);
+        let action = req.query_word(QueryKey::Sessions)?;
         let id = owned(g, owner, &raw).await?;
-        let delete = match req.query_str(QueryKey::Sessions).as_deref() {
-            None | Some("detach") => false,
-            Some("delete") if req.member().is_none() => true,
-            Some("delete") => return Err(invalid("a member can only detach sessions")),
-            _ => return Err(invalid("sessions must be detach or delete")),
+        let delete = match action {
+            None | Some(SpaceSessionsAction::Detach) => false,
+            Some(SpaceSessionsAction::Delete) if req.member().is_none() => true,
+            Some(SpaceSessionsAction::Delete) => {
+                return Err(invalid("a member can only detach sessions"));
+            }
         };
         let store = &g.services().store;
         let (_fence, departing) = if delete {

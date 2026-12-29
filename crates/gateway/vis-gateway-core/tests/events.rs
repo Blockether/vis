@@ -267,13 +267,8 @@ fn raw_pages_refuse_snapshot_and_keep_task_repair() {
     assert_schema("gateway.json", "session_events", &gap);
     assert_eq!(gap["cursor"], 1);
     assert!(gap["events"][0].get("cursor").is_none());
-    for query in ["cursor=-1", "replay=settled"] {
-        assert_eq!(
-            ready(gw.handle(get(&format!("{path}?{query}"), &[]))).status,
-            400,
-            "{query}"
-        );
-    }
+    let bad = ready(gw.handle(get(&format!("{path}?cursor=-1"), &[])));
+    assert_eq!(bad.status, 400);
     let task_gap = json_body(ready(
         gw.handle(get(&format!("{path}?tasks=true&cursor=-1"), &[])),
     ));

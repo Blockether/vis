@@ -31,6 +31,7 @@ mod council_pings;
 mod council_scope;
 #[cfg(feature = "identity-bootstrap")]
 mod member;
+mod query_words;
 mod session_facts;
 mod session_scope;
 

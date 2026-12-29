@@ -4,15 +4,6 @@
 
 include!("projects_gen.rs");
 
-/// Which projects, Spaces or sessions a list shows.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum ArchiveFilter {
-    #[default]
-    Exclude,
-    Include,
-    Only,
-}
-
 impl ArchiveFilter {
     /// Whether a row must be archived. `None` takes each row.
     #[must_use]

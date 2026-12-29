@@ -76,7 +76,7 @@ pub mod task;
 pub mod turns;
 pub mod usage;
 pub mod view;
-mod vocab;
+pub mod vocab;
 pub mod voice;
 pub mod web;
 pub mod worker;

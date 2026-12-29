@@ -37,6 +37,11 @@ crate::vocab::vocabulary! {
     FolderEntryAccess {
         Pending => "pending",
     }
+    /// What to suggest. file: a file or a folder.
+    /// `gateway.json` `/$defs/suggest_kind`.
+    SuggestKind {
+        File => "file",
+    }
 }
 
 /// Bounds: a rule in `dependentRequired`.

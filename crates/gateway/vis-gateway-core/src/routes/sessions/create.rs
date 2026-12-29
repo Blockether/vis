@@ -17,7 +17,7 @@ use vis_contract::{
     nullable::Nullable,
     open::Any,
     projects::Project,
-    sessions::{ModelPref, SessionCreate, SessionCreated},
+    sessions::{ModelPref, SessionCreate, SessionCreated, SessionSection},
 };
 
 fn create_error(message: &'static str) -> ApiError {
@@ -321,15 +321,13 @@ fn registration(
     Ok(Some((owner.to_owned(), manifest)))
 }
 
-fn check_sections(req: &Request, include: &OpenSections) -> Result<(), ApiError> {
-    if include.has("slashes") {
-        extensions::slash_channel(req)?;
-    }
-    if include.has("transcript") {
+/// Refuse a wrong word for a section, also for one that the client did not ask for.
+pub(super) fn check_sections(req: &Request, include: &OpenSections) -> Result<(), ApiError> {
+    extensions::slash_channel(req)?;
+    transcripts::attachments_form(req)?;
+    views::live_filters(req, true)?;
+    if include.has(SessionSection::Transcript) {
         transcripts::transcript_window(req, Some(20))?;
-    }
-    if include.has("live_views") {
-        views::live_filters(req, true)?;
     }
     Ok(())
 }

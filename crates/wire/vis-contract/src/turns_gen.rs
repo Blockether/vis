@@ -9,6 +9,11 @@ crate::vocab::vocabulary! {
         User => "user",
         Model => "model",
     }
+    /// descriptors: leave out the bytes of the attachments.
+    /// `gateway.json` `/$defs/attachments_form`.
+    AttachmentsForm {
+        Descriptors => "descriptors",
+    }
     /// `gateway.json` `/$defs/turn_features/properties/codex_fast_mode/anyOf/1`.
     CodexSpeed {
         Normal => "normal",
@@ -99,6 +104,11 @@ crate::vocab::vocabulary! {
         Hold => "hold",
         Cancel => "cancel",
         Save => "save",
+    }
+    /// queued: only the turns that wait, with the pause state of the queue.
+    /// `gateway.json` `/$defs/turn_list_filter`.
+    TurnListFilter {
+        Queued => "queued",
     }
     /// `gateway.json` `/$defs/turn/properties/role`.
     TurnRole {

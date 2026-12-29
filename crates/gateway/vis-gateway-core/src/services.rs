@@ -1,7 +1,7 @@
 //! Optional services supplied by slices that do not own HTTP admission.
 
 use crate::{
-    ApiError, Header, QueryKey, Request, Response,
+    ApiError, Header, QueryKey, QueryText, Request, Response,
     events::Sources,
     ports::{BoxFuture, Inference, LiveReadiness},
     store::{ModelPin, NewSession, SessionFacts, Store, UnavailableStore},
@@ -9,7 +9,6 @@ use crate::{
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::{
-    borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
 };
@@ -571,19 +570,20 @@ fn shell_arguments() -> ApiError {
 impl ShellCall {
     /// Read one Shell route below `/v1/sessions/<sid>/`. HTTP, native workers and
     /// loose extensions all parse Shell calls here.
-    pub fn route<'q>(
+    pub fn route(
         method: &str,
         tail: &str,
-        query: impl Fn(QueryKey) -> Option<Cow<'q, str>>,
+        query: QueryText<'_>,
         body: impl FnOnce() -> Result<Value, ApiError>,
     ) -> Result<Self, ApiError> {
         let parts: Vec<&str> = tail.split('/').collect();
         match (method.to_ascii_uppercase().as_str(), parts.as_slice()) {
             ("POST", ["shell"]) => Self::start(shaped(body()?)?),
             ("GET", ["shell"]) => Ok(Self::List),
-            ("GET", ["shell", id]) => {
-                Ok(Self::read((*id).into(), query(QueryKey::WaitMs).as_deref()))
-            }
+            ("GET", ["shell", id]) => Ok(Self::read(
+                (*id).into(),
+                query.last(QueryKey::WaitMs).as_deref(),
+            )),
             ("GET", ["shell", id, "output"]) => Self::output((*id).into(), query),
             ("POST", ["shell", id, "input"]) => {
                 let input = shaped(body()?)?;
@@ -603,14 +603,6 @@ impl ShellCall {
         }
     }
 
-    /// The value of `key` in a raw `a=1&b=2` query.
-    #[must_use]
-    pub fn query<'q>(raw: &'q str, key: QueryKey) -> Option<Cow<'q, str>> {
-        raw.split('&')
-            .filter_map(|pair| pair.split_once('='))
-            .find_map(|(name, value)| (name == key.name()).then_some(Cow::Borrowed(value)))
-    }
-
     /// Start a Shell process.
     pub fn start(start: ShellStart) -> Result<Self, ApiError> {
         let start = Some(start).filter(ShellStart::is_valid);
@@ -627,18 +619,14 @@ impl ShellCall {
     }
 
     /// The part of a stream from the query: `stream`, `offset` and `limit`.
-    pub fn output<'q>(
-        id: String,
-        query: impl Fn(QueryKey) -> Option<Cow<'q, str>>,
-    ) -> Result<Self, ApiError> {
+    pub fn output(id: String, query: QueryText<'_>) -> Result<Self, ApiError> {
         let number = |key| {
-            let raw = query(key);
+            let raw = query.last(key);
             raw.map(|raw| raw.trim().parse::<u64>().map_err(|_| shell_arguments()))
                 .transpose()
         };
-        let stream = query(QueryKey::Stream)
-            .and_then(|name| ShellStream::from_wire(&name))
-            .ok_or_else(shell_arguments)?;
+        let stream = query.word(QueryKey::Stream)?;
+        let stream: ShellStream = stream.ok_or_else(shell_arguments)?;
         let range = ShellRange {
             stream,
             offset: number(QueryKey::Offset)?,

@@ -1,12 +1,9 @@
 //! Host commands of the turn host.
 
-use crate::{
-    ApiError, Gateway,
-    extensions::{Channel, Reload},
-    store::SessionFacts,
-};
+use crate::{ApiError, Gateway, extensions::Reload, store::SessionFacts};
 use vis_contract::{
     event::TurnProgress,
+    extensions::SlashChannel,
     sessions::{SlashCatalog, SlashCommand},
 };
 
@@ -46,11 +43,11 @@ pub fn parse(input: &str) -> Option<(Command, &str)> {
 pub async fn catalog(
     g: &Gateway,
     facts: &SessionFacts,
-    channel: Channel,
+    channel: SlashChannel,
 ) -> Result<SlashCatalog, ApiError> {
     let mut commands = Vec::new();
     let command = |name: &str, doc: &str| SlashCommand::new(name.into(), doc.into());
-    if channel == Channel::Web {
+    if channel == SlashChannel::Web {
         commands.extend([
             command(
                 "/new-session",
@@ -97,7 +94,9 @@ pub async fn read(
         return Ok(format!("**Usage: {}**", command.wire()));
     }
     let reply = match command {
-        Command::Slashes => serde_json::to_string_pretty(&catalog(g, facts, Channel::Web).await?),
+        Command::Slashes => {
+            serde_json::to_string_pretty(&catalog(g, facts, SlashChannel::Web).await?)
+        }
         Command::Usage => {
             let usage = crate::routes::session_usage(g, &facts.session.id).await?;
             serde_json::to_string_pretty(&usage)

@@ -11,7 +11,7 @@ use vis_contract::{
     search::SessionMatch,
     sessions::{
         AttachCursor, ModelPref, ResponseControls, SessionAgent, SessionGoal, SessionModel,
-        SessionOrigin, SessionResume, SessionRole, SessionStatus, SlashCatalog,
+        SessionOrigin, SessionResume, SessionRole, SessionSection, SessionStatus, SlashCatalog,
     },
     turns::{RequestKind, Turn, TurnCouncil},
     view::ViewRequests,
@@ -228,27 +228,27 @@ pub(super) async fn open_session<'a>(
     let mut session = for_reader(g, s, req.member());
     let mut sections = queue_sections(g, s, include, attach);
     agent_context(g, &mut session.agent).await?;
-    if include.has("transcript") {
+    if include.has(SessionSection::Transcript) {
         let page = transcripts::transcript_page(g, req, sid, Some(20)).await?;
         sections.transcript = Some(page);
     }
-    if include.has("live_views") {
+    if include.has(SessionSection::LiveViews) {
         sections.live_views = Some(views::live_list(g, req, Some(sid)).await?);
     }
-    if include.has("model") {
+    if include.has(SessionSection::Model) {
         let (model, controls) = models::model_snapshot(g, s, req.method == "POST").await?;
         sections.model_settings = Some(model);
         sections.response_controls = controls;
     }
-    if include.has("slashes") {
+    if include.has(SessionSection::Slashes) {
         let channel = extensions::slash_channel(req)?;
         sections.slashes = Some(crate::turns::slashes::catalog(g, s, channel).await?);
     }
-    if include.has("keybindings") {
+    if include.has(SessionSection::Keybindings) {
         let keybindings = g.services().extensions.keybindings(s).await?;
         sections.keybindings = Some(KeybindingList { keybindings });
     }
-    if include.has("input_views") {
+    if include.has(SessionSection::InputViews) {
         let requests = g.views().inputs(sid);
         sections.input_views = Some(ViewRequests { requests });
     }
@@ -266,12 +266,12 @@ fn queue_sections(
     attach: Option<AttachCursor>,
 ) -> Sections {
     let mut sections = Sections::default();
-    if include.has("queued") || include.has("resume") {
+    if include.has(SessionSection::Queued) || include.has(SessionSection::Resume) {
         let sid = &s.session.id;
         let events = &g.services().events;
         let queued = events.queued(sid);
         let paused = events.queue_paused(sid);
-        if include.has("resume") {
+        if include.has(SessionSection::Resume) {
             sections.resume = Some(SessionResume {
                 cursor: attach.as_ref().map_or(0, |attach| attach.cursor),
                 queued_turns: queued.clone(),
@@ -280,7 +280,7 @@ fn queue_sections(
                 root: s.root.clone(),
             });
         }
-        if include.has("queued") {
+        if include.has(SessionSection::Queued) {
             sections.queued_turns = Some(queued);
             sections.queue_paused = paused.into();
         }

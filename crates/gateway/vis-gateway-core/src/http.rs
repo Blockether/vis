@@ -19,6 +19,7 @@ use std::{
 use vis_codec::lock::Lock;
 use vis_codec::wire::parse_json;
 pub use vis_contract::header::{Header, Headers, Text as HeaderText};
+use vis_contract::vocab::Vocabulary;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Peer {
@@ -83,6 +84,63 @@ pub struct Request {
     gzip: bool,
     decoded: OnceLock<BodyRead>,
     json_refusal: OnceLock<ApiError>,
+}
+
+/// A raw query, as `status=queued&limit=5`.
+#[derive(Clone, Copy, Debug)]
+pub struct QueryText<'a>(pub &'a str);
+
+impl<'a> QueryText<'a> {
+    /// The values of a parameter, still encoded.
+    fn values(self, key: QueryKey) -> impl DoubleEndedIterator<Item = &'a str> {
+        self.0.split('&').filter_map(move |pair| {
+            let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
+            (decode(name, true)? == key.name()).then_some(value)
+        })
+    }
+
+    /// The last value of a parameter.
+    #[must_use]
+    pub fn last(self, key: QueryKey) -> Option<Cow<'a, str>> {
+        self.values(key)
+            .next_back()
+            .and_then(|value| decode(value, true))
+    }
+
+    /// The value of a parameter that comes once, as the client wrote it. The access check of a
+    /// member and the route behind it read this same value.
+    ///
+    /// # Errors
+    /// The parameter comes twice.
+    pub fn once(self, key: QueryKey) -> Result<Option<Cow<'a, str>>, ApiError> {
+        let mut values = self.values(key);
+        let Some(value) = values.next() else {
+            return Ok(None);
+        };
+        if values.next().is_some() {
+            let message = format!("{} must come once.", key.name());
+            return Err(ApiError::invalid_query(message));
+        }
+        // A text with a broken escape stays as it is. No list has it.
+        Ok(Some(decode(value, true).unwrap_or(Cow::Borrowed(value))))
+    }
+
+    /// The word of a parameter that takes a closed list of words.
+    ///
+    /// # Errors
+    /// A word that is not in the list, also an empty one, or the parameter comes twice. The
+    /// message has the words of the list.
+    pub fn word<T: Vocabulary>(self, key: QueryKey) -> Result<Option<T>, ApiError> {
+        let given = self.once(key)?;
+        given.map(|word| one_of(key, &word)).transpose()
+    }
+}
+
+fn one_of<T: Vocabulary>(key: QueryKey, word: &str) -> Result<T, ApiError> {
+    T::from_wire(word).ok_or_else(|| {
+        let words: Vec<_> = T::ALL.iter().map(|word| word.wire()).collect();
+        ApiError::not_one_of(key, &words)
+    })
 }
 
 impl fmt::Debug for Request {
@@ -274,16 +332,13 @@ impl Request {
         Ok(bytes.iter().take(limit).copied().collect())
     }
 
+    /// The query as the client wrote it.
+    pub fn query_text(&self) -> QueryText<'_> {
+        QueryText(self.raw_query.as_deref().unwrap_or_default())
+    }
+
     pub fn query_raw(&self, key: QueryKey) -> Option<Cow<'_, str>> {
-        self.raw_query
-            .as_deref()?
-            .split('&')
-            .rev()
-            .find_map(|pair| {
-                let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
-                (decode(name, true)? == key.name()).then_some(value)
-            })
-            .and_then(|value| decode(value, true))
+        self.query_text().last(key)
     }
 
     /// The value without the white space around it. `None` when nothing is left.
@@ -298,6 +353,57 @@ impl Request {
     /// [`Self::query_str`] for a caller that keeps the text.
     pub fn query_owned(&self, key: QueryKey) -> Option<String> {
         self.query_str(key).map(Cow::into_owned)
+    }
+
+    /// [`QueryText::once`] of this request.
+    ///
+    /// # Errors
+    /// The parameter comes twice.
+    pub fn query_once(&self, key: QueryKey) -> Result<Option<Cow<'_, str>>, ApiError> {
+        self.query_text().once(key)
+    }
+
+    /// [`QueryText::word`] of this request.
+    ///
+    /// # Errors
+    /// A word that is not in the list, or the parameter comes twice.
+    pub fn query_word<T: Vocabulary>(&self, key: QueryKey) -> Result<Option<T>, ApiError> {
+        self.query_text().word(key)
+    }
+
+    /// The words of a parameter that takes some of a closed list, separated by commas.
+    ///
+    /// # Errors
+    /// A word that is not in the list, or the parameter comes twice.
+    pub fn query_words<T: Vocabulary>(&self, key: QueryKey) -> Result<Vec<T>, ApiError> {
+        let given = self.query_once(key)?;
+        let words = given.iter().flat_map(|words| words.split(','));
+        words.map(|word| one_of(key, word)).collect()
+    }
+
+    /// The value of a parameter that is `true` or `false`.
+    ///
+    /// # Errors
+    /// Another word, or the parameter comes twice.
+    pub fn query_flag(&self, key: QueryKey) -> Result<Option<bool>, ApiError> {
+        match self.query_once(key)?.as_deref() {
+            None => Ok(None),
+            Some("true") => Ok(Some(true)),
+            Some("false") => Ok(Some(false)),
+            Some(_) => Err(ApiError::not_one_of(key, &["true", "false"])),
+        }
+    }
+
+    /// Whether the client saves the file and does not show it: `download` is `1` or `0`.
+    ///
+    /// # Errors
+    /// Another word, or the parameter comes twice.
+    pub fn is_download(&self) -> Result<bool, ApiError> {
+        match self.query_once(QueryKey::Download)?.as_deref() {
+            None | Some("0") => Ok(false),
+            Some("1") => Ok(true),
+            Some(_) => Err(ApiError::not_one_of(QueryKey::Download, &["1", "0"])),
+        }
     }
 
     pub fn query<T: FromStr>(&self, key: QueryKey) -> Option<T> {
@@ -645,6 +751,19 @@ impl ApiError {
             self.kind = "invalid-request";
         }
         self
+    }
+
+    /// A query parameter has another word than the ones of its list.
+    pub fn not_one_of(key: QueryKey, words: &[&str]) -> Self {
+        Self::invalid_query(format!(
+            "{} must be one of `{}`.",
+            key.name(),
+            words.join("`, `")
+        ))
+    }
+
+    fn invalid_query(message: String) -> Self {
+        Self::new(400, "invalid-query", &message).public(message)
     }
 
     pub fn public(mut self, safe_message: impl Into<String>) -> Self {

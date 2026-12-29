@@ -7,14 +7,11 @@ use super::{
 };
 use crate::{
     ApiError, Gateway, Header, Method, Param, Params, QueryKey, Request, Response,
-    extensions::{Channel, client},
-    rules::Shape,
-    services::ApiFuture,
-    store::SessionFacts,
+    extensions::client, rules::Shape, services::ApiFuture, store::SessionFacts,
 };
 use serde_json::Value;
 use vis_contract::{
-    extensions::{AppLaunch, ExtensionReload, KeybindingRun},
+    extensions::{AppLaunch, ExtensionReload, KeybindingRun, SlashChannel},
     sessions::{AppLaunched, AppLauncher, AppLaunchers},
     settings::{SettingScope, SettingsTarget},
 };
@@ -208,16 +205,9 @@ fn client_api<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a
     })
 }
 
-pub(super) fn slash_channel(r: &Request) -> Result<Channel, ApiError> {
-    match r.query_str(QueryKey::Channel).as_deref() {
-        None | Some("web") => Ok(Channel::Web),
-        Some("tui") => Ok(Channel::Tui),
-        _ => Err(ApiError::new(
-            400,
-            "invalid-request",
-            "channel must be web or tui",
-        )),
-    }
+pub(super) fn slash_channel(r: &Request) -> Result<SlashChannel, ApiError> {
+    let channel = r.query_word(QueryKey::Channel)?;
+    Ok(channel.unwrap_or(SlashChannel::Web))
 }
 
 fn keybindings<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {

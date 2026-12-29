@@ -335,20 +335,17 @@ fn the_prompt_of_a_session_refuses_a_wrong_option() {
         let path = format!("/v1/sessions/{LEADER}/prompt{query}");
         vis_gateway_core::testing::ready(call(&g, "GET", &path, None, None)).unwrap()
     };
-    for (query, code) in [
-        ("?interactive=TRUE", "invalid-query"),
-        ("?audience=Leader", "invalid-audience"),
-    ] {
+    for query in ["?interactive=TRUE", "?audience=Leader", "?audience="] {
         let (status, answer) = read(query);
         assert_eq!(status, 400, "{answer}");
-        assert_eq!(answer["error"]["type"], code);
+        assert_eq!(answer["error"]["type"], "invalid-query");
     }
     let (status, prompt) = read("?runtime=beta&audience=subagent&interactive=false");
     assert_eq!(status, 200, "{prompt}");
     assert_eq!(prompt["runtime"]["id"], "beta");
     assert_eq!(prompt["audience"], "subagent");
     assert_eq!(prompt["interactive"], false);
-    let (_, prompt) = read("?audience=");
+    let (_, prompt) = read("");
     assert_eq!(prompt["audience"], "leader");
 }
 

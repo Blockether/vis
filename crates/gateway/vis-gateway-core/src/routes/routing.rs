@@ -2,6 +2,7 @@ use crate::{
     Gateway, Method, Params, QueryKey, Request, Response,
     services::{ApiFuture, Probe},
 };
+use vis_contract::routing::RouterProbe;
 
 pub(super) const ROUTES: super::Area = &[
     (Method::Get, "/v1/router", router),
@@ -10,10 +11,10 @@ pub(super) const ROUTES: super::Area = &[
 
 fn router<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let probe = match req.query_raw(QueryKey::Probe).as_deref() {
-            Some("changed") => Probe::Changed,
-            Some("all") => Probe::All,
-            _ => Probe::Recent,
+        let probe = match req.query_word(QueryKey::Probe)? {
+            Some(RouterProbe::Changed) => Probe::Changed,
+            Some(RouterProbe::All) => Probe::All,
+            None => Probe::Recent,
         };
         let routing = &g.services().routing;
         let fleet = match req

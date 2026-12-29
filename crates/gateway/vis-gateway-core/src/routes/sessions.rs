@@ -29,7 +29,8 @@ use vis_contract::{
     runtime::RuntimeList,
     sessions::{
         AttachCursor, BlockRequest, SessionArchive, SessionArchiveRequest, SessionBlock,
-        SessionEdit, SessionMarkRead, SessionOrder, SessionRead, SessionRole, ShelfRest,
+        SessionEdit, SessionListSpaces, SessionMarkRead, SessionOrder, SessionRead, SessionSection,
+        ShelfRest,
     },
 };
 
@@ -313,6 +314,7 @@ fn get<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Res
         if req.member().is_some() && !include.fits_member() {
             return Err(crate::member_closed());
         }
+        create::check_sections(req, &include)?;
         let id = path_id(p, Param::Sid);
         if !valid_uuid(&id) {
             return Err(not_found("session", &id));
@@ -326,45 +328,21 @@ fn get<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Res
 }
 
 #[derive(Default)]
-struct OpenSections(BTreeSet<String>);
+struct OpenSections(Vec<SessionSection>);
 
 impl OpenSections {
     fn parse(req: &Request) -> Result<Self, ApiError> {
-        let Some(raw) = req.query_raw(QueryKey::Include) else {
-            return Ok(Self::default());
-        };
-        let sections = raw
-            .split(',')
-            .map(str::trim)
-            .map(str::to_owned)
-            .collect::<BTreeSet<_>>();
-        if sections.iter().any(|key| {
-            !matches!(
-                key.as_str(),
-                "queued"
-                    | "resume"
-                    | "transcript"
-                    | "live_views"
-                    | "input_views"
-                    | "model"
-                    | "slashes"
-                    | "keybindings"
-            )
-        }) {
-            return Err(invalid("Unknown session include section"));
-        }
-        Ok(Self(sections))
+        req.query_words(QueryKey::Include).map(Self)
     }
 
-    fn has(&self, key: &str) -> bool {
-        self.0.contains(key)
+    fn has(&self, section: SessionSection) -> bool {
+        self.0.contains(&section)
     }
 
     /// A member can read these two also with routes of their own.
     fn fits_member(&self) -> bool {
-        self.0
-            .iter()
-            .all(|key| matches!(key.as_str(), "queued" | "transcript"))
+        let open = [SessionSection::Queued, SessionSection::Transcript];
+        self.0.iter().all(|section| open.contains(section))
     }
 }
 
@@ -554,30 +532,14 @@ fn prompt<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, 
         if !valid_uuid(&id) {
             return Err(not_found("session", &id));
         }
-        let interactive = match req.query_raw(QueryKey::Interactive).as_deref() {
-            Some("true") => Some(true),
-            Some("false") => Some(false),
-            None => None,
-            Some(_) => {
-                return Err(ApiError::new(
-                    400,
-                    "invalid-query",
-                    "interactive must be true or false",
-                ));
-            }
-        };
+        let interactive = req.query_flag(QueryKey::Interactive)?;
+        let audience = req.query_word(QueryKey::Audience)?;
         let s = lookup(g, &id)
             .await?
             .ok_or_else(|| not_found("session", &id))?;
-        let audience = req.query_str(QueryKey::Audience).map(|word| {
-            SessionRole::from_wire(&word).ok_or_else(|| {
-                let message = format!("Unknown prompt audience: {word}");
-                ApiError::new(400, "invalid-audience", &message).public(message)
-            })
-        });
         let opts = PromptOptions {
             runtime: req.query_owned(QueryKey::Runtime),
-            audience: audience.transpose()?,
+            audience,
             interactive,
         };
         let reply = g
@@ -869,12 +831,7 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
     Box::pin(async move {
         let archive = archived(req)?;
         let owner = req.member().map(str::to_owned);
-        let empty = req
-            .query_str(QueryKey::IncludeEmpty)
-            .map(|s| s.to_ascii_lowercase());
-        if !matches!(empty.as_deref(), None | Some("true" | "false")) {
-            return Err(invalid("include_empty must be true or false"));
-        }
+        let empty = req.query_flag(QueryKey::IncludeEmpty)? == Some(true);
         let after = req.query_raw(QueryKey::After).filter(|s| !s.is_empty());
         let at = after.as_deref().and_then(cursor);
         let limit_raw = req.query_raw(QueryKey::Limit);
@@ -905,8 +862,8 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
         let project = req.query_owned(QueryKey::ProjectId);
         let space = req.query_owned(QueryKey::SpaceId);
         let prefix = req.query_str(QueryKey::IdPrefix);
-        let beside = req.query_str(QueryKey::Spaces);
-        let aside = beside.as_deref() == Some("aside");
+        let beside = req.query_word(QueryKey::Spaces)?;
+        let aside = beside == Some(SessionListSpaces::Aside);
         let project_cut = root.is_some() || project.is_some();
         let pid = match (&project, &root) {
             (Some(id), _) => Some(id.clone()),
@@ -962,7 +919,7 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
             .filter(|s| {
                 let r = &s.session;
                 let is_archived = is_archived(s, &archived_spaces);
-                (empty.as_deref() == Some("true") || listed(g, s, &dirty))
+                (empty || listed(g, s, &dirty))
                     && (!project_cut || r.project_id == pid)
                     && space.as_ref().is_none_or(|id| r.space_ids.contains(id))
                     && prefix

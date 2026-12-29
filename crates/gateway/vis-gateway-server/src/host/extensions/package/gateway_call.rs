@@ -8,7 +8,7 @@ use serde::{
 use serde_json::{Map, Value};
 use vis_codec::wire::canonical_json_str;
 use vis_contract::base64::{base64_decode, base64_encode};
-use vis_gateway_core::{ApiError, Body, Request, Response, services::ShellCall};
+use vis_gateway_core::{ApiError, Body, QueryText, Request, Response, services::ShellCall};
 
 /// A payload of a known shape. Serde also fills a struct from an array: refuse that.
 pub(in crate::host::extensions) fn shaped<T: DeserializeOwned>(payload: Value) -> Option<T> {
@@ -140,16 +140,11 @@ impl GatewayCall {
         }
         let (method, tail) = (self.method.clone(), tail.to_owned());
         let query = self.query.clone().unwrap_or_default();
-        ShellCall::route(
-            &method,
-            &tail,
-            |name| ShellCall::query(&query, name),
-            || {
-                Ok(self
-                    .into_body()?
-                    .unwrap_or_else(|| Value::Object(Map::new())))
-            },
-        )
+        ShellCall::route(&method, &tail, QueryText(&query), || {
+            Ok(self
+                .into_body()?
+                .unwrap_or_else(|| Value::Object(Map::new())))
+        })
     }
 
     /// The same call of the bound session, marked as a call of an agent.

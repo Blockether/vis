@@ -5495,6 +5495,59 @@ export type SessionArtifactRow = IterationAttachment & {
   origin?: AttachmentOrigin;
 };
 
+/** Which rows a list has. */
+export type ArchiveFilter = 'exclude' | 'include' | 'only';
+
+/** elided: leave out the payload of a large app patch. */
+export type AppPatchesForm = 'elided';
+
+/** summary: send only the summary of a large app. */
+export type AppOpensForm = 'summary';
+
+/** full: all stored events after the cursor. */
+export type ReplayRange = 'full';
+
+/** spaces: add every Space. */
+export type ProjectListExtra = 'spaces';
+
+/** What happens to the sessions of a deleted Space. */
+export type SpaceSessionsAction = 'detach' | 'delete';
+
+/** Which providers to ask before the answer. */
+export type RouterProbe = 'changed' | 'all';
+
+/** What a push message tells. */
+export type AlertReason = 'question' | 'answer';
+
+/** What to suggest. */
+export type SuggestKind = 'file';
+
+/** queued: only the turns that wait, with the pause state of the queue. */
+export type TurnListFilter = 'queued';
+
+/** descriptors: leave out the bytes of the attachments. */
+export type AttachmentsForm = 'descriptors';
+
+/** aside: list the Spaces beside the page, so that the page has no session of a Space. */
+export type SessionListSpaces = 'aside';
+
+/** A part of the answer of an opened session. */
+export type SessionSection =
+  | 'queued'
+  | 'resume'
+  | 'transcript'
+  | 'live_views'
+  | 'input_views'
+  | 'model'
+  | 'slashes'
+  | 'keybindings';
+
+/** The client that shows the slash commands. */
+export type SlashChannel = 'web' | 'tui';
+
+/** Where a setting applies. */
+export type TargetScope = 'global' | 'project' | 'session';
+
 export type Activity = ActivityProjection;
 
 export type ActivityPresenter =
