@@ -20,7 +20,7 @@ these fields. `FinishTurn` carries no context snapshot.
 
 `TurnStore` reads fold intents, pressure measurements and attachment
 reinspections from the session's latest branch. Each save checks the turn
-and state IDs. A stale run gets `Ok(false)` and changes nothing.
+and state IDs. A stale run changes nothing: it gets `Ok(false)`, or `Ok(None)` from `append_fold`.
 
 ### Fold events
 

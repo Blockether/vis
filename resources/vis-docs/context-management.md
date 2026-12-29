@@ -89,15 +89,20 @@ The soft budget is capped at 90% of a known input limit. For GPT with a 204k lim
 
 ### Fold measurement
 
-The receipt estimates text removed. The next provider response measures the whole request without an extra call. New output, the summary, and other prompt changes count too.
+A fold answers with the range that it folded. The numbers come with the next model call: the provider then measures the
+whole request again, without an extra call. New output, the summary, and other prompt changes count too.
 
-Request health stores `fold_measurement` outside the model's requests. Folds between the same requests share a measurement and `fold_count`.
+Read them in `fold_events` of the [usage `health`](context-management-api.md#read-usage-and-cache-health). It lists the folds between the last
+two model calls and is absent without one. Folds between the same two calls share one measurement.
 
-| `status` | Meaning |
+| Field | Meaning |
 |---|---|
-| `pending` | Waiting for the response. |
-| `"measured"` | `before_input_tokens`, `after_input_tokens`, and `net_reduction_tokens`. Positive means less input. Negative means more. |
-| `unavailable` | `reason` gives the cause. Usage is missing, the turn changed, or the provider or model changed or is unknown. |
+| `fold_kind` | `manual` for `fold_session`. `proactive` for a summary at the soft budget. `emergency` for a summary after the provider refused the input. |
+| `outcome` | `applied`, `unchanged`, or `rejected` |
+| `before_input_tokens`, `after_input_tokens` | Input that the provider measured before and after the fold. `null` without a measurement. |
+| `measured_delta_tokens` | The measured change. Below 0 means less input. Absent without both measurements. |
+| `estimated_reduction_tokens` | Estimate of the text that the fold removes. Below 0 when the summary is longer. |
+| `estimate_unavailable` | Why there is no estimate |
 
 ## Reference: session helpers
 
