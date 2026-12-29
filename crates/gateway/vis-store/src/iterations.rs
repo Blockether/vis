@@ -151,8 +151,6 @@ pub struct StoredStep {
     pub revision: StepRevision,
     /// The step as the gateway sends it. A step that the read does not take in full has none.
     pub step: Option<Step>,
-    /// The length of the stored JSON of `step`.
-    pub bytes: usize,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]

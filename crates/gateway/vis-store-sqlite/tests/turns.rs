@@ -1,4 +1,5 @@
 use serde_json::json;
+use vis_codec::wire::canonical_json_len;
 use vis_contract::{
     calls::StoredCall,
     content::Block,
@@ -795,7 +796,8 @@ fn a_limited_read_keeps_the_revisions_of_earlier_steps() {
     assert_eq!(read(4), whole);
     assert_eq!(read(9), whole);
     // The bytes count from the newest step, and the step that passes them ends the read.
-    let last: usize = whole[2..].iter().map(|row| row.bytes).sum();
+    let shown = whole[2..].iter().filter_map(|row| row.step.as_ref());
+    let last: usize = shown.map(canonical_json_len).sum();
     assert_eq!(within(9, last), limited);
     assert_eq!(within(9, last + 1), limited);
     let read = |bytes| {
@@ -843,12 +845,44 @@ fn a_packed_step_counts_with_all_of_its_bytes() {
             .turns_steps(std::slice::from_ref(&turn), &StepRead::Newest(limit))
             .unwrap();
         let rows = rows[&turn].iter();
-        rows.map(|row| (row.step.is_some(), row.bytes > 0))
-            .collect::<Vec<_>>()
+        rows.map(|row| row.step.is_some()).collect::<Vec<_>>()
     };
-    let (yes, no) = ((true, true), (false, false));
-    assert_eq!(read(128 * 1024), [no, no, yes]);
-    assert_eq!(read(256 * 1024), [yes, yes, yes]);
+    assert_eq!(read(64 * 1024), [false, false, true]);
+    assert_eq!(read(128 * 1024), [false, false, true]);
+    assert_eq!(read(256 * 1024), [true, true, true]);
+}
+
+/// The limit counts what a client gets. An earlier Vis stored more than it shows, and a Polish
+/// letter is longer in the answer than in the store.
+#[test]
+fn the_limit_counts_the_step_that_is_shown() {
+    let db = SqliteStore::memory().unwrap();
+    let sid = session(&db);
+    let turn = turn(&db, &sid, "steps");
+    let step = |position, text: &str, more: &str| {
+        let id = format!("{turn}:{position}");
+        let mut step = serde_json::json!({"id": id, "position": position, "revision": 1,
+            "status": "done", "blocks": [{"id": format!("{id}:0"), "index": 0, "status": "done",
+            "stdout": text}]});
+        let mut stored = packed(&step);
+        step["blocks"][0]["render_segments"] = json!([{ "text": more }]);
+        stored.view = PackedJson::from_text(step.to_string());
+        assert!(db.step_put(&turn, None, &stored).unwrap());
+    };
+    step(1, &"\u{17c}".repeat(1000), "");
+    step(2, &"a".repeat(1000), &"b".repeat(900));
+    let read = |bytes| {
+        let read = StepRead::Newest(StepLimit { steps: 16, bytes });
+        let mut rows = db.turns_steps(std::slice::from_ref(&turn), &read).unwrap();
+        let steps = rows.remove(&turn).unwrap().into_iter();
+        steps.filter_map(|row| row.step).collect::<Vec<_>>()
+    };
+    let shown: Vec<_> = read(usize::MAX).iter().map(canonical_json_len).collect();
+    assert!(shown[0] > 6000 && shown[1] < 1500, "{shown:?}");
+    assert_eq!(read(shown[1] - 1).len(), 0);
+    assert_eq!(read(shown[1]).len(), 1);
+    assert_eq!(read(shown[1] + shown[0] - 1).len(), 1);
+    assert_eq!(read(shown[1] + shown[0]).len(), 2);
 }
 
 #[test]

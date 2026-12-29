@@ -30,8 +30,6 @@ pub(super) struct TurnSteps {
     pub(super) steps: Vec<Step>,
     /// What each saved model call of these steps cost and which model ran it.
     pub(super) calls: Vec<StepCall>,
-    /// The stored JSON of `steps`.
-    pub(super) bytes: usize,
 }
 
 impl TurnSteps {
@@ -127,7 +125,6 @@ pub(super) fn load(
                 .collect(),
             steps: Vec::new(),
             calls: usages(calls, &stored),
-            bytes: stored.iter().map(|row| row.bytes).sum(),
         };
         for step in from_calls(db, sid, turn, earlier, &mut attachments)? {
             result.push(step);

@@ -6,6 +6,7 @@ use crate::types::*;
 use crate::{Result, SqliteStore, now_ms, packed_json, rows, turns::latest_run};
 use rusqlite::{Connection, params};
 use std::collections::BTreeMap;
+use vis_codec::wire::canonical_json_len;
 use vis_contract::{
     calls::{StoredCall, Unfinished},
     ids::StepId,
@@ -109,10 +110,13 @@ const SHOWN: Columns<ShownRow> = columns!(ShownRow {
     is_shown: IS_SHOWN,
 });
 
+/// How many times longer an earlier Vis can have stored a step than it is shown.
+const STORED_LONGER: usize = 2;
+
 /// The steps of the latest attempt of each turn in a JSON array, from the newest. A view is read
-/// only when it is one of the newest `?2`, these views have at most `?3` bytes together, and its
-/// position is in the JSON array `?4`. The length of a stored view comes from the head of its row,
-/// so a view that is too large costs nothing.
+/// only when it is one of the newest `?2`, these views have at most `?3` stored bytes together, and
+/// its position is in the JSON array `?4`. The length of a stored view comes from the head of its
+/// row, so a view that is much too large costs nothing.
 const SHOWN_OF_TURNS: &str = text!(
     "WITH latest AS MATERIALIZED (SELECT value turn,(SELECT id FROM session_turn_state
          WHERE session_turn_soul_id=value ORDER BY version DESC LIMIT 1) state FROM json_each(?1)),
@@ -135,6 +139,23 @@ const SHOWN_OF_TURNS: &str = text!(
 struct Newest {
     steps: Vec<StoredStep>,
     free: Option<usize>,
+}
+
+impl Newest {
+    /// Whether a step with this stored length can fit. One that cannot ends the read of the turn.
+    fn has_room(&mut self, stored: usize) -> bool {
+        self.free = self.free.filter(|free| stored / STORED_LONGER <= *free);
+        self.free.is_some()
+    }
+
+    /// The step, when it fits. A limit counts what the client gets.
+    fn take(&mut self, step: Step, is_limited: bool) -> Option<Step> {
+        if is_limited {
+            let shown = canonical_json_len(&step);
+            self.free = self.free.and_then(|free| free.checked_sub(shown));
+        }
+        self.free.map(|_| step)
+    }
 }
 
 /// Close a step that no gateway runs any more.
@@ -221,6 +242,7 @@ pub(crate) fn turns_steps_on(
         StepRead::Newest(limit) => (most(limit.steps), limit.bytes),
         StepRead::All | StepRead::At(_) => (-1, usize::MAX),
     };
+    let is_limited = matches!(read, StepRead::Newest(_));
     let positions = match read {
         StepRead::At(positions) => Some(serde_json::to_string(positions)?),
         StepRead::All | StepRead::Newest(_) => None,
@@ -232,28 +254,26 @@ pub(crate) fn turns_steps_on(
     let mut found: BTreeMap<_, _> = ids.iter().map(|id| (id.clone(), empty())).collect();
     for batch in ids.chunks(500) {
         let ids = serde_json::to_string(batch)?;
-        let params = params![ids, steps, most(bytes), positions];
+        let stored = most(bytes.saturating_mul(STORED_LONGER));
+        let params = params![ids, steps, stored, positions];
         crate::select_rows(db, SHOWN_OF_TURNS, params, &mut |row| {
             let mut cells = Cells::new(row);
             let row = (SHOWN.read)(&mut cells)?;
             let view = cells.raw()?;
             cells.end();
-            let bytes = packed_json::length(view);
             let revision = row.head.revision();
             let turn = found.entry(row.head.turn).or_insert_with(empty);
-            if row.is_shown {
-                turn.free = turn.free.and_then(|free| free.checked_sub(bytes));
-            }
-            let step = if row.is_shown && turn.free.is_some() {
+            let is_read = row.is_shown && turn.has_room(packed_json::length(view));
+            let step = if is_read {
                 let step = cells.unpack(view, Step::from_json)?.flatten();
-                Some(step.unwrap_or_else(|| bare(revision.clone())))
+                let step = step.unwrap_or_else(|| bare(revision.clone()));
+                turn.take(step, is_limited)
             } else {
                 None
             };
             turn.steps.push(StoredStep {
                 iteration_id: row.call,
                 revision,
-                bytes: if step.is_some() { bytes } else { 0 },
                 step,
             });
             Ok(())

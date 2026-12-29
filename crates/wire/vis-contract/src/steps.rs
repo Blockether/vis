@@ -23,7 +23,8 @@ pub struct SessionArtifact {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct StepLimit {
     pub steps: usize,
-    /// The JSON of these steps together. The step that passes it is not read, nor one before it.
+    /// The JSON of these steps together. The step that passes it is left out, and each one
+    /// before it.
     pub bytes: usize,
 }
 

@@ -1,5 +1,6 @@
 use super::steps;
 use super::*;
+use vis_codec::wire::canonical_json_len;
 use vis_contract::{
     agents::Agent,
     event::TurnFile,
@@ -92,9 +93,13 @@ pub(super) fn load(
         let from = first.saturating_sub(TURNS_AT_ONCE);
         let part = ids.get(from..first).unwrap_or_default();
         let found = steps::load(db, sid, part, &turns, &authors, &read)?;
-        bytes = found
-            .values()
-            .fold(bytes, |sum, turn| sum.saturating_add(turn.bytes));
+        // Only a page with more turns needs the size of these.
+        if from > 0 {
+            let shown = found.values().flat_map(|turn| &turn.steps);
+            bytes = shown.fold(bytes, |sum, step| {
+                sum.saturating_add(canonical_json_len(step))
+            });
+        }
         steps.extend(found);
         first = from;
     }
