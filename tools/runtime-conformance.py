@@ -86,6 +86,7 @@ def exercise(peer, probes, cwd, descriptor):
         "id": "echo",
         "path": ["demo", "echo"],
         "params": [{"name": "word", "kind": "positional_or_keyword", "required": True}],
+        "is_built_in": False,
     }
     request(2, "configure", revision=1, context={"cwd": cwd}, tools=[echo])
     cases = {
