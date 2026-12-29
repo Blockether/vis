@@ -47,8 +47,7 @@ const rule = cva('h-3 w-px shrink-0 self-center', {
 const cross = cva('items-center justify-center hover:opacity-80', {
   variants: {
     face: {
-      // A square cell: as wide as the bar is high.
-      tab: 'flex w-9 shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent-edge mouse:w-8',
+      tab: 'flex w-9 shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent-edge mouse:w-6',
       chip: 'inline-flex h-4 min-w-6',
     },
     selected: { true: '', false: '' },

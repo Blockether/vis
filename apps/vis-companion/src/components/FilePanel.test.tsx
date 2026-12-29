@@ -252,9 +252,9 @@ describe("FilePanel", () => {
       expect(tab).toHaveClass("px-(--layout-sm)", "type-control-caption", "emphasis-heading");
       expect(tab.className).not.toMatch(/(^| )p[lr]-/);
     }
-    // User report: the cell of the cross was too narrow. It is as wide as the bar is high.
+    // Keep the full touch target and match the composer chip width with a mouse.
     for (const name of ["Close app.ts", "Close NOTES.md"])
-      expect(screen.getByRole("button", { name })).toHaveClass("w-9", "mouse:w-8");
+      expect(screen.getByRole("button", { name })).toHaveClass("w-9", "mouse:w-6");
     // User report: the cross of the open file looked like the rest of the bar.
     expect(open.parentElement).not.toHaveClass("bg-accent-surface");
     expect(screen.getByRole("button", { name: "Close app.ts" }).querySelector("svg")).toHaveClass("bg-accent-foreground", "text-accent");
