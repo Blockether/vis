@@ -8,7 +8,7 @@ note: |
   author of an extension knows is `AuthorValue`. A value that the code only passes on is `object`.
   A dict from text to `object` says as little as one to `Any`. Its name in `_wire.py` is one of:
   - `OpenObject` for a node or an op, whose keys depend on its kind.
-  - `Keywords` for the keyword arguments of a Python call.
+  - `Keywords` for the keyword arguments of a call.
   - `Namespace` for the names of a module or a class.
   - `AnyRecord` for the record of any entity.
   Exceptions:
