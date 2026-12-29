@@ -145,6 +145,22 @@ async function checkModels(page) {
   }));
   assert.ok(foot.length >= 5, 'The foot shows the action, the level and its hint');
   assert.deepEqual([...new Set(foot)], ['12px 18px 700']);
+  // Reported: focus drew a thick second border inside the search, outside Modern only.
+  for (const theme of ['blockether-light', 'modern-dark']) {
+    await page.goto(server.resolvedUrls.local[0] + 'look.html?scene=ModelPicker&state=balanced&theme=' + theme);
+    const line = () => page.locator('[data-slot="search-input"]').evaluate((node) => {
+      const style = getComputedStyle(node);
+      const ring = (style.boxShadow.match(/(?:-?[\d.]+px ){3}[1-9][\d.]*px/g) ?? []).length;
+      return { width: style.borderTopWidth, ring, color: style.borderTopColor };
+    });
+    await search.focus();
+    const focused = await line();
+    await search.blur();
+    const rest = await line();
+    assert.deepEqual([focused.width, focused.ring, rest.width, rest.ring], ['1px', 0, '1px', 0]);
+    assert.notEqual(focused.color, rest.color, 'Focus stays visible in ' + theme);
+  }
+  await page.goto(server.resolvedUrls.local[0] + 'look.html?scene=ModelPicker&state=balanced');
   const before = await search.evaluate((node) => getComputedStyle(node).font);
   await page.addStyleTag({ content: `
     :root { --vis-model-picker-text: 15px; --vis-model-picker-leading: 21px;
