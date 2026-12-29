@@ -128,6 +128,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       asChild={asChild}
       ref={ref}
       data-slot="button"
+      data-shaped={behavior === 'form' || undefined}
       type={type ?? defaultType}
       disabled={disabled}
       className={cn(buttonVariants({ variant: face, size, align, pressEffect }), className)}

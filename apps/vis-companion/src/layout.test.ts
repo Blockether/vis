@@ -66,7 +66,7 @@ function cornerStyle(line: string) {
   return line.match(utility) ?? line.match(rect);
 }
 
-it('keeps corners square across Companion', () => {
+it('keeps corners square outside the shared Modern style', () => {
   for (const sample of ['"rounded"', 'sm:hover:rounded-full', 'rounded-t-[8px]', 'rounded-[3px]',
     'border-radius: 50%', 'borderStartEndRadius: 4', "node.style.borderRadius = '6px'", '<rect rx={3} />']) {
     expect(cornerStyle(sample), sample).toBeTruthy();
@@ -77,7 +77,15 @@ it('keeps corners square across Companion', () => {
   const local: string[] = [];
   for (const { file, source } of sources) {
     const code = source.replace(/\/\*[\s\S]*?\*\//g, (comment) => comment.replace(/[^\n]/g, ''));
-    code.split('\n').forEach((line, index) => {
+    // Only the Modern preset may apply the shared corner sizes.
+    const classic = file === 'src/index.css'
+      ? code.replace(/^:root\[data-style='modern'\] (?::is\([^{}]+\)|\[data-slot='toggle-group-item'\]:(?:first|last)-child) \{([^{}]+)\}/gm,
+        (rule, body: string) => {
+          expect(body.trim()).toMatch(/^(?:border-(?:(?:start|end)-(?:start|end)-)?radius: var\(--layout-(?:sm|md)\);\s*)+$/);
+          return rule.replace(/[^\n]/g, '');
+        })
+      : code;
+    classic.split('\n').forEach((line, index) => {
       if (line.trimStart().startsWith('//')) return;
       // The canvas wire vocabulary includes a user-authored shape called rounded.
       if (file === 'src/lib/canvas-vocabulary.ts' && line.trim() === "| 'rounded'") return;
@@ -199,4 +207,8 @@ it('keeps the header height apart from the footer rows', () => {
   const css = readFileSync('src/layout.css', 'utf8');
   expect(css).toContain('--layout-header: var(--vis-header-height);');
   expect(css).toMatch(/@utility footer-row-height \{[^}]*height: calc\(var\(--layout-field\) - var\(--layout-pixel\)\);/);
+});
+
+it('lets the active style control corners inside Settings', () => {
+  expect(readFileSync('src/screens/settings/settings.css', 'utf8')).not.toMatch(/border-radius\s*:/);
 });

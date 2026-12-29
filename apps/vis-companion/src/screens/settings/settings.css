@@ -2,7 +2,6 @@
 .settings-view :is([data-slot="input"], [data-slot="select-trigger"], [data-slot="alert"], [data-slot="item-choice"], button, textarea):not([data-transcript-preview] *),
 .settings-view .divide-y > :not(.settings-expanded, [data-transcript-preview] *) {
   border-width: 0;
-  border-radius: 0;
 }
 
 .settings-view :is([data-slot="item"], [data-slot="item-choice"], [data-slot="item-choice-cell"]):not([data-transcript-preview] *) {

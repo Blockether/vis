@@ -352,6 +352,7 @@ function useSettingsDialog({
   const hasBrandTheme = useBrand().theme !== undefined;
   const themeSave = useSaveStatus();
   const fontSave = useSaveStatus();
+  const styleSave = useSaveStatus();
   const [err, setErr] = useState<string | null>(null);
   const [isAdding, setIsAdding] = useState(startOnMachines && gateways.length === 0);
   const addRef = useRef<HTMLDivElement | null>(null);
@@ -466,7 +467,7 @@ function useSettingsDialog({
   return {
     gateways, providerMachineUrl, providerId, startOnMachines, notice, onDismissNotice,
     onAddMachine, onRemoveMachine, onInvite, onRename, onSelectAddress, onClose, contextSession,
-    local, appearance, setAppearance, pref, speechPrefs, themeSave, fontSave,
+    local, appearance, setAppearance, pref, speechPrefs, themeSave, fontSave, styleSave,
     err, setErr, isAdding, setIsAdding, addRef, search, setSearch, searchInput, needle,
     clearSearch, clearSearchText, chooseTheme, changeSpeech, selected, expandedId, setExpandedId,
     page, isPageShown: isPageShown && !offline, setIsPageShown, setMachineGroups, expandedGroups, failedUrl, setFailedUrl,
@@ -646,7 +647,7 @@ function SettingsNavigation({ model, showPage }: { model: SettingsDialogModel; s
 
 function GeneralPreferences({ model }: { model: SettingsDialogModel }) {
   const {
-    gateways, local, appearance, setAppearance, pref, themeSave, fontSave,
+    gateways, local, appearance, setAppearance, pref, themeSave, fontSave, styleSave,
     err, setErr, search, chooseTheme, thinkingSave, appRows, isEngineShown, shown, hasAppearance,
     isAppEmpty,
   } = model;
@@ -666,12 +667,12 @@ function GeneralPreferences({ model }: { model: SettingsDialogModel }) {
         <AppearanceRows
           show={shown}
           theme={pref}
-          status={{ theme: themeSave.status, font: fontSave.status }}
+          status={{ theme: themeSave.status, font: fontSave.status, style: styleSave.status }}
           value={appearance}
           onTheme={chooseTheme}
-          onFont={(font) => {
-            const next = { font };
-            void fontSave.track(async () => {
+          onChange={(next) => {
+            const save = next.style === appearance.style ? fontSave : styleSave;
+            void save.track(async () => {
               setAppearance(next);
               paintAppearance(next);
               await saveAppearance(next);

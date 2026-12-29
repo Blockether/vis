@@ -1596,3 +1596,37 @@ iframe[data-scaled-preview] {
     background-color: transparent;
   }
 }
+
+/* Only Modern rounds controls and floating surfaces. Keep full screens and icon actions flat. */
+:root[data-style='modern'] :is(
+  [data-shaped],
+  [data-slot='input'],
+  [data-slot='commit-input'],
+  [data-slot='textarea'],
+  [data-slot='select-trigger'],
+  [data-slot='switch'],
+  [data-slot='switch-thumb'],
+  [data-slot='tooltip-content'],
+  [data-code-block]
+) {
+  border-radius: var(--layout-sm);
+}
+:root[data-style='modern'] :is(
+  [data-transcript-preview],
+  [data-slot='dialog']:not([data-screen]) [data-slot='dialog-content'],
+  [data-slot='dropdown-menu-content'],
+  [data-slot='select-content'],
+  [data-slot='popover-content'],
+  [data-slot='alert'],
+  [data-slot='toast']
+) {
+  border-radius: var(--layout-md);
+}
+:root[data-style='modern'] [data-slot='toggle-group-item']:first-child {
+  border-start-start-radius: var(--layout-sm);
+  border-end-start-radius: var(--layout-sm);
+}
+:root[data-style='modern'] [data-slot='toggle-group-item']:last-child {
+  border-start-end-radius: var(--layout-sm);
+  border-end-end-radius: var(--layout-sm);
+}

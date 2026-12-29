@@ -38,7 +38,7 @@ it('uses Main by default and ignores the accent from old settings', () => {
   expect(appearance(null).font).toBe('jetbrains-fira');
   expect(appearance('{"font":"dm-sans"}').font).toBe('dm-sans');
   expect(appearance('{"font":"inter","codeFont":"mono","accent":"mint"}'))
-    .toEqual({ font: 'jetbrains-fira' });
+    .toEqual({ style: 'classic', font: 'jetbrains-fira', modernFont: 'geist' });
 });
 
 it('marks text spacing in the preset menu and finds fonts by family', async () => {
@@ -109,4 +109,36 @@ it('updates the inline transcript and keeps the selected font in Application', a
   await user.click(await screen.findByRole('option', { name: /Journal/ }));
   expect(feed.closest('[data-font]')).toHaveAttribute('data-font', 'nunito');
   expect(document.documentElement.dataset.font).toBe('nunito');
+});
+
+it('switches presets, remembers each font and restores Modern on launch', async () => {
+  const user = userEvent.setup();
+  localStorage.setItem('vis.appearance', JSON.stringify({ font: 'dm-fira' }));
+  paintStoredTheme();
+  render(<SettingsDialog gateways={[]} onAddMachine={async () => {}} />);
+  const root = document.documentElement;
+  const classic = screen.getByRole('radio', { name: 'Classic' });
+  const modern = screen.getByRole('radio', { name: 'Modern' });
+  expect(classic).toBeChecked();
+  expect(root.dataset.font).toBe('dm-fira');
+  const theme = root.dataset.theme;
+  await user.click(modern);
+  expect(modern).toBeChecked();
+  expect(root.dataset.style).toBe('modern');
+  expect(root.dataset.font).toBe('geist');
+  expect(root.dataset.theme).toBe(theme);
+  expect(screen.getByRole('region', { name: 'Transcript preview' })).toHaveAttribute('data-font', 'geist');
+  await user.click(screen.getByRole('combobox', { name: 'Fonts' }));
+  await user.click(await screen.findByRole('option', { name: /Journal/ }));
+  await user.click(classic);
+  expect(root.dataset.style).toBe('classic');
+  expect(root.dataset.font).toBe('dm-fira');
+  await user.click(modern);
+  delete root.dataset.style;
+  delete root.dataset.font;
+  paintStoredTheme();
+  expect(root.dataset.style).toBe('modern');
+  expect(root.dataset.font).toBe('nunito');
+  expect(appearanceMatches('modern', false).style).toBe(true);
+  expect(appearance('{"style":"unknown"}').style).toBe('classic');
 });

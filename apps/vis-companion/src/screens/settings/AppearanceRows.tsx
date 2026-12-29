@@ -5,7 +5,8 @@ import { SettingInfo } from '@/components/ui/setting-info';
 import { Select } from '@/components/ui/select';
 import { FONT_PAIRS } from '@/lib/fonts';
 import { FontPreview } from './FontPreview';
-import type { Appearance, appearanceMatches } from '../../lib/appearance';
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
+import { activeFont, type Appearance, type appearanceMatches } from '../../lib/appearance';
 import { AUTO_THEME_PREF, THEMES } from '../../lib/themes.generated';
 
 const palettes = [
@@ -47,17 +48,30 @@ export function GeneralRow({ label, hint, status, children }: { status?: SaveSta
   );
 }
 
-export function AppearanceRows({ show, theme, value, status, onTheme, onFont }: {
+export function AppearanceRows({ show, theme, value, status, onTheme, onChange }: {
   show: ReturnType<typeof appearanceMatches>;
   theme: string;
   value: Appearance;
-  status: Record<'theme' | 'font', SaveStatus>;
+  status: Record<'theme' | 'font' | 'style', SaveStatus>;
   onTheme: (theme: string) => void;
-  onFont: (font: string) => void;
+  onChange: (next: Appearance) => void;
 }) {
+  const font = activeFont(value);
+  const saving = status.style === 'saving' || status.font === 'saving';
   return (
     <div className="settings-expanded bg-panel pb-(--layout-sm)">
-      <FontPreview font={value.font} />
+      {show.style && (
+        <GeneralRow label="Style" status={status.style}>
+          <ToggleGroup type="single" aria-label="Style" value={value.style} disabled={saving}
+            onValueChange={(style) => {
+              if ((style === 'classic' || style === 'modern') && style !== value.style) onChange({ ...value, style });
+            }}>
+            <ToggleGroupItem value="classic">Classic</ToggleGroupItem>
+            <ToggleGroupItem value="modern">Modern</ToggleGroupItem>
+          </ToggleGroup>
+        </GeneralRow>
+      )}
+      <FontPreview font={font} />
       {show.theme && (
         <GeneralRow label="Theme" status={status.theme}>
           <Select aria-label="Theme" className={`w-44 ${picker}`} options={palettes} value={theme}
@@ -66,8 +80,10 @@ export function AppearanceRows({ show, theme, value, status, onTheme, onFont }: 
       )}
       {show.font && (
         <GeneralRow label="Fonts" status={status.font}>
-          <Select aria-label="Fonts" className={`w-44 ${picker}`} options={fonts} value={value.font}
-            disabled={status.font === 'saving'} onValueChange={onFont} />
+          <Select aria-label="Fonts" className={`w-44 ${picker}`} options={fonts} value={font}
+            disabled={saving} onValueChange={(next) => onChange(value.style === 'modern'
+              ? { ...value, modernFont: next }
+              : { ...value, font: next })} />
         </GeneralRow>
       )}
     </div>
