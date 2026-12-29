@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { GatewayClient } from '../../lib/gateway';
+import { clientFor } from '../../lib/gateway';
 import { onWake } from '../../lib/wake';
 import { answeredTurnCount, unreadAfterVisit, unreadTurnCount } from '../../lib/unread';
 import { reassertBadge, syncBadge } from '../../lib/badge';
@@ -19,17 +19,6 @@ import {
 import type { Session } from '../../lib/wire.generated';
 import type { GatewayConn } from '../../lib/types';
 import type { Props } from '../SessionsScreen';
-
-const fleetClients = new Map<string, GatewayClient>();
-
-export function clientFor(conn: GatewayConn): GatewayClient {
-  const key = `${conn.url}\u0000${conn.token ?? ''}`;
-  const existing = fleetClients.get(key);
-  if (existing) return existing;
-  const client = new GatewayClient({ url: conn.url, token: conn.token });
-  fleetClients.set(key, client);
-  return client;
-}
 
 // Reconcile paired machines with cached rows and remembered outage state.
 function hydrateMachines(conns: GatewayConn[], previous: FleetMachine[]): FleetMachine[] {

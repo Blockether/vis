@@ -294,3 +294,20 @@ describe('a desk keeps the list beside the conversation', () => {
     view.unmount();
   });
 });
+
+// Regression: a change of the row commands dropped the early read, and no test saw it.
+it('asks for a session with the press on its row, and not again with the click', async () => {
+  window.location.hash = '';
+  const view = renderApp({ machines: fleet() });
+  restore = view.restore;
+  const [row] = await screen.findAllByText('Alpha one');
+  const asked = () => view.requests.filter(({ route, query }) => route === 'session' && query.include);
+  expect(asked()).toHaveLength(0);
+  fireEvent.pointerDown(row!, { button: 0, pointerType: 'touch' });
+  await waitFor(() => expect(asked()).toHaveLength(1));
+  fireEvent.pointerUp(row!);
+  fireEvent.click(row!);
+  await waitFor(() => expect(location.hash).toContain('one'));
+  await waitFor(() => expect(document.querySelector('textarea, [contenteditable]')).toBeInTheDocument());
+  expect(asked()).toHaveLength(1);
+});

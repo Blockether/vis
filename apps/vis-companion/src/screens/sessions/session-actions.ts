@@ -12,8 +12,8 @@ import { favoriteRank, nextFavoriteRank } from '../../lib/favorites';
 import { useCommands } from '../../lib/command-registry';
 import { machineKey, projectPath, sessionSpaces, type FleetMachine, type ProjectGroupView } from '../../lib/fleet';
 import { createAttempt, creationKey } from './creation-key';
-import { clientFor, type useFleet, type useReadMarks } from './fleet-state';
-import { filterProjects, GatewayError, type GatewayClient, type ProjectWindows } from '../../lib/gateway';
+import type { useFleet, useReadMarks } from './fleet-state';
+import { clientFor, filterProjects, GatewayError, type GatewayClient, type ProjectWindows } from '../../lib/gateway';
 import type { Session } from '../../lib/wire.generated';
 import type { GatewayConn } from '../../lib/types';
 import type { useMachineReader } from './fleet-reader';
@@ -386,6 +386,7 @@ export function useSessionCommands(
   const rowCommands = useMemo<SessionRowCommands>(
     () => ({
       open: onOpen,
+      press: (conn: GatewayConn, session: Session) => clientFor(conn).pressSession(session.id),
       read: noteOpenedRead,
       rename: renameSession,
       fork: forkSession,

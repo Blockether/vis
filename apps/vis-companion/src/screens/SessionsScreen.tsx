@@ -2,6 +2,7 @@ import { hidesSession, hidesProject, useRemovals } from './sessions/background-d
 import { PeopleButton } from '../components/PeopleButton';
 import { Users } from 'lucide-react';
 import { iconSize } from '@/components/ui/classes';
+import { clientFor } from '../lib/gateway';
 import type { SharedSpace } from '../lib/identity-chat';
 import { ExportChoices } from '../components/SessionExportMenu';
 import { SessionImport } from '../components/SessionImport';
@@ -68,7 +69,7 @@ import {
   type ProjectGroupView,
 } from '../lib/fleet';
 import { creationKey } from './sessions/creation-key';
-import { clientFor, useFleet, useReadMarks } from './sessions/fleet-state';
+import { useFleet, useReadMarks } from './sessions/fleet-state';
 import { useSearch, useSearchStatus, useMatches, useSearchSelection } from './sessions/session-search';
 import { useMachineReader, useRetries } from './sessions/fleet-reader';
 import { usePollReader, usePolling, useStream } from './sessions/fleet-polling';

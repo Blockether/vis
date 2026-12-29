@@ -3,6 +3,7 @@ import type { GatewayConn } from '../lib/types';
 import { type OpenTarget } from '../lib/open-session';
 import { type Compat, compatFromHealth, shouldRereadCompat } from '../lib/compat';
 import {
+  clientFor,
   GatewayClient,
   normalizeBase,
   onGatewayIncompatible,
@@ -330,7 +331,7 @@ export function useSessionGateway(active: GatewayConn | null, openTarget: OpenTa
   const connUrl = sessionConn?.url ?? '';
   const connToken = sessionConn?.token;
   const client = useMemo(
-    () => (connUrl ? new GatewayClient({ url: connUrl, token: connToken }) : null),
+    () => (connUrl ? clientFor({ url: connUrl, token: connToken }) : null),
     [connUrl, connToken],
   );
   const subscriptions = useMemo(

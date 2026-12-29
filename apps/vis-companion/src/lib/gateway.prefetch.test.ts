@@ -223,7 +223,7 @@ describe('preparing NEW sessions before opening', () => {
     const otherView = client.retainTranscript(rows[0]);
     try {
       await vi.waitFor(() => expect(rows.filter((row) => client.cachedTranscript(row.id))).toHaveLength(12));
-      client.warmTranscript({ ...row, id: 'outside-viewport' });
+      client.retainTranscript({ ...row, id: 'outside-viewport' })();
       await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(13));
       expect(rows.every((row) => client.cachedTranscript(row.id) !== null)).toBe(true);
       release[0]();

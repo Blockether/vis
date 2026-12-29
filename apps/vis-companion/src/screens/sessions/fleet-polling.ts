@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { onTurnSending, onTurnSubmitted } from '../../lib/gateway';
+import { clientFor, onTurnSending, onTurnSubmitted } from '../../lib/gateway';
 import { onWake } from '../../lib/wake';
 import { machineOutage } from '../../lib/fleet-outage';
 import { draftMessageHasUnsent } from '../../lib/draft-messages';
 import { machineKey } from '../../lib/fleet';
-import { clientFor, type useFleet } from './fleet-state';
+import type { useFleet } from './fleet-state';
 import type { Session } from '../../lib/wire.generated';
 import type { GatewayConn, SseEvent } from '../../lib/types';
 import type { useMachineReader, useRetries } from './fleet-reader';

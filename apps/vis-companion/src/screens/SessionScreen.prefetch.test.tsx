@@ -55,7 +55,7 @@ describe('opening a prefetched answer', () => {
       const fetched = vi.fn().mockResolvedValueOnce(body([first])).mockReturnValue(pending);
       vi.stubGlobal('fetch', fetched);
       await client.transcriptIfMoved('s1', previous);
-      client.warmTranscript(next);
+      client.retainTranscript(next)();
       let confirm!: (row: typeof next) => void;
       const metadata = new Promise<typeof next>((resolve) => { confirm = resolve; });
       renderSessionScreen({

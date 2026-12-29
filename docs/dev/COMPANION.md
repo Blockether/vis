@@ -13,6 +13,7 @@
   Use the shared icon button for an invisible hit area.
 - Apply these rules to mockups too. Test rendered controls, including open and active states.
 - Companion relay: no device tokens or OAuth callbacks.
+- Take the client of a gateway from `clientFor(conn)`: the list and the open session then share their reads.
 
 ## Tests
 - Companion tests mock only the edges: browser, Capacitor and network. Never mock our own modules to skip them.

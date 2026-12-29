@@ -1216,6 +1216,8 @@ interface OpenRead {
   answeredAt?: number;
   /** End the wait between two tries. */
   retryNow?: () => void;
+  /** Gets each failed try and the number of tries before it. */
+  onFailure?: (cause: unknown, tries: number) => void;
 }
 
 /** Waits between failed reads of a session that a reader opened. The last one repeats. */
@@ -4706,16 +4708,6 @@ export class GatewayClient {
     return task;
   }
 
-  /**
-   * Read one session's newest transcript page because the reader is reaching for
-   * its row: a pointer resting on it, or a press. The read goes ahead of queued
-   * polls, and the screen that opens the session joins it through
-   * `openingTranscript` instead of asking a second time.
-   */
-  warmTranscript(row: Session): void {
-    void this.prefetchTranscript(row, true);
-  }
-
   /** Prepare an unread row near the viewport and keep its answer until the row leaves. */
   retainTranscript(row: Session): () => void {
     const key = this.snapshotKey('transcript', row.id);
@@ -5722,13 +5714,31 @@ export class GatewayClient {
    * It reads until the gateway answers, refuses or `signal` ends. `onFailure` gets each failed
    * try and the number of tries before it.
    */
-  async openSession(
-    sid: string, signal: AbortSignal, onFailure?: (cause: unknown, tries: number) => void,
-  ): Promise<SessionOpenSnapshot> {
+  async openSession(sid: string, signal: AbortSignal, onFailure?: OpenRead['onFailure']): Promise<SessionOpenSnapshot> {
     signal.throwIfAborted();
     const held = this.openReads.get(sid);
-    return this.joinOpen(sid, held && held.answeredAt === undefined ? held
-      : this.startOpen(sid, null, undefined, onFailure), signal);
+    // Without a reader the answer is to the press of this click.
+    const read = held && (held.answeredAt === undefined || !held.readers) ? held : this.startOpen(sid, null);
+    read.onFailure ??= onFailure;
+    return this.joinOpen(sid, read, signal);
+  }
+
+  /**
+   * Read a session when its reader presses its row. The click comes about 0.1 s later, and its
+   * screen takes this answer. Call the result when the press opens nothing.
+   */
+  pressSession(sid: string): () => void {
+    const held = this.openReads.get(sid);
+    if (held && held.answeredAt === undefined) return () => undefined;
+    const read = this.startOpen(sid, null);
+    const end = () => {
+      if (read.readers) return;
+      read.controller.abort();
+      this.dropOpen(sid, read);
+    };
+    read.answer.catch(() => undefined);
+    window.setTimeout(end, OPEN_ANSWER_FRESH_MS);
+    return end;
   }
 
   /** All consumers of a reset share the same pre-read replay floor and HTTP response. */
@@ -5752,14 +5762,12 @@ export class GatewayClient {
     return this.joinOpen(sid, held?.attach === attach ? held : this.startOpen(sid, attach, reset.epoch), signal);
   }
 
-  private startOpen(
-    sid: string, attach: string | null, epoch: unknown, onFailure?: (cause: unknown, tries: number) => void,
-  ): OpenRead {
+  private startOpen(sid: string, attach: string | null, epoch?: unknown): OpenRead {
     this.openReads.get(sid)?.controller.abort();
     const controller = new AbortController();
     const answer = this.retrySessionOpen(sid, epoch, controller.signal, (cause, tries, retryNow) => {
       read.retryNow = retryNow;
-      onFailure?.(cause, tries);
+      read.onFailure?.(cause, tries);
     });
     const read: OpenRead = { attach, controller, readers: 0, answer };
     this.openReads.set(sid, read);
@@ -6612,8 +6620,8 @@ export class GatewayClient {
 
   /**
    * The newest transcript page for a screen that opens with nothing to paint. It
-   * joins a read already in flight for this session — `warmTranscript` starts one
-   * when the reader reaches for its row — so the click costs no second request.
+   * joins a read already in flight for this session, such as the one of its row in the
+   * list, so the click costs no second request.
    * Without one, it reads the page ahead of queued polls.
    */
   async openingTranscript(sid: string, signal?: AbortSignal): Promise<HeldTurn[]> {
@@ -8092,6 +8100,21 @@ export function abortableDelay(ms: number, signal: AbortSignal): Promise<void> {
     const timer = window.setTimeout(done, ms);
     signal.addEventListener('abort', done, { once: true });
   });
+}
+
+const clients = new Map<string, GatewayClient>();
+
+/**
+ * The client of this gateway and reader. The list and the open session share it, so the read
+ * that a press on a row starts is the read of the screen.
+ */
+export function clientFor(conn: GatewayConn): GatewayClient {
+  const base = normalizeBase(conn.url);
+  const reader = conn.token?.trim() ? '' : `${scopeAt(base)}\u0000${isMemberAt(base)}`;
+  const key = `${conn.url}\u0000${conn.token ?? ''}\u0000${reader}`;
+  let client = clients.get(key);
+  if (!client) clients.set(key, (client = new GatewayClient({ url: conn.url, token: conn.token })));
+  return client;
 }
 
 /** A signal that follows several others, and the call that stops it following them. */

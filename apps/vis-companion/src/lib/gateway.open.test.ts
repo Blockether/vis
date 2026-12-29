@@ -76,6 +76,56 @@ describe('the read of a session that its reader opens', () => {
     expect(gateway.calls).toHaveLength(3);
   });
 
+  // A press comes about 0.1 s before its click. The gateway answers in that time.
+  it('starts with the press on its row, and the click takes the answer', async () => {
+    const gateway = mockGateway({ session: snapshot });
+    const client = new GatewayClient({ url });
+    const { signal } = new AbortController();
+    client.pressSession(session.id);
+    await vi.waitFor(() => expect(client.holdsTranscript(session.id)).toBe(true));
+    const opened = await client.openSession(session.id, signal);
+    expect(await client.sessionOpen(session.id, event, signal)).toBe(opened);
+    expect(gateway.calls).toHaveLength(1);
+  });
+
+  it('tells the screen about failures of a read that the press started', async () => {
+    skipWaits();
+    let failures = 3;
+    mockGateway({ session: () => failures-- > 0 ? reply(503) : snapshot });
+    const client = new GatewayClient({ url });
+    client.pressSession(session.id);
+    const onFailure = vi.fn();
+    await client.openSession(session.id, new AbortController().signal, onFailure);
+    expect(onFailure).toHaveBeenCalledTimes(3);
+  });
+
+  it('ends when the press becomes a scroll', async () => {
+    const signals: AbortSignal[] = [];
+    vi.stubGlobal('fetch', vi.fn((_url: string, init: RequestInit) => {
+      signals.push(init.signal!);
+      return new Promise<Response>(() => {});
+    }));
+    const client = new GatewayClient({ url });
+    const end = client.pressSession(session.id);
+    await vi.waitFor(() => expect(signals).toHaveLength(1));
+    end();
+    expect(signals[0]!.aborted).toBe(true);
+  });
+
+  it('does not keep the answer of a press that opened nothing', async () => {
+    vi.useFakeTimers();
+    try {
+      const gateway = mockGateway({ session: snapshot });
+      const client = new GatewayClient({ url });
+      client.pressSession(session.id);
+      await vi.advanceTimersByTimeAsync(10_001);
+      await client.openSession(session.id, new AbortController().signal);
+      expect(gateway.calls).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('tries again at once when the attach comes between two tries', async () => {
     vi.useFakeTimers();
     try {

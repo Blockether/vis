@@ -83,11 +83,6 @@ const SKELETON_GROUPS = [
   ['w-1/2', 'w-2/3'],
 ];
 
-// How long a mouse pointer rests on a row before its transcript is read ahead of
-// the click. Shorter also reads the rows a pointer merely crosses; longer gives
-// back the head start a deliberate click leaves between arriving and pressing.
-const INTENT_DWELL_MS = 80;
-
 export type SessionRowAction = {
   mode: 'delete';
   session: Session;
@@ -112,8 +107,8 @@ export type SessionRowCommands = {
   open: (conn: GatewayConn, sid: string, fresh?: boolean) => void | Promise<void>;
   /** Remember the answers visible on this row before opening its transcript. */
   read?: (conn: GatewayConn, session: Session) => void;
-  /** Start reading this session's transcript: the reader is reaching for its row. */
-  warm?: (conn: GatewayConn, session: Session) => void;
+  /** Start the read of the session that this press opens. The result ends it. */
+  press?: (conn: GatewayConn, session: Session) => () => void;
   /** Keep an unread answer ready while its row is near the viewport. */
   retain?: (conn: GatewayConn, session: Session) => () => void;
   rename: (session: Session, conn: GatewayConn, title: string) => Promise<void>;
@@ -172,9 +167,8 @@ export type SessionRowDeletion =
  * cells take it instantly, so a button that eased its own background over 150ms was
  * still lit after they had let go, and the light appeared to wipe across the row.
  *
- * A mouse pointer resting on the row, or any press, calls `onIntent` before the
- * click lands, so the transcript read starts while the reader is still reaching
- * instead of after the screen mounts behind its own burst of requests.
+ * A press calls `onPress` about 0.1 s before its click lands, so the read of the session
+ * starts then, not after the screen mounts. A press that becomes a scroll or a drag ends it.
  */
 function SessionRowSurface({
   inProject,
@@ -184,7 +178,7 @@ function SessionRowSurface({
   isSelected,
   sessionId,
   onOpen,
-  onIntent,
+  onPress,
   onSelectionClick,
   children,
 }: {
@@ -197,8 +191,8 @@ function SessionRowSurface({
   isSelected: boolean;
   sessionId: string;
   onOpen: () => void;
-  /** The reader is reaching for this row: a mouse pointer rests on it, or it is pressed. */
-  onIntent?: () => void;
+  /** Prepare what this press opens. The result ends it. */
+  onPress?: () => () => void;
   onSelectionClick?: (event: MouseEvent<HTMLButtonElement>) => boolean;
   children: ReactNode;
 }) {
@@ -210,21 +204,24 @@ function SessionRowSurface({
       : 'pl-layout-rail-regular pr-(--layout-wide) mouse:pr-(--layout-lg)',
   );
   const [isPressed, setIsPressed] = useState(false);
+  const endPress = useRef<(() => void) | undefined>(undefined);
   useEffect(() => {
     if (!isPressed) return;
     // A drag swallows the pointer, so `dragend` is the release that arrives instead.
     const release = () => setIsPressed(false);
+    const cancel = () => {
+      release();
+      endPress.current?.();
+    };
     window.addEventListener('pointerup', release);
-    window.addEventListener('pointercancel', release);
-    window.addEventListener('dragend', release);
+    window.addEventListener('pointercancel', cancel);
+    window.addEventListener('dragend', cancel);
     return () => {
       window.removeEventListener('pointerup', release);
-      window.removeEventListener('pointercancel', release);
-      window.removeEventListener('dragend', release);
+      window.removeEventListener('pointercancel', cancel);
+      window.removeEventListener('dragend', cancel);
     };
   }, [isPressed]);
-  const intentTimer = useRef<number | undefined>(undefined);
-  useEffect(() => () => window.clearTimeout(intentTimer.current), []);
   if (isEditing) {
     return (
       <div className={layout} data-session-id={sessionId}>
@@ -244,17 +241,11 @@ function SessionRowSurface({
       data-session-id={sessionId}
       data-row-surface=""
       data-pressed={isPressed ? '' : undefined}
-      onPointerEnter={(event) => {
-        if (event.pointerType !== 'mouse' || !onIntent) return;
-        window.clearTimeout(intentTimer.current);
-        intentTimer.current = window.setTimeout(onIntent, INTENT_DWELL_MS);
-      }}
-      onPointerLeave={() => window.clearTimeout(intentTimer.current)}
       onPointerDown={(event) => {
         if (event.button !== 0) return;
         setIsPressed(true);
-        window.clearTimeout(intentTimer.current);
-        onIntent?.();
+        const selects = event.shiftKey || event.metaKey || event.ctrlKey;
+        endPress.current = selects ? undefined : onPress?.();
       }}
       onClick={(event) => {
         if (!onSelectionClick?.(event)) onOpen();
@@ -639,9 +630,7 @@ export const SessionRow = memo(function SessionRow({
                 commands.read?.(conn, session);
                 void commands.open(conn, session.id);
               }}
-              onIntent={
-                isOpen || !commands.warm ? undefined : () => commands.warm?.(conn, session)
-              }
+              onPress={isOpen || !commands.press ? undefined : () => commands.press!(conn, session)}
               onSelectionClick={rowSelection(session.id, onPick, onSelectionClick)}
             >
               <SessionRowContent

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { clientFor } from '../../lib/gateway';
 import type { Session } from '../../lib/wire.generated';
 import type { GatewayConn } from '../../lib/types';
 import { unreadAfterVisit, unreadTurnCount } from '../../lib/unread';
@@ -11,7 +12,7 @@ import {
   sessionRowKey,
   type FleetMachine,
 } from '../../lib/fleet';
-import { clientFor, type useFleet, type useReadMarks } from './fleet-state';
+import type { useFleet, useReadMarks } from './fleet-state';
 import type { useSearch } from './session-search';
 
 // A RETRY IS A GESTURE, so it answers on a gesture's clock. The transport gives every

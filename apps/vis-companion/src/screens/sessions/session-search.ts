@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { draftSearchText } from '../../components/session-labels';
 import { searchSelection, useOpenSessionHits } from '../../components/use-open-session-hits';
 import { useSessionSearchScope } from './SessionSearchScopes';
-import type { SessionMatch, SessionMatchHit, GatewayClient } from '../../lib/gateway';
+import { clientFor, type SessionMatch, type SessionMatchHit, type GatewayClient } from '../../lib/gateway';
 import type { Session } from '../../lib/wire.generated';
 import type { GatewayConn } from '../../lib/types';
 import { draftMessageKey } from '../../lib/draft-messages';
@@ -18,7 +18,7 @@ import {
   sessionRowKey,
   type FleetMachine,
 } from '../../lib/fleet';
-import { clientFor, type useFleet } from './fleet-state';
+import type { useFleet } from './fleet-state';
 import type { ListedSessions, Props } from '../SessionsScreen';
 import type { useSessionCommands } from './session-actions';
 

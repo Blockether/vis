@@ -2106,7 +2106,7 @@ describe('GatewayClient opening a session', () => {
       modified_at: Date.parse('2026-08-15T12:00:00Z'),
     }) as Session;
 
-    client.warmTranscript(row);
+    client.retainTranscript(row)();
     const opening = client.openingTranscript('session-1');
     await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
     answer?.();
