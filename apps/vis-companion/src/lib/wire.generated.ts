@@ -1707,7 +1707,6 @@ export type SessionEventType =
   | 'queue.paused'
   | 'queue.resumed'
   | 'secrets.stored'
-  | 'session.agent_name_updated'
   | 'session.attached'
   | 'session.created'
   | 'session.deleted'
@@ -1745,7 +1744,6 @@ export type SessionEventType =
   | 'view.open'
   | 'view.patch'
   | 'voice.admission'
-  | 'voice.input_overflow'
   | 'voice.playback'
   | 'voice.speech'
   | 'voice.utterance';
@@ -4527,11 +4525,6 @@ export interface QueueResumedPayload {
   is_auto: boolean;
 }
 
-/** The payload of session.agent_name_updated. */
-export interface SessionAgentNameUpdatedPayload {
-  agent_name: string | null;
-}
-
 /** The payload of session.created on the fleet stream. */
 export interface SessionCreatedPayload {
   root?: string;
@@ -5073,18 +5066,6 @@ export interface VoicePlaybackPayload {
   generated: number;
   played: number;
   reason: string;
-}
-
-/** The payload of voice.input_overflow: the gateway refused one input operation because its queue was full. */
-export interface VoiceInputOverflowPayload {
-  voice_session_id: string;
-  capture_generation: number;
-  operation: string;
-  active_operation: string | null;
-  active_duration_ms: number;
-  queue_depth: number;
-  buffered_ms: number;
-  audio_frames: number;
 }
 
 /** The payload of speech.committed: one conversation block of a turn is final text for speech. */
@@ -9709,7 +9690,6 @@ export interface EventPayloads {
   'queue.paused': QueuePausedPayload;
   'queue.resumed': QueueResumedPayload;
   'secrets.stored': SecretsStoredPayload;
-  'session.agent_name_updated': SessionAgentNameUpdatedPayload;
   'session.attached': SessionAttachedPayload;
   'session.created': SessionCreatedPayload;
   'session.deleted': SessionDeletedPayload;
@@ -9750,7 +9730,6 @@ export interface EventPayloads {
   'view.open': ViewOpenEvent;
   'view.patch': ViewPatchEvent;
   'voice.admission': VoiceAdmissionPayload;
-  'voice.input_overflow': VoiceInputOverflowPayload;
   'voice.playback': VoicePlaybackPayload;
   'voice.speech': VoiceSpeechPayload;
   'voice.utterance': VoiceUtterancePayload;

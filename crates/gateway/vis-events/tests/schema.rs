@@ -29,7 +29,6 @@ fn sample(kind: Kind) -> Value {
         SecretsStored => {
             json!({"origin":"tool", "secrets":[{"name":"GH", "kind":"github-pat", "source":"detected", "scope":"session", "hosts":null, "created_at":1}]})
         }
-        SessionAgentNameUpdated => json!({"agent_name":"Vis"}),
         SessionCreated | SessionDeleted => json!({}),
         SessionGoalUpdated => json!({"goal":null}),
         SessionModelUpdated => json!({"provider":"p", "model":"m"}),
@@ -79,9 +78,6 @@ fn sample(kind: Kind) -> Value {
         }
         VoiceAdmission | VoiceUtterance => {
             json!({"voice_session_id":SID, "utterance_id":1, "idempotency_key":"u1", "text":"Hi", "revision":0})
-        }
-        VoiceInputOverflow => {
-            json!({"voice_session_id":SID, "capture_generation":1, "operation":"audio", "active_operation":null, "active_duration_ms":1, "queue_depth":1, "buffered_ms":20, "audio_frames":1})
         }
         VoicePlayback => {
             json!({"voice_session_id":SID, "segment_id":1, "turn_id":"t", "output_epoch":1, "generated":1, "played":1, "reason":"completed"})

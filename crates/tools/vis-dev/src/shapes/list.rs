@@ -70,11 +70,6 @@ pub(super) const SHAPES: &[Shape] = &[
     event("gateway", "/$defs/secrets_stored_payload", "SecretsStored"),
     event(
         "gateway",
-        "/$defs/session_agent_name_updated_payload",
-        "AgentNameUpdated",
-    ),
-    event(
-        "gateway",
         "/$defs/session_created_payload",
         "SessionCreated",
     ),
@@ -160,11 +155,6 @@ pub(super) const SHAPES: &[Shape] = &[
         "gateway",
         "/$defs/voice_admission_payload",
         "VoiceAdmission",
-    ),
-    event(
-        "gateway",
-        "/$defs/voice_input_overflow_payload",
-        "VoiceOverflow",
     ),
     event("gateway", "/$defs/voice_playback_payload", "VoicePlayback"),
     event("gateway", "/$defs/voice_speech_payload", "VoiceSpeech"),

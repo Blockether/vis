@@ -37,7 +37,6 @@ crate::vocab::vocabulary! {
         QueuePaused => "queue.paused",
         QueueResumed => "queue.resumed",
         SecretsStored => "secrets.stored",
-        SessionAgentNameUpdated => "session.agent_name_updated",
         SessionAttached => "session.attached",
         SessionCreated => "session.created",
         SessionDeleted => "session.deleted",
@@ -81,7 +80,6 @@ crate::vocab::vocabulary! {
         ViewOpen => "view.open",
         ViewPatch => "view.patch",
         VoiceAdmission => "voice.admission",
-        VoiceInputOverflow => "voice.input_overflow",
         VoicePlayback => "voice.playback",
         VoiceSpeech => "voice.speech",
         VoiceUtterance => "voice.utterance",
@@ -129,13 +127,6 @@ crate::vocab::vocabulary! {
     ViewPatchedKind {
         Live => "live",
     }
-}
-
-/// The payload of session.agent_name_updated.
-/// `gateway.json` `/$defs/session_agent_name_updated_payload`.
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct AgentNameUpdated {
-    pub agent_name: Option<String>,
 }
 
 /// `gateway.json` `/$defs/attach_request`.
@@ -1546,23 +1537,6 @@ impl VoiceAdmission {
     }
 }
 
-/// The payload of voice.input_overflow: the gateway refused one input operation because its queue
-/// was full.
-/// `gateway.json` `/$defs/voice_input_overflow_payload`.
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct VoiceOverflow {
-    /// Bounds: `format` `uuid`.
-    pub voice_session_id: crate::ids::VoiceSessionId,
-    pub capture_generation: u64,
-    /// Bounds: `minLength` 1.
-    pub operation: String,
-    pub active_operation: Option<String>,
-    pub active_duration_ms: u64,
-    pub queue_depth: u64,
-    pub buffered_ms: u64,
-    pub audio_frames: u64,
-}
-
 /// The payload of voice.playback: the sample counts of one speech segment when it ends. reason says
 /// why it ended.
 /// `gateway.json` `/$defs/voice_playback_payload`.
@@ -1658,7 +1632,6 @@ pub enum Payload {
     QueuePaused(QueuePaused),
     QueueResumed(QueueResumed),
     SecretsStored(SecretsStored),
-    SessionAgentNameUpdated(AgentNameUpdated),
     SessionAttached(Box<SessionAttached>),
     SessionCreated(SessionCreated),
     SessionDeleted(SessionDeleted),
@@ -1696,7 +1669,6 @@ pub enum Payload {
     ViewOpen(Box<ViewOpened>),
     ViewPatch(ViewPatched),
     VoiceAdmission(VoiceAdmission),
-    VoiceInputOverflow(VoiceOverflow),
     VoicePlayback(VoicePlayback),
     VoiceSpeech(VoiceSpeech),
     VoiceUtterance(VoiceUtterance),
@@ -1714,7 +1686,6 @@ impl Payload {
             Self::QueuePaused(_) => Kind::QueuePaused,
             Self::QueueResumed(_) => Kind::QueueResumed,
             Self::SecretsStored(_) => Kind::SecretsStored,
-            Self::SessionAgentNameUpdated(_) => Kind::SessionAgentNameUpdated,
             Self::SessionAttached(_) => Kind::SessionAttached,
             Self::SessionCreated(_) => Kind::SessionCreated,
             Self::SessionDeleted(_) => Kind::SessionDeleted,
@@ -1752,7 +1723,6 @@ impl Payload {
             Self::ViewOpen(_) => Kind::ViewOpen,
             Self::ViewPatch(_) => Kind::ViewPatch,
             Self::VoiceAdmission(_) => Kind::VoiceAdmission,
-            Self::VoiceInputOverflow(_) => Kind::VoiceInputOverflow,
             Self::VoicePlayback(_) => Kind::VoicePlayback,
             Self::VoiceSpeech(_) => Kind::VoiceSpeech,
             Self::VoiceUtterance(_) => Kind::VoiceUtterance,
@@ -1777,9 +1747,6 @@ impl Payload {
             Kind::QueuePaused => Self::QueuePaused(Deserialize::deserialize(frame)?),
             Kind::QueueResumed => Self::QueueResumed(Deserialize::deserialize(frame)?),
             Kind::SecretsStored => Self::SecretsStored(Deserialize::deserialize(frame)?),
-            Kind::SessionAgentNameUpdated => {
-                Self::SessionAgentNameUpdated(Deserialize::deserialize(frame)?)
-            }
             Kind::SessionAttached => Self::SessionAttached(Deserialize::deserialize(frame)?),
             Kind::SessionCreated => Self::SessionCreated(Deserialize::deserialize(frame)?),
             Kind::SessionDeleted => Self::SessionDeleted(Deserialize::deserialize(frame)?),
@@ -1825,7 +1792,6 @@ impl Payload {
             Kind::ViewOpen => Self::ViewOpen(Deserialize::deserialize(frame)?),
             Kind::ViewPatch => Self::ViewPatch(Deserialize::deserialize(frame)?),
             Kind::VoiceAdmission => Self::VoiceAdmission(Deserialize::deserialize(frame)?),
-            Kind::VoiceInputOverflow => Self::VoiceInputOverflow(Deserialize::deserialize(frame)?),
             Kind::VoicePlayback => Self::VoicePlayback(Deserialize::deserialize(frame)?),
             Kind::VoiceSpeech => Self::VoiceSpeech(Deserialize::deserialize(frame)?),
             Kind::VoiceUtterance => Self::VoiceUtterance(Deserialize::deserialize(frame)?),
@@ -1844,7 +1810,6 @@ impl Payload {
             | Self::QueuePaused(_)
             | Self::QueueResumed(_)
             | Self::SecretsStored(_)
-            | Self::SessionAgentNameUpdated(_)
             | Self::SessionAttached(_)
             | Self::SessionCreated(_)
             | Self::SessionDeleted(_)
@@ -1863,7 +1828,6 @@ impl Payload {
             | Self::ViewClose(_)
             | Self::ViewOpen(_)
             | Self::ViewPatch(_)
-            | Self::VoiceInputOverflow(_)
             | Self::VoiceUtterance(_) => None,
             Self::SessionPromptSuggested(event) => Some(&event.turn_id),
             Self::SpeechCommitted(event) => Some(&event.turn_id),

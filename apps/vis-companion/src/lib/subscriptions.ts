@@ -67,7 +67,6 @@ type Session = {
   teamChanges: Map<string, TeamChange>;
   teamClockChanges: Map<string, AgentsTeamClock>;
   goalChanged: boolean;
-  nameChanged: boolean;
 };
 type Stream = {
   ready: AttachStreamReady;
@@ -492,7 +491,7 @@ export class SessionSubscriptionHub {
       entry = {
         state: { kind: 'detached' }, recovery: new SessionRecovery(() => this.scheduleControl()), listeners: new Set(), teamListeners: new Set(),
         taskChanges: new Map(), teamRows: new Map(), teamChanges: new Map(), teamClockChanges: new Map(),
-        goalChanged: false, nameChanged: false,
+        goalChanged: false,
       };
     }
     entry.idleSince = undefined;
@@ -643,7 +642,6 @@ export class SessionSubscriptionHub {
     this.teamChanged(sid, entry, gone ? agents.filter((row) => !gone.has(row.session_id)) : agents);
     const detail = { ...event };
     if (entry.goalChanged) delete detail.goal;
-    if (entry.nameChanged) delete detail.agent_name;
     this.notify(entry, detail);
   }
 
@@ -1079,7 +1077,7 @@ export class SessionSubscriptionHub {
       entry.teamRows.clear();
       entry.teamChanges.clear();
       entry.teamClockChanges.clear();
-      entry.goalChanged = entry.nameChanged = false;
+      entry.goalChanged = false;
       if (snapshot.turn || snapshot.is_live) entry.suggestion = undefined;
       if (snapshot.reset) {
         this.clearDetail(sid);
@@ -1145,7 +1143,6 @@ export class SessionSubscriptionHub {
     }
     if (event.type === 'session.team_updated') this.noteTeam(sid, entry, event);
     if (event.type === 'session.goal_updated') entry.goalChanged = true;
-    if (event.type === 'session.agent_name_updated') entry.nameChanged = true;
     if (TURN_STREAM_EVENT_TYPES.has(event.type) && event.type !== 'turn.progress' ||
         isTurnEnd(event) || event.type === 'event.elided' &&
         (!!event.step_id || TURN_TERMINAL_EVENT_TYPES.has(event.event_type))) {

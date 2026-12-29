@@ -24,7 +24,6 @@ const PLAIN: { [T in PlainType]?: EventPayloads[T] } = {
   'provider.limits_changed': { provider_id: 'p1' },
   'queue.paused': { reason: 'turn_failed', held: 1 },
   'queue.resumed': { is_auto: false },
-  'session.agent_name_updated': { agent_name: null },
   'session.attached': {
     session_id: 's1', attach_id: 1, epoch: 'epoch-1', seq: 0, reset: true, is_live: false, server_time_ms: 0, turn: null,
   },

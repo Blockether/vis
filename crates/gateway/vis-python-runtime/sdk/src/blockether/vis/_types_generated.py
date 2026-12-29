@@ -5359,7 +5359,6 @@ SessionEventType: TypeAlias = Literal[
     "queue.paused",
     "queue.resumed",
     "secrets.stored",
-    "session.agent_name_updated",
     "session.attached",
     "session.created",
     "session.deleted",
@@ -5397,7 +5396,6 @@ SessionEventType: TypeAlias = Literal[
     "view.open",
     "view.patch",
     "voice.admission",
-    "voice.input_overflow",
     "voice.playback",
     "voice.speech",
     "voice.utterance",
@@ -7936,14 +7934,6 @@ class SecretsStoredData(TypedDict):
     ts: int
 
 
-class SessionAgentNameUpdatedData(TypedDict):
-    """The `data` of an event of type `session.agent_name_updated`."""
-
-    agent_name: str | None
-    schema: int
-    ts: int
-
-
 AttachEpoch: TypeAlias = str
 
 
@@ -8550,21 +8540,6 @@ class VoiceAdmissionData(TypedDict):
     ts: int
 
 
-class VoiceInputOverflowData(TypedDict):
-    """The `data` of an event of type `voice.input_overflow`."""
-
-    voice_session_id: str
-    capture_generation: int
-    operation: str
-    active_operation: str | None
-    active_duration_ms: int
-    queue_depth: int
-    buffered_ms: int
-    audio_frames: int
-    schema: int
-    ts: int
-
-
 class VoicePlaybackData(TypedDict):
     """The `data` of an event of type `voice.playback`."""
 
@@ -8935,13 +8910,6 @@ if TYPE_CHECKING:
         seq: int
         data: SecretsStoredData
 
-    class SessionAgentNameUpdatedEvent(Event):
-        """An event of type `session.agent_name_updated`."""
-
-        type: Literal["session.agent_name_updated"]
-        seq: int
-        data: SessionAgentNameUpdatedData
-
     class SessionCreatedEvent(Event):
         """An event of type `session.created`."""
 
@@ -9201,13 +9169,6 @@ if TYPE_CHECKING:
         seq: int
         data: VoiceAdmissionData
 
-    class VoiceInputOverflowEvent(Event):
-        """An event of type `voice.input_overflow`."""
-
-        type: Literal["voice.input_overflow"]
-        seq: int
-        data: VoiceInputOverflowData
-
     class VoicePlaybackEvent(Event):
         """An event of type `voice.playback`."""
 
@@ -9240,7 +9201,6 @@ if TYPE_CHECKING:
         | QueuePausedEvent
         | QueueResumedEvent
         | SecretsStoredEvent
-        | SessionAgentNameUpdatedEvent
         | SessionCreatedEvent
         | SessionDeletedEvent
         | SessionGoalUpdatedEvent
@@ -9275,7 +9235,6 @@ if TYPE_CHECKING:
         | ViewOpenEvent
         | ViewPatchEvent
         | VoiceAdmissionEvent
-        | VoiceInputOverflowEvent
         | VoicePlaybackEvent
         | VoiceSpeechEvent
         | VoiceUtteranceEvent

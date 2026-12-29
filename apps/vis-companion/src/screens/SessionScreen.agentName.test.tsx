@@ -5,7 +5,7 @@ import { renderSessionScreen, sessionFixture, subscriptionHub, turnRow } from '.
 import { sseEvent } from '../test-events';
 
 describe('gateway-owned agent name', () => {
-  it('updates an open transcript from another client and refreshes after reconnect', async () => {
+  it('updates an open transcript after a reconnect', async () => {
     const hub = subscriptionHub();
     renderSessionScreen({
       session: sessionFixture({ agent_name: 'Ada' }),
@@ -22,10 +22,8 @@ describe('gateway-owned agent name', () => {
       },
     });
     await screen.findByText('Existing answer');
-    act(() => hub.emit(sseEvent('session.agent_name_updated', { seq: 1, agent_name: 'Grace' })));
-    await waitFor(() => expect(screen.getByLabelText('Message Grace')).toBeInTheDocument());
-    expect(screen.queryByText('Ada', { exact: true })).toBeNull();
     act(() => hub.emit(sseEvent('session.detail', { agent_name: '助手' })));
     await waitFor(() => expect(screen.getByLabelText('Message 助手')).toBeInTheDocument());
+    expect(screen.queryByText('Ada', { exact: true })).toBeNull();
   });
 });

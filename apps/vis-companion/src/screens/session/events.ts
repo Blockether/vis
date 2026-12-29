@@ -422,7 +422,6 @@ export function useSessionEvents({
               }),
             );
             break;
-          case 'session.agent_name_updated':
           case 'session.goal_updated':
             applyLabels(event);
             break;

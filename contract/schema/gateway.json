@@ -14857,10 +14857,6 @@
           "x-vis-payload": "secrets_stored_payload"
         },
         {
-          "const": "session.agent_name_updated",
-          "x-vis-payload": "session_agent_name_updated_payload"
-        },
-        {
           "const": "session.attached",
           "x-vis-payload": "session_attached_payload"
         },
@@ -15026,10 +15022,6 @@
         {
           "const": "voice.admission",
           "x-vis-payload": "voice_admission_payload"
-        },
-        {
-          "const": "voice.input_overflow",
-          "x-vis-payload": "voice_input_overflow_payload"
         },
         {
           "const": "voice.playback",
@@ -25144,22 +25136,6 @@
         "is_auto"
       ]
     },
-    "session_agent_name_updated_payload": {
-      "type": "object",
-      "description": "The payload of session.agent_name_updated.",
-      "additionalProperties": false,
-      "properties": {
-        "agent_name": {
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "required": [
-        "agent_name"
-      ]
-    },
     "session_created_payload": {
       "type": "object",
       "description": "The payload of session.created on the fleet stream.",
@@ -27047,57 +27023,6 @@
         "generated",
         "played",
         "reason"
-      ]
-    },
-    "voice_input_overflow_payload": {
-      "type": "object",
-      "description": "The payload of voice.input_overflow: the gateway refused one input operation because its queue was full.",
-      "additionalProperties": false,
-      "properties": {
-        "voice_session_id": {
-          "type": "string",
-          "format": "uuid"
-        },
-        "capture_generation": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "operation": {
-          "type": "string",
-          "minLength": 1
-        },
-        "active_operation": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "active_duration_ms": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "queue_depth": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "buffered_ms": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "audio_frames": {
-          "type": "integer",
-          "minimum": 0
-        }
-      },
-      "required": [
-        "voice_session_id",
-        "capture_generation",
-        "operation",
-        "active_operation",
-        "active_duration_ms",
-        "queue_depth",
-        "buffered_ms",
-        "audio_frames"
       ]
     },
     "speech_committed_payload": {
