@@ -13,12 +13,12 @@
 //   gateway.json/$defs/client_call_result/oneOf/0/properties/result
 //   gateway.json/$defs/client_calls/properties/calls/items/properties/args/items
 //   gateway.json/$defs/client_calls/properties/calls/items/properties/kwargs
-//   gateway.json/$defs/decision_request/properties/questions/additionalProperties/oneOf/0/properties/instructions
-//   gateway.json/$defs/decision_request/properties/questions/additionalProperties/oneOf/0/properties/instructions/items
-//   gateway.json/$defs/decision_request/properties/questions/additionalProperties/oneOf/1/properties/instructions
-//   gateway.json/$defs/decision_request/properties/questions/additionalProperties/oneOf/1/properties/instructions/items
-//   gateway.json/$defs/decision_request/properties/questions/additionalProperties/oneOf/2/properties/instructions
-//   gateway.json/$defs/decision_request/properties/questions/additionalProperties/oneOf/2/properties/instructions/items
+//   gateway.json/$defs/decision_question/oneOf/0/properties/instructions
+//   gateway.json/$defs/decision_question/oneOf/0/properties/instructions/items
+//   gateway.json/$defs/decision_question/oneOf/1/properties/instructions
+//   gateway.json/$defs/decision_question/oneOf/1/properties/instructions/items
+//   gateway.json/$defs/decision_question/oneOf/2/properties/instructions
+//   gateway.json/$defs/decision_question/oneOf/2/properties/instructions/items
 //   gateway.json/$defs/decision_request/properties/state
 //   gateway.json/$defs/decision_request/properties/state/items
 //   gateway.json/$defs/mcp_app_envelope/properties/arguments
@@ -965,32 +965,35 @@ export interface GenerationAnswer {
   generated_tokens: number;
 }
 
+/** One question about the state. */
+export type DecisionQuestion =
+  | {
+      type: 'choice';
+      instructions: string | number | boolean | JsonValue[] | { [key: string]: JsonValue };
+      criteria: { [key: string]: CommonNonBlankString } | CommonNonBlankString[];
+    }
+  | {
+      type: 'score';
+      instructions: string | number | boolean | JsonValue[] | { [key: string]: JsonValue };
+      criteria: CommonNonBlankString[];
+    }
+  | {
+      type: 'noul';
+      instructions: string | number | boolean | JsonValue[] | { [key: string]: JsonValue };
+      criteria?:
+        | {
+            true: CommonNonBlankString;
+            false: CommonNonBlankString;
+          }
+        | null;
+    };
+
 export type DecisionRequest = {
   precision?: DecisionPrecision;
   model?: 'd3-edge' | 'd1-omni-600M' | 'd1-3B';
   /** The caller chooses what the model decides about. */
   state: string | { [key: string]: JsonValue } | JsonValue[] | null;
-  questions?: { [key: string]:
-    | {
-        type: 'choice';
-        instructions: string | number | boolean | JsonValue[] | { [key: string]: JsonValue };
-        criteria: { [key: string]: CommonNonBlankString } | CommonNonBlankString[];
-      }
-    | {
-        type: 'score';
-        instructions: string | number | boolean | JsonValue[] | { [key: string]: JsonValue };
-        criteria: CommonNonBlankString[];
-      }
-    | {
-        type: 'noul';
-        instructions: string | number | boolean | JsonValue[] | { [key: string]: JsonValue };
-        criteria?:
-          | {
-              true: CommonNonBlankString;
-              false: CommonNonBlankString;
-            }
-          | null;
-      } };
+  questions?: { [key: string]: DecisionQuestion };
   task?:
     | 'intent'
     | 'routing'
@@ -1003,42 +1006,7 @@ export type DecisionRequest = {
   files?: string[];
 } & (
   | {
-      questions: { [key: string]:
-        | {
-            type: 'choice';
-            instructions:
-              | string
-              | number
-              | boolean
-              | JsonValue[]
-              | { [key: string]: JsonValue };
-            criteria: { [key: string]: CommonNonBlankString } | CommonNonBlankString[];
-          }
-        | {
-            type: 'score';
-            instructions:
-              | string
-              | number
-              | boolean
-              | JsonValue[]
-              | { [key: string]: JsonValue };
-            criteria: CommonNonBlankString[];
-          }
-        | {
-            type: 'noul';
-            instructions:
-              | string
-              | number
-              | boolean
-              | JsonValue[]
-              | { [key: string]: JsonValue };
-            criteria?:
-              | {
-                  true: CommonNonBlankString;
-                  false: CommonNonBlankString;
-                }
-              | null;
-          } };
+      questions: { [key: string]: DecisionQuestion };
       task?: never;
       criteria?: never;
     }
@@ -3775,7 +3743,9 @@ export interface SpeechVoices {
   voices: CapabilitySpeechVoice[];
 }
 
+/** An imported voice and the engine that keeps it. */
 export interface SpeechVoice {
+  engine: CapabilityVoiceEngine;
   voice: CapabilitySpeechVoice;
 }
 
@@ -4899,14 +4869,7 @@ export interface SessionAgent {
   task_id?: string;
   task_entry_id?: CouncilEntryId;
   iterations_used?: number;
-  status?:
-    | 'waiting'
-    | 'queued'
-    | 'running'
-    | 'completed'
-    | 'failed'
-    | 'cancelled'
-    | 'blocked';
+  status?: AgentsStatus;
 }
 
 /** Why the queue waits: the last turn failed, or the gateway stopped during it. */
@@ -5445,63 +5408,66 @@ export interface SessionAttachCursor {
 
 export type SettingsRead = Settings | SettingsItems;
 
+/** One setting, or why the gateway cannot give it. */
+export type SettingsItem =
+  | {
+      setting: Setting;
+    }
+  | {
+      status: number;
+      error: {
+        type: string;
+        message: string;
+        /** The gateway sets this only when message contains no private inputs or diagnostics. */
+        is_public?: true;
+        /** A known client extension declaration field that failed validation. */
+        manifest_field?:
+          | 'activation'
+          | 'activity'
+          | 'alias'
+          | 'automations'
+          | 'contract'
+          | 'ctx'
+          | 'description'
+          | 'detachable'
+          | 'doc'
+          | 'env'
+          | 'extensions'
+          | 'gates'
+          | 'global_app'
+          | 'grants'
+          | 'hidden'
+          | 'keybindings'
+          | 'kind'
+          | 'name'
+          | 'network_filters'
+          | 'op'
+          | 'op_hooks'
+          | 'params'
+          | 'prompt'
+          | 'prompt_audience'
+          | 'providers'
+          | 'session_app'
+          | 'settings'
+          | 'slash_commands'
+          | 'symbol'
+          | 'symbols'
+          | 'tag'
+          | 'varargs'
+          | 'version';
+        /** MCP sign-in step that failed. */
+        step?: 'discovery' | 'registration' | 'authorize';
+        /** HTTP status that the MCP authorization server answered at the failed step. */
+        upstream_status?: number;
+        /** Authorization server URL that the failed step called. */
+        upstream_url?: string;
+        /** Requested attachment upload IDs that are not available for this turn. */
+        upload_ids?: string[];
+      };
+    };
+
 export interface SettingsItems {
-  items: { [key: string]:
-    | {
-        setting: Setting;
-      }
-    | {
-        status: number;
-        error: {
-          type: string;
-          message: string;
-          /** The gateway sets this only when message contains no private inputs or diagnostics. */
-          is_public?: true;
-          /** A known client extension declaration field that failed validation. */
-          manifest_field?:
-            | 'activation'
-            | 'activity'
-            | 'alias'
-            | 'automations'
-            | 'contract'
-            | 'ctx'
-            | 'description'
-            | 'detachable'
-            | 'doc'
-            | 'env'
-            | 'extensions'
-            | 'gates'
-            | 'global_app'
-            | 'grants'
-            | 'hidden'
-            | 'keybindings'
-            | 'kind'
-            | 'name'
-            | 'network_filters'
-            | 'op'
-            | 'op_hooks'
-            | 'params'
-            | 'prompt'
-            | 'prompt_audience'
-            | 'providers'
-            | 'session_app'
-            | 'settings'
-            | 'slash_commands'
-            | 'symbol'
-            | 'symbols'
-            | 'tag'
-            | 'varargs'
-            | 'version';
-          /** MCP sign-in step that failed. */
-          step?: 'discovery' | 'registration' | 'authorize';
-          /** HTTP status that the MCP authorization server answered at the failed step. */
-          upstream_status?: number;
-          /** Authorization server URL that the failed step called. */
-          upstream_url?: string;
-          /** Requested attachment upload IDs that are not available for this turn. */
-          upload_ids?: string[];
-        };
-      } };
+  items: { [key: string]: SettingsItem };
 }
 
 /** The new session id and creation metadata, when no sections are requested. */
@@ -5608,13 +5574,13 @@ export interface ActivityRow {
   summary_format?: ActivityTextFormat;
   result_format?: ActivityTextFormat;
   is_truncated?: true;
-  children?: ActivityRow1[];
+  children?: ActivityChildRow[];
   fallback?: ActivityFallback;
   presentation?: ActivityPresentation;
   handle_id?: ActivityHandleId;
 }
 
-export interface ActivityRow1 {
+export interface ActivityChildRow {
   id: string;
   sequence: number;
   operation: string;
@@ -5633,13 +5599,13 @@ export interface ActivityRow1 {
   summary_format?: ActivityTextFormat;
   result_format?: ActivityTextFormat;
   is_truncated?: true;
-  children?: ActivityRow2[];
+  children?: ActivityLeafRow[];
   fallback?: ActivityFallback;
   presentation?: ActivityPresentation;
   handle_id?: ActivityHandleId;
 }
 
-export interface ActivityRow2 {
+export interface ActivityLeafRow {
   id: string;
   sequence: number;
   operation: string;
@@ -5676,7 +5642,8 @@ export interface ActivityProjection {
   rows: ActivityRow[];
 }
 
-export type ActivityContent = (
+/** One block of an Activity. */
+export type ActivityBlock =
   | {
       type: 'heading';
       text: string;
@@ -5760,8 +5727,9 @@ export type ActivityContent = (
       }[];
       omitted_lines?: number;
       exit?: number;
-    }
-)[];
+    };
+
+export type ActivityContent = ActivityBlock[];
 
 export interface ActivitySection {
   headline: string;
@@ -5831,14 +5799,7 @@ export interface AgentsCancel {
 /** The receipt from the sandbox tool council.cancel. */
 export interface AgentsCancelled {
   session_id: string;
-  status:
-    | 'waiting'
-    | 'queued'
-    | 'running'
-    | 'completed'
-    | 'failed'
-    | 'cancelled'
-    | 'blocked';
+  status: AgentsStatus;
   cancelled: string[];
 }
 
@@ -5865,6 +5826,16 @@ export interface AgentsResult {
 /** Choose the role by the result that you need: facts, changed files, or a pass or fail with findings. */
 export type AgentsRole = 'research' | 'implement' | 'verify';
 
+/** The state of an agent. */
+export type AgentsStatus =
+  | 'waiting'
+  | 'queued'
+  | 'running'
+  | 'completed'
+  | 'failed'
+  | 'cancelled'
+  | 'blocked';
+
 export interface AgentsAgent {
   /** The task id of the child under its parent: a1 for the first task, a2 for the next. */
   id?: string;
@@ -5875,14 +5846,7 @@ export interface AgentsAgent {
   task: string;
   title: string;
   role?: AgentsRole;
-  status:
-    | 'waiting'
-    | 'queued'
-    | 'running'
-    | 'completed'
-    | 'failed'
-    | 'cancelled'
-    | 'blocked';
+  status: AgentsStatus;
   /** The task ids that must complete before this task starts. */
   after?: string[];
   iterations_used: number;
@@ -5942,18 +5906,21 @@ export interface AgentsTeamClock {
   elapsed_ms?: number;
 }
 
+/** The state of an agent in its record. */
+export type AgentsRecordStatus =
+  | 'waiting'
+  | 'queued'
+  | 'running'
+  | 'asking'
+  | 'completed'
+  | 'failed'
+  | 'cancelled'
+  | 'blocked';
+
 export interface AgentsRecord {
   session_id: string;
   id?: string | null;
-  status:
-    | 'waiting'
-    | 'queued'
-    | 'running'
-    | 'asking'
-    | 'completed'
-    | 'failed'
-    | 'cancelled'
-    | 'blocked';
+  status: AgentsRecordStatus;
   after?: string[] | null;
   /** The one-line result of the task. */
   result?: string | null;
@@ -6004,14 +5971,7 @@ export interface AgentsTimeline {
     at: number;
     kind: 'started' | 'continued' | 'note' | 'message' | 'finished';
     text?: string;
-    status?:
-      | 'waiting'
-      | 'queued'
-      | 'running'
-      | 'completed'
-      | 'failed'
-      | 'cancelled'
-      | 'blocked';
+    status?: AgentsStatus;
     outcome?: 'passed' | 'failed';
   }[];
 }
@@ -7193,6 +7153,9 @@ export interface ProviderPricing {
   tiers?: ProviderPricingTier[];
 }
 
+/** How a person pays for a model: with an API key, with an account, or not at all. */
+export type ProviderBilling = 'local' | 'metered' | 'subscription';
+
 /** One model that the pickers show, with price, billing, capabilities and the limits report of its provider. */
 export interface ProviderModel {
   provider: CommonNonBlankString;
@@ -7201,7 +7164,7 @@ export interface ProviderModel {
   family?: CommonNonBlankString | null;
   pricing: ProviderPricing | null;
   pricing_source?: 'catalog' | 'provider' | null;
-  billing: 'local' | 'metered' | 'subscription';
+  billing: ProviderBilling;
   context?: number | null;
   input_limit?: number | null;
   output_limit?: number | null;
