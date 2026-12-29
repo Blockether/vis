@@ -3,8 +3,7 @@ use super::center;
 use super::*;
 pub use manifest::ProtocolRange;
 use session::grants::Grant;
-use vis_contract::package::Target;
-use vis_contract::worker::PROTOCOL_VERSION;
+use vis_contract::{env::Var, package::Target, worker::PROTOCOL_VERSION};
 use vis_gateway_core::ports::Random;
 
 pub(super) const KIND: &str = "native";
@@ -307,15 +306,12 @@ fn scope(globals: &Globals, project: bool) -> io::Result<(PathBuf, PathBuf)> {
         .user_home
         .as_ref()
         .map(PathBuf::from)
-        .or_else(|| env::var_os("HOME").map(PathBuf::from))
+        .or_else(vis_contract::env::home)
         .ok_or_else(|| bad("Set HOME or --user-home."))?
         .canonical()?;
-    let home = env::var_os("VIS_HOME")
-        .filter(|p| !p.is_empty())
-        .map_or_else(
-            || user.join(".vis"),
-            |p| resolved(&expand(p.as_ref(), &user)),
-        );
+    let home = Var::VisHome
+        .path()
+        .map_or_else(|| user.join(".vis"), |p| resolved(&expand(&p, &user)));
     let home = create_dir(&home)?;
     let root = env::current_dir()?.canonical()?;
     let scope = session::selected(project);

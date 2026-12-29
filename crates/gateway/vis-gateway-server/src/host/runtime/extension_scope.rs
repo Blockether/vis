@@ -11,6 +11,7 @@ use tokio::sync::Notify;
 use vis_codec::future::BoxFuture;
 use vis_contract::{
     context::Extensions,
+    env::Var,
     extensions::{ExtensionLayer, ReloadedScope},
     sessions::SlashCommand,
     view::SessionSurface,
@@ -334,18 +335,11 @@ fn approved_names(rows: &[(Declaration, bool)]) -> BTreeSet<String> {
 
 impl Installed {
     pub(super) fn schedule_scope_reaper(self: &Arc<Self>) {
-        let limit = |name, default| {
-            env::var(name)
-                .ok()
-                .and_then(|value| value.trim().parse::<i64>().ok())
-                .unwrap_or(default)
-                .try_into()
-                .unwrap_or(0_u64)
-        };
         // The session sandbox has its own `VIS_ENV_*` limits in `retained`.
-        let ttl = Duration::from_millis(limit("VIS_EXTENSION_IDLE_TTL_MS", 180_000));
-        let max = usize::try_from(limit("VIS_EXTENSION_CACHE_MAX", 8)).unwrap_or(usize::MAX);
-        let period = Duration::from_millis(limit("VIS_EXTENSION_REAPER_INTERVAL_MS", 15_000));
+        let ttl = crate::host::retention_duration(Var::ExtensionIdleTtlMs, 180_000);
+        let max = Var::ExtensionCacheMax.number::<i64>().unwrap_or(8);
+        let max = usize::try_from(max).unwrap_or_default();
+        let period = crate::host::retention_duration(Var::ExtensionReaperIntervalMs, 15_000);
         if period.is_zero() || (ttl.is_zero() && max == 0) {
             return;
         }

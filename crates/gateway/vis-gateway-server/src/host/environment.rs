@@ -24,6 +24,7 @@ use serde_json::Value;
 use vis_codec::lock::Lock;
 use vis_config::{Config, ConfigError, ConfigFiles, ConfigPaths, ConfigSources, Sandboxes, Tier};
 use vis_contract::{
+    env::Var,
     foreign,
     open::Object,
     services::shell::{EnvSource, EnvValue},
@@ -251,7 +252,9 @@ impl Variables {
         let is_open = self.jail.as_ref().is_none_or(|jail| jail.dotenv);
         let files = self.dotenv.iter().filter(|(name, _)| {
             // A `.env` for a container often has the paths of the container.
-            is_open && !blocked_env(name.as_bytes()) && !matches!(name.as_str(), "HOME" | "PATH")
+            is_open
+                && !blocked_env(name.as_bytes())
+                && !matches!(Var::of(name), Some(Var::Home | Var::Path))
         });
         for (name, value) in files {
             env.insert(key(name).into_owned(), value.clone());
@@ -569,16 +572,18 @@ pub(crate) fn of_user() -> BTreeMap<String, String> {
     let vars = env::vars();
     #[cfg(windows)]
     let vars = vars.map(|(key, value)| (key.to_ascii_uppercase(), value));
-    let mut values: BTreeMap<_, _> = vars.filter(|(key, _)| !key.starts_with("VIS_")).collect();
+    let mut values: BTreeMap<_, _> = vars
+        .filter(|(key, _)| !vis_contract::env::is_own(key))
+        .collect();
     if let Some(home) = crate::shell_profile::home() {
         crate::shell_profile::extend(&mut values, &home);
-        values.insert("HOME".into(), home.to_string_lossy().into_owned());
+        values.insert(Var::Home.into(), home.to_string_lossy().into_owned());
     }
     let dirs = crate::shell_profile::paths();
     if !dirs.is_empty()
         && let Ok(path) = env::join_paths(dirs)
     {
-        values.insert("PATH".into(), path.to_string_lossy().into_owned());
+        values.insert(Var::Path.into(), path.to_string_lossy().into_owned());
     }
     values
 }

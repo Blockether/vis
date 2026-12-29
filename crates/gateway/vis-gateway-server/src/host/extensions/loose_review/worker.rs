@@ -17,6 +17,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+use vis_contract::env::Var;
 use vis_policy::Policy;
 use vis_tools::worker::HostResult;
 use vis_tools::worker::HostValue;
@@ -247,19 +248,16 @@ impl Launch {
         proxy: Option<&Proxy>,
     ) {
         if let Some(path) = path {
-            command.env(vis_contract::env::Var::Path, path);
+            command.env(Var::Path, path);
         }
         // An extension worker reads the host build.
-        command.env(vis_contract::env::Var::HostBuild, crate::host_build());
+        command.env(Var::HostBuild, crate::host_build());
         let programs = access.map_or(programs, |access| &access.programs);
         if let Some(access) = access {
             command.envs(&access.environment);
         }
         if access.is_some() || !programs.is_empty() {
-            command.env(
-                vis_contract::env::Var::Executables,
-                crate::json_text(programs),
-            );
+            command.env(Var::Executables, crate::json_text(programs));
         }
         if let Some(proxy) = proxy {
             command.envs(proxy.environment());
@@ -288,13 +286,13 @@ impl vis_tools::worker::host::Launcher for Launch {
             self.proxy.as_deref(),
         );
         if let Some(home) = &self.homes.user {
-            command.env(vis_contract::env::Var::Home, home);
+            command.env(Var::Home, home);
         }
         if let Some(state) = &self.homes.state {
-            command.env(vis_contract::env::Var::VisHome, state);
+            command.env(Var::VisHome, state);
         }
         if let Some(real) = &self.homes.real {
-            command.env(vis_contract::env::Var::UserHome, real);
+            command.env(Var::UserHome, real);
         }
         self.jail.spawn(command, purpose, stdio)
     }

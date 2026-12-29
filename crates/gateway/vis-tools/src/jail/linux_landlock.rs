@@ -12,6 +12,7 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
 };
+use vis_contract::env::Var;
 use vis_policy::{Egress, Profile, Rule};
 
 const WRITE: u8 = 1;
@@ -44,8 +45,12 @@ pub(in crate::jail) fn compile(
     if let Some(rule) = profile.deny_exec.first() {
         return Err(refuse_rule("deny_exec", rule));
     }
-    if !profile.explicit_env && command.get_envs().all(|(name, _)| name != "TMPDIR") {
-        command.env("TMPDIR", temp);
+    if !profile.explicit_env
+        && command
+            .get_envs()
+            .all(|(name, _)| name != Var::TmpDir.name())
+    {
+        command.env(Var::TmpDir, temp);
     }
     Ok(LaunchPolicy {
         confined: true,

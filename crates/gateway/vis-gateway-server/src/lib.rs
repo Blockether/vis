@@ -83,6 +83,7 @@ mod view_store;
 
 use std::{env, io, path::PathBuf};
 use vis_cli::{LocalCommand, Name, completion::HostValues};
+use vis_contract::env::Var;
 use vis_gateway_core::{DEFAULT_HOST, DEFAULT_PORT};
 
 #[derive(Debug)]
@@ -111,10 +112,6 @@ struct Options {
 
 fn argument(msg: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, msg)
-}
-
-fn nonblank(name: &str) -> Option<String> {
-    env::var(name).ok().filter(|s| !s.trim().is_empty())
 }
 
 impl Options {
@@ -154,7 +151,7 @@ impl Options {
         };
         // A linked home, such as one under /tmp on macOS, must resolve here:
         // the extension stores refuse a path that is not canonical.
-        let home = host::extensions::package::resolved(&match nonblank("VIS_HOME") {
+        let home = host::extensions::package::resolved(&match Var::VisHome.text() {
             Some(path) => expand(path.into())?,
             None => user_home
                 .as_ref()
@@ -164,7 +161,7 @@ impl Options {
         let given = args
             .value(Name::Db)
             .map(str::to_owned)
-            .or_else(|| nonblank("VIS_DB_PATH"));
+            .or_else(|| Var::DbPath.text());
         let db_default = given.is_none();
         let db = expand(given.map_or_else(|| home.join("vis.mdb"), PathBuf::from))?
             .to_string_lossy()
@@ -183,7 +180,8 @@ impl Options {
             .transpose()
             .map_err(|_| argument("Invalid port"))?
             .unwrap_or(DEFAULT_PORT);
-        let owner = nonblank("VIS_GATEWAY_OWNER_PID")
+        let owner = Var::GatewayOwnerPid
+            .text()
             .map(|value| {
                 value
                     .parse::<i64>()
@@ -194,13 +192,13 @@ impl Options {
             })
             .transpose()?;
         // A task can launch an isolated gateway without keeping a client lease.
-        let mode = nonblank("VIS_GATEWAY_MANAGED");
+        let mode = Var::GatewayManaged.text();
         let detached = mode.as_deref() == Some("1");
         let managed = mode.map_or_else(
             || {
                 owner.is_none()
                     && !pair
-                    && nonblank("VIS_SESSION_TMPDIR").is_some_and(|path| {
+                    && Var::SessionTmpDir.text().is_some_and(|path| {
                         let scratch = host::extensions::package::resolved(&PathBuf::from(path));
                         scratch.parent().is_some() && home.starts_with(scratch)
                     })

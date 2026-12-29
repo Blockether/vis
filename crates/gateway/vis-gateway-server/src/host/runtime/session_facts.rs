@@ -4,7 +4,10 @@ use std::{
     env, fs,
     path::{Path, PathBuf},
 };
-use vis_contract::context::{Environment, Host, Project, ProjectKind};
+use vis_contract::{
+    context::{Environment, Host, Project, ProjectKind},
+    env::Var,
+};
 use vis_gateway_core::snapshot::trajectory::iso_timestamp;
 
 /// The time of the computer for code in a block. The prompt never has it.
@@ -13,7 +16,7 @@ pub(super) fn clock(now: u64) -> String {
 }
 
 pub(super) async fn environment(root: Option<PathBuf>) -> Environment {
-    let shell = env::var_os("SHELL");
+    let shell = env::var_os(Var::Shell);
     let shell = shell.as_deref().and_then(|shell| {
         let name = Path::new(shell).file_name()?.to_str()?;
         Some(name.to_lowercase()).filter(|name| !name.is_empty())

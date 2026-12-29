@@ -7,10 +7,10 @@ use std::{
     sync::{LazyLock, Mutex, PoisonError},
     time::{Duration, Instant},
 };
+use vis_contract::env::Var;
 
 const EVERY: Duration = Duration::from_millis(250);
-static ON: LazyLock<bool> =
-    LazyLock::new(|| std::env::var("VIS_STORE_METRICS").is_ok_and(|value| value == "1"));
+static ON: LazyLock<bool> = LazyLock::new(|| Var::StoreMetrics.is_on());
 static METER: Mutex<Option<Meter>> = Mutex::new(None);
 
 /// The jobs since the last line: those of the store thread, then the reads beside it.

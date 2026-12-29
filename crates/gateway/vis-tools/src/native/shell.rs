@@ -2,6 +2,7 @@ use crate::{Caller, Error};
 use serde_json::Value;
 use std::{collections::BTreeMap, path::Path};
 use vis_contract::{
+    env::Var,
     runtime::FileErrorKind,
     services::shell::{EnvSource, EnvValue},
 };
@@ -44,7 +45,7 @@ fn program(
         // A single empty PATH component resolves relative to the child directory.
         ""
     } else {
-        env.get(vis_contract::env::Var::Path.name())
+        env.get(Var::Path.name())
             .map_or("/bin:/usr/bin", String::as_str)
     };
     let mut denied = false;
@@ -174,17 +175,17 @@ pub(crate) fn resolve(
         return Ok(env);
     }
     for (key, value) in [
-        ("TERM", "xterm-256color"),
-        ("PAGER", "cat"),
-        ("GIT_PAGER", "cat"),
+        (Var::Term, "xterm-256color"),
+        (Var::Pager, "cat"),
+        (Var::GitPager, "cat"),
     ] {
         env.insert(key.into(), value.into());
     }
     if let Some(scratch) = scratch.and_then(Path::to_str) {
-        let keys: &[&str] = if cfg!(windows) {
-            &["TMPDIR", "VIS_SESSION_TMPDIR", "TEMP", "TMP"]
+        let keys: &[Var] = if cfg!(windows) {
+            &[Var::TmpDir, Var::SessionTmpDir, Var::Temp, Var::Tmp]
         } else {
-            &["TMPDIR", "VIS_SESSION_TMPDIR"]
+            &[Var::TmpDir, Var::SessionTmpDir]
         };
         for &key in keys {
             env.insert(key.into(), scratch.into());

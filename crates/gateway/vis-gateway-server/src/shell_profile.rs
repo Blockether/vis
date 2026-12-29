@@ -1,19 +1,18 @@
 //! Read shell exports once, outside the session. Commands still start without profiles.
 use std::{collections::BTreeMap, env, path::PathBuf, sync::OnceLock};
+use vis_contract::env::Var;
 
 type Values = BTreeMap<String, String>;
 static PROFILE: OnceLock<Values> = OnceLock::new();
 
 pub(crate) fn home() -> Option<PathBuf> {
-    env::var_os("HOME")
-        .filter(|p| !p.is_empty())
-        .map(PathBuf::from)
+    vis_contract::env::home()
         .or_else(env::home_dir)
         .filter(|p| p.is_absolute())
 }
 
 pub(crate) fn init(#[cfg(windows)] rt: &tokio::runtime::Runtime) {
-    if env::var_os("VIS_LOGIN_ENV").is_some_and(|v| v == "0") {
+    if Var::LoginEnv.os().is_some_and(|v| v == "0") {
         return;
     }
     let Some(home) = home() else { return };
@@ -28,48 +27,55 @@ pub(crate) fn init(#[cfg(windows)] rt: &tokio::runtime::Runtime) {
 
 // A profile can export credentials. Import only tool locations and locale settings.
 fn tool_key(key: &str) -> bool {
-    key == "PATH"
+    let var = Var::of(key);
+    var == Some(Var::Path)
         || (vis_tools::worker::host::requestable_worker_env(key)
             && (key.ends_with("_HOME")
                 || key.starts_with("LC_")
                 || matches!(
-                    key,
-                    "LANG"
-                        | "XDG_CONFIG_DIRS"
-                        | "XDG_DATA_DIRS"
-                        | "XDG_RUNTIME_DIR"
-                        | "GOPATH"
-                        | "GOROOT"
-                        | "GOBIN"
-                        | "VIRTUAL_ENV"
-                        | "NVM_DIR"
-                        | "SDKMAN_DIR"
-                        | "PSMODULEPATH"
-                        | "APPDATA"
-                        | "LOCALAPPDATA"
-                        | "USERNAME"
-                        | "USERDOMAIN"
+                    var,
+                    Some(
+                        Var::Lang
+                            | Var::XdgConfigDirs
+                            | Var::XdgDataDirs
+                            | Var::XdgRuntimeDir
+                            | Var::GoPath
+                            | Var::GoRoot
+                            | Var::GoBin
+                            | Var::VirtualEnv
+                            | Var::NvmDir
+                            | Var::SdkmanDir
+                            | Var::PsModulePath
+                            | Var::AppData
+                            | Var::LocalAppData
+                            | Var::UserName
+                            | Var::UserDomain
+                    )
                 )))
 }
 
 /// A variable of the host that tells a member nothing about the host.
 #[cfg(not(windows))]
 pub(crate) fn is_harmless(key: &str) -> bool {
-    key.starts_with("LC_") || matches!(key, "LANG" | "LANGUAGE" | "TZ" | "TERM" | "COLORTERM")
+    key.starts_with("LC_")
+        || matches!(
+            Var::of(key),
+            Some(Var::Lang | Var::Language | Var::Tz | Var::Term | Var::ColorTerm)
+        )
 }
 
 /// Both the SDK shell and reviewed extension commands use the same layout.
 /// A private home must not inherit the user's configuration paths.
-pub(crate) fn config_dirs(home: &std::path::Path) -> impl Iterator<Item = (&'static str, PathBuf)> {
+pub(crate) fn config_dirs(home: &std::path::Path) -> impl Iterator<Item = (Var, PathBuf)> {
     [
-        ("XDG_CONFIG_HOME", ".config"),
-        ("XDG_CACHE_HOME", ".cache"),
-        ("XDG_DATA_HOME", ".local/share"),
-        ("XDG_STATE_HOME", ".local/state"),
+        (Var::XdgConfigHome, ".config"),
+        (Var::XdgCacheHome, ".cache"),
+        (Var::XdgDataHome, ".local/share"),
+        (Var::XdgStateHome, ".local/state"),
         #[cfg(windows)]
-        ("APPDATA", "AppData/Roaming"),
+        (Var::AppData, "AppData/Roaming"),
         #[cfg(windows)]
-        ("LOCALAPPDATA", "AppData/Local"),
+        (Var::LocalAppData, "AppData/Local"),
     ]
     .into_iter()
     .map(move |(key, subdir)| (key, home.join(subdir)))
@@ -78,7 +84,7 @@ pub(crate) fn config_dirs(home: &std::path::Path) -> impl Iterator<Item = (&'sta
 pub(crate) fn config_defaults(values: &mut Values, home: &std::path::Path) {
     for (key, path) in config_dirs(home) {
         if !values
-            .get(key)
+            .get(key.name())
             .is_some_and(|s| std::path::Path::new(s).is_absolute())
         {
             values.insert(key.into(), path.to_string_lossy().into_owned());
@@ -86,11 +92,11 @@ pub(crate) fn config_defaults(values: &mut Values, home: &std::path::Path) {
     }
     #[cfg(unix)]
     for (key, default) in [
-        ("XDG_CONFIG_DIRS", "/etc/xdg"),
-        ("XDG_DATA_DIRS", "/usr/local/share:/usr/share"),
+        (Var::XdgConfigDirs, "/etc/xdg"),
+        (Var::XdgDataDirs, "/usr/local/share:/usr/share"),
     ] {
         let dirs: Vec<_> = values
-            .get(key)
+            .get(key.name())
             .into_iter()
             .flat_map(env::split_paths)
             .filter(|p| p.is_absolute())
@@ -104,17 +110,17 @@ pub(crate) fn config_defaults(values: &mut Values, home: &std::path::Path) {
         values.insert(key.into(), value);
     }
     if values
-        .get("XDG_RUNTIME_DIR")
+        .get(Var::XdgRuntimeDir.name())
         .is_some_and(|s| !std::path::Path::new(s).is_absolute())
     {
-        values.remove("XDG_RUNTIME_DIR");
+        values.remove(Var::XdgRuntimeDir.name());
     }
 }
 
 pub(crate) fn extend(values: &mut Values, home: &std::path::Path) {
     if let Some(profile) = PROFILE.get() {
         for (key, value) in profile {
-            if key != "PATH" {
+            if key != Var::Path.name() {
                 values.insert(key.clone(), value.clone());
             }
         }
@@ -128,10 +134,10 @@ pub(crate) fn paths() -> Vec<PathBuf> {
 
 pub(crate) fn paths_for(home: Option<&std::path::Path>) -> Vec<PathBuf> {
     let mut dirs = Vec::new();
-    if let Some(path) = PROFILE.get().and_then(|v| v.get("PATH")) {
+    if let Some(path) = PROFILE.get().and_then(|v| v.get(Var::Path.name())) {
         dirs.extend(env::split_paths(path));
     }
-    if let Some(path) = env::var_os("PATH") {
+    if let Some(path) = env::var_os(Var::Path) {
         dirs.extend(env::split_paths(&path));
     }
     if let Some(home) = home {
@@ -160,7 +166,7 @@ pub(crate) fn paths_for(home: Option<&std::path::Path>) -> Vec<PathBuf> {
 #[cfg(windows)]
 async fn read(home: &std::path::Path) -> Option<Values> {
     use std::{process::Stdio, time::Duration};
-    let exe = vis_tools::powershell::executable(env::var("ProgramFiles").ok().as_deref());
+    let exe = vis_tools::powershell::executable();
     let script = r#"[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 [Console]::Write('__VIS_ENV__')
 foreach ($pair in [Environment]::GetEnvironmentVariables().GetEnumerator()) {
@@ -170,8 +176,8 @@ foreach ($pair in [Environment]::GetEnvironmentVariables().GetEnumerator()) {
     let mut cmd = tokio::process::Command::new(exe);
     cmd.args(["-NoLogo", "-NonInteractive", "-Command", script])
         .current_dir(home)
-        .env("HOME", home)
-        .env("VIS_LOGIN_ENV", "1")
+        .env(Var::Home, home)
+        .env(Var::LoginEnv, "1")
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .kill_on_drop(true);
@@ -199,7 +205,7 @@ fn parse_windows(out: &[u8]) -> Option<Values> {
 pub(crate) fn windows_values(home: &std::path::Path) -> Values {
     let mut values: Values = env::vars()
         .map(|(k, v)| (k.to_ascii_uppercase(), v))
-        .filter(|(k, _)| k != "PATH" && tool_key(k))
+        .filter(|(k, _)| k != Var::Path.name() && tool_key(k))
         .collect();
     extend(&mut values, home);
     values

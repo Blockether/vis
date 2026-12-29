@@ -9,6 +9,7 @@ use std::{
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
+use vis_contract::env::Var;
 
 const DAY_MS: u64 = 86_400_000;
 const MB: u64 = 1024 * 1024;
@@ -21,7 +22,7 @@ pub(crate) const OUTPUT_DIR: &str = "tool-output";
 
 fn output_policy() -> Policy {
     Policy {
-        days: number(std::env::var("VIS_OUTPUT_RETENTION_DAYS").ok(), OUTPUT_DAYS),
+        days: Var::OutputRetentionDays.number().unwrap_or(OUTPUT_DAYS),
         max_bytes: 0,
     }
 }
@@ -56,22 +57,18 @@ impl Default for Policy {
     }
 }
 
-fn number(value: Option<String>, default: u64) -> u64 {
-    value
-        .and_then(|text| text.trim().parse::<u64>().ok())
-        .unwrap_or(default)
-}
-
 impl Policy {
     /// `VIS_LOG_RETENTION_DAYS` and `VIS_LOG_MAX_MB`, or the defaults.
     pub(crate) fn from_env() -> Self {
-        Self::read(|name| std::env::var(name).ok())
+        Self::read(Var::number)
     }
 
-    fn read(var: impl Fn(&str) -> Option<String>) -> Self {
+    fn read(number: impl Fn(Var) -> Option<u64>) -> Self {
         Self {
-            days: number(var("VIS_LOG_RETENTION_DAYS"), DEFAULT_DAYS),
-            max_bytes: number(var("VIS_LOG_MAX_MB"), DEFAULT_MAX_MB).saturating_mul(MB),
+            days: number(Var::LogRetentionDays).unwrap_or(DEFAULT_DAYS),
+            max_bytes: number(Var::LogMaxMb)
+                .unwrap_or(DEFAULT_MAX_MB)
+                .saturating_mul(MB),
         }
     }
 }
@@ -240,9 +237,9 @@ mod tests {
     fn policy_reads_the_variables_and_zero_turns_a_rule_off() {
         assert_eq!(Policy::read(|_| None), Policy::default());
         assert_eq!(Policy::default().max_bytes, 1024 * MB);
-        let policy = Policy::read(|name| match name {
-            "VIS_LOG_RETENTION_DAYS" => Some("0".into()),
-            "VIS_LOG_MAX_MB" => Some(" 5 ".into()),
+        let policy = Policy::read(|var| match var {
+            Var::LogRetentionDays => Some(0),
+            Var::LogMaxMb => Some(5),
             _ => None,
         });
         assert_eq!(
@@ -252,7 +249,6 @@ mod tests {
                 max_bytes: 5 * MB
             }
         );
-        assert_eq!(Policy::read(|_| Some("many".into())), Policy::default());
     }
 
     #[test]

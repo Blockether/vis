@@ -9,6 +9,7 @@ use vis_config::{
 };
 use vis_contract::{
     config::DefaultModels,
+    env::Var,
     foreign::{self, trimmed, word},
     open::fields_of,
     sessions::ModelPref,
@@ -83,10 +84,10 @@ pub(super) async fn start(
 
 fn native_options(home: PathBuf, config: &Config) -> NativeOptions {
     let mut options = NativeOptions::new(home);
-    options.copilot_enterprise_domain = nonblank_env("VIS_COPILOT_ENTERPRISE_DOMAIN");
+    options.copilot_enterprise_domain = Var::CopilotEnterpriseDomain.text();
     #[cfg(target_os = "macos")]
-    if let Some(path) = std::env::var_os("VIS_COPILOT_KEYCHAIN") {
-        options.copilot_keychain = vis_llm::native::macos_copilot_keychain(PathBuf::from(path));
+    if let Some(path) = Var::CopilotKeychain.path() {
+        options.copilot_keychain = vis_llm::native::macos_copilot_keychain(path);
     }
     // Public desktop client IDs from the pinned provider registrations.
     options.oauth_clients = [
@@ -100,7 +101,7 @@ fn native_options(home: PathBuf, config: &Config) -> NativeOptions {
         (
             "antigravity",
             "1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com",
-            std::env::var("VIS_ANTIGRAVITY_CLIENT_SECRET").ok(),
+            Var::AntigravityClientSecret.text(),
         ),
     ]
     .into_iter()
@@ -117,8 +118,8 @@ fn native_options(home: PathBuf, config: &Config) -> NativeOptions {
     // The operator must supply a client registered for the Vis app URI. Do not
     // send that URI to the stock loopback clients, or change device flows.
     for (provider, id_var, secret_var) in APP_CLIENT_ENV {
-        let id = nonblank_env(id_var);
-        let secret = nonblank_env(secret_var);
+        let id = id_var.text();
+        let secret = secret_var.text();
         set_app_client(&mut options, provider, id, secret);
     }
     {
@@ -185,23 +186,18 @@ fn owned_overlay_admits_only_anonymous_custom_loopback_providers() {
     assert_eq!(file.providers[0].models[0].name, "test-model");
 }
 
-const APP_CLIENT_ENV: [(&str, &str, &str); 2] = [
+const APP_CLIENT_ENV: [(&str, Var, Var); 2] = [
     (
         "anthropic-coding-plan",
-        "VIS_ANTHROPIC_APP_CLIENT_ID",
-        "VIS_ANTHROPIC_APP_CLIENT_SECRET",
+        Var::AnthropicAppClientId,
+        Var::AnthropicAppClientSecret,
     ),
     (
         "antigravity",
-        "VIS_ANTIGRAVITY_APP_CLIENT_ID",
-        "VIS_ANTIGRAVITY_APP_CLIENT_SECRET",
+        Var::AntigravityAppClientId,
+        Var::AntigravityAppClientSecret,
     ),
 ];
-
-fn nonblank_env(key: &str) -> Option<String> {
-    let value = std::env::var(key).ok()?;
-    (!value.trim().is_empty()).then_some(value)
-}
 
 fn set_app_client(
     options: &mut NativeOptions,
@@ -606,9 +602,9 @@ struct Traffic<'a> {
 struct Journal;
 impl Observer for Journal {
     fn traffic_detail(&self) -> Option<bool> {
-        match std::env::var("VIS_LLM_METRICS").as_deref() {
-            Ok("1") => Some(false),
-            Ok("detail") => Some(true),
+        match Var::LlmMetrics.text().as_deref() {
+            Some("1") => Some(false),
+            Some("detail") => Some(true),
             _ => None,
         }
     }

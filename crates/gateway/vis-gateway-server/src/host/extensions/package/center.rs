@@ -4,6 +4,7 @@ use super::*;
 use crate::server::Canonical;
 use serde::Deserialize;
 use std::process::{Command, Stdio};
+use vis_contract::env::Var;
 use vis_llm_providers::ports::HttpPort;
 use vis_tools::worker::host::exit;
 
@@ -332,28 +333,28 @@ fn git(root: &Path, args: &[&str], capture: bool, protocol: &str) -> io::Result<
         bad("Could not fetch the GitHub commit. Check Git, the repository URL, and the connection.")
     };
     let mut command = Command::new("git");
-    command.env_clear().env("HOME", root).env(
-        "PATH",
-        env::var_os("PATH").unwrap_or_else(|| "/usr/bin:/bin".into()),
+    command.env_clear().env(Var::Home, root).env(
+        Var::Path,
+        env::var_os(Var::Path).unwrap_or_else(|| "/usr/bin:/bin".into()),
     );
     for key in [
-        "HTTPS_PROXY",
-        "https_proxy",
-        "NO_PROXY",
-        "no_proxy",
-        "SSL_CERT_FILE",
-        "SSL_CERT_DIR",
+        Var::HttpsProxy,
+        Var::LowerHttpsProxy,
+        Var::NoProxy,
+        Var::LowerNoProxy,
+        Var::SslCertFile,
+        Var::SslCertDir,
     ] {
         if let Some(value) = env::var_os(key) {
             command.env(key, value);
         }
     }
     let mut child = command
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_ALLOW_PROTOCOL", protocol)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_LFS_SKIP_SMUDGE", "1")
+        .env(Var::GitConfigNoSystem, "1")
+        .env(Var::GitConfigGlobal, "/dev/null")
+        .env(Var::GitAllowProtocol, protocol)
+        .env(Var::GitTerminalPrompt, "0")
+        .env(Var::GitLfsSkipSmudge, "1")
         .args([
             "-c",
             "core.hooksPath=/dev/null",

@@ -192,11 +192,12 @@ mod platform {
         io::AsyncReadExt,
         process::{Child, Command},
     };
+    use vis_contract::env::Var;
     pub(super) struct Hold(Child);
     impl Hold {
         pub(super) async fn acquire() -> Option<Self> {
-            if std::env::var_os("WSL_INTEROP").is_some()
-                || std::env::var_os("WSL_DISTRO_NAME").is_some()
+            if Var::WslInterop.is_set()
+                || Var::WslDistroName.is_set()
                 // A service started by systemd may inherit neither variable.
                 || std::fs::read_to_string("/proc/sys/kernel/osrelease")
                     .is_ok_and(|release| super::wsl_kernel(&release))

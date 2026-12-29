@@ -20,18 +20,19 @@ use std::{
 };
 use tokio::time::Instant;
 use vis_codec::lock::Lock;
+use vis_contract::env::Var;
 
 const DEFAULT_TTL_MS: i64 = 60_000;
-const DEFAULT_REAPER_MS: u64 = 1_000;
+const DEFAULT_REAPER_MS: i64 = 1_000;
 
 fn idle_ttl() -> Option<Duration> {
     static TTL: OnceLock<Option<Duration>> = OnceLock::new();
     *TTL.get_or_init(|| {
-        let ms = std::env::var("VIS_ENV_IDLE_TTL_MS")
-            .ok()
-            .and_then(|ms| ms.trim().parse::<i64>().ok())
-            .unwrap_or(DEFAULT_TTL_MS);
-        (ms > 0).then(|| Duration::from_millis(ms as u64))
+        Some(crate::host::retention_duration(
+            Var::WorkerIdleTtlMs,
+            DEFAULT_TTL_MS,
+        ))
+        .filter(|ttl| !ttl.is_zero())
     })
 }
 
@@ -198,11 +199,8 @@ impl Lease {
 }
 
 async fn reap(state: Weak<Lock<State>>) {
-    let ms = std::env::var("VIS_ENV_REAPER_INTERVAL_MS")
-        .ok()
-        .and_then(|ms| ms.trim().parse::<u64>().ok())
-        .filter(|ms| *ms != 0)
-        .unwrap_or(DEFAULT_REAPER_MS);
+    let given = Var::WorkerReaperIntervalMs.number().filter(|ms| *ms > 0);
+    let ms = given.unwrap_or(DEFAULT_REAPER_MS).unsigned_abs();
     loop {
         tokio::time::sleep(Duration::from_millis(ms)).await;
         let Some(state) = state.upgrade() else { break };

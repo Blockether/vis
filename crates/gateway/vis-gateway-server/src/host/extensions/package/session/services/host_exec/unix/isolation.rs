@@ -6,8 +6,16 @@ use std::{
     os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt},
 };
 use vis_codec::etag::Sha256Hex;
+use vis_contract::env::Var;
 
-const BASE: [&str; 6] = ["LANG", "LC_ALL", "LC_CTYPE", "TZ", "USER", "LOGNAME"];
+const BASE: [Var; 6] = [
+    Var::Lang,
+    Var::LcAll,
+    Var::LcCtype,
+    Var::Tz,
+    Var::User,
+    Var::LogName,
+];
 const SYSTEM_PATH: [&str; 4] = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"];
 fn private_dir(parent: &Path, name: &str) -> io::Result<PathBuf> {
     let path = parent.join(name);
@@ -119,6 +127,7 @@ pub(super) fn command(
         env::join_paths(std::iter::once(parent).chain(SYSTEM_PATH.into_iter().map(Path::new)))
             .map_err(io::Error::other)?;
     let inherited = BASE
+        .map(Var::name)
         .into_iter()
         .chain(pin.env.iter().map(String::as_str))
         .filter_map(|key| env::var_os(key).map(|value| (key, value)));
@@ -127,13 +136,13 @@ pub(super) fn command(
         .args(&input.args)
         .current_dir(cwd(approved, pin, dirs, input.cwd.as_deref())?)
         .env_clear()
-        .env(vis_contract::env::Var::Home, &dirs.home)
-        .env(vis_contract::env::Var::Path, path)
-        .env(vis_contract::env::Var::TmpDir, &dirs.tmp);
+        .env(Var::Home, &dirs.home)
+        .env(Var::Path, path)
+        .env(Var::TmpDir, &dirs.tmp);
     // Chromium on macOS ignores TMPDIR and puts its singleton socket in the
     // per-user temp folder, which the jail does not grant.
     #[cfg(target_os = "macos")]
-    command.env("MAC_CHROMIUM_TMPDIR", &dirs.tmp);
+    command.env(Var::ChromiumTmpDir, &dirs.tmp);
     command
         .envs(crate::shell_profile::config_dirs(&dirs.home))
         .envs(inherited)

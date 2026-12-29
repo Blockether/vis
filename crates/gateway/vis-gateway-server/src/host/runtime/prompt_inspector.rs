@@ -13,6 +13,7 @@ use std::{
 use vis_config::{Config, ConfigSources, SESSION_SOURCES};
 use vis_contract::{
     context::SessionContext,
+    env::Var,
     foreign,
     prompt::SessionPrompt,
     sessions::SessionRole,
@@ -429,9 +430,8 @@ fn prompt_input(home: &Path, root: Option<&Path>, config: Option<&Value>) -> pro
     let config: PromptConfig = config.map(foreign::view).unwrap_or_default();
     let system = config.system_prompt.map(SystemPrompt::read);
     let system = system.unwrap_or_default();
-    let agent_name = std::env::var("VIS_AGENT_NAME")
-        .ok()
-        .filter(|s| !s.trim().is_empty())
+    let agent_name = Var::AgentName
+        .text()
         .or(config.agent_name)
         .unwrap_or_else(|| "Vis".into());
     let project = root.map(|root| root.join(".vis"));
@@ -560,7 +560,7 @@ pub(super) fn guidance(home: Option<&Path>, root: Option<&Path>) -> Vec<prompt::
             };
             (path, scope)
         }));
-    let user_home = std::env::var_os("HOME").map(PathBuf::from);
+    let user_home = vis_contract::env::home();
     let mut rows = Vec::new();
     let mut seen = BTreeSet::new();
     for (dir, scope) in dirs {

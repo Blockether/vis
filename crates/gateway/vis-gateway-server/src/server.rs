@@ -519,12 +519,12 @@ impl Canonical for std::path::Path {
 
 fn root_path(root: &str) -> std::path::PathBuf {
     let root = root.trim();
-    if let Some(home) = std::env::var_os("HOME") {
+    if let Some(home) = vis_contract::env::home() {
         if root == "~" {
-            return home.into();
+            return home;
         }
         if let Some(rest) = root.strip_prefix("~/").or_else(|| root.strip_prefix("~\\")) {
-            return std::path::PathBuf::from(home).join(rest.trim_start_matches('/'));
+            return home.join(rest.trim_start_matches('/'));
         }
     }
     root.into()

@@ -10,7 +10,10 @@ use tokio::{
     net::unix::pipe::{Receiver, Sender},
 };
 use vis_config::Sandboxes;
-use vis_contract::config::McpStdio;
+use vis_contract::{
+    config::McpStdio,
+    env::{Var, home},
+};
 use vis_gateway_core::{mcp::Definition, services::ApiFuture};
 use vis_mcp::stdio::{self, ChildPipe};
 use vis_policy::Egress;
@@ -100,16 +103,14 @@ fn spawn(
     };
     let Some(sandboxes) = policy else {
         let temp = env::temp_dir().canonicalize()?;
-        let home = env::var_os("HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| state.to_owned());
+        let home = home().unwrap_or_else(|| state.to_owned());
         let cwd = spec
             .cwd
             .as_ref()
             .and_then(|cwd| Path::new(cwd).canonicalize().ok())
             .filter(|cwd| cwd.is_dir())
             .map_or_else(env::current_dir, Ok)?;
-        let path = env::var_os("PATH");
+        let path = env::var_os(Var::Path);
         let command = command(executable, cwd, &home, &temp, path.as_deref(), spec);
         let jail = vis_tools::jail::Jail::load(&resources, &temp)?;
         return Ok((None, jail.spawn_owned_pipe(&command)?));
@@ -141,8 +142,8 @@ fn spawn(
     let mut command = command(executable, cwd, &scratch.0, &scratch.0, None, spec);
     if authority.policy().enabled {
         // Some programs read these names and fall back to the closed /tmp.
-        for name in ["TMP", "TEMP"] {
-            if !spec.env.iter().flatten().any(|(key, _)| key == name) {
+        for name in [Var::Tmp, Var::Temp] {
+            if !spec.env.iter().flatten().any(|(key, _)| key == name.name()) {
                 command.env(name, &scratch.0);
             }
         }
@@ -171,15 +172,17 @@ fn command(
     command
         .env_clear()
         .current_dir(cwd)
-        .env(vis_contract::env::Var::Home, home)
-        .env(vis_contract::env::Var::TmpDir, temp)
+        .env(Var::Home, home)
+        .env(Var::TmpDir, temp)
         .env(
-            vis_contract::env::Var::Path,
+            Var::Path,
             path.unwrap_or_else(|| std::ffi::OsStr::new("/usr/bin:/bin")),
         )
         .args(spec.args.iter().flatten());
     for (name, value) in spec.env.iter().flatten() {
-        if !blocked_env(name.as_bytes()) && !matches!(name.as_str(), "HOME" | "TMPDIR" | "PATH") {
+        if !blocked_env(name.as_bytes())
+            && !matches!(Var::of(name), Some(Var::Home | Var::TmpDir | Var::Path))
+        {
             command.env(name, value);
         }
     }

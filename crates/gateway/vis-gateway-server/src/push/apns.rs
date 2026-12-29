@@ -8,6 +8,7 @@ use std::{
     path::{Path, PathBuf},
 };
 use vis_contract::{
+    env::Var,
     foreign,
     push::{ApnsEnvironment, ApnsStatus},
 };
@@ -96,21 +97,21 @@ impl Config {
         let side = fs::read(dir.join("apns.json")).unwrap_or_default();
         let side: Settings = mobile::known(&side);
         let discovered = mobile::discover(&dir, "p8");
-        let setting = |env, side| crate::nonblank(env).or(side);
-        let kid = setting("VIS_APNS_KEY_ID", side.key_id).or_else(|| {
+        let setting = |var: Var, side| var.text().or(side);
+        let kid = setting(Var::VisApnsKeyId, side.key_id).or_else(|| {
             let stem = discovered.as_ref()?.file_stem()?.to_str()?;
             let (prefix, id) = stem.split_once('_')?;
             (prefix.eq_ignore_ascii_case("AuthKey") && !id.is_empty()).then(|| id.to_owned())
         });
         Self {
-            path: setting("VIS_APNS_KEY_PATH", side.key_path)
+            path: setting(Var::VisApnsKeyPath, side.key_path)
                 .map(PathBuf::from)
                 .or(discovered),
             kid,
-            team: setting("VIS_APNS_TEAM_ID", side.team_id),
-            topic: setting("VIS_APNS_TOPIC", side.topic),
+            team: setting(Var::VisApnsTeamId, side.team_id),
+            topic: setting(Var::VisApnsTopic, side.topic),
             environment: ApnsEnvironment::read(
-                setting("VIS_APNS_ENV", side.environment).as_deref(),
+                setting(Var::VisApnsEnv, side.environment).as_deref(),
             ),
         }
     }
@@ -244,14 +245,14 @@ pub(super) fn send<'a>(
         let body = crate::json_text(&Push::new(alert)).into_bytes();
         let mut environment = device.environment;
         loop {
-            let (env, host) = match environment {
+            let (var, host) = match environment {
                 ApnsEnvironment::Sandbox => (
-                    "VIS_APNS_SANDBOX_ENDPOINT",
+                    Var::VisApnsSandboxEndpoint,
                     "https://api.sandbox.push.apple.com",
                 ),
-                ApnsEnvironment::Production => ("VIS_APNS_ENDPOINT", "https://api.push.apple.com"),
+                ApnsEnvironment::Production => (Var::VisApnsEndpoint, "https://api.push.apple.com"),
             };
-            let base = crate::nonblank(env);
+            let base = var.text();
             let url = base.as_deref().and_then(usable_relay).unwrap_or(host);
             let request = HttpRequest {
                 method: Method::Post,

@@ -12,6 +12,7 @@ use std::{
     process::{Command, Stdio},
     time::{Duration, Instant},
 };
+use vis_contract::env::{Var, is_own};
 use vis_tools::worker::host::exit;
 
 /// A login shell that does not answer within this time is stopped.
@@ -22,7 +23,7 @@ const LIMIT: Duration = Duration::from_secs(10);
 /// # Safety
 /// No other thread may run: this sets process environment variables.
 pub(crate) unsafe fn adopt() {
-    if env::var_os("VIS_LOGIN_ENV").is_some_and(|value| value == "0") {
+    if Var::LoginEnv.os().is_some_and(|value| value == "0") {
         return;
     }
     let Some(shell) = user_shell() else {
@@ -48,7 +49,7 @@ pub(crate) unsafe fn adopt() {
     let Some(login) = found else { return };
     let current: BTreeMap<String, String> = env::vars().collect();
     // A gateway started from a shell already has the user's environment.
-    let from_shell = current.contains_key("SHLVL");
+    let from_shell = current.contains_key(Var::ShellLevel.name());
     let changes = merge(&current, login, from_shell);
     note(format_args!(
         "Took {} variables from the login shell {}.",
@@ -69,8 +70,8 @@ fn note(text: fmt::Arguments<'_>) {
 
 /// `$SHELL`, else the shell of the account. The C shells take no `-c` after `-l`.
 fn user_shell() -> Option<PathBuf> {
-    let shell = env::var_os("SHELL")
-        .map(PathBuf::from)
+    let shell = Var::Shell
+        .path()
         .filter(|path| path.is_absolute())
         .or_else(account_shell)?;
     let name = shell.file_name()?.to_str()?;
@@ -112,7 +113,7 @@ fn read(
 /// A login Bash reads .bash_profile, not necessarily .bashrc.
 pub(crate) fn bash_profile(home: &Path) -> io::Result<BTreeMap<String, String>> {
     let mut command = Command::new("/bin/bash");
-    command.arg("-i").current_dir(home).env_remove("BASH_ENV");
+    command.arg("-i").current_dir(home).env_remove(Var::BashEnv);
     capture(command, Some(home))
 }
 
@@ -123,16 +124,16 @@ fn capture(mut command: Command, home: Option<&Path>) -> io::Result<BTreeMap<Str
         .arg(format!(
             "printf '%s' '{mark}'; /usr/bin/env -0; printf '%s' '{mark}'"
         ))
-        .env("VIS_LOGIN_ENV", "1")
+        .env(Var::LoginEnv, "1")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .process_group(0);
-    if env::var_os("TERM").is_none() {
-        command.env("TERM", "dumb");
+    if !Var::Term.is_set() {
+        command.env(Var::Term, "dumb");
     }
     if let Some(home) = home {
-        command.env("HOME", home);
+        command.env(Var::Home, home);
     }
     let mut child = command.spawn()?;
     let out = collect(&mut child);
@@ -212,38 +213,41 @@ fn parse(out: &[u8], mark: &str) -> Option<BTreeMap<String, String>> {
         .filter(|(key, _)| !key.is_empty() && !key.contains('\n'))
         .map(|(key, value)| (key.to_owned(), value.to_owned()))
         .collect();
-    values.contains_key("PATH").then_some(values)
+    values.contains_key(Var::Path.name()).then_some(values)
 }
 
 /// Shell state and the gateway's own folders stay as the process has them.
 fn adoptable(key: &str) -> bool {
-    !(key.starts_with("VIS_")
+    !(is_own(key)
         || key.starts_with("XPC_")
         || key.starts_with("TERM")
         || vis_tools::worker::host::blocked_env(key.as_bytes())
         || matches!(
-            key,
-            "_" | "PWD"
-                | "OLDPWD"
-                | "SHLVL"
-                | "HOME"
-                | "USER"
-                | "LOGNAME"
-                | "SHELL"
-                | "TMPDIR"
-                | "PS1"
-                | "PS2"
-                | "PS4"
-                | "PROMPT_COMMAND"
-                | "COLUMNS"
-                | "LINES"
-                | "COLORTERM"
-                | "ITERM_SESSION_ID"
-                | "TMUX"
-                | "TMUX_PANE"
-                | "STY"
-                | "WINDOW"
-                | "OSLogRateLimit"
+            Var::of(key),
+            Some(
+                Var::LastArgument
+                    | Var::Pwd
+                    | Var::OldPwd
+                    | Var::ShellLevel
+                    | Var::Home
+                    | Var::User
+                    | Var::LogName
+                    | Var::Shell
+                    | Var::TmpDir
+                    | Var::Ps1
+                    | Var::Ps2
+                    | Var::Ps4
+                    | Var::PromptCommand
+                    | Var::Columns
+                    | Var::Lines
+                    | Var::ColorTerm
+                    | Var::ItermSessionId
+                    | Var::Tmux
+                    | Var::TmuxPane
+                    | Var::Sty
+                    | Var::Window
+                    | Var::OsLogRateLimit
+            )
         ))
 }
 
@@ -259,8 +263,8 @@ fn merge(
         if !adoptable(&key) {
             continue;
         }
-        let value = if key == "PATH" {
-            let own = current.get("PATH").map_or("", String::as_str);
+        let value = if key == Var::Path.name() {
+            let own = current.get(Var::Path.name()).map_or("", String::as_str);
             if from_shell {
                 join(own, &value)
             } else {

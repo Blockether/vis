@@ -114,16 +114,13 @@ mod unix {
                 return Ok(None);
             }
             let mut environment = prepared.variables.clone();
-            environment.insert(
-                vis_contract::env::Var::TmpDir.into(),
-                text(&prepared.run)?.to_owned(),
-            );
+            environment.insert(Var::TmpDir.into(), text(&prepared.run)?.to_owned());
             if let Some(directory) = &prepared.state_directory {
-                environment.insert(vis_contract::env::Var::VisHome.into(), directory.clone());
+                environment.insert(Var::VisHome.into(), directory.clone());
             }
             if !prepared.programs.is_empty() {
                 environment.insert(
-                    vis_contract::env::Var::Executables.into(),
+                    Var::Executables.into(),
                     crate::json_text(&prepared.programs),
                 );
             }

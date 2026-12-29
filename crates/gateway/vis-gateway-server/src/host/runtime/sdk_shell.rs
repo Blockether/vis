@@ -1,6 +1,7 @@
 //! Keep a confined process registry for each named lease and session.
 
 use super::Installed;
+use vis_contract::env::Var;
 use vis_gateway_core::{
     ApiError, Header, Request,
     services::{ApiFuture, ExtensionShell, ShellCall, ShellHost, ShellReply, WorkAnswer, WorkCall},
@@ -296,9 +297,8 @@ mod native {
 
     impl Shells {
         pub(crate) fn start_retention(host: &Arc<Installed>) {
-            let ttl = crate::host::retention_duration("VIS_SDK_SHELL_IDLE_TTL_MS", IDLE_MS);
-            let period =
-                crate::host::retention_duration("VIS_SDK_SHELL_REAPER_INTERVAL_MS", 60_000);
+            let ttl = crate::host::retention_duration(Var::SdkShellIdleTtlMs, IDLE_MS);
+            let period = crate::host::retention_duration(Var::SdkShellReaperIntervalMs, 60_000);
             if !ttl.is_zero() && !period.is_zero() {
                 crate::server::spawn(Box::pin(retention_loop(Arc::downgrade(host), period, ttl)));
             }

@@ -9,7 +9,10 @@ use std::{
     env, fs, io,
     path::{Path, PathBuf},
 };
-use vis_contract::config::{FilesystemRoot, NetworkAccess, RootAccess, Sandbox};
+use vis_contract::{
+    config::{FilesystemRoot, NetworkAccess, RootAccess, Sandbox},
+    env::Var,
+};
 use vis_gateway_core::{
     ApiError,
     services::{ApiFuture, SettingHost},
@@ -44,9 +47,7 @@ impl NativeSettingHost {
                 all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
             ))]
             extensions: Default::default(),
-            user_home: env::var_os("HOME")
-                .filter(|p| !p.is_empty())
-                .map(PathBuf::from),
+            user_home: vis_contract::env::home(),
         }
     }
 }
@@ -235,7 +236,7 @@ fn denies_exec(names: &[String], root: &Path, home: &Path) -> io::Result<Vec<Rul
     let is_executable = |p: &Path| {
         fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
     };
-    let path = env::var_os("PATH").unwrap_or_default();
+    let path = env::var_os(Var::Path).unwrap_or_default();
     names
         .iter()
         .flat_map(|name| {
@@ -352,9 +353,9 @@ pub(crate) fn policy(
             policy.read_write.push(declared.path);
         }
     }
-    grant_user_cache(&mut policy, home, &state, &|name| env::var_os(name));
+    grant_user_cache(&mut policy, home, &state, &Var::os);
     if jail.filesystem.tool_caches != Some(false) {
-        grant_tool_caches(&mut policy, home, &state, &|name| env::var_os(name));
+        grant_tool_caches(&mut policy, home, &state, &Var::os);
     }
     if !policy.read_only.contains(&state) && !policy.read_write.contains(&state) {
         policy.read_write.push(state.clone());
@@ -408,10 +409,13 @@ pub(crate) fn declared_roots(
 
 /// The built-in cache roots that `policy` grants, for the session access view.
 pub(crate) fn builtin_roots(policy: &Policy, home: &Path) -> Vec<PathBuf> {
-    let env = |name: &str| env::var_os(name);
-    tool_caches::user_caches(home, &env)
+    tool_caches::user_caches(home, &Var::os)
         .into_iter()
-        .chain(tool_caches::candidates(home, tool_caches::Os::HOST, &env))
+        .chain(tool_caches::candidates(
+            home,
+            tool_caches::Os::HOST,
+            &Var::os,
+        ))
         .filter_map(|cache| {
             let path = real_or_missing(&cache.path).ok()?;
             let is_granted = policy.read_write.contains(&path) || policy.read_only.contains(&path);
@@ -426,7 +430,7 @@ fn grant_tool_caches(
     policy: &mut Policy,
     home: &Path,
     state: &Path,
-    env: &dyn Fn(&str) -> Option<std::ffi::OsString>,
+    env: &dyn Fn(Var) -> Option<std::ffi::OsString>,
 ) {
     let Ok(home) = real_or_missing(home) else {
         return;
@@ -443,7 +447,7 @@ fn grant_user_cache(
     policy: &mut Policy,
     home: &Path,
     state: &Path,
-    env: &dyn Fn(&str) -> Option<std::ffi::OsString>,
+    env: &dyn Fn(Var) -> Option<std::ffi::OsString>,
 ) {
     let Ok(home) = real_or_missing(home) else {
         return;
@@ -581,7 +585,7 @@ mod tests {
         fs::create_dir_all(home.join(".rustup")).unwrap();
         fs::create_dir_all(dir.join("uv-cache")).unwrap();
         let env_uv = dir.join("uv-cache");
-        let env = |name: &str| (name == "UV_CACHE_DIR").then(|| env_uv.clone().into_os_string());
+        let env = |var| (var == Var::UvCacheDir).then(|| env_uv.clone().into_os_string());
         let granted = |deny_read: &[&str], deny_write: &[&str]| {
             let rules = |texts: &[&str]| {
                 let rules = texts.iter().map(|t| resolve_rule(t, &work, &home));
@@ -649,9 +653,9 @@ mod tests {
         for program in ["poetry", "lein"] {
             fs::write(bin.join(program), "").unwrap();
         }
-        let env = |name: &str| match name {
-            "PATH" => Some(bin.clone().into_os_string()),
-            "POETRY_CACHE_DIR" => Some(home.join("poetry").into_os_string()),
+        let env = |var| match var {
+            Var::Path => Some(bin.clone().into_os_string()),
+            Var::PoetryCacheDir => Some(home.join("poetry").into_os_string()),
             _ => None,
         };
         let mut p = Policy {
@@ -678,7 +682,7 @@ mod tests {
         assert!(p.no_search.contains(&home.join(".cache")));
         let mut p = Policy::default();
         let xdg = dir.join("xdg");
-        let env = |name: &str| (name == "XDG_CACHE_HOME").then(|| xdg.clone().into_os_string());
+        let env = |var| (var == Var::XdgCacheHome).then(|| xdg.clone().into_os_string());
         grant_user_cache(&mut p, &home, &state, &env);
         assert!(p.read_write.contains(&xdg), "XDG_CACHE_HOME adds a folder");
         assert!(

@@ -3,7 +3,7 @@ use std::{
     io::{self, Read, Write},
     path::{Path, PathBuf},
 };
-use vis_contract::web::WebBrand;
+use vis_contract::{env::Var, web::WebBrand};
 use vis_gateway_core::{
     ApiError,
     services::{ApiFuture, SiteHost},
@@ -145,9 +145,8 @@ async fn stored<T: Send + 'static>(
 }
 
 pub(crate) fn web_root() -> Option<PathBuf> {
-    let root = std::env::var_os("VIS_WEB_DIR")
-        .filter(|dir| !dir.is_empty())
-        .map(PathBuf::from)
+    let root = Var::WebDir
+        .path()
         .or_else(|| bundled_web(&std::env::current_exe().ok()?))?
         .canonicalize()
         .ok()?;
@@ -203,7 +202,7 @@ async fn the_gateway_serves_the_bundled_web_app() {
     // A second process, so no other test sees the changed environment.
     let status = std::process::Command::new(std::env::current_exe().unwrap())
         .arg("the_gateway_serves_the_bundled_web_app")
-        .env("VIS_WEB_DIR", web)
+        .env(Var::WebDir, web)
         .env("VIS_TEST_BUNDLED_EXPORT", "1")
         .status();
     fs::create_dir(bundle.join("vis-web-dev")).unwrap();

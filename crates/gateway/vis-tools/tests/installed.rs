@@ -406,31 +406,23 @@ fn python_commands_use_only_the_interpreter_bound_by_the_host() {
     let executable = home.0.join("absolute python");
     let prefix = home.0.join("venv");
     let base_prefix = home.0.join("base python");
-    let probe_json = r#"{"version":[3,12,1]}"#;
     let package = package.with_python(std::sync::Arc::new(PythonInterpreter {
         executable: executable.clone(),
         prefix: prefix.clone(),
         base_prefix: base_prefix.clone(),
         version: [3, 12, 1],
         gil: true,
-        probe_json: probe_json.into(),
+        probe_json: "{}".into(),
     }));
     let command = package.command(PackageOperation::Session, paths).unwrap();
     assert_eq!(command.get_program(), package.root().join("bin/example"));
     assert_eq!(command.get_args().next(), Some(executable.as_os_str()));
-    let probe_env = |command: &std::process::Command| {
-        command
-            .get_envs()
-            .any(|(key, value)| key == "VIS_PYTHON_INFO" && value == Some(probe_json.as_ref()))
-    };
-    assert!(probe_env(&command));
     for command in [
         package.command(PackageOperation::Extension, paths),
         package.package_command(PackageToolCommand::Prepare, paths),
     ] {
         let command = command.unwrap();
         assert_eq!(command.get_program(), executable);
-        assert!(probe_env(&command));
     }
     assert_eq!(
         package.boot_paths(),

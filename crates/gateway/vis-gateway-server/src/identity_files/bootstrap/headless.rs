@@ -22,6 +22,7 @@ use std::{
     },
     path::Path,
 };
+use vis_contract::env::Var;
 use zeroize::Zeroizing;
 
 /// The slot ID is installation-specific and stable across restarts. The pin
@@ -207,7 +208,7 @@ impl Headless<'_> {
         let denied = || io::Error::other("identity startup failed");
         self.protect().map_err(|_| denied())?;
         let home = self.home;
-        if std::env::var_os("VIS_HOME").as_deref() != Some(home.as_os_str()) {
+        if std::env::var_os(Var::VisHome).as_deref() != Some(home.as_os_str()) {
             return Err(denied());
         }
         self.allow_first_use = false;

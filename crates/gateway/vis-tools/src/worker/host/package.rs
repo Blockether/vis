@@ -413,9 +413,6 @@ impl Package {
         };
         let mut command = Command::new(program);
         command.env_clear();
-        if let Some(info) = self.python() {
-            command.env("VIS_PYTHON_INFO", &info.probe_json);
-        }
         let root = self.root.as_path();
         #[cfg(windows)]
         let root = if matches!(

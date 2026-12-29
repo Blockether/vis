@@ -8,6 +8,7 @@ use std::{
     io,
     time::{Duration, Instant},
 };
+use vis_contract::env::Var;
 
 pub(crate) fn resource_table(roots: &[u32]) -> ResourceTable {
     #[cfg(unix)]
@@ -117,7 +118,7 @@ fn ps(columns: &str) -> Option<(u32, String)> {
     let mut child = Command::new("/bin/ps")
         .args(["-axo", columns])
         .env_clear()
-        .env("LC_ALL", "C")
+        .env(Var::LcAll, "C")
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .stdout(Stdio::piped())

@@ -440,9 +440,7 @@ impl WindowsJail<Sealed> {
         cwd: &Path,
         stdio: WindowsStdio,
     ) -> io::Result<WindowsProcess> {
-        let programs = std::env::var_os("ProgramFiles")
-            .map_or_else(|| PathBuf::from(r"C:\Program Files"), PathBuf::from);
-        let program = programs.join(r"PowerShell\7\pwsh.exe");
+        let program = PathBuf::from(crate::powershell::executable());
         // The jail cannot list the ancestors of cwd, so PowerShell cannot
         // resolve it. A drive that has cwd as its root keeps relative paths.
         let script = format!(

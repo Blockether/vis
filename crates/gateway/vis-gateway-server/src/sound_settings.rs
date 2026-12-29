@@ -14,14 +14,14 @@ use tokio::task::JoinHandle;
 use vis_codec::lock::Lock;
 use vis_config::settings::SOUND_BUILTINS;
 #[cfg(any(unix, windows))]
-use vis_contract::settings::SoundPresets;
+use vis_contract::{env::Var, settings::SoundPresets};
 use vis_gateway_core::{ApiError, services::ApiFuture};
 use vis_tools::worker::host::exit;
 
 fn file_path(value: &str) -> Option<PathBuf> {
     let path = Path::new(value);
     let path = if let Ok(tail) = path.strip_prefix("~") {
-        PathBuf::from(env::var_os("HOME").or_else(|| env::var_os("USERPROFILE"))?).join(tail)
+        vis_contract::env::home()?.join(tail)
     } else {
         path.to_owned()
     };
@@ -76,14 +76,17 @@ fn player(path: &Path) -> Option<Command> {
                 "-NoProfile",
                 "-NonInteractive",
                 "-Command",
-                "[System.Media.SoundPlayer]::new($env:VIS_PREVIEW_SOUND_PATH).PlaySync()",
+                &format!(
+                    "[System.Media.SoundPlayer]::new($env:{}).PlaySync()",
+                    Var::PreviewSoundPath
+                ),
             ]);
-            child.env("VIS_PREVIEW_SOUND_PATH", path);
+            child.env(Var::PreviewSoundPath, path);
             Some(child)
         }
         _ => {
             use std::io::ErrorKind;
-            let path_env = env::var_os("PATH")?;
+            let path_env = env::var_os(Var::Path)?;
             for name in ["pw-play", "paplay", "aplay"] {
                 for dir in env::split_paths(&path_env) {
                     let program = dir.join(name);

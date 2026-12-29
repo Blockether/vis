@@ -14,7 +14,10 @@ use std::{
     sync::Arc,
     time::Instant,
 };
-use vis_contract::shell::{ShellResult, ShellStart, ShellStatus, Stdin};
+use vis_contract::{
+    env::Var,
+    shell::{ShellResult, ShellStart, ShellStatus, Stdin},
+};
 use vis_gateway_core::{
     ApiError,
     services::{ShellCall, ShellProcess, ShellReply},
@@ -89,10 +92,10 @@ impl ShellJail {
             .args(["--noprofile", "--norc", "-c", script])
             .current_dir(&self.run)
             .env_clear()
-            .env(vis_contract::env::Var::Home, &self.run)
+            .env(Var::Home, &self.run)
             .envs(crate::shell_profile::config_dirs(&self.run))
-            .env(vis_contract::env::Var::VisHome, &self.run)
-            .env(vis_contract::env::Var::TmpDir, &self.run);
+            .env(Var::VisHome, &self.run)
+            .env(Var::TmpDir, &self.run);
         Launch::environment(
             &mut command,
             Some(&self.path),
@@ -116,12 +119,12 @@ impl ShellJail {
             .args(rest)
             .current_dir(&self.run)
             .env_clear()
-            .env("USERPROFILE", &self.run)
-            .env(vis_contract::env::Var::Home, &self.run)
+            .env(Var::UserProfile, &self.run)
+            .env(Var::Home, &self.run)
             .envs(crate::shell_profile::config_dirs(&self.run))
-            .env(vis_contract::env::Var::VisHome, &self.run)
-            .env("TEMP", &self.run)
-            .env("TMP", &self.run);
+            .env(Var::VisHome, &self.run)
+            .env(Var::Temp, &self.run)
+            .env(Var::Tmp, &self.run);
         Launch::environment(
             &mut command,
             Some(&self.path),
@@ -348,9 +351,7 @@ impl Shells {
         #[cfg(unix)]
         let bash = Path::new("/bin/bash").canonicalize()?;
         #[cfg(windows)]
-        let bash = PathBuf::from(vis_tools::powershell::executable(
-            std::env::var("ProgramFiles").ok().as_deref(),
-        ));
+        let bash = PathBuf::from(vis_tools::powershell::executable());
         profile.unix_connect.clear();
         profile.unix_socket_dirs.clear();
         let writable = profile

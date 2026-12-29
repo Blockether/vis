@@ -20,6 +20,7 @@ use std::{
 };
 use vis_codec::lock::Lock;
 use vis_contract::{
+    env::Var,
     package::{Descriptor, PackageOperation, Role},
     runtime::{BlockFault, Eval, Evaluation},
     session_peer::{Codec, InterruptReason, Limits, REUSE_TOOLS, Repair, Seal},
@@ -227,12 +228,12 @@ pub(super) fn session_command(
     )?;
     command
         .current_dir(root)
-        .env(vis_contract::env::Var::Home, home)
-        .env(vis_contract::env::Var::VisHome, scratch)
-        .env(vis_contract::env::Var::TmpDir, scratch);
+        .env(Var::Home, home)
+        .env(Var::VisHome, scratch)
+        .env(Var::TmpDir, scratch);
     // Windows expanduser reads USERPROFILE, not HOME. Set it before inheritance.
     #[cfg(windows)]
-    command.env("USERPROFILE", home);
+    command.env(Var::UserProfile, home);
     Ok(command)
 }
 

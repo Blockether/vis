@@ -55,7 +55,6 @@ use std::{fs::canonicalize, os::unix::fs::DirBuilderExt};
 use tokio::sync::Mutex;
 use vis_codec::lock::Lock;
 use vis_config::{Config, ConfigSources, ProviderConfig, Sandboxes};
-use vis_contract::worker::Namespace;
 use vis_contract::{
     activity::Projection,
     agents::Agent,
@@ -72,6 +71,7 @@ use vis_contract::{
     sessions::Reach,
     worker::{Fault, Hello, PROTOCOL_VERSION},
 };
+use vis_contract::{env::Var, worker::Namespace};
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 use vis_engine::{
     context::{
@@ -983,7 +983,7 @@ fn package_tool(
     let session = desc.session.as_ref()?;
     let tool = &session.tool;
     let core = bindings::core_rules(&session.prompts.core);
-    let home = env::var_os("HOME").map(PathBuf::from);
+    let home = vis_contract::env::home();
     let session_root = root.map_or_else(String::new, |root| {
         crate::store::context::home_relative(Path::new(root), home.as_deref())
     });
@@ -1075,15 +1075,13 @@ pub(crate) fn gateway_resources() -> io::Result<PathBuf> {
 }
 
 pub(super) fn bundle_resources(bundle: &Path) -> io::Result<PathBuf> {
-    let path = env::var_os("VIS_GATEWAY_RESOURCES")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            if bundle.join("vis-jail").is_dir() {
-                bundle.to_owned()
-            } else {
-                bundle.join("resources")
-            }
-        });
+    let path = Var::GatewayResources.path().unwrap_or_else(|| {
+        if bundle.join("vis-jail").is_dir() {
+            bundle.to_owned()
+        } else {
+            bundle.join("resources")
+        }
+    });
     path.canonicalize().map_err(|error| {
         io::Error::new(
             error.kind(),
@@ -3563,9 +3561,12 @@ impl vis_tools::native::Environment for ShellEnv {
         #[cfg(windows)]
         {
             let home = self.home.to_string_lossy().into_owned();
-            let system = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
-            let programs =
-                std::env::var("ProgramFiles").unwrap_or_else(|_| r"C:\Program Files".into());
+            let system = Var::SystemRoot
+                .text()
+                .unwrap_or_else(|| r"C:\Windows".into());
+            let programs = Var::ProgramFiles
+                .text()
+                .unwrap_or_else(|| r"C:\Program Files".into());
             let path = format!(
                 r"{programs}\PowerShell\7;{system}\System32;{system};{system}\System32\WindowsPowerShell\v1.0"
             );
@@ -3584,16 +3585,16 @@ impl vis_tools::native::Environment for ShellEnv {
             apply_variables(self.variables.as_ref(), true, &mut values)?;
             values.extend(
                 [
-                    ("HOME", home.clone()),
-                    ("USERPROFILE", home),
-                    ("PATH", path),
-                    ("PATHEXT", ".COM;.EXE;.BAT;.CMD;.PS1".into()),
-                    ("SystemRoot", system.clone()),
-                    ("windir", system.clone()),
-                    ("ComSpec", format!(r"{system}\System32\cmd.exe")),
-                    ("ProgramFiles", programs),
+                    (Var::Home, home.clone()),
+                    (Var::UserProfile, home),
+                    (Var::Path, path),
+                    (Var::PathExt, ".COM;.EXE;.BAT;.CMD;.PS1".into()),
+                    (Var::SystemRoot, system.clone()),
+                    (Var::WinDir, system.clone()),
+                    (Var::ComSpec, format!(r"{system}\System32\cmd.exe")),
+                    (Var::ProgramFiles, programs),
                 ]
-                .map(|(key, value)| (key.to_owned(), value)),
+                .map(|(key, value)| (key.into(), value)),
             );
             values.extend(self.proxy.iter().cloned());
             Ok(values)
@@ -3611,17 +3612,11 @@ impl vis_tools::native::Environment for ShellEnv {
                 crate::shell_profile::config_defaults(&mut env, &self.home);
             }
             apply_variables(self.variables.as_ref(), true, &mut env)?;
-            env.insert(
-                vis_contract::env::Var::Home.into(),
-                self.home.to_string_lossy().into_owned(),
-            );
-            env.insert(
-                vis_contract::env::Var::Path.into(),
-                jailed_path(&self.home, cwd),
-            );
+            env.insert(Var::Home.into(), self.home.to_string_lossy().into_owned());
+            env.insert(Var::Path.into(), jailed_path(&self.home, cwd));
             env.extend(self.proxy.iter().cloned());
-            if let Ok(developer) = env::var("DEVELOPER_DIR") {
-                env.insert("DEVELOPER_DIR".into(), developer);
+            if let Some(developer) = Var::DeveloperDir.text() {
+                env.insert(Var::DeveloperDir.into(), developer);
             }
             Ok(env)
         }

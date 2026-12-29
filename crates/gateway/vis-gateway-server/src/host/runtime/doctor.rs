@@ -7,7 +7,7 @@ use super::discover;
 use crate::{config::NativeConfigFiles, host::extensions, store::NativeStore};
 use std::{
     io,
-    path::{Path, PathBuf},
+    path::Path,
     sync::{Arc, Weak},
 };
 use vis_config::{Config, ConfigPaths, ConfigSources};
@@ -105,9 +105,7 @@ async fn read_config(inputs: &Inputs<'_>) -> Option<Config> {
 }
 
 async fn run_async(inputs: &Inputs<'_>, config: Option<Config>, gateway: Gateway) -> Vec<Message> {
-    let user = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| inputs.home.to_owned());
+    let user = vis_contract::env::home().unwrap_or_else(|| inputs.home.to_owned());
     // When the sandbox of a session does not read, the config notices say why.
     let sandbox = config.as_ref().and_then(|config| config.sandboxes().ok());
     let sandbox = sandbox.unwrap_or_default().session;

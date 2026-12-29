@@ -4,7 +4,7 @@ use ring::{rand, signature};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{borrow::Cow, fs, path::Path};
-use vis_contract::{foreign, push::FcmStatus};
+use vis_contract::{env::Var, foreign, push::FcmStatus};
 use vis_gateway_core::devices::{Alert, Verdict, usable_relay};
 use vis_llm_providers::ports::{BoxFuture, Header, Headers, HttpPort, HttpRequest, Method};
 
@@ -135,9 +135,9 @@ struct Config {
 
 impl Config {
     fn read(home: &Path) -> Self {
-        let (raw, source) = if let Some(raw) = crate::nonblank("VIS_FCM_SERVICE_ACCOUNT") {
+        let (raw, source) = if let Some(raw) = Var::VisFcmServiceAccount.text() {
             (Some(raw), Some("env"))
-        } else if let Some(path) = crate::nonblank("VIS_FCM_SERVICE_ACCOUNT_PATH") {
+        } else if let Some(path) = Var::VisFcmServiceAccountPath.text() {
             (fs::read_to_string(path).ok(), Some("file"))
         } else if let Some(path) = mobile::discover(&home.join("fcm"), "json") {
             (fs::read_to_string(path).ok(), Some("file"))
@@ -146,7 +146,7 @@ impl Config {
         };
         let account: ServiceAccount = mobile::known(raw.unwrap_or_default().as_bytes());
         Self {
-            project: crate::nonblank("VIS_FCM_PROJECT_ID").or(account.project_id),
+            project: Var::VisFcmProjectId.text().or(account.project_id),
             email: account.client_email,
             key: account.private_key,
             oauth: account.token_uri,
@@ -278,7 +278,7 @@ pub(super) fn send<'a>(
         let Some(access) = access(http, cache, &config).await else {
             return failed("oauth-failed");
         };
-        let endpoint = crate::nonblank("VIS_FCM_ENDPOINT");
+        let endpoint = Var::VisFcmEndpoint.text();
         let base = endpoint.as_deref().and_then(usable_relay).unwrap_or(FCM);
         let body = crate::json_text(&Envelope {
             message: Message::new(token, alert),

@@ -9,7 +9,10 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
-use vis_contract::push::{PushStatus, RelayStatus};
+use vis_contract::{
+    env::Var,
+    push::{PushStatus, RelayStatus},
+};
 use vis_gateway_core::{
     ApiError,
     devices::{Device, Devices, PushSender, usable_relay},
@@ -76,7 +79,7 @@ struct RelayFile {
 }
 
 pub(crate) fn relay_settings(home: &Path) -> (String, &'static str) {
-    let (url, source) = if let Some(url) = crate::nonblank("VIS_PUSH_RELAY_URL") {
+    let (url, source) = if let Some(url) = Var::PushRelayUrl.text() {
         (url, "env")
     } else if let Some(url) = read::<RelayFile>(&home.join("relay.json")).url {
         (url, "file")

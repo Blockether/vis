@@ -13,6 +13,7 @@ use std::{
     sync::{Arc, LazyLock, Mutex, RwLock},
     time::{Duration, Instant, SystemTime},
 };
+use vis_contract::env::Var;
 use vis_gateway_core::skills::{PackageDir, Skill, Source};
 
 const SKILL_LIMIT: u64 = 256 * 1024;
@@ -45,14 +46,11 @@ const RESOURCE_DEPTH: usize = 8;
 
 /// The manual directory: `VIS_DOCS_DIR`, else `vis-docs` next to the program.
 pub fn manual_dir() -> Option<PathBuf> {
-    std::env::var_os("VIS_DOCS_DIR")
-        .filter(|dir| !dir.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| {
-            std::env::current_exe()
-                .ok()
-                .and_then(|exe| Some(exe.parent()?.join("vis-docs")))
-        })
+    Var::DocsDir.path().or_else(|| {
+        std::env::current_exe()
+            .ok()
+            .and_then(|exe| Some(exe.parent()?.join("vis-docs")))
+    })
 }
 
 /// What the host knows about the skills of a session: the configuration tiers

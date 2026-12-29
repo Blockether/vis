@@ -5,26 +5,28 @@ use crate::argument;
 use serde::{Deserialize, de::IgnoredAny};
 use std::{
     collections::HashSet,
-    env, fs,
+    fs,
     io::{self, BufRead, IsTerminal, Write},
     path::PathBuf,
 };
 use vis_cli::{Arguments, Globals, McpServers, Name, Output};
-use vis_contract::{config::McpServer, foreign, open::Object};
+use vis_contract::{
+    config::McpServer,
+    env::{Var, home},
+    foreign,
+    open::Object,
+};
 
 /// The configuration file of Claude Desktop on this operating system.
 fn desktop_file() -> PathBuf {
-    let home = PathBuf::from(
-        env::var_os("HOME")
-            .or_else(|| env::var_os("USERPROFILE"))
-            .unwrap_or_default(),
-    );
+    let home = home().unwrap_or_default();
     let name = "claude_desktop_config.json";
     if cfg!(target_os = "macos") {
         home.join("Library/Application Support/Claude").join(name)
     } else if cfg!(windows) {
-        env::var_os("APPDATA")
-            .map_or_else(|| home.join("AppData").join("Roaming"), PathBuf::from)
+        Var::AppData
+            .path()
+            .unwrap_or_else(|| home.join("AppData").join("Roaming"))
             .join("Claude")
             .join(name)
     } else {

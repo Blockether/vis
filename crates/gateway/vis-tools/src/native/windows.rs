@@ -23,7 +23,10 @@ use std::{
     thread,
     time::Instant,
 };
-use vis_contract::shell::{LaunchOp, Rlimit};
+use vis_contract::{
+    env::Var,
+    shell::{LaunchOp, Rlimit},
+};
 use vis_policy::{Egress, Profile};
 
 /// The process drops before its jail. The jail context owns the native job.
@@ -150,20 +153,24 @@ fn account() -> Option<&'static (OsString, OsString)> {
 }
 
 /// The account names for a jailed process. LPAC cannot ask LSA for them.
-fn identity() -> Vec<(&'static str, OsString)> {
+fn identity() -> Vec<(Var, OsString)> {
     let mut names = Vec::new();
     match account() {
         Some((user, domain)) => {
-            names.push(("USERNAME", user.clone()));
-            names.push(("USERDOMAIN", domain.clone()));
+            names.push((Var::UserName, user.clone()));
+            names.push((Var::UserDomain, domain.clone()));
         }
         None => names.extend(
-            ["USERNAME", "USERDOMAIN"]
+            [Var::UserName, Var::UserDomain]
                 .into_iter()
-                .filter_map(|name| Some((name, std::env::var_os(name)?))),
+                .filter_map(|name| Some((name, name.os()?))),
         ),
     }
-    names.extend(std::env::var_os("COMPUTERNAME").map(|value| ("COMPUTERNAME", value)));
+    names.extend(
+        Var::ComputerName
+            .os()
+            .map(|value| (Var::ComputerName, value)),
+    );
     names
 }
 
@@ -176,7 +183,7 @@ fn plain_command(command: &Command) -> Command {
     for (name, value) in identity() {
         let set = command
             .get_envs()
-            .any(|(key, _)| key.eq_ignore_ascii_case(name));
+            .any(|(key, _)| key.eq_ignore_ascii_case(name.name()));
         if !set {
             out.env(name, value);
         }
@@ -387,14 +394,14 @@ fn staged(
     let mut out = with_program(&command, &staged);
     let path = command
         .get_envs()
-        .find(|(key, _)| key.eq_ignore_ascii_case("PATH"))
+        .find(|(key, _)| key.eq_ignore_ascii_case(Var::Path.name()))
         .and_then(|(_, value)| value);
     let mut search = folder.as_os_str().to_owned();
     if let Some(path) = path.filter(|path| !path.is_empty()) {
         search.push(";");
         search.push(path);
     }
-    out.env("PATH", search);
+    out.env(Var::Path, search);
     Ok(out)
 }
 
@@ -489,10 +496,10 @@ pub struct JailedPipe {
 
 /// The provider starts System32 and Program Files programs in place.
 fn installed(program: &Path) -> bool {
-    ["SystemRoot", "ProgramFiles", "ProgramFiles(x86)"]
-        .iter()
-        .filter_map(std::env::var_os)
-        .any(|root| program.starts_with(plain(Path::new(&root))))
+    [Var::SystemRoot, Var::ProgramFiles, Var::ProgramFilesX86]
+        .into_iter()
+        .filter_map(Var::path)
+        .any(|root| program.starts_with(plain(&root)))
 }
 
 /// Start one stdio server in a new jail context with no network. A program
@@ -687,12 +694,12 @@ impl crate::worker::host::Launcher for WorkerLauncher {
         read.extend(runtime_read_roots(
             self.package.iter().chain(&self.read).map(PathBuf::as_path),
         ));
-        let interpreter = command
-            .get_envs()
-            .any(|(key, _)| key == "VIS_PYTHON_INFO")
-            .then(|| self.read.iter().find(|path| path.is_file()))
-            .flatten()
-            .map(PathBuf::as_path);
+        // The interpreter that the host selected is the program, or the first argument.
+        let is_started = |path: &&PathBuf| {
+            command.get_program() == path.as_os_str()
+                || command.get_args().next() == Some(path.as_os_str())
+        };
+        let interpreter = self.read.iter().find(is_started).map(PathBuf::as_path);
         let refusal = |error| windows_python_jail_error(interpreter, error);
         let mut jail = open(&self.resources, &write, &read).map_err(refusal)?;
         let command = staged(&mut jail, &command, self.package.as_deref())?;
@@ -858,18 +865,18 @@ fn user_environment(command: &mut Command) {
         .collect();
     let package_path = command
         .get_envs()
-        .find(|(key, _)| key.eq_ignore_ascii_case("PATH"))
+        .find(|(key, _)| key.eq_ignore_ascii_case(Var::Path.name()))
         .and_then(|(_, value)| value.map(OsStr::to_owned));
     for (key, value) in std::env::vars_os() {
         let upper = key.to_string_lossy().to_ascii_uppercase();
-        if upper == "PATH" {
+        if upper == Var::Path.name() {
             let mut path = package_path.clone().unwrap_or_default();
             if !path.is_empty() {
                 path.push(";");
             }
             path.push(value);
             command.env(key, path);
-        } else if !set.contains(&upper) && !upper.starts_with("VIS_") {
+        } else if !set.contains(&upper) && !vis_contract::env::is_own(&upper) {
             command.env(key, value);
         }
     }
@@ -900,11 +907,7 @@ pub(crate) fn host_shell(
 ) -> Result<ShellChild, Error> {
     use std::process::Stdio;
     let failed = |error| shell::launch_error(&error);
-    let program_files = std::env::var("ProgramFiles").ok();
-    let argv = crate::powershell::request_argv(
-        &crate::powershell::executable(program_files.as_deref()),
-        request,
-    );
+    let argv = crate::powershell::request_argv(&crate::powershell::executable(), request);
     if request.tty {
         return conpty::spawn(&argv, &plain(cwd), &env, output.log).map_err(failed);
     }
@@ -1462,11 +1465,7 @@ impl crate::native::Launcher for JailedShell {
             (self.prepare_shell)(scratch, &mut env)
                 .map_err(|error| Error::tool(format!("Shell environment: {error}")))?;
         }
-        let program_files = std::env::var("ProgramFiles").ok();
-        let argv = crate::powershell::request_argv(
-            &crate::powershell::executable(program_files.as_deref()),
-            request,
-        );
+        let argv = crate::powershell::request_argv(&crate::powershell::executable(), request);
         // powershell::argv always starts with the executable.
         let (program, args) = argv
             .split_first()
@@ -1650,11 +1649,7 @@ mod tests {
     fn the_jailed_shell_names_its_account_with_whoami() {
         let root = directory("whoami");
         let jail = Jail::load(&resources(), &root).unwrap();
-        let program_files = std::env::var("ProgramFiles").ok();
-        let argv = crate::powershell::argv(
-            &crate::powershell::executable(program_files.as_deref()),
-            "whoami",
-        );
+        let argv = crate::powershell::argv(&crate::powershell::executable(), "whoami");
         let mut command = Command::new(&argv[0]);
         command.args(&argv[1..]).current_dir(&root);
         let profile = Profile {

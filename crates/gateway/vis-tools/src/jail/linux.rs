@@ -12,6 +12,7 @@ use std::{
     path::{Component, Path, PathBuf},
     process::Command,
 };
+use vis_contract::env::Var;
 use vis_policy::{Egress, Profile, Rule};
 
 pub(crate) const SYSTEM: &[&str] = &[
@@ -283,15 +284,14 @@ pub(super) fn compile(
         mounted.push(tmp.into());
     }
     if profile.keychain
-        && let Some(runtime) = env::var_os("XDG_RUNTIME_DIR")
-        && let Some(bus) =
-            Some(Path::new(&runtime).join("bus")).filter(|p| p.is_absolute() && p.exists())
+        && let Some(runtime) = Var::XdgRuntimeDir.path()
+        && let Some(bus) = Some(runtime.join("bus")).filter(|p| p.is_absolute() && p.exists())
     {
         bind(args, "--ro-bind-try", &bus, &bus);
         let mut address = OsString::from("unix:path=");
         address.push(bus);
         if !profile.explicit_env {
-            command.env("DBUS_SESSION_BUS_ADDRESS", address);
+            command.env(Var::DbusSessionBusAddress, address);
         }
     }
     // A literal missing on the host may resolve inside the final guest view.

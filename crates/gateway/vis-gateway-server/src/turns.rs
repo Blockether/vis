@@ -7,6 +7,7 @@ use vis_contract::{
     agents::{Agent, AgentStatus},
     content::Block,
     council::{CouncilEntry, CouncilMemberState, CouncilOrigin, CouncilScope, CouncilSource},
+    env::Var,
     event::{GoalUpdated, Payload, TurnEnded, TurnFile},
     foreign,
     nullable::Nullable,
@@ -721,10 +722,10 @@ impl NativeTurns {
     }
 
     pub(crate) fn start_retention(&self) {
-        let ttl = crate::host::retention_duration("VIS_SESSION_IDLE_TTL_MS", SESSION_IDLE_MS);
+        let ttl = crate::host::retention_duration(Var::SessionIdleTtlMs, SESSION_IDLE_MS);
         crate::server::spawn(Box::pin(Self::retention_loop(Arc::downgrade(&self.0), ttl)));
-        let ttl = crate::host::retention_duration("VIS_FILE_INDEX_IDLE_TTL_MS", 600_000);
-        let period = crate::host::retention_duration("VIS_FILE_INDEX_REAPER_INTERVAL_MS", 60_000);
+        let ttl = crate::host::retention_duration(Var::FileIndexIdleTtlMs, 600_000);
+        let period = crate::host::retention_duration(Var::FileIndexReaperIntervalMs, 60_000);
         if !ttl.is_zero() && !period.is_zero() {
             crate::server::spawn(Box::pin(Self::index_retention_loop(
                 Arc::downgrade(&self.0),

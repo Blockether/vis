@@ -1,6 +1,7 @@
 //! The word-wrapped CLI table of Vis: a header, a rule, and rows whose cells
 //! wrap inside their columns. The table grows to the terminal width.
 
+use vis_contract::env::Var;
 use vis_tools::log::utc_parts;
 
 /// One table column.
@@ -40,9 +41,8 @@ const FALLBACK_WIDTH: usize = 120;
 
 /// The terminal width: `COLUMNS`, then the controlling terminal, then 120.
 pub(super) fn terminal_width() -> usize {
-    std::env::var("COLUMNS")
-        .ok()
-        .and_then(|s| s.trim().parse::<usize>().ok())
+    Var::Columns
+        .number::<usize>()
         .filter(|n| *n > 0)
         .or_else(tty_width)
         .unwrap_or(FALLBACK_WIDTH)

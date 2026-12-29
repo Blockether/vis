@@ -6,7 +6,10 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
 };
-use vis_contract::package::EnvironmentRequest;
+use vis_contract::{
+    env::{Var, is_own, is_refused},
+    package::EnvironmentRequest,
+};
 
 /// The host must give these paths read-only access and deny writes in its jail.
 #[derive(Default)]
@@ -91,29 +94,31 @@ fn requestable(name: &str) -> bool {
 
 /// The package descriptor validates the syntax independently of the deny list.
 pub fn requestable_worker_env(name: &str) -> bool {
-    let name = name.to_ascii_uppercase();
-    safe_request(&name)
-        && !name.starts_with("VIS_")
-        && !matches!(
-            name.as_str(),
-            "PATH"
-                | "HOME"
-                | "TMPDIR"
-                | "TEMP"
-                | "TMP"
-                | "ALL_PROXY"
-                | "HTTP_PROXY"
-                | "HTTPS_PROXY"
-                | "NO_PROXY"
-        )
+    /// The host gives these to each worker.
+    const GIVEN: &[Var] = &[
+        Var::Path,
+        Var::Home,
+        Var::TmpDir,
+        Var::Temp,
+        Var::Tmp,
+        Var::AllProxy,
+        Var::HttpProxy,
+        Var::HttpsProxy,
+        Var::NoProxy,
+    ];
+    safe_request(&name.to_ascii_uppercase()) && !is_own(name) && !is_refused(GIVEN, name.as_bytes())
 }
 
 fn safe_request(name: &str) -> bool {
+    /// They hold a secret or a way to one, or they change how a program starts.
+    const REFUSED: &[Var] = &[
+        Var::NodeOptions,
+        Var::DatabaseUrl,
+        Var::SshAuthSock,
+        Var::GpgAgentInfo,
+    ];
     !blocked_env(name.as_bytes())
-        && !matches!(
-            name,
-            "NODE_OPTIONS" | "DATABASE_URL" | "SSH_AUTH_SOCK" | "GPG_AGENT_INFO"
-        )
+        && !is_refused(REFUSED, name.as_bytes())
         && ![
             "PASSWORD",
             "PASSWD",
@@ -136,23 +141,25 @@ fn safe_request(name: &str) -> bool {
 }
 
 pub fn blocked_env(name: &[u8]) -> bool {
-    let key = name.to_ascii_uppercase();
+    /// They make a loader, a C library or a shell run or read a file of the caller.
+    const BLOCKED: &[Var] = &[
+        Var::GconvPath,
+        Var::LocPath,
+        Var::NlsPath,
+        Var::HostAliases,
+        Var::ResolvHostConf,
+        Var::BashEnv,
+        Var::ShellFile,
+        Var::ShellOpts,
+        Var::BashOpts,
+        Var::Ifs,
+    ];
+    let starts = |prefix: &[u8]| {
+        name.get(..prefix.len())
+            .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
+    };
     [b"DYLD_".as_slice(), b"LD_", b"BASH_FUNC_", b"PERL"]
-        .iter()
-        .any(|prefix| key.starts_with(prefix))
-        || matches!(
-            key.as_slice(),
-            b"GCONV_PATH"
-                | b"LOCPATH"
-                | b"NLSPATH"
-                | b"HOSTALIASES"
-                | b"RESOLV_HOST_CONF"
-                | b"BASH_ENV"
-                | b"ENV"
-                | b"SHELLOPTS"
-                | b"BASHOPTS"
-                | b"IFS"
-                | b"VIS_PYTHON_INFO"
-                | b"VIS_SEATBELT_ACTIVE"
-        )
+        .into_iter()
+        .any(starts)
+        || is_refused(BLOCKED, name)
 }

@@ -5,11 +5,12 @@ use crate::host::extensions::{
     package::{Scratch, manifest::declared},
 };
 use serde_json::json;
+use vis_contract::env::Var;
 
 fn check_refusal(background: bool) {
     let (_, root) = crate::host::runtime::scratch::create("vis-host-exec-").unwrap();
     let _scratch = Scratch(root.clone());
-    let cmd = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32/cmd.exe");
+    let cmd = PathBuf::from(std::env::var_os(Var::SystemRoot).unwrap()).join("System32/cmd.exe");
     let (path, sha256, size) = approval::executable_pin(&cmd).unwrap();
     let args = ["/d", "/c", "mkdir", "started"];
     // Prove the same command can leave a marker in this directory.

@@ -46,6 +46,7 @@ use std::{
 use vis_cli::{Arguments, Extension, Globals, Name, Output};
 use vis_config::{Config, ConfigPaths, ConfigSources};
 use vis_contract::{
+    env::Var,
     extensions::ExtensionLayer,
     foreign,
     open::{Object, fields_of},
@@ -71,17 +72,17 @@ pub(crate) fn command(globals: &Globals, op: Extension, args: &Arguments) -> Out
             .user_home
             .as_ref()
             .map(PathBuf::from)
-            .or_else(|| env::var_os("HOME").map(PathBuf::from))
+            .or_else(vis_contract::env::home)
             .ok_or_else(|| bad("Set HOME or --user-home."))?
             .canonical()?;
-        let home = env::var_os("VIS_HOME")
-            .filter(|p| !p.is_empty())
-            .map(|p| resolved(&expand(p.as_ref(), &user)))
+        let home = Var::VisHome
+            .path()
+            .map(|p| resolved(&expand(&p, &user)))
             .unwrap_or_else(|| user.join(".vis"));
         let cwd = env::current_dir()?.canonical()?;
-        let global = env::var_os("VIS_EXTENSIONS_DIR")
-            .filter(|p| !p.is_empty())
-            .map(|p| resolved(&expand(p.as_ref(), &user)))
+        let global = Var::ExtensionsDir
+            .path()
+            .map(|p| resolved(&expand(&p, &user)))
             .unwrap_or_else(|| home.join("extensions"));
         let project = cwd.join(".vis/extensions");
         let rt = tokio::runtime::Builder::new_current_thread()

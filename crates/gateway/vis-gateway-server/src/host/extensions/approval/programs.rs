@@ -5,6 +5,7 @@ use crate::host::extensions::package::{manifest::Declaration, session::grants::G
 use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
 use serde_json::Value;
 use std::collections::BTreeSet;
+use vis_contract::env::{Var, is_refused};
 
 const MAX_PROGRAMS: usize = 64;
 const MAX_HOSTS: usize = 64;
@@ -125,6 +126,27 @@ impl Program {
     }
 }
 
+/// The names that Vis sets for a host program, and those that change how a program starts.
+const REFUSED: &[Var] = &[
+    Var::Path,
+    Var::Home,
+    Var::UserProfile,
+    Var::AppData,
+    Var::LocalAppData,
+    Var::TmpDir,
+    Var::ChromiumTmpDir,
+    Var::Temp,
+    Var::Tmp,
+    Var::NodeOptions,
+    Var::BashEnv,
+    Var::ShellFile,
+    Var::ShellOpts,
+    Var::SystemRoot,
+    Var::ComSpec,
+    Var::PathExt,
+    Var::WinDir,
+];
+
 pub(in super::super) fn allowed_host_env(key: &str) -> bool {
     let valid_name = key.len() <= 128
         && key
@@ -137,28 +159,8 @@ pub(in super::super) fn allowed_host_env(key: &str) -> bool {
         && !["LD_", "DYLD_", "LDR_", "_RLD", "BASH_FUNC_", "XDG_"]
             .iter()
             .any(|prefix| key.starts_with(prefix))
-        && !matches!(
-            key.as_str(),
-            "PATH"
-                | "HOME"
-                | "USERPROFILE"
-                | "APPDATA"
-                | "LOCALAPPDATA"
-                | "TMPDIR"
-                | "MAC_CHROMIUM_TMPDIR"
-                | "TEMP"
-                | "TMP"
-                | "NODE_OPTIONS"
-                | "PYTHONPATH"
-                | "PYTHONHOME"
-                | "BASH_ENV"
-                | "ENV"
-                | "SHELLOPTS"
-                | "SYSTEMROOT"
-                | "COMSPEC"
-                | "PATHEXT"
-                | "WINDIR"
-        )
+        && !matches!(key.as_str(), "PYTHONPATH" | "PYTHONHOME")
+        && !is_refused(REFUSED, key.as_bytes())
 }
 
 fn refused(name: &str, why: &str) -> io::Error {

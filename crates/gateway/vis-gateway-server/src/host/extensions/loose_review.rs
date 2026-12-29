@@ -11,7 +11,10 @@ use std::{
     sync::Mutex,
 };
 use vis_codec::etag::sha256_hex;
-use vis_contract::worker::DISCOVER_BYTES;
+use vis_contract::{
+    env::{Var, is_own, is_refused},
+    worker::DISCOVER_BYTES,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Identity {
@@ -95,22 +98,22 @@ pub(super) fn program_name(name: &str) -> bool {
 }
 
 fn env_name(name: &str) -> bool {
-    let key = name.to_ascii_uppercase();
-    !key.starts_with("VIS_")
-        && !vis_tools::worker::host::blocked_env(key.as_bytes())
-        && !matches!(
-            key.as_str(),
-            "PATH"
-                | "HOME"
-                | "USER"
-                | "SHELL"
-                | "TMPDIR"
-                | "PWD"
-                | "HTTP_PROXY"
-                | "HTTPS_PROXY"
-                | "ALL_PROXY"
-                | "NO_PROXY"
-        )
+    /// The names that the worker of an extension sets itself.
+    const REFUSED: &[Var] = &[
+        Var::Path,
+        Var::Home,
+        Var::User,
+        Var::Shell,
+        Var::TmpDir,
+        Var::Pwd,
+        Var::HttpProxy,
+        Var::HttpsProxy,
+        Var::AllProxy,
+        Var::NoProxy,
+    ];
+    !is_own(name)
+        && !vis_tools::worker::host::blocked_env(name.as_bytes())
+        && !is_refused(REFUSED, name.as_bytes())
         && name.len() <= 128
         && name
             .bytes()

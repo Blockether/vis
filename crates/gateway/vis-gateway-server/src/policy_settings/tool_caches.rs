@@ -7,6 +7,7 @@ use std::{
     ffi::OsString,
     path::{Path, PathBuf},
 };
+use vis_contract::env::Var;
 
 /// One cache root before the host checks that it exists.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -38,14 +39,14 @@ impl Os {
 struct Base<'a> {
     home: &'a Path,
     os: Os,
-    env: &'a dyn Fn(&str) -> Option<OsString>,
+    env: &'a dyn Fn(Var) -> Option<OsString>,
     xdg_cache: PathBuf,
     xdg_data: PathBuf,
     local: PathBuf,
 }
 
 impl<'a> Base<'a> {
-    fn new(home: &'a Path, os: Os, env: &'a dyn Fn(&str) -> Option<OsString>) -> Self {
+    fn new(home: &'a Path, os: Os, env: &'a dyn Fn(Var) -> Option<OsString>) -> Self {
         let mut base = Self {
             home,
             os,
@@ -54,21 +55,21 @@ impl<'a> Base<'a> {
             xdg_data: home.join(".local/share"),
             local: home.join("AppData/Local"),
         };
-        if let Some(path) = base.var("XDG_CACHE_HOME") {
+        if let Some(path) = base.var(Var::XdgCacheHome) {
             base.xdg_cache = path;
         }
-        if let Some(path) = base.var("XDG_DATA_HOME") {
+        if let Some(path) = base.var(Var::XdgDataHome) {
             base.xdg_data = path;
         }
-        if let Some(path) = base.var("LOCALAPPDATA") {
+        if let Some(path) = base.var(Var::LocalAppData) {
             base.local = path;
         }
         base
     }
 
     /// An absolute path from a nonblank environment variable.
-    fn var(&self, name: &str) -> Option<PathBuf> {
-        (self.env)(name)
+    fn var(&self, var: Var) -> Option<PathBuf> {
+        (self.env)(var)
             .filter(|value| !value.is_empty())
             .map(PathBuf::from)
             .filter(|path| path.is_absolute())
@@ -88,8 +89,8 @@ impl<'a> Base<'a> {
         vec![
             (
                 "npm",
-                self.var("npm_config_cache")
-                    .or_else(|| self.var("NPM_CONFIG_CACHE"))
+                self.var(Var::NpmCache)
+                    .or_else(|| self.var(Var::UpperNpmCache))
                     .unwrap_or_else(|| match self.os {
                         Os::Windows => self.local.join("npm-cache"),
                         Os::Macos | Os::Other => home.join(".npm"),
@@ -97,8 +98,8 @@ impl<'a> Base<'a> {
             ),
             (
                 "pnpm",
-                self.var("npm_config_store_dir")
-                    .or_else(|| self.var("PNPM_STORE_DIR"))
+                self.var(Var::PnpmStore)
+                    .or_else(|| self.var(Var::PnpmStoreDir))
                     .unwrap_or_else(|| match self.os {
                         Os::Macos => home.join("Library/pnpm/store"),
                         Os::Windows => self.local.join("pnpm/store"),
@@ -108,12 +109,12 @@ impl<'a> Base<'a> {
             ("pnpm", self.platform("pnpm", "pnpm-cache", "pnpm")),
             (
                 "yarn",
-                self.var("YARN_CACHE_FOLDER")
+                self.var(Var::YarnCacheFolder)
                     .unwrap_or_else(|| self.platform("Yarn", "Yarn/Cache", "yarn")),
             ),
             (
                 "yarn",
-                self.var("YARN_GLOBAL_FOLDER")
+                self.var(Var::YarnGlobalFolder)
                     .unwrap_or_else(|| match self.os {
                         Os::Windows => self.local.join("Yarn/Berry"),
                         Os::Macos | Os::Other => home.join(".yarn/berry"),
@@ -121,13 +122,16 @@ impl<'a> Base<'a> {
             ),
             (
                 "bun",
-                self.var("BUN_INSTALL_CACHE_DIR")
-                    .or_else(|| self.var("BUN_INSTALL").map(|bun| bun.join("install/cache")))
+                self.var(Var::BunInstallCacheDir)
+                    .or_else(|| {
+                        self.var(Var::BunInstall)
+                            .map(|bun| bun.join("install/cache"))
+                    })
                     .unwrap_or_else(|| home.join(".bun/install/cache")),
             ),
             (
                 "deno",
-                self.var("DENO_DIR")
+                self.var(Var::DenoDir)
                     .unwrap_or_else(|| self.platform("deno", "deno", "deno")),
             ),
             ("deno", home.join(".deno")),
@@ -136,54 +140,54 @@ impl<'a> Base<'a> {
 
     fn packages(&self) -> Vec<(&'static str, PathBuf)> {
         let cargo = self
-            .var("CARGO_HOME")
+            .var(Var::CargoHome)
             .unwrap_or_else(|| self.home.join(".cargo"));
-        let gopath = (self.env)("GOPATH")
+        let gopath = (self.env)(Var::GoPath)
             .and_then(|paths| std::env::split_paths(&paths).next())
             .filter(|path| path.is_absolute())
             .unwrap_or_else(|| self.home.join("go"));
         vec![
             (
                 "uv",
-                self.var("UV_CACHE_DIR").unwrap_or_else(|| match self.os {
+                self.var(Var::UvCacheDir).unwrap_or_else(|| match self.os {
                     Os::Windows => self.local.join("uv/cache"),
                     Os::Macos | Os::Other => self.xdg_cache.join("uv"),
                 }),
             ),
             (
                 "pip3",
-                self.var("PIP_CACHE_DIR")
+                self.var(Var::PipCacheDir)
                     .unwrap_or_else(|| self.platform("pip", "pip/Cache", "pip")),
             ),
             // It also holds the virtualenvs that Poetry keeps outside a project.
             (
                 "poetry",
-                self.var("POETRY_CACHE_DIR")
+                self.var(Var::PoetryCacheDir)
                     .unwrap_or_else(|| self.platform("pypoetry", "pypoetry/Cache", "pypoetry")),
             ),
             (
                 "pipenv",
-                self.var("PIPENV_CACHE_DIR")
+                self.var(Var::PipenvCacheDir)
                     .unwrap_or_else(|| self.platform("pipenv", "pipenv/pipenv/Cache", "pipenv")),
             ),
             ("cargo", cargo.join("registry")),
             ("cargo", cargo.join("git")),
             (
                 "go",
-                self.var("GOMODCACHE")
+                self.var(Var::GoModCache)
                     .unwrap_or_else(|| gopath.join("pkg/mod")),
             ),
             ("java", self.home.join(".m2/repository")),
             ("java", self.home.join(".m2/wrapper")),
             (
                 "clojure",
-                self.var("GITLIBS")
+                self.var(Var::GitLibs)
                     .unwrap_or_else(|| self.home.join(".gitlibs")),
             ),
             ("lein", self.lein().join("self-installs")),
             (
                 "gradle",
-                self.var("GRADLE_USER_HOME")
+                self.var(Var::GradleUserHome)
                     .unwrap_or_else(|| self.home.join(".gradle"))
                     .join("caches"),
             ),
@@ -193,9 +197,9 @@ impl<'a> Base<'a> {
     /// The home of Leiningen, by the rules of its start script.
     fn lein(&self) -> PathBuf {
         let usual = self.home.join(".lein");
-        self.var("LEIN_HOME").unwrap_or_else(|| {
+        self.var(Var::LeinHome).unwrap_or_else(|| {
             let is_xdg = self.os != Os::Windows && !usual.is_dir();
-            match self.var("XDG_CACHE_HOME") {
+            match self.var(Var::XdgCacheHome) {
                 Some(cache) if is_xdg => cache.join("leiningen"),
                 Some(_) | None => usual,
             }
@@ -205,15 +209,17 @@ impl<'a> Base<'a> {
     /// The home of nvm. The Windows program has another variable and folder.
     fn nvm(&self) -> PathBuf {
         match self.os {
-            Os::Windows => self.var("NVM_HOME").unwrap_or_else(|| self.roaming("nvm")),
+            Os::Windows => self
+                .var(Var::NvmHome)
+                .unwrap_or_else(|| self.roaming("nvm")),
             Os::Macos | Os::Other => self
-                .var("NVM_DIR")
+                .var(Var::NvmDir)
                 .unwrap_or_else(|| self.home.join(".nvm")),
         }
     }
 
     fn roaming(&self, name: &str) -> PathBuf {
-        self.var("APPDATA")
+        self.var(Var::AppData)
             .unwrap_or_else(|| self.home.join("AppData/Roaming"))
             .join(name)
     }
@@ -222,32 +228,32 @@ impl<'a> Base<'a> {
     /// them, because the user runs the same files outside the jail.
     fn versions(&self) -> Vec<PathBuf> {
         let home = self.home;
-        let shared = |variable: &str, windows: &str, name: &str| {
+        let shared = |variable: Var, windows: &str, name: &str| {
             self.var(variable).unwrap_or_else(|| match self.os {
                 Os::Windows => self.local.join(windows),
                 Os::Macos | Os::Other => self.xdg_data.join(name),
             })
         };
         let mut found = vec![
-            self.var("RUSTUP_HOME")
+            self.var(Var::RustupHome)
                 .unwrap_or_else(|| home.join(".rustup")),
             // `nvm.sh` and `profiles.clj` are here. The user runs them in each terminal.
             self.nvm(),
             self.lein(),
-            self.var("PYENV_ROOT")
+            self.var(Var::PyenvRoot)
                 .unwrap_or_else(|| home.join(".pyenv")),
-            self.var("ASDF_DATA_DIR")
+            self.var(Var::AsdfDataDir)
                 .unwrap_or_else(|| home.join(".asdf")),
-            self.var("SDKMAN_DIR")
+            self.var(Var::SdkmanDir)
                 .unwrap_or_else(|| home.join(".sdkman"))
                 .join("candidates"),
-            shared("MISE_DATA_DIR", "mise", "mise"),
-            self.var("VOLTA_HOME").unwrap_or_else(|| match self.os {
+            shared(Var::MiseDataDir, "mise", "mise"),
+            self.var(Var::VoltaHome).unwrap_or_else(|| match self.os {
                 Os::Windows => self.local.join("Volta"),
                 Os::Macos | Os::Other => home.join(".volta"),
             }),
         ];
-        let fnm = self.var("FNM_DIR").map(|fnm| vec![fnm]);
+        let fnm = self.var(Var::FnmDir).map(|fnm| vec![fnm]);
         found.extend(fnm.unwrap_or_else(|| match self.os {
             Os::Windows => vec![self.roaming("fnm")],
             Os::Macos => vec![
@@ -266,7 +272,7 @@ impl<'a> Base<'a> {
             Os::Windows => &[".exe", ".cmd", ".bat"],
             Os::Macos | Os::Other => &[""],
         };
-        (self.env)("PATH").is_some_and(|path| {
+        (self.env)(Var::Path).is_some_and(|path| {
             std::env::split_paths(&path)
                 .filter(|dir| dir.is_absolute())
                 .any(|dir| {
@@ -279,7 +285,7 @@ impl<'a> Base<'a> {
 }
 
 /// Whether the host has the program that makes `cache` at its first run.
-pub(crate) fn is_wanted(cache: &Cache, env: &dyn Fn(&str) -> Option<OsString>) -> bool {
+pub(crate) fn is_wanted(cache: &Cache, env: &dyn Fn(Var) -> Option<OsString>) -> bool {
     cache
         .program
         .is_some_and(|program| Base::new(Path::new(""), Os::HOST, env).has(program))
@@ -287,9 +293,9 @@ pub(crate) fn is_wanted(cache: &Cache, env: &dyn Fn(&str) -> Option<OsString>) -
 
 /// The user cache folders the jail always grants: `~/.cache`, and `XDG_CACHE_HOME` when it
 /// names another absolute folder. Many tools write to `~/.cache` and ignore XDG.
-pub(crate) fn user_caches(home: &Path, env: &dyn Fn(&str) -> Option<OsString>) -> Vec<Cache> {
+pub(crate) fn user_caches(home: &Path, env: &dyn Fn(Var) -> Option<OsString>) -> Vec<Cache> {
     let default = home.join(".cache");
-    let xdg = env("XDG_CACHE_HOME")
+    let xdg = env(Var::XdgCacheHome)
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
         .filter(|path| path.is_absolute() && *path != default);
@@ -304,11 +310,7 @@ pub(crate) fn user_caches(home: &Path, env: &dyn Fn(&str) -> Option<OsString>) -
 }
 
 /// The candidate roots for `home`. `env` reads the gateway environment.
-pub(crate) fn candidates(
-    home: &Path,
-    os: Os,
-    env: &dyn Fn(&str) -> Option<OsString>,
-) -> Vec<Cache> {
+pub(crate) fn candidates(home: &Path, os: Os, env: &dyn Fn(Var) -> Option<OsString>) -> Vec<Cache> {
     let base = Base::new(home, os, env);
     let written = |program, path| Cache {
         path,
@@ -340,7 +342,7 @@ mod tests {
             .iter()
             .map(|(k, v)| ((*k).to_owned(), OsString::from(v)))
             .collect();
-        candidates(Path::new("/h"), os, &|name| vars.get(name).cloned())
+        candidates(Path::new("/h"), os, &|var| vars.get(var.name()).cloned())
             .into_iter()
             .map(|c| (c.path.to_string_lossy().replace('\\', "/"), c.read_only))
             .collect()

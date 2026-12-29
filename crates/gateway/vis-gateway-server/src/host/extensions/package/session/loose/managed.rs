@@ -8,7 +8,7 @@ use crate::host::{
 #[cfg(unix)]
 use std::sync::atomic::Ordering;
 use vis_codec::lock::Lock;
-use vis_contract::worker::Fault;
+use vis_contract::{env::Var, worker::Fault};
 use vis_tools::worker::runtime::RuntimeFuture;
 
 pub(in super::super) struct WorkerLaunch {
@@ -254,10 +254,10 @@ impl WorkerLaunch {
     ) -> io::Result<Option<(vis_tools::worker::host::SharedPackage, Capabilities)>> {
         let run = text(&self.run)?.to_owned();
         let mut environment = access.environment().clone();
-        environment.insert(vis_contract::env::Var::TmpDir.into(), run.clone());
-        environment.insert(vis_contract::env::Var::VisHome.into(), run);
+        environment.insert(Var::TmpDir.into(), run.clone());
+        environment.insert(Var::VisHome.into(), run);
         environment.insert(
-            vis_contract::env::Var::Executables.into(),
+            Var::Executables.into(),
             crate::json_text(access.approved_programs()),
         );
         if let Some(proxy) = proxy {

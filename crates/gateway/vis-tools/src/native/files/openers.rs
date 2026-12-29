@@ -7,7 +7,10 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
 };
-use vis_contract::files::{FileOpener, FileOpeners};
+use vis_contract::{
+    env::{Var, home},
+    files::{FileOpener, FileOpeners},
+};
 
 /// How an opener takes the line to stand at.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -168,6 +171,11 @@ struct Host {
     editor: Option<PathBuf>,
 }
 
+/// The program that opens each file for the person.
+pub(super) fn editor() -> Option<PathBuf> {
+    Var::FileEditor.path().filter(|editor| editor.is_absolute())
+}
+
 impl Host {
     fn current() -> Self {
         let mut apps: Vec<PathBuf> = [
@@ -179,19 +187,17 @@ impl Host {
         .into_iter()
         .map(PathBuf::from)
         .collect();
-        if let Some(home) = std::env::var_os("HOME") {
-            apps.insert(1, PathBuf::from(home).join("Applications"));
+        if let Some(home) = home() {
+            apps.insert(1, home.join("Applications"));
         }
         Self {
             is_mac: cfg!(target_os = "macos"),
             is_windows: cfg!(windows),
             apps,
-            path: std::env::var_os("PATH")
+            path: std::env::var_os(Var::Path)
                 .map(|path| std::env::split_paths(&path).collect())
                 .unwrap_or_default(),
-            editor: std::env::var_os("VIS_FILE_EDITOR")
-                .map(PathBuf::from)
-                .filter(|editor| editor.is_absolute()),
+            editor: editor(),
         }
     }
 

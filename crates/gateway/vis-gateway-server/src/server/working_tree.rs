@@ -3,6 +3,7 @@ use std::{
     path::Path,
     process::{Command, Output, Stdio},
 };
+use vis_contract::env::Var;
 
 fn git(root: &Path, args: &[&str]) -> io::Result<Output> {
     let mut command = Command::new("git");
@@ -14,10 +15,10 @@ fn git(root: &Path, args: &[&str]) -> io::Result<Output> {
     let null = if cfg!(windows) { "NUL" } else { "/dev/null" };
     command
         .current_dir(root)
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", null)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("LC_ALL", "C")
+        .env(Var::GitConfigNoSystem, "1")
+        .env(Var::GitConfigGlobal, null)
+        .env(Var::GitTerminalPrompt, "0")
+        .env(Var::LcAll, "C")
         .args([
             "-c",
             "core.fsmonitor=false",

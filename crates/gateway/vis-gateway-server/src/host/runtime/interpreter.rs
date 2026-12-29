@@ -12,7 +12,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use vis_contract::{foreign, package::Interpreter};
+use vis_contract::{env::Var, foreign, package::Interpreter};
 pub(super) use vis_python_runtime::virtualenv;
 #[cfg(windows)]
 pub(super) use vis_python_runtime::windows::prepare_shell;
@@ -184,7 +184,7 @@ pub(in crate::host) fn bind(package: Package, raw: &Value) -> io::Result<Package
     if let Some(spec) = &package.descriptor().interpreter {
         let descriptor = package.descriptor();
         let exe = env::current_exe().ok();
-        let resources = env::var_os("VIS_GATEWAY_RESOURCES").map(PathBuf::from);
+        let resources = Var::GatewayResources.path();
         let roots = [exe.as_deref().and_then(Path::parent), resources.as_deref()]
             .into_iter()
             .flatten()
@@ -471,7 +471,7 @@ fn search(kind: Kind<'_>) -> Vec<Candidate> {
     }
     #[cfg(windows)]
     {
-        dirs.extend(env::var_os("SystemRoot").map(PathBuf::from));
+        dirs.extend(Var::SystemRoot.path());
         names_in(&["py.exe", "python.exe"], &dirs)
     }
     #[cfg(unix)]
@@ -498,7 +498,7 @@ fn search(kind: Kind<'_>) -> Vec<Candidate> {
 
 #[cfg(unix)]
 fn external_search(dirs: Vec<PathBuf>, token: &str, _id: &str) -> Vec<Candidate> {
-    let home = env::var_os("HOME").map(PathBuf::from);
+    let home = vis_contract::env::home();
     names_in(&[token], &external_dirs(dirs, home.as_deref()))
 }
 
@@ -517,18 +517,25 @@ fn external_dirs(mut dirs: Vec<PathBuf>, home: Option<&Path>) -> Vec<PathBuf> {
 
 #[cfg(windows)]
 fn external_search(mut dirs: Vec<PathBuf>, token: &str, id: &str) -> Vec<Candidate> {
-    let scoop = env::var_os("SCOOP")
-        .map(PathBuf::from)
-        .or_else(|| env::var_os("USERPROFILE").map(|home| PathBuf::from(home).join("scoop")));
+    let scoop = Var::Scoop
+        .path()
+        .or_else(|| Some(Var::UserProfile.path()?.join("scoop")));
     dirs.extend(scoop.map(|root| root.join("apps").join(id).join("current")));
     dirs.extend(
-        env::var_os("SCOOP_GLOBAL")
-            .map(|root| PathBuf::from(root).join("apps").join(id).join("current")),
+        Var::ScoopGlobal
+            .path()
+            .map(|root| root.join("apps").join(id).join("current")),
     );
     dirs.extend(
-        env::var_os("LOCALAPPDATA").map(|root| PathBuf::from(root).join("Microsoft/WinGet/Links")),
+        Var::LocalAppData
+            .path()
+            .map(|root| root.join("Microsoft/WinGet/Links")),
     );
-    dirs.extend(env::var_os("ProgramFiles").map(|root| PathBuf::from(root).join("WinGet/Links")));
+    dirs.extend(
+        Var::ProgramFiles
+            .path()
+            .map(|root| root.join("WinGet/Links")),
+    );
     dirs.retain(|dir| dir.is_absolute());
     // Resolve Scoop shims only in the trusted search. Never rewrite a machine override.
     for dir in &mut dirs {

@@ -3,6 +3,7 @@ use std::{collections::BTreeMap, io::Write as _};
 use vis_codec::sse::{Decoder, Item};
 use vis_contract::{
     content::Block,
+    env::home,
     event::{Kind, StepText, StepTextField, StepUpdated, TurnEnded},
     provider::ModelsCatalog,
     sessions::{ModelPref, SessionCreated, SessionModel},
@@ -136,7 +137,7 @@ pub(super) fn execute(globals: &Globals, args: &Arguments) -> io::Result<Output>
     // Check the schema and the toggles before any provider spend: a mistake is a usage error.
     let schema = match args.value(Name::JsonSchema) {
         None => None,
-        Some(value) => match structured::read_arg(value, env::var_os("HOME").map(PathBuf::from)) {
+        Some(value) => match structured::read_arg(value, home()) {
             Ok(arg) => Some(arg.schema),
             Err(error) => return Ok(schema_error(args.flag(Name::Json), &error)),
         },
@@ -977,8 +978,8 @@ fn trajectory(endpoint: &Endpoint, route: &str, path: &str, mut output: Output) 
         let from = format!("{route}/trajectory.json");
         let document = endpoint.raw_request(Method::GET, &from, None, QUICK, ANSWER_LIMIT)?;
         let IgnoredAny = read(&document)?;
-        let path = match (path.strip_prefix("~/"), env::var_os("HOME")) {
-            (Some(rest), Some(home)) => PathBuf::from(home).join(rest),
+        let path = match (path.strip_prefix("~/"), home()) {
+            (Some(rest), Some(home)) => home.join(rest),
             _ => PathBuf::from(path),
         };
         let path = std::path::absolute(path)?;

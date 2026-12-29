@@ -11,6 +11,7 @@ use std::{
 };
 use vis_contract::{
     base64::{base64_decode, base64_encode},
+    env::Var,
     push::WebPushStatus,
 };
 use vis_gateway_core::devices::{Alert, AlertData, Verdict};
@@ -122,7 +123,7 @@ fn identity(home: &Path, rng: &rand::SystemRandom) -> Option<signature::EcdsaKey
 }
 
 fn subject() -> String {
-    crate::nonblank("VIS_WEB_PUSH_SUBJECT").unwrap_or_else(|| SUBJECT.into())
+    Var::WebPushSubject.text().unwrap_or_else(|| SUBJECT.into())
 }
 
 fn valid_subject(subject: &str) -> bool {

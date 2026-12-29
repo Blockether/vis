@@ -50,7 +50,7 @@ use crate::{
 };
 use serde::Deserialize;
 use std::{io, path::PathBuf, sync::Arc};
-use vis_contract::{foreign, provider::Pricing, turns::TurnFeatures};
+use vis_contract::{env::Var, foreign, provider::Pricing, turns::TurnFeatures};
 use vis_engine::{
     driver::{Invocation, Tools},
     queue::Turn,
@@ -94,11 +94,9 @@ pub(crate) fn spawn_blocking<T: Send + 'static>(
     }
 }
 
-pub(crate) fn retention_duration(name: &str, default: i64) -> std::time::Duration {
-    let ms = std::env::var(name)
-        .ok()
-        .and_then(|value| value.trim().parse::<i64>().ok())
-        .unwrap_or(default);
+/// A time in milliseconds. A number below zero counts as zero, which turns a limit off.
+pub(crate) fn retention_duration(var: Var, default: i64) -> std::time::Duration {
+    let ms = var.number::<i64>().unwrap_or(default);
     std::time::Duration::from_millis(ms.max(0).unsigned_abs())
 }
 

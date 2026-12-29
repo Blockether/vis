@@ -4,16 +4,17 @@ use std::{
     env, io,
     path::{Path, PathBuf},
 };
+use vis_contract::env::Var;
 
 /// A local SDK service supplies a private runtime directory beside its database.
 /// A managed CLI gateway normally shares the user's logs and devices.
 fn service_home() -> Option<&'static Path> {
     static SERVICE: std::sync::LazyLock<Option<PathBuf>> = std::sync::LazyLock::new(|| {
-        if env::var("VIS_GATEWAY_MANAGED").as_deref() != Ok("1") {
+        if !Var::GatewayManaged.is_on() {
             return None;
         }
-        let db = PathBuf::from(env::var_os("VIS_DB_PATH")?);
-        let runtime = PathBuf::from(env::var_os("VIS_RUNTIME_DIR")?);
+        let db = Var::DbPath.path()?;
+        let runtime = Var::RuntimeDir.path()?;
         let cwd = env::current_dir().ok()?;
         service_directory(&cwd, &db, &runtime).then_some(cwd)
     });
@@ -55,10 +56,7 @@ pub(crate) fn log_service_start(port: u16) -> io::Result<()> {
 }
 
 pub(crate) fn prepare() -> io::Result<Option<PathBuf>> {
-    let Some(setting) = env::var_os("VIS_RUNTIME_DIR").filter(|p| !p.is_empty()) else {
-        return Ok(None);
-    };
-    check(Path::new(&setting)).map(Some)
+    Var::RuntimeDir.path().map(|dir| check(&dir)).transpose()
 }
 
 fn refusal(path: &Path, reason: impl std::fmt::Display) -> io::Error {

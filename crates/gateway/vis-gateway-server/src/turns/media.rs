@@ -169,7 +169,12 @@ fn strip_file_url(s: &str) -> String {
 }
 
 fn expand_home(s: String) -> String {
-    let home = || std::env::var("HOME").ok().filter(|h| !h.is_empty());
+    let home = || {
+        vis_contract::env::home()?
+            .into_os_string()
+            .into_string()
+            .ok()
+    };
     if s == "~" {
         return home().unwrap_or(s);
     }

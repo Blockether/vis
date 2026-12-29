@@ -30,7 +30,7 @@ use tokio::{
     task::{JoinHandle, JoinSet},
     time::timeout,
 };
-use vis_contract::base64::base64_encode;
+use vis_contract::{base64::base64_encode, env::Var};
 use vis_gateway_core::ports::Random;
 use vis_policy::Network;
 
@@ -120,29 +120,30 @@ impl Drop for Proxy {
 }
 
 impl Proxy {
+    /// The proxy variables that common HTTP clients read.
+    pub(in crate::host) const KEYS: [Var; 6] = [
+        Var::LowerHttpProxy,
+        Var::LowerHttpsProxy,
+        Var::LowerAllProxy,
+        Var::HttpProxy,
+        Var::HttpsProxy,
+        Var::AllProxy,
+    ];
+
     /// The variables that send a worker's HTTP clients through this proxy.
     pub(in crate::host::extensions) fn environment(
         &self,
     ) -> std::collections::BTreeMap<String, String> {
-        let mut environment: std::collections::BTreeMap<String, String> = [
-            "http_proxy",
-            "https_proxy",
-            "all_proxy",
-            "HTTP_PROXY",
-            "HTTPS_PROXY",
-            "ALL_PROXY",
-        ]
-        .into_iter()
-        .map(|key| (key.to_owned(), self.url.clone()))
-        .collect();
-        for (key, value) in [
-            ("no_proxy", ""),
-            ("NO_PROXY", ""),
-            ("NODE_USE_ENV_PROXY", "1"),
-        ] {
-            environment.insert(key.to_owned(), value.to_owned());
-        }
-        environment
+        Self::KEYS
+            .into_iter()
+            .map(|key| (key, self.url.as_str()))
+            .chain([
+                (Var::LowerNoProxy, ""),
+                (Var::NoProxy, ""),
+                (Var::NodeUseEnvProxy, "1"),
+            ])
+            .map(|(key, value)| (key.into(), value.to_owned()))
+            .collect()
     }
 
     pub(in crate::host::extensions) async fn start(

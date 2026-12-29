@@ -11,6 +11,7 @@ use std::{
     io::{self, Read, Write},
     path::{Path, PathBuf},
 };
+use vis_contract::env::Var;
 
 #[cfg(windows)]
 use std::os::windows::fs::FileExt;
@@ -33,9 +34,7 @@ const REPLAY: u64 = 64 * 1024;
 const MAX_CLIENTS: usize = 8;
 
 pub fn directory(home: &Path) -> PathBuf {
-    std::env::var_os("VIS_BRIDGE_DIR")
-        .filter(|p| !p.is_empty())
-        .map_or_else(|| home.join("bridge"), PathBuf::from)
+    Var::BridgeDir.path().unwrap_or_else(|| home.join("bridge"))
 }
 
 fn suffix(id: &str) -> String {

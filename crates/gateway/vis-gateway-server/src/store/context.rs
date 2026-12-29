@@ -385,7 +385,7 @@ pub(super) fn overlay_root(view: &mut SessionContext, is_member: bool) {
         VersionControlKind::None
     } else {
         let kind = crate::host::vc::vcs_kind(root);
-        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let home = vis_contract::env::home();
         view.session_root = Some(home_relative(Path::new(root), home.as_deref()));
         kind
     };

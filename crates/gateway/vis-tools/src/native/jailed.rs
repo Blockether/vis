@@ -56,7 +56,10 @@ use crate::{
     native::{OwnedShell, ShellChild},
 };
 use std::{path::Path, process::ExitStatus};
-use vis_contract::shell::{LaunchOp, Rlimit};
+use vis_contract::{
+    env::Var,
+    shell::{LaunchOp, Rlimit},
+};
 
 /// The shell in the session jail. A request cannot add a write root.
 #[expect(
@@ -213,8 +216,10 @@ impl crate::native::Launcher for JailedShell {
         if request.environment != crate::ShellEnvironment::Replace
             && let Some(scratch) = self.scope.scratch.as_deref().and_then(Path::to_str)
         {
-            let is_set = |name: &str| request.env.iter().any(|(key, _)| key.trim() == name);
-            let names = ["TMP", "TEMP"].into_iter().filter(|name| !is_set(name));
+            let is_set = |var: Var| request.env.iter().any(|(key, _)| key.trim() == var.name());
+            let names = [Var::Tmp, Var::Temp]
+                .into_iter()
+                .filter(|var| !is_set(*var));
             env.extend(names.map(|name| (name.into(), scratch.into())));
         }
         let command = shell::command(request, Path::new(&cwd.path), env)?;

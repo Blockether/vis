@@ -38,7 +38,6 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{Arc, atomic::Ordering},
 };
-use vis_contract::worker::Namespace;
 use vis_contract::{
     activity::Projection,
     extensions::ExtensionLayer,
@@ -51,6 +50,7 @@ use vis_contract::{
         Operation as Frame, PROTOCOL_VERSION,
     },
 };
+use vis_contract::{env::Var, worker::Namespace};
 #[cfg(unix)]
 use vis_policy::WorkerPaths;
 #[cfg(unix)]
@@ -471,12 +471,9 @@ pub(in crate::host) fn layers(
     user: &Path,
     session_root: Option<&Path>,
 ) -> impl Iterator<Item = (ExtensionLayer, PathBuf)> {
-    let global = env::var_os("VIS_EXTENSIONS_DIR")
-        .filter(|p| !p.is_empty())
-        .map_or_else(
-            || home.join("extensions"),
-            |p| resolved(&expand(p.as_ref(), user)),
-        );
+    let global = Var::ExtensionsDir
+        .path()
+        .map_or_else(|| home.join("extensions"), |p| resolved(&expand(&p, user)));
     // As in Vis, a session root whose `.vis` is the Vis home has no project scope.
     let real = |p: &Path| fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
     let project = session_root

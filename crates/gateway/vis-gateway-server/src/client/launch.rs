@@ -1,12 +1,12 @@
 use super::*;
-use vis_contract::{foreign, web::WebLaunch};
+use vis_contract::{env::Var, foreign, web::WebLaunch};
 
 mod pairing;
 
 pub(crate) fn advertise(args: &Arguments) -> Option<String> {
     args.value(Name::Advertise)
         .map(str::to_owned)
-        .or_else(|| nonblank("VIS_GATEWAY_ADVERTISE"))
+        .or_else(|| Var::GatewayAdvertise.text())
 }
 
 /// The part of `config.yml` about this gateway.

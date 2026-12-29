@@ -19,6 +19,7 @@ use std::{
     sync::{Arc, Mutex, PoisonError},
 };
 use vis_codec::etag::sha256_hex;
+use vis_contract::env::Var;
 use vis_policy::{LaunchOp, Profile};
 
 pub const RELEASE_TAG: &str = "v0.5.1";
@@ -761,12 +762,12 @@ fn child_env(command: &Command, explicit_env: bool) -> Vec<Vec<u8>> {
         return env;
     }
     for (key, value) in [
-        ("npm_config_yes", "false"),
-        ("GIT_TERMINAL_PROMPT", "0"),
-        ("GH_PROMPT_DISABLED", "1"),
-        ("PIP_NO_INPUT", "1"),
+        (Var::NpmYes, "false"),
+        (Var::GitTerminalPrompt, "0"),
+        (Var::GhPromptDisabled, "1"),
+        (Var::PipNoInput, "1"),
     ] {
-        if !assigned.contains(&key.as_bytes().to_ascii_uppercase()) {
+        if !assigned.contains(&key.name().as_bytes().to_ascii_uppercase()) {
             env.push(format!("{key}={value}").into_bytes());
         }
     }

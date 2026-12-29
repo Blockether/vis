@@ -10,7 +10,7 @@ use std::{
 };
 use tokio::sync::mpsc;
 use vis_config::Sandboxes;
-use vis_contract::config::McpStdio;
+use vis_contract::{config::McpStdio, env::Var};
 use vis_gateway_core::{mcp::Definition, services::ApiFuture};
 use vis_mcp::stdio::{self, ChildPipe};
 use vis_policy::Egress;
@@ -134,13 +134,14 @@ impl stdio::Jail for Jail {
 
 /// Find a bare command name on the host PATH with the PATHEXT extensions.
 fn resolve(name: &Path) -> Option<PathBuf> {
-    let extensions: Vec<String> = env::var("PATHEXT")
-        .unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into())
+    let extensions: Vec<String> = Var::PathExt
+        .text()
+        .unwrap_or_else(|| ".COM;.EXE;.BAT;.CMD".into())
         .split(';')
         .filter(|ext| !ext.is_empty())
         .map(str::to_owned)
         .collect();
-    let path = env::var_os("PATH")?;
+    let path = env::var_os(Var::Path)?;
     env::split_paths(&path).find_map(|dir| {
         let base = dir.join(name);
         let mut names = vec![];
@@ -176,8 +177,8 @@ fn spawn(
     {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
-    let resources = env::var_os("VIS_GATEWAY_RESOURCES")
-        .map(PathBuf::from)
+    let resources = Var::GatewayResources
+        .path()
         .or_else(|| {
             env::current_exe()
                 .ok()
@@ -194,9 +195,7 @@ fn spawn(
     };
     let Some(sandboxes) = policy else {
         let temp = crate::compat::fs::canonicalize(env::temp_dir())?;
-        let home = env::var_os("USERPROFILE")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| state.to_owned());
+        let home = Var::UserProfile.path().unwrap_or_else(|| state.to_owned());
         let cwd = spec
             .cwd
             .as_ref()
@@ -205,15 +204,15 @@ fn spawn(
             .map_or_else(env::current_dir, Ok)?;
         let mut command = command(executable, cwd, &home, &temp, spec);
         for name in [
-            "PATH",
-            "PATHEXT",
-            "SystemRoot",
-            "SystemDrive",
-            "ProgramFiles",
-            "APPDATA",
-            "LOCALAPPDATA",
-            "USERNAME",
-            "COMSPEC",
+            Var::Path,
+            Var::PathExt,
+            Var::SystemRoot,
+            Var::SystemDrive,
+            Var::ProgramFiles,
+            Var::AppData,
+            Var::LocalAppData,
+            Var::UserName,
+            Var::ComSpec,
         ] {
             if let Some(value) = env::var_os(name) {
                 command.env(name, value);
@@ -259,7 +258,7 @@ fn spawn(
         return Err(bad());
     }
     let mut command = command(executable, cwd, &scratch.0, &scratch.0, spec);
-    for name in ["PATH", "PATHEXT", "COMSPEC"] {
+    for name in [Var::Path, Var::PathExt, Var::ComSpec] {
         if let Some(value) = env::var_os(name) {
             command.env(name, value);
         }
@@ -286,14 +285,15 @@ fn command(
     command
         .env_clear()
         .current_dir(cwd)
-        .env("USERPROFILE", home)
-        .env("TEMP", temp)
-        .env("TMP", temp)
+        .env(Var::UserProfile, home)
+        .env(Var::Temp, temp)
+        .env(Var::Tmp, temp)
         .args(spec.args.iter().flatten());
     for (name, value) in spec.env.iter().flatten() {
-        let reserved = ["USERPROFILE", "TEMP", "TMP", "PATH"]
-            .iter()
-            .any(|key| key.eq_ignore_ascii_case(name));
+        let reserved = matches!(
+            Var::of(name),
+            Some(Var::UserProfile | Var::Temp | Var::Tmp | Var::Path)
+        );
         if !blocked_env(name.as_bytes()) && !reserved {
             command.env(name, value);
         }

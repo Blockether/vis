@@ -2,7 +2,7 @@
 
 mod automations;
 
-use crate::{Options, argument, discovery, nonblank, release_version};
+use crate::{Options, argument, discovery, release_version};
 use http_body_util::{BodyExt, Full};
 use hyper::{Method, Request, Uri, body::Bytes};
 use hyper_util::rt::TokioIo;
@@ -24,7 +24,7 @@ use vis_cli::{
     SessionAction, Sessions,
 };
 use vis_codec::id::is_uuid;
-use vis_contract::{gateway::GatewayState, header::Header};
+use vis_contract::{env::Var, gateway::GatewayState, header::Header};
 use vis_tools::worker::host::exit;
 
 mod media;
@@ -178,7 +178,7 @@ impl Endpoint {
 
     fn remote(globals: &Globals) -> io::Result<Option<Self>> {
         let explicit = globals.gateway.as_deref();
-        let from_env = nonblank("VIS_GATEWAY_URL");
+        let from_env = Var::GatewayUrl.text();
         let missing = || {
             argument(
                 "--gateway needs a gateway address: HOST, HOST:PORT or http(s)://HOST[:PORT] (or set VIS_GATEWAY_URL).",
@@ -226,7 +226,7 @@ impl Endpoint {
             token: globals
                 .gateway_token
                 .clone()
-                .or_else(|| nonblank("VIS_GATEWAY_TOKEN")),
+                .or_else(|| Var::GatewayToken.text()),
             local_pid: None,
             lifecycle_min: None,
             lease: None,
@@ -542,7 +542,8 @@ impl<'a> Target<'a> {
         let boot = self.path(".boot.json");
         let live_boot = discovery::read(&boot)
             .is_some_and(|boot: discovery::Boot| discovery::pid_alive(boot.pid));
-        let port = nonblank("VIS_GATEWAY_START_PORT")
+        let port = Var::GatewayStartPort
+            .text()
             .map(|v| v.parse())
             .transpose()
             .map_err(|_| argument("Invalid VIS_GATEWAY_START_PORT"))?
@@ -614,10 +615,10 @@ impl<'a> Target<'a> {
                 "--token-file",
             ])
             .arg(&self.opt.token_file)
-            .env(vis_contract::env::Var::VisHome, &self.opt.home)
-            .env("VIS_GATEWAY_MANAGED", "1")
-            .env_remove("VIS_GATEWAY_URL")
-            .env_remove("VIS_GATEWAY_TOKEN")
+            .env(Var::VisHome, &self.opt.home)
+            .env(Var::GatewayManaged, "1")
+            .env_remove(Var::GatewayUrl)
+            .env_remove(Var::GatewayToken)
             .stdin(Stdio::null())
             .stderr(Stdio::from(out.try_clone()?))
             .stdout(Stdio::from(out));
@@ -625,7 +626,7 @@ impl<'a> Target<'a> {
             cmd.arg("--require-token");
         }
         if let Some(runtime) = &globals.runtime {
-            cmd.env("VIS_RUNTIME", runtime);
+            cmd.env(Var::Runtime, runtime);
         }
         #[cfg(unix)]
         {
@@ -754,15 +755,15 @@ fn with_child(
         .ok_or_else(|| io::Error::other("Missing client command."))?;
     let mut child = Command::new(program);
     let url = endpoint.url();
-    child.args(rest).env("VIS_GATEWAY_URL", &url).env(
-        "VIS_GATEWAY_TOKEN",
+    child.args(rest).env(Var::GatewayUrl, &url).env(
+        Var::GatewayToken,
         endpoint.token.as_deref().unwrap_or_default(),
     );
     if let Some(runtime) = &globals.runtime {
-        child.env("VIS_RUNTIME", runtime);
+        child.env(Var::Runtime, runtime);
     }
     if let Some(temp) = temp {
-        child.env(vis_contract::env::Var::TmpDir, temp);
+        child.env(Var::TmpDir, temp);
     }
     let result = child.status();
     endpoint.release(&client);
@@ -910,7 +911,7 @@ fn status_command(globals: &Globals, args: &Arguments) -> io::Result<Output> {
 
 fn stop_command(globals: &Globals, args: &Arguments) -> io::Result<Output> {
     let if_idle = args.flag(Name::IfIdle);
-    if globals.gateway.is_some() || nonblank("VIS_GATEWAY_URL").is_some() {
+    if globals.gateway.is_some() || Var::GatewayUrl.text().is_some() {
         return Ok(if if_idle {
             Output::stdout("gateway is a --gateway target on another machine - left alone\n")
         } else {

@@ -1,7 +1,7 @@
 //! PowerShell 7 commands for the Windows jail: the executable, the script and the
 //! shell argv.
 
-use vis_contract::{base64::base64_encode, shell::Interpreter};
+use vis_contract::{base64::base64_encode, env::Var, shell::Interpreter};
 
 /// The interpreter name carried by a shell result.
 pub(super) const INTERPRETER: Interpreter = if cfg!(windows) {
@@ -12,11 +12,10 @@ pub(super) const INTERPRETER: Interpreter = if cfg!(windows) {
 
 /// PowerShell 7 below Program Files. The Windows jail starts a program from
 /// Program Files without a copy. Windows PowerShell 5.1 does not start in it.
-pub fn executable(program_files: Option<&str>) -> String {
-    format!(
-        "{}\\PowerShell\\7\\pwsh.exe",
-        program_files.unwrap_or("C:\\Program Files")
-    )
+pub fn executable() -> String {
+    let programs = Var::ProgramFiles.text();
+    let programs = programs.as_deref().unwrap_or("C:\\Program Files");
+    format!("{programs}\\PowerShell\\7\\pwsh.exe")
 }
 
 /// The script that runs `command`. The jail cannot list the ancestors of the
@@ -126,13 +125,12 @@ mod tests {
 
     #[test]
     fn encodes_a_script_that_keeps_the_exit_code() {
-        let pwsh = executable(Some("D:\\Apps"));
-        assert_eq!(pwsh, "D:\\Apps\\PowerShell\\7\\pwsh.exe");
-        let argv = argv(&pwsh, "Get-ChildItem | Select-Object -First 3");
+        let pwsh = "D:\\Apps\\PowerShell\\7\\pwsh.exe";
+        let argv = argv(pwsh, "Get-ChildItem | Select-Object -First 3");
         assert_eq!(
             argv[..7],
             [
-                pwsh.as_str(),
+                pwsh,
                 "-NoLogo",
                 "-NoProfile",
                 "-NonInteractive",

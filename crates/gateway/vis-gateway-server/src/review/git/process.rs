@@ -7,6 +7,7 @@ use std::{
     sync::{Mutex, PoisonError},
     time::Duration,
 };
+use vis_contract::env::Var;
 
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
@@ -116,7 +117,7 @@ impl Repository {
 
 impl<'a> Git<'a> {
     fn command(self) -> Result<Command, String> {
-        let path = env::var_os("PATH").unwrap_or_default();
+        let path = env::var_os(Var::Path).unwrap_or_default();
         let paths = env::split_paths(&path).filter(|dir| {
             dir.is_absolute()
                 && dir
@@ -125,23 +126,23 @@ impl<'a> Git<'a> {
         });
         let mut cmd = Command::new("git");
         cmd.env_clear().env(
-            "PATH",
+            Var::Path,
             env::join_paths(paths).map_err(|error| error.to_string())?,
         );
-        for key in ["HOME", "USERPROFILE", "SYSTEMROOT"] {
+        for key in [Var::Home, Var::UserProfile, Var::SystemRoot] {
             if let Some(value) = env::var_os(key) {
                 cmd.env(key, value);
             }
         }
-        cmd.env("LC_ALL", "C")
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_DIR", NULL)
-            .env("GIT_CONFIG_GLOBAL", NULL)
-            .env("GIT_ATTR_NOSYSTEM", "1")
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .env("GIT_OPTIONAL_LOCKS", "0")
-            .env("GIT_NO_REPLACE_OBJECTS", "1")
-            .env("GIT_ALLOW_PROTOCOL", "")
+        cmd.env(Var::LcAll, "C")
+            .env(Var::GitConfigNoSystem, "1")
+            .env(Var::GitDir, NULL)
+            .env(Var::GitConfigGlobal, NULL)
+            .env(Var::GitAttrNoSystem, "1")
+            .env(Var::GitTerminalPrompt, "0")
+            .env(Var::GitOptionalLocks, "0")
+            .env(Var::GitNoReplaceObjects, "1")
+            .env(Var::GitAllowProtocol, "")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -208,9 +209,9 @@ impl<'a> Git<'a> {
         }
         let mut cmd = self.command()?;
         cmd.current_dir(self.0)
-            .env("GIT_DIR", &self.1.directory)
-            .env("GIT_COMMON_DIR", &self.1.common)
-            .env("GIT_WORK_TREE", &self.1.top)
+            .env(Var::GitDir, &self.1.directory)
+            .env(Var::GitCommonDir, &self.1.common)
+            .env(Var::GitWorkTree, &self.1.top)
             .args(["--no-pager", "--literal-pathspecs"]);
         for setting in [
             format!("core.hooksPath={NULL}"),

@@ -619,8 +619,8 @@ async fn check_block(removed: bool) {
 #[tokio::test]
 async fn turn_slots_wait_in_order_and_release_cancelled_waiters() {
     assert_eq!(TurnSlots::new(None).limit, 50);
-    assert_eq!(TurnSlots::new(Some("0")).limit, 50);
-    let slots = TurnSlots::new(Some(" 1 "));
+    assert_eq!(TurnSlots::new(Some(0)).limit, 50);
+    let slots = TurnSlots::new(Some(1));
     let held = slots.try_enter(false).unwrap();
     let cancelled = vis_engine::driver::Cancel::default();
     let next = vis_engine::driver::Cancel::default();
@@ -642,7 +642,7 @@ async fn turn_slots_wait_in_order_and_release_cancelled_waiters() {
 #[tokio::test]
 async fn members_leave_turn_slots_for_the_owner() {
     let cancel = vis_engine::driver::Cancel::default();
-    let slots = TurnSlots::new(Some("4"));
+    let slots = TurnSlots::new(Some(4));
     let first = slots.try_enter(true).unwrap();
     let _second = slots.try_enter(true).unwrap();
     assert!(slots.try_enter(true).is_none());
@@ -658,10 +658,10 @@ async fn members_leave_turn_slots_for_the_owner() {
     drop(first);
     assert!(wait.await.is_some());
     // The owner can use each slot, and one slot still serves a member.
-    let slots = TurnSlots::new(Some("2"));
+    let slots = TurnSlots::new(Some(2));
     let all = (slots.try_enter(false), slots.try_enter(false));
     assert!(all.0.is_some() && all.1.is_some());
-    assert!(TurnSlots::new(Some("1")).try_enter(true).is_some());
+    assert!(TurnSlots::new(Some(1)).try_enter(true).is_some());
 }
 
 #[tokio::test]

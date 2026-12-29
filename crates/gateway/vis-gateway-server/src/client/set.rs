@@ -8,6 +8,7 @@ use vis_config::{
     Config, ConfigPaths, ConfigSources, Tier,
     document::{self, Key},
 };
+use vis_contract::env::Var;
 
 fn checked(id: &str) -> io::Result<&str> {
     if vis_config::validate_at(&[Key::Runtime.wire()], id).is_err() {
@@ -52,11 +53,7 @@ pub(super) fn read_at(
 
 /// The runtime for new sessions and where it comes from: `flag`, `config` or `default`.
 pub(super) fn selected(globals: &Globals, args: &Arguments) -> io::Result<(String, &'static str)> {
-    let flag = globals.runtime.clone().or_else(|| {
-        std::env::var("VIS_RUNTIME")
-            .ok()
-            .filter(|id| !id.trim().is_empty())
-    });
+    let flag = globals.runtime.clone().or_else(|| Var::Runtime.text());
     if let Some(id) = flag {
         return Ok((checked(&id)?.to_owned(), "flag"));
     }

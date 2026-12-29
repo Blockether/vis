@@ -11,6 +11,7 @@ use std::{
 use tokio::sync::{Mutex, MutexGuard, Semaphore, SemaphorePermit};
 use vis_codec::lock::Lock;
 use vis_contract::{
+    env::Var,
     event::{SessionCreated, SessionDeleted, TitleUpdated, TurnEnded},
     gateway::{GatewayMetrics, SessionMetrics},
     steps::StepRead,
@@ -59,14 +60,11 @@ pub(crate) struct TurnSlots {
 }
 
 impl TurnSlots {
-    fn new(raw: Option<&str>) -> Self {
-        let limit = raw
-            .and_then(|s| s.trim().parse::<i32>().ok())
-            .filter(|n| *n > 0)
-            .map_or(
-                vis_gateway_core::turns::DEFAULT_CONCURRENCY_LIMIT,
-                i32::unsigned_abs,
-            );
+    fn new(limit: Option<i32>) -> Self {
+        let limit = limit.filter(|n| *n > 0).map_or(
+            vis_gateway_core::turns::DEFAULT_CONCURRENCY_LIMIT,
+            i32::unsigned_abs,
+        );
         let limit = usize::try_from(limit).unwrap_or(usize::MAX);
         Self {
             permits: Semaphore::new(limit),
@@ -217,9 +215,8 @@ fn bare_end(payload: &Payload) -> Option<Payload> {
 impl NativeEvents {
     pub(crate) fn new(store: Arc<dyn EventStore>, clock: Arc<dyn Clock>) -> Self {
         let limits = Limits {
-            total_ring_bytes: std::env::var("VIS_EVENT_REPLAY_BUDGET_BYTES")
-                .ok()
-                .and_then(|value| value.trim().parse().ok())
+            total_ring_bytes: Var::EventReplayBudgetBytes
+                .number()
                 .unwrap_or_else(|| Limits::default().total_ring_bytes),
             ..Limits::default()
         };
@@ -237,11 +234,7 @@ impl NativeEvents {
             steps: Lock::default(),
             metrics: Lock::default(),
             idle: Lock::default(),
-            turn_slots: TurnSlots::new(
-                std::env::var("VIS_GATEWAY_MAX_CONCURRENT_TURNS")
-                    .ok()
-                    .as_deref(),
-            ),
+            turn_slots: TurnSlots::new(Var::MaxConcurrentTurns.number()),
         }
     }
 

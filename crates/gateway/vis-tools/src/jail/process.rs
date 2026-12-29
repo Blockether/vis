@@ -25,6 +25,7 @@ use std::{
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
+use vis_contract::env::Var;
 use vis_policy::{Profile, Rule};
 #[cfg(target_os = "macos")]
 use {
@@ -64,8 +65,6 @@ pub struct Launcher {
 
 /// The descriptor number of the session channel in a session worker.
 pub const SESSION_CHANNEL_FD: i32 = 3;
-/// The variable that names the session channel descriptor.
-pub const SESSION_CHANNEL_ENV: &str = "VIS_FD_CHANNEL";
 
 impl fmt::Debug for Launcher {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -100,7 +99,7 @@ impl Launcher {
     }
 
     /// Give each session worker this socket as descriptor
-    /// `SESSION_CHANNEL_FD` and name it in `SESSION_CHANNEL_ENV`.
+    /// `SESSION_CHANNEL_FD` and name it in [`Var::SessionChannel`].
     #[must_use]
     pub fn with_session_channel(mut self, runtime: std::os::fd::OwnedFd) -> Self {
         self.channel = Some(Arc::new(runtime));
@@ -287,8 +286,8 @@ fn unconfined(
     mut command: Command,
     profile: &Profile,
 ) -> io::Result<(Child, Streams)> {
-    if let Some(path) = std::env::var_os("PATH") {
-        command.env(vis_contract::env::Var::Path, path);
+    if let Some(path) = std::env::var_os(Var::Path) {
+        command.env(Var::Path, path);
     }
     let launch = LaunchPolicy::default().with_launch(profile)?;
     child_streams(
@@ -467,7 +466,7 @@ impl crate::worker::host::Launcher for Launcher {
                 source: channel.as_raw_fd(),
                 target: SESSION_CHANNEL_FD,
             });
-            command.env(SESSION_CHANNEL_ENV, SESSION_CHANNEL_FD.to_string());
+            command.env(Var::SessionChannel, SESSION_CHANNEL_FD.to_string());
         }
         if purpose.run_dir().is_none() {
             return self.spawn_command(command, &profile, stdio, None);

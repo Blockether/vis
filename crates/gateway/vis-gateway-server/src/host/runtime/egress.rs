@@ -7,16 +7,6 @@ use std::{io, path::PathBuf, sync::Arc};
 use vis_policy::{Egress, Network};
 use vis_tools::jail::files::Authority;
 
-/// The proxy variables that common HTTP clients read.
-const PROXY_KEYS: [&str; 6] = [
-    "http_proxy",
-    "https_proxy",
-    "all_proxy",
-    "HTTP_PROXY",
-    "HTTPS_PROXY",
-    "ALL_PROXY",
-];
-
 struct Session {
     authority: Arc<dyn Authority + Send + Sync>,
     home: PathBuf,
@@ -83,9 +73,9 @@ pub(super) async fn session_proxy(
 
 /// The variables that send a jailed command through the proxy.
 pub(super) fn variables(proxy: &Proxy) -> impl Iterator<Item = (String, String)> + '_ {
-    PROXY_KEYS
+    Proxy::KEYS
         .into_iter()
-        .map(|key| (key.to_owned(), proxy.url.clone()))
+        .map(|key| (key.into(), proxy.url.clone()))
 }
 
 #[cfg(test)]
