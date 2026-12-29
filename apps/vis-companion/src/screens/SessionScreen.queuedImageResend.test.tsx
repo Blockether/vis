@@ -4,9 +4,11 @@ import { afterEach, expect, it, vi } from "vitest";
 import { gatewayCall } from "../test-gateway";
 import { GatewayClient } from "../lib/gateway";
 import { attached } from "../lib/attach-test-fixture";
+import type { HeldAttachment } from "../lib/types";
 import type { Session, TurnCancel } from '../lib/wire.generated';
 import { clearDraftMessage, draftMessageKey } from "../lib/draft-messages";
 import { showQueue } from '../test-queue';
+import { sseEvent } from "../test-events";
 import { attachedTurn, renderSessionScreen, sessionFixture, subscriptionHub, turnRow } from "./session-screen-harness";
 
 // The first bytes of a real PNG: signature, then the IHDR chunk header.
@@ -129,4 +131,80 @@ it("re-sends the original image bytes after Esc when the screen was opened again
   await waitFor(() => expect(gateway.posts).toHaveLength(2));
   expect(gateway.posts[1]).toMatchObject({ request: "[IMAGE #1]", attachments: [{ filename: "shot.png" }] });
   expect(await bodyBytes(gateway.uploads[1])).toEqual(Array.from(PNG));
+});
+
+const shot = { filename: "shot.png", media_type: "image/png", base64: "AAAA", reference: "[IMAGE #1]" };
+const notes = { filename: "notes.txt", media_type: "text/plain", base64: "AAAA" };
+
+/** Stop a turn while a message of another device waits: this client did not send its file. */
+async function stopForeignMessage(request: string, file: typeof shot | typeof notes, read: () => Promise<HeldAttachment[]>) {
+  const events = subscriptionHub();
+  const calls: string[] = [];
+  const cancelTurn = vi.fn(async (): Promise<TurnCancel> => {
+    calls.push("stop");
+    return { status: "cancelling" };
+  });
+  renderSessionScreen({
+    client: {
+      cachedRunningTurn: runningTurn,
+      cachedQueuedTurns: () => [{
+        turnId: "foreign", request, preview: request,
+        attachments: [{ filename: file.filename, mediaType: file.media_type, sizeLabel: "3 B" }],
+      }],
+      cancelTurn,
+      fetchTurnAttachments: async (_sid: string, tid?: string) => {
+        if (tid !== "foreign") return [];
+        calls.push("read");
+        return read();
+      },
+    },
+    subscriptions: events,
+  });
+  await screen.findByRole("button", { name: /^Queued/ });
+  fireEvent.keyDown(document.body, { key: "Escape" });
+  await waitFor(() => expect(cancelTurn).toHaveBeenCalledOnce());
+  // The gateway has the bytes only until it takes the stop.
+  expect(calls.at(-1)).toBe("stop");
+  expect(calls).toContain("read");
+  const { base64: _, ...named } = file;
+  await act(async () => events.emit(sseEvent("turn.queued.deleted", {
+    session_id: "s1", seq: 100, turn_id: "foreign", reason: "cancelled", request,
+    attachments: [{ ...named, size: 3, size_label: "3 B" }],
+  })));
+  return () => (screen.getByLabelText("Message Vis") as HTMLTextAreaElement).value;
+}
+
+it("gives a stopped message its picture back when another device queued it", async () => {
+  let answer!: (rows: HeldAttachment[]) => void;
+  const text = await stopForeignMessage("Compare [IMAGE #1] please", shot, () => new Promise((resolve) => { answer = resolve; }));
+  // The words do not wait for the picture.
+  expect(text()).toBe("Compare please");
+  await act(async () => answer([shot]));
+  expect(text()).toBe("Compare [IMAGE #1] please");
+  expect(screen.getByRole("button", { name: "Remove shot.png" })).toBeInTheDocument();
+});
+
+it("puts a late picture of a stopped message beside words that changed", async () => {
+  let answer!: (rows: HeldAttachment[]) => void;
+  const text = await stopForeignMessage("Compare [IMAGE #1] please", shot, () => new Promise((resolve) => { answer = resolve; }));
+  fireEvent.input(screen.getByLabelText("Message Vis"), { target: { value: "Compare it" } });
+  await act(async () => answer([shot]));
+  expect(text()).toBe("Compare it");
+  expect(screen.getByRole("button", { name: "Remove shot.png" })).toBeInTheDocument();
+});
+
+it("gives a stopped message its text file back", async () => {
+  const text = await stopForeignMessage("Read it", notes, async () => [notes]);
+  expect(text()).toBe("Read it");
+  expect(screen.getByRole("button", { name: "Remove notes.txt" })).toBeInTheDocument();
+});
+
+// Without the bytes the message came back with `[IMAGE #1]` and no picture behind it.
+it.each([
+  ["has no bytes", async () => []],
+  ["fails", async () => { throw new Error("Unavailable"); }],
+])("leaves no marker without a picture when the gateway %s", async (_, read) => {
+  const text = await stopForeignMessage("Compare [IMAGE #1] please", shot, read);
+  expect(text()).toBe("Compare please");
+  expect(screen.queryByRole("button", { name: "Remove shot.png" })).toBeNull();
 });

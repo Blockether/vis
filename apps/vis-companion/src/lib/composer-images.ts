@@ -58,6 +58,14 @@ export function insertImageReferences(
   };
 }
 
+/** `text` without the markers `references`, each with one space beside it. */
+export function withoutReferences(text: string, references: readonly string[]): string {
+  return references.reduce(
+    (rest, reference) => [`${reference} `, ` ${reference}`, reference].reduce((left, token) => left.replaceAll(token, ""), rest),
+    text,
+  );
+}
+
 /** Restore only incoming ownership; existing image numbers and literal tokens stay intact. */
 export function restoreImageReferences(
   currentText: string,

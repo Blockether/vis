@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { QueueEdit } from '../../components/QueueEditDialog';
 import { hasAttachmentBytes, pendingFromGateway, type PendingAttachment } from '../../lib/attachments';
-import { restoreImageReferences } from '../../lib/composer-images';
+import { withAttachmentReference } from '../../lib/attachment-identity';
+import { restoreImageReferences, withoutReferences } from '../../lib/composer-images';
 import { draftHoldsSend } from '../../lib/draft-messages';
 import {
   isCommandRequest, mergeQueueBacklog, reorderQueuedTurns, type QueueDelta, type QueueOrderDelta,
 } from '../../lib/gateway';
 import type { ComposerPaste } from '../../lib/paste';
 import type { PromptRecall } from '../../lib/prompt-history';
-import type { QueuePausedMarker, Turn } from '../../lib/wire.generated';
+import type { AttachmentPreview, QueuePausedMarker, Turn } from '../../lib/wire.generated';
 import type { GatewayAttachment, QueuedTurn, HeldAttachment } from '../../lib/types';
 import { randomUuid } from '../../lib/uuid';
 import type { SessionParts } from './model';
@@ -259,9 +260,37 @@ export function useQueuedDrafts({
       .catch(() => undefined);
   };
 
+  // The words come back at once, without a marker that has no picture. The files follow
+  // when the read that `cancel` began, or a new one, still gets them from the gateway.
+  const restoreWithoutFiles = useCallback((
+    turnId: string,
+    text: string,
+    references: readonly string[],
+    held: PendingAttachment[],
+  ) => {
+    const visit = intakeGenerationRef.current;
+    const before = composerRef.current?.value ?? '';
+    const words = withoutReferences(text, references).trim();
+    const shown = words ? restoreComposerImages(words, []) : before;
+    const give = (rows: HeldAttachment[]) => {
+      if (visit !== intakeGenerationRef.current) return;
+      const read = rows.filter(hasAttachmentBytes).map(pendingFromGateway);
+      const found = read.length ? read : held;
+      if (!found.length) return;
+      if (composerRef.current?.value === shown) {
+        setPrompt(before);
+        restoreComposerImages(text, found);
+      } else {
+        setAttachments((current) => [...current, ...found.map((file) => withAttachmentReference(file))]);
+      }
+    };
+    void client.fetchTurnAttachments(sid, turnId).then(give, () => give([]));
+  }, [client, sid, composerRef, intakeGenerationRef, restoreComposerImages, setAttachments, setPrompt]);
+
   const restoreCancelledQueued = useCallback((
     turnId: string | undefined,
     request: string,
+    files: readonly AttachmentPreview[] = [],
   ) => {
     if (!turnId) return;
     const done = restoredQueueRef.current;
@@ -278,12 +307,15 @@ export function useQueuedDrafts({
     authoredQueueRef.current.delete(turnId);
     const text = (authored?.request || request || '').trim();
     // Without the authored copy (the screen was opened again, or the stop came from
-    // another channel) the client still holds the bytes it sent. Without them a
-    // restored `[IMAGE #1]` is a marker with no picture behind it.
+    // another channel) the client still holds the bytes it sent.
     const attachments =
       authored?.attachments ??
       (client.cachedSentAttachments(sid, turnId) ?? []).filter(hasAttachmentBytes).map(pendingFromGateway);
-    if (text || attachments.length) {
+    // A file with a path is on the gateway, and the message only names it.
+    const sent = authored ? [] : files.filter((file) => !file.path);
+    if (sent.length > attachments.length) {
+      restoreWithoutFiles(turnId, text, sent.flatMap((file) => file.reference ?? []), attachments);
+    } else if (text || attachments.length) {
       restoreComposerImages(text, attachments);
     }
     if (authored?.pastes.size) {
@@ -293,7 +325,7 @@ export function useQueuedDrafts({
         return next;
       });
     }
-  }, [client, sid, restoreComposerImages, setPastes]);
+  }, [client, sid, restoreComposerImages, restoreWithoutFiles, setPastes]);
 
   const [queueEdit, setQueueEdit] = useState<QueueEdit | null>(null);
   const editing = useRef(false);

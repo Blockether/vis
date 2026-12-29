@@ -423,6 +423,10 @@ export function useSessionSubmission({
   // `turn.queued.deleted` with reason `cancelled`. `restoreCancelledQueued` is the
   // ONE place that puts those words back in the composer; the local pass below only
   // gets there first (and carries this device's pastes and image bytes).
+  /** True when a queued row has files whose bytes this client does not have. */
+  const lacksFiles = (row: QueuedTurn) =>
+    row.attachments.length > 0 && !authoredQueueRef.current.has(row.turnId) &&
+    !client.cachedSentAttachments(sid, row.turnId)?.length;
 
   async function cancel() {
     // One stop is one stop. A second press (button re-tap, Escape) while the
@@ -439,6 +443,11 @@ export function useSessionSubmission({
       return next;
     });
     const stop = async () => {
+      // The gateway drops the files of these rows with the stop. Ask for them first, and do
+      // not wait: the frame of each dropped row takes the answer.
+      for (const row of backlog.filter(lacksFiles)) {
+        void client.fetchTurnAttachments(sid, row.turnId).catch(() => undefined);
+      }
       // Prefer the id-addressed route: the turn id every channel learns from
       // `turn.started` needs no ownership proof, and it survives a reload that
       // forgot which correlation id this client submitted under.
@@ -457,17 +466,11 @@ export function useSessionSubmission({
       }
       // The gateway dropped these rows when it accepted the stop. Take them out of the
       // tray with their text, so the words never show in two places at once. A row
-      // whose image bytes this client never held comes back through the
-      // `turn.queued.deleted` frame instead: its text, and no picture.
+      // whose files this client did not have comes back through the
+      // `turn.queued.deleted` frame instead, which names the files.
       const restored = new Set(backlog.map((row) => row.turnId));
       for (const row of backlog) {
-        if (
-          !row.attachments.length ||
-          authoredQueueRef.current.has(row.turnId) ||
-          client.cachedSentAttachments(sid, row.turnId)?.length
-        ) {
-          restoreCancelledQueued(row.turnId, row.request);
-        }
+        if (!lacksFiles(row)) restoreCancelledQueued(row.turnId, row.request);
         noteQueueDelta(row.turnId, null);
       }
       if (restored.size) setQueued((current) => current.filter((item) => !restored.has(item.turnId)));

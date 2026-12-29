@@ -634,7 +634,7 @@ export function useSessionEvents({
       // Restore a cancelled message before a reset can drop the pending batch.
       // The deleted queue row can no longer supply its text or bytes.
       if (event.type === 'turn.queued.deleted' && event.reason === 'cancelled') {
-        restoreCancelledQueued(event.turn_id, event.request ?? '');
+        restoreCancelledQueued(event.turn_id, event.request ?? '', event.attachments);
       }
       eventQueue.push(event);
       const forceFlush = forcesRunningTurnFlushDuringRotation(event);
