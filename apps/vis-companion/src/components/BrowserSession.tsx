@@ -76,7 +76,7 @@ export function BrowserSession({ transport, running, visible, reveal, children }
       while (!signal.aborted) {
         try {
           woken = false;
-          const { calls } = await client.pending(id);
+          const { calls } = await client.pending(id, signal);
           if (signal.aborted) return;
           for (const key of answers.keys()) if (!calls.some(call => call.id === key)) answers.delete(key);
           const call = calls.find(item => !answers.get(item.id)?.acknowledged);
@@ -90,7 +90,7 @@ export function BrowserSession({ transport, running, visible, reveal, children }
           const answer = answers.get(call.id) ?? { result: await execute(call, signal), acknowledged: false };
           if (signal.aborted) return;
           answers.set(call.id, answer);
-          await client.reply(id, call.id, answer.result);
+          await client.reply(id, call.id, answer.result, signal);
           answer.acknowledged = true;
           failures = 0;
           delay = FIRST_RECHECK_MS;
@@ -105,7 +105,20 @@ export function BrowserSession({ transport, running, visible, reveal, children }
       timer = setTimeout(() => { void poll(id); }, failures ? 500 : nextDelay(delay));
       delay = Math.min(ACTIVE_POLL_MS, delay * 2);
     }
-    void client.connect().then(id => {
+    function disconnect() {
+      controller.abort();
+      wake.current = () => {};
+      clearTimeout(timer);
+      release();
+    }
+    function pageHide() {
+      disconnect();
+      // A back/forward cache restore must require fresh permission.
+      setStatus('');
+      enable(false);
+    }
+    window.addEventListener('pagehide', pageHide);
+    void client.connect(signal).then(id => {
       lease = id;
       if (signal.aborted) return release();
       setStatus('Agent control on');
@@ -116,10 +129,8 @@ export function BrowserSession({ transport, running, visible, reveal, children }
         : 'Could not enable agent control. Connect as the gateway owner and try again.');
     });
     return () => {
-      controller.abort();
-      wake.current = () => {};
-      clearTimeout(timer);
-      release();
+      window.removeEventListener('pagehide', pageHide);
+      disconnect();
     };
   }, [enabled, transport]);
 

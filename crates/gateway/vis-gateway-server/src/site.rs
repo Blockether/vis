@@ -188,6 +188,10 @@ async fn the_gateway_serves_the_bundled_web_app() {
             get("/assets/app-C9xK2_aB.js").await,
             [Some(kept), Some("gzip".into())]
         );
+        assert_eq!(
+            get("/vis-browser.js").await,
+            [Some("no-cache".into()), Some("gzip".into())]
+        );
         assert_eq!(get("/").await, [Some("no-cache".into()), None]);
         return;
     }
@@ -195,6 +199,7 @@ async fn the_gateway_serves_the_bundled_web_app() {
     let web = bundle.join("vis-web");
     fs::create_dir_all(web.join("assets")).unwrap();
     fs::write(web.join("assets/app-C9xK2_aB.js"), "let a;".repeat(1000)).unwrap();
+    fs::write(web.join("vis-browser.js"), "void 0;".repeat(1000)).unwrap();
     fs::write(web.join("index.html"), "ready").unwrap();
     fs::write(web.join("transcript-export.html"), "page").unwrap();
     let engine = bundle.join("vis-agent");
@@ -239,6 +244,7 @@ fn web_file(path: &str) -> Option<(&str, &'static str)> {
                 | "favicon.ico"
                 | "manifest.webmanifest"
                 | "sw.js"
+                | "vis-browser.js"
         ))
         || file.split('/').any(|p| {
             p.is_empty()
@@ -371,13 +377,13 @@ mod web_tests {
             "text/javascript; charset=utf-8"
         );
         assert_eq!(web_file("/vis-logo.png").unwrap().1, "image/png");
-        // The web build registers `/sw.js`, so the gateway must serve it.
-        assert_eq!(
-            web_file("/sw.js").unwrap().1,
-            "text/javascript; charset=utf-8"
-        );
+        for path in ["/sw.js", "/vis-browser.js"] {
+            assert_eq!(web_file(path).unwrap().1, "text/javascript; charset=utf-8");
+        }
         for path in [
             "/sw.js/../config.json",
+            "/vis-browser.js.map",
+            "/other.js",
             "/config.json",
             "/v1/sessions",
             "/assets/.env",

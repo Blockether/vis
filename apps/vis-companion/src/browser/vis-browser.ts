@@ -25,12 +25,28 @@ interface Trace {
   longTasks?: number;
   blockingMs?: number;
   longestTaskMs?: number;
+  network?: { resources: number; failedRequests: number; unknownStatuses: number; transferBytes: number; slowestResourceMs: number };
+}
+
+interface Resource {
+  id: string;
+  type: string;
+  extension?: string;
+  origin: 'same' | 'other';
+  status: number | null;
+  durationMs: number;
+  transferBytes: number;
+}
+
+interface Network {
+  rows: Map<string, { row: Resource; detail: string }>;
+  observer?: PerformanceObserver;
+  previous?: Map<string, string[]>;
 }
 
 interface PageError { kind: string; atMs: number; line?: number; column?: number }
 interface State {
   url: string;
-  prefix: string;
   serial: number;
   refs: Map<string, Reference>;
   ids: WeakMap<Control, string>;
@@ -43,8 +59,7 @@ interface State {
   errors?: { errors: number; unhandledRejections: number; entries: PageError[] };
   trace?: Trace;
   report?: string;
-  requests?: Map<string, string[]>;
-  resources?: Map<string, string>;
+  network?: Network;
 }
 
 // A cooperating website loads this script with data-vis-parent set to its exact Vis origin.
@@ -62,15 +77,22 @@ export function createBrowserRunner(keys: readonly PageKey[]) {
   const compact = (value: string) => (value || '').replace(/\s+/g, ' ').trim();
   const text = (node: Element) => (node instanceof HTMLElement ? node.innerText : undefined) ?? node.textContent ?? '';
 
-  // A fixed-width document nonce prevents an old ref becoming e1 again after navigation.
+  // Twelve decimal digits fit four number tokens. Start at a fresh random offset per document.
   function nonce() {
-    return Array.from(crypto.getRandomValues(new Uint32Array(2)), n => (n % 36 ** 4).toString(36).padStart(4, '0')).join('');
+    const [high, low] = crypto.getRandomValues(new Uint32Array(2));
+    return (high % 1e6) * 1e6 + low % 1e6;
+  }
+
+  function nextId(state: State, kind: 'e' | 'r') {
+    state.serial = (state.serial + 1) % 1e12;
+    return kind + String(state.serial).padStart(12, '0');
   }
 
   function detach(state?: State) {
     if (!state) return;
     clearTimeout(state.expiry);
     state.dom?.disconnect();
+    state.network?.observer?.disconnect();
     state.trace?.events.abort();
     state.trace?.observer?.disconnect();
     state.life.abort();
@@ -80,7 +102,7 @@ export function createBrowserRunner(keys: readonly PageKey[]) {
   function current() {
     if (host[key]?.url !== location.href) detach(host[key]);
     const state: State = host[key] ??= {
-      url: location.href, prefix: nonce(), serial: 0,
+      url: location.href, serial: nonce(),
       refs: new Map(), ids: new WeakMap(), life: new AbortController(),
     };
     if (!state.expiry) window.addEventListener('pagehide', () => detach(state), { signal: state.life.signal });
@@ -226,7 +248,7 @@ export function createBrowserRunner(keys: readonly PageKey[]) {
       const oldest = state.refs.keys().next();
       if (!oldest.done) state.refs.delete(oldest.value);
     }
-    const ref = 'e' + state.prefix + (++state.serial).toString(36);
+    const ref = nextId(state, 'e');
     state.ids.set(element, ref);
     state.refs.set(ref, { element, label, href: element.href, id: element.id, name: element.name, type: element.type, context: context(element) });
     return ref;
@@ -243,15 +265,14 @@ export function createBrowserRunner(keys: readonly PageKey[]) {
     return state.nodes ??= document.querySelectorAll<Control>(candidates);
   }
 
-  function read(state: State, query: string, first: true): boolean;
-  function read(state: State, query?: string): string;
-  function read(state: State, query?: string, first = false) {
+  function read(state: State, query?: string, hidden?: Set<Control>) {
     const elements = nodes(state);
     const lines = [];
     const seen = new Set();
     const search = query ? (state.search ??= []) : [];
     const width = innerWidth;
     const height = innerHeight;
+    let paragraph: Element | undefined;
     let length = 0, prose = 0, truncated = false;
     for (let i = 0; i < elements.length; i++) {
       const element = elements[i];
@@ -262,18 +283,25 @@ export function createBrowserRunner(keys: readonly PageKey[]) {
       } else if (search[i] !== undefined && !search[i].includes(query)) continue;
 
       const role = controlRole(element);
-      if (element.childElementCount && element.querySelector(native + ',[contenteditable]')) continue;
+      if (!role && paragraph?.contains(element)) continue;
+      const nested = element.childElementCount && element.querySelector(native + ',[contenteditable]');
+      if (role && nested) continue;
       if (!role && !element.matches(content)) {
         if (element.parentElement?.closest(controls + ',' + content)) continue;
         if (element.childElementCount && !Array.from(element.childNodes).some(child => child.nodeType === 3 && child.textContent?.trim())) continue;
       }
-      const label = describe(element, role);
+      // Keep direct instructions around inline controls, without duplicating their names.
+      const label = nested ? compact(Array.from(element.childNodes, node =>
+        node.nodeType === 3 ? node.textContent : '').join(' ')) : describe(element, role);
       const lower = query ? label.toLowerCase() : '';
       if (query && i < 16000 && label.length <= 512 && !element.hasAttribute('aria-labelledby') &&
         !element.matches('input,textarea,select') && !element.childElementCount) search[i] = lower;
       const index = query ? lower.indexOf(query) : 0;
-      if (index < 0 || !label || !visible(element, rect, true)) continue;
-      if (first) return true;
+      if (index < 0 || !label) continue;
+      if (!visible(element, rect, true)) {
+        if (hidden && hidden.size < 24) hidden.add(element);
+        continue;
+      }
       if (!role && seen.has(label)) continue;
       const start = Math.max(0, index - 60);
       let line = (start ? '…' : '') + label.slice(start, start + 180) + (label.length > start + 180 ? '…' : '');
@@ -283,8 +311,10 @@ export function createBrowserRunner(keys: readonly PageKey[]) {
         // Leave space for controls in a long article or table.
         if (seen.size >= 50 || prose + line.length > 3600) { truncated = true; continue; }
         seen.add(label);
+        if (!nested && element.childElementCount) paragraph = element;
         prose += line.length + 1;
       }
+      if (hidden) return line;
       if (length + line.length > 8000 || lines.length >= 100) {
         truncated = true;
         break;
@@ -293,31 +323,68 @@ export function createBrowserRunner(keys: readonly PageKey[]) {
       length += line.length + 1;
     }
     if (truncated) lines.push('… truncated (' + lines.length + ' shown). Use find for more.');
-    return first ? false : lines.join('\n') || (query ? 'No visible matches.' : 'No readable elements on the page yet.');
+    return lines.join('\n');
   }
 
-  function wait(state: State, query: string, done: Done) {
-    if (read(state, query, true)) return done(true, 'Found.');
+  // An empty snapshot may have raced the first render. Give only that case a short grace period.
+  function wait(state: State, query: string | undefined, done: Done) {
+    const hidden = query ? new Set<Control>() : undefined;
+    if (query) {
+      const match = read(state, query, hidden);
+      if (match) return done(true, match);
+    }
     let pending: number | undefined;
+    let probe: number | undefined;
     const cancel = () => finish(false, 'Browser control stopped.');
-    const observer = new MutationObserver(() => {
-      if (!pending) pending = window.setTimeout(check, 50);
-    });
+    const events = new AbortController();
+    const observer = new MutationObserver(wake);
+    function wake() {
+      if (pending === undefined) pending = window.setTimeout(check, 24);
+    }
+    // CSSOM changes have no mutation event. Probe only known hidden matches, never the whole page.
+    function watchHidden() {
+      if (!hidden?.size) return;
+      probe = window.setTimeout(() => {
+        for (const element of hidden) {
+          if (visible(element, undefined, true)) return check();
+        }
+        watchHidden();
+      }, 220);
+    }
     function finish(ok: boolean, text: string) {
+      if (events.signal.aborted) return;
+      events.abort();
       observer.disconnect();
       clearTimeout(pending);
+      clearTimeout(probe);
       clearTimeout(deadline);
       state.life.signal.removeEventListener('abort', cancel);
       done(ok, text);
     }
-    function check() {
+    function check(final = false) {
+      clearTimeout(pending);
+      clearTimeout(probe);
       pending = undefined;
-      if (document.hidden || state.url !== location.href) return cancel();
-      if (read(state, query, true)) finish(true, 'Found.');
+      if (document.hidden || state.url !== location.href || state.life.signal.aborted) return cancel();
+      try {
+        hidden?.clear();
+        const found = read(state, query, hidden);
+        if (found) return finish(true, found);
+        if (final) return query ? finish(false, 'Text did not appear within 3 seconds.') :
+          finish(true, 'No readable elements on the page yet.');
+        watchHidden();
+      } catch {
+        cancel();
+      }
     }
-    const deadline = window.setTimeout(() => finish(false, 'Text did not appear within 3 seconds.'), 3000);
+    const deadline = window.setTimeout(() => check(true), query ? 3000 : 220);
+    watchHidden();
     state.life.signal.addEventListener('abort', cancel, { once: true });
-    observer.observe(document.body, { childList: true, subtree: true, attributes: true, characterData: true });
+    observer.observe(document, { childList: true, subtree: true, attributes: true, characterData: true });
+    // Stylesheets and animations can reveal an element without mutating its DOM.
+    for (const event of ['load', 'transitionend', 'animationend', 'toggle', 'input', 'change', 'resize', 'visibilitychange']) {
+      window.addEventListener(event, wake, { capture: true, signal: events.signal });
+    }
   }
 
   function target(state: State, ref: string) {
@@ -444,42 +511,100 @@ export function createBrowserRunner(keys: readonly PageKey[]) {
     return done(true, 'Scrolled.');
   }
 
-  // Keep only numeric timing data and coarse resource categories. URLs can contain private values.
-  function resources(state: State, done: Done) {
-    if (!performance.getEntriesByType) return done(false, 'Resource timing is unavailable.');
-    const previous = state.requests;
-    const requests = state.requests = new Map<string, string[]>();
-    const details = state.resources = new Map<string, string>();
-    const rows = (performance.getEntriesByType('resource') as PerformanceResourceTiming[]).slice(-36).map(entry => {
-      const url = new URL(entry.name, location.href);
-      const signature = [entry.startTime, entry.responseEnd, entry.initiatorType, entry.name].join('|');
-      const ids = requests.get(signature) ?? [];
-      const id = previous?.get(signature)?.[ids.length] ?? 'r' + state.prefix + (++state.serial).toString(36);
-      ids.push(id);
-      requests.set(signature, ids);
-      const extension = url.pathname.match(/\.(css|js|mjs|jpg|jpeg|png|gif|webp|svg|json|woff2?)$/i)?.[1];
-      const type = /^(img|script|link|fetch|xmlhttprequest|css|iframe|audio|video|font)$/.test(entry.initiatorType) ? entry.initiatorType : 'other';
-      const row = {
-        id, type, extension, origin: url.origin === location.origin ? 'same' : 'other',
-        status: entry.responseStatus || null, durationMs: Math.round(entry.duration), transferBytes: entry.transferSize,
-      };
-      details.set(id, JSON.stringify({
-        ...row, startMs: Math.round(entry.startTime), decodedBytes: entry.decodedBodySize,
-        dnsMs: entry.domainLookupStart ? Math.round(entry.domainLookupEnd - entry.domainLookupStart) : null,
-        connectionMs: entry.connectStart ? Math.round(entry.connectEnd - entry.connectStart) : null,
-        waitingMs: entry.requestStart && entry.responseStart ? Math.round(entry.responseStart - entry.requestStart) : null,
-        firstByteMs: entry.responseStart ? Math.round(entry.responseStart - entry.startTime) : null,
-        downloadMs: entry.responseStart ? Math.round(entry.responseEnd - entry.responseStart) : null,
-      }));
-      return row;
+  function countResource(trace: Trace, entry: PerformanceResourceTiming) {
+    const totals = trace.network;
+    if (!totals || entry.startTime < trace.start) return;
+    totals.resources++;
+    if (!entry.responseStatus) totals.unknownStatuses++;
+    else if (entry.responseStatus >= 400) totals.failedRequests++;
+    totals.transferBytes += entry.transferSize || 0;
+    totals.slowestResourceMs = Math.max(totals.slowestResourceMs, Math.round(entry.duration));
+  }
+
+  // Read only coarse categories and timings. Never retain a URL, query, header or payload.
+  function remember(network: Network, entry: PerformanceResourceTiming, id: string) {
+    const url = new URL(entry.name, location.href);
+    const extension = url.pathname.match(/\.(css|js|mjs|jpg|jpeg|png|gif|webp|svg|json|woff2?)$/i)?.[1];
+    const type = /^(img|script|link|fetch|xmlhttprequest|css|iframe|audio|video|font)$/.test(entry.initiatorType) ? entry.initiatorType : 'other';
+    const row: Resource = {
+      id, type, extension, origin: url.origin === location.origin ? 'same' : 'other',
+      status: entry.responseStatus || null, durationMs: Math.round(entry.duration), transferBytes: entry.transferSize,
+    };
+    const detail = JSON.stringify({
+      ...row, startMs: Math.round(entry.startTime), decodedBytes: entry.decodedBodySize,
+      dnsMs: entry.domainLookupStart ? Math.round(entry.domainLookupEnd - entry.domainLookupStart) : null,
+      connectionMs: entry.connectStart ? Math.round(entry.connectEnd - entry.connectStart) : null,
+      waitingMs: entry.requestStart && entry.responseStart ? Math.round(entry.responseStart - entry.requestStart) : null,
+      firstByteMs: entry.responseStart ? Math.round(entry.responseStart - entry.startTime) : null,
+      downloadMs: entry.responseStart ? Math.round(entry.responseEnd - entry.responseStart) : null,
     });
-    return done(true, JSON.stringify(rows));
+    if (network.rows.size >= 36) {
+      const oldest = network.rows.keys().next();
+      if (!oldest.done) network.rows.delete(oldest.value);
+    }
+    network.rows.set(id, { row, detail });
+  }
+
+  function observeResources(state: State) {
+    if (state.network) return state.network;
+    const network: Network = { rows: new Map() };
+    state.network = network;
+    if (window.PerformanceObserver?.supportedEntryTypes?.includes('resource')) {
+      // Seed once, then use only new entries. The page can clear or fill its own timing buffer.
+      const observer = new PerformanceObserver(list => consume(state, network, list.getEntries()));
+      try {
+        observer.observe({ entryTypes: ['resource'] });
+        network.observer = observer;
+      } catch {
+        observer.disconnect();
+      }
+      if (network.observer) {
+        const seed = performance.getEntriesByType?.('resource').slice(-36) ?? [];
+        for (const entry of seed) remember(network, entry as PerformanceResourceTiming, nextId(state, 'r'));
+      }
+    }
+    return network;
+  }
+
+  function consume(state: State, network: Network, entries: PerformanceEntry[]) {
+    for (const raw of entries) {
+      const entry = raw as PerformanceResourceTiming;
+      if (state.trace) countResource(state.trace, entry);
+      remember(network, entry, nextId(state, 'r'));
+    }
+  }
+
+  function resources(state: State, done: Done) {
+    const network = observeResources(state);
+    if (network.observer) {
+      consume(state, network, network.observer.takeRecords());
+    } else {
+      if (!performance.getEntriesByType) return done(false, 'Resource timing is unavailable.');
+      // Without observers, match consecutive snapshots by timing and occurrence.
+      const requests = new Map<string, string[]>();
+      network.rows.clear();
+      for (const entry of (performance.getEntriesByType('resource') as PerformanceResourceTiming[]).slice(-36)) {
+        const signature = [entry.startTime, entry.responseEnd, entry.initiatorType, entry.transferSize].join('|');
+        const ids = requests.get(signature) ?? [];
+        const id = network.previous?.get(signature)?.[ids.length] ?? nextId(state, 'r');
+        ids.push(id);
+        requests.set(signature, ids);
+        remember(network, entry, id);
+      }
+      network.previous = requests;
+    }
+    return done(true, JSON.stringify(Array.from(network.rows.values(), item => item.row)));
   }
 
   function trace(state: State, kind: Extract<BrowserCommand['kind'], `trace.${string}`>, done: Done) {
     if (kind === 'trace.start') {
       if (state.trace) return done(false, 'A trace is already running.');
+      const network = observeResources(state);
+      if (network.observer) consume(state, network, network.observer.takeRecords());
       const trace: Trace = { start: performance.now(), clicks: 0, inputs: 0, events: new AbortController() };
+      if (network.observer || typeof performance.getEntriesByType === 'function') {
+        trace.network = { resources: 0, failedRequests: 0, unknownStatuses: 0, transferBytes: 0, slowestResourceMs: 0 };
+      }
       const options = { capture: true, signal: trace.events.signal };
       document.addEventListener('click', () => trace.clicks++, options);
       document.addEventListener('input', () => trace.inputs++, options);
@@ -509,13 +634,15 @@ export function createBrowserRunner(keys: readonly PageKey[]) {
         trace.observe?.(trace.observer.takeRecords());
         trace.observer.disconnect();
       }
-      const entries = (performance.getEntriesByType?.('resource') as PerformanceResourceTiming[] | undefined)?.filter(entry => entry.startTime >= trace.start);
+      const network = state.network;
+      if (network?.observer) consume(state, network, network.observer.takeRecords());
+      else for (const entry of performance.getEntriesByType?.('resource') ?? []) {
+        countResource(trace, entry as PerformanceResourceTiming);
+      }
       state.report = JSON.stringify({
         elapsedMs: Math.round(performance.now() - trace.start), clicks: trace.clicks, inputs: trace.inputs,
         longTasks: trace.longTasks, blockingMs: trace.blockingMs, longestTaskMs: trace.longestTaskMs,
-        resources: entries?.length, failedRequests: entries?.filter(entry => entry.responseStatus >= 400).length,
-        transferBytes: entries?.reduce((sum, entry) => sum + entry.transferSize, 0),
-        slowestResourceMs: entries?.reduce((max, entry) => Math.round(Math.max(max, entry.duration)), 0),
+        ...trace.network,
       });
       state.trace = undefined;
       return done(true, 'Trace stopped.');
@@ -533,15 +660,18 @@ export function createBrowserRunner(keys: readonly PageKey[]) {
       if (!document.body || document.hidden) return done(false, 'Wait for the page to become visible.');
       const state = current();
       switch (command.kind) {
-        case 'snapshot':
+        case 'snapshot': {
           listen(state);
-          return done(true, read(state));
+          observeResources(state);
+          const snapshot = read(state);
+          return snapshot ? done(true, snapshot) : wait(state, undefined, done);
+        }
         case 'find':
         case 'wait': {
           const query = typeof command.text === 'string' && compact(command.text).toLowerCase();
           if (!query || query.length > 512) return done(false, 'Provide a short text to match.');
           if (command.kind === 'wait') return wait(state, query, done);
-          return done(true, read(state, query));
+          return done(true, read(state, query) || 'No visible matches.');
         }
         case 'click':
         case 'fill': return interact(state, command, done);
@@ -552,7 +682,7 @@ export function createBrowserRunner(keys: readonly PageKey[]) {
           return done(true, JSON.stringify(state.errors));
         case 'network.list': return resources(state, done);
         case 'network.get': {
-          const resource = state.resources?.get(command.id);
+          const resource = state.network?.rows.get(command.id)?.detail;
           return resource ? done(true, resource) : done(false, 'List the resources in this document first.');
         }
         case 'trace.start':

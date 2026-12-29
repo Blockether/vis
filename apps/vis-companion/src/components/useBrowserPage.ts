@@ -140,7 +140,7 @@ export function useBrowserPage(slot: string, native: RefObject<PageHandle | null
           return;
         }
         // Never send a field value to a new document. Only an explicit observation can attach.
-        if (!port.current && (command.kind === 'snapshot' || command.kind === 'find' ||
+        if (!port.current && (command.kind === 'snapshot' || command.kind === 'find' || command.kind === 'wait' ||
           command.kind === 'console' || command.kind === 'network.list' || command.kind === 'heap.snapshot' ||
           command.kind === 'trace.start')) {
           const iframe = frame.current;

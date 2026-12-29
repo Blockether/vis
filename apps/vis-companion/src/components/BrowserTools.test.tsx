@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
+import { BrowserTools } from './BrowserTools';
 import { BrowserPanel } from './BrowserPanel';
 import type { PageEvent } from './DesktopPage';
 
@@ -57,4 +58,10 @@ it('reads the embedded document in the diagnostics dock without granting agent c
   fireEvent.click(screen.getByRole('button', { name: 'Close page diagnostics' }));
   expect(screen.getByTitle('Browser page')).toBe(page);
   expect(screen.queryByText('Agent control on')).toBeNull();
+});
+
+it('distinguishes hidden HTTP statuses from failed requests in a trace', async () => {
+  render(<BrowserTools inspect={async () => JSON.stringify({ failedRequests: 0, unknownStatuses: 2 })} onClose={vi.fn()} />);
+  fireEvent.click(screen.getByRole('tab', { name: 'Trace' }));
+  expect(await screen.findByText(/Failed requests\s+0/)).toHaveTextContent(/Unknown statuses\s+2/);
 });

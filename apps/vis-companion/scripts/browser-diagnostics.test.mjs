@@ -1,6 +1,6 @@
 import { browserScript } from './browser-script.ts';
 import { JSDOM } from 'jsdom';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 
 const source = browserScript();
 let window;
@@ -8,13 +8,17 @@ function page() {
   ({ window } = new JSDOM('<main><button>Next</button></main>', {
     runScripts: 'outside-only', pretendToBeVisual: true, url: 'https://demo.test',
   }));
+  window.HTMLElement.prototype.getBoundingClientRect = () => new window.DOMRect(0, 0, 50, 25);
   function run(kind, args) {
     let output;
     window.eval(source)({ kind, ...args }, (ok, text) => { output = { ok, text }; });
     expect(output.ok, output.text).toBe(true);
     return output.text;
   }
-  return (kind, args) => JSON.parse(run(kind, args));
+  return (kind, args) => {
+    const text = run(kind, args);
+    return ['snapshot', 'trace.start', 'trace.stop', 'detach'].includes(kind) ? text : JSON.parse(text);
+  };
 }
 
 afterEach(() => window?.close());
@@ -51,4 +55,69 @@ it('preserves network IDs on refresh and attributes time to connection, wait and
 it('provides actual document metrics when WebKit has no JS memory API', () => {
   const diagnostics = page();
   expect(diagnostics('heap.snapshot')).toMatchObject({ jsHeapAvailable: false, elements: 5, frames: 0 });
+});
+
+it('distinguishes hidden resource statuses from successful responses', () => {
+  const diagnostics = page();
+  window.performance.now = () => 10;
+  window.performance.getEntriesByType = () => [
+    { startTime: 6, duration: 10, responseStatus: 500 },
+    { startTime: 20, duration: 10, responseStatus: 200 },
+    { startTime: 30, duration: 50, responseStatus: 0 },
+    { startTime: 100, duration: 10 },
+  ];
+  diagnostics('trace.start');
+  diagnostics('trace.stop');
+  expect(diagnostics('trace.analyze')).toMatchObject({
+    resources: 3, failedRequests: 0, unknownStatuses: 2, slowestResourceMs: 50,
+  });
+});
+
+it('collects late requests once across repeated lists, timeline clearing and trace stop', () => {
+  const diagnostics = page();
+  const make = (startTime, responseStatus = 200) => ({
+    entryType: 'resource', name: '/private.json?code=secret', initiatorType: 'fetch', responseStatus,
+    startTime, duration: 30, responseEnd: startTime + 30, transferSize: 200,
+  });
+  let buffer = [make(10)];
+  window.performance.getEntriesByType = () => buffer;
+  window.performance.now = () => 50;
+  const queued = [];
+  let emit;
+  const stop = vi.fn();
+  window.PerformanceObserver = class {
+    static supportedEntryTypes = ['resource'];
+    constructor(callback) { emit = entries => callback({ getEntries: () => entries }); }
+    observe() {}
+    takeRecords() { return queued.splice(0); }
+    disconnect() { stop(); }
+  };
+  diagnostics('snapshot');
+  expect(emit).toBeTypeOf('function');
+  buffer = [];
+  emit([make(20)]);
+  const before = diagnostics('network.list');
+  expect(before).toHaveLength(2);
+  diagnostics('trace.start');
+  const late = make(60);
+  buffer = [late];
+  emit([late]);
+  expect(diagnostics('network.list')).toHaveLength(3);
+  expect(diagnostics('network.list')).toHaveLength(3);
+  buffer = [];
+  queued.push(make(80, 404));
+  diagnostics('trace.stop');
+  const rows = diagnostics('network.list');
+  expect(rows).toHaveLength(4);
+  expect(rows.slice(0, 2)).toEqual(before);
+  expect(diagnostics('trace.analyze')).toMatchObject({
+    resources: 2, failedRequests: 1, transferBytes: 400, slowestResourceMs: 30,
+  });
+  const details = diagnostics('network.get', { id: rows.at(-1).id });
+  expect(details).toMatchObject({ status: 404, extension: 'json', startMs: 80 });
+  expect(JSON.stringify({ rows, details })).not.toMatch(/private|secret/);
+  emit(Array.from({ length: 60 }, (_, i) => make(100 + i)));
+  expect(diagnostics('network.list')).toHaveLength(36);
+  diagnostics('detach');
+  expect(stop).toHaveBeenCalledOnce();
 });

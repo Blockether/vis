@@ -157,12 +157,13 @@ For example, ask the agent to fill a form, edit a field yourself, then ask it to
 3. Ask the agent to open a page or use the current tab. Keep the session in front.
 4. Choose **Stop agent control** to disconnect. Closing the sidebar keeps control on. The agent can reopen it.
 
+If you reload Vis or leave the session, choose **Allow agent control** again.
 Control covers the Browser tabs in this session. The agent can read visible text, fill fields and click controls.
 A click can submit a form. On macOS the agent can also capture the visible page as a PNG up to 2 MiB.
 Stop control before showing sensitive information.
 
 The desktop app runs page commands in its webview. In the web app, the site must allow embedding and opt in
-to page commands. On a site you maintain, serve a copy of `vis-browser.js` from Companion.
+to page commands. On a site you maintain, serve a copy of `/vis-browser.js` from the Vis web app.
 Load it with `<script src="/vis-browser.js" data-vis-parent="https://vis.example.org"></script>`.
 Use the exact origin of your Vis app, including the port if needed.
 
@@ -173,22 +174,30 @@ In the web app, diagnostics need the same site script as page commands.
 
 - **Snapshot** shows visible text and the references the agent can use.
 - **Console** counts runtime errors and unhandled promises after the page connects. It shows line numbers when available.
-- **Network** shows resource timings and transfer sizes. Some sites hide these details.
+- **Network** shows up to 36 recent completed requests. The browser may omit timings, transfer sizes or HTTP status.
+  A request can be missing if the page leaves its response unread. An unknown status counts separately
+  from a failed request. The list omits URLs, headers and bodies.
 - In **Trace**, choose **Record trace**, use the page, then choose **Stop recording** to see a summary.
 - **Memory** counts DOM elements and frames. Some engines also report JavaScript heap size.
 
 Choose **Refresh** to read the current values. On desktop, **Browser options** → **Open DevTools**
 opens the native inspector for the same tab. Use it to inspect markup or debug JavaScript.
+The agent can read error counts and locations. Browser tools cannot run arbitrary JavaScript.
 
 ### Browser tools
 
+In Python, use `await apropos("^browser")` to list the tools and `await doc("browser.tabs.open")` for an example.
+
 - `browser.tabs.open(url)` returns a tab with an `id`. Use that ID as `tab`. Use `browser.tabs.list()`,
   `browser.tabs.focus(tab)` and `browser.tabs.close(tab)` to manage tabs.
-- `browser.snapshot(tab)` and `browser.find(tab, text)` show visible content and control references.
-  Pass a reference to `browser.fill(tab, ref, text)` or `browser.click(tab, ref)`. Read the page again after navigation.
+- `browser.snapshot(tab)` reads up to 100 lines in the viewport. An empty page gets up to 220 ms to render.
+  Use `browser.find(tab, text)` for a specific label, even below the fold.
+  Pass a reference without brackets to `browser.fill(tab, ref, text)` or `browser.click(tab, ref)`. Read the page again after navigation.
+- If you know the label, try `await browser.wait(tab, "button Continue")` without a snapshot first.
+  It waits up to 3 seconds for text, ignoring case. It returns the first matching line with a reference when available.
 - Page commands require the focused tab. If you switch tabs, the agent must focus the intended tab again.
   Use `browser.navigate(tab, url)`, `browser.back(tab)`, `browser.forward(tab)` or `browser.reload(tab)` to move around.
-- `browser.press(tab, key)`, `browser.scroll(tab, direction)` and `browser.wait(tab, text)` work on the page.
+- `browser.press(tab, key)` and `browser.scroll(tab, direction)` work on the page.
   `browser.screenshot(tab)` captures it on macOS.
 - `browser.console(tab)` counts page errors. `browser.network.list(tab)` and `browser.network.get(tab, id)`
   report resource timings. Use `browser.trace.start(tab)`, `browser.trace.stop(tab)` and `browser.trace.analyze(tab)`

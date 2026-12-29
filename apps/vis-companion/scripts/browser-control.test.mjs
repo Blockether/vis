@@ -19,7 +19,8 @@ function page(html) {
     return result;
   }
   const wait = text => new Promise(resolve => run({ kind: 'wait', text }, resolve));
-  return { window, call, wait, document: window.document };
+  const snapshot = () => new Promise(resolve => run({ kind: 'snapshot' }, resolve));
+  return { window, call, wait, snapshot, document: window.document };
 }
 
 it('reads controls without field values and sends input to the live document', () => {
@@ -180,9 +181,8 @@ it('tracks native and ARIA checkboxes, manual edits and virtualized controls wit
   window.close();
 });
 
-it('reads fresh geometry and visibility across cached reads, style changes and synchronous DOM replacement', () => {
-  const { window, call, document } = page('<div><button>Choose</button></div>');
-  const snapshot = () => call({ kind: 'snapshot' }).text;
+it('reads fresh geometry and visibility across cached reads, style changes and synchronous DOM replacement', async () => {
+  const { window, call, document, snapshot } = page('<div><button>Choose</button></div>');
   const find = () => call({ kind: 'find', text: 'choose' }).text;
   const button = document.querySelector('button');
   const original = find();
@@ -190,9 +190,9 @@ it('reads fresh geometry and visibility across cached reads, style changes and s
   expect(find()).toBe(original);
   let y = 0;
   button.getBoundingClientRect = () => new window.DOMRect(0, y, 80, 20);
-  expect(snapshot()).toBe(original);
+  expect((await snapshot()).text).toBe(original);
   y = 3000;
-  expect(snapshot()).not.toContain('Choose');
+  expect((await snapshot()).text).not.toContain('Choose');
   expect(find()).toBe(original);
   y = 0;
   button.parentElement.style.opacity = '0';
@@ -207,6 +207,42 @@ it('reads fresh geometry and visibility across cached reads, style changes and s
   expect(find()).toContain('button Choose new');
   window.close();
 });
+
+it('retries an empty snapshot briefly while a page mounts and answers synchronously once ready', async () => {
+  const { window, document, call, snapshot } = page('<main></main>');
+  const mounting = snapshot();
+  window.setTimeout(() => { document.querySelector('main').innerHTML = '<button>Open</button>'; }, 60);
+  const ready = await mounting;
+  expect(ready.ok).toBe(true);
+  expect(ready.text).toContain('button Open');
+  expect(call({ kind: 'snapshot' })).toEqual(ready);
+  document.body.replaceChildren();
+  const cancelled = snapshot();
+  call({ kind: 'detach' });
+  expect((await cancelled).ok).toBe(false);
+  window.close();
+});
+
+it('ends an empty snapshot without waiting for the full text timeout', async () => {
+  const { window, snapshot } = page('<main></main>');
+  const result = await snapshot();
+  expect(result).toEqual({ ok: true, text: 'No readable elements on the page yet.' });
+  window.close();
+}, 1500);
+
+it('checks only hidden matches when a stylesheet changes without an event or mutation', async () => {
+  const { window, wait, document } = page('<button>Later</button><button>Other</button>');
+  await new Promise(resolve => window.addEventListener('load', resolve, { once: true }));
+  const [later, other] = document.querySelectorAll('button');
+  let visible = false;
+  later.getBoundingClientRect = () => new window.DOMRect(0, 0, visible ? 50 : 0, 20);
+  const unrelated = vi.spyOn(other, 'getBoundingClientRect');
+  const pending = wait('Later');
+  window.setTimeout(() => { visible = true; }, 280);
+  expect((await pending).text).toContain('button Later');
+  expect(unrelated).not.toHaveBeenCalled();
+  window.close();
+}, 2000);
 
 it('respects cancelled field edits and refuses controls hidden by a focus handler', () => {
   const { window, call, document } = page('<input placeholder="Name"><button>Save</button>');
@@ -291,6 +327,60 @@ it('scrolls in a validated direction and waits for visible content', async () =>
   const cancelled = wait('delayed');
   call({ kind: 'detach' });
   expect((await cancelled).ok).toBe(false);
+  window.close();
+});
+
+it('wait returns a usable ref after body replacement and stops listening after success', async () => {
+  const { call, wait, window, document } = page('<div>Loading</div>');
+  const pending = wait('continue');
+  const replacement = document.createElement('body');
+  replacement.innerHTML = '<button>Continue</button>';
+  document.body.replaceWith(replacement);
+  const result = await pending;
+  expect(result.ok).toBe(true);
+  expect(result.text).toMatch(/^\[e\d{12}\] button Continue$/);
+  const click = vi.fn();
+  document.querySelector('button').onclick = click;
+  const ref = result.text.match(/\[([^\]]+)\]/)[1];
+  expect(call({ kind: 'click', ref }).ok).toBe(true);
+  expect(click).toHaveBeenCalledOnce();
+  const measure = vi.spyOn(document.querySelector('button'), 'getBoundingClientRect');
+  document.dispatchEvent(new window.Event('transitionend'));
+  await new Promise(resolve => setTimeout(resolve, 70));
+  expect(measure).not.toHaveBeenCalled();
+  window.close();
+});
+
+it('wakes on CSS visibility changes without polling a quiet page', async () => {
+  const { wait, window, document } = page('<button>Later</button>');
+  await new Promise(resolve => window.addEventListener('load', resolve, { once: true }));
+  const button = document.querySelector('button');
+  let visible = false;
+  const measure = vi.fn(() => new window.DOMRect(0, 0, visible ? 50 : 0, 20));
+  button.getBoundingClientRect = measure;
+  const pending = wait('Later');
+  await new Promise(resolve => setTimeout(resolve, 110));
+  expect(measure).toHaveBeenCalledOnce();
+  visible = true;
+  button.dispatchEvent(new window.Event('animationend', { bubbles: true }));
+  expect((await pending).text).toContain('button Later');
+  expect(measure).toHaveBeenCalledTimes(2);
+  window.close();
+});
+
+it('preserves direct instructions once and uses numeric refs even on a dense form', () => {
+  const { call, window } = page(`
+    <div>Write "<span>Denmark</span>" here</div>
+    <p>Then press <button>Submit</button></p>
+    ${'<button>Order</button>'.repeat(80)}
+  `);
+  const snapshot = call({ kind: 'snapshot' }).text;
+  expect(snapshot.match(/Denmark/g)).toHaveLength(1);
+  expect(snapshot).toContain('Then press');
+  expect(snapshot).toContain('button Submit');
+  const ids = snapshot.match(/\[e\d{12}\]/g);
+  expect(new Set(ids).size).toBe(81);
+  expect(call({ kind: 'snapshot' }).text).toBe(snapshot);
   window.close();
 });
 

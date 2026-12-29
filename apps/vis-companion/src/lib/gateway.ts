@@ -2348,19 +2348,35 @@ export class GatewayClient {
     const path = '/v1/sessions/' + encodeURIComponent(sid);
     const headers = (id: string) => ({ 'X-Vis-Client-Id': id });
     const release = async (id: string) => {
-      await this.request('DELETE', '/v1/clients/' + encodeURIComponent(id));
+      // A pagehide handler cannot wait for an available request slot. Keep
+      // authentication on this gateway and let the DELETE outlive the page.
+      const response = await this.send('/v1/clients/' + encodeURIComponent(id), {
+        method: 'DELETE', headers: this.headers(), keepalive: true, redirect: 'error',
+      });
+      if (!response.ok) throw new GatewayError(response.status, 'Could not release Browser control.');
     };
     return {
-      connect: async () => {
+      connect: async signal => {
+        signal.throwIfAborted();
+        // Keep the lease response so a late grant can still be released.
         const { client_id: id } = await this.request<ClientLease>('POST', '/v1/clients', {
           name: 'vis-browser-' + randomUuid(), kind: 'companion',
         });
+        const abandon = () => { void release(id).catch(() => {}); };
+        if (signal.aborted) {
+          abandon();
+          signal.throwIfAborted();
+        }
+        signal.addEventListener('abort', abandon, { once: true });
         try {
-          await this.requestFull('PUT', path + '/client-extensions', browserExtensions, undefined, headers(id));
+          await this.requestFull('PUT', path + '/client-extensions', browserExtensions, signal, headers(id));
+          signal.throwIfAborted();
           return id;
         } catch (error) {
-          await release(id).catch(() => {});
+          if (!signal.aborted) abandon();
           throw error;
+        } finally {
+          signal.removeEventListener('abort', abandon);
         }
       },
       publish: async (png, signal) => {
@@ -2373,12 +2389,12 @@ export class GatewayClient {
         const uploaded = await this.uploadTurnAttachment(sid, file, undefined, signal);
         return uploaded.upload_id;
       },
-      pending: async id => (await this.requestFull<ClientCalls>(
-        'GET', path + '/client-calls', undefined, undefined, headers(id),
+      pending: async (id, signal) => (await this.requestFull<ClientCalls>(
+        'GET', path + '/client-calls', undefined, signal, headers(id),
       )).data!,
-      reply: async (id, call, result) => {
+      reply: async (id, call, result, signal) => {
         await this.requestFull('POST', path + '/client-calls/' + encodeURIComponent(call) + '/result',
-          result, undefined, headers(id));
+          result, signal, headers(id));
       },
       release,
     };

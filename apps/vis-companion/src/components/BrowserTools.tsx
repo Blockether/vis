@@ -70,6 +70,7 @@ function report(panel: Panel, text: string) {
       metric('Slowest resource', 'slowestResourceMs' in data && data.slowestResourceMs, ' ms'),
     ];
     if ('failedRequests' in data) lines.push(metric('Failed requests', data.failedRequests));
+    if ('unknownStatuses' in data) lines.push(metric('Unknown statuses', data.unknownStatuses));
     if ('longTasks' in data) lines.push(metric('Long tasks', data.longTasks));
     if ('blockingMs' in data) lines.push(metric('Blocking time', data.blockingMs, ' ms'));
     return lines.join('\n');

@@ -17,7 +17,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function harness(retryClick = false) {
+function harness(retryClick = false, sid = retryClick ? 'native-control' : 'control') {
   let retries = 0;
   let calls: ClientCalls['calls'] = [];
   const replies: ClientCallResult[] = [];
@@ -31,7 +31,6 @@ function harness(retryClick = false) {
       return {};
     },
   });
-  const sid = retryClick ? 'native-control' : 'control';
   const client = new GatewayClient({ url: 'https://gateway.test', token: 'test-token' }).browser(sid);
   let index = 0;
   async function send(name: string, kwargs: ClientCalls['calls'][number]['kwargs']) {
@@ -294,4 +293,63 @@ it('drops a late poll from the previous lease and starts the next session indepe
   expect(gateway.to('clientRelease')).toHaveLength(1);
   expect(gateway.to('clientResult').map(row => row.params.sid)).toEqual(['second']);
   expect(gateway.to('clientCalls').filter(row => row.params.sid === 'first')).toHaveLength(1);
+});
+
+it.each([false, true])('pagehide releases the lease before navigation (persisted=%s)', async persisted => {
+  const { gateway, enqueue, advance, turn } = timedSession();
+  enqueue(1);
+  await advance(1);
+  const poll = gateway.to('clientCalls')[0];
+  expect(poll).toBeDefined();
+  fireEvent(window, new PageTransitionEvent('pagehide', { persisted }));
+  const [release] = gateway.to('clientRelease');
+  expect(release).toMatchObject({
+    origin: 'https://gateway.test', params: { cid: 'owner' },
+    init: { method: 'DELETE', keepalive: true, redirect: 'error' },
+  });
+  expect(release.headers.get('Authorization')).toBe('Bearer test-token');
+  expect(release.init.signal?.aborted).not.toBe(true);
+  expect(poll.init.signal?.aborted).toBe(true);
+  fireEvent(window, new PageTransitionEvent('pageshow', { persisted }));
+  turn();
+  await advance(30_000);
+  expect(gateway.to('clientResult')).toHaveLength(0);
+  expect(gateway.to('clientCalls')).toHaveLength(1);
+  expect(gateway.to('clientLease')).toHaveLength(1);
+  expect(gateway.to('clientRelease')).toHaveLength(1);
+});
+
+it('pagehide releases a known lease even while its registration is in flight', async () => {
+  const { gateway, advance } = timedSession();
+  let finish!: () => void;
+  gateway.answer({ clientExtensions: () => new Promise(resolve => { finish = () => resolve({}); }) });
+  await advance(1);
+  expect(gateway.to('clientExtensions')).toHaveLength(1);
+  fireEvent(window, new Event('pagehide'));
+  expect(gateway.to('clientRelease')).toHaveLength(1);
+  finish();
+  await advance(1000);
+  expect(gateway.to('clientCalls')).toHaveLength(0);
+  expect(gateway.to('clientRelease')).toHaveLength(1);
+});
+
+it('waits immediately after opening a web tab without an extra snapshot', async () => {
+  const { send } = harness(false, 'wait-after-open');
+  toggle();
+  await screen.findByText('Agent control on');
+  const opening = send('browser.tabs.open', { url: 'https://wait.test/' });
+  const page = await screen.findByTitle('Browser page');
+  fireEvent.load(page);
+  const tab = tabId(await opening);
+  if (!(page instanceof HTMLIFrameElement) || !page.contentWindow) throw new Error('No page.');
+  vi.spyOn(page.contentWindow, 'postMessage').mockImplementation((_hello, options) => {
+    const port = options?.transfer?.[0];
+    if (!(port instanceof MessagePort)) throw new Error('No port.');
+    port.onmessage = ({ data }) => {
+      if (data.command.kind === 'detach') return port.close();
+      port.postMessage({ kind: 'browser', id: data.id, ok: data.command.kind === 'wait', text: '[e7] button Continue' });
+    };
+  });
+  expect(await send('browser.wait', { tab, text: 'button Continue' }))
+    .toMatchObject({ status: 'success', result: '[e7] button Continue' });
 });
