@@ -37,6 +37,7 @@ keys! {
     FallbackModel => "fallback_model",
     FallbackProvider => "fallback_provider",
     Filesystem => "filesystem",
+    Id => "id",
     Jail => "jail",
     Keychain => "keychain",
     MachineName => "machine_name",
@@ -125,8 +126,12 @@ fn object(value: &mut Value) -> &mut Map<String, Value> {
 
 /// Set the value at this place. A new parent is an object.
 pub fn set(document: &mut Value, path: &[Step<'_>], value: impl Serialize) {
+    put(document, path, serde_json::json!(value));
+}
+
+/// The same for a value that is JSON already. It is not copied.
+pub fn put(document: &mut Value, path: &[Step<'_>], value: Value) {
     if let Some((last, parents)) = path.split_last() {
-        let value = serde_json::json!(value);
         fields_mut(document, parents).insert(last.text().to_owned(), value);
     }
 }
