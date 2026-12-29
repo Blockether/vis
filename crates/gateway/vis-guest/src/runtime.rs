@@ -5,9 +5,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use vis_codec::future::BoxFuture;
-use vis_contract::runtime::ToolParameter;
 pub use vis_contract::worker::{
     Bound, CALL_OWNED_BUS, CALL_OWNED_INPUT, Capabilities, PROTOCOL_VERSION,
+};
+use vis_contract::{
+    runtime::{OutsideCode, ToolParameter},
+    steps::SourceSpan,
 };
 
 pub mod file_text;
@@ -187,27 +190,42 @@ pub struct ToolBinding {
     pub summary: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
+/// A block to run.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Eval {
     pub block: String,
     pub source: String,
-    pub limits: Object,
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
+/// What a block gave.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Evaluation {
     pub stdout: String,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present_value"
-    )]
-    pub value: Option<Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub error: Option<Fault>,
+    pub error: Option<BlockFault>,
     pub settled: bool,
+}
+
+/// Why a block failed, as its runtime reports it.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct BlockFault {
+    pub code: String,
+    pub message: String,
+    /// The part of the source that failed.
+    pub span: Option<SourceSpan>,
+    /// The code outside the block that this part called.
+    pub outside: Option<OutsideCode>,
+}
+
+impl BlockFault {
+    /// A fault without a place.
+    pub fn new(code: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            code: code.into(),
+            message: message.into(),
+            span: None,
+            outside: None,
+        }
+    }
 }
 
 /// Why a runtime request or a host call failed. The worker protocol and the session
@@ -239,10 +257,6 @@ impl Fault {
 pub struct PromptSections {
     pub core: String,
     pub capabilities: String,
-}
-
-fn present_value<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<Value>, D::Error> {
-    Value::deserialize(input).map(Some)
 }
 
 pub type RuntimeFuture<'a, T> = BoxFuture<'a, Result<T, Fault>>;

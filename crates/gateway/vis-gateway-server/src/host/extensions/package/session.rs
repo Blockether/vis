@@ -31,7 +31,7 @@ pub(in crate::host) use automation::{AutomationCall, run_automation};
 
 use super::manifest::{Audience, Callable, Manifest, Parameter, Phase, Tool, Whole};
 use super::*;
-use crate::host::extensions::loose_review;
+use crate::host::{extensions::loose_review, runtime::HelloLimits};
 use crate::server::Canonical;
 use crate::store::{NativeStore, guest_files::Active};
 use std::{
@@ -883,19 +883,19 @@ async fn hello_settings(
     root: Option<&Path>,
     sources: ConfigSources,
     runtime: &str,
-) -> Object {
-    let mut limits = Object::new();
+) -> HelloLimits {
     let (Some(home), Ok(root)) = (home.to_str(), root.map(text).transpose()) else {
-        return limits;
+        return HelloLimits::default();
     };
     let paths = ConfigPaths {
         home: home.into(),
         root: root.map(str::to_owned),
     };
-    if let Ok(config) = Config::read(Arc::new(NativeConfigFiles::default()), paths, sources).await {
-        crate::host::runtime::worker_settings(&config.raw(), runtime, &mut limits);
-    }
-    limits
+    let config = Config::read(Arc::new(NativeConfigFiles::default()), paths, sources).await;
+    config.map_or_else(
+        |_| HelloLimits::default(),
+        |config| HelloLimits::of_runtime(&config.raw(), runtime),
+    )
 }
 
 /// The declared grants and the scratch that an SDK Bash process of this extension can use.
@@ -1014,7 +1014,7 @@ struct Load<'a> {
     host: &'a HostContext,
     dispatcher: Option<&'a nested::Dispatcher>,
     activity: Option<&'a Arc<services::activity::Activity>>,
-    worker_settings: &'a Object,
+    worker_settings: &'a HelloLimits,
     realm: ConfigSources,
 }
 
@@ -1101,7 +1101,7 @@ struct StartOptions {
     automation_input: Option<Arc<std::sync::atomic::AtomicBool>>,
     activity: Option<Arc<services::activity::Activity>>,
     /// Boolean runtime settings for the worker hello.
-    worker_settings: Object,
+    worker_settings: HelloLimits,
 }
 
 /// Let the worker run its approved programs. `exec_files` apply only under an
@@ -1324,7 +1324,7 @@ struct Prepared {
     provider: services::CallProvider,
     services: Arc<services::Services>,
     bind: Bind,
-    hello_limits: Object,
+    hello_limits: HelloLimits,
     stream_offered: bool,
     loose_review: Option<(PathBuf, loose_review::Identity)>,
     policy: Policy,
@@ -1506,9 +1506,7 @@ fn prepare(
     };
     let stream_offered = bus.is_some() && !host.session.is_empty();
     let mut hello_limits = worker_settings;
-    if stream_offered {
-        hello_limits.insert("gateway_stream".into(), Value::Bool(true));
-    }
+    hello_limits.gateway_stream = stream_offered;
     Ok(Prepared {
         discovered,
         native_entry,
@@ -1803,11 +1801,7 @@ async fn greet(
                 }
             })
         },
-        Hello {
-            protocol_version: PROTOCOL_VERSION,
-            role: Role::Extension,
-            limits: prepared.hello_limits.clone(),
-        },
+        prepared.hello_limits.hello(),
         &prepared.bind,
         session.to_owned(),
         prepared.owner.clone(),
@@ -3067,11 +3061,11 @@ mod tests {
         let other = hello_settings(&home, Some(&root), both, "other").await;
         fs::remove_dir_all(&home).unwrap();
         assert_eq!(
-            Value::Object(limits),
+            json!(limits),
             json!({"settings":{"strict":false,"fast":true}})
         );
-        assert_eq!(Value::Object(global), json!({"settings":{"strict":true}}));
-        assert!(other.is_empty());
+        assert_eq!(json!(global), json!({"settings":{"strict":true}}));
+        assert_eq!(other, HelloLimits::default());
     }
 
     #[test]

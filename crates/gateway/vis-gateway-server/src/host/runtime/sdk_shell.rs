@@ -1,10 +1,9 @@
 //! Keep a confined process registry for each named lease and session.
 
 use super::Installed;
-use serde_json::{Value, json};
 use vis_gateway_core::{
     ApiError, Request,
-    services::{ApiFuture, ExtensionShell, ShellCall, ShellHost, WorkAnswer, WorkCall},
+    services::{ApiFuture, ExtensionShell, ShellCall, ShellHost, ShellReply, WorkAnswer, WorkCall},
 };
 
 fn denied(message: &'static str) -> ApiError {
@@ -24,9 +23,9 @@ fn unavailable() -> ApiError {
     ApiError::new(503, "shell-unavailable", "The Shell jail is unavailable.")
 }
 
-fn idle(call: ShellCall) -> Result<Value, ApiError> {
+fn idle(call: ShellCall) -> Result<ShellReply, ApiError> {
     match call {
-        ShellCall::List => Ok(json!({"shell":[]})),
+        ShellCall::List => Ok(ShellReply::List { shell: Vec::new() }),
         ShellCall::Start(_) => Err(unavailable()),
         ShellCall::Read { .. }
         | ShellCall::Output { .. }
@@ -80,7 +79,7 @@ impl ShellHost for Installed {
         request: &'a Request,
         session: String,
         call: ShellCall,
-    ) -> ApiFuture<'a, Value> {
+    ) -> ApiFuture<'a, ShellReply> {
         Box::pin(async move {
             let gateway = self
                 .gateway
@@ -97,7 +96,7 @@ impl ShellHost for Installed {
         session: String,
         caller: ExtensionShell,
         call: ShellCall,
-    ) -> ApiFuture<'a, Value> {
+    ) -> ApiFuture<'a, ShellReply> {
         Box::pin(async move {
             let gateway = self.gateway.lock().upgrade().ok_or_else(unavailable)?;
             native::extension(self, &gateway, session, caller, call).await
@@ -470,7 +469,7 @@ mod native {
         host: &dyn ShellHost,
         actor: &ShellActor,
         call: ShellCall,
-    ) -> Result<Value, ApiError> {
+    ) -> Result<ShellReply, ApiError> {
         let ShellCall::Read { id, wait_ms } = call else {
             return actor.shell(call).await;
         };
@@ -496,7 +495,7 @@ mod native {
         request: &Request,
         session: String,
         call: ShellCall,
-    ) -> Result<Value, ApiError> {
+    ) -> Result<ShellReply, ApiError> {
         let lease = || denied("A live named SDK client lease is required");
         let principal = request.headers.get("x-vis-client-id").ok_or_else(lease)?;
         let key = (principal.to_owned(), session.clone());
@@ -547,7 +546,7 @@ mod native {
         session: String,
         caller: ExtensionShell,
         call: ShellCall,
-    ) -> Result<Value, ApiError> {
+    ) -> Result<ShellReply, ApiError> {
         let key = (format!("extension:{}", caller.name), session.clone());
         let real = |rows: &[String]| -> Vec<PathBuf> {
             rows.iter()
@@ -840,6 +839,14 @@ mod native {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    #[cfg(all(test, unix))]
+    fn process(reply: Result<ShellReply, ApiError>) -> vis_gateway_core::services::ShellProcess {
+        match reply {
+            Ok(ShellReply::Process(process)) => *process,
+            other => panic!("{other:?}"),
+        }
+    }
+
     // `py.check` took 5.3 s and not 35 ms while `py.run_tests` ran in the same session.
     #[cfg(all(test, unix))]
     #[tokio::test]
@@ -859,10 +866,8 @@ mod native {
                 }),
             )
         };
-        let slow = start("slow", "while [ ! -f go ]; do sleep 0.05; done")
-            .await
-            .unwrap();
-        let id = slow["id"].as_str().unwrap().to_owned();
+        let slow = start("slow", "while [ ! -f go ]; do sleep 0.05; done").await;
+        let id = process(slow).result.id;
         let read = |wait_ms| {
             let id = id.clone();
             ask(&Silent, &entry.actor, ShellCall::Read { id, wait_ms })
@@ -871,13 +876,15 @@ mod native {
         let (end, ()) = tokio::join!(read(8_000), async {
             // The read waits already.
             tokio::time::sleep(Duration::from_millis(100)).await;
-            let quick = start("quick", "true").await.unwrap();
-            assert_eq!(quick["name"], "quick");
-            assert_eq!(read(0).await.unwrap()["status"], "running");
+            assert_eq!(process(start("quick", "true").await).name, "quick");
+            assert_eq!(
+                process(read(0).await).result.status,
+                vis_contract::shell::ShellStatus::Running
+            );
             std::fs::write(&go, b"").unwrap();
         });
         // The read ended with the process, so the other calls did not wait for it.
-        assert_eq!(end.unwrap()["exit"], 0);
+        assert_eq!(process(end).result.exit, Some(0));
         drop(entry);
     }
 
@@ -894,10 +901,9 @@ mod native {
                 id: Some("live".into()),
                 ..ShellStart::new("while [ ! -f go ]; do sleep 0.05; done")
             }))
-            .await
-            .unwrap();
-        let id = live["id"].as_str().unwrap().to_owned();
-        assert_eq!(live["status"], "running");
+            .await;
+        let live = process(live).result;
+        assert_eq!(live.status, vis_contract::shell::ShellStatus::Running);
         let key = ("extension:tools".into(), "session".into());
         let shells = Shells::default();
         shells.0.lock().insert(key.clone(), entry.clone());
@@ -924,11 +930,12 @@ mod native {
         std::fs::write(root.join("go"), b"").unwrap();
         let end = entry
             .actor
-            .shell(ShellCall::Read { id, wait_ms: 5000 })
-            .await
-            .unwrap();
-        assert_eq!(end["exit"], 0);
-        assert!(live.get("log_path").is_none());
+            .shell(ShellCall::Read {
+                id: live.id,
+                wait_ms: 5000,
+            })
+            .await;
+        assert_eq!(process(end).result.exit, Some(0));
         // A silent command leaves no log.
         let is_log = |path: &Path| path.extension().is_some_and(|ext| ext == "log");
         let mut files = std::fs::read_dir(&root).unwrap().flatten();
@@ -951,6 +958,7 @@ pub(crate) use native::{Shells, log_files};
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::{Value, json};
     use std::{fs, path::PathBuf};
     use vis_gateway_core::ports::Random;
     use vis_gateway_core::services::ShellStart;

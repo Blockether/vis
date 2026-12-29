@@ -22,7 +22,7 @@ pub(in super::super) struct WorkerLaunch {
     pub boot: Vec<PathBuf>,
     pub bind: Bind,
     pub declaration: Declaration,
-    pub hello_limits: Object,
+    pub hello_limits: HelloLimits,
     pub session: String,
     pub namespace: Namespace,
     pub services: Arc<dyn HostCalls>,
@@ -222,11 +222,7 @@ impl WorkerLaunch {
         .await
         .map_err(fault_io)?;
         let hello = wire
-            .hello(Hello {
-                protocol_version: PROTOCOL_VERSION,
-                role: Role::Extension,
-                limits: self.hello_limits.clone(),
-            })
+            .hello(self.hello_limits.hello())
             .await
             .map_err(fault_io)?;
         let bound = wire.bind(self.bind.clone()).await.map_err(fault_io)?;

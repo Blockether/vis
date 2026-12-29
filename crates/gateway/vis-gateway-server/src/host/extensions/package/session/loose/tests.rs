@@ -129,7 +129,7 @@ async fn pinned_discovery_binds_frozen_sources_and_safe_repository_contributions
             nested: None,
             automation_input: None,
             activity: None,
-            worker_settings: Object::new(),
+            worker_settings: HelloLimits::default(),
         },
     )
     .await
@@ -573,7 +573,7 @@ async def proof() -> str:
             vis_home: None,
             programs: BTreeMap::new(),
             host_programs: BTreeMap::new(),
-        }, &host, StartOptions { specs: vec![], sources: ConfigSources::default(), nested: None, automation_input: None, activity: None, worker_settings: Object::new() }).await.unwrap();
+        }, &host, StartOptions { specs: vec![], sources: ConfigSources::default(), nested: None, automation_input: None, activity: None, worker_settings: HelloLimits::default() }).await.unwrap();
         let extensions = Extensions::with_worker(worker, bound, &declaration);
         let value = extensions
             .call("metadata/proof", Arguments::default())

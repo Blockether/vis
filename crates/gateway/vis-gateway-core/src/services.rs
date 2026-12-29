@@ -20,6 +20,7 @@ pub use provider::{
     ThinkingEdit, ThinkingSetting,
 };
 pub use vis_contract::shell::{ShellInput, ShellRange, ShellStart, ShellStream};
+use vis_contract::shell::{ShellResult, ShellText};
 use vis_contract::{
     config::Sandbox,
     context::{MoreShells, Shell},
@@ -524,6 +525,31 @@ pub enum ShellCall {
     Stop { id: String },
 }
 
+/// The answer to a [`ShellCall`].
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum ShellReply {
+    /// To `Start`, `Read` and `Stop`.
+    Process(Box<ShellProcess>),
+    List {
+        shell: Vec<ShellProcess>,
+    },
+    /// To `Output`.
+    Text(ShellText),
+    /// To `Input`.
+    Sent(Box<ShellResult>),
+}
+
+/// A Shell process as its caller sees it. The id of the result is the id of its task.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ShellProcess {
+    #[serde(flatten)]
+    pub result: ShellResult,
+    /// The id that the caller gave it.
+    pub name: String,
+    pub session_id: String,
+}
+
 const SHELL_ARGUMENTS: &str = "Check the SDK request arguments.";
 
 fn shell_arguments() -> ApiError {
@@ -812,7 +838,7 @@ pub trait ShellHost: Send + Sync {
         _session: String,
         _caller: ExtensionShell,
         _call: ShellCall,
-    ) -> ApiFuture<'a, Value> {
+    ) -> ApiFuture<'a, ShellReply> {
         Box::pin(async {
             let message = "The Shell jail is unavailable.";
             Err(ApiError::new(503, "shell-unavailable", message).public(message))
@@ -829,7 +855,7 @@ pub trait ShellHost: Send + Sync {
         _request: &'a Request,
         _session: String,
         _call: ShellCall,
-    ) -> ApiFuture<'a, Value> {
+    ) -> ApiFuture<'a, ShellReply> {
         Box::pin(async {
             let message = "A live named SDK client lease is required";
             Err(ApiError::new(403, "permission-denied", message).public(message))

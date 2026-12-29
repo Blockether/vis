@@ -5,7 +5,7 @@ use crate::{
     host::extensions::package::gateway_call::{GatewayCall, sdk_response, shaped},
     server::{NativeClock, NativeRandom},
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::{
     fs, io,
@@ -14,8 +14,11 @@ use std::{
     sync::Arc,
     time::Instant,
 };
-use vis_contract::shell::{ShellStart, ShellStatus, Stdin};
-use vis_gateway_core::{ApiError, services::ShellCall};
+use vis_contract::shell::{ShellResult, ShellStart, ShellStatus, Stdin};
+use vis_gateway_core::{
+    ApiError,
+    services::{ShellCall, ShellProcess, ShellReply},
+};
 #[cfg(unix)]
 use vis_guest::jail::Jail;
 use vis_guest::jail::files::{Authority, Identity};
@@ -224,28 +227,39 @@ struct ProcessOptions {
     timeout_ms: Option<u64>,
 }
 
-/// What a service reads in a Shell row. The row goes to the worker as the actor wrote it.
-#[derive(Deserialize)]
-struct Task {
-    id: String,
-    status: ShellStatus,
+/// What a service answers to a loose worker. The id of a shell is the name that the worker gave
+/// it.
+#[derive(Serialize)]
+#[serde(untagged)]
+pub(super) enum Answer {
+    Shell(Box<ShellResult>),
+    Shells(Vec<ShellResult>),
+    /// A shell that runs, or null.
+    Attached(Option<Box<ShellResult>>),
+    Process(Value),
+    /// The text of a stream, or the shell that got input.
+    Reply(ShellReply),
+    Cancelled(bool),
 }
 
-impl Task {
-    fn read(row: &Value) -> Result<Self, String> {
-        Self::deserialize(row).map_err(|_| "No Shell task ID.".into())
+impl Answer {
+    fn shell(process: ShellProcess) -> Self {
+        Self::Shell(Box::new(named(process)))
     }
+}
 
-    fn is_running(&self) -> bool {
-        self.status == ShellStatus::Running
+fn named(process: ShellProcess) -> ShellResult {
+    ShellResult {
+        id: process.name,
+        ..process.result
     }
 }
 
-#[derive(Deserialize)]
-struct TaskList {
-    shell: Vec<Value>,
+fn is_running(process: &ShellProcess) -> bool {
+    process.result.status == ShellStatus::Running
 }
 
+const COMMAND: &str = "Give a short, single shell command for the loose extension.";
 const GRANTS: &str = "A loose extension shell uses only the worker's declared grants.";
 
 /// The shell of a loose worker starts in its scratch with the environment of the worker.
@@ -360,7 +374,7 @@ impl Shells {
         })
     }
 
-    fn call(&self, call: ShellCall, cancel: &CallbackCancel) -> Result<Value, ApiError> {
+    fn call(&self, call: ShellCall, cancel: &CallbackCancel) -> Result<ShellReply, ApiError> {
         self.runtime.block_on(async {
             tokio::select! {
                 biased;
@@ -370,8 +384,22 @@ impl Shells {
         })
     }
 
+    /// A call that answers with one process.
+    fn one(&self, call: ShellCall, cancel: &CallbackCancel) -> Result<ShellProcess, ApiError> {
+        if let ShellReply::Process(process) = self.call(call, cancel)? {
+            Ok(*process)
+        } else {
+            Err(problem(500, "internal-error", "No Shell task ID."))
+        }
+    }
+
     /// Start a jailed shell and wait for its end, up to `wait` milliseconds.
-    fn run(&self, start: ShellStart, wait: u64, cancel: &CallbackCancel) -> Result<Value, String> {
+    fn run(
+        &self,
+        start: ShellStart,
+        wait: u64,
+        cancel: &CallbackCancel,
+    ) -> Result<ShellProcess, String> {
         if self.session.is_empty() {
             return Err("This session has no shell jail policy.".into());
         }
@@ -382,77 +410,81 @@ impl Shells {
         if !start.is_valid() {
             return Err("Check the Shell options.".into());
         }
-        let row = self
-            .call(ShellCall::Start(start), cancel)
+        let process = self
+            .one(ShellCall::Start(start), cancel)
             .map_err(|error| message(&error))?;
-        if wait == 0 {
-            return Ok(row);
+        if wait == 0 || !is_running(&process) {
+            return Ok(process);
         }
-        let task = Task::read(&row)?;
-        if !task.is_running() {
-            return Ok(row);
-        }
-        self.read(task.id, wait, cancel)
+        self.read(process.result.id, wait, cancel)
     }
 
-    fn read(&self, id: String, wait_ms: u64, cancel: &CallbackCancel) -> Result<Value, String> {
-        self.call(ShellCall::Read { id, wait_ms }, cancel)
+    fn read(
+        &self,
+        id: String,
+        wait_ms: u64,
+        cancel: &CallbackCancel,
+    ) -> Result<ShellProcess, String> {
+        self.one(ShellCall::Read { id, wait_ms }, cancel)
             .map_err(|error| message(&error))
     }
 
-    pub fn service(
+    pub(super) fn service(
         &self,
         access: &Access,
         service: &str,
         payload: Value,
         cancel: &CallbackCancel,
-    ) -> Result<Value, String> {
+    ) -> Result<Answer, String> {
         const NO_ID: &str = "Use a Shell task ID.";
-        let named = |payload| serde_json::from_value::<String>(payload).map_err(|_| NO_ID);
-        let resolve = |id| Task::read(&self.read(id, 0, cancel)?).map(|task| task.id);
+        let task = |payload| serde_json::from_value::<String>(payload).map_err(|_| NO_ID);
+        let resolve = |id| self.read(id, 0, cancel).map(|process| process.result.id);
         match service {
             "shell" => self.shell(access, payload, cancel),
             "process" => self.process(access, payload, cancel),
             "shell-list" => {
-                let rows = self
+                let reply = self
                     .call(ShellCall::List, cancel)
                     .map_err(|error| message(&error))?;
-                let rows: TaskList = serde_json::from_value(rows).map_err(|_| "No Shell list.")?;
-                Ok(rows.shell.into_iter().map(service_shape).collect())
+                let ShellReply::List { shell } = reply else {
+                    return Err("No Shell list.".into());
+                };
+                Ok(Answer::Shells(shell.into_iter().map(named).collect()))
             }
             "shell-attach" => {
-                let id = named(payload)?;
-                match self.call(ShellCall::Read { id, wait_ms: 0 }, cancel) {
-                    Ok(row) if Task::read(&row)?.is_running() => Ok(service_shape(row)),
-                    Ok(_) => Ok(Value::Null),
-                    Err(error) if error.status == 404 => Ok(Value::Null),
-                    Err(error) => Err(message(&error)),
-                }
+                let id = task(payload)?;
+                let shell = match self.one(ShellCall::Read { id, wait_ms: 0 }, cancel) {
+                    Ok(process) => Some(process).filter(is_running),
+                    Err(error) if error.status == 404 => None,
+                    Err(error) => return Err(message(&error)),
+                };
+                Ok(Answer::Attached(shell.map(named).map(Box::new)))
             }
             "shell-wait" => {
                 let (id, wait): (String, f64) =
                     serde_json::from_value(payload).map_err(|_| NO_ID)?;
                 let wait = (wait.clamp(0.0, 30.0) * 1000.0) as u64;
-                self.read(id, wait, cancel).map(service_shape)
+                self.read(id, wait, cancel).map(Answer::shell)
             }
             "shell-output" => {
                 let (id, range) = serde_json::from_value(payload)
                     .map_err(|_| "Use a Shell task ID and a stream: stdout or stderr.")?;
                 let id = resolve(id)?;
                 self.call(ShellCall::Output { id, range }, cancel)
+                    .map(Answer::Reply)
                     .map_err(|error| message(&error))
             }
             "shell-send" => {
                 let (id, input): (_, Value) = serde_json::from_value(payload).map_err(|_| NO_ID)?;
                 let input = ShellCall::input(resolve(id)?, &input);
                 self.call(input.ok_or("Give valid Shell input.")?, cancel)
+                    .map(Answer::Reply)
                     .map_err(|error| message(&error))
             }
             "shell-cancel" => {
-                let id = resolve(named(payload)?);
-                Ok(json!(id.is_ok_and(|id| {
-                    self.call(ShellCall::Stop { id }, cancel).is_ok()
-                })))
+                let id = resolve(task(payload)?);
+                let stop = |id| self.call(ShellCall::Stop { id }, cancel).is_ok();
+                Ok(Answer::Cancelled(id.is_ok_and(stop)))
             }
             _ => Err("This Shell operation is not available.".into()),
         }
@@ -463,14 +495,14 @@ impl Shells {
         access: &Access,
         payload: Value,
         cancel: &CallbackCancel,
-    ) -> Result<Value, String> {
+    ) -> Result<Answer, String> {
         let (command, options): (Value, Value) = serde_json::from_value(payload)
             .map_err(|_| "Give a shell command and absolute paths for shell grants.")?;
-        let command = self.command(access, &command)?;
+        let command = self.command(access, command.as_str().ok_or(COMMAND)?)?;
         let options: ShellOptions = shaped(options).ok_or("Check the Shell options.")?;
         let wait = options.wait_ms.min(30_000);
         self.run(options.start(command)?, wait, cancel)
-            .map(service_shape)
+            .map(Answer::shell)
     }
 
     fn process(
@@ -478,7 +510,7 @@ impl Shells {
         access: &Access,
         payload: Value,
         cancel: &CallbackCancel,
-    ) -> Result<Value, String> {
+    ) -> Result<Answer, String> {
         const USE: &str = "Give a command argument vector and an options map.";
         let (vector, options): (Vec<String>, Value) =
             serde_json::from_value(payload).map_err(|_| USE)?;
@@ -505,11 +537,12 @@ impl Shells {
             timeout: Some(seconds(wait)),
             ..ShellStart::new(invocation(path, args, cfg!(windows)))
         };
-        let mut row = service_shape(self.run(start, wait, cancel)?);
-        if let Some(fields) = row.as_object_mut() {
-            fields.insert("command".into(), json!(vector));
+        // The worker reads its argument vector in the place of the command text.
+        let mut row = json!(named(self.run(start, wait, cancel)?));
+        if let Some(command) = row.get_mut("command") {
+            *command = vector.into();
         }
-        Ok(row)
+        Ok(Answer::Process(row))
     }
 
     /// Run a Shell route of the SDK in the jail of the worker.
@@ -521,11 +554,11 @@ impl Shells {
     ) -> Result<Value, String> {
         let call = match call.shell(&self.session) {
             Ok(ShellCall::Start(start)) => {
-                let command = self.command(access, &json!(start.command))?;
+                let command = self.command(access, &start.command)?;
                 let env = start.env.as_ref();
                 own_place(start.cwd.as_deref(), env.is_none_or(|env| env.is_empty()))?;
                 if let Err(error) = writable_paths(&self.writable, &start) {
-                    return Ok(sdk_response(Err(error)));
+                    return Ok(sdk_response(Err::<(u16, ShellReply), _>(error)));
                 }
                 let start = ShellStart {
                     id: start.id,
@@ -535,22 +568,19 @@ impl Shells {
                     timeout: start.timeout,
                     ..ShellStart::new(command)
                 };
-                let row = self.run(start, 0, cancel)?;
-                return Ok(sdk_response(Ok((200, row))));
+                let process = self.run(start, 0, cancel)?;
+                return Ok(sdk_response(Ok((200, process))));
             }
             call => call,
         };
-        let row = call.and_then(|call| self.call(call, cancel));
-        Ok(sdk_response(row.map(|row| (200, row))))
+        let reply = call.and_then(|call| self.call(call, cancel));
+        Ok(sdk_response(reply.map(|reply| (200, reply))))
     }
 
-    pub(super) fn command(&self, access: &Access, value: &Value) -> Result<String, String> {
-        let command = value
-            .as_str()
-            .filter(|text| {
-                !text.is_empty() && text.len() <= 4096 && !text.contains(['\n', '\r', '\0'])
-            })
-            .ok_or("Give a short, single shell command for the loose extension.")?;
+    pub(super) fn command(&self, access: &Access, command: &str) -> Result<String, String> {
+        if command.is_empty() || command.len() > 4096 || command.contains(['\n', '\r', '\0']) {
+            return Err(COMMAND.into());
+        }
         checked_shell(command, cfg!(windows), |name| {
             access.program(name).map(str::to_owned)
         })
@@ -563,16 +593,6 @@ fn message(error: &ApiError) -> String {
 
 fn problem(status: u16, code: &'static str, message: &'static str) -> ApiError {
     ApiError::new(status, code, message).public(message)
-}
-
-fn service_shape(mut value: Value) -> Value {
-    if let Some(fields) = value.as_object_mut() {
-        if let Some(name) = fields.remove("name") {
-            fields.insert("id".into(), name);
-        }
-        fields.remove("session_id");
-    }
-    value
 }
 
 /// Accept `allow_read_write` only for a jailed shell and only under a root that the worker

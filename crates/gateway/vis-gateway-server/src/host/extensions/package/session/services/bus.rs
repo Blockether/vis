@@ -7,7 +7,7 @@ use crate::{
         GatewayCall, denied, given, invalid, json_answer, sdk_response, session_answer, shaped,
     },
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::sync::{
     Arc, Mutex, PoisonError, Weak,
@@ -18,11 +18,14 @@ use vis_codec::{
     base64::base64_decode,
     signal::{Signal, WeakSignal, first},
 };
-use vis_contract::provider::{CatalogModel, ModelsCatalog};
+use vis_contract::{
+    provider::{CatalogModel, ModelsCatalog},
+    turns::Upload as Staged,
+};
 use vis_gateway_core::{
     ApiError, Gateway,
     events::{ExtensionSignalOwner, Notice},
-    services::{ExtensionShell, ProviderAnswer, ProviderOp, ProviderTarget, ShellCall},
+    services::{ExtensionShell, ProviderAnswer, ProviderOp, ProviderTarget, ShellCall, ShellReply},
 };
 use vis_guest::native::{CallbackCancel, HostFailure};
 use vis_guest::{CallId, HostResult};
@@ -47,6 +50,16 @@ struct Binding {
     session: Option<String>,
     shell: Arc<Mutex<ExtensionShell>>,
     shells: Arc<Shells>,
+}
+
+/// What the gateway answers to a request of the SDK.
+#[derive(Serialize)]
+#[serde(untagged)]
+enum SdkAnswer {
+    Shell(ShellReply),
+    Upload(Staged),
+    /// The JSON of a gateway route or of a signal.
+    Json(Value),
 }
 
 impl Binding {
@@ -127,12 +140,13 @@ impl Binding {
         gateway: &Gateway,
         request: &Request,
         payload: Value,
-    ) -> Result<(u16, Value), ApiError> {
+    ) -> Result<(u16, SdkAnswer), ApiError> {
+        let json = |(status, body)| (status, SdkAnswer::Json(body));
         let call = GatewayCall::read(payload)?;
         if call.is_signal() {
             let payload = call.into_signal(self.session.as_deref())?;
-            let row = self.signal(gateway, request, true, payload).await?;
-            return Ok((200, row));
+            let reply = self.signal(gateway, request, true, payload).await?;
+            return Ok((200, SdkAnswer::Json(reply)));
         }
         let sid = self.session()?;
         if call.is_shell() {
@@ -144,29 +158,32 @@ impl Binding {
                 .clone();
             if matches!(&call, ShellCall::Start(start) if start.timeout.is_some()) {
                 let origin = request.origin.clone();
-                return Ok((200, self.shells.start(origin, caller, call).await?));
+                let reply = self.shells.start(origin, caller, call).await?;
+                return Ok((200, SdkAnswer::Shell(reply)));
             }
             let host = &gateway.services().shell;
-            let row = host.extension_shell(sid.to_owned(), caller, call).await?;
-            return Ok((200, row));
+            let reply = host.extension_shell(sid.to_owned(), caller, call).await?;
+            return Ok((200, SdkAnswer::Shell(reply)));
         }
         if call.is_inference() {
             let mut req = call.into_request(sid)?.owned_stdio();
             req.headers.insert("x-vis-protocol", PROTOCOL.to_string());
             req.headers.insert("content-type", "application/json");
-            return json_answer(gateway.handle(req).await);
+            return json_answer(gateway.handle(req).await).map(json);
         }
         if call.is_audit() {
-            return session_answer(gateway.handle(call.into_request(sid)?).await);
+            let answer = gateway.handle(call.into_request(sid)?).await;
+            return session_answer(answer).map(json);
         }
         if call.is_own_session_read(sid) {
             let scope = gateway.extension_session(sid, request.current_later())?;
             let answer = scope.read(&call.route).await;
-            return session_answer(answer.unwrap_or_else(|error| error.response()));
+            let answer = answer.unwrap_or_else(|error| error.response());
+            return session_answer(answer).map(json);
         }
         let upload = call.into_upload(sid)?;
         let row = gateway.stage_session_upload(sid, &upload).await?;
-        Ok((201, json!(row)))
+        Ok((201, SdkAnswer::Upload(row)))
     }
 }
 

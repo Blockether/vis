@@ -178,7 +178,7 @@ mod unix {
         resources: PathBuf,
         user: PathBuf,
         home: Option<PathBuf>,
-        hello_limits: Object,
+        hello_limits: HelloLimits,
         name: String,
         next: AtomicU32,
         services: Arc<dyn HostCalls>,
@@ -225,7 +225,7 @@ mod unix {
         pub user: &'a Path,
         /// The Vis home. Without it the process cannot run without the jail.
         pub home: Option<&'a Path>,
-        pub hello_limits: &'a Object,
+        pub hello_limits: &'a HelloLimits,
     }
 
     async fn start(owner: Owner<'_>, session: &str) -> io::Result<Option<SharedExtension>> {
@@ -265,12 +265,7 @@ mod unix {
         if let Some(logs) = home.and_then(crate::host::runtime::worker_log_dir) {
             peer = peer.with_logs(logs);
         }
-        let hello = Hello {
-            protocol_version: PROTOCOL_VERSION,
-            role: Role::Extension,
-            limits: hello_limits.clone(),
-        };
-        match SharedExtension::start(peer, hello).await {
+        match SharedExtension::start(peer, hello_limits.hello()).await {
             Ok(process) => Ok(Some(process)),
             Err(fault) if fault.code == "unsupported" => Ok(None),
             Err(fault) => Err(failure(fault)),

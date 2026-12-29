@@ -4,7 +4,7 @@ use super::{approval::Programs, bad, session::grants::Grant};
 use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned, de::Error as _};
 use serde_json::Value;
 use std::{collections::BTreeMap, io, ops::Deref};
-use vis_contract::{open::or_default, view::AppSurfaces};
+use vis_contract::{foreign, open::or_default, view::AppSurfaces};
 
 /// Top-level keys that moved into `permissions`.
 pub(in crate::host::extensions) const MOVED: [&str; 4] =
@@ -70,6 +70,9 @@ pub(in crate::host) struct Manifest {
     pub description: Option<String>,
     pub category: Option<String>,
     pub alias: Option<String>,
+    /// Only a discovered file names its runtime, not a package.
+    #[serde(deserialize_with = "foreign::given")]
+    pub runtime: Option<Value>,
     pub prompt: Option<String>,
     #[serde(deserialize_with = "or_default")]
     pub prompt_audience: Option<Audience>,

@@ -90,7 +90,7 @@ use vis_guest::jail::{Jail, Launcher};
 use vis_guest::native::{ChangedPackage, Package, Target, forget_review};
 use vis_guest::{
     Namespace,
-    runtime::{self, Descriptor, Object, Role, package},
+    runtime::{self, Descriptor, Hello, Object, PROTOCOL_VERSION, Role, package},
 };
 /// Windows loads one copy-in jail per spawn from these resources.
 #[cfg(windows)]
@@ -1960,32 +1960,51 @@ fn due(pending: Vec<vis_store::OpenRequest>, iteration: u64) -> Vec<Value> {
     rows.map(|row| json!(row)).collect()
 }
 
-/// The settings of each runtime, by its id. A runtime names its own keys.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct RuntimeSettings {
-    #[serde(deserialize_with = "foreign::fields")]
-    runtime_settings: Option<Object>,
+/// The settings of the runtime `id` in a configuration. A runtime names its own keys.
+fn runtime_settings(raw: &Value, id: &str) -> Object {
+    #[derive(Default, Deserialize)]
+    #[serde(default)]
+    struct Settings {
+        #[serde(deserialize_with = "foreign::object")]
+        runtime_settings: Object,
+    }
+    let Settings {
+        mut runtime_settings,
+    } = foreign::view(raw);
+    runtime_settings
+        .get_mut(id)
+        .and_then(Value::as_object_mut)
+        .map(std::mem::take)
+        .unwrap_or_default()
 }
 
-/// Add the boolean settings of one runtime to its worker hello limits. Other
-/// values can hold credentials or host paths, so they stay in the host.
-pub(crate) fn worker_settings(raw: &Value, runtime: &str, limits: &mut Object) {
-    let raw: RuntimeSettings = foreign::view(raw);
-    let settings = raw.runtime_settings.as_ref();
-    let Some(settings) = settings
-        .and_then(|settings| settings.get(runtime))
-        .and_then(Value::as_object)
-    else {
-        return;
-    };
-    let flags: Object = settings
-        .iter()
-        .filter(|(_, value)| value.is_boolean())
-        .map(|(key, value)| (key.clone(), value.clone()))
-        .collect();
-    if !flags.is_empty() {
-        limits.insert("settings".into(), Value::Object(flags));
+/// What the hello of an extension worker says about its lane.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub(crate) struct HelloLimits {
+    #[serde(skip_serializing_if = "Object::is_empty")]
+    settings: Object,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub gateway_stream: bool,
+}
+
+impl HelloLimits {
+    /// The limits with the boolean settings of one runtime. Other values can hold credentials or
+    /// host paths, so they stay in the host.
+    pub(crate) fn of_runtime(raw: &Value, id: &str) -> Self {
+        let settings = runtime_settings(raw, id).into_iter();
+        Self {
+            settings: settings.filter(|(_, value)| value.is_boolean()).collect(),
+            gateway_stream: false,
+        }
+    }
+
+    /// The hello of the host to a worker with these limits.
+    pub(crate) fn hello(&self) -> Hello {
+        Hello {
+            protocol_version: PROTOCOL_VERSION,
+            role: Role::Extension,
+            limits: open::fields_of(self),
+        }
     }
 }
 
@@ -2735,14 +2754,7 @@ impl LazyWorker {
             })),
             skills: Some(self.skills.clone()),
         };
-        let start = Session::start(
-            scope,
-            ports,
-            factory,
-            descriptor,
-            self.tool_name.clone(),
-            Object::from_iter([("timeout_ms".into(), 300_000.into())]),
-        );
+        let start = Session::start(scope, ports, factory, descriptor, self.tool_name.clone());
         let session = if self.live_turn {
             start.await
         } else {
@@ -3853,20 +3865,27 @@ mod worker_settings_tests {
         let raw = json!({"runtime_settings":{
             "python":{"strict":true,"debug":false,"token":"secret","root_alias":"notes","depth":2},
             "other":{"strict":false}}});
-        let mut limits = Object::from_iter([("timeout_ms".into(), 5.into())]);
-        worker_settings(&raw, "python", &mut limits);
+        let limits = |raw: &Value, stream| {
+            let limits = HelloLimits {
+                gateway_stream: stream,
+                ..HelloLimits::of_runtime(raw, "python")
+            };
+            Value::Object(limits.hello().limits)
+        };
+        let settings = json!({"settings":{"strict":true,"debug":false}});
+        assert_eq!(limits(&raw, false), settings);
         assert_eq!(
-            Value::Object(limits),
-            json!({"timeout_ms":5,"settings":{"strict":true,"debug":false}})
+            limits(&raw, true).to_string(),
+            r#"{"settings":{"strict":true,"debug":false},"gateway_stream":true}"#
         );
-        let mut limits = Object::new();
-        worker_settings(
-            &json!({"runtime_settings":{"python":{"token":"x"}}}),
-            "python",
-            &mut limits,
-        );
-        worker_settings(&json!({}), "python", &mut limits);
-        assert!(limits.is_empty());
+        let secret = json!({"runtime_settings":{"python":{"token":"x"}}});
+        for raw in [
+            secret,
+            json!({}),
+            json!({"runtime_settings":{"python":[true]}}),
+        ] {
+            assert_eq!(limits(&raw, false), json!({}));
+        }
     }
 }
 
@@ -3890,7 +3909,6 @@ mod repair_tests {
                 Ok((
                     Evaluation {
                         stdout: "2\n".into(),
-                        value: None,
                         error: None,
                         settled: true,
                     },
@@ -3937,7 +3955,6 @@ mod repair_tests {
             Box::new(|_| Box::new(Start)),
             descriptor,
             "eval".into(),
-            Object::new(),
         )
         .await
         .unwrap();

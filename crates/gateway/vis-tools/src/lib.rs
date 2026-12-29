@@ -49,7 +49,6 @@ pub use vis_guest::{
     },
 };
 
-use serde_json::Value;
 use std::borrow::Cow;
 use vis_codec::signal::Signal;
 use vis_contract::{
@@ -277,7 +276,7 @@ impl<'a> Tools<'a> {
         caller: &Caller,
         request: vis_gateway_core::services::ShellCall,
         cancel: impl IntoIterator<Item = Signal>,
-    ) -> Result<Value, vis_gateway_core::ApiError> {
+    ) -> Result<vis_gateway_core::services::ShellReply, vis_gateway_core::ApiError> {
         self.cancel.extend(cancel);
         let answer = shell::sdk::call(self, caller, request);
         self.cancel.clear();

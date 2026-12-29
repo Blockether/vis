@@ -104,12 +104,6 @@ fn package_and_worker_messages_match_the_contract_pin() {
 }
 
 #[test]
-fn result_null_is_not_an_absent_value() {
-    let sample = json!({"value":null,"stdout":"","settled":true});
-    round_trip::<runtime::Evaluation>("null", &sample);
-}
-
-#[test]
 fn a_package_tool_reply_gives_its_answer_or_its_refusal() {
     let read = |reply: &str| package_tool::read_reply(reply.as_bytes(), ExitStatus::default());
     assert_eq!(read(r#"{"ok":true,"id":7}"#).unwrap()["id"], 7);

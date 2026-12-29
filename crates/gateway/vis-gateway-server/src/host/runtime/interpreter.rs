@@ -1,5 +1,6 @@
 //! Select system interpreters on the host, using only host-defined probes.
 
+use serde::Deserialize;
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -11,6 +12,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use vis_contract::foreign;
 use vis_guest::native::{Package, PythonInterpreter, SystemInterpreter, exit};
 use vis_guest::runtime::package::Interpreter;
 pub(super) use vis_python_runtime::virtualenv;
@@ -122,12 +124,24 @@ impl ProbeStamp {
 type InterpreterCache = BTreeMap<Key, (ProbeStamp, Arc<SystemInterpreter>)>;
 static CACHE: LazyLock<Mutex<InterpreterCache>> = LazyLock::new(Mutex::default);
 
+/// The settings of a runtime that the host reads. A key of another type is there, but wrong.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct HostSettings {
+    #[serde(deserialize_with = "foreign::given")]
+    interpreter: Option<Value>,
+    #[serde(deserialize_with = "foreign::given")]
+    fallback: Option<Value>,
+}
+
+impl HostSettings {
+    fn read(raw: &Value, id: &str) -> Self {
+        foreign::view(super::runtime_settings(raw, id))
+    }
+}
+
 fn setting(key: &str, raw: &Value) -> io::Result<Option<PathBuf>> {
-    let Some(value) = raw
-        .get("runtime_settings")
-        .and_then(|settings| settings.get(key))
-        .and_then(|settings| settings.get("interpreter"))
-    else {
+    let Some(value) = HostSettings::read(raw, key).interpreter else {
         return Ok(None);
     };
     value
@@ -270,10 +284,8 @@ fn bind_new(
             && d.interpreter
                 .as_ref()
                 .is_some_and(|spec| spec.token == d.id)
-            && raw
-                .get("runtime_settings")
-                .and_then(|settings| settings.get(&d.id))
-                .and_then(|options| options.get("fallback"))
+            && HostSettings::read(raw, &d.id)
+                .fallback
                 .is_none_or(|value| value == PORTABLE)
             && matches!(setting(SYSTEM, raw), Ok(None))
             && alt.id == PORTABLE

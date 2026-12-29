@@ -398,9 +398,11 @@ fn a_start_with_other_words_or_env_does_not_attach_to_a_running_task() {
             env: env.map(|out| [("OUT".into(), Some(out.into()))].into()),
             ..ShellStart::new("vis_run")
         };
-        tools
-            .sdk_shell(&owner, ShellCall::Start(start), [])
-            .unwrap()
+        json!(
+            tools
+                .sdk_shell(&owner, ShellCall::Start(start), [])
+                .unwrap()
+        )
     };
     let first = run("tsc", None);
     let words = run("vitest", None);
@@ -620,7 +622,7 @@ fn bash_checks_launch_ops_and_pass_fds() {
 #[test]
 fn shell_sdk_uses_the_admitted_generation_and_different_origin_does_not_attach() {
     use super::tests::TestFile;
-    use vis_gateway_core::services::ShellCall;
+    use vis_gateway_core::services::{ShellCall, ShellReply};
     let id = Ids::default();
     let clock = Time(AtomicU64::new(0));
     let process = rig(&clock, b"one\ntwo\n".to_vec());
@@ -638,7 +640,10 @@ fn shell_sdk_uses_the_admitted_generation_and_different_origin_does_not_attach()
             [],
         )
         .unwrap();
-    assert_eq!(first["name"], "demo");
+    let ShellReply::Process(first) = first else {
+        panic!("a start answers with its process");
+    };
+    assert_eq!(first.name, "demo");
     let refusal = tools
         .sdk_shell(
             &owner,
@@ -650,7 +655,7 @@ fn shell_sdk_uses_the_admitted_generation_and_different_origin_does_not_attach()
         )
         .unwrap_err();
     assert!(format!("{refusal:?}").contains("different trust origin"));
-    let task = first["id"].as_str().unwrap().to_owned();
+    let task = first.result.id;
     let result = tools
         .sdk_shell(
             &owner,
@@ -661,7 +666,7 @@ fn shell_sdk_uses_the_admitted_generation_and_different_origin_does_not_attach()
             [],
         )
         .unwrap();
-    assert_eq!(result["exit"], 7);
+    assert_eq!(json!(result)["exit"], 7);
     for (stream, text) in [
         (ShellStream::Stdout, "one\ntwo\n"),
         (ShellStream::Stderr, ""),
@@ -670,6 +675,7 @@ fn shell_sdk_uses_the_admitted_generation_and_different_origin_does_not_attach()
         let part = tools
             .sdk_shell(&owner, ShellCall::Output { id, range }, [])
             .unwrap();
+        let part = json!(part);
         assert_schema("gateway", "shell_text", &part);
         assert_eq!(part["text"], text);
     }
@@ -779,7 +785,7 @@ fn sdk_shell_start_reports_the_current_snapshot() {
         })
     };
 
-    let live = tools.sdk_shell(&owner, start("live"), []).unwrap();
+    let live = json!(tools.sdk_shell(&owner, start("live"), []).unwrap());
     assert_schema("gateway", "sdk_shell", &live);
     assert_eq!(live["id"], "p1");
     assert_eq!(live["status"], "running");
@@ -789,7 +795,7 @@ fn sdk_shell_start_reports_the_current_snapshot() {
     assert_eq!(live["attach"], "vis-agent extension bash attach live");
 
     clock.0.store(1500, Ordering::SeqCst);
-    let done = tools.sdk_shell(&owner, start("done"), []).unwrap();
+    let done = json!(tools.sdk_shell(&owner, start("done"), []).unwrap());
     assert_schema("gateway", "sdk_shell", &done);
     assert_eq!(done["id"], "p2");
     assert_eq!(done["status"], "exited");

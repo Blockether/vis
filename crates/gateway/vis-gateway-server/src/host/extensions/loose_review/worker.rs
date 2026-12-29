@@ -381,7 +381,8 @@ impl HostCalls for Services {
             }
             service if shell_service(service) => {
                 let payload = payload.clone();
-                self.shells.service(&self.access, service, payload, &cancel)
+                let answer = self.shells.service(&self.access, service, payload, &cancel);
+                answer.map(|answer| json!(answer))
             }
             _ => return self.inner.call(request, cancel),
         };

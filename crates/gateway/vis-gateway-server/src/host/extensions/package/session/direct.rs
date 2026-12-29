@@ -279,11 +279,7 @@ async fn call_tool(
 ) -> io::Result<Value> {
     let permit = queued.permit();
     worker
-        .hello(Hello {
-            protocol_version: PROTOCOL_VERSION,
-            role: Role::Extension,
-            limits: Object::new(),
-        })
+        .hello(HelloLimits::default().hello())
         .await
         .map_err(|_| denied())?;
     let bound = worker

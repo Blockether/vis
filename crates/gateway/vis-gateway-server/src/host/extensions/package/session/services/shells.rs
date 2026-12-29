@@ -1,17 +1,14 @@
 //! The timed shells of the tool calls that run in one worker.
 
-use serde::Deserialize;
-use serde_json::Value;
 use std::{
     collections::{HashMap, VecDeque},
     sync::{Arc, Weak},
 };
 use tokio::sync::oneshot;
 use vis_codec::lock::Lock;
-use vis_contract::foreign;
 use vis_gateway_core::{
     ApiError, Gateway,
-    services::{ExtensionShell, ShellCall, WorkCall},
+    services::{ExtensionShell, ShellCall, ShellReply, WorkCall},
 };
 use vis_guest::CallId;
 
@@ -45,14 +42,6 @@ pub(in super::super) struct CallShells {
     has_result: bool,
 }
 
-/// The answer to a start.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Started {
-    #[serde(deserialize_with = "foreign::filled")]
-    id: Option<String>,
-}
-
 impl Shells {
     pub(super) fn new(gateway: Weak<Gateway>, session: Option<String>) -> Arc<Self> {
         Arc::new(Self {
@@ -78,20 +67,18 @@ impl Shells {
         call: CallId,
         caller: ExtensionShell,
         start: ShellCall,
-    ) -> Result<Value, ApiError> {
+    ) -> Result<ShellReply, ApiError> {
         let gone = || ApiError::new(503, "shell-unavailable", "The gateway stops.");
         let (gateway, session) = self.host().ok_or_else(gone)?;
         let shells = Arc::clone(self);
         let (send, answer) = oneshot::channel();
         crate::server::spawn(Box::pin(async move {
             let host = &gateway.services().shell;
-            let row = host.extension_shell(session, caller, start).await;
-            if let Ok(row) = &row
-                && let Some(id) = foreign::view::<Started>(row).id
-            {
-                shells.started(&call, id);
+            let reply = host.extension_shell(session, caller, start).await;
+            if let Ok(ShellReply::Process(process)) = &reply {
+                shells.started(&call, process.result.id.clone());
             }
-            let _ = send.send(row);
+            let _ = send.send(reply);
         }));
         answer.await.map_err(|_| gone())?
     }
@@ -166,12 +153,12 @@ impl Drop for CallShells {
 mod tests {
     use super::*;
     use crate::host::extensions::package::session::Extensions;
-    use serde_json::json;
+    use serde_json::{Value, json};
     use tokio::sync::{Notify, mpsc};
     use vis_gateway_core::{
         Config, Ports,
         ports::Readiness,
-        services::{ApiFuture, Services, ShellHost, ShellStart, WorkAnswer},
+        services::{ApiFuture, Services, ShellHost, ShellProcess, ShellStart, WorkAnswer},
         testing::{CountedIds, InlineSpawner, ManualClock},
     };
     use vis_guest::runtime::{Operation, RuntimeFuture, RuntimeWorker, services::Arguments};
@@ -188,7 +175,7 @@ mod tests {
             _: String,
             _: ExtensionShell,
             call: ShellCall,
-        ) -> ApiFuture<'a, Value> {
+        ) -> ApiFuture<'a, ShellReply> {
             Box::pin(async move {
                 let ShellCall::Start(start) = call else {
                     unreachable!()
@@ -196,7 +183,14 @@ mod tests {
                 if start.command == "slow" {
                     self.starts.notified().await;
                 }
-                Ok(json!({"id":start.command}))
+                let row = json!({"already_running":false,"command":"","cwd":"/","id":start.command,
+                    "idle_ms":0,"pid":1,"shell":"bash","stage":"run","started_at":0,
+                    "status":"running","uptime_ms":0,"waiting_for_input":false});
+                Ok(ShellReply::Process(Box::new(ShellProcess {
+                    result: serde_json::from_value(row).unwrap(),
+                    name: "shell".into(),
+                    session_id: "session".into(),
+                })))
             })
         }
 

@@ -13,8 +13,7 @@ use vis_codec::{etag::sha256_hex, lock::Lock};
 use vis_guest::native::{CallbackCancel, HostCalls, HostFailure, HostRequest};
 use vis_guest::{
     HostResult,
-    runtime::Capabilities,
-    runtime::{DISCOVER, Discover, PROTOCOL_VERSION},
+    runtime::{Capabilities, DISCOVER, Discover},
 };
 
 #[derive(Clone, PartialEq, Eq)]
@@ -178,7 +177,7 @@ async fn declaration(
     resources: &Path,
     user: &Path,
     snapshot: &Snapshot,
-    limits: Object,
+    limits: HelloLimits,
 ) -> io::Result<Declaration> {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
@@ -225,11 +224,7 @@ async fn declaration(
         .map_err(|error| io::Error::other(error.message))?;
     let answer = async {
         let cap = worker
-            .hello(Hello {
-                protocol_version: PROTOCOL_VERSION,
-                role: Role::Extension,
-                limits,
-            })
+            .hello(limits.hello())
             .await
             .map_err(|error| io::Error::other(error.message))?;
         if !cap.supports(DISCOVER) {
@@ -272,8 +267,8 @@ fn validate(runtime: &str, entry: &str, declaration: Value) -> io::Result<Declar
     let own = Implementation::Entry(entry.to_owned());
     let selected = &declaration.implementations;
     if declaration
-        .json
-        .get("runtime")
+        .runtime
+        .as_ref()
         .is_some_and(|value| value != runtime)
         || selected.len() != 1
         || selected.get(runtime) != Some(&own)
@@ -306,8 +301,7 @@ pub(super) async fn pick(
     )
     .await
     .map_err(io::Error::other)?;
-    let mut limits = Object::new();
-    crate::host::runtime::worker_settings(&config.raw(), &runtime.descriptor().id, &mut limits);
+    let limits = HelloLimits::of_runtime(&config.raw(), &runtime.descriptor().id);
     let config = [
         vis_config::Tier::GlobalYaml,
         vis_config::Tier::State,

@@ -383,11 +383,7 @@ mod tests {
                     }) as Box<dyn RuntimeWorker>)
                 })
             },
-            Hello {
-                protocol_version: PROTOCOL_VERSION,
-                role: Role::Extension,
-                limits: Object::new(),
-            },
+            HelloLimits::default().hello(),
             &serde_json::from_value(
                 json!({"package_dir":"x","declaration":{},"implementation":"x","prepared":{}}),
             )
@@ -457,11 +453,7 @@ mod tests {
     #[tokio::test]
     async fn a_learned_package_starts_on_first_call() {
         let launches = Arc::new(AtomicUsize::new(0));
-        let greeting = Hello {
-            protocol_version: PROTOCOL_VERSION,
-            role: Role::Extension,
-            limits: Object::new(),
-        };
+        let greeting = HelloLimits::default().hello();
         let bind: Bind = serde_json::from_value(
             json!({"package_dir":"x","declaration":{"name":"lazy-test"},"implementation":"x","prepared":{}}),
         )
@@ -515,11 +507,7 @@ mod tests {
     async fn a_learned_package_stays_active_while_it_starts() {
         let launches = Arc::new(AtomicUsize::new(0));
         let gate = Arc::new(tokio::sync::Semaphore::new(1));
-        let greeting = Hello {
-            protocol_version: PROTOCOL_VERSION,
-            role: Role::Extension,
-            limits: Object::new(),
-        };
+        let greeting = HelloLimits::default().hello();
         let bind: Bind = serde_json::from_value(
             json!({"package_dir":"x","declaration":{"name":"slow-test"},"implementation":"x","prepared":{}}),
         )

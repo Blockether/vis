@@ -20,7 +20,7 @@ struct Owner {
     runtime: Arc<Package>,
     snapshot: Snapshot,
     specs: Vec<SettingSpec>,
-    worker_settings: Object,
+    worker_settings: HelloLimits,
 }
 
 #[derive(Default)]

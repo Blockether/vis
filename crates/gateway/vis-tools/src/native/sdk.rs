@@ -1,9 +1,8 @@
 use crate::native::{Session, files::denied};
-use serde_json::Value;
 use std::{path::PathBuf, sync::Arc};
 use vis_gateway_core::{
     ApiError, Request,
-    services::{ApiFuture, ShellCall, ShellHost, WorkAnswer, WorkCall},
+    services::{ApiFuture, ShellCall, ShellHost, ShellReply, WorkAnswer, WorkCall},
 };
 
 /// The host maps a live SDK lease to its own session actor and grant roots.
@@ -28,7 +27,7 @@ where
         request: &'a Request,
         session: String,
         call: ShellCall,
-    ) -> ApiFuture<'a, Value> {
+    ) -> ApiFuture<'a, ShellReply> {
         Box::pin(async move {
             let admitted = (self.0)(request, &session)?;
             if admitted.actor.session_id() != session {
@@ -80,7 +79,7 @@ where
         request: &'a Request,
         session: String,
         call: ShellCall,
-    ) -> ApiFuture<'a, Value> {
+    ) -> ApiFuture<'a, ShellReply> {
         self.sdk.shell(request, session, call)
     }
 

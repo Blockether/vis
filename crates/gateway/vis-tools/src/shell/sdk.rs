@@ -6,28 +6,14 @@ use super::{
     observe_one, read_text, report, sdk_error, send, stage, start, wall_and_processes,
 };
 use crate::{Caller, Error, Tools};
-use serde::Serialize;
-use serde_json::{Value, json};
 use vis_contract::{
     runtime::FileErrorKind,
     shell::{ShellResult, ShellStage, ShellStart},
 };
-use vis_gateway_core::{ApiError, services::ShellCall};
-
-/// A result whose id is the Task id.
-#[derive(Serialize)]
-struct SdkShell {
-    #[serde(flatten)]
-    result: ShellResult,
-    name: String,
-    session_id: String,
-}
-
-/// The Shell processes of one caller.
-#[derive(Serialize)]
-struct SdkShells {
-    shell: Vec<SdkShell>,
-}
+use vis_gateway_core::{
+    ApiError,
+    services::{ShellCall, ShellProcess, ShellReply},
+};
 
 fn is_owned(caller: &Caller, task: &Task) -> bool {
     task.owner == caller.session
@@ -60,7 +46,7 @@ fn snapshot(
     caller: &Caller,
     task: &Task,
     wait_ms: u64,
-) -> Result<SdkShell, ApiError> {
+) -> Result<ShellProcess, ApiError> {
     let (clock, _) = wall_and_processes(tools).map_err(sdk_error)?;
     let snapshot = observe_one(tools, task, wait_ms).map_err(sdk_error)?;
     let mut result = stage(task, &snapshot, clock, ShellStage::Run);
@@ -69,7 +55,7 @@ fn snapshot(
     }
     report(tools, caller, task, &snapshot, &result);
     result.id = task.id.clone();
-    Ok(SdkShell {
+    Ok(ShellProcess {
         result,
         name: task.alias.clone(),
         session_id: caller.session.clone(),
@@ -135,12 +121,16 @@ pub(crate) fn call(
     tools: &Tools<'_>,
     caller: &Caller,
     request: ShellCall,
-) -> Result<Value, ApiError> {
+) -> Result<ShellReply, ApiError> {
     tools.policy.tool(caller, "bash").map_err(sdk_error)?;
+    let process = |task: &Task, wait_ms| {
+        let process = snapshot(tools, caller, task, wait_ms)?;
+        Ok(ShellReply::Process(Box::new(process)))
+    };
     match request {
         ShellCall::Start(body) => {
             let task = launch(tools, caller, body)?;
-            Ok(json!(snapshot(tools, caller, &task, 0)?))
+            process(&task, 0)
         }
         ShellCall::List => {
             let rows = tools.tasks.0.lock();
@@ -151,26 +141,27 @@ pub(crate) fn call(
                 .iter()
                 .map(|task| snapshot(tools, caller, task, 0))
                 .collect::<Result<Vec<_>, _>>()?;
-            Ok(json!(SdkShells { shell }))
+            Ok(ShellReply::List { shell })
         }
         ShellCall::Read { id, wait_ms } => {
             let task = find(tools, caller, &id, true)?;
-            Ok(json!(snapshot(tools, caller, &task, wait_ms.min(10_000))?))
+            process(&task, wait_ms.min(10_000))
         }
         ShellCall::Output { id, range } => {
             let task = find(tools, caller, &id, false)?;
-            Ok(json!(read_text(tools, &task, &range).map_err(sdk_error)?))
+            let text = read_text(tools, &task, &range).map_err(sdk_error)?;
+            Ok(ShellReply::Text(text))
         }
         ShellCall::Input { id, input } => {
             let task = find(tools, caller, &id, false)?;
             let input = Input::text(input.text, input.is_enter, input.is_last);
             let sent = send(tools, &task, input).map_err(sdk_error)?;
-            Ok(json!(ShellResult { id, ..sent }))
+            Ok(ShellReply::Sent(Box::new(ShellResult { id, ..sent })))
         }
         ShellCall::Stop { id } => {
             let task = find(tools, caller, &id, false)?;
             cancel(tools, &task).map_err(sdk_error)?;
-            Ok(json!(snapshot(tools, caller, &task, 0)?))
+            process(&task, 0)
         }
     }
 }

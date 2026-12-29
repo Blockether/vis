@@ -20,7 +20,6 @@ use std::{
     time::{Duration, Instant},
 };
 use vis_codec::lock::Lock;
-use vis_contract::steps::FaultDetail;
 use vis_gateway_core::store::SessionFacts;
 use vis_guest::{
     CallId,
@@ -36,7 +35,7 @@ use vis_guest::{
         },
     },
     runtime::{
-        Descriptor, Eval, Evaluation, Fault, Operation, Role, Runtime, RuntimeFuture,
+        BlockFault, Descriptor, Eval, Evaluation, Fault, Operation, Role, Runtime, RuntimeFuture,
         RuntimeWorker, package::PackageOperation,
     },
 };
@@ -595,32 +594,29 @@ fn evaluate(report: EvalReport, source: String) -> (Evaluation, Option<String>) 
     if report.incomplete {
         stdout.push_str("\n[Output incomplete.]\n");
     }
-    let mut error = report.cancelled.map(|reason| match reason {
-        InterruptReason::Deadline => Fault::new("deadline", "The block passed its time limit."),
+    let answer = report.result.map_or_else(
+        |lost| EvalAnswer::failed("session-peer", lost.to_string()),
+        |answer| {
+            serde_json::from_value(answer)
+                .unwrap_or_else(|_| EvalAnswer::failed("eval-error", "The block failed."))
+        },
+    );
+    if let Some(display) = answer.display {
+        append_display(&mut stdout, display);
+    }
+    let cancelled = report.cancelled.map(|reason| match reason {
+        InterruptReason::Deadline => {
+            BlockFault::new("deadline", "The block passed its time limit.")
+        }
         InterruptReason::User | InterruptReason::Stop => {
-            Fault::new("interrupted", "The block was interrupted.")
+            BlockFault::new("interrupted", "The block was interrupted.")
         }
     });
-    let mut value = None;
-    let mut repaired = None;
-    match report.result {
-        Ok(Value::Object(mut row)) => {
-            if let Some(Value::String(display)) = row.remove("display") {
-                append_display(&mut stdout, display);
-            }
-            value = row.remove("value");
-            if error.is_none() {
-                error = row.remove("fault").map(eval_fault);
-            }
-            repaired = row.get("repair").and_then(|change| repair(source, change));
-        }
-        Err(lost) if error.is_none() => error = Some(fault(lost)),
-        Ok(_) | Err(_) => (),
-    }
+    let error = cancelled.or(answer.fault);
+    let repaired = answer.repair.and_then(|change| repair(source, &change));
     (
         Evaluation {
             stdout,
-            value,
             error,
             settled: report.reusable,
         },
@@ -636,34 +632,27 @@ fn append_display(stdout: &mut String, display: String) {
     }
 }
 
-/// The error of a block, as its runtime reports it.
-#[derive(Deserialize)]
-struct EvalFault {
-    code: String,
-    message: String,
-    #[serde(flatten)]
-    detail: FaultDetail,
+/// What the host reads in the answer of a block. The peer checked it against its contract.
+#[derive(Default, Deserialize)]
+struct EvalAnswer {
+    display: Option<String>,
+    fault: Option<BlockFault>,
+    repair: Option<Repair>,
 }
 
-fn eval_fault(value: Value) -> Fault {
-    serde_json::from_value(value).map_or_else(
-        |_| Fault::new("eval-error", "The block failed."),
-        |EvalFault {
-             code,
-             message,
-             detail,
-         }| Fault {
-            code,
-            message,
-            data: Some(json!(detail)),
-        },
-    )
+impl EvalAnswer {
+    fn failed(code: &str, message: impl Into<String>) -> Self {
+        Self {
+            fault: Some(BlockFault::new(code, message)),
+            ..Self::default()
+        }
+    }
 }
 
-fn repair(mut source: String, change: &Value) -> Option<String> {
-    let Repair { start, end, text } = Repair::deserialize(change).ok()?;
-    source.get(start..end)?;
-    source.replace_range(start..end, &text);
+fn repair(mut source: String, change: &Repair) -> Option<String> {
+    let place = change.start..change.end;
+    source.get(place.clone())?;
+    source.replace_range(place, &change.text);
     Some(source)
 }
 
@@ -671,59 +660,74 @@ fn repair(mut source: String, change: &Value) -> Option<String> {
 mod evaluation_tests {
     use super::*;
 
+    fn report(result: Result<Value, SessionError>) -> EvalReport {
+        EvalReport {
+            result,
+            cancelled: None,
+            reusable: true,
+            output: Vec::new(),
+            truncated: false,
+            incomplete: false,
+        }
+    }
+
     #[test]
     fn repair_checks_byte_boundaries_and_reuses_source() {
         let mut source = String::with_capacity(64);
         source.push_str("λ(");
         let buffer = source.as_ptr();
-        let repaired = repair(source, &json!({"start":3,"end":3,"text":")"})).unwrap();
+        let change = |start, end, text: &str| Repair {
+            start,
+            end,
+            text: text.into(),
+        };
+        let repaired = repair(source, &change(3, 3, ")")).unwrap();
         assert_eq!(repaired, "λ()");
         assert_eq!(repaired.as_ptr(), buffer);
-        assert_eq!(
-            repair("x".into(), &json!({"start":1,"end":0,"text":""})),
-            None
-        );
-        assert_eq!(
-            repair("x".into(), &json!({"start":0,"end":2,"text":""})),
-            None
-        );
-        assert_eq!(
-            repair(repaired, &json!({"start":1,"end":2,"text":""})),
-            None
-        );
+        for (source, start, end) in [("x", 1, 0), ("x", 0, 2), (repaired.as_str(), 1, 2)] {
+            assert_eq!(repair(source.into(), &change(start, end, "")), None);
+        }
     }
 
     #[test]
     fn a_fault_keeps_its_place_and_the_code_outside_the_block() {
-        let detail = json!({"span": {"start": 1, "end": 4},
-            "outside": {"name": "helper", "text": "def helper(): 1 / 0", "start_line": 1, "line": 1}});
-        let mut fault = detail.clone();
-        fault["code"] = json!("syntax");
-        fault["message"] = json!("ZeroDivisionError: division by zero");
-        let read = eval_fault(fault);
+        let fault = |fault: Value| {
+            let result = Ok(json!({"status": "error", "value": null, "fault": fault}));
+            let (evaluation, _) = evaluate(report(result), "".into());
+            evaluation.error.unwrap()
+        };
+        let read = fault(
+            json!({"code": "syntax", "message": "ZeroDivisionError: division by zero",
+            "span": {"start": 1, "end": 4},
+            "outside": {"name": "helper", "text": "def helper(): 1 / 0", "start_line": 1, "line": 1}}),
+        );
         assert_eq!(read.code, "syntax");
         assert_eq!(read.message, "ZeroDivisionError: division by zero");
-        assert_eq!(read.data, Some(detail));
-        let broken = eval_fault(json!({"code": 1}));
-        assert_eq!((broken.code.as_str(), broken.data), ("eval-error", None));
+        assert_eq!(json!(read.span), json!({"start": 1, "end": 4}));
+        assert_eq!(read.outside.unwrap().text, "def helper(): 1 / 0");
+        let broken = fault(json!({"code": 1}));
+        assert_eq!(broken, BlockFault::new("eval-error", "The block failed."));
+    }
+
+    #[test]
+    fn a_cancelled_block_says_why_and_a_lost_peer_too() {
+        let lost = || Err(SessionError::Lost("gone".into()));
+        let code = |report| evaluate(report, "".into()).0.error.unwrap().code;
+        assert_eq!(code(report(lost())), "session-peer");
+        let late = EvalReport {
+            cancelled: Some(InterruptReason::Deadline),
+            ..report(lost())
+        };
+        assert_eq!(code(late), "deadline");
     }
 
     #[test]
     fn display_only_reuses_the_peer_buffer() {
         let result = json!({"display": "λ".repeat(65536), "value": 42});
         let display = result["display"].as_str().unwrap().as_ptr();
-        let report = EvalReport {
-            result: Ok(result),
-            cancelled: None,
-            reusable: true,
-            output: Vec::new(),
-            truncated: false,
-            incomplete: false,
-        };
-        let (evaluation, repaired) = evaluate(report, "".into());
+        let (evaluation, repaired) = evaluate(report(Ok(result)), "".into());
         assert_eq!(evaluation.stdout.as_ptr(), display);
-        assert_eq!(evaluation.value, Some(json!(42)));
-        assert_eq!(repaired, None);
+        assert_eq!((evaluation.error, repaired), (None, None));
     }
 }
 

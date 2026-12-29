@@ -334,7 +334,6 @@ impl DerefMut for Worker {
 
 #[cfg(test)]
 mod tests {
-    use super::super::Object;
     use super::*;
     use std::sync::{Arc, atomic::Ordering};
     use vis_guest::{
@@ -449,7 +448,6 @@ mod tests {
                 discovery: None,
             },
             "eval".into(),
-            Object::new(),
         )
         .await
         .unwrap();

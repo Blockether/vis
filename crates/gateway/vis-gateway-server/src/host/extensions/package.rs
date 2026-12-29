@@ -46,7 +46,10 @@ use std::{
 };
 use vis_cli::{Arguments, Globals, Output};
 use vis_config::{Config, ConfigPaths, ConfigSources};
-use vis_contract::open::{Object, fields_of};
+use vis_contract::{
+    foreign,
+    open::{Object, fields_of},
+};
 use vis_gateway_core::ports::Random;
 use vis_guest::jail::PackageTool;
 #[cfg(unix)]
@@ -1100,10 +1103,17 @@ fn artifact_limit(global: &Value) -> io::Result<(usize, u64)> {
             }
         }
     }
-    let limits = match global.get("extension_artifact_limits") {
-        None | Some(Value::Null) => return Ok(approval::ARTIFACT_LIMIT),
-        Some(limits) if limits.is_object() => Limits::deserialize(limits).ok(),
-        Some(_) => return Err(bad("Set global extension artifact limits in a map.")),
+    #[derive(Default, Deserialize)]
+    #[serde(default)]
+    struct Global {
+        extension_artifact_limits: Value,
+    }
+    let limits = match foreign::view::<Global>(global).extension_artifact_limits {
+        Value::Null => return Ok(approval::ARTIFACT_LIMIT),
+        limits @ Value::Object(_) => Limits::deserialize(limits).ok(),
+        Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Array(_) => {
+            return Err(bad("Set global extension artifact limits in a map."));
+        }
     };
     let (entries, bytes) = approval::ARTIFACT_LIMIT;
     limits
@@ -1276,7 +1286,7 @@ impl InstallHost<'_> {
                 "The package contract does not match the reviewed release.",
             ));
         }
-        if declaration.json.get("runtime").is_some()
+        if declaration.runtime.is_some()
             || !matches!(declaration.contract_version, Some(1 | 2))
             || declaration.tools.is_none()
             || declaration.description.is_none()

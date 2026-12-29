@@ -4,7 +4,6 @@ use crate::{
     Tools,
     native::{Launcher, NativeFiles, NativeProcesses, NativeSearch, ProcessLog},
 };
-use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     fmt,
@@ -31,14 +30,14 @@ use vis_engine::{
 };
 use vis_gateway_core::{
     ApiError,
-    services::{ShellCall, WorkAnswer, WorkCall},
+    services::{ShellCall, ShellReply, WorkAnswer, WorkCall},
 };
 use vis_guest::jail::files::Authority;
 use vis_guest::native::{CallbackCancel, HostFailure, SessionCalls, SessionRequest};
 use vis_guest::{
     CallId,
     runtime::{
-        Descriptor, Eval, Evaluation, Fault, Object, Role, Runtime, RuntimeWorker,
+        BlockFault, Descriptor, Eval, Evaluation, Fault, Role, Runtime, RuntimeWorker,
         services::{Answer, Lane, Refused, SessionCall, attachments::SessionFile},
     },
 };
@@ -192,7 +191,7 @@ enum ActorCall {
 
 /// The answer to an [`ActorCall`].
 enum ActorAnswer {
-    Shell(Value),
+    Shell(ShellReply),
     Work(WorkAnswer),
     Sampled,
     /// To `ShellIdle` and `ShellRuns`.
@@ -201,9 +200,9 @@ enum ActorAnswer {
 
 impl ActorAnswer {
     /// What the shell gave back to its caller.
-    fn shell(self) -> Result<Value, ApiError> {
-        if let Self::Shell(value) = self {
-            Ok(value)
+    fn shell(self) -> Result<ShellReply, ApiError> {
+        if let Self::Shell(reply) = self {
+            Ok(reply)
         } else {
             Err(unavailable())
         }
@@ -617,7 +616,6 @@ pub struct Session {
     sequence: AtomicU64,
     session: String,
     tool_name: String,
-    limits: Object,
 }
 
 impl fmt::Debug for Session {
@@ -636,7 +634,6 @@ impl Session {
         factory: RuntimeFactory,
         descriptor: Descriptor,
         tool_name: String,
-        limits: Object,
     ) -> Result<Self, Fault> {
         let active = Active::default();
         let session = scope.session.clone();
@@ -650,7 +647,6 @@ impl Session {
             sequence: AtomicU64::new(0),
             session,
             tool_name,
-            limits,
         })
     }
 
@@ -664,13 +660,7 @@ impl Session {
         block: String,
         source: String,
     ) -> Result<(Evaluation, Option<String>), Fault> {
-        self.worker
-            .eval_with_repair(Eval {
-                block,
-                source,
-                limits: self.limits.clone(),
-            })
-            .await
+        self.worker.eval_with_repair(Eval { block, source }).await
     }
 
     /// Bind host declarations through the neutral worker port before the turn.
@@ -680,7 +670,7 @@ impl Session {
 
     /// The caller must be a live SDK principal for this exact session actor.
     /// Keep a separate actor per principal; do not share an SDK namespace.
-    pub async fn sdk_shell(&self, call: ShellCall) -> Result<Value, ApiError> {
+    pub async fn sdk_shell(&self, call: ShellCall) -> Result<ShellReply, ApiError> {
         self.actor_call(ActorCall::Shell(call)).await?.shell()
     }
 
@@ -748,7 +738,7 @@ impl ShellActor {
         )
     }
 
-    pub async fn shell(&self, call: ShellCall) -> Result<Value, ApiError> {
+    pub async fn shell(&self, call: ShellCall) -> Result<ShellReply, ApiError> {
         self.0.request(ActorCall::Shell(call)).await?.shell()
     }
 
@@ -927,7 +917,7 @@ impl Session {
             };
             let detail = result
                 .error
-                .as_ref()
+                .as_mut()
                 .and_then(|fault| fault_detail(fault, is_moved(&source, repaired.as_deref())));
             if let Some(repaired) = &repaired {
                 result.stdout.insert_str(0, &repair_note(&source, repaired));
@@ -1003,10 +993,11 @@ fn repair_note(source: &str, replacement: &str) -> String {
     note
 }
 
-/// The data of a fault that the model may see: the part of the block that failed, and the code
-/// outside it.
-fn fault_detail(fault: &Fault, is_moved: bool) -> Option<FaultDetail> {
-    let FaultDetail { span, outside } = FaultDetail::deserialize(fault.data.as_ref()?).ok()?;
+/// Take the places out of a fault that the model may see: the part of the block that failed, and
+/// the code outside it.
+fn fault_detail(fault: &mut BlockFault, is_moved: bool) -> Option<FaultDetail> {
+    let outside = fault.outside.take();
+    let span = fault.span.take();
     let span = span.filter(|span| !is_moved && span.start <= span.end);
     (span.is_some() || outside.is_some()).then_some(FaultDetail { span, outside })
 }
@@ -1215,13 +1206,10 @@ mod evaluation_tests {
 
     #[test]
     fn fault_detail_keeps_only_the_known_places() {
-        let place = |data: serde_json::Value, is_moved| {
-            let fault = Fault {
-                code: "eval-error".into(),
-                message: "pos-marker".into(),
-                data: Some(data),
-            };
-            fault_detail(&fault, is_moved)
+        let place = |mut fault: serde_json::Value, is_moved| {
+            fault["code"] = "eval-error".into();
+            fault["message"] = "pos-marker".into();
+            fault_detail(&mut serde_json::from_value(fault).unwrap(), is_moved)
         };
         let outside = json!({"name": "helper", "text": "f()", "start_line": 1, "line": 1});
         let both =
@@ -1272,12 +1260,7 @@ mod evaluation_tests {
         for (code, timeout) in [("timeout", true), ("other", false)] {
             let ran = Evaluation {
                 stdout: "Before the fault".into(),
-                value: None,
-                error: Some(Fault {
-                    code: code.into(),
-                    message: "Guest fault".into(),
-                    data: None,
-                }),
+                error: Some(BlockFault::new(code, "Guest fault")),
                 settled: false,
             };
             let result = unsettled(ran, None);
@@ -1368,7 +1351,6 @@ mod tests {
             sequence: AtomicU64::new(0),
             session: "session".into(),
             tool_name: "run".into(),
-            limits: Object::new(),
         };
         let call = Invocation {
             run: Run {
