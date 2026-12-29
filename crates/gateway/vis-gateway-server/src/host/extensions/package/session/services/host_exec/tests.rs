@@ -421,7 +421,7 @@ fn linux_host_program_enforces_reviewed_access() {
         let HostResult::Value { value } = result else {
             panic!("{result:?}")
         };
-        value
+        value.json()
     };
     // The listener never replies. A queued connection, not curl's exit status,
     // proves that this exact client reached the host in the positive control.
@@ -475,10 +475,12 @@ fn linux_host_program_enforces_reviewed_access() {
         &CallbackCancel::default(),
     );
     if vis_guest::jail::userns::proxy_available() {
-        assert!(
-            matches!(&answer, HostResult::Value { value } if value["jailed"] == true && value["stdout"] == "started\n"),
-            "{answer:?}"
-        );
+        let HostResult::Value { value } = answer else {
+            panic!("{answer:?}")
+        };
+        let value = value.json();
+        assert_eq!(value["jailed"], true);
+        assert_eq!(value["stdout"], "started\n");
     } else {
         assert!(
             matches!(&answer, HostResult::Error { error, .. } if error.contains("no user namespaces")),
