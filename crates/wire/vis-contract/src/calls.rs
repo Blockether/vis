@@ -168,9 +168,6 @@ impl StoredCall {
             let text = message.map_or_else(|| error.to_string(), str::to_owned);
             *error = text.into();
         }
-        if let Some(activity) = row.get_mut("activity") {
-            crate::activity::read_older(activity);
-        }
         let saved = row
             .get("activity")
             .filter(|activity| activity.get("rows").is_none());

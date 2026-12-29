@@ -72,13 +72,11 @@ fn decode_metadata(text: &str, revision: i64) -> Result<HistoryRecord> {
 }
 fn decode_record(raw: (String, i64, String, String)) -> Result<RowRecord> {
     let (id, sequence, kind, raw) = raw;
-    let mut value = payload::json(&raw)?;
-    vis_contract::activity::read_older(&mut value);
     Ok(RowRecord {
         id,
         sequence,
         state: state(&kind)?,
-        value,
+        value: payload::json(&raw)?,
     })
 }
 fn record(row: &rusqlite::Row<'_>) -> rusqlite::Result<(String, i64, String, String)> {

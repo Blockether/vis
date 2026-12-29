@@ -1,5 +1,5 @@
 //! The shapes that code uses. Each shape that these lead to comes with them.
-use super::{Shape, types::Kind};
+use super::{Older, Shape, types::Kind};
 
 /// A shape with the name and the module of its definition.
 const fn shape(file: &'static str, pointer: &'static str, name: &'static str) -> Shape {
@@ -1336,4 +1336,17 @@ pub(super) const PLAIN: &[(&str, &str, Kind)] = &[
         "/$defs/session_attached_payload/properties/missed/items",
         Kind::Any,
     ),
+];
+
+/// The variants of stored rows that have another shape since then.
+pub(super) const OLDER: &[Older] = &[
+    // A gateway before protocol 26 kept an object for each line.
+    Older {
+        union: "Content",
+        variant: "shell",
+        word: "terminal",
+        field: "output",
+        older_field: "lines",
+        kind: "ShellLines",
+    },
 ];

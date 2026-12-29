@@ -36,6 +36,18 @@ struct Shape {
     ids: &'static [(&'static str, &'static str)],
 }
 
+/// A variant that an older gateway stored under another word, with one field of another shape. The
+/// type reads both, so that a stored row needs only one pass.
+struct Older {
+    union: &'static str,
+    variant: &'static str,
+    word: &'static str,
+    field: &'static str,
+    older_field: &'static str,
+    /// The type that reads the older field. It turns into the present one.
+    kind: &'static str,
+}
+
 /// The path and the source of each file with the types of the contract.
 pub(crate) fn generate(root: &Path) -> io::Result<Vec<(PathBuf, String)>> {
     let documents = Documents::read(root)?;

@@ -340,7 +340,7 @@ enum ContentWord {
     File,
     #[serde(rename = "progress")]
     Progress,
-    #[serde(rename = "shell")]
+    #[serde(rename = "shell", alias = "terminal")]
     Shell,
 }
 
@@ -366,6 +366,7 @@ struct ContentFields {
     output: Option<Vec<ContentShellOutput>>,
     omitted_lines: Option<u64>,
     exit: Option<i64>,
+    lines: Option<ShellLines>,
 }
 
 impl ContentFields {
@@ -475,7 +476,7 @@ impl ContentFields {
     fn into_shell(self) -> Result<Content, String> {
         Ok(Content::Shell(ContentShell {
             command: crate::open::needed(self.command, "command")?,
-            output: crate::open::needed(self.output, "output")?,
+            output: crate::open::needed(self.output.or(self.lines.map(Into::into)), "output")?,
             omitted_lines: self.omitted_lines,
             exit: self.exit,
         }))

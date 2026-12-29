@@ -3,54 +3,60 @@
 
 include!("activity_gen.rs");
 
-use crate::open::{Any, Object};
+use crate::open::Any;
+use serde::{
+    Deserialize, Deserializer,
+    de::{SeqAccess, Visitor},
+};
+use std::{borrow::Cow, fmt};
 
-/// Give each shell block of a stored Activity the present shape. A gateway before protocol 26
-/// named it `terminal` and kept an object for each line.
-pub fn read_older(activity: &mut Any) {
-    match activity {
-        Any::Array(rows) => rows.iter_mut().for_each(read_older),
-        Any::Object(fields) => {
-            if fields.get("type").and_then(Any::as_str) == Some("terminal") {
-                read_older_shell(fields);
-            } else {
-                fields.values_mut().for_each(read_older);
-            }
-        }
-        Any::Null | Any::Bool(_) | Any::Number(_) | Any::String(_) => {}
+/// The output of a shell block, one row for each line, as a gateway before protocol 26 stored it.
+struct ShellLines(Vec<ContentShellOutput>);
+
+impl From<ShellLines> for Vec<ContentShellOutput> {
+    fn from(lines: ShellLines) -> Self {
+        lines.0
     }
 }
 
-/// One line of an old shell block.
-#[derive(serde::Deserialize)]
-struct OlderLine {
-    text: String,
-    #[serde(default, deserialize_with = "crate::open::or_default")]
-    stream: Option<ContentShellOutputStream>,
+impl<'de> Deserialize<'de> for ShellLines {
+    fn deserialize<D: Deserializer<'de>>(lines: D) -> Result<Self, D::Error> {
+        lines.deserialize_seq(ShellParts)
+    }
 }
 
-fn read_older_shell(fields: &mut Object) {
-    let Some(lines) = fields.remove("lines") else {
-        return;
-    };
-    let lines: Vec<OlderLine> = crate::open::fitting_rows(lines).unwrap_or_default();
-    let mut parts: Vec<ContentShellOutput> = Vec::new();
-    for line in lines {
-        let stream = line.stream.unwrap_or(ContentShellOutputStream::Stdout);
-        match parts.last_mut() {
-            Some(part) if part.stream == stream => {
-                part.text.push('\n');
-                part.text.push_str(&line.text);
-            }
-            _ => parts.push(ContentShellOutput {
-                stream,
-                text: line.text,
-            }),
-        }
+/// Joins the lines of one stream that follow each other, with a line feed between them.
+struct ShellParts;
+
+impl<'de> Visitor<'de> for ShellParts {
+    type Value = ShellLines;
+
+    fn expecting(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.write_str("the lines of a command")
     }
-    fields.insert("type".into(), "shell".into());
-    let output = serde_json::to_value(parts).unwrap_or_default();
-    fields.insert("output".into(), output);
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut lines: A) -> Result<ShellLines, A::Error> {
+        #[derive(Deserialize)]
+        struct Line<'a> {
+            stream: ContentShellOutputStream,
+            #[serde(borrow)]
+            text: Cow<'a, str>,
+        }
+        let mut parts: Vec<ContentShellOutput> = Vec::new();
+        while let Some(Line { stream, text }) = lines.next_element()? {
+            match parts.last_mut() {
+                Some(part) if part.stream == stream => {
+                    part.text.push('\n');
+                    part.text.push_str(&text);
+                }
+                _ => parts.push(ContentShellOutput {
+                    stream,
+                    text: text.into_owned(),
+                }),
+            }
+        }
+        Ok(ShellLines(parts))
+    }
 }
 
 impl Declaration {
@@ -206,10 +212,10 @@ mod tests {
 
     #[test]
     fn a_stored_terminal_without_output_has_no_parts() {
-        let mut block = json!({"type":"terminal","command":["make"],"lines":[]});
-        read_older(&mut block);
+        let block = json!({"type":"terminal","command":["make"],"lines":[]});
+        let block = Content::deserialize(&block).unwrap();
         assert_eq!(
-            block,
+            json!(block),
             json!({"type":"shell","command":["make"],"output":[]})
         );
     }
