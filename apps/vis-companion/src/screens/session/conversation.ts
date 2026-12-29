@@ -37,15 +37,6 @@ export function useConversation({
   // Every screen-level snapshot is seeded from the client's cache: reopening a
   // session paints its last known transcript on the FIRST frame and revalidates
   // underneath, instead of holding the loading sheet over ready-to-paint rows.
-  const activityHistorySource = useMemo(
-    () => ({
-      load: (id: string, after: number, query: string, signal: AbortSignal) =>
-        client.activityPage(sid, id, after, query, signal),
-      exportText: async (id: string, revision: number, signal: AbortSignal) =>
-        (await client.activityExport(sid, id, signal, revision)).text(),
-    }),
-    [client, sid],
-  );
   const openingTranscript = useMemo(() => client.cachedTranscript(sid), [client, sid]);
   const [session, setSession] = useState<Session | null>(() => client.cachedSession(sid));
   const [transcriptRows, setTurns] = useState<HeldTurn[]>(() => openingTranscript ?? []);
@@ -78,7 +69,7 @@ export function useConversation({
   const archiveRevisionRef = useRef(0);
 
   return {
-    activityHistorySource, session, setSession, setTurns, setFiledViews, applyFiled, turns,
+    session, setSession, setTurns, setFiledViews, applyFiled, turns,
     turnsFresh, setTurnsFresh, draftMessageId, previewSession, setRefusedDraft, isArchived, isUnarchiving,
     setUnarchiving, unarchiveError, setUnarchiveError, archiveRevisionRef,
   };

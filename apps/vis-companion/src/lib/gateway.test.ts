@@ -2613,58 +2613,6 @@ it('gives the reason of a refused session export, and names a network failure', 
   });
 });
 
-// #212: paging remains authenticated and does not replace the form's source identity.
-it('reads and validates a durable Activity page and exports with header authentication', async () => {
-  const { activityHistoryPage } = await import('../dev/activity-history');
-  const page = activityHistoryPage(32, 'operation');
-  const gateway = mockGateway({ activityPage: page, activityExport: new Response('all activity') });
-  const { GatewayClient } = await import('./gateway');
-  const client = new GatewayClient({ ...conn, token: 'fixture-token' });
-  expect(await client.activityPage('session/one', page.history!.id, 32, 'operation')).toEqual(page);
-  const params = { sid: 'session/one', aid: page.history!.id };
-  const [read] = gateway.calls;
-  expect(read).toMatchObject({ route: 'activityPage', params, query: { q: 'operation' } });
-  expect(read?.headers.get('Authorization')).toBe('Bearer fixture-token');
-  expect(await (await client.activityExport('session/one', page.history!.id, undefined, page.history!.revision)).text()).toBe(
-    'all activity',
-  );
-  const [exported] = gateway.to('activityExport');
-  expect(exported).toMatchObject({ params, query: { revision: '1' } });
-  expect(exported?.headers.get('Authorization')).toBe('Bearer fixture-token');
-  const conflict = { error: { code: 'activity_changed', message: 'Activity changed; reload the history and retry' } };
-  gateway.answer({ activityExport: reply(409, conflict) });
-  await expect(client.activityExport('session/one', page.history!.id, undefined, page.history!.revision)).rejects.toMatchObject({
-    status: 409,
-    message: conflict.error.message,
-  });
-  expect(client.cachedTranscript('session/one')).toBeNull();
-  gateway.answer({ activityPage: { ...page, history: { ...page.history, after: 0 } } });
-  await expect(client.activityPage('session/one', page.history!.id, 32)).rejects.toThrow(
-    'does not match',
-  );
-});
-
-// #212: a stream adapter may close normally after the server marks an incomplete export.
-it('rejects a marked HTTP 200 Activity export and preserves ordinary body failures', async () => {
-  const marker = '\n\nINCOMPLETE EXPORT: Activity changed. Reload and retry.\n';
-  const fetches = vi.fn().mockResolvedValueOnce(
-    new Response('retained output\n'.repeat(4) + marker, { status: 200 }),
-  );
-  vi.stubGlobal('fetch', fetches);
-  const { GatewayClient } = await import('./gateway');
-  const client = new GatewayClient(conn);
-  await expect(client.activityExport('s1', 'history')).rejects.toThrow(
-    'Activity changed. Reload and retry.',
-  );
-  const aborted = new DOMException('Export aborted', 'AbortError');
-  fetches.mockResolvedValueOnce({ ok: true, blob: () => Promise.reject(aborted) });
-  await expect(client.activityExport('s1', 'history')).rejects.toBe(aborted);
-  // An example mentioning the marker within a complete export is not a failure trailer.
-  const complete = marker + 'More retained activity follows.\n';
-  fetches.mockResolvedValueOnce(new Response(complete));
-  expect(await (await client.activityExport('s1', 'history')).text()).toBe(complete);
-});
-
 describe('GatewayClient search scopes', () => {
   it('keeps the Council entry on a matched request', async () => {
     const { council, request } = councilWake.turns[0];

@@ -7,6 +7,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { attachedTurn, blockUpdated, renderSessionScreen, sessionFixture, turnStep } from './session-screen-harness';
 import activityFixture from '../../../../contract/fixtures/activity.json';
 import { STORY_LIVE_VIEW } from '../dev/story-data';
+import type { ActivityProjection } from '../lib/wire.generated';
 
 // The engine opens a view inside a tool call, so the view names that call as its owner.
 const view = { ...STORY_LIVE_VIEW, owner: { invocation_id: 'call-1' } };
@@ -263,4 +264,37 @@ it('closes a restored session app when the first list read says it is disconnect
   });
   await waitFor(() => expect(liveViews).toHaveBeenCalled());
   await waitFor(() => expect(screen.queryByRole('button', { name: 'Split' })).toBeNull());
+});
+
+it('opens the Review placeholder without expanding the inline patch', async () => {
+  const path = 'src/change.ts';
+  const sessionReview = vi.fn();
+  const activity: ActivityProjection = {
+    state: 'succeeded', counts: { succeeded: 1, running: 0, failed: 0, cancelled: 0 },
+    rows: [{
+      id: 'edit', sequence: 1, operation: 'patch', presenter: 'generic', signal: 'mutation',
+      state: 'succeeded', summary: path, fallback: { headline: 'Edited', object: path },
+      resources: [{ type: 'file', id: path }],
+      evidence: [{ kind: 'diff', text: path, additions: 1, deletions: 1, modifications: 1,
+        is_truncated: true, is_redacted: false, lines: [{ kind: 'addition', text: 'new' }] }],
+    }],
+  };
+  renderSessionScreen({
+    session: sessionFixture({ id: 'activity-review' }),
+    client: {
+      sessionReview,
+      cachedRunningTurn: () => ({
+        turn: {
+          id: 'edit-turn', request: 'Edit', status: 'running', startedAt: Date.now(),
+        }, seq: 42,
+      }),
+    },
+    attachSteps: [turnStep('edit-turn', 1, { blocks: [{ code: 'edit()', activity }] })],
+  });
+  fireEvent.click(await screen.findByRole('button', { name: /^Expand steps/ }));
+  fireEvent.click(await screen.findByRole('button', { name: `Review ${path}` }));
+  expect(await screen.findByRole('tab', { name: 'Review' })).toHaveAttribute('aria-selected', 'true');
+  expect(screen.getByText('do poprawki')).toBeVisible();
+  expect(sessionReview).not.toHaveBeenCalled();
+  expect(screen.queryByLabelText('Unified diff')).toBeNull();
 });

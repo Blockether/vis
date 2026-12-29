@@ -6,13 +6,9 @@
  * read by the model; Activity is the bounded, human-facing chronology of the
  * tool calls that produced them, and never enters the model's context.
  *
- * It is NOT a Live View. Protocol 8 stopped shipping it as a classified view
- * addressed from a distance by an anchor. It is part of its step block, running or
- * settled. It is parsed here and painted by `ActivityPanel` —
- * the Live View rail shares some body components, but not the Activity lifecycle.
- *
- * History-backed snapshots are bounded windows, not complete histories. Their
- * durable identity and cursor let the clients retrieve every retained operation.
+ * It is NOT a Live View. It is part of its step block, running or settled. It is
+ * parsed here and painted by `ActivityPanel` — the Live View rail shares some body
+ * components, but not the Activity lifecycle.
  */
 import type {
   ActivityContent,
@@ -478,7 +474,7 @@ function activityPresentationFromWire(value: unknown): ActivityPresentation | nu
   return value as ActivityPresentation;
 }
 
-/** Merge display receipts without replacing their source histories or mutating wire data. */
+/** Merge display receipts without mutating wire data. */
 export function mergeActivity(activities: readonly ActivityProjection[]): ActivityProjection {
   // Scope even the first receipt: appending another form must not change its row IDs.
   const counts = { running: 0, succeeded: 0, failed: 0, cancelled: 0 };
@@ -658,39 +654,6 @@ export function activityCopyText(activity: ActivityProjection): string {
     ...inSequence(activity.rows).map((row) => rowText(row, 0)),
   ];
   return blocks.join('\n\n');
-}
-
-/** Join gateway exports in form order. Format complete receipts locally if export is unavailable. */
-export async function activityHistoryCopyText(
-  activities: readonly ActivityProjection[],
-  exportText: ((id: string, revision: number, signal: AbortSignal) => Promise<string>) | undefined,
-  signal: AbortSignal,
-): Promise<string> {
-  const sections = ['ACTIVITY'];
-  const append = async (activity: ActivityProjection) => {
-    signal.throwIfAborted();
-    const history = activity.history;
-    const missing = history && (history.after > 0 || history.next_after !== null);
-    let text: string | undefined;
-    if (history && exportText) {
-      try {
-        text = await exportText(history.id, history.revision, signal);
-      } catch (cause) {
-        signal.throwIfAborted();
-        if (missing) throw cause;
-      }
-    } else if (missing) {
-      throw new Error('Reconnect to copy the complete activity history.');
-    }
-    // Each export includes its own header. Keep one header for the whole band.
-    sections.push((text ?? activityCopyText(activity)).slice('ACTIVITY'.length));
-  };
-  // Read one export at a time. Stop on failure without starting later transfers.
-  let pending = Promise.resolve();
-  for (const activity of activities) pending = pending.then(() => append(activity));
-  await pending;
-  signal.throwIfAborted();
-  return sections.join('');
 }
 
 function activityEnum<T extends string>(value: unknown, values: readonly T[]): T | null {
@@ -912,22 +875,7 @@ function activityRowIds(rows: readonly ActivityRow[]): string[] {
 
 export function activityProjectionFromWire(value: unknown): ActivityProjection | null {
   const raw = record(value);
-  if (!raw || !hasExactKeys(raw, ['state', 'counts', 'rows'], ['history'])) return null;
-  const history = raw.history === undefined ? undefined : record(raw.history);
-  if (
-    raw.history !== undefined &&
-    (!history ||
-      !hasExactKeys(history, ['id', 'revision', 'total', 'after', 'next_after']) ||
-      typeof history.id !== 'string' ||
-      !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(history.id) ||
-      [history.revision, history.total, history.after].some(
-        (value) => activityCount(value) === null,
-      ) ||
-      (history.next_after !== null &&
-        (activityCount(history.next_after) === null ||
-          Number(history.next_after) <= Number(history.after))))
-  )
-    return null;
+  if (!raw || !hasExactKeys(raw, ['state', 'counts', 'rows'])) return null;
   const state = activityEnum(raw.state, ACTIVITY_STATES);
   const countsRaw = record(raw.counts);
   if (
@@ -955,7 +903,6 @@ export function activityProjectionFromWire(value: unknown): ActivityProjection |
     return null;
   }
   return {
-    ...(history ? { history: history as unknown as NonNullable<ActivityProjection['history']> } : {}),
     state,
     counts: counts as ActivityProjection['counts'],
     rows,

@@ -10,7 +10,6 @@ import { hasPasteFence } from './paste';
 import { getSpeechPrefs } from './storage';
 import { identityLogin, isMemberAt, readerAt, scopeAt, signedFetch, within } from './identity-transport';
 import { privateLinkRoute, type PrivateLinkRoute } from './private-links';
-import { activityProjectionFromWire } from './activity';
 import taskSchema from '../../../../contract/schema/task.json';
 import {
   GOAL_HISTORY_LIMIT, GOAL_ACTORS, GOAL_REASONS, GOAL_OBJECTIVE_LIMIT, GOAL_STATUSES, SPEECH_JOB_EVENT, TURN_EXECUTION_TERMINAL,
@@ -38,7 +37,6 @@ import { approxBytes, registerMemoryOwner, registerMemorySource, type MemoryCell
 import { flattenSettings, replaceSetting } from './setting-tree';
 import { randomUuid } from './uuid';
 import type {
-  ActivityProjection,
   AgentsAgent,
   AgentsTeamClock,
   AppList,
@@ -6371,48 +6369,6 @@ export class GatewayClient {
     const query: Record<string, number> = { limit };
     if (before !== undefined) query.offset = before - limit;
     return this.fetchTranscriptPage(sid, query, signal, true, 1);
-  }
-
-  /** Read one durable Activity window without adding it to the transcript cache. */
-  async activityPage(
-    sid: string,
-    id: string,
-    after = 0,
-    q = '',
-    signal?: AbortSignal,
-  ): Promise<ActivityProjection> {
-    const query = new URLSearchParams({ after: String(after), limit: '32' });
-    if (q) query.set('q', q);
-    const raw = await this.request<unknown>(
-      'GET',
-      `/v1/sessions/${encodeURIComponent(sid)}/activity/${encodeURIComponent(id)}?${query}`,
-      undefined,
-      signal,
-    );
-    const page = activityProjectionFromWire(raw);
-    if (!page?.history || page.history.id !== id || page.history.after !== after) {
-      throw new Error('Activity response does not match the requested history window.');
-    }
-    return page;
-  }
-
-  /** Explicit whole-file export; unlike normal navigation this allocates a Blob. */
-  async activityExport(
-    sid: string,
-    id: string,
-    signal?: AbortSignal,
-    revision?: number,
-  ): Promise<Blob> {
-    const path = `/v1/sessions/${encodeURIComponent(sid)}/activity/${encodeURIComponent(id)}/export`;
-    const query = revision === undefined ? '' : `?revision=${encodeURIComponent(revision)}`;
-    const response = await this.sessionFile(path + query, { signal });
-    const blob = await response.blob();
-    const incomplete = '\n\nINCOMPLETE EXPORT: Activity changed. Reload and retry.\n';
-    // The server can mark a failed stream after HTTP 200 has already been sent.
-    // Inspect only its ASCII trailer, not a second copy of the entire export.
-    if ((await blob.slice(-incomplete.length).text()) === incomplete)
-      throw new Error('Activity changed. Reload and retry.');
-    return blob;
   }
 
   /**

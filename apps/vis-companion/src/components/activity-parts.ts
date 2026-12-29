@@ -70,16 +70,3 @@ export function activityStatePart(
  */
 /** The containing trace resolves only attachments belonging to this transcript. */
 export const ActivityAttachmentContext = createContext<((id: string) => ReactNode) | null>(null);
-
-export interface ActivityHistorySource {
-  load: (
-    id: string,
-    after: number,
-    query: string,
-    signal: AbortSignal,
-  ) => Promise<ActivityProjection>;
-  exportText?: (id: string, revision: number, signal: AbortSignal) => Promise<string>;
-}
-
-/** SessionScreen owns authenticated retrieval; stories replace only this boundary. */
-export const ActivityHistoryContext = createContext<ActivityHistorySource | null>(null);

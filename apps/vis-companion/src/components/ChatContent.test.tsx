@@ -732,52 +732,31 @@ describe('a turn declares no size it has not measured', () => {
   });
 });
 
-describe('a card gives stdout one stable band and no op badge', () => {
-  const card = (form: Record<string, unknown>) =>
-    text(
-      openStepsMarkup(
-        <AssistantMessage
-          turn={{
-            turn_id: 'titles',
-            status: 'completed',
-            ...storyTrace([{ id: 'iteration-1', blocks: [form] }]),
-          }}
-        />,
-      ),
-    );
-
-  it('shows a non-Python failure without its structured payload', () => {
-    const view = render(
-      <AssistantMessage
-        turn={{
-          turn_id: 'failed-tool',
-          status: 'completed',
-          ...storyTrace([
-            {
-              id: 'iteration-1',
-              blocks: [
-                { status: 'failed' as const,
-                  op: 'bash',
-                  error: 'Permission denied'                },
-              ],
-            },
-          ]),
-        }}
-      />,
-    );
-    fireEvent.click(view.getByRole('button', { name: 'Expand steps: Shell command: 1 failed' }));
-    expect(view.getByText('Permission denied')).toBeVisible();
-    expect(view.container.textContent).not.toContain('internal detail');
-    expect(view.container.textContent).not.toContain('large input');
-    fireEvent.click(view.getByRole('button', { name: /Collapse steps/ }));
-    expect(view.queryByText('Permission denied')).toBeNull();
-  });
-
-  it('hides a legacy private handle transport op', () => {
-    const rendered = card({ op: '_bash_wait', stdout: 'exit 0\n' });
-    expect(rendered).toContain('RESULT');
-    expect(rendered).not.toContain('_BASH_WAIT');
-  });
+it('shows a non-Python failure without its structured payload', () => {
+  const view = render(
+    <AssistantMessage
+      turn={{
+        turn_id: 'failed-tool',
+        status: 'completed',
+        ...storyTrace([
+          {
+            id: 'iteration-1',
+            blocks: [
+              { status: 'failed' as const,
+                op: 'bash',
+                error: 'Permission denied'                },
+            ],
+          },
+        ]),
+      }}
+    />,
+  );
+  fireEvent.click(view.getByRole('button', { name: 'Expand steps: Shell command: 1 failed' }));
+  expect(view.getByText('Permission denied')).toBeVisible();
+  expect(view.container.textContent).not.toContain('internal detail');
+  expect(view.container.textContent).not.toContain('large input');
+  fireEvent.click(view.getByRole('button', { name: /Collapse steps/ }));
+  expect(view.queryByText('Permission denied')).toBeNull();
 });
 
 // A slash envelope is hidden behind its answer; a bang turn has no duplicate answer,
@@ -2317,46 +2296,6 @@ describe('user log attachments', () => {
     expect(view.queryByText('not-user.gz')).toBeNull();
     expect(view.container.querySelector('img, audio, video')).toBeNull();
   });
-});
-
-// #212: adjacent forms must not flatten away durable source addresses.
-it('keeps independently paged Activity sources addressable in a combined execution band', async () => {
-  const { ActivityHistoryContext } = await import('./activity-parts');
-  const { activityHistoryPage } = await import('../dev/activity-history');
-  const first = activityHistoryPage();
-  const second = activityHistoryPage();
-  second.history!.id = '87654321-1234-1234-1234-123456789012';
-  const load = vi.fn(async (id: string, after: number) => ({
-    ...activityHistoryPage(after),
-    history: { ...activityHistoryPage(after).history!, id },
-  }));
-  const turn = {
-    turn_id: 'history-turn',
-    status: 'completed',
-    ...storyTrace([
-      {
-        id: 'history-iteration',
-        position: 1,
-        blocks: [
-          { code: 'first()', activity: first },
-          { code: 'second()', activity: second },
-        ],
-      },
-    ]),
-  } as HeldTurn;
-  const view = renderOpenSteps(
-    <ActivityHistoryContext.Provider value={{ load }}>
-      <AssistantMessage turn={turn} />
-    </ActivityHistoryContext.Provider>,
-  );
-  expect(view.getAllByRole('tab', { name: 'Activity' })).toHaveLength(1);
-  expect(view.getByText('320 operations')).toBeVisible();
-  await waitFor(() => {
-    expect(load).toHaveBeenCalledWith(first.history!.id, 32, '', expect.any(AbortSignal));
-    expect(load).toHaveBeenCalledWith(second.history!.id, 32, '', expect.any(AbortSignal));
-  });
-  expect(view.getAllByRole('list', { name: 'Operation groups' })).toHaveLength(1);
-  view.unmount();
 });
 
 // Regression: hands-free records must not expose their JSON or repeat spoken text.

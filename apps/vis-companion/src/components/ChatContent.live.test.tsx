@@ -5,7 +5,6 @@ import { LiveViewPanel } from './LiveView';
 import { STORY_LIVE_VIEW } from '../dev/story-data';
 import { StepTrace } from './ChatContent';
 import { renderOpenSteps } from './trace-harness';
-import { activityHistoryPage } from '../dev/activity-history';
 import type { GatewayClient } from '../lib/gateway';
 import { liveOwnerMatches, liveRecordFromText, liveViewFromWire } from '../lib/live-view';
 import { dismissTopLayer, EDGE_SETTLE_MS } from '../lib/edge-back';
@@ -13,6 +12,27 @@ import { drag } from '../lib/touch.fixture';
 import { dropOverlayHandovers } from '../lib/sticky-overlay';
 import { storySteps, storyTrace } from '../dev/story-steps';
 import { iterationAttachment } from '../test-wire';
+import type { ActivityProjection } from '../lib/wire.generated';
+
+/** The Activity of one block with one finished call `id`. */
+function calls(id = 'call-1'): ActivityProjection {
+  return {
+    state: 'succeeded',
+    counts: { running: 0, succeeded: 1, failed: 0, cancelled: 0 },
+    rows: [{
+      id,
+      sequence: 1,
+      operation: 'monitor',
+      presenter: 'generic',
+      signal: 'observation',
+      state: 'succeeded',
+      summary: '',
+      resources: [],
+      evidence: [],
+      presentation: { headline: 'Monitor', summary: '', content: [{ type: 'text', text: 'Checked.' }] },
+    }],
+  };
+}
 
 // The dialog belongs to the SESSION, not to the window: the list beside the transcript stays
 // uncovered and undimmed, so the layer mounts in the session screen's own positioned root.
@@ -139,57 +159,33 @@ it('preserves the explicit interrupt action inside an opened live screen', () =>
   expect(onInterrupt).toHaveBeenCalledExactlyOnceWith('Wrong pool');
 });
 
-// Regression #222: explicit ownership survives bounded Activity windows.
 // Regression, user report: before its form arrived, the view painted its whole picture in a
 // frame, then moved into the form. It waits for the form now.
-it.each([{ source: 'monitor()' }])(
-  'shows an owned live view once, only in its form (source: $source)',
-  ({ source }) => {
-    const activity = activityHistoryPage();
-    const liveView = {
-      ...STORY_LIVE_VIEW,
-      owner: { invocation_id: 'paged-out', activity_id: activity.history!.id },
-    };
-    const client = {} as GatewayClient;
-    const mounted = renderOpenSteps(
-      <StepTrace
-        steps={storySteps([])}
-        liveViews={[liveView]}
-        client={client}
-        sid="session"
-        whole
-      />,
-    );
-    expect(mounted.queryByText(liveView.title)).toBeNull();
-    expect(mounted.queryByRole('progressbar')).toBeNull();
-    mounted.rerender(
-      <StepTrace
-        steps={storySteps([{ blocks: [{ code: source, activity }] }])}
-        liveViews={[liveView]}
-        client={client}
-        sid="session"
-        whole
-      />,
-    );
-    expect(mounted.getAllByText(liveView.title)).toHaveLength(1);
-  },
-);
+it('shows an owned live view once, only in its form', () => {
+  const liveView = { ...STORY_LIVE_VIEW, owner: { invocation_id: 'call-1' } };
+  const props = { liveViews: [liveView], client: {} as GatewayClient, sid: 'session', whole: true };
+  const mounted = renderOpenSteps(<StepTrace {...props} steps={storySteps([])} />);
+  expect(mounted.queryByText(liveView.title)).toBeNull();
+  expect(mounted.queryByRole('progressbar')).toBeNull();
+  mounted.rerender(
+    <StepTrace {...props} steps={storySteps([{ blocks: [{ code: 'monitor()', activity: calls() }] }])} />,
+  );
+  expect(mounted.getAllByText(liveView.title)).toHaveLength(1);
+});
 
 it('keeps concurrent owned views and unmatched views separate, including streamed updates', () => {
-  const first = activityHistoryPage();
-  const second = { ...activityHistoryPage(), history: { ...first.history!, id: 'second-history' } };
   const views = [
     {
       ...STORY_LIVE_VIEW,
       id: 'first',
       title: 'First monitor',
-      owner: { invocation_id: 'absent', activity_id: first.history!.id },
+      owner: { invocation_id: 'call-1' },
     },
     {
       ...STORY_LIVE_VIEW,
       id: 'second',
       title: 'Second monitor',
-      owner: { invocation_id: 'absent', activity_id: second.history!.id },
+      owner: { invocation_id: 'call-2' },
     },
     {
       ...STORY_LIVE_VIEW,
@@ -202,8 +198,8 @@ it('keeps concurrent owned views and unmatched views separate, including streame
     ...storyTrace([
       {
         blocks: [
-          { code: 'one()', activity: first },
-          { code: 'two()', activity: second },
+          { code: 'one()', activity: calls('call-1') },
+          { code: 'two()', activity: calls('call-2') },
         ],
       },
     ]),
@@ -234,8 +230,7 @@ it('keeps concurrent owned views and unmatched views separate, including streame
 it.each(['live', 'settled'] as const)(
   'does not list recorded-run attachments below a %s RUN section',
   (phase) => {
-    const activity = activityHistoryPage();
-    const owner = { invocation_id: 'watch', activity_id: activity.history!.id };
+    const owner = { invocation_id: 'call-1' };
     const record = (name: string, index: number, recordOwner?: typeof owner) => iterationAttachment({
       filename: `${name}.live.ndjson`,
       media_type: 'application/vnd.vis.live+ndjson',
@@ -248,7 +243,7 @@ it.each(['live', 'settled'] as const)(
         steps={storySteps([
           {
             id: 'iteration',
-            blocks: [{ code: 'watch()', activity }],
+            blocks: [{ code: 'watch()', activity: calls() }],
             attachments: [
               record('ci-run-101', 0),
               record('ci-run-102', 1),
@@ -276,10 +271,9 @@ it.each(['live', 'settled'] as const)(
 );
 
 it('replaces the live view with one retained run receipt beside the same Activity', () => {
-  const activity = activityHistoryPage();
-  const owner = { invocation_id: 'paged-out', activity_id: activity.history!.id };
+  const owner = { invocation_id: 'call-1' };
   const props = { client: {} as GatewayClient, sid: 'session', whole: true };
-  const iteration = { id: 'iteration', blocks: [{ code: 'monitor()', activity }] };
+  const iteration = { id: 'iteration', blocks: [{ code: 'monitor()', activity: calls() }] };
   const mounted = renderOpenSteps(
     <StepTrace
       {...props}
@@ -326,17 +320,11 @@ it('replaces the live view with one retained run receipt beside the same Activit
 });
 
 it('preserves interrupt actions in the sibling run', async () => {
-  const activity = activityHistoryPage();
   const viewAction = vi.fn().mockResolvedValue({ is_accepted: true });
   const mounted = renderOpenSteps(
     <StepTrace
-      steps={storySteps([{ blocks: [{ code: 'monitor()', activity }] }])}
-      liveViews={[
-        {
-          ...STORY_LIVE_VIEW,
-          owner: { invocation_id: 'absent', activity_id: activity.history!.id },
-        },
-      ]}
+      steps={storySteps([{ blocks: [{ code: 'monitor()', activity: calls() }] }])}
+      liveViews={[{ ...STORY_LIVE_VIEW, owner: { invocation_id: 'call-1' } }]}
       client={{ viewAction } as unknown as GatewayClient}
       sid="session"
       whole
@@ -356,7 +344,7 @@ it('preserves interrupt actions in the sibling run', async () => {
 });
 
 it('matches exact nested invocation ids without guessing from title or source', () => {
-  const activity = activityHistoryPage();
+  const activity = calls();
   const child = activity.rows[0];
   const nested = { ...activity, rows: [{ ...child, id: 'parent', children: [child] }] };
   expect(liveOwnerMatches({ invocation_id: child.id }, nested)).toBe(true);
@@ -365,10 +353,7 @@ it('matches exact nested invocation ids without guessing from title or source', 
 });
 
 it('retains host ownership through wire parsing and a sealed record', () => {
-  const owner = {
-    invocation_id: '22222222-2222-2222-2222-222222222222',
-    activity_id: '11111111-1111-1111-1111-111111111111',
-  };
+  const owner = { invocation_id: '22222222-2222-2222-2222-222222222222' };
   const view = { ...STORY_LIVE_VIEW, owner };
   expect(liveViewFromWire(view)?.owner).toEqual(owner);
   const record = liveRecordFromText(
@@ -385,15 +370,11 @@ it('retains host ownership through wire parsing and a sealed record', () => {
 // Regression #222: a folded or deliberately hidden owner cannot swallow the live view, and
 // the view never paints its picture before a click.
 const heldOwnerTrace = (silent: boolean) => {
-  const activity = activityHistoryPage();
-  const liveView = {
-    ...STORY_LIVE_VIEW,
-    owner: { invocation_id: 'absent', activity_id: activity.history!.id },
-  };
+  const liveView = { ...STORY_LIVE_VIEW, owner: { invocation_id: 'call-1' } };
   const iterations = [
     {
       assistant_prose: 'Owner execution',
-      blocks: [{ code: 'monitor()', activity, silent }],
+      blocks: [{ code: 'monitor()', activity: calls(), silent }],
     },
     ...Array.from({ length: 40 }, (_, index) => ({
       assistant_prose: `Later step ${index}`,
@@ -482,14 +463,13 @@ it('shows the ramped owner view only once its owner mounts', () => {
 });
 
 it('keeps only the newest owned receipt version in the shared surface', () => {
-  const activity = activityHistoryPage();
-  const owner = { invocation_id: 'paged-out', activity_id: activity.history!.id };
+  const owner = { invocation_id: 'call-1' };
   const mounted = renderOpenSteps(
     <StepTrace
       steps={storySteps([
         {
           id: 'iteration',
-          blocks: [{ code: 'monitor()', activity }],
+          blocks: [{ code: 'monitor()', activity: calls() }],
           attachments: [0, 1].map((index) => (iterationAttachment({
             index,
             iteration_id: 'iteration',
@@ -511,15 +491,14 @@ it('keeps only the newest owned receipt version in the shared surface', () => {
 // Regression #429: an app that waits for the person keeps its block open, so its durable row
 // had not landed and the step showed nothing to open. The owning step lists the open app, once.
 it('lists an open app at its owning step until its durable row lands', () => {
-  const activity = activityHistoryPage();
   const app = {
     ...STORY_LIVE_VIEW,
     id: 'app-429',
     title: 'Pick a plan',
     placement: 'attachment' as const,
-    owner: { invocation_id: 'absent', activity_id: activity.history!.id },
+    owner: { invocation_id: 'call-1' },
   };
-  const iterations = [{ id: 'step-1', blocks: [{ code: 'pick()', activity }] }];
+  const iterations = [{ id: 'step-1', blocks: [{ code: 'pick()', activity: calls() }] }];
   const props = { client: {} as GatewayClient, sid: 'session' };
   const mounted = renderOpenSteps(
     <StepTrace steps={storySteps(iterations)} liveViews={[app]} {...props} />,

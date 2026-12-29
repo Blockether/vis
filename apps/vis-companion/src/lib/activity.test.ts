@@ -1,10 +1,9 @@
 /** The Activity projection against `internal.activity.core`'s own bounded snapshot. */
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import type { ActivityProjection, ActivityRow } from './wire.generated';
 import {
   activityContentWithoutError,
   activityCopyText,
-  activityHistoryCopyText,
   settleActivity,
   argumentGroups,
   operationGroups,
@@ -20,11 +19,6 @@ import cases from '../../../../contract/fixtures/activity-cases.json';
 import groupingCases from '../../../../contract/fixtures/activity-groups.json';
 import argumentCases from '../../../../contract/fixtures/activity-arguments.json';
 import copyCases from '../../../../contract/fixtures/activity-copy.json';
-import {
-  activityHistoryPage,
-  groupedActivityHistoryPage,
-  GROUPED_ACTIVITY_HISTORY_IDS,
-} from '../dev/activity-history';
 
 it('uses the canonical vocabulary and verdicts', () => {
   expect(ACTIVITY_PRESENTERS).toEqual(contract.$defs.presenter.enum);
@@ -249,58 +243,17 @@ describe("one form's Activity read off the wire", () => {
   });
 });
 
-// #212: a bounded page is not a retention cap.
-it('admits a durable history window beyond the former receipt size', () => {
+// #212: the gateway chooses the size of a receipt; the device only checks its shape.
+it('reads a receipt of any size and refuses a repeated id', () => {
   const page = activityProjection('succeeded');
   const row = page.rows[0];
-  const rows = Array.from({ length: 24 }, (_, index) => ({
-    ...row,
-    id: `call-${index}`,
-    sequence: index + 1,
-    presentation: {
-      headline: 'Read',
-      summary: '',
-      content: [{ type: 'code', language: 'text', text: 'x'.repeat(4000) }],
-    },
-  }));
-  const history = {
-    id: '12345678-1234-1234-1234-123456789012',
-    revision: 1,
-    total: 160,
-    after: 0,
-    next_after: 24,
-  };
-  expect(activityProjectionFromWire({ ...page, rows, history })).toMatchObject({
-    history,
-    rows,
-  });
-  for (const invalid of [
-    { ...history, next_after: 0 },
-    { ...history, total: -1 },
-    { ...history, id: '' },
-  ]) {
-    expect(activityProjectionFromWire({ ...page, rows, history: invalid })).toBeNull();
-  }
-  // The gateway chooses the page size; the device only checks the envelope.
-  expect(activityProjectionFromWire({
-    ...page,
-    history,
-    rows: Array.from({ length: 33 }, (_, i) => ({ ...row, id: `page-${i}`, sequence: i + 1 })),
-  })?.rows).toHaveLength(33);
-  const children = Array.from({ length: 32 }, (_, i) => ({
-    ...row,
-    id: `nested-${i}`,
-    sequence: i + 1,
-  }));
-  const grouped = {
-    ...page,
-    history,
-    rows: [{ ...row, id: 'group', operation: 'bash', children }],
-  };
-  expect(activityProjectionFromWire(grouped)?.rows[0].children).toHaveLength(32);
-  expect(
-    activityProjectionFromWire({ ...grouped, rows: [{ ...grouped.rows[0], id: children[0].id }] }),
-  ).toBeNull();
+  const many = (prefix: string, length: number) =>
+    Array.from({ length }, (_, i) => ({ ...row, id: `${prefix}-${i}`, sequence: i + 1 }));
+  expect(activityProjectionFromWire({ ...page, rows: many('call', 33) })?.rows).toHaveLength(33);
+  const children = many('nested', 32);
+  const group = { ...row, id: 'group', operation: 'cat', children };
+  expect(activityProjectionFromWire({ ...page, rows: [group] })?.rows[0].children).toHaveLength(32);
+  expect(activityProjectionFromWire({ ...page, rows: [{ ...group, id: children[0].id }] })).toBeNull();
 });
 
 // #218: complete result content must survive admission and copying, not only the headline.
@@ -327,13 +280,6 @@ describe('complete Activity presentation content', () => {
   };
   const page = activityProjection('succeeded');
   const row = { ...page.rows[0], presentation };
-  const history = {
-    id: '12345678-1234-1234-1234-123456789012',
-    revision: 1,
-    total: 2,
-    after: 0,
-    next_after: 1,
-  };
 
   it('retains all large blocks, table cells and sections through parsing and copying', () => {
     const parsed = activityProjectionFromWire({ ...page, rows: [row] });
@@ -344,19 +290,6 @@ describe('complete Activity presentation content', () => {
     expect(copied).toContain('Detail 32');
     expect(copied).toContain('section-8-final-detail');
     expect(copied).not.toContain('Details truncated');
-  });
-
-  it('admits one oversized invocation on a history page without losing its cursor', () => {
-    const parsed = activityProjectionFromWire({ ...page, rows: [row], history });
-    expect(parsed!.history).toEqual(history);
-    expect(parsed!.rows[0].presentation).toEqual(presentation);
-    expect(
-      activityProjectionFromWire({
-        ...page,
-        rows: [{ ...page.rows[0], id: 'group', children: [row] }],
-        history,
-      })?.rows[0].children?.[0].presentation,
-    ).toEqual(presentation);
   });
 
   it('still rejects malformed content rather than treating it as complete evidence', () => {
@@ -386,44 +319,6 @@ describe('complete Activity presentation content', () => {
       rows: [{ ...row, presentation: { ...presentation, content } }],
     });
     expect(parsed!.rows[0]!.presentation?.content).toEqual(content);
-  });
-});
-
-describe('complete retained Activity copy', () => {
-  it('joins retained exports and inline text in form order', async () => {
-    const complete = groupedActivityHistoryPage(GROUPED_ACTIVITY_HISTORY_IDS[0]);
-    const inline = groupedActivityHistoryPage(GROUPED_ACTIVITY_HISTORY_IDS[1]);
-    delete inline.history;
-    const tail = groupedActivityHistoryPage(GROUPED_ACTIVITY_HISTORY_IDS[2], 2);
-    const exportText = vi.fn()
-      .mockResolvedValueOnce('ACTIVITY\n\nFirst export')
-      .mockResolvedValueOnce('ACTIVITY\n\nLast export');
-    const signal = new AbortController().signal;
-    expect(await activityHistoryCopyText([complete, inline, tail], exportText, signal)).toBe(
-      'ACTIVITY\n\nFirst export' + activityCopyText(inline).slice('ACTIVITY'.length) + '\n\nLast export',
-    );
-    expect(exportText.mock.calls).toEqual([
-      [complete.history!.id, complete.history!.revision, signal],
-      [tail.history!.id, tail.history!.revision, signal],
-    ]);
-  });
-
-  it('keeps complete offline receipts and refuses incomplete ones', async () => {
-    const complete = groupedActivityHistoryPage(GROUPED_ACTIVITY_HISTORY_IDS[0]);
-    const signal = new AbortController().signal;
-    expect(await activityHistoryCopyText([complete], undefined, signal)).toBe(activityCopyText(complete));
-    await expect(activityHistoryCopyText([activityHistoryPage()], undefined, signal)).rejects.toThrow('Reconnect');
-  });
-
-  it('rejects if a later export fails', async () => {
-    const exportText = vi.fn()
-      .mockResolvedValueOnce('ACTIVITY\n\nFirst export')
-      .mockRejectedValueOnce(new Error('Activity changed.'));
-    await expect(activityHistoryCopyText(
-      GROUPED_ACTIVITY_HISTORY_IDS.slice(0, 2).map((id) => groupedActivityHistoryPage(id, 2)),
-      exportText,
-      new AbortController().signal,
-    )).rejects.toThrow('Activity changed.');
   });
 });
 

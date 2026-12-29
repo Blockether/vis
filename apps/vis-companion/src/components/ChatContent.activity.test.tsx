@@ -11,21 +11,10 @@ afterEach(cleanup);
 const outcomes = ['succeeded', 'failed', 'cancelled'] as const;
 type Outcome = (typeof outcomes)[number];
 
-function snapshot(state: 'running' | Outcome, revision?: number): ActivityProjection {
+function snapshot(state: 'running' | Outcome): ActivityProjection {
   const running = state === 'running';
   const headline = running ? 'Checking suite' : `Suite ${state}`;
   return {
-    ...(revision === undefined
-      ? {}
-      : {
-          history: {
-            id: '11111111-2222-3333-4444-555555555555',
-            revision,
-            total: 1,
-            after: 0,
-            next_after: null,
-          },
-        }),
     state,
     counts: { running: 0, succeeded: 0, failed: 0, cancelled: 0, [state]: 1 },
     rows: [
@@ -122,10 +111,10 @@ it.each(['Code', 'Thinking'])('shows %s without Activity until the first operati
   expect(screen.getByRole('tab', { name: 'Activity', selected: true })).toBeVisible();
 });
 
-it.each(outcomes.map((outcome) => ({ outcome, history: outcome !== 'failed' })))(
-  'replaces running Activity with $outcome through live events (history: $history)',
-  ({ outcome, history }) => {
-    const running = activityEvent(start(), snapshot('running', history ? 1 : undefined));
+it.each(outcomes)(
+  'replaces running Activity with %s through live events',
+  (outcome) => {
+    const running = activityEvent(start(), snapshot('running'));
     const view = renderOpenSteps(trace(running));
     expect(activityPanel().getByText('Checking suite')).toBeVisible();
     // Running work opens shut like every step; a press shows its live progress.
@@ -134,7 +123,7 @@ it.each(outcomes.map((outcome) => ({ outcome, history: outcome !== 'failed' })))
     expect(screen.getByText('Suite progress · In progress')).toBeVisible();
     expect(screen.getByLabelText('Running')).toBeVisible();
 
-    const settled = activityEvent(running, snapshot(outcome, history ? 2 : undefined));
+    const settled = activityEvent(running, snapshot(outcome));
     view.rerender(trace(settled));
     expect(screen.getByRole('tab', { name: 'Activity', selected: true })).toBeVisible();
     expect(document.querySelectorAll('[data-activity-row]')).toHaveLength(1);
@@ -187,7 +176,7 @@ it.each([{ outcome: 'succeeded', determinate: true }, { outcome: 'cancelled', de
 it.each(['same form', 'next form', 'next iteration'] as const)(
   'keeps Activity and counters when calls arrive in the %s',
   (target) => {
-    const first = snapshot('succeeded', 1);
+    const first = snapshot('succeeded');
     first.rows[0] = {
       ...first.rows[0],
       id: 'list-call',
@@ -201,7 +190,7 @@ it.each(['same form', 'next form', 'next iteration'] as const)(
     const view = renderOpenSteps(trace(turn));
     expect(screen.getByRole('button', { name: /Collapse steps:.*1 observation/ })).toBeVisible();
 
-    const next = snapshot('succeeded', 2);
+    const next = snapshot('succeeded');
     next.rows = [
       {
         ...first.rows[0],
@@ -223,7 +212,6 @@ it.each(['same form', 'next form', 'next iteration'] as const)(
     if (target === 'same form') {
       next.rows.unshift(first.rows[0]);
     } else {
-      next.history!.id = '22222222-3333-4444-5555-666666666666';
       const added = { status: 'running' as const, scope: 'python', code: 'patch_file()' };
       const [step] = turn.steps;
       turn = {
@@ -246,7 +234,6 @@ it.each(['same form', 'next form', 'next iteration'] as const)(
     }
     next.rows = next.rows.map((row, index) => ({ ...row, sequence: index + 1 }));
     next.counts.succeeded = next.rows.length;
-    next.history!.total = next.rows.length;
     if (target === 'same form') turn = activityEvent(turn, next);
     else {
       const at = target === 'next iteration' ? 1 : 0;

@@ -8,8 +8,6 @@ import type { Session } from './lib/wire.generated';
  * against the contract and keeps private paths outside it.
  */
 export const ROUTES = {
-  activityExport: 'GET /v1/sessions/:sid/activity/:aid/export',
-  activityPage: 'GET /v1/sessions/:sid/activity/:aid',
   addProvider: 'POST /v1/providers',
   addProviderAccount: 'POST /v1/providers/:provider-id/accounts',
   addSessionToSpace: 'PUT /v1/sessions/:sid/spaces/:gid',

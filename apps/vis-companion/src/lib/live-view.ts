@@ -260,7 +260,7 @@ export function liveOwnerFromWire(value: unknown): ViewLiveOwner | undefined {
   const owner = record(value);
   const invocation = owner && optionalText(owner.invocation_id);
   if (!invocation) return undefined;
-  return { invocation_id: invocation, activity_id: optionalText(owner?.activity_id) };
+  return { invocation_id: invocation };
 }
 
 /** Match the original source, never merged row ids or the most recent operation. */
@@ -269,7 +269,6 @@ export function liveOwnerMatches(
   activity: ActivityProjection | undefined,
 ): boolean {
   if (!owner || !activity) return false;
-  if (owner.activity_id && owner.activity_id === activity.history?.id) return true;
   const contains = (rows: ActivityRow[]): boolean =>
     rows.some((row) => row.id === owner.invocation_id || contains(row.children ?? []));
   return contains(activity.rows);

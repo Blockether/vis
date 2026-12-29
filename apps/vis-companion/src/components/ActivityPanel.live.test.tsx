@@ -3,21 +3,30 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { expect, it } from 'vitest';
 import { ActivityPanel } from './ActivityPanel';
-import {
-  groupedActivityHistoryPage as historyPage,
-  GROUPED_ACTIVITY_HISTORY_IDS as ids,
-} from '../dev/activity-history';
+import type { ActivityProjection } from '../lib/wire.generated';
 
-function page(id: string) {
-  const activity = historyPage(id);
-  activity.rows.forEach((row) => {
-    row.presentation = {
-      headline: row.summary,
-      summary: '',
-      content: [{ type: 'text', text: row.evidence[0].text }],
-    };
-  });
-  return activity;
+/** Two reads of one block. */
+function reads(): ActivityProjection {
+  return {
+    state: 'succeeded',
+    counts: { running: 0, succeeded: 2, failed: 0, cancelled: 0 },
+    rows: [1, 2].map((sequence) => ({
+      id: `op-${sequence}`,
+      sequence,
+      operation: 'cat',
+      presenter: 'observation',
+      signal: 'observation',
+      state: 'succeeded',
+      summary: `src/review-${sequence}.rs`,
+      resources: [],
+      evidence: [],
+      presentation: {
+        headline: `src/review-${sequence}.rs`,
+        summary: '',
+        content: [{ type: 'text', text: `Read result ${sequence}` }],
+      },
+    })),
+  };
 }
 
 function openFirstRead() {
@@ -26,32 +35,30 @@ function openFirstRead() {
   if (group) fireEvent.click(group);
   const row = document.querySelector('[data-activity-row]')!;
   fireEvent.click(row.querySelector('button')!);
-  return { row, content: screen.getByText('Read result 1-1') };
+  return { row, content: screen.getByText('Read result 1') };
 }
 
 it('mounts only the row heading until the reader opens its details', () => {
-  const activity = page(ids[0]);
-  delete activity.history;
+  const activity = reads();
   const { container } = render(<ActivityPanel inline activity={{ ...activity, rows: activity.rows.slice(0, 1) }} />);
   const row = container.querySelector('[data-activity-row]')!;
-  expect(screen.queryByText('Read result 1-1')).toBeNull();
+  expect(screen.queryByText('Read result 1')).toBeNull();
   expect(container.querySelector('[data-slot="collapsible-content"]')).toBeNull();
   const button = row.querySelector('button')!;
   fireEvent.click(button);
-  expect(screen.getByText('Read result 1-1')).toBeVisible();
+  expect(screen.getByText('Read result 1')).toBeVisible();
   fireEvent.click(button);
-  expect(screen.queryByText('Read result 1-1')).toBeNull();
+  expect(screen.queryByText('Read result 1')).toBeNull();
 });
 
-it('retains group, row and content nodes across live history revisions', () => {
-  const activity = page(ids[0]);
+it('retains group, row and content nodes across live updates', () => {
+  const activity = reads();
   const view = render(<ActivityPanel activity={activity} />);
   const { row, content } = openFirstRead();
   const group = screen.getByRole('button', { name: /^Read/ });
-  for (let revision = 2; revision <= 4; revision++) {
+  for (const duration_ms of [200, 300, 400]) {
     const updated = structuredClone(activity);
-    updated.history!.revision = revision;
-    updated.rows[1].duration_ms = revision * 100;
+    updated.rows[1].duration_ms = duration_ms;
     view.rerender(<ActivityPanel activity={updated} />);
     expect(group.isConnected).toBe(true);
     expect(group).toHaveAttribute('aria-expanded', 'true');
@@ -63,8 +70,7 @@ it('retains group, row and content nodes across live history revisions', () => {
 it.each([false, true])(
   'keeps a singleton mounted when a repeat arrives (same arguments: %s)',
   (same) => {
-    const activity = page(ids[0]);
-    delete activity.history;
+    const activity = reads();
     if (same)
       activity.rows.forEach((row) => {
         row.argument_key = 'same';

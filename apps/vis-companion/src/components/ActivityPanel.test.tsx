@@ -17,64 +17,6 @@ import { activityProjectionFromWire } from '../lib/activity';
 
 afterEach(cleanup);
 
-// Regression from session 8c5ed98b-851a-4e65-91c1-14fbdc04f1eb: a fast Bash call
-// finishes before wait; the shared projection reconciles its output into ONE receipt.
-// One handle is one command: its summary carries the exit code, its output opens on request.
-it('shows legacy Bash activity as one row with its exit code in the summary', () => {
-  const activity = activityProjection();
-  const command = 'git status --short --branch';
-  // Saved projections used bash-handle resources and _bash_wait polls.
-  const handle = [{ type: 'bash-handle', id: 'git' }];
-  const outputSection = {
-    headline: 'Output',
-    summary: '1 line',
-    content: [{ type: 'code' as const, text: '## main...origin/main' }],
-  };
-  const spawn = {
-    ...activity.rows[0],
-    id: 'spawn',
-    sequence: 1,
-    operation: 'bash',
-    presenter: 'shell' as const,
-    state: 'succeeded' as const,
-    summary: `${command} · exit 0`,
-    resources: handle,
-    presentation: { headline: 'Command finished', summary: `${command} · exit 0`, content: [] },
-  };
-  const wait = {
-    ...spawn,
-    id: 'wait',
-    sequence: 2,
-    operation: '_bash_wait',
-    presentation: { ...spawn.presentation, sections: [outputSection] },
-  };
-  activity.rows = [
-    { ...wait, id: 'group-spawn', operation: 'bash', handle_id: 'git', children: [spawn, wait] },
-  ];
-  activity.counts = { running: 0, succeeded: 2, failed: 0, cancelled: 0 };
-  paintActivity({ activity });
-  expect(screen.queryByText('## main...origin/main')).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: /Command finished.*git status.*exit 0/ }));
-  expect(document.querySelector('[data-activity-children]')).toBeNull();
-  expect(screen.queryByText(/Exit code/)).toBeNull();
-  // The output section starts shut: its head line shows, its text waits for a press.
-  expect(screen.queryByText('## main...origin/main')).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: /^Output/ }));
-  expect(screen.getByText('## main...origin/main')).toBeVisible();
-
-  // A running spawn stays in the data, but it never shows as a second command.
-  cleanup();
-  activity.rows[0].children = [
-    { ...spawn, presentation: { ...spawn.presentation, headline: 'Running command' } },
-    wait,
-  ];
-  paintActivity({ activity });
-  fireEvent.click(screen.getByRole('button', { name: /Command finished.*git status/ }));
-  expect(document.querySelector('[data-activity-children]')).toBeNull();
-  expect(screen.queryByText('Running command')).toBeNull();
-  expect(screen.getAllByText(/Command finished/)).toHaveLength(1);
-});
-
 it.each(['grep', 'find'])('shows the %s command as typed', (tool) => {
   const activity = activityProjection();
   const command = `${tool} -i MixedCase src`;
@@ -213,19 +155,30 @@ it('paints a shell block with its outcome, aside and live tail', () => {
   expect(lines.map((line) => line.textContent)).toEqual(['two', 'warning: slow', '41 passed']);
 });
 
+it('shows the text of the gateway for a row without a presentation', () => {
+  const activity = activityProjection();
+  activity.rows = [1, 2].map((sequence) => ({
+    id: `op-${sequence}`, sequence, operation: 'cat', presenter: 'observation', signal: 'observation',
+    state: 'succeeded', summary: `src/review-${sequence}.rs`, resources: [], evidence: [],
+    ...(sequence === 1 ? { fallback: { headline: 'Read by the gateway', object: 'canonical.rs' } } : {}),
+  }));
+  paintActivity({ activity });
+  fireEvent.click(screen.getByRole('button', { name: /^Read/ }));
+  expect(screen.getByText('Read by the gateway')).toBeVisible();
+  expect(screen.getByText('canonical.rs')).toBeVisible();
+});
+
 it('does not render technical resource IDs as expandable files', () => {
   const activity = structuredClone(storyData.ACTIVITY_RESULTS);
   activity.rows = [activity.rows[4]];
   activity.rows[0].presentation!.content = [];
   activity.rows[0].resources = [
     { type: 'council-thread', id: 'technical-thread-258' },
-    { type: 'bash-handle', id: 'technical-bash' }, // Legacy saved resource.
     { type: 'task', id: 't18' },
     { type: 'subagent', id: 'technical-child-session' },
   ];
   paintActivity({ activity });
   expect(document.body.textContent).not.toContain('technical-thread-258');
-  expect(document.body.textContent).not.toContain('technical-bash');
   expect(document.body.textContent).not.toContain('t18');
   expect(document.body.textContent).not.toContain('technical-child-session');
   expect(screen.queryByRole('button', { name: /Published Council message/ })).toBeNull();
@@ -675,7 +628,7 @@ describe('what the iteration cost', () => {
       ...projection,
       rows: [
         { ...shell, id: 'a', handle_id: 'job-1' },
-        { ...shell, id: 'b', handle_id: 'job-1', operation: '_bash_wait' },
+        { ...shell, id: 'b', handle_id: 'job-1' },
         { ...shell, id: 'c', handle_id: 'job-2' },
         { ...shell, id: 'd' },
         external,
@@ -703,23 +656,6 @@ describe('what the iteration cost', () => {
     render(<ActivityPanel activity={activity} counted />);
 
     expect(screen.getByRole('button', { name: 'Expand Activity' })).toHaveTextContent(/^ACTIVITY$/);
-  });
-
-  // Rows past the first page have not arrived, so the rows present cannot say what
-  // the rest cost: the header keeps the plain count until then.
-  it('keeps the plain count while a history is only partly loaded', () => {
-    render(
-      <ActivityPanel
-        activity={{
-          ...activityProjection(),
-          history: { id: 'history-1', revision: 1, total: 40, after: 0, next_after: 32 },
-        }}
-      />,
-    );
-    const toggle = screen.getByRole('button', { name: 'Expand Activity' });
-
-    expect(toggle).toHaveTextContent('40 operations');
-    expect(toggle).not.toHaveTextContent('mutation');
   });
 });
 
@@ -961,7 +897,7 @@ describe('what the axis does while the work is still moving', () => {
 // rows, and every row's words were read literally, so `probe_1.json` could not be marked
 // as code and a group had no head naming the one cause that produced it.
 describe('what a code block changed with its own hands', () => {
-  it('groups changes from an older receipt and stops at three levels', () => {
+  it('groups changes and stops at three levels', () => {
     render(<ActivityPanel activity={ACTIVITY_TREE_CHANGES} />);
     openEverySettledStep();
 

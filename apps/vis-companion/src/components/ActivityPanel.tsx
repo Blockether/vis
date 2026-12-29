@@ -9,7 +9,7 @@ import clojureLogo from './language-logos/clojure.svg';
 import pythonLogo from './language-logos/python.svg';
 import javascriptLogo from './language-logos/javascript.svg';
 import { keyed } from '../lib/keyed';
-import { Fragment, useContext, useEffect, useEffectEvent, useMemo, useState } from 'react';
+import { Fragment, useContext, useState } from 'react';
 import { commandLabel, operationIcon } from '../lib/digest-caption';
 import { BadgeRow, CompareGrid, NumberedCode, StepsRows, TallyBar } from './ViewDetail';
 import { MARK_INK, TONE_WORD } from '../lib/view-ink';
@@ -46,8 +46,8 @@ import { rootRelativePath } from '../lib/path';
 import { AppIcon, ArrowOutIcon, LoadingIcon, ImageIcon, PencilIcon, SearchIcon } from './icons';
 import { ReviewPathContext, useOpenPath } from '../lib/open-path';
 import { useSessionRoots } from '../lib/session-roots';
-import { type ActivityCostPart, ActivityAttachmentContext, ActivityHistoryContext, activityStatePart, activityCostParts } from './activity-parts';
-export type { ActivityCostPart, ActivityHistorySource } from './activity-parts';
+import { type ActivityCostPart, ActivityAttachmentContext, activityStatePart, activityCostParts } from './activity-parts';
+export type { ActivityCostPart } from './activity-parts';
 
 /** `2 more files`, `3 more steps` — what a rule holds back, counted and named. */
 function moreCount(n: number, noun: string) {
@@ -1010,10 +1010,7 @@ function stepDetails(row: ActivityRow, depth: number, groupLabel?: string) {
   // A running or stopped command has 0 until a time is measured.
   const unmeasured = row.duration_ms === 0 && (running || cancelled);
   const duration = testRun || unmeasured ? null : formatActivityDuration(row.duration_ms);
-  // One Shell handle is ONE command: its receipt already joins every call on that handle,
-  // so listing the calls again showed the same command two or three times.
-  const shellHandle = row.presenter === 'shell' && row.handle_id !== undefined;
-  const children = nested || shellHandle ? [] : (row.children ?? []);
+  const children = nested ? [] : (row.children ?? []);
   const hasChildren = children.length > 0;
   const Headline: 'p' | 'h4' = nested ? 'p' : 'h4';
   const diffs = row.evidence.filter((item): item is Extract<ActivityEvidence, { kind: 'diff' }> => item.kind === 'diff');
@@ -1449,7 +1446,7 @@ function groupStates(rows: readonly ActivityRow[]): ActivityCostPart[] {
   });
 }
 
-/** Coalesce read presentations, never the invocations used by counts, history or copy. */
+/** Coalesce read presentations, never the invocations used by counts or copy. */
 function mergeReadRows(rows: readonly ActivityRow[]): ActivityRow[] {
   const groups: ActivityRow[][] = [];
   let previous: string | undefined;
@@ -1503,7 +1500,7 @@ function mergeReadRows(rows: readonly ActivityRow[]): ActivityRow[] {
   });
 }
 
-/** Combine same-file patch previews, keeping the original invocations available for history. */
+/** Combine same-file patch previews, keeping the original invocations. */
 function mergePatchRows(rows: readonly ActivityRow[]): ActivityRow[] {
   const groups: ActivityRow[][] = [];
   let previous: string | undefined;
@@ -1713,8 +1710,8 @@ function OperationIcon({ row }: { row: ActivityRow }) {
   return <AppIcon name={row.signal === 'observation' ? 'files' : 'activity'} className={size} />;
 }
 
-function ActivityThread({ activity }: { activity?: ActivityProjection }) {
-  const groups = operationGroups(activity?.rows ?? [], 'adjacent');
+function ActivityThread({ activity }: { activity: ActivityProjection }) {
+  const groups = operationGroups(activity.rows, 'adjacent');
   return (
     <ol aria-label="Operation groups" data-activity-chronology className="relative min-w-0 before:absolute before:inset-y-3.5 before:left-[7px] before:border-l before:border-edge-strong">
       {groups.map((group) => (
@@ -1726,160 +1723,19 @@ function ActivityThread({ activity }: { activity?: ActivityProjection }) {
 
 function operationCount(activity: ActivityProjection): number {
   return Math.max(
-    activity.history?.total ?? 0,
     activity.rows.length,
     Object.values(activity.counts).reduce((sum, count) => sum + count, 0),
   );
 }
 
-type LoadedActivity = { receipt: ActivityProjection; sameRevision: boolean };
-
-/** One source, read whole: the band holds every retained operation, never a page of them. */
-function ActivityHistoryThread({
-  activities,
-  historyKey,
-  isOpen,
-  loaded,
-  setLoaded,
-}: {
-  activities: ActivityProjection[];
-  historyKey: string;
-  isOpen: boolean;
-  loaded: Array<LoadedActivity | undefined>;
-  setLoaded: React.Dispatch<React.SetStateAction<Array<LoadedActivity | undefined>>>;
-}) {
-  const source = useContext(ActivityHistoryContext);
-  const [attempt, setAttempt] = useState(0);
-  const [result, setResult] = useState<{ request: object; error: string }>();
-  const pages = activities.map((activity, index) => {
-    const cached = loaded[index]?.receipt;
-    const embedded = activity.history;
-    if (!cached?.history || !embedded) return activity;
-    // A page read can see a newer revision before the embedded receipt catches up.
-    if (cached.history.revision > embedded.revision) return cached;
-    if (embedded.after === 0 && embedded.next_after === null) return activity;
-    // The embedded page can split a cached group. Keep only the cached invocations
-    // that the embedded page did not include.
-    const latest = new Set<string>();
-    const indexRow = (row: ActivityRow) => {
-      latest.add(row.id);
-      row.children?.forEach(indexRow);
-    };
-    activity.rows.forEach(indexRow);
-    const keepUnseen = (row: ActivityRow): ActivityRow[] => {
-      const children = row.children?.flatMap(keepUnseen);
-      if (latest.has(row.id)) return children ?? [];
-      if (!children) return [row];
-      return children.length ? [{ ...row, children }] : [];
-    };
-    return {
-      ...activity,
-      rows: [...activity.rows, ...cached.rows.flatMap(keepUnseen)],
-      history: cached.history,
-    };
-  });
-  const page = mergeActivity(pages);
-  // What the source still holds back, and what this screen is still short of.
-  const incomplete = activities.some(
-    (activity) =>
-      activity.history && (activity.history.after > 0 || activity.history.next_after !== null),
-  );
-  const pending = pages.some((page) => page.history?.next_after != null);
-  const read = async (index: number, signal: AbortSignal) => {
-    const start = activities[index].history;
-    if (!source || !start || (start.after === 0 && start.next_after === null)) return;
-    // A receipt that already starts at the head keeps its rows; any other window is re-read.
-    let rows: ActivityProjection['rows'] = start.after === 0 ? activities[index].rows : [];
-    let after = start.after === 0 ? start.next_after : 0;
-    let history = start;
-    let sameRevision = true;
-    while (after !== null) {
-      const result = await source.load(start.id, after, '', signal);
-      if (signal.aborted) return;
-      const next = result.history;
-      if (
-        next?.id !== start.id ||
-        next.after !== after ||
-        (next.next_after !== null && next.next_after <= after)
-      ) {
-        throw new Error('Activity changed. Reload operations to view its latest history.');
-      }
-      rows = [...rows, ...result.rows];
-      sameRevision = sameRevision && next.revision === start.revision;
-      history = next;
-      after = next.next_after;
-    }
-    // One commit for the whole walk: a live re-read must never shorten what is on screen.
-    const complete = { ...activities[index], rows, history: { ...history, after: 0 } };
-    setLoaded((current) => {
-      const merged = [...current];
-      merged[index] = { receipt: complete, sameRevision };
-      return merged;
-    });
-  };
-  const request = useMemo(
-    () => isOpen && source && incomplete ? { attempt, historyKey, source } : null,
-    [attempt, historyKey, incomplete, isOpen, source],
-  );
-  const busy = request !== null && result?.request !== request;
-  const readPages = useEffectEvent((signal: AbortSignal) =>
-    Promise.all(activities.map((_, index) => read(index, signal))),
-  );
-  const error = result?.request === request ? result.error : '';
-  useEffect(() => {
-    if (!request) return;
-    const controller = new AbortController();
-    const settle = (message: string) => {
-      if (!controller.signal.aborted) setResult({ request, error: message });
-    };
-    void readPages(controller.signal).then(
-      () => settle(''),
-      (cause) => settle(cause instanceof Error ? cause.message : 'Activity could not be loaded.'),
-    );
-    return () => controller.abort();
-  }, [request]);
-  return (
-    <div className="min-w-0" aria-busy={busy}>
-      <ActivityThread activity={page} />
-      {page.rows.length === 0 && !busy && (
-        <p className="pb-(--layout-sm) type-trace-detail text-dialog-hint">No operations available.</p>
-      )}
-      {busy && pending && (
-        <p role="status" className="pb-(--layout-sm) type-trace-detail text-dialog-hint">
-          Loading operations…
-        </p>
-      )}
-      {error && (
-        <>
-          <p role="alert" className="pb-(--layout-sm) type-trace-detail text-err-ink">
-            {error}
-          </p>
-          <LoadMore aria-label="Reload operations" onClick={() => setAttempt((count) => count + 1)}>
-            Reload operations
-          </LoadMore>
-        </>
-      )}
-      {incomplete && !source && (
-        <p className="pb-(--layout-sm) type-trace-detail text-dialog-hint">Reconnect to load every operation.</p>
-      )}
-    </div>
-  );
-}
-
-function activityHeadingParts(activity: ActivityProjection, total: number, partial: boolean, counted: boolean) {
+function activityHeadingParts(activity: ActivityProjection, counted: boolean) {
+  if (counted) return [];
   // A check that ran but failed, such as a test run with failures, counts as failed here.
   const stateCounts = { ...activity.counts, failed: activity.counts.failed + failedVerdicts(activity) };
   const states = (['running', 'failed', 'cancelled'] as const).flatMap((state) =>
     stateCounts[state] ? [activityStatePart(stateCounts[state], state)] : [],
   );
-  return [
-    ...(partial
-      ? [{ text: `${total} ${total === 1 ? 'operation' : 'operations'}`, tone: '' }]
-      : counted
-        ? []
-        : activityCostParts(activity)),
-    ...(counted ? [] : states),
-  ];
+  return [...activityCostParts(activity), ...states];
 }
 
 /** Joined execution band. Hiding it retains disclosure state and silences live re-announcements. */
@@ -1896,39 +1752,17 @@ export function ActivityPanel({
   const [expanded, setExpanded] = useState(false);
   const open = inline || expanded;
   const activities = Array.isArray(input) ? input : input ? [input] : [];
-  const [loaded, setLoaded] = useState<Array<LoadedActivity | undefined>>([]);
-  const sourceKey = activities.map((activity) => activity.history?.id ?? 'inline').join(':');
-  const [seenSourceKey, setSeenSourceKey] = useState(sourceKey);
-  if (seenSourceKey !== sourceKey) {
-    setSeenSourceKey(sourceKey);
-    setLoaded([]);
-  }
+  if (!activities.some(operationCount)) return null;
   const activity = mergeActivity(activities);
-  const total = activities.reduce((sum, activity) => sum + operationCount(activity), 0);
-  const hasHistory = activities.some((activity) => activity.history);
-  const historyKey = activities
-    .map((activity) =>
-      activity.history ? `${activity.history.id}:${activity.history.revision}` : 'inline',
-    )
-    .join(':');
-  if (!total) return null;
-  // Rows past a source's first page have not arrived, so count them plainly, not by kind.
-  const partial = activities.some(
-    (activity) =>
-      activity.history && (activity.history.after > 0 || activity.history.next_after !== null),
-  );
-  const tally = inline && !partial ? [] : activityHeadingParts(activity, total, partial, counted);
   return (
     <section className="isolate min-w-0" aria-live="off" data-activity-axis>
-      {inline ? (
-        partial && <ActivityTally parts={tally} placement="trailing" />
-      ) : (
+      {!inline && (
         <div className="flex min-w-0 items-center gap-(--layout-gap)">
           <CollapsibleTrigger
             className="min-w-0 flex-1"
             variant="execution"
             inlineChevron
-            tally={<ActivityTally parts={tally} placement="trailing" />}
+            tally={<ActivityTally parts={activityHeadingParts(activity, counted)} placement="trailing" />}
             open={open}
             aria-label={open ? 'Collapse Activity' : 'Expand Activity'}
             onOpenChange={setExpanded}
@@ -1938,18 +1772,7 @@ export function ActivityPanel({
         </div>
       )}
       <div hidden={!open}>
-        {hasHistory ? (
-          <ActivityHistoryThread
-            key={sourceKey}
-            historyKey={historyKey}
-            activities={activities}
-            isOpen={open}
-            loaded={loaded}
-            setLoaded={setLoaded}
-          />
-        ) : (
-          <ActivityThread activity={activity} />
-        )}
+        <ActivityThread activity={activity} />
       </div>
     </section>
   );

@@ -866,7 +866,7 @@ function blockActivity({ activity, status }: HeldBlock): ActivityProjection | un
 }
 
 function hasOperations(activity?: ActivityProjection) {
-  return Boolean(activity && (activity.rows.length || activity.history?.total ||
+  return Boolean(activity && (activity.rows.length ||
     Object.values(activity.counts).some((count) => count > 0)));
 }
 
@@ -2058,9 +2058,7 @@ function digestContent(chunks: Chunk[], hasRun: boolean, thinking: boolean, live
     if (chunk.kind === 'cards') continue;
     for (const block of chunk.blocks) {
       failed ||= isFailure(block);
-      const history = block.activity?.history;
-      activity ||= Boolean(block.activity?.rows.length ||
-        (history && history.total > 0 && (history.after > 0 || history.next_after !== null)));
+      activity ||= Boolean(block.activity?.rows.length);
       pending ||= live && isUnnamedRun(block);
       code ||= Boolean(blockCode(block));
       results ||= Boolean(block.stdout?.trimEnd()) && !hiddenBlock(block);

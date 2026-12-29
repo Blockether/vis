@@ -1,7 +1,6 @@
 import { TeamView } from '../../components/team-view';
 import { ExportChoices } from '../../components/SessionExportMenu';
 import type { ReactNode } from 'react';
-import { ActivityHistoryContext } from '../../components/activity-parts';
 import { AppRevealContext, SessionAppViewsContext, SessionAppsReadContext } from '../../components/app-view';
 import { BackgroundTasks } from '../../components/BackgroundTasks';
 import { ProviderSettingsContext } from '../../components/chat-content';
@@ -236,7 +235,7 @@ function SessionTopBar({ model }: { model: SessionViewModel }) {
 
 export function SessionLayout({ model }: { model: SessionViewModel }) {
   const { client, sid, onOpenSession, onManageProviders } = model.route;
-  const { activityHistorySource, previewSession, isArchived } = model.conversation;
+  const { previewSession, isArchived } = model.conversation;
   const { surfaceRef } = model.sessionNotices;
   const { artifactLinks } = model.artifacts;
   const { slashCommands } = model.completionState;
@@ -280,37 +279,35 @@ export function SessionLayout({ model }: { model: SessionViewModel }) {
     </AttachImageContext.Provider>
   );
   return (
-    <ActivityHistoryContext.Provider value={activityHistorySource}>
-      <OpenPathContext.Provider value={openPath}>
-        <OpenSessionContext.Provider value={onOpenSession}>
-          <ArtifactLinkContext.Provider value={artifactLinks}>
-            <CodeCommentsContext.Provider value={codeComments}>
-              <ProviderSettingsContext.Provider value={onManageProviders}>
-                <ReviewPathContext value={reviewAvailable ? openReviewPath : null}>
-                  <SessionLinksContext.Provider value={client}>
-                    <VisualizationPrompt.Provider value={isArchived || isSubagent ? null : promptDesign}>
-                      <PreviewSession.Provider value={previewSession}>
-                        <DraftVoiceContext.Provider value={previewSession}>
-                          <SlashCatalog.Provider value={slashCommands}>{screen}</SlashCatalog.Provider>
-                        </DraftVoiceContext.Provider>
-                      </PreviewSession.Provider>
-                    </VisualizationPrompt.Provider>
-                  </SessionLinksContext.Provider>
-                </ReviewPathContext>
-              </ProviderSettingsContext.Provider>
-            </CodeCommentsContext.Provider>
-          </ArtifactLinkContext.Provider>
-        </OpenSessionContext.Provider>
-        {previewed ? (
-          <FilePreview
-            client={client}
-            sid={sid}
-            path={previewed.path}
-            line={previewed.line}
-            onClose={() => setPreviewed(null)}
-          />
-        ) : null}
-      </OpenPathContext.Provider>
-    </ActivityHistoryContext.Provider>
+    <OpenPathContext.Provider value={openPath}>
+      <OpenSessionContext.Provider value={onOpenSession}>
+        <ArtifactLinkContext.Provider value={artifactLinks}>
+          <CodeCommentsContext.Provider value={codeComments}>
+            <ProviderSettingsContext.Provider value={onManageProviders}>
+              <ReviewPathContext value={reviewAvailable ? openReviewPath : null}>
+                <SessionLinksContext.Provider value={client}>
+                  <VisualizationPrompt.Provider value={isArchived || isSubagent ? null : promptDesign}>
+                    <PreviewSession.Provider value={previewSession}>
+                      <DraftVoiceContext.Provider value={previewSession}>
+                        <SlashCatalog.Provider value={slashCommands}>{screen}</SlashCatalog.Provider>
+                      </DraftVoiceContext.Provider>
+                    </PreviewSession.Provider>
+                  </VisualizationPrompt.Provider>
+                </SessionLinksContext.Provider>
+              </ReviewPathContext>
+            </ProviderSettingsContext.Provider>
+          </CodeCommentsContext.Provider>
+        </ArtifactLinkContext.Provider>
+      </OpenSessionContext.Provider>
+      {previewed ? (
+        <FilePreview
+          client={client}
+          sid={sid}
+          path={previewed.path}
+          line={previewed.line}
+          onClose={() => setPreviewed(null)}
+        />
+      ) : null}
+    </OpenPathContext.Provider>
   );
 }
