@@ -9,6 +9,7 @@ use std::{borrow::Cow, collections::BTreeMap};
 use vis_contract::{
     base64::{base64_decode, base64_encode},
     nullable::Nullable,
+    turns::VisualizationState,
     view::LiveOwner,
     voice::SpeechSegment,
 };
@@ -725,42 +726,33 @@ impl AttachmentStore for SqliteStore {
         })
     }
 
-    fn attachment_meta(
-        &self,
-        sid: &str,
-        id: &str,
-        key: &str,
-    ) -> vis_store::Result<Option<serde_json::Value>> {
+    fn visualization(&self, sid: &str, id: &str) -> vis_store::Result<Option<VisualizationState>> {
         self.read(|db| {
             const VALUE: &str = text!(
                 CHAIN,
                 " SELECT value FROM session_attachment_meta WHERE attachment_id=(",
                 SESSION_ATTACHMENT,
-                ") AND key=?3"
+                ") AND key='visualization'"
             );
-            Ok(one(db, VALUE, params![sid, id, key], |r| Cells::new(r).json())?.flatten())
+            Ok(one(db, VALUE, params![sid, id], |r| Cells::new(r).json())?.flatten())
         })
     }
 
-    fn save_attachment_meta(
+    fn save_visualization(
         &self,
         sid: &str,
         id: &str,
-        key: &str,
-        value: &serde_json::Value,
+        state: &VisualizationState,
     ) -> vis_store::Result<()> {
-        if key == "origin" {
-            return Err(Error::Invalid("Attachment origin is fixed on admission."));
-        }
-        let text = payload::pack(value)?;
+        let text = payload::pack(state)?;
         self.write_session_metadata(sid, |db| {
             const PUT: &str = text!(
                 CHAIN,
-                " INSERT INTO session_attachment_meta(attachment_id,key,value) SELECT id,?3,?4 FROM (",
+                " INSERT INTO session_attachment_meta(attachment_id,key,value) SELECT id,'visualization',?3 FROM (",
                 SESSION_ATTACHMENT,
                 ") WHERE true ON CONFLICT(attachment_id,key) DO UPDATE SET value=excluded.value"
             );
-            if crate::execute_cached(db, PUT, params![sid, id, key, text])? == 0 {
+            if crate::execute_cached(db, PUT, params![sid, id, text])? == 0 {
                 return Err(crate::Error::Invalid("Unknown session attachment."));
             }
             Ok(())

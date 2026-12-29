@@ -137,16 +137,6 @@ fn two_people_keep_their_own_messages_across_delivery_restart_and_fork() {
         assert_eq!(sources[1].attachments.len(), 1);
         let copy = &sources[1].attachments[0];
         assert!(copy.reported_origin.is_none());
-        assert!(
-            store
-                .save_attachment_meta(
-                    session,
-                    &copy.attachment_id,
-                    "origin",
-                    &serde_json::json!({"delivery":"fake","version":8,"author":"fake"})
-                )
-                .is_err()
-        );
     }
 }
 

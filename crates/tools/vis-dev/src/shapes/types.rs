@@ -1028,7 +1028,7 @@ fn is_open(at: &At, schema: &Map<String, Value>) -> Result<bool> {
 
 /// A union that only says which fields go together.
 fn is_rule(rows: &Value) -> bool {
-    let known = [&["required"], RULES, NOTES].concat();
+    let known = [&["required"], LIMITS, RULES, NOTES].concat();
     let is_part = |row: &Value| {
         let row = row.as_object();
         row.is_some_and(|row| row.keys().all(|key| known.contains(&key.as_str())))

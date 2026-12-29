@@ -60,6 +60,12 @@ impl Shape {
         fits(self.rule(), value)
     }
 
+    /// `value` as its type, when it keeps the rules of the contract.
+    pub(crate) fn read<T: serde::de::DeserializeOwned>(self, value: Value) -> Option<T> {
+        let value = self.fits(&value).then_some(value)?;
+        serde_json::from_value(value).ok()
+    }
+
     /// The first rule that `value` breaks.
     pub(crate) fn fault(self, value: &Value) -> Option<Fault> {
         faults(self.rule(), value).into_iter().next()

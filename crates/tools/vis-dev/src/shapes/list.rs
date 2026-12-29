@@ -1345,6 +1345,16 @@ pub(super) const SHAPES: &[Shape] = &[
         derives: &["Default"],
         ..gateway("gateway", "/$defs/gateway_metrics", "GatewayMetrics")
     },
+    gateway(
+        "turns",
+        "/$defs/visualization_state",
+        "VisualizationState",
+    ),
+    gateway(
+        "turns",
+        "/$defs/visualization_state/properties/edits/items",
+        "VisualizationEdit",
+    ),
 ];
 
 /// The places that have the type of a shape: the file, the place and the shape. A place is a copy

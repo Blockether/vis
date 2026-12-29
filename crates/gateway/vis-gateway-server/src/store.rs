@@ -23,7 +23,9 @@ use vis_contract::{
     search::{SessionMatch, TranscriptSearch},
     sessions::ModelPref,
     steps::{SessionArtifact, StepRead},
-    turns::{AttachmentAudience, Turn, TurnCost, TurnRole, TurnSteps, TurnTokens},
+    turns::{
+        AttachmentAudience, Turn, TurnCost, TurnRole, TurnSteps, TurnTokens, VisualizationState,
+    },
     usage::UsageTotals,
 };
 use vis_engine::queue::Status;
@@ -1741,15 +1743,14 @@ impl Store for NativeStore {
         &self,
         sid: String,
         id: String,
-        save: Option<Value>,
-    ) -> StoreFuture<'_, Value> {
+        save: Option<VisualizationState>,
+    ) -> StoreFuture<'_, VisualizationState> {
         self.call(move |w| {
             if let Some(state) = save {
-                w.db.save_attachment_meta(&sid, &id, "visualization", &state)?;
+                w.db.save_visualization(&sid, &id, &state)?;
                 return Ok(state);
             }
-            let state = w.db.attachment_meta(&sid, &id, "visualization")?;
-            Ok(state.unwrap_or_else(|| json!({})))
+            Ok(w.db.visualization(&sid, &id)?.unwrap_or_default())
         })
     }
 

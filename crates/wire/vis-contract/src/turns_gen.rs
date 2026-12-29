@@ -1067,3 +1067,39 @@ pub struct Upload {
     pub upload_id: String,
     pub size: i64,
 }
+
+/// Bounds: a rule in `oneOf`.
+/// `gateway.json` `/$defs/visualization_state/properties/edits/items`.
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct VisualizationEdit {
+    /// Bounds: `maximum` 63.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub variant: Option<u64>,
+    /// Bounds: `minLength` 1, `maxLength` 320.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// Bounds: `minLength` 1, `maxLength` 80.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// Bounds: `minLength` 1, `maxLength` 64.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub comment_group: Option<String>,
+    /// Bounds: `maxLength` 2000.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub comment: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group: Option<u64>,
+    /// Bounds: `maximum` 11.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub field: Option<u64>,
+    /// Bounds: `maxLength` 160.
+    #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
+    pub value: crate::nullable::Nullable<crate::open::Any>,
+}
+
+/// `gateway.json` `/$defs/visualization_state`.
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct VisualizationState {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub edits: Option<Vec<VisualizationEdit>>,
+}

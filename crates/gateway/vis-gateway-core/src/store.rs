@@ -14,7 +14,10 @@ use vis_contract::{
     search::{SessionMatch, TranscriptSearch},
     sessions::ModelPref,
     steps::{SessionArtifact, StepLimit, StepRead},
-    turns::{ModelRoute, RequestFile, TranscriptTurn, Turn, TurnAttachment, TurnSteps},
+    turns::{
+        ModelRoute, RequestFile, TranscriptTurn, Turn, TurnAttachment, TurnSteps,
+        VisualizationState,
+    },
     usage::UsageTotals,
 };
 
@@ -546,8 +549,8 @@ pub trait Store: Send + Sync {
         &self,
         _sid: String,
         _id: String,
-        _save: Option<Value>,
-    ) -> StoreFuture<'_, Value> {
+        _save: Option<VisualizationState>,
+    ) -> StoreFuture<'_, VisualizationState> {
         Box::pin(async { Err(StoreError::Unavailable) })
     }
 

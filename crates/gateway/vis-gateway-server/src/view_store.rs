@@ -395,6 +395,7 @@ fn cached_notes_follow_external_writes_and_deletion() {
 #[test]
 fn visualization_choices_survive_reopen_without_becoming_model_notes() {
     use crate::server::NativeRandom;
+    use vis_contract::turns::{VisualizationEdit, VisualizationState};
     use vis_gateway_core::ports::Random;
     let home = std::env::temp_dir().join(format!("vis-preview-{}", NativeRandom.uuid().unwrap()));
     let sid = "aaaaaaaa-0000-4000-8000-000000000001";
@@ -427,38 +428,37 @@ fn visualization_choices_survive_reopen_without_becoming_model_notes() {
             ..Default::default()
         })
         .unwrap();
-    let choices = serde_json::json!({"edits":[
-        {"variant":1},
-        {"variant":1,"path":"button#play","label":"Play","comment":"Use green"}
-    ]});
+    let choices = VisualizationState {
+        edits: Some(vec![
+            VisualizationEdit {
+                variant: Some(1),
+                ..Default::default()
+            },
+            VisualizationEdit {
+                variant: Some(1),
+                path: Some("button#play".into()),
+                label: Some("Play".into()),
+                comment: Some("Use green".into()),
+                ..Default::default()
+            },
+        ]),
+    };
     let mut views = ViewStore::new(&home);
     let before = store.iteration_attachments_meta(&iteration).unwrap();
-    store
-        .save_attachment_meta(sid, aid, "visualization", &choices)
-        .unwrap();
+    store.save_visualization(sid, aid, &choices).unwrap();
     drop(store);
     let store = vis_store_sqlite::SqliteStore::open(&home).unwrap();
     assert_eq!(
-        store.attachment_meta(sid, aid, "visualization").unwrap(),
+        store.visualization(sid, aid).unwrap(),
         Some(choices.clone())
     );
-    assert_eq!(
-        store.attachment_meta(aid, aid, "visualization").unwrap(),
-        None
-    );
-    assert!(
-        store
-            .save_attachment_meta(aid, aid, "visualization", &choices)
-            .is_err()
-    );
-    let cleared = serde_json::json!({"edits":[]});
-    store
-        .save_attachment_meta(sid, aid, "visualization", &cleared)
-        .unwrap();
-    assert_eq!(
-        store.attachment_meta(sid, aid, "visualization").unwrap(),
-        Some(cleared)
-    );
+    assert_eq!(store.visualization(aid, aid).unwrap(), None);
+    assert!(store.save_visualization(aid, aid, &choices).is_err());
+    let cleared = VisualizationState {
+        edits: Some(Vec::new()),
+    };
+    store.save_visualization(sid, aid, &cleared).unwrap();
+    assert_eq!(store.visualization(sid, aid).unwrap(), Some(cleared));
     assert_eq!(
         store.iteration_attachments_meta(&iteration).unwrap(),
         before

@@ -1,5 +1,10 @@
 use super::*;
-use vis_contract::{calls::StoredCall, folds::Intent};
+use crate::columns::Cells;
+use vis_contract::{
+    calls::StoredCall,
+    folds::Intent,
+    turns::{VisualizationEdit, VisualizationState},
+};
 use vis_store::{AttachmentStore as _, SessionStore as _, Store as _, TurnStore as _};
 
 #[path = "persistence_faults.rs"]
@@ -1041,35 +1046,23 @@ fn the_private_state_of_a_file_follows_its_deletion() {
         .unwrap();
     let files = store.iteration_attachments_meta(&iid).unwrap();
     let aid = files[0].info.id.clone();
-    let pdf = files[1].info.id.clone();
-    let state = serde_json::json!({"edits":[{"variant":1},{"variant":1,"path":"button","label":"Play","comment":"Green"}]});
-    store
-        .save_attachment_meta(&sid, &aid, "visualization", &state)
-        .unwrap();
-    assert_eq!(
-        store.attachment_meta(&sid, &aid, "visualization").unwrap(),
-        Some(state)
-    );
-    let page = serde_json::json!({"page": 7});
-    let zoom = serde_json::json!(125);
-    store
-        .save_attachment_meta(&sid, &pdf, "position", &page)
-        .unwrap();
-    store
-        .save_attachment_meta(&sid, &pdf, "zoom", &zoom)
-        .unwrap();
-    store
-        .save_attachment_meta(&sid, &pdf, "position", &serde_json::json!({"page": 8}))
-        .unwrap();
-    assert_eq!(
-        store.attachment_meta(&sid, &pdf, "position").unwrap(),
-        Some(serde_json::json!({"page":8}))
-    );
-    assert_eq!(
-        store.attachment_meta(&sid, &pdf, "zoom").unwrap(),
-        Some(zoom)
-    );
-    assert_eq!(store.attachment_meta(&sid, &aid, "zoom").unwrap(), None);
+    let other = files[1].info.id.clone();
+    let state = |variant| VisualizationState {
+        edits: Some(vec![VisualizationEdit {
+            variant: Some(variant),
+            ..Default::default()
+        }]),
+    };
+    for variant in [1, 2] {
+        store
+            .save_visualization(&sid, &aid, &state(variant))
+            .unwrap();
+        assert_eq!(
+            store.visualization(&sid, &aid).unwrap(),
+            Some(state(variant))
+        );
+    }
+    assert_eq!(store.visualization(&sid, &other).unwrap(), None);
     store.session_delete_tree(&sid).unwrap();
     let count = store
         .read(|db| {
@@ -1085,7 +1078,8 @@ fn the_private_state_of_a_file_follows_its_deletion() {
 
 #[test]
 fn audio_metadata_survives_transcription_and_forks() {
-    use serde_json::json;
+    use rusqlite::params;
+    use serde_json::{Value, json};
     use vis_store::{AttachmentStore, NewAttachment, NewSession, NewTurn};
     let temp = Temp::new();
     let store = SqliteStore::open(&temp.0).unwrap();
@@ -1111,26 +1105,30 @@ fn audio_metadata_survives_transcription_and_forks() {
     let aid = store.turn_attachments(&tid).unwrap()[0].info.id.clone();
     let audio = json!({"duration_ms":2250,"peaks":[0,100,16]});
     let silent = json!({"status":"silent"});
-    for (key, value) in [("audio", &audio), ("transcription", &silent)] {
-        store.save_attachment_meta(&sid, &aid, key, value).unwrap();
-    }
+    let save = |key, value: &Value| {
+        let put = "INSERT INTO session_attachment_meta(attachment_id,key,value) VALUES (?1,?2,?3)";
+        store
+            .write(|db| Ok(db.execute(put, params![aid, key, value.to_string()])?))
+            .unwrap();
+    };
+    let saved = |id: &str, key: &str| {
+        let get = "SELECT value FROM session_attachment_meta WHERE attachment_id=?1 AND key=?2";
+        store
+            .read(|db| one(db, get, params![id, key], |r| Cells::new(r).json::<Value>()))
+            .unwrap()
+            .flatten()
+    };
+    save("audio", &audio);
+    save("transcription", &silent);
     let row = &store.turn_attachments(&tid).unwrap()[0].info;
     assert_eq!(row.duration_ms, Some(2250));
     assert_eq!(row.peaks, Some(vec![0.0, 100.0, 16.0]));
     assert_eq!(row.transcription_status.as_deref(), Some("silent"));
-    assert_eq!(
-        store.attachment_meta(&sid, &aid, "transcription").unwrap(),
-        Some(silent)
-    );
+    assert_eq!(saved(&aid, "transcription"), Some(silent));
     store
         .save_transcription(&run, &aid, Some("words"), None)
         .unwrap();
-    assert_eq!(
-        store
-            .attachment_meta(&sid, &aid, "transcription_status")
-            .unwrap(),
-        None
-    );
+    assert_eq!(saved(&aid, "transcription_status"), None);
     store
         .save_transcription(&run, &aid, Some(""), None)
         .unwrap();
@@ -1141,9 +1139,8 @@ fn audio_metadata_survives_transcription_and_forks() {
         rows[1].info.transcription_status.as_deref(),
         Some("unavailable")
     );
-    store
-        .save_attachment_meta(&sid, &aid, "position", &json!(1))
-        .unwrap();
+    let state = VisualizationState::default();
+    store.save_visualization(&sid, &aid, &state).unwrap();
     let fork = store
         .session_fork_with_state(&sid, &tid, "/fork", &mut |_, _| Ok(()))
         .unwrap()
@@ -1152,16 +1149,8 @@ fn audio_metadata_survives_transcription_and_forks() {
         .attachment
         .info;
     assert_eq!(copied.transcription_status.as_deref(), Some("silent"));
-    assert_eq!(
-        store.attachment_meta(&fork, &copied.id, "audio").unwrap(),
-        Some(audio)
-    );
-    assert_eq!(
-        store
-            .attachment_meta(&fork, &copied.id, "position")
-            .unwrap(),
-        None
-    );
+    assert_eq!(saved(&copied.id, "audio"), Some(audio));
+    assert_eq!(store.visualization(&fork, &copied.id).unwrap(), None);
 }
 
 #[test]

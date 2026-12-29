@@ -315,11 +315,8 @@ pub(super) fn visualization<'a>(
             iteration_error(&iid, idx, 404, "attachment-not-found", "unknown HTML page")
         })?;
         let save = if req.method == "PUT" {
-            let body = req.body_json().await?;
-            if !Shape::VisualizationState.fits(&body) {
-                return Err(invalid("Expected visualization edits."));
-            }
-            Some(body)
+            let edits = Shape::VisualizationState.read(req.body_json().await?);
+            Some(edits.ok_or_else(|| invalid("Expected visualization edits."))?)
         } else {
             None
         };

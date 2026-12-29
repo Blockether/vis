@@ -14,6 +14,7 @@ use vis_contract::{
     sessions::SessionGoal,
     snapshot::Tree,
     steps::StepRead,
+    turns::VisualizationState,
     usage::StoredHealth,
     voice::SpeechSegment,
 };
@@ -326,9 +327,9 @@ pub trait AttachmentStore {
         current: &str,
         requests: &[(&str, &str, u64)],
     ) -> Result<Vec<ReplayImage>>;
-    /// Only explicitly selected facts may enter transcript or model attachment reads.
-    fn attachment_meta(&self, sid: &str, id: &str, key: &str) -> Result<Option<Value>>;
-    fn save_attachment_meta(&self, sid: &str, id: &str, key: &str, value: &Value) -> Result<()>;
+    /// What people changed in an HTML page of the session. No model reads it.
+    fn visualization(&self, sid: &str, id: &str) -> Result<Option<VisualizationState>>;
+    fn save_visualization(&self, sid: &str, id: &str, state: &VisualizationState) -> Result<()>;
     fn attachment_bytes(&self, id: &str) -> Result<Option<Vec<u8>>>;
     /// A blank transcript means silence. None means recognition failed.
     fn save_transcription(
