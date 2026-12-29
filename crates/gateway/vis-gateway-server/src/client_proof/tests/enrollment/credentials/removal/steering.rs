@@ -1,7 +1,6 @@
 use super::*;
 use crate::client_proof::session::steering::Admission;
 use crate::client_proof::session::steering::Validity;
-use crate::client_proof::session::steering::delivery::Consent;
 use crate::client_proof::session::steering::delivery::Host as Issuer;
 use crate::client_proof::session::steering::scope_key;
 use crate::client_proof::session::steering::{
@@ -112,14 +111,12 @@ fn isolated(
     assert!(storage().is_err());
     SteeringStorage::provision(&db, &anchor, gateway, key).unwrap();
     assert!(SteeringStorage::provision(&db, &anchor, gateway, key).is_err());
-    let consent = Consent::default();
     let host = Issuer::new(
         &|_| {
             Some(Current {
                 epoch: std::num::NonZeroU64::MIN,
             })
         },
-        &consent,
         base,
     );
     let open = || {
@@ -186,7 +183,6 @@ pub(super) async fn exercise<'a>(
     dir: &std::path::Path,
     policy: &'a Issuer<'a>,
     generation: &Cell<u64>,
-    publish: &Consent,
 ) -> Desk<'a, Host> {
     isolated(sessions, &user, &owner, dir, policy.base);
     let direct = Origin::Direct;
@@ -513,10 +509,7 @@ pub(super) async fn exercise<'a>(
     );
     drop(desk);
     desk = reopen();
-    assert!(
-        desk.approve_publication(&owner, person, mention, "approved")
-            .is_err()
-    );
+    assert!(desk.release(&user, mention, "result").is_err());
     let first_run = desk.start(&phone, mention).unwrap();
     drop(desk);
     desk = reopen();
@@ -525,41 +518,31 @@ pub(super) async fn exercise<'a>(
         Admission::Retry(Phase::Started)
     );
     assert!(desk.start(&user, mention).is_err());
-    assert!(desk.release(&user, mention, "approved").is_err());
+    assert!(desk.release(&owner, mention, "result").is_err());
     assert!(
-        desk.approve_publication(&user, person, mention, "approved")
-            .is_err()
-    );
-    assert!(
-        desk.approve_publication(
-            &owner,
-            person,
+        desk.release(
+            &user,
             Send {
                 operation: [6; 32],
                 ..mention
             },
-            "approved"
+            "result"
         )
         .is_err()
     );
     assert!(
-        desk.approve_publication(
-            &owner,
-            person,
+        desk.release(
+            &user,
             Send {
                 text: "other",
                 ..mention
             },
-            "approved"
+            "result"
         )
         .is_err()
     );
-    let approval = desk
-        .approve_publication(&owner, person, mention, "approved")
-        .unwrap();
-    publish.set(Some(approval.clone())).unwrap();
-    // Independent ledgers can issue the same ID. A cached publication for
-    // this mention must not authorize the same text in another audience.
+    // Independent ledgers can issue the same ID. A started request from
+    // one session must not release the matching operation in another.
     {
         use std::os::unix::fs::DirBuilderExt;
         let second_id = sessions
@@ -614,7 +597,7 @@ pub(super) async fn exercise<'a>(
                 epoch: std::num::NonZeroU64::new(generation.get()).unwrap(),
             })
         };
-        let second_policy = Issuer::new(&second_policy, publish, policy.base);
+        let second_policy = Issuer::new(&second_policy, policy.base);
         let mut second = Desk::open(
             sessions,
             &owner,
@@ -657,25 +640,17 @@ pub(super) async fn exercise<'a>(
         assert_eq!(stored, revision);
         second.start(&user, copy).unwrap();
         assert!(second.stopped(&first_run, Stop::Failed).is_err());
-        assert!(second.release(&user, copy, "approved").is_err());
-        publish
-            .set(Some(
-                second
-                    .approve_publication(&owner, person, copy, "approved")
-                    .unwrap(),
-            ))
-            .unwrap();
-        assert!(desk.release(&user, mention, "approved").is_err());
-        second.release(&user, copy, "approved").unwrap();
-        publish.set(None).unwrap();
-        assert!(desk.release(&user, mention, "approved").is_err());
-        publish.set(Some(approval)).unwrap();
+        assert!(second.release(&user, mention, "result").is_err());
+        assert!(desk.release(&user, copy, "other result").is_err());
+        assert_eq!(
+            second.release(&user, copy, "other result").unwrap(),
+            (origin, "other result")
+        );
     }
 
-    assert!(desk.release(&user, mention, "changed").is_err());
     assert_eq!(
-        desk.release(&user, mention, "approved").unwrap(),
-        (space.clone(), "approved")
+        desk.release(&user, mention, "result").unwrap(),
+        (space.clone(), "result")
     );
     drop(desk);
     desk = reopen();
@@ -684,7 +659,7 @@ pub(super) async fn exercise<'a>(
         Admission::Retry(Phase::Released)
     );
     assert!(desk.start(&phone, mention).is_err());
-    assert!(desk.release(&phone, mention, "approved").is_err());
+    assert!(desk.release(&phone, mention, "result").is_err());
     let cancelled = Send {
         operation: desk.operation(&user, &direct, [4; 16]).unwrap(),
         ..request
@@ -715,10 +690,6 @@ pub(super) async fn exercise<'a>(
     desk.accept(&user, done).unwrap();
     desk.start(&phone, done).unwrap();
     assert!(desk.withdraw(&user, done).is_err());
-    assert!(
-        desk.approve_publication(&owner, person, done, "private")
-            .is_err()
-    );
     assert_eq!(
         desk.release(&user, done, "private").unwrap(),
         (direct.clone(), "private")
@@ -756,13 +727,6 @@ pub(super) async fn exercise<'a>(
     let orphan_run = desk.start(&user, orphan).unwrap();
     desk.accept(&user, waiting).unwrap();
     desk.accept(&user, queued).unwrap();
-    assert!(desk.release(&user, orphan, "approved").is_err());
-    publish
-        .set(Some(
-            desk.approve_publication(&owner, person, orphan, "approved")
-                .unwrap(),
-        ))
-        .unwrap();
     let restart_offer = propose(&mut desk, &owner, person, direct.clone(), &[Right::Approve]);
     let before_restart = desk
         .participation(&user, Revocation::Origin(&space))
@@ -794,10 +758,10 @@ pub(super) async fn exercise<'a>(
     let mut desk = reopen();
     assert!(stale.stopped(&orphan_run, Stop::Failed).is_err());
     assert!(desk.stopped(&orphan_run, Stop::Canceled).is_err());
-    assert!(stale.release(&user, orphan, "approved").is_err());
+    assert!(stale.release(&user, orphan, "result").is_err());
     assert!(desk.start(&phone, waiting).is_err());
     assert!(desk.accept(&phone, unused).is_err());
-    assert!(desk.release(&user, orphan, "approved").is_err());
+    assert!(desk.release(&user, orphan, "result").is_err());
     assert!(desk.start(&user, orphan).is_err());
     desk.withdraw(&phone, queued).unwrap();
     // Removing access to the session must cover every path to it.
@@ -825,12 +789,6 @@ pub(super) async fn exercise<'a>(
     assert!(desk.start(&phone, other_space).is_err());
     let revoked_run = desk.start(&phone, in_space).unwrap();
     assert!(desk.start(&user, other_space).is_err());
-    publish
-        .set(Some(
-            desk.approve_publication(&owner, person, in_space, "approved")
-                .unwrap(),
-        ))
-        .unwrap();
     let pending_offer = propose(&mut desk, &owner, person, direct.clone(), &[Right::Approve]);
     let mut connected = reopen();
     assert!(revoke(&mut desk, &user, person, Revocation::Session).is_err());
@@ -859,7 +817,7 @@ pub(super) async fn exercise<'a>(
             .respond(&phone, &pending_offer, Decision::Accept)
             .is_err()
     );
-    assert!(connected.release(&phone, in_space, "approved").is_err());
+    assert!(connected.release(&phone, in_space, "result").is_err());
     drop(connected);
     drop(desk);
     desk = reopen();
@@ -873,7 +831,7 @@ pub(super) async fn exercise<'a>(
     for send in [in_space, other_space, in_session] {
         assert!(desk.status(&user, send.origin, send.operation).is_err());
     }
-    assert!(desk.release(&user, in_space, "approved").is_err());
+    assert!(desk.release(&user, in_space, "result").is_err());
     for send in [other_space, in_session] {
         assert!(desk.start(&phone, send).is_err());
     }
@@ -882,41 +840,34 @@ pub(super) async fn exercise<'a>(
         operation: desk.operation(&user, &direct, [51; 16]).unwrap(),
         ..request
     };
-    let denied = Send {
+    let withheld = Send {
         operation: desk.operation(&user, &space, [52; 16]).unwrap(),
         ..mention
     };
-    let denied = explicit(&mut desk, denied);
-    let denied = denied.request();
+    let withheld = explicit(&mut desk, withheld);
+    let withheld = withheld.request();
     let stopped = Send {
         operation: desk.operation(&user, &direct, [53; 16]).unwrap(),
         ..request
     };
-    for input in [failed, denied, stopped] {
+    for input in [failed, withheld, stopped] {
         desk.accept(&user, input).unwrap();
     }
     assert!(desk.start(&phone, failed).is_err());
     desk.stopped(&revoked_run, Stop::Unpublished).unwrap();
     assert!(desk.stopped(&revoked_run, Stop::Canceled).is_err());
     let run = desk.start(&phone, failed).unwrap();
-    assert!(desk.deny_publication(&owner, person, failed, &run).is_err());
     desk.stopped(&run, Stop::Failed).unwrap();
     assert!(desk.stopped(&run, Stop::Canceled).is_err());
-    let complete = desk.start(&user, denied).unwrap();
-    assert!(
-        desk.deny_publication(&user, person, denied, &complete)
-            .is_err()
-    );
-    assert!(desk.deny_publication(&owner, person, denied, &run).is_err());
-    desk.deny_publication(&owner, person, denied, &complete)
-        .unwrap();
+    let complete = desk.start(&user, withheld).unwrap();
+    desk.stopped(&complete, Stop::Unpublished).unwrap();
     let running = desk.start(&user, stopped).unwrap();
     desk.stopped(&running, Stop::Canceled).unwrap();
     drop(desk);
     desk = reopen();
     for (input, phase) in [
         (failed, Phase::Failed),
-        (denied, Phase::PublicationDenied),
+        (withheld, Phase::PublicationDenied),
         (stopped, Phase::Canceled),
     ] {
         assert_eq!(
@@ -925,7 +876,7 @@ pub(super) async fn exercise<'a>(
         );
         assert_eq!(desk.accept(&phone, input).unwrap(), Admission::Retry(phase));
         assert!(desk.start(&user, input).is_err());
-        assert!(desk.release(&user, input, "approved").is_err());
+        assert!(desk.release(&user, input, "result").is_err());
     }
     // A single sender cannot consume the whole session's pending budget.
     let ids: Vec<_> = (10..=27)
@@ -1007,12 +958,6 @@ pub(super) async fn exercise<'a>(
     let active = active.request();
     desk.accept(&phone, active).unwrap();
     let active_run = desk.start(&user, active).unwrap();
-    publish
-        .set(Some(
-            desk.approve_publication(&owner, person, active, "approved")
-                .unwrap(),
-        ))
-        .unwrap();
     desk.accept(&user, queued).unwrap();
     let mut same = reopen();
     assert_eq!(
@@ -1023,7 +968,7 @@ pub(super) async fn exercise<'a>(
     assert!(desk.check(&user, id, &direct, Right::Read).is_err());
     assert!(open(executor.get()).is_err());
     drop(fence);
-    assert!(same.release(&user, active, "approved").is_err());
+    assert!(same.release(&user, active, "result").is_err());
     let mut fresh = reopen();
     assert!(
         fresh
@@ -1175,7 +1120,7 @@ pub(super) async fn exercise<'a>(
             origin: &space,
             ..new
         },
-        (policy, generation, publish),
+        (policy, generation),
         &row,
         &dir.join("fail-advance"),
     ))

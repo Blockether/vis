@@ -7,14 +7,13 @@ import limits from '../../../../contract/fixtures/space-agent-limits.json';
 import { SpaceAgentPanel } from '../components/SpaceAgentPanel';
 import { bindSpaceAgent, spaceAgentWire, type AuthenticatedSpaceAgentChannel, type SpaceAgentSnapshot } from './space-agent';
 
-const { offer, ask, review, accepted, entry } = fixture;
-const decide = { ...fixture.decide, decision: 'approve' as const };
+const { offer, ask, accepted, entry } = fixture;
 const otherId = 'a'.repeat(64);
 const otherSpace = `space:${'b'.repeat(32)}`;
 const { message, ...memberBinding } = offer;
-const { ticket, body, ...ownerBinding } = review;
+const ownerView = { ...memberBinding, scope: '6'.repeat(64) };
 const member = { role: 'member', binding: memberBinding, frame: offer, entries: [entry] } as const;
-const owner = { role: 'owner', binding: ownerBinding, frame: review } as const;
+const owner = { role: 'owner', binding: ownerView, frame: ownerView } as const;
 
 function local(initial: SpaceAgentSnapshot | null, ack: unknown = accepted) {
   let snapshot = initial;
@@ -26,7 +25,6 @@ function local(initial: SpaceAgentSnapshot | null, ack: unknown = accepted) {
       return () => { listeners.delete(listener); };
     },
     ask: vi.fn<AuthenticatedSpaceAgentChannel['ask']>().mockResolvedValue(ack),
-    decide: vi.fn<AuthenticatedSpaceAgentChannel['decide']>().mockResolvedValue(ack),
   } satisfies AuthenticatedSpaceAgentChannel;
   return {
     channel,
@@ -38,38 +36,37 @@ function local(initial: SpaceAgentSnapshot | null, ack: unknown = accepted) {
   };
 }
 
-function requireView(connection: ReturnType<typeof local>) {
+function requireMemberView(connection: ReturnType<typeof local>) {
   const view = connection.bind();
-  if (!view) throw new Error('Expected bound view');
+  if (view?.role !== 'member') throw new Error('Expected bound member view');
   return view;
 }
 
 const labels = new Map([
-  [offer.agent, 'Review agent'], [offer.audience[0], 'Owner role'], [offer.audience[1], 'Member role'],
+  [offer.agent, 'Space agent'], [offer.audience[0], 'Owner role'], [offer.audience[1], 'Member role'],
 ]);
 const file = { scope: offer.scope, space: offer.space, message, label: 'Reviewed note' };
 const question = () => screen.getByRole('textbox', { name: 'Question for the agent' });
 const send = () => screen.getByRole('button', { name: 'Send question' });
 const address = () => screen.getByRole('button', { name: 'Address agent' });
-const approve = () => screen.getByRole('button', { name: 'Approve publication' });
-const reject = () => screen.getByRole('button', { name: 'Reject reply' });
 
 it('validates every shared message and rejects extra keys even on acknowledgement and history', () => {
+  const frames = { offer, ask, ownerView, accepted, entry };
   for (const kind of Object.keys(spaceAgentWire) as (keyof typeof spaceAgentWire)[]) {
-    expect(spaceAgentWire[kind](fixture[kind])).toBe(true);
-    expect(spaceAgentWire[kind]({ ...fixture[kind], action: kind })).toBe(false);
+    expect(spaceAgentWire[kind](frames[kind])).toBe(true);
+    expect(spaceAgentWire[kind]({ ...frames[kind], action: kind })).toBe(false);
   }
   expect(spaceAgentWire.offer(memberBinding)).toBe(true);
   expect(spaceAgentWire.offer({ ...offer, message: undefined })).toBe(false);
-  expect(spaceAgentWire.review({ ...review, audience: ['a'.repeat(64)] })).toBe(false);
-  expect(spaceAgentWire.review({ ...review, audience: [otherId, otherId] })).toBe(false);
+  expect(spaceAgentWire.ownerView({ ...ownerView, audience: [otherId] })).toBe(false);
+  expect(spaceAgentWire.ownerView({ ...ownerView, audience: [otherId, otherId] })).toBe(false);
   const sparseAudience = [...offer.audience];
   sparseAudience.length++;
   expect(spaceAgentWire.offer({ ...offer, audience: sparseAudience })).toBe(false);
   expect(spaceAgentWire.offer({ ...offer, scope: `${'a'.repeat(63)}\n` })).toBe(false);
   expect(spaceAgentWire.offer({ ...offer, space: `space:${'a'.repeat(31)}\n` })).toBe(false);
-  expect(spaceAgentWire.review({ ...review, ticket: 'A'.repeat(64) })).toBe(false);
-  expect(spaceAgentWire.decide({ ...decide, decision: 'publish' })).toBe(false);
+  expect(spaceAgentWire.ownerView({ ...ownerView, message })).toBe(false);
+  expect(spaceAgentWire.ownerView({ ...ownerView, ticket: otherId, body: entry.body })).toBe(false);
   expect(spaceAgentWire.accepted({ ...accepted, accepted: false })).toBe(false);
 
   for (const id of [0, -1, 0.1, '1', Number.MAX_SAFE_INTEGER + 1]) {
@@ -89,35 +86,78 @@ it.each(['\ud800', '\udc00', 'a\ud800b', '\udc00\ud800'])('rejects unpaired surr
   expect(spaceAgentWire.ask({ ...ask, question })).toBe(false);
 });
 
-it('rejects empty review and history bodies without trimming them', () => {
-  expect(spaceAgentWire.review({ ...review, body: limits.invalidBody })).toBe(false);
+it('rejects empty history bodies without trimming them', () => {
   expect(spaceAgentWire.entry({ ...entry, body: limits.invalidBody })).toBe(false);
-  expect(spaceAgentWire.review({ ...review, body: ' ' })).toBe(true);
   expect(spaceAgentWire.entry({ ...entry, body: ' ' })).toBe(true);
+});
+
+const maxFileBytes = 1024 * 1024;
+const attachment = { name: 'result.cbor', media_type: 'application/cbor', size: 12 };
+
+it('accepts text-only history and up to eight metadata records totaling one MiB', () => {
+  expect(spaceAgentWire.entry({ agent: entry.agent, id: entry.id, body: entry.body })).toBe(true);
+  expect(spaceAgentWire.entry({ ...entry, files: [attachment] })).toBe(true);
+  const files = Array.from({ length: 8 }, (_, index) => ({
+    name: `${'é'.repeat(127)}${index}`, media_type: 'é'.repeat(127), size: index === 0 ? maxFileBytes : 0,
+  }));
+  expect(spaceAgentWire.entry({ ...entry, files })).toBe(true);
+});
+
+it('rejects malformed, oversized or non-metadata attachment lists', () => {
+  for (const files of [undefined, null, {}, [], Array(1),
+    Array.from({ length: 9 }, (_, index) => ({ ...attachment, name: `${index}` })),
+    [attachment, { ...attachment, size: 0 }],
+    [attachment, { ...attachment, name: 'large.cbor', size: maxFileBytes }],
+    [{ ...attachment, size: maxFileBytes + 1 }],
+    [{ ...attachment, size: -1 }], [{ ...attachment, size: 0.5 }], [{ ...attachment, size: '12' }],
+    [{ ...attachment, url: 'https://example.invalid' }], [{ ...attachment, path: 'result.cbor' }],
+    [{ ...attachment, bytes: '' }],
+  ]) {
+    expect(spaceAgentWire.entry({ ...entry, files })).toBe(false);
+  }
+});
+
+it('uses Rust name and media type validation without a MIME allowlist', () => {
+  for (const name of ['', ' leading', 'trailing\u00a0', 'trailing.', '/', '\\', ':', 'a\u007fb', 'a\u0085b', '\ud800', 'é'.repeat(128)]) {
+    expect(spaceAgentWire.entry({ ...entry, files: [{ ...attachment, name }] })).toBe(false);
+  }
+  for (const media_type of ['', ' \u00a0', 'text/plain\r\n', 'x\u0085y', '\ud800', 'é'.repeat(128)]) {
+    expect(spaceAgentWire.entry({ ...entry, files: [{ ...attachment, media_type }] })).toBe(false);
+  }
+  expect(spaceAgentWire.entry({ ...entry, files: [{ ...attachment, media_type: ' application/cbor ' }] })).toBe(true);
+});
+
+it.each([member, owner])('shows attachment metadata only to the authenticated $role history view', snapshot => {
+  const untrusted = { ...entry, id: entry.id + 1, body: 'Invalid metadata', files: [{ ...attachment, path: 'unsafe' }] };
+  const connection = local({ ...snapshot, entries: [{ ...entry, files: [attachment] }, untrusted] });
+  render(<SpaceAgentPanel channel={connection.channel} labels={labels} />);
+  const list = screen.getByRole('list', { name: 'Reply attachments' });
+  expect(within(list).getByRole('listitem')).toHaveTextContent('result.cbor · application/cbor · 12 bytes');
+  expect(within(list).queryByRole('link')).not.toBeInTheDocument();
+  expect(within(list).queryByRole('button')).not.toBeInTheDocument();
+  expect(screen.queryByText(untrusted.body)).not.toBeInTheDocument();
 });
 
 it('binds only the authenticated role, target and ordered audience', () => {
   expect(local(null).bind()).toBeNull();
-  for (const frame of [review, { ...offer, audience: [...offer.audience].reverse() }, { ...offer, agent: otherId },
+  for (const frame of [ownerView, { ...offer, audience: [...offer.audience].reverse() }, { ...offer, agent: otherId },
     { ...offer, scope: otherId }, { ...offer, space: otherSpace }, { ...offer, audience: [...offer.audience, otherId] }]) {
     expect(local({ ...member, frame }).bind()).toBeNull();
   }
-  expect(local({ ...owner, frame: offer }).bind()).toBeNull();
-  expect(local({ ...owner, frame: { ...review, audience: review.audience.map(id => ({ id, label: 'Spoofed' })) } }).bind()).toBeNull();
+  expect(local({ ...owner, frame: { ...ownerView, message } }).bind()).toBeNull();
+  expect(local({ ...owner, frame: { ...ownerView, audience: ownerView.audience.map(id => ({ id, label: 'Spoofed' })) } }).bind()).toBeNull();
 });
 
 it('validates calls and prevents duplicate sends across separate bindings', async () => {
   const connection = local(member);
-  const first = requireView(connection).port;
-  const second = requireView(connection).port;
+  const first = requireMemberView(connection).port;
+  const second = requireMemberView(connection).port;
   const { message: _, ...withoutFile } = ask;
   expect(_).toBe(message);
   await expect(first.ask(withoutFile)).rejects.toThrow();
   await expect(first.ask({ ...ask, message: message + 1 })).rejects.toThrow();
   await expect(first.ask({ ...ask, space: otherSpace })).rejects.toThrow();
-  await expect(first.decide(decide)).rejects.toThrow();
   expect(connection.channel.ask).not.toHaveBeenCalled();
-  expect(connection.channel.decide).not.toHaveBeenCalled();
   const result = first.ask(ask);
   await expect(second.ask(ask)).rejects.toThrow();
   await expect(result).resolves.toBeUndefined();
@@ -129,7 +169,7 @@ it('supports a separate offer explicitly bound to no message', async () => {
   const frame = { ...memberBinding };
   const snapshot = { ...member, frame };
   const connection = local(snapshot);
-  const view = requireView(connection);
+  const view = requireMemberView(connection);
   await expect(view.port.ask(ask)).rejects.toThrow();
   await expect(view.port.ask({ scope, space, agent, question })).resolves.toBeUndefined();
   expect(connection.channel.ask).toHaveBeenCalledExactlyOnceWith({ scope, space, agent, question }, snapshot);
@@ -138,42 +178,33 @@ it('supports a separate offer explicitly bound to no message', async () => {
 it('fails closed for missing, stale or malformed acknowledgements without a retry', async () => {
   for (const ack of [null, { ...accepted, scope: otherId }, { ...accepted, space: otherSpace }, { ...accepted, extra: true }]) {
     const connection = local(member, ack);
-    const view = requireView(connection);
+    const view = requireMemberView(connection);
     await expect(view.port.ask(ask)).rejects.toThrow();
     expect(view.sent()).toBe(true);
-    await expect(requireView(connection).port.ask(ask)).rejects.toThrow();
+    await expect(requireMemberView(connection).port.ask(ask)).rejects.toThrow();
     expect(connection.channel.ask).toHaveBeenCalledOnce();
   }
 });
 
 it('rejects a retired pin before sending and at acknowledgement time', async () => {
   const connection = local(member);
-  const view = requireView(connection);
+  const view = requireMemberView(connection);
   const pending = view.port.ask(ask);
   connection.update(null);
   await expect(pending).rejects.toThrow();
   await expect(view.port.ask(ask)).rejects.toThrow();
   expect(bindSpaceAgent(connection.channel, member)).toBeNull();
   expect(connection.channel.ask).toHaveBeenCalledOnce();
-
-  const reviewConnection = local(owner, { ...accepted, scope: review.scope });
-  const reviewView = requireView(reviewConnection);
-  reviewConnection.update({ ...owner, frame: { ...review, body: 'Updated reply.' } });
-  await expect(reviewView.port.decide(decide)).rejects.toThrow();
-  expect(reviewConnection.channel.decide).not.toHaveBeenCalled();
 });
 
-it('lets only the owner decide the exact current ticket, once', async () => {
-  const connection = local(owner, { ...accepted, scope: review.scope });
-  const view = requireView(connection);
-  await expect(view.port.ask(ask)).rejects.toThrow();
-  await expect(view.port.decide({ ...decide, ticket: otherId })).rejects.toThrow();
-  await expect(view.port.decide({ ...decide, scope: offer.scope })).rejects.toThrow();
-  expect(connection.channel.decide).not.toHaveBeenCalled();
-  await expect(view.port.decide(decide)).resolves.toBeUndefined();
-  const reject = { ...decide, decision: 'reject' as const };
-  await expect(requireView(connection).port.decide(reject)).rejects.toThrow();
-  expect(connection.channel.decide).toHaveBeenCalledExactlyOnceWith(decide, owner);
+it('binds the owner to history with no action port and rejects a retired pin', () => {
+  const connection = local({ ...owner, entries: [entry, { ...entry, agent: otherId }] });
+  const pin = connection.channel.current();
+  expect(connection.bind()).toMatchObject({ role: 'owner', ownerView, entries: [entry] });
+  expect(connection.bind()).not.toHaveProperty('port');
+  connection.update(null);
+  expect(bindSpaceAgent(connection.channel, pin)).toBeNull();
+  expect(connection.channel.ask).not.toHaveBeenCalled();
 });
 
 it('renders actual member controls and sends a bound file only after explicit selection', async () => {
@@ -181,8 +212,7 @@ it('renders actual member controls and sends a bound file only after explicit se
   const connection = local(member);
   render(<SpaceAgentPanel channel={connection.channel} labels={labels} file={file} />);
   expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
-  expect(screen.queryByRole('region', { name: 'Owner review' })).not.toBeInTheDocument();
-  const history = screen.getByRole('list', { name: 'Approved agent history' });
+  const history = screen.getByRole('list', { name: 'Published agent history' });
   expect(within(history).getByText(entry.body)).toBeVisible();
   await user.click(address());
   expect(question()).toHaveAttribute('data-slot', 'textarea');
@@ -220,21 +250,15 @@ it('cannot send a message-bound offer without a matching local file label', asyn
   expect(connection.channel.ask).not.toHaveBeenCalled();
 });
 
-it('renders the exact owner review and no asking control, then locks both decisions', async () => {
-  const user = userEvent.setup();
-  const connection = local(owner, { ...accepted, scope: review.scope });
+it('shows only published owner history and nothing for a withheld reply, with no manual step', () => {
+  const connection = local(owner);
   render(<SpaceAgentPanel channel={connection.channel} labels={labels} />);
-  expect(screen.queryByRole('button', { name: 'Address agent' })).not.toBeInTheDocument();
-  expect(screen.getByRole('group', { name: 'Exact reply text' }).textContent).toBe(body);
-  expect(screen.getByText('Owner role')).toBeVisible();
-  expect(screen.getByText('Member role')).toBeVisible();
-  expect(approve()).toBeEnabled();
-  expect(reject()).toBeEnabled();
-  await user.click(approve());
-  expect(screen.getByRole('status')).toHaveTextContent('Decision accepted.');
-  expect(approve()).toBeDisabled();
-  expect(reject()).toBeDisabled();
-  expect(connection.channel.decide).toHaveBeenCalledExactlyOnceWith(decide, owner);
+  expect(screen.getByRole('region', { name: 'Space agent' })).toBeVisible();
+  expect(screen.queryByRole('button')).not.toBeInTheDocument();
+  expect(screen.queryByRole('list', { name: 'Published agent history' })).not.toBeInTheDocument();
+  act(() => connection.update({ ...owner, entries: [entry] }));
+  expect(within(screen.getByRole('list', { name: 'Published agent history' })).getByText(entry.body)).toBeVisible();
+  expect(screen.queryByRole('button')).not.toBeInTheDocument();
   expect(connection.channel.ask).not.toHaveBeenCalled();
 });
 
@@ -246,7 +270,7 @@ it('clears member drafts and history when the authenticated snapshot changes', a
   fireEvent.change(question(), { target: { value: ask.question } });
   const nextBinding = { ...memberBinding, scope: otherId };
   act(() => connection.update({ role: 'member', binding: nextBinding, frame: nextBinding }));
-  expect(screen.queryByRole('list', { name: 'Approved agent history' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('list', { name: 'Published agent history' })).not.toBeInTheDocument();
   expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
   await user.click(address());
   expect(question()).toHaveValue('');

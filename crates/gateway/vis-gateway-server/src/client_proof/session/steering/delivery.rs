@@ -9,34 +9,8 @@ use std::{
     sync::{RwLock, RwLockReadGuard},
 };
 
-/// A host may only install a decision produced by owner authorization. Withdrawal
-/// drains any synchronous Space delivery already using that exact decision.
-#[derive(Default)]
-pub(crate) struct Consent(RwLock<Option<super::Publication>>);
-impl Consent {
-    pub(crate) fn set(&self, decision: Option<super::Publication>) -> Result<(), Invalid> {
-        *self.0.write().map_err(|_| Invalid)? = decision;
-        Ok(())
-    }
-    pub(super) fn pin(
-        &self,
-        expected: super::Publication,
-    ) -> Result<RwLockReadGuard<'_, Option<super::Publication>>, Invalid> {
-        let guard = self.0.read().map_err(|_| Invalid)?;
-        if guard.as_ref() != Some(&expected) {
-            return Err(Invalid);
-        }
-        Ok(guard)
-    }
-    #[cfg(test)]
-    pub(crate) fn writable(&self) -> bool {
-        self.0.try_write().is_ok()
-    }
-}
-
 pub(crate) struct Host<'a> {
     pub(crate) base: &'a std::path::Path,
-    pub(super) consent: &'a Consent,
     pub(super) policy: &'a Policy<'a>,
     pub(super) pending: super::mention::Pending,
     generation: RwLock<u64>,
@@ -81,18 +55,15 @@ pub(crate) struct Permit<'a> {
     pub(super) request: Send<'a>,
     pub(super) model: Model<'a>,
     pub(super) destination: Destination<'a>,
+    pub(super) labels: Vec<&'static str>,
+    pub(super) outputs: Vec<vis_store_sqlite::spaces::chat::File>,
 }
 
 impl<'p> Host<'p> {
-    pub(crate) fn new(
-        policy: &'p Policy<'p>,
-        consent: &'p Consent,
-        base: &'p std::path::Path,
-    ) -> Self {
+    pub(crate) fn new(policy: &'p Policy<'p>, base: &'p std::path::Path) -> Self {
         Self {
             policy,
             base,
-            consent,
             pending: Default::default(),
             generation: RwLock::new(0),
         }
@@ -183,9 +154,40 @@ pub(crate) struct Routes<'a> {
     executor: NonZeroU64,
     bound: Vec<BoundRoute<'a>>,
 }
+impl Permit<'_> {
+    /// A trusted host freezes authorized outputs of this exact task, never
+    /// caller-supplied attachment IDs or a session-wide list.
+    pub(crate) fn with_outputs(
+        mut self,
+        operation: [u8; 32],
+        files: Vec<vis_store_sqlite::spaces::chat::File>,
+        labels: Vec<&'static str>,
+    ) -> Result<Self, Invalid> {
+        let mut unique = std::collections::BTreeSet::new();
+        if files.len() != labels.len()
+            || labels.iter().any(|label| {
+                label.trim().is_empty()
+                    || label.len() > 96
+                    || !label
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b" -_".contains(&b))
+                    || !unique.insert(*label)
+            })
+            || self.request.operation != operation
+            || !matches!(self.destination, Destination::History)
+            || self.request.mention.and_then(|m| m.chat.as_ref()).is_none()
+        {
+            return Err(Invalid);
+        }
+        vis_store_sqlite::spaces::chat::agent::validate_files(&files).map_err(|_| Invalid)?;
+        self.labels = labels;
+        self.outputs = files;
+        Ok(self)
+    }
+}
 impl Routes<'_> {
     /// Match an already queued send against standing host routes, not a
-    /// per-request owner decision. Never consume a Space publication grant here.
+    /// per-request owner decision.
     pub(crate) fn authorize<'a, R: Admissions>(
         &'a self,
         desk: &mut Desk<'_, R>,
@@ -228,6 +230,8 @@ impl Routes<'_> {
             request,
             model: bound.route.model,
             destination: bound.route.destination,
+            labels: Vec::new(),
+            outputs: Vec::new(),
         })
     }
 }

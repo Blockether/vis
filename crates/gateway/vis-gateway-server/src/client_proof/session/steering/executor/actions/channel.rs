@@ -1,13 +1,8 @@
-//! Disabled by construction: only an authenticated host holding a live Offer or
-//! Review can dispatch. No listener, route, background queue or credential input.
-use super::{
-    Admissions, Chat, Client, Completed, Decision, Desk, Invalid, Mention, Offer, Publication,
-    Review, Sha256, Stamp, token,
-};
+//! Only an authenticated host with a live offer can dispatch. No listener.
+use super::{Admissions, Chat, Client, Desk, Invalid, Mention, Offer, Sha256, Stamp};
 use crate::client_proof::portal::hex;
 use vis_contract::space_agent::{
-    SpaceAgentAccepted as Accepted, SpaceAgentAsk as Ask, SpaceAgentDecide as Decide,
-    SpaceAgentDecision, SpaceAgentEntry, SpaceAgentOffer, SpaceAgentReview,
+    SpaceAgentAccepted as Accepted, SpaceAgentAsk as Ask, SpaceAgentEntry, SpaceAgentOffer,
 };
 use vis_store_sqlite::spaces::chat::agent::Entry;
 
@@ -55,9 +50,7 @@ fn ask(bytes: &[u8]) -> Result<Ask, Invalid> {
     }
     Ok(q)
 }
-fn decide(bytes: &[u8]) -> Result<Decide, Invalid> {
-    read(bytes, &["scope", "space", "ticket", "decision"])
-}
+
 impl Offer {
     pub(crate) fn view(&self) -> Result<SpaceAgentOffer, Invalid> {
         let t = self.target();
@@ -99,83 +92,36 @@ impl Offer {
     }
 }
 
-pub(crate) struct PendingReview {
-    scope: String,
-    review: Review,
-}
-impl Completed<'_> {
-    /// Synchronous owner-only handoff inside the preview pins. The channel
-    /// must never block, reenter the gateway or cache an unapproved body.
-    pub(crate) fn present<R: Admissions>(
-        &self,
-        desk: &mut Desk<'_, R>,
-        sender: &Client<'_, R>,
-        owner: &Client<'_, R>,
-        show: impl FnOnce(SpaceAgentReview),
-    ) -> Result<PendingReview, Invalid> {
-        // A text-only preview cannot authorize unseen files.
-        if !self.files.is_empty() {
-            return Err(Invalid);
-        }
-        let scope = hex(&token()?);
-        let review = self.preview(desk, sender, owner, |preview| {
-            let space = preview.space.as_str();
-            show(SpaceAgentReview {
-                scope: scope.clone(),
-                space: space.into(),
-                agent: hex(&preview.agent),
-                audience: audience(space, preview.audience),
-                ticket: hex(&preview.ticket),
-                body: preview.body.into(),
-            });
-        })?;
-        Ok(PendingReview { scope, review })
-    }
-}
-impl PendingReview {
-    pub(crate) fn receive<R: Admissions>(
-        self,
-        desk: &mut Desk<'_, R>,
-        owner: &Client<'_, R>,
-        sender: &Client<'_, R>,
-        completed: &Completed<'_>,
-        bytes: &[u8],
-    ) -> Result<(Option<Publication>, Accepted), Invalid> {
-        let d = decide(bytes)?;
-        let ticket = self.review.ticket;
-        if d.scope != self.scope
-            || d.space != self.review.expected.space.as_str()
-            || d.ticket != hex(&ticket)
-        {
-            return Err(Invalid);
-        }
-        let decision = match d.decision {
-            SpaceAgentDecision::Approve => Decision::Approve,
-            SpaceAgentDecision::Reject => Decision::Reject,
-        };
-        let result = self
-            .review
-            .decide(desk, owner, sender, completed, ticket, decision)?;
-        Ok((
-            result,
-            Accepted {
-                scope: d.scope,
-                space: d.space,
-                accepted: true,
-            },
-        ))
-    }
-}
 /// Project only authorized history rows. A person's display name is never provenance.
 pub(crate) fn entry(row: Entry) -> Result<Option<SpaceAgentEntry>, Invalid> {
     match row {
         Entry::Person(_) => Ok(None),
-        Entry::Agent { files, .. } if !files.is_empty() => Err(Invalid),
+
         Entry::Agent {
-            id, agent, body, ..
+            id,
+            agent,
+            body,
+            files,
+            ..
         } => Ok(Some(SpaceAgentEntry {
             id: number(id)?,
             agent: hex(&agent),
+            files: if files.is_empty() {
+                None
+            } else {
+                Some(
+                    files
+                        .into_iter()
+                        .map(|file| {
+                            Ok(vis_contract::space_agent::SpaceAgentFile {
+                                name: file.name,
+                                media_type: file.media_type,
+                                size: file.size.try_into().map_err(|_| Invalid)?,
+                            })
+                        })
+                        .collect::<Result<Vec<_>, Invalid>>()?,
+                )
+            },
             body,
         })),
     }
@@ -188,8 +134,7 @@ mod tests {
     struct Exchange {
         offer: SpaceAgentOffer,
         ask: Ask,
-        review: SpaceAgentReview,
-        decide: Decide,
+
         accepted: Accepted,
         entry: SpaceAgentEntry,
     }
@@ -230,10 +175,7 @@ mod tests {
         assert_eq!(fixture.offer.scope, question.scope);
         assert_eq!(fixture.accepted.scope, question.scope);
         assert_eq!(fixture.offer.message, question.message);
-        let decision = decide(&vis_codec::json::to_vec(&fixture.decide).unwrap()).unwrap();
-        assert_eq!(fixture.review.scope, decision.scope);
-        assert_eq!(fixture.review.ticket, decision.ticket);
-        assert_eq!(fixture.review.body, fixture.entry.body);
+
         assert_eq!(fixture.entry.agent, question.agent);
         assert!(
             ask(br#"{"scope":"x","agent":"a","space":"s","question":"q","session":"private"}"#)
@@ -244,12 +186,6 @@ mod tests {
         );
         assert!(
             ask(br#"{"scope":"x","agent":"a","space":"s","question":"q","question":"r"}"#).is_err()
-        );
-        assert!(
-            decide(
-                br#"{"scope":"x","space":"s","ticket":"t","decision":"approve","body":"changed"}"#
-            )
-            .is_err()
         );
     }
 }

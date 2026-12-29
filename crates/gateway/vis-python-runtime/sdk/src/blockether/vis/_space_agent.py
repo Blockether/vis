@@ -10,6 +10,10 @@ _ID = re.compile(r"[0-9a-f]{64}")
 _SPACE = re.compile(r"space:[0-9a-f]{32}")
 _MAX_SAFE_ID = (1 << 53) - 1
 _MAX_QUESTION_SCALARS = 4096
+_MAX_FILES = 8
+_MAX_FILE_BYTES = 1 << 20
+_MAX_FILE_METADATA_BYTES = 255
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 _SURROGATE = re.compile(r"[\ud800-\udfff]")
 
 
@@ -131,39 +135,6 @@ class _Ask(_Scoped):
 
 
 @dataclass(frozen=True, slots=True)
-class _Review(_Scoped):
-    agent: str
-    audience: tuple[str, ...]
-    ticket: str
-    body: str
-
-    @classmethod
-    def from_wire(cls, value: object) -> Self:
-        row = _fields(value, ("scope", "space", "agent", "audience", "ticket", "body"))
-        return cls(
-            *_scope(row),
-            _id(row["agent"], "agent"),
-            _audience(row["audience"]),
-            _id(row["ticket"], "ticket"),
-            _body(row["body"]),
-        )
-
-
-@dataclass(frozen=True, slots=True)
-class _Decide(_Scoped):
-    ticket: str
-    decision: Literal["approve", "reject"]
-
-    @classmethod
-    def from_wire(cls, value: object) -> Self:
-        row = _fields(value, ("scope", "space", "ticket", "decision"))
-        decision = _text(row["decision"], "decision")
-        if decision != "approve" and decision != "reject":
-            raise ValueError("Invalid Space agent decision")
-        return cls(*_scope(row), _id(row["ticket"], "ticket"), decision)
-
-
-@dataclass(frozen=True, slots=True)
 class _Accepted(_Scoped):
     accepted: Literal[True]
 
@@ -175,17 +146,76 @@ class _Accepted(_Scoped):
         return cls(*_scope(row), True)
 
 
+def _file_metadata_text(value: object, field: str) -> str:
+    text = _text(value, field)
+    if len(text) > _MAX_FILE_METADATA_BYTES or (
+        _CONTROL.search(text) or len(text.encode("utf-8")) > _MAX_FILE_METADATA_BYTES
+    ):
+        raise ValueError(f"Invalid Space agent {field}")
+    return text
+
+
+@dataclass(frozen=True, slots=True)
+class _File(_Record):
+    name: str
+    media_type: str
+    size: int
+
+    @classmethod
+    def from_wire(cls, value: object) -> Self:
+        row = _fields(value, ("name", "media_type", "size"))
+        size = row["size"]
+        if type(size) is not int or not 0 <= size <= _MAX_FILE_BYTES:
+            raise ValueError("Invalid Space agent file size")
+        name = _file_metadata_text(row["name"], "file name")
+        media_type = _file_metadata_text(row["media_type"], "media type")
+        # With controls already rejected, strip matches Rust's Unicode White_Space.
+        if (
+            not name
+            or name != name.strip()
+            or name.endswith(".")
+            or any(char in name for char in "/\\:")
+        ):
+            raise ValueError("Invalid Space agent file name")
+        if not media_type.strip():
+            raise ValueError("Invalid Space agent media type")
+        return cls(name, media_type, size)
+
+
+def _files(value: object) -> tuple[_File, ...]:
+    if not isinstance(value, list) or not 1 <= len(value) <= _MAX_FILES:
+        raise ValueError("Invalid Space agent file list")
+    files = tuple(_File.from_wire(file) for file in value)
+    if len({file.name for file in files}) != len(files):
+        raise ValueError("Space agent file names must be distinct")
+    if sum(file.size for file in files) > _MAX_FILE_BYTES:
+        raise ValueError("Space agent files exceed the total byte limit")
+    return files
+
+
 @dataclass(frozen=True, slots=True)
 class _Entry(_Record):
     agent: str
     id: int
     body: str
+    files: tuple[_File, ...] | None = None
 
     @classmethod
     def from_wire(cls, value: object) -> Self:
-        row = _fields(value, ("agent", "id", "body"))
+        row = _fields(value, ("agent", "id", "body"), ("files",))
         return cls(
             _id(row["agent"], "agent"),
             _message_id(row["id"]),
             _body(row["body"]),
+            _files(row["files"]) if "files" in row else None,
         )
+
+    def to_wire(self) -> dict[str, object]:
+        row: dict[str, object] = asdict(self)
+        files = row["files"]
+        if files is None:
+            del row["files"]
+        elif isinstance(files, tuple):
+            row["files"] = list(files)
+        self.from_wire(row)
+        return row

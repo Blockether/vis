@@ -19286,13 +19286,6 @@
         "thinking"
       ]
     },
-    "space_agent_decision": {
-      "type": "string",
-      "enum": [
-        "approve",
-        "reject"
-      ]
-    },
     "space_agent_offer": {
       "type": "object",
       "additionalProperties": false,
@@ -19366,76 +19359,6 @@
         "question"
       ]
     },
-    "space_agent_review": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "scope": {
-          "type": "string",
-          "pattern": "^[0-9a-f]{64}$"
-        },
-        "space": {
-          "type": "string",
-          "pattern": "^space:[0-9a-f]{32}$"
-        },
-        "agent": {
-          "type": "string",
-          "pattern": "^[0-9a-f]{64}$"
-        },
-        "audience": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "pattern": "^[0-9a-f]{64}$"
-          },
-          "uniqueItems": true,
-          "minItems": 2
-        },
-        "ticket": {
-          "type": "string",
-          "pattern": "^[0-9a-f]{64}$"
-        },
-        "body": {
-          "type": "string",
-          "minLength": 1
-        }
-      },
-      "required": [
-        "scope",
-        "space",
-        "agent",
-        "audience",
-        "ticket",
-        "body"
-      ]
-    },
-    "space_agent_decide": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "scope": {
-          "type": "string",
-          "pattern": "^[0-9a-f]{64}$"
-        },
-        "space": {
-          "type": "string",
-          "pattern": "^space:[0-9a-f]{32}$"
-        },
-        "ticket": {
-          "type": "string",
-          "pattern": "^[0-9a-f]{64}$"
-        },
-        "decision": {
-          "$ref": "#/$defs/space_agent_decision"
-        }
-      },
-      "required": [
-        "scope",
-        "space",
-        "ticket",
-        "decision"
-      ]
-    },
     "space_agent_accepted": {
       "type": "object",
       "additionalProperties": false,
@@ -19459,6 +19382,29 @@
         "accepted"
       ]
     },
+    "space_agent_file": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "media_type": {
+          "type": "string"
+        },
+        "size": {
+          "description": "The file size in bytes.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1048576
+        }
+      },
+      "required": [
+        "name",
+        "media_type",
+        "size"
+      ]
+    },
     "space_agent_entry": {
       "type": "object",
       "additionalProperties": false,
@@ -19475,6 +19421,15 @@
         "body": {
           "type": "string",
           "minLength": 1
+        },
+        "files": {
+          "description": "Attachment metadata. File names must be distinct and the sum of sizes must not exceed 1 MiB.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": {
+            "$ref": "#/$defs/space_agent_file"
+          }
         }
       },
       "required": [

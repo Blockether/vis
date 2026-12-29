@@ -63,10 +63,6 @@ function panel(io: ReturnType<typeof gateway>, initial: SpaceAgentSnapshot, mess
       if (!connected || current !== pin || pin.role !== 'member') throw new Error('Not the sender');
       return io.send(request, 'asked');
     },
-    async decide(request, pin) {
-      if (!connected || current !== pin || pin.role !== 'owner') throw new Error('Not the reviewer');
-      return io.send(request, 'decided');
-    },
   };
   const { space, scope } = initial.binding;
   const file = message === undefined ? undefined : { space, scope, message, label: 'notes.txt' };
@@ -78,30 +74,40 @@ function panel(io: ReturnType<typeof gateway>, initial: SpaceAgentSnapshot, mess
       for (const listener of listeners) listener();
     });
     expect(view.container).toBeEmptyDOMElement();
-  }, async history(approved: boolean) {
+  }, async history(published: boolean) {
     const entries = await io.next(`${initial.role}-history`);
     if (!Array.isArray(entries) || !entries.every(spaceAgentWire.entry)) throw new Error('Invalid history');
-    expect(entries).toHaveLength(approved ? 1 : 0);
+    expect(entries).toHaveLength(published ? 1 : 0);
     act(() => {
       current = { ...current, entries };
       for (const listener of listeners) listener();
     });
-    const list = ui.queryByRole('list', { name: 'Approved agent history' });
-    if (approved) {
+    const list = ui.queryByRole('list', { name: 'Published agent history' });
+    if (published) {
       expect(list).toBeVisible();
       expect(list).toHaveTextContent('answer');
+      const files = within(ui.getByRole('list', { name: 'Reply attachments' }));
+      const rows = files.getAllByRole('listitem');
+      expect(rows.map(row => row.textContent)).toEqual([
+        'report.pdf · application/pdf · 9 bytes',
+        'chart.png · image/png · 8 bytes',
+      ]);
+      for (const row of rows) expect(row).toBeVisible();
+      expect(ui.queryByText('unused.wav')).toBeNull();
+      expect(files.queryByRole('link')).toBeNull();
+      expect(files.queryByRole('button')).toBeNull();
     } else expect(list).toBeNull();
     return entries;
   } };
 }
 
-it.skipIf(!binary)('exchanges reviewed Space replies with the isolated Rust gateway and local provider', async () => {
+it.skipIf(!binary)('exchanges agent-published Space replies with the isolated Rust gateway and local provider', async () => {
   if (!binary) throw new Error('Missing test binary');
   const io = gateway(binary);
   const user = userEvent.setup();
   try {
     // EOF must come last. The read side remains available for the test assertions.
-    for (const question of ['chat file', 'reject reply', 'withdraw send', 'restart', 'logout', 'disconnect'] as const) {
+    for (const question of ['chat file', 'withhold reply', 'withdraw send', 'restart', 'logout', 'disconnect'] as const) {
       const selected = await io.next('selected');
       if (typeof selected !== 'number' || !Number.isSafeInteger(selected) || selected < 1) throw new Error('Invalid selection');
       const frame = await io.next('offer');
@@ -117,7 +123,7 @@ it.skipIf(!binary)('exchanges reviewed Space replies with the isolated Rust gate
       await user.click(member.ui.getByRole('checkbox', { name: 'Include reviewed file: notes.txt' }));
       await user.click(send);
       await member.ui.findByText('Question accepted.');
-      if (question !== 'chat file' && question !== 'reject reply') {
+      if (question !== 'chat file' && question !== 'withhold reply') {
         expect(await io.next('streaming')).toBe(question);
         member.retire();
         if (question === 'disconnect') {
@@ -130,24 +136,16 @@ it.skipIf(!binary)('exchanges reviewed Space replies with the isolated Rust gate
         member.close();
         continue;
       }
-      const approve = question === 'chat file';
-      const review = await io.next('review');
-      if (!spaceAgentWire.review(review)) throw new Error('Expected owner review');
-      expect(review.scope).not.toBe(frame.scope);
-      expect(review).toMatchObject({ ...binding, scope: review.scope, body: 'answer' });
-      const owner = panel(io, { role: 'owner', binding: { ...binding, scope: review.scope }, frame: review });
-      expect(member.ui.queryByText(review.body)).toBeNull();
-      expect(member.ui.queryByRole('region', { name: 'Owner review' })).toBeNull();
-      expect(owner.ui.queryByRole('button', { name: 'Address agent' })).toBeNull();
-      expect(owner.ui.getByRole('group', { name: 'Exact reply text' }).textContent).toBe(review.body);
-      const action = approve ? 'Approve publication' : 'Reject reply';
-      await user.click(owner.ui.getByRole('button', { name: action }));
-      await owner.ui.findByText('Decision accepted.');
-      for (const name of ['Reject reply', 'Approve publication']) {
-        expect(owner.ui.getByRole('button', { name })).toBeDisabled();
-      }
-      const published = await member.history(approve);
-      expect(await owner.history(approve)).toEqual(published);
+      const ownerView = await io.next('owner-view');
+      if (!spaceAgentWire.ownerView(ownerView)) throw new Error('Expected owner history view');
+      expect(ownerView.scope).not.toBe(frame.scope);
+      expect(ownerView).toEqual({ ...binding, scope: ownerView.scope });
+      const owner = panel(io, { role: 'owner', binding: ownerView, frame: ownerView });
+      expect(owner.ui.queryByRole('button')).toBeNull();
+      const shouldPublish = question === 'chat file';
+      const published = await member.history(shouldPublish);
+      expect(await owner.history(shouldPublish)).toEqual(published);
+      expect(owner.ui.queryByRole('button')).toBeNull();
       owner.close();
       member.close();
     }

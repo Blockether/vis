@@ -466,7 +466,7 @@ impl Desk {
                         .first()
                         .filter(|m| m.id == id && m.mine)
                         .ok_or(Invalid)?;
-                    if row.file.as_ref().is_none_or(|f| f.size > 64 * 1024) {
+                    if row.file.as_ref().is_none_or(|f| f.size > 1024 * 1024) {
                         return Err(Invalid);
                     }
                     let selected = self

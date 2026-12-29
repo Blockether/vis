@@ -92,31 +92,6 @@ pub(crate) struct Scope<'a> {
     pub session: &'a str,
     pub origin: &'a Origin,
 }
-/// A host policy may retain or withdraw this owner decision. Never reconstruct
-/// it from a peer's operation ID, or from the request being released.
-#[derive(Clone, PartialEq, Eq)]
-pub(crate) struct Publication {
-    session_scope: [u8; 32],
-    space: SharedSpaceId,
-    epoch: NonZeroU64,
-    operation: [u8; 32],
-    started: Receipt,
-    reply: [u8; 32],
-}
-
-/// Freeze ordered copies, not paths. Bind the entire owner preview to the
-/// publication decision, including filenames, media types and exact bytes.
-fn result_digest(text: &str, files: &[vis_store_sqlite::spaces::chat::File]) -> [u8; 32] {
-    let mut hash = Sha256::new()
-        .chain_update(b"vis:approved-result\0")
-        .chain_update(Sha256::digest(text.as_bytes()));
-    for file in files {
-        hash.update(Sha256::digest(file.name.as_bytes()));
-        hash.update(Sha256::digest(file.media_type.as_bytes()));
-        hash.update(Sha256::digest(&file.bytes));
-    }
-    hash.finalize()
-}
 pub(crate) struct Current {
     pub epoch: NonZeroU64,
 }
@@ -403,7 +378,7 @@ impl<'a, R: Admissions> Desk<'a, R> {
     }
     /// Both direct input and a structured Space mention require an explicit
     /// Send grant for this exact origin. Pending means queued for execution,
-    /// not awaiting owner approval. Publication is a separate decision.
+    /// not awaiting owner approval. The agent separately chooses what to publish.
     pub(crate) fn accept(
         &mut self,
         client: &Client<'_, R>,
@@ -479,26 +454,6 @@ impl<'a, R: Admissions> Desk<'a, R> {
                 Ok(admission)
             },
         )
-    }
-    /// Only the session owner can authorize publication. A tool approval or
-    /// send grant does not confer this right. This does not release the text.
-    #[cfg(test)]
-    pub(crate) fn approve_publication(
-        &mut self,
-        client: &Client<'_, R>,
-        sender: IdentityId,
-        request: Send<'_>,
-        reply: &str,
-    ) -> Result<Publication, Invalid> {
-        let _window = request.pin()?;
-        self.live(client, |desk, state, actor| {
-            if actor != desk.owner.human {
-                return Err(Invalid);
-            }
-            let (saved, current) = desk.receipt(state, sender, request, Phase::Started)?;
-            let _chat = request.chat(desk, None)?;
-            desk.publication(request, *saved, current.epoch, result_digest(reply, &[]))
-        })
     }
     pub(crate) fn start(
         &mut self,
@@ -607,33 +562,6 @@ impl<'a, R: Admissions> Desk<'a, R> {
             .map_err(|_| Invalid)
     }
 
-    /// An explicit owner decision on a completed Space result. A missing or
-    /// mismatched approval alone must not terminate anything.
-    #[cfg(test)]
-    pub(crate) fn deny_publication(
-        &mut self,
-        client: &Client<'_, R>,
-        sender: IdentityId,
-        request: Send<'_>,
-        completed: &Run,
-    ) -> Result<(), Invalid> {
-        if completed.operation != request.operation
-            || completed.scope != self.ledger.scope()
-            || completed.executor != self.executor
-        {
-            return Err(Invalid);
-        }
-        self.live(client, |desk, state, actor| {
-            if actor != desk.owner.human || !matches!(request.origin, Origin::Space(_)) {
-                return Err(Invalid);
-            }
-            desk.receipt(state, sender, request, Phase::Started)?;
-            state
-                .settle(request.operation, Phase::PublicationDenied)
-                .ok_or(Invalid)
-        })
-    }
-
     pub(crate) fn withdraw(
         &mut self,
         client: &Client<'_, R>,
@@ -651,20 +579,13 @@ impl<'a, R: Admissions> Desk<'a, R> {
         request: Send<'_>,
         reply: &'r str,
     ) -> Result<(Origin, &'r str), Invalid> {
-        self.release_checked(
-            client,
-            request,
-            result_digest(reply, &[]),
-            || Ok(()),
-            |_| delivery::Delivery::Accepted,
-        )?;
+        self.release_checked(client, request, || Ok(()), |_| delivery::Delivery::Accepted)?;
         Ok((request.origin.clone(), reply))
     }
     fn release_checked<T>(
         &mut self,
         client: &Client<'_, R>,
         request: Send<'_>,
-        reply: [u8; 32],
         pin: impl FnOnce() -> Result<T, Invalid>,
         deliver: impl FnOnce(&dyn Fn() -> bool) -> delivery::Delivery,
     ) -> Result<delivery::Delivery, Invalid> {
@@ -673,24 +594,15 @@ impl<'a, R: Admissions> Desk<'a, R> {
             client,
             || None,
             |desk, state, person, _| {
-                let (saved, current) = desk.receipt(state, person, request, Phase::Started)?;
-                let consent = match request.origin {
-                    Origin::Space(_) => Some(desk.host.consent.pin(desk.publication(
-                        request,
-                        *saved,
-                        current.epoch,
-                        reply,
-                    )?)?),
-                    Origin::Direct => None,
-                };
+                let (_, current) = desk.receipt(state, person, request, Phase::Started)?;
                 let guard = pin()?;
                 let chat = request.chat(desk, Some(client))?;
                 state
                     .settle(request.operation, Phase::Released)
                     .ok_or(Invalid)?;
-                Ok((guard, consent, chat, current))
+                Ok((guard, chat, current))
             },
-            |(_guard, _consent, _chat, expected), access, current| {
+            |(_guard, _chat, expected), access, current| {
                 // Commit before crossing the boundary. An expired proof or a lost
                 // acknowledgement cannot make this operation replayable.
                 let policy = access.current(client.target.human, request.origin);
@@ -726,25 +638,6 @@ impl<R: Admissions> Live<'_, '_, R> {
             return Err(Invalid);
         }
         Ok((saved, current))
-    }
-    fn publication(
-        &self,
-        request: Send<'_>,
-        started: Receipt,
-        epoch: NonZeroU64,
-        reply: [u8; 32],
-    ) -> Result<Publication, Invalid> {
-        let Origin::Space(space) = request.origin else {
-            return Err(Invalid);
-        };
-        Ok(Publication {
-            session_scope: scope_key(self.owner, &self.id, self.personal),
-            space: space.clone(),
-            epoch,
-            operation: request.operation,
-            started,
-            reply,
-        })
     }
     fn current(&self, person: IdentityId, origin: &Origin) -> Result<Current, Invalid> {
         (self.host.policy)(Scope {

@@ -7,13 +7,13 @@ import pytest
 from blockether.vis._space_agent import (
     _Accepted,
     _Ask,
-    _Decide,
     _Entry,
     _Offer,
-    _Review,
 )
+from jsonschema import Draft202012Validator
 from sdk_paths import CONTRACT
 
+_SCHEMA = json.loads((CONTRACT / "schema/gateway.json").read_text(encoding="utf-8"))
 _ROWS = json.loads((CONTRACT / "fixtures/space-agent.json").read_text(encoding="utf-8"))
 _LIMITS = json.loads(
     (CONTRACT / "fixtures/space-agent-limits.json").read_text(encoding="utf-8")
@@ -21,11 +21,19 @@ _LIMITS = json.loads(
 _RECORDS = {
     "offer": _Offer,
     "ask": _Ask,
-    "review": _Review,
-    "decide": _Decide,
     "accepted": _Accepted,
     "entry": _Entry,
 }
+
+
+def test_schema_has_only_the_agent_owned_flow_records():
+    assert {key for key in _SCHEMA["$defs"] if key.startswith("space_agent_")} == {
+        "space_agent_offer",
+        "space_agent_ask",
+        "space_agent_accepted",
+        "space_agent_entry",
+        "space_agent_file",
+    }
 
 
 def test_fixture_has_one_example_for_each_record():
@@ -82,18 +90,16 @@ def test_message_ids_are_positive_safe_integers(name, field):
         ("offer", "space", "space:" + "A" * 32),
         ("offer", "space", "a" * 32),
         ("entry", "agent", "g" * 64),
-        ("decide", "ticket", "a" * 64 + "\n"),
-        ("decide", "decision", "allow"),
+        ("offer", "agent", "a" * 64 + "\n"),
         ("accepted", "accepted", 1),
         ("accepted", "accepted", False),
-        ("review", "body", ["text"]),
+        ("entry", "body", ["text"]),
         ("entry", "body", None),
         ("ask", "question", 1),
         ("ask", "question", " \t\n"),
         ("ask", "question", "x" * 4097),
         ("ask", "question", "\ud800x"),
         ("ask", "question", "x\udfff"),
-        ("review", "body", "\ud800"),
         ("entry", "body", "\udfff"),
     ),
 )
@@ -102,10 +108,9 @@ def test_record_rejects_invalid_values(name, field, value):
         _RECORDS[name].from_wire(dict(_ROWS[name], **{field: value}))
 
 
-@pytest.mark.parametrize("name", ("offer", "review"))
-def test_audience_must_be_an_array_of_distinct_ids(name):
-    row = _ROWS[name]
-    decode = _RECORDS[name].from_wire
+def test_audience_must_be_an_array_of_distinct_ids():
+    row = _ROWS["offer"]
+    decode = _Offer.from_wire
     first, second = row["audience"]
     for audience in (
         [],
@@ -138,17 +143,129 @@ def test_record_preserves_exact_question_at_scalar_limit():
     assert _Ask.from_wire(row).to_wire() == row
 
 
-@pytest.mark.parametrize("name", ("review", "entry"))
-def test_body_must_not_be_empty(name):
+def test_body_must_not_be_empty():
     with pytest.raises(ValueError):
-        _RECORDS[name].from_wire(dict(_ROWS[name], body=_LIMITS["invalidBody"]))
-    row = dict(_ROWS[name], body=" ")
-    assert _RECORDS[name].from_wire(row).to_wire() == row
+        _Entry.from_wire(dict(_ROWS["entry"], body=_LIMITS["invalidBody"]))
+    row = dict(_ROWS["entry"], body=" ")
+    assert _Entry.from_wire(row).to_wire() == row
 
 
-def test_reject_is_a_valid_decision():
-    row = dict(_ROWS["decide"], decision="reject")
-    assert _Decide.from_wire(row).to_wire() == row
+_MIB = 1 << 20
+
+
+def _file(name="attachment.bin", size=0):
+    return {"name": name, "media_type": "application/octet-stream", "size": size}
+
+
+def test_entry_file_shape_matches_gateway_schema():
+    validator = Draft202012Validator({**_SCHEMA, "$ref": "#/$defs/space_agent_entry"})
+    assert validator.is_valid(_ROWS["entry"])
+    files = [_file(str(i), _MIB if i == 0 else 0) for i in range(8)]
+    assert validator.is_valid(dict(_ROWS["entry"], files=files))
+    for invalid in (
+        None,
+        [],
+        [*files, _file()],
+        [_file(size=-1)],
+        [_file(size=_MIB + 1)],
+    ):
+        assert not validator.is_valid(dict(_ROWS["entry"], files=invalid))
+    assert not validator.is_valid(
+        dict(_ROWS["entry"], files=[dict(_file(), extra=True)])
+    )
+
+
+def test_entry_round_trips_files_at_the_count_and_size_limits():
+    files = [_file(f"attachment-{i}.bin", _MIB if i == 0 else 0) for i in range(8)]
+    files[1]["media_type"] = "application/vnd.example.data"
+    row = dict(_ROWS["entry"], files=files)
+    record = _Entry.from_wire(row)
+    assert record.to_wire() == row
+    assert _Entry.from_wire(record.to_wire()) == record
+
+
+@pytest.mark.parametrize(
+    "files",
+    (
+        None,
+        [],
+        (_file(),),
+        [_file(str(i)) for i in range(9)],
+        [_file(size=_MIB + 1)],
+        [_file(size=-1)],
+        [_file(size=True)],
+        [_file(size=1.0)],
+        [_file(size="1")],
+        [_file("first", _MIB), _file("second", 1)],
+        [_file(size=1), _file(size=2)],
+        [dict(_file(), name=1)],
+        [dict(_file(), media_type=None)],
+        [dict(_file(), extra=True)],
+        [{"name": "attachment.bin", "media_type": "application/octet-stream"}],
+        [None],
+    ),
+)
+def test_entry_rejects_invalid_files(files):
+    with pytest.raises(ValueError):
+        _Entry.from_wire(dict(_ROWS["entry"], files=files))
+
+
+@pytest.mark.parametrize(
+    "name",
+    (
+        "",
+        " leading.bin",
+        "trailing.bin\u00a0",
+        ".",
+        "..",
+        "trailing.",
+        "sub/file.bin",
+        "sub\\file.bin",
+        "C:file.bin",
+        "a\0b",
+        "a\n b",
+        "a\x7fb",
+        "a\x85b",
+        "a\ud800b",
+        "x" * 256,
+        "é" * 128,
+    ),
+)
+def test_entry_rejects_unsafe_file_names(name):
+    with pytest.raises(ValueError):
+        _Entry.from_wire(dict(_ROWS["entry"], files=[_file(name)]))
+
+
+@pytest.mark.parametrize(
+    "media_type",
+    ("", " \u00a0", "text/plain\r\n", "x\x85y", "\udfff", "x" * 256, "é" * 128),
+)
+def test_entry_rejects_invalid_media_types(media_type):
+    files = [dict(_file(), media_type=media_type)]
+    with pytest.raises(ValueError):
+        _Entry.from_wire(dict(_ROWS["entry"], files=files))
+
+
+def test_entry_preserves_metadata_at_the_utf8_byte_limit():
+    files = [dict(_file("\ufeff" + "é" * 126), media_type=" " + "é" * 126 + "x ")]
+    row = dict(_ROWS["entry"], files=files)
+    assert _Entry.from_wire(row).to_wire() == row
+
+
+def test_entry_encoding_rechecks_file_metadata():
+    record = _Entry.from_wire(dict(_ROWS["entry"], files=[_file()]))
+    assert record.files is not None
+    bad = replace(record, files=(replace(record.files[0], name="../escape"),))
+    with pytest.raises(ValueError):
+        bad.to_wire()
+
+
+def test_entry_encoding_rechecks_file_limits():
+    record = _Entry.from_wire(dict(_ROWS["entry"], files=[_file()]))
+    assert record.files is not None
+    bad = replace(record, files=record.files * 2)
+    with pytest.raises(ValueError):
+        bad.to_wire()
 
 
 def test_encoding_rechecks_record_values():

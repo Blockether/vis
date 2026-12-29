@@ -13,6 +13,83 @@ use std::{
 
 use crate::store::project_admin::note_share::desk::chat_steering as chat;
 type Stamp = [u8; 32];
+pub(super) fn attachment(
+    media: &str,
+    bytes: &[u8],
+) -> Result<vis_llm_providers::canonical::Content, Invalid> {
+    use vis_llm_providers::canonical::Content;
+    if media.len() > 127
+        || !media
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"/.-+_".contains(&b))
+        || bytes.is_empty()
+        || bytes.len() > 1024 * 1024
+    {
+        return Err(Invalid);
+    }
+    let (kind, sub) = media.split_once('/').ok_or(Invalid)?;
+    if sub.is_empty() || sub.contains('/') {
+        return Err(Invalid);
+    }
+    if kind == "text" || matches!(media, "application/json" | "application/xml") {
+        if bytes.len() > 64 * 1024 || bytes.contains(&0) {
+            return Err(Invalid);
+        }
+        return Ok(Content::Text {
+            text: std::str::from_utf8(bytes).map_err(|_| Invalid)?.to_owned(),
+        });
+    }
+    let data = vis_contract::base64::base64_encode(bytes);
+    Ok(match kind {
+        "image" if crate::turns::image_bytes(media, &data) => Content::Image {
+            url: format!("data:{media};base64,{data}").into(),
+            detail: None,
+        },
+        "audio" => Content::Audio {
+            media_type: media.into(),
+            data: data.into(),
+        },
+        "video" => Content::Video {
+            media_type: media.into(),
+            data: data.into(),
+        },
+        "application" if media == "application/pdf" && bytes.starts_with(b"%PDF-") => {
+            Content::Document {
+                name: "attachment.pdf".into(),
+                media_type: media.into(),
+                data: data.into(),
+            }
+        }
+        _ => return Err(Invalid),
+    })
+}
+#[cfg(test)]
+#[test]
+fn selected_media_are_inline_never_host_references() {
+    use vis_llm_providers::canonical::Content;
+    for (mime, data) in [
+        ("application/pdf", b"%PDF-1.7".as_slice()),
+        ("image/png", b"\x89PNG\r\n\x1a\n"),
+        ("audio/wav", b"RIFF"),
+        ("video/mp4", b"video"),
+    ] {
+        let part = attachment(mime, data).unwrap();
+        let encoded = vis_contract::base64::base64_encode(data);
+        match part {
+            Content::Image { url, .. } => {
+                assert_eq!(url.as_ref(), format!("data:{mime};base64,{encoded}"))
+            }
+            Content::Audio { data, .. }
+            | Content::Video { data, .. }
+            | Content::Document { data, .. } => assert_eq!(data.as_ref(), encoded),
+            _ => panic!("expected inline media"),
+        }
+    }
+    assert!(attachment("application/pdf", b"/private").is_err());
+    assert!(attachment("text/plain", b"a\0b").is_err());
+    assert!(attachment("audio/invalid;param", b"x").is_err());
+}
+
 pub(crate) struct Member {
     pub human: IdentityId,
     pub stamp: Stamp,
@@ -164,7 +241,7 @@ pub(crate) struct Mention {
     operation: [u8; 32],
     question: String,
     pub(super) audience: Vec<Stamp>,
-    pub(super) file: Option<String>,
+    pub(super) file: Option<(String, vis_llm_providers::canonical::Content)>,
     digest: [u8; 32],
 }
 
@@ -303,18 +380,14 @@ impl<R: Admissions> Desk<'_, R> {
             if file.space != window.space
                 || file.message <= 0
                 || !recipients.is_subset(&audience(file.original)?)
-                || !matches!(file.media_type, "text/plain" | "text/markdown")
-                || file.bytes.is_empty()
-                || file.bytes.len() > 64 * 1024
-                || file.bytes.contains(&0)
             {
                 return Err(Invalid);
             }
-            let text = std::str::from_utf8(file.bytes).map_err(|_| Invalid)?;
+            let part = attachment(file.media_type, file.bytes)?;
             hash.update(file.message.to_be_bytes());
             hash.update(Sha256::digest(file.media_type.as_bytes()));
             hash.update(Sha256::digest(file.bytes));
-            Some(text.to_owned())
+            Some((file.media_type.to_owned(), part))
         } else {
             None
         };

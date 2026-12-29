@@ -2879,8 +2879,6 @@ export interface SessionRead {
 /** Where a search found its words. */
 export type SearchSide = 'request' | 'reply' | 'thinking';
 
-export type SpaceAgentDecision = 'approve' | 'reject';
-
 export interface SpaceAgentOffer {
   scope: string;
   space: string;
@@ -2897,32 +2895,25 @@ export interface SpaceAgentAsk {
   message?: number;
 }
 
-export interface SpaceAgentReview {
-  scope: string;
-  space: string;
-  agent: string;
-  audience: string[];
-  ticket: string;
-  body: string;
-}
-
-export interface SpaceAgentDecide {
-  scope: string;
-  space: string;
-  ticket: string;
-  decision: SpaceAgentDecision;
-}
-
 export interface SpaceAgentAccepted {
   scope: string;
   space: string;
   accepted: true;
 }
 
+export interface SpaceAgentFile {
+  name: string;
+  media_type: string;
+  /** The file size in bytes. */
+  size: number;
+}
+
 export interface SpaceAgentEntry {
   agent: string;
   id: number;
   body: string;
+  /** Attachment metadata. */
+  files?: SpaceAgentFile[];
 }
 
 export interface TranscriptSearch {

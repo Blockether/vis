@@ -250,11 +250,8 @@ async fn owner_removal_cuts_off_all_devices_and_outstanding_proofs_across_restar
         assert_eq!(row.payload, entry.payload);
         sid
     });
-    use crate::client_proof::session::steering::{
-        Current, Origin, Right, Scope, delivery::Consent,
-    };
+    use crate::client_proof::session::steering::{Current, Origin, Right, Scope};
     let generation = std::cell::Cell::new(1);
-    let publish = Consent::default();
     let policy = |scope: Scope<'_>| {
         assert_eq!(scope.owner, a.human);
         assert_eq!(scope.sender, b.human);
@@ -267,8 +264,7 @@ async fn owner_removal_cuts_off_all_devices_and_outstanding_proofs_across_restar
         })
     };
     let base = dir.canonicalize().unwrap().join("member-projects");
-    let policy =
-        crate::client_proof::session::steering::delivery::Host::new(&policy, &publish, &base);
+    let policy = crate::client_proof::session::steering::delivery::Host::new(&policy, &base);
     let mut desk = steering::exercise(
         &sessions,
         [
@@ -285,7 +281,6 @@ async fn owner_removal_cuts_off_all_devices_and_outstanding_proofs_across_restar
         &dir,
         &policy,
         &generation,
-        &publish,
     )
     .await;
     // The stream interruption case explicitly logged out the second device.

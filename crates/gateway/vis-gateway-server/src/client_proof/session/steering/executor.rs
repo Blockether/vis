@@ -18,6 +18,7 @@ pub(crate) struct Model<'a> {
     pub gateway: &'a Arc<Gateway>,
     pub provider: &'a dyn Provider,
     pub name: &'a str,
+    pub accepts: &'a (dyn Fn(&str) -> bool + Sync),
 }
 
 // Pin first: the credential or the absolute deadline can expire while waiting.
@@ -51,18 +52,16 @@ impl Vault {
     }
 }
 
-/// Held only by the trusted host for review. Not a publishable response.
+mod output;
+/// Frozen output. Only the authenticated host can hand it to its original destination.
 pub(crate) struct Completed<'a> {
-    // A Run can complete only once and cannot be reconstructed on restart.
-    // All review tickets for that result share the same final decision.
-    decided: std::sync::OnceLock<()>,
     run: Run,
     permit: &'a Permit<'a>,
     text: String,
     files: Vec<vis_store_sqlite::spaces::chat::File>,
     vault: Vault,
 }
-/// Only created after owner consent and the irreversible release commit.
+/// Only created after the agent selects publication and release commits.
 pub(crate) struct Publication<'a> {
     access: &'a crate::store::project_admin::note_share::desk::chat_steering::Access,
     post: vis_store_sqlite::spaces::chat::agent::Approved<'a>,
@@ -105,7 +104,6 @@ impl Completed<'_> {
         desk.release_checked(
             sender,
             request,
-            super::result_digest(&self.text, &self.files),
             || self.vault.pin(request.session),
             |current| {
                 let Ok(sent_at) = i64::try_from(crate::server::wall_ms()) else {
@@ -127,10 +125,7 @@ impl Completed<'_> {
             },
         )
     }
-    #[cfg(test)]
-    pub(crate) fn review(&self) -> &str {
-        &self.text
-    }
+
     pub(crate) fn run(&self) -> &Run {
         &self.run
     }
@@ -148,7 +143,6 @@ impl Completed<'_> {
         desk.release_checked(
             sender,
             request,
-            super::result_digest(&self.text, &[]),
             || self.vault.pin(request.session),
             |_| receiver.accept(self.permit.reply(owner, &self.text)),
         )
@@ -173,7 +167,7 @@ impl<R: Admissions> Desk<'_, R> {
         &mut self,
         client: &Client<'_, R>,
         permit: &'s Permit<'s>,
-    ) -> Result<Completed<'s>, Invalid> {
+    ) -> Result<Option<Completed<'s>>, Invalid> {
         let run = {
             let _host = permit.pin(self, client)?;
             self.start(client, permit.request)?
@@ -188,14 +182,17 @@ impl<R: Admissions> Desk<'_, R> {
             .unwrap_or(Err(Invalid));
         let run = flight.run.take().ok_or(Invalid)?;
         match result {
-            Ok((text, vault)) => Ok(Completed {
-                files: Vec::new(),
-                decided: Default::default(),
+            Ok(Some((output, vault))) => Ok(Some(Completed {
+                files: output.files,
                 run,
                 permit,
-                text,
+                text: output.text,
                 vault,
-            }),
+            })),
+            Ok(None) => {
+                flight.desk.stopped(&run, Stop::Unpublished)?;
+                Ok(None)
+            }
             Err(_) => {
                 flight.desk.stopped(&run, Stop::Failed)?;
                 Err(Invalid)
@@ -242,7 +239,7 @@ impl<R: Admissions> Desk<'_, R> {
         client: &Client<'_, R>,
         permit: &Permit<'_>,
         deadline: tokio::time::Instant,
-    ) -> Result<(String, Vault), Invalid> {
+    ) -> Result<Option<(output::Output, Vault)>, Invalid> {
         let request = permit.request;
         let model = &permit.model;
         let sid = request.session;
@@ -253,7 +250,8 @@ impl<R: Admissions> Desk<'_, R> {
         let revision = check(model.gateway, sid, request.text).await?;
         let guard = vis_injection_guard::Guard::new(vis_injection_guard::Mode::Rules, None);
         let combined;
-        let question = if let Some(file) = request.mention.and_then(|m| m.file.as_deref()) {
+        let selected = request.mention.and_then(|m| m.file.as_ref());
+        let question = if let Some((_, Content::Text { text: file })) = selected {
             if check(model.gateway, sid, file).await? != revision
                 || vis_injection_guard::Run::default()
                     .inspect(&guard, file)
@@ -275,6 +273,25 @@ impl<R: Admissions> Desk<'_, R> {
         };
         let input = crate::store::turns::authors::framed(Some(&author), question);
         let id = vis_codec::etag::sha256_hex(&request.operation);
+        let space = matches!(request.origin, super::Origin::Space(_));
+        let mut messages = Vec::new();
+        if space {
+            let instruction = output::instruction(&permit.outputs, &permit.labels)?;
+            if check(model.gateway, sid, &instruction).await? != revision {
+                return Err(Invalid);
+            }
+            messages.push(text_message(Role::System, instruction));
+        }
+        let mut user = text_message(Role::User, input);
+        if let Some((media, part)) = selected
+            && !matches!(part, Content::Text { .. })
+        {
+            if !(model.accepts)(media) {
+                return Err(Invalid);
+            }
+            user.parts.push(part.clone().into());
+        }
+        messages.push(user);
         let call = CallRequest {
             run: driver::Run {
                 session_id: sid.into(),
@@ -292,7 +309,7 @@ impl<R: Admissions> Desk<'_, R> {
             history: None,
             request: Arc::new(CanonicalRequest {
                 model: model.name.into(),
-                messages: vec![text_message(Role::User, input)],
+                messages,
                 tool_choice: ToolChoice::None,
                 aside: 1,
                 ..Default::default()
@@ -356,8 +373,23 @@ impl<R: Admissions> Desk<'_, R> {
                     if check(model.gateway, sid, &answer).await? != revision {
                         return Err(Invalid);
                     }
+                    let output = if space {
+                        let choice = output::choose(&answer, &permit.outputs)?;
+                        // Check decoded text too, including JSON escapes.
+                        if let Some(selected) = &choice
+                            && check(model.gateway, sid, &selected.text).await? != revision
+                        {
+                            return Err(Invalid);
+                        }
+                        choice
+                    } else {
+                        Some(output::Output {
+                            text: answer,
+                            files: Vec::new(),
+                        })
+                    };
                     self.step(client, permit, &vault, deadline, || ())?;
-                    return Ok((answer, vault));
+                    return Ok(output.map(|output| (output, vault)));
                 }
                 _ => return Err(Invalid),
             }

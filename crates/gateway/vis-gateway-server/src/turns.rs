@@ -1510,7 +1510,7 @@ fn attach_input(user: &mut Message, row: &RequestFile) {
     }
 }
 
-fn image_bytes(media: &str, data: &str) -> bool {
+pub(crate) fn image_bytes(media: &str, data: &str) -> bool {
     // Inspect only the first 12 decoded bytes; the store decodes the whole payload.
     let Some(head) = data
         .get(..data.len().min(16))

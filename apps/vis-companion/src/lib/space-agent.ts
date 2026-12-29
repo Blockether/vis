@@ -1,7 +1,7 @@
 import type { SpaceAgentPort } from '../components/SpaceAgent';
 import type {
-  SpaceAgentAccepted as Accepted, SpaceAgentAsk as Ask, SpaceAgentDecide as Decide,
-  SpaceAgentEntry as Entry, SpaceAgentOffer as Offer, SpaceAgentReview as Review,
+  SpaceAgentAccepted as Accepted, SpaceAgentAsk as Ask, SpaceAgentEntry as Entry,
+  SpaceAgentFile, SpaceAgentOffer as Offer,
 } from './wire.generated';
 
 export interface SpaceAgentBinding {
@@ -25,13 +25,14 @@ export interface AuthenticatedSpaceAgentChannel {
   subscribe(listener: () => void): () => void;
   // The second argument is a local pin, not wire data. Implementations must reject retired pins.
   ask(request: Ask, pin: SpaceAgentSnapshot): Promise<unknown>;
-  decide(request: Decide, pin: SpaceAgentSnapshot): Promise<unknown>;
 }
 
 const scopeKeys = ['scope', 'space'] as const;
 const targetKeys = [...scopeKeys, 'agent'] as const;
 const bindingKeys = [...targetKeys, 'audience'] as const;
 const maxSpaceAgentQuestion = 4096;
+const maxSpaceAgentFiles = 8;
+const maxFileBytes = 1024 * 1024;
 
 function fields(value: unknown, required: readonly string[], optional?: string): value is Record<string, unknown> {
   if (!value || typeof value !== 'object') return false;
@@ -81,6 +82,32 @@ export function isSpaceAgentQuestion(value: unknown): value is string {
   return /\P{White_Space}/u.test(value);
 }
 
+// Match the Rust store's UTF-8 byte limit and Unicode scalar/control rules.
+const metadataEncoder = new TextEncoder();
+function isMetadataText(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= 255 && !/[\p{Cc}\p{Cs}]/u.test(value) &&
+    metadataEncoder.encode(value).length <= 255;
+}
+
+function isSpaceAgentFile(value: unknown): value is SpaceAgentFile {
+  return fields(value, ['name', 'media_type', 'size']) && isMetadataText(value.name) && value.name.length > 0 &&
+    !/^\p{White_Space}|\p{White_Space}$/u.test(value.name) && !value.name.endsWith('.') && !/[\\/:]/u.test(value.name) &&
+    isMetadataText(value.media_type) && /\P{White_Space}/u.test(value.media_type) &&
+    typeof value.size === 'number' && Number.isInteger(value.size) && value.size >= 0 && value.size <= maxFileBytes;
+}
+
+function validFiles(value: unknown) {
+  if (!Array.isArray(value) || value.length === 0 || value.length > maxSpaceAgentFiles) return false;
+  const names = new Set<string>();
+  let remaining = maxFileBytes;
+  for (const file of value) {
+    if (!isSpaceAgentFile(file) || names.has(file.name) || file.size > remaining) return false;
+    names.add(file.name);
+    remaining -= file.size;
+  }
+  return true;
+}
+
 export const spaceAgentWire = {
   offer(value: unknown): value is Offer {
     return fields(value, bindingKeys, 'message') && binding(value) && optionalMessage(value);
@@ -89,24 +116,20 @@ export const spaceAgentWire = {
     return fields(value, [...targetKeys, 'question'], 'message') && target(value) &&
       isSpaceAgentQuestion(value.question) && optionalMessage(value);
   },
-  review(value: unknown): value is Review {
-    return fields(value, [...bindingKeys, 'ticket', 'body']) && binding(value) &&
-      opaque(value.ticket) && typeof value.body === 'string' && value.body.length > 0;
-  },
-  decide(value: unknown): value is Decide {
-    return fields(value, [...scopeKeys, 'ticket', 'decision']) && scope(value) && opaque(value.ticket) &&
-      (value.decision === 'approve' || value.decision === 'reject');
+  ownerView(value: unknown): value is SpaceAgentBinding {
+    return fields(value, bindingKeys) && binding(value);
   },
   accepted(value: unknown): value is Accepted {
     return fields(value, [...scopeKeys, 'accepted']) && scope(value) && value.accepted === true;
   },
   entry(value: unknown): value is Entry {
-    return fields(value, ['agent', 'id', 'body']) && opaque(value.agent) && messageId(value.id) &&
-      typeof value.body === 'string' && value.body.length > 0;
+    return fields(value, ['agent', 'id', 'body'], 'files') && opaque(value.agent) && messageId(value.id) &&
+      typeof value.body === 'string' && value.body.length > 0 &&
+      (!Object.hasOwn(value, 'files') || validFiles(value.files));
   },
 };
 
-function sameScope(left: Accepted | Decide | SpaceAgentBinding | Ask, right: SpaceAgentBinding) {
+function sameScope(left: Accepted | SpaceAgentBinding | Ask, right: SpaceAgentBinding) {
   return left.scope === right.scope && left.space === right.space;
 }
 
@@ -138,12 +161,10 @@ function stateFor(channel: AuthenticatedSpaceAgentChannel, pin: SpaceAgentSnapsh
   return { sent: state.sent, revision };
 }
 
-type View = ({ role: 'member'; offer: Offer } | { role: 'owner'; review: Review }) & {
-  revision: number;
-  port: SpaceAgentPort;
-  entries: readonly Entry[];
-  sent(): boolean;
-};
+type View = { revision: number; entries: readonly Entry[] } & (
+  | { role: 'member'; offer: Offer; port: SpaceAgentPort; sent(): boolean }
+  | { role: 'owner'; ownerView: SpaceAgentBinding }
+);
 
 function boundFrame(pin: SpaceAgentSnapshot) {
   const { binding: expected, frame, role } = pin;
@@ -151,8 +172,8 @@ function boundFrame(pin: SpaceAgentSnapshot) {
   if (role === 'member' && spaceAgentWire.offer(frame) && sameBinding(frame, expected)) {
     return { role, offer: frame } as const;
   }
-  if (role === 'owner' && spaceAgentWire.review(frame) && sameBinding(frame, expected)) {
-    return { role, review: frame } as const;
+  if (role === 'owner' && spaceAgentWire.ownerView(frame) && sameBinding(frame, expected)) {
+    return { role, ownerView: frame } as const;
   }
   return null;
 }
@@ -163,8 +184,10 @@ export function bindSpaceAgent(channel: AuthenticatedSpaceAgentChannel, pin: Spa
   if (!view) return null;
   const target = pin.binding;
   const { sent, revision } = stateFor(channel, pin);
-  const key = view.role === 'owner' ? view.review.ticket : `${target.space}/${target.scope}`;
   const entries = (pin.entries ?? []).filter(spaceAgentWire.entry).filter(entry => entry.agent === target.agent);
+  if (view.role === 'owner') return { ...view, revision, entries };
+
+  const key = `${target.space}/${target.scope}`;
 
   function claim() {
     if (channel.current() !== pin || sent.has(key)) throw new Error('Space agent action is not current.');
@@ -180,20 +203,11 @@ export function bindSpaceAgent(channel: AuthenticatedSpaceAgentChannel, pin: Spa
 
   const port: SpaceAgentPort = {
     async ask(request) {
-      if (view.role !== 'member' || !spaceAgentWire.ask(request) || !sameTarget(request, target) ||
-          request.message !== view.offer.message) {
+      if (!spaceAgentWire.ask(request) || !sameTarget(request, target) || request.message !== view.offer.message) {
         throw new Error('Space agent question does not match the offer.');
       }
       claim();
       confirm(await channel.ask(request, pin));
-    },
-    async decide(request) {
-      if (view.role !== 'owner' || !spaceAgentWire.decide(request) || !sameScope(request, target) ||
-          request.ticket !== view.review.ticket) {
-        throw new Error('Space agent decision does not match the review.');
-      }
-      claim();
-      confirm(await channel.decide(request, pin));
     },
   };
   return { ...view, revision, port, entries, sent: () => sent.has(key) };
