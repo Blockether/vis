@@ -18,7 +18,7 @@ use std::{
     task::Poll,
 };
 use vis_codec::lock::Lock;
-use vis_contract::foreign;
+use vis_contract::{foreign, turns::TurnFeatures};
 use vis_gateway_core::{Gateway, store::SettingOwner};
 use vis_llm_providers::canonical::{
     CanonicalRequest, Content, FinalResponse, Message, MessageKind, Role, Route,
@@ -329,8 +329,10 @@ fn title_call(
 ) -> Option<CallRequest> {
     let previous = previous.unwrap_or("<none>");
     let route = title_route(titler, settings)?;
-    let mut features = serde_json::Map::new();
-    features.insert("provider_fallback".into(), json!(false));
+    let features = TurnFeatures {
+        provider_fallback: Some(false),
+        ..TurnFeatures::default()
+    };
     let text = |text: &str| Content::Text { text: text.into() }.into();
     Some(background_call(
         format!("auto-title-{sid}"),
@@ -357,11 +359,9 @@ fn title_call(
 fn background_call(
     id: String,
     route: Option<Route>,
-    mut features: serde_json::Map<String, Value>,
+    features: TurnFeatures,
     messages: Vec<Message>,
 ) -> CallRequest {
-    // Do not retry cosmetic work on a busy provider.
-    features.insert("retry".into(), json!(false));
     CallRequest {
         run: Run {
             session_id: id.clone(),
@@ -380,7 +380,11 @@ fn background_call(
         reasoning_default: json!("off"),
         standing_context: None,
         extra_body: None,
-        turn_features: Some(features),
+        turn_features: Some(TurnFeatures {
+            // Do not retry cosmetic work on a busy provider.
+            retry: Some(false),
+            ..features
+        }),
         cache: None,
         history: None,
     }
@@ -497,15 +501,12 @@ impl ThreadSample {
         call.route = Some(route.clone());
         // Only the route and the account that answered have the conversation in their cache.
         let features = call.turn_features.get_or_insert_default();
-        for name in ["model_priority", "prefer_providers", "pin_account"] {
-            features.remove(name);
-        }
-        if let Some(account) = &reply.continuation.account {
-            features.insert("pin_account".into(), json!(account));
-        }
-        features.insert("provider_fallback".into(), json!(false));
+        features.model_priority = None;
+        features.prefer_providers = None;
+        features.pin_account.clone_from(&reply.continuation.account);
+        features.provider_fallback = Some(false);
         // Do not retry cosmetic work on a busy provider.
-        features.insert("retry".into(), json!(false));
+        features.retry = Some(false);
         Some(Self {
             assistant: Message {
                 role: Role::Assistant,

@@ -1391,23 +1391,23 @@ pub struct ViewClose {
 /// How a live view ended: its result, or one word for an app that a new one replaced.
 /// `gateway.json` `/$defs/view_ending`.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
-#[serde(untagged, try_from = "serde_json::Value")]
+#[serde(untagged, try_from = "crate::open::Any")]
 pub enum ViewEnding {
     Object(Box<LiveResult>),
     Text(String),
 }
 
-impl TryFrom<serde_json::Value> for ViewEnding {
+impl TryFrom<crate::open::Any> for ViewEnding {
     type Error = String;
 
-    fn try_from(value: serde_json::Value) -> Result<Self, String> {
+    fn try_from(value: crate::open::Any) -> Result<Self, String> {
         match value {
-            serde_json::Value::Object(_) => crate::open::exact(value).map(Self::Object),
-            serde_json::Value::String(_) => crate::open::exact(value).map(Self::Text),
-            serde_json::Value::Null
-            | serde_json::Value::Bool(_)
-            | serde_json::Value::Number(_)
-            | serde_json::Value::Array(_) => {
+            crate::open::Any::Object(_) => crate::open::exact(value).map(Self::Object),
+            crate::open::Any::String(_) => crate::open::exact(value).map(Self::Text),
+            crate::open::Any::Null
+            | crate::open::Any::Bool(_)
+            | crate::open::Any::Number(_)
+            | crate::open::Any::Array(_) => {
                 Err("The value is not one of: object, text.".to_owned())
             }
         }

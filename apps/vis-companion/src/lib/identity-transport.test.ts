@@ -278,7 +278,7 @@ it('sends a member attachment as an upload ID on the ordinary signed turn route'
   const client = (await openTab())();
   await client.submitTurn('s', 'Describe it', {
     displayRequest: 'Look', idempotencyKey: 'key', model: 'm',
-    extraBody: { custom: true }, turnFeatures: { thinking: true },
+    extraBody: { custom: true }, turnFeatures: { voice_projection: true },
     comments: [{ view_id: 'view', node_id: 'node', thread_id: 'thread' }],
     attachments: [{ filename: 'shot.png', media_type: 'image/png', base64: 'AAAA', reference: '[IMAGE #1]' }],
   });

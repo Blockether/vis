@@ -47,9 +47,8 @@ use crate::{
     store::NativeStore,
     turns::{Execution, Factories, NativeTurns},
 };
-use serde::Deserialize;
-use std::{borrow::Cow, io, path::PathBuf, sync::Arc};
-use vis_contract::{foreign, provider::Pricing};
+use std::{io, path::PathBuf, sync::Arc};
+use vis_contract::provider::Pricing;
 use vis_engine::{
     driver::{Invocation, Tools},
     queue::Turn,
@@ -65,25 +64,6 @@ use vis_llm_providers::{
     canonical::{CanonicalRequest, Route},
     ports::{BoxFuture, HttpPort},
 };
-
-/// A model that the features of a turn ask for.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Pin<'a> {
-    #[serde(borrow, deserialize_with = "foreign::word")]
-    provider: Option<Cow<'a, str>>,
-    #[serde(borrow, deserialize_with = "foreign::word")]
-    model: Option<Cow<'a, str>>,
-}
-
-impl Pin<'_> {
-    fn route(self) -> Option<Route> {
-        Some(Route {
-            provider: self.provider?.into(),
-            model: self.model?.into(),
-        })
-    }
-}
 
 // Share one Tokio task type across blocking host operations.
 type BlockingResult = Box<dyn std::any::Any + Send>;
@@ -424,15 +404,11 @@ impl Factories for NativeExecution {
                 .input
                 .turn_features
                 .as_ref()
-                .and_then(|features| features.get("model_priority"))
-                .and_then(|routes| routes.get(0))
-                .and_then(|pin| foreign::view::<Pin<'_>>(pin).route())
-                .or_else(|| {
-                    let pin = facts.session.model_pref.as_ref()?;
-                    Some(Route {
-                        provider: pin.provider.clone(),
-                        model: pin.model.clone(),
-                    })
+                .and_then(|features| features.model_priority.as_ref()?.first())
+                .or(facts.session.model_pref.as_ref())
+                .map(|pin| Route {
+                    provider: pin.provider.clone(),
+                    model: pin.model.clone(),
                 });
             let provider = self.provider.clone();
             #[cfg(any(

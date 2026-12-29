@@ -1180,15 +1180,13 @@ impl Sticky {
     /// The `model_priority` list. The account of the session comes first, then the same model
     /// on every account, so a spent account still falls back to the others (rule 2). An entry
     /// that names its account has no others.
-    pub fn priority(&self) -> Value {
+    pub fn priority(self) -> Vec<ModelPref> {
         let first = self.routes.first().filter(|first| first.account.is_none());
-        let kept = first
-            .zip(self.account.clone())
-            .map(|(first, account)| ModelPref {
-                account: Some(account),
-                ..first.clone()
-            });
-        json!(kept.iter().chain(&self.routes).collect::<Vec<_>>())
+        let kept = first.zip(self.account).map(|(first, account)| ModelPref {
+            account: Some(account),
+            ..first.clone()
+        });
+        kept.into_iter().chain(self.routes).collect()
     }
 }
 
@@ -2465,18 +2463,18 @@ mod tests {
     #[test]
     fn a_sticky_account_leads_and_keeps_the_same_model_on_the_other_accounts() {
         let pin = |provider: &str, model: &str| ModelPref::new(provider.into(), model.into());
-        let mut sticky = Sticky {
-            routes: vec![pin("p", "astra"), pin("q", "opus")],
-            account: Some("b".into()),
+        let priority = |account: Option<&str>| {
+            let account = account.map(str::to_owned);
+            let routes = vec![pin("p", "astra"), pin("q", "opus")];
+            json!(Sticky { routes, account }.priority())
         };
         assert_eq!(
-            sticky.priority(),
+            priority(Some("b")),
             json!([{"provider":"p","account":"b","model":"astra"},
                 {"provider":"p","model":"astra"},{"provider":"q","model":"opus"}])
         );
-        sticky.account = None;
         assert_eq!(
-            sticky.priority(),
+            priority(None),
             json!([{"provider":"p","model":"astra"},{"provider":"q","model":"opus"}])
         );
     }
@@ -2511,7 +2509,7 @@ mod tests {
             routes: routes(None, true),
             account: Some("b".into()),
         };
-        assert_eq!(sticky.priority(), json!([on("b", "astra"), each("opus")]));
+        assert_eq!(sticky.priority(), [on("b", "astra"), each("opus")]);
 
         // A session stays on an entry only when that entry allows its account.
         let last = |account: Option<&str>| TurnRoute {

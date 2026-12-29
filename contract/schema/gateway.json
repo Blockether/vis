@@ -11596,7 +11596,7 @@
           "type": "object"
         },
         "turn_features": {
-          "type": "object"
+          "$ref": "#/$defs/turn_features"
         },
         "attachments": {
           "$ref": "#/$defs/turn_started_payload/properties/attachments"
@@ -11610,6 +11610,80 @@
         "display_request": {
           "type": "string",
           "$ref": "#/$defs/turn_started_payload/properties/display_request"
+        }
+      }
+    },
+    "turn_features": {
+      "type": "object",
+      "description": "What a turn asks of its model calls. A value that does not fit counts as absent.",
+      "properties": {
+        "codex_fast_mode": {
+          "description": "The speed of Codex, before `service_tier` of the request. True is fast.",
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "enum": [
+                "normal",
+                "fast",
+                "ultrafast"
+              ]
+            }
+          ]
+        },
+        "is_model_chosen": {
+          "type": "boolean",
+          "description": "The session names its model. Only an outage gives the turn to another one. The gateway sets it."
+        },
+        "model_priority": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/model_pref"
+          },
+          "description": "The routes of a managed turn, the first one first. The gateway sets it."
+        },
+        "pin_account": {
+          "type": "string",
+          "description": "The account that the person chose. The gateway sets it."
+        },
+        "prefer_providers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The providers that a fallback tries first."
+        },
+        "provider_fallback": {
+          "type": "boolean",
+          "description": "Another provider or model can answer when the first one fails."
+        },
+        "refusal_fallback": {
+          "type": "boolean",
+          "description": "The provider can answer a declined request with its fallback model."
+        },
+        "retry": {
+          "type": "boolean",
+          "description": "Send a request again after an error."
+        },
+        "thinking_display": {
+          "enum": [
+            "summarized",
+            "omitted"
+          ],
+          "description": "Whether the provider sends a summary of the thinking."
+        },
+        "vision_fallback_describe": {
+          "type": "boolean",
+          "description": "Another model describes the images for a model that cannot see."
+        },
+        "voice_projection": {
+          "type": "boolean",
+          "description": "The answer has a spoken part."
+        },
+        "voice_segments": {
+          "type": "boolean",
+          "description": "The spoken part comes in segments."
         }
       }
     },

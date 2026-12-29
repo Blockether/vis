@@ -63,7 +63,6 @@
 //   gateway.json/$defs/turn_metadata/properties/utilization
 //   gateway.json/$defs/turn_request/properties/extra_body
 //   gateway.json/$defs/turn_request/properties/reasoning_default
-//   gateway.json/$defs/turn_request/properties/turn_features
 //   gateway.json/$defs/turn_start_data
 //   gateway.json/$defs/view_requests/properties/requests/items
 //   provider.json/$defs/limit_row/properties/subject
@@ -776,7 +775,7 @@ export interface TurnRequest {
   model?: string;
   reasoning_default?: JsonValue;
   extra_body?: { [key: string]: JsonValue };
-  turn_features?: { [key: string]: JsonValue };
+  turn_features?: TurnFeatures;
   attachments?: ({
     filename?: string;
     media_type?: string;
@@ -789,6 +788,34 @@ export interface TurnRequest {
   } & TurnStartData)[];
   comments?: TurnComment[];
   display_request?: string | null;
+}
+
+/** What a turn asks of its model calls. */
+export interface TurnFeatures {
+  /** The speed of Codex, before `service_tier` of the request. */
+  codex_fast_mode?: boolean | 'normal' | 'fast' | 'ultrafast';
+  /** The session names its model. */
+  is_model_chosen?: boolean;
+  /** The routes of a managed turn, the first one first. */
+  model_priority?: ModelPref[];
+  /** The account that the person chose. */
+  pin_account?: string;
+  /** The providers that a fallback tries first. */
+  prefer_providers?: string[];
+  /** Another provider or model can answer when the first one fails. */
+  provider_fallback?: boolean;
+  /** The provider can answer a declined request with its fallback model. */
+  refusal_fallback?: boolean;
+  /** Send a request again after an error. */
+  retry?: boolean;
+  /** Whether the provider sends a summary of the thinking. */
+  thinking_display?: 'summarized' | 'omitted';
+  /** Another model describes the images for a model that cannot see. */
+  vision_fallback_describe?: boolean;
+  /** The answer has a spoken part. */
+  voice_projection?: boolean;
+  /** The spoken part comes in segments. */
+  voice_segments?: boolean;
 }
 
 /** A saved app draft that a turn adds. */

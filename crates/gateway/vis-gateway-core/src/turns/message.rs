@@ -5,7 +5,10 @@ use serde_json::{Map, Value};
 use vis_contract::{
     foreign,
     open::{fitting_rows, or_default},
-    turns::{AttachmentPreview, RequestFile, TurnComment, TurnDelivery, TurnEditAction},
+    turns::{
+        AttachmentPreview, RequestFile, TurnComment, TurnDelivery, TurnEditAction, TurnFeatures,
+        features,
+    },
 };
 
 fn invalid(message: &'static str) -> ApiError {
@@ -29,7 +32,8 @@ pub struct Submission {
     pub model: Option<String>,
     pub reasoning_default: Value,
     pub extra_body: Option<Map<String, Value>>,
-    pub turn_features: Option<Map<String, Value>>,
+    #[serde(deserialize_with = "features")]
+    pub turn_features: Option<TurnFeatures>,
     pub attachments: Vec<RequestFile>,
     #[serde(
         deserialize_with = "fitting_rows",
@@ -78,31 +82,23 @@ impl Submission {
 
     /// A message that a person said in a live voice session.
     pub fn spoken(request: String, idempotency_key: String) -> Self {
-        let features = ["voice_projection", "voice_segments"];
-        let features = features.map(|feature| (feature.to_owned(), Value::Bool(true)));
         Self {
             request,
             idempotency_key: Some(idempotency_key),
-            turn_features: Some(Map::from_iter(features)),
+            turn_features: Some(TurnFeatures {
+                voice_projection: Some(true),
+                voice_segments: Some(true),
+                ..TurnFeatures::default()
+            }),
             ..Self::default()
         }
     }
 
     pub fn live_voice(&self) -> bool {
-        #[derive(Default, Deserialize)]
-        #[serde(default)]
-        struct Voice {
-            #[serde(deserialize_with = "foreign::flag")]
-            voice_projection: Option<bool>,
-            #[serde(deserialize_with = "foreign::flag")]
-            voice_segments: Option<bool>,
-        }
-        let voice: Voice = self
-            .turn_features
-            .as_ref()
-            .map(foreign::view)
-            .unwrap_or_default();
-        voice.voice_projection == Some(true) && voice.voice_segments == Some(true)
+        let features = self.turn_features.as_ref();
+        features.is_some_and(|features| {
+            features.voice_projection == Some(true) && features.voice_segments == Some(true)
+        })
     }
 }
 
@@ -241,6 +237,7 @@ fn text(value: Option<Value>, message: &'static str) -> Result<Option<String>, A
 mod tests {
     use super::*;
     use serde_json::json;
+    use vis_contract::{sessions::ModelPref, turns::ThinkingDisplay};
 
     fn refusal<T: std::fmt::Debug>(read: Result<T, ApiError>) -> String {
         let error = read.unwrap_err();
@@ -295,6 +292,49 @@ mod tests {
             serde_json::from_value::<Submission>(saved).unwrap(),
             message
         );
+    }
+
+    /// A client can send any feature. The queue and the checkpoints keep the old ones as text.
+    #[test]
+    fn a_feature_that_does_not_fit_counts_as_absent() {
+        let read = |features: &str| {
+            let body = format!(r#"{{"request":"run","turn_features":{features}}}"#);
+            Submission::read(serde_json::from_str(&body).unwrap())
+        };
+        let stored = r#"{"thinking_display":"omitted","is_model_chosen":true,"retry":false,
+            "pin_account":"b","model_priority":[{"provider":"p","model":"m","account":"b"}]}"#;
+        let stored = read(stored).unwrap();
+        let pin = ModelPref {
+            account: Some("b".into()),
+            ..ModelPref::new("p".into(), "m".into())
+        };
+        let features = TurnFeatures {
+            thinking_display: Some(ThinkingDisplay::Omitted),
+            is_model_chosen: Some(true),
+            retry: Some(false),
+            pin_account: Some("b".into()),
+            model_priority: Some(vec![pin]),
+            ..TurnFeatures::default()
+        };
+        assert_eq!(stored.turn_features.as_ref(), Some(&features));
+        let row = json!(stored).to_string();
+        assert_eq!(serde_json::from_str::<Submission>(&row).unwrap(), stored);
+
+        let odd = r#"{"n":18446744073709551615,"a":{"b":[null]},"retry":"no",
+            "thinking_display":7,"prefer_providers":["p"]}"#;
+        let features = TurnFeatures {
+            prefer_providers: Some(vec!["p".into()]),
+            ..TurnFeatures::default()
+        };
+        assert_eq!(read(odd).unwrap().turn_features, Some(features));
+        assert_eq!(read("null").unwrap().turn_features, None);
+        assert_eq!(
+            read("{}").unwrap().turn_features,
+            Some(TurnFeatures::default())
+        );
+        for body in ["[]", "1", "true", r#""retry""#] {
+            assert_eq!(refusal(read(body)), "invalid request");
+        }
     }
 
     #[test]

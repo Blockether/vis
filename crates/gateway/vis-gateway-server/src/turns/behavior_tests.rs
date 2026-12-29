@@ -857,9 +857,9 @@ fn unpinned_turns_get_the_saved_order_at_launch() {
         script.reply("answer");
         h.submit(&sid, json!({"request":"hello"})).await;
         h.until(async || !script.calls.lock().is_empty()).await;
-        let features = script.calls.lock()[0].turn_features.clone().unwrap();
-        assert_eq!(features["model_priority"][0]["model"], "second");
-        assert_eq!(features["model_priority"][1]["model"], "first");
+        let features = script.calls.lock()[0].features().clone();
+        assert_eq!(features.model_priority.as_ref().unwrap()[0].model, "second");
+        assert_eq!(features.model_priority.as_ref().unwrap()[1].model, "first");
         h.stop().await;
     });
 }
@@ -887,9 +887,9 @@ fn an_unpinned_session_stays_on_the_route_it_ran_on() {
         script.reply("two");
         h.submit(&sid, json!({"request":"again"})).await;
         h.until(async || script.calls.lock().len() == 2).await;
-        let features = script.calls.lock()[1].turn_features.clone().unwrap();
-        assert_eq!(features["model_priority"][0]["model"], "first");
-        assert_eq!(features["model_priority"][1]["model"], "second");
+        let features = script.calls.lock()[1].features().clone();
+        assert_eq!(features.model_priority.as_ref().unwrap()[0].model, "first");
+        assert_eq!(features.model_priority.as_ref().unwrap()[1].model, "second");
         h.stop().await;
     });
 }
@@ -921,8 +921,8 @@ fn choosing_auto_starts_at_the_top_of_the_order() {
         let tid = turn["turn_id"].as_str().unwrap();
         h.until(async || status(&h, &sid, tid).await == "completed")
             .await;
-        let features = script.calls.lock()[1].turn_features.clone().unwrap();
-        assert_eq!(features["model_priority"][0]["model"], "second");
+        let features = script.calls.lock()[1].features().clone();
+        assert_eq!(features.model_priority.as_ref().unwrap()[0].model, "second");
         let (_, before) = h.call("GET", "/v1/settings", Value::Null).await;
         let order = json!({"mode":"custom","preset":"balanced","custom":[
             {"provider":"test","model":"first"},{"provider":"test","model":"second"}]});
@@ -932,8 +932,8 @@ fn choosing_auto_starts_at_the_top_of_the_order() {
         script.reply("three");
         h.submit(&sid, json!({"request":"third"})).await;
         h.until(async || script.calls.lock().len() == 3).await;
-        let features = script.calls.lock()[2].turn_features.clone().unwrap();
-        assert_eq!(features["model_priority"][0]["model"], "second");
+        let features = script.calls.lock()[2].features().clone();
+        assert_eq!(features.model_priority.as_ref().unwrap()[0].model, "second");
         h.stop().await;
     });
 }
@@ -984,9 +984,9 @@ fn a_child_follow_up_stays_on_the_route_it_ran_on() {
         script.reply("two");
         h.submit(&child, json!({"request":"Follow up."})).await;
         h.until(async || script.calls.lock().len() == 2).await;
-        let features = script.calls.lock()[1].turn_features.clone().unwrap();
-        assert_eq!(features["model_priority"][0]["model"], "first");
-        assert!(features.get("is_model_chosen").is_none(), "{features:?}");
+        let features = script.calls.lock()[1].features().clone();
+        assert_eq!(features.model_priority.as_ref().unwrap()[0].model, "first");
+        assert_eq!(features.is_model_chosen, None);
         h.stop().await;
     });
 }
@@ -1016,13 +1016,10 @@ fn a_pinned_child_runs_on_its_pin() {
         h.submit(&child, json!({"request":"Try."})).await;
         h.until(async || script.calls.lock().len() == 1).await;
         // Without a priority list the host runs the session's pin (`host.rs` `build`).
-        let features = script.calls.lock()[0]
-            .turn_features
-            .clone()
-            .unwrap_or_default();
-        assert!(features.get("model_priority").is_none(), "{features:?}");
+        let features = script.calls.lock()[0].features().clone();
+        assert_eq!(features.model_priority, None);
         // The driver then gives an error when the model does not exist, not another model.
-        assert_eq!(features["is_model_chosen"], true);
+        assert_eq!(features.is_model_chosen, Some(true));
         h.stop().await;
     });
 }
@@ -1748,10 +1745,7 @@ fn a_model_title_replaces_the_local_title_once() {
             assert!(text(0, 1).contains("title: string,"));
             assert!(text(1, 1).contains("Zawieszony podgląd logów"));
             assert_eq!(ask.route.as_ref().unwrap().model, "gpt-6-luna");
-            assert_eq!(
-                ask.turn_features.as_ref().unwrap()["provider_fallback"],
-                false
-            );
+            assert_eq!(ask.features().provider_fallback, Some(false));
             assert_eq!(
                 text(1, 0),
                 "Previous title: <none>\nLatest user request:\nReading the output… i nic"
@@ -4560,8 +4554,8 @@ fn produced_images_reach_later_turns_without_the_four_image_cutoff() {
                     .count();
                 assert_eq!(images, kept);
                 assert_eq!(
-                    calls.last().unwrap().turn_features.as_ref().unwrap()["vision_fallback_describe"],
-                    true
+                    calls.last().unwrap().features().vision_fallback_describe,
+                    Some(true)
                 );
                 let text = calls
                     .last()

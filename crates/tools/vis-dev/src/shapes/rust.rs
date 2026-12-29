@@ -358,7 +358,7 @@ impl Printer {
             item.derives,
             &["serde::Serialize", "serde::Deserialize"],
         );
-        self.line("#[serde(untagged, try_from = \"serde_json::Value\")]");
+        self.line("#[serde(untagged, try_from = \"crate::open::Any\")]");
         self.line(&format!("pub enum {name} {{"));
         for branch in branches {
             let mut kind = self.kind(module, &branch.kind);
@@ -369,14 +369,14 @@ impl Printer {
             self.line(&format!("    {:?}({kind}),", branch.json));
         }
         self.line("}");
-        self.line(&format!("\nimpl TryFrom<serde_json::Value> for {name} {{"));
+        self.line(&format!("\nimpl TryFrom<crate::open::Any> for {name} {{"));
         self.line("    type Error = String;\n");
-        self.line("    fn try_from(value: serde_json::Value) -> Result<Self, String> {");
+        self.line("    fn try_from(value: crate::open::Any) -> Result<Self, String> {");
         self.line("        match value {");
         for Branch { json, .. } in branches {
             let form = form_of(*json);
             self.line(&format!(
-                "            serde_json::Value::{form}(_) => crate::open::exact(value).map(Self::{json:?}),"
+                "            crate::open::Any::{form}(_) => crate::open::exact(value).map(Self::{json:?}),"
             ));
         }
         let all = [
@@ -388,8 +388,8 @@ impl Printer {
         ];
         let has = |json: &Json| branches.iter().any(|branch| branch.json == *json);
         let others = all.into_iter().filter(|json| !has(json));
-        let others = others.map(|json| format!("serde_json::Value::{}(_)", form_of(json)));
-        let others: Vec<String> = std::iter::once("serde_json::Value::Null".to_owned())
+        let others = others.map(|json| format!("crate::open::Any::{}(_)", form_of(json)));
+        let others: Vec<String> = std::iter::once("crate::open::Any::Null".to_owned())
             .chain(others)
             .collect();
         self.line(&format!(

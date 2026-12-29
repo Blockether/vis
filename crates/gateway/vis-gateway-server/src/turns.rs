@@ -14,8 +14,8 @@ use vis_contract::{
     sessions::{SessionGoal, SessionRole},
     steps::{IterationAttachment, StepRevision, StepUserInput},
     turns::{
-        QueueSendNow, RequestFile, TurnCancel, TurnCancelStatus, TurnCost, TurnEditAction,
-        TurnList, TurnQueueStep, TurnSettledStatus as Settled,
+        QueueSendNow, RequestFile, ThinkingDisplay, TurnCancel, TurnCancelStatus, TurnCost,
+        TurnEditAction, TurnList, TurnQueueStep, TurnSettledStatus as Settled,
     },
     usage::{HealthRoot, StoredHealth},
 };
@@ -952,8 +952,7 @@ impl NativeTurns {
             } else {
                 Vec::new()
             };
-            turn.input.turn_features.get_or_insert_with(Default::default)
-                .entry("thinking_display").or_insert_with(|| json!(thinking_display(interactive)));
+            turn.input.turn_features.get_or_insert_default().thinking_display.get_or_insert_with(|| thinking_display(interactive));
             let base = Arc::new(base);
             let (cache_state, cache) = if execution.route.is_some() {
                 let (state_id, prior) = this.0.store.prompt_cache(sid.clone(), id.clone()).await.unwrap_or_default();
@@ -1256,38 +1255,18 @@ impl NativeTurns {
         } else {
             None
         };
-        if let Some(features) = &mut turn.input.turn_features {
-            features.remove("model_priority");
-            features.remove("pin_account");
-            features.remove("is_model_chosen");
-        }
-        if facts.session.model_pref.is_some() && routes.is_none() {
-            turn.input
-                .turn_features
-                .get_or_insert_with(Default::default)
-                .insert("is_model_chosen".into(), json!(true));
-        }
+        let features = turn.input.turn_features.get_or_insert_default();
+        let pin = facts.session.model_pref.as_ref();
+        features.is_model_chosen = (pin.is_some() && routes.is_none()).then_some(true);
         // A pin can name an account; the driver runs it there first.
-        if let Some(account) = facts
-            .session
-            .model_pref
-            .as_ref()
-            .and_then(|pin| pin.account.as_deref())
-        {
-            turn.input
-                .turn_features
-                .get_or_insert_with(Default::default)
-                .insert("pin_account".into(), json!(account));
-        }
+        features.pin_account = pin.and_then(|pin| pin.account.clone());
+        features.model_priority = None;
         if let Some(sticky) = routes
             && let Some(first) = sticky.routes.first()
         {
             turn.input.provider = Some(first.provider.clone());
             turn.input.model = Some(first.model.clone());
-            turn.input
-                .turn_features
-                .get_or_insert_with(Default::default)
-                .insert("model_priority".into(), sticky.priority());
+            features.model_priority = Some(sticky.priority());
         }
         Ok(())
     }
@@ -2942,7 +2921,7 @@ impl TurnPolicy {
                 vis_llm_providers::presets::CodexTier::requested(
                     &route.provider,
                     request.extra_body.as_ref(),
-                    request.turn_features.as_ref(),
+                    request.features().codex_fast_mode.as_ref(),
                 )
             });
             slot.observations
@@ -3317,13 +3296,17 @@ impl driver::Policy for TurnPolicy {
         let Some(gw) = self.host.gateway() else {
             return Ok(request);
         };
-        let features = request.turn_features.get_or_insert_with(Default::default);
-        for key in ["vision_fallback_describe", "provider_fallback"] {
-            if !features.contains_key(key) {
-                let value = vis_gateway_core::session_setting(&gw, &self.sid, key)
-                    .await
-                    .unwrap_or(Value::Bool(false));
-                features.insert(key.into(), value);
+        let features = request.turn_features.get_or_insert_default();
+        for (key, value) in [
+            (
+                "vision_fallback_describe",
+                &mut features.vision_fallback_describe,
+            ),
+            ("provider_fallback", &mut features.provider_fallback),
+        ] {
+            if value.is_none() {
+                let setting = vis_gateway_core::session_setting(&gw, &self.sid, key).await;
+                *value = setting.map_or(Some(false), |setting| setting.as_bool());
             }
         }
         Ok(request)
@@ -3709,8 +3692,12 @@ pub(crate) async fn council_logs(gw: &Gateway, facts: &SessionFacts) -> Vec<Stri
         .unwrap_or_default()
 }
 
-fn thinking_display(summaries: bool) -> &'static str {
-    if summaries { "summarized" } else { "omitted" }
+const fn thinking_display(summaries: bool) -> ThinkingDisplay {
+    if summaries {
+        ThinkingDisplay::Summarized
+    } else {
+        ThinkingDisplay::Omitted
+    }
 }
 
 #[cfg(test)]

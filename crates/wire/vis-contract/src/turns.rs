@@ -80,6 +80,18 @@ impl<'de> serde::Deserialize<'de> for RequestFile {
     }
 }
 
+/// A client writes the features of a turn. One that does not fit counts as absent, and another key
+/// is dropped.
+///
+/// # Errors
+/// The value is neither an object nor null.
+pub fn features<'de, D: serde::Deserializer<'de>>(
+    from: D,
+) -> Result<Option<TurnFeatures>, D::Error> {
+    let fields: Option<crate::open::Object> = serde::Deserialize::deserialize(from)?;
+    Ok(fields.map(|fields| fitting(fields, &[]).unwrap_or_default()))
+}
+
 /// A person starts a turn, unless the caller names an entry of the Council.
 impl Default for RequestKind {
     fn default() -> Self {

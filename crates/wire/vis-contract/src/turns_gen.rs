@@ -9,6 +9,12 @@ crate::vocab::vocabulary! {
         User => "user",
         Model => "model",
     }
+    /// `gateway.json` `/$defs/turn_features/properties/codex_fast_mode/anyOf/1`.
+    CodexSpeed {
+        Normal => "normal",
+        Fast => "fast",
+        Ultrafast => "ultrafast",
+    }
     /// Why the queue waits: the last turn failed, or the gateway stopped during it.
     /// `gateway.json` `/$defs/queue_pause_reason`.
     QueuePauseReason {
@@ -20,6 +26,12 @@ crate::vocab::vocabulary! {
     RequestKind {
         User => "user",
         Council => "council",
+    }
+    /// Whether the provider sends a summary of the thinking.
+    /// `gateway.json` `/$defs/turn_features/properties/thinking_display`.
+    ThinkingDisplay {
+        Summarized => "summarized",
+        Omitted => "omitted",
     }
     /// `gateway.json` `/$defs/transcript_turn/properties/status`.
     TranscriptTurnStatus {
@@ -173,6 +185,32 @@ impl AttachmentPreview {
             size_label,
             reference: None,
             path: None,
+        }
+    }
+}
+
+/// The speed of Codex, before `service_tier` of the request. True is fast.
+/// `gateway.json` `/$defs/turn_features/properties/codex_fast_mode`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(untagged, try_from = "crate::open::Any")]
+pub enum CodexFastMode {
+    Flag(bool),
+    Text(CodexSpeed),
+}
+
+impl TryFrom<crate::open::Any> for CodexFastMode {
+    type Error = String;
+
+    fn try_from(value: crate::open::Any) -> Result<Self, String> {
+        match value {
+            crate::open::Any::Bool(_) => crate::open::exact(value).map(Self::Flag),
+            crate::open::Any::String(_) => crate::open::exact(value).map(Self::Text),
+            crate::open::Any::Null
+            | crate::open::Any::Number(_)
+            | crate::open::Any::Array(_)
+            | crate::open::Any::Object(_) => {
+                Err("The value is not one of: flag, text.".to_owned())
+            }
         }
     }
 }
@@ -839,6 +877,48 @@ impl TurnCouncilEntry {
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct TurnEditHold {
     pub expires_at: u64,
+}
+
+/// What a turn asks of its model calls. A value that does not fit counts as absent.
+/// `gateway.json` `/$defs/turn_features`.
+/// Other keys are allowed. This type drops them.
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TurnFeatures {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub codex_fast_mode: Option<CodexFastMode>,
+    /// The session names its model. Only an outage gives the turn to another one. The gateway sets
+    /// it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub is_model_chosen: Option<bool>,
+    /// The routes of a managed turn, the first one first. The gateway sets it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model_priority: Option<Vec<crate::sessions::ModelPref>>,
+    /// The account that the person chose. The gateway sets it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pin_account: Option<String>,
+    /// The providers that a fallback tries first.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prefer_providers: Option<Vec<String>>,
+    /// Another provider or model can answer when the first one fails.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider_fallback: Option<bool>,
+    /// The provider can answer a declined request with its fallback model.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub refusal_fallback: Option<bool>,
+    /// Send a request again after an error.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retry: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thinking_display: Option<ThinkingDisplay>,
+    /// Another model describes the images for a model that cannot see.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vision_fallback_describe: Option<bool>,
+    /// The answer has a spoken part.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub voice_projection: Option<bool>,
+    /// The spoken part comes in segments.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub voice_segments: Option<bool>,
 }
 
 /// `gateway.json` `/$defs/turn_list`.

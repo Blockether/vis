@@ -1,5 +1,4 @@
 use super::*;
-use serde_json::Map;
 
 #[test]
 fn a_title_that_arrives_after_the_project_changes_is_not_saved() {
@@ -384,10 +383,15 @@ fn a_suggestion_asks_the_route_and_the_account_that_answered() {
         provider: "openai-codex".into(),
         model: model.into(),
     };
-    let mut call = background_call("turn".into(), Some(route("first")), Map::new(), Vec::new());
+    let mut call = background_call(
+        "turn".into(),
+        Some(route("first")),
+        TurnFeatures::default(),
+        Vec::new(),
+    );
     let features = json!({"model_priority":[{"provider":"openai-codex","model":"first"}],
         "prefer_providers":["zai"],"pin_account":"a","thinking_display":"omitted"});
-    call.turn_features = features.as_object().cloned();
+    call.turn_features = serde_json::from_value(features).unwrap();
     for (account, pinned) in [(Some("b"), json!("b")), (None, Value::Null)] {
         let mut reply = FinalResponse {
             route: Some(route("second")),
@@ -402,6 +406,6 @@ fn a_suggestion_asks_the_route_and_the_account_that_answered() {
         if !pinned.is_null() {
             expected["pin_account"] = pinned;
         }
-        assert_eq!(sent.turn_features, expected.as_object().cloned());
+        assert_eq!(json!(sent.turn_features), expected);
     }
 }

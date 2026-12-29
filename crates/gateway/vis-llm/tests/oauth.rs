@@ -951,7 +951,7 @@ async fn expiry_during_stream_does_not_replay_and_new_login_replaces_rejected_ac
             reasoning_default: Value::Null,
             standing_context: None,
             extra_body: None,
-            turn_features: json!({"provider_fallback":false}).as_object().cloned(),
+            turn_features: serde_json::from_value(json!({"provider_fallback":false})).unwrap(),
             cache: None,
             history: None,
         };

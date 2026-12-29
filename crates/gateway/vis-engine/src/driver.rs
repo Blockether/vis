@@ -22,7 +22,7 @@ use std::{
     future::{Future, poll_fn},
     pin::{Pin, pin},
     sync::{
-        Arc,
+        Arc, LazyLock,
         atomic::{AtomicBool, Ordering},
     },
     task::{Context, Poll, Waker},
@@ -42,7 +42,7 @@ use vis_contract::{
         FaultDetail, IterationAttachment, StepBlock, StepError, StepRecord, StepStatus,
         StepUserInput,
     },
-    turns::TurnSettledStatus as Status,
+    turns::{TurnFeatures, TurnSettledStatus as Status},
 };
 use vis_llm_providers::{
     canonical::{
@@ -115,13 +115,19 @@ pub struct CallRequest {
     pub reasoning_default: Value,
     pub standing_context: Option<String>,
     pub extra_body: Option<serde_json::Map<String, Value>>,
-    pub turn_features: Option<serde_json::Map<String, Value>>,
+    pub turn_features: Option<TurnFeatures>,
     /// `None` for a call that no later request continues.
     pub cache: Option<crate::cache::Prefix>,
     pub history: Option<SettledHistory>,
 }
 
 impl CallRequest {
+    /// What the turn asks of its calls.
+    pub fn features(&self) -> &TurnFeatures {
+        static NONE: LazyLock<TurnFeatures> = LazyLock::new(TurnFeatures::default);
+        self.turn_features.as_ref().unwrap_or(&NONE)
+    }
+
     /// Withhold unsafe tool output. Mask secrets before this.
     pub async fn inspect(
         &mut self,

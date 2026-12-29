@@ -157,6 +157,7 @@ import type {
   TurnCancel,
   TurnComment,
   TurnCouncil,
+  TurnFeatures,
   TurnList,
   TurnQueuedPayload,
   TurnSteps,
@@ -7071,7 +7072,7 @@ export class GatewayClient {
       displayRequest?: string;
       attachments?: GatewayAttachment[];
       extraBody?: Record<string, unknown>;
-      turnFeatures?: Record<string, boolean>;
+      turnFeatures?: TurnFeatures;
       /** Reuse the key of an earlier attempt, so the gateway takes a retry as the same turn. */
       idempotencyKey?: string;
       /** Saved app drafts that the turn adds. The gateway removes them when it accepts the turn. */

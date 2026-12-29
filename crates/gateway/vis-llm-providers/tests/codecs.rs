@@ -347,15 +347,15 @@ fn codex_speed_changes_wire_and_price_for_only_that_preset() {
     for preset in PRESETS {
         let codex = preset.id == "openai-codex";
         for (feature, expected) in [
-            (Value::Null, Some(CodexTier::Fast)),
-            (json!({"codex_fast_mode":true}), Some(CodexTier::Fast)),
-            (
-                json!({"codex_fast_mode":"ultrafast"}),
-                Some(CodexTier::UltraFast),
-            ),
-            (json!({"codex_fast_mode":"normal"}), None),
+            (None, Some(CodexTier::Fast)),
+            (Some(json!(true)), Some(CodexTier::Fast)),
+            (Some(json!("fast")), Some(CodexTier::Fast)),
+            (Some(json!("ultrafast")), Some(CodexTier::UltraFast)),
+            (Some(json!("normal")), None),
+            (Some(json!(false)), None),
         ] {
             let expected = if codex { expected } else { None };
+            let mode = feature.map(|mode| serde_json::from_value(mode).unwrap());
             let mut facts = ProviderFacts {
                 provider: preset.id.into(),
                 ..ProviderFacts::default()
@@ -363,14 +363,14 @@ fn codex_speed_changes_wire_and_price_for_only_that_preset() {
             CodexTier::merge_caller(
                 preset.id,
                 legacy.as_object(),
-                feature.as_object(),
+                mode.as_ref(),
                 &mut facts.extra_body,
             );
             assert_eq!(facts.extra_body["temperature"], 0.6);
             let request = CanonicalRequest::default();
             let wire = body(responses::build_request(&request, &facts));
             assert_eq!(wire["service_tier"].as_str(), expected.map(CodexTier::wire));
-            let tier = CodexTier::requested(preset.id, legacy.as_object(), feature.as_object());
+            let tier = CodexTier::requested(preset.id, legacy.as_object(), mode.as_ref());
             assert_eq!(tier, expected);
         }
     }

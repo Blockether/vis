@@ -7,6 +7,7 @@ use vis_contract::{
     provider::{
         Billing, PresetApiStyle, ProviderAuthKind, ProviderPreset, ProviderPresets, RouterAuthKind,
     },
+    turns::{CodexFastMode, CodexSpeed},
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -30,27 +31,26 @@ impl CodexTier {
     pub fn requested(
         provider: &str,
         extras: Option<&Map<String, Value>>,
-        features: Option<&Map<String, Value>>,
+        mode: Option<&CodexFastMode>,
     ) -> Option<Self> {
         if provider != "openai-codex" {
             return None;
         }
-        if let Some(mode) = features.and_then(|m| m.get("codex_fast_mode")) {
-            return match mode.as_str() {
-                Some("fast") => Some(Self::Fast),
-                Some("ultrafast") => Some(Self::UltraFast),
-                _ if *mode == true => Some(Self::Fast),
-                _ => None,
-            };
+        match mode {
+            None => Self::from_wire(extras?.get("service_tier")?),
+            Some(CodexFastMode::Flag(true) | CodexFastMode::Text(CodexSpeed::Fast)) => {
+                Some(Self::Fast)
+            }
+            Some(CodexFastMode::Text(CodexSpeed::Ultrafast)) => Some(Self::UltraFast),
+            Some(CodexFastMode::Flag(false) | CodexFastMode::Text(CodexSpeed::Normal)) => None,
         }
-        Self::from_wire(extras?.get("service_tier")?)
     }
 
     /// Scope the caller's speed to Codex. Fallback routes keep their own defaults.
     pub fn merge_caller(
         provider: &str,
         extras: Option<&Map<String, Value>>,
-        features: Option<&Map<String, Value>>,
+        mode: Option<&CodexFastMode>,
         body: &mut Map<String, Value>,
     ) {
         for (key, value) in extras.into_iter().flatten() {
@@ -62,7 +62,7 @@ impl CodexTier {
                 body.insert(key.clone(), value.clone());
             }
         }
-        if let Some(tier) = Self::requested(provider, extras, features) {
+        if let Some(tier) = Self::requested(provider, extras, mode) {
             body.insert("service_tier".into(), tier.wire().into());
         }
     }

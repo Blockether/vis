@@ -563,6 +563,22 @@ pub(super) const SHAPES: &[Shape] = &[
     gateway("turns", "/$defs/turn_cost", "TurnCost"),
     gateway("turns", "/$defs/turn_utilization", "TurnUtilization"),
     gateway("turns", "/$defs/queued_turn_edit_hold", "TurnEditHold"),
+    gateway("turns", "/$defs/turn_features", "TurnFeatures"),
+    gateway(
+        "turns",
+        "/$defs/turn_features/properties/codex_fast_mode",
+        "CodexFastMode",
+    ),
+    gateway(
+        "turns",
+        "/$defs/turn_features/properties/codex_fast_mode/anyOf/1",
+        "CodexSpeed",
+    ),
+    gateway(
+        "turns",
+        "/$defs/turn_features/properties/thinking_display",
+        "ThinkingDisplay",
+    ),
     gateway("turns", "/$defs/turn_comment", "TurnComment"),
     gateway(
         "turns",

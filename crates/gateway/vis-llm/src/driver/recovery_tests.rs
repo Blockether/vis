@@ -313,7 +313,7 @@ fn final_errors_and_calls_without_retry_are_sent_once() {
     let out = ask(
         host(vec![sse(&[error("overloaded_error", "Overloaded")])]),
         &[("p", model())],
-        |call| call.turn_features = json!({"retry":false}).as_object().cloned(),
+        |call| call.turn_features = serde_json::from_value(json!({"retry":false})).unwrap(),
     );
     assert_eq!(out.host.sent.lock().len(), 1);
     assert!(out.result.is_err());

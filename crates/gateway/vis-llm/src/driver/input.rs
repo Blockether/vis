@@ -1,15 +1,12 @@
-//! The JSON that the driver reads: the options of the `router:` block, the features of a turn and
-//! the refusal of a provider.
+//! The JSON that the driver reads: the options of the `router:` block and the refusal of a provider.
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 use std::{borrow::Cow, collections::BTreeMap};
 use vis_contract::{
     config::configured_rates,
-    foreign::{self, count, fields, flag, number, object, rows, word, words},
+    foreign::{count, fields, flag, number, object, word},
     provider::Pricing,
 };
-use vis_engine::driver::CallRequest;
-use vis_llm_providers::canonical::Route;
 
 /// `router.rate_limit`.
 #[derive(Default, Deserialize)]
@@ -67,61 +64,6 @@ fn rates<'de, D: Deserializer<'de>>(
     Ok(models
         .map(|(model, rates)| (model, configured_rates(rates).unwrap_or_default()))
         .collect())
-}
-
-/// What a turn asks of its calls.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-pub(super) struct Features<'a> {
-    /// The routes of a managed turn, the first one first.
-    #[serde(borrow, deserialize_with = "rows")]
-    pub(super) model_priority: Vec<Priority<'a>>,
-    /// The Vis id of the account that the person chose.
-    #[serde(borrow, deserialize_with = "word")]
-    pub(super) pin_account: Option<Cow<'a, str>>,
-    /// The session names its model. Only an outage gives the turn to another one.
-    #[serde(deserialize_with = "flag")]
-    pub(super) is_model_chosen: Option<bool>,
-    #[serde(deserialize_with = "words")]
-    pub(super) prefer_providers: Vec<String>,
-    #[serde(deserialize_with = "flag")]
-    pub(super) provider_fallback: Option<bool>,
-    #[serde(deserialize_with = "flag")]
-    pub(super) refusal_fallback: Option<bool>,
-    #[serde(deserialize_with = "flag")]
-    pub(super) retry: Option<bool>,
-    #[serde(borrow, deserialize_with = "word")]
-    pub(super) thinking_display: Option<Cow<'a, str>>,
-    #[serde(deserialize_with = "flag")]
-    pub(super) vision_fallback_describe: Option<bool>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-pub(super) struct Priority<'a> {
-    #[serde(borrow, deserialize_with = "word")]
-    pub(super) provider: Option<Cow<'a, str>>,
-    #[serde(borrow, deserialize_with = "word")]
-    pub(super) account: Option<Cow<'a, str>>,
-    #[serde(borrow, deserialize_with = "word")]
-    pub(super) model: Option<Cow<'a, str>>,
-}
-
-impl<'a> Features<'a> {
-    pub(super) fn of(call: &'a CallRequest) -> Self {
-        call.turn_features
-            .as_ref()
-            .map(foreign::view)
-            .unwrap_or_default()
-    }
-
-    /// The model that the session names. A disabled fallback has no other model to refuse.
-    pub(super) fn chosen<'c>(&self, call: &'c CallRequest) -> Option<&'c Route> {
-        let is_chosen = self.is_model_chosen == Some(true)
-            && self.model_priority.is_empty()
-            && self.provider_fallback != Some(false);
-        call.route.as_ref().filter(|_| is_chosen)
-    }
 }
 
 /// The body of an answer that refuses a request.

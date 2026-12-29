@@ -465,23 +465,23 @@ pub struct BlockErrorAttempts {
 
 /// `content.json` `/$defs/block/oneOf/8/properties/attempts/items/properties/status`.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
-#[serde(untagged, try_from = "serde_json::Value")]
+#[serde(untagged, try_from = "crate::open::Any")]
 pub enum BlockErrorAttemptsStatus {
     Number(i64),
     Text(String),
 }
 
-impl TryFrom<serde_json::Value> for BlockErrorAttemptsStatus {
+impl TryFrom<crate::open::Any> for BlockErrorAttemptsStatus {
     type Error = String;
 
-    fn try_from(value: serde_json::Value) -> Result<Self, String> {
+    fn try_from(value: crate::open::Any) -> Result<Self, String> {
         match value {
-            serde_json::Value::Number(_) => crate::open::exact(value).map(Self::Number),
-            serde_json::Value::String(_) => crate::open::exact(value).map(Self::Text),
-            serde_json::Value::Null
-            | serde_json::Value::Bool(_)
-            | serde_json::Value::Array(_)
-            | serde_json::Value::Object(_) => {
+            crate::open::Any::Number(_) => crate::open::exact(value).map(Self::Number),
+            crate::open::Any::String(_) => crate::open::exact(value).map(Self::Text),
+            crate::open::Any::Null
+            | crate::open::Any::Bool(_)
+            | crate::open::Any::Array(_)
+            | crate::open::Any::Object(_) => {
                 Err("The value is not one of: number, text.".to_owned())
             }
         }

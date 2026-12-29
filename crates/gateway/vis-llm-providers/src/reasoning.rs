@@ -2,7 +2,7 @@
 use crate::{catalog::Model, presets::ApiStyle};
 use serde::Serialize;
 use serde_json::{Map, Value};
-use vis_contract::open::fields_of;
+use vis_contract::{open::fields_of, turns::ThinkingDisplay};
 
 const RUNGS: [&str; 7] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
 
@@ -183,7 +183,7 @@ pub fn controls(
     model: &Model,
     level: Option<&str>,
     effort: Option<&str>,
-    display: Option<&str>,
+    display: Option<ThinkingDisplay>,
 ) -> Map<String, Value> {
     if model.reasoning != Some(true) {
         return Map::new();
@@ -197,7 +197,7 @@ fn resolve(
     model: &Model,
     level: Option<&str>,
     effort: Option<&str>,
-    display: Option<&str>,
+    display: Option<ThinkingDisplay>,
 ) -> Controls {
     let level = match level
         .map(str::trim)
@@ -246,12 +246,10 @@ fn resolve(
                     Thinking::Disabled
                 });
             } else if adaptive(provider, style, model) {
-                let is_omitted = display.is_some_and(|d| d.trim().eq_ignore_ascii_case("omitted"));
                 body.thinking = Some(Thinking::Adaptive {
-                    display: Some(if is_omitted {
-                        Display::Omitted
-                    } else {
-                        Display::Summarized
+                    display: Some(match display {
+                        Some(ThinkingDisplay::Omitted) => Display::Omitted,
+                        Some(ThinkingDisplay::Summarized) | None => Display::Summarized,
                     }),
                     block_binding: None,
                 });
@@ -357,24 +355,17 @@ mod tests {
                 ..Model::default()
             };
             for provider in ["anthropic", "anthropic-coding-plan"] {
-                let auto = controls(
-                    provider,
-                    ApiStyle::Messages,
-                    &model,
-                    None,
-                    None,
-                    Some("auto"),
-                );
+                let auto = controls(provider, ApiStyle::Messages, &model, None, None, None);
                 assert_eq!(auto["thinking"]["display"], "summarized");
             }
-            for display in ["summarized", "omitted"] {
+            for display in ThinkingDisplay::ALL {
                 let body = controls(
                     "anthropic-coding-plan",
                     ApiStyle::Messages,
                     &model,
                     Some("off"),
                     None,
-                    Some(display),
+                    Some(*display),
                 );
                 assert_eq!(
                     body["thinking"],
@@ -560,7 +551,7 @@ mod tests {
                     &model,
                     level,
                     effort,
-                    Some("omitted")
+                    Some(ThinkingDisplay::Omitted)
                 )),
                 expected,
                 "{provider} {name} {level:?} {effort:?}"

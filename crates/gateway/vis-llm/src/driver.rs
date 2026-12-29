@@ -12,7 +12,7 @@ use crate::{
     Account, Configured, CredentialError, Credentials, Definition, Resolved,
     transport::{Body, before},
 };
-use input::{Features, RateLimit, Refusal};
+use input::{RateLimit, Refusal};
 use serde::Serialize;
 use serde_json::Value;
 use std::{
@@ -31,6 +31,8 @@ use vis_contract::{
     foreign,
     nullable::Nullable,
     provider::{AuthState, AuthStatus, Pricing},
+    sessions::ModelPref,
+    turns::TurnFeatures,
 };
 use vis_engine::{
     cache::Checkpoint,
@@ -1196,6 +1198,15 @@ struct Attempt<'a> {
     slot: &'a Slot,
 }
 
+/// The model that the session names. A disabled fallback has no other model to refuse.
+fn chosen(call: &CallRequest) -> Option<&Route> {
+    let features = call.features();
+    let is_chosen = features.is_model_chosen == Some(true)
+        && features.model_priority.iter().flatten().next().is_none()
+        && features.provider_fallback != Some(false);
+    call.route.as_ref().filter(|_| is_chosen)
+}
+
 impl ModelDriver {
     fn now(&self) -> u64 {
         self.0.clock.monotonic_ms()
@@ -1323,8 +1334,8 @@ impl ModelDriver {
     }
 
     /// Fail when no turn can run the model that the session names.
-    fn check_chosen(&self, call: &CallRequest, features: &Features<'_>) -> Result<(), Failed> {
-        let Some(route) = features.chosen(call) else {
+    fn check_chosen(&self, call: &CallRequest) -> Result<(), Failed> {
+        let Some(route) = chosen(call) else {
             return Ok(());
         };
         let message = self.refusal(route).or_else(|| {
@@ -1363,18 +1374,18 @@ impl ModelDriver {
 
     /// An entry of the priority list for the router. No account in it means each account of the
     /// provider, not the primary as in a route. The id of the primary means the primary.
-    fn allowed_routes(&self, entry: &input::Priority<'_>) -> Option<Listed> {
-        let provider = entry.provider.as_deref()?;
-        let accounts = match entry.account.as_deref() {
+    fn allowed_routes(&self, entry: &ModelPref) -> Listed {
+        let primary = || self.account_id(&entry.provider, None);
+        let accounts = match &entry.account {
             None => Accounts::Each,
-            Some(id) if self.account_id(provider, None).as_deref() == Some(id) => Accounts::Primary,
-            Some(id) => Accounts::Named(id.into()),
+            Some(id) if primary().as_ref() == Some(id) => Accounts::Primary,
+            Some(id) => Accounts::Named(id.clone()),
         };
-        Some(Listed {
-            provider: provider.into(),
-            model: entry.model.as_deref()?.into(),
+        Listed {
+            provider: entry.provider.clone(),
+            model: entry.model.clone(),
             accounts,
-        })
+        }
     }
 
     /// No other route can serve the call after this failure.
@@ -1400,13 +1411,11 @@ impl ModelDriver {
         if let Some(route) = &call.route {
             self.offer(route, &config, &mut fleet);
         }
-        let features = Features::of(call);
+        let features = call.features();
         // A managed turn names its routes in priority order; only those run.
-        let entries = features.model_priority.iter();
-        let models: Vec<_> = entries
-            .filter_map(|entry| self.allowed_routes(entry))
-            .collect();
-        self.check_chosen(call, &features)?;
+        let entries = features.model_priority.iter().flatten();
+        let models: Vec<_> = entries.map(|entry| self.allowed_routes(entry)).collect();
+        self.check_chosen(call)?;
         // The route runs on the pinned account, else on the account that the first
         // priority entry names for it: the account the session stays on (rule 3).
         // An account is a Vis account id; the primary's id means the primary.
@@ -1428,7 +1437,7 @@ impl ModelDriver {
                 .map(Into::into),
             model: r.model.clone(),
         });
-        let preferred = features.prefer_providers.iter();
+        let preferred = features.prefer_providers.iter().flatten();
         let preferred: Vec<_> = preferred.map(String::as_str).collect();
         let excluded_models = self.media_exclusions(call, &config, &fleet);
         let projected = self
@@ -1444,7 +1453,7 @@ impl ModelDriver {
                 "budget_exhausted",
             ));
         }
-        let chosen = pin.as_ref().filter(|_| features.chosen(call).is_some());
+        let chosen = pin.as_ref().filter(|_| chosen(call).is_some());
         let order = router::candidates(
             &fleet,
             &config.default_models,
@@ -1767,7 +1776,7 @@ impl ModelDriver {
         vis_llm_providers::reasoning::reserve_thinking(&mut request);
         request.cache_account = resolved.account.clone().or(request.cache_account);
         let effort = request.reasoning_effort.take();
-        let features = Features::of(call);
+        let features = call.features();
         let facts_for = |style, resolved: &Resolved| {
             let controls = vis_llm_providers::reasoning::controls(
                 id,
@@ -1777,7 +1786,7 @@ impl ModelDriver {
                     .as_str()
                     .or(def.reasoning_level.as_deref()),
                 effort.as_deref().or(def.reasoning_effort.as_deref()),
-                features.thinking_display.as_deref(),
+                features.thinking_display,
             );
             let mut facts = def.facts(style, resolved);
             if !def.project
@@ -1799,7 +1808,7 @@ impl ModelDriver {
             CodexTier::merge_caller(
                 id,
                 call.extra_body.as_ref(),
-                call.turn_features.as_ref(),
+                features.codex_fast_mode.as_ref(),
                 &mut facts.extra_body,
             );
             facts

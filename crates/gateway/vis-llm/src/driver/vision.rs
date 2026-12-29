@@ -125,7 +125,10 @@ fn helper_call(image: Content, key: &str, eviction: bool) -> CallRequest {
         standing_context: None,
         extra_body: None,
         // A caption for later is not worth a wait on a busy provider.
-        turn_features: eviction.then(|| [("retry".into(), false.into())].into_iter().collect()),
+        turn_features: eviction.then(|| TurnFeatures {
+            retry: Some(false),
+            ..TurnFeatures::default()
+        }),
         history: None,
         cache: None,
     }
@@ -205,7 +208,7 @@ impl ModelDriver {
         pin: Option<&Pick>,
         allowed: &[Listed],
     ) -> Option<CallRequest> {
-        let features = Features::of(call);
+        let features = call.features();
         if features.vision_fallback_describe == Some(false)
             || (call.request.evicted_image.is_none()
                 && !call
@@ -272,7 +275,7 @@ impl ModelDriver {
         primary: &Pick,
     ) -> Option<CallRequest> {
         let job = call.request.evicted_image.as_ref()?;
-        if Features::of(call).vision_fallback_describe != Some(true)
+        if call.features().vision_fallback_describe != Some(true)
             || !job.url.starts_with("data:image/")
         {
             return None;

@@ -326,6 +326,12 @@ fn call(messages: Vec<Message>) -> CallRequest {
         history: None,
     }
 }
+fn no_retry() -> Option<TurnFeatures> {
+    Some(TurnFeatures {
+        retry: Some(false),
+        ..TurnFeatures::default()
+    })
+}
 fn run(driver: &ModelDriver, messages: Vec<Message>) -> Vec<Part> {
     run_retried(driver, messages, &mut Vec::new())
 }
@@ -695,10 +701,10 @@ fn evicted_pixels_only_reach_the_helper_once() {
     for enabled in [false, true, true] {
         let mut input = image_call();
         input.route.as_mut().unwrap().model = "eyes".into();
-        input.turn_features = Some(serde_json::Map::from_iter([(
-            "vision_fallback_describe".into(),
-            json!(enabled),
-        )]));
+        input.turn_features = Some(TurnFeatures {
+            vision_fallback_describe: Some(enabled),
+            ..TurnFeatures::default()
+        });
         input.request_mut().evicted_image = Some(
             vis_llm_providers::canonical::EvictedImage {
                 message: 0,
@@ -733,10 +739,10 @@ fn vision_target_or_disabled_descriptions_use_the_normal_image_route() {
         if enabled {
             input.route.as_mut().unwrap().model = "eyes".into();
         } else {
-            input.turn_features = Some(serde_json::Map::from_iter([(
-                "vision_fallback_describe".into(),
-                json!(false),
-            )]));
+            input.turn_features = Some(TurnFeatures {
+                vision_fallback_describe: Some(false),
+                ..TurnFeatures::default()
+            });
         }
         assert_eq!(scripted_reply(&driver, input).route.unwrap().model, "eyes");
         let calls = transport.calls.lock();
@@ -938,7 +944,7 @@ fn ready_comment_pings_do_not_extend_the_semantic_deadline() {
         )
         .build();
     let mut request = call(vec![text_message(Role::User, "ping")]);
-    request.turn_features = json!({"retry":false}).as_object().cloned();
+    request.turn_features = no_retry();
     let mut frames = ready(driver.request(request)).unwrap();
     let result = ready(poll_fn(|cx| frames.as_mut().poll_frame(cx))).unwrap();
     let ProviderFrame::Classified(failure) = result else {
@@ -1005,7 +1011,7 @@ fn provider_network_limits_override_the_driver_defaults() {
     };
     driver.configure(config);
     let mut request = call(vec![text_message(Role::User, "first byte")]);
-    request.turn_features = json!({"retry":false}).as_object().cloned();
+    request.turn_features = no_retry();
     let mut frames = ready(driver.request(request)).unwrap();
     let result = ready(poll_fn(|cx| frames.as_mut().poll_frame(cx))).unwrap();
     let ProviderFrame::Classified(failure) = result else {
@@ -1058,7 +1064,7 @@ fn idle_and_total_deadlines_are_not_first_byte_timeouts() {
             .with_policy(Arc::new(()), limits)
             .build();
         let mut request = call(vec![text_message(Role::User, "idle")]);
-        request.turn_features = json!({"retry":false}).as_object().cloned();
+        request.turn_features = no_retry();
         let mut frames = ready(driver.request(request)).unwrap();
         let result = ready(poll_fn(|cx| frames.as_mut().poll_frame(cx))).unwrap();
         let ProviderFrame::Classified(failure) = result else {

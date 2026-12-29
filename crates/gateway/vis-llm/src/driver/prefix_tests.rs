@@ -522,7 +522,7 @@ fn a_turn_and_its_suggestion_have_the_lifetime_that_a_refresh_can_keep() {
             let mut call = session.call(turn, &messages);
             call.request_mut().cache_key = Some("vis-ws-root".into());
             let features = call.turn_features.get_or_insert_default();
-            features.extend(fallback.map(|on| ("refusal_fallback".into(), json!(on))));
+            features.refusal_fallback = fallback;
             let thinking = thinking.clone().map(|value| ("thinking".into(), value));
             call.extra_body = thinking.map(|field| serde_json::Map::from_iter([field]));
             let reply = session.post(call.clone());
