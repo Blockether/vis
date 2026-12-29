@@ -13,6 +13,7 @@ import { MoreIcon, PlusIcon, SidebarTabIcon } from './icons';
 import { BrowserPanel } from './BrowserPanel';
 import { FileFinder } from './FileFinder';
 import { Button, CloseButton } from './ui/button';
+import { CloseAction } from './ui/closable';
 import { sessionBarClass, workspaceTabClass } from './session-bar';
 import { Tabs } from './ui/tabs';
 
@@ -211,9 +212,8 @@ function Workspace({ fileGroup, storage, scope, sid, kinds, selected, onSelect, 
       }
       const choices = group.tabs.map(tab => ({
         id: tab.id, label: titles[tab.kind], icon: <SidebarTabIcon tab={tab.kind} />,
-        after: <span className={cn('flex shrink-0 items-center pr-(--layout-compact)', tab === current && 'bg-accent text-accent-foreground')}>
-          <CloseButton className="transition-none enabled:hover:text-current" aria-label={'Close ' + titles[tab.kind] + ' tab'} onClick={() => close(group, tab.id)} />
-        </span>,
+        after: <CloseAction face="tab" selected={tab === current} className={tab === current ? 'bg-accent' : undefined}
+          aria-label={'Close ' + titles[tab.kind] + ' tab'} onClick={() => close(group, tab.id)} />,
         events: {
           ...handlers(tab),
           onAuxClick(event: React.MouseEvent) {

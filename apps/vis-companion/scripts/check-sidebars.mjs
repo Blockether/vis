@@ -184,6 +184,15 @@ export async function checkSidebars(browser, base) {
         const review = tab('Review');
         const cross = panel.getByRole('button', { name: 'Close Review tab' }).locator('svg');
         await review.hover();
+        // The close target ends exactly where the next tab starts.
+        const edges = await review.evaluate(tab => {
+          const pair = tab.parentElement;
+          const { right, top, bottom } = pair.getBoundingClientRect();
+          const x = Math.ceil(right);
+          const hit = dx => document.elementFromPoint(x + dx, (top + bottom) / 2);
+          return [pair.contains(hit(-1)), pair.nextElementSibling.contains(hit(0))];
+        });
+        assert.deepEqual(edges, [true, true], 'Review must not steal the first pixel of the next tab');
         // With Browser active, leave the pointer still in the middle of Review.
         const samples = await cross.evaluate(async svg => {
           const values = new Set();
@@ -196,7 +205,7 @@ export async function checkSidebars(browser, base) {
         assert.deepEqual(samples, ['1'], 'Review cross under a stationary pointer');
         assert.equal(await tab('Browser').getAttribute('aria-selected'), 'true');
         await page.mouse.move(0, 200);
-        assert.equal(await cross.evaluate(svg => getComputedStyle(svg).opacity), '0', 'Review cross hides immediately');
+        assert.equal(await cross.evaluate(svg => getComputedStyle(svg).opacity), '1', 'Review cross stays visible outside the tab');
       }
       await panel.getByRole('button', { name: 'Close Browser tab' }).click();
       assert.equal(await tab('Browser').count(), 0);

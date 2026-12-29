@@ -767,21 +767,9 @@
   min-height: var(--layout-header);
 }
 
-.sidebar-header [role='tab'][aria-selected='false'] + span {
-  @apply text-dialog-hint;
-}
-
 /* Draw the smaller mark inside the full action box so tab spacing and hit areas stay fixed. */
 :is(.sidebar-header, .file-tab-bar) [role='tab'] + * svg.lucide-x {
   padding: max(0px, calc((var(--vis-icon-action) - var(--vis-icon-mark)) / 2));
-}
-
-/* Keep the close target in the tab order without shifting neighbouring tabs. */
-@media (hover: hover) and (pointer: fine) {
-  :is(.sidebar-header, .file-tab-bar) [role='tablist'] > :not([data-hovered], :focus-within)
-    > [role='tab'][aria-selected='false'] + * svg {
-    opacity: 0;
-  }
 }
 
 /* Compact labels depend on the space left by the split and menu controls. */
@@ -830,9 +818,9 @@
     padding-bottom: var(--layout-header-reach);
     margin-bottom: calc(-1 * var(--layout-header-reach));
   }
-  /* Keep each close target on its side of the gap to the tab icon. */
-  .sidebar-header [role='tablist'] .icon-control::after {
-    width: calc(100% + var(--layout-compact));
+  /* Compact sidebar tabs can have only an icon and a close button. */
+  .sidebar-header [role='tab'] + button::after {
+    width: 100%;
   }
   :is(.sidebar-header, .file-tab-bar) [role='tab'] {
     position: relative;
@@ -842,7 +830,7 @@
     position: absolute;
     inset: 0 0 calc(-1 * var(--layout-header-reach));
   }
-  .file-tab-bar [role='tab'] + button::after {
+  :is(.sidebar-header, .file-tab-bar) [role='tab'] + button::after {
     bottom: calc(-1 * var(--layout-header-reach));
   }
   [data-slot='dialog-header'] [data-slot='close-button']::after {

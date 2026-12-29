@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { expectedScale } from './check-icons.mjs';
 
-// The cross keeps its place even when its ink is hidden.
+// Every tab keeps its close icon visible, including inactive tabs.
 export async function checkTabClose(page, strip, touch) {
   const close = (selected) => strip.locator('[role="tab"][aria-selected="' + selected + '"] + * svg.lucide-x').first();
   const opacity = (selected) => close(selected).evaluate(icon => getComputedStyle(icon).opacity);
@@ -15,25 +15,30 @@ export async function checkTabClose(page, strip, touch) {
   assert.equal(await size(close(false)), mark);
   await page.mouse.move(0, 200);
   assert.equal(await opacity(true), '1');
-  assert.equal(await opacity(false), touch ? '1' : '0');
+  const crosses = strip.locator('[role="tab"] + * svg.lucide-x');
+  assert.equal(await crosses.count(), await strip.getByRole('tab').count());
+  assert.ok(await crosses.evaluateAll(icons => icons.every(icon => getComputedStyle(icon).opacity === '1')), 'All tab crosses visible at rest');
   if (touch) return;
-  const tab = strip.getByRole('tab', { selected: false }).first();
-  await tab.hover();
-  assert.equal(await opacity(false), '1');
-  // Moving across one tab must not flash the cross or change its colour.
-  const ink = () => close(false).evaluate(svg => [getComputedStyle(svg).color, getComputedStyle(svg).opacity]);
-  const initial = await ink();
-  const box = await tab.boundingBox();
-  const cross = await close(false).boundingBox();
-  for (const x of [box.x + box.width - 1, box.x + box.width, cross.x + cross.width / 2, box.x + box.width - 1]) {
-    await page.mouse.move(x, box.y + box.height / 2);
-    assert.deepEqual(await ink(), initial, 'Stable tab close while crossing the label boundary');
+  for (const selected of [true, false]) {
+    const icon = close(selected);
+    const ink = () => icon.evaluate(svg => getComputedStyle(svg).color);
+    const initial = await ink();
+    await strip.getByRole('tab', { selected }).first().hover();
+    assert.equal(await ink(), initial, 'Hovering the label leaves the cross unchanged');
+    await icon.locator('xpath=ancestor::button[1]').hover();
+    const hovered = await ink();
+    assert.notEqual(hovered, initial, 'Only the close button highlights its cross');
+    const box = await icon.boundingBox();
+    for (const dx of [1, box.width / 2, box.width - 1]) {
+      await page.mouse.move(box.x + dx, box.y + box.height / 2);
+      assert.equal(await opacity(selected), '1');
+      assert.equal(await ink(), hovered);
+    }
+    await page.mouse.move(0, 200);
+    assert.equal(await ink(), initial);
   }
-  await close(false).locator('xpath=ancestor::button[1]').hover();
-  assert.equal(await opacity(false), '1');
-  await page.mouse.move(0, 200);
   await close(false).evaluate(icon => icon.closest('button').focus());
   assert.equal(await opacity(false), '1');
   await close(false).evaluate(icon => icon.closest('button').blur());
-  assert.equal(await opacity(false), '0');
+  assert.equal(await opacity(false), '1');
 }
