@@ -460,9 +460,36 @@ mod tests {
         }
     }
 
+    /// `Var::Path.os()`, `Var::os` and every other path to `vis_contract::env` read the process.
+    /// `Var::of` and a bare name do not.
+    fn reads_the_process(line: &str) -> bool {
+        const READS: [&str; 7] = ["os", "text", "path", "number", "is_on", "is_set", "now"];
+        let word = |text: &str| {
+            let end = text.find(|c: char| !c.is_ascii_alphanumeric() && c != '_');
+            text[..end.unwrap_or(text.len())].to_owned()
+        };
+        line.contains("vis_contract::env")
+            || line.split("Var::").skip(1).any(|rest| {
+                let name = word(rest);
+                let method = rest[name.len()..].strip_prefix('.').map(word);
+                READS.contains(&name.as_str())
+                    || method.is_some_and(|method| READS.contains(&method.as_str()))
+            })
+    }
+
     /// Every file and environment access of a built-in goes through its door.
     #[test]
     fn built_in_code_reaches_files_only_through_its_door() {
+        for line in [
+            "use vis_contract::env::Var;",
+            "Var::Path.os()",
+            "names.map(Var::text)",
+        ] {
+            assert!(reads_the_process(line), "{line}");
+        }
+        for line in ["env::os(Var::Path)", "Var::of(name)", "Some(Var::TmpDir)"] {
+            assert!(!reads_the_process(line), "{line}");
+        }
         let mut root = env::current_dir().unwrap();
         while !root.join("Cargo.toml").is_file() || !root.join("crates").is_dir() {
             assert!(root.pop(), "no workspace above the test");
@@ -517,6 +544,7 @@ mod tests {
                     if !name.ends_with(".rs")
                         || name == "tests.rs"
                         || path.ends_with("vis-lang/src/fs.rs")
+                        || path.ends_with("vis-lang/src/env.rs")
                     {
                         continue;
                     }
@@ -528,14 +556,21 @@ mod tests {
                             .replace("vis_lang::fs::", "")
                             .replace("std::fs::Permissions::", "")
                             .replace("crate::fs::", "");
-                        if !line.starts_with("//") && !line.starts_with("use ") && direct(&used) {
+                        if !line.starts_with("//")
+                            && (reads_the_process(line)
+                                || !line.starts_with("use ") && direct(&used))
+                        {
                             found.push(format!("{}:{}: {line}", path.display(), number + 1));
                         }
                     }
                 }
             }
         }
-        assert!(found.is_empty(), "use vis_lang::fs:\n{}", found.join("\n"));
+        assert!(
+            found.is_empty(),
+            "use vis_lang::fs and vis_lang::env:\n{}",
+            found.join("\n")
+        );
     }
 
     #[test]
