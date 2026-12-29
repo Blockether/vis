@@ -11,7 +11,7 @@ import { phone } from '../test-phone';
 
 vi.mock('@capacitor/preferences');
 
-import { loadConnections, saveConnections, updateConnection } from './storage';
+import { loadConnections, loadConnectionsSync, pendingRevocations, saveConnections, updateConnection } from './storage';
 
 const LOOPBACK = 'http://127.0.0.1:7890';
 const LAN = 'http://10.0.0.5:7890';
@@ -40,5 +40,33 @@ describe('updateConnection', () => {
 
     expect(conns).toEqual([{ url: LAN, token: 'secret', label: 'mac' }]);
     expect((await loadConnections()).some((conn) => !conn.token)).toBe(false);
+  });
+});
+
+describe('the saved lists', () => {
+  // One wrong row hid each saved machine: the app looked as if no gateway was paired.
+  it('drops a wrong row and keeps the other machines', async () => {
+    const mac = { url: LOOPBACK, token: 'secret', label: 'mac', alts: [LOOPBACK, LAN], pinned: true };
+    const rows = [null, 'http://x', { token: 'lost' }, { url: 7 }, mac, { url: LAN, token: 7, alts: 'none', pinned: 'yes' }];
+    localStorage.setItem('vis.connections', JSON.stringify(rows));
+    phone.store.set('vis.connections', JSON.stringify(rows));
+
+    expect(loadConnectionsSync()).toStrictEqual([mac, { url: LAN }]);
+    expect(await loadConnections()).toStrictEqual([mac, { url: LAN }]);
+  });
+
+  it.each(['{', '{}', '"text"', 'null'])('is empty for a list that is %s', async (raw) => {
+    localStorage.setItem('vis.connections', raw);
+    phone.store.set('vis.connections', raw);
+
+    expect(loadConnectionsSync()).toEqual([]);
+    expect(await loadConnections()).toEqual([]);
+  });
+
+  it('keeps an owed revocation beside a wrong one', async () => {
+    const owed = { url: LAN, token: 'secret', owedSince: 5 };
+    phone.store.set('vis.notifyRevocations', JSON.stringify([null, { url: LOOPBACK }, owed]));
+
+    expect(await pendingRevocations()).toEqual([{ url: LAN, token: 'secret' }]);
   });
 });

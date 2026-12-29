@@ -10,7 +10,7 @@ import { bridged } from './bridge';
 import { forgetNotifyVerdict } from './notify-verdict';
 import { AUTO_THEME_PREF } from './themes.generated';
 import type { GatewayConn, SpeechPrefs, ThemePref } from './types';
-import { flag, record, savedMap } from './unchecked';
+import { flag, keyed, optionalNumber, record, savedMap, text, type Unchecked } from './unchecked';
 
 const CONNS_KEY = 'vis.connections';
 const PRIMARY_KEY = 'vis.primaryConnection';
@@ -53,16 +53,32 @@ export async function saveMachineOrder(primaryId: string, ids: string[]): Promis
   await setRaw(`vis.machineOrder.${primaryId}`, JSON.stringify(ids));
 }
 
-/** Read the mirrored web storage without waiting for the native Preferences bridge. */
-export function loadConnectionsSync(): GatewayConn[] {
-  const raw = localGet(CONNS_KEY);
+/** One saved machine. It needs its address, and a field with another shape stays out. */
+function savedConnection(raw: Unchecked<GatewayConn>): GatewayConn | null {
+  if (!text(raw.url)) return null;
+  const conn: GatewayConn = { url: text(raw.url) };
+  for (const key of ['token', 'label', 'name', 'id'] as const) {
+    const value = raw[key];
+    if (typeof value === 'string') conn[key] = value;
+  }
+  if (Array.isArray(raw.alts)) conn.alts = raw.alts.filter((url) => typeof url === 'string');
+  if (typeof raw.pinned === 'boolean') conn.pinned = raw.pinned;
+  return conn;
+}
+
+/** The rows of a saved list that `read` accepts. */
+function savedRows<T>(raw: string | null, read: (row: Unchecked<T>) => T | null): T[] {
   if (!raw) return [];
   try {
-    const parsed: unknown = JSON.parse(raw);
-    return Array.isArray(parsed) ? orderedConnections(parsed as GatewayConn[]) : [];
+    return keyed<T, T>(JSON.parse(raw), read);
   } catch {
     return [];
   }
+}
+
+/** Read the mirrored web storage without waiting for the native Preferences bridge. */
+export function loadConnectionsSync(): GatewayConn[] {
+  return orderedConnections(savedRows(localGet(CONNS_KEY), savedConnection));
 }
 
 function localSet(key: string, value: string): void {
@@ -98,18 +114,12 @@ async function setRaw(key: string, value: string): Promise<void> {
 }
 
 export async function loadConnections(): Promise<GatewayConn[]> {
-  const raw = await getRaw(CONNS_KEY);
-  if (!raw) return [];
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    const primaryUrl = await getRaw(PRIMARY_KEY);
-    const primary = (parsed as GatewayConn[]).find((conn) => conn.url === primaryUrl);
-    if (primary?.id) await getRaw(`vis.machineOrder.${primary.id}`);
-    return orderedConnections(parsed as GatewayConn[]);
-  } catch {
-    return [];
-  }
+  const conns = savedRows(await getRaw(CONNS_KEY), savedConnection);
+  if (!conns.length) return [];
+  const primaryUrl = await getRaw(PRIMARY_KEY);
+  const primary = conns.find((conn) => conn.url === primaryUrl);
+  if (primary?.id) await getRaw(`vis.machineOrder.${primary.id}`);
+  return orderedConnections(conns);
 }
 
 export async function saveConnections(conns: GatewayConn[]): Promise<void> {
@@ -459,21 +469,11 @@ interface OwedRevocation extends GatewayConn {
 }
 
 async function owedRevocations(): Promise<OwedRevocation[]> {
-  const raw = await getRaw(REVOKE_KEY);
-  if (!raw) return [];
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (entry): entry is OwedRevocation =>
-        Boolean(entry) &&
-        typeof entry === 'object' &&
-        typeof (entry as OwedRevocation).url === 'string' &&
-        typeof (entry as OwedRevocation).owedSince === 'number',
-    );
-  } catch {
-    return [];
-  }
+  return savedRows<OwedRevocation>(await getRaw(REVOKE_KEY), (raw) => {
+    const conn = savedConnection(raw);
+    const owedSince = optionalNumber(raw.owedSince);
+    return conn && owedSince !== undefined ? { ...conn, owedSince } : null;
+  });
 }
 
 /** Machines this device was taken off but has not managed to tell yet. */
