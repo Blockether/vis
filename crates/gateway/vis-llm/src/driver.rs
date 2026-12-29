@@ -919,8 +919,27 @@ struct Failed {
     thread_repair: Option<thread::Repair>,
     thread_refusal: bool,
     overflow: Option<Box<ContextOverflow>>,
+    /// The route that failed, when it is known.
+    route: Option<Box<Route>>,
 }
 impl Failed {
+    /// The connection failed and no provider answered. Another route has the same network.
+    fn is_network(&self) -> bool {
+        self.class.status.is_none()
+            && matches!(
+                self.class.category,
+                Category::TransportDrop | Category::ConnectTimeout
+            )
+    }
+
+    fn on(mut self, pick: &Pick<&str>) -> Self {
+        self.route = Some(Box::new(Route {
+            provider: pick.provider.to_owned(),
+            model: pick.model.to_owned(),
+        }));
+        self
+    }
+
     /// Say how many attempts a slow or retried failure made; an instant one needs no note.
     fn note_give_up(&mut self, retried: usize, elapsed_ms: u64) {
         let seconds = elapsed_ms.div_ceil(1000);
@@ -936,7 +955,7 @@ impl Failed {
     }
 
     fn into_failure(self) -> Failure {
-        let recovery = self.recovery.map(|r| *r).unwrap_or_else(|| {
+        let mut recovery = self.recovery.map(|r| *r).unwrap_or_else(|| {
             self.overflow
                 .map_or_else(Recovery::default, |overflow| Recovery {
                     reported_input: Some(overflow.input.tokens),
@@ -944,6 +963,7 @@ impl Failed {
                     ..Recovery::default()
                 })
         });
+        recovery.served = recovery.served.or(self.route.map(|route| *route));
         Failure {
             stream: self.failure,
             classification: *self.class,
@@ -969,6 +989,7 @@ impl Failed {
             thread_refusal: false,
             recovery: None,
             overflow: None,
+            route: None,
             thread_repair: refusal
                 .error
                 .details
@@ -1381,7 +1402,8 @@ impl ModelDriver {
     fn ends_routing(&self, failed: &Failed) -> bool {
         let class = &failed.class;
         let configured = self.0.retry.configured_transient(class);
-        (failed.failure.reached_output && !class.retryable)
+        failed.is_network()
+            || (failed.failure.reached_output && !class.retryable)
             || (class.category == Category::RateLimited && !self.0.retry.fallback_on_rate_limit)
             || configured == Some(false)
             || configured.is_none()
@@ -1463,7 +1485,9 @@ impl ModelDriver {
                 ..RoutePolicy::default()
             },
         );
-        let mut last = None;
+        // Failures of routes that sent a request. The first one says why the call left its route.
+        let mut failures: Vec<Failed> = Vec::new();
+        let mut cooled = None;
         let mut pending = None;
         let mut skipped = None;
         let mut trace = Vec::new();
@@ -1471,7 +1495,7 @@ impl ModelDriver {
         for (index, pick) in order.iter().enumerate() {
             // One failed account skips only that account (rule 2).
             let key = pick.key();
-            if replaces_missing(chosen, pick, last.as_ref())
+            if replaces_missing(chosen, pick, failures.last())
                 || tried.contains(&key)
                 || tried.contains(&router::model_key(&key, pick.model))
             {
@@ -1501,44 +1525,43 @@ impl ModelDriver {
                 account: pick.account,
             };
             let start = self.now();
-            let failed =
-                match self
-                    .run_pick(call, slot, target, standby.is_some(), || {
-                        let event = pending.take().zip(last.as_ref()).and_then(
-                            |((from, elapsed), failed)| {
-                                fallback_event(from, pick, failed, self.0.clock.wall_ms(), elapsed)
-                            },
-                        );
-                        // A route the router refused sent nothing, but the switch is still a fallback.
-                        let event = event.or_else(|| {
-                            skipped.take().map(|from: &Pick<&str>| {
-                                switch(
-                                    from,
-                                    pick,
-                                    RoutingReason::ProviderUnavailable,
-                                    "Provider unavailable",
-                                    self.0.clock.wall_ms(),
-                                )
-                            })
-                        });
-                        trace.extend(event);
-                    })
-                    .await
-                {
-                    Ok(mut reply) => {
-                        reply.continuation.routing_trace = trace;
-                        reply.continuation.account = pick.account.map(Into::into);
-                        self.charge_pick(
-                            &fleet,
-                            target,
-                            reply.route.as_ref(),
-                            reply.usage.as_ref(),
-                            reply.continuation.model_fallback.as_ref(),
-                        );
-                        return Ok(reply);
-                    }
-                    Err(failed) => failed,
-                };
+            let failed = match self
+                .run_pick(call, slot, target, standby.is_some(), || {
+                    let event = pending.take().zip(failures.last()).and_then(
+                        |((from, elapsed), failed)| {
+                            fallback_event(from, pick, failed, self.0.clock.wall_ms(), elapsed)
+                        },
+                    );
+                    // A route the router refused sent nothing, but the switch is still a fallback.
+                    let event = event.or_else(|| {
+                        skipped.take().map(|from: &Pick<&str>| {
+                            switch(
+                                from,
+                                pick,
+                                RoutingReason::ProviderUnavailable,
+                                "Provider unavailable",
+                                self.0.clock.wall_ms(),
+                            )
+                        })
+                    });
+                    trace.extend(event);
+                })
+                .await
+            {
+                Ok(mut reply) => {
+                    reply.continuation.routing_trace = trace;
+                    reply.continuation.account = pick.account.map(Into::into);
+                    self.charge_pick(
+                        &fleet,
+                        target,
+                        reply.route.as_ref(),
+                        reply.usage.as_ref(),
+                        reply.continuation.model_fallback.as_ref(),
+                    );
+                    return Ok(reply);
+                }
+                Err(failed) => failed.on(pick),
+            };
             if let Some(recovery) = failed.recovery.as_deref() {
                 self.charge_pick(
                     &fleet,
@@ -1549,7 +1572,11 @@ impl ModelDriver {
                 );
             }
             if self.ends_routing(&failed) {
-                return Err(failed);
+                // The engine compacts after an overflow, so it must see that one.
+                let is_own = failed.failure.reached_output
+                    || failed.class.category == Category::ContextLengthExceeded;
+                let first = failures.into_iter().next().filter(|_| !is_own);
+                return Err(first.unwrap_or(failed));
             }
             if !is_model_missing(&failed) {
                 // A block of one model leaves the account's other models (step 5).
@@ -1572,15 +1599,13 @@ impl ModelDriver {
             );
             if sent {
                 pending = Some((pick, self.now().saturating_sub(start)));
-                last = Some(failed);
+                failures.push(failed);
             } else {
                 skipped.get_or_insert(pick);
-                if last.is_none() {
-                    last = Some(failed);
-                }
+                cooled.get_or_insert(failed);
             }
         }
-        Err(last.unwrap_or_else(|| {
+        Err(failures.into_iter().next().or(cooled).unwrap_or_else(|| {
             self.failed(
                 Evidence {
                     message: "No provider route is available.",
@@ -2003,7 +2028,8 @@ impl ModelDriver {
                     .rate_limited(key, now, failed.class.retry_after_ms.unwrap_or(1000));
             }
             // Only the last failure of this route counts toward the circuit.
-            let counts = rate_limit || self.0.retry.transient(&failed.class);
+            let counts =
+                rate_limit || !failed.is_network() && self.0.retry.transient(&failed.class);
             let give_up = |failed: Failed| {
                 health
                     .lock()

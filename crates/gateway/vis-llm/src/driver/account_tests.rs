@@ -48,6 +48,8 @@ struct Accounts {
     missing: Lock<BTreeSet<String>>,
     /// `credential/model` pairs refused with a quota error that names the model.
     model_spent: Lock<BTreeSet<String>>,
+    /// `credential/model` pairs whose connection drops before any answer.
+    offline: Lock<BTreeSet<String>>,
     sent: Lock<Vec<String>>,
     sessions: Lock<Vec<String>>,
 }
@@ -58,6 +60,7 @@ impl Default for Accounts {
             spent: Lock::default(),
             missing: Lock::default(),
             model_spent: Lock::default(),
+            offline: Lock::default(),
             sent: Lock::default(),
             sessions: Lock::default(),
         }
@@ -75,6 +78,9 @@ impl HttpPort for Accounts {
         self.sent.lock().push(route.clone());
         if let Some(session) = request.headers.get(Header::OpencodeSession) {
             self.sessions.lock().push(session.to_owned());
+        }
+        if self.offline.lock().contains(&route) {
+            return Box::pin(async { Err(PortError::Transport) });
         }
         let (status, body) = if self.spent.lock().contains(&route) {
             (
@@ -538,6 +544,64 @@ fn a_chosen_model_gives_way_to_another_model_only_in_an_outage() {
     accounts.model_spent.lock().extend(gone);
     assert!(ready(driver.run(&chosen("p", "astra"), &Slot::silent())).is_ok());
     assert_eq!(*accounts.sent.lock(), ["A/astra", "B/astra", "A/opus"]);
+}
+
+/// A lost network says nothing about the model: the same route retries, then the call fails
+/// with the network error. It does not cool the route, so later calls do not switch either.
+#[test]
+fn a_lost_network_never_moves_to_another_route() {
+    let accounts = Arc::new(Accounts::default());
+    accounts.offline.lock().insert("A/astra".into());
+    let driver = driver_for(&accounts, "p");
+    for _ in 0..8 {
+        let Err(failed) = ready(driver.run(&chosen("p", "astra"), &Slot::silent())) else {
+            panic!("another route answered: {:?}", accounts.sent);
+        };
+        assert_eq!(failed.class.category, Category::TransportDrop);
+    }
+    let sent = core::mem::take(&mut *accounts.sent.lock());
+    assert!(sent.len() > 8, "each call retries: {sent:?}");
+    assert!(sent.iter().all(|route| route == "A/astra"), "{sent:?}");
+
+    accounts.offline.lock().clear();
+    assert!(ready(driver.run(&chosen("p", "astra"), &Slot::silent())).is_ok());
+    assert_eq!(*accounts.sent.lock(), ["A/astra"]);
+}
+
+/// The error of a fallback does not hide why the call left the chosen model.
+#[test]
+fn a_failed_fallback_keeps_the_first_error_and_its_route() {
+    for fallback in ["missing", "offline"] {
+        let accounts = Arc::new(Accounts::default());
+        accounts
+            .model_spent
+            .lock()
+            .extend(["A/astra".into(), "B/astra".into()]);
+        let refused = if fallback == "missing" {
+            &accounts.missing
+        } else {
+            &accounts.offline
+        };
+        refused.lock().extend(["A/opus".into(), "B/opus".into()]);
+        let driver = driver_for(&accounts, "p");
+        let Err(failed) = ready(driver.run(&chosen("p", "astra"), &Slot::silent())) else {
+            panic!("no route can answer: {:?}", accounts.sent);
+        };
+        assert!(accounts.sent.lock().contains(&"A/opus".to_owned()));
+        let failure = failed.into_failure();
+        assert_eq!(
+            failure.classification.category,
+            Category::QuotaExhausted,
+            "{fallback}"
+        );
+        assert_eq!(
+            failure.recovery.served,
+            Some(Route {
+                provider: "p".into(),
+                model: "astra".into(),
+            })
+        );
+    }
 }
 
 /// OpenCode keys its cache session per account, as Vis keys thread state.

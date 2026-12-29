@@ -499,6 +499,11 @@ An empty list turns retries off. Vis shortens a delay to fit the time left in `f
 With `is_respect_retry_after: true`, the provider's `Retry-After` takes precedence. If that
 wait exceeds the remaining budget, Vis skips the retry.
 
+If the connection to a provider fails without an answer, Vis retries the same model and account. After
+the last retry the turn fails with the network error. Vis does not move it to another model, account or
+provider. After quota, rate limits or server errors, a turn can still move. If that route also fails,
+the turn shows the first error and the provider that it came from.
+
 Use `router.network` for request timeouts. A reply that makes progress has no total time limit.
 Set `timeout_ms` to add one for each attempt.
 Don't use `initial_delay_ms`, `max_delay_ms`, `max_retries` or `multiplier` under

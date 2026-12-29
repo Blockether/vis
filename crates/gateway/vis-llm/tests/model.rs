@@ -516,7 +516,6 @@ async fn transient_failures_retry_before_using_the_second_provider() {
     let script = Script::start();
     for (mode, category) in [
         ("limited", Category::RateLimited),
-        ("drop", Category::TransportDrop),
         ("overload", Category::GatewayUnavailable),
     ] {
         let trace = Turn::default();
@@ -607,6 +606,24 @@ async fn transient_failures_retry_before_using_the_second_provider() {
             );
         }
     }
+}
+
+/// The turn fails with the network error of its own route. The second provider gets no request.
+#[tokio::test]
+async fn a_dropped_connection_fails_the_turn_without_a_second_provider() {
+    let script = Script::start();
+    let trace = Turn::default();
+    let hub = script.hub("openai-compatible-chat", Some("drop"));
+    let result = run(&trace, &hub, "Script text turn.", &Cancel::default()).await;
+    let RunResult::Terminal(out) = result else {
+        panic!("{result:?}")
+    };
+    assert_eq!(out.status, Status::Failed);
+    assert_eq!(trace.retries().len(), 1);
+    let content = json!(out.content);
+    assert_eq!(content[0]["code"], "provider_transport");
+    assert_eq!(content[0]["provider"], "unavailable");
+    assert!(hub.routing.route_available("unavailable"));
 }
 
 #[tokio::test]

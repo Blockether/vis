@@ -170,7 +170,7 @@ Tests prove the listed dialect behavior offline. `Open` marks missing proof and 
 | Media | `T` image codecs for Chat, Messages, Responses and Gemini; capability data is not proof of vendor access. `T` model-gated canonical audio (WAV/MP3 on Chat, selected Gemini audio) and PDF input. `T` native iteration attachments for complete inline PNG, JPEG, and WebP output. No partial images or downloads. |
 | Reasoning and cache | `T` common reasoning fields, Anthropic signed and redacted blocks and 1h beta, OpenAI cache key, Responses encrypted state and explicit breakpoints, Gemini thought signatures. `T` model and wire effort selection, Claude manual budgets and adaptive display, GLM toggle or effort, selected Gemini budgets, and rolling Anthropic cache placement. `T` Responses summary paragraph boundaries and native saved prefix continuity. `T` native prompt-cache keepalive. `Gap` complete provider-specific defaults. |
 | Accounting | `T` offline settled tokens and costs from declared rates, OpenRouter catalog rates, the fallback estimate, and Codex fast and ultrafast multipliers. `Gap` complete cost and pricing-source coverage across all billed tiers and public replay sets. |
-| Retries and limits | `T` loopback 429 and dropped connection, retry/refusal/error classifiers, OpenAI and Anthropic rate headers. `Live` vendor-specific response acceptance, refresh after credential rejection, and reset-credit side effects. `T` same-provider 429, network drop and overload retry before route fallback, and cooldown admission for `alternatives`. `Gap` exact retry telemetry and provider-error presentation. |
+| Retries and limits | `T` loopback 429 and dropped connection, retry/refusal/error classifiers, OpenAI and Anthropic rate headers. `Live` vendor-specific response acceptance, refresh after credential rejection, and reset-credit side effects. `T` same-provider 429 and overload retry before route fallback. `T` a network drop retries on its route and never falls back. `T` a failed fallback keeps the first error and its route, and cooldown admission for `alternatives`. `Gap` exact retry telemetry and provider-error presentation. |
 | Other IDs and auth | Native Gemini is a configurable API style, not a picker entry. `zai-coding` is an alias, not a separate Vis preset. Explicit compatible endpoints use a custom provider. The fleet does not use cloud request signatures; Bedrock and Vertex signing are not supported. |
 
 ## Driver and native host
@@ -210,7 +210,7 @@ Above the input limit, return the count and limit for emergency folding before g
 | `HostHooks::project_fleet` | `GET /v1/router?context_session_id=…` overlays scoped rows by ID. Unknown sessions use the machine fleet. Flow IDs stay with their original worker, even with a different session on follow-up. Reload invalidates old flows. |
 | Managed sign-in | A model request selecting an uncredentialed provider starts sign-in. Explicit sign-in for that registration joins it. The host checks new credentials. `AuthPrint` exposes up to 16 authorized callback lines through poll, including completion, and omits credentials and other callbacks. |
 
-`tools/test-env provider` scripts five styles on loopback. Native tests run text and tools plus 429 and dropped-connection fallback without a gateway.
+`tools/test-env provider` scripts five styles on loopback. Native tests run text and tools plus 429 fallback and a dropped connection without fallback, all without a gateway.
 
 ## Manual live checks
 
