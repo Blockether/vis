@@ -18,16 +18,16 @@
     ],
     "trace": [
       {
-        "to-model": "m2",
-        "from-model": "m1",
-        "from-provider": "p1",
-        "to-provider": "p2",
+        "to_model": "m2",
+        "from_model": "m1",
+        "from_provider": "p1",
+        "to_provider": "p2",
         "reason": "rate-limit-budget-exhausted",
         "status": 429,
-        "event/type": "llm.routing/provider-fallback",
-        "at-ms": 0,
+        "kind": "provider-fallback",
+        "at_ms": 0,
         "error": "HTTP 429",
-        "elapsed-ms": 0
+        "elapsed_ms": 0
       }
     ]
   },
@@ -48,16 +48,16 @@
     ],
     "trace": [
       {
-        "to-model": "m2",
-        "from-model": "m1",
-        "from-provider": "p1",
-        "to-provider": "p2",
+        "to_model": "m2",
+        "from_model": "m1",
+        "from_provider": "p1",
+        "to_provider": "p2",
         "reason": "transient-error",
         "status": 503,
-        "event/type": "llm.routing/provider-fallback",
-        "at-ms": 0,
+        "kind": "provider-fallback",
+        "at_ms": 0,
         "error": "HTTP 503",
-        "elapsed-ms": 0
+        "elapsed_ms": 0
       }
     ]
   },
@@ -78,16 +78,16 @@
     ],
     "trace": [
       {
-        "to-model": "m2",
-        "from-model": "m1",
-        "from-provider": "p1",
-        "to-provider": "p2",
+        "to_model": "m2",
+        "from_model": "m1",
+        "from_provider": "p1",
+        "to_provider": "p2",
         "reason": "transient-error",
         "status": 529,
-        "event/type": "llm.routing/provider-fallback",
-        "at-ms": 0,
+        "kind": "provider-fallback",
+        "at_ms": 0,
         "error": "HTTP 529",
-        "elapsed-ms": 0
+        "elapsed_ms": 0
       }
     ]
   },
@@ -108,14 +108,14 @@
     ],
     "trace": [
       {
-        "to-model": "m2",
-        "from-model": "m1",
-        "from-provider": "p1",
-        "to-provider": "p1",
+        "to_model": "m2",
+        "from_model": "m1",
+        "from_provider": "p1",
+        "to_provider": "p1",
         "reason": "model-unsupported",
         "status": 400,
-        "event/type": "llm.routing/model-fallback",
-        "at-ms": 0,
+        "kind": "model-fallback",
+        "at_ms": 0,
         "error": "HTTP 400"
       }
     ]

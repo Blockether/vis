@@ -341,7 +341,7 @@ mod tests {
         context::{SHELL_UPDATE_HEADER, ShellSync},
         transcript::text_message,
     };
-    use vis_llm_providers::canonical::{Message, ModelFallback, Role, RoutingEvent};
+    use vis_llm_providers::canonical::{Message, ModelFallback, Role};
 
     #[tokio::test]
     async fn resume_keeps_pressure_and_drops_live_session_fields() {
@@ -866,8 +866,7 @@ mod tests {
             to: "b".into(),
             category: None,
         };
-        let event = RoutingEvent::refused(&switch);
-        step.routing_trace = vec![event];
+        step.routing_trace = vec![(&switch).into()];
         let row = replay_text(&mut step).unwrap();
         assert_eq!(step.routing_trace.len(), 1);
         let step = recover_step(&row).unwrap();

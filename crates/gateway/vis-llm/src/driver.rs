@@ -30,8 +30,8 @@ use vis_codec::lock::Lock;
 use vis_contract::{
     config::NetworkTimeouts,
     foreign,
-    nullable::Nullable,
     provider::{AuthState, AuthStatus, Pricing},
+    routing::{RoutingEvent, RoutingKind, RoutingReason},
     sessions::ModelPref,
     turns::TurnFeatures,
 };
@@ -43,7 +43,7 @@ use vis_engine::{
 use vis_llm_providers::{
     canonical::{
         CacheTtl, CanonicalRequest, Content, ExactInputCount, FinalResponse, FinishReason, Route,
-        RoutingEvent, RoutingKind, RoutingReason, StreamEvent, StreamFailure, TerminalKind,
+        StreamEvent, StreamFailure, TerminalKind,
     },
     catalog::{self, Catalog, Modality, Model},
     codec::{ProviderFacts, StreamCodec, chat, cloud_code, gemini, messages, responses},
@@ -1031,7 +1031,7 @@ fn fallback_event(
         _ => return None,
     };
     Some(RoutingEvent {
-        status: failed.failure.status.into(),
+        status: failed.failure.status.map(u64::from).into(),
         elapsed_ms: timed.then_some(elapsed),
         ..switch(from, to, reason, &failed.failure.message, now)
     })
@@ -1045,22 +1045,17 @@ fn switch(
     error: &str,
     now: i64,
 ) -> RoutingEvent {
+    let kind = if reason == RoutingReason::ModelUnsupported {
+        RoutingKind::ModelFallback
+    } else {
+        RoutingKind::ProviderFallback
+    };
     RoutingEvent {
-        kind: if reason == RoutingReason::ModelUnsupported {
-            RoutingKind::ModelFallback
-        } else {
-            RoutingKind::ProviderFallback
-        },
-        reason,
-        status: Nullable::Absent,
         from_provider: Some(from.provider.to_owned()),
-        from_model: from.model.to_owned(),
         to_provider: Some(to.provider.to_owned()),
-        to_model: to.model.to_owned(),
         at_ms: Some(now),
         error: Some(error.to_owned()),
-        elapsed_ms: None,
-        category: None,
+        ..RoutingEvent::new(kind, reason, from.model.to_owned(), to.model.to_owned())
     }
 }
 

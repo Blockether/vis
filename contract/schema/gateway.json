@@ -17223,7 +17223,7 @@
             {
               "type": "array",
               "items": {
-                "type": "object"
+                "$ref": "#/$defs/routing_event"
               }
             },
             {
@@ -17663,7 +17663,7 @@
             {
               "type": "array",
               "items": {
-                "type": "object"
+                "$ref": "#/$defs/routing_event"
               }
             },
             {
@@ -22454,32 +22454,103 @@
         "output"
       ]
     },
+    "routing_kind": {
+      "description": "`model-fallback`: the model is not supported or refused. `provider-fallback`: another failure of the route.",
+      "enum": [
+        "model-fallback",
+        "provider-fallback"
+      ]
+    },
+    "routing_reason": {
+      "description": "Why another route or model answers. `refusal` means that the provider itself gave the request to another model.",
+      "enum": [
+        "authentication",
+        "model-unsupported",
+        "provider-unavailable",
+        "quota-exhausted",
+        "rate-limit-budget-exhausted",
+        "refusal",
+        "transient-error"
+      ]
+    },
+    "routing_event": {
+      "type": "object",
+      "description": "One switch of the route of a model call.",
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/routing_kind"
+        },
+        "reason": {
+          "$ref": "#/$defs/routing_reason"
+        },
+        "status": {
+          "description": "The HTTP status of the failed call. It is null when the provider gave none, and absent when no request was sent.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "from_provider": {
+          "type": "string"
+        },
+        "from_model": {
+          "type": "string"
+        },
+        "to_provider": {
+          "type": "string"
+        },
+        "to_model": {
+          "type": "string"
+        },
+        "at_ms": {
+          "description": "The time of the switch in Unix milliseconds.",
+          "type": "integer"
+        },
+        "error": {
+          "description": "The message of the failed call.",
+          "type": "string"
+        },
+        "elapsed_ms": {
+          "description": "The time that the failed calls took.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "category": {
+          "description": "The category of a refusal, in the words of the provider.",
+          "type": "string"
+        },
+        "id": {
+          "description": "The ID of the event in the log.",
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "kind",
+        "reason",
+        "from_model",
+        "to_model"
+      ]
+    },
     "history_routing": {
       "type": "object",
       "description": "A model that failed, and the one that took its place.",
       "additionalProperties": false,
       "properties": {
         "kind": {
-          "description": "`provider-retry`, `provider-fallback` or `model-fallback`.",
-          "type": "string"
+          "$ref": "#/$defs/routing_kind"
         },
         "from_model": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         },
         "to_model": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         },
         "reason": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "$ref": "#/$defs/routing_reason"
         },
         "error": {
           "type": [

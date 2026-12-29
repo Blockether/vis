@@ -11,7 +11,7 @@ use vis_contract::{
     context::SessionContext,
     council::{CouncilEntry, CouncilPing, CouncilReplay, CouncilThread, NewCouncilEntry},
     extensions::ExtensionLayer,
-    open::Object,
+    routing::RoutingEvent,
     search::{SessionMatch, TranscriptSearch},
     sessions::ModelPref,
     steps::{SessionArtifact, StepLimit, StepRead},
@@ -319,7 +319,7 @@ pub struct CallRoute {
     pub llm_actual: Option<ModelRoute>,
     pub is_llm_fallback: bool,
     /// What the router tried. Only the logs have it, which log maintenance deletes.
-    pub llm_routing_trace: Option<Vec<Object>>,
+    pub llm_routing_trace: Option<Vec<RoutingEvent>>,
 }
 
 #[derive(Clone, Debug)]

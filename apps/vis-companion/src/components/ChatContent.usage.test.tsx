@@ -200,6 +200,37 @@ describe('goal usage footer', () => {
   );
 });
 
+// The footer read other keys than the gateway sends, so it never named the cause.
+it('says why a turn left its model', () => {
+  footerWidth(900);
+  const turn: HeldTurn = {
+    ...goalTurn,
+    is_llm_fallback: true,
+    llm_selected: { provider: 'openai', model: 'gpt-first' },
+    llm_actual: { provider: 'openai', model: 'gpt-test' },
+    llm_routing_trace: [{
+      kind: 'provider-fallback', reason: 'rate-limit-budget-exhausted', status: 429,
+      from_model: 'gpt-first', to_model: 'gpt-test',
+    }],
+    meta_fallback_note: '↳ from openai/gpt-first',
+  };
+  const open = (held: HeldTurn) => {
+    const view = render(<AssistantMessage turn={held} />);
+    const button = view.queryByRole('button', { name: 'Usage details' });
+    if (button) fireEvent.click(button);
+    const text = document.body.textContent;
+    view.unmount();
+    return text;
+  };
+  expect(open(turn)).toContain('↳ from openai/gpt-first — 429, prompt cache lost');
+  const [event] = turn.llm_routing_trace!;
+  expect(open({ ...turn, llm_routing_trace: [{ ...event, status: null }] }))
+    .toContain('↳ from openai/gpt-first — rate-limit-budget-exhausted, prompt cache lost');
+  // Log maintenance deletes the trace. The turn still names the first model.
+  expect(open({ ...turn, llm_routing_trace: null })).toMatch(/↳ from openai\/gpt-first(?! —)/);
+  vi.restoreAllMocks();
+});
+
 it('measures a shared footer width once for 200 messages with different usage', () => {
   footerWidth(280);
   const read = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get');

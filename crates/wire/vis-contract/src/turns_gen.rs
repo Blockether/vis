@@ -466,7 +466,7 @@ pub struct TranscriptTurn {
     pub llm_actual: Option<ModelRoute>,
     pub is_llm_fallback: bool,
     /// The routing events of a fallback call.
-    pub llm_routing_trace: Option<Vec<crate::open::Object>>,
+    pub llm_routing_trace: Option<Vec<crate::routing::RoutingEvent>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tokens_per_second: Option<f64>,
     /// The footer of an ended turn: model, time, tokens and cost.
@@ -567,7 +567,7 @@ pub struct Turn {
     pub is_llm_fallback: Option<bool>,
     /// The routing events of a fallback call.
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
-    pub llm_routing_trace: crate::nullable::Nullable<Vec<crate::open::Object>>,
+    pub llm_routing_trace: crate::nullable::Nullable<Vec<crate::routing::RoutingEvent>>,
     /// The turn ended with a question to the user.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_needs_input: Option<bool>,

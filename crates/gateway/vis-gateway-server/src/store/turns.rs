@@ -7,6 +7,7 @@ use vis_contract::{
     content::Block,
     extensions::{Caller, StateEntry},
     ids::{BlockId, StepId},
+    routing::RoutingEvent,
     sessions::SessionGoal,
     steps::{
         IterationAttachment, Step as ShownStep, StepBlock, StepError, StepStatus, StepUserInput,
@@ -23,7 +24,6 @@ use vis_engine::{
     transcript::{Step, ToolResult},
 };
 use vis_gateway_core::turns::StateAnswer;
-use vis_llm_providers::canonical::RoutingEvent;
 
 struct ReplayHistory {
     cursor: db::HistoryCursor,
@@ -267,15 +267,6 @@ fn routing(step: &Step) -> Option<db::Routing> {
     .filter(|route| route.actual.is_some())
 }
 
-/// A routing event in the log. An event of the gateway gets an id there.
-#[derive(Serialize)]
-struct LoggedEvent {
-    #[serde(flatten)]
-    event: RoutingEvent,
-    #[serde(rename = "event/id", skip_serializing_if = "Option::is_none")]
-    id: Option<String>,
-}
-
 /// Append the routing trace of a saved step to the log files. A trace is a log, not store
 /// data: a failed write loses the trace and keeps the step.
 fn log_routing(home: &Path, run: &Run, iteration: &str, events: Vec<RoutingEvent>) {
@@ -285,8 +276,9 @@ fn log_routing(home: &Path, run: &Run, iteration: &str, events: Vec<RoutingEvent
     let now = i64::try_from(crate::server::wall_ms()).unwrap_or(i64::MAX);
     let lines: Vec<_> = (0..)
         .zip(events)
-        .map(|(position, event)| {
-            let id = event
+        .map(|(position, mut event)| {
+            // An event of the gateway gets an ID in the log.
+            event.id = event
                 .at_ms
                 .and_then(|_| vis_gateway_core::ports::Random::uuid(&crate::server::NativeRandom));
             db::logs::RoutingLine {
@@ -295,7 +287,7 @@ fn log_routing(home: &Path, run: &Run, iteration: &str, events: Vec<RoutingEvent
                 turn_id: run.turn_id.clone(),
                 iteration_id: iteration.to_owned(),
                 position,
-                event: LoggedEvent { event, id },
+                event,
             }
         })
         .collect();

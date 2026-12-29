@@ -11,7 +11,7 @@ use std::{
 };
 use vis_contract::{
     foreign::{given, string},
-    nullable::Nullable,
+    routing::{RoutingEvent, RoutingKind, RoutingReason},
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -683,70 +683,17 @@ pub struct ModelFallback {
     pub category: Option<String>,
 }
 
-/// Why another route or model answers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum RoutingReason {
-    Authentication,
-    ModelUnsupported,
-    ProviderUnavailable,
-    QuotaExhausted,
-    RateLimitBudgetExhausted,
-    /// The provider itself gave the request to another model.
-    Refusal,
-    TransientError,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum RoutingKind {
-    #[serde(rename = "llm.routing/model-fallback")]
-    ModelFallback,
-    #[serde(rename = "llm.routing/provider-fallback")]
-    ProviderFallback,
-}
-
-/// One switch of the route, as the routing log keeps it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub struct RoutingEvent {
-    #[serde(rename = "event/type")]
-    pub kind: RoutingKind,
-    pub reason: RoutingReason,
-    /// Null when the provider gave no status, absent when no request was sent.
-    #[serde(default, skip_serializing_if = "Nullable::is_absent")]
-    pub status: Nullable<u16>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub from_provider: Option<String>,
-    pub from_model: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub to_provider: Option<String>,
-    pub to_model: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub at_ms: Option<i64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub elapsed_ms: Option<u64>,
-    /// The category of a refusal.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub category: Option<String>,
-}
-
-impl RoutingEvent {
-    /// The provider answered with another model after a refusal.
-    pub fn refused(fallback: &ModelFallback) -> Self {
+/// The provider answered with another model after a refusal.
+impl From<&ModelFallback> for RoutingEvent {
+    fn from(fallback: &ModelFallback) -> Self {
         Self {
-            kind: RoutingKind::ModelFallback,
-            reason: RoutingReason::Refusal,
-            status: Nullable::Absent,
-            from_provider: None,
-            from_model: fallback.from.clone(),
-            to_provider: None,
-            to_model: fallback.to.clone(),
-            at_ms: None,
-            error: None,
-            elapsed_ms: None,
             category: fallback.category.clone(),
+            ..Self::new(
+                RoutingKind::ModelFallback,
+                RoutingReason::Refusal,
+                fallback.from.clone(),
+                fallback.to.clone(),
+            )
         }
     }
 }
@@ -1015,7 +962,7 @@ mod tests {
 
     #[test]
     fn a_refusal_has_only_its_own_words_in_the_routing_log() {
-        let event = RoutingEvent::refused(&ModelFallback {
+        let event = RoutingEvent::from(&ModelFallback {
             declined: Vec::new(),
             from: "a".into(),
             to: "b".into(),
@@ -1023,7 +970,7 @@ mod tests {
         });
         assert_eq!(
             serde_json::to_string(&event).unwrap(),
-            r#"{"event/type":"llm.routing/model-fallback","reason":"refusal","from-model":"a","to-model":"b","category":"cyber"}"#
+            r#"{"kind":"model-fallback","reason":"refusal","from_model":"a","to_model":"b","category":"cyber"}"#
         );
     }
 

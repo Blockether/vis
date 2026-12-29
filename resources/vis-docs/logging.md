@@ -81,7 +81,7 @@ Share only relevant lines. [Report a bug](reporting-bugs.md).
 ## Session state is separate
 
 Session databases, configuration, and credentials live outside the log tree. Live events stay in
-memory. On open, Vis moves any routing trace table to `routing/` files and drops the table.
+memory.
 
 Share a reviewed [session export](sessions.md#export-a-session) for context. Keep raw
 databases and credentials private.

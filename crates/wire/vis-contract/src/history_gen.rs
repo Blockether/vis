@@ -112,11 +112,10 @@ pub struct HistoryMatches {
 /// `gateway.json` `/$defs/history_routing`.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct HistoryRouting {
-    /// `provider-retry`, `provider-fallback` or `model-fallback`.
-    pub kind: String,
-    pub from_model: Option<String>,
-    pub to_model: Option<String>,
-    pub reason: Option<String>,
+    pub kind: crate::routing::RoutingKind,
+    pub from_model: String,
+    pub to_model: String,
+    pub reason: crate::routing::RoutingReason,
     pub error: Option<String>,
 }
 

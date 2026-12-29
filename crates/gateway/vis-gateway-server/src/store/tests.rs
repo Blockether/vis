@@ -12,6 +12,7 @@ use vis_contract::{
     calls::StoredCall,
     nullable::Nullable,
     provider::{RouterFleet, RouterProvider},
+    routing::{RoutingEvent, RoutingKind, RoutingReason},
     steps::{Step, StepLimit, StepRecord},
     turns::AttachmentAudience,
 };
@@ -21,10 +22,7 @@ use vis_gateway_core::{
     services::{ApiFuture, Events, Probe, Routing, Services},
     testing::{CountedIds, InlineSpawner, ManualClock, provider_row},
 };
-use vis_llm_providers::{
-    canonical::{RoutingEvent, RoutingKind, RoutingReason},
-    catalog::Model,
-};
+use vis_llm_providers::catalog::Model;
 use vis_testkit::assert_schema;
 
 mod context_reopen;
@@ -1900,10 +1898,12 @@ async fn transcript_hydrates_visible_artifacts_and_exports_markdown() {
                     turn_id: turn.clone(),
                     iteration_id: iid.clone(),
                     position: 0,
-                    event: serde_json::Map::from_iter([
-                        ("event/type".into(), json!("attempt")),
-                        ("provider".into(), json!("p")),
-                    ]),
+                    event: RoutingEvent::new(
+                        RoutingKind::ProviderFallback,
+                        RoutingReason::TransientError,
+                        "first".into(),
+                        "second".into(),
+                    ),
                 }],
             )?;
             w.db.turn_finish(
@@ -1955,7 +1955,7 @@ async fn transcript_hydrates_visible_artifacts_and_exports_markdown() {
     assert_eq!(row["steps"][0]["id"], ids[1]);
     assert_eq!(row["llm_selected"], json!({"provider":"p","model":"m"}));
     assert_eq!(row["is_llm_fallback"], true);
-    assert_eq!(row["llm_routing_trace"][0]["provider"], "p");
+    assert_eq!(row["llm_routing_trace"][0]["from_model"], "first");
     assert!(row["attachments"][0]["base64"].is_null());
     let desc = &row["steps"][0]["attachments"];
     assert_eq!(desc.as_array().unwrap().len(), 1);
@@ -3529,17 +3529,17 @@ async fn a_routing_trace_goes_to_the_log_files_and_the_trace_reads_it_back() {
     let mut assistant = text_message(Role::Assistant, "Done.");
     assistant.origin = Some(route("second").into());
     let switch = RoutingEvent {
-        kind: RoutingKind::ProviderFallback,
-        reason: RoutingReason::RateLimitBudgetExhausted,
         status: Nullable::Value(429),
         from_provider: Some("test".into()),
-        from_model: "first".into(),
         to_provider: Some("test".into()),
-        to_model: "second".into(),
         at_ms: Some(5),
         error: Some("Too many requests".into()),
-        elapsed_ms: None,
-        category: None,
+        ..RoutingEvent::new(
+            RoutingKind::ProviderFallback,
+            RoutingReason::RateLimitBudgetExhausted,
+            "first".into(),
+            "second".into(),
+        )
     };
     let run = Run {
         session_id: sid.clone(),
@@ -3589,11 +3589,11 @@ async fn a_routing_trace_goes_to_the_log_files_and_the_trace_reads_it_back() {
     let line: Value =
         serde_json::from_str(std::fs::read_to_string(&files[0]).unwrap().trim()).unwrap();
     assert_eq!(line["turn_id"], turn_id);
-    let id = line["event"]["event/id"].as_str().unwrap();
-    let event = json!({"event/type":"llm.routing/provider-fallback",
-        "reason":"rate-limit-budget-exhausted","status":429,"from-provider":"test",
-        "from-model":"first","to-provider":"test","to-model":"second","at-ms":5,
-        "error":"Too many requests","event/id":id});
+    let id = line["event"]["id"].as_str().unwrap();
+    let event = json!({"kind":"provider-fallback",
+        "reason":"rate-limit-budget-exhausted","status":429,"from_provider":"test",
+        "from_model":"first","to_provider":"test","to_model":"second","at_ms":5,
+        "error":"Too many requests","id":id});
     assert_eq!(line["event"].to_string(), event.to_string());
     // No byte of the trace is in the database or its write-ahead log.
     for name in ["store.db", "store.db-wal"] {
@@ -3607,7 +3607,7 @@ async fn a_routing_trace_goes_to_the_log_files_and_the_trace_reads_it_back() {
     let page = call(&g, "GET", &transcript, Value::Null, 200, Some("transcript")).await;
     let row = &page["turns"][0];
     assert_eq!(row["is_llm_fallback"], true);
-    assert_eq!(row["llm_routing_trace"][0]["error"], "Too many requests");
+    assert_eq!(row["llm_routing_trace"], json!([event]));
     let shell = home.0.join(format!("logs/2026-12-07/shell/{sid}/1.log"));
     // read_session puts the routing failure on its iteration, read from the log files.
     let history = call(

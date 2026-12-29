@@ -238,15 +238,6 @@ function modelPair(value?: { provider?: string | null; model?: string | null } |
   return model || provider || null;
 }
 
-function turnRouting(turn: HeldTurn) {
-  return {
-    selected: turn.llm_selected,
-    actual: turn.llm_actual,
-    fallback: turn.is_llm_fallback ?? false,
-    trace: turn.llm_routing_trace ?? [],
-  };
-}
-
 function footerLines(meta: string, note: string | null) {
   const [route, ...stats] = meta.split(/\s+·\s+/).map(part => part.trim());
   const model = route.slice(route.lastIndexOf('/') + 1);
@@ -383,9 +374,8 @@ function turnMetaSummary(turn: HeldTurn): string | null {
   const summary = turn.meta_summary?.trim();
   if (summary) return summary.replace(/\(cached ([^)]+)\)/, '↺ $1');
 
-  const routing = turnRouting(turn);
   const model =
-    modelPair(routing.actual) ??
+    modelPair(turn.llm_actual) ??
     modelPair({
       provider: turn.provider,
       model: turn.model,
@@ -400,69 +390,13 @@ function turnMetaSummary(turn: HeldTurn): string | null {
   return parts.length ? parts.join(META_SEPARATOR) : null;
 }
 
+/** Which model the turn left, and why. The trace is only in the logs, which the gateway deletes. */
 function turnFallbackNote(turn: HeldTurn): string | null {
-  if (turn.meta_fallback_note?.trim()) return turn.meta_fallback_note.trim();
-  const routing = turnRouting(turn);
-  const fallbackTypes = new Set([
-    'llm.routing/provider-fallback',
-    'llm.routing/model-fallback',
-    'llm.routing/format-fallback',
-  ]);
-  const cacheBreakingTypes = new Set([
-    'llm.routing/provider-fallback',
-    'llm.routing/model-fallback',
-  ]);
-  // The wire key is `event_type`. Accept `type` too so old persisted traces remain legible.
-  const eventType = (item: Record<string, JsonValue>) => String(item.event_type ?? item.type ?? '');
-  const scopeOf = (item: Record<string, JsonValue>) => String(item.scope ?? '').replace(/^:/, '');
-  const retryEvents = routing.trace.filter(
-    (item) => eventType(item) === 'llm.routing/provider-retry',
-  );
-  if (!routing.fallback && !retryEvents.length) return null;
-
-  // A `session-pick` event records that the SESSION was repointed off a dead
-  // credential, not how this turn was routed: it is reported at the end of the line,
-  // never as the reason the turn moved (issue #154).
-  const pickMove = routing.trace.find((item) => scopeOf(item) === 'session-pick');
-  const fallbackEvent = routing.trace.find(
-    (item) => fallbackTypes.has(eventType(item)) && scopeOf(item) !== 'session-pick',
-  );
-  // A changed provider or model means the peer never saw the cache the previous route
-  // built, so every following request re-sends the whole context.
-  const cacheLost = routing.trace.some((item) => cacheBreakingTypes.has(eventType(item)));
-  // A trace value is JSON: an unnamed half of the pair arrives as `null`, which reads
-  // as "not named" to `modelPair` only once it is undefined.
-  const nameOf = (value: JsonValue | undefined) =>
-    typeof value === 'string' && value.trim() ? value : undefined;
-  const movedTo = pickMove
-    ? modelPair({
-        provider: nameOf(pickMove.to_provider),
-        model: nameOf(pickMove.to_model),
-      })
-    : null;
-  const event = fallbackEvent ?? retryEvents.at(-1);
-  const retries = retryEvents.length;
-  const from = modelPair(routing.selected) ?? 'previous model';
-  const status = event?.status;
-  const reason = event?.reason;
-  const error = event?.error;
-  const why =
-    status != null
-      ? String(status)
-      : reason != null
-        ? String(reason).replace(/^:/, '')
-        : error != null
-          ? typeof error === 'string'
-            ? error
-            : jsonText(error)
-          : null;
-  const tail = [
-    why,
-    retries > 0 ? `retried ${retries}×` : null,
-    cacheLost ? 'prompt cache lost' : null,
-    movedTo ? `session now on ${movedTo}` : null,
-  ].filter((part): part is string => Boolean(part));
-  return `↳ from ${from}${tail.length ? ` — ${tail.join(', ')}` : ''}`;
+  if (!turn.is_llm_fallback) return null;
+  const from = `↳ from ${modelPair(turn.llm_selected) ?? 'previous model'}`;
+  const event = turn.llm_routing_trace?.[0];
+  // The next model never saw the cache of the first one, so it reads the whole context again.
+  return event ? `${from} — ${event.status ?? event.reason}, prompt cache lost` : from;
 }
 
 function assistantUsage(turn: HeldTurn): boolean {

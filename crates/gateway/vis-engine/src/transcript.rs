@@ -22,13 +22,14 @@ use vis_contract::{
     calls::{StoredCall, Unfinished},
     content::Block,
     nullable::Nullable,
+    routing::RoutingEvent,
     runtime::BlockKind,
     steps::{FaultDetail, StepBlock},
 };
 use vis_gateway_core::tool_output::inline;
 use vis_llm_providers::canonical::{
     Content, FinishReason, GeneratedImage, Message, MessageKind, ModelFallback, Parts, Role, Route,
-    RoutingEvent, ToolCall, Usage,
+    ToolCall, Usage,
 };
 
 pub fn text_message(role: Role, text: impl Into<String>) -> Message {
@@ -214,7 +215,7 @@ impl Step {
     /// Take the gateway routing, with a fallback that the provider reported.
     pub fn take_routing_events(&mut self) -> Vec<RoutingEvent> {
         let mut events = core::mem::take(&mut self.routing_trace);
-        events.extend(self.model_fallback.as_ref().map(RoutingEvent::refused));
+        events.extend(self.model_fallback.as_ref().map(RoutingEvent::from));
         events
     }
 

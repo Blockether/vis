@@ -46,8 +46,6 @@
 //   gateway.json/$defs/setting_value
 //   gateway.json/$defs/setting_value/items
 //   gateway.json/$defs/step_error/properties/data
-//   gateway.json/$defs/transcript_turn/properties/llm_routing_trace/anyOf/0/items
-//   gateway.json/$defs/turn/properties/llm_routing_trace/anyOf/0/items
 //   gateway.json/$defs/turn_metadata/properties/confidence
 //   gateway.json/$defs/turn_metadata/properties/eval
 //   gateway.json/$defs/turn_metadata/properties/llm_actual
@@ -2348,7 +2346,7 @@ export interface Turn {
   llm_actual?: ModelRoute | null;
   is_llm_fallback?: boolean;
   /** The routing events of a fallback call. */
-  llm_routing_trace?: { [key: string]: JsonValue }[] | null;
+  llm_routing_trace?: RoutingEvent[] | null;
   /** The turn ended with a question to the user. */
   is_needs_input?: boolean;
   tokens_per_second?: number | null;
@@ -2461,7 +2459,7 @@ export interface TranscriptTurn {
   llm_actual: ModelRoute | null;
   is_llm_fallback: boolean;
   /** The routing events of a fallback call. */
-  llm_routing_trace: { [key: string]: JsonValue }[] | null;
+  llm_routing_trace: RoutingEvent[] | null;
   tokens_per_second?: number;
   /** The footer of an ended turn: model, time, tokens and cost. */
   meta_summary?: string;
@@ -3770,13 +3768,47 @@ export interface HistoryShell {
   output: HistoryTextHandle;
 }
 
+/** `model-fallback`: the model is not supported or refused. */
+export type RoutingKind = 'model-fallback' | 'provider-fallback';
+
+/** Why another route or model answers. */
+export type RoutingReason =
+  | 'authentication'
+  | 'model-unsupported'
+  | 'provider-unavailable'
+  | 'quota-exhausted'
+  | 'rate-limit-budget-exhausted'
+  | 'refusal'
+  | 'transient-error';
+
+/** One switch of the route of a model call. */
+export interface RoutingEvent {
+  kind: RoutingKind;
+  reason: RoutingReason;
+  /** The HTTP status of the failed call. */
+  status?: number | null;
+  from_provider?: string;
+  from_model: string;
+  to_provider?: string;
+  to_model: string;
+  /** The time of the switch in Unix milliseconds. */
+  at_ms?: number;
+  /** The message of the failed call. */
+  error?: string;
+  /** The time that the failed calls took. */
+  elapsed_ms?: number;
+  /** The category of a refusal, in the words of the provider. */
+  category?: string;
+  /** The ID of the event in the log. */
+  id?: string;
+}
+
 /** A model that failed, and the one that took its place. */
 export interface HistoryRouting {
-  /** `provider-retry`, `provider-fallback` or `model-fallback`. */
-  kind: string;
-  from_model: string | null;
-  to_model: string | null;
-  reason: string | null;
+  kind: RoutingKind;
+  from_model: string;
+  to_model: string;
+  reason: RoutingReason;
   error: string | null;
 }
 

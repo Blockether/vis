@@ -2,14 +2,12 @@
 //! store.
 
 use crate::log_retention::{OUTPUT_DIR, now_ms, output_expired};
-use serde::Deserialize;
 use std::{
     fs,
     path::{Path, PathBuf},
 };
-use vis_contract::history::HistoryRouting;
+use vis_contract::{history::HistoryRouting, routing::RoutingEvent};
 use vis_gateway_core::services::{HistoryLog, HistoryLogKind, ShellEnd};
-use vis_llm_providers::canonical::RoutingKind;
 use vis_store::logs::{ROUTING, RoutingLine, is_date, safe_name};
 
 vis_contract::vocabulary! {
@@ -178,29 +176,13 @@ fn block_place(name: &str) -> Option<(&str, i64, i64, &str)> {
     Some((turn, step.parse().ok()?, form.parse().ok()?, rest))
 }
 
-/// The part of a `RoutingEvent` in the log that a history shows.
-#[derive(Deserialize)]
-#[serde(rename_all = "kebab-case")]
-struct Switch {
-    #[serde(rename = "event/type")]
-    kind: RoutingKind,
-    from_model: String,
-    to_model: String,
-    reason: String,
-    error: Option<String>,
-}
-
 /// One switch of an iteration: what failed, where it went and why.
-fn routing_row(event: Switch) -> HistoryRouting {
-    let kind = match event.kind {
-        RoutingKind::ModelFallback => "model-fallback",
-        RoutingKind::ProviderFallback => "provider-fallback",
-    };
+fn routing_row(event: RoutingEvent) -> HistoryRouting {
     HistoryRouting {
-        kind: kind.to_owned(),
-        from_model: Some(event.from_model),
-        to_model: Some(event.to_model),
-        reason: Some(event.reason),
+        kind: event.kind,
+        from_model: event.from_model,
+        to_model: event.to_model,
+        reason: event.reason,
         error: event.error,
     }
 }
@@ -213,7 +195,7 @@ fn routing_rows(root: &Path, sid: &str, turns: &[String]) -> Vec<(String, String
             continue;
         };
         for line in text.lines() {
-            let Ok(row) = serde_json::from_str::<RoutingLine<Switch>>(line) else {
+            let Ok(row) = serde_json::from_str::<RoutingLine>(line) else {
                 continue;
             };
             if turns.contains(&row.turn_id) {
@@ -322,7 +304,7 @@ pub(crate) fn history_text(root: &Path, sid: &str, name: &str) -> Option<String>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::{Value, json};
+    use vis_contract::routing::{RoutingKind, RoutingReason};
 
     fn temp() -> PathBuf {
         use vis_gateway_core::ports::Random;
@@ -426,18 +408,25 @@ mod tests {
             "other",
         )
         .unwrap();
-        let line = |turn: &str, event: Value| vis_store::logs::RoutingLine {
+        let line = |turn: &str, event: RoutingEvent| vis_store::logs::RoutingLine {
             at_ms: 1_796_601_600_000,
             session_id: "s1".into(),
             turn_id: turn.into(),
             iteration_id: "i2".into(),
             position: 2,
-            event: event.as_object().unwrap().clone(),
+            event,
         };
-        let fallback = json!({"event/type":"llm.routing/provider-fallback","from-model":"glm-5.3",
-            "to-model":"kimi-k2","reason":"quota-exhausted","error":"429"});
-        vis_store::logs::append_routing(&logs, &[line("t1", fallback), line("t9", json!({}))])
-            .unwrap();
+        let fallback = RoutingEvent {
+            error: Some("429".into()),
+            ..RoutingEvent::new(
+                RoutingKind::ProviderFallback,
+                RoutingReason::QuotaExhausted,
+                "glm-5.3".into(),
+                "kimi-k2".into(),
+            )
+        };
+        let lines = [line("t1", fallback.clone()), line("t9", fallback)];
+        vis_store::logs::append_routing(&logs, &lines).unwrap();
         let found = history(&logs, "s1", &["t1".to_owned()]);
         let routing: Vec<_> = found
             .iter()
@@ -448,8 +437,8 @@ mod tests {
             .collect();
         assert_eq!(routing.len(), 1);
         assert_eq!(routing[0].0.iteration_id.as_deref(), Some("i2"));
-        assert_eq!(routing[0].1.to_model.as_deref(), Some("kimi-k2"));
-        assert_eq!(routing[0].1.kind, "provider-fallback");
+        assert_eq!(routing[0].1.to_model, "kimi-k2");
+        assert_eq!(routing[0].1.kind, RoutingKind::ProviderFallback);
         let ended = HistoryLogKind::Shell(ShellEnd {
             state: Some(vis_contract::history::HistoryShellState::Exited),
             exit: Some(101),

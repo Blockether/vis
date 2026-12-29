@@ -9,20 +9,20 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, OpenOptions};
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use vis_contract::open::Object;
+use vis_contract::routing::RoutingEvent;
 
 /// The folder of the routing trace files in a dated log folder.
 pub const ROUTING: &str = "routing";
 
 /// One routing event of one model step.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
-pub struct RoutingLine<E = Object> {
+pub struct RoutingLine {
     pub at_ms: i64,
     pub session_id: String,
     pub turn_id: String,
     pub iteration_id: String,
     pub position: i64,
-    pub event: E,
+    pub event: RoutingEvent,
 }
 
 /// The UTC date `YYYY-MM-DD` of a Unix time in milliseconds.
@@ -87,7 +87,7 @@ fn routing_file(root: &Path, date: &str, session: &str) -> Option<PathBuf> {
 }
 
 /// Append the lines to the routing file of their session and date.
-pub fn append_routing<E: Serialize>(root: &Path, lines: &[RoutingLine<E>]) -> io::Result<()> {
+pub fn append_routing(root: &Path, lines: &[RoutingLine]) -> io::Result<()> {
     let mut files = BTreeMap::<PathBuf, Vec<u8>>::new();
     for line in lines {
         let Some(path) = routing_file(root, &utc_date(line.at_ms), &line.session_id) else {
@@ -134,8 +134,8 @@ pub fn read_routing(
     root: &Path,
     session: &str,
     iterations: &BTreeSet<String>,
-) -> BTreeMap<String, Vec<Object>> {
-    let mut found = BTreeMap::<String, Vec<(i64, Object)>>::new();
+) -> BTreeMap<String, Vec<RoutingEvent>> {
+    let mut found = BTreeMap::<String, Vec<(i64, RoutingEvent)>>::new();
     if iterations.is_empty() {
         return BTreeMap::new();
     }
@@ -167,7 +167,7 @@ pub fn read_routing(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+    use vis_contract::routing::{RoutingKind, RoutingReason};
 
     #[test]
     fn dates_are_utc_civil_dates() {
@@ -198,10 +198,12 @@ mod tests {
             turn_id: "t1".into(),
             iteration_id: iteration.into(),
             position,
-            event: Object::from_iter([
-                ("event/type".into(), json!("llm.routing/provider-retry")),
-                ("n".into(), json!(position)),
-            ]),
+            event: RoutingEvent::new(
+                RoutingKind::ProviderFallback,
+                RoutingReason::TransientError,
+                format!("from-{position}"),
+                "to".into(),
+            ),
         };
         append_routing(&root, &[line("i1", 1, 1_796_601_600_000), line("i2", 0, 0)]).unwrap();
         append_routing(&root, &[line("i1", 0, 1_796_601_599_000)]).unwrap();
@@ -215,8 +217,8 @@ mod tests {
         assert_eq!(files.len(), 3);
         assert!(files[2].ends_with("2026-12-07/routing/s1.jsonl"));
         assert_eq!(events.len(), 1);
-        assert_eq!(events["i1"][0]["n"], 0);
-        assert_eq!(events["i1"][1]["n"], 1);
+        assert_eq!(events["i1"][0].from_model, "from-0");
+        assert_eq!(events["i1"][1].from_model, "from-1");
         assert!(refused.is_err());
     }
 }

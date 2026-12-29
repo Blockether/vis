@@ -58,6 +58,7 @@ pub mod push;
 pub mod refs;
 pub mod routes;
 mod routes_gen;
+pub mod routing;
 pub mod runtime;
 pub mod search;
 pub mod secrets;

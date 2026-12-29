@@ -3136,6 +3136,37 @@ class ModelRoute(TypedDict):
     model: str | None
 
 
+RoutingKind: TypeAlias = Literal["model-fallback", "provider-fallback"]
+
+
+RoutingReason: TypeAlias = Literal[
+    "authentication",
+    "model-unsupported",
+    "provider-unavailable",
+    "quota-exhausted",
+    "rate-limit-budget-exhausted",
+    "refusal",
+    "transient-error",
+]
+
+
+class RoutingEvent(TypedDict):
+    """One switch of the route of a model call."""
+
+    kind: RoutingKind
+    reason: RoutingReason
+    status: NotRequired[int | None]
+    from_provider: NotRequired[str]
+    from_model: str
+    to_provider: NotRequired[str]
+    to_model: str
+    at_ms: NotRequired[int]
+    error: NotRequired[str]
+    elapsed_ms: NotRequired[int]
+    category: NotRequired[str]
+    id: NotRequired[str]
+
+
 class PromptCacheReading(TypedDict):
     """What the provider read from its prompt cache for the last requests of a model.
     The counts are absent when no request is recent.
@@ -3208,7 +3239,7 @@ class TurnRecord(TypedDict):
     llm_selected: NotRequired[ModelRoute | None]
     llm_actual: NotRequired[ModelRoute | None]
     is_llm_fallback: NotRequired[bool]
-    llm_routing_trace: NotRequired[list[dict[str, JSONValue]] | None]
+    llm_routing_trace: NotRequired[list[RoutingEvent] | None]
     is_needs_input: NotRequired[bool]
     tokens_per_second: NotRequired[float | None]
     utilization: NotRequired[TurnUtilization | None]
@@ -3814,7 +3845,7 @@ class TranscriptTurn(TypedDict):
     llm_selected: ModelRoute | None
     llm_actual: ModelRoute | None
     is_llm_fallback: bool
-    llm_routing_trace: list[dict[str, JSONValue]] | None
+    llm_routing_trace: list[RoutingEvent] | None
     tokens_per_second: NotRequired[float]
     meta_summary: NotRequired[str]
     meta_fallback_note: NotRequired[str]
@@ -4702,10 +4733,10 @@ class HistoryBlock(TypedDict):
 class HistoryRouting(TypedDict):
     """A model that failed, and the one that took its place."""
 
-    kind: str
-    from_model: str | None
-    to_model: str | None
-    reason: str | None
+    kind: RoutingKind
+    from_model: str
+    to_model: str
+    reason: RoutingReason
     error: str | None
 
 

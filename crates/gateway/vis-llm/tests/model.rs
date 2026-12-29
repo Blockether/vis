@@ -558,9 +558,9 @@ async fn transient_failures_retry_before_using_the_second_provider() {
             let events = json!(step.routing_trace);
             assert_eq!(events.as_array().map(Vec::len), Some(1));
             let event = &events[0];
-            assert_eq!(event["event/type"], "llm.routing/provider-fallback");
-            assert_eq!(event["from-provider"], "unavailable");
-            assert_eq!(event["to-provider"], "scripted");
+            assert_eq!(event["kind"], "provider-fallback");
+            assert_eq!(event["from_provider"], "unavailable");
+            assert_eq!(event["to_provider"], "scripted");
             assert_eq!(
                 event["reason"],
                 if mode == "limited" {
@@ -592,8 +592,8 @@ async fn transient_failures_retry_before_using_the_second_provider() {
             let events = json!(step.routing_trace);
             assert_eq!(events.as_array().map(Vec::len), Some(1), "{events}");
             assert_eq!(events[0]["reason"], "provider-unavailable");
-            assert_eq!(events[0]["from-provider"], "unavailable");
-            assert_eq!(events[0]["to-provider"], "scripted");
+            assert_eq!(events[0]["from_provider"], "unavailable");
+            assert_eq!(events[0]["to_provider"], "scripted");
         }
         assert_eq!(configured.provider, "unavailable");
         for preferred in [None, Some(&configured)] {
