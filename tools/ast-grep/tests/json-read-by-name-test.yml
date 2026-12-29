@@ -6,6 +6,10 @@ valid:
   - 'fn a(rows: &Value) -> Option<&Value> { rows.get(0) }'
   - 'fn a(rows: &[Value]) -> &Value { &rows[0] }'
   - 'async fn a(client: &Client) { client.get("/healthz").await; }'
+  - 'fn a(paths: &mut BTreeSet<String>) { paths.insert("/private/tmp".to_owned()); }'
+  - 'fn a(row: &mut Map, key: String) { row.insert(key, Value::Null); }'
+  - 'fn a(headers: &HeaderMap) -> Option<&HeaderValue> { headers.get(header::HOST) }'
+  - 'fn a() -> String { format!("{} {}", words[0], name("status")) }'
   - |
     #[cfg(test)]
     mod tests {
@@ -15,6 +19,9 @@ valid:
     #[test]
     #[ignore = "slow"]
     fn a() { assert!(row.get("status").is_none()); }
+  - |
+    #[cfg(all(test, unix))]
+    fn a(row: &Value) -> bool { row["status"] == "done" }
 invalid:
   - 'fn a(row: &Value) -> bool { row["status"] == "done" }'
   - 'fn a(row: &Value) -> bool { row["turn"]["status"] == "done" }'
@@ -25,4 +32,17 @@ invalid:
   - |
     #[derive(Debug)]
     struct Row;
+    fn a(row: &Value) -> &Value { &row["status"] }
+  - 'fn a(row: &Value) -> Option<&Value> { row.pointer("/turn/status") }'
+  - 'fn a(row: &mut Map) { row.insert("status".into(), 1.into()); }'
+  - 'fn a(row: &mut Map) { row.entry("status").or_insert(Value::Null); }'
+  - 'fn a(row: &Map) -> Option<&str> { row.get(STATUS).and_then(Value::as_str) }'
+  - 'fn a(row: &Value) -> String { format!("{}", row["status"]) }'
+  - 'fn a(row: &Map) -> bool { matches!(row.get("status"), Some(Value::Null)) }'
+  - 'fn a(row: &Value) -> String { format!("{:?}", row.pointer("/turn/status")) }'
+  - |
+    #[cfg(not(test))]
+    fn a(row: &Value) -> &Value { &row["status"] }
+  - |
+    #[cfg(any(windows, test))]
     fn a(row: &Value) -> &Value { &row["status"] }

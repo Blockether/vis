@@ -5,22 +5,42 @@ message: Do not write a known answer with json!. Give it a struct.
 note: |
   Build an answer from its type in `vis-contract`. `json!(value)` of a type is fine, and so is a map
   whose keys come from data. The exceptions are those of `json-read-by-name`.
-rule:
-  all:
-    - kind: macro_invocation
-    - has: { field: macro, regex: ^(serde_json::)?json$ }
-    - has:
-        kind: token_tree
-        has:
+utils:
+  # `({"key": ..})` or `([{"key": ..}])`
+  object:
+    kind: token_tree
+    any:
+      - has:
           nthChild: 1
           kind: token_tree
           regex: ^\{
           has: { kind: string_literal }
+      - has:
+          nthChild: 1
+          kind: token_tree
+          regex: ^\[
+          has:
+            kind: token_tree
+            regex: ^\{
+            has: { kind: string_literal }
+rule:
+  all:
+    - any:
+        - all:
+            - kind: macro_invocation
+            - has: { field: macro, regex: ^(serde_json::)?json$ }
+            - has: { kind: token_tree, matches: object }
+        # The same in the arguments of another macro, where the tree has only tokens.
+        - all:
+            - kind: token_tree
+            - matches: object
+            - follows: { regex: ^!$, follows: { kind: identifier, regex: ^json$ } }
     - not:
         inside:
           follows:
             kind: attribute_item
-            regex: \btest\b
+            # `cfg(not(test))` and `cfg(any(windows, test))` are product code.
+            regex: ^#\[(\w+::)*test\b|^#\[cfg\((test|all\((test\b|.*, test\b).*)\)\]$
             stopBy: { not: { kind: attribute_item } }
           stopBy: end
 files:
@@ -29,7 +49,6 @@ ignores:
   - "**/*_gen.rs"
   - "**/tests/**"
   - "**/tests.rs"
-  - "**/*_test.rs"
   - "**/*_tests.rs"
   - "**/*_tests/**"
   - "**/fixture.rs"
@@ -42,7 +61,6 @@ ignores:
   - "crates/gateway/vis-gateway-server/src/host/extensions/package/sdk_services.rs"
   - "crates/gateway/vis-gateway-server/src/host/extensions/package/session/services/host_exec/windows.rs"
   - "crates/gateway/vis-gateway-server/src/host/mcp/login/flows.rs"
-  - "crates/gateway/vis-llm/src/native/routes/flows.rs"
   - "crates/gateway/vis-gateway-server/src/identity_files/write_failures.rs"
   - "crates/gateway/vis-gateway-server/src/turns/guard_bench.rs"
   - "crates/gateway/vis-store/src/conformance.rs"
@@ -52,7 +70,6 @@ ignores:
   - "crates/**/vis-schema/**"
   - "crates/gateway/vis-gateway-core/src/extensions/capabilities/arguments.rs"
   - "crates/gateway/vis-gateway-core/src/extensions/capabilities/typed.rs"
-  - "crates/gateway/vis-gateway-server/src/client_proof.rs"
   - "crates/gateway/vis-gateway-server/src/client_proof/**"
   - "crates/gateway/vis-gateway-server/src/host/extensions/package/session/direct.rs"
   - "crates/gateway/vis-gateway-server/src/host/extensions/package/session/direct/**"

@@ -1,0 +1,29 @@
+id: query-word-by-hand
+language: rust
+severity: error
+message: Read the word of a query parameter by its enum.
+note: |
+  `query_word`, `query_words` and `query_flag` answer 400 with the words that fit. A comparison with
+  a text takes a wrong word as an absent one.
+rule:
+  any:
+    - all:
+        - kind: binary_expression
+        - has: { field: left, regex: '\.query_(raw|str|owned)\(' }
+        - has: { field: right, regex: '^Some\(\s*"' }
+    - all:
+        - kind: match_expression
+        - has: { field: value, regex: '\.query_(raw|str|owned)\(' }
+        - has: { field: body, regex: 'Some\(\s*"' }
+    - all:
+        - kind: call_expression
+        - has:
+            field: function
+            regex: '\.query_(raw|str|owned)\([^)]*\)\s*\.(is_some_and|is_none_or)$'
+        - has: { field: arguments, regex: '"' }
+files:
+  - crates/**/src/**/*.rs
+ignores:
+  - "**/tests/**"
+  - "**/tests.rs"
+  - "**/*_tests.rs"

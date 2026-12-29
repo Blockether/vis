@@ -8,7 +8,7 @@ use crate::{
     http::unwritten,
     prompt_audit::{self as audit, ChangeRequest, Decision},
     services::{ApiFuture, AuditLedger, AuditWrite, PromptOptions},
-    store::{ModelPin, NewSession, SessionFacts, SettingOwner},
+    store::{ModelPin, NewSession, SessionFacts, SettingOwner, Settings},
     turns::{Call, Operation, Query, Submission},
 };
 use serde::Serialize;
@@ -52,6 +52,9 @@ pub(super) const ROUTES: super::Area = &[
 
 /// The setting of an audited session that names its auditor.
 const AUDITOR: &str = "prompt_audit_auditor";
+
+/// The setting with the instructions that a user adds to the prompt.
+const SYSTEM_PROMPT: &str = "system_prompt";
 
 /// The audit is a developer tool: a release gateway does not serve it.
 fn dev(g: &Gateway) -> Result<(), ApiError> {
@@ -314,10 +317,7 @@ async fn load(g: &Gateway, req: &Request, id: &str) -> Result<Audit, ApiError> {
     let ledger = g.services().audit.audit_read(facts.clone()).await?;
     let owner = SettingOwner::Session(facts.session.id.clone());
     let settings = g.services().store.settings_read(owner).await?;
-    let auditor = settings
-        .get(AUDITOR)
-        .and_then(Value::as_str)
-        .map(str::to_owned);
+    let auditor = auditor_of(&settings);
     caller(req, &facts, auditor.as_deref())?;
     let base = baseline(&ledger);
     let variants = variants(g, &facts, &base).await?;
@@ -447,18 +447,21 @@ async fn stored_auditor(g: &Gateway, sid: &str) -> Result<Option<String>, ApiErr
         .store
         .settings_read(SettingOwner::Session(sid.to_owned()))
         .await?;
-    Ok(settings
-        .get(AUDITOR)
-        .and_then(Value::as_str)
-        .map(str::to_owned))
+    Ok(auditor_of(&settings))
+}
+
+fn auditor_of(settings: &Settings) -> Option<String> {
+    // Saved settings are a map of setting ids, and an extension adds its own.
+    // ast-grep-ignore: json-read-by-name
+    let auditor = settings.get(AUDITOR).and_then(Value::as_str);
+    auditor.map(str::to_owned)
 }
 
 /// Name the auditor of a session in the settings of that session.
 async fn set_auditor(g: &Gateway, sid: &str, auditor: &str) -> Result<(), ApiError> {
     let owner = SettingOwner::Session(sid.to_owned());
     let expected = g.services().store.settings_read(owner.clone()).await?;
-    let mut changes = BTreeMap::new();
-    changes.insert(AUDITOR.to_owned(), Some(json!(auditor)));
+    let changes = BTreeMap::from([(AUDITOR.to_owned(), Some(json!(auditor)))]);
     g.services()
         .store
         .settings_write(owner, expected, changes)
@@ -471,8 +474,8 @@ async fn set_auditor(g: &Gateway, sid: &str, auditor: &str) -> Result<(), ApiErr
 async fn set_role(g: &Gateway, facts: &SessionFacts, audited: &str) -> Result<(), ApiError> {
     let owner = SettingOwner::Session(facts.session.id.clone());
     let expected = g.services().store.settings_read(owner.clone()).await?;
-    let mut changes = BTreeMap::new();
-    changes.insert("system_prompt".to_owned(), Some(json!(role_text(audited))));
+    let role = Some(json!(role_text(audited)));
+    let changes = BTreeMap::from([(SYSTEM_PROMPT.to_owned(), role)]);
     g.services()
         .store
         .settings_write(owner, expected, changes)

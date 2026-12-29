@@ -74,7 +74,7 @@ CI runs both commands in `check`. `.github/scripts/check --workspace` runs them 
 
 Add rules only at zero findings. Clippy already tracks `unwrap`, `expect`, `panic` and `exit`. List exceptions in the rule's `ignores` and explain them in its `note`.
 
-`json-read-by-name` and `json-by-hand` keep known shapes in types: Rust code does not read `row["status"]` and does not write `json!({"status": ...})`. For one line that is right, write the reason in a comment and below it `// ast-grep-ignore: json-read-by-name`.
+`json-read-by-name` and `json-by-hand` keep known shapes in types: Rust code does not read `row["status"]` and does not write `json!({"status": ...})` or `row.insert("status", ...)`. Both rules look into the arguments of macros too. For one line that is right, write the reason in a comment and below it `// ast-grep-ignore: json-read-by-name`.
 
 | Rule | Use instead |
 | --- | --- |
@@ -83,6 +83,7 @@ Add rules only at zero findings. Clippy already tracks `unwrap`, `expect`, `pani
 | `queue-error-wire` | `QueueError::api_error` |
 | `header-lookup-inline` | `vis_llm_providers::ports::header` |
 | `gateway-wall-clock-inline` | `crate::server::wall_ms` in vis-gateway-server |
+| `query-word-by-hand` | `Request::query_word`, `query_words` or `query_flag`, which answer 400 for a wrong word |
 | `json-writer` | `vis_codec::json`, or `vis_codec::wire::json_len` for the length alone |
 | `shared-get-mut-panic` | Build the value, then share it (`ModelDriverBuilder`) |
 | `companion-loose-json`, `companion-loose-json-tsx` | The type in `wire.generated.ts`. For saved or outside data, a reader of `lib/unchecked.ts` |

@@ -1,10 +1,11 @@
 id: json-read-by-name
 language: rust
 severity: error
-message: Do not read a known shape by the name of a key. Give it a struct or an enum.
+message: Do not read or write a known shape by the name of a key. Give it a struct or an enum.
 note: |
   Read JSON of the contract by its type in `vis-contract`. Read outside data with a struct and
-  `vis_contract::foreign`. A map whose keys nobody fixes takes a variable, so it is no finding.
+  `vis_contract::foreign`. Write a known key of an open object with `vis_contract::open::write_fields`.
+  A map whose keys nobody fixes takes a variable, so it is no finding.
   For one line that is right, write the reason in a comment and below it
   `// ast-grep-ignore: json-read-by-name`.
   Exceptions:
@@ -29,16 +30,77 @@ rule:
                 kind: field_expression
                 has:
                   field: field
-                  regex: ^(get|get_mut|remove|shift_remove|swap_remove|contains_key|pointer|pointer_mut)$
+                  regex: ^(get|get_mut|remove|shift_remove|swap_remove|contains_key)$
             - has:
                 field: arguments
                 # `client.get("/healthz")` is a route.
                 has: { nthChild: 1, kind: string_literal, not: { regex: ^"/ } }
+        - all:
+            - kind: call_expression
+            - has:
+                field: function
+                kind: field_expression
+                has: { field: field, regex: ^(pointer|pointer_mut)$ }
+            - has:
+                field: arguments
+                has: { nthChild: 1, kind: string_literal }
+        # A write. `paths.insert("/private/tmp")` is a path.
+        - all:
+            - kind: call_expression
+            - has:
+                field: function
+                kind: field_expression
+                has: { field: field, regex: ^(insert|entry|get_key_value|remove_entry)$ }
+            - has:
+                field: arguments
+                has:
+                  nthChild: 1
+                  not: { regex: ^"/ }
+                  any:
+                    - kind: string_literal
+                    - { kind: call_expression, regex: '^"[^"]*"\.' }
+                    - { kind: call_expression, regex: '^(String::from|Cow::Borrowed)\("' }
+        # A read by the constant of a name: `row.get(STATUS).and_then(Value::as_str)`.
+        - all:
+            - kind: call_expression
+            - has: { field: arguments, regex: '^\((serde_json::)?Value::(as|is)_' }
+            - has:
+                field: function
+                kind: field_expression
+                has:
+                  field: value
+                  kind: call_expression
+                  all:
+                    - has:
+                        field: function
+                        kind: field_expression
+                        has: { field: field, regex: ^(get|get_mut|remove|shift_remove|swap_remove)$ }
+                    - has:
+                        field: arguments
+                        has: { nthChild: 1, regex: '^([a-z_]+::)*[A-Z][A-Z0-9_]+$' }
+        # The same in the arguments of a macro, where the tree has only tokens.
+        - all:
+            - kind: token_tree
+            - regex: ^\["[^"]*"\]$
+            - follows: { any: [{ kind: identifier }, { kind: token_tree }] }
+            - inside: { kind: token_tree }
+        - all:
+            - kind: token_tree
+            - regex: ^\("[^"/]
+            - follows:
+                kind: identifier
+                regex: ^(get|get_mut|remove|shift_remove|swap_remove|contains_key|insert|entry|pointer|pointer_mut)$
+                follows: { regex: ^\.$ }
+        - all:
+            - kind: token_tree
+            - regex: ^\("/
+            - follows: { kind: identifier, regex: ^(pointer|pointer_mut)$ }
     - not:
         inside:
           follows:
             kind: attribute_item
-            regex: \btest\b
+            # `cfg(not(test))` and `cfg(any(windows, test))` are product code.
+            regex: ^#\[(\w+::)*test\b|^#\[cfg\((test|all\((test\b|.*, test\b).*)\)\]$
             stopBy: { not: { kind: attribute_item } }
           stopBy: end
 files:
@@ -47,7 +109,6 @@ ignores:
   - "**/*_gen.rs"
   - "**/tests/**"
   - "**/tests.rs"
-  - "**/*_test.rs"
   - "**/*_tests.rs"
   - "**/*_tests/**"
   - "**/fixture.rs"
@@ -60,7 +121,6 @@ ignores:
   - "crates/gateway/vis-gateway-server/src/host/extensions/package/sdk_services.rs"
   - "crates/gateway/vis-gateway-server/src/host/extensions/package/session/services/host_exec/windows.rs"
   - "crates/gateway/vis-gateway-server/src/host/mcp/login/flows.rs"
-  - "crates/gateway/vis-llm/src/native/routes/flows.rs"
   - "crates/gateway/vis-gateway-server/src/identity_files/write_failures.rs"
   - "crates/gateway/vis-gateway-server/src/turns/guard_bench.rs"
   - "crates/gateway/vis-store/src/conformance.rs"
@@ -77,7 +137,6 @@ ignores:
   - "crates/lang/vis-lang-clojure/src/dependencies.rs"
   - "crates/gateway/vis-gateway-core/src/extensions/capabilities/arguments.rs"
   - "crates/gateway/vis-gateway-core/src/extensions/capabilities/typed.rs"
-  - "crates/gateway/vis-gateway-server/src/client_proof.rs"
   - "crates/gateway/vis-gateway-server/src/client_proof/**"
   - "crates/gateway/vis-gateway-server/src/host/extensions/package/session/direct.rs"
   - "crates/gateway/vis-gateway-server/src/host/extensions/package/session/direct/**"

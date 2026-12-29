@@ -1,0 +1,10 @@
+id: query-word-by-hand
+valid:
+  - 'fn a(r: &Request) -> Result<bool> { Ok(r.query_word(QueryKey::Status)? == Some(TurnListFilter::Queued)) }'
+  - 'fn a(r: &Request) -> bool { r.query_str(QueryKey::Q).is_some_and(|text| text.len() > 3) }'
+  - 'fn a(r: &Request, id: &str) -> bool { r.query_str(QueryKey::SessionId).as_deref() == Some(id) }'
+invalid:
+  - 'fn a(r: &Request) -> bool { r.query_str(QueryKey::Status).as_deref() == Some("queued") }'
+  - 'fn a(r: &Request) -> bool { r.query_raw(QueryKey::Recursive).as_deref() != Some("true") }'
+  - 'fn a(r: &Request) -> bool { match r.query_str(QueryKey::Probe).as_deref() { Some("all") => true, _ => false } }'
+  - 'fn a(r: &Request) -> bool { r.query_str(QueryKey::Replay).is_some_and(|word| word != "full") }'

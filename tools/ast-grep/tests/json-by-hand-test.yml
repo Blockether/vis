@@ -14,3 +14,9 @@ invalid:
   - 'fn a() -> Value { json!({"status": "done"}) }'
   - 'fn a() -> Value { serde_json::json!({"status": "done", "id": 1}) }'
   - 'fn a() -> Response { answer(200, json!({"ok": true})) }'
+  - 'fn a() -> Value { json!([{"status": "done"}]) }'
+  - 'fn a() -> Vec<Value> { vec![json!({"status": "done"})] }'
+  - 'fn a() -> String { format!("{}", json!({"status": "done"})) }'
+  - |
+    #[cfg(not(test))]
+    fn a() -> Value { json!({"status": "done"}) }
