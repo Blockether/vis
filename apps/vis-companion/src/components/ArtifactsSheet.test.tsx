@@ -244,7 +244,7 @@ describe('the artifacts sheet', () => {
 
   it('keeps empty artifact filters reachable by keyboard', () => {
     render(<ArtifactsSheet client={client} sid="s1" artifacts={[]} onClose={() => {}} />);
-    const filters = screen.getByRole('group', {
+    const filters = screen.getByRole('radiogroup', {
       name: 'Filter artifacts by kind',
     });
     expect(filters).toHaveAttribute('tabindex', '0');
@@ -265,7 +265,7 @@ describe('the artifacts sheet', () => {
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 20));
     });
-    expect(view.getByRole('button', { name: 'All, 1 artifacts' })).toBeEnabled();
+    expect(view.getByRole('radio', { name: 'All, 1 artifacts' })).toBeEnabled();
     expect(view.queryByText('Counter')).toBeNull();
     view.unmount();
   });

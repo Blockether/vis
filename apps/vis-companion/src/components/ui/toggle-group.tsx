@@ -12,6 +12,7 @@ import {
 } from 'react';
 import { cn } from '@/lib/utils';
 import { ButtonBase } from './button';
+import { toggleVariants } from './toggle-variants';
 import { ToggleGroupContext, type ToggleGroupVariant } from './toggle-group-context';
 import { toggleGroupItemVariants, toggleGroupVariants } from './toggle-group-variants';
 
@@ -30,7 +31,7 @@ type ToggleGroupItemProps = ButtonHTMLAttributes<HTMLButtonElement> & {
 };
 
 function moveFocus(event: KeyboardEvent<HTMLDivElement>) {
-  const items = [...event.currentTarget.querySelectorAll<HTMLElement>('[data-slot="toggle-group-item"]:not(:disabled)')];
+  const items = [...event.currentTarget.querySelectorAll<HTMLElement>('[data-toggle-item]:not(:disabled)')];
   const current = items.findIndex((item) => item === event.target);
   if (current < 0) return;
   const step = event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1
@@ -125,12 +126,19 @@ export const ToggleGroupItem = forwardRef<HTMLButtonElement, ToggleGroupItemProp
   const single = group.type === 'single';
   const roving = single && group.variant !== 'segments';
   const isDisabled = disabled || group.disabled;
+  const { className: itemClass, ...slot } = group.variant === 'spaced'
+    ? { 'data-slot': 'toggle', className: toggleVariants({ pressed }) }
+    : {
+        'data-slot': 'toggle-group-item',
+        className: group.variant === 'plain' ? 'app-focus-ring' : toggleGroupItemVariants({ variant: group.variant, pressed }),
+      };
   return (
     <ButtonBase
       asChild={asChild}
       ref={ref}
       type={asChild ? undefined : 'button'}
-      data-slot="toggle-group-item"
+      data-toggle-item=""
+      {...slot}
       role={single ? 'radio' : undefined}
       aria-checked={single ? pressed : undefined}
       aria-pressed={single ? undefined : pressed}
@@ -144,7 +152,7 @@ export const ToggleGroupItem = forwardRef<HTMLButtonElement, ToggleGroupItemProp
         onClick?.(event);
         if (!event.defaultPrevented && !isDisabled) group.onPress(value);
       }}
-      className={cn(toggleGroupItemVariants({ variant: group.variant, pressed }), className)}
+      className={cn(itemClass, className)}
       {...props}
     >
       {group.variant === 'picker' && typeof children === 'string' ? (

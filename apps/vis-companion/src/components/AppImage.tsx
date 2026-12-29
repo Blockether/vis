@@ -20,7 +20,7 @@ import type { LiveNodeOf } from '../lib/live-view';
 import type { ViewPicture } from '../lib/wire.generated';
 import { ExpandableImage } from './ImageViewer';
 import { ImageIcon, SideBySideIcon, SwipeHandleIcon, SwipeIcon } from './icons';
-import { Toggle } from '@/components/ui/toggle';
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 
 /** No picture grows past this part of the screen height. */
 const MAX_HEIGHT = '70vh';
@@ -173,14 +173,17 @@ function CompareModes({
   label: string;
 }) {
   return (
-    <div role="group" aria-label={label} className="flex gap-(--layout-compact)">
+    <ToggleGroup type="single" variant="spaced" aria-label={label} value={mode} onValueChange={(value) => {
+      const next = IMAGE_COMPARE_MODES.find((item) => item === value);
+      if (next) onMode(next);
+    }}>
       {IMAGE_COMPARE_MODES.map((one) => (
-        <Toggle key={one} pressed={one === mode} onClick={() => onMode(one)}>
+        <ToggleGroupItem key={one} value={one}>
           {one === 'side' ? <SideBySideIcon className="size-(--vis-icon-row)" /> : <SwipeIcon className="size-(--vis-icon-row)" />}
           {IMAGE_COMPARE_WORDS[one]}
-        </Toggle>
+        </ToggleGroupItem>
       ))}
-    </div>
+    </ToggleGroup>
   );
 }
 

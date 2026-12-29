@@ -269,7 +269,7 @@ it('opens a session app from the session menu', async () => {
   const app = await screen.findByRole('button', { name: /^Review shortcuts/ });
   expect(screen.queryByRole('button', { name: /^Open artifacts/ })).toBeNull();
   fireEvent.click(app);
-  expect(await screen.findByRole('button', { name: 'Split' })).toBeInTheDocument();
+  expect(await screen.findByRole('radio', { name: 'Split' })).toBeInTheDocument();
 });
 
 // User rule: a disconnected app never opens from the session menu or its key.
@@ -306,7 +306,7 @@ it('closes a restored session app when the first list read says it is disconnect
   });
   fireEvent.click(await screen.findByRole('button', { name: /^Session actions/ }));
   fireEvent.click(await screen.findByRole('button', { name: /^Review shortcuts/ }));
-  expect(await screen.findByRole('button', { name: 'Split' })).toBeInTheDocument();
+  expect(await screen.findByRole('radio', { name: 'Split' })).toBeInTheDocument();
   shown.unmount();
   const lost = { ...kept, is_disconnected: true };
   const liveViews = vi.fn(async () => [lost]);
@@ -315,7 +315,7 @@ it('closes a restored session app when the first list read says it is disconnect
     subscriptions: { subscribeConnection: connected },
   });
   await waitFor(() => expect(liveViews).toHaveBeenCalled());
-  await waitFor(() => expect(screen.queryByRole('button', { name: 'Split' })).toBeNull());
+  await waitFor(() => expect(screen.queryByRole('radio', { name: 'Split' })).toBeNull());
 });
 
 it('opens the selected file in Review without expanding the inline patch', async () => {

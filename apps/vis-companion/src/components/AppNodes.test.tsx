@@ -159,7 +159,7 @@ describe('DiffNodeView', () => {
   it('pairs changed lines in split mode and saves a comment on the old side', async () => {
     const app = actions();
     render(<DiffNodeView node={DIFF} actions={app} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Split' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Split' }));
     const old = screen.getByRole('button', {
       name: 'Comment on a.txt old line 2',
     });
@@ -199,7 +199,7 @@ describe('DiffNodeView', () => {
     };
     render(<DiffNodeView node={node} />);
     expect(screen.getAllByText('Keep this context.')).toHaveLength(1);
-    fireEvent.click(screen.getByRole('button', { name: 'Split' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Split' }));
     expect(screen.getAllByText('Keep this context.')).toHaveLength(1);
   });
 
@@ -687,7 +687,7 @@ describe('a long diff', () => {
     const far = screen.getByRole('region', { name: 'far.txt' });
     show(far.querySelector('.diff-chunk-gap')!, true);
     expect(far.querySelector('[data-diff-scroll]')).not.toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Split' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Split' }));
     expect(far.querySelector('[data-diff-scroll]')).toBeNull();
   });
 

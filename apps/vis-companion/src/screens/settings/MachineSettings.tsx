@@ -48,7 +48,7 @@ import { ItemConfirm } from '@/components/ui/item';
 import { Select } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { Text } from '@/components/ui/text';
-import { Toggle as ToggleControl } from '@/components/ui/toggle';
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { AddProviderButton, AddProviderPicker, ProviderRows } from '../../components/ProviderAuth';
 import { unscopedMessage, useProviderAuth } from '../../components/provider-auth';
 import { NotificationsPanel } from './NotificationSettings';
@@ -1723,19 +1723,19 @@ function McpServerEditor({ model }: { model: McpServersModel }) {
         <SaveIndicator status={editorStatus} label="New server" />
       </div>}
       {!editing && (
-        <div className="grid grid-cols-2 gap-(--layout-xs)" role="group" aria-label="MCP transport">
+        <ToggleGroup type="single" variant="spaced" aria-label="MCP transport" value={transport}
+          className="grid grid-cols-2 gap-(--layout-xs)" disabled={saving || created}
+          onValueChange={(kind) => {
+            if (kind !== 'stdio' && kind !== 'streamable_http') return;
+            setError(null);
+            setTransport(kind);
+          }}>
           {(['stdio', 'streamable_http'] as const).map((kind) => (
-            <ToggleControl
-              key={kind}
-              pressed={transport === kind}
-              disabled={saving || created}
-              onClick={() => { setError(null); setTransport(kind); }}
-              className="w-full"
-            >
+            <ToggleGroupItem key={kind} value={kind} className="w-full">
               {kind === 'stdio' ? 'Local command' : 'Streamable HTTP'}
-            </ToggleControl>
+            </ToggleGroupItem>
           ))}
-        </div>
+        </ToggleGroup>
       )}
       {!editing && (
         <FormLabel label="Server name" status={writes.field('name')}>

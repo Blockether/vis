@@ -26,7 +26,13 @@ describe('ImageNodeView', () => {
 
   it('falls back to side by side when a swipe picture cannot be decoded', () => {
     render(<ImageNodeView node={node({ before: BROKEN })} />);
-    fireEvent.click(screen.getByRole('button', { name: /Swipe/ }));
+    const side = screen.getByRole('radio', { name: 'Side by side', checked: true });
+    const swipe = screen.getByRole('radio', { name: 'Swipe' });
+    fireEvent.keyDown(side, { key: 'ArrowRight' });
+    expect(swipe).toHaveFocus();
+    expect(side).toBeChecked();
+    fireEvent.click(swipe);
+    expect(swipe).toBeChecked();
     fireEvent.error(screen.getByRole('img', { name: 'Before: Corrupt screenshot' }));
     expect(screen.queryByRole('slider')).toBeNull();
     expect(screen.getByText('Before')).toBeInTheDocument();

@@ -1,8 +1,34 @@
-import { Fragment, useId, type ButtonHTMLAttributes, type ReactNode, type Ref } from 'react';
+import { Fragment, useId, type ButtonHTMLAttributes, type ComponentPropsWithRef, type ReactNode, type Ref } from 'react';
 import { cn } from '@/lib/utils';
 import { ButtonBase } from './button';
 
 type Choice = { id: string; label: string; icon?: ReactNode; hint?: string; after?: ReactNode; events?: ButtonHTMLAttributes<HTMLButtonElement> };
+
+/** Tab strips can also contain close buttons and other actions. */
+export function TabList({ onActivate, ...props }: Omit<ComponentPropsWithRef<'div'>, 'onKeyDown' | 'role'> & {
+  onActivate: (index: number) => void;
+}) {
+  return (
+    <div {...props} role="tablist" onKeyDown={(event) => {
+      if (event.defaultPrevented) return;
+      const tabs = [...event.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]')];
+      const index = tabs.findIndex((tab) => tab === event.target);
+      if (index < 0) return;
+      const last = tabs.length - 1;
+      let next: number;
+      switch (event.key) {
+        case 'ArrowLeft': next = index === 0 ? last : index - 1; break;
+        case 'ArrowRight': next = index === last ? 0 : index + 1; break;
+        case 'Home': next = 0; break;
+        case 'End': next = last; break;
+        default: return;
+      }
+      event.preventDefault();
+      tabs[next].focus();
+      onActivate(next);
+    }} />
+  );
+}
 
 export function Tabs({ label, choices, selected, onSelect, children, className, panelClassName, bar, digest = false, ref }: {
   ref?: Ref<HTMLDivElement>;
@@ -23,7 +49,7 @@ export function Tabs({ label, choices, selected, onSelect, children, className, 
   // Keep the panel mounted when a live step gains its first operation.
   const plain = digest && choices.length === 0;
   const list = (
-    <div role="tablist" aria-label={label || 'Tabs'} className={cn(
+    <TabList onActivate={(index) => onSelect(choices[index].id)} aria-label={label || 'Tabs'} className={cn(
       'flex min-w-0 overflow-x-auto',
       bar ? 'flex-1' : 'gap-(--layout-xs)',
       // The tabs of a step have no line below: the mark of the chosen tab is enough.
@@ -64,20 +90,6 @@ export function Tabs({ label, choices, selected, onSelect, children, className, 
               'relative after:absolute after:top-1/2 after:-right-2 after:h-3 after:-translate-y-1/2 after:border-r after:border-edge-strong @lg:after:-right-2.5',
           )}
           onClick={() => onSelect(choice.id)}
-          onKeyDown={(event) => {
-            const last = choices.length - 1;
-            let next: number;
-            switch (event.key) {
-              case 'ArrowLeft': next = index === 0 ? last : index - 1; break;
-              case 'ArrowRight': next = index === last ? 0 : index + 1; break;
-              case 'Home': next = 0; break;
-              case 'End': next = last; break;
-              default: return;
-            }
-            event.preventDefault();
-            event.currentTarget.ownerDocument.getElementById(`${id}-${next}`)?.focus();
-            onSelect(choices[next].id);
-          }}
         >
           {choice.icon}
           {digest ? <span className="inline-flex items-center">{choice.label}</span> : bar?.compact && choice.icon && index !== selectedAt
@@ -86,7 +98,7 @@ export function Tabs({ label, choices, selected, onSelect, children, className, 
         {choice.after}
         </Fragment>
       ))}
-    </div>
+    </TabList>
   );
   return (
     <div ref={ref} data-slot="tabs" className={cn('min-w-0 space-y-(--layout-md)', digest && '@container', className)}>

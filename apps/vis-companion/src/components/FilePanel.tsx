@@ -6,7 +6,8 @@
  * between the files. A press on an open file moves its tab to the new line.
  */
 
-import { useLayoutEffect, useRef, useState, type ReactNode, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { TabList } from "./ui/tabs";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import type { GatewayClient } from "../lib/gateway";
 import { fileCommentsPrompt, type FileComment } from "../lib/file-comments";
@@ -321,18 +322,6 @@ export function FilePanel({
     return () => strip.removeEventListener("wheel", wheel);
   }, []);
 
-  const selectByKey = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    const step =
-      event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
-    if (step === 0 || !shown) return;
-    event.preventDefault();
-    const at = files.indexOf(shown);
-    const next = files[(at + step + files.length) % files.length].path;
-    onSelect(next);
-    event.currentTarget
-      .querySelector<HTMLElement>(`[data-file-tab="${CSS.escape(next)}"]`)
-      ?.focus();
-  };
   return (
     <aside
       aria-label="Files"
@@ -342,13 +331,12 @@ export function FilePanel({
       <div className="flex session-row-height shrink-0 items-center icon-row shadow-file-bar edge-end">
         {tabArrow(true)}
         <div className="relative min-w-0 flex-1 self-stretch">
-          <div
+          <TabList
             ref={tabStrip}
             onScroll={measureTabs}
-            role="tablist"
             aria-label="Open files"
             className="absolute inset-0 flex items-stretch overflow-x-auto"
-            onKeyDown={selectByKey}
+            onActivate={(index) => onSelect(files[index].path)}
           >
             {files.map((file) => {
               const isSelected = file === shown;
@@ -370,7 +358,7 @@ export function FilePanel({
                 />
               );
             })}
-          </div>
+          </TabList>
           {edges.left && <div className="pointer-events-none absolute inset-y-px left-0 w-5 bg-linear-to-r from-panel" />}
           {edges.right && <div className="pointer-events-none absolute inset-y-px right-0 w-5 bg-linear-to-l from-panel" />}
           {overflow && <div ref={thumb} className="pointer-events-none absolute bottom-0 h-0.5 bg-dialog-hint/40" />}

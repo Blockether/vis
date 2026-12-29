@@ -4,6 +4,7 @@
  * `draft` action. Without an app the threads are read only.
  */
 
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { Fragment, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 
@@ -1856,28 +1857,19 @@ function DiffToolbar({
           <DiffCommand key={node.id} node={node} commands={commands} />
         ))}
         <FoldAll {...{ allFolded, onFold }} />
-        <div className="diff-layout flex shrink-0 icon-row" role="group" aria-label="Diff layout">
-          <Button
-            type="button"
-            variant="ghost" size="icon"
-            aria-label="Unified"
-            title="Stacked"
-            aria-pressed={!split}
-            onClick={() => onSplit(false)}
-          >
-            <UnifiedDiffIcon className="size-(--vis-icon-action)" />
-          </Button>
-          <Button
-            type="button"
-            variant="ghost" size="icon"
-            aria-label="Split"
-            title="Split"
-            aria-pressed={split}
-            onClick={() => onSplit(true)}
-          >
-            <SideBySideIcon className="size-(--vis-icon-action)" />
-          </Button>
-        </div>
+        <ToggleGroup type="single" variant="plain" className="diff-layout shrink-0 icon-row" aria-label="Diff layout"
+          value={split ? 'split' : 'unified'} onValueChange={(value) => onSplit(value === 'split')}>
+          <ToggleGroupItem value="unified" asChild>
+            <Button variant="ghost" size="icon" aria-label="Unified" title="Stacked">
+              <UnifiedDiffIcon className="size-(--vis-icon-action)" />
+            </Button>
+          </ToggleGroupItem>
+          <ToggleGroupItem value="split" asChild>
+            <Button variant="ghost" size="icon" aria-label="Split" title="Split">
+              <SideBySideIcon className="size-(--vis-icon-action)" />
+            </Button>
+          </ToggleGroupItem>
+        </ToggleGroup>
         <Button
           type="button"
           variant="ghost" size="icon"

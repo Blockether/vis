@@ -1,6 +1,6 @@
 import { createContext } from 'react';
 
-export type ToggleGroupVariant = 'default' | 'segments' | 'picker';
+export type ToggleGroupVariant = 'default' | 'segments' | 'picker' | 'spaced' | 'plain';
 
 export const ToggleGroupContext = createContext<{
   type: 'single' | 'multiple';

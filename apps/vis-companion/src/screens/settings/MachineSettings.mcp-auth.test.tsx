@@ -66,7 +66,7 @@ it('saves a bearer token as the Authorization header of a project server', async
   const add = screen.getByRole('button', { name: 'Add an MCP server' });
   expect(add.className).not.toMatch(/(?:^|\s)translate-x-\d/);
   fireEvent.click(add);
-  fireEvent.click(screen.getByRole('button', { name: 'Streamable HTTP' }));
+  fireEvent.click(screen.getByRole('radio', { name: 'Streamable HTTP' }));
   fireEvent.change(screen.getByLabelText('Server name'), { target: { value: 'api' } });
   fireEvent.change(screen.getByLabelText('Streamable HTTP endpoint'), {
     target: { value: 'https://api.example.com/mcp' },
@@ -198,7 +198,7 @@ it('scrolls the saved server into view without opening a details panel', async (
   renderOpenBands(<McpServersPanel client={client as unknown as GatewayClient} target={PROJECT} />);
   await waitFor(() => expect(client.mcpServers).toHaveBeenCalledOnce());
   fireEvent.click(screen.getByRole('button', { name: 'Add an MCP server' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Streamable HTTP' }));
+  fireEvent.click(screen.getByRole('radio', { name: 'Streamable HTTP' }));
   fireEvent.change(screen.getByLabelText('Server name'), { target: { value: 'api' } });
   fireEvent.change(screen.getByLabelText('Streamable HTTP endpoint'), { target: { value: added.url } });
   fireEvent.pointerDown(document.body);
@@ -295,7 +295,7 @@ it.each([false, true])('tabs through MCP fields and saves while the next field s
   renderOpenBands(<McpServersPanel client={client as unknown as GatewayClient} target={PROJECT} />);
   if (creating) {
     fireEvent.click(screen.getByRole('button', { name: 'Add an MCP server' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Streamable HTTP' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Streamable HTTP' }));
     const name = screen.getByLabelText('Server name');
     name.focus();
     fireEvent.change(name, { target: { value: 'new-api' } });

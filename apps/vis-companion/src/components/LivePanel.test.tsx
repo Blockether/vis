@@ -163,6 +163,9 @@ describe('the side panel', () => {
     fireEvent.click(tabs[1]);
     expect(screen.getByText('Job queue')).toBeVisible();
     expect(screen.queryByText('Deploy board')).toBeNull();
+    fireEvent.keyDown(tabs[1], { key: 'Home' });
+    expect(tabs[0]).toHaveFocus();
+    expect(screen.getByText('Deploy board')).toBeVisible();
   });
 
   // User report 2026-11-14: the tool panel of an extension offered `Interrupt`, which

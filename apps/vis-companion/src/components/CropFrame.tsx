@@ -1,3 +1,4 @@
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { useRef } from 'react';
 import { Button } from './ui/button';
 import { Spinner } from './ui/spinner';
@@ -5,6 +6,7 @@ import { CheckIcon, CloseIcon, FlipVerticalIcon, FlipIcon, RotateLeftIcon } from
 import { cropTransform, initialCrop, type CropOptions } from '../lib/crop';
 import type { Rect } from '../lib/zoom-pan';
 
+const ratios = [['Free', 0], ['1:1', 1], ['4:3', 4 / 3], ['16:9', 16 / 9]] as const;
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
 function CropSeparator() {
@@ -45,13 +47,15 @@ export function CropTools({ options, change, area, onChange, imageRef, cancel, a
         <CloseIcon className="size-(--vis-icon-action)" />
       </Button>
       <CropSeparator />
-      <div className="flex items-center gap-(--layout-ratio-gap)">
-        {([['Free', 0], ['1:1', 1], ['4:3', 4 / 3], ['16:9', 16 / 9]] as const).map(([label, value]) => (
-          <Button key={label} variant="plain" aria-label={label} aria-pressed={ratio === value}
-            className="min-w-8 aria-pressed:text-accent-ink aria-pressed:underline underline-offset-4"
-            onClick={() => fit({ ...options, ratio: value })}>{label}</Button>
+      <ToggleGroup type="single" variant="plain" aria-label="Crop ratio" className="items-center gap-(--layout-ratio-gap)"
+        value={String(ratio)} onValueChange={(value) => fit({ ...options, ratio: Number(value) })}>
+        {ratios.map(([label, value]) => (
+          <ToggleGroupItem key={label} value={String(value)} aria-label={label}
+            className="min-w-8 aria-checked:text-accent-ink aria-checked:underline underline-offset-4">
+            {label}
+          </ToggleGroupItem>
         ))}
-      </div>
+      </ToggleGroup>
       <div className="flex items-center icon-row">
         <Button size="icon" variant="outline" aria-label="Flip horizontally" title="Flip horizontally"
           aria-pressed={horizontal} className="aria-pressed:text-accent-ink"

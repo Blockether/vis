@@ -94,6 +94,15 @@ describe("FilePanel", () => {
     expect(strip.scrollLeft).toBe(0);
   });
 
+  it("navigates file tabs without focusing the close buttons", () => {
+    const onSelect = vi.fn();
+    show(gateway(), [{ path: APP }, { path: NOTES }], APP, { onSelect });
+    const [first, last] = screen.getAllByRole("tab");
+    fireEvent.keyDown(first, { key: "End" });
+    expect(last).toHaveFocus();
+    expect(onSelect).toHaveBeenCalledWith(NOTES);
+  });
+
   it("scrolls overflowing tabs with a mouse wheel but leaves trackpad gestures alone", () => {
     show(gateway(), [{ path: APP }, { path: NOTES }], APP);
     const strip = screen.getByRole("tablist");

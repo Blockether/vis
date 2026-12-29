@@ -238,11 +238,11 @@ it('prefers an address that others can reach and explains the rest', async () =>
   access.issue.mockResolvedValue(offer(pages));
   render(<InvitePerson access={access} />);
   fireEvent.click(screen.getByRole('button', { name: 'Invite person' }));
-  expect(await screen.findByRole('button', { name: 'https://vis.example.com', pressed: true })).toBeTruthy();
+  expect(await screen.findByRole('radio', { name: 'https://vis.example.com', checked: true })).toBeTruthy();
   expect(screen.queryByText('This link works only on this computer.')).toBeNull();
-  expect(screen.queryByRole('button', { name: plain.address })).toBeNull();
+  expect(screen.queryByRole('radio', { name: plain.address })).toBeNull();
   expect(screen.getByText(plain.address)).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', { name: 'http://127.0.0.1:5373' }));
+  fireEvent.click(screen.getByRole('radio', { name: 'http://127.0.0.1:5373' }));
   expect(screen.getByText('This link works only on this computer.')).toBeTruthy();
 });
 

@@ -233,9 +233,9 @@ describe('ImageViewer', () => {
     const image = document.querySelector<HTMLImageElement>('dialog[open] img')!;
     Object.defineProperties(image, { naturalWidth: { value: 400 }, naturalHeight: { value: 300 } });
     act(() => control('Crop').click());
-    expect(control('Free')).toHaveAttribute('aria-pressed', 'true');
+    expect(control('Free')).toHaveAttribute('aria-checked', 'true');
     act(() => control('1:1').click());
-    expect(control('1:1')).toHaveAttribute('aria-pressed', 'true');
+    expect(control('1:1')).toHaveAttribute('aria-checked', 'true');
     const transforms = control('Flip vertically').parentElement!;
     expect(transforms).toHaveClass('icon-row');
     expect(transforms).not.toContainElement(control('16:9'));
@@ -248,7 +248,7 @@ describe('ImageViewer', () => {
     act(() => control('Cancel crop').click());
     expect(document.querySelector('[aria-label="Free"]')).toBeNull();
     act(() => control('Crop').click());
-    expect(control('Free')).toHaveAttribute('aria-pressed', 'true');
+    expect(control('Free')).toHaveAttribute('aria-checked', 'true');
     expect(control('Flip horizontally')).toHaveAttribute('aria-pressed', 'false');
   });
 

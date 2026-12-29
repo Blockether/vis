@@ -138,19 +138,19 @@ it('controls sleep from the footer and distinguishes mode from the system hold',
   const { status, save } = setup();
   const coffee = await screen.findByRole('button', { name: 'Keep computer awake' });
   fireEvent.click(coffee);
-  expect(await screen.findByRole('button', { name: /Off Allow normal system sleep behavior/, pressed: true })).toBeTruthy();
+  expect(await screen.findByRole('radio', { name: /Off Allow normal system sleep behavior/, checked: true })).toBeTruthy();
   expect(coffee.title).toContain('Inactive');
   fireEvent.click(screen.getByText('Agent'));
   expect(save).toHaveBeenCalledWith('keep_awake', 'value', 'agent');
-  expect(await screen.findByRole('button', { name: /Agent Stay awake/, pressed: true })).toBeTruthy();
+  expect(await screen.findByRole('radio', { name: /Agent Stay awake/, checked: true })).toBeTruthy();
   fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
   status.mockResolvedValue(gatewayStatus({ keep_awake: 'active' }));
   fireEvent.click(coffee);
   // Reopening keeps the known mode while it reads again, so the menu never flashes Loading.
   expect(screen.queryByText('Loading…')).toBeNull();
-  expect(screen.getByRole('button', { name: /Agent Stay awake/, pressed: true })).toBeTruthy();
+  expect(screen.getByRole('radio', { name: /Agent Stay awake/, checked: true })).toBeTruthy();
   await waitFor(() => expect(coffee.title).toContain('Active.'));
-  expect(await screen.findByRole('button', { name: /Agent Stay awake/, pressed: true })).toBeTruthy();
+  expect(await screen.findByRole('radio', { name: /Agent Stay awake/, checked: true })).toBeTruthy();
 });
 
 it('explains the sleep modes behind a help button', async () => {

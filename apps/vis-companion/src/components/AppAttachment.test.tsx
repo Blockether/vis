@@ -923,7 +923,7 @@ describe('AppSurface log', () => {
     render(<AppSurface client={client} sid="s1" viewId="app-1" fallbackTitle="code-review" isInline onClose={vi.fn()} />);
     fireEvent.click(await screen.findByRole('button', { name: 'More for Code review, 1 log error' }));
     fireEvent.click(screen.getByRole('button', { name: /^Show log/ }));
-    const inside = within(screen.getByRole('region', { name: 'Log of Code review' })).getAllByRole('button')[0]!;
+    const inside = within(screen.getByRole('region', { name: 'Log of Code review' })).getAllByRole('radio')[0]!;
     inside.focus();
     fireEvent.keyDown(inside, { key: 'Escape' });
     expect(screen.queryByRole('region', { name: 'Log of Code review' })).toBeNull();
@@ -937,8 +937,8 @@ it('restores one review after another session uses the same node ids', async () 
   host.liveView.mockImplementation(async () => view(1));
   const surface = (sid: string) => <AppSurface key={sid} client={host.client} sid={sid} viewId="resume-review" fallbackTitle="Review" onClose={() => undefined} />;
   const mounted = render(surface('resume-a'));
-  await screen.findByRole('button', { name: 'Split' });
-  fireEvent.click(screen.getByRole('button', { name: 'Split' }));
+  await screen.findByRole('radio', { name: 'Split' });
+  fireEvent.click(screen.getByRole('radio', { name: 'Split' }));
   fireEvent.click(screen.getByRole('button', { name: 'Wrap' }));
   fireEvent.click(screen.getByRole('button', { name: 'Files' }));
   fireEvent.click(screen.getByRole('button', { name: 'Open src/a.ts' }));
@@ -946,13 +946,13 @@ it('restores one review after another session uses the same node ids', async () 
   fireEvent.click(screen.getByRole('button', { name: 'Add comment' }));
   fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Only session A' } });
   mounted.rerender(surface('resume-b'));
-  await screen.findByRole('button', { name: 'Split' });
-  expect(screen.getByRole('button', { name: 'Unified' })).toHaveAttribute('aria-pressed', 'true');
+  await screen.findByRole('radio', { name: 'Split' });
+  expect(screen.getByRole('radio', { name: 'Unified' })).toHaveAttribute('aria-checked', 'true');
   expect(screen.queryByRole('textbox')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Fold src/a.ts' }));
   mounted.rerender(surface('resume-a'));
-  await screen.findByRole('button', { name: 'Split' });
-  expect(screen.getByRole('button', { name: 'Split' })).toHaveAttribute('aria-pressed', 'true');
+  await screen.findByRole('radio', { name: 'Split' });
+  expect(screen.getByRole('radio', { name: 'Split' })).toHaveAttribute('aria-checked', 'true');
   expect(screen.getByRole('button', { name: 'Wrap' })).toHaveAttribute('aria-pressed', 'true');
   expect(screen.getByRole('textbox')).toHaveValue('Only session A');
   expect(screen.getByRole('button', { name: 'Open src/a.ts' })).toHaveAttribute('aria-current', 'true');

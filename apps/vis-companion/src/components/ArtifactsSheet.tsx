@@ -77,7 +77,7 @@ import { DialogHeader } from '@/components/ui/dialog';
 import { Item } from '@/components/ui/item';
 import { overlayLayer } from '@/components/ui/layers';
 import { Text } from '@/components/ui/text';
-import { Toggle } from '@/components/ui/toggle';
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { type PreviewLine, PREVIEW_LINES, previewLines, previewBlocks, artifactHue, describeArtifact } from './artifact-preview';
 export type { PreviewLine } from './artifact-preview';
 
@@ -564,20 +564,18 @@ function FilterStrip({
 }) {
   return (
     <div className="flex min-h-9 shrink-0 items-stretch border-b border-edge-strong bg-panel px-(--layout-gutter) mouse:min-h-8">
-      <div
-        role="group"
+      <ToggleGroup type="single" variant="spaced" value={active} onValueChange={onPick}
         aria-label="Filter artifacts by kind"
-        tabIndex={0}
-        className="flex min-w-0 flex-1 items-center gap-(--layout-gap) overflow-x-auto py-(--layout-compact)"
+        tabIndex={list.length ? undefined : 0}
+        className="min-w-0 flex-1 flex-nowrap items-center gap-(--layout-gap) overflow-x-auto py-(--layout-compact)"
       >
         {ARTIFACT_FILTERS.map((filter) => {
           const count = list.filter((entry) => filter.kinds.includes(entry.kind)).length;
           const on = filter.label === active;
           return (
-            <Toggle
+            <ToggleGroupItem
               key={filter.label}
-              pressed={on}
-              onClick={() => onPick(filter.label)}
+              value={filter.label}
               disabled={!count}
               aria-label={`${filter.label}, ${count} artifacts`}
             >
@@ -585,10 +583,10 @@ function FilterStrip({
               <span aria-hidden="true" className={on ? 'text-accent-foreground/70' : ''}>
                 {count}
               </span>
-            </Toggle>
+            </ToggleGroupItem>
           );
         })}
-      </div>
+      </ToggleGroup>
     </div>
   );
 }

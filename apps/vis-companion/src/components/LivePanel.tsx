@@ -3,7 +3,8 @@
  * to an extension and stays while the session is open.
  */
 
-import { useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
+import { TabList } from './ui/tabs';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { CloseButton } from '@/components/ui/button';
 import { CollapsibleTrigger, CollapsibleContent } from '@/components/ui/collapsible';
 import { Toggle } from '@/components/ui/toggle';
@@ -99,23 +100,14 @@ export function LivePanel({
   });
   const current = tab !== null && owners.includes(tab) ? tab : (owners[0] ?? '');
   const shown = owners.length > 1 ? views.filter((view) => liveViewOwner(view) === current) : views;
-  const selectByKey = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
-    if (step === 0) return;
-    event.preventDefault();
-    const next = owners[(owners.indexOf(current) + step + owners.length) % owners.length];
-    setTab(next);
-    event.currentTarget.querySelector<HTMLElement>(`[data-owner="${CSS.escape(next)}"]`)?.focus();
-  };
   return (
     <aside aria-label="Live views" className="flex h-full min-h-0 min-w-0 flex-col bg-panel">
       <div className="flex session-row-height shrink-0 items-center gap-(--layout-gap) border-b border-edge-strong edge-start edge-end">
         {owners.length > 1 ? (
-          <div
-            role="tablist"
+          <TabList
             aria-label="Extensions"
             className="flex min-w-0 flex-1 items-center gap-(--layout-xs) overflow-x-auto"
-            onKeyDown={selectByKey}
+            onActivate={(index) => setTab(owners[index])}
           >
             {owners.map((owner) => {
               const isSelected = owner === current;
@@ -123,7 +115,6 @@ export function LivePanel({
                 <Toggle
                   key={owner}
                   role="tab"
-                  data-owner={owner}
                   pressed={isSelected}
                   aria-pressed={undefined}
                   aria-selected={isSelected}
@@ -134,7 +125,7 @@ export function LivePanel({
                 </Toggle>
               );
             })}
-          </div>
+          </TabList>
         ) : (
           <h2 className="min-w-0 flex-1 truncate face-app type-copy emphasis-heading text-white">
             {current}

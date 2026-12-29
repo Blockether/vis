@@ -22,7 +22,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem } from '@/component
 import { MENU_WIDTH } from '@/components/ui/menu-sizes';
 import { CollapsibleContent } from '@/components/ui/collapsible';
 import { CopyButton } from '@/components/ui/copy-button';
-import { Toggle } from '@/components/ui/toggle';
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
@@ -208,14 +208,17 @@ export function AppLogPanel({
       className={`flex min-h-0 flex-col border-b border-edge-strong bg-panel ${isPane ? 'max-h-[50%]' : ''}`}
     >
       <div className="flex flex-wrap items-center gap-(--layout-compact) px-(--layout-md) py-(--layout-sm)">
-        <div role="group" aria-label="Filter log by level" className="flex flex-wrap gap-(--layout-compact)">
+        <ToggleGroup type="single" variant="spaced" aria-label="Filter log by level" value={active} onValueChange={(value) => {
+          const next = APP_LOG_FILTERS.find((item) => item === value);
+          if (next) setFilter(next);
+        }}>
           {APP_LOG_FILTERS.filter((one) => one === 'all' || counts[one] > 0).map((one) => (
-            <Toggle key={one} pressed={one === active} onClick={() => setFilter(one)}>
+            <ToggleGroupItem key={one} value={one}>
               {FILTER_WORDS[one]}
               <span className="emphasis-regular figures-table">{counts[one]}</span>
-            </Toggle>
+            </ToggleGroupItem>
           ))}
-        </div>
+        </ToggleGroup>
         <CopyButton value={logText(shown)} label="Copy all" className="ml-auto" />
       </div>
       <ol

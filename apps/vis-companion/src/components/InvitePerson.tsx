@@ -1,3 +1,4 @@
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { useEffect, useRef, useState } from 'react';
 import { reachOf } from '../lib/endpoints';
 import { IDENTITY_TTL_MS } from '../lib/identity-client-clock';
@@ -181,12 +182,14 @@ export function CodePages({ pages, name }: { pages: CodePage[]; name: 'Invitatio
   const page = open.find(({ address }) => address === chosen);
   if (!page?.link) return null;
   return <>
-    {open.length > 1 && <div role="group" aria-label="Address" className="flex flex-wrap gap-(--layout-gap)">
+    {open.length > 1 && <ToggleGroup type="single" variant="spaced" aria-label="Address" value={chosen}
+      onValueChange={choose} className="gap-(--layout-gap)">
       {open.map(({ address }) => (
-        <Button key={address} variant={address === chosen ? undefined : 'outline'} aria-pressed={address === chosen}
-          onClick={() => choose(address)}><bdi>{address}</bdi></Button>
+        <ToggleGroupItem key={address} value={address} className="max-w-full">
+          <bdi className="break-all">{address}</bdi>
+        </ToggleGroupItem>
       ))}
-    </div>}
+    </ToggleGroup>}
     <LinkCode modules={page.modules} name={name} />
     {reachOf(page.address) === 'loopback' && <p>This link works only on this computer.</p>}
     <CopyButton key={page.address} text={page.link}>{`Copy ${name.toLowerCase()} link`}</CopyButton>

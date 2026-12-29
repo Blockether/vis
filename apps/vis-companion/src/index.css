@@ -1118,7 +1118,7 @@ iframe[data-scaled-preview] {
 .diff-toolbar button.diff-command:disabled {
   opacity: var(--vis-disabled-item-opacity);
 }
-.diff-toolbar button:not(.diff-command, [data-view-control] button):is(:enabled:hover, [aria-pressed='true']) {
+.diff-toolbar button:not(.diff-command, [data-view-control] button):is(:enabled:hover, [aria-pressed='true'], [aria-checked='true']) {
   color: var(--color-accent-ink);
 }
 @media (width >= 40rem) and (pointer: fine) {

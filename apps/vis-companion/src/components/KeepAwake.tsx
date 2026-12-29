@@ -1,3 +1,4 @@
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { useEffect, useState } from 'react';
 import type { GatewayClient } from '../lib/gateway';
 import type { KeepAwake as KeepAwakeState } from '../lib/wire.generated';
@@ -91,14 +92,16 @@ export function KeepAwake({ client, compact }: { client: GatewayClient; compact?
         {about && isAboutShown && <p id="keep-awake-about" className="border-b border-edge px-(--layout-md) py-(--layout-sm) text-justify type-caption text-muted">{about}</p>}
         <div className="overflow-y-auto">
           {!selected && <p role="status" className="px-(--layout-md) py-(--layout-sm) text-muted">{error || 'Loading…'}</p>}
-          {selected && choices.map(([id, name, hint]) => (
-            <ButtonBase key={id} type="button" aria-label={`${name} ${hint}`} aria-pressed={mode === id} disabled={saving}
-              className="group app-focus-ring flex w-full flex-col px-(--layout-md) py-(--layout-compact) text-left hover:bg-hover aria-pressed:bg-accent aria-pressed:text-accent-foreground"
-              onClick={() => void choose(id)}>
+          {selected && <ToggleGroup type="single" variant="plain" aria-label={label} value={mode}
+            disabled={saving} onValueChange={choose} className="flex-col">
+            {choices.map(([id, name, hint]) => (
+              <ToggleGroupItem key={id} value={id} aria-label={`${name} ${hint}`}
+                className="group flex w-full flex-col px-(--layout-md) py-(--layout-compact) text-left hover:bg-hover aria-checked:bg-accent aria-checked:text-accent-foreground">
                 <span className="emphasis-label">{name}</span>
-                <span className="type-caption text-muted group-aria-pressed:text-current/70">{hint}</span>
-            </ButtonBase>
-          ))}
+                <span className="type-caption text-muted group-aria-checked:text-current/70">{hint}</span>
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>}
           {selected && error && <p role="alert" className="px-(--layout-md) py-(--layout-xs) text-err">{error}</p>}
         </div>
       </PopoverContent>
