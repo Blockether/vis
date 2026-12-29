@@ -2212,7 +2212,8 @@ function StepDigest({
       className={cn(
         'isolate flex min-w-0 items-center gap-x-(--layout-gap) py-(--layout-fixed-7) mouse:py-(--layout-fixed-5)',
         // An open step can be many screens long. Its row stays in reach to close it.
-        isOpen && 'sticky top-0 z-10 h-(--step-row-height) bg-ink',
+        // The code under it paints to the edges of the column, so the row does too.
+        isOpen && 'sticky top-0 z-10 h-(--step-row-height) bg-ink bleed',
         enters && transcriptEnterClass,
       )}
       data-digest-row

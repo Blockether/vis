@@ -127,6 +127,13 @@ describe('execution grouping', () => {
     for (const row of code.querySelectorAll('code > div')) expect(row.className).not.toMatch(/(^| )p[xl]-/);
   });
 
+  // User report: code scrolled past both sides of the sticky step row and its tabs.
+  it('covers the code band with the sticky step row and tabs', () => {
+    const view = renderOpenSteps(<StepTrace whole steps={storySteps(iterations([{ code: 'print(42)', stdout: '42' }]))} />);
+    expect(view.container.querySelector('[data-digest-row]')).toHaveClass('sticky', 'bg-ink', 'bleed');
+    expect(view.getByRole('tablist')).toHaveClass('sticky', 'bg-ink', 'bleed');
+  });
+
   it('shows each diagnostic beside its code', () => {
     const view = renderOpenSteps(<StepTrace whole steps={storySteps([{
       id: 'one', thinking: 'Check the file.', blocks: [{ status: 'failed',

@@ -28,8 +28,8 @@ export function Tabs({ label, choices, selected, onSelect, children, className, 
       bar ? 'flex-1' : 'gap-(--layout-xs)',
       // The tabs of a step have no line below: the mark of the chosen tab is enough.
       !bar && !digest && 'border-b border-edge-strong',
-      // Right under the sticky row of its step.
-      digest && 'sticky top-(--step-row-height) z-9 bg-ink gap-(--layout-lg) @lg:gap-(--layout-xl)',
+      // Right under the sticky row of its step, and as wide as the code that scrolls under both.
+      digest && 'sticky top-(--step-row-height) z-9 bg-ink bleed gap-(--layout-lg) @lg:gap-(--layout-xl)',
     )}>
       {choices.map((choice, index) => (
         <ButtonBase
