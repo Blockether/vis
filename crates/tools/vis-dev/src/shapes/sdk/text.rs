@@ -61,9 +61,8 @@ impl Type {
         let all = |kinds: &[Self]| kinds.iter().map(|kind| kind.to_read(copies)).collect();
         match self {
             Self::Word(name) => word(copies.get(name).unwrap_or(&name.as_str())),
-            Self::Of("NotRequired", kinds) => one_of(all(kinds)),
+            Self::Of("NotRequired", kinds) | Self::Union(kinds) => one_of(all(kinds)),
             Self::Of(head, kinds) => Self::Of(head, all(kinds)),
-            Self::Union(kinds) => one_of(all(kinds)),
         }
     }
 }
