@@ -2,13 +2,13 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://vis.blockether.com/schema/keymap.json",
   "title": "Key map contract",
-  "description": "The C-x key map that the TUI and the Companion share. Press C-x, then a group key, then a verb key. Each client binds the verbs that it can run.",
+  "description": "The C-x key map of the Companion. Press C-x, then a group key, then a verb key. A screen binds the verbs that it can run.",
   "x-vis-prefix": "C-x",
   "x-vis-palette-key": "p",
   "$defs": {
     "group": {
       "type": "string",
-      "description": "One C-x group, in band order. x-vis-key is the plain key after C-x that opens it.",
+      "description": "One C-x group, in the order of the key list. x-vis-key is the plain key after C-x that opens it.",
       "oneOf": [
         {
           "const": "session",
@@ -68,7 +68,7 @@
     },
     "verb": {
       "type": "string",
-      "description": "One app verb in kebab case, in band order. x-vis-key is its plain key inside x-vis-group, or after C-x when it has no group.",
+      "description": "One app verb in kebab case, in the order of the key list. x-vis-key is its plain key inside x-vis-group, or after C-x when it has no group.",
       "oneOf": [
         {
           "const": "toggle-help",
@@ -117,16 +117,14 @@
           "title": "fork session",
           "description": "Copy this session into a new one",
           "x-vis-key": "f",
-          "x-vis-group": "session",
-          "x-vis-show-when": "has-turns"
+          "x-vis-group": "session"
         },
         {
           "const": "fork-at-turn",
           "title": "fork at turn",
           "description": "Copy this session up to a turn that you choose",
           "x-vis-key": "t",
-          "x-vis-group": "session",
-          "x-vis-show-when": "has-turns"
+          "x-vis-group": "session"
         },
         {
           "const": "session-space",
@@ -148,8 +146,7 @@
           "title": "export session",
           "description": "Export as HTML, Markdown or a snapshot",
           "x-vis-key": "e",
-          "x-vis-group": "session",
-          "x-vis-show-when": "has-turns"
+          "x-vis-group": "session"
         },
         {
           "const": "import-session",
@@ -171,32 +168,28 @@
           "title": "rename Space",
           "description": "Rename this session's Space",
           "x-vis-key": "r",
-          "x-vis-group": "space",
-          "x-vis-show-when": "has-space"
+          "x-vis-group": "space"
         },
         {
           "const": "space-recolour",
           "title": "Space colour",
           "description": "Change the colour of this session's Space",
           "x-vis-key": "c",
-          "x-vis-group": "space",
-          "x-vis-show-when": "has-space"
+          "x-vis-group": "space"
         },
         {
           "const": "space-archive",
           "title": "archive Space",
           "description": "Archive this session's Space, or restore it",
           "x-vis-key": "a",
-          "x-vis-group": "space",
-          "x-vis-show-when": "has-space"
+          "x-vis-group": "space"
         },
         {
           "const": "space-delete",
           "title": "delete Space",
           "description": "Delete this session's Space after you confirm",
           "x-vis-key": "d",
-          "x-vis-group": "space",
-          "x-vis-show-when": "has-space"
+          "x-vis-group": "space"
         },
         {
           "const": "cycle-model",
@@ -225,7 +218,6 @@
           "description": "Change the Codex speed: normal, fast or ultrafast",
           "x-vis-key": "f",
           "x-vis-group": "model",
-          "x-vis-show-when": "codex",
           "$comment": "The speed acts only on OpenAI Codex, so other sessions do not see it (#333)."
         },
         {
@@ -262,16 +254,14 @@
           "title": "side panel",
           "description": "Show or hide the side panel view",
           "x-vis-key": "p",
-          "x-vis-group": "view",
-          "x-vis-show-when": "has-panel"
+          "x-vis-group": "view"
         },
         {
           "const": "session-apps",
           "title": "session apps",
           "description": "Pick an app of this session or a global app and open it",
           "x-vis-key": "o",
-          "x-vis-group": "view",
-          "x-vis-show-when": "has-apps"
+          "x-vis-group": "view"
         },
         {
           "const": "switch-project",
@@ -299,24 +289,21 @@
           "title": "background",
           "description": "Show the background work of this session",
           "x-vis-key": "b",
-          "x-vis-group": "view",
-          "x-vis-show-when": "has-background"
+          "x-vis-group": "view"
         },
         {
           "const": "toggle-internal-tasks",
           "title": "internal tasks",
           "description": "Show or hide extension processes in background tasks",
           "x-vis-key": "i",
-          "x-vis-group": "view",
-          "x-vis-show-when": "has-internal-tasks"
+          "x-vis-group": "view"
         },
         {
           "const": "background-stop-all",
           "title": "stop all",
           "description": "Stop all background work and the subagents of this session",
           "x-vis-key": "s",
-          "x-vis-group": "view",
-          "x-vis-show-when": "has-background"
+          "x-vis-group": "view"
         },
         {
           "const": "pick-file",
@@ -338,7 +325,6 @@
           "description": "Show the session pictures in the terminal",
           "x-vis-key": "v",
           "x-vis-group": "attachments",
-          "x-vis-show-when": "image-viewer",
           "$comment": "Only a graphical terminal can show the image viewer."
         },
         {
@@ -347,7 +333,6 @@
           "description": "Open the newest picture in the system viewer",
           "x-vis-key": "o",
           "x-vis-group": "attachments",
-          "x-vis-show-when": "has-images",
           "$comment": "The system viewer works on every terminal."
         },
         {
@@ -356,7 +341,6 @@
           "description": "Play or stop a recording of the session",
           "x-vis-key": "p",
           "x-vis-group": "attachments",
-          "x-vis-show-when": "has-recordings",
           "$comment": "A client with its own player in the conversation does not bind this verb."
         },
         {
@@ -396,7 +380,6 @@
           "description": "List the subagents, then open one",
           "x-vis-key": "t",
           "x-vis-group": "agents",
-          "x-vis-show-when": "has-agents",
           "$comment": "C-x t 1-9 opens that dock row (input/resolve-group-key)."
         },
         {
@@ -404,62 +387,7 @@
           "title": "back to parent",
           "description": "Open the session that started this subagent",
           "x-vis-key": "b",
-          "x-vis-group": "agents",
-          "x-vis-show-when": "child-session"
-        }
-      ]
-    },
-    "show_when": {
-      "type": "string",
-      "description": "The context in which a band lists a verb. The palette and help list every verb.",
-      "oneOf": [
-        {
-          "const": "has-turns",
-          "description": "The session has at least one turn."
-        },
-        {
-          "const": "has-space",
-          "description": "The session is in at least one Space."
-        },
-        {
-          "const": "codex",
-          "description": "The session uses OpenAI Codex."
-        },
-        {
-          "const": "has-panel",
-          "description": "The session has a side panel view, or an app in the side panel."
-        },
-        {
-          "const": "has-apps",
-          "description": "The apps list shows an app: a session app or a global app."
-        },
-        {
-          "const": "image-viewer",
-          "description": "The client can show pictures in place."
-        },
-        {
-          "const": "has-images",
-          "description": "The session has at least one picture."
-        },
-        {
-          "const": "has-recordings",
-          "description": "The session has at least one recording."
-        },
-        {
-          "const": "has-agents",
-          "description": "The session has subagents."
-        },
-        {
-          "const": "child-session",
-          "description": "The session is a subagent session."
-        },
-        {
-          "const": "has-internal-tasks",
-          "description": "The session has extension processes or the internal task filter is on."
-        },
-        {
-          "const": "has-background",
-          "description": "The session has background work: a detached Task, or a call that runs for more than 3 seconds."
+          "x-vis-group": "agents"
         }
       ]
     }

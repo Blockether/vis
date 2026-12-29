@@ -137,16 +137,7 @@
       "0a80c502ee0de66db24e501ea7661e66f926c9a6ef6a69eddef111c2af55ba36": 1,
       "585034e56c1b9377979a4734a8ef00c5e52773d20f2bc01e0eb5fb028473c41e": 1,
       "60f40b29283f0a8c0c51dd204c96811bc6c3f773fe71c77fada4e647c3c2ae53": 1,
-      "7097493a364377c01a67e5461ea8c374f01d1f41e809e24ec159d359396bc244": 1,
-      "810ec24419ad7f0b9f2877ccc41d8bde2bcb2b4151c6ff7f6572c055cabe44d5": 1
-    },
-    "contract/schema/state.json": {
-      "11110523cef0e57d074ea3ac1f8b37b42fb813c20558aa7af79adfd366f6636b": 1,
-      "be923925fbe8f42ab1d77b150a7411cbeb9679e0e120b832045c47e64b16f7fc": 1
-    },
-    "contract/schema/store.json": {
-      "8948707e94f6b8e668a48b099ce0e9129d58bce91ae5c4133bb3fa24d949c6bb": 1,
-      "f895639f025f79e9cc384cdfad5da062d0ca2688821ba2ee6c56966fe7d302c4": 1
+      "7097493a364377c01a67e5461ea8c374f01d1f41e809e24ec159d359396bc244": 1
     },
     "contract/schema/symbol.json": {
       "455ae7249e62b281e2ecc5fd5e5f00bcca9eeea91e83957ab35f8e11ab9787d7": 1
@@ -161,7 +152,6 @@
       "11a9a1b33c0e9ede5f874230752b1472aba9ae29c895dfeec1da691aa7f8f296": 1
     },
     "crates/gateway/vis-tools/src/native/windows.rs": {
-      "045617068259fbc9f0c35e0d3ddf23d6d49c7ebf4150f223eb95cf29c8607021": 1,
       "2b58c200dc6427904ed6ab35ce921530f96934142503d502aecee63616165fe4": 1,
       "8233c8ac58078dcdde2fa37f6f731f9d1bbf9b2e9d7fce793a2b9820cf816d11": 1,
       "90c63639a2d6c6f965a645cbf6c02b063f4afa949c2c3c021cbd5218d9bf0d87": 1,
@@ -175,11 +165,7 @@
       "6877db45be70335a7eff6af8f352b068183bdf7281231142c6bf7db6fd26c43e": 1,
       "9b239fb3a63290c1b546bdf61d611f63317c6ae5c8d5e90141c7317398684f57": 1
     },
-    "crates/gateway/vis-tools/src/worker/host/environment.rs": {
-      "3e3c57f456cc76292ce16cac8f93ba5f5a551d07422049d357d1b2e2da31c339": 1
-    },
     "crates/gateway/vis-tools/src/worker/host/package.rs": {
-      "0a7c57d1727673e53557eead6ba5ed039bdd992f13577e2e9ce115ccacc8e604": 1,
       "1c2c51707be422c7e591bbe013770b90724e0abaa09219d22e809ff0cfed6431": 1,
       "27bb37e67d7d78565c028b7e0adb9f91675979f376aab0e86ad81f59e2cfda75": 1,
       "2c4dd678c632acbd7bee15b0328abc47f576b89173a80edaa7dc52a24b947673": 1,
@@ -192,7 +178,6 @@
       "a65c3e641a447701670a1432e0f63c601d91681e66e92ca87025fd992855a7fc": 1,
       "b48d72b3a19e7ff505c8e55da1ed1ea0e54bcb7b7ad7b8fa3c314b326a90d4da": 1,
       "bd038daef9dda35061a9983b95ca1cb1821100e7c569f5e8487093c6a8bef11f": 1,
-      "d043ad478d1641c568f62e64233f044590dea06ecac819c85543f00455b4c2b0": 1,
       "d269ce8cb06fcc6ae2b2a5e1711e3fa423b57a4ed3034f4e12c1e80862e4b82f": 1,
       "fab9d67baa60527c054da6ef7389fc3a7d9aa87345625d472a2f1aec4f9e4183": 1,
       "fcd2105e7b3a921e3c31fc4d5f7b7b6e0e4526056382e22662226135885fe02b": 1
@@ -200,7 +185,6 @@
     "crates/gateway/vis-tools/tests/installed.rs": {
       "00ba6e3bef37c49030304b20cf47e36384df7c99f09a4f36db17520a3f3db3a3": 1,
       "13afd986cd7eb829d2ee6a099b640b2fff7f6563af31033473ff0a57207c0e81": 1,
-      "1509326f7d3980b7601a6203487c462dcca8006f2520159553058846488f6ccd": 1,
       "445b8dd1237d26f1420423259cc50304a7bfa6d4ef34b7bb9261ec786ec94ad8": 1,
       "4a8f0f57222aed9366ac482793205e272fef478e0f1a811accbc21b4e295595c": 1,
       "6877db45be70335a7eff6af8f352b068183bdf7281231142c6bf7db6fd26c43e": 1,
@@ -255,8 +239,7 @@
     "apps/vis-companion/src/components/ExecutionTrace.test.tsx": 2,
     "apps/vis-companion/src/components/LivePrimitives.test.tsx": 1,
     "apps/vis-companion/src/components/language-logos/python.svg": 6,
-    "apps/vis-companion/src/dev/rich-activity.ts": 5,
-    "apps/vis-companion/src/dev/story-data.ts": 4,
+    "apps/vis-companion/src/dev/story-data.ts": 1,
     "apps/vis-companion/src/lib/activity.ts": 1,
     "apps/vis-companion/src/lib/attachments.test.ts": 1,
     "apps/vis-companion/src/lib/private-links.ts": 1,
@@ -264,7 +247,6 @@
     "apps/vis-companion/src/lib/transcript-display.ts": 2,
     "apps/vis-companion/src/look/team-example.ts": 5,
     "apps/vis-companion/src/look/team-preview.tsx": 3,
-    "apps/vis-companion/src/prototypes/navigation/navigation-data.ts": 2,
     "apps/vis-companion/src/screens/SessionScreen.fileMentions.test.tsx": 1,
     "apps/vis-companion/src/screens/SessionsScreen.interrupted.test.tsx": 1,
     "apps/vis-companion/src/screens/session/TurnRows.tsx": 1,
@@ -343,7 +325,7 @@
     "crates/lang/vis-lang-javascript/src/runtime.rs": 1,
     "crates/lang/vis-lang-python/Cargo.toml": 2,
     "crates/lang/vis-lang-python/README.md": 7,
-    "crates/lang/vis-lang-python/src/bytecode.rs": 5,
+    "crates/lang/vis-lang-python/src/bytecode.rs": 4,
     "crates/lang/vis-lang-python/src/coverage.rs": 1,
     "crates/lang/vis-lang-python/src/environment.rs": 126,
     "crates/lang/vis-lang-python/src/errors.rs": 1,
@@ -355,9 +337,9 @@
     "crates/lang/vis-lang-python/src/package.json": 10,
     "crates/lang/vis-lang-python/src/project.rs": 18,
     "crates/lang/vis-lang-python/src/provision.rs": 49,
-    "crates/lang/vis-lang-python/src/pytest.rs": 23,
+    "crates/lang/vis-lang-python/src/pytest.rs": 21,
     "crates/lang/vis-lang-python/src/repair.rs": 5,
-    "crates/lang/vis-lang-python/src/repl.rs": 37,
+    "crates/lang/vis-lang-python/src/repl.rs": 35,
     "crates/lang/vis-lang-python/src/repl_driver.py": 2,
     "crates/lang/vis-lang-python/src/ruff.rs": 12,
     "crates/lang/vis-lang-python/src/scanner.rs": 4,
@@ -395,7 +377,7 @@
     "resources/vis-docs/automations.md": 2,
     "resources/vis-docs/components.md": 20,
     "resources/vis-docs/configuration-api.md": 12,
-    "resources/vis-docs/configuration.md": 68,
+    "resources/vis-docs/configuration.md": 66,
     "resources/vis-docs/context-management-api.md": 4,
     "resources/vis-docs/context-management.md": 3,
     "resources/vis-docs/council-api.md": 6,

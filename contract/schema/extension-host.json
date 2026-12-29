@@ -2,15 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://vis.blockether.com/schema/extension-host.json",
   "title": "Trusted extension host services",
-  "description": "The host service table and legacy extension worker frames. Each service row gives the payload, result, scope of ownership, and phase (binding, service call, or provider sign-in). The host checks access using its own policy.",
-  "oneOf": [
-    {"$ref": "#/$defs/load_request"},
-    {"$ref": "#/$defs/call_request"},
-    {"$ref": "#/$defs/callback_request"},
-    {"$ref": "#/$defs/service_request"},
-    {"$ref": "#/$defs/reply"},
-    {"$ref": "#/$defs/error"}
-  ],
+  "description": "The host service table and the arguments of the callbacks that the host calls. Each service row gives the payload, result, scope of ownership, and phase (binding, service call, or provider sign-in). The host checks access using its own policy.",
   "x-vis-services": {
     "host-exec": {
       "payload": {"$ref": "#/$defs/host-exec_service/properties/payload"},
@@ -485,60 +477,6 @@
         }
       }
     },
-    "load_request": {
-      "anyOf": [
-        {
-          "type": "object",
-          "properties": {
-            "op": {"const": "load"},
-            "namespace": {"$ref": "common.json#/$defs/non_blank_string"},
-            "ids": {"type": "array", "items": {"$ref": "extension.json#/$defs/identifier"}}
-          },
-          "additionalProperties": false,
-          "required": ["op", "namespace", "ids"]
-        },
-        {
-          "type": "object",
-          "properties": {
-            "op": {"const": "load"},
-            "entry": {"$ref": "extension.json#/$defs/relative_path"},
-            "contract": {"$ref": "extension.json#", "properties": {"contract_version": {"const": 2}}},
-            "json": {"type": "boolean", "description": "The package declares its handlers in vis-extension.json."}
-          },
-          "additionalProperties": false,
-          "required": ["op", "entry", "contract", "json"]
-        }
-      ]
-    },
-    "call_request": {
-      "type": "object",
-      "properties": {
-        "op": {"const": "call"},
-        "id": {"$ref": "common.json#/$defs/non_blank_string"},
-        "args": {"type": "array", "items": {}},
-        "options": {"description": "The caller chooses these arguments of the handler, by name.", "type": "object"}
-      },
-      "additionalProperties": false,
-      "required": ["op", "id", "args"]
-    },
-    "callback_request": {
-      "type": "object", "additionalProperties": false, "required": ["op", "version", "id", "payload"],
-      "properties": {
-        "op": {"const": "callback"},
-        "version": {"const": 1},
-        "id": {"type": "string"},
-        "payload": {"description": "The branch below has the shape for its `id`. The extension defines what each other handler takes.", "type": "object"}
-      },
-      "oneOf": [
-        {"properties": {"id": {"enum": ["activation", "context"]}, "payload": {"$ref": "#/$defs/callback_environment"}}},
-        {"properties": {"id": {"pattern": "^slash_commands/[^/\\s]+$"}, "payload": {"$ref": "#/$defs/slash_payload"}}},
-        {"properties": {"id": {"pattern": "^hooks/[a-z][a-z0-9]*(?:_[a-z0-9]+)*$"}, "payload": {"$ref": "#/$defs/hook_payload"}}},
-        {"properties": {"id": {"pattern": "^apps/[\\s\\S]+$"}}},
-        {"properties": {"id": {"pattern": "^(app_actions|automations|network_filters)/[^/\\s]+$"}}},
-        {"properties": {"id": {"pattern": "^providers/[\\s\\S]+/[a-z_]+$"}}},
-        {"properties": {"id": {"pattern": "^settings/[^/\\s]+/[a-z_]+$"}}}
-      ]
-    },
     "callback_environment": {
       "type": "object", "additionalProperties": false,
       "required": ["cwd", "session_root", "project_root", "session_id", "channel"],
@@ -584,32 +522,6 @@
         }
       ]
     },
-    "service_request": {
-      "type": "object",
-      "properties": {"service": {"$ref": "common.json#/$defs/non_blank_string"}, "payload": {}},
-      "additionalProperties": false,
-      "required": ["service", "payload"]
-    },
-    "reply": {
-      "type": "object",
-      "properties": {"value": {}},
-      "additionalProperties": false,
-      "required": ["value"]
-    },
-    "error": {
-      "type": "object",
-      "properties": {"error": {"type": "string"}, "error_type": {"const": "unsupported"}},
-      "additionalProperties": false,
-      "required": ["error"]
-    },
-    "load_reply": {
-      "type": "object",
-      "properties": {"value": {"const": true}},
-      "additionalProperties": false,
-      "required": ["value"]
-    },
-    "call_reply": {"anyOf": [{"$ref": "#/$defs/reply"}, {"$ref": "#/$defs/error"}]},
-    "service_reply": {"anyOf": [{"$ref": "#/$defs/reply"}, {"$ref": "#/$defs/error"}]},
     "grant_list": {"$ref": "extension.json#/$defs/permissions/properties/files"},
     "shell_snapshot": {
       "type": "object",

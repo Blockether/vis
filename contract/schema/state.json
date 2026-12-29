@@ -159,15 +159,6 @@
       },
       "additionalProperties": false
     },
-    "live_ports": {
-      "type": "array",
-      "items": {
-        "type": "integer",
-        "minimum": 1,
-        "maximum": 65535
-      },
-      "uniqueItems": true
-    },
     "mcp_tokens": {
       "type": "object",
       "required": [
@@ -316,40 +307,6 @@
       },
       "additionalProperties": false
     },
-    "voice": {
-      "type": "object",
-      "required": [
-        "id",
-        "label"
-      ],
-      "properties": {
-        "id": {
-          "type": "string"
-        },
-        "label": {
-          "type": "string"
-        },
-        "language": {
-          "type": "string"
-        },
-        "clip_text": {
-          "type": "string"
-        },
-        "imported_at": {
-          "type": "string"
-        },
-        "updated_at": {
-          "type": "string"
-        },
-        "sample_rate": {
-          "type": "integer"
-        },
-        "seconds": {
-          "type": "number"
-        }
-      },
-      "additionalProperties": false
-    },
     "openrouter_catalog": {
       "type": "object",
       "additionalProperties": {
@@ -370,111 +327,6 @@
         },
         "additionalProperties": false
       }
-    },
-    "python_prepared": {
-      "type": "object",
-      "required": [
-        "inputs",
-        "packages",
-        "selection"
-      ],
-      "properties": {
-        "inputs": {
-          "type": "string",
-          "pattern": "^[0-9a-f]{64}$"
-        },
-        "packages": {
-          "type": "string"
-        },
-        "selection": {
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "additionalProperties": false
-    },
-    "python_build_identity": {
-      "type": "array",
-      "minItems": 2,
-      "prefixItems": [
-        {
-          "type": "array",
-          "minItems": 2,
-          "prefixItems": [
-            {
-              "type": "array",
-              "minItems": 5,
-              "prefixItems": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "integer"
-                },
-                {
-                  "type": "string"
-                },
-                {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                }
-              ],
-              "items": false
-            },
-            {
-              "oneOf": [
-                {
-                  "type": "array",
-                  "minItems": 5,
-                  "prefixItems": [
-                    {
-                      "type": "string"
-                    },
-                    {
-                      "type": "integer"
-                    },
-                    {
-                      "type": "string"
-                    },
-                    {
-                      "type": [
-                        "string",
-                        "null"
-                      ]
-                    },
-                    {
-                      "type": [
-                        "string",
-                        "null"
-                      ]
-                    }
-                  ],
-                  "items": false
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            }
-          ],
-          "items": false
-        },
-        {
-          "type": "string",
-          "pattern": "^[0-9a-f]{64}$"
-        }
-      ],
-      "items": false
     }
   }
 }

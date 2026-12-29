@@ -439,65 +439,6 @@
       ],
       "additionalProperties": false
     },
-    "preview": {
-      "type": "object",
-      "properties": {
-        "thread_id": {
-          "$ref": "#/$defs/entry_id"
-        },
-        "space_id": {
-          "type": "string",
-          "minLength": 1
-        },
-        "content": {
-          "type": "string",
-          "minLength": 1,
-          "x-vis-max-utf8-bytes": 1024
-        },
-        "author_session_id": {
-          "type": "string",
-          "minLength": 1
-        },
-        "created_at": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "trusted_task": {
-          "const": true
-        },
-        "truncated": {
-          "type": "boolean"
-        },
-        "reply_required": {
-          "type": "boolean"
-        },
-        "reply_to": {
-          "$ref": "#/$defs/entry_id"
-        },
-        "entry_id": {
-          "$ref": "#/$defs/entry_id"
-        },
-        "source_ref": {
-          "$ref": "#/$defs/source_ref"
-        },
-        "source": {
-          "$ref": "#/$defs/source"
-        }
-      },
-      "required": [
-        "entry_id",
-        "thread_id",
-        "space_id",
-        "author_session_id",
-        "created_at",
-        "truncated"
-      ],
-      "oneOf": [
-        {"required": ["content"], "not": {"required": ["trusted_task"]}},
-        {"required": ["trusted_task"], "not": {"required": ["content"]}}
-      ],
-      "additionalProperties": false
-    },
     "publication_ref": {
       "type": "object",
       "properties": {
@@ -519,27 +460,6 @@
         "entry_id",
         "thread_id",
         "space_id"
-      ],
-      "additionalProperties": false
-    },
-    "activity_resource": {
-      "type": "object",
-      "properties": {
-        "type": {
-          "enum": [
-            "council-space",
-            "council-thread",
-            "council-entry"
-          ]
-        },
-        "id": {
-          "type": "string",
-          "minLength": 1
-        }
-      },
-      "required": [
-        "type",
-        "id"
       ],
       "additionalProperties": false
     },
@@ -591,46 +511,6 @@
         "has_more"
       ],
       "additionalProperties": false
-    },
-    "input_batch": {
-      "type": "object",
-      "properties": {
-        "entries": {
-          "type": "array",
-          "maxItems": 20,
-          "items": {
-            "$ref": "#/$defs/preview"
-          }
-        },
-        "after": {
-          "$ref": "#/$defs/cursor"
-        },
-        "has_more": {
-          "type": "boolean"
-        },
-        "due_reply_ids": {
-          "$comment": "Current due reply IDs when the set changes. Empty means the set is clear.",
-          "type": "array",
-          "uniqueItems": true,
-          "items": {
-            "$ref": "#/$defs/entry_id"
-          }
-        },
-        "pending_replies": {
-          "type": "array",
-          "maxItems": 20,
-          "items": {
-            "$ref": "#/$defs/pending_reply"
-          }
-        }
-      },
-      "required": [
-        "entries",
-        "after",
-        "has_more"
-      ],
-      "additionalProperties": false,
-      "x-vis-max-utf8-bytes": 8192
     },
     "reply_state": {
       "type": "object",

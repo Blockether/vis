@@ -1,10 +1,10 @@
 import keymapSchema from '../../../../contract/schema/keymap.json';
 
 /**
- * THE C-x KEY MAP, SHARED WITH THE TUI.
+ * THE C-x KEY MAP.
  *
- * `vis-contract/schema/keymap.json` owns the groups, the verbs and their keys, so the
- * Companion and the TUI never drift. Press C-x, then a group key, then a verb key:
+ * `contract/schema/keymap.json` owns the groups, the verbs and their keys. Press C-x, then a
+ * group key, then a verb key:
  * C-x s s opens the session search. C-x p opens the command palette.
  *
  * Every function here is pure. `commands.tsx` binds the verbs that a screen can run.
@@ -16,7 +16,6 @@ type SchemaEntry = {
   description: string;
   'x-vis-key': string;
   'x-vis-group'?: string;
-  'x-vis-show-when'?: string;
 };
 
 export type KeymapGroup = Readonly<{ id: string; key: string; title: string; description: string }>;
@@ -49,8 +48,7 @@ export const PALETTE_KEY: string = keymapSchema['x-vis-palette-key'];
 export const PREFIX_LABEL: string = keymapSchema['x-vis-prefix'];
 
 /**
- * Companion commands that have no C-x key. Their ids follow the TUI palette ids, so a
- * person finds the same name in both palettes.
+ * Commands that have no C-x key.
  */
 export const PALETTE_ONLY_VERBS: readonly KeymapVerb[] = [
   { id: 'settings', key: null, group: null, title: 'settings', description: 'Open the settings of this device and its machines' },

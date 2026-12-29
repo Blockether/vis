@@ -1,26 +1,8 @@
 {
   "valid_frames": [
-    {
-      "definition": "load_request",
-      "value": {"op": "load", "namespace": "vis-greeter.core", "ids": ["greet"]}
-    },
-    {"definition": "load_reply", "value": {"value": true}},
-    {"definition": "callback_request", "value": {"op": "callback", "version": 1, "id": "hooks/remember", "payload": {"op": "evaluate", "args": ["code"], "result": 2}}},
-    {"definition": "callback_request", "value": {"op": "callback", "version": 1, "id": "slash_commands/greet", "payload": {"args": ["Ada"], "raw": "/greet Ada", "channel": "tui", "session_id": "example", "session_root": "/project", "project_root": "/project"}}},
-    {
-      "definition": "call_request",
-      "value": {"op": "call", "id": "greet", "args": ["Ada"], "options": {"punctuation": "!"}}
-    },
-    {
-      "definition": "service_request",
-      "value": {"service": "state-set", "payload": {"key": "visits", "value": 2}}
-    },
-    {"definition": "service_reply", "value": {"value": null}},
-    {
-      "definition": "service_reply",
-      "value": {"error": "This session has no writable scratch directory.", "error_type": "unsupported"}
-    },
-    {"definition": "call_reply", "value": {"value": "Hello, Ada!"}},
+    {"definition": "hook_payload", "value": {"op": "evaluate", "args": ["code"], "result": 2}},
+    {"definition": "slash_payload", "value": {"args": ["Ada"], "raw": "/greet Ada", "channel": "web", "session_id": "example", "session_root": "/project", "project_root": "/project"}},
+    {"definition": "callback_environment", "value": {"cwd": "/project", "session_root": "/project", "project_root": null, "session_id": "example", "channel": "web"}},
     {
       "definition": "state-set_service",
       "value": {"payload": {"key": "visits", "value": 2}, "result": null}
@@ -85,15 +67,9 @@
     }
   ],
   "invalid_frames": [
-    {"definition": "callback_request", "value": {"op": "callback", "version": 2, "id": "hooks/remember", "payload": {"op": "evaluate", "args": []}}},
-    {"definition": "callback_request", "value": {"op": "callback", "version": 1, "id": "prompt", "payload": {"op": "evaluate", "args": []}}},
-    {
-      "definition": "call_request",
-      "value": {"op": "call", "id": "greet", "args": {"name": "Ada"}}
-    },
-    {"definition": "service_request", "value": {"service": "state-set"}},
-    {"definition": "reply", "value": {"error": "No tool.", "value": null}},
-    {"definition": "error", "value": {"error": "No tool.", "error_type": "other"}},
+    {"definition": "hook_payload", "value": {"op": "evaluate"}},
+    {"definition": "hook_payload", "value": {"phase": "other", "environment": {}, "provider": {}}},
+    {"definition": "slash_payload", "value": {"args": "Ada", "raw": "/greet Ada", "channel": "web", "session_id": "example", "session_root": "/project", "project_root": "/project"}},
     {
       "definition": "state-set_service",
       "value": {"payload": {"key": "visits"}, "result": null}

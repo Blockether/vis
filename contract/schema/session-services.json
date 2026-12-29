@@ -33,7 +33,6 @@
       "properties": {"handle": {"$ref": "#/$defs/handle"}, "operation": {"enum": ["snapshot", "cancel"]}},
       "required": ["handle", "operation"]
     },
-    "task_operation_reply": {"oneOf": [{"type": "boolean"}, {"$ref": "#/$defs/task_outcome"}]},
     "task_wait_request": {
       "type": "object",
       "additionalProperties": false,
@@ -154,38 +153,6 @@
           "required": ["view_id", "operation"]
         }
       ]
-    },
-    "app_events_reply": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "view_id": {"type": "string", "minLength": 1, "maxLength": 128},
-        "is_open": {"type": "boolean"},
-        "seq": {"type": "integer", "minimum": 0, "maximum": 9223372036854775807},
-        "result": {"$ref": "runtime-protocol.json#/$defs/json_object"},
-        "view": {"$ref": "runtime-protocol.json#/$defs/json_object"},
-        "events": {
-          "type": "array",
-          "minItems": 0,
-          "maxItems": 1024,
-          "items": {"$ref": "runtime-protocol.json#/$defs/json_object"}
-        },
-        "cursor": {"type": "integer", "minimum": 0, "maximum": 9223372036854775807},
-        "is_stale": {"type": "boolean"}
-      },
-      "required": ["view_id", "is_open", "events", "cursor"]
-    },
-    "app_write_reply": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "view_id": {"type": "string", "minLength": 1, "maxLength": 128},
-        "is_open": {"type": "boolean"},
-        "seq": {"type": "integer", "minimum": 0, "maximum": 9223372036854775807},
-        "result": {"$ref": "runtime-protocol.json#/$defs/json_object"},
-        "view": {"$ref": "runtime-protocol.json#/$defs/json_object"}
-      },
-      "required": ["view_id", "is_open"]
     },
     "view_media_request": {
       "type": "object",

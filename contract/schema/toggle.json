@@ -4,34 +4,6 @@
   "title": "Feature-toggle contract",
   "description": "Feature-toggle contributions, and the boolean tokens and string values that settings accept.",
   "$defs": {
-    "boolean_true": {
-      "type": "string",
-      "enum": [
-        "1",
-        "on",
-        "true",
-        "yes"
-      ]
-    },
-    "boolean_false": {
-      "type": "string",
-      "enum": [
-        "0",
-        "false",
-        "no",
-        "off"
-      ]
-    },
-    "boolean_wire": {
-      "oneOf": [
-        {
-          "$ref": "#/$defs/boolean_true"
-        },
-        {
-          "$ref": "#/$defs/boolean_false"
-        }
-      ]
-    },
     "string_value": {
       "type": "string",
       "maxLength": 4096,
