@@ -248,14 +248,34 @@ struct Engine {
     definitions: BTreeMap<u64, diagnostics::Frame>,
     stdout: u64,
     stderr: u64,
+    /// When the system last got a new file to load: the worker or a cell.
+    #[cfg(target_os = "macos")]
+    fresh: Option<std::time::Instant>,
 }
 impl Drop for Engine {
     fn drop(&mut self) {
-        self.halt();
-        let _ = fs::remove_dir_all(&self.dir);
+        let _ = self.discard();
     }
 }
 impl Engine {
+    /// End the worker and delete its directory.
+    ///
+    /// macOS reads each new program and library for a security check, also for
+    /// some time after the start. When the file goes away too early, the system
+    /// service `syspolicyd` crashes, and programs that start at that moment
+    /// hang. The check takes less than half a second, so the files stay for one.
+    fn discard(&mut self) -> io::Result<()> {
+        self.halt();
+        #[cfg(target_os = "macos")]
+        if let Some(rest) = self
+            .fresh
+            .take()
+            .and_then(|fresh| Duration::from_secs(1).checked_sub(fresh.elapsed()))
+        {
+            thread::sleep(rest);
+        }
+        fs::remove_dir_all(&self.dir)
+    }
     fn halt(&mut self) {
         if let Some(mut c) = self.child.take() {
             let _ = c.kill();
@@ -330,6 +350,10 @@ impl Engine {
                 .stderr(fs::File::create(self.dir.join("err"))?)
                 .spawn()?,
         );
+        #[cfg(target_os = "macos")]
+        {
+            self.fresh = Some(std::time::Instant::now());
+        }
         Ok(())
     }
     fn dependency(&mut self, code: &str) -> io::Result<Reply> {
@@ -528,13 +552,12 @@ impl Engine {
             });
         }
         if code.trim() == ":clear" {
-            self.halt();
             self.definitions.clear();
             self.search.clear();
             self.library.clear();
             // The directory belongs solely to this engine, including loaded
             // libraries. Terminate the process before deleting them on Windows.
-            fs::remove_dir_all(&self.dir)?;
+            self.discard()?;
             fs::create_dir(&self.dir)?;
             self.imports.clear();
             self.items.clear();
@@ -652,6 +675,10 @@ impl Engine {
         };
         let proc = self.child.as_mut().unwrap();
         writeln!(proc.stdin.as_mut().unwrap(), "{module} {input}")?;
+        #[cfg(target_os = "macos")]
+        {
+            self.fresh = Some(std::time::Instant::now());
+        }
         let path = self.dir.join("reply");
         // Direct engine tests bypass the gateway's interrupt deadline.
         #[cfg(test)]
@@ -670,7 +697,8 @@ impl Engine {
         }
         // Loaded images stay mapped while references, vtables or threads live.
         // On Unix only item crates need a path for future --extern arguments.
-        #[cfg(unix)]
+        // On macOS the file stays until `discard`.
+        #[cfg(all(unix, not(target_os = "macos")))]
         if module == self.seq && c.items.text.is_empty() {
             use std::env::consts::{DLL_PREFIX, DLL_SUFFIX};
             let _ = fs::remove_file(self.dir.join(format!("{DLL_PREFIX}{name}{DLL_SUFFIX}")));
