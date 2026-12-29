@@ -124,6 +124,14 @@ function imagePath(path: string, url: string) {
   }
 }
 
+function imageRowClass(align: unknown) {
+  return cn(
+    'my-(--layout-md) flex flex-wrap items-center gap-(--layout-sm) [&>a]:min-w-0 [&>a]:max-w-full [&>a>img]:block',
+    align === 'center' && 'justify-center',
+    align === 'right' && 'justify-end',
+  );
+}
+
 type DocumentPictureProps = {
   alt: string;
   title?: string;
@@ -387,7 +395,9 @@ const MarkdownPiece = memo(function MarkdownPiece({
         {heading1}
       </h1>
     ),
-    h2: ({ children: heading2 }) => (
+    h2: ({ children: heading2, node }) => node?.properties?.dataImageRow ? (
+      <h2 aria-level={headingLevel} className={imageRowClass(node.properties.dataImageRow)}>{heading2}</h2>
+    ) : (
       <h2
         aria-level={headingLevel}
         className={`${heading('mb-(--layout-xs) mt-(--layout-md) type-group', 'mb-(--layout-xs) mt-(--layout-wide) type-heading', `mb-(--layout-compact) mt-(--layout-xl) ${HEADING_TYPE.heading2}`)} ${MARKDOWN_LOOK.heading2}`}
@@ -471,6 +481,7 @@ const MarkdownPiece = memo(function MarkdownPiece({
     },
     p: ({ children: paragraph, node }) => {
       const paragraphClass = `${compact ? 'my-(--layout-sm)' : 'my-(--layout-control)'} ${runningText}`;
+      if (node?.properties?.dataImageRow) return <p className={imageRowClass(node.properties.dataImageRow)}>{paragraph}</p>;
       if (node?.properties?.dataDocumentParagraph) {
         const align = node.properties.align;
         return (

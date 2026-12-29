@@ -23,7 +23,7 @@ export function MarkdownDocument({
 }) {
   const mode = useSyncExternalStore(watchTheme, scheme, () => 'light' as const);
   return (
-    <article className="min-w-0 bg-panel px-(--layout-gutter) py-(--layout-md) face-interface type-document-copy text-foreground">
+    <article className="min-h-full min-w-0 bg-document px-(--layout-gutter) py-(--layout-lg) face-interface type-document-copy text-foreground">
       <Markdown documentMode={mode} source={source} onOpenAttachment={onOpenAttachment}>{children}</Markdown>
     </article>
   );

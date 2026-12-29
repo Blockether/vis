@@ -179,14 +179,16 @@ it('toggles native review without a live app and switches to Files', async () =>
   const files = await screen.findByRole('tab', { name: 'Files' });
   expect(files.querySelector('svg.lucide-folder-open')).toHaveAttribute('aria-hidden', 'true');
   for (const name of ['Files', 'Review']) {
-    expect(screen.getByRole('tab', { name }).closest('header')).toHaveClass('pane-header-height');
+    expect(screen.getByRole('tab', { name }).closest('header')).toHaveClass('sidebar-tabs-height', 'mouse:box-border');
   }
   expect(screen.getByRole('tab', { name: 'Review' }).querySelector('svg.lucide-git-pull-request')).toBeInTheDocument();
   expect(files).toHaveAttribute('aria-selected', 'true');
+  expect(files.closest('header')).toHaveClass('border-b-0');
   expect(read).not.toHaveBeenCalled();
   fireEvent.keyDown(document.body, { key: 'd', ctrlKey: true });
   const tab = await screen.findByRole('tab', { name: 'Review' });
   expect(tab).toHaveAttribute('aria-selected', 'true');
+  expect(tab.closest('header')).toHaveClass('border-b');
   expect(screen.getByText('do poprawki')).toBeVisible();
   expect(read).not.toHaveBeenCalled();
   const bar = tab.closest('header')!;

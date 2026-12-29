@@ -232,6 +232,7 @@
    - `input` is the ground of a field. The edge of a field is `field-edge`. */
 @theme inline {
   --color-background: var(--vis-color-bg);
+  --color-document: light-dark(var(--absolute-white), color-mix(in oklab, var(--vis-color-bg), var(--absolute-black) 25%));
   --color-foreground: var(--vis-color-fg);
   --color-card: var(--vis-color-surface);
   --color-card-foreground: var(--vis-color-fg);

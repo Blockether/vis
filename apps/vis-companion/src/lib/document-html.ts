@@ -10,12 +10,22 @@ const allowed = new Set([
   'strong', 'sub', 'summary', 'sup', 'table', 'tbody', 'td', 'tfoot', 'th', 'thead', 'tr', 'u', 'ul',
 ]);
 
+function imageRow(element: Element) {
+  const links = Array.from(element.children);
+  return links.length > 1 && !element.textContent.trim() && links.every(link =>
+    link.localName === 'a' && link.childElementCount === 1 && link.firstElementChild?.localName === 'img'
+  );
+}
+
 function properties(element: Element, dark: boolean): Properties {
   const props: Properties = {};
   const align = element.getAttribute('align');
   if (align && ['left', 'center', 'right'].includes(align)) props.align = align;
   if (element.hasAttribute('title')) props.title = element.getAttribute('title') ?? undefined;
   if (element.localName === 'p') props.dataDocumentParagraph = true;
+  if ((element.localName === 'p' || element.localName === 'h2') && imageRow(element)) {
+    props.dataImageRow = element.closest('[align]')?.getAttribute('align') ?? 'left';
+  }
   if (element.localName === 'a') props.href = element.getAttribute('href') ?? undefined;
   if (element.localName === 'details') props.open = element.hasAttribute('open');
   if (element.localName === 'img') {
