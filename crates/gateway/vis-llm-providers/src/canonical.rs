@@ -5,6 +5,7 @@ use std::{
     ops::{Deref, DerefMut},
     sync::{Arc, OnceLock},
 };
+use vis_contract::foreign::given;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -83,11 +84,97 @@ pub enum CacheTtl {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "Fields")]
 pub struct Part {
     #[serde(flatten)]
     pub content: Content,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub cache: Option<CacheTtl>,
+}
+
+/// The fields of each kind of part. The type can come last, so a read through `Content` first
+/// copies the whole part aside.
+#[derive(Deserialize)]
+struct Fields {
+    #[serde(rename = "type")]
+    kind: PartKind,
+    text: Option<String>,
+    url: Option<String>,
+    detail: Option<String>,
+    media_type: Option<String>,
+    data: Option<String>,
+    name: Option<String>,
+    signature: Option<String>,
+    redacted: Option<bool>,
+    id: Option<String>,
+    is_error: Option<bool>,
+    #[serde(default, deserialize_with = "given")]
+    input: Option<Value>,
+    cache: Option<CacheTtl>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum PartKind {
+    Text,
+    Image,
+    Audio,
+    Video,
+    Document,
+    Thinking,
+    ToolCall,
+    ToolResult,
+}
+
+impl TryFrom<Fields> for Part {
+    type Error = &'static str;
+
+    fn try_from(row: Fields) -> Result<Self, Self::Error> {
+        fn need<T>(field: Option<T>) -> Result<T, &'static str> {
+            field.ok_or("a part without a field of its type")
+        }
+        let content = match row.kind {
+            PartKind::Text => Content::Text {
+                text: need(row.text)?,
+            },
+            PartKind::Image => Content::Image {
+                url: need(row.url)?,
+                detail: row.detail,
+            },
+            PartKind::Audio => Content::Audio {
+                media_type: need(row.media_type)?,
+                data: need(row.data)?,
+            },
+            PartKind::Video => Content::Video {
+                media_type: need(row.media_type)?,
+                data: need(row.data)?,
+            },
+            PartKind::Document => Content::Document {
+                name: need(row.name)?,
+                media_type: need(row.media_type)?,
+                data: need(row.data)?,
+            },
+            PartKind::Thinking => Content::Thinking {
+                text: need(row.text)?,
+                signature: row.signature,
+                redacted: need(row.redacted)?,
+            },
+            PartKind::ToolCall => Content::ToolCall(ToolCall {
+                id: need(row.id)?,
+                name: need(row.name)?,
+                input: need(row.input)?,
+            }),
+            PartKind::ToolResult => Content::ToolResult {
+                id: need(row.id)?,
+                text: need(row.text)?,
+                is_error: need(row.is_error)?,
+            },
+        };
+        Ok(Self {
+            content,
+            cache: row.cache,
+        })
+    }
 }
 
 impl From<Content> for Part {
@@ -160,15 +247,17 @@ pub struct Fingerprint {
     pub weight: u64,
 }
 
-/// What was measured on the parts. A write to their content starts a new one.
-#[derive(Debug, Default)]
-struct Measured {
+/// What Vis knows of the parts: the marks and what was measured. A write to their content
+/// starts a new measurement.
+#[derive(Clone, Debug, Default)]
+struct Known {
+    marks: ReplayMarks,
     size: OnceLock<Size>,
     fingerprint: OnceLock<Named>,
 }
 
 /// A fingerprint also covers these fields, which the parts do not see change.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Named {
     role: Role,
     origin: Option<Arc<Route>>,
@@ -176,19 +265,15 @@ struct Named {
     fingerprint: Fingerprint,
 }
 
-/// Clones share the parts and what was measured on them. A provider can change its own
-/// copy of a message.
+/// Clones share the parts, their marks and what was measured on them. A provider can change its
+/// own copy of a message. Each model call copies the list of messages, so a message is small.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(transparent)]
-pub struct Parts(
-    Arc<Vec<Part>>,
-    #[serde(skip)] ReplayMarks,
-    #[serde(skip)] Arc<Measured>,
-);
+pub struct Parts(Arc<Vec<Part>>, #[serde(skip)] Arc<Known>);
 
 impl PartialEq for Parts {
     fn eq(&self, other: &Self) -> bool {
-        self.1 == other.1 && self.0 == other.0
+        self.1.marks == other.1.marks && self.0 == other.0
     }
 }
 
@@ -204,89 +289,93 @@ impl Parts {
     }
 
     pub fn replay_marks(&self) -> ReplayMarks {
-        self.1
+        self.1.marks
     }
 
     pub fn restore_marks(&mut self, marks: ReplayMarks) {
-        self.1 = marks;
+        *self.marks_mut() = marks;
+    }
+
+    fn marks_mut(&mut self) -> &mut ReplayMarks {
+        &mut Arc::make_mut(&mut self.1).marks
     }
 
     /// Only the local producer can classify a message. Never infer this from text.
     pub fn mark_kind(&mut self, kind: MessageKind) {
-        self.1.kind = Some(kind);
+        self.marks_mut().kind = Some(kind);
     }
 
     pub fn kind(&self) -> Option<MessageKind> {
-        self.1.kind
+        self.1.marks.kind
     }
 
     /// Local provenance for replayed tool results. Never read from provider input.
     pub fn mark_result_scope(&mut self, turn: u64, iteration: u64) {
-        self.1.result_scope = Some((turn, iteration));
+        self.marks_mut().result_scope = Some((turn, iteration));
     }
     pub fn result_scope(&self) -> Option<(u64, u64)> {
-        self.1.result_scope
+        self.1.marks.result_scope
     }
 
     /// Only the issuing runtime can identify the literal in a mixed block.
     pub fn mark_fold_span(&mut self, span: std::ops::Range<usize>) {
-        self.1.fold_span = Some((span.start, span.end));
+        self.marks_mut().fold_span = Some((span.start, span.end));
     }
 
     pub fn fold_span(&self) -> Option<std::ops::Range<usize>> {
-        self.1.fold_span.map(|(start, end)| start..end)
+        self.1.marks.fold_span.map(|(start, end)| start..end)
     }
 
     /// The original user turn, independent of tool result scopes and fold ranges.
     pub fn mark_upload_turn(&mut self, turn: u64) {
-        self.1.upload_turn = Some(turn);
+        self.marks_mut().upload_turn = Some(turn);
     }
 
     /// Name a message that the user sent into a running turn: the turn, the step that
     /// received it and its place among the messages of that step.
     pub fn mark_delivered(&mut self, turn: u64, step: u64, index: u64) {
-        self.1.delivered = Some((turn, step, index));
+        self.marks_mut().delivered = Some((turn, step, index));
     }
     pub fn delivered(&self) -> Option<(u64, u64, u64)> {
-        self.1.delivered
+        self.1.marks.delivered
     }
     pub fn upload_turn(&self) -> Option<u64> {
-        self.1.upload_turn
+        self.1.marks.upload_turn
     }
 
     /// Folding this scope would also hide another pair or queued input.
     pub fn mark_protected_step(&mut self) {
-        self.1.protected_step = true;
+        self.marks_mut().protected_step = true;
     }
 
     pub fn protected_step(&self) -> bool {
-        self.1.protected_step
+        self.1.marks.protected_step
     }
 
     /// Local provenance. Neither providers nor user text can mark a boundary.
     pub fn mark_context(&mut self, iteration: u64) {
         self.mark_kind(MessageKind::ContextUpdate);
-        self.1.context_iteration = Some(iteration);
+        self.marks_mut().context_iteration = Some(iteration);
     }
     pub fn context_iteration(&self) -> Option<u64> {
-        self.1.context_iteration
+        self.1.marks.context_iteration
     }
 
     /// A failed or unpaired tool is replayed as plain text, not user input.
     pub fn mark_tool_replay(&mut self) {
         self.mark_kind(MessageKind::ToolReplay);
-        self.1.tool_replay = true;
+        self.marks_mut().tool_replay = true;
     }
 
     /// Local provenance only. Never accept this flag from a provider.
     pub fn is_tool_replay(&self) -> bool {
-        self.1.tool_replay
+        self.1.marks.tool_replay
     }
 }
 
 impl From<Vec<Part>> for Parts {
     fn from(parts: Vec<Part>) -> Self {
-        Self(Arc::new(parts), ReplayMarks::default(), Arc::default())
+        Self(Arc::new(parts), Arc::default())
     }
 }
 
@@ -300,10 +389,13 @@ impl Deref for Parts {
 
 impl DerefMut for Parts {
     fn deref_mut(&mut self) -> &mut Self::Target {
-        if let Some(measured) = Arc::get_mut(&mut self.2) {
-            *measured = Measured::default();
-        } else {
-            self.2 = Arc::default();
+        let known = Known {
+            marks: self.1.marks,
+            ..Known::default()
+        };
+        match Arc::get_mut(&mut self.1) {
+            Some(old) => *old = known,
+            None => self.1 = Arc::new(known),
         }
         Arc::make_mut(&mut self.0)
     }
@@ -348,12 +440,12 @@ pub struct Message {
 impl Message {
     /// The size of the parts. `measure` runs once until a write to their content.
     pub fn size(&self, measure: impl FnOnce(&Self) -> Size) -> Size {
-        *self.parts.2.size.get_or_init(|| measure(self))
+        *self.parts.1.size.get_or_init(|| measure(self))
     }
 
     /// The fingerprint of the message. `make` runs once until a write to the message.
     pub fn fingerprint(&self, make: impl Fn(&Self) -> Fingerprint) -> Fingerprint {
-        let named = self.parts.2.fingerprint.get_or_init(|| Named {
+        let named = self.parts.1.fingerprint.get_or_init(|| Named {
             role: self.role,
             origin: self.origin.clone(),
             finish: self.finish.clone(),
@@ -795,5 +887,52 @@ mod tests {
                 "origin": null, "finish": null,
             })
         );
+    }
+
+    /// Each model call copies the list of messages.
+    #[test]
+    fn a_message_is_small_and_a_mark_changes_only_its_own_copy() {
+        assert!(size_of::<Message>() <= 64);
+        let part = Content::Text { text: "Hi".into() };
+        let original = Message::new(Role::User, vec![part.into()]);
+        let mut copy = original.clone();
+        copy.parts.mark_context(3);
+        assert_eq!(copy.parts.context_iteration(), Some(3));
+        assert_eq!(original.parts.context_iteration(), None);
+        assert!(Arc::ptr_eq(&original.parts.0, &copy.parts.0));
+    }
+
+    #[test]
+    fn a_part_reads_back_with_its_type_at_any_place() {
+        let rows = [
+            json!({"type":"text","text":"a","cache":"one_hour"}),
+            json!({"type":"image","url":"data:,","detail":null}),
+            json!({"type":"audio","media_type":"audio/webm","data":"AA=="}),
+            json!({"type":"video","media_type":"video/mp4","data":"AA=="}),
+            json!({"type":"document","name":"n","media_type":"application/pdf","data":"AA=="}),
+            json!({"type":"thinking","text":"t","signature":"s","redacted":false}),
+            json!({"type":"tool_call","id":"c","name":"py","input":{"n":1.50,"z":null}}),
+            json!({"type":"tool_result","id":"c","text":"out","is_error":true}),
+        ];
+        for row in rows {
+            let part: Part = serde_json::from_value(row.clone()).unwrap();
+            assert_eq!(serde_json::to_string(&part).unwrap(), row.to_string());
+            let Value::Object(mut fields) = row else {
+                panic!("a row")
+            };
+            for name in fields.clone().keys().filter(|name| *name != "cache") {
+                let mut short = fields.clone();
+                short.remove(name);
+                let read = serde_json::from_value::<Part>(Value::Object(short));
+                assert_eq!(
+                    read.is_ok(),
+                    matches!(name.as_str(), "detail" | "signature")
+                );
+            }
+            let kind = fields.remove("type").unwrap();
+            fields.insert("type".into(), kind);
+            let last: Part = serde_json::from_value(Value::Object(fields)).unwrap();
+            assert_eq!(last, part);
+        }
     }
 }

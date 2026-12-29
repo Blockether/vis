@@ -2,8 +2,11 @@
 //! the store already, and the history of the next request brings them.
 
 use super::replay::{digest, media};
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use std::borrow::Cow;
+use serde::{
+    Deserialize, Deserializer, Serialize, Serializer,
+    de::{SeqAccess, Visitor},
+};
+use std::{borrow::Cow, fmt};
 use vis_llm_providers::canonical::{Message, ReplayMarks};
 
 #[derive(Serialize, Deserialize)]
@@ -30,13 +33,27 @@ pub(super) fn serialize<S: Serializer>(messages: &[Message], out: S) -> Result<S
 }
 
 pub(super) fn deserialize<'de, D: Deserializer<'de>>(row: D) -> Result<Vec<Message>, D::Error> {
-    let rows = Vec::<Saved<'_>>::deserialize(row)?;
-    let messages = rows.into_iter().map(|Saved { message, marks }| {
-        let mut message = message.into_owned();
-        message.parts.restore_marks(marks);
-        message
-    });
-    Ok(messages.collect())
+    row.deserialize_seq(Messages)
+}
+
+struct Messages;
+
+impl<'de> Visitor<'de> for Messages {
+    type Value = Vec<Message>;
+
+    fn expecting(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.write_str("the messages of a checkpoint")
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut rows: A) -> Result<Self::Value, A::Error> {
+        let mut messages = Vec::new();
+        while let Some(Saved { message, marks }) = rows.next_element()? {
+            let mut message = message.into_owned();
+            message.parts.restore_marks(marks);
+            messages.push(message);
+        }
+        Ok(messages)
+    }
 }
 
 #[cfg(test)]
