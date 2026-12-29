@@ -213,6 +213,20 @@ enum LineMatcher {
     },
 }
 
+/// Cut a text after a line break into parts of about this size.
+const PART_BYTES: usize = 32 * 1024;
+
+fn parts(mut text: &str) -> impl Iterator<Item = &str> {
+    std::iter::from_fn(move || {
+        let near = text.floor_char_boundary(PART_BYTES);
+        let line_break = text.get(near..)?.find('\n');
+        let end = line_break.map_or(text.len(), |at| near.saturating_add(at).saturating_add(1));
+        let (part, rest) = text.split_at_checked(end)?;
+        text = rest;
+        (!part.is_empty()).then_some(part)
+    })
+}
+
 impl LineMatcher {
     fn compile(terms: &[String], regex: bool) -> Result<Self, Error> {
         let has_upper = |s: &str| s.chars().any(char::is_uppercase);
@@ -238,14 +252,29 @@ impl LineMatcher {
         Ok(Self::Literal { exact, folded })
     }
 
-    fn matches(&self, row: &str) -> bool {
+    /// Each line of `text`, and whether it matches. One lowercase copy serves all lines of an
+    /// ASCII part: it is quicker than a copy of each line, and it has the same places.
+    fn lines<'t>(&self, text: &'t str) -> impl Iterator<Item = (&'t str, bool)> {
+        let is_folded = matches!(self, Self::Literal { folded, .. } if !folded.is_empty());
+        parts(text).flat_map(move |part| {
+            let lower = (is_folded && part.is_ascii()).then(|| part.to_lowercase());
+            lines(part).map(move |(start, row)| {
+                let end = start.saturating_add(row.len());
+                let lower = lower.as_ref().and_then(|lower| lower.get(start..end));
+                (row, self.matches(row, lower))
+            })
+        })
+    }
+
+    fn matches(&self, row: &str, lower: Option<&str>) -> bool {
         match self {
             Self::Regex(tests) => tests.iter().any(|r| r.is_match(row)),
             Self::Literal { exact, folded } => {
                 exact.iter().any(|s| row.contains(s.as_str()))
                     || (!folded.is_empty() && {
-                        let row = row.to_lowercase();
-                        folded.iter().any(|s| row.contains(s.as_str()))
+                        let lower =
+                            lower.map_or_else(|| Cow::Owned(row.to_lowercase()), Cow::Borrowed);
+                        folded.iter().any(|s| lower.contains(s.as_str()))
                     })
             }
         }
@@ -562,18 +591,18 @@ impl Scan<'_> {
             return false;
         };
         let (is_open, deadline_ms) = (sheet.cap.is_none(), sheet.deadline_ms);
-        let text = String::from_utf8_lossy(bytes);
+        let text = crate::lossy(bytes);
         let mut rows = Vec::new();
         let mut hits = Vec::new();
         let mut count = 0;
-        for (i, (_, row)) in lines(&text).enumerate() {
+        for (i, (row, is_match)) in tests.lines(&text).enumerate() {
             if i % 4096 == 0 && clock.monotonic_ms() >= deadline_ms {
                 return false;
             }
             if !spec.files_only && is_open {
                 rows.push(row);
             }
-            if !tests.matches(row) {
+            if !is_match {
                 continue;
             }
             // One match is enough to count a file after the pages.

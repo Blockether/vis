@@ -49,6 +49,7 @@ pub use vis_guest::{CallId, HostArguments, HostResult, Namespace};
 
 use page::{Door, Page, PageCall, Pages, Replay, Window, page_count};
 use serde_json::{Value, json};
+use std::borrow::Cow;
 use vis_codec::signal::Signal;
 use vis_contract::{
     activity::{Evidence, Row},
@@ -172,6 +173,11 @@ pub trait EditFile {
     ) -> Result<(), Error>;
 }
 
+/// The text of the bytes, as [`String::from_utf8_lossy`] gives it. Valid text needs no slow walk.
+fn lossy(bytes: &[u8]) -> Cow<'_, str> {
+    std::str::from_utf8(bytes).map_or_else(|_| String::from_utf8_lossy(bytes), Cow::Borrowed)
+}
+
 fn python_text(value: &Value) -> String {
     match value {
         Value::Null => "None".into(),
@@ -261,7 +267,7 @@ impl<'a> Tools<'a> {
         self
     }
 
-    fn path_label<'b>(&self, path: &'b str) -> std::borrow::Cow<'b, str> {
+    fn path_label<'b>(&self, path: &'b str) -> Cow<'b, str> {
         home::path_label(path, self.display_home)
     }
 
@@ -560,6 +566,10 @@ impl<'a> Tools<'a> {
         }
     }
 }
+
+#[cfg(test)]
+#[global_allocator]
+static HEAP: vis_testkit::heap::Counting = vis_testkit::heap::Counting;
 
 #[cfg(test)]
 mod tests;

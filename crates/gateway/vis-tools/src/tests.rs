@@ -3,7 +3,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::Map;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use vis_codec::lock::Lock;
-use vis_testkit::load_fixture;
+use vis_testkit::{heap, load_fixture};
 
 pub(crate) struct Ids(AtomicU64);
 impl Default for Ids {
@@ -27,8 +27,9 @@ impl Policy for TestPolicy {
         Ok(())
     }
     fn path(&self, _: &Caller, _: Access, requested: &str) -> Result<PathGrant, Error> {
+        let name = requested.strip_prefix("<root>/").unwrap_or(requested);
         Ok(PathGrant {
-            path: format!("<root>/{requested}"),
+            path: format!("<root>/{name}"),
             display: requested.into(),
         })
     }
@@ -410,7 +411,7 @@ impl Search for Index {
     fn list(&self, _: &Caller, _: &PathGrant, _: &WalkOptions) -> Result<Listing, Error> {
         let entry = |name: &str| Entry {
             name: name.into(),
-            path: name.into(),
+            path: format!("<root>/{name}"),
             size: 0,
             directory: false,
             children: None,
@@ -421,7 +422,7 @@ impl Search for Index {
                 entry("row.txt"),
                 Entry {
                     name: "src".into(),
-                    path: "src".into(),
+                    path: "<root>/src".into(),
                     size: 0,
                     directory: true,
                     children: Some(vec![entry("lib.rs")]),
@@ -528,6 +529,34 @@ impl Search for Slow {
             ..Candidates::default()
         })
     }
+}
+
+/// The answer of one call, and the heap that the call needed.
+fn measured(tools: &mut Tools<'_>, name: &str, a: Value, opts: Value) -> (Value, heap::Used) {
+    let request = args(a, opts);
+    let (answer, used) = heap::used(|| tools.call(&caller("session"), name, request));
+    match answer.expect("Known tool") {
+        HostResult::Value { value } => (value, used),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn grep_without_case_does_not_copy_each_line() {
+    let ids = Ids::default();
+    let requests = |count: usize| {
+        let mut text = "a plain row\n".repeat(count);
+        text.push_str("the NEEDLE\n");
+        let file = TestFile(Lock::new(text.into_bytes()), None);
+        let mut tools = Tools::new(&file, &TestPolicy, &ids).with_search(&Index, &TestClock);
+        let spec = json!([{"query": "needle", "is_literal": true}]);
+        let (page, used) = measured(&mut tools, "grep", spec, Value::Null);
+        let text = page["__vis_page__"]["text"].as_str().unwrap();
+        assert!(text.ends_with(&format!("\n{}│ the NEEDLE", count + 1)));
+        used.requests
+    };
+    let (few, many) = (requests(10), requests(10_000));
+    assert!(many <= few + 30, "{few} -> {many}");
 }
 
 #[test]
