@@ -495,8 +495,8 @@ mod reset_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vis_gateway_core::QueryKey;
     use serde_json::json;
+    use vis_gateway_core::QueryKey;
 
     fn upload(payload: Value) -> Option<vis_gateway_core::Request> {
         shaped::<Upload>(payload)?.request().ok()
