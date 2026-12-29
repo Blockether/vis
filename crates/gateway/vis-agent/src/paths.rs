@@ -7,10 +7,53 @@ use std::{
     path::{Path, PathBuf},
 };
 
+macro_rules! variables {
+    ($($variable:ident => $name:literal,)*) => {
+        /// A variable of the process environment that this command reads or sets.
+        #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+        pub(crate) enum Var {
+            $($variable,)*
+        }
+
+        impl Var {
+            pub(crate) const fn name(self) -> &'static str {
+                match self {
+                    $(Self::$variable => $name,)*
+                }
+            }
+        }
+    };
+}
+
+variables! {
+    AgentReleases => "VIS_AGENT_RELEASES",
+    AgentRepoSlug => "VIS_REPO_SLUG",
+    ApplicationsDir => "VIS_APPLICATIONS_DIR",
+    BuildJobs => "VIS_BUILD_JOBS",
+    CacheHome => "XDG_CACHE_HOME",
+    ConfigHome => "XDG_CONFIG_HOME",
+    DataHome => "XDG_DATA_HOME",
+    DesktopReleases => "VIS_DESKTOP_RELEASES",
+    DesktopRepoSlug => "VIS_DESKTOP_REPO_SLUG",
+    GatewayRepoUrl => "VIS_GATEWAY_REPO_URL",
+    GatewayUrl => "VIS_GATEWAY_URL",
+    GhToken => "GH_TOKEN",
+    GithubToken => "GITHUB_TOKEN",
+    Home => "HOME",
+    InstallDir => "VIS_INSTALL_DIR",
+    LocalAppData => "LOCALAPPDATA",
+    Path => "PATH",
+    Shell => "SHELL",
+    UserProfile => "USERPROFILE",
+    VisHome => "VIS_HOME",
+    WebDir => "VIS_WEB_DIR",
+    ZshFolder => "ZDOTDIR",
+}
+
 /// The process environment, or a fixed map in unit tests.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Env {
-    fixed: Option<BTreeMap<String, OsString>>,
+    fixed: Option<BTreeMap<Var, OsString>>,
 }
 
 impl Env {
@@ -19,23 +62,23 @@ impl Env {
     }
 
     #[cfg(test)]
-    pub(crate) fn fixed(pairs: &[(&str, &str)]) -> Self {
+    pub(crate) fn fixed(pairs: &[(Var, &str)]) -> Self {
         Self {
             fixed: Some(
                 pairs
                     .iter()
-                    .map(|(key, value)| ((*key).to_owned(), OsString::from(value)))
+                    .map(|(key, value)| (*key, OsString::from(value)))
                     .collect(),
             ),
         }
     }
 
     /// A value that is set and not blank.
-    pub(crate) fn get(&self, name: &str) -> Option<OsString> {
+    pub(crate) fn get(&self, var: Var) -> Option<OsString> {
         let value = self
             .fixed
             .as_ref()
-            .map_or_else(|| env::var_os(name), |map| map.get(name).cloned())?;
+            .map_or_else(|| env::var_os(var.name()), |map| map.get(&var).cloned())?;
         if value.to_string_lossy().trim().is_empty() {
             None
         } else {
@@ -43,15 +86,16 @@ impl Env {
         }
     }
 
-    /// True when the name is set, also to a blank value.
-    pub(crate) fn is_set(&self, name: &str) -> bool {
-        self.fixed
-            .as_ref()
-            .map_or_else(|| env::var_os(name).is_some(), |map| map.contains_key(name))
+    /// True when the variable is set, also to a blank value.
+    pub(crate) fn is_set(&self, var: Var) -> bool {
+        self.fixed.as_ref().map_or_else(
+            || env::var_os(var.name()).is_some(),
+            |map| map.contains_key(&var),
+        )
     }
 
-    pub(crate) fn text(&self, name: &str) -> Option<String> {
-        self.get(name)
+    pub(crate) fn text(&self, var: Var) -> Option<String> {
+        self.get(var)
             .map(|value| value.to_string_lossy().trim().to_owned())
     }
 }
@@ -138,7 +182,7 @@ pub(crate) struct Layout {
 
 impl Layout {
     pub(crate) fn new(env: &Env) -> io::Result<Self> {
-        let home = match env.get("VIS_HOME") {
+        let home = match env.get(Var::VisHome) {
             Some(path) => absolute(&expand_home(env, PathBuf::from(path))?)?,
             None => default_home(env)?,
         };
@@ -169,10 +213,10 @@ fn absolute(path: &Path) -> io::Result<PathBuf> {
 
 /// The user's home folder: `HOME`, or `USERPROFILE` on Windows.
 pub(crate) fn user_home(env: &Env) -> Option<PathBuf> {
-    env.get("HOME")
+    env.get(Var::Home)
         .or_else(|| {
             if cfg!(windows) {
-                env.get("USERPROFILE")
+                env.get(Var::UserProfile)
             } else {
                 None
             }
@@ -192,7 +236,7 @@ fn expand_home(env: &Env, path: PathBuf) -> io::Result<PathBuf> {
 /// `~/.vis` on macOS and Linux. `%LOCALAPPDATA%\Vis` on Windows.
 fn default_home(env: &Env) -> io::Result<PathBuf> {
     if cfg!(windows) {
-        if let Some(local) = env.get("LOCALAPPDATA") {
+        if let Some(local) = env.get(Var::LocalAppData) {
             return Ok(PathBuf::from(local).join("Vis"));
         }
         return user_home(env)
@@ -207,12 +251,12 @@ fn default_home(env: &Env) -> io::Result<PathBuf> {
 /// The folder of the public command: `VIS_INSTALL_DIR`, `~/.local/bin`, or
 /// `%LOCALAPPDATA%\Vis\bin` on Windows.
 pub(crate) fn default_command_dir(env: &Env, layout: &Layout) -> io::Result<PathBuf> {
-    if let Some(dir) = env.get("VIS_INSTALL_DIR") {
+    if let Some(dir) = env.get(Var::InstallDir) {
         return absolute(&expand_home(env, PathBuf::from(dir))?);
     }
     if cfg!(windows) {
         let base = env
-            .get("LOCALAPPDATA")
+            .get(Var::LocalAppData)
             .map(|local| PathBuf::from(local).join("Vis"))
             .unwrap_or_else(|| layout.home.clone());
         return Ok(base.join("bin"));
@@ -271,9 +315,9 @@ mod tests {
         let home = std::env::temp_dir().join("u");
         let text = home.to_string_lossy();
         let env = Env::fixed(&[
-            ("HOME", &text),
-            ("USERPROFILE", &text),
-            ("VIS_HOME", "~/state"),
+            (Var::Home, &text),
+            (Var::UserProfile, &text),
+            (Var::VisHome, "~/state"),
         ]);
         let layout = Layout::new(&env).unwrap();
         assert_eq!(layout.home, home.join("state"));
@@ -287,14 +331,14 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn unix_defaults_use_dot_vis_and_local_bin() {
-        let env = Env::fixed(&[("HOME", "/home/u"), ("VIS_HOME", " ")]);
+        let env = Env::fixed(&[(Var::Home, "/home/u"), (Var::VisHome, " ")]);
         let layout = Layout::new(&env).unwrap();
         assert_eq!(layout.home, PathBuf::from("/home/u/.vis"));
         assert_eq!(
             default_command_dir(&env, &layout).unwrap(),
             PathBuf::from("/home/u/.local/bin")
         );
-        let env = Env::fixed(&[("HOME", "/home/u"), ("VIS_INSTALL_DIR", "/opt/vis")]);
+        let env = Env::fixed(&[(Var::Home, "/home/u"), (Var::InstallDir, "/opt/vis")]);
         assert_eq!(
             default_command_dir(&env, &layout).unwrap(),
             PathBuf::from("/opt/vis")
@@ -304,7 +348,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn windows_defaults_use_local_app_data() {
-        let env = Env::fixed(&[("LOCALAPPDATA", r"C:\Users\u\AppData\Local")]);
+        let env = Env::fixed(&[(Var::LocalAppData, r"C:\Users\u\AppData\Local")]);
         let layout = Layout::new(&env).unwrap();
         assert_eq!(layout.home, PathBuf::from(r"C:\Users\u\AppData\Local\Vis"));
         assert_eq!(
@@ -315,7 +359,7 @@ mod tests {
 
     #[test]
     fn tilde_keeps_longer_names() {
-        let env = Env::fixed(&[("HOME", "/home/u")]);
+        let env = Env::fixed(&[(Var::Home, "/home/u")]);
         assert_eq!(
             tilde(&env, "/home/u/.vis and /home/u2/x"),
             "~/.vis and /home/u2/x"

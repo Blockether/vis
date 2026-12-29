@@ -2,16 +2,17 @@
 
 use crate::config::NativeConfigFiles;
 use crate::{Options, argument};
-use serde_json::{Value, json};
 use std::{io, sync::Arc};
-use vis_cli::{Arguments, Globals, Output};
-use vis_config::{Config, ConfigPaths, ConfigSources, Tier};
+use vis_cli::{Arguments, Globals, Name, Output};
+use vis_config::{
+    Config, ConfigPaths, ConfigSources, Tier,
+    document::{self, Key},
+};
 
 fn checked(id: &str) -> io::Result<&str> {
-    if vis_config::validate_at(&["runtime"], id).is_err() {
+    if vis_config::validate_at(&[Key::Runtime.wire()], id).is_err() {
         return Err(argument(&format!(
-            "Invalid runtime ID: {}. Use 1 to 40 lowercase letters, digits or hyphens. Start with a letter.",
-            Value::from(id)
+            "Invalid runtime ID: {id:?}. Use 1 to 40 lowercase letters, digits or hyphens. Start with a letter."
         )));
     }
     Ok(id)
@@ -60,7 +61,7 @@ pub(super) fn selected(globals: &Globals, args: &Arguments) -> io::Result<(Strin
         return Ok((checked(&id)?.to_owned(), "flag"));
     }
     let (_, config) = read_config(&Options::new(globals, args)?.home)?;
-    let source = if config.raw().get("runtime").is_some() {
+    let source = if config.provenance(&[Key::Runtime]).is_some() {
         "config"
     } else {
         "default"
@@ -72,19 +73,14 @@ pub(super) fn selected(globals: &Globals, args: &Arguments) -> io::Result<(Strin
 }
 
 pub(super) fn runtime(globals: &Globals, args: &Arguments) -> io::Result<Output> {
-    let Some(id) = args.value("id") else {
+    let Some(id) = args.value(Name::Id) else {
         let (id, source) = selected(globals, args)?;
         return Ok(Output::stdout(format!("{id} ({source})\n")));
     };
     let id = checked(id)?.to_owned();
     let (rt, config) = read_config(&Options::new(globals, args)?.home)?;
     rt.block_on(config.update(Tier::State, |raw| {
-        if !raw.is_object() {
-            *raw = json!({});
-        }
-        if let Some(map) = raw.as_object_mut() {
-            map.insert("runtime".into(), json!(id));
-        }
+        document::set(raw, &[Key::Runtime.into()], &id);
     }))
     .map_err(|error| io::Error::other(error.to_string()))?;
     Ok(Output::stdout(format!("{id}\n")))

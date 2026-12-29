@@ -1,17 +1,16 @@
 //! `mcp add-from-claude-desktop`: import the MCP servers of Claude Desktop.
 
-use super::{Manage, SERVERS, Scope, ServerWrite, Words, files::Files, post};
+use super::{SERVERS, Scope, ServerWrite, Words, files::Files, post, wire};
 use crate::argument;
 use serde::{Deserialize, de::IgnoredAny};
-use serde_json::{Map, Value, json};
 use std::{
     collections::HashSet,
     env, fs,
     io::{self, BufRead, IsTerminal, Write},
     path::PathBuf,
 };
-use vis_cli::{Arguments, Globals, Output};
-use vis_contract::open::or_default;
+use vis_cli::{Arguments, Globals, McpServers, Name, Output};
+use vis_contract::{config::McpServer, foreign, open::Object};
 
 /// The configuration file of Claude Desktop on this operating system.
 fn desktop_file() -> PathBuf {
@@ -37,8 +36,8 @@ fn desktop_file() -> PathBuf {
 #[derive(Default, Deserialize)]
 struct Desktop {
     /// Each definition, as Claude Desktop writes it.
-    #[serde(default, rename = "mcpServers", deserialize_with = "or_default")]
-    servers: Map<String, Value>,
+    #[serde(default, rename = "mcpServers", deserialize_with = "foreign::object")]
+    servers: Object,
 }
 
 /// The configuration in the file, or an empty one when the file does not exist.
@@ -46,15 +45,14 @@ fn read(path: &std::path::Path) -> io::Result<Desktop> {
     if !path.is_file() {
         return Ok(Desktop::default());
     }
-    let config: Map<String, Value> =
-        serde_json::from_str(&fs::read_to_string(path)?).map_err(|error| {
-            let problem = if error.is_data() {
-                "does not hold a JSON object".into()
-            } else {
-                format!("is not valid JSON: {error}")
-            };
-            argument(&format!("{} {problem}", path.display()))
-        })?;
+    let config: Object = serde_json::from_str(&fs::read_to_string(path)?).map_err(|error| {
+        let problem = if error.is_data() {
+            "does not hold a JSON object".into()
+        } else {
+            format!("is not valid JSON: {error}")
+        };
+        argument(&format!("{} {problem}", path.display()))
+    })?;
     Desktop::deserialize(config).map_err(io::Error::other)
 }
 
@@ -128,46 +126,42 @@ fn remote_names(
 ) -> io::Result<HashSet<Option<String>>> {
     let path = format!(
         "{SERVERS}?scope={}&target_id={}",
-        scope.gateway_name(),
+        scope.owner().wire(),
         super::escaped(id)
     );
     let super::Inventory { servers } = endpoint.get(&path)?;
-    let own = servers.iter().filter(|row| row.source == scope.name());
+    let own = servers
+        .iter()
+        .filter(|row| row.source == Some(scope.owner()));
     Ok(own
         .map(|row| vis_gateway_core::mcp::canonical_name(&row.name))
         .collect())
 }
 
-/// Save a server in a scope of the gateway after the checks of Vis.
 fn save(
     endpoint: &super::Endpoint,
     name: &str,
-    spec: &Value,
-    scope: &str,
+    server: &McpServer,
+    scope: Scope,
     target: Option<&str>,
 ) -> io::Result<()> {
-    if vis_config::validate_at(&["mcp", "servers", name], spec.clone()).is_err() {
-        return Err(argument(&format!(
-            "Invalid MCP server configuration for {name}."
-        )));
-    }
-    let body = json!(ServerWrite {
+    let body = wire(&ServerWrite {
         name,
-        server: Some(spec),
-        scope: Some(scope),
+        server: Some(server),
+        scope: Some(scope.owner()),
         target_id: target,
     });
     post::<IgnoredAny>(endpoint, SERVERS, body).map(drop)
 }
 
 pub(super) fn run(globals: &Globals, args: &Arguments) -> io::Result<Output> {
-    let parsed = Words::parse(&args.raw, &["scope", "target-id", "db"])?;
+    let parsed = Words::parse(&args.raw, &[Name::Scope, Name::TargetId, Name::Db])?;
     let mut resolved = Arguments::default();
-    if let Some(db) = parsed.get("db") {
-        resolved.values.insert("db", Some(db.into()));
+    if let Some(db) = parsed.get(Name::Db) {
+        resolved.give(Name::Db, Some(db.into()));
     }
     parsed.no_more(0)?;
-    let (scope, target) = super::target(&parsed, Manage::Add)?;
+    let (scope, target) = super::target(&parsed, McpServers::Add)?;
     let Desktop { servers: entries } = read(&desktop_file())?;
     if entries.is_empty() {
         return Ok(Output::stdout(
@@ -207,7 +201,12 @@ pub(super) fn run(globals: &Globals, args: &Arguments) -> io::Result<Output> {
         })?;
         match &endpoint {
             None => drop(files.write(scope, &name, Some(&spec))?),
-            Some(endpoint) => save(endpoint, &name, &spec, scope.gateway_name(), target)?,
+            Some(endpoint) => {
+                let server = McpServer::read_exact(&spec).map_err(|_| {
+                    argument(&format!("Invalid MCP server configuration for {name}."))
+                })?;
+                save(endpoint, &name, &server, scope, target)?;
+            }
         }
         taken.insert(canonical(&name));
         imported = imported.saturating_add(1);

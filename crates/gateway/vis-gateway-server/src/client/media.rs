@@ -1,13 +1,12 @@
-use super::{Endpoint, argument, escaped, read};
+use super::{Endpoint, argument, escaped, read, wire};
 use hyper::{Method, body::Bytes};
 use serde::Serialize;
-use serde_json::json;
 use std::{
     fs,
     io::{self, Read},
     time::{Duration, Instant},
 };
-use vis_cli::{Arguments, Output};
+use vis_cli::{Arguments, Name, Output, Speech};
 use vis_contract::{
     decisions::DecisionModels,
     voice::{SpeechJob, SpeechModelStatus, SpeechVoices, VoiceModel},
@@ -15,7 +14,7 @@ use vis_contract::{
 
 /// Text to speak.
 #[derive(Serialize)]
-struct Speech<'a> {
+struct Words<'a> {
     text: Option<&'a str>,
     voice: Option<&'a str>,
 }
@@ -83,7 +82,7 @@ fn finished(endpoint: &Endpoint, area: &str, response: &[u8]) -> io::Result<Spee
     )
 }
 
-fn decisions_status(endpoint: &Endpoint) -> io::Result<Output> {
+pub(super) fn decisions_status(endpoint: &Endpoint) -> io::Result<Output> {
     let DecisionModels { models } = endpoint.get("/v1/decisions/models")?;
     let mut out = String::new();
     for model in models {
@@ -138,45 +137,77 @@ fn download(endpoint: &Endpoint, path: &str, accepted: bool) -> io::Result<()> {
     )
 }
 
-fn models(endpoint: &Endpoint, args: &Arguments, prepare: bool) -> io::Result<Output> {
-    let options = [
-        ("gigaam", "voice", "gigaam-local"),
-        ("pokka", "speech", "pokka-local"),
-    ];
-    let explicit = prepare && options.iter().any(|(flag, _, _)| args.flag(flag));
+/// A speech model of this program.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Engine {
+    Gigaam,
+    Pokka,
+}
+
+impl Engine {
+    /// The option that picks the model.
+    const fn option(self) -> Name {
+        match self {
+            Self::Gigaam => Name::Gigaam,
+            Self::Pokka => Name::Pokka,
+        }
+    }
+
+    fn path(self, license_accepted: bool) -> String {
+        let (area, engine) = match self {
+            Self::Gigaam => ("voice", GIGAAM),
+            Self::Pokka => ("speech", POKKA),
+        };
+        model_path(area, engine, None, license_accepted)
+    }
+}
+
+const GIGAAM: &str = "gigaam-local";
+const POKKA: &str = "pokka-local";
+
+fn download_models(endpoint: &Endpoint, args: &Arguments) -> io::Result<Output> {
+    use std::fmt::Write;
+    let all = [Engine::Gigaam, Engine::Pokka];
+    let is_explicit = all.iter().any(|engine| args.flag(engine.option()));
+    let is_wanted =
+        |engine: &Engine| !is_explicit || args.flag(Name::All) || args.flag(engine.option());
+    let accepted = args.flag(Name::AcceptLicense);
+    let mut out = String::new();
+    for engine in all.into_iter().filter(is_wanted) {
+        download(endpoint, &engine.path(accepted), accepted)?;
+        let label = match engine {
+            Engine::Gigaam => "GigaAM ASR model",
+            Engine::Pokka => "Pokka voice model",
+        };
+        let _ = writeln!(out, "{label}...\n  ready");
+    }
+    Ok(Output::stdout(out))
+}
+
+fn model_states(endpoint: &Endpoint) -> io::Result<Output> {
     use std::fmt::Write;
     let mut out = String::new();
-    for (flag, area, engine) in &options {
-        if explicit && !args.flag("all") && !args.flag(flag) {
-            continue;
-        }
-        let accepted = prepare && args.flag("accept-license");
-        let path = model_path(area, engine, None, accepted);
-        if prepare {
-            download(endpoint, &path, accepted)?;
-            let label = match *flag {
-                "gigaam" => "GigaAM ASR model",
-                _ => "Pokka voice model",
-            };
-            let _ = writeln!(out, "{label}...\n  ready");
-        } else {
-            // A gateway that refuses one model reads as unavailable; a gateway
-            // that does not answer is an error, as in Vis.
-            let model = match endpoint.get(&path) {
-                Ok(model) => model,
-                Err(error) if error.kind() == io::ErrorKind::Other => {
-                    VoiceModel::new(SpeechModelStatus::Unavailable, (*engine).into())
-                }
-                Err(error) => return Err(error),
-            };
-            let state = model.status.wire();
-            if *flag == "gigaam" {
+    for engine in [Engine::Gigaam, Engine::Pokka] {
+        // A gateway that refuses one model reads as unavailable; a gateway
+        // that does not answer is an error, as in Vis.
+        let model = match endpoint.get::<VoiceModel>(&engine.path(false)) {
+            Ok(model) => Some(model),
+            Err(error) if error.kind() == io::ErrorKind::Other => None,
+            Err(error) => return Err(error),
+        };
+        let state = model
+            .as_ref()
+            .map_or(SpeechModelStatus::Unavailable, |model| model.status);
+        let state = state.wire();
+        match engine {
+            Engine::Gigaam => {
                 let _ = writeln!(out, "GigaAM ASR model: {state}");
-            } else {
-                let progress = model.progress.map(|n| format!(" {n}%"));
-                let suffix = progress.unwrap_or_default();
-                let _ = writeln!(out, "Speech ({flag}): {state}{suffix}");
-                if let Some(error) = model.error.value() {
+            }
+            Engine::Pokka => {
+                let progress = model.as_ref().and_then(|model| model.progress);
+                let suffix = progress.map_or_else(String::new, |n| format!(" {n}%"));
+                let _ = writeln!(out, "Speech (pokka): {state}{suffix}");
+                if let Some(error) = model.as_ref().and_then(|model| model.error.value()) {
                     let _ = writeln!(out, "  {error}");
                 }
             }
@@ -185,11 +216,15 @@ fn models(endpoint: &Endpoint, args: &Arguments, prepare: bool) -> io::Result<Ou
     Ok(Output::stdout(out))
 }
 
-pub(super) fn execute(endpoint: &Endpoint, path: &[&str], args: &Arguments) -> io::Result<Output> {
-    match path {
-        ["decisions", "models", "status"] => decisions_status(endpoint),
-        ["speech", "models", command] => models(endpoint, args, *command == "download"),
-        ["speech", "voices"] => {
+pub(super) fn execute(
+    endpoint: &Endpoint,
+    command: Speech,
+    args: &Arguments,
+) -> io::Result<Output> {
+    match command {
+        Speech::ModelStatus => model_states(endpoint),
+        Speech::ModelDownload => download_models(endpoint, args),
+        Speech::Voices => {
             use std::fmt::Write;
             let mut out = String::new();
             let SpeechVoices { voices, .. } =
@@ -211,12 +246,12 @@ pub(super) fn execute(endpoint: &Endpoint, path: &[&str], args: &Arguments) -> i
             out.push('\n');
             Ok(Output::stdout(out))
         }
-        ["speech", "transcribe"] => {
+        Speech::Transcribe => {
             let (_, response) = request(
                 endpoint,
                 Method::POST,
                 "/v1/voice",
-                Some(("audio/wav", wav_upload(args.value("file"))?)),
+                Some(("audio/wav", wav_upload(args.value(Name::File))?)),
             )?;
             let text = finished(endpoint, "voice", &response)?.text;
             Ok(Output::stdout(format!(
@@ -224,17 +259,17 @@ pub(super) fn execute(endpoint: &Endpoint, path: &[&str], args: &Arguments) -> i
                 text.unwrap_or_default().trim()
             )))
         }
-        ["speech", "say"] => {
+        Speech::Say => {
             let engine = "pokka-local";
-            let body = json!(Speech {
-                text: args.value("text"),
-                voice: args.value("voice"),
+            let body = wire(&Words {
+                text: args.value(Name::Text),
+                voice: args.value(Name::Voice),
             });
             let (media, response) = request(
                 endpoint,
                 Method::POST,
                 &format!("/v1/speech?engine={engine}"),
-                Some(("application/json", Bytes::from(body.to_string()))),
+                Some(("application/json", body)),
             )?;
             let bytes = if media
                 .as_deref()
@@ -246,7 +281,7 @@ pub(super) fn execute(endpoint: &Endpoint, path: &[&str], args: &Arguments) -> i
                 let path = format!("/v1/speech/jobs/{}/audio", escaped(&job.id));
                 request(endpoint, Method::GET, &path, None)?.1
             };
-            let path = if let Some(path) = args.value("out") {
+            let path = if let Some(path) = args.value(Name::Out) {
                 std::path::absolute(path)?
             } else {
                 let mut nonce = [0; 8];
@@ -255,7 +290,7 @@ pub(super) fn execute(endpoint: &Endpoint, path: &[&str], args: &Arguments) -> i
                 std::env::temp_dir()
                     .join(format!("vis-speech-{:016x}.wav", u64::from_ne_bytes(nonce)))
             };
-            if args.value("out").is_some() {
+            if args.value(Name::Out).is_some() {
                 fs::write(&path, bytes)?;
             } else {
                 use std::io::Write;
@@ -267,7 +302,6 @@ pub(super) fn execute(endpoint: &Endpoint, path: &[&str], args: &Arguments) -> i
             }
             Ok(Output::stdout(format!("spoke to {}\n", path.display())))
         }
-        _ => Ok(Output::unimplemented()),
     }
 }
 

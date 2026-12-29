@@ -6,20 +6,23 @@
 //! (`POST /v1/sessions/:sid/run`), and no model is called. Logs go to stderr.
 //! One resource tells the client to read again: Council pings.
 
-use super::super::{Endpoint, NewSession, Refusal, Reply, attached, read, set};
+use super::super::{Endpoint, NewSession, Refusal, Reply, attached, read, set, wire};
 use crate::argument;
-use hyper::{Method, body::Bytes};
+use hyper::Method;
 use serde::{Deserialize, Serialize, de::IgnoredAny};
 use serde_json::{Value, json};
 use std::{
+    borrow::Cow,
     io::{self, BufRead, Write},
     time::Duration,
 };
-use vis_cli::{Arguments, Globals, Output};
+use vis_cli::{Arguments, Globals, Name, Output};
 use vis_contract::{
     council::{CouncilEntry, CouncilEntryPage},
+    foreign,
     nullable::Nullable,
-    open::or_default,
+    runtime::RuntimeList,
+    sessions::{SessionBlock, SessionCreated},
 };
 use vis_gateway_core::mcp::rpc::{self, Answer, Empty, Fault};
 
@@ -75,16 +78,16 @@ fn has_ping(entry: &CouncilEntry, sid: &str) -> bool {
 
 /// A message of the MCP client. A field of another type counts as absent.
 #[derive(Deserialize)]
-struct Message {
-    #[serde(default, deserialize_with = "or_default")]
-    jsonrpc: String,
+struct Message<'a> {
+    #[serde(borrow, default, deserialize_with = "foreign::text")]
+    jsonrpc: Cow<'a, str>,
     /// Absent for a notification.
     #[serde(default)]
     id: Nullable<Value>,
-    #[serde(default, deserialize_with = "or_default")]
-    method: Option<String>,
-    #[serde(default, deserialize_with = "or_default")]
-    params: Params,
+    #[serde(borrow, default, deserialize_with = "foreign::word")]
+    method: Option<Cow<'a, str>>,
+    #[serde(borrow, default, deserialize_with = "foreign::object")]
+    params: Params<'a>,
     /// Only a response of the client has it.
     #[serde(default)]
     result: Nullable<IgnoredAny>,
@@ -93,47 +96,22 @@ struct Message {
 /// The parameters that this server reads.
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
-struct Params {
-    #[serde(deserialize_with = "or_default")]
-    protocol_version: String,
-    #[serde(deserialize_with = "or_default")]
-    name: String,
-    #[serde(deserialize_with = "or_default")]
-    uri: String,
-    #[serde(deserialize_with = "or_default")]
-    arguments: Code,
+struct Params<'a> {
+    #[serde(borrow, deserialize_with = "foreign::text")]
+    protocol_version: Cow<'a, str>,
+    #[serde(borrow, deserialize_with = "foreign::text")]
+    name: Cow<'a, str>,
+    #[serde(borrow, deserialize_with = "foreign::text")]
+    uri: Cow<'a, str>,
+    #[serde(borrow, deserialize_with = "foreign::object")]
+    arguments: Code<'a>,
 }
 
 #[derive(Default, Deserialize)]
-struct Code {
-    code: Option<String>,
-}
-
-/// The runtimes of the gateway.
-#[derive(Deserialize)]
-struct Runtimes {
-    runtimes: Vec<Runtime>,
-}
-
-#[derive(Deserialize)]
-struct Runtime {
-    id: String,
-    display_name: String,
-    tool_name: String,
-}
-
-#[derive(Deserialize)]
-struct Session {
-    id: String,
-}
-
-/// The end of a block.
-#[derive(Deserialize)]
-struct Ran {
-    #[serde(default)]
-    result: Value,
-    #[serde(default)]
-    is_error: bool,
+#[serde(default)]
+struct Code<'a> {
+    #[serde(borrow, deserialize_with = "foreign::word")]
+    code: Option<Cow<'a, str>>,
 }
 
 struct Subscription {
@@ -291,9 +269,34 @@ struct Tools {
 struct ToolRow {
     name: String,
     description: String,
-    /// A JSON Schema.
-    input_schema: Value,
+    input_schema: CodeSchema,
 }
+
+/// The JSON Schema of an object with the text `code`.
+#[derive(Serialize)]
+struct CodeSchema {
+    r#type: &'static str,
+    properties: CodeProperties,
+    required: [&'static str; 1],
+}
+
+#[derive(Serialize)]
+struct CodeProperties {
+    code: TextSchema,
+}
+
+#[derive(Serialize)]
+struct TextSchema {
+    r#type: &'static str,
+}
+
+const CODE: CodeSchema = CodeSchema {
+    r#type: "object",
+    properties: CodeProperties {
+        code: TextSchema { r#type: "string" },
+    },
+    required: ["code"],
+};
 
 /// The end of a tool call.
 #[derive(Serialize)]
@@ -330,7 +333,7 @@ struct Block<'a> {
 fn failure(reply: &Reply) -> String {
     serde_json::from_slice(&reply.body).map_or_else(
         |_| format!("the gateway answered HTTP {}", reply.status.as_u16()),
-        |Refusal { error }| error.message().to_owned(),
+        |Refusal { error }| error.message,
     )
 }
 
@@ -362,11 +365,10 @@ impl Server<'_> {
     }
 
     fn post(&mut self, path: &str, body: &impl Serialize, timeout: Duration) -> io::Result<Reply> {
-        let bytes = Bytes::from(vis_codec::json::to_vec(body)?);
         self.endpoint()?.exchange(
             Method::POST,
             path,
-            Some(("application/json", bytes)),
+            Some(("application/json", wire(body))),
             timeout,
             8_000_000,
             "application/json",
@@ -376,7 +378,7 @@ impl Server<'_> {
     fn tool(&mut self) -> io::Result<&Tool> {
         if self.tool.is_none() {
             let (id, _) = set::selected(self.globals, self.args)?;
-            let Runtimes { runtimes } = self.endpoint()?.get("/v1/runtimes")?;
+            let RuntimeList { runtimes } = self.endpoint()?.get("/v1/runtimes")?;
             let runtime = runtimes
                 .into_iter()
                 .find(|runtime| runtime.id == id)
@@ -414,7 +416,7 @@ impl Server<'_> {
                 failure(&reply)
             )));
         }
-        let Session { id: sid } = read(&reply.body)?;
+        let SessionCreated { id: sid, .. } = read(&reply.body)?;
         self.sid = Some(sid.clone());
         Ok(sid)
     }
@@ -432,17 +434,12 @@ impl Server<'_> {
         if reply.status != hyper::StatusCode::OK {
             return Ok(Called::new(failure(&reply), true));
         }
-        let Ran { result, is_error } = read(&reply.body)?;
-        let text = match result {
-            Value::Null => String::new(),
-            Value::String(text) => text,
-            result => result.to_string(),
-        };
-        Ok(Called::new(text, is_error))
+        let SessionBlock { result, is_error } = read(&reply.body)?;
+        Ok(Called::new(result, is_error))
     }
 
-    fn call(&mut self, params: &Params) -> Result<Called, Fault> {
-        let wanted = params.name.as_str();
+    fn call(&mut self, params: &Params<'_>) -> Result<Called, Fault> {
+        let wanted = params.name.as_ref();
         let name = self.tool().map_err(|error| internal(&error))?.name.clone();
         if wanted != name {
             return Err(Fault::new(-32602, format!("Unknown tool: {wanted}")));
@@ -515,7 +512,7 @@ impl Server<'_> {
         Ok((news, Box::new(changed)))
     }
 
-    fn handle(&mut self, method: &str, params: &Params) -> Result<Outcome, Fault> {
+    fn handle(&mut self, method: &str, params: &Params<'_>) -> Result<Outcome, Fault> {
         match method {
             "initialize" => {
                 let version = VERSIONS
@@ -557,11 +554,10 @@ impl Server<'_> {
             "tools/list" => self
                 .tool()
                 .map(|tool| {
-                    let input_schema = json!({"type":"object","properties":{"code":{"type":"string"}},"required":["code"]});
                     let row = ToolRow {
                         name: tool.name.clone(),
                         description: tool.description.clone(),
-                        input_schema,
+                        input_schema: CODE,
                     };
                     Outcome::Tools(Tools { tools: [row] })
                 })
@@ -575,7 +571,7 @@ impl Server<'_> {
     fn answer(&mut self, line: &str) -> Option<Answer<Outcome>> {
         let refused = |id, code, text| Some(Answer::new(id, Err(Fault::new(code, text))));
         let invalid = |id| refused(id, -32600, "Invalid Request");
-        let message: Message = match serde_json::from_str(line) {
+        let message: Message<'_> = match serde_json::from_str(line) {
             Ok(message) => message,
             Err(error) if error.is_data() => return invalid(Value::Null),
             Err(_) => return refused(Value::Null, -32700, "Parse error"),
@@ -607,7 +603,7 @@ fn options(words: &[String]) -> io::Result<(bool, Arguments)> {
                 let db = words
                     .next()
                     .ok_or_else(|| argument("Option '--db' needs a value."))?;
-                resolved.values.insert("db", Some(db.clone()));
+                resolved.give(Name::Db, Some(db.clone()));
             }
             other => extra.push(other),
         }

@@ -114,7 +114,7 @@ fn token(a: &Arg) -> String {
         match a.kind {
             Kind::Bool => format!("--{}", a.name),
             Kind::Int => format!("--{} N", a.name),
-            Kind::Text => format!("--{} {}", a.name, a.name.to_uppercase()),
+            Kind::Text => format!("--{} {}", a.name, a.name.text().to_uppercase()),
         }
     } else if a.required {
         format!("<{}>", a.name)

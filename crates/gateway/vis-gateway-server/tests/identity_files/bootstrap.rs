@@ -202,7 +202,7 @@ fn key_store_is_an_independent_request() {
             .map(str::to_owned),
         );
         assert!(
-            matches!(cmd, vis_cli::Command::Local(vis_cli::LocalCommand::Start, args) if args.value("key-store") == Some(value))
+            matches!(cmd, vis_cli::Command::Local(vis_cli::LocalCommand::Start, args) if args.value(vis_cli::Name::KeyStore) == Some(value))
         );
     }
 }

@@ -1001,14 +1001,13 @@ fn launcher_retries_a_missed_probe_without_spawning() {
                 missed = true;
                 (
                     503,
-                    serde_json::json!({"error":{"message":"Fixture missed its first probe"}}),
+                    serde_json::json!({"error":{"type":"gateway-starting","message":"Fixture missed its first probe"}}),
                 )
             } else if request.starts_with("GET /healthz ") {
-                (
-                    200,
-                    serde_json::json!({"status":"ok", "pid":pid, "db":db, "secret_match":true,
-                    "protocol":{"protocol":26,"min_client":26,"min_gateway":26}}),
-                )
+                let mut health = healthy();
+                health["pid"] = pid.into();
+                health["db"] = serde_json::json!(db);
+                (200, health)
             } else {
                 (
                     200,
@@ -1958,6 +1957,14 @@ fn a_new_gateway_keeps_the_queued_turn_of_a_dead_one() {
     assert_eq!(row["created_at"], queued["created_at"], "{all}");
 }
 
+/// The answer of `/healthz` of a fake gateway.
+fn healthy() -> serde_json::Value {
+    serde_json::json!({"status":"ok", "pid":null, "host":"127.0.0.1", "port":1, "db":null,
+        "require_token":false, "managed":true, "clients":0, "running_turns":0,
+        "secret_match":true,
+        "protocol":{"protocol":26, "min_client":26, "version":"dev", "build":null}})
+}
+
 /// A fake gateway for the one-shot client. Its event stream closes at once,
 /// and the turn record stays `streaming` for `streaming_reads` reads.
 struct FakeGateway {
@@ -1970,6 +1977,11 @@ const FAKE_TID: &str = "22222222-2222-4222-8222-222222222222";
 const FAKE_CID: &str = "33333333-3333-4333-8333-333333333333";
 
 fn fake_gateway(streaming_reads: usize) -> FakeGateway {
+    let record = |status: &str| {
+        serde_json::json!({"turn_id":FAKE_TID, "session_id":FAKE_SID, "status":status, "seq":7,
+            "request_kind":"user", "created_at":1,
+            "content":[{"type":"prose", "id":"b1", "markdown":"done"}]})
+    };
     use std::net::TcpListener;
     use std::sync::{Arc, Mutex};
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -2004,19 +2016,20 @@ fn fake_gateway(streaming_reads: usize) -> FakeGateway {
             seen.lock().unwrap().push(format!("{method} {path}"));
             let turn = format!("/v1/sessions/{FAKE_SID}/turns/{FAKE_TID}");
             let (kind, data) = match (method.as_str(), path.as_str()) {
-                ("GET", "/healthz") => ("application/json", r#"{"status":"ok"}"#.to_owned()),
+                ("GET", "/healthz") => ("application/json", healthy().to_string()),
                 ("POST", "/v1/systemone") => ("application/json", String::from_utf8(body).unwrap()),
                 ("POST", "/v1/clients") => (
                     "application/json",
                     format!(r#"{{"client_id":"{FAKE_CID}"}}"#),
                 ),
                 ("POST", "/v1/sessions") => {
-                    ("application/json", format!(r#"{{"id":"{FAKE_SID}"}}"#))
+                    let session = serde_json::json!({"id":FAKE_SID, "channel":"cli", "title":null,
+                        "goal":null, "external_id":null, "space_ids":[], "origin":null});
+                    ("application/json", session.to_string())
                 }
-                ("POST", p) if p.ends_with("/turns") => (
-                    "application/json",
-                    format!(r#"{{"turn_id":"{FAKE_TID}","status":"queued","seq":7}}"#),
-                ),
+                ("POST", p) if p.ends_with("/turns") => {
+                    ("application/json", record("queued").to_string())
+                }
                 ("GET", p) if p.starts_with("/v1/events") => ("text/event-stream", String::new()),
                 ("GET", p) if p == turn => {
                     reads += 1;
@@ -2025,12 +2038,7 @@ fn fake_gateway(streaming_reads: usize) -> FakeGateway {
                     } else {
                         "completed"
                     };
-                    (
-                        "application/json",
-                        format!(
-                            r#"{{"turn_id":"{FAKE_TID}","status":"{status}","content":[{{"type":"prose","id":"b1","markdown":"done"}}]}}"#
-                        ),
-                    )
+                    ("application/json", record(status).to_string())
                 }
                 _ => ("application/json", "{}".to_owned()),
             };

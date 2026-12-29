@@ -1,14 +1,17 @@
-use super::{Endpoint, argument};
+use super::{Endpoint, argument, read, wire};
 use hyper::{Method, body::Bytes};
-use serde::Serialize;
-use serde_json::{Value, json};
+use serde::{
+    Serialize,
+    de::{DeserializeOwned, IgnoredAny},
+};
+use serde_json::Value;
 use std::{
     fs::File,
     io::{self, Read},
     time::Duration,
 };
-use vis_cli::{Arguments, Output};
-use vis_contract::base64::base64_encode;
+use vis_cli::{Arguments, Name, Output};
+use vis_contract::{base64::base64_encode, open::Object};
 
 // The SystemOne limit applies to JSON, including base64 and its padding.
 const REQUEST_LIMIT: usize = 8 * 1024 * 1024;
@@ -18,7 +21,7 @@ fn oversized() -> io::Error {
     argument("The decision request exceeds 8 MiB after encoding")
 }
 
-fn parse_json(flag: &str, value: &str) -> io::Result<Value> {
+fn parse_json<T: DeserializeOwned>(flag: &str, value: &str) -> io::Result<T> {
     serde_json::from_str(value).map_err(|error| argument(&format!("--{flag}: {error}")))
 }
 
@@ -47,9 +50,9 @@ fn data_url(path: &str, audio: bool, remaining: &mut usize) -> io::Result<String
 }
 
 fn request_state(args: &Arguments, has_media: bool) -> io::Result<Value> {
-    let state = match (args.value("state"), args.value("state-json")) {
+    let state = match (args.value(Name::State), args.value(Name::StateJson)) {
         (Some(_), Some(_)) => return Err(argument("Use --state or --state-json, not both")),
-        (Some(text), None) => json!(text),
+        (Some(text), None) => text.into(),
         (None, Some(value)) => parse_json("state-json", value)?,
         (None, None) => Value::Null,
     };
@@ -88,13 +91,13 @@ struct Ask<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     criteria: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    questions: Option<Value>,
+    questions: Option<Object>,
 }
 
 impl<'a> Ask<'a> {
     fn read(args: &'a Arguments) -> io::Result<Self> {
-        let criteria = args.value("criteria");
-        match (args.value("task"), args.value("questions")) {
+        let criteria = args.value(Name::Criteria);
+        match (args.value(Name::Task), args.value(Name::Questions)) {
             (Some(task), None) => Ok(Self {
                 task: Some(task),
                 criteria: criteria
@@ -103,10 +106,9 @@ impl<'a> Ask<'a> {
                 ..Self::default()
             }),
             (None, Some(questions)) if criteria.is_none() => {
-                let questions = parse_json("questions", questions)?;
-                if !questions.is_object() {
+                let Value::Object(questions) = parse_json("questions", questions)? else {
                     return Err(argument("--questions needs a JSON object"));
-                }
+                };
                 Ok(Self {
                     questions: Some(questions),
                     ..Self::default()
@@ -120,8 +122,8 @@ impl<'a> Ask<'a> {
 }
 
 pub(super) fn body(args: &Arguments) -> io::Result<Bytes> {
-    let images = args.repeated("image");
-    let audio = args.value("audio");
+    let images: Vec<_> = args.repeated(Name::Image).collect();
+    let audio = args.value(Name::Audio);
     if images.len() > IMAGE_LIMIT {
         return Err(argument("Use at most four --image flags"));
     }
@@ -130,9 +132,9 @@ pub(super) fn body(args: &Arguments) -> io::Result<Bytes> {
     }
     let has_media = audio.is_some() || !images.is_empty();
     let state = request_state(args, has_media)?;
-    let model = args
-        .value("model")
-        .unwrap_or(if has_media { "d1-omni-600M" } else { "d3-edge" });
+    let model =
+        args.value(Name::Model)
+            .unwrap_or(if has_media { "d1-omni-600M" } else { "d3-edge" });
     if audio.is_some() && model == "d3-edge" {
         return Err(argument(
             "Use d1-omni-600M for WAV; d3-edge does not accept audio",
@@ -145,18 +147,17 @@ pub(super) fn body(args: &Arguments) -> io::Result<Bytes> {
     let files = files.into_iter().collect::<io::Result<_>>()?;
     let images = images.iter().map(|path| url(path, false));
     let images = images.collect::<io::Result<_>>()?;
-    let body = json!(Request {
+    let body = wire(&Request {
         state,
         model,
         ask,
         files,
         images,
     });
-    let body = body.to_string();
     if body.len() > REQUEST_LIMIT {
         return Err(oversized());
     }
-    Ok(Bytes::from(body))
+    Ok(body)
 }
 
 pub(super) fn execute(endpoint: &Endpoint, body: Bytes) -> io::Result<Output> {
@@ -167,7 +168,8 @@ pub(super) fn execute(endpoint: &Endpoint, body: Bytes) -> io::Result<Output> {
         Duration::from_secs(120),
         2_000_000,
     )?;
-    let answer: Value = serde_json::from_slice(&reply)
-        .map_err(|_| io::Error::other("The gateway did not return JSON."))?;
+    // The answer goes on as it is.
+    let IgnoredAny = read(&reply)?;
+    let answer = std::str::from_utf8(&reply).map_err(io::Error::other)?;
     Ok(Output::stdout(format!("{answer}\n")))
 }

@@ -16,6 +16,7 @@ use std::{
     path::{Path, PathBuf},
     process::ExitCode,
 };
+use vis_gateway_server::vis_cli::Name;
 
 /// Run a command of this binary. `None` when the engine owns the command.
 pub(crate) fn launcher(ctx: &Ctx, args: &[String]) -> Option<io::Result<ExitCode>> {
@@ -122,11 +123,11 @@ fn emit(output: &vis_gateway_server::vis_cli::Output) -> ExitCode {
 type Runner = fn(&Ctx, &Parsed) -> io::Result<()>;
 
 fn update_command(ctx: &Ctx, parsed: &Parsed) -> io::Result<()> {
-    if parsed.flag("list") {
+    if parsed.flag(Name::List) {
         return list(ctx);
     }
     // `--track` is not in the help: older desktop apps and scripts pass it.
-    let hidden = parsed.value("track");
+    let hidden = parsed.value(Name::Track);
     let Some(identifier) = parsed.positional.first() else {
         return update(ctx, parsed, None, hidden);
     };
@@ -149,14 +150,14 @@ fn update_command(ctx: &Ctx, parsed: &Parsed) -> io::Result<()> {
 }
 
 fn uninstall_command(ctx: &Ctx, parsed: &Parsed) -> io::Result<()> {
-    let mode = if parsed.flag("dry-run") {
+    let mode = if parsed.flag(Name::DryRun) {
         uninstall::Mode::DryRun
-    } else if parsed.flag("yes") {
+    } else if parsed.flag(Name::Yes) {
         uninstall::Mode::Yes
     } else {
         uninstall::Mode::Ask
     };
-    uninstall::run(ctx, mode, parsed.flag("keep-data"))
+    uninstall::run(ctx, mode, parsed.flag(Name::KeepData))
 }
 
 /// `Ok(None)` after help was shown.
@@ -182,7 +183,7 @@ fn parse(
 }
 
 fn choice(ctx: &Ctx, parsed: &Parsed, plan: track::Plan) -> io::Result<Choice> {
-    let components = match parsed.value("components") {
+    let components = match parsed.value(Name::Components) {
         Some(list) => track::components(list).ok_or_else(|| {
             fail(&[
                 format!("unknown components '{list}'"),
@@ -191,7 +192,7 @@ fn choice(ctx: &Ctx, parsed: &Parsed, plan: track::Plan) -> io::Result<Choice> {
         })?,
         None => state::components(&ctx.layout),
     };
-    let runtimes = match parsed.value("runtimes") {
+    let runtimes = match parsed.value(Name::Runtimes) {
         Some(list) => track::runtimes(list).ok_or_else(|| {
             fail(&[
                 format!("invalid runtime list '{list}'"),
@@ -212,7 +213,7 @@ fn choice(ctx: &Ctx, parsed: &Parsed, plan: track::Plan) -> io::Result<Choice> {
         edition: "vis".to_owned(),
         components,
         runtimes,
-        keep_gateway: parsed.flag("keep-gateway"),
+        keep_gateway: parsed.flag(Name::KeepGateway),
     })
 }
 
@@ -266,7 +267,7 @@ fn expand(ctx: &Ctx, text: &str) -> io::Result<PathBuf> {
 
 /// The folder of the public command, created if needed, and the command path.
 fn command_path(ctx: &Ctx, parsed: &Parsed) -> io::Result<(PathBuf, PathBuf)> {
-    let dir = match parsed.value("install-dir") {
+    let dir = match parsed.value(Name::InstallDir) {
         Some(dir) => expand(ctx, dir)?,
         None => paths::default_command_dir(&ctx.env, &ctx.layout)?,
     };
@@ -326,7 +327,7 @@ fn next_steps(ctx: &Ctx, choice: &Choice, pinned: bool) {
 fn install(ctx: &Ctx, parsed: &Parsed) -> io::Result<()> {
     let previous = Record::read(&ctx.layout)?;
     let (dir, command) = command_path(ctx, parsed)?;
-    let plan = track::plan(parsed.value("version"), parsed.value("track"), None)
+    let plan = track::plan(parsed.value(Name::Version), parsed.value(Name::Track), None)
         .map_err(|lines| fail(&lines))?;
     let pinned = matches!(plan.wanted, Wanted::Tag(_));
     let choice = choice(ctx, parsed, plan)?;
@@ -346,10 +347,10 @@ fn install(ctx: &Ctx, parsed: &Parsed) -> io::Result<()> {
         return Err(error);
     }
     install::refresh_command(ctx)?;
-    if !parsed.flag("no-modify-path") && !pathenv::on_path(&ctx.env, &dir) {
+    if !parsed.flag(Name::NoModifyPath) && !pathenv::on_path(&ctx.env, &dir) {
         add_to_path(ctx, &dir, &mut record)?;
     }
-    completions::install(ctx, !parsed.flag("no-modify-path"));
+    completions::install(ctx, !parsed.flag(Name::NoModifyPath));
     ctx.say(&format!("installed {}", command.display()));
     next_steps(ctx, &choice, pinned);
     Ok(())

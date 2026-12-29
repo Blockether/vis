@@ -1,7 +1,7 @@
 //! `vis-agent uninstall`: stop Vis, then remove what the installer made.
 use crate::{
     completions, desktop, install, pathenv,
-    paths::{self, user_home},
+    paths::{self, Var, user_home},
     state::{self, PathEntry, Record},
     ui::{Ctx, fail, fail1},
 };
@@ -48,9 +48,9 @@ fn desktop_data(ctx: &Ctx) -> Vec<PathBuf> {
     let Some(home) = user_home(&ctx.env) else {
         return Vec::new();
     };
-    let xdg = |name: &str, default: &str| {
+    let xdg = |var: Var, default: &str| {
         ctx.env
-            .get(name)
+            .get(var)
             .map_or_else(|| home.join(default), PathBuf::from)
     };
     let mut out = Vec::new();
@@ -65,9 +65,9 @@ fn desktop_data(ctx: &Ctx) -> Vec<PathBuf> {
             library
                 .join("Saved Application State")
                 .join(format!("{id}.savedState")),
-            xdg("XDG_DATA_HOME", ".local/share").join(id),
-            xdg("XDG_CONFIG_HOME", ".config").join(id),
-            xdg("XDG_CACHE_HOME", ".cache").join(id),
+            xdg(Var::DataHome, ".local/share").join(id),
+            xdg(Var::ConfigHome, ".config").join(id),
+            xdg(Var::CacheHome, ".cache").join(id),
         ]);
     }
     out
@@ -188,7 +188,7 @@ fn stop_gateway(ctx: &Ctx) -> bool {
     }
     let Ok(output) = Command::new(&engine)
         .args(["gateway", "stop"])
-        .env("VIS_HOME", &ctx.layout.home)
+        .env(Var::VisHome.name(), &ctx.layout.home)
         .stdin(Stdio::null())
         .output()
     else {

@@ -19,7 +19,7 @@ use std::{
 use vis_contract::package::{Descriptor, valid_id};
 use vis_gateway_server::{
     runtime_store::{self, Receipt},
-    vis_cli::{self, Command, LocalCommand},
+    vis_cli::{self, Command, LocalCommand, Runtime},
 };
 use vis_guest::native::{Package, Target};
 
@@ -32,17 +32,16 @@ const LIST: &str = "vis-agent runtime list [--json]";
 
 /// Only intercept runtime management in the selected engine, after forwarding.
 pub(crate) fn command(ctx: &Ctx, args: &[String]) -> Option<io::Result<()>> {
-    let (_, Command::Local(LocalCommand::Domain(["runtime", verb]), args)) =
+    let (_, Command::Local(LocalCommand::Runtime(verb), args)) =
         vis_cli::parse(args.iter().cloned())
     else {
         return None;
     };
-    Some(match *verb {
-        "install" => install(ctx, &args.raw, false),
-        "update" => install(ctx, &args.raw, true),
-        "remove" => remove(ctx, &args.raw),
-        "list" => list(ctx, &args.raw),
-        _ => return None,
+    Some(match verb {
+        Runtime::Install => install(ctx, &args.raw, false),
+        Runtime::Update => install(ctx, &args.raw, true),
+        Runtime::Remove => remove(ctx, &args.raw),
+        Runtime::List => list(ctx, &args.raw),
     })
 }
 

@@ -1,10 +1,13 @@
 //! Manage stored automations through the same authenticated client as status.
-use super::{Endpoint, Method, Output, argument, fs, io, table};
+use super::{Endpoint, Method, Output, argument, fs, io, table, wire};
 use serde::{Deserialize, Serialize, de::IgnoredAny};
-use serde_json::{Value, json};
-use std::{fmt::Write, io::Read};
-use vis_cli::Arguments;
-use vis_contract::automations::{Automation, AutomationList, Run, Target, Trigger};
+use std::{borrow::Cow, fmt::Write, io::Read};
+use vis_cli::{Arguments, AutomationAction, Automations, Name};
+use vis_contract::{
+    automations::{Automation, AutomationList, Run, Target, Trigger},
+    foreign,
+    open::Object,
+};
 
 const PATH: &str = "/v1/automations";
 
@@ -48,8 +51,9 @@ fn find<'a>(rows: &'a [Automation], needle: &str) -> io::Result<&'a Automation> 
     }
 }
 
-fn source(args: &Arguments) -> io::Result<Value> {
-    let name = args.value("file").ok_or_else(|| {
+/// The definition that a person wrote. The gateway checks its fields.
+fn source(args: &Arguments) -> io::Result<Object> {
+    let name = args.value(Name::File).ok_or_else(|| {
         argument("Name the definition file, or - for stdin: vis-agent automations create FILE")
     })?;
     let bytes = if name == "-" {
@@ -59,38 +63,39 @@ fn source(args: &Arguments) -> io::Result<Value> {
     } else {
         fs::read(name).map_err(|_| argument(&format!("No definition file at {name}")))?
     };
-    let object = serde_json::from_slice::<Value>(&bytes)
-        .ok()
-        .filter(Value::is_object);
-    object.ok_or_else(|| argument(&format!("The definition in {name} is not a JSON object")))
+    serde_json::from_slice(&bytes)
+        .map_err(|_| argument(&format!("The definition in {name} is not a JSON object")))
 }
 
-/// The part of a definition file that the command needs. The gateway checks the rest.
-#[derive(Deserialize)]
-struct Named {
-    #[serde(default)]
-    name: Value,
+/// The part of a definition file that the command needs.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Named<'a> {
+    #[serde(borrow, deserialize_with = "foreign::word")]
+    name: Option<Cow<'a, str>>,
 }
 
 fn create(endpoint: &Endpoint, rows: &[Automation], args: &Arguments) -> io::Result<String> {
     let definition = source(args)?;
-    let Named { name } = Named::deserialize(&definition).map_err(io::Error::other)?;
+    let Named { name } = foreign::view(&definition);
+    let name = name.as_deref();
     let same: Vec<_> = rows
         .iter()
-        .filter(|row| row.owner.is_none() && name == row.name.as_str())
+        .filter(|row| row.owner.is_none() && name == Some(&row.name))
         .collect();
     let (method, path, verb) = match same.as_slice() {
         [] => (Method::POST, PATH.to_owned(), "Created"),
         [row] => (Method::PATCH, format!("{PATH}/{}", row.id), "Updated"),
         _ => {
             return Err(argument(&format!(
-                "{} automations have the name {name}. Delete or rename all but one:\n{}",
+                "{} automations have the name {:?}. Delete or rename all but one:\n{}",
                 same.len(),
+                name.unwrap_or_default(),
                 labels(&same)
             )));
         }
     };
-    let row: Automation = endpoint.request(method, &path, Some(definition))?;
+    let row: Automation = endpoint.request(method, &path, Some(wire(&definition)))?;
     Ok(format!("{verb} {}\n", row.id))
 }
 
@@ -161,77 +166,45 @@ fn show(row: &Automation) -> String {
     )
 }
 
-/// The `automations` commands.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Command {
-    List,
-    Create,
-    On(RowCommand),
-}
-
-/// A command on one automation.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum RowCommand {
-    Show,
-    Run,
-    Pause,
-    Resume,
-    Delete,
-}
-
-impl Command {
-    fn parse(word: &str) -> Option<Self> {
-        Some(match word {
-            "list" => Self::List,
-            "create" => Self::Create,
-            "show" => Self::On(RowCommand::Show),
-            "run" => Self::On(RowCommand::Run),
-            "pause" => Self::On(RowCommand::Pause),
-            "resume" => Self::On(RowCommand::Resume),
-            "delete" => Self::On(RowCommand::Delete),
-            _ => return None,
-        })
-    }
-}
-
 /// Turn an automation on or off.
 #[derive(Serialize)]
 struct Switch {
     enabled: bool,
 }
 
-pub(super) fn call(endpoint: &Endpoint, command: &str, args: &Arguments) -> io::Result<Output> {
-    let Some(command) = Command::parse(command) else {
-        return Ok(Output::unimplemented());
-    };
-    let is_json = args.flag("json");
-    if command == Command::List && is_json {
-        let answer: Value = endpoint.get(PATH)?;
-        return Ok(Output::stdout(format!("{answer}\n")));
+pub(super) fn call(
+    endpoint: &Endpoint,
+    command: Automations,
+    args: &Arguments,
+) -> io::Result<Output> {
+    let is_json = args.flag(Name::Json);
+    let answer: AutomationList = endpoint.get(PATH)?;
+    if command == Automations::List && is_json {
+        return Ok(Output::stdout(format!("{}\n", crate::json_text(&answer))));
     }
-    let AutomationList { automations: rows } = endpoint.get(PATH)?;
+    let rows = answer.automations;
     let command = match command {
-        Command::List => return Ok(Output::stdout(list(&rows))),
-        Command::Create => return Ok(Output::stdout(create(endpoint, &rows, args)?)),
-        Command::On(command) => command,
+        Automations::List => return Ok(Output::stdout(list(&rows))),
+        Automations::Create => return Ok(Output::stdout(create(endpoint, &rows, args)?)),
+        Automations::On(command) => command,
     };
-    let row = find(&rows, args.value("id").unwrap_or_default())?;
+    let row = find(&rows, args.value(Name::Id).unwrap_or_default())?;
     let name = label(row);
     let path = format!("{PATH}/{}", row.id);
     let out = match command {
-        RowCommand::Show if is_json => format!("{}\n", crate::json_text(row)),
-        RowCommand::Show => show(row),
-        RowCommand::Run => {
+        AutomationAction::Show if is_json => format!("{}\n", crate::json_text(row)),
+        AutomationAction::Show => show(row),
+        AutomationAction::Run => {
             let run: Run = endpoint.request(Method::POST, &format!("{path}/run"), None)?;
             format!("Started run {} of {name}: {}\n", run.id, run.status.wire())
         }
-        RowCommand::Pause | RowCommand::Resume => {
-            let enabled = command == RowCommand::Resume;
-            let change = Some(json!(Switch { enabled }));
+        AutomationAction::Pause | AutomationAction::Resume => {
+            let enabled = command == AutomationAction::Resume;
+            let change = Some(wire(&Switch { enabled }));
             endpoint.request::<IgnoredAny>(Method::PATCH, &path, change)?;
             format!("{} {name}\n", if enabled { "Resumed" } else { "Paused" })
         }
-        RowCommand::Delete => {
+        AutomationAction::Delete => {
             endpoint.request::<IgnoredAny>(Method::DELETE, &path, None)?;
             format!("Deleted {name}\n")
         }
@@ -242,6 +215,7 @@ pub(super) fn call(endpoint: &Endpoint, command: &str, args: &Arguments) -> io::
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn row(id: &str, name: &str) -> Automation {
         serde_json::from_value(json!({
@@ -252,22 +226,6 @@ mod tests {
             "webhook":null, "secrets":{"webhook":false,"callback":false}, "owner":null, "last_run":null,
         }))
         .unwrap()
-    }
-
-    #[test]
-    fn command_words_keep_their_text() {
-        for (word, command) in [
-            ("list", Command::List),
-            ("create", Command::Create),
-            ("show", Command::On(RowCommand::Show)),
-            ("run", Command::On(RowCommand::Run)),
-            ("pause", Command::On(RowCommand::Pause)),
-            ("resume", Command::On(RowCommand::Resume)),
-            ("delete", Command::On(RowCommand::Delete)),
-        ] {
-            assert_eq!(Command::parse(word), Some(command));
-        }
-        assert_eq!(Command::parse("other"), None);
     }
 
     #[test]

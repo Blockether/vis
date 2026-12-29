@@ -1,9 +1,13 @@
 // CLI help text and command specifications.
-use super::{Arg, Kind, Spec};
+use super::{
+    Arg, AutomationAction, Automations, Extension, GatewayCommand, Kind, LocalCommand, Mcp,
+    McpAction, McpServers, Name, Projects, Providers, Run, Runtime, SessionAction, Sessions, Spec,
+    Speech,
+};
 
 const EXTENSION_NAME_SCOPE: &[Arg] = &[
     Arg {
-        name: "name",
+        name: Name::Name,
         doc: "Installed extension name.",
         kind: Kind::Text,
         flag: false,
@@ -11,7 +15,7 @@ const EXTENSION_NAME_SCOPE: &[Arg] = &[
         variadic: false,
     },
     Arg {
-        name: "project",
+        name: Name::Project,
         doc: "Remove only the project installation.",
         kind: Kind::Bool,
         flag: true,
@@ -19,7 +23,7 @@ const EXTENSION_NAME_SCOPE: &[Arg] = &[
         variadic: false,
     },
     Arg {
-        name: "global",
+        name: Name::Global,
         doc: "Remove only the global installation (default).",
         kind: Kind::Bool,
         flag: true,
@@ -158,7 +162,7 @@ EXIT STATUS
 )];
 
 const RUNTIME_LINK: Arg = Arg {
-    name: "link",
+    name: Name::Link,
     doc: "Runtime release URL or local path.",
     kind: Kind::Text,
     flag: false,
@@ -166,7 +170,7 @@ const RUNTIME_LINK: Arg = Arg {
     variadic: false,
 };
 const RUNTIME_ID: Arg = Arg {
-    name: "id",
+    name: Name::Id,
     doc: "An installed runtime ID.",
     kind: Kind::Text,
     flag: false,
@@ -174,7 +178,7 @@ const RUNTIME_ID: Arg = Arg {
     variadic: false,
 };
 const RUNTIME_VERSION: Arg = Arg {
-    name: "version",
+    name: Name::Version,
     doc: "An installed runtime version.",
     kind: Kind::Text,
     flag: false,
@@ -182,7 +186,7 @@ const RUNTIME_VERSION: Arg = Arg {
     variadic: false,
 };
 const RUNTIME_HASH: Arg = Arg {
-    name: "sha256",
+    name: Name::Sha256,
     doc: "Expected archive SHA-256.",
     kind: Kind::Text,
     flag: true,
@@ -190,7 +194,7 @@ const RUNTIME_HASH: Arg = Arg {
     variadic: false,
 };
 const RUNTIME_TRUST: Arg = Arg {
-    name: "trust",
+    name: Name::Trust,
     doc: "Trust exactly the reviewed digest.",
     kind: Kind::Bool,
     flag: true,
@@ -198,7 +202,7 @@ const RUNTIME_TRUST: Arg = Arg {
     variadic: false,
 };
 const RUNTIME_HTTP: Arg = Arg {
-    name: "allow-http",
+    name: Name::AllowHttp,
     doc: "Allow insecure HTTP sources.",
     kind: Kind::Bool,
     flag: true,
@@ -206,7 +210,7 @@ const RUNTIME_HTTP: Arg = Arg {
     variadic: false,
 };
 const RUNTIME_JSON: Arg = Arg {
-    name: "json",
+    name: Name::Json,
     doc: "Write JSON instead of text.",
     kind: Kind::Bool,
     flag: true,
@@ -229,7 +233,7 @@ pub(super) const SPECS: &[Spec] = &[
         doc: "Read or change Vis settings.",
         usage: None,
         raw: false,
-        runnable: false,
+        run: None,
         args: &[],
         examples: &[],
     },
@@ -238,9 +242,9 @@ pub(super) const SPECS: &[Spec] = &[
         doc: "Read or change the runtime for new sessions.",
         usage: Some("vis-agent set runtime [ID]"),
         raw: false,
-        runnable: true,
+        run: Some(Run::Local(LocalCommand::SetRuntime)),
         args: &[Arg {
-            name: "id",
+            name: Name::Id,
             doc: "An installed runtime ID.",
             kind: Kind::Text,
             flag: false,
@@ -254,7 +258,7 @@ pub(super) const SPECS: &[Spec] = &[
         doc: "Inspect, authenticate, and introspect LLM providers.",
         usage: Some("vis-agent providers <list|status|limits|auth|logout> [...]"),
         raw: false,
-        runnable: false,
+        run: None,
         args: &[],
         examples: &[],
     },
@@ -263,7 +267,7 @@ pub(super) const SPECS: &[Spec] = &[
         doc: "List, show, fork, delete, search, export or import persisted sessions.",
         usage: Some("vis-agent sessions <list|show|fork|delete|search|export|import> [...]"),
         raw: false,
-        runnable: true,
+        run: Some(Run::Local(LocalCommand::Sessions(Sessions::List))),
         args: &[],
         examples: &[
             "vis-agent sessions",
@@ -282,7 +286,7 @@ pub(super) const SPECS: &[Spec] = &[
         doc: "List projects, or delete one (optionally with every session in it).",
         usage: Some("vis-agent projects <list|delete> [...]"),
         raw: false,
-        runnable: true,
+        run: Some(Run::Local(LocalCommand::Projects(Projects::List))),
         args: &[],
         examples: &[
             "vis-agent projects",
@@ -296,9 +300,9 @@ pub(super) const SPECS: &[Spec] = &[
         doc: "List, show, create, run, pause, resume or delete automations.",
         usage: Some("vis-agent automations <list|show|create|run|pause|resume|delete> [...]"),
         raw: false,
-        runnable: true,
+        run: Some(Run::Gateway(GatewayCommand::Automations(Automations::List))),
         args: &[Arg {
-            name: "json",
+            name: Name::Json,
             doc: "Print the gateway JSON unchanged, for scripts.",
             kind: Kind::Bool,
             flag: true,
@@ -316,10 +320,10 @@ pub(super) const SPECS: &[Spec] = &[
         doc: "Diagnose config and extensions, and delete stale snapshots and old logs.",
         usage: Some("vis-agent doctor [--purge] [--dry-run] [--days N]"),
         raw: false,
-        runnable: true,
+        run: Some(Run::Local(LocalCommand::Doctor)),
         args: &[
             Arg {
-                name: "purge",
+                name: Name::Purge,
                 doc: "Delete the stale sandbox snapshots and old logs that the report lists.",
                 kind: Kind::Bool,
                 flag: true,
@@ -327,7 +331,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "dry-run",
+                name: Name::DryRun,
                 doc: "With --purge, list exactly what would be deleted and delete nothing.",
                 kind: Kind::Bool,
                 flag: true,
@@ -335,7 +339,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "days",
+                name: Name::Days,
                 doc: "Staleness cutoff in days, also for logs (default 14).",
                 kind: Kind::Int,
                 flag: true,
@@ -354,7 +358,7 @@ pub(super) const SPECS: &[Spec] = &[
         doc: "Manage the gateway's built-in local speech models and voices.",
         usage: Some("vis-agent speech <models|voices|import|forget|say|transcribe>"),
         raw: false,
-        runnable: false,
+        run: None,
         args: &[],
         examples: &[],
     },
@@ -363,7 +367,7 @@ pub(super) const SPECS: &[Spec] = &[
         doc: "Manage local speech models.",
         usage: Some("vis-agent speech models <status|download|licenses>"),
         raw: false,
-        runnable: false,
+        run: None,
         args: &[],
         examples: &[],
     },
@@ -372,7 +376,7 @@ pub(super) const SPECS: &[Spec] = &[
         doc: "Show gateway speech model readiness.",
         usage: Some("vis-agent speech models status"),
         raw: false,
-        runnable: true,
+        run: Some(Run::Gateway(GatewayCommand::Speech(Speech::ModelStatus))),
         args: &[],
         examples: &[],
     },
@@ -381,10 +385,10 @@ pub(super) const SPECS: &[Spec] = &[
         doc: "Prepare gateway speech models.",
         usage: Some("vis-agent speech models download [--gigaam|--pokka|--all]"),
         raw: false,
-        runnable: true,
+        run: Some(Run::Gateway(GatewayCommand::Speech(Speech::ModelDownload))),
         args: &[
             Arg {
-                name: "gigaam",
+                name: Name::Gigaam,
                 doc: "Prepare GigaAM ASR (823 MB).",
                 kind: Kind::Bool,
                 flag: true,
@@ -392,7 +396,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "pokka",
+                name: Name::Pokka,
                 doc: "Prepare the Pokka voices (455 MB).",
                 kind: Kind::Bool,
                 flag: true,
@@ -400,7 +404,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "accept-license",
+                name: Name::AcceptLicense,
                 doc: "Accept the terms of a model that needs them.",
                 kind: Kind::Bool,
                 flag: true,
@@ -408,7 +412,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "all",
+                name: Name::All,
                 doc: "Prepare every model that comes without a name.",
                 kind: Kind::Bool,
                 flag: true,
@@ -423,9 +427,9 @@ pub(super) const SPECS: &[Spec] = &[
         doc: "Show voice model licences and attribution.",
         usage: Some("vis-agent speech models licenses [--markdown]"),
         raw: false,
-        runnable: true,
+        run: Some(Run::Local(LocalCommand::SpeechLicenses)),
         args: &[Arg {
-            name: "markdown",
+            name: Name::Markdown,
             doc: "Print THIRD_PARTY_MODELS.md from the model manifest.",
             kind: Kind::Bool,
             flag: true,
@@ -439,7 +443,7 @@ pub(super) const SPECS: &[Spec] = &[
         doc: "List voices in the gateway.",
         usage: Some("vis-agent speech voices"),
         raw: false,
-        runnable: true,
+        run: Some(Run::Gateway(GatewayCommand::Speech(Speech::Voices))),
         args: &[],
         examples: &[],
     },
@@ -448,10 +452,10 @@ pub(super) const SPECS: &[Spec] = &[
         doc: "Synthesize a line in the gateway.",
         usage: Some("vis-agent speech say <text> [--voice ID] [--out FILE.wav]"),
         raw: false,
-        runnable: true,
+        run: Some(Run::Gateway(GatewayCommand::Speech(Speech::Say))),
         args: &[
             Arg {
-                name: "text",
+                name: Name::Text,
                 doc: "What to say.",
                 kind: Kind::Text,
                 flag: false,
@@ -459,7 +463,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: true,
             },
             Arg {
-                name: "voice",
+                name: Name::Voice,
                 doc: "Voice id.",
                 kind: Kind::Text,
                 flag: true,
@@ -467,7 +471,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "out",
+                name: Name::Out,
                 doc: "Output WAV path.",
                 kind: Kind::Text,
                 flag: true,
@@ -482,9 +486,9 @@ pub(super) const SPECS: &[Spec] = &[
         doc: "Transcribe a WAV in the gateway.",
         usage: Some("vis-agent speech transcribe <clip.wav>"),
         raw: false,
-        runnable: true,
+        run: Some(Run::Gateway(GatewayCommand::Speech(Speech::Transcribe))),
         args: &[Arg {
-            name: "file",
+            name: Name::File,
             doc: "WAV to transcribe.",
             kind: Kind::Text,
             flag: false,
@@ -498,10 +502,10 @@ pub(super) const SPECS: &[Spec] = &[
         doc: "Run a local decision model on text, images or audio.",
         usage: Some("vis-agent infer (--task NAME [--criteria JSON] | --questions JSON) [FLAGS]"),
         raw: false,
-        runnable: true,
+        run: Some(Run::Gateway(GatewayCommand::Infer)),
         args: &[
             Arg {
-                name: "model",
+                name: Name::Model,
                 doc: "Model ID. Defaults to d3-edge for text or d1-omni-600M for media.",
                 kind: Kind::Text,
                 flag: true,
@@ -509,7 +513,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "state",
+                name: Name::State,
                 doc: "Plain text state.",
                 kind: Kind::Text,
                 flag: true,
@@ -517,7 +521,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "state-json",
+                name: Name::StateJson,
                 doc: "State as a JSON string, object or array.",
                 kind: Kind::Text,
                 flag: true,
@@ -525,7 +529,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "task",
+                name: Name::Task,
                 doc: "intent, routing, tool_selection, relevance, interruption or completion.",
                 kind: Kind::Text,
                 flag: true,
@@ -533,7 +537,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "questions",
+                name: Name::Questions,
                 doc: "Custom questions as a JSON object; use instead of --task.",
                 kind: Kind::Text,
                 flag: true,
@@ -541,7 +545,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "criteria",
+                name: Name::Criteria,
                 doc: "JSON array of labels for routing or tool_selection.",
                 kind: Kind::Text,
                 flag: true,
@@ -549,7 +553,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "image",
+                name: Name::Image,
                 doc: "Local PNG or JPEG path. Repeat up to four times.",
                 kind: Kind::Text,
                 flag: true,
@@ -557,7 +561,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: true,
             },
             Arg {
-                name: "audio",
+                name: Name::Audio,
                 doc: "Local WAV path. Use instead of --image.",
                 kind: Kind::Text,
                 flag: true,
@@ -575,7 +579,7 @@ pub(super) const SPECS: &[Spec] = &[
         doc: "Install and inspect pinned decision models.",
         usage: Some("vis-agent decisions models <download|status>"),
         raw: false,
-        runnable: false,
+        run: None,
         args: &[],
         examples: &[],
     },
@@ -584,7 +588,7 @@ pub(super) const SPECS: &[Spec] = &[
         doc: "Manage local decision model assets.",
         usage: Some("vis-agent decisions models <download|status>"),
         raw: false,
-        runnable: false,
+        run: None,
         args: &[],
         examples: &[],
     },
@@ -595,10 +599,10 @@ pub(super) const SPECS: &[Spec] = &[
             "vis-agent decisions models download [--model NAME] [--accept-license] [--projector]",
         ),
         raw: false,
-        runnable: true,
+        run: Some(Run::Local(LocalCommand::DecisionDownload)),
         args: &[
             Arg {
-                name: "model",
+                name: Name::Model,
                 doc: "d3-edge (default), d1-omni-600M or d1-3B.",
                 kind: Kind::Text,
                 flag: true,
@@ -606,7 +610,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "accept-license",
+                name: Name::AcceptLicense,
                 doc: "Accept the LFM Open License required to download a Liquid AI model.",
                 kind: Kind::Bool,
                 flag: true,
@@ -614,7 +618,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "projector",
+                name: Name::Projector,
                 doc: "Also download the image projector for d3-edge.",
                 kind: Kind::Bool,
                 flag: true,
@@ -629,7 +633,7 @@ pub(super) const SPECS: &[Spec] = &[
         doc: "Show the pinned models and their installation status.",
         usage: Some("vis-agent decisions models status"),
         raw: false,
-        runnable: true,
+        run: Some(Run::Gateway(GatewayCommand::DecisionModels)),
         args: &[],
         examples: &[],
     },
@@ -638,7 +642,7 @@ pub(super) const SPECS: &[Spec] = &[
         doc: "Install and manage extension packages. Runtimes with discovery load loose files without a manifest.",
         usage: Some("vis-agent extension <list|install|sync|versions|update|...> [args...]"),
         raw: false,
-        runnable: false,
+        run: None,
         args: &[],
         examples: &[],
     },
@@ -649,7 +653,7 @@ pub(super) const SPECS: &[Spec] = &[
             "vis-agent [--gateway HOST[:PORT] --gateway-token TOKEN] gateway <start|status|stop|pair> [--db PATH]",
         ),
         raw: false,
-        runnable: false,
+        run: None,
         args: &[],
         examples: &["vis-agent gateway start"],
     },
@@ -660,10 +664,10 @@ pub(super) const SPECS: &[Spec] = &[
             "vis-agent web [--host 127.0.0.1] [--port 7890] [--pair] [--advertise URL] [--no-open] [--db PATH]",
         ),
         raw: false,
-        runnable: true,
+        run: Some(Run::Gateway(GatewayCommand::Web)),
         args: &[
             Arg {
-                name: "host",
+                name: Name::Host,
                 doc: "Gateway host (default 127.0.0.1, or a phone-reachable host when --pair is given). 0.0.0.0 or a LAN address serves other devices too, and requires the gateway token. A host on another machine attaches to the gateway running there, with VIS_GATEWAY_TOKEN as its token.",
                 kind: Kind::Text,
                 flag: true,
@@ -671,7 +675,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "port",
+                name: Name::Port,
                 doc: "Gateway port (default 7890).",
                 kind: Kind::Text,
                 flag: true,
@@ -679,7 +683,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "pair",
+                name: Name::Pair,
                 doc: "Print a VIS companion pairing QR (URL + bearer token), as `vis-agent gateway start --pair` does. Implies a phone-reachable bind (Tailscale IP, else 0.0.0.0) unless --host says otherwise.",
                 kind: Kind::Bool,
                 flag: true,
@@ -687,7 +691,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "advertise",
+                name: Name::Advertise,
                 doc: "Address the pairing link should carry instead of the detected one (HOST, HOST:PORT or a full URL). Defaults to VIS_GATEWAY_ADVERTISE, then to `gateway: advertise:` in the Vis config.",
                 kind: Kind::Text,
                 flag: true,
@@ -695,7 +699,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "no-open",
+                name: Name::NoOpen,
                 doc: "Print the address without opening a browser.",
                 kind: Kind::Bool,
                 flag: true,
@@ -703,7 +707,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "db",
+                name: Name::Db,
                 doc: "SQLite DB path whose gateway serves the app (default ~/.vis/vis.mdb or VIS_DB_PATH).",
                 kind: Kind::Text,
                 flag: true,
@@ -725,7 +729,7 @@ pub(super) const SPECS: &[Spec] = &[
             "vis-agent mcp <add|add-json|add-from-claude-desktop|get|list|remove|test|enable|disable|kill|start|auth-start|auth-complete|auth-poll|auth-cancel|auth-logout>",
         ),
         raw: false,
-        runnable: false,
+        run: None,
         args: &[],
         examples: &[],
     },
@@ -736,7 +740,7 @@ pub(super) const SPECS: &[Spec] = &[
             "vis-agent runtime <install LINK | list [--json] | update ID [LINK] | remove ID VERSION>",
         ),
         raw: false,
-        runnable: false,
+        run: None,
         args: &[],
         examples: &[],
     },
@@ -745,7 +749,7 @@ pub(super) const SPECS: &[Spec] = &[
         doc: "Install a runtime from a manifest or archive.",
         usage: Some("vis-agent runtime install LINK [--sha256 DIGEST] [--trust] [--allow-http]"),
         raw: true,
-        runnable: true,
+        run: Some(Run::Local(LocalCommand::Runtime(Runtime::Install))),
         args: RUNTIME_FETCH,
         examples: &[],
     },
@@ -754,7 +758,7 @@ pub(super) const SPECS: &[Spec] = &[
         doc: "List installed runtime versions.",
         usage: Some("vis-agent runtime list [--json]"),
         raw: true,
-        runnable: true,
+        run: Some(Run::Local(LocalCommand::Runtime(Runtime::List))),
         args: &[RUNTIME_JSON],
         examples: &[],
     },
@@ -765,7 +769,7 @@ pub(super) const SPECS: &[Spec] = &[
             "vis-agent runtime update ID [LINK] [--sha256 DIGEST] [--trust] [--allow-http]",
         ),
         raw: true,
-        runnable: true,
+        run: Some(Run::Local(LocalCommand::Runtime(Runtime::Update))),
         args: &[
             RUNTIME_ID,
             RUNTIME_LINK,
@@ -780,7 +784,7 @@ pub(super) const SPECS: &[Spec] = &[
         doc: "Remove a managed runtime release.",
         usage: Some("vis-agent runtime remove ID VERSION"),
         raw: true,
-        runnable: true,
+        run: Some(Run::Local(LocalCommand::Runtime(Runtime::Remove))),
         args: &[RUNTIME_ID, RUNTIME_VERSION],
         examples: &[],
     },
@@ -791,10 +795,10 @@ pub(super) const SPECS: &[Spec] = &[
             "vis-agent gateway start [--identity auto|local|remote|disabled] [--key-store auto|platform|hardware|passphrase|external] [--port 7890] [--host 127.0.0.1] [--token-file PATH] [--pair] [--advertise URL]",
         ),
         raw: false,
-        runnable: true,
+        run: Some(Run::Local(LocalCommand::Start)),
         args: &[
             Arg {
-                name: "identity",
+                name: Name::Identity,
                 doc: "Identity mode: auto (host policy), local (gateway and owner), remote (gateway only), disabled (legacy). Cannot replace an enrollment.",
                 kind: Kind::Text,
                 flag: true,
@@ -802,7 +806,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "key-store",
+                name: Name::KeyStore,
                 doc: "Key protection: auto (host policy), platform, hardware, passphrase or external. Never pass a secret. No fallback or migration.",
                 kind: Kind::Text,
                 flag: true,
@@ -810,7 +814,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "port",
+                name: Name::Port,
                 doc: "TCP port to listen on (default 7890).",
                 kind: Kind::Text,
                 flag: true,
@@ -818,7 +822,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "host",
+                name: Name::Host,
                 doc: "Bind host (default 127.0.0.1, or a phone-reachable host when --pair is given; non-loopback always requires the token).",
                 kind: Kind::Text,
                 flag: true,
@@ -826,7 +830,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "token-file",
+                name: Name::TokenFile,
                 doc: "Bearer-token file (default ~/.vis/gateway.token, minted on first run).",
                 kind: Kind::Text,
                 flag: true,
@@ -834,7 +838,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "db",
+                name: Name::Db,
                 doc: "SQLite DB path this daemon owns (default ~/.vis/vis.mdb or VIS_DB_PATH).",
                 kind: Kind::Text,
                 flag: true,
@@ -842,7 +846,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "require-token",
+                name: Name::RequireToken,
                 doc: "Require the bearer token on loopback too (auth is OFF by default on 127.0.0.1; a non-loopback bind always requires it).",
                 kind: Kind::Bool,
                 flag: true,
@@ -850,7 +854,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "pair",
+                name: Name::Pair,
                 doc: "Print a VIS companion pairing QR (URL + bearer token). Implies a phone-reachable bind (Tailscale IP, else 0.0.0.0) unless --host says otherwise.",
                 kind: Kind::Bool,
                 flag: true,
@@ -858,7 +862,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "advertise",
+                name: Name::Advertise,
                 doc: "Address the pairing link should carry instead of the detected one, as HOST, HOST:PORT or a full URL. Use it when the client must dial a port forward, a proxy, or the single address your network allows. Set VIS_GATEWAY_ADVERTISE, or `gateway: advertise:` in the Vis config, to apply the same address to every start on this machine.",
                 kind: Kind::Text,
                 flag: true,
@@ -879,9 +883,9 @@ pub(super) const SPECS: &[Spec] = &[
         doc: "Show the gateway this invocation drives — the --gateway target, else the daemon registered for the current DB — without starting it.",
         usage: Some("vis-agent gateway status [--db PATH]"),
         raw: false,
-        runnable: true,
+        run: Some(Run::Gateway(GatewayCommand::Status)),
         args: &[Arg {
-            name: "db",
+            name: Name::Db,
             doc: "SQLite DB path whose gateway registry should be inspected (ignored when --gateway names a remote gateway).",
             kind: Kind::Text,
             flag: true,
@@ -898,10 +902,10 @@ pub(super) const SPECS: &[Spec] = &[
         doc: "Stop the gateway daemon registered for the current DB - never a --gateway target, which vis attaches to but never manages.",
         usage: Some("vis-agent gateway stop [--if-idle] [--db PATH]"),
         raw: false,
-        runnable: true,
+        run: Some(Run::Gateway(GatewayCommand::Stop)),
         args: &[
             Arg {
-                name: "db",
+                name: Name::Db,
                 doc: "SQLite DB path whose gateway should be stopped.",
                 kind: Kind::Text,
                 flag: true,
@@ -909,7 +913,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "if-idle",
+                name: Name::IfIdle,
                 doc: "Stop it only when stopping is free: an auto-spawned daemon with no client and no turn still moving. Prints why it did not otherwise, is silent when none runs, and always succeeds.",
                 kind: Kind::Bool,
                 flag: true,
@@ -924,10 +928,10 @@ pub(super) const SPECS: &[Spec] = &[
         doc: "Print a companion pairing QR for the gateway already running for this DB, or for the --gateway target.",
         usage: Some("vis-agent gateway pair [--db PATH] [--advertise URL]"),
         raw: false,
-        runnable: true,
+        run: Some(Run::Gateway(GatewayCommand::Pair)),
         args: &[
             Arg {
-                name: "db",
+                name: Name::Db,
                 doc: "SQLite DB path whose running gateway should be paired.",
                 kind: Kind::Text,
                 flag: true,
@@ -935,7 +939,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "advertise",
+                name: Name::Advertise,
                 doc: "Address the pairing link should carry instead of the detected one (HOST, HOST:PORT or a full URL). Defaults to VIS_GATEWAY_ADVERTISE, then to `gateway: advertise:` in the Vis config.",
                 kind: Kind::Text,
                 flag: true,
@@ -953,7 +957,7 @@ pub(super) const SPECS: &[Spec] = &[
         doc: "List registered providers with auth state, static limits, and base URLs.",
         usage: Some("vis-agent providers list"),
         raw: false,
-        runnable: true,
+        run: Some(Run::Gateway(GatewayCommand::Providers(Providers::List))),
         args: &[],
         examples: &[],
     },
@@ -962,10 +966,10 @@ pub(super) const SPECS: &[Spec] = &[
         doc: "Show provider authentication status together with static/dynamic limits.",
         usage: Some("vis-agent providers status [provider] [--json] [--quiet]"),
         raw: false,
-        runnable: true,
+        run: Some(Run::Gateway(GatewayCommand::Providers(Providers::Status))),
         args: &[
             Arg {
-                name: "provider",
+                name: Name::Provider,
                 doc: "Registered provider id (for example: github-copilot). Without it, show every provider.",
                 kind: Kind::Text,
                 flag: false,
@@ -973,7 +977,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "json",
+                name: Name::Json,
                 doc: "Print the auth state as JSON, without limits, tokens or token previews.",
                 kind: Kind::Bool,
                 flag: true,
@@ -981,7 +985,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "quiet",
+                name: Name::Quiet,
                 doc: "Print nothing. Read the exit status.",
                 kind: Kind::Bool,
                 flag: true,
@@ -1001,9 +1005,9 @@ pub(super) const SPECS: &[Spec] = &[
         doc: "Show provider rate-limit metadata and any dynamic quota report.",
         usage: Some("vis-agent providers limits [provider]"),
         raw: false,
-        runnable: true,
+        run: Some(Run::Gateway(GatewayCommand::Providers(Providers::Limits))),
         args: &[Arg {
-            name: "provider",
+            name: Name::Provider,
             doc: "Registered provider id.",
             kind: Kind::Text,
             flag: false,
@@ -1021,10 +1025,10 @@ pub(super) const SPECS: &[Spec] = &[
         doc: "Run a provider's interactive authentication flow.",
         usage: Some("vis-agent providers auth <provider> [--console]"),
         raw: false,
-        runnable: true,
+        run: Some(Run::Gateway(GatewayCommand::Providers(Providers::Auth))),
         args: &[
             Arg {
-                name: "provider",
+                name: Name::Provider,
                 doc: "Registered provider id (for example: github-copilot or openai-codex).",
                 kind: Kind::Text,
                 flag: false,
@@ -1032,7 +1036,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "console",
+                name: Name::Console,
                 doc: "The Alibaba Cloud account that reads the plan quota, not the API key.",
                 kind: Kind::Bool,
                 flag: true,
@@ -1051,10 +1055,10 @@ pub(super) const SPECS: &[Spec] = &[
         doc: "Clear saved credentials for a provider.",
         usage: Some("vis-agent providers logout <provider> [--console]"),
         raw: false,
-        runnable: true,
+        run: Some(Run::Gateway(GatewayCommand::Providers(Providers::Logout))),
         args: &[
             Arg {
-                name: "provider",
+                name: Name::Provider,
                 doc: "Registered provider id.",
                 kind: Kind::Text,
                 flag: false,
@@ -1062,7 +1066,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "console",
+                name: Name::Console,
                 doc: "The Alibaba Cloud account that reads the plan quota, not the API key.",
                 kind: Kind::Bool,
                 flag: true,
@@ -1081,9 +1085,9 @@ pub(super) const SPECS: &[Spec] = &[
         doc: "List persisted sessions.",
         usage: Some("vis-agent sessions list [all|tui|cli]"),
         raw: false,
-        runnable: true,
+        run: Some(Run::Local(LocalCommand::Sessions(Sessions::List))),
         args: &[Arg {
-            name: "channel",
+            name: Name::Channel,
             doc: "Optional channel filter (all|tui|cli; default all).",
             kind: Kind::Text,
             flag: false,
@@ -1097,9 +1101,11 @@ pub(super) const SPECS: &[Spec] = &[
         doc: "Show one session's metadata, turns, and fork states.",
         usage: Some("vis-agent sessions show <SESSION-ID>"),
         raw: false,
-        runnable: true,
+        run: Some(Run::Local(LocalCommand::Sessions(Sessions::On(
+            SessionAction::Show,
+        )))),
         args: &[Arg {
-            name: "session-id",
+            name: Name::SessionId,
             doc: "Session id (full UUID or unambiguous prefix).",
             kind: Kind::Text,
             flag: false,
@@ -1113,10 +1119,12 @@ pub(super) const SPECS: &[Spec] = &[
         doc: "Fork a session from its latest state.",
         usage: Some("vis-agent sessions fork <SESSION-ID> [--title TITLE]"),
         raw: false,
-        runnable: true,
+        run: Some(Run::Local(LocalCommand::Sessions(Sessions::On(
+            SessionAction::Fork,
+        )))),
         args: &[
             Arg {
-                name: "session-id",
+                name: Name::SessionId,
                 doc: "Session id (full UUID or unambiguous prefix).",
                 kind: Kind::Text,
                 flag: false,
@@ -1124,7 +1132,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "title",
+                name: Name::Title,
                 doc: "Title to set on the new fork.",
                 kind: Kind::Text,
                 flag: true,
@@ -1142,9 +1150,11 @@ pub(super) const SPECS: &[Spec] = &[
         doc: "Delete a session tree from persistent storage.",
         usage: Some("vis-agent sessions delete <SESSION-ID>"),
         raw: false,
-        runnable: true,
+        run: Some(Run::Local(LocalCommand::Sessions(Sessions::On(
+            SessionAction::Delete,
+        )))),
         args: &[Arg {
-            name: "session-id",
+            name: Name::SessionId,
             doc: "Session id (full UUID or unambiguous prefix).",
             kind: Kind::Text,
             flag: false,
@@ -1160,10 +1170,12 @@ pub(super) const SPECS: &[Spec] = &[
             "vis-agent sessions export <SESSION-ID> [--md | --atif | --html PATH | --snapshot PATH]",
         ),
         raw: false,
-        runnable: true,
+        run: Some(Run::Local(LocalCommand::Sessions(Sessions::On(
+            SessionAction::Export,
+        )))),
         args: &[
             Arg {
-                name: "session-id",
+                name: Name::SessionId,
                 doc: "Session id (full UUID or unambiguous prefix).",
                 kind: Kind::Text,
                 flag: false,
@@ -1171,7 +1183,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "md",
+                name: Name::Md,
                 doc: "Print Markdown to stdout (default).",
                 kind: Kind::Bool,
                 flag: true,
@@ -1179,7 +1191,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "atif",
+                name: Name::Atif,
                 doc: "Print ATIF JSON to stdout.",
                 kind: Kind::Bool,
                 flag: true,
@@ -1187,7 +1199,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "html",
+                name: Name::Html,
                 doc: "Write styled HTML export to PATH.",
                 kind: Kind::Text,
                 flag: true,
@@ -1195,7 +1207,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "snapshot",
+                name: Name::Snapshot,
                 doc: "Write a .vissnap snapshot of the session and its subagents to PATH.",
                 kind: Kind::Text,
                 flag: true,
@@ -1215,10 +1227,10 @@ pub(super) const SPECS: &[Spec] = &[
         doc: "Import a .vissnap snapshot or ATIF JSON as a new session.",
         usage: Some("vis-agent sessions import <FILE> [--root DIR] [--space ID] [--key KEY]"),
         raw: false,
-        runnable: true,
+        run: Some(Run::Local(LocalCommand::Sessions(Sessions::Import))),
         args: &[
             Arg {
-                name: "file",
+                name: Name::File,
                 doc: "A .vissnap snapshot or an ATIF JSON file.",
                 kind: Kind::Text,
                 flag: false,
@@ -1226,7 +1238,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "root",
+                name: Name::Root,
                 doc: "Project folder of the restored session. Default: the current folder.",
                 kind: Kind::Text,
                 flag: true,
@@ -1234,7 +1246,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "space",
+                name: Name::Space,
                 doc: "Space of the restored session.",
                 kind: Kind::Text,
                 flag: true,
@@ -1242,7 +1254,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "key",
+                name: Name::Key,
                 doc: "Restore once: a second import with the same KEY returns the first session.",
                 kind: Kind::Text,
                 flag: true,
@@ -1261,10 +1273,10 @@ pub(super) const SPECS: &[Spec] = &[
         doc: "Search session transcripts.",
         usage: Some("vis-agent sessions search <query> [--limit N]"),
         raw: false,
-        runnable: true,
+        run: Some(Run::Local(LocalCommand::Sessions(Sessions::Search))),
         args: &[
             Arg {
-                name: "query",
+                name: Name::Query,
                 doc: "Words to search for (case-insensitive token prefixes).",
                 kind: Kind::Text,
                 flag: false,
@@ -1272,7 +1284,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: true,
             },
             Arg {
-                name: "limit",
+                name: Name::Limit,
                 doc: "Max hits to print (default 25).",
                 kind: Kind::Text,
                 flag: true,
@@ -1290,7 +1302,7 @@ pub(super) const SPECS: &[Spec] = &[
         doc: "List projects with their live session counts.",
         usage: Some("vis-agent projects list"),
         raw: false,
-        runnable: true,
+        run: Some(Run::Local(LocalCommand::Projects(Projects::List))),
         args: &[],
         examples: &["vis-agent projects list"],
     },
@@ -1299,10 +1311,10 @@ pub(super) const SPECS: &[Spec] = &[
         doc: "Delete a project; with --with-sessions, every session in it too.",
         usage: Some("vis-agent projects delete <PROJECT-ID> [--with-sessions]"),
         raw: false,
-        runnable: true,
+        run: Some(Run::Local(LocalCommand::Projects(Projects::Delete))),
         args: &[
             Arg {
-                name: "project-id",
+                name: Name::ProjectId,
                 doc: "Project id (full UUID or unambiguous prefix).",
                 kind: Kind::Text,
                 flag: false,
@@ -1310,7 +1322,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "with-sessions",
+                name: Name::WithSessions,
                 doc: "Also delete every session in the project, not just the project row.",
                 kind: Kind::Bool,
                 flag: true,
@@ -1328,9 +1340,9 @@ pub(super) const SPECS: &[Spec] = &[
         doc: "List automations with their state and next run.",
         usage: Some("vis-agent automations list [--json]"),
         raw: false,
-        runnable: true,
+        run: Some(Run::Gateway(GatewayCommand::Automations(Automations::List))),
         args: &[Arg {
-            name: "json",
+            name: Name::Json,
             doc: "Print the gateway JSON unchanged, for scripts.",
             kind: Kind::Bool,
             flag: true,
@@ -1344,10 +1356,12 @@ pub(super) const SPECS: &[Spec] = &[
         doc: "Show one automation.",
         usage: Some("vis-agent automations show <ID> [--json]"),
         raw: false,
-        runnable: true,
+        run: Some(Run::Gateway(GatewayCommand::Automations(Automations::On(
+            AutomationAction::Show,
+        )))),
         args: &[
             Arg {
-                name: "id",
+                name: Name::Id,
                 doc: "Automation id (full UUID or unambiguous prefix).",
                 kind: Kind::Text,
                 flag: false,
@@ -1355,7 +1369,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "json",
+                name: Name::Json,
                 doc: "Print the gateway JSON unchanged, for scripts.",
                 kind: Kind::Bool,
                 flag: true,
@@ -1370,9 +1384,11 @@ pub(super) const SPECS: &[Spec] = &[
         doc: "Create an automation from a JSON definition, or update the one with the same name.",
         usage: Some("vis-agent automations create <FILE|->"),
         raw: false,
-        runnable: true,
+        run: Some(Run::Gateway(GatewayCommand::Automations(
+            Automations::Create,
+        ))),
         args: &[Arg {
-            name: "file",
+            name: Name::File,
             doc: "JSON definition file, or - for stdin.",
             kind: Kind::Text,
             flag: false,
@@ -1386,9 +1402,11 @@ pub(super) const SPECS: &[Spec] = &[
         doc: "Run an automation now.",
         usage: Some("vis-agent automations run <ID>"),
         raw: false,
-        runnable: true,
+        run: Some(Run::Gateway(GatewayCommand::Automations(Automations::On(
+            AutomationAction::Run,
+        )))),
         args: &[Arg {
-            name: "id",
+            name: Name::Id,
             doc: "Automation id (full UUID or unambiguous prefix).",
             kind: Kind::Text,
             flag: false,
@@ -1402,9 +1420,11 @@ pub(super) const SPECS: &[Spec] = &[
         doc: "Pause an automation.",
         usage: Some("vis-agent automations pause <ID>"),
         raw: false,
-        runnable: true,
+        run: Some(Run::Gateway(GatewayCommand::Automations(Automations::On(
+            AutomationAction::Pause,
+        )))),
         args: &[Arg {
-            name: "id",
+            name: Name::Id,
             doc: "Automation id (full UUID or unambiguous prefix).",
             kind: Kind::Text,
             flag: false,
@@ -1418,9 +1438,11 @@ pub(super) const SPECS: &[Spec] = &[
         doc: "Resume a paused automation.",
         usage: Some("vis-agent automations resume <ID>"),
         raw: false,
-        runnable: true,
+        run: Some(Run::Gateway(GatewayCommand::Automations(Automations::On(
+            AutomationAction::Resume,
+        )))),
         args: &[Arg {
-            name: "id",
+            name: Name::Id,
             doc: "Automation id (full UUID or unambiguous prefix).",
             kind: Kind::Text,
             flag: false,
@@ -1434,9 +1456,11 @@ pub(super) const SPECS: &[Spec] = &[
         doc: "Delete an automation and its runs.",
         usage: Some("vis-agent automations delete <ID>"),
         raw: false,
-        runnable: true,
+        run: Some(Run::Gateway(GatewayCommand::Automations(Automations::On(
+            AutomationAction::Delete,
+        )))),
         args: &[Arg {
-            name: "id",
+            name: Name::Id,
             doc: "Automation id (full UUID or unambiguous prefix).",
             kind: Kind::Text,
             flag: false,
@@ -1450,10 +1474,12 @@ pub(super) const SPECS: &[Spec] = &[
         doc: "Add an MCP server, with the arguments of `claude mcp add`. Options come before the server command; put the command and its arguments after --.",
         usage: Some("vis-agent mcp add [options] <name> <commandOrUrl> [args...]"),
         raw: true,
-        runnable: true,
+        run: Some(Run::Gateway(GatewayCommand::Mcp(Mcp::Manage(
+            McpServers::Add,
+        )))),
         args: &[
             Arg {
-                name: "name",
+                name: Name::Name,
                 doc: "Server name: letters, numbers, - and _.",
                 kind: Kind::Text,
                 flag: false,
@@ -1461,7 +1487,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "commandOrUrl",
+                name: Name::CommandOrUrl,
                 doc: "The command of a stdio server, or the URL of an http or sse server.",
                 kind: Kind::Text,
                 flag: false,
@@ -1469,7 +1495,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "args",
+                name: Name::Args,
                 doc: "Arguments of the command, after --.",
                 kind: Kind::Text,
                 flag: false,
@@ -1477,7 +1503,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "scope",
+                name: Name::Scope,
                 doc: "-s. local (default): private .vis/config.yml of this directory; project: shared .mcp.json; user: all your projects. Also session with --target-id.",
                 kind: Kind::Text,
                 flag: true,
@@ -1485,7 +1511,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "transport",
+                name: Name::Transport,
                 doc: "-t. stdio (default), http or sse.",
                 kind: Kind::Text,
                 flag: true,
@@ -1493,7 +1519,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "env",
+                name: Name::Env,
                 doc: "-e KEY=value. Environment of a stdio server; repeat it.",
                 kind: Kind::Text,
                 flag: true,
@@ -1501,7 +1527,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "header",
+                name: Name::Header,
                 doc: "-H \"Name: value\". Request header of an http or sse server; repeat it.",
                 kind: Kind::Text,
                 flag: true,
@@ -1509,7 +1535,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "client-id",
+                name: Name::ClientId,
                 doc: "OAuth client id of an http or sse server.",
                 kind: Kind::Text,
                 flag: true,
@@ -1517,7 +1543,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "client-secret",
+                name: Name::ClientSecret,
                 doc: "Ask for the OAuth client secret, or read MCP_CLIENT_SECRET. Vis keeps it in its token store.",
                 kind: Kind::Bool,
                 flag: true,
@@ -1525,7 +1551,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "callback-port",
+                name: Name::CallbackPort,
                 doc: "Fixed port of the OAuth callback, http://localhost:PORT/callback.",
                 kind: Kind::Text,
                 flag: true,
@@ -1533,7 +1559,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "target-id",
+                name: Name::TargetId,
                 doc: "Session id for --scope session.",
                 kind: Kind::Text,
                 flag: true,
@@ -1541,7 +1567,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "db",
+                name: Name::Db,
                 doc: "SQLite DB path whose gateway should be used.",
                 kind: Kind::Text,
                 flag: true,
@@ -1562,10 +1588,12 @@ pub(super) const SPECS: &[Spec] = &[
         doc: "Add an MCP server from a JSON string in the format of .mcp.json, like `claude mcp add-json`.",
         usage: Some("vis-agent mcp add-json [options] <name> <json>"),
         raw: true,
-        runnable: true,
+        run: Some(Run::Gateway(GatewayCommand::Mcp(Mcp::Manage(
+            McpServers::AddJson,
+        )))),
         args: &[
             Arg {
-                name: "name",
+                name: Name::Name,
                 doc: "Server name.",
                 kind: Kind::Text,
                 flag: false,
@@ -1573,7 +1601,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "json",
+                name: Name::Json,
                 doc: "The server entry as JSON.",
                 kind: Kind::Text,
                 flag: false,
@@ -1581,7 +1609,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "scope",
+                name: Name::Scope,
                 doc: "-s. local (default): private .vis/config.yml of this directory; project: shared .mcp.json; user: all your projects. Also session with --target-id.",
                 kind: Kind::Text,
                 flag: true,
@@ -1589,7 +1617,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "client-secret",
+                name: Name::ClientSecret,
                 doc: "Ask for the OAuth client secret of oauth.clientId, or read MCP_CLIENT_SECRET.",
                 kind: Kind::Bool,
                 flag: true,
@@ -1597,7 +1625,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "target-id",
+                name: Name::TargetId,
                 doc: "Session id for --scope session.",
                 kind: Kind::Text,
                 flag: true,
@@ -1605,7 +1633,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "db",
+                name: Name::Db,
                 doc: "SQLite DB path whose gateway should be used.",
                 kind: Kind::Text,
                 flag: true,
@@ -1623,10 +1651,10 @@ pub(super) const SPECS: &[Spec] = &[
         doc: "Import the MCP servers of Claude Desktop. In a terminal, you select the servers; a name that the scope has gets the suffix _1.",
         usage: Some("vis-agent mcp add-from-claude-desktop [--scope SCOPE]"),
         raw: true,
-        runnable: true,
+        run: Some(Run::Gateway(GatewayCommand::Mcp(Mcp::AddFromClaudeDesktop))),
         args: &[
             Arg {
-                name: "scope",
+                name: Name::Scope,
                 doc: "-s. local (default): private .vis/config.yml of this directory; project: shared .mcp.json; user: all your projects. Also session with --target-id.",
                 kind: Kind::Text,
                 flag: true,
@@ -1634,7 +1662,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "target-id",
+                name: Name::TargetId,
                 doc: "Session id for --scope session.",
                 kind: Kind::Text,
                 flag: true,
@@ -1642,7 +1670,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "db",
+                name: Name::Db,
                 doc: "SQLite DB path whose gateway should be used.",
                 kind: Kind::Text,
                 flag: true,
@@ -1660,10 +1688,12 @@ pub(super) const SPECS: &[Spec] = &[
         doc: "Show the scope, status and configuration of one MCP server.",
         usage: Some("vis-agent mcp get <name>"),
         raw: true,
-        runnable: true,
+        run: Some(Run::Gateway(GatewayCommand::Mcp(Mcp::Manage(
+            McpServers::Get,
+        )))),
         args: &[
             Arg {
-                name: "name",
+                name: Name::Name,
                 doc: "Server name.",
                 kind: Kind::Text,
                 flag: false,
@@ -1671,7 +1701,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "db",
+                name: Name::Db,
                 doc: "SQLite DB path whose gateway should be used.",
                 kind: Kind::Text,
                 flag: true,
@@ -1686,10 +1716,12 @@ pub(super) const SPECS: &[Spec] = &[
         doc: "List the MCP servers of the user, project and local scopes, and check that each one connects.",
         usage: Some("vis-agent mcp list"),
         raw: true,
-        runnable: true,
+        run: Some(Run::Gateway(GatewayCommand::Mcp(Mcp::Manage(
+            McpServers::List,
+        )))),
         args: &[
             Arg {
-                name: "scope",
+                name: Name::Scope,
                 doc: "-s session, with --target-id.",
                 kind: Kind::Text,
                 flag: true,
@@ -1697,7 +1729,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "target-id",
+                name: Name::TargetId,
                 doc: "Session id for --scope session.",
                 kind: Kind::Text,
                 flag: true,
@@ -1705,7 +1737,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "db",
+                name: Name::Db,
                 doc: "SQLite DB path whose gateway should be used.",
                 kind: Kind::Text,
                 flag: true,
@@ -1723,10 +1755,12 @@ pub(super) const SPECS: &[Spec] = &[
         doc: "Remove an MCP server. Without --scope, the server must be in one scope only.",
         usage: Some("vis-agent mcp remove [--scope SCOPE] <name>"),
         raw: true,
-        runnable: true,
+        run: Some(Run::Gateway(GatewayCommand::Mcp(Mcp::Manage(
+            McpServers::Remove,
+        )))),
         args: &[
             Arg {
-                name: "name",
+                name: Name::Name,
                 doc: "Server name.",
                 kind: Kind::Text,
                 flag: false,
@@ -1734,7 +1768,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "scope",
+                name: Name::Scope,
                 doc: "-s. local (default): private .vis/config.yml of this directory; project: shared .mcp.json; user: all your projects. Also session with --target-id.",
                 kind: Kind::Text,
                 flag: true,
@@ -1742,7 +1776,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "target-id",
+                name: Name::TargetId,
                 doc: "Session id for --scope session.",
                 kind: Kind::Text,
                 flag: true,
@@ -1750,7 +1784,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "db",
+                name: Name::Db,
                 doc: "SQLite DB path whose gateway should be used.",
                 kind: Kind::Text,
                 flag: true,
@@ -1768,10 +1802,10 @@ pub(super) const SPECS: &[Spec] = &[
         doc: "Run Vis as an MCP server on standard input and output, like `claude mcp serve`. Its tools are the tools of the Vis agent.",
         usage: Some("vis-agent mcp serve [-d|--debug] [--verbose]"),
         raw: true,
-        runnable: true,
+        run: Some(Run::Gateway(GatewayCommand::Mcp(Mcp::Serve))),
         args: &[
             Arg {
-                name: "debug",
+                name: Name::Debug,
                 doc: "-d. Write each message to stderr.",
                 kind: Kind::Bool,
                 flag: true,
@@ -1779,7 +1813,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "verbose",
+                name: Name::Verbose,
                 doc: "Write each message to stderr.",
                 kind: Kind::Bool,
                 flag: true,
@@ -1787,7 +1821,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "db",
+                name: Name::Db,
                 doc: "SQLite DB path whose gateway should be used.",
                 kind: Kind::Text,
                 flag: true,
@@ -1802,10 +1836,12 @@ pub(super) const SPECS: &[Spec] = &[
         doc: "Connect a server through the gateway without saving it, and show the number of its tools. Takes the arguments of add.",
         usage: Some("vis-agent mcp test [options] <name> <commandOrUrl> [args...]"),
         raw: true,
-        runnable: true,
+        run: Some(Run::Gateway(GatewayCommand::Mcp(Mcp::Manage(
+            McpServers::Test,
+        )))),
         args: &[
             Arg {
-                name: "transport",
+                name: Name::Transport,
                 doc: "-t. stdio (default), http or sse.",
                 kind: Kind::Text,
                 flag: true,
@@ -1813,7 +1849,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "env",
+                name: Name::Env,
                 doc: "-e KEY=value.",
                 kind: Kind::Text,
                 flag: true,
@@ -1821,7 +1857,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "header",
+                name: Name::Header,
                 doc: "-H \"Name: value\".",
                 kind: Kind::Text,
                 flag: true,
@@ -1829,7 +1865,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "db",
+                name: Name::Db,
                 doc: "SQLite DB path whose gateway should be used.",
                 kind: Kind::Text,
                 flag: true,
@@ -1844,10 +1880,12 @@ pub(super) const SPECS: &[Spec] = &[
         doc: "Turn a configured server back on.",
         usage: Some("vis-agent mcp enable <NAME> [--scope SCOPE --target-id ID] [--db PATH]"),
         raw: false,
-        runnable: true,
+        run: Some(Run::Gateway(GatewayCommand::Mcp(Mcp::Act(
+            McpAction::Enable,
+        )))),
         args: &[
             Arg {
-                name: "name",
+                name: Name::Name,
                 doc: "Server name.",
                 kind: Kind::Text,
                 flag: false,
@@ -1855,7 +1893,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "db",
+                name: Name::Db,
                 doc: "SQLite DB path.",
                 kind: Kind::Text,
                 flag: true,
@@ -1863,7 +1901,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "scope",
+                name: Name::Scope,
                 doc: "Settings scope: global, project or session.",
                 kind: Kind::Text,
                 flag: true,
@@ -1871,7 +1909,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "target-id",
+                name: Name::TargetId,
                 doc: "Project id/root or session id; required outside global.",
                 kind: Kind::Text,
                 flag: true,
@@ -1886,10 +1924,12 @@ pub(super) const SPECS: &[Spec] = &[
         doc: "Turn a configured server off without deleting it.",
         usage: Some("vis-agent mcp disable <NAME> [--scope SCOPE --target-id ID] [--db PATH]"),
         raw: false,
-        runnable: true,
+        run: Some(Run::Gateway(GatewayCommand::Mcp(Mcp::Act(
+            McpAction::Disable,
+        )))),
         args: &[
             Arg {
-                name: "name",
+                name: Name::Name,
                 doc: "Server name.",
                 kind: Kind::Text,
                 flag: false,
@@ -1897,7 +1937,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "db",
+                name: Name::Db,
                 doc: "SQLite DB path.",
                 kind: Kind::Text,
                 flag: true,
@@ -1905,7 +1945,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "scope",
+                name: Name::Scope,
                 doc: "Settings scope: global, project or session.",
                 kind: Kind::Text,
                 flag: true,
@@ -1913,7 +1953,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "target-id",
+                name: Name::TargetId,
                 doc: "Project id/root or session id; required outside global.",
                 kind: Kind::Text,
                 flag: true,
@@ -1928,10 +1968,10 @@ pub(super) const SPECS: &[Spec] = &[
         doc: "Stop a server now and hold it down until started again (runtime only, config unchanged).",
         usage: Some("vis-agent mcp kill <NAME> [--db PATH]"),
         raw: false,
-        runnable: true,
+        run: Some(Run::Gateway(GatewayCommand::Mcp(Mcp::Act(McpAction::Kill)))),
         args: &[
             Arg {
-                name: "name",
+                name: Name::Name,
                 doc: "Server name.",
                 kind: Kind::Text,
                 flag: false,
@@ -1939,7 +1979,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "db",
+                name: Name::Db,
                 doc: "SQLite DB path.",
                 kind: Kind::Text,
                 flag: true,
@@ -1954,10 +1994,12 @@ pub(super) const SPECS: &[Spec] = &[
         doc: "Undo a kill and reconnect a server now.",
         usage: Some("vis-agent mcp start <NAME> [--db PATH]"),
         raw: false,
-        runnable: true,
+        run: Some(Run::Gateway(GatewayCommand::Mcp(Mcp::Act(
+            McpAction::Start,
+        )))),
         args: &[
             Arg {
-                name: "name",
+                name: Name::Name,
                 doc: "Server name.",
                 kind: Kind::Text,
                 flag: false,
@@ -1965,7 +2007,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "db",
+                name: Name::Db,
                 doc: "SQLite DB path.",
                 kind: Kind::Text,
                 flag: true,
@@ -1980,10 +2022,12 @@ pub(super) const SPECS: &[Spec] = &[
         doc: "Begin the headless OAuth 2.1 flow (RFC 9728/8414 discovery, dynamic client registration, PKCE) for an HTTP server. Prints the authorize URL to open and the auth-complete command to run after.",
         usage: Some("vis-agent mcp auth-start <NAME> [--db PATH]"),
         raw: false,
-        runnable: true,
+        run: Some(Run::Gateway(GatewayCommand::Mcp(Mcp::Act(
+            McpAction::AuthStart,
+        )))),
         args: &[
             Arg {
-                name: "name",
+                name: Name::Name,
                 doc: "Server name (must be Streamable HTTP).",
                 kind: Kind::Text,
                 flag: false,
@@ -1991,7 +2035,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "db",
+                name: Name::Db,
                 doc: "SQLite DB path.",
                 kind: Kind::Text,
                 flag: true,
@@ -2008,10 +2052,12 @@ pub(super) const SPECS: &[Spec] = &[
             "vis-agent mcp auth-complete <NAME> --flow-id ID --input URL_OR_CODE [--db PATH]",
         ),
         raw: false,
-        runnable: true,
+        run: Some(Run::Gateway(GatewayCommand::Mcp(Mcp::Act(
+            McpAction::AuthComplete,
+        )))),
         args: &[
             Arg {
-                name: "name",
+                name: Name::Name,
                 doc: "Server name.",
                 kind: Kind::Text,
                 flag: false,
@@ -2019,7 +2065,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "flow-id",
+                name: Name::FlowId,
                 doc: "flow_id printed by auth-start.",
                 kind: Kind::Text,
                 flag: true,
@@ -2027,7 +2073,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "input",
+                name: Name::Input,
                 doc: "The pasted redirect URL, or its bare authorization code.",
                 kind: Kind::Text,
                 flag: true,
@@ -2035,7 +2081,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "db",
+                name: Name::Db,
                 doc: "SQLite DB path.",
                 kind: Kind::Text,
                 flag: true,
@@ -2052,10 +2098,12 @@ pub(super) const SPECS: &[Spec] = &[
         doc: "Read an in-flight OAuth flow's verdict without blocking: pending, ok, or error.",
         usage: Some("vis-agent mcp auth-poll <NAME> --flow-id ID [--db PATH]"),
         raw: false,
-        runnable: true,
+        run: Some(Run::Gateway(GatewayCommand::Mcp(Mcp::Act(
+            McpAction::AuthPoll,
+        )))),
         args: &[
             Arg {
-                name: "name",
+                name: Name::Name,
                 doc: "Server name.",
                 kind: Kind::Text,
                 flag: false,
@@ -2063,7 +2111,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "flow-id",
+                name: Name::FlowId,
                 doc: "flow_id printed by auth-start.",
                 kind: Kind::Text,
                 flag: true,
@@ -2071,7 +2119,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "db",
+                name: Name::Db,
                 doc: "SQLite DB path.",
                 kind: Kind::Text,
                 flag: true,
@@ -2086,10 +2134,12 @@ pub(super) const SPECS: &[Spec] = &[
         doc: "Abandon an in-flight OAuth flow and release its loopback listener.",
         usage: Some("vis-agent mcp auth-cancel <NAME> --flow-id ID [--db PATH]"),
         raw: false,
-        runnable: true,
+        run: Some(Run::Gateway(GatewayCommand::Mcp(Mcp::Act(
+            McpAction::AuthCancel,
+        )))),
         args: &[
             Arg {
-                name: "name",
+                name: Name::Name,
                 doc: "Server name.",
                 kind: Kind::Text,
                 flag: false,
@@ -2097,7 +2147,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "flow-id",
+                name: Name::FlowId,
                 doc: "flow_id to abandon.",
                 kind: Kind::Text,
                 flag: true,
@@ -2105,7 +2155,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "db",
+                name: Name::Db,
                 doc: "SQLite DB path.",
                 kind: Kind::Text,
                 flag: true,
@@ -2120,10 +2170,12 @@ pub(super) const SPECS: &[Spec] = &[
         doc: "Forget the gateway's persisted OAuth tokens for a server.",
         usage: Some("vis-agent mcp auth-logout <NAME> [--db PATH]"),
         raw: false,
-        runnable: true,
+        run: Some(Run::Gateway(GatewayCommand::Mcp(Mcp::Act(
+            McpAction::AuthLogout,
+        )))),
         args: &[
             Arg {
-                name: "name",
+                name: Name::Name,
                 doc: "Server name.",
                 kind: Kind::Text,
                 flag: false,
@@ -2131,7 +2183,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "db",
+                name: Name::Db,
                 doc: "SQLite DB path.",
                 kind: Kind::Text,
                 flag: true,
@@ -2146,7 +2198,7 @@ pub(super) const SPECS: &[Spec] = &[
         doc: "List native packages and packages for the selected runtime.",
         usage: Some("vis-agent extension list"),
         raw: false,
-        runnable: true,
+        run: Some(Run::Local(LocalCommand::Extension(Extension::List))),
         args: &[],
         examples: &[],
     },
@@ -2157,10 +2209,10 @@ pub(super) const SPECS: &[Spec] = &[
             "vis-agent extension install SOURCE [--trust] [--allow-http] [--save] [--subdirectory PATH] [--version VERSION | --revision SHA | --sha256 DIGEST] [--project | --global]",
         ),
         raw: false,
-        runnable: true,
+        run: Some(Run::Local(LocalCommand::Extension(Extension::Install))),
         args: &[
             Arg {
-                name: "source",
+                name: Name::Source,
                 doc: "Catalog identifier owner/repository[/folder], HTTPS URL, native release link, vis-extension.json or directory. Start a local relative path with ./",
                 kind: Kind::Text,
                 flag: false,
@@ -2168,7 +2220,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "trust",
+                name: Name::Trust,
                 doc: "Skip the native install summary unless a program runs outside the jail.",
                 kind: Kind::Bool,
                 flag: true,
@@ -2176,7 +2228,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "allow-http",
+                name: Name::AllowHttp,
                 doc: "Allow HTTP for a native release link. Use only on trusted local networks.",
                 kind: Kind::Bool,
                 flag: true,
@@ -2184,7 +2236,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "subdirectory",
+                name: Name::Subdirectory,
                 doc: "Project folder when the source names the repository only; defaults to its root.",
                 kind: Kind::Text,
                 flag: true,
@@ -2192,7 +2244,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "revision",
+                name: Name::Revision,
                 doc: "Reviewed full Git commit SHA for a GitHub install.",
                 kind: Kind::Text,
                 flag: true,
@@ -2200,7 +2252,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "sha256",
+                name: Name::Sha256,
                 doc: "Expected SHA-256 digest of the selected archive.",
                 kind: Kind::Text,
                 flag: true,
@@ -2208,7 +2260,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "version",
+                name: Name::Version,
                 doc: "Approved release version; defaults to the latest approved stable release.",
                 kind: Kind::Text,
                 flag: true,
@@ -2216,7 +2268,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "project",
+                name: Name::Project,
                 doc: "Install for this project only.",
                 kind: Kind::Bool,
                 flag: true,
@@ -2224,7 +2276,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "global",
+                name: Name::Global,
                 doc: "Install for all projects (the default).",
                 kind: Kind::Bool,
                 flag: true,
@@ -2232,7 +2284,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "save",
+                name: Name::Save,
                 doc: "Save the installed package in configuration for extension sync.",
                 kind: Kind::Bool,
                 flag: true,
@@ -2247,7 +2299,7 @@ pub(super) const SPECS: &[Spec] = &[
         doc: "Remove the active native or runtime package in the chosen scope.",
         usage: Some("vis-agent extension remove NAME [--project | --global]"),
         raw: false,
-        runnable: true,
+        run: Some(Run::Local(LocalCommand::Extension(Extension::Remove))),
         args: EXTENSION_NAME_SCOPE,
         examples: &[],
     },
@@ -2258,10 +2310,10 @@ pub(super) const SPECS: &[Spec] = &[
             "vis-agent extension sync (--trust | --dry-run) [--project | --global] [--refresh] [--prune]",
         ),
         raw: false,
-        runnable: true,
+        run: Some(Run::Local(LocalCommand::Extension(Extension::Sync))),
         args: &[
             Arg {
-                name: "trust",
+                name: Name::Trust,
                 doc: "Allow reviewed packages and their build backends to run.",
                 kind: Kind::Bool,
                 flag: true,
@@ -2269,7 +2321,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "project",
+                name: Name::Project,
                 doc: "Sync only this project's declarations.",
                 kind: Kind::Bool,
                 flag: true,
@@ -2277,7 +2329,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "global",
+                name: Name::Global,
                 doc: "Sync only global declarations.",
                 kind: Kind::Bool,
                 flag: true,
@@ -2285,7 +2337,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "refresh",
+                name: Name::Refresh,
                 doc: "Recheck approved releases for unpinned declarations.",
                 kind: Kind::Bool,
                 flag: true,
@@ -2293,7 +2345,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "prune",
+                name: Name::Prune,
                 doc: "Unlink packages that sync owns when they are not in configuration. Keep the local source.",
                 kind: Kind::Bool,
                 flag: true,
@@ -2301,7 +2353,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "dry-run",
+                name: Name::DryRun,
                 doc: "List old entries in known projects and show package actions without fetching or preparing packages.",
                 kind: Kind::Bool,
                 flag: true,
@@ -2316,10 +2368,10 @@ pub(super) const SPECS: &[Spec] = &[
         doc: "List approved versions and check whether an installed extension has an update.",
         usage: Some("vis-agent extension versions SOURCE [--subdirectory PATH] [--project]"),
         raw: false,
-        runnable: true,
+        run: Some(Run::Local(LocalCommand::Extension(Extension::Versions))),
         args: &[
             Arg {
-                name: "source",
+                name: Name::Source,
                 doc: "Catalog identifier owner/repository[/folder] or HTTPS repository URL.",
                 kind: Kind::Text,
                 flag: false,
@@ -2327,7 +2379,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "subdirectory",
+                name: Name::Subdirectory,
                 doc: "Project folder; omitted uses the sole installed project or repository root.",
                 kind: Kind::Text,
                 flag: true,
@@ -2335,7 +2387,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "project",
+                name: Name::Project,
                 doc: "Check the project installation.",
                 kind: Kind::Bool,
                 flag: true,
@@ -2352,10 +2404,10 @@ pub(super) const SPECS: &[Spec] = &[
             "vis-agent extension update SOURCE --trust [--subdirectory PATH] [--version VERSION] [--sha256 DIGEST] [--project]",
         ),
         raw: false,
-        runnable: true,
+        run: Some(Run::Local(LocalCommand::Extension(Extension::Update))),
         args: &[
             Arg {
-                name: "source",
+                name: Name::Source,
                 doc: "Catalog identifier owner/repository[/folder] or HTTPS URL of an installation.",
                 kind: Kind::Text,
                 flag: false,
@@ -2363,7 +2415,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "subdirectory",
+                name: Name::Subdirectory,
                 doc: "Project folder; required when several extensions from this repository are installed.",
                 kind: Kind::Text,
                 flag: true,
@@ -2371,7 +2423,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "trust",
+                name: Name::Trust,
                 doc: "Allow the reviewed source and build backend to run with your permissions.",
                 kind: Kind::Bool,
                 flag: true,
@@ -2379,7 +2431,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "version",
+                name: Name::Version,
                 doc: "Select an approved release explicitly.",
                 kind: Kind::Text,
                 flag: true,
@@ -2387,7 +2439,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "sha256",
+                name: Name::Sha256,
                 doc: "Expected SHA-256 digest of the native archive; unattended native updates need it.",
                 kind: Kind::Text,
                 flag: true,
@@ -2395,7 +2447,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "project",
+                name: Name::Project,
                 doc: "Change the project installation only.",
                 kind: Kind::Bool,
                 flag: true,
@@ -2410,7 +2462,7 @@ pub(super) const SPECS: &[Spec] = &[
         doc: "Attach a real terminal to a live bash process (bash op \"background\").",
         usage: Some("vis-agent extension bash attach <id>"),
         raw: false,
-        runnable: false,
+        run: None,
         args: &[],
         examples: &[],
     },
@@ -2419,10 +2471,10 @@ pub(super) const SPECS: &[Spec] = &[
         doc: "Join a bash process's PTY in your terminal; Ctrl-] detaches (child keeps running).",
         usage: Some("vis-agent extension bash attach <id> [--socket PATH]"),
         raw: false,
-        runnable: true,
+        run: Some(Run::Local(LocalCommand::ShellAttach)),
         args: &[
             Arg {
-                name: "id",
+                name: Name::Id,
                 doc: "Bash process id.",
                 kind: Kind::Text,
                 flag: false,
@@ -2430,7 +2482,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "socket",
+                name: Name::Socket,
                 doc: "Attach to this socket path.",
                 kind: Kind::Text,
                 flag: true,

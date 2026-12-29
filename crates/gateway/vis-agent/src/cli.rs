@@ -71,7 +71,10 @@ Usage: vis-agent uninstall [--yes] [--keep-data] [--dry-run]
   --dry-run    show what the command removes, and change nothing.
 ";
 
-use vis_gateway_server::vis_cli::completion::Extra;
+use vis_gateway_server::vis_cli::{
+    Name,
+    completion::{BUILDS, COMPLETION_ACTIONS, Extra},
+};
 
 /// The commands of this binary for shell completion. The engine adds its own tree.
 pub(crate) const COMPLETION: &[Extra] = &[
@@ -87,14 +90,14 @@ pub(crate) const COMPLETION: &[Extra] = &[
         doc: "Install a build: the newest of the track, a track, or a version",
         values: UPDATE.values,
         flags: UPDATE.flags,
-        positional: Some("update"),
+        positional: Some(BUILDS),
     },
     Extra {
         name: "upgrade",
         doc: "Install a build (alias of update)",
         values: UPDATE.values,
         flags: UPDATE.flags,
-        positional: Some("update"),
+        positional: Some(BUILDS),
     },
     Extra {
         name: "rollback",
@@ -122,32 +125,32 @@ pub(crate) const COMPLETION: &[Extra] = &[
         doc: "Install or print shell completion",
         values: &[],
         flags: &[],
-        positional: Some("completion-actions"),
+        positional: Some(COMPLETION_ACTIONS),
     },
 ];
 
 #[derive(Clone, Copy)]
 pub(crate) struct Spec {
-    pub(crate) values: &'static [&'static str],
-    pub(crate) flags: &'static [&'static str],
+    pub(crate) values: &'static [Name],
+    pub(crate) flags: &'static [Name],
     pub(crate) positional: usize,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Parsed {
-    pub(crate) values: BTreeMap<String, String>,
-    pub(crate) flags: Vec<String>,
+    pub(crate) values: BTreeMap<Name, String>,
+    pub(crate) flags: Vec<Name>,
     pub(crate) positional: Vec<String>,
     pub(crate) help: bool,
 }
 
 impl Parsed {
-    pub(crate) fn value(&self, name: &str) -> Option<&str> {
-        self.values.get(name).map(String::as_str)
+    pub(crate) fn value(&self, name: Name) -> Option<&str> {
+        self.values.get(&name).map(String::as_str)
     }
 
-    pub(crate) fn flag(&self, name: &str) -> bool {
-        self.flags.iter().any(|flag| flag == name)
+    pub(crate) fn flag(&self, name: Name) -> bool {
+        self.flags.contains(&name)
     }
 }
 
@@ -162,16 +165,19 @@ fn long_option<'a>(
     let (name, inline) = name
         .split_once('=')
         .map_or((name, None), |(n, v)| (n, Some(v)));
+    let Some(name) = Name::read(name) else {
+        return Ok(false);
+    };
     if spec.values.contains(&name) {
         let value = inline.map_or_else(|| rest.next().cloned().unwrap_or_default(), str::to_owned);
         if value.is_empty() {
             return Err(vec![format!("{command}: --{name} needs a value")]);
         }
-        parsed.values.insert(name.to_owned(), value);
+        parsed.values.insert(name, value);
         return Ok(true);
     }
     if spec.flags.contains(&name) && inline.is_none() {
-        parsed.flags.push(name.to_owned());
+        parsed.flags.push(name);
         return Ok(true);
     }
     Ok(false)
@@ -190,8 +196,8 @@ pub(crate) fn parse(command: &str, args: &[String], spec: Spec) -> Result<Parsed
         {
             continue;
         }
-        if arg == "-y" && spec.flags.contains(&"yes") {
-            parsed.flags.push("yes".to_owned());
+        if arg == "-y" && spec.flags.contains(&Name::Yes) {
+            parsed.flags.push(Name::Yes);
             continue;
         }
         // Vis words these errors for each command.
@@ -219,27 +225,33 @@ pub(crate) fn parse(command: &str, args: &[String], spec: Spec) -> Result<Parsed
 }
 
 pub(crate) const INSTALL: Spec = Spec {
-    values: &["install-dir", "track", "version", "components", "runtimes"],
-    flags: &["keep-gateway", "no-modify-path"],
+    values: &[
+        Name::InstallDir,
+        Name::Track,
+        Name::Version,
+        Name::Components,
+        Name::Runtimes,
+    ],
+    flags: &[Name::KeepGateway, Name::NoModifyPath],
     positional: 0,
 };
 
 /// `track` stays for older desktop apps and scripts. The help leaves it out.
 pub(crate) const UPDATE: Spec = Spec {
-    values: &["track", "components", "runtimes"],
-    flags: &["keep-gateway", "list"],
+    values: &[Name::Track, Name::Components, Name::Runtimes],
+    flags: &[Name::KeepGateway, Name::List],
     positional: 1,
 };
 
 pub(crate) const UNINSTALL: Spec = Spec {
     values: &[],
-    flags: &["yes", "keep-data", "dry-run"],
+    flags: &[Name::Yes, Name::KeepData, Name::DryRun],
     positional: 0,
 };
 
 pub(crate) const DESKTOP: Spec = Spec {
-    values: &["track", "gateway", "gateway-token"],
-    flags: &["update", "no-gateway", "debug", "verbose"],
+    values: &[Name::Track, Name::Gateway, Name::GatewayToken],
+    flags: &[Name::Update, Name::NoGateway, Name::Debug, Name::Verbose],
     positional: 0,
 };
 
@@ -266,9 +278,9 @@ mod tests {
         )
         .unwrap();
         assert_eq!(parsed.positional, ["v0.2.0"]);
-        assert_eq!(parsed.value("track"), Some("release"));
-        assert_eq!(parsed.value("components"), Some("web"));
-        assert!(parsed.flag("keep-gateway"));
+        assert_eq!(parsed.value(Name::Track), Some("release"));
+        assert_eq!(parsed.value(Name::Components), Some("web"));
+        assert!(parsed.flag(Name::KeepGateway));
         for text in ["v1 v2", "--nope", "--track", "--keep-gateway=1"] {
             assert!(parse("update", &args(text), UPDATE).is_err(), "{text}");
         }
@@ -276,7 +288,7 @@ mod tests {
         assert!(
             parse("uninstall", &args("-y --dry-run"), UNINSTALL)
                 .unwrap()
-                .flag("yes")
+                .flag(Name::Yes)
         );
     }
 }

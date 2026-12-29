@@ -379,9 +379,9 @@ pub(super) fn run(
     let mut sync = Sync {
         host,
         rt,
-        dry: args.flag("dry-run"),
-        refresh: args.flag("refresh"),
-        prune: args.flag("prune"),
+        dry: args.flag(Name::DryRun),
+        refresh: args.flag(Name::Refresh),
+        prune: args.flag(Name::Prune),
         digest: None,
         out: String::new(),
         warnings: String::new(),
@@ -389,10 +389,10 @@ pub(super) fn run(
         failed: 0,
     };
     let plan = Plan::new(sync.host.home, cwd, global, config);
-    if !args.flag("project") {
+    if !args.flag(Name::Project) {
         sync.scope("global", &plan.global, &plan.persisted)?;
     }
-    if !args.flag("global") && !plan.alias {
+    if !args.flag(Name::Global) && !plan.alias {
         sync.scope("project", &plan.project, &plan.overlay)?;
     }
     let (verb, suffix) = if sync.dry {

@@ -4,7 +4,7 @@ use vis_contract::{foreign, web::WebLaunch};
 mod pairing;
 
 pub(crate) fn advertise(args: &Arguments) -> Option<String> {
-    args.value("advertise")
+    args.value(Name::Advertise)
         .map(str::to_owned)
         .or_else(|| nonblank("VIS_GATEWAY_ADVERTISE"))
 }
@@ -132,8 +132,7 @@ fn pair_endpoint(
     strict: bool,
 ) -> io::Result<String> {
     let status = endpoint.status()?;
-    let host = status.host.as_deref().unwrap_or("localhost");
-    let port = status.port.unwrap_or(vis_gateway_core::DEFAULT_PORT);
+    let host = status.host.as_str();
     let target = endpoint.local_pid.is_none().then(|| endpoint.url());
     if strict && target.is_none() && loopback(host) && advertised.is_none() {
         let tailscale = crate::server::tailscale_hosts().into_iter().next();
@@ -152,7 +151,7 @@ fn pair_endpoint(
     } else {
         None
     };
-    pairing(host, port, target.as_deref(), advertised, token)
+    pairing(host, status.port, target.as_deref(), advertised, token)
 }
 
 pub(super) fn pair(globals: &Globals, args: &Arguments) -> io::Result<Output> {
@@ -222,7 +221,7 @@ pub(super) fn web(globals: &Globals, args: &Arguments) -> io::Result<Output> {
             }
             endpoint
         } else if let Some(host) = args
-            .value("host")
+            .value(Name::Host)
             .filter(|h| !loopback(h) && *h != "0.0.0.0")
         {
             let remote = Globals {
@@ -251,12 +250,12 @@ pub(super) fn web(globals: &Globals, args: &Arguments) -> io::Result<Output> {
         escaped(&launch.code),
         escaped(&launch.gateway_id)
     );
-    let mut output = if args.flag("pair") {
+    let mut output = if args.flag(Name::Pair) {
         pair_endpoint(&endpoint, address.as_deref(), false)?
     } else {
         String::new()
     };
-    if args.flag("no-open") {
+    if args.flag(Name::NoOpen) {
         output.push_str(&link);
         output.push('\n');
     } else {
@@ -279,7 +278,7 @@ pub(super) fn web(globals: &Globals, args: &Arguments) -> io::Result<Output> {
 
 pub(super) fn doctor(globals: &Globals, args: &Arguments) -> io::Result<Output> {
     let days = args
-        .value("days")
+        .value(Name::Days)
         .map(|value| {
             value
                 .parse::<u64>()
@@ -299,9 +298,9 @@ pub(super) fn doctor(globals: &Globals, args: &Arguments) -> io::Result<Output> 
     {
         use crate::host::runtime::doctor;
         use std::io::IsTerminal;
-        if args.flag("purge") {
+        if args.flag(Name::Purge) {
             return Ok(
-                match doctor::purge(&opt.home, &opt.db, days, args.flag("dry-run")) {
+                match doctor::purge(&opt.home, &opt.db, days, args.flag(Name::DryRun)) {
                     Ok(text) => Output::stdout(format!("{text}\n")),
                     Err(text) => Output {
                         stderr: format!("{text}\n"),
@@ -364,7 +363,7 @@ mod tests {
         const CHILD: &str = "VIS_TEST_PAIR_ADDRESS";
         if let Ok(expected) = env::var(CHILD) {
             let mut args = Arguments::default();
-            args.values.insert("pair", Some("true".into()));
+            args.give(Name::Pair, Some("true".into()));
             if expected == "invalid" {
                 let mut opt = Options::new(&Globals::default(), &args).unwrap();
                 assert!(local_web(&mut opt, |_| panic!("started before validation")).is_err());
@@ -377,9 +376,9 @@ mod tests {
                     .advertise
             };
             assert_eq!(read(&args).unwrap_or_default(), expected);
-            args.values.insert("advertise", Some(" ".into()));
+            args.give(Name::Advertise, Some(" ".into()));
             assert!(Options::for_start(&Globals::default(), &args).is_err());
-            args.values.insert("advertise", Some("cli.test".into()));
+            args.give(Name::Advertise, Some("cli.test".into()));
             assert_eq!(read(&args).as_deref(), Some("cli.test"));
             return;
         }

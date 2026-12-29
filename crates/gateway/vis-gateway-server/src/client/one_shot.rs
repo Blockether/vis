@@ -1,57 +1,62 @@
 use super::*;
-use std::io::Write as _;
+use std::{collections::BTreeMap, io::Write as _};
 use vis_codec::sse::{Decoder, Item};
 use vis_contract::{
     content::Block,
-    event::{StepText, StepTextField, StepUpdated},
-    open::or_default,
-    sessions::ModelPref,
+    event::{Kind, StepText, StepTextField, StepUpdated, TurnEnded},
+    provider::ModelsCatalog,
+    sessions::{ModelPref, SessionCreated, SessionModel},
+    settings::{Setting, SettingAction, SettingEditor, SettingScope, SettingSource, SettingType},
     steps::{Step, StepStatus},
+    turns::{Turn, TurnSettledStatus, TurnStatus},
 };
 
-/// The part of a turn that the command reads.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Turn {
-    #[serde(deserialize_with = "or_default")]
-    status: String,
-    #[serde(deserialize_with = "or_default")]
-    error: Option<Problem>,
-    content: Vec<Block>,
+/// How a turn ended: the parts that the command shows.
+#[derive(Clone, Copy)]
+struct End<'a> {
+    is_complete: bool,
+    error: Option<&'a str>,
+    content: &'a [Block],
 }
 
-impl Turn {
-    /// The turn has no final status.
-    fn is_open(&self) -> bool {
-        matches!(
-            self.status.as_str(),
-            "running" | "streaming" | "queued" | "pending"
-        )
+impl<'a> From<&'a Turn> for End<'a> {
+    fn from(turn: &'a Turn) -> Self {
+        Self {
+            is_complete: turn.status == TurnStatus::Completed,
+            error: turn.error.as_deref(),
+            content: turn.content.as_deref().unwrap_or_default(),
+        }
     }
+}
 
-    fn is_complete(&self) -> bool {
-        matches!(self.status.as_str(), "completed" | "done")
+impl<'a> From<&'a TurnEnded> for End<'a> {
+    fn from(turn: &'a TurnEnded) -> Self {
+        Self {
+            is_complete: turn.status == TurnSettledStatus::Completed,
+            error: turn.error.as_deref(),
+            content: turn.content.as_deref().unwrap_or_default(),
+        }
     }
+}
 
-    fn error(&self) -> Option<String> {
-        let error = self.error.as_ref()?;
-        Some(format_error_text(error.message()))
+impl<'a> End<'a> {
+    fn error(self) -> Option<String> {
+        self.error.map(format_error_text)
     }
 
     /// The messages of the error blocks.
-    fn block_errors(&self) -> Vec<&str> {
-        let errors = self.content.iter().filter_map(|block| {
+    fn block_errors(self) -> impl Iterator<Item = &'a str> {
+        self.content.iter().filter_map(|block| {
             if let Block::Error(error) = block {
                 Some(error.message.as_str())
             } else {
                 None
             }
-        });
-        errors.collect()
+        })
     }
 
     /// The Markdown of the answer.
-    fn text(&self) -> String {
+    fn text(self) -> String {
         let parts = self.content.iter().filter_map(|block| {
             if let Block::Prose { markdown, .. } | Block::Visual { markdown, .. } = block {
                 Some(markdown.as_str())
@@ -61,28 +66,53 @@ impl Turn {
         });
         parts.collect::<Vec<_>>().join("\n\n")
     }
+
+    /// The end as people read it.
+    fn output(self, is_streamed: bool) -> Output {
+        let stdout = if let Some(error) = self.error() {
+            format!("{error}\n")
+        } else if is_streamed {
+            "\n".into()
+        } else {
+            format!("{}\n", self.text())
+        };
+        Output {
+            stdout,
+            code: u8::from(!self.is_complete),
+            ..Output::default()
+        }
+    }
 }
 
-/// A turn, and the record of it that `--json` prints with all its fields.
-struct Answer {
-    record: serde_json::Map<String, Value>,
-    turn: Turn,
+/// What `--json` prints: the record of the turn, and what `--json-schema` adds to it.
+#[derive(Serialize)]
+struct Report<'a> {
+    #[serde(flatten)]
+    turn: &'a Turn,
+    /// The answer that matches the schema.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    structured: Option<&'a Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    structured_attempts: Option<u32>,
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    schema_errors: &'a [String],
 }
 
-impl Answer {
-    fn new(record: serde_json::Map<String, Value>) -> io::Result<Self> {
-        let turn = Turn::deserialize(&record).map_err(io::Error::other)?;
-        Ok(Self { record, turn })
+impl<'a> Report<'a> {
+    const fn new(turn: &'a Turn) -> Self {
+        Self {
+            turn,
+            structured: None,
+            structured_attempts: None,
+            schema_errors: &[],
+        }
     }
 
-    /// Add a field of this command to the record.
-    fn note(&mut self, key: &str, value: impl Into<Value>) {
-        self.record.insert(key.to_owned(), value.into());
-    }
-
-    fn json(mut self, sid: &str) -> String {
-        self.note("session_id", sid);
-        format!("{}\n", Value::Object(self.record))
+    fn output(&self, is_valid: bool) -> Output {
+        Output {
+            code: u8::from(!is_valid),
+            ..Output::stdout(format!("{}\n", crate::json_text(self)))
+        }
     }
 }
 
@@ -94,34 +124,34 @@ struct Plan {
 
 pub(super) fn execute(globals: &Globals, args: &Arguments) -> io::Result<Output> {
     if [
-        "full-trace-json-stream",
-        "full-trace-stream",
-        "reasoning-effort",
+        Name::FullTraceJsonStream,
+        Name::FullTraceStream,
+        Name::ReasoningEffort,
     ]
     .iter()
-    .any(|key| args.values.contains_key(key))
+    .any(|name| args.flag(*name))
     {
         return Ok(Output::unimplemented());
     }
     // Check the schema and the toggles before any provider spend: a mistake is a usage error.
-    let schema = match args.value("json-schema") {
+    let schema = match args.value(Name::JsonSchema) {
         None => None,
         Some(value) => match structured::read_arg(value, env::var_os("HOME").map(PathBuf::from)) {
             Ok(arg) => Some(arg.schema),
-            Err(error) => return Ok(schema_error(args.flag("json"), &error)),
+            Err(error) => return Ok(schema_error(args.flag(Name::Json), &error)),
         },
     };
     let plan = Plan {
         schema,
-        toggles: toggle_pairs(args.value("toggles"))?,
+        toggles: toggle_pairs(args.value(Name::Toggles))?,
     };
     if Endpoint::remote(globals)?.is_none()
         && let Some(refusal) = crate::config::refusal(
             &Options::new(globals, args)?.home,
             Some(&env::current_dir()?),
             vis_config::ConfigSources {
-                global: !args.flag("no-global"),
-                project: !args.flag("no-project"),
+                global: !args.flag(Name::NoGlobal),
+                project: !args.flag(Name::NoProject),
             },
         )
     {
@@ -136,25 +166,20 @@ pub(super) fn execute(globals: &Globals, args: &Arguments) -> io::Result<Output>
     result
 }
 
-/// The part of a session that the command reads.
-#[derive(Deserialize)]
-struct Session {
-    #[serde(default)]
-    id: String,
-}
-
 fn execute_session(
     endpoint: &Endpoint,
     globals: &Globals,
     args: &Arguments,
     plan: &Plan,
 ) -> io::Result<Output> {
-    let existing = args.value("session-id");
-    let session: Session = if let Some(id) = existing {
+    let existing = args.value(Name::SessionId);
+    let created;
+    let sid = if let Some(id) = existing {
         if !is_uuid(id) {
             return Err(argument("Use a full session ID for this gateway."));
         }
-        endpoint.get(&format!("/v1/sessions/{id}"))?
+        let IgnoredAny = endpoint.get(&format!("/v1/sessions/{id}"))?;
+        id
     } else {
         let values = |k| {
             args.value(k).map(|s| {
@@ -165,33 +190,33 @@ fn execute_session(
             })
         };
         let sources = [
-            (!args.flag("no-global")).then_some("global"),
-            (!args.flag("no-project")).then_some("project"),
+            (!args.flag(Name::NoGlobal)).then_some(Source::Global),
+            (!args.flag(Name::NoProject)).then_some(Source::Project),
         ]
         .into_iter()
         .flatten()
         .collect::<Vec<_>>();
         let root = env::current_dir()?;
-        let body = json!(NewSession {
+        let body = wire(&NewSession {
             channel: Some("cli"),
-            title: args.value("name"),
+            title: args.value(Name::Name),
             root: &root.to_string_lossy(),
             runtime_id: globals.runtime.as_deref(),
             sources: Some(sources),
-            extensions: values("extensions"),
+            extensions: values(Name::Extensions),
         });
-        endpoint.request_for(SLOW, Method::POST, "/v1/sessions", Some(body))?
+        let session: SessionCreated =
+            endpoint.request_for(SLOW, Method::POST, "/v1/sessions", Some(body))?;
+        created = session.id;
+        &created
     };
-    let sid = Some(session.id.as_str())
-        .filter(|id| is_uuid(id))
-        .ok_or_else(|| argument("The gateway did not return a session ID."))?;
     let route = format!("/v1/sessions/{sid}");
     let chosen = choose_model(endpoint, &route, args, existing.is_some());
-    let is_kept = existing.is_some() || args.flag("persist") && chosen.is_ok();
+    let is_kept = existing.is_some() || args.flag(Name::Persist) && chosen.is_ok();
     let result = chosen.and_then(|before| {
         let mut output = with_toggles(endpoint, sid, &plan.toggles, existing.is_some(), || {
             let output = run(endpoint, sid, &route, args, plan.schema.as_ref())?;
-            Ok(match args.value("trajectory") {
+            Ok(match args.value(Name::Trajectory) {
                 Some(path) => trajectory(endpoint, &route, path, output),
                 None => output,
             })
@@ -218,60 +243,64 @@ fn run(
     args: &Arguments,
     schema: Option<&Value>,
 ) -> io::Result<Output> {
-    let prompt = args.value("prompt").unwrap_or_default();
-    let is_json = args.flag("json");
+    let prompt = args.value(Name::Prompt).unwrap_or_default();
+    let is_json = args.flag(Name::Json);
+    let start = |request: &str| Running::start(endpoint, sid, route, request);
     let Some(schema) = schema else {
-        let is_plain = !is_json && !args.flag("code");
-        let (answer, streamed) = turn(endpoint, sid, route, prompt, is_plain)?;
-        return Ok(output(answer, sid, args, streamed));
+        if !is_json && !args.flag(Name::Code) {
+            return start(prompt)?.shown();
+        }
+        let turn = start(prompt)?.recorded()?;
+        return Ok(if is_json {
+            Report::new(&turn).output(turn.status == TurnStatus::Completed)
+        } else {
+            code_output(End::from(&turn))
+        });
     };
     let mut request = format!("{prompt}\n\n{}", structured::instruction(schema));
     let mut attempts = 1;
-    let (mut answer, checked) = loop {
-        let (answer, _) = turn(endpoint, sid, route, &request, false)?;
-        let turn = &answer.turn;
-        if turn.error.is_some() || !turn.is_complete() || !turn.block_errors().is_empty() {
-            break (answer, None);
+    let (mut turn, checked) = loop {
+        let turn = start(&request)?.recorded()?;
+        let end = End::from(&turn);
+        if end.error.is_some() || !end.is_complete || end.block_errors().next().is_some() {
+            break (turn, None);
         }
-        match structured::answer(schema, &turn.text()) {
+        match structured::answer(schema, &end.text()) {
             Err(errors) if attempts < structured::ATTEMPTS => {
                 request = structured::correction(schema, &errors);
                 attempts = attempts.saturating_add(1);
             }
-            checked => break (answer, Some(checked)),
+            checked => break (turn, Some(checked)),
         }
     };
     let error = format!(
         "The answer does not match --json-schema after {attempts} {}.",
         if attempts == 1 { "attempt" } else { "attempts" }
     );
-    match &checked {
-        Some(Ok(document)) => answer.note("structured", document.clone()),
-        Some(Err(_)) => {
-            answer.note("error", error.as_str());
-            answer.note("status", "error");
+    if is_json {
+        if let Some(Err(_)) = &checked {
+            turn.status = TurnStatus::Failed;
+            turn.error = Some(error);
         }
-        None => {}
+        let report = Report {
+            structured: checked.as_ref().and_then(|checked| checked.as_ref().ok()),
+            structured_attempts: Some(attempts),
+            schema_errors: match &checked {
+                Some(Err(errors)) => errors,
+                _ => &[],
+            },
+            ..Report::new(&turn)
+        };
+        return Ok(report.output(report.structured.is_some()));
     }
-    answer.note("structured_attempts", attempts);
-    if let Some(Err(errors)) = &checked
-        && !errors.is_empty()
-    {
-        answer.note("schema_errors", json!(errors));
-    }
-    let is_valid = matches!(checked, Some(Ok(_)));
     Ok(match checked {
-        _ if is_json => Output {
-            code: u8::from(!is_valid),
-            ..Output::stdout(answer.json(sid))
-        },
         Some(Ok(document)) => Output::stdout(format!("{document}\n")),
         Some(Err(errors)) => {
             let mut lines = vec![format_error_text(&error)];
             lines.extend(errors.iter().map(|line| format!("  {line}")));
             failed(&lines)
         }
-        None => failed(&failure(&answer.turn)),
+        None => failed(&failure(&turn)),
     })
 }
 
@@ -286,28 +315,25 @@ fn failed(lines: &[String]) -> Output {
 
 /// Why a turn gave no answer for `--json-schema`.
 fn failure(turn: &Turn) -> Vec<String> {
-    if let Some(error) = turn.error() {
+    let end = End::from(turn);
+    if let Some(error) = end.error() {
         return vec![error];
     }
-    let errors = turn.block_errors().into_iter();
-    let errors: Vec<_> = errors
+    let errors: Vec<_> = end
+        .block_errors()
         .filter(|text| !text.trim().is_empty())
         .map(format_error_text)
         .collect();
     if !errors.is_empty() {
         return errors;
     }
-    let text = turn.text();
+    let text = end.text();
     if !text.trim().is_empty() {
         return vec![text];
     }
-    let status = if turn.status.is_empty() {
-        "unknown"
-    } else {
-        &turn.status
-    };
     vec![format!(
-        "ERROR: the run ended with status {status} and no answer for --json-schema."
+        "ERROR: the run ended with status {} and no answer for --json-schema.",
+        turn.status.wire()
     )]
 }
 
@@ -449,7 +475,7 @@ fn stream(
     events: &str,
     tid: &str,
     prose: &mut Option<Prose>,
-) -> io::Result<Option<Answer>> {
+) -> io::Result<Option<TurnEnded>> {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
@@ -507,38 +533,43 @@ fn stream(
     })
 }
 
-/// The turn that an event belongs to.
-#[derive(Deserialize)]
-struct Subject {
-    turn_id: String,
-}
-
 /// Show the text of a plain run, and give the final event of the turn `tid`.
 fn turn_events(
     items: Vec<Item>,
     tid: &str,
     prose: &mut Option<Prose>,
-) -> io::Result<Option<Answer>> {
+) -> io::Result<Option<TurnEnded>> {
     for item in items {
         let Item::Event(frame) = item else {
             continue;
         };
-        let data = frame.data.as_str();
-        if serde_json::from_str(data).map_or(true, |Subject { turn_id }| turn_id != tid) {
-            continue;
-        }
-        match (frame.event.as_str(), prose.as_mut()) {
-            ("turn.completed" | "turn.failed" | "turn.cancelled" | "turn.interrupted", _) => {
-                return Answer::new(serde_json::from_str(data)?).map(Some);
+        let data = frame.data.as_bytes();
+        match (Kind::from_wire(&frame.event), prose.as_mut()) {
+            (
+                Some(
+                    Kind::TurnCompleted
+                    | Kind::TurnFailed
+                    | Kind::TurnCancelled
+                    | Kind::TurnInterrupted,
+                ),
+                _,
+            ) => {
+                let end: TurnEnded = read(data)?;
+                if end.turn_id.as_str() == tid {
+                    return Ok(Some(end));
+                }
             }
-            ("step.updated", Some(prose)) => {
-                if let Ok(StepUpdated { step, .. }) = serde_json::from_str(data) {
+            (Some(Kind::StepUpdated), Some(prose)) => {
+                let StepUpdated { turn_id, step, .. } = read(data)?;
+                if turn_id.as_str() == tid {
                     prose.restart(&step);
                 }
             }
-            ("step.text", Some(prose)) => {
-                let event: Option<StepText> = serde_json::from_str(data).ok();
-                if let Some(text) = event.and_then(|event| prose.next(&event)) {
+            (Some(Kind::StepText), Some(prose)) => {
+                let event: StepText = read(data)?;
+                if event.turn_id.as_str() == tid
+                    && let Some(text) = prose.next(&event)
+                {
                     let mut out = io::stdout().lock();
                     out.write_all(text.as_bytes())?;
                     out.flush()?;
@@ -550,94 +581,92 @@ fn turn_events(
     Ok(None)
 }
 
-/// Read the turn record until it is final.
-fn settle(endpoint: &Endpoint, path: &str) -> io::Result<Answer> {
-    loop {
-        let answer = Answer::new(endpoint.request_for(SLOW, Method::GET, path, None)?)?;
-        if !answer.turn.is_open() {
-            return Ok(answer);
-        }
-        let start = Instant::now();
-        let until = Duration::from_millis(500);
-        while start.elapsed() < until {
-            if stopped() {
-                return Err(io::Error::from(io::ErrorKind::Interrupted));
-            }
-            thread::sleep(Duration::from_millis(50));
-        }
-    }
-}
-
-/// The part of a new turn that the command reads.
-#[derive(Deserialize)]
-struct Submitted {
-    #[serde(default)]
-    turn_id: String,
-    /// The events after this cursor belong to the turn.
-    seq: Option<u64>,
-}
-
 /// The body of a new turn.
 #[derive(Serialize)]
 struct Ask<'a> {
     request: &'a str,
 }
 
-/// Run one turn and wait for its final record. Plain output streams the
-/// Markdown answer to stdout. When the user stops the command, it cancels the turn.
-fn turn(
-    endpoint: &Endpoint,
-    sid: &str,
-    route: &str,
-    request: &str,
-    plain: bool,
-) -> io::Result<(Answer, bool)> {
-    interrupted();
-    let body = Some(json!(Ask { request }));
-    let submitted: Submitted =
-        endpoint.request_for(SLOW, Method::POST, &format!("{route}/turns"), body)?;
-    let cursor = submitted
-        .seq
-        .ok_or_else(|| argument("The gateway did not return a turn cursor."))?;
-    let tid = Some(submitted.turn_id.as_str())
-        .filter(|id| is_uuid(id))
-        .ok_or_else(|| argument("The gateway did not return a turn ID."))?;
-    let events = format!("/v1/events?sids={sid}:{cursor}&app_patches=elided&app_opens=summary");
-    let record = format!("{route}/turns/{tid}");
-    let mut prose = plain.then(Prose::default);
-    let result = stream(endpoint, &events, tid, &mut prose).and_then(|terminal| match terminal {
-        Some(terminal) if plain => Ok(terminal),
-        _ => settle(endpoint, &record),
-    });
-    match result {
-        Ok(answer) => Ok((answer, prose.is_some_and(|prose| prose.is_shown))),
-        Err(error) if error.kind() == io::ErrorKind::Interrupted => {
-            let path = format!("{record}/cancel");
-            let _ = endpoint.request::<IgnoredAny>(Method::POST, &path, None);
-            Err(argument("Stopped. The turn is cancelled."))
-        }
-        Err(error) => Err(error),
-    }
+/// A turn of this command. When the user stops the command, it cancels the turn.
+struct Running<'a> {
+    endpoint: &'a Endpoint,
+    tid: String,
+    /// The path of the turn.
+    path: String,
+    /// The path of the events after the start of the turn.
+    events: String,
 }
 
-fn output(answer: Answer, sid: &str, args: &Arguments, streamed: bool) -> Output {
-    let turn = &answer.turn;
-    let code = u8::from(!turn.is_complete());
-    let stdout = if args.flag("json") {
-        answer.json(sid)
-    } else if args.flag("code") {
-        return code_output(turn, code);
-    } else if let Some(error) = turn.error() {
-        format!("{error}\n")
-    } else if streamed {
-        "\n".into()
-    } else {
-        format!("{}\n", turn.text())
-    };
-    Output {
-        stdout,
-        code,
-        ..Output::default()
+impl<'a> Running<'a> {
+    fn start(endpoint: &'a Endpoint, sid: &str, route: &str, request: &str) -> io::Result<Self> {
+        interrupted();
+        let turns = format!("{route}/turns");
+        let body = Some(wire(&Ask { request }));
+        let turn: Turn = endpoint.request_for(SLOW, Method::POST, &turns, body)?;
+        let cursor = turn
+            .seq
+            .ok_or_else(|| argument("The gateway did not return a turn cursor."))?;
+        let tid = turn.turn_id.to_string();
+        Ok(Self {
+            endpoint,
+            path: format!("{turns}/{tid}"),
+            events: format!("/v1/events?sids={sid}:{cursor}&app_patches=elided&app_opens=summary"),
+            tid,
+        })
+    }
+
+    /// Stream the Markdown answer to stdout, and show how the turn ended.
+    fn shown(&self) -> io::Result<Output> {
+        let mut prose = Some(Prose::default());
+        self.or_cancel(|| {
+            let ended = stream(self.endpoint, &self.events, &self.tid, &mut prose)?;
+            let is_streamed = prose.as_ref().is_some_and(|prose| prose.is_shown);
+            Ok(match &ended {
+                Some(ended) => End::from(ended).output(is_streamed),
+                None => End::from(&self.settled()?).output(is_streamed),
+            })
+        })
+    }
+
+    /// Wait for the end of the turn and read its record.
+    fn recorded(&self) -> io::Result<Turn> {
+        self.or_cancel(|| {
+            stream(self.endpoint, &self.events, &self.tid, &mut None)?;
+            self.settled()
+        })
+    }
+
+    /// Read the turn record until it is final.
+    fn settled(&self) -> io::Result<Turn> {
+        loop {
+            let turn: Turn = self
+                .endpoint
+                .request_for(SLOW, Method::GET, &self.path, None)?;
+            if !matches!(turn.status, TurnStatus::Queued | TurnStatus::Streaming) {
+                return Ok(turn);
+            }
+            let start = Instant::now();
+            let until = Duration::from_millis(500);
+            while start.elapsed() < until {
+                if stopped() {
+                    return Err(io::Error::from(io::ErrorKind::Interrupted));
+                }
+                thread::sleep(Duration::from_millis(50));
+            }
+        }
+    }
+
+    fn or_cancel<T>(&self, wait: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
+        wait().map_err(|error| {
+            if error.kind() != io::ErrorKind::Interrupted {
+                return error;
+            }
+            let path = format!("{}/cancel", self.path);
+            let _ = self
+                .endpoint
+                .request::<IgnoredAny>(Method::POST, &path, None);
+            argument("Stopped. The turn is cancelled.")
+        })
     }
 }
 
@@ -652,7 +681,7 @@ struct Refused<'a> {
 /// Report an unusable `--json-schema` value. With `--json`, the report is the envelope on stdout.
 fn schema_error(json: bool, error: &structured::SchemaArgError) -> Output {
     if json {
-        let envelope = json!(Refused {
+        let envelope = crate::json_text(&Refused {
             status: "error",
             error: &error.error,
             schema_errors: &error.schema_errors,
@@ -694,52 +723,35 @@ fn toggle_pairs(value: Option<&str>) -> io::Result<Vec<(String, String)>> {
 /// The settings of a batch, by their ids.
 #[derive(Deserialize)]
 struct Settings {
-    items: std::collections::BTreeMap<String, SettingItem>,
+    items: BTreeMap<String, SettingItem>,
 }
 
 /// A setting, or why the gateway did not give it.
-#[derive(Default, Deserialize)]
+#[derive(Deserialize)]
 struct SettingItem {
     setting: Option<Setting>,
     status: Option<u16>,
     error: Option<Problem>,
 }
 
-/// The part of a setting that `--toggles` needs.
-#[derive(Deserialize)]
-struct Setting {
-    #[serde(rename = "type")]
-    kind: SettingKind,
-    #[serde(default)]
-    choices: Vec<String>,
-    editor: Option<String>,
-    source: Option<String>,
-    #[serde(default)]
-    value: Value,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum SettingKind {
-    Enum,
-    String,
-    #[serde(other)]
-    Switch,
-}
-
 /// The wire value of one `--toggles` pair for its setting, as the Vis CLI checks it.
 fn toggle_value(name: &str, raw: &str, setting: &Setting) -> io::Result<Value> {
-    match setting.kind {
-        SettingKind::Enum => {
+    match setting.r#type {
+        SettingType::Enum => {
             let value = raw.strip_prefix(':').unwrap_or(raw);
-            if setting.choices.iter().any(|choice| choice == value) {
+            if setting
+                .choices
+                .iter()
+                .flatten()
+                .any(|choice| choice == value)
+            {
                 Ok(value.into())
             } else {
                 Err(argument(&format!("Invalid value for {name}: {raw}")))
             }
         }
-        SettingKind::String => {
-            if setting.editor.as_deref() == Some("secret") {
+        SettingType::String => {
+            if setting.editor == Some(SettingEditor::Secret) {
                 Err(argument(&format!(
                     "Secret setting {name} cannot be set on the command line. Use Settings."
                 )))
@@ -749,23 +761,25 @@ fn toggle_value(name: &str, raw: &str, setting: &Setting) -> io::Result<Value> {
                 Ok(raw.into())
             }
         }
-        SettingKind::Switch => match raw.to_lowercase().as_str() {
-            "true" | "on" | "yes" | "1" => Ok(true.into()),
-            "false" | "off" | "no" | "0" => Ok(false.into()),
-            _ => Err(argument(&format!(
-                "Boolean toggle {name} needs true/false, got: {raw}"
-            ))),
-        },
+        SettingType::Boolean | SettingType::Number | SettingType::Array | SettingType::Object => {
+            match raw.to_lowercase().as_str() {
+                "true" | "on" | "yes" | "1" => Ok(true.into()),
+                "false" | "off" | "no" | "0" => Ok(false.into()),
+                _ => Err(argument(&format!(
+                    "Boolean toggle {name} needs true/false, got: {raw}"
+                ))),
+            }
+        }
     }
 }
 
 /// The body of a write to `/v1/settings`.
 #[derive(Serialize)]
 struct SettingWrite<'a> {
-    scope: &'static str,
+    scope: SettingScope,
     target_id: &'a str,
     id: &'a str,
-    action: &'static str,
+    action: SettingAction,
     #[serde(skip_serializing_if = "Option::is_none")]
     value: Option<&'a Value>,
 }
@@ -776,11 +790,15 @@ fn setting_write(
     id: &str,
     value: Option<&Value>,
 ) -> io::Result<()> {
-    let body = json!(SettingWrite {
-        scope: "session",
+    let body = wire(&SettingWrite {
+        scope: SettingScope::Session,
         target_id: sid,
         id,
-        action: if value.is_some() { "value" } else { "inherit" },
+        action: if value.is_some() {
+            SettingAction::Value
+        } else {
+            SettingAction::Inherit
+        },
         value,
     });
     endpoint
@@ -791,12 +809,7 @@ fn setting_write(
 /// A session as `?include=model` shows it.
 #[derive(Deserialize)]
 struct Pinned {
-    model_settings: ModelSettings,
-}
-
-#[derive(Deserialize)]
-struct ModelSettings {
-    model: Option<ModelPref>,
+    model_settings: SessionModel,
 }
 
 /// The model to pin. Without a model, the session has no pin.
@@ -829,18 +842,6 @@ impl From<ModelPref> for ModelWrite {
     }
 }
 
-/// The models of the gateway, in the order of each provider.
-#[derive(Deserialize)]
-struct Models {
-    models: Vec<Listed>,
-}
-
-#[derive(Deserialize)]
-struct Listed {
-    provider: String,
-    name: String,
-}
-
 /// Pin the model of `--provider` and `--model` for this run. Return the prior pin of a
 /// saved session, which the caller puts back.
 fn choose_model(
@@ -849,7 +850,7 @@ fn choose_model(
     args: &Arguments,
     is_saved: bool,
 ) -> io::Result<Option<ModelWrite>> {
-    let (provider, model) = (args.value("provider"), args.value("model"));
+    let (provider, model) = (args.value(Name::Provider), args.value(Name::Model));
     if provider.is_none() && model.is_none() {
         return Ok(None);
     }
@@ -882,7 +883,7 @@ fn named(endpoint: &Endpoint, route: &str, name: &str) -> io::Result<Reply> {
         let reply = pin(endpoint, route, &ModelWrite::of(Some(provider), model))?;
         let is_provider = reply
             .problem()
-            .is_none_or(|problem| !problem.is("unknown-provider"));
+            .is_none_or(|problem| problem.kind != "unknown-provider");
         if is_provider {
             return Ok(reply);
         }
@@ -891,7 +892,7 @@ fn named(endpoint: &Endpoint, route: &str, name: &str) -> io::Result<Reply> {
 }
 
 fn first_model(endpoint: &Endpoint, provider: &str) -> io::Result<String> {
-    let listed: Models = endpoint.request_for(SLOW, Method::GET, "/v1/models", None)?;
+    let listed: ModelsCatalog = endpoint.request_for(SLOW, Method::GET, "/v1/models", None)?;
     let first = listed.models.into_iter().find(|m| m.provider == provider);
     first.map(|model| model.name).ok_or_else(|| {
         argument(&format!(
@@ -902,8 +903,7 @@ fn first_model(endpoint: &Endpoint, provider: &str) -> io::Result<String> {
 
 fn pin(endpoint: &Endpoint, route: &str, choice: &ModelWrite) -> io::Result<Reply> {
     let path = format!("{route}/model");
-    let body = Bytes::from(vis_codec::json::to_vec(choice)?);
-    let body = Some(("application/json", body));
+    let body = Some(("application/json", wire(choice)));
     let media = "application/json";
     endpoint.exchange(Method::PATCH, &path, body, SLOW, ANSWER_LIMIT, media)
 }
@@ -922,7 +922,7 @@ fn with_toggles(
             .iter()
             .map(|(name, _)| name)
             .collect::<std::collections::BTreeSet<_>>();
-        let mut items = std::collections::BTreeMap::new();
+        let mut items = BTreeMap::new();
         for names in names.into_iter().collect::<Vec<_>>().chunks(32) {
             let ids = names
                 .iter()
@@ -946,8 +946,8 @@ fn with_toggles(
                 _ => return Err(argument("The gateway did not return a setting.")),
             };
             let value = toggle_value(name, raw, setting)?;
-            let is_own = setting.source.as_deref() == Some("session");
-            let prior = is_own.then(|| setting.value.clone());
+            let is_own = setting.source == Some(SettingSource::Session);
+            let prior = is_own.then(|| setting.value.value().cloned().unwrap_or_default());
             setting_write(endpoint, sid, name, Some(&value))?;
             previous.push((name.clone(), prior));
         }
@@ -974,7 +974,9 @@ fn item_error(name: &str, status: u16, problem: Option<&Problem>) -> io::Error {
 /// Write the session trajectory (ATIF) to `path` as a private file.
 fn trajectory(endpoint: &Endpoint, route: &str, path: &str, mut output: Output) -> Output {
     let written = (|| {
-        let document: Value = endpoint.get(&format!("{route}/trajectory.json"))?;
+        let from = format!("{route}/trajectory.json");
+        let document = endpoint.raw_request(Method::GET, &from, None, QUICK, ANSWER_LIMIT)?;
+        let IgnoredAny = read(&document)?;
         let path = match (path.strip_prefix("~/"), env::var_os("HOME")) {
             (Some(rest), Some(home)) => PathBuf::from(home).join(rest),
             _ => PathBuf::from(path),
@@ -983,7 +985,7 @@ fn trajectory(endpoint: &Endpoint, route: &str, path: &str, mut output: Output) 
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir)?;
         }
-        discovery::write_atomic(&path, document.to_string().as_bytes())
+        discovery::write_atomic(&path, &document)
     })();
     if let Err(error) = written {
         output.stderr.push_str(&format!(
@@ -1003,11 +1005,11 @@ fn format_error_text(text: &str) -> String {
 }
 
 /// Print answer code blocks, not code that ran as a tool during the turn.
-fn code_output(turn: &Turn, code: u8) -> Output {
-    if let Some(error) = turn.error() {
+fn code_output(end: End<'_>) -> Output {
+    if let Some(error) = end.error() {
         return failed(&[error]);
     }
-    let blocks = turn.content.iter().filter_map(|block| {
+    let blocks = end.content.iter().filter_map(|block| {
         if let Block::Code(code) = block {
             Some(code.text.as_str())
         } else {
@@ -1025,7 +1027,7 @@ fn code_output(turn: &Turn, code: u8) -> Output {
     }
     Output {
         stdout: format!("{}\n", blocks.join("\n\n")),
-        code,
+        code: u8::from(!end.is_complete),
         ..Output::default()
     }
 }
@@ -1033,6 +1035,7 @@ fn code_output(turn: &Turn, code: u8) -> Output {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn plain_output_streams_the_answer_text_of_each_step_once() {
@@ -1100,8 +1103,8 @@ mod tests {
             lifecycle_min: None,
             lease: None,
         };
-        let row = json!({"type":"enum","choices":["quick","balanced","deep"],
-            "source":"default","value":"balanced"});
+        let row = json!({"id":"reasoning_level","label":"Reasoning","type":"enum",
+            "choices":["quick","balanced","deep"],"source":"default","value":"balanced"});
         let page = json!({"items":{"reasoning_level":{"setting":row}}}).to_string();
         let server = std::thread::spawn(move || {
             let mut requests = Vec::new();
@@ -1177,24 +1180,29 @@ mod tests {
         assert!(used.bytes < 6 * shown.len(), "{used:?}");
     }
 
-    fn turn(record: &Value) -> Turn {
-        Turn::deserialize(record).unwrap()
+    fn turn(fields: Value) -> Turn {
+        let mut turn = json!({"turn_id":"t","session_id":"s","status":"completed",
+            "request_kind":"user","created_at":1});
+        for (name, value) in fields.as_object().unwrap() {
+            turn[name] = value.clone();
+        }
+        Turn::deserialize(turn).unwrap()
     }
 
     #[test]
     fn code_output_uses_answer_blocks_and_keeps_prose_off_stdout() {
-        let blocks = turn(&json!({"content":[
+        let blocks = turn(json!({"content":[
             {"type":"prose","id":"a","markdown":"Explanation"},
             {"type":"code","id":"b","text":"first()"},
             {"type":"code","id":"c","text":"second()"}
         ]}));
-        let output = code_output(&blocks, 0);
+        let output = code_output(End::from(&blocks));
         assert_eq!(output.stdout, "first()\n\nsecond()\n");
         assert!(output.stderr.is_empty());
         assert_eq!(output.code, 0);
 
-        let prose = turn(&json!({"content":[{"type":"prose","id":"a","markdown":"No code"}]}));
-        let prose = code_output(&prose, 0);
+        let prose = turn(json!({"content":[{"type":"prose","id":"a","markdown":"No code"}]}));
+        let prose = code_output(End::from(&prose));
         assert!(prose.stdout.is_empty());
         assert_eq!(
             prose.stderr,
@@ -1202,25 +1210,34 @@ mod tests {
         );
         assert_eq!(prose.code, 1);
 
-        let error = code_output(&turn(&json!({"error":"Provider stopped."})), 1);
-        assert!(error.stdout.is_empty());
-        assert_eq!(error.stderr, "ERROR: Provider stopped.\n");
-        assert_eq!(error.code, 1);
-        let error = turn(&json!({"error":{"message":"ERROR: Stopped."}})).error();
-        assert_eq!(error.as_deref(), Some("ERROR: Stopped."));
+        for text in ["Provider stopped.", "ERROR: Provider stopped."] {
+            let failed = turn(json!({"status":"failed","error":text}));
+            let error = code_output(End::from(&failed));
+            assert!(error.stdout.is_empty());
+            assert_eq!(error.stderr, "ERROR: Provider stopped.\n");
+            assert_eq!(error.code, 1);
+        }
     }
 
     #[test]
-    fn json_output_keeps_the_fields_that_the_command_does_not_know() {
-        let record = json!({"status":"completed","later":[1],"content":[]});
-        let Value::Object(record) = record else {
-            unreachable!()
+    fn json_output_is_the_record_of_the_turn_with_the_checked_answer() {
+        let turn = turn(json!({"content":[]}));
+        let document = json!({"n":1});
+        let report = Report {
+            structured: Some(&document),
+            structured_attempts: Some(2),
+            ..Report::new(&turn)
         };
-        let answer = Answer::new(record).unwrap();
-        assert!(answer.turn.is_complete());
-        assert_eq!(
-            answer.json("s"),
-            "{\"status\":\"completed\",\"later\":[1],\"content\":[],\"session_id\":\"s\"}\n"
-        );
+        let mut expected = json!(turn);
+        let printed = |report: &Report<'_>| -> Value {
+            let output = report.output(true);
+            assert_eq!(output.code, 0);
+            serde_json::from_str(&output.stdout).unwrap()
+        };
+        assert_eq!(expected["session_id"], "s");
+        assert_eq!(printed(&Report::new(&turn)), expected);
+        expected["structured"] = document.clone();
+        expected["structured_attempts"] = 2.into();
+        assert_eq!(printed(&report), expected);
     }
 }

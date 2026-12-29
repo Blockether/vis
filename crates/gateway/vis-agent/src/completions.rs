@@ -8,7 +8,7 @@
 //! - PowerShell (Windows): a script in `$VIS_HOME/completion` and a marked
 //!   block in each PowerShell profile that loads it.
 use crate::{
-    paths::{Env, user_home},
+    paths::{Env, Var, user_home},
     ui::Ctx,
 };
 use std::{
@@ -28,23 +28,23 @@ pub(crate) struct Target {
     pub(crate) file: PathBuf,
 }
 
-fn xdg(env: &Env, name: &str, home: &Path, default: &str) -> PathBuf {
-    env.get(name)
+fn xdg(env: &Env, var: Var, home: &Path, default: &str) -> PathBuf {
+    env.get(var)
         .map_or_else(|| home.join(default), PathBuf::from)
 }
 
 fn zdotdir(env: &Env, home: &Path) -> PathBuf {
-    env.get("ZDOTDIR")
+    env.get(Var::ZshFolder)
         .map_or_else(|| home.to_owned(), PathBuf::from)
 }
 
 fn on_path(env: &Env, program: &str) -> bool {
-    env.get("PATH")
+    env.get(Var::Path)
         .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(program).is_file()))
 }
 
 fn has_zsh(env: &Env) -> bool {
-    env.text("SHELL").is_some_and(|s| s.ends_with("/zsh"))
+    env.text(Var::Shell).is_some_and(|s| s.ends_with("/zsh"))
         || Path::new("/bin/zsh").is_file()
         || on_path(env, "zsh")
 }
@@ -63,7 +63,7 @@ pub(crate) fn targets(ctx: &Ctx) -> Vec<Target> {
     }
     let mut out = vec![Target {
         shell: Shell::Bash,
-        file: xdg(env, "XDG_DATA_HOME", &home, ".local/share")
+        file: xdg(env, Var::DataHome, &home, ".local/share")
             .join("bash-completion")
             .join("completions")
             .join(PROGRAM),
@@ -74,7 +74,7 @@ pub(crate) fn targets(ctx: &Ctx) -> Vec<Target> {
             file: home.join(".zfunc").join(format!("_{PROGRAM}")),
         });
     }
-    let fish = xdg(env, "XDG_CONFIG_HOME", &home, ".config").join("fish");
+    let fish = xdg(env, Var::ConfigHome, &home, ".config").join("fish");
     if fish.is_dir() || on_path(env, "fish") {
         out.push(Target {
             shell: Shell::Fish,
@@ -90,14 +90,14 @@ fn known_files(ctx: &Ctx) -> Vec<PathBuf> {
     let mut out = vec![ctx.layout.home.join("completion").join("vis-agent.ps1")];
     if let Some(home) = user_home(env) {
         out.push(
-            xdg(env, "XDG_DATA_HOME", &home, ".local/share")
+            xdg(env, Var::DataHome, &home, ".local/share")
                 .join("bash-completion")
                 .join("completions")
                 .join(PROGRAM),
         );
         out.push(home.join(".zfunc").join(format!("_{PROGRAM}")));
         out.push(
-            xdg(env, "XDG_CONFIG_HOME", &home, ".config")
+            xdg(env, Var::ConfigHome, &home, ".config")
                 .join("fish")
                 .join("completions")
                 .join(format!("{PROGRAM}.fish")),
@@ -254,7 +254,10 @@ fn add_loader(ctx: &Ctx, target: &Target) -> io::Result<()> {
                 return Ok(());
             };
             let rc = zdotdir(&ctx.env, &home).join(".zshrc");
-            let zsh_user = ctx.env.text("SHELL").is_some_and(|s| s.ends_with("/zsh"));
+            let zsh_user = ctx
+                .env
+                .text(Var::Shell)
+                .is_some_and(|s| s.ends_with("/zsh"));
             if !rc.exists() && !zsh_user {
                 // Do not make a .zshrc for a user of another shell.
                 return Ok(());

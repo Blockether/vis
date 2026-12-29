@@ -256,7 +256,7 @@ mod tests {
             error, error_data, ..
         } = Door::Model.result(Response::json(
             501,
-            &json!({"error":{"message":"Unavailable"}}),
+            &json!({"error":{"type":"unavailable","message":"Unavailable"}}),
         ))
         else {
             panic!("expected a refusal");

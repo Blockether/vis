@@ -82,6 +82,7 @@ mod store;
 mod view_store;
 
 use std::{env, io, path::PathBuf};
+use vis_cli::{LocalCommand, Name, completion::HostValues};
 use vis_gateway_core::{DEFAULT_HOST, DEFAULT_PORT};
 
 #[derive(Debug)]
@@ -161,23 +162,23 @@ impl Options {
                 .join(".vis"),
         });
         let given = args
-            .value("db")
+            .value(Name::Db)
             .map(str::to_owned)
             .or_else(|| nonblank("VIS_DB_PATH"));
         let db_default = given.is_none();
         let db = expand(given.map_or_else(|| home.join("vis.mdb"), PathBuf::from))?
             .to_string_lossy()
             .into_owned();
-        let token_file = match args.value("token-file") {
+        let token_file = match args.value(Name::TokenFile) {
             Some(path) => expand(path.into())?,
             None => home.join("gateway.token"),
         };
-        let pair = args.flag("pair");
+        let pair = args.flag(Name::Pair);
         let host = args
-            .value("host")
+            .value(Name::Host)
             .unwrap_or(if pair { "0.0.0.0" } else { DEFAULT_HOST });
         let port = args
-            .value("port")
+            .value(Name::Port)
             .map(str::parse)
             .transpose()
             .map_err(|_| argument("Invalid port"))?
@@ -217,7 +218,7 @@ impl Options {
             db_default,
             home,
             token_file,
-            force_token: args.flag("require-token") || pair,
+            force_token: args.flag(Name::RequireToken) || pair,
             managed,
             detached,
             owner,
@@ -389,7 +390,7 @@ pub enum KeyStore {
 
 impl KeyStore {
     fn parse(args: &vis_cli::Arguments) -> Result<Self, &'static str> {
-        match args.value("key-store") {
+        match args.value(Name::KeyStore) {
             None | Some("auto") => Ok(Self::Auto),
             Some("platform") => Ok(Self::Platform),
             Some("hardware") => Ok(Self::Hardware),
@@ -411,7 +412,7 @@ pub enum IdentityMode {
 
 impl IdentityMode {
     fn parse(args: &vis_cli::Arguments) -> Result<Self, &'static str> {
-        match args.value("identity") {
+        match args.value(Name::Identity) {
             None | Some("auto") => Ok(Self::Auto),
             Some("local") => Ok(Self::Local),
             Some("remote") => Ok(Self::Remote),
@@ -541,18 +542,16 @@ fn program_name() -> String {
         .unwrap_or_else(|| "vis-agent".to_owned())
 }
 
-/// The values of a dynamic completion kind: `sessions`, `providers` or
-/// `runtimes`. It reads only local files, opens no network connection, and
-/// gives an empty list on each error.
-pub fn completion_values(kind: &str) -> Vec<(String, String)> {
+/// The values that shell completion offers. It reads only local files, opens no
+/// network connection, and gives an empty list on each error.
+pub fn completion_values(kind: HostValues) -> Vec<(String, String)> {
     match kind {
-        "providers" => vis_llm_providers::presets::PRESETS
+        HostValues::Providers => vis_llm_providers::presets::PRESETS
             .iter()
             .map(|p| (p.id.to_owned(), p.label.to_owned()))
             .collect(),
-        "sessions" => client::session_ids().unwrap_or_default(),
-        "runtimes" => runtime_ids(),
-        _ => Vec::new(),
+        HostValues::Sessions => client::session_ids().unwrap_or_default(),
+        HostValues::Runtimes => runtime_ids(),
     }
 }
 
@@ -603,103 +602,130 @@ impl<F: FnMut(&std::path::Path, IdentityMode, KeyStore) -> io::Result<()>> vis_c
     fn execute(
         &mut self,
         globals: &vis_cli::Globals,
-        command: vis_cli::LocalCommand,
+        command: LocalCommand,
         args: vis_cli::Arguments,
     ) -> vis_cli::Output {
-        if let vis_cli::LocalCommand::Domain(["completion"]) = command {
-            return vis_cli::completion_command(&program_name(), &args.raw);
-        }
-        if let vis_cli::LocalCommand::Domain(["__complete"]) = command {
-            return vis_cli::Output::stdout(vis_cli::completion::complete(
+        match command {
+            LocalCommand::Start => start(globals, &args, &mut self.0),
+            LocalCommand::OneShot => client::print_command(globals, &args),
+            LocalCommand::Completion => vis_cli::completion_command(&program_name(), &args.raw),
+            LocalCommand::Complete => vis_cli::Output::stdout(vis_cli::completion::complete(
                 &args.raw,
                 &[],
                 &mut completion_values,
-            ));
+            )),
+            LocalCommand::SetRuntime => client::set_runtime(globals, &args),
+            LocalCommand::Doctor => client::doctor_command(globals, &args),
+            LocalCommand::SpeechLicenses => model_cli::licenses(&args),
+            LocalCommand::DecisionDownload => model_cli::download_decision(globals, &args),
+            LocalCommand::Sessions(command) => client::sessions_command(globals, command, &args),
+            LocalCommand::Projects(command) => client::projects_command(globals, command, &args),
+            LocalCommand::ShellAttach => attach_shell(globals, &args),
+            LocalCommand::Extension(command) => extension_command(globals, command, &args),
+            // The launcher runs them before the engine.
+            LocalCommand::Runtime(_) => vis_cli::Output::unimplemented(),
         }
+    }
+}
 
-        if let vis_cli::LocalCommand::Domain(path) = command
-            && let Some(output) = model_cli::execute(path, globals, &args)
-        {
-            return output;
-        }
-        if let vis_cli::LocalCommand::Domain(path) = command
-            && let Some(output) = client::history_command(globals, path, &args)
-        {
-            return output;
-        }
-        #[cfg(any(
-            all(
-                any(target_os = "macos", target_os = "linux"),
-                any(target_arch = "aarch64", target_arch = "x86_64")
-            ),
-            all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
-        ))]
-        if command == vis_cli::LocalCommand::Domain(&["extension", "bash", "attach"]) {
-            use vis_tools::native::bridge;
-            return match Options::new(globals, &args).and_then(|options| {
-                bridge::attach(
-                    &bridge::directory(&options.home),
-                    args.value("id"),
-                    args.value("socket").map(std::path::Path::new),
-                )
-            }) {
-                Ok(true) => vis_cli::Output::default(),
-                Ok(false) => vis_cli::Output::user_error(format!(
-                    "no live background shell socket for {} — is it running? (see `resources` / background shell output)",
-                    args.value("socket")
-                        .or_else(|| args.value("id"))
-                        .unwrap_or("?")
-                )),
-                Err(error) => vis_cli::Output::user_error(error),
-            };
-        }
-        #[cfg(any(
-            all(
-                any(target_os = "macos", target_os = "linux"),
-                any(target_arch = "aarch64", target_arch = "x86_64")
-            ),
-            all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
-        ))]
-        if let vis_cli::LocalCommand::Domain(["extension", op]) = command {
-            return match Options::new(globals, &args)
-                .and_then(|options| host::runtime::store_cleanup::hold(&options.home))
-            {
-                Ok(_store) => host::extensions::command(globals, op, &args),
-                Err(error) => vis_cli::Output::user_error(error),
-            };
-        }
-        if command == vis_cli::LocalCommand::OneShot {
-            return client::print_command(globals, &args);
-        }
-        if let vis_cli::LocalCommand::Domain(["providers", op]) = command {
-            return client::provider_command(globals, op, &args);
-        }
-        if command == vis_cli::LocalCommand::Domain(&["doctor"]) {
-            return client::doctor_command(globals, &args);
-        }
-        if command != vis_cli::LocalCommand::Start {
-            return vis_cli::Output::unimplemented();
-        }
-        let options = match Options::for_start(globals, &args) {
-            Ok(options) => options,
-            Err(err) => return vis_cli::Output::user_error(err),
-        };
-        let mode = match IdentityMode::parse(&args) {
-            Ok(mode) => mode,
-            Err(message) => return vis_cli::Output::user_error(message),
-        };
-        let store = match KeyStore::parse(&args) {
-            Ok(store) => store,
-            Err(message) => return vis_cli::Output::user_error(message),
-        };
-        match serve(options, store, |home| (self.0)(home, mode, store)) {
-            Ok(()) => vis_cli::Output::default(),
-            Err(err) => vis_cli::Output {
-                code: 1,
-                stderr: format!("vis-agent: fatal error - {err}\n"),
-                ..vis_cli::Output::default()
-            },
-        }
+/// Attach the terminal to a background shell.
+#[cfg(any(
+    all(
+        any(target_os = "macos", target_os = "linux"),
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    ),
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+))]
+fn attach_shell(globals: &vis_cli::Globals, args: &vis_cli::Arguments) -> vis_cli::Output {
+    use vis_tools::native::bridge;
+    let (id, socket) = (args.value(Name::Id), args.value(Name::Socket));
+    match Options::new(globals, args).and_then(|options| {
+        bridge::attach(
+            &bridge::directory(&options.home),
+            id,
+            socket.map(std::path::Path::new),
+        )
+    }) {
+        Ok(true) => vis_cli::Output::default(),
+        Ok(false) => vis_cli::Output::user_error(format!(
+            "no live background shell socket for {} — is it running? (see `resources` / background shell output)",
+            socket.or(id).unwrap_or("?")
+        )),
+        Err(error) => vis_cli::Output::user_error(error),
+    }
+}
+
+#[cfg(not(any(
+    all(
+        any(target_os = "macos", target_os = "linux"),
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    ),
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+)))]
+fn attach_shell(_: &vis_cli::Globals, _: &vis_cli::Arguments) -> vis_cli::Output {
+    vis_cli::Output::unimplemented()
+}
+
+#[cfg(any(
+    all(
+        any(target_os = "macos", target_os = "linux"),
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    ),
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+))]
+fn extension_command(
+    globals: &vis_cli::Globals,
+    command: vis_cli::Extension,
+    args: &vis_cli::Arguments,
+) -> vis_cli::Output {
+    match Options::new(globals, args)
+        .and_then(|options| host::runtime::store_cleanup::hold(&options.home))
+    {
+        Ok(_store) => host::extensions::command(globals, command, args),
+        Err(error) => vis_cli::Output::user_error(error),
+    }
+}
+
+#[cfg(not(any(
+    all(
+        any(target_os = "macos", target_os = "linux"),
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    ),
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+)))]
+fn extension_command(
+    _: &vis_cli::Globals,
+    _: vis_cli::Extension,
+    _: &vis_cli::Arguments,
+) -> vis_cli::Output {
+    vis_cli::Output::unimplemented()
+}
+
+/// Run the gateway until it stops.
+fn start(
+    globals: &vis_cli::Globals,
+    args: &vis_cli::Arguments,
+    startup: &mut impl FnMut(&std::path::Path, IdentityMode, KeyStore) -> io::Result<()>,
+) -> vis_cli::Output {
+    let options = match Options::for_start(globals, args) {
+        Ok(options) => options,
+        Err(err) => return vis_cli::Output::user_error(err),
+    };
+    let mode = match IdentityMode::parse(args) {
+        Ok(mode) => mode,
+        Err(message) => return vis_cli::Output::user_error(message),
+    };
+    let store = match KeyStore::parse(args) {
+        Ok(store) => store,
+        Err(message) => return vis_cli::Output::user_error(message),
+    };
+    match serve(options, store, |home| startup(home, mode, store)) {
+        Ok(()) => vis_cli::Output::default(),
+        Err(err) => vis_cli::Output {
+            code: 1,
+            stderr: format!("vis-agent: fatal error - {err}\n"),
+            ..vis_cli::Output::default()
+        },
     }
 }
 

@@ -3,6 +3,7 @@
 use crate::{
     install::{self, Choice, Staging},
     paths,
+    paths::Var,
     track::{self, Stamp},
     ui::{Ctx, fail, fail1},
 };
@@ -121,7 +122,7 @@ fn cargo_command(dir: &Path, args: &[&str], jobs: Option<String>) -> Command {
 }
 
 fn cargo(ctx: &Ctx, dir: &Path, args: &[&str], what: &str) -> io::Result<()> {
-    let mut command = cargo_command(dir, args, ctx.env.text("VIS_BUILD_JOBS"));
+    let mut command = cargo_command(dir, args, ctx.env.text(Var::BuildJobs));
     run(ctx, &mut command, what)
 }
 
@@ -215,7 +216,7 @@ fn checkout_web(ctx: &Ctx, checkout: &Path, commit: &str) -> io::Result<()> {
     {
         let url = ctx
             .env
-            .text("VIS_GATEWAY_REPO_URL")
+            .text(Var::GatewayRepoUrl)
             .unwrap_or_else(|| GATEWAY_REPO.to_owned());
         run(
             ctx,
@@ -268,7 +269,7 @@ fn assemble(
 fn build_gateway(ctx: &Ctx, choice: &Choice) -> io::Result<(PathBuf, String, PathBuf)> {
     let gateway_url = ctx
         .env
-        .text("VIS_GATEWAY_REPO_URL")
+        .text(Var::GatewayRepoUrl)
         .unwrap_or_else(|| GATEWAY_REPO.to_owned());
     let source = ctx.layout.file("src");
     let commit = checkout(ctx, &gateway_url, &source)?;
@@ -439,7 +440,7 @@ fn render_manual(ctx: &Ctx, source: &Path, bundle: &Path) {
     let staged = bundle.join("vis-docs.new");
     let mut command = Command::new("cargo");
     command.current_dir(source).args(["run", "-q"]);
-    if let Some(jobs) = ctx.env.text("VIS_BUILD_JOBS") {
+    if let Some(jobs) = ctx.env.text(Var::BuildJobs) {
         command.arg("-j").arg(jobs);
     }
     command

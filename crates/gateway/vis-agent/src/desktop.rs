@@ -8,7 +8,7 @@
 use crate::{
     cli::Parsed,
     install::random_suffix,
-    paths::{self, Env, Layout},
+    paths::{self, Env, Layout, Var},
     source::Source,
     state,
     sums::{self, Sums},
@@ -21,6 +21,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, ExitCode, Stdio},
 };
+use vis_gateway_server::vis_cli::Name;
 #[cfg(unix)]
 use vis_guest::native::exit;
 
@@ -158,9 +159,9 @@ pub(crate) fn applications_dir(env: &Env) -> Option<PathBuf> {
     if !cfg!(target_os = "macos") {
         return None;
     }
-    match env.get("VIS_APPLICATIONS_DIR") {
+    match env.get(Var::ApplicationsDir) {
         Some(dir) => Some(PathBuf::from(dir)),
-        None if env.is_set("VIS_APPLICATIONS_DIR") => None,
+        None if env.is_set(Var::ApplicationsDir) => None,
         None => Some(PathBuf::from("/Applications")),
     }
 }
@@ -549,7 +550,7 @@ struct Launch {
 }
 
 fn launch_options(ctx: &Ctx, parsed: &Parsed) -> io::Result<Launch> {
-    let track = match parsed.value("track") {
+    let track = match parsed.value(Name::Track) {
         Some(name) => Track::parse(name).ok_or_else(|| {
             fail(&[
                 format!("desktop: unknown track {name}"),
@@ -559,17 +560,17 @@ fn launch_options(ctx: &Ctx, parsed: &Parsed) -> io::Result<Launch> {
         None => state::track(&ctx.layout).unwrap_or(Track::Release),
     };
     let named_gateway =
-        parsed.value("gateway").is_some() || parsed.value("gateway-token").is_some();
+        parsed.value(Name::Gateway).is_some() || parsed.value(Name::GatewayToken).is_some();
     let gateway =
-        !parsed.flag("no-gateway") && !named_gateway && ctx.env.get("VIS_GATEWAY_URL").is_none();
-    let debug = ["debug", "verbose"]
+        !parsed.flag(Name::NoGateway) && !named_gateway && ctx.env.get(Var::GatewayUrl).is_none();
+    let debug = [Name::Debug, Name::Verbose]
         .into_iter()
-        .filter(|flag| parsed.flag(flag))
+        .filter(|flag| parsed.flag(*flag))
         .map(|flag| format!("--{flag}"))
         .collect();
     Ok(Launch {
         track,
-        update: parsed.flag("update"),
+        update: parsed.flag(Name::Update),
         gateway,
         debug,
     })

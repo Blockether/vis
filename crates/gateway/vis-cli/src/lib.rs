@@ -11,12 +11,21 @@
     )
 )]
 
+mod arguments;
+mod command;
 pub mod completion;
 mod help;
+mod name;
 mod specs;
 
-use std::collections::BTreeMap;
 use std::io::{self, Write};
+
+pub use arguments::Arguments;
+pub use command::{
+    AutomationAction, Automations, Extension, GatewayCommand, LocalCommand, Mcp, McpAction,
+    McpServers, Projects, Providers, Runtime, SessionAction, Sessions, Speech,
+};
+pub use name::Name;
 
 pub const UNIMPLEMENTED: &str = "vis-agent: not implemented in this build";
 pub const UNIMPLEMENTED_EXIT: u8 = 2;
@@ -35,53 +44,6 @@ impl std::fmt::Debug for Globals {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Globals").finish_non_exhaustive()
     }
-}
-
-/// Validated command options and the original residual arguments for passthrough.
-#[derive(Default, PartialEq, Eq)]
-pub struct Arguments {
-    pub values: BTreeMap<&'static str, Option<String>>,
-    pub raw: Vec<String>,
-    pub repeated: BTreeMap<&'static str, Vec<String>>,
-}
-
-impl std::fmt::Debug for Arguments {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Arguments")
-            .field("argument_count", &self.raw.len())
-            .finish_non_exhaustive()
-    }
-}
-
-impl Arguments {
-    pub fn value(&self, name: &str) -> Option<&str> {
-        self.values.get(name)?.as_deref()
-    }
-
-    pub fn repeated(&self, name: &str) -> &[String] {
-        self.repeated.get(name).map_or(&[], Vec::as_slice)
-    }
-
-    pub fn flag(&self, name: &str) -> bool {
-        self.value(name) == Some("true")
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum GatewayCommand {
-    Status,
-    Stop,
-    Pair,
-    Desktop,
-    Web,
-    Domain(&'static [&'static str]),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LocalCommand {
-    Start,
-    OneShot,
-    Domain(&'static [&'static str]),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -168,7 +130,7 @@ enum Kind {
 }
 
 struct Arg {
-    name: &'static str,
+    name: Name,
     doc: &'static str,
     kind: Kind,
     flag: bool,
@@ -176,12 +138,20 @@ struct Arg {
     variadic: bool,
 }
 
+/// What a command starts.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Run {
+    Gateway(GatewayCommand),
+    Local(LocalCommand),
+}
+
 struct Spec {
     path: &'static [&'static str],
     doc: &'static str,
     usage: Option<&'static str>,
     raw: bool,
-    runnable: bool,
+    /// `None` for a word that only holds subcommands.
+    run: Option<Run>,
     args: &'static [Arg],
     examples: &'static [&'static str],
 }
@@ -357,27 +327,17 @@ fn parse_command(args: &[String], run: Vec<String>) -> Command {
         && raw.first().is_some_and(|word| word == "--")
         && client == "desktop"
     {
-        return Command::Gateway(
-            GatewayCommand::Desktop,
-            Arguments {
-                raw: raw.to_vec(),
-                ..Arguments::default()
-            },
-        );
+        return Command::Gateway(GatewayCommand::Desktop, Arguments::from_raw(raw.to_vec()));
     }
     // Shell completion: hidden from the help, so that the help stays as in Vis.
-    if let Some(word @ ("completion" | "__complete")) = word {
-        return Command::Local(
-            LocalCommand::Domain(if word == "completion" {
-                &["completion"]
-            } else {
-                &["__complete"]
-            }),
-            Arguments {
-                raw: args.get(1..).unwrap_or_default().to_vec(),
-                ..Arguments::default()
-            },
-        );
+    let hidden = match word {
+        Some("completion") => Some(LocalCommand::Completion),
+        Some("__complete") => Some(LocalCommand::Complete),
+        _ => None,
+    };
+    if let Some(command) = hidden {
+        let words = args.get(1..).unwrap_or_default().to_vec();
+        return Command::Local(command, Arguments::from_raw(words));
     }
     if args.len() == 1
         && let Some(word @ ("update" | "upgrade" | "desktop" | "uninstall")) = word
@@ -421,7 +381,7 @@ fn parse_command(args: &[String], run: Vec<String>) -> Command {
         .map(String::as_str)
         .collect();
     let parent = children(spec.path).next().is_some();
-    if !before_help.is_empty() && (!spec.runnable || (wants_help && parent)) {
+    if !before_help.is_empty() && (spec.run.is_none() || (wants_help && parent)) {
         return invalid(
             spec,
             format!(
@@ -431,9 +391,10 @@ fn parse_command(args: &[String], run: Vec<String>) -> Command {
             ),
         );
     }
-    if wants_help || !spec.runnable {
-        return Command::Display(Output::stdout(help::command(spec)));
-    }
+    let run = match spec.run {
+        Some(run) if !wants_help => run,
+        _ => return Command::Display(Output::stdout(help::command(spec))),
+    };
     let parsed = match parse_leaf(spec, residual) {
         Ok(args) => args,
         // After a parent command without positional arguments, a word that is
@@ -452,35 +413,9 @@ fn parse_command(args: &[String], run: Vec<String>) -> Command {
         Err(LeafError::Usage(msg)) => return invalid(spec, msg),
         Err(LeafError::Value(msg)) => return Command::Display(Output::user_error(msg)),
     };
-    match spec.path {
-        ["gateway", "start"] => Command::Local(LocalCommand::Start, parsed),
-        ["gateway", "status"] => Command::Gateway(GatewayCommand::Status, parsed),
-        ["gateway", "stop"] => Command::Gateway(GatewayCommand::Stop, parsed),
-        ["gateway", "pair"] => Command::Gateway(GatewayCommand::Pair, parsed),
-        ["web"] => Command::Gateway(GatewayCommand::Web, parsed),
-        // A bare `automations` lists them, as in Vis.
-        ["automations"] => {
-            Command::Gateway(GatewayCommand::Domain(&["automations", "list"]), parsed)
-        }
-        ["mcp", "add-from-claude-desktop"] => {
-            Command::Gateway(GatewayCommand::Domain(spec.path), parsed)
-        }
-        ["automations", _]
-        | ["providers", "status" | "limits"]
-        | [
-            "mcp",
-            "add" | "add-json" | "list" | "get" | "remove" | "test" | "enable" | "disable"
-            | "start" | "kill" | "auth-start" | "auth-complete" | "auth-poll" | "auth-cancel"
-            | "auth-logout" | "serve",
-        ]
-        | ["decisions", "models", "status"]
-        | ["infer"]
-        | ["speech", "models", "status" | "download"]
-        | [
-            "speech",
-            "voices" | "import" | "forget" | "say" | "transcribe",
-        ] => Command::Gateway(GatewayCommand::Domain(spec.path), parsed),
-        _ => Command::Local(LocalCommand::Domain(spec.path), parsed),
+    match run {
+        Run::Gateway(command) => Command::Gateway(command, parsed),
+        Run::Local(command) => Command::Local(command, parsed),
     }
 }
 
@@ -496,51 +431,55 @@ enum LeafError {
     Value(String),
 }
 
-fn strict_flag(path: &[&str], name: &str) -> bool {
-    path == ["infer"] || (path == ["gateway", "start"] && matches!(name, "identity" | "key-store"))
+const INFER: Option<Run> = Some(Run::Gateway(GatewayCommand::Infer));
+const START: Option<Run> = Some(Run::Local(LocalCommand::Start));
+
+/// An option that takes `--name=value` and occurs once.
+fn strict_flag(spec: &Spec, name: Name) -> bool {
+    spec.run == INFER || (spec.run == START && matches!(name, Name::Identity | Name::KeyStore))
 }
 
 fn parse_leaf(spec: &Spec, args: &[String]) -> Result<Arguments, LeafError> {
-    let result = Arguments {
-        raw: args.to_vec(),
-        ..Arguments::default()
-    };
+    let result = Arguments::from_raw(args.to_vec());
     if spec.raw {
         return Ok(result);
     }
     let mut positional = spec.args.iter().filter(|a| !a.flag).peekable();
-    let flags: Vec<_> = spec.args.iter().filter(|a| a.flag).collect();
+    let find = |word: &str| {
+        let name = Name::read(word)?;
+        spec.args.iter().find(|a| a.flag && a.name == name)
+    };
     let mut unknown = Vec::new();
     let mut extra = Vec::new();
     let mut pairs = Vec::new();
-    let infer = spec.path == ["infer"];
-    let start = spec.path == ["gateway", "start"];
+    let needs_value = spec.run == INFER || spec.run == START;
     let mut input = args.iter().peekable();
     while let Some(word) = input.next() {
         if let Some(name) = word.strip_prefix("--") {
-            let (name, inline) = name
-                .split_once('=')
-                .filter(|(flag, _)| strict_flag(spec.path, flag))
-                .map_or((name, None), |(n, v)| (n, Some(v)));
-            if let Some(arg) = flags.iter().copied().find(|a| a.name == name) {
-                let value = if arg.kind == Kind::Bool {
-                    Some("true")
-                } else {
-                    inline.or_else(|| {
-                        if (infer || start) && input.peek().is_some_and(|s| s.starts_with("--")) {
-                            None
-                        } else {
-                            input.next().map(String::as_str)
-                        }
-                    })
-                };
-                if (infer || start) && value.is_none() {
-                    return Err(LeafError::Usage(format!("--{name} needs a value")));
-                }
-                pairs.push((arg, value));
-            } else {
+            let (arg, inline) = match name.split_once('=') {
+                Some((name, value)) => (
+                    find(name).filter(|arg| strict_flag(spec, arg.name)),
+                    Some(value),
+                ),
+                None => (find(name), None),
+            };
+            let Some(arg) = arg else {
                 unknown.push(word.as_str());
+                continue;
+            };
+            if arg.kind == Kind::Bool {
+                pairs.push((arg, None));
+                continue;
             }
+            let value = match inline {
+                Some(value) => Some(value),
+                None if needs_value && input.peek().is_some_and(|s| s.starts_with("--")) => None,
+                None => input.next().map(String::as_str),
+            };
+            if needs_value && value.is_none() {
+                return Err(LeafError::Usage(format!("--{} needs a value", arg.name)));
+            }
+            pairs.push((arg, value));
         } else if let Some(&arg) = positional.peek() {
             pairs.push((arg, Some(word.as_str())));
             if !arg.variadic {
@@ -550,12 +489,18 @@ fn parse_leaf(spec: &Spec, args: &[String]) -> Result<Arguments, LeafError> {
             extra.push(word.as_str());
         }
     }
-    check_leftovers(&flags, &unknown, &extra)?;
+    check_leftovers(spec, &unknown, &extra)?;
     collect_arguments(spec, result, pairs)
 }
 
-fn check_leftovers(flags: &[&Arg], unknown: &[&str], extra: &[&str]) -> Result<(), LeafError> {
+fn check_leftovers(spec: &Spec, unknown: &[&str], extra: &[&str]) -> Result<(), LeafError> {
     if !unknown.is_empty() {
+        let flags: Vec<_> = spec
+            .args
+            .iter()
+            .filter(|a| a.flag)
+            .map(|a| format!("--{}", a.name))
+            .collect();
         let head = if unknown.len() == 1 {
             "Unknown flag"
         } else {
@@ -564,14 +509,7 @@ fn check_leftovers(flags: &[&Arg], unknown: &[&str], extra: &[&str]) -> Result<(
         let accepted = if flags.is_empty() {
             String::new()
         } else {
-            format!(
-                "\n\nAccepted flags: {}",
-                flags
-                    .iter()
-                    .map(|a| format!("--{}", a.name))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )
+            format!("\n\nAccepted flags: {}", flags.join(", "))
         };
         return Err(LeafError::Usage(format!(
             "{head}: {}{accepted}\n\nAlso accepted: --help, -h.",
@@ -603,31 +541,20 @@ fn collect_arguments(
                 value.unwrap_or("nothing")
             )));
         }
-        if arg.flag && arg.variadic {
-            result
-                .repeated
-                .entry(arg.name)
-                .or_default()
-                .extend(value.map(str::to_owned));
-        } else if arg.variadic
-            && let Some(Some(s)) = result.values.get_mut(arg.name)
-        {
-            s.push(' ');
-            s.push_str(value.unwrap_or_default());
-        } else if result
-            .values
-            .insert(arg.name, value.map(str::to_owned))
-            .is_some()
-            && strict_flag(spec.path, arg.name)
-        {
+        if arg.variadic && !arg.flag {
+            result.extend(arg.name, value.unwrap_or_default());
+            continue;
+        }
+        if !arg.variadic && strict_flag(spec, arg.name) && result.flag(arg.name) {
             return Err(LeafError::Usage(format!("Use --{} once", arg.name)));
         }
+        result.give(arg.name, value.map(str::to_owned));
     }
     let missing: Vec<_> = spec
         .args
         .iter()
-        .filter(|a| a.required && !result.values.contains_key(a.name))
-        .map(|a| a.name)
+        .filter(|a| a.required && !result.flag(a.name))
+        .map(|a| a.name.text())
         .collect();
     if !missing.is_empty() {
         return Err(LeafError::Usage(format!(
@@ -649,29 +576,55 @@ fn option_shape(word: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || *b == b'-')
 }
 
+/// The options of `-p`, and if they take a value.
+const ONE_SHOT: &[(Name, bool)] = &[
+    (Name::Print, false),
+    (Name::Json, false),
+    (Name::Code, false),
+    (Name::JsonSchema, true),
+    (Name::Raw, false),
+    (Name::Toggles, true),
+    (Name::FullTraceStream, false),
+    (Name::FullTraceJsonStream, false),
+    (Name::Trajectory, true),
+    (Name::Provider, true),
+    (Name::Model, true),
+    (Name::ReasoningEffort, true),
+    (Name::Name, true),
+    (Name::Db, true),
+    (Name::SessionId, true),
+    (Name::Persist, false),
+    (Name::NoGlobal, false),
+    (Name::NoProject, false),
+    (Name::Vanilla, false),
+    (Name::Extensions, true),
+    (Name::Debug, false),
+    (Name::Help, false),
+];
+
+/// An option of `-p` with its second spellings, and if it takes a value.
+fn one_shot_option(word: &str) -> Option<(Name, bool)> {
+    let name = match word {
+        "-p" => Name::Print,
+        "-v" | "--verbose" => Name::Debug,
+        "--trace" => Name::FullTraceStream,
+        "--full-trace-json-stream-raw" => Name::FullTraceJsonStream,
+        _ => Name::read(word.strip_prefix("--")?)?,
+    };
+    ONE_SHOT.iter().copied().find(|(known, _)| *known == name)
+}
+
 fn one_shot(raw: Vec<String>) -> Command {
-    const VALUE: &[&str] = &[
-        "toggles",
-        "provider",
-        "model",
-        "reasoning-effort",
-        "name",
-        "db",
-        "session-id",
-        "json-schema",
-        "trajectory",
-        "extensions",
-    ];
-    const MODES: &[&str] = &[
-        "code",
-        "full-trace-json-stream",
-        "full-trace-stream",
-        "json",
+    const MODES: [Name; 4] = [
+        Name::Code,
+        Name::FullTraceJsonStream,
+        Name::FullTraceStream,
+        Name::Json,
     ];
     let mut words = raw.iter().map(String::as_str).peekable();
     let mut prompt = Vec::new();
     let mut errors = Vec::new();
-    let mut values = BTreeMap::new();
+    let mut args = Arguments::default();
     while let Some(word) = words.next() {
         if word == "--" {
             prompt.extend(words);
@@ -681,67 +634,55 @@ fn one_shot(raw: Vec<String>) -> Command {
             prompt.clear();
             break;
         }
-        if let Some(&key) = VALUE.iter().find(|k| word.strip_prefix("--") == Some(**k)) {
-            let val = words.peek().copied().unwrap_or_default();
-            let looks_like_flag = option_shape(val);
-            let exclusion = key == "extensions" && !val.starts_with("--");
-            if val.trim().is_empty() || val == "--" || (looks_like_flag && !exclusion) {
-                let got = if looks_like_flag {
-                    format!(" (got {val})")
-                } else {
-                    String::new()
-                };
-                errors.push(format!("{word} needs a value{got}"));
-                continue;
-            }
-            values.insert(key, words.next().map(str::to_owned));
-            if key == "session-id" {
-                values.insert("persist", Some("true".into()));
+        let Some((name, takes_value)) = one_shot_option(word) else {
+            if option_shape(word) {
+                errors.push(format!("unknown flag {word}"));
+            } else {
+                prompt.push(word);
             }
             continue;
-        }
-        if word == "--vanilla" {
-            values.insert("no-global", Some("true".into()));
-            values.insert("no-project", Some("true".into()));
-            continue;
-        }
-        let key = match word {
-            "-p" | "--print" => "print",
-            "--json" => "json",
-            "--code" => "code",
-            "--raw" => "raw",
-            "--trace" | "--full-trace-stream" => "full-trace-stream",
-            "--full-trace-json-stream" | "--full-trace-json-stream-raw" => "full-trace-json-stream",
-            "--debug" | "--verbose" | "-v" => "debug",
-            "--persist" => "persist",
-            "--no-global" => "no-global",
-            "--no-project" => "no-project",
-            _ => {
-                if option_shape(word) {
-                    errors.push(format!("unknown flag {word}"));
-                } else {
-                    prompt.push(word);
-                }
-                continue;
-            }
         };
-        values.insert(key, Some("true".into()));
+        if !takes_value {
+            if name == Name::Vanilla {
+                args.give(Name::NoGlobal, None);
+                args.give(Name::NoProject, None);
+            } else {
+                args.give(name, None);
+            }
+            continue;
+        }
+        let val = words.peek().copied().unwrap_or_default();
+        let looks_like_flag = option_shape(val);
+        let exclusion = name == Name::Extensions && !val.starts_with("--");
+        if val.trim().is_empty() || val == "--" || (looks_like_flag && !exclusion) {
+            let got = if looks_like_flag {
+                format!(" (got {val})")
+            } else {
+                String::new()
+            };
+            errors.push(format!("{word} needs a value{got}"));
+            continue;
+        }
+        args.give(name, words.next().map(str::to_owned));
+        if name == Name::SessionId {
+            args.give(Name::Persist, None);
+        }
     }
     let modes: Vec<_> = MODES
         .iter()
-        .filter(|m| values.contains_key(**m))
-        .map(|m| format!("--{m}"))
+        .filter(|name| args.flag(**name))
+        .map(|name| format!("--{name}"))
         .collect();
     if modes.len() > 1 {
         errors.push(format!("name one output mode, not {}", modes.join(" and ")));
     }
-    if values.contains_key("code") && values.contains_key("json-schema") {
+    if args.flag(Name::Code) && args.flag(Name::JsonSchema) {
         errors.push("--json-schema does not work with --code; use --json".into());
     }
-    if values.contains_key("session-id")
-        && ["no-global", "no-project", "extensions"]
+    if args.flag(Name::SessionId)
+        && [Name::NoGlobal, Name::NoProject, Name::Extensions]
             .iter()
-            .any(|key| values.contains_key(key))
+            .any(|name| args.flag(*name))
     {
         errors.push("--no-global, --no-project, --vanilla and --extensions apply only to a new session; do not use them with --session-id".into());
     }
@@ -764,13 +705,7 @@ fn one_shot(raw: Vec<String>) -> Command {
     if prompt.trim().is_empty() {
         return Command::Display(Output::stdout(specs::RUN_HELP.join("\n") + "\n"));
     }
-    values.insert("prompt", Some(prompt));
-    Command::Local(
-        LocalCommand::OneShot,
-        Arguments {
-            raw,
-            values,
-            ..Arguments::default()
-        },
-    )
+    args.give(Name::Prompt, Some(prompt));
+    args.raw = raw;
+    Command::Local(LocalCommand::OneShot, args)
 }

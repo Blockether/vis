@@ -61,6 +61,7 @@ mod track;
 mod ui;
 mod uninstall;
 
+use paths::Var;
 use std::{env, ffi::OsString, io, path::PathBuf, process::ExitCode};
 
 /// Run the engine with these arguments.
@@ -88,10 +89,11 @@ pub fn main(engine: Engine, edition: &'static str) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    if env::var_os("VIS_HOME").is_none_or(|home| home.to_string_lossy().trim().is_empty()) {
+    if env::var_os(Var::VisHome.name()).is_none_or(|home| home.to_string_lossy().trim().is_empty())
+    {
         // The engine and the gateway use the same state folder.
         // SAFETY: no other thread runs yet.
-        unsafe { env::set_var("VIS_HOME", &layout.home) };
+        unsafe { env::set_var(Var::VisHome.name(), &layout.home) };
     }
     let ctx = ui::Ctx {
         env,
@@ -146,7 +148,7 @@ fn static_answer(args: &[String]) -> bool {
 }
 
 fn launch(ctx: &ui::Ctx, args: &[String], engine: Engine) -> io::Result<ExitCode> {
-    let remote = ctx.env.get("VIS_GATEWAY_URL").is_some();
+    let remote = ctx.env.get(Var::GatewayUrl).is_some();
     // The public command runs the selected bundle. When that bundle is this
     // build, help and version need no second process.
     let in_process = || static_answer(args) && selected_is_this_build(ctx);
@@ -170,7 +172,7 @@ fn launch(ctx: &ui::Ctx, args: &[String], engine: Engine) -> io::Result<ExitCode
         }
         if selection.stamp.track == "dev"
             && !remote
-            && ctx.env.get("VIS_WEB_DIR").is_none()
+            && ctx.env.get(Var::WebDir).is_none()
             && track::has_component(&state::components(&ctx.layout), "web")
         {
             use vis_gateway_server::vis_cli::{self, Command, GatewayCommand};

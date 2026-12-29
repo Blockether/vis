@@ -170,7 +170,7 @@ fn local_http_resolves_relative_archive_and_redacts_query() {
 
 #[test]
 fn explicit_install_needs_no_trust_flag() {
-    let (_, Command::Local(LocalCommand::Domain(&["extension", "install"]), args)) = vis_cli::parse(
+    let (_, Command::Local(LocalCommand::Extension(Extension::Install), args)) = vis_cli::parse(
         ["extension", "install", "./example"]
             .into_iter()
             .map(String::from),
@@ -189,7 +189,7 @@ fn explicit_install_needs_no_trust_flag() {
 #[test]
 fn a_native_update_needs_trust_and_takes_an_archive_digest() {
     let parse = |words: &[&str]| {
-        let (_, Command::Local(LocalCommand::Domain(&["extension", "update"]), args)) =
+        let (_, Command::Local(LocalCommand::Extension(Extension::Update), args)) =
             vis_cli::parse(words.iter().map(|word| (*word).to_owned()))
         else {
             panic!("expected extension update");
@@ -211,7 +211,7 @@ fn a_native_update_needs_trust_and_takes_an_archive_digest() {
     ]);
     update_guard(&args, "1.0.0").unwrap();
     let options = Options {
-        hash: args.value("sha256"),
+        hash: args.value(Name::Sha256),
         allow_http: false,
     };
     review_options(&args, options, true).unwrap();

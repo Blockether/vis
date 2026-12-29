@@ -1,49 +1,20 @@
 //! Parse MCP options before `--`. Pass the words after `--` unchanged.
 use crate::argument;
-use serde::Serialize;
-use serde_json::{Map, Value, json};
 use std::{collections::BTreeMap, io};
-use vis_contract::mcp::McpTransportKind;
-
-/// A server that the gateway starts.
-#[derive(Serialize)]
-struct Stdio<'a> {
-    transport: McpTransportKind,
-    command: &'a str,
-    #[serde(skip_serializing_if = "<[_]>::is_empty")]
-    args: &'a [&'a str],
-    #[serde(skip_serializing_if = "Map::is_empty")]
-    env: Map<String, Value>,
-}
-
-/// A server at a URL.
-#[derive(Serialize)]
-struct Remote<'a> {
-    transport: McpTransportKind,
-    url: &'a str,
-    #[serde(skip_serializing_if = "Map::is_empty")]
-    headers: Map<String, Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    auth: Option<Client<'a>>,
-}
-
-/// The OAuth client of a server at a URL.
-#[derive(Serialize)]
-struct Client<'a> {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    client_id: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    callback_port: Option<u16>,
-}
+use vis_cli::Name;
+use vis_contract::{
+    config::{McpAuth, McpRemote, McpServer, McpStdio, McpTransport},
+    mcp::McpTransportKind,
+};
 
 #[derive(Default)]
 pub(super) struct Words<'a> {
-    values: BTreeMap<&'a str, Vec<&'a str>>,
+    values: BTreeMap<Name, Vec<&'a str>>,
     pub(crate) positional: Vec<&'a str>,
 }
 
 impl<'a> Words<'a> {
-    pub(super) fn parse(raw: &'a [String], allowed: &[&str]) -> io::Result<Self> {
+    pub(super) fn parse(raw: &'a [String], allowed: &[Name]) -> io::Result<Self> {
         let mut words = raw.iter().map(String::as_str).peekable();
         let mut out = Self::default();
         while let Some(word) = words.next() {
@@ -62,18 +33,18 @@ impl<'a> Words<'a> {
                 (word, None)
             };
             let key = match spelling {
-                "-s" => "scope",
-                "-t" => "transport",
-                "-e" => "env",
-                "-H" => "header",
-                _ => spelling.strip_prefix("--").unwrap_or(""),
+                "-s" => Some(Name::Scope),
+                "-t" => Some(Name::Transport),
+                "-e" => Some(Name::Env),
+                "-H" => Some(Name::Header),
+                _ => spelling.strip_prefix("--").and_then(Name::read),
             };
-            if !allowed.contains(&key) {
+            let Some(key) = key.filter(|key| allowed.contains(key)) else {
                 return Err(argument(&format!(
                     "Unknown option '{spelling}'. Put the server command and its arguments after --, for example: vis-agent mcp add NAME -- npx -y PACKAGE"
                 )));
-            }
-            if key == "client-secret" {
+            };
+            if key == Name::ClientSecret {
                 return Err(argument(
                     "Use the gateway host to set the OAuth client secret. This CLI does not store it.",
                 ));
@@ -81,7 +52,7 @@ impl<'a> Words<'a> {
             let value = inline
                 .or_else(|| words.next())
                 .ok_or_else(|| argument(&format!("Option '{spelling}' needs a value.")))?;
-            if matches!(key, "env" | "header") {
+            if matches!(key, Name::Env | Name::Header) {
                 let values = out.values.entry(key).or_default();
                 values.push(value);
                 while let Some(word) = words.next_if(|word| repeated_value(key, word)) {
@@ -94,8 +65,8 @@ impl<'a> Words<'a> {
         Ok(out)
     }
 
-    pub(super) fn get(&self, key: &str) -> Option<&'a str> {
-        self.values.get(key)?.last().copied()
+    pub(super) fn get(&self, key: Name) -> Option<&'a str> {
+        self.values.get(&key)?.last().copied()
     }
 
     pub(super) fn name(&self) -> io::Result<&'a str> {
@@ -116,7 +87,7 @@ impl<'a> Words<'a> {
         Ok(())
     }
 
-    pub(super) fn spec(&self) -> io::Result<Value> {
+    pub(super) fn server(&self) -> io::Result<McpServer> {
         let name = self.name()?;
         if !name
             .bytes()
@@ -132,11 +103,11 @@ impl<'a> Words<'a> {
             .filter(|s| !s.trim().is_empty())
             .ok_or_else(|| argument("Missing required argument 'commandOrUrl'."))?;
         let args = self.positional.get(2..).unwrap_or_default();
-        let env = self.pairs("env", '=')?;
-        let headers = self.pairs("header", ':')?;
-        let word = self.get("transport");
+        let env = self.pairs(Name::Env, '=')?;
+        let headers = self.pairs(Name::Header, ':')?;
+        let word = self.get(Name::Transport);
         let port = self
-            .get("callback-port")
+            .get(Name::CallbackPort)
             .map(|word| {
                 word.parse::<u16>()
                     .ok()
@@ -158,24 +129,25 @@ impl<'a> Words<'a> {
                 )));
             }
         };
-        match transport {
+        let transport = match transport {
             McpTransportKind::Stdio => {
                 if !headers.is_empty() {
                     return Err(argument("Headers apply only to --transport http or sse."));
                 }
-                for key in ["client-id", "callback-port"] {
+                for key in [Name::ClientId, Name::CallbackPort] {
                     if self.get(key).is_some() {
                         return Err(argument(&format!(
                             "--{key} applies only to --transport http or sse."
                         )));
                     }
                 }
-                Ok(json!(Stdio {
-                    transport,
-                    command: target,
-                    args,
-                    env,
-                }))
+                let args = args.iter().map(|word| (*word).to_owned()).collect();
+                McpTransport::Stdio(McpStdio {
+                    command: (*target).to_owned(),
+                    args: Some(args).filter(|args: &Vec<_>| !args.is_empty()),
+                    cwd: None,
+                    env: Some(env).filter(|env| !env.is_empty()),
+                })
             }
             McpTransportKind::StreamableHttp | McpTransportKind::Sse => {
                 if !args.is_empty() {
@@ -187,24 +159,37 @@ impl<'a> Words<'a> {
                 if !env.is_empty() {
                     return Err(argument("--env applies only to stdio servers."));
                 }
-                let auth = Client {
-                    client_id: self.get("client-id"),
-                    callback_port: port,
+                let client_id = self.get(Name::ClientId).map(str::to_owned);
+                let has_client = client_id.is_some() || port.is_some();
+                let remote = McpRemote {
+                    url: (*target).to_owned(),
+                    headers: Some(headers).filter(|headers| !headers.is_empty()),
+                    listen: None,
+                    auth: has_client.then(|| McpAuth {
+                        client_id,
+                        callback_port: port.map(u64::from),
+                        ..McpAuth::default()
+                    }),
                 };
-                let has_client = auth.client_id.is_some() || port.is_some();
-                Ok(json!(Remote {
-                    transport,
-                    url: target,
-                    headers,
-                    auth: has_client.then_some(auth),
-                }))
+                if transport == McpTransportKind::Sse {
+                    McpTransport::Sse(remote)
+                } else {
+                    McpTransport::StreamableHttp(remote)
+                }
             }
-        }
+        };
+        Ok(McpServer {
+            transport,
+            enabled: None,
+            timeout_ms: None,
+            roots: None,
+            sampling: None,
+        })
     }
 
-    fn pairs(&self, key: &str, sep: char) -> io::Result<Map<String, Value>> {
+    fn pairs(&self, key: Name, sep: char) -> io::Result<BTreeMap<String, String>> {
         self.values
-            .get(key)
+            .get(&key)
             .into_iter()
             .flatten()
             .map(|value| {
@@ -212,25 +197,25 @@ impl<'a> Words<'a> {
                     .split_once(sep)
                     .filter(|(name, _)| !name.trim().is_empty())
                     .ok_or_else(|| {
-                        argument(if key == "env" {
+                        argument(if key == Name::Env {
                             "Expected -e KEY=value"
                         } else {
                             "Expected -H 'Header-Name: value'"
                         })
                     })?;
-                let (name, value) = if key == "header" {
+                let (name, value) = if key == Name::Header {
                     (name.trim(), value.trim())
                 } else {
                     (name, value)
                 };
-                Ok((name.into(), json!(value)))
+                Ok((name.to_owned(), value.to_owned()))
             })
             .collect()
     }
 }
 
-fn repeated_value(key: &str, word: &str) -> bool {
-    if key == "env" {
+fn repeated_value(key: Name, word: &str) -> bool {
+    if key == Name::Env {
         word.split_once('=').is_some_and(|(prefix, _)| {
             prefix
                 .bytes()
@@ -254,6 +239,7 @@ fn repeated_value(key: &str, word: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn stdio_arguments_and_repeated_values_keep_their_word_bounds() {
@@ -268,10 +254,10 @@ mod tests {
             "two words",
         ]
         .map(str::to_owned);
-        let parsed = Words::parse(&args, &["env"]).unwrap();
+        let parsed = Words::parse(&args, &[Name::Env]).unwrap();
         assert_eq!(parsed.name().unwrap(), "Demo");
         assert_eq!(
-            parsed.spec().unwrap(),
+            json!(parsed.server().unwrap()),
             json!({
                 "transport":"stdio", "command":"program", "args":["-x","two words"], "env":{"A":"1","B":"x=y"}
             })
@@ -291,9 +277,10 @@ mod tests {
             "http://127.0.0.1/mcp",
         ]
         .map(str::to_owned);
-        let parsed = Words::parse(&args, &["header", "transport", "callback-port"]).unwrap();
+        let parsed =
+            Words::parse(&args, &[Name::Header, Name::Transport, Name::CallbackPort]).unwrap();
         assert_eq!(
-            parsed.spec().unwrap(),
+            json!(parsed.server().unwrap()),
             json!({
                 "transport":"streamable_http", "url":"http://127.0.0.1/mcp", "headers":{"First":"one","Second":"two"}, "auth":{"callback_port":1234}
             })

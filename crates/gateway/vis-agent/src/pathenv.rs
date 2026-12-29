@@ -4,7 +4,7 @@
 //! block as the old shell installer wrote. Windows: the folder in the `Path`
 //! value of the user environment (`HKEY_CURRENT_USER\Environment`).
 use crate::{
-    paths::{Env, user_home},
+    paths::{Env, Var, user_home},
     state::PathEntry,
 };
 use std::{
@@ -37,9 +37,9 @@ pub(crate) fn profile_line(env: &Env, dir: &Path) -> String {
 /// The profile file of the user's shell.
 pub(crate) fn profile_file(env: &Env) -> Option<PathBuf> {
     let home = user_home(env)?;
-    let shell = env.text("SHELL").unwrap_or_default();
+    let shell = env.text(Var::Shell).unwrap_or_default();
     Some(if shell.ends_with("/zsh") {
-        env.get("ZDOTDIR")
+        env.get(Var::ZshFolder)
             .map_or_else(|| home.clone(), PathBuf::from)
             .join(".zshrc")
     } else if shell.ends_with("/bash") {
@@ -54,7 +54,7 @@ pub(crate) fn profile_file(env: &Env) -> Option<PathBuf> {
 }
 
 pub(crate) fn on_path(env: &Env, dir: &Path) -> bool {
-    env.get("PATH")
+    env.get(Var::Path)
         .is_some_and(|path| std::env::split_paths(&path).any(|entry| same_dir(&entry, dir)))
 }
 
@@ -398,7 +398,11 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let home = dir.to_string_lossy().into_owned();
-        let env = Env::fixed(&[("HOME", &home), ("SHELL", "/bin/zsh"), ("PATH", "/usr/bin")]);
+        let env = Env::fixed(&[
+            (Var::Home, &home),
+            (Var::Shell, "/bin/zsh"),
+            (Var::Path, "/usr/bin"),
+        ]);
         let bin = dir.join(".local/bin");
         fs::write(dir.join(".zshrc"), "alias ll='ls -l'").unwrap();
         let entry = add(&env, &bin).unwrap().unwrap();
@@ -417,8 +421,8 @@ mod tests {
         );
         assert!(!remove(&entry).unwrap());
         let on = Env::fixed(&[
-            ("HOME", &home),
-            ("PATH", &format!("/usr/bin:{}", bin.display())),
+            (Var::Home, &home),
+            (Var::Path, &format!("/usr/bin:{}", bin.display())),
         ]);
         assert_eq!(add(&on, &bin).unwrap(), None);
         fs::remove_dir_all(dir).unwrap();

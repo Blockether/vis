@@ -1,8 +1,6 @@
-//! The `providers` commands. The gateway can be newer than this client: a word that the contract of
-//! this build does not have reads as absent, and a word that is only shown stays text.
+//! The `providers` commands.
 
 use super::*;
-use serde::Serialize;
 #[cfg(unix)]
 use std::io::Write as _;
 use std::{
@@ -10,48 +8,16 @@ use std::{
     fmt::Write as _,
     io::{BufRead, IsTerminal, Read as _},
 };
-use vis_contract::{
-    open::or_default,
-    provider::{
-        AuthState, CallbackMode, RateLimits, SignInFlowFields, SignInKind, SignInPurpose,
-        SignInStatus,
-    },
+use vis_contract::provider::{
+    AuthState, AuthStatus, CallbackMode, ConsoleLink, LimitRow, LimitWindow, LimitsReport,
+    ProviderLimits, ProviderPresets, ProviderStatus, RateLimits, RegisteredProvider, SignInAnswer,
+    SignInFlow, SignInKind, SignInPurpose, SignInStatus,
 };
 
-/// The part of a provider or of a preset that the commands show.
-#[derive(Deserialize)]
-struct Named {
-    id: String,
-    label: Option<String>,
-    base_url: Option<String>,
-}
-
+/// The providers of the catalog. The commands do not read its models.
 #[derive(Deserialize)]
 struct Catalog {
-    providers: Vec<Named>,
-}
-
-#[derive(Deserialize)]
-struct Presets {
-    presets: Vec<Named>,
-}
-
-/// The part of a provider status that has a place of its own in the output.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Status {
-    #[serde(deserialize_with = "or_default")]
-    auth_state: Option<AuthState>,
-    #[serde(deserialize_with = "or_default")]
-    is_authenticated: bool,
-    #[serde(deserialize_with = "or_default")]
-    error: Option<String>,
-}
-
-/// The status with all its fields: each provider has others.
-#[derive(Deserialize)]
-struct StatusAnswer {
-    status: serde_json::Map<String, Value>,
+    providers: Vec<RegisteredProvider>,
 }
 
 /// What `--json` prints for a provider that the gateway does not know.
@@ -73,8 +39,8 @@ struct Record {
 }
 
 impl Record {
-    fn new(id: &str, label: &str, status: Status) -> Self {
-        let state = status.auth_state.unwrap_or(AuthState::Unverified);
+    fn new(id: &str, label: &str, status: AuthStatus) -> Self {
+        let state = status.auth_state;
         Self {
             provider: id.to_owned(),
             label: label.to_owned(),
@@ -108,82 +74,6 @@ impl Record {
     }
 }
 
-#[derive(Deserialize)]
-struct ReportAnswer {
-    report: Report,
-}
-
-/// The part of a limit report that the commands show.
-#[derive(Default, Deserialize)]
-struct Report {
-    status: String,
-    #[serde(default, rename = "static")]
-    catalog: RateLimits,
-    #[serde(default)]
-    dynamic: Quotas,
-    error: Option<Problem>,
-}
-
-#[derive(Default, Deserialize)]
-struct Quotas {
-    limits: Vec<Quota>,
-    note: Option<String>,
-}
-
-/// One quota of an account.
-#[derive(Deserialize)]
-struct Quota {
-    #[serde(default)]
-    label: String,
-    scope: Option<String>,
-    kind: Option<String>,
-    window: Option<Window>,
-    #[serde(default)]
-    is_unlimited: bool,
-    #[serde(default, deserialize_with = "or_default")]
-    used: Option<f64>,
-    #[serde(default, deserialize_with = "or_default")]
-    limit: Option<f64>,
-    #[serde(default, deserialize_with = "or_default")]
-    remaining: Option<f64>,
-    note: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct Window {
-    kind: Option<String>,
-    unit: Option<String>,
-    #[serde(default, deserialize_with = "or_default")]
-    size: Option<i64>,
-    #[serde(default, deserialize_with = "or_default")]
-    resets_at: Option<i64>,
-}
-
-/// The part of a sign-in flow that the command reads.
-#[derive(Deserialize)]
-struct Flow {
-    flow_id: String,
-    #[serde(default, deserialize_with = "or_default")]
-    kind: Option<SignInKind>,
-    url: Option<String>,
-    user_code: Option<String>,
-    interval_ms: Option<u64>,
-    #[serde(default, deserialize_with = "or_default")]
-    callback_mode: Option<CallbackMode>,
-    #[serde(default, deserialize_with = "or_default")]
-    purpose: Option<SignInPurpose>,
-    /// More inputs of an API key flow, such as an optional AccessKey pair.
-    #[serde(default)]
-    fields: Vec<SignInFlowFields>,
-}
-
-/// How a sign-in step ended.
-#[derive(Deserialize)]
-struct Verdict {
-    #[serde(default, deserialize_with = "or_default")]
-    status: Option<SignInStatus>,
-}
-
 /// `Available providers:` and one `id  label` line for each provider, as Vis prints them.
 fn available(known: &BTreeMap<&str, (&str, Option<&str>)>) -> String {
     if known.is_empty() {
@@ -204,34 +94,39 @@ fn available(known: &BTreeMap<&str, (&str, Option<&str>)>) -> String {
 
 const RULE: &str = "  ─────────────────────────────────\n";
 
-pub(super) fn execute(globals: &Globals, op: &str, args: &Arguments) -> io::Result<Output> {
+pub(super) fn execute(globals: &Globals, op: Providers, args: &Arguments) -> io::Result<Output> {
     let endpoint = attached(globals, args)?;
-    let selected = args.value("provider");
+    let selected = args.value(Name::Provider);
     let Catalog { providers } = endpoint.get("/v1/models")?;
-    let Presets { presets } = endpoint.get("/v1/provider-presets")?;
+    let ProviderPresets { presets } = endpoint.get("/v1/provider-presets")?;
     let known: BTreeMap<_, _> = providers
         .iter()
         .map(|row| {
             let id = row.id.as_str();
             let preset = presets.iter().find(|preset| preset.id == id);
-            let label = row.label.as_deref();
-            let label = label.or_else(|| preset?.label.as_deref()).unwrap_or(id);
-            let base = row.base_url.as_deref();
-            (id, (label, base.or_else(|| preset?.base_url.as_deref())))
+            let shown = preset.map_or((id, None), |preset| {
+                (preset.label.as_str(), Some(preset.base_url.as_str()))
+            });
+            (id, shown)
         })
         .collect();
-    let quiet = args.flag("quiet");
-    let json_out = args.flag("json");
-    if selected.is_none() && matches!(op, "auth" | "logout") {
+    let quiet = args.flag(Name::Quiet);
+    let json_out = args.flag(Name::Json);
+    let sign = match op {
+        Providers::Auth => Some("auth"),
+        Providers::Logout => Some("logout"),
+        Providers::List | Providers::Status | Providers::Limits => None,
+    };
+    if let (None, Some(word)) = (selected, sign) {
         return Ok(Output::stdout(format!(
-            "Usage: vis-agent providers {op} <provider>\n\n{}",
+            "Usage: vis-agent providers {word} <provider>\n\n{}",
             available(&known)
         )));
     }
     if let Some(id) = selected
         && !known.contains_key(id)
     {
-        if op == "limits" && presets.iter().any(|preset| preset.id == id) {
+        if op == Providers::Limits && presets.iter().any(|preset| preset.id == id) {
             let mut out = String::new();
             limits(&endpoint, id, id, &mut out);
             return Ok(Output::stdout(out));
@@ -241,7 +136,7 @@ pub(super) fn execute(globals: &Globals, op: &str, args: &Arguments) -> io::Resu
         } else if json_out {
             format!(
                 "{}\n",
-                json!(Unknown {
+                crate::json_text(&Unknown {
                     provider: id,
                     error: "unknown provider",
                 })
@@ -251,7 +146,7 @@ pub(super) fn execute(globals: &Globals, op: &str, args: &Arguments) -> io::Resu
         };
         return Ok(Output {
             stdout: out,
-            code: if op == "status" { 2 } else { 0 },
+            code: if op == Providers::Status { 2 } else { 0 },
             ..Output::default()
         });
     }
@@ -264,45 +159,44 @@ pub(super) fn execute(globals: &Globals, op: &str, args: &Arguments) -> io::Resu
             continue;
         }
         match op {
-            "logout" if args.flag("console") => {
-                let Verdict { status } =
+            Providers::Logout if args.flag(Name::Console) => {
+                let SignInAnswer { status, .. } =
                     send(&endpoint, id, "logout", Method::POST, Some(console()))?;
-                let text = if status == Some(SignInStatus::LoggedOut) {
+                let text = if status == SignInStatus::LoggedOut {
                     "Disconnected the Alibaba Cloud account. The API key stays."
                 } else {
                     "No Alibaba Cloud account was connected."
                 };
                 let _ = writeln!(out, "  {label}: {text}");
             }
-            "logout" => {
+            Providers::Logout => {
                 send::<IgnoredAny>(&endpoint, id, "logout", Method::POST, None)?;
                 let _ = writeln!(
                     out,
                     "  Logged out of {label}. Credentials cleared; provider stays configured."
                 );
             }
-            "auth" => return login(&endpoint, id, label, args.flag("console")),
-            "limits" => limits(&endpoint, id, label, &mut out),
-            "status" | "list" => {
-                let StatusAnswer { status } = send(&endpoint, id, "status", Method::GET, None)?;
-                let known = Status::deserialize(&status).map_err(io::Error::other)?;
-                let record = Record::new(id, label, known);
+            Providers::Auth => return login(&endpoint, id, label, args.flag(Name::Console)),
+            Providers::Limits => limits(&endpoint, id, label, &mut out),
+            Providers::Status | Providers::List => {
+                let ProviderStatus { status } = send(&endpoint, id, "status", Method::GET, None)?;
+                let shown = status_details(&status);
+                let record = Record::new(id, label, status);
                 if selected.is_some() {
                     code = record.code();
                 }
-                if op == "list" {
+                if op == Providers::List {
                     rows.push(list_row(&endpoint, &record, base));
                 } else if !json_out && !quiet {
-                    status_text(&mut out, base, &record, &status);
+                    status_text(&mut out, base, &record, &shown);
                     limit_lines(&limit_report(&endpoint, id), &mut out);
                     out.push('\n');
                 }
                 records.push(record);
             }
-            _ => return Ok(Output::unimplemented()),
         }
     }
-    if op == "list" {
+    if op == Providers::List {
         if rows.is_empty() {
             return Ok(Output::stdout("No providers registered.\n"));
         }
@@ -323,14 +217,12 @@ pub(super) fn execute(globals: &Globals, op: &str, args: &Arguments) -> io::Resu
         return Ok(Output::stdout(text));
     }
     if json_out && !quiet {
-        out = format!(
-            "{}\n",
-            if selected.is_some() {
-                json!(records.pop())
-            } else {
-                json!(records)
-            }
-        );
+        out = if selected.is_some() {
+            crate::json_text(&records.pop())
+        } else {
+            crate::json_text(&records)
+        };
+        out.push('\n');
     } else if out.is_empty() && !quiet && !json_out {
         out.push_str("No providers registered.\n");
     }
@@ -341,41 +233,32 @@ pub(super) fn execute(globals: &Globals, op: &str, args: &Arguments) -> io::Resu
     })
 }
 
-/// A status key as a label: `account_type` is `Account type`.
-fn entry_label(key: &str) -> String {
-    let text = key.replace(['-', '_'], " ").to_lowercase();
-    let mut chars = text.chars();
-    chars.next().map_or_else(String::new, |first| {
-        first.to_uppercase().chain(chars).collect()
-    })
-}
-
-/// A status value as text: maps as `k: v` in key order, lists joined with commas.
-fn status_value(value: &Value) -> String {
-    match value {
-        Value::Null => String::new(),
-        Value::String(s) => s.clone(),
-        Value::Object(map) => {
-            let mut fields: Vec<_> = map.iter().collect();
-            fields.sort_by(|a, b| a.0.cmp(b.0));
-            fields
-                .into_iter()
-                .map(|(k, v)| format!("{k}: {}", status_value(v)))
-                .collect::<Vec<_>>()
-                .join(", ")
+/// The lines of a status that has no field of its own in a [`Record`].
+fn status_details(status: &AuthStatus) -> String {
+    let AuthStatus {
+        error,
+        detail,
+        console,
+        ..
+    } = status;
+    let mut out = String::new();
+    for (name, value) in [
+        ("Console:", console.map(ConsoleLink::wire)),
+        ("Detail:", detail.as_deref()),
+        ("Error:", error.as_deref()),
+    ] {
+        if let Some(value) = value {
+            let _ = writeln!(out, "  {name:<15}{value}");
         }
-        Value::Array(items) => items
-            .iter()
-            .map(status_value)
-            .collect::<Vec<_>>()
-            .join(", "),
-        Value::Bool(_) | Value::Number(_) => value.to_string(),
     }
+    out
 }
 
 /// A row of the `providers list` table.
 fn list_row(endpoint: &Endpoint, record: &Record, base: Option<&str>) -> Vec<String> {
-    let RateLimits { rpm, tpm } = limit_report(endpoint, &record.provider).catalog;
+    let RateLimits { rpm, tpm } = limit_report(endpoint, &record.provider)
+        .map(|report| report.r#static)
+        .unwrap_or_default();
     let number = |rate: Option<u64>| rate.map_or_else(|| "-".to_owned(), |n| n.to_string());
     vec![
         record.provider.clone(),
@@ -388,52 +271,29 @@ fn list_row(endpoint: &Endpoint, record: &Record, base: Option<&str>) -> Vec<Str
 }
 
 /// The status text of one provider, without its limits.
-fn status_text(
-    out: &mut String,
-    base: Option<&str>,
-    record: &Record,
-    status: &serde_json::Map<String, Value>,
-) {
+fn status_text(out: &mut String, base: Option<&str>, record: &Record, details: &str) {
     let _ = write!(out, "\n  {} Provider Status\n{RULE}", record.label);
     if let Some(base) = base {
         let _ = writeln!(out, "  Base URL:       {base}");
     }
     let _ = writeln!(out, "  Authenticated:  {}", record.summary());
-    let mut fields: Vec<_> = status.iter().collect();
-    fields.sort_by(|a, b| a.0.cmp(b.0));
-    for (key, value) in fields {
-        if matches!(
-            key.as_str(),
-            "is_authenticated" | "is_loading" | "auth_state"
-        ) {
-            continue;
-        }
-        let name = format!("{}:", entry_label(key));
-        let _ = writeln!(out, "  {name:<15}{}", status_value(value));
-    }
+    out.push_str(details);
 }
 
-/// The limit report of a provider. A failed request is a report with its error.
-fn limit_report(endpoint: &Endpoint, id: &str) -> Report {
-    match send(endpoint, id, "limits", Method::GET, None) {
-        Ok(ReportAnswer { report }) => report,
-        Err(error) => Report {
-            status: "error".into(),
-            error: Some(Problem::Text(error.to_string())),
-            ..Report::default()
-        },
-    }
+fn limit_report(endpoint: &Endpoint, id: &str) -> io::Result<LimitsReport> {
+    let ProviderLimits { report } = send(endpoint, id, "limits", Method::GET, None)?;
+    Ok(report)
 }
 
-fn limit_window(window: &Window) -> Option<String> {
-    let mut text = window.kind.clone()?;
-    if let Some(unit) = &window.unit {
-        let _ = write!(text, " {}/{unit}", window.size.unwrap_or(1));
+fn limit_window(window: &LimitWindow) -> String {
+    let mut text = window.kind.wire().to_owned();
+    if let Some(unit) = window.unit {
+        let _ = write!(text, " {}/{}", window.size.unwrap_or(1), unit.wire());
     }
     if let Some(ms) = window.resets_at {
         let _ = write!(text, ", resets {}", table::date(ms));
     }
-    Some(text)
+    text
 }
 
 /// An amount with two decimals at most: `3` or `12.37`.
@@ -441,7 +301,7 @@ fn amount(n: f64) -> String {
     ((n * 100.0).round() / 100.0).to_string()
 }
 
-fn limit_row(row: &Quota) -> String {
+fn limit_row(row: &LimitRow) -> String {
     let quota = if row.is_unlimited {
         Some("unlimited".to_owned())
     } else if let Some(limit) = row.limit {
@@ -458,18 +318,11 @@ fn limit_row(row: &Quota) -> String {
     } else {
         row.used.map(|used| format!("used {}", amount(used)))
     };
-    let attrs: Vec<String> = [
-        row.scope.clone(),
-        row.kind.clone(),
-        row.window.as_ref().and_then(limit_window),
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
-    let mut text = row.label.clone();
-    if !attrs.is_empty() {
-        let _ = write!(text, " [{}]", attrs.join(", "));
+    let mut text = format!("{} [{}, {}", row.label, row.scope.wire(), row.kind.wire());
+    if let Some(window) = &row.window {
+        let _ = write!(text, ", {}", limit_window(window));
     }
+    text.push(']');
     if let Some(quota) = quota {
         let _ = write!(text, ": {quota}");
     }
@@ -480,9 +333,19 @@ fn limit_row(row: &Quota) -> String {
 }
 
 /// The limit lines of `providers status` and `providers limits`.
-fn limit_lines(report: &Report, out: &mut String) {
-    let _ = writeln!(out, "  Limits status: {}", report.status);
-    let RateLimits { rpm, tpm } = report.catalog;
+fn limit_lines(report: &io::Result<LimitsReport>, out: &mut String) {
+    let report = match report {
+        Ok(report) => report,
+        Err(error) => {
+            let _ = writeln!(
+                out,
+                "  Limits status: error\n  Dynamic limits: none reported\n  Error:          {error}"
+            );
+            return;
+        }
+    };
+    let _ = writeln!(out, "  Limits status: {}", report.status.wire());
+    let RateLimits { rpm, tpm } = report.r#static;
     for (rate, name) in [(rpm, "RPM"), (tpm, "TPM")] {
         if let Some(rate) = rate {
             let _ = writeln!(out, "  Catalog {name}:    {rate}");
@@ -505,7 +368,7 @@ fn limit_lines(report: &Report, out: &mut String) {
         );
     }
     if let Some(error) = &report.error {
-        let _ = writeln!(out, "  Error:          {}", error.message());
+        let _ = writeln!(out, "  Error:          {}", error.message);
     }
 }
 
@@ -514,7 +377,7 @@ fn send<T: DeserializeOwned>(
     id: &str,
     route: &str,
     method: Method,
-    body: Option<Value>,
+    body: Option<Bytes>,
 ) -> io::Result<T> {
     let path = format!("/v1/providers/{}/{route}", escaped(id));
     endpoint.request_for(SLOW, method, &path, body)
@@ -557,15 +420,15 @@ enum Secret<'a> {
 }
 
 /// The body that picks the cloud account sign-in of a provider.
-fn console() -> Value {
-    json!(Start {
+fn console() -> Bytes {
+    wire(&Start {
         purpose: SignInPurpose::Console,
     })
 }
 
 /// Poll a sign-in that the gateway finishes itself, such as a browser callback.
 fn poll(
-    call: &dyn Fn(&str, Value) -> io::Result<Verdict>,
+    call: &dyn Fn(&str, Bytes) -> io::Result<SignInAnswer>,
     key: &str,
     delay: Duration,
 ) -> io::Result<()> {
@@ -575,16 +438,16 @@ fn poll(
         if Instant::now() >= expires {
             return Err(argument("Provider sign-in expired."));
         }
-        match call("auth/poll", json!(Step { flow_id: key }))?.status {
-            Some(SignInStatus::Ok) => return Ok(()),
-            Some(SignInStatus::Pending) => {}
+        match call("auth/poll", wire(&Step { flow_id: key }))?.status {
+            SignInStatus::Ok => return Ok(()),
+            SignInStatus::Pending => {}
             _ => return Err(argument("Provider sign-in failed.")),
         }
     }
 }
 
 fn login(endpoint: &Endpoint, id: &str, label: &str, cloud: bool) -> io::Result<Output> {
-    let flow: Flow = send(
+    let flow: SignInFlow = send(
         endpoint,
         id,
         "auth/start",
@@ -592,14 +455,14 @@ fn login(endpoint: &Endpoint, id: &str, label: &str, cloud: bool) -> io::Result<
         cloud.then(console),
     )?;
     let key = flow.flow_id.as_str();
-    let call = |route: &str, body: Value| -> io::Result<Verdict> {
+    let call = |route: &str, body: Bytes| -> io::Result<SignInAnswer> {
         send(endpoint, id, route, Method::POST, Some(body))
     };
     let run = || -> io::Result<()> {
         if let Some(url) = &flow.url {
             println!("Open this URL in your browser: {url}");
         }
-        if flow.kind == Some(SignInKind::Device) {
+        if flow.kind == SignInKind::Device {
             let code = flow
                 .user_code
                 .as_ref()
@@ -615,11 +478,8 @@ fn login(endpoint: &Endpoint, id: &str, label: &str, cloud: bool) -> io::Result<
             return poll(&call, key, Duration::from_secs(1));
         }
         let prompt = match flow.kind {
-            Some(SignInKind::Pkce) => "Paste the redirect URL: ",
-            Some(SignInKind::ApiKey) => "Enter the API key: ",
-            Some(SignInKind::Device) | None => {
-                return Err(argument("The provider sign-in mode is not supported."));
-            }
+            SignInKind::Pkce => "Paste the redirect URL: ",
+            SignInKind::ApiKey | SignInKind::Device => "Enter the API key: ",
         };
         if endpoint.local_pid.is_none() {
             // Do not send a pasted credential over a remote cleartext HTTP route.
@@ -629,13 +489,13 @@ fn login(endpoint: &Endpoint, id: &str, label: &str, cloud: bool) -> io::Result<
         }
         let value = secret_input(prompt)?;
         let value = value.trim_end();
-        let secret = if flow.kind == Some(SignInKind::Pkce) {
+        let secret = if flow.kind == SignInKind::Pkce {
             Secret::RedirectUrl(value)
         } else {
             Secret::ApiKey(value)
         };
         let mut fields = BTreeMap::new();
-        for input in &flow.fields {
+        for input in flow.fields.iter().flatten() {
             let prompt = if input.optional {
                 format!("Enter the {} (optional, Enter skips): ", input.label)
             } else {
@@ -651,14 +511,14 @@ fn login(endpoint: &Endpoint, id: &str, label: &str, cloud: bool) -> io::Result<
             secret,
             fields,
         };
-        if call("auth/complete", json!(body))?.status == Some(SignInStatus::Ok) {
+        if call("auth/complete", wire(&body))?.status == SignInStatus::Ok {
             Ok(())
         } else {
             Err(argument("Provider sign-in failed."))
         }
     };
     if let Err(err) = run() {
-        let _ = call("auth/cancel", json!(Step { flow_id: key }));
+        let _ = call("auth/cancel", wire(&Step { flow_id: key }));
         return Err(err);
     }
     Ok(Output::stdout(format!("  Signed in to {label}.\n")))
@@ -710,50 +570,12 @@ fn secret_input(prompt: &str) -> io::Result<String> {
 mod tests {
     use super::*;
     use vis_contract::provider::{
-        LimitKind, LimitPrecision, LimitRow, LimitScope, LimitSource, LimitsReport, ReportStatus,
+        LimitKind, LimitPrecision, LimitScope, LimitSource, Quota, ReportStatus, WindowKind,
+        WindowUnit,
     };
 
-    /// The provider list and limit lines in the words and order of Vis.
-    #[test]
-    fn vis_provider_text() {
-        let mut known = BTreeMap::new();
-        known.insert("anthropic-coding-plan", ("Anthropic (Subscription)", None));
-        known.insert("openai", ("OpenAI", Some("https://api.openai.com/v1")));
-        assert_eq!(
-            available(&known),
-            "Available providers:\n  anthropic-coding-plan  Anthropic (Subscription)\n  openai                 OpenAI\n"
-        );
-        let mut out = String::new();
-        let report = |report: Value| -> Report { serde_json::from_value(report).unwrap() };
-        limit_lines(
-            &report(
-                json!({"status":"ok","static":{"rpm":60},"dynamic":{"limits":[
-                {"label":"Requests","scope":"account","used":3,"limit":10,"remaining":7}
-            ],"note":"Live."}}),
-            ),
-            &mut out,
-        );
-        assert_eq!(
-            out,
-            "  Limits status: ok\n  Catalog RPM:    60\n  Dynamic limits:\n    - Requests [account]: 3/10 (7 left)\n  Note:           Live.\n  Catalog RPM / TPM come from catalog metadata, not live account quota usage.\n"
-        );
-        let mut out = String::new();
-        limit_lines(
-            &report(json!({"status":"unsupported","static":{},"dynamic":{"limits":[]}})),
-            &mut out,
-        );
-        assert_eq!(
-            out,
-            "  Limits status: unsupported\n  Dynamic limits: none reported\n"
-        );
-        assert_eq!(entry_label("account_type"), "Account type");
-        assert_eq!(status_value(&json!({"b":1,"a":["x","y"]})), "a: x, y, b: 1");
-    }
-
-    /// The gateway writes each amount with a decimal point: `10.0`.
-    #[test]
-    fn a_limit_shows_its_amounts() {
-        let row = |label: &str, kind, [used, limit, remaining]: [f64; 3]| LimitRow {
+    fn row(label: &str, kind: LimitKind, [used, limit, remaining]: [f64; 3]) -> LimitRow {
+        LimitRow {
             used: Some(used),
             limit: Some(limit),
             remaining: Some(remaining),
@@ -766,42 +588,85 @@ mod tests {
                 LimitSource::ProviderApi,
                 false,
             )
+        }
+    }
+
+    fn lines(status: ReportStatus, rpm: Option<u64>, quota: Quota) -> String {
+        let rates = RateLimits { rpm, tpm: None };
+        let report = LimitsReport::new("test".into(), status, 0, rates, quota);
+        let mut out = String::new();
+        limit_lines(&Ok(report), &mut out);
+        out
+    }
+
+    /// The provider list and limit lines in the words and order of Vis.
+    #[test]
+    fn vis_provider_text() {
+        let mut known = BTreeMap::new();
+        known.insert("anthropic-coding-plan", ("Anthropic (Subscription)", None));
+        known.insert("openai", ("OpenAI", Some("https://api.openai.com/v1")));
+        assert_eq!(
+            available(&known),
+            "Available providers:\n  anthropic-coding-plan  Anthropic (Subscription)\n  openai                 OpenAI\n"
+        );
+        let mut hourly = row("Requests", LimitKind::Requests, [3.0, 10.0, 7.0]);
+        hourly.window = Some(LimitWindow {
+            unit: Some(WindowUnit::Hour),
+            size: Some(5),
+            ..LimitWindow::new(WindowKind::Rolling)
+        });
+        let quota = Quota {
+            note: Some("Live.".into()),
+            ..Quota::new(vec![hourly])
         };
-        let report = LimitsReport::new(
-            "test".into(),
-            ReportStatus::Ok,
-            0,
-            RateLimits::default(),
-            vis_contract::provider::Quota::new(vec![
-                row("Requests", LimitKind::Requests, [3.0, 10.0, 7.0]),
-                row("Extra usage", LimitKind::Usd, [12.37, 50.0, 50.0 - 12.37]),
-            ]),
+        assert_eq!(
+            lines(ReportStatus::Ok, Some(60), quota),
+            "  Limits status: ok\n  Catalog RPM:    60\n  Dynamic limits:\n    - Requests [account, requests, rolling 5/hour]: 3/10 (7 left)\n  Note:           Live.\n  Catalog RPM / TPM come from catalog metadata, not live account quota usage.\n"
+        );
+        assert_eq!(
+            lines(ReportStatus::Unsupported, None, Quota::new(Vec::new())),
+            "  Limits status: unsupported\n  Dynamic limits: none reported\n"
         );
         let mut out = String::new();
-        limit_lines(&serde_json::from_value(json!(report)).unwrap(), &mut out);
+        limit_lines(&Err(io::Error::other("No answer.")), &mut out);
         assert_eq!(
             out,
+            "  Limits status: error\n  Dynamic limits: none reported\n  Error:          No answer.\n"
+        );
+        let status = AuthStatus {
+            error: Some("No answer.".into()),
+            console: Some(ConsoleLink::Linked),
+            ..AuthStatus::new(AuthState::Rejected, true)
+        };
+        assert_eq!(
+            status_details(&status),
+            "  Console:       linked\n  Error:         No answer.\n"
+        );
+    }
+
+    /// The gateway writes each amount with a decimal point: `10.0`.
+    #[test]
+    fn a_limit_shows_its_amounts() {
+        let quota = Quota::new(vec![
+            row("Requests", LimitKind::Requests, [3.0, 10.0, 7.0]),
+            row("Extra usage", LimitKind::Usd, [12.37, 50.0, 50.0 - 12.37]),
+        ]);
+        assert_eq!(
+            lines(ReportStatus::Ok, None, quota),
             "  Limits status: ok\n  Dynamic limits:\n    - Requests [account, requests]: 3/10 (7 left)\n    - Extra usage [account, usd]: 12.37/50 (37.63 left)\n"
         );
     }
 
     #[test]
-    fn auth_projection_excludes_credentials_and_distinguishes_saved_keys() {
-        let record = |status: Value| {
-            json!(Record::new(
-                "test",
-                "Test",
-                Status::deserialize(status).unwrap()
-            ))
-        };
-        assert_eq!(
-            record(json!({"is_authenticated":true,"token":"not a real credential"})),
-            json!({"provider":"test","label":"Test","state":"unverified","authenticated":true})
-        );
-        let rejected = json!({"is_authenticated":true,"auth_state":"rejected"});
-        assert_eq!(record(rejected)["authenticated"], false);
-        let newer = json!({"is_authenticated":true,"auth_state":"a word of a newer gateway"});
-        assert_eq!(record(newer)["state"], "unverified");
+    fn a_rejected_key_is_not_authenticated() {
+        for (state, is_authenticated) in [
+            (AuthState::Unverified, true),
+            (AuthState::Rejected, false),
+            (AuthState::Verified, true),
+        ] {
+            let record = Record::new("test", "Test", AuthStatus::new(state, true));
+            assert_eq!(record.authenticated, is_authenticated, "{}", state.wire());
+        }
     }
 
     #[test]
@@ -817,9 +682,11 @@ mod tests {
                 .filter(|word| !["", "and", "when", "known"].contains(word))
                 .collect()
         };
-        let status = json!({"is_authenticated":true,"error":"No answer."});
-        let status = Status::deserialize(status).unwrap();
-        let record = json!(Record::new("test", "Test", status));
+        let status = AuthStatus {
+            error: Some("No answer.".into()),
+            ..AuthStatus::new(AuthState::Unverified, true)
+        };
+        let record = serde_json::json!(Record::new("test", "Test", status));
         let mut named = words("Keys: ");
         named.sort_unstable();
         let mut keys: Vec<_> = record.as_object().unwrap().keys().collect();
@@ -835,14 +702,5 @@ mod tests {
         ] {
             assert!(states.contains(&state.wire()), "{}", state.wire());
         }
-    }
-
-    #[test]
-    fn a_sign_in_of_a_newer_gateway_still_reads() {
-        let flow = json!({"flow_id":"f","kind":"new","callback_mode":"new","purpose":"new"});
-        let flow = Flow::deserialize(flow).unwrap();
-        assert!(flow.kind.is_none() && flow.callback_mode.is_none() && flow.purpose.is_none());
-        let verdict = Verdict::deserialize(json!({"status":"new"})).unwrap();
-        assert_eq!(verdict.status, None);
     }
 }

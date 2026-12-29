@@ -10,7 +10,7 @@ use serde::{
     Deserialize, Serialize,
     de::{DeserializeOwned, IgnoredAny},
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     env, fs, io,
     net::{TcpStream, ToSocketAddrs},
@@ -19,8 +19,12 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use vis_cli::{Arguments, GatewayClient, GatewayCommand, Globals, Output};
+use vis_cli::{
+    Arguments, GatewayClient, GatewayCommand, Globals, Name, Output, Projects, Providers,
+    SessionAction, Sessions,
+};
 use vis_codec::id::is_uuid;
+use vis_contract::{gateway::GatewayState, header::Header};
 use vis_guest::native::exit;
 
 mod media;
@@ -37,28 +41,12 @@ const QUICK: Duration = Duration::from_millis(1_500);
 const SLOW: Duration = Duration::from_secs(30);
 const ANSWER_LIMIT: usize = 2_000_000;
 
-/// The error in an answer: a text, or an object with a message.
+/// The error in an answer.
 #[derive(Deserialize)]
-#[serde(untagged)]
-enum Problem {
-    Text(String),
-    Full {
-        message: String,
-        #[serde(default, rename = "type")]
-        kind: Option<String>,
-    },
-}
-
-impl Problem {
-    fn message(&self) -> &str {
-        match self {
-            Self::Text(message) | Self::Full { message, .. } => message,
-        }
-    }
-
-    fn is(&self, name: &str) -> bool {
-        matches!(self, Self::Full { kind: Some(kind), .. } if kind == name)
-    }
+struct Problem {
+    #[serde(rename = "type")]
+    kind: String,
+    message: String,
 }
 
 /// The body of a new session.
@@ -72,9 +60,17 @@ struct NewSession<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     runtime_id: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    sources: Option<Vec<&'static str>>,
+    sources: Option<Vec<Source>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     extensions: Option<Vec<&'a str>>,
+}
+
+/// A place that gives a new session its configuration.
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Source {
+    Global,
+    Project,
 }
 
 /// The body of an answer that is no success.
@@ -86,7 +82,12 @@ struct Refusal {
 /// The message in an answer that is no success.
 pub(crate) fn refusal(answer: &Value) -> Option<String> {
     let refusal = Refusal::deserialize(answer).ok()?;
-    Some(refusal.error.message().to_owned())
+    Some(refusal.error.message)
+}
+
+/// The JSON body of a call.
+fn wire(body: &impl Serialize) -> Bytes {
+    Bytes::from(crate::json_text(body))
 }
 
 /// Text for one part of a URL.
@@ -104,7 +105,7 @@ pub(crate) fn escaped(value: &str) -> String {
 }
 
 fn http_error(status: hyper::StatusCode, problem: Option<&Problem>) -> io::Error {
-    let message = problem.map_or("request failed", Problem::message);
+    let message = problem.map_or("request failed", |problem| &problem.message);
     io::Error::other(format!("Gateway HTTP {status}: {message}"))
 }
 
@@ -238,9 +239,9 @@ impl Endpoint {
 
     fn health(&self) -> io::Result<Peer> {
         let peer: Peer = self.get("/healthz")?;
-        let is_expected =
-            self.local_pid.is_none() || (peer.pid == self.local_pid && peer.secret_match);
-        if peer.status != "ok" || !is_expected {
+        let is_expected = self.local_pid.is_none()
+            || (peer.pid == self.local_pid && peer.secret_match == Some(true));
+        if peer.status != GatewayState::Ok || !is_expected {
             return Err(io::Error::other(
                 "The listener did not confirm the gateway identity.",
             ));
@@ -254,14 +255,12 @@ impl Endpoint {
 
     /// Tell the gateway about this process, so that it stays up. Gives the id of the client.
     fn register(&self) -> io::Result<String> {
-        let client = json!(NewClient {
+        let client = wire(&NewClient {
             kind: "cli-client",
             pid: self.local_pid.map(|_| process::id()),
         });
-        let lease: Lease = self.request(Method::POST, "/v1/clients", Some(client))?;
-        Some(lease.client_id)
-            .filter(|id| is_uuid(id))
-            .ok_or_else(|| io::Error::other("The gateway did not return a client ID."))
+        let Lease { client_id } = self.request(Method::POST, "/v1/clients", Some(client))?;
+        Ok(client_id)
     }
 
     fn release(&self, client: &str) {
@@ -298,7 +297,7 @@ impl Endpoint {
         &self,
         method: Method,
         path: &str,
-        body: Option<Value>,
+        body: Option<Bytes>,
     ) -> io::Result<T> {
         self.request_for(QUICK, method, path, body)
     }
@@ -308,9 +307,9 @@ impl Endpoint {
         timeout: Duration,
         method: Method,
         path: &str,
-        body: Option<Value>,
+        body: Option<Bytes>,
     ) -> io::Result<T> {
-        let body = body.map(|body| ("application/json", Bytes::from(body.to_string())));
+        let body = body.map(|body| ("application/json", body));
         read(&self.raw_request(method, path, body, timeout, ANSWER_LIMIT)?)
     }
 
@@ -397,27 +396,27 @@ impl Endpoint {
         let mut builder = Request::builder()
             .method(method)
             .uri(target)
-            .header("host", &self.authority)
-            .header("connection", "close")
-            .header("accept", accept)
-            .header("accept-encoding", "identity")
-            .header("x-vis-protocol", PROTOCOL)
-            .header("x-vis-min-gateway-protocol", min)
-            .header("x-vis-client", "vis")
-            .header("x-vis-client-version", release_version());
+            .header(Header::Host.name(), &self.authority)
+            .header(Header::Connection.name(), "close")
+            .header(Header::Accept.name(), accept)
+            .header(Header::AcceptEncoding.name(), "identity")
+            .header(Header::Protocol.name(), PROTOCOL)
+            .header(Header::MinGateway.name(), min)
+            .header(Header::ClientName.name(), "vis")
+            .header(Header::ClientVersion.name(), release_version());
         if let Some(pid) = self.local_pid.map(|_| process::id()) {
-            builder = builder.header("x-vis-client-pid", pid);
+            builder = builder.header(Header::ClientPid.name(), pid);
         }
         if let Some(id) = self.lease.as_ref() {
-            builder = builder.header("x-vis-client-id", id);
+            builder = builder.header(Header::ClientId.name(), id);
         }
         if let Some(token) = self.token.as_ref() {
             builder = builder
-                .header("authorization", format!("Bearer {token}"))
-                .header("x-vis-gateway-secret", token);
+                .header(Header::Authorization.name(), format!("Bearer {token}"))
+                .header(Header::GatewaySecret.name(), token);
         }
         let bytes = if let Some((media, bytes)) = body {
-            builder = builder.header("content-type", media);
+            builder = builder.header(Header::ContentType.name(), media);
             bytes
         } else {
             Bytes::new()
@@ -499,7 +498,7 @@ impl<'a> Target<'a> {
             return Err(io::Error::other("The gateway serves another DB."));
         }
         let protocol = peer.protocol.protocol;
-        endpoint.lifecycle_min = protocol.filter(|n| (1..PROTOCOL).contains(n));
+        endpoint.lifecycle_min = (1..PROTOCOL).contains(&protocol).then_some(protocol);
         Ok(Some((endpoint, peer)))
     }
 
@@ -697,15 +696,15 @@ fn stop(target: &Target<'_>, if_idle: bool) -> io::Result<Output> {
         .ok_or_else(|| io::Error::other("The gateway is not local."))?;
     let version = build_label();
     if if_idle && !peer.is_idle() {
-        return Ok(Output::stdout(if peer.managed == Some(false) {
-            format!(
-                "gateway is user-owned (pid {pid}) - restart it yourself when ready:\n  vis-agent gateway stop && vis-agent gateway start\n"
-            )
-        } else {
+        return Ok(Output::stdout(if peer.managed {
             format!(
                 "gateway still running ({}, {}) - left alone, still serving the old build.\n  Quit those sessions and the next vis picks up {version} by itself; to bounce it now:\n  vis-agent gateway stop\n",
                 peer.client_count(),
                 peer.turn_count()
+            )
+        } else {
+            format!(
+                "gateway is user-owned (pid {pid}) - restart it yourself when ready:\n  vis-agent gateway stop && vis-agent gateway start\n"
             )
         }));
     }
@@ -724,10 +723,10 @@ fn stop(target: &Target<'_>, if_idle: bool) -> io::Result<Output> {
 /// The clients and the turns that a stop ends.
 fn stop_cost(peer: &Peer) -> String {
     let mut cost = Vec::new();
-    if peer.clients.is_some_and(|n| n > 0) {
+    if peer.clients > 0 {
         cost.push(format!("releasing {}", peer.client_count()));
     }
-    if peer.running_turns.is_some_and(|n| n > 0) {
+    if peer.running_turns > 0 {
         cost.push(format!("draining {}", peer.turn_count()));
     }
     if cost.is_empty() {
@@ -786,7 +785,7 @@ impl GatewayClient for Client {
         let result = execute(globals, command, &args, self.temp.as_deref());
         match result {
             Ok(out) => out,
-            Err(err) if command == GatewayCommand::Stop && args.flag("if-idle") => {
+            Err(err) if command == GatewayCommand::Stop && args.flag(Name::IfIdle) => {
                 Output::stdout(format!("gateway status is unknown - left alone: {err}\n"))
             }
             Err(err) => Output::user_error(err),
@@ -831,28 +830,16 @@ pub(crate) fn print_command(globals: &Globals, args: &Arguments) -> Output {
     one_shot::execute(globals, args).unwrap_or_else(Output::user_error)
 }
 
-pub(crate) fn provider_command(globals: &Globals, op: &str, args: &Arguments) -> Output {
-    provider::execute(globals, op, args).unwrap_or_else(Output::user_error)
+pub(crate) fn set_runtime(globals: &Globals, args: &Arguments) -> Output {
+    set::runtime(globals, args).unwrap_or_else(Output::user_error)
 }
 
-pub(crate) fn history_command(
-    globals: &Globals,
-    path: &[&str],
-    args: &Arguments,
-) -> Option<Output> {
-    if path == ["set", "runtime"] {
-        return Some(set::runtime(globals, args).unwrap_or_else(Output::user_error));
-    }
-    // A bare `sessions` or `projects` lists them, as in Vis.
-    let path = match path {
-        ["sessions"] => &["sessions", "list"][..],
-        ["projects"] => &["projects", "list"],
-        _ => path,
-    };
-    if !matches!(path, ["sessions" | "projects", _]) {
-        return None;
-    }
-    Some(history::execute(globals, path, args).unwrap_or_else(Output::user_error))
+pub(crate) fn sessions_command(globals: &Globals, command: Sessions, args: &Arguments) -> Output {
+    history::sessions(globals, command, args).unwrap_or_else(Output::user_error)
+}
+
+pub(crate) fn projects_command(globals: &Globals, command: Projects, args: &Arguments) -> Output {
+    history::projects(globals, command, args).unwrap_or_else(Output::user_error)
 }
 
 fn inference_endpoint(globals: &Globals, args: &Arguments) -> io::Result<Endpoint> {
@@ -880,35 +867,51 @@ fn execute(
     args: &Arguments,
     temp: Option<&Path>,
 ) -> io::Result<Output> {
-    if let GatewayCommand::Domain(["infer"]) = command {
-        let body = infer::body(args)?;
-        return infer::execute(&inference_endpoint(globals, args)?, body);
-    }
-    // Without local inference, the gateway gives typed absent-backend answers.
-    if let GatewayCommand::Domain(path @ (["speech", ..] | ["decisions", "models", "status"])) =
-        command
-    {
-        return media::execute(&inference_endpoint(globals, args)?, path, args);
-    }
-    if let GatewayCommand::Domain(["automations", operation]) = command {
-        return automations::call(&live_endpoint(globals, args)?, operation, args);
-    }
-    if let GatewayCommand::Domain(["providers", provider]) = command {
-        return provider::execute(globals, provider, args);
-    }
-    if let GatewayCommand::Domain(["mcp", operation]) = command {
-        return mcp::execute(globals, operation, args);
-    }
     match command {
-        GatewayCommand::Pair => return launch::pair(globals, args),
-        GatewayCommand::Web => return launch::web(globals, args),
-        GatewayCommand::Domain(_) => return Ok(Output::unimplemented()),
-        _ => {}
+        GatewayCommand::Infer => {
+            let body = infer::body(args)?;
+            infer::execute(&inference_endpoint(globals, args)?, body)
+        }
+        // Without local inference, the gateway gives typed absent-backend answers.
+        GatewayCommand::DecisionModels => {
+            media::decisions_status(&inference_endpoint(globals, args)?)
+        }
+        GatewayCommand::Speech(command) => {
+            media::execute(&inference_endpoint(globals, args)?, command, args)
+        }
+        GatewayCommand::Automations(command) => {
+            automations::call(&live_endpoint(globals, args)?, command, args)
+        }
+        GatewayCommand::Providers(command) => provider::execute(globals, command, args),
+        GatewayCommand::Mcp(command) => mcp::execute(globals, command, args),
+        GatewayCommand::Pair => launch::pair(globals, args),
+        GatewayCommand::Web => launch::web(globals, args),
+        GatewayCommand::Status => status_command(globals, args),
+        GatewayCommand::Stop => stop_command(globals, args),
+        GatewayCommand::Desktop => desktop(globals, args, temp),
     }
-    if command == GatewayCommand::Stop
-        && (globals.gateway.is_some() || nonblank("VIS_GATEWAY_URL").is_some())
-    {
-        return Ok(if args.flag("if-idle") {
+}
+
+fn status_command(globals: &Globals, args: &Arguments) -> io::Result<Output> {
+    if let Some(endpoint) = Endpoint::remote(globals)? {
+        endpoint.health()?;
+        return Ok(Output::stdout(endpoint.status()?.report(false)));
+    }
+    let opt = Options::new(globals, args)?;
+    if crate::store::backend::is_memory(&opt.db) {
+        return Ok(Output::stdout("gateway stopped\n"));
+    }
+    let local = Target::new(&opt)?;
+    Ok(Output::stdout(match local.discover()? {
+        Some((endpoint, _)) => endpoint.status()?.report(true),
+        None => format!("gateway stopped db={}\n", local.db.display()),
+    }))
+}
+
+fn stop_command(globals: &Globals, args: &Arguments) -> io::Result<Output> {
+    let if_idle = args.flag(Name::IfIdle);
+    if globals.gateway.is_some() || nonblank("VIS_GATEWAY_URL").is_some() {
+        return Ok(if if_idle {
             Output::stdout("gateway is a --gateway target on another machine - left alone\n")
         } else {
             Output::user_error(
@@ -916,61 +919,39 @@ fn execute(
             )
         });
     }
-    let remote = Endpoint::remote(globals)?;
-    match command {
-        GatewayCommand::Status => {
-            if let Some(endpoint) = remote {
-                endpoint.health()?;
-                return Ok(Output::stdout(endpoint.status()?.report(false)));
-            }
-            let opt = Options::new(globals, args)?;
-            if crate::store::backend::is_memory(&opt.db) {
-                return Ok(Output::stdout("gateway stopped\n"));
-            }
-            let local = Target::new(&opt)?;
-            if let Some((endpoint, _)) = local.discover()? {
-                Ok(Output::stdout(endpoint.status()?.report(true)))
-            } else {
-                Ok(Output::stdout(format!(
-                    "gateway stopped db={}\n",
-                    local.db.display()
-                )))
-            }
-        }
-        GatewayCommand::Stop => {
-            let opt = Options::new(globals, args)?;
-            if crate::store::backend::is_memory(&opt.db) {
-                return Ok(if args.flag("if-idle") {
-                    Output::default()
-                } else {
-                    Output::stdout("gateway stopped\n")
-                });
-            }
-            stop(&Target::new(&opt)?, args.flag("if-idle"))
-        }
-        GatewayCommand::Desktop => {
-            let argv = args.raw.trim_ascii_separator();
-            if argv.is_empty() {
-                return Err(argument("desktop executable is required"));
-            }
-            let (endpoint, peer) = if let Some(endpoint) = remote {
-                let peer = endpoint.health()?;
-                (endpoint, peer)
-            } else {
-                let opt = Options::new(globals, args)?;
-                if let Some(refusal) = crate::config::refusal(
-                    &opt.home,
-                    Some(&env::current_dir()?),
-                    vis_config::ConfigSources::default(),
-                ) {
-                    return Ok(refusal);
-                }
-                Target::new(&Options::new(globals, args)?)?.start(globals)?
-            };
-            with_child(&endpoint, &peer, globals, argv, temp)
-        }
-        _ => Ok(Output::unimplemented()),
+    let opt = Options::new(globals, args)?;
+    if crate::store::backend::is_memory(&opt.db) {
+        return Ok(if if_idle {
+            Output::default()
+        } else {
+            Output::stdout("gateway stopped\n")
+        });
     }
+    stop(&Target::new(&opt)?, if_idle)
+}
+
+/// Run the desktop app with a gateway.
+fn desktop(globals: &Globals, args: &Arguments, temp: Option<&Path>) -> io::Result<Output> {
+    let remote = Endpoint::remote(globals)?;
+    let argv = args.raw.trim_ascii_separator();
+    if argv.is_empty() {
+        return Err(argument("desktop executable is required"));
+    }
+    let (endpoint, peer) = if let Some(endpoint) = remote {
+        let peer = endpoint.health()?;
+        (endpoint, peer)
+    } else {
+        let opt = Options::new(globals, args)?;
+        if let Some(refusal) = crate::config::refusal(
+            &opt.home,
+            Some(&env::current_dir()?),
+            vis_config::ConfigSources::default(),
+        ) {
+            return Ok(refusal);
+        }
+        Target::new(&opt)?.start(globals)?
+    };
+    with_child(&endpoint, &peer, globals, argv, temp)
 }
 
 trait RawArgs {
@@ -998,7 +979,8 @@ mod tests {
         assert_eq!(handshake["min_gateway"]["const"], PROTOCOL);
     }
 
-    const STARTING: &str = r#"{"error":{"message":"The gateway is starting."}}"#;
+    const STARTING: &str =
+        r#"{"error":{"type":"gateway-starting","message":"The gateway is starting."}}"#;
 
     fn answer(listener: &std::net::TcpListener, status: &str, body: &str) {
         use std::io::{Read as _, Write as _};

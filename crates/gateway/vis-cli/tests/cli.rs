@@ -1,5 +1,6 @@
 use vis_cli::{
-    Command, GatewayClient, GatewayCommand, Globals, Local, LocalCommand, Output, dispatch, parse,
+    Command, GatewayClient, GatewayCommand, Globals, Local, LocalCommand, Name, Output, Runtime,
+    dispatch, parse,
 };
 
 struct Stub;
@@ -39,14 +40,15 @@ fn infer_is_a_gateway_command_and_keeps_repeated_image_paths() {
         .into_iter()
         .map(str::to_owned),
     );
-    let Command::Gateway(GatewayCommand::Domain(["infer"]), args) = command else {
+    let Command::Gateway(GatewayCommand::Infer, args) = command else {
         panic!("expected a gateway command, got {command:?}");
     };
     assert_eq!(globals.gateway.as_deref(), Some("localhost:8080"));
     assert!(!globals.debug);
-    assert_eq!(args.value("model"), Some("d1-3B"));
-    assert_eq!(args.value("state"), Some("--debug"));
-    assert_eq!(args.repeated("image"), ["first photo.png", "second.jpg"]);
+    assert_eq!(args.value(Name::Model), Some("d1-3B"));
+    assert_eq!(args.value(Name::State), Some("--debug"));
+    let images: Vec<_> = args.repeated(Name::Image).collect();
+    assert_eq!(images, ["first photo.png", "second.jpg"]);
 }
 
 #[test]
@@ -176,9 +178,9 @@ fn one_shot_keeps_resume_options_and_literal_prompt_separate() {
     let Command::Local(LocalCommand::OneShot, args) = command else {
         panic!("expected one shot")
     };
-    assert_eq!(args.value("prompt"), Some("--json output"));
-    assert_eq!(args.value("name"), Some("sample"));
-    assert!(args.flag("persist"));
+    assert_eq!(args.value(Name::Prompt), Some("--json output"));
+    assert_eq!(args.value(Name::Name), Some("sample"));
+    assert!(args.flag(Name::Persist));
     let error = invoke(&["-p", "--session-id", "s", "--vanilla", "task"]);
     assert_eq!(error.code, 2);
     assert!(error.stderr.starts_with("vis-agent: --no-global, --no-project, --vanilla and --extensions apply only to a new session; do not use them with --session-id\n"));
@@ -199,12 +201,17 @@ fn runtime_accepts_only_package_management() {
             "{cmd}"
         );
     }
-    for verb in ["install", "list", "update", "remove"] {
+    for (verb, runtime) in [
+        ("install", Runtime::Install),
+        ("list", Runtime::List),
+        ("update", Runtime::Update),
+        ("remove", Runtime::Remove),
+    ] {
         let (_, cmd) = parse(["runtime", verb, "arg"].map(str::to_owned));
-        let Command::Local(LocalCommand::Domain(path), args) = cmd else {
+        let Command::Local(LocalCommand::Runtime(run), args) = cmd else {
             panic!("expected runtime {verb}");
         };
-        assert_eq!(path, ["runtime", verb]);
+        assert_eq!(run, runtime);
         assert_eq!(args.raw, ["arg"]);
     }
     assert_eq!(invoke(&["--runtime", "bad/runtime", "version"]).code, 2);
@@ -258,13 +265,11 @@ fn decision_download_accepts_an_optional_model_and_license_flag() {
                 .chain(tail.iter().copied())
                 .map(str::to_owned),
         );
-        let Command::Local(LocalCommand::Domain(["decisions", "models", "download"]), args) =
-            command
-        else {
+        let Command::Local(LocalCommand::DecisionDownload, args) = command else {
             panic!("expected local decision download, got {command:?}");
         };
-        assert_eq!(args.value("model"), model);
-        assert_eq!(args.flag("accept-license"), accepted);
+        assert_eq!(args.value(Name::Model), model);
+        assert_eq!(args.flag(Name::AcceptLicense), accepted);
     }
 }
 
@@ -277,4 +282,98 @@ fn the_launcher_passes_desktop_arguments_to_the_child() {
     };
     assert_eq!(args.raw, ["--", "open", "-W", "Vis.app"]);
     assert!(!invoke(&["--help"]).stdout.contains("__launch"));
+}
+
+#[test]
+fn the_words_of_a_group_pick_its_commands() {
+    use vis_cli::{
+        AutomationAction as Row, Automations, Extension, Mcp, McpAction, Projects, Providers,
+        SessionAction, Sessions, Speech,
+    };
+    let gateway = |line: &str, expected: GatewayCommand| {
+        let (_, command) = parse(line.split(' ').map(str::to_owned));
+        assert!(
+            matches!(&command, Command::Gateway(found, _) if *found == expected),
+            "{line}: {command:?}"
+        );
+    };
+    for (line, command) in [
+        ("automations list", Automations::List),
+        ("automations create a.json", Automations::Create),
+        ("automations show a", Automations::On(Row::Show)),
+        ("automations run a", Automations::On(Row::Run)),
+        ("automations pause a", Automations::On(Row::Pause)),
+        ("automations resume a", Automations::On(Row::Resume)),
+        ("automations delete a", Automations::On(Row::Delete)),
+    ] {
+        gateway(line, GatewayCommand::Automations(command));
+    }
+    for (line, command) in [
+        ("providers list", Providers::List),
+        ("providers status", Providers::Status),
+        ("providers limits", Providers::Limits),
+        ("providers auth", Providers::Auth),
+        ("providers logout", Providers::Logout),
+    ] {
+        gateway(line, GatewayCommand::Providers(command));
+    }
+    for (line, command) in [
+        ("speech models status", Speech::ModelStatus),
+        ("speech models download", Speech::ModelDownload),
+        ("speech voices", Speech::Voices),
+        ("speech say a", Speech::Say),
+        ("speech transcribe a.wav", Speech::Transcribe),
+    ] {
+        gateway(line, GatewayCommand::Speech(command));
+    }
+    for (line, command) in [
+        ("mcp enable a", McpAction::Enable),
+        ("mcp disable a", McpAction::Disable),
+        (
+            "mcp auth-complete a --flow-id f --input b",
+            McpAction::AuthComplete,
+        ),
+        ("mcp start a", McpAction::Start),
+        ("mcp kill a", McpAction::Kill),
+        ("mcp auth-start a", McpAction::AuthStart),
+        ("mcp auth-poll a --flow-id f", McpAction::AuthPoll),
+        ("mcp auth-cancel a --flow-id f", McpAction::AuthCancel),
+        ("mcp auth-logout a", McpAction::AuthLogout),
+    ] {
+        gateway(line, GatewayCommand::Mcp(Mcp::Act(command)));
+    }
+    let local = |line: &str, expected: LocalCommand| {
+        let (_, command) = parse(line.split(' ').map(str::to_owned));
+        assert!(
+            matches!(&command, Command::Local(found, _) if *found == expected),
+            "{line}: {command:?}"
+        );
+    };
+    for (line, command) in [
+        ("sessions list", Sessions::List),
+        ("sessions search a", Sessions::Search),
+        ("sessions import a", Sessions::Import),
+        ("sessions show a", Sessions::On(SessionAction::Show)),
+        ("sessions fork a", Sessions::On(SessionAction::Fork)),
+        ("sessions export a", Sessions::On(SessionAction::Export)),
+        ("sessions delete a", Sessions::On(SessionAction::Delete)),
+    ] {
+        local(line, LocalCommand::Sessions(command));
+    }
+    for (line, command) in [
+        ("projects list", Projects::List),
+        ("projects delete a", Projects::Delete),
+    ] {
+        local(line, LocalCommand::Projects(command));
+    }
+    for (line, command) in [
+        ("extension list", Extension::List),
+        ("extension install a", Extension::Install),
+        ("extension remove a", Extension::Remove),
+        ("extension versions a", Extension::Versions),
+        ("extension update a", Extension::Update),
+        ("extension sync", Extension::Sync),
+    ] {
+        local(line, LocalCommand::Extension(command));
+    }
 }

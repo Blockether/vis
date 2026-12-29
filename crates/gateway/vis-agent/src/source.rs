@@ -3,7 +3,11 @@
 //!
 //! Folder layout: `<dir>/<tag>/<asset>`. `<dir>/latest` holds the latest release
 //! tag, and `<dir>/installer/native-beta` the newest published beta tag.
-use crate::{http::Http, paths::Env, track};
+use crate::{
+    http::Http,
+    paths::{Env, Var},
+    track,
+};
 use serde::Deserialize;
 use std::{
     fs, io,
@@ -36,7 +40,7 @@ fn slug_valid(slug: &str) -> bool {
 impl Source {
     /// The gateway releases: `VIS_AGENT_RELEASES`, else GitHub `VIS_REPO_SLUG`.
     pub(crate) fn new(env: &Env) -> io::Result<Self> {
-        Self::from_env(env, "VIS_AGENT_RELEASES", "VIS_REPO_SLUG", DEFAULT_SLUG)
+        Self::from_env(env, Var::AgentReleases, Var::AgentRepoSlug, DEFAULT_SLUG)
     }
 
     /// The Vis releases with the desktop app: `VIS_DESKTOP_RELEASES`, else GitHub
@@ -44,23 +48,26 @@ impl Source {
     pub(crate) fn desktop(env: &Env) -> io::Result<Self> {
         Self::from_env(
             env,
-            "VIS_DESKTOP_RELEASES",
-            "VIS_DESKTOP_REPO_SLUG",
+            Var::DesktopReleases,
+            Var::DesktopRepoSlug,
             DESKTOP_SLUG,
         )
     }
 
-    fn from_env(env: &Env, folder: &str, slug_name: &str, default: &str) -> io::Result<Self> {
+    fn from_env(env: &Env, folder: Var, repo: Var, default: &str) -> io::Result<Self> {
         if let Some(dir) = env.get(folder) {
             return Ok(Self::Folder(PathBuf::from(dir)));
         }
-        let slug = env.text(slug_name).unwrap_or_else(|| default.to_owned());
+        let slug = env.text(repo).unwrap_or_else(|| default.to_owned());
         if !slug_valid(&slug) {
             return Err(io::Error::other(format!(
-                "{slug_name} is not OWNER/REPO: {slug}"
+                "{} is not OWNER/REPO: {slug}",
+                repo.name()
             )));
         }
-        let token = env.text("GH_TOKEN").or_else(|| env.text("GITHUB_TOKEN"));
+        let token = env
+            .text(Var::GhToken)
+            .or_else(|| env.text(Var::GithubToken));
         Ok(Self::GitHub {
             slug,
             http: Http::new(token)?,

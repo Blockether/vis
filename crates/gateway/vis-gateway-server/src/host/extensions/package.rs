@@ -43,7 +43,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use vis_cli::{Arguments, Globals, Output};
+use vis_cli::{Arguments, Extension, Globals, Name, Output};
 use vis_config::{Config, ConfigPaths, ConfigSources};
 use vis_contract::{
     foreign,
@@ -62,38 +62,10 @@ use vis_policy::{Egress, Policy, Rule};
 #[cfg(windows)]
 use vis_tools::native::{Jail, WorkerLauncher as Launcher};
 
-/// The `extension` commands that manage packages.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum PackageCommand {
-    List,
-    Install,
-    Remove,
-    Versions,
-    Update,
-    Sync,
-}
-
-impl PackageCommand {
-    fn parse(word: &str) -> Option<Self> {
-        Some(match word {
-            "list" => Self::List,
-            "install" => Self::Install,
-            "remove" => Self::Remove,
-            "versions" => Self::Versions,
-            "update" => Self::Update,
-            "sync" => Self::Sync,
-            _ => return None,
-        })
-    }
-}
-
-pub(crate) fn command(globals: &Globals, op: &str, args: &Arguments) -> Output {
-    let Some(op) = PackageCommand::parse(op) else {
-        return Output::unimplemented();
-    };
+pub(crate) fn command(globals: &Globals, op: Extension, args: &Arguments) -> Output {
     let mut sync_output = None;
     let mut run = || -> io::Result<String> {
-        if args.flag("project") && args.flag("global") {
+        if args.flag(Name::Project) && args.flag(Name::Global) {
             return Err(bad("Choose --project or --global, not both"));
         }
         let user = globals
@@ -134,7 +106,7 @@ pub(crate) fn command(globals: &Globals, op: &str, args: &Arguments) -> Output {
             .map_or_else(|| config.runtime(), Ok)
             .map_err(|_| bad("Set a valid runtime ID."))?;
         let catalog = home.join("extension-approvals");
-        if matches!(op, PackageCommand::List | PackageCommand::Remove) {
+        if matches!(op, Extension::List | Extension::Remove) {
             let scopes = session::layers(&home, &user, Some(&cwd));
             return manage(scopes, &catalog, &id, op, args);
         }
@@ -155,24 +127,24 @@ pub(crate) fn command(globals: &Globals, op: &str, args: &Arguments) -> Output {
             .parent()
             .ok_or_else(|| bad("Cannot find the gateway bundle."))?
             .to_owned();
-        if !args.flag("trust") {
+        if !args.flag(Name::Trust) {
             match op {
-                PackageCommand::Sync if !args.flag("dry-run") => {
+                Extension::Sync if !args.flag(Name::DryRun) => {
                     return Err(bad("Review the declared sources and pass --trust to sync."));
                 }
-                PackageCommand::Update => {
+                Extension::Update => {
                     return Err(bad(
                         "Review the source and pass --trust to change the installation.",
                     ));
                 }
-                PackageCommand::List
-                | PackageCommand::Install
-                | PackageCommand::Remove
-                | PackageCommand::Versions
-                | PackageCommand::Sync => (),
+                Extension::List
+                | Extension::Install
+                | Extension::Remove
+                | Extension::Versions
+                | Extension::Sync => (),
             }
         }
-        if op == PackageCommand::Sync {
+        if op == Extension::Sync {
             let runtime = interpreter::bind(runtime, &config.global_raw())?;
             let resources = bundle_resources(&bundle)?;
             sync_output = Some(sync::run(
@@ -192,7 +164,7 @@ pub(crate) fn command(globals: &Globals, op: &str, args: &Arguments) -> Output {
             )?);
             return Ok(String::new());
         }
-        let store = store(if args.flag("project") {
+        let store = store(if args.flag(Name::Project) {
             &project
         } else {
             &global
@@ -200,14 +172,14 @@ pub(crate) fn command(globals: &Globals, op: &str, args: &Arguments) -> Output {
         let home = create_dir(&home)?;
 
         let source_arg = args
-            .value("source")
+            .value(Name::Source)
             .filter(|s| !s.trim().is_empty())
             .ok_or_else(|| bad("Give an extension source."))?;
-        let (revision, version) = (args.value("revision"), args.value("version"));
-        let subdirectory = args.value("subdirectory");
+        let (revision, version) = (args.value(Name::Revision), args.value(Name::Version));
+        let subdirectory = args.value(Name::Subdirectory);
         let mut repository = center::Repository::from_source(source_arg, subdirectory)?;
         let mut change = None;
-        if matches!(op, PackageCommand::Versions | PackageCommand::Update) {
+        if matches!(op, Extension::Versions | Extension::Update) {
             let active = center::active(
                 &store,
                 source_arg,
@@ -221,7 +193,7 @@ pub(crate) fn command(globals: &Globals, op: &str, args: &Arguments) -> Output {
                     .ok_or_else(|| bad("Local sources do not have approved releases."))?;
                 repository =
                     center::Repository::from_source(remote, active.subdirectory.as_deref())?;
-            } else if op != PackageCommand::Versions {
+            } else if op != Extension::Versions {
                 return Err(bad("No active installation matches this extension."));
             }
             let remote = repository
@@ -231,7 +203,7 @@ pub(crate) fn command(globals: &Globals, op: &str, args: &Arguments) -> Output {
                 &rt,
                 remote.releases(&vis_llm::native::NativeHttp::from_env()?),
             )?;
-            if op == PackageCommand::Versions {
+            if op == Extension::Versions {
                 return Ok(center::version_list(&releases, active.as_ref()));
             }
             let active =
@@ -261,16 +233,16 @@ pub(crate) fn command(globals: &Globals, op: &str, args: &Arguments) -> Output {
             runtime,
             artifact_limit: artifact_limit(&config.global_raw())?,
         };
-        let digest = args.value("sha256");
-        if digest.is_some() && args.flag("save") {
+        let digest = args.value(Name::Sha256);
+        if digest.is_some() && args.flag(Name::Save) {
             return Err(bad("Save only a Git or local directory source."));
         }
         let saved = args
-            .flag("save")
-            .then(|| save::Save::prepare(&home, &cwd, args.flag("project")))
+            .flag(Name::Save)
+            .then(|| save::Save::prepare(&home, &cwd, args.flag(Name::Project)))
             .transpose()?;
         if digest.is_some()
-            && (op != PackageCommand::Install
+            && (op != Extension::Install
                 || revision.is_some()
                 || version.is_some()
                 || repository.is_some())
@@ -307,8 +279,8 @@ pub(crate) fn command(globals: &Globals, op: &str, args: &Arguments) -> Output {
                         release: None,
                     }),
                     save: saved.as_ref(),
-                    action: (op == PackageCommand::Update).then_some("Selected"),
-                    explicit_review: op == PackageCommand::Install,
+                    action: (op == Extension::Update).then_some("Selected"),
+                    explicit_review: op == Extension::Install,
                     ..InstallOptions::default()
                 },
             )
@@ -359,17 +331,17 @@ fn manage(
     mut scopes: impl Iterator<Item = (session::PackageLayer, PathBuf)>,
     catalog: &Path,
     runtime: &str,
-    op: PackageCommand,
+    op: Extension,
     args: &Arguments,
 ) -> io::Result<String> {
-    if op == PackageCommand::List {
+    if op == Extension::List {
         return package_list(scopes, runtime);
     }
     let name = args
-        .value("name")
+        .value(Name::Name)
         .filter(|name| name_ok(name))
         .ok_or_else(|| bad("Use the installed extension name."))?;
-    let scope = session::PackageLayer::of(args.flag("project"));
+    let scope = session::PackageLayer::of(args.flag(Name::Project));
     let directory = scopes
         .find_map(|(layer, path)| (layer == scope).then_some(path))
         .ok_or_else(|| bad("No active installation matches this extension."))?;
@@ -608,8 +580,8 @@ fn create_dir(path: &Path) -> io::Result<PathBuf> {
 
 fn source(args: &Arguments, user: &Path) -> io::Result<PathBuf> {
     local_source(
-        args.value("source").unwrap_or_default(),
-        args.value("subdirectory"),
+        args.value(Name::Source).unwrap_or_default(),
+        args.value(Name::Subdirectory),
         user,
     )
 }
@@ -1740,26 +1712,6 @@ pub(in crate::host) fn install_for_proof(
         InstallOptions::default(),
     )
     .unwrap();
-}
-
-#[cfg(test)]
-mod command_tests {
-    use super::*;
-
-    #[test]
-    fn command_words_keep_their_text() {
-        for (word, command) in [
-            ("list", PackageCommand::List),
-            ("install", PackageCommand::Install),
-            ("remove", PackageCommand::Remove),
-            ("versions", PackageCommand::Versions),
-            ("update", PackageCommand::Update),
-            ("sync", PackageCommand::Sync),
-        ] {
-            assert_eq!(PackageCommand::parse(word), Some(command));
-        }
-        assert_eq!(PackageCommand::parse("bash"), None);
-    }
 }
 
 #[cfg(test)]

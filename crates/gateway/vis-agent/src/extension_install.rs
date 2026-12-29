@@ -6,6 +6,7 @@ mod tests;
 use crate::{
     archive,
     package_fetch::{self, Asset, Format, MANIFEST_BYTES, MAX_ARCHIVE, Source, Stage},
+    paths::Var,
     ui::Ctx,
 };
 use serde::{Deserialize, Deserializer, de::IgnoredAny};
@@ -17,7 +18,7 @@ use std::{
 use vis_contract::foreign;
 use vis_gateway_server::{
     native_extension::{self, ApprovedRelease, ArchiveReview, ProtocolRange, Review},
-    vis_cli::{self, Command, LocalCommand},
+    vis_cli::{self, Command, Extension, LocalCommand, Name},
 };
 use vis_guest::native::Target;
 
@@ -35,12 +36,15 @@ enum Candidate {
 /// The approved release of a catalog ID, when its approved commit declares a native
 /// package. Any failure leaves the install to the runtime path, which reports it.
 fn catalog(args: &vis_cli::Arguments, link: &str, home: &Path) -> Option<ApprovedRelease> {
-    if args.value("revision").is_some() {
+    if args.value(Name::Revision).is_some() {
         return None;
     }
-    let approved =
-        native_extension::approved_release(link, args.value("subdirectory"), args.value("version"))
-            .ok()??;
+    let approved = native_extension::approved_release(
+        link,
+        args.value(Name::Subdirectory),
+        args.value(Name::Version),
+    )
+    .ok()??;
     let stage = Stage::new(home).ok()?;
     let path = stage.0.join(DECLARATION);
     let location = package_fetch::Location::resolve(&approved.declaration_url).ok()?;
@@ -132,18 +136,18 @@ fn candidate(link: &str, home: Option<&Path>) -> Option<Candidate> {
 pub(crate) fn command(ctx: &Ctx, args: &[String]) -> Option<io::Result<()>> {
     let (
         globals,
-        Command::Local(LocalCommand::Domain(&["extension", op @ ("install" | "update")]), args),
+        Command::Local(
+            LocalCommand::Extension(op @ (Extension::Install | Extension::Update)),
+            args,
+        ),
     ) = vis_cli::parse(args.iter().cloned())
     else {
         return None;
     };
-    let update = op == "update";
-    let link = args.value("source")?;
-    let home = globals
-        .user_home
-        .as_deref()
-        .map(std::path::PathBuf::from)
-        .or_else(|| ctx.env.get("HOME").map(std::path::PathBuf::from));
+    let update = op == Extension::Update;
+    let link = args.value(Name::Source)?;
+    let home = globals.user_home.as_ref().map(std::path::PathBuf::from);
+    let home = home.or_else(|| ctx.env.get(Var::Home).map(std::path::PathBuf::from));
     let candidate = match candidate(link, home.as_deref()) {
         Some(_) if update => return None,
         Some(candidate) => candidate,
@@ -154,7 +158,7 @@ pub(crate) fn command(ctx: &Ctx, args: &[String]) -> Option<io::Result<()>> {
     {
         // A runtime package of the same source keeps the runtime update path.
         let installed =
-            native_extension::installed_release(&globals, args.flag("project"), &approved.name)
+            native_extension::installed_release(&globals, args.flag(Name::Project), &approved.name)
                 .ok()??;
         if let Err(error) = update_guard(&args, &installed) {
             return Some(Err(error));
@@ -167,8 +171,8 @@ pub(crate) fn command(ctx: &Ctx, args: &[String]) -> Option<io::Result<()>> {
     let is_catalog = matches!(candidate, Candidate::Catalog(_));
     let run = || -> io::Result<Option<()>> {
         let options = Options {
-            hash: args.value("sha256"),
-            allow_http: args.flag("allow-http"),
+            hash: args.value(Name::Sha256),
+            allow_http: args.flag(Name::AllowHttp),
         };
         let target =
             Target::host().ok_or_else(|| invalid("Unsupported native extension platform."))?;
@@ -178,12 +182,12 @@ pub(crate) fn command(ctx: &Ctx, args: &[String]) -> Option<io::Result<()>> {
             return Ok(None);
         };
         review_options(&args, options, is_catalog)?;
-        if !args.flag("trust") || package.executables.iter().any(|row| !row.jail) {
+        if !args.flag(Name::Trust) || package.executables.iter().any(|row| !row.jail) {
             review::summary(io::stderr(), &package, insecure)?;
         }
         ctx.say(&native_extension::publish(
             &globals,
-            args.flag("project"),
+            args.flag(Name::Project),
             &package,
         )?);
         Ok(Some(()))
@@ -217,7 +221,7 @@ fn stage_package(
 /// Fetch the release that Extension Center approved and check that it is that release.
 /// An update re-reviews the approved release, so it also approves a changed host program.
 fn update_guard(args: &vis_cli::Arguments, installed: &str) -> io::Result<()> {
-    if !args.flag("trust") {
+    if !args.flag(Name::Trust) {
         return Err(invalid(&format!(
             "Review the source and pass --trust to change the installation ({installed})."
         )));
@@ -255,20 +259,22 @@ fn review_options(
     catalog: bool,
 ) -> io::Result<()> {
     // A catalog ID selects its approved release with --subdirectory and --version.
-    let refused: &[&str] = if catalog {
-        &["save", "revision"]
+    let refused: &[Name] = if catalog {
+        &[Name::Save, Name::Revision]
     } else {
-        &["save", "subdirectory", "revision", "version"]
+        &[
+            Name::Save,
+            Name::Subdirectory,
+            Name::Revision,
+            Name::Version,
+        ]
     };
-    if refused
-        .iter()
-        .any(|key| args.flag(key) || args.value(key).is_some())
-    {
+    if refused.iter().any(|name| args.flag(*name)) {
         return Err(invalid(
             "Native install takes a release link, a pinned archive or an Extension Center ID, without --save or --revision; --subdirectory and --version only select an Extension Center release.",
         ));
     }
-    if args.flag("project") && args.flag("global") {
+    if args.flag(Name::Project) && args.flag(Name::Global) {
         return Err(invalid("Choose --project or --global, not both."));
     }
     if options

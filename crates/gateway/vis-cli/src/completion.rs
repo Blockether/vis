@@ -10,7 +10,7 @@
 //! `VALUE<TAB>DESCRIPTION` or `VALUE`. The single line `!files` or `!dirs` asks
 //! the shell to complete paths.
 
-use crate::{Kind, Spec, specs};
+use crate::{GatewayCommand, Kind, LocalCommand, Name, ONE_SHOT, Run, Spec, specs};
 
 /// A shell that `completion` writes a script for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,16 +53,16 @@ pub fn usage(program: &str) -> String {
 pub struct Extra {
     pub name: &'static str,
     pub doc: &'static str,
-    /// Flags that take a value, without `--`.
-    pub values: &'static [&'static str],
-    /// Flags without a value, without `--`.
-    pub flags: &'static [&'static str],
-    /// The value kind of the first positional argument (see [`kind_of`]).
-    pub positional: Option<&'static str>,
+    /// Flags that take a value.
+    pub values: &'static [Name],
+    /// Flags without a value.
+    pub flags: &'static [Name],
+    /// The values of the first positional argument.
+    pub positional: Option<Source>,
 }
 
 /// Flags before the command word that every command accepts.
-const GLOBAL_VALUES: &[&str] = &["gateway", "gateway-token", "runtime"];
+const GLOBAL_VALUES: [Name; 3] = [Name::Gateway, Name::GatewayToken, Name::Runtime];
 const GLOBAL_FLAGS: &[(&str, &str)] = &[
     ("--help", "Show help."),
     ("--version", "Show the version."),
@@ -79,96 +79,121 @@ const GLOBAL_FLAGS: &[(&str, &str)] = &[
     ("-p", "Run one-shot agent work; required for a prompt."),
 ];
 
-/// The flags of `-p`. A `true` second field means that the flag takes a value.
-const ONE_SHOT: &[(&str, bool)] = &[
-    ("print", false),
-    ("json", false),
-    ("code", false),
-    ("json-schema", true),
-    ("raw", false),
-    ("toggles", true),
-    ("full-trace-stream", false),
-    ("full-trace-json-stream", false),
-    ("trajectory", true),
-    ("provider", true),
-    ("model", true),
-    ("reasoning-effort", true),
-    ("name", true),
-    ("db", true),
-    ("session-id", true),
-    ("persist", false),
-    ("no-global", false),
-    ("no-project", false),
-    ("vanilla", false),
-    ("extensions", true),
-    ("debug", false),
-    ("help", false),
-];
-
-/// The value kind of a flag or a positional argument, by its name and its command.
-/// A kind is a static list, a path, or a dynamic source of the host
-/// (`sessions`, `providers`, `runtimes`).
-pub fn kind_of(path: &[&str], name: &str) -> Option<&'static str> {
-    Some(match (path, name) {
-        (_, "session-id") => "sessions",
-        (_, "provider") => "providers",
-        (_, "runtime" | "runtimes") | (["set", "runtime"], "id") => "runtimes",
-        (_, "track") => "tracks",
-        (_, "components") => "components",
-        (_, "channel") => "channels",
-        (_, "scope") => "scopes",
-        (_, "transport") => "transports",
-        (_, "precision") => "precisions",
-        (_, "install-dir" | "root" | "subdirectory") => "!dirs",
-        (["infer"], "image" | "audio")
-        | (
-            _,
-            "file" | "out" | "token-file" | "snapshot" | "html" | "socket" | "db" | "trajectory"
-            | "json-schema",
-        ) => "!files",
-        _ => return None,
-    })
+/// Values that only the host knows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HostValues {
+    Sessions,
+    Providers,
+    Runtimes,
 }
 
-/// The fixed values of a static kind. `None` for a dynamic kind.
-pub fn static_values(kind: &str) -> Option<&'static [(&'static str, &'static str)]> {
-    Some(match kind {
-        "tracks" => &[
-            ("release", "Newest complete stable release."),
-            ("beta", "Newest published beta."),
-            ("dev", "Newest main source, built here with Cargo."),
-        ],
-        "update" => &[
-            ("latest", "Newest build of the recorded track."),
-            ("release", "Newest complete stable release."),
-            ("beta", "Newest published beta."),
-            ("dev", "Newest main source, built here with Cargo."),
-        ],
-        "components" => &[
-            ("all", "web and desktop."),
-            ("none", "No optional part."),
-            ("web", "The web app (default)."),
-            ("desktop", "The desktop app."),
-        ],
-        "channels" => &[("all", ""), ("tui", ""), ("cli", "")],
-        "scopes" => &[
-            ("local", "Private .vis/config.yml of this directory."),
-            ("project", "Shared .mcp.json."),
-            ("user", "All your projects."),
-            ("session", "A session, with --target-id."),
-        ],
-        "transports" => &[("stdio", ""), ("http", ""), ("sse", "")],
-        "precisions" => &[("int8", ""), ("fp32", "")],
-        "completion-actions" => &[
-            ("install", "Install completion for detected shells."),
-            ("bash", ""),
-            ("zsh", ""),
-            ("fish", ""),
-            ("powershell", ""),
-        ],
-        "shells" => &[("bash", ""), ("zsh", ""), ("fish", ""), ("powershell", "")],
-        _ => return None,
-    })
+/// Paths that the shell completes itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Paths {
+    Files,
+    Dirs,
+}
+
+impl Paths {
+    /// The line that asks the shell for the paths.
+    const fn directive(self) -> &'static str {
+        match self {
+            Self::Files => "!files",
+            Self::Dirs => "!dirs",
+        }
+    }
+}
+
+/// Where the values of a flag or of a positional argument come from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    Host(HostValues),
+    Paths(Paths),
+    Fixed(&'static [(&'static str, &'static str)]),
+}
+
+const TRACKS: Source = Source::Fixed(&[
+    ("release", "Newest complete stable release."),
+    ("beta", "Newest published beta."),
+    ("dev", "Newest main source, built here with Cargo."),
+]);
+
+/// What `update` takes: a track, or the newest build.
+pub const BUILDS: Source = Source::Fixed(&[
+    ("latest", "Newest build of the recorded track."),
+    ("release", "Newest complete stable release."),
+    ("beta", "Newest published beta."),
+    ("dev", "Newest main source, built here with Cargo."),
+]);
+
+/// What `completion` takes.
+pub const COMPLETION_ACTIONS: Source = Source::Fixed(&[
+    ("install", "Install completion for detected shells."),
+    ("bash", ""),
+    ("zsh", ""),
+    ("fish", ""),
+    ("powershell", ""),
+]);
+
+const COMPONENTS: Source = Source::Fixed(&[
+    ("all", "web and desktop."),
+    ("none", "No optional part."),
+    ("web", "The web app (default)."),
+    ("desktop", "The desktop app."),
+]);
+
+const SCOPES: Source = Source::Fixed(&[
+    ("local", "Private .vis/config.yml of this directory."),
+    ("project", "Shared .mcp.json."),
+    ("user", "All your projects."),
+    ("session", "A session, with --target-id."),
+]);
+
+const DIRS: Source = Source::Paths(Paths::Dirs);
+const FILES: Source = Source::Paths(Paths::Files);
+
+/// The options with the same values for each command.
+const SOURCES: &[(Name, Source)] = &[
+    (Name::SessionId, Source::Host(HostValues::Sessions)),
+    (Name::Provider, Source::Host(HostValues::Providers)),
+    (Name::Runtime, Source::Host(HostValues::Runtimes)),
+    (Name::Runtimes, Source::Host(HostValues::Runtimes)),
+    (Name::Track, TRACKS),
+    (Name::Components, COMPONENTS),
+    (
+        Name::Channel,
+        Source::Fixed(&[("all", ""), ("tui", ""), ("cli", "")]),
+    ),
+    (Name::Scope, SCOPES),
+    (
+        Name::Transport,
+        Source::Fixed(&[("stdio", ""), ("http", ""), ("sse", "")]),
+    ),
+    (Name::InstallDir, DIRS),
+    (Name::Root, DIRS),
+    (Name::Subdirectory, DIRS),
+    (Name::File, FILES),
+    (Name::Out, FILES),
+    (Name::TokenFile, FILES),
+    (Name::Snapshot, FILES),
+    (Name::Html, FILES),
+    (Name::Socket, FILES),
+    (Name::Db, FILES),
+    (Name::Trajectory, FILES),
+    (Name::JsonSchema, FILES),
+];
+
+/// The values of `name` for the command `run`.
+fn source(run: Option<Run>, name: Name) -> Option<Source> {
+    if name == Name::Id && run == Some(Run::Local(LocalCommand::SetRuntime)) {
+        return Some(Source::Host(HostValues::Runtimes));
+    }
+    if matches!(name, Name::Image | Name::Audio) && run == Some(Run::Gateway(GatewayCommand::Infer))
+    {
+        return Some(FILES);
+    }
+    let known = SOURCES.iter().find(|(known, _)| *known == name);
+    known.map(|(_, source)| *source)
 }
 
 /// A completion candidate.
@@ -234,7 +259,7 @@ struct State<'a> {
     path: Vec<&'static str>,
     positionals: usize,
     /// The flag before the cursor that waits for its value.
-    pending: Option<String>,
+    pending: Option<Name>,
 }
 
 fn walk<'a>(words: &[String], extra: &'a [Extra]) -> State<'a> {
@@ -265,8 +290,10 @@ fn walk<'a>(words: &[String], extra: &'a [Extra]) -> State<'a> {
                 state.node = Node::OneShot;
                 continue;
             }
-            if takes_value(&state, flag) && iter.next().is_none() {
-                state.pending = Some(flag.to_owned());
+            if let Some(name) = Name::read(flag).filter(|name| takes_value(&state, *name))
+                && iter.next().is_none()
+            {
+                state.pending = Some(name);
             }
             continue;
         }
@@ -297,7 +324,7 @@ fn child(path: &[&str], word: &str) -> Option<&'static Spec> {
     })
 }
 
-fn takes_value(state: &State<'_>, flag: &str) -> bool {
+fn takes_value(state: &State<'_>, flag: Name) -> bool {
     let at_root = state.path.is_empty();
     match &state.node {
         Node::OneShot => ONE_SHOT.iter().any(|(n, v)| *v && *n == flag),
@@ -313,35 +340,30 @@ fn takes_value(state: &State<'_>, flag: &str) -> bool {
     }
 }
 
-fn kind_values(kind: &str, values: &mut Values<'_>) -> Result<Vec<Candidate>, &'static str> {
-    if kind == "!files" {
-        return Err("!files");
+fn source_values(source: Source, values: &mut Values<'_>) -> Result<Vec<Candidate>, Paths> {
+    match source {
+        Source::Paths(paths) => Err(paths),
+        Source::Fixed(list) => Ok(list.iter().map(|(v, d)| Candidate::new(*v, *d)).collect()),
+        Source::Host(kind) => Ok(values(kind)
+            .into_iter()
+            .map(|(v, d)| Candidate::new(v, d))
+            .collect()),
     }
-    if kind == "!dirs" {
-        return Err("!dirs");
-    }
-    if let Some(list) = static_values(kind) {
-        return Ok(list.iter().map(|(v, d)| Candidate::new(*v, *d)).collect());
-    }
-    Ok(values(kind)
-        .into_iter()
-        .map(|(v, d)| Candidate::new(v, d))
-        .collect())
 }
 
-type Values<'v> = dyn FnMut(&str) -> Vec<(String, String)> + 'v;
+type Values<'v> = dyn FnMut(HostValues) -> Vec<(String, String)> + 'v;
 
 /// The values of the flag that waits for its value.
 fn pending_values(
     state: &State<'_>,
-    flag: &str,
+    flag: Name,
     values: &mut Values<'_>,
-) -> Result<Vec<Candidate>, &'static str> {
-    let kind = match &state.node {
-        Node::Extra(_) | Node::OneShot => kind_of(&[], flag),
-        Node::Engine(_) => kind_of(&state.path, flag),
+) -> Result<Vec<Candidate>, Paths> {
+    let run = match &state.node {
+        Node::Extra(_) | Node::OneShot => None,
+        Node::Engine(spec) => spec.and_then(|spec| spec.run),
     };
-    kind.map_or_else(|| Ok(Vec::new()), |kind| kind_values(kind, values))
+    source(run, flag).map_or_else(|| Ok(Vec::new()), |source| source_values(source, values))
 }
 
 /// The flags of the node at the cursor.
@@ -383,7 +405,7 @@ fn engine_words(
     spec: Option<&'static Spec>,
     extra: &[Extra],
     values: &mut Values<'_>,
-) -> Result<Vec<Candidate>, &'static str> {
+) -> Result<Vec<Candidate>, Paths> {
     let mut list = Vec::new();
     if state.positionals == 0 {
         list.extend(children(&state.path));
@@ -409,33 +431,34 @@ fn engine_words(
             .nth(state.positionals)
             .or_else(|| s.args.iter().rfind(|a| !a.flag && a.variadic))
     });
-    let Some(kind) = positional.and_then(|arg| kind_of(&state.path, arg.name)) else {
+    let run = spec.and_then(|spec| spec.run);
+    let Some(source) = positional.and_then(|arg| source(run, arg.name)) else {
         return Ok(list);
     };
-    match kind_values(kind, values) {
+    match source_values(source, values) {
         Ok(more) => list.extend(more),
-        Err(directive) if list.is_empty() => return Err(directive),
+        Err(paths) if list.is_empty() => return Err(paths),
         Err(_) => {}
     }
     Ok(list)
 }
 
-/// The candidates for the word at the cursor. `Err` carries a path directive.
+/// The candidates for the word at the cursor. `Err`: the shell completes paths.
 pub fn candidates(
     words: &[String],
     current: &str,
     extra: &[Extra],
     values: &mut Values<'_>,
-) -> Result<Vec<Candidate>, &'static str> {
+) -> Result<Vec<Candidate>, Paths> {
     let state = walk(words, extra);
-    let mut out = if let Some(flag) = &state.pending {
+    let mut out = if let Some(flag) = state.pending {
         pending_values(&state, flag, values)?
     } else if current.starts_with('-') {
         flag_candidates(&state)
     } else {
         match &state.node {
             Node::Extra(e) if state.positionals == 0 => match e.positional {
-                Some(kind) => kind_values(kind, values)?,
+                Some(source) => source_values(source, values)?,
                 None => Vec::new(),
             },
             Node::Extra(_) | Node::OneShot => Vec::new(),
@@ -454,7 +477,7 @@ pub fn complete(args: &[String], extra: &[Extra], values: &mut Values<'_>) -> St
         None => ("", args),
     };
     match candidates(words, current, extra, values) {
-        Err(directive) => format!("{directive}\n"),
+        Err(paths) => format!("{}\n", paths.directive()),
         Ok(list) => {
             let mut out = String::new();
             for c in list {
@@ -586,28 +609,27 @@ mod tests {
         text.split_whitespace().map(str::to_owned).collect()
     }
 
-    fn values(kind: &str) -> Vec<(String, String)> {
+    fn values(kind: HostValues) -> Vec<(String, String)> {
         match kind {
-            "sessions" => vec![("3a7b2c1d-0000".into(), "Fix tests".into())],
-            "providers" => vec![("openai".into(), "OpenAI".into())],
-            "runtimes" => vec![("demo".into(), "Demo runtime".into())],
-            _ => Vec::new(),
+            HostValues::Sessions => vec![("3a7b2c1d-0000".into(), "Fix tests".into())],
+            HostValues::Providers => vec![("openai".into(), "OpenAI".into())],
+            HostValues::Runtimes => vec![("demo".into(), "Demo runtime".into())],
         }
     }
 
     const INSTALL: Extra = Extra {
         name: "install",
         doc: "Install the vis-agent command.",
-        values: &["track", "install-dir"],
-        flags: &["keep-gateway"],
+        values: &[Name::Track, Name::InstallDir],
+        flags: &[Name::KeepGateway],
         positional: None,
     };
     const UPDATE: Extra = Extra {
         name: "update",
         doc: "Install a build.",
-        values: &["components"],
-        flags: &["list"],
-        positional: Some("update"),
+        values: &[Name::Components],
+        flags: &[Name::List],
+        positional: Some(BUILDS),
     };
 
     fn run(line: &str, current: &str) -> Vec<String> {
@@ -648,16 +670,21 @@ mod tests {
 
     #[test]
     fn paths_use_a_directive() {
-        assert_eq!(kind_of(&["infer"], "image"), Some("!files"));
-        assert_eq!(kind_of(&["infer"], "audio"), Some("!files"));
         let mut v = values;
+        for flag in ["infer --image", "infer --audio"] {
+            assert_eq!(
+                candidates(&words(flag), "", &[], &mut v),
+                Err(Paths::Files),
+                "{flag}"
+            );
+        }
         assert_eq!(
             candidates(&words("gateway start --token-file"), "", &[], &mut v),
-            Err("!files")
+            Err(Paths::Files)
         );
         assert_eq!(
             candidates(&words("install --install-dir"), "", &[INSTALL], &mut v),
-            Err("!dirs")
+            Err(Paths::Dirs)
         );
         assert_eq!(
             complete(&words("sessions import ="), &[], &mut v),

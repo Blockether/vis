@@ -10,65 +10,39 @@ use vis_store as db;
 const SNAPSHOT_LIMIT: usize = 1024 * 1024 * 1024;
 const LONG: Duration = Duration::from_secs(600);
 
-/// The `sessions` and `projects` commands.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Command {
-    Import,
-    ListSessions,
-    Search,
-    Session(SessionCommand),
-    ListProjects,
-    DeleteProject,
-}
-
-/// A `sessions` command on one session.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum SessionCommand {
-    Show,
-    Delete,
-    Fork,
-    Export,
-}
-
-impl Command {
-    fn parse(path: &[&str]) -> Option<Self> {
-        Some(match path {
-            ["sessions", "import"] => Self::Import,
-            ["sessions", "list"] => Self::ListSessions,
-            ["sessions", "search"] => Self::Search,
-            ["sessions", "show"] => Self::Session(SessionCommand::Show),
-            ["sessions", "delete"] => Self::Session(SessionCommand::Delete),
-            ["sessions", "fork"] => Self::Session(SessionCommand::Fork),
-            ["sessions", "export"] => Self::Session(SessionCommand::Export),
-            ["projects", "list"] => Self::ListProjects,
-            ["projects", "delete"] => Self::DeleteProject,
-            _ => return None,
-        })
-    }
-}
-
-pub(super) fn execute(globals: &Globals, path: &[&str], args: &Arguments) -> io::Result<Output> {
-    let Some(command) = Command::parse(path) else {
-        return Ok(Output::unimplemented());
-    };
-    if command == Command::Import {
-        return import(globals, args);
-    }
+/// The store of the command line, or an empty one when there is no file.
+fn opened(globals: &Globals, args: &Arguments) -> io::Result<Box<dyn db::Store>> {
     let opt = Options::new(globals, args)?;
     let backend = if Path::new(&opt.db).exists() {
         Backend::parse(opt.db)
     } else {
         Backend::SqliteMemory
     };
-    let store = backend.open().map_err(io::Error::other)?;
+    backend.open().map_err(io::Error::other)
+}
 
+pub(super) fn sessions(
+    globals: &Globals,
+    command: Sessions,
+    args: &Arguments,
+) -> io::Result<Output> {
     match command {
-        Command::Import => import(globals, args),
-        Command::ListSessions => list(&*store, args.value("channel")),
-        Command::Search => search(&*store, args),
-        Command::Session(command) => session(globals, args, &*store, command),
-        Command::ListProjects => projects(&*store),
-        Command::DeleteProject => delete_project(globals, args, &*store),
+        Sessions::Import => import(globals, args),
+        Sessions::List => list(&*opened(globals, args)?, args.value(Name::Channel)),
+        Sessions::Search => search(&*opened(globals, args)?, args),
+        Sessions::On(action) => session(globals, args, &*opened(globals, args)?, action),
+    }
+}
+
+pub(super) fn projects(
+    globals: &Globals,
+    command: Projects,
+    args: &Arguments,
+) -> io::Result<Output> {
+    let store = opened(globals, args)?;
+    match command {
+        Projects::List => list_projects(&*store),
+        Projects::Delete => delete_project(globals, args, &*store),
     }
 }
 
@@ -120,11 +94,11 @@ fn session(
     globals: &Globals,
     args: &Arguments,
     store: &dyn db::Store,
-    command: SessionCommand,
+    command: SessionAction,
 ) -> io::Result<Output> {
-    let input = args.value("session-id").unwrap_or_default().trim();
+    let input = args.value(Name::SessionId).unwrap_or_default().trim();
     let Some(s) = resolve(store, input).map_err(io::Error::other)? else {
-        let cmd = if command == SessionCommand::Fork {
+        let cmd = if command == SessionAction::Fork {
             "sessions"
         } else {
             "sessions list"
@@ -138,20 +112,20 @@ fn session(
     };
     let id = &s.id;
     match command {
-        SessionCommand::Show => show(store, &s)
+        SessionAction::Show => show(store, &s)
             .map(Output::stdout)
             .map_err(io::Error::other),
-        SessionCommand::Delete => {
+        SessionAction::Delete => {
             let path = format!("/v1/sessions/{id}");
             attached(globals, args)?.request::<IgnoredAny>(Method::DELETE, &path, None)?;
             Ok(Output::stdout(format!("Deleted session {id}\n")))
         }
-        SessionCommand::Fork => {
+        SessionAction::Fork => {
             let root = env::current_dir()?
                 .canonicalize()?
                 .to_string_lossy()
                 .into_owned();
-            let title = args.value("title");
+            let title = args.value(Name::Title);
             let state = store
                 .session_fork(
                     id,
@@ -175,7 +149,7 @@ fn session(
                 "\n  Forked session {id}\n{title}  New state-id: {state}\n\n  Show: vis-agent sessions show {id}\n\n"
             )))
         }
-        SessionCommand::Export => export(globals, args, id),
+        SessionAction::Export => export(globals, args, id),
     }
 }
 
@@ -324,7 +298,7 @@ fn show(store: &dyn db::Store, s: &db::SessionRecord) -> db::Result<String> {
 }
 
 fn search(store: &dyn db::Store, args: &Arguments) -> io::Result<Output> {
-    let query = args.value("query").unwrap_or_default();
+    let query = args.value(Name::Query).unwrap_or_default();
     if query.trim().is_empty() {
         return Ok(stdout_error(
             "vis-agent sessions search <query> [--limit N]\n\nSearches session transcripts.\n"
@@ -333,7 +307,7 @@ fn search(store: &dyn db::Store, args: &Arguments) -> io::Result<Output> {
         ));
     }
     let limit = args
-        .value("limit")
+        .value(Name::Limit)
         .and_then(|s| s.parse::<i64>().ok())
         .unwrap_or(25)
         .max(1) as usize;
@@ -377,7 +351,7 @@ fn project_rows(store: &dyn db::Store) -> io::Result<Vec<db::ProjectRecord>> {
         .map_err(io::Error::other)
 }
 
-fn projects(store: &dyn db::Store) -> io::Result<Output> {
+fn list_projects(store: &dyn db::Store) -> io::Result<Output> {
     let rows = project_rows(store)?;
     if rows.is_empty() {
         return Ok(Output::stdout("No projects found.\n"));
@@ -424,7 +398,7 @@ fn delete_project(
     store: &dyn db::Store,
 ) -> io::Result<Output> {
     let rows = project_rows(store)?;
-    let input = args.value("project-id").unwrap_or_default();
+    let input = args.value(Name::ProjectId).unwrap_or_default();
     let needle = input.trim().to_ascii_lowercase();
     let found: Vec<_> = rows
         .iter()
@@ -455,7 +429,7 @@ fn delete_project(
         .project_session_ids(&p.id)
         .map_err(io::Error::other)?
         .len();
-    let recursive = args.flag("with-sessions");
+    let recursive = args.flag(Name::WithSessions);
     let query = if recursive { "?is_recursive=true" } else { "" };
     let path = format!("/v1/projects/{}{query}", p.id);
     let reply: Option<Deleted> = attached(globals, args)?.request(Method::DELETE, &path, None)?;
@@ -491,15 +465,15 @@ struct Imported {
 
 fn import(globals: &Globals, args: &Arguments) -> io::Result<Output> {
     let input = args
-        .value("file")
+        .value(Name::File)
         .filter(|s| !s.trim().is_empty())
         .ok_or_else(|| argument("Name the session file: vis-agent sessions import FILE"))?;
     let path = std::path::absolute(input)?;
     if !path.is_file() {
         return Err(argument(&format!("No session file at {}", path.display())));
     }
-    let space = args.value("space");
-    let folder = if let Some(root) = args.value("root") {
+    let space = args.value(Name::Space);
+    let folder = if let Some(root) = args.value(Name::Root) {
         let path = PathBuf::from(root);
         if !path.is_dir() {
             return Err(argument(&format!("No folder at {}", path.display())));
@@ -512,7 +486,7 @@ fn import(globals: &Globals, args: &Arguments) -> io::Result<Output> {
     for (key, value) in [
         ("root", folder.as_deref().and_then(Path::to_str)),
         ("space_id", space),
-        ("key", args.value("key")),
+        ("key", args.value(Name::Key)),
     ] {
         if let Some(v) = value {
             query.push(format!("{key}={}", escaped(v)));
@@ -540,13 +514,18 @@ fn import(globals: &Globals, args: &Arguments) -> io::Result<Output> {
 
 fn export(globals: &Globals, args: &Arguments, id: &str) -> io::Result<Output> {
     let file = |name| args.value(name).map(str::trim).filter(|s| !s.is_empty());
-    let html = file("html");
-    let snapshot = file("snapshot");
-    let atif = args.flag("atif");
-    if [args.flag("md"), atif, html.is_some(), snapshot.is_some()]
-        .into_iter()
-        .filter(|&b| b)
-        .count()
+    let html = file(Name::Html);
+    let snapshot = file(Name::Snapshot);
+    let atif = args.flag(Name::Atif);
+    if [
+        args.flag(Name::Md),
+        atif,
+        html.is_some(),
+        snapshot.is_some(),
+    ]
+    .into_iter()
+    .filter(|&b| b)
+    .count()
         > 1
     {
         return Ok(stdout_error(
@@ -662,33 +641,4 @@ fn atomic(path: &Path, data: &[u8]) -> io::Result<()> {
         let _ = fs::remove_file(tmp);
     }
     result
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn command_words_keep_their_text() {
-        for (path, command) in [
-            (["sessions", "import"], Command::Import),
-            (["sessions", "list"], Command::ListSessions),
-            (["sessions", "search"], Command::Search),
-            (["sessions", "show"], Command::Session(SessionCommand::Show)),
-            (
-                ["sessions", "delete"],
-                Command::Session(SessionCommand::Delete),
-            ),
-            (["sessions", "fork"], Command::Session(SessionCommand::Fork)),
-            (
-                ["sessions", "export"],
-                Command::Session(SessionCommand::Export),
-            ),
-            (["projects", "list"], Command::ListProjects),
-            (["projects", "delete"], Command::DeleteProject),
-        ] {
-            assert_eq!(Command::parse(&path), Some(command));
-        }
-        assert_eq!(Command::parse(&["projects", "other"]), None);
-    }
 }
