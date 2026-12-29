@@ -219,9 +219,27 @@
      its own ground puts it one step UNDER the sheet in both directions: #f3ece4
      behind a #faf3eb sheet in light, #14161c behind a #161820 one in dark. */
   --color-page: var(--vis-color-page, color-mix(in oklab, var(--vis-color-fg) 3%, var(--vis-color-bg)));
-  /* Floating layers stand on their border alone. The solid offset shadow read as
-     clutter (user decision), so every menu, dialog and tooltip drops it. */
-  --shadow-float: none;
+  --shadow-crop: 0 0 0 100vmax var(--vis-crop-scrim, color-mix(in srgb, var(--absolute-black) 55%, transparent));
+  --shadow-file-bar: inset 0 var(--vis-file-bar-edge-width) var(--color-edge-strong), inset 0 calc(-1 * var(--vis-file-bar-edge-width)) var(--color-edge-strong);
+  --shadow-selected-edge: var(--vis-selection-edge-width) 0 0 var(--vis-color-primary);
+  --shadow-focus-inset: inset var(--vis-focus-width) 0 0 currentColor;
+  --color-sheet-scrim: var(--vis-sheet-scrim, color-mix(in oklab, var(--absolute-black) 40%, transparent));
+  --color-queue-scrim: var(--vis-queue-scrim, color-mix(in oklab, var(--absolute-black) 55%, transparent));
+  --color-artifact-scrim: var(--vis-artifact-scrim, color-mix(in oklab, var(--vis-color-bg) 80%, transparent));
+}
+
+/* Keep "none" out of a comma-separated shadow list. Resolve each layer locally
+   so a menu opened in a dialog never borrows the dialog override. */
+@utility shadow-float {
+  box-shadow: var(--vis-float-shadow);
+  &:is([data-slot='dropdown-menu-content'], [data-slot='select-content']) {
+    box-shadow: var(--vis-menu-shadow, var(--vis-float-shadow));
+  }
+  &:is([data-slot='dialog-content'], [data-shadow='dialog']) { box-shadow: var(--vis-dialog-shadow, var(--vis-float-shadow)); }
+  &[data-slot='tooltip-content'] { box-shadow: var(--vis-tooltip-shadow, var(--vis-float-shadow)); }
+  &:is([data-slot='popover-content'], [data-shadow='popover']) { box-shadow: var(--vis-popover-shadow, var(--vis-float-shadow)); }
+  &[data-slot='toast'] { box-shadow: var(--vis-toast-shadow, var(--vis-float-shadow)); }
+  &[data-slot='floating-window'] { box-shadow: var(--vis-window-shadow, var(--vis-float-shadow)); }
 }
 
 /* The shadcn/ui names of the palette, for `src/components/ui`. Each name maps to a

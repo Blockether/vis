@@ -55,8 +55,8 @@ export function DraftActions({
   }
   return (
     <div data-slot="draft-actions" className="shrink-0 border-t border-edge">
-      <div className="flex min-h-11 items-center justify-between text-muted mouse:min-h-8">
-        <Button nativeClick type="button" variant="ghost" size="icon" className="size-11 mouse:size-8"
+      <div className="flex min-h-(--vis-touch-target) items-center justify-between text-muted mouse:min-h-(--vis-touch-target)">
+        <Button nativeClick type="button" variant="ghost" size="icon" className="size-(--vis-touch-target) mouse:size-(--vis-touch-target)"
           aria-label={cancelLabel} title={cancelLabel} onClick={onCancel}>
           <CloseIcon className="size-(--vis-icon-action)" />
         </Button>

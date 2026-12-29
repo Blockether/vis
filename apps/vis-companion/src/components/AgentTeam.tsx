@@ -83,7 +83,7 @@ function StatusDots({ agents }: { agents: readonly AgentsAgent[] }) {
     <span className="flex shrink-0 items-baseline gap-(--layout-compact)" data-team-dots>
       <span role="img" aria-label={rows.map((agent) => `${agent.title} ${agentStatus(agent).text}`).join(', ')} className="flex translate-y-[calc(0.1875rem_-_0.5cap)] items-center gap-(--layout-xs)">
         {rows.slice(0, MAX_DOTS).map((agent) => (
-          <span key={agent.session_id} className={`size-1.5 ${STATUS_DOT[agentStatus(agent).text]}`} />
+          <span key={agent.session_id} className={`size-(--vis-status-mark-size) ${STATUS_DOT[agentStatus(agent).text]}`} />
         ))}
       </span>
       {rest > 0 && <span aria-hidden="true" className="whitespace-nowrap text-dialog-hint">+{rest} more</span>}
@@ -573,7 +573,7 @@ function TeamStages({ graph, highlight, active, sources }: {
               : upstream(row) ? 'indirect' : 'idle';
             return target.inputs.map((input, index) => (
               <path key={target.key + input.key} data-stage-edge={kind} d={path(input, target, index)}
-                className={kind === 'idle' ? 'opacity-40' : 'text-role-research'}
+                className={kind === 'idle' ? 'opacity-(--vis-subtle-opacity)' : 'text-role-research'}
                 strokeWidth={kind === 'direct' ? 1.8 : 1.2} strokeDasharray={kind === 'indirect' ? '4 3' : undefined} />
             ));
           })}
@@ -587,7 +587,7 @@ function TeamStages({ graph, highlight, active, sources }: {
           const after = agent.after?.length ? ', after ' + agent.after.join(', ').toUpperCase() : '';
           return (
             <Button style={style} key={node.key} type="button" variant="plain"
-              className={`absolute inline-flex min-h-11 min-w-11 justify-center items-center gap-(--layout-xs) mouse:min-h-6 hover:underline focus-visible:underline ${active === agent ? 'underline' : active && !upstream(agent) ? 'opacity-60' : ''} ${status.ink}`}
+              className={`absolute inline-flex min-h-11 min-w-11 justify-center items-center gap-(--layout-xs) mouse:min-h-6 hover:underline focus-visible:underline ${active === agent ? 'underline' : active && !upstream(agent) ? 'opacity-(--vis-muted-opacity)' : ''} ${status.ink}`}
               aria-label={label + ', ' + status.text + after}
               onPointerEnter={event => { if (event.pointerType !== 'touch') highlight(agent); }}
               onPointerLeave={event => { if (event.pointerType !== 'touch') highlight(); }}

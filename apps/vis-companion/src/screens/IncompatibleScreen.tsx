@@ -39,7 +39,7 @@ export function IncompatibleScreen({ compat, conn }: Props) {
   const gatewayStale = compat.upgrade === 'gateway';
 
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-(--layout-xl) px-(--layout-safe-left-md) pb-(--layout-safe-bottom-action) pr-(--layout-safe-right-md) pt-(--layout-xxl) transition-[opacity,transform,translate,scale,rotate] duration-200 starting:translate-y-1 starting:opacity-0 motion-reduce:transition-none sm:gap-(--layout-xxl) sm:px-(--layout-xxl) sm:py-(--layout-action)">
+    <div className="mx-auto flex w-full max-w-3xl flex-col gap-(--layout-xl) px-(--layout-safe-left-md) pb-(--layout-safe-bottom-action) pr-(--layout-safe-right-md) pt-(--layout-xxl) transition-[opacity,transform,translate,scale,rotate] duration-(--vis-panel-duration) starting:translate-y-1 starting:opacity-0 motion-reduce:transition-none sm:gap-(--layout-xxl) sm:px-(--layout-xxl) sm:py-(--layout-action)">
       <header>
         <h1 className="type-display emphasis-display text-white">{compat.title}</h1>
         <p className="mt-(--layout-sm) type-copy text-footer-strong">{compat.summary}</p>

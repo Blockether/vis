@@ -21,7 +21,7 @@ export const Alert = forwardRef<HTMLDivElement, AlertProps>(function Alert({
   ...props
 }, ref) {
   const isTitled = title !== undefined;
-  const layout = isTitled ? 'flex min-h-12 items-stretch p-0' : dismiss ? 'flex items-center gap-(--layout-gap) py-(--layout-xs) pr-(--layout-xs) pl-(--layout-md)' : 'px-(--layout-md) py-(--layout-sm)';
+  const layout = isTitled ? 'flex min-h-(--layout-alert) items-stretch p-0' : dismiss ? 'flex items-center gap-(--layout-gap) py-(--layout-xs) pr-(--layout-xs) pl-(--layout-md)' : 'px-(--layout-md) py-(--layout-sm)';
 
   return (
     <div {...props} ref={ref} data-slot="alert" role={role} className={cn(alertVariants({ variant }), layout, className)}>

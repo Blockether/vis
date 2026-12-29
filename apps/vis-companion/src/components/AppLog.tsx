@@ -161,7 +161,7 @@ function LogEntryRow({ entry }: { entry: ViewLogEntry }) {
             className={cn('select-none app-focus-ring', ROW)}
           >
             <span className="grid h-4 w-(--layout-icon) shrink-0 place-items-center text-dialog-hint">
-              <ChevronIcon open={isOpen} className="size-(--vis-icon-mark) opacity-70" />
+              <ChevronIcon open={isOpen} className="size-(--vis-icon-mark) opacity-(--vis-secondary-opacity)" />
             </span>
             {columns}
           </Button>

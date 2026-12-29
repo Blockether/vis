@@ -8,7 +8,7 @@ const DRAG_SLOP_PX = 4;
 
 /** The look of a row in a reorderable list. The dragged row dims in place, and a line fills the
  * gap that takes it. */
-export const reorderRowClass = 'relative data-dragging:bg-hover data-dragging:opacity-40 '
+export const reorderRowClass = 'relative data-dragging:bg-hover data-dragging:opacity-(--vis-drag-opacity) '
   + 'data-drop:after:pointer-events-none data-drop:after:absolute data-drop:after:inset-x-(--layout-gutter) data-drop:after:z-10 '
   + 'data-drop:after:h-0.5 data-drop:after:bg-drop-line data-drop:after:content-[""] '
   + 'data-[drop=before]:after:-top-px data-[drop=after]:after:-bottom-px';

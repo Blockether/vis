@@ -34,19 +34,19 @@ import { AppIcon, CheckIcon, ImageIcon, PencilIcon, PlayIcon, PlusIcon, SpeakerI
 
 // Keep the comment mark above the item as it grows against the camera.
 const CANVAS_COMMENT_CLASS =
-  'absolute -right-2.5 bottom-[calc(100%+2px)] z-10 flex items-center text-[color:var(--cv-ink)] hover:text-accent-ink aria-expanded:text-accent-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-edge motion-reduce:transition-none origin-[calc(100%-0.625rem)_100%] scale-[var(--cv-mark,1)] after:absolute after:left-1/2 after:top-1/2 after:min-h-full after:min-w-full after:w-[calc(44px*var(--cv-hit,1))] after:h-[calc(44px*var(--cv-hit,1))] after:-translate-x-1/2 after:-translate-y-1/2 mouse:after:w-[calc(24px*var(--cv-hit,1))] mouse:after:h-[calc(24px*var(--cv-hit,1))]';
+  'absolute -right-2.5 bottom-[calc(100%+2px)] z-10 flex items-center text-[color:var(--cv-ink)] hover:text-accent-ink aria-expanded:text-accent-ink focus-visible:outline-(length:--vis-focus-width) focus-visible:outline-offset-(--vis-focus-width) focus-visible:outline-accent-edge motion-reduce:transition-none origin-[calc(100%-0.625rem)_100%] scale-[var(--cv-mark,1)] after:absolute after:left-1/2 after:top-1/2 after:min-h-full after:min-w-full after:w-[calc(44px*var(--cv-hit,1))] after:h-[calc(44px*var(--cv-hit,1))] after:-translate-x-1/2 after:-translate-y-1/2 mouse:after:w-[calc(24px*var(--cv-hit,1))] mouse:after:h-[calc(24px*var(--cv-hit,1))]';
 
 // Show the add mark on focus, hover, or while the person adds comments.
 const CANVAS_ADD_COMMENT_CLASS =
-  'pointer-events-none size-5 justify-center opacity-0 transition-opacity duration-150 aria-expanded:pointer-events-auto aria-expanded:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 [[data-canvas][data-commenting=true]_&]:pointer-events-auto [[data-canvas][data-commenting=true]_&]:opacity-100 mouse:group-hover/item:pointer-events-auto mouse:group-hover/item:opacity-100';
+  'pointer-events-none size-5 justify-center opacity-0 transition-opacity aria-expanded:pointer-events-auto aria-expanded:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 [[data-canvas][data-commenting=true]_&]:pointer-events-auto [[data-canvas][data-commenting=true]_&]:opacity-100 mouse:group-hover/item:pointer-events-auto mouse:group-hover/item:opacity-100';
 
 // Keep the comment count visible.
 const CANVAS_COMMENTS_CLASS =
-  'h-5 min-w-5 gap-(--layout-xs) justify-center face-app type-media-caption emphasis-strong figures-table transition-colors duration-150';
+  'h-5 min-w-5 gap-(--layout-xs) justify-center face-app type-media-caption emphasis-strong figures-table transition-colors';
 
 // The selection surface follows the shape of the item.
 const CANVAS_SELECT_CLASS =
-  'absolute inset-0 hover:bg-white/5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-edge transition-colors duration-150 motion-reduce:transition-none';
+  'absolute inset-0 hover:bg-white/5 focus-visible:outline-(length:--vis-focus-width) focus-visible:outline-offset-(--vis-focus-width) focus-visible:outline-accent-edge transition-colors motion-reduce:transition-none';
 
 /** The mark of a tone, with its word for a screen reader. */
 export type CanvasToneMark = (tone: ViewTone, className?: string) => ReactNode;
@@ -204,7 +204,7 @@ function MediaPlayer({ media }: { media: ViewCanvasMedia }) {
     >
       <span
         aria-hidden="true"
-        className={`flex shrink-0 items-center justify-center border border-field-edge transition-transform duration-150 group-hover/media:scale-110 motion-reduce:transition-none ${
+        className={`flex shrink-0 items-center justify-center border border-field-edge transition-transform group-hover/media:scale-110 motion-reduce:transition-none ${
           isVideo ? 'size-9' : 'size-5'
         }`}
       >

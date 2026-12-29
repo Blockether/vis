@@ -23,6 +23,10 @@ import type { AxeResults } from 'axe-core';
 import { afterEach } from 'vitest';
 
 import './test-storage';
+import { restoreGateway } from './test-gateway';
+
+// Browser scenes reuse the gateway fixtures without a Vitest suite.
+afterEach(restoreGateway);
 
 if (typeof document !== 'undefined') {
   // jsdom lays nothing out and implements neither observer, so a screen that

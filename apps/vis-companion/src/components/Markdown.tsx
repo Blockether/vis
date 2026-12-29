@@ -458,7 +458,7 @@ const MarkdownPiece = memo(function MarkdownPiece({
           aria-checked={Boolean(checked)}
           aria-disabled="true"
           aria-label={checked ? 'Done' : 'Not done'}
-          className={`absolute left-0 top-[0.25lh] inline-flex size-[1.5ch] items-center justify-center border border-field-edge ${checked ? 'bg-accent text-accent-foreground' : 'opacity-70'}`}
+          className={`absolute left-0 top-[0.25lh] inline-flex size-[1.5ch] items-center justify-center border border-field-edge ${checked ? 'bg-accent text-accent-foreground' : 'opacity-(--vis-secondary-opacity)'}`}
         >
           {checked && <CheckIcon aria-hidden="true" className={iconSize.mark} />}
         </span>

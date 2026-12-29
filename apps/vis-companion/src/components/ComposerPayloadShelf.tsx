@@ -93,7 +93,7 @@ export function ComposerPayloadShelf({
           {attachments.map((attachment) => (
             <div
               key={attachment.id}
-              className={`${shelfItem} group relative max-w-40 transition-[opacity,transform,translate,scale,rotate] duration-150 starting:translate-y-1 starting:opacity-0 motion-reduce:transition-none`}
+              className={`${shelfItem} group relative max-w-40 transition-[opacity,transform,translate,scale,rotate] starting:translate-y-1 starting:opacity-0 motion-reduce:transition-none`}
             >
               {isVideoMediaType(attachment.media_type) ? (
                 <ClipVideo

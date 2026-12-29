@@ -52,7 +52,7 @@ function Meter({ label, summary, capacity, parts, show }: {
       {parts.map(({ name, color, value }, i) => (
         <span key={name} className={`flex min-w-0 items-center gap-(--layout-xs) ${
           i === parts.length - 1 ? 'col-start-3 justify-end' : i === 1 ? 'justify-center' : ''}`}>
-          <span aria-hidden className={`size-1.5 ${color}`} />
+          <span aria-hidden className={`size-(--vis-status-mark-size) ${color}`} />
           {name} {show(value)}
         </span>
       ))}

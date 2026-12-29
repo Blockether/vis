@@ -117,7 +117,7 @@ function PreviewButton({ client, sid, path, format, onSelect, phone = false, dis
       disabled={disabled}
       title={preview ? "Show source" : "Show preview"}
       className={phone ? "aria-pressed:text-accent-ink" : cn(
-        "flex w-9 shrink-0 items-center justify-center hover:opacity-80 mouse:w-5",
+        "flex w-9 shrink-0 items-center justify-center hover:opacity-(--vis-hover-opacity) mouse:w-5",
         !onSelect && "text-accent-foreground",
       )}
       onClick={() => {
@@ -292,7 +292,7 @@ export function FilePanel({
     return (
       <Button variant="ghost" size="icon" ref={back ? leftArrow : rightArrow} aria-label={label} title={label}
         disabled={back ? !edges.left : !edges.right} onClick={scroll}
-        className={cn("disabled:opacity-30", back ? "ml-(--layout-edge)" : "narrow-glyph")}>
+        className={cn("disabled:opacity-(--vis-disabled-file-opacity)", back ? "ml-(--layout-edge)" : "narrow-glyph")}>
         <ChevronIcon back={back} className="size-(--vis-icon-action)" />
       </Button>
     );
@@ -349,7 +349,7 @@ export function FilePanel({
       className="flex h-full min-h-0 min-w-0 flex-col bg-panel"
     >
       {/* A low bar: the file gets the room. */}
-      <div className="flex min-h-9 shrink-0 items-center icon-row shadow-[inset_0_1px_var(--color-edge-strong),inset_0_-1px_var(--color-edge-strong)] edge-end mouse:min-h-6">
+      <div className="flex min-h-9 shrink-0 items-center icon-row shadow-file-bar edge-end mouse:min-h-6">
         {tabArrow(true)}
         <div className="relative min-w-0 flex-1 self-stretch">
           <div

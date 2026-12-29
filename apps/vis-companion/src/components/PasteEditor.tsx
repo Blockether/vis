@@ -32,7 +32,7 @@ export function PasteEditor({
   // the app shell without creating its own fixed WebKit layer.
   return (
     <div
-      className="absolute inset-0 z-50 flex h-full items-stretch justify-center p-0 pl-(--layout-safe-left) pr-(--layout-safe-right) transition-opacity duration-200 starting:opacity-0 motion-reduce:transition-none sm:items-center sm:p-(--layout-xl)"
+      className="absolute inset-0 z-50 flex h-full items-stretch justify-center p-0 pl-(--layout-safe-left) pr-(--layout-safe-right) transition-opacity duration-(--vis-panel-duration) starting:opacity-0 motion-reduce:transition-none sm:items-center sm:p-(--layout-xl)"
     >
       <ButtonBase
         type="button"
@@ -41,8 +41,8 @@ export function PasteEditor({
         className="absolute inset-0"
         onClick={onDismiss}
       />
-      <dialog open
-        className="relative flex h-full w-full max-w-3xl flex-col overflow-hidden border-dialog-edge bg-panel pt-(--layout-safe-top) sm:pt-0 pb-layout-bottom transition-[opacity,transform,translate,scale,rotate] duration-200 starting:translate-y-6 starting:opacity-0 motion-reduce:transition-none sm:h-[70%] sm:max-h-[calc(100%-2rem)] sm:border sm:shadow-float sm:starting:translate-y-2"
+      <dialog open data-shadow="dialog"
+        className="relative flex h-full w-full max-w-3xl flex-col overflow-hidden border-dialog-edge bg-panel pt-(--layout-safe-top) sm:pt-0 pb-layout-bottom transition-[opacity,transform,translate,scale,rotate] duration-(--vis-panel-duration) starting:translate-y-6 starting:opacity-0 motion-reduce:transition-none sm:h-[70%] sm:max-h-[calc(100%-2rem)] sm:border sm:shadow-float sm:starting:translate-y-2"
         aria-modal="true"
         aria-label={design ?? 'Edit paste'}
         style={safeBottomStyle}

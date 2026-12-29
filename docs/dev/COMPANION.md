@@ -77,6 +77,32 @@ Keep component defaults at `initial` when they inherit a shared value. Resolve f
 
 Run `npm run test:layout` for the defaults, component overrides and reset in Chromium and WebKit.
 
+## Shared dimensions and effects
+
+Group values by what should change together. Keep the public defaults in `src/tokens.css`.
+Resolve local and density fallbacks at the control. A matching pixel count alone does not
+make two roles interchangeable.
+
+- Use the spacing scale for gaps and insets. Keep row heights, minimum widths and touch
+  targets independent. Changing `--vis-space-action` must not resize a field or a settings row.
+  Use `--vis-pane-header-height` for pane headers and `--vis-status-mark-size` for status dots.
+- A range uses `--vis-range-thumb-size` and `--vis-range-track-size`. Derive the offset from
+  both dimensions. For a virtual list or a menu, keep the JavaScript measurement and the CSS
+  dimension together before exposing a new setting.
+- Set `--vis-float-shadow` once. Menus, popovers, dialogs, windows, tooltips and toasts can
+  override it. Use `data-shadow` for a custom layer that needs only the matching shadow.
+  Focus, selection, the crop mask and the added-line rail have separate roles.
+- Use `--vis-focus-width` and `--vis-focus-thin-width` for keyboard focus. The two-tone
+  inset uses twice the focus width for its outer edge. Keep focus indicators separate from structural borders.
+- `--vis-disabled-opacity` sets the shared default for dimmed controls. A role such as
+  `--vis-disabled-choice-opacity` wins over it. Keep disabled states with full contrast intact.
+- CSS transitions use `--vis-control-duration` by default. Panels, sheets and zoom have
+  separate durations. Keep reduced motion. A transition that drives a state change must
+  support a zero duration before a theme can own it.
+
+Run `npm run test:layout` to check fallback, override and reset in both engines.
+The token tests also cover the minimum heights of shared controls, focus, opacity and shadows.
+
 ## Theme icons and colours
 
 Use the five icon roles in `components/ui/classes.ts`. Action is a toolbar glyph. Row leads an item.

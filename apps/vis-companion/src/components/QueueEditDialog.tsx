@@ -191,8 +191,8 @@ export function QueueEditDialog({ client, edit, limits, onSaved, onClose }: {
   const apply = () => void finish(true);
   const fieldClass = 'block w-full max-h-[60dvh] overflow-y-auto whitespace-pre-wrap break-words bg-input p-(--layout-lg) pr-(--layout-touch) type-composer-copy rhythm-editor outline-none';
   return (
-    <Dialog variant="fit" onOpenChange={cancel} className="items-center bg-black/55 px-(--layout-md)" paneClassName="max-w-2xl sm:max-w-2xl">
-      <dialog open ref={frame} tabIndex={-1} inert={saving} aria-modal="true" aria-label={paste ? 'Edit paste' : 'Edit queued message'}
+    <Dialog variant="fit" onOpenChange={cancel} className="items-center bg-queue-scrim px-(--layout-md)" paneClassName="max-w-2xl sm:max-w-2xl">
+      <dialog open data-shadow="dialog" ref={frame} tabIndex={-1} inert={saving} aria-modal="true" aria-label={paste ? 'Edit paste' : 'Edit queued message'}
         className="relative w-full border border-dialog-edge bg-panel face-app text-dialog-foreground shadow-float outline-none [@media(max-height:400px)]:overflow-y-auto"
         onDragOver={(event) => event.preventDefault()}
         onDrop={(event) => {

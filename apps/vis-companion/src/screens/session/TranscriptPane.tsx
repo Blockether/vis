@@ -18,7 +18,7 @@ function NewSessionCue({ model }: { model: SessionViewModel }) {
   const { client, sid } = model.route;
   const { session, setSession } = model.conversation;
   return (
-    <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-(--layout-md) text-center transition-[opacity,transform,translate,scale,rotate] duration-300 starting:translate-y-2 starting:opacity-0 motion-reduce:transition-none">
+    <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-(--layout-md) text-center transition-[opacity,transform,translate,scale,rotate] duration-(--vis-sheet-duration) starting:translate-y-2 starting:opacity-0 motion-reduce:transition-none">
       <BrandLogo className="h-14 max-w-full object-contain sm:h-16" />
       <div className="mt-(--layout-lg) max-w-md">
         {session ? (

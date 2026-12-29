@@ -156,7 +156,7 @@ function matchesQuery(provider: RouterProvider, model: string, words: string[]):
 
 
 /** A provider or model that opens settings instead of a pick. */
-const BLOCKED = 'opacity-50 grayscale';
+const BLOCKED = 'opacity-(--vis-disabled-item-opacity) grayscale';
 
 function usePicker({ client, sid, onClose, onPicked, onChoose, onManageProvider, pin, anchor }: Props) {
   const { fleet, pref, pick, picking } = useModelSelection({ client, sid, pin, onChoose, onPicked, onClose });
@@ -681,7 +681,7 @@ function PanelRow({
       aria-pressed={isActive}
       onClick={onPick}
       className={cn(
-        'app-focus-ring flex min-h-(--layout-model-height) w-full items-center gap-(--layout-model-gap) px-(--layout-model-inset) text-left picker-model disabled:opacity-60',
+        'app-focus-ring flex min-h-(--layout-model-height) w-full items-center gap-(--layout-model-gap) px-(--layout-model-inset) text-left picker-model disabled:opacity-(--vis-disabled-action-opacity)',
         isBlocked && BLOCKED,
       )}
     >

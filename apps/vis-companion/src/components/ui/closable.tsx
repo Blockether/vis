@@ -25,7 +25,7 @@ const name = cva('items-center gap-(--layout-xs)', {
   variants: {
     face: {
       // The same space on both sides keeps the name in the middle of its fill.
-      tab: 'flex min-w-0 px-(--layout-sm) face-app type-control-caption emphasis-heading focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent-edge',
+      tab: 'flex min-w-0 px-(--layout-sm) face-app type-control-caption emphasis-heading focus-visible:outline-none focus-visible:ring-(length:--vis-focus-thin-width) focus-visible:ring-inset focus-visible:ring-accent-edge',
       chip: 'inline-flex h-4 pl-(--layout-compact) pr-(--layout-sm) hover:text-dialog-foreground',
     },
     selected: { true: 'bg-accent text-accent-foreground', false: '' },
@@ -41,10 +41,10 @@ const rule = cva('h-(--layout-sm) w-px shrink-0 self-center', {
   compoundVariants: [{ face: 'tab', selected: false, className: 'bg-dialog-hint/40' }],
 });
 
-const cross = cva('shrink-0 mouse:w-(--layout-lg) items-center justify-center hover:opacity-80', {
+const cross = cva('shrink-0 mouse:w-(--layout-lg) items-center justify-center hover:opacity-(--vis-hover-opacity)', {
   variants: {
     face: {
-      tab: 'flex w-9 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent-edge',
+      tab: 'flex w-9 focus-visible:outline-none focus-visible:ring-(length:--vis-focus-thin-width) focus-visible:ring-inset focus-visible:ring-accent-edge',
       chip: 'inline-flex h-4 w-6',
     },
   },

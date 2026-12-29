@@ -851,7 +851,7 @@ function validEndpoint(chosen: ProviderPreset, url: string, id: string, models: 
 /** An API format that a provider without a preset can have. */
 type ApiStyle = NonNullable<ProviderAdd['api_style']>;
 
-const providerField = 'w-full border border-dialog-hint/65 bg-ink focus:border-accent-ink focus:ring-1 focus:ring-accent-ink';
+const providerField = 'w-full border border-dialog-hint/65 bg-ink focus:border-accent-ink focus:ring-(length:--vis-focus-thin-width) focus:ring-accent-ink';
 
 function ProviderEndpoint({auth, chosen, onBack, onClose}: {
   auth: ProviderAuth;

@@ -106,7 +106,7 @@ function TableHead({ header, aligns, sort, toggleSort, toggleAll, hasSelection }
               <span className="truncate">{cellLabel || ' '}</span>
               <SortIcon
                 dir={sort?.index === index ? sort.dir : undefined}
-                className={sort?.index === index ? 'size-(--vis-icon-mark)' : 'size-(--vis-icon-mark) opacity-50'}
+                className={sort?.index === index ? 'size-(--vis-icon-mark)' : 'size-(--vis-icon-mark) opacity-(--vis-inactive-sort-opacity)'}
               />
             </Button>
           </th>
@@ -375,7 +375,7 @@ export const DataTable = memo(function DataTable({
             aria-rowcount={ordered.length + 1}
             aria-colcount={header.length + 1}
             aria-activedescendant={cell === null ? undefined : cellId(cell.row, cell.col)}
-            className={`w-max min-w-full border-collapse face-app type-caption text-code-foreground focus-visible:outline-2 focus-visible:outline-accent-edge ${
+            className={`w-max min-w-full border-collapse face-app type-caption text-code-foreground focus-visible:outline-(length:--vis-focus-width) focus-visible:outline-accent-edge ${
               frameless ? '' : '[&>tbody>tr:last-child>td]:border-b-0'
             }`}
           >

@@ -41,11 +41,11 @@ import type { AutomationsAutomation } from '../lib/wire.generated';
 
 // Trigger kinds share the space in the automation header.
 const AUTOMATION_TRIGGER_KIND_CLASS =
-  'min-h-8 min-w-0 flex-1 truncate px-(--layout-xs) transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-edge disabled:opacity-45 motion-reduce:transition-none mouse:min-h-7';
+  'min-h-8 min-w-0 flex-1 truncate px-(--layout-xs) transition-colors focus-visible:outline-none focus-visible:ring-(length:--vis-focus-width) focus-visible:ring-inset focus-visible:ring-accent-edge disabled:opacity-(--vis-disabled-choice-opacity) motion-reduce:transition-none mouse:min-h-7';
 
 // A wizard step keeps its box when it is unavailable.
 const AUTOMATION_STEP_CLASS =
-  'min-h-7 transition-colors duration-150 disabled:opacity-45 motion-reduce:transition-none mouse:min-h-6';
+  'min-h-7 transition-colors disabled:opacity-(--vis-disabled-choice-opacity) motion-reduce:transition-none mouse:min-h-6';
 
 /** Codes, paths and addresses: no automatic capitals or corrections. */
 const CODE_INPUT = { autoCapitalize: 'none', autoCorrect: 'off', spellCheck: false } as const;

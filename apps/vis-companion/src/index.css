@@ -5,6 +5,10 @@
 @import './colors.css';
 @import './component-colors.css';
 @import './level-slider.css';
+
+@theme inline {
+  --default-transition-duration: var(--vis-control-duration);
+}
 /* The app does not use the `container` class. Tailwind finds the word in comments and
    makes the class, with media queries at 80rem and 96rem. In Blink, each change of a
    media query result in this style sheet loads the fonts again and lays out all text:
@@ -565,7 +569,7 @@ ol.markdown-list:has(> li:only-child) + p + ul.markdown-list {
   width: 1.5ch;
   height: 1.5ch;
   border: 1px solid var(--vis-color-field-edge);
-  opacity: 0.7;
+  opacity: var(--vis-secondary-opacity);
   content: '';
 }
 
@@ -875,7 +879,7 @@ iframe[data-scaled-preview] {
 }
 .diff-gutter[data-kind='add'] {
   color: var(--color-diff-add-ink);
-  box-shadow: inset 4px 0 var(--color-diff-add);
+  box-shadow: inset var(--vis-diff-add-rail-width) 0 var(--color-diff-add);
 }
 .diff-gutter[data-kind='remove'] {
   color: var(--color-diff-del-ink);
@@ -1112,7 +1116,7 @@ iframe[data-scaled-preview] {
   color: var(--color-err-ink);
 }
 .diff-toolbar button.diff-command:disabled {
-  opacity: 0.5;
+  opacity: var(--vis-disabled-item-opacity);
 }
 .diff-toolbar button:not(.diff-command, [data-view-control] button):is(:enabled:hover, [aria-pressed='true']) {
   color: var(--color-accent-ink);
@@ -1178,8 +1182,8 @@ iframe[data-scaled-preview] {
 .app-focus-peer:focus-visible ~ .app-focus-ring {
   outline: none;
   box-shadow:
-    inset 0 0 0 2px var(--absolute-white),
-    inset 0 0 0 4px var(--absolute-black);
+    inset 0 0 0 var(--vis-focus-width) var(--absolute-white),
+    inset 0 0 0 calc(2 * var(--vis-focus-width)) var(--absolute-black);
 }
 
 /* A code row is one body line high; touch controls keep the app's 44px floor. A selected
@@ -1260,7 +1264,7 @@ iframe[data-scaled-preview] {
   white-space: nowrap;
 }
 .diff-old-path {
-  opacity: 0.7;
+  opacity: var(--vis-secondary-opacity);
 }
 .diff-change-modified {
   color: var(--color-accent-ink);
@@ -1551,7 +1555,7 @@ iframe[data-scaled-preview] {
   width: 4px;
   height: 4px;
   background: currentColor;
-  opacity: 0.6;
+  opacity: var(--vis-muted-opacity);
 }
 
 .diff-code mark[data-search-hit] {

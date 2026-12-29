@@ -146,7 +146,7 @@ function ThreadMessages({ thread, isEditing }: { thread: ViewThread; isEditing: 
           Resolved
         </p>
       )}
-      <ol className={`px-(--layout-control) py-(--layout-control) ${thread.is_resolved ? 'opacity-70' : ''}`}>
+      <ol className={`px-(--layout-control) py-(--layout-control) ${thread.is_resolved ? 'opacity-(--vis-secondary-opacity)' : ''}`}>
         {thread.messages.map((message, at) => (
           <Message key={message.id} message={message} isLast={at === count - 1 && !hasDraft} />
         ))}

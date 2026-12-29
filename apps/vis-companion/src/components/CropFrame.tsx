@@ -133,7 +133,7 @@ export function CropFrame({ area, onChange, options = initialCrop }: { options?:
       }}
     >
       <div
-        className="absolute grid cursor-move grid-cols-3 grid-rows-3 border border-white shadow-[0_0_0_100vmax_rgb(0_0_0/0.55)]"
+        className="absolute grid cursor-move grid-cols-3 grid-rows-3 border border-white shadow-crop"
         style={{ left: area.x * 100 + '%', top: area.y * 100 + '%', width: area.width * 100 + '%', height: area.height * 100 + '%' }}
       >
         {Array.from({ length: 9 }, (_, i) => <span key={i} className="pointer-events-none border border-white/25" />)}

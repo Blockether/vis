@@ -77,6 +77,48 @@ async function checkSearchInsets(page, mouse) {
   await override(page, '--vis-search-inset: 9px; --vis-search-icon-row: 13px;', aligned);
 }
 
+async function checkEffects(page) {
+  const control = page.locator('[data-slot=switch]').first();
+  const read = () => control.evaluate((node) => {
+    const css = getComputedStyle(node);
+    return [css.outlineWidth, css.outlineOffset, css.transitionDuration];
+  });
+  await page.keyboard.press('Tab');
+  const button = page.locator('button[data-shaped]').first();
+  await button.focus();
+  const ring = () => button.evaluate((node) => getComputedStyle(node).boxShadow);
+  assert.match(await ring(), /0px 0px 0px 2px/);
+  await override(page, '--vis-focus-width: 5px;', async () => assert.match(await ring(), /0px 0px 0px 5px/));
+  assert.match(await ring(), /0px 0px 0px 2px/);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  try {
+    await control.focus();
+    const initial = await read();
+    assert.deepEqual(initial, ['2px', '2px', '0.15s']);
+    await override(page, '--vis-focus-width: 3px; --vis-control-duration: 0ms;', async () => {
+      assert.deepEqual(await read(), ['3px', '3px', '0s']);
+    });
+    assert.deepEqual(await read(), initial);
+  } finally {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+  }
+  assert.equal(await control.evaluate((node) => getComputedStyle(node).transitionProperty), 'none');
+  const opacity = () => control.evaluate((node) => getComputedStyle(node).opacity);
+  await control.evaluate((node) => { node.disabled = true; });
+  try {
+    assert.equal(await opacity(), '0.45');
+    await override(page, '--vis-disabled-opacity: 0.7;', async () => {
+      assert.equal(await opacity(), '0.7');
+      await override(page, '--vis-disabled-choice-opacity: 0.8;', async () => {
+        assert.equal(await opacity(), '0.8');
+      });
+    });
+    assert.equal(await opacity(), '0.45');
+  } finally {
+    await control.evaluate((node) => { node.disabled = false; });
+  }
+}
+
 async function checkControls(page, width, touch, modern) {
   const mouse = width >= 640 && !touch;
   const theme = modern ? 'modern-dark' : 'blockether-light';
@@ -85,6 +127,7 @@ async function checkControls(page, width, touch, modern) {
   await page.evaluate(() => document.fonts.ready);
   await checkControlIcons(page, width, mouse);
   await checkColors(page);
+  await checkEffects(page);
   const read = () => page.evaluate(() => {
     const box = (selector) => {
       const node = document.querySelector(selector);
@@ -174,7 +217,16 @@ async function checkControls(page, width, touch, modern) {
       return [style.borderTopLeftRadius, style.borderTopRightRadius];
     })), [['5px', '0px'], ['0px', '0px'], ['0px', '5px']]);
     await page.getByRole('combobox', { name: 'Theme' }).click();
-    assert.equal(await corner(page.getByRole('listbox')), '7px');
+    const menu = page.getByRole('listbox');
+    assert.equal(await corner(menu), '7px');
+    const shadow = () => menu.evaluate((el) => getComputedStyle(el).boxShadow);
+    assert.equal(await shadow(), 'none');
+    await override(page, '--vis-float-shadow: 0 3px 8px currentColor;', async () => {
+      assert.match(await shadow(), /3px 8px/);
+      await override(page, '--vis-menu-shadow: none;', async () => assert.equal(await shadow(), 'none'));
+      assert.match(await shadow(), /3px 8px/);
+    });
+    assert.equal(await shadow(), 'none');
     assert.deepEqual(await page.getByRole('option').first().evaluate((el) =>
       [el.offsetHeight, getComputedStyle(el).paddingLeft]), [38, '17px']);
     await page.keyboard.press('Escape');
@@ -256,6 +308,10 @@ async function checkStates(page) {
     await page.goto(server.resolvedUrls.local[0] + 'look.html?scene=' + name + '&state=' + state);
     await page.waitForSelector('body[data-look-ready=' + state + ']');
   };
+  await scene('SessionsPolish', 'now');
+  assert.ok(await page.locator('[data-session-row]').count());
+  await scene('CouncilReply', 'completed');
+  assert.ok(await page.locator('[data-council]').count());
   await scene('RunCases', 'open');
   const current = '[role=tab][aria-selected=true]';
   const rest = '[role=tab][aria-selected=false]';

@@ -83,7 +83,7 @@ export type { PreviewLine } from './artifact-preview';
 
 // Use the full cell width so long artifact names truncate inside it.
 const ARTIFACT_TILE_CLASS =
-  'flex min-h-11 w-full min-w-0 flex-col border border-field-edge bg-panel text-left group/artifact transition-colors focus-visible:outline-2 focus-visible:outline-accent-edge';
+  'flex min-h-11 w-full min-w-0 flex-col border border-field-edge bg-panel text-left group/artifact transition-colors focus-visible:outline-(length:--vis-focus-width) focus-visible:outline-accent-edge';
 
 /**
  * `v3 · PNG · 214KB · turn 6` — the line that makes an artifact citable.
@@ -353,7 +353,7 @@ function DocumentThumbnail({ artifact, head, table, box, hasHistory, subtitles }
       <span className="h-0.5 w-4/5 bg-dialog-hint/50" />
       <span className="h-0.5 w-full bg-dialog-hint/50" />
       <span className="h-0.5 w-1/2 bg-dialog-hint/50" />
-      <span className="absolute right-1 bottom-1 bg-ink/80 px-(--layout-xs) face-app type-document-badge text-white">
+      <span className="absolute right-1 bottom-1 bg-artifact-scrim px-(--layout-xs) face-app type-document-badge text-white">
         {docKindLabel(artifact.mediaType, artifact.name)}
       </span>
     </span>

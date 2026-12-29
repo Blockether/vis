@@ -106,13 +106,14 @@ it('uses square defaults and keeps the Modern radii independent of spacing', () 
 it('keeps the larger touch defaults and uses pointer-only sizing for list rows', () => {
   expect([...fine.keys()]).toEqual(['--vis-row-height']);
   expect([...mouse.keys()].sort()).toEqual([
-    'action-gap', 'compact-height', 'control-height', 'header-height', 'icon-action', 'icon-chip',
-    'icon-mark', 'icon-row', 'inline-button-height', 'menu-padding', 'menu-row-height',
+    'action-row-height', 'compact-height', 'control-height', 'disclosure-height', 'header-height', 'icon-action', 'icon-chip',
+    'icon-mark', 'icon-row', 'inline-button-height', 'item-small-height', 'menu-padding', 'menu-row-height',
     'model-picker-row-height', 'slider-height', 'touch-target',
   ].map((role) => `--vis-${role}`));
   for (const [name, value] of [...mouse, ...fine]) expect(touch.get(name), name).toBeGreaterThanOrEqual(value);
   // User report: the smaller gap of the desktop put the header arrows too close together.
-  expect(mouse.get('--vis-action-gap')).toBe(touch.get('--vis-action-gap'));
+  expect(touch.get('--vis-action-gap')).toBe(3);
+  expect(mouse.has('--vis-action-gap')).toBe(false);
 });
 
 // An icon names its role. The density of the device sets its size.
@@ -162,4 +163,31 @@ it('gives every named component a public theme control', () => {
     if (!selector.includes('data-slot=')) continue;
     expect(body, selector).toMatch(/var\(--vis-[\w-]+, (?:var\(--vis-[\w-]+, )?revert-layer\)/);
   }
+});
+
+it('gives each shared control a minimum height by role', () => {
+  const local = /\bmin-h-(?:[1-9]\d*(?:\.\d+)?|\[\d+(?:px|rem)\])/g;
+  const ui = sources.filter(({ file }) => file.startsWith('src/components/ui/'));
+  expect(ui.flatMap(({ file, source }) => [...source.matchAll(local)].map(([value]) => ({ file, value })))).toEqual([]);
+});
+
+it('keeps focus, opacity, shadows and transitions on shared roles', () => {
+  const local = /(?:focus(?:-visible|-within)?|has-\[:focus-visible\]):(?:ring|outline)-[1-9]\d*\b|\bopacity-(?!100\b)[1-9]\d*\b|\b(?:min-h-13|size-1\.5)\b|(?<![\w-])shadow-\[|\bduration-[1-9]\d*\b/g;
+  const violations = [];
+  for (const { file, source } of sources) {
+    if (!/\.(?:ts|tsx)$/.test(file) || /^src\/(?:look|prototypes|dev)\//.test(file)) continue;
+    for (const [value] of source.matchAll(local)) {
+      // Canvas waits for transitionend. A theme can set decorative transitions to zero.
+      if (file === 'src/components/LiveCanvas.tsx' && value === 'duration-300') continue;
+      violations.push({ file, value });
+    }
+  }
+  expect(violations).toEqual([]);
+  const css = readFileSync('src/index.css', 'utf8');
+  expect(css).not.toMatch(/:disabled\s*\{[^}]*opacity:\s*0?\./);
+});
+
+it('keeps the type catalog free of local sizes and tracking', () => {
+  const catalog = readFileSync('src/typography.css', 'utf8').split('#vis-boot-recovery')[0];
+  expect(catalog.match(/(?:text|leading|tracking)-\[-?[\d.]|(?:font-size|line-height|letter-spacing):\s*\d+px/g)).toBeNull();
 });

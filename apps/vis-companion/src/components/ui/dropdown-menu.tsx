@@ -292,7 +292,7 @@ function DropdownMenuWithItems({
           setOpen(true);
         }}
       >
-        {icon ?? <><span className="truncate">{label}</span><ChevronIcon open className="size-(--vis-icon-mark) shrink-0 opacity-70" /></>}
+        {icon ?? <><span className="truncate">{label}</span><ChevronIcon open className="size-(--vis-icon-mark) shrink-0 opacity-(--vis-secondary-opacity)" /></>}
       </Button>
       {isOpen && createPortal(
         <div

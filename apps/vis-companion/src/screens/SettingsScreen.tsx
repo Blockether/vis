@@ -445,7 +445,7 @@ function useSettingsDialog({
           choose(id);
         }}
         className={cn(
-          'rail-list-row w-full min-w-0 text-left transition-colors duration-150',
+          'rail-list-row w-full min-w-0 text-left transition-colors',
           navigationState,
           id === 'application'
             ? 'min-h-10 type-navigation-section emphasis-regular mouse:min-h-8'

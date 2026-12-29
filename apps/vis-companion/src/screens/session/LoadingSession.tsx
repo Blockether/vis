@@ -13,7 +13,7 @@ export function LoadingSession({ ready = 0, total = 0 }: { ready?: number; total
   return (
     <div
       // A fast open drops the veil before the label shows, so the label never flashes.
-      className="flex min-h-[55vh] items-center justify-center face-app type-session-copy text-white transition-opacity delay-500 duration-200 starting:opacity-0 motion-reduce:duration-0"
+      className="flex min-h-[55vh] items-center justify-center face-app type-session-copy text-white transition-opacity delay-500 duration-(--vis-panel-duration) starting:opacity-0 motion-reduce:duration-0"
       role="status"
       aria-label="Loading recent turns"
     >

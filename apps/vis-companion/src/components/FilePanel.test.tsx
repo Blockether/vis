@@ -341,7 +341,7 @@ describe("FilePanel", () => {
     expect(bar).toHaveClass("min-h-9", "mouse:min-h-6");
     // User report: the bar needs its lines, and the fill of the open tab covers them.
     // An inset shadow paints under the children; a border would leave a gap around the fill.
-    expect(bar).toHaveClass("shadow-[inset_0_1px_var(--color-edge-strong),inset_0_-1px_var(--color-edge-strong)]");
+    expect(bar).toHaveClass("shadow-file-bar");
     expect(bar).not.toHaveClass("border-b");
     const finder = await within(bar).findByRole("button", { name: "Open in Finder" });
     expect(finder.textContent).toBe("");

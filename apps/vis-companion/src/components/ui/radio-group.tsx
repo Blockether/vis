@@ -15,14 +15,14 @@ export function RadioGroup({ id, label, options, value, disabled, describedBy, o
   return (
     <div data-slot="radio-group" role={selected ? 'group' : 'radiogroup'} aria-label={label} aria-describedby={describedBy} className="grid gap-(--layout-xs)">
       {options.map((option, index) => (
-        <label key={option.value} className={cn('flex min-h-9 items-center gap-(--layout-gap) px-(--layout-sm) face-app type-control-detail hover:bg-hover', disabled && 'opacity-50')}>
+        <label key={option.value} className={cn('flex min-h-(--vis-radio-row-height) items-center gap-(--layout-gap) px-(--layout-sm) face-app type-control-detail hover:bg-hover', disabled && 'opacity-(--vis-disabled-item-opacity)')}>
           <input
             id={index === 0 ? id : undefined}
             type={selected ? 'checkbox' : 'radio'}
             name={id}
             checked={selected?.has(option.value) ?? value === option.value}
             disabled={disabled}
-            className="size-4 accent-accent"
+            className="size-(--vis-choice-mark-size) accent-accent"
             onChange={(event) => {
               if (!selected) return onChange(option.value);
               const next = new Set(selected);

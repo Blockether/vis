@@ -51,22 +51,14 @@
     --layout-safe-left: env(safe-area-inset-left);
     --layout-safe-left-plus-sm: calc(env(safe-area-inset-left) + var(--layout-sm));
     --layout-safe-left-md: max(var(--layout-md), env(safe-area-inset-left));
-    --layout-safe-left-plus-md: calc(env(safe-area-inset-left) + var(--layout-md));
-    --layout-safe-left-wide: max(var(--layout-wide), env(safe-area-inset-left));
     --layout-safe-left-lg: max(var(--layout-lg), env(safe-area-inset-left));
     --layout-safe-left-xl: max(var(--layout-xl), env(safe-area-inset-left));
-    --layout-safe-left-xxl: max(var(--layout-xxl), env(safe-area-inset-left));
     --layout-safe-right: env(safe-area-inset-right);
-    --layout-safe-right-xs: max(var(--layout-xs), env(safe-area-inset-right));
     --layout-safe-right-plus-sm: calc(env(safe-area-inset-right) + var(--layout-sm));
     --layout-safe-right-md: max(var(--layout-md), env(safe-area-inset-right));
-    --layout-safe-right-plus-md: calc(env(safe-area-inset-right) + var(--layout-md));
-    --layout-safe-right-wide: max(var(--layout-wide), env(safe-area-inset-right));
     --layout-safe-right-lg: max(var(--layout-lg), env(safe-area-inset-right));
-    --layout-safe-right-xxl: max(var(--layout-xxl), env(safe-area-inset-right));
     --layout-safe-bottom: env(safe-area-inset-bottom);
     --layout-safe-bottom-plus-sm: calc(env(safe-area-inset-bottom) + var(--layout-sm));
-    --layout-safe-bottom-plus-control: calc(env(safe-area-inset-bottom) + var(--layout-control));
     --layout-safe-bottom-md: max(var(--layout-md), env(safe-area-inset-bottom));
     --layout-safe-bottom-plus-md: calc(env(safe-area-inset-bottom) + var(--layout-md));
     --layout-safe-bottom-lg: max(var(--layout-lg), env(safe-area-inset-bottom));
@@ -81,9 +73,8 @@
     --layout-menu-inset: var(--vis-menu-inset, var(--layout-gutter));
     --layout-menu-back-inset: calc(var(--layout-menu-inset) - var(--layout-menu-gap));
     --layout-menu-padding: var(--vis-menu-padding);
-    --layout-menu-control: calc(var(--layout-menu-row) - 2 * var(--layout-menu-padding));
 
-    --layout-field: var(--layout-action);
+    --layout-field: --spacing(8);
     --layout-input-height: max(var(--layout-control-min), var(--vis-field-height, var(--layout-field)));
     --layout-field-inset: var(--vis-field-inset, var(--layout-gutter));
     --layout-field-nested: calc(var(--layout-field-inset) + var(--layout-indent));
@@ -119,6 +110,26 @@
     --layout-select-height: max(var(--layout-control-min), var(--vis-picker-height, var(--vis-control-height)));
     --layout-compact-height: max(var(--layout-compact-min), var(--vis-compact-height));
     --layout-inline-reach: max(0px, calc((var(--vis-touch-target) - var(--layout-inline-height)) / 2));
+    --layout-control-width: max(var(--layout-compact-min), var(--vis-control-min-width, --spacing(7)));
+    --layout-action-row: var(--vis-action-row-height);
+    --layout-menu-action: var(--vis-menu-action-height, var(--layout-action-row));
+    --layout-item: var(--vis-item-height);
+    --layout-item-small: var(--vis-item-small-height);
+    --layout-small-action: var(--vis-small-action-size);
+    --layout-digest-tab: var(--vis-digest-tab-height, --spacing(6));
+    --layout-digest-tab-wide: var(--vis-digest-tab-height, --spacing(7));
+    --layout-option: var(--vis-option-height, --spacing(9));
+    --layout-confirm: var(--vis-confirm-height, var(--layout-item));
+    --layout-window-bar: var(--vis-window-bar-height, var(--vis-touch-target));
+    @variant mouse {
+      --layout-option: var(--vis-option-height, --spacing(6));
+      --layout-confirm: var(--vis-confirm-height, var(--vis-touch-target));
+      --layout-window-bar: var(--vis-window-bar-height, var(--vis-row-height));
+    }
+    --layout-alert: var(--vis-alert-height, var(--layout-item));
+    --layout-disclosure: var(--vis-disclosure-height);
+    --layout-textarea-min: var(--vis-textarea-grow-min, var(--layout-field));
+    --layout-range-offset: calc((var(--vis-range-thumb-size) - var(--vis-range-track-size)) / 2);
     --layout-switch-height: var(--vis-switch-height);
     --layout-switch-inset: var(--vis-switch-inset);
 
@@ -139,16 +150,13 @@
     --layout-session-row: var(--vis-session-row-height, var(--layout-row));
 
     @variant pointer-fine {
-      --layout-project-row: var(--vis-project-row-height, var(--layout-rail));
+      --layout-project-row: var(--vis-project-row-height, --spacing(7));
       --layout-session-row: var(--vis-session-row-height, --spacing(6.5));
     }
     --layout-indent: calc(var(--layout-icon) + var(--layout-gap));
     /* Keep room for names in deep trees, even in a narrow sidebar. */
     --layout-depth-limit: 40%;
     --layout-nested: calc(var(--layout-gutter) + var(--layout-indent));
-    /* A 32px action centers a 16px icon. Align its ink with the other rows. */
-    --layout-action-inset: calc((var(--layout-action) - var(--layout-icon)) / 2);
-    --layout-action-gutter: max(0px, calc(var(--layout-gutter) - var(--layout-action-inset)));
 
     @variant sm {
       --layout-section: var(--vis-section-gap, var(--layout-lg));
@@ -330,7 +338,7 @@
 @utility picker-chosen {
   &[aria-pressed='true'] {
     background: var(--color-panel);
-    box-shadow: inset 4px 0 var(--color-primary);
+    box-shadow: inset var(--vis-selection-rail-width) 0 var(--color-primary);
   }
 }
 
@@ -466,7 +474,7 @@
   --layout-row: var(--vis-project-item-height, var(--vis-row-height));
 
   @variant pointer-fine {
-    --layout-row: var(--vis-project-item-height, var(--layout-action));
+    --layout-row: var(--vis-project-item-height, --spacing(8));
   }
 }
 
@@ -485,13 +493,13 @@
   --layout-project-row: var(--vis-settings-row-height, var(--layout-row));
 
   @variant pointer-fine {
-    --layout-project-row: var(--vis-settings-row-height, var(--layout-action));
+    --layout-project-row: var(--vis-settings-row-height, --spacing(8));
   }
 
   & > [data-slot="dialog-header"] {
     --layout-header: var(--vis-settings-header-height, var(--vis-header-height));
     @variant mouse {
-      --layout-header: var(--vis-settings-header-height, var(--layout-button));
+      --layout-header: var(--vis-settings-header-height, --spacing(10));
     }
   }
 

@@ -1,5 +1,3 @@
-import { afterEach } from 'vitest';
-
 import type { Session } from './lib/wire.generated';
 
 /**
@@ -191,10 +189,10 @@ export async function answerTo(answers: Answers | undefined, call: GatewayCall):
 }
 
 let restore: (() => void) | undefined;
-afterEach(() => {
+export function restoreGateway() {
   restore?.();
   restore = undefined;
-});
+}
 
 /**
  * Puts a gateway behind `fetch` until the test ends:

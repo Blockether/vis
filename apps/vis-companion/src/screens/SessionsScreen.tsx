@@ -650,7 +650,7 @@ function MachineBar({ view }: { view: SessionsView }) {
   );
   if (!showStrip) return null;
   return (
-    <div role="group" aria-label="Machine bar" className="relative z-10 flex min-h-13 shrink-0 flex-wrap items-center gap-x-(--layout-gap) gap-y-(--layout-gap) border-t border-edge-strong bg-panel-2 py-(--layout-control) edge-start edge-end">
+    <div role="group" aria-label="Machine bar" className="relative z-10 flex min-h-(--vis-pane-header-height) shrink-0 flex-wrap items-center gap-x-(--layout-gap) gap-y-(--layout-gap) border-t border-edge-strong bg-panel-2 py-(--layout-control) edge-start edge-end">
       {machineSwitch}
       <div className="flex shrink-0 items-center gap-(--layout-gap)">
         {/* Only when no button can speak for it: a create started from this row's
@@ -720,7 +720,7 @@ export function SessionsScreen(props: Props) {
   return (
     <section
       aria-label="Sessions"
-      className={`relative flex h-full min-h-0 w-full flex-col pl-(--layout-safe-left) pr-(--layout-safe-right) pt-0 transition-[opacity,transform,translate,scale,rotate] duration-200 starting:translate-y-1 starting:opacity-0 motion-reduce:transition-none select-none [&_input]:select-text`}
+      className={`relative flex h-full min-h-0 w-full flex-col pl-(--layout-safe-left) pr-(--layout-safe-right) pt-0 transition-[opacity,transform,translate,scale,rotate] duration-(--vis-panel-duration) starting:translate-y-1 starting:opacity-0 motion-reduce:transition-none select-none [&_input]:select-text`}
     >
       {/* A pending share belongs to the whole fleet, not the selected machine. */}
       {share && (

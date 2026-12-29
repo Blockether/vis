@@ -139,7 +139,7 @@
 @utility type-badge { @apply text-chip; }
 @utility type-band { @apply text-subhead; }
 @utility type-calendar { @apply text-body lg:text-ui; }
-@utility type-canvas-title { @apply text-[18px]; }
+@utility type-canvas-title { @apply text-(length:--vis-canvas-title-text); }
 @utility type-caption { @apply text-meta; }
 @utility type-caption-link { @apply text-ui lg:text-chip; }
 @utility type-command { @apply text-ui lg:text-title; }
@@ -156,7 +156,7 @@
 @utility type-picker-value { @apply text-body; }
 @utility type-control-title { @apply text-title; }
 @utility type-copy { @apply text-body; }
-@utility type-counter { @apply text-[10px]; }
+@utility type-counter { @apply text-(length:--vis-text-meta); }
 @utility type-detail { @apply text-ui; }
 @utility type-digest-tab { @apply text-meta @lg:text-ui; }
 @utility type-display { @apply text-display; }
@@ -177,17 +177,17 @@
 @utility type-navigation-caption { @apply text-meta; }
 @utility type-navigation-copy { @apply text-body; }
 @utility type-navigation-detail { @apply text-ui; }
-@utility type-navigation-section { @apply text-[9px]/[14px]; }
+@utility type-navigation-section { @apply text-(length:--vis-small-label-text)/(--vis-leading-chip); }
 .project-list .type-navigation-section { @apply text-ui; }
 @utility type-navigation-title { @apply text-title; }
 @utility type-page { @apply text-head; }
 @utility type-pane-heading { @apply text-title lg:text-body; }
-@utility type-pane-title { @apply text-[12px]; }
+@utility type-pane-title { @apply text-(length:--vis-text-body); }
 @utility type-picture-action { @apply text-body; }
 @utility type-picture-count { @apply text-body; }
 @utility type-review-note { @apply text-body; }
 @utility type-secondary { @apply text-meta lg:text-ui; }
-@utility type-selection-label { @apply text-ui mouse:text-[9px]; }
+@utility type-selection-label { @apply text-ui mouse:text-(length:--vis-small-label-text); }
 @utility type-session-badge { @apply text-chip; }
 @utility type-session-caption { @apply text-meta; }
 @utility type-session-copy { @apply text-body; }
@@ -215,7 +215,7 @@
 .settings-view .type-navigation-section { @apply text-message; }
 .settings-view nav .type-navigation-detail { @apply text-body; }
 @utility type-settings-detail { @apply text-ui; }
-@utility type-swipe-action { @apply text-[9px]; }
+@utility type-swipe-action { @apply text-(length:--vis-small-label-text); }
 @utility type-team { @apply text-meta sm:text-ui; }
 @utility type-title { @apply text-title; }
 @utility type-trace-badge { @apply text-chip; }
@@ -240,26 +240,26 @@
 @utility emphasis-regular { @apply font-normal; }
 @utility emphasis-strong { @apply font-bold; }
 
-@utility spacing-action { @apply tracking-[0.04em]; }
-@utility spacing-action-key { @apply tracking-normal lg:tracking-[0.08em]; }
+@utility spacing-action { @apply tracking-(--vis-tracking-action); }
+@utility spacing-action-key { @apply tracking-normal lg:tracking-(--vis-tracking-group); }
 @utility spacing-action-small { @apply tracking-normal; }
-@utility spacing-band { @apply tracking-[0.06em]; }
-@utility spacing-brand { @apply tracking-[0.14em]; }
+@utility spacing-band { @apply tracking-(--vis-tracking-band); }
+@utility spacing-brand { @apply tracking-(--vis-tracking-brand); }
 @utility spacing-caps { @apply tracking-wider; }
 @utility spacing-default { @apply tracking-normal; }
-@utility spacing-display { @apply tracking-[0.2em]; }
-@utility spacing-group { @apply tracking-[0.08em]; }
-@utility spacing-heading { @apply tracking-[-0.01em]; }
-@utility spacing-headline { @apply tracking-[-0.015em]; }
+@utility spacing-display { @apply tracking-(--vis-tracking-display); }
+@utility spacing-group { @apply tracking-(--vis-tracking-group); }
+@utility spacing-heading { @apply tracking-(--vis-tracking-heading); }
+@utility spacing-headline { @apply tracking-(--vis-tracking-headline); }
 @utility spacing-label { @apply tracking-wide; }
-@utility spacing-wordmark { @apply tracking-[0.15em]; }
+@utility spacing-wordmark { @apply tracking-(--vis-tracking-wordmark); }
 
-@utility rhythm-annotation { @apply leading-[1.2]; }
+@utility rhythm-annotation { @apply leading-(--vis-annotation-line); }
 @utility rhythm-badge { @apply leading-3; }
-@utility rhythm-canvas { @apply leading-[22px]; }
-@utility rhythm-chip { @apply leading-[12px]; }
-@utility rhythm-copy { @apply leading-[18px]; }
-@utility rhythm-editor { @apply leading-[20px]; }
+@utility rhythm-canvas { @apply leading-(--vis-leading-message); }
+@utility rhythm-chip { @apply leading-(--vis-chip-line); }
+@utility rhythm-copy { @apply leading-(--vis-leading-body); }
+@utility rhythm-editor { @apply leading-(--vis-leading-title); }
 @utility rhythm-icon { @apply leading-none; }
 @utility rhythm-note { @apply leading-5; }
 @utility rhythm-reading { @apply leading-relaxed; }
@@ -284,12 +284,12 @@
   --annotation-weight: var(--vis-annotation-weight);
   --preview-upright: normal;
   --preview-spacing: 0;
-  --preview-caption: 10px;
-  --preview-group-spacing: 0.08em;
-  --preview-label: 500;
-  --preview-strong: 700;
-  --preview-heading: 600;
-  --preview-detail: 11px;
+  --preview-caption: var(--vis-text-meta);
+  --preview-group-spacing: var(--vis-tracking-group);
+  --preview-label: var(--vis-weight-label);
+  --preview-strong: var(--vis-weight-strong);
+  --preview-heading: var(--vis-weight-heading);
+  --preview-detail: var(--vis-text-ui);
   --preview-badge-line: 1;
 }
 
@@ -336,59 +336,52 @@ code.bg-result-path:not(pre code) { font: inherit; }
   font-size: var(--text-body);
   line-height: var(--text-body--line-height);
 }
-.diff-toolbar {
-  font-size: 12px;
-  line-height: 16px;
+.diff-toolbar,
+.diff-file-path,
+.diff-tree-header,
+.diff-tree-folder,
+.diff-tree-file,
+.diff-tree-status,
+.diff-no-changes,
+[data-diff-band],
+.diff-search {
+  font-size: var(--vis-diff-text, var(--vis-text-body));
 }
-.diff-toolbar button.diff-command {
+.diff-toolbar,
+.diff-toolbar .diff-stat,
+.diff-file-path,
+.diff-no-changes,
+[data-diff-band],
+.diff-search {
+  line-height: var(--vis-diff-leading, var(--vis-leading-ui));
+}
+.diff-toolbar button.diff-command,
+.diff-tree-header {
   font-weight: var(--vis-weight-label);
 }
-.diff-file-path {
-  font-size: 12px;
-  line-height: 16px;
+.diff-stat,
+.diff-hunk {
+  font-size: var(--vis-diff-detail-text, var(--vis-text-ui));
 }
 .diff-stat {
-  font-size: 11px;
-  line-height: 11px;
+  line-height: var(--vis-diff-detail-text, var(--vis-text-ui));
 }
 .diff-hunk {
-  font-size: 11px;
-  line-height: 20px;
-}
-.diff-tree-header {
-  font-size: 12px;
-  font-weight: var(--vis-weight-label);
+  line-height: var(--vis-diff-hunk-leading);
 }
 .diff-tree-header span {
   font-weight: var(--vis-weight-regular);
 }
 .diff-tree-folder,
 .diff-tree-file {
-  font-size: 12px;
-  line-height: 24px;
+  line-height: var(--vis-diff-tree-leading);
 }
 .diff-tree-status {
-  font-size: 12px;
   font-weight: var(--vis-weight-heading);
-}
-.diff-no-changes {
-  font-size: 12px;
-  line-height: 16px;
 }
 .diff-threads p {
   font-size: var(--text-body);
   line-height: var(--text-body--line-height);
-}
-[data-diff-band] {
-  font-size: 12px;
-  line-height: 16px;
-}
-.diff-search {
-  font-size: 12px;
-  line-height: 16px;
-}
-.diff-toolbar .diff-stat {
-  line-height: 16px;
 }
 
 #vis-boot-recovery { font: 15px/1.4 -apple-system, system-ui, sans-serif; }

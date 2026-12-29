@@ -10,15 +10,15 @@ import { Text } from '@/components/ui/text';
 import { cn } from '@/lib/utils';
 
 const SETTINGS_CHOICE_DISCLOSURE_CLASS =
-  `min-h-(--layout-row) grid w-full place-items-center transition-colors duration-150 motion-reduce:transition-none`;
+  `min-h-(--layout-row) grid w-full place-items-center transition-colors motion-reduce:transition-none`;
 
 // With no separate action, the full settings header is the fold target.
 const SETTINGS_HEADER_CLASS =
-  'w-full text-left transition-colors duration-150 enabled:hover:text-accent-ink focus-visible:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-edge motion-reduce:transition-none';
+  'w-full text-left transition-colors enabled:hover:text-accent-ink focus-visible:bg-hover focus-visible:outline-none focus-visible:ring-(length:--vis-focus-width) focus-visible:ring-inset focus-visible:ring-accent-edge motion-reduce:transition-none';
 
 // The settings choice list opens from the row that shows the current value.
 const SETTINGS_DISCLOSURE_CLASS =
-  'flex min-h-(--layout-row) w-full min-w-0 items-center gap-(--layout-gap) px-(--layout-gutter) text-left transition-colors duration-150 enabled:hover:text-accent-ink focus-visible:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-edge motion-reduce:transition-none';
+  'flex min-h-(--layout-row) w-full min-w-0 items-center gap-(--layout-gap) px-(--layout-gutter) text-left transition-colors enabled:hover:text-accent-ink focus-visible:bg-hover focus-visible:outline-none focus-visible:ring-(length:--vis-focus-width) focus-visible:ring-inset focus-visible:ring-accent-edge motion-reduce:transition-none';
 
 export function SettingsItemList({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
   return <div className={cn('min-w-0', className)} {...props} />;
@@ -51,7 +51,7 @@ export function SettingsChoiceDisclosure({
         aria-expanded={isOpen}
         aria-controls={controls}
         onClick={onToggle}
-        className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)_2.5rem] text-left text-white enabled:hover:text-accent-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-edge sm:grid-cols-[minmax(0,1fr)_3rem]"
+        className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)_2.5rem] text-left text-white enabled:hover:text-accent-ink focus-visible:outline-none focus-visible:ring-(length:--vis-focus-width) focus-visible:ring-inset focus-visible:ring-accent-edge sm:grid-cols-[minmax(0,1fr)_3rem]"
       >
         <span className="flex min-w-0 items-center gap-(--layout-gap) px-(--layout-gutter)">
           <Text variant="option" ink="inherit" className="min-w-0 truncate">{title}</Text>
@@ -163,16 +163,16 @@ export function SettingsHeader({
           variant="plain"
           nativeClick
           // The fold target sits below the separate action in a settings header.
-          className="peer absolute inset-0 focus-visible:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-edge"
+          className="peer absolute inset-0 focus-visible:bg-hover focus-visible:outline-none focus-visible:ring-(length:--vis-focus-width) focus-visible:ring-inset focus-visible:ring-accent-edge"
           aria-label={disclosure.label}
           aria-expanded={disclosure.isOpen}
           onClick={disclosure.onToggle}
         />
-        <span className="pointer-events-none flex min-w-0 flex-auto items-center transition-colors duration-150 peer-hover:text-accent-ink motion-reduce:transition-none">
+        <span className="pointer-events-none flex min-w-0 flex-auto items-center transition-colors peer-hover:text-accent-ink motion-reduce:transition-none">
           {children}
         </span>
         <span className="relative -my-(--layout-xs) flex shrink-0 items-center justify-end self-stretch">{action}</span>
-        <span className="pointer-events-none flex shrink-0 items-center transition-colors duration-150 peer-hover:text-accent-ink motion-reduce:transition-none">
+        <span className="pointer-events-none flex shrink-0 items-center transition-colors peer-hover:text-accent-ink motion-reduce:transition-none">
           <ChevronIcon open={disclosure.isOpen} className="mx-(--layout-pixel) size-(--vis-icon-row)" />
         </span>
       </div>

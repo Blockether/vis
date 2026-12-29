@@ -737,7 +737,7 @@ function ImageActions({
             )}
             {editable && (
               <>
-                <span role="separator" aria-orientation="vertical" className="pointer-events-none h-5 w-px bg-current opacity-30" />
+                <span role="separator" aria-orientation="vertical" className="pointer-events-none h-5 w-px bg-current opacity-(--vis-divider-opacity)" />
                 <Button size="icon" nativeClick aria-label={applyName} title={applyName}
                   onClick={() => void applyEdit()} disabled={cropping || busy !== null}>
                   {busy === 'apply' ? <Spinner /> : <SaveIcon className="size-(--vis-icon-action)" />}
@@ -770,7 +770,7 @@ function ImageTools({ editor, beginCrop, editable, colours, busy }: {
         )}
       </div>
       <div data-slot="viewer-island" inert={!!crop}
-        className="flex items-center icon-row inert:[&>div]:opacity-40 inert:[&>button:last-child]:opacity-40">
+        className="flex items-center icon-row inert:[&>div]:opacity-(--vis-disabled-muted-opacity) inert:[&>button:last-child]:opacity-(--vis-disabled-muted-opacity)">
         {editable && (
           <>
             <ToolPicker

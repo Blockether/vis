@@ -38,6 +38,25 @@
     --vis-weight-brand: 800;
     --vis-weight-display: 900;
 
+    --vis-small-label-text: 9px;
+    --vis-canvas-title-text: 18px;
+    --vis-chip-line: 12px;
+    --vis-annotation-line: 1.2;
+    --vis-diff-text: initial;
+    --vis-diff-leading: initial;
+    --vis-diff-detail-text: initial;
+    --vis-diff-hunk-leading: 20px;
+    --vis-diff-tree-leading: 24px;
+
+    --vis-tracking-action: 0.04em;
+    --vis-tracking-band: 0.06em;
+    --vis-tracking-brand: 0.14em;
+    --vis-tracking-display: 0.2em;
+    --vis-tracking-group: 0.08em;
+    --vis-tracking-heading: -0.01em;
+    --vis-tracking-headline: -0.015em;
+    --vis-tracking-wordmark: 0.15em;
+
     /* Leave component overrides unset so the local role picks its responsive default. */
     --vis-transcript-font: initial;
     --vis-transcript-text: initial;
@@ -120,6 +139,32 @@
     --vis-switch-small-height: --spacing(4);
     --vis-switch-inset: --spacing(0.5);
 
+    --vis-control-min-width: initial;
+    --vis-pane-header-height: --spacing(13);
+    --vis-choice-mark-size: --spacing(4);
+    --vis-range-thumb-size: --spacing(3);
+    --vis-range-track-size: --spacing(1);
+    --vis-textarea-height: --spacing(20);
+    --vis-textarea-grow-min: initial;
+    --vis-textarea-grow-max: --spacing(40);
+    --vis-avatar-small-size: --spacing(6);
+    --vis-avatar-size: --spacing(9);
+    --vis-avatar-large-size: --spacing(12);
+    --vis-item-height: --spacing(12);
+    --vis-item-small-height: --spacing(9);
+    --vis-disclosure-height: --spacing(8);
+    --vis-action-row-height: --spacing(9);
+    --vis-small-action-size: --spacing(6);
+    --vis-confirm-height: initial;
+    --vis-option-height: initial;
+    --vis-radio-row-height: --spacing(9);
+    --vis-digest-tab-height: initial;
+    --vis-window-bar-height: initial;
+    --vis-menu-action-height: initial;
+    --vis-alert-height: initial;
+    --vis-toast-meter-size: --spacing(1);
+    --vis-status-mark-size: --spacing(1.5);
+
     /* === Search, pickers and menus === */
     --vis-search-height: initial;
     --vis-search-margin: initial;
@@ -144,6 +189,50 @@
     --vis-composer-inset: initial;
     --vis-composer-line-padding: initial;
     --vis-composer-min-height: --spacing(7);
+
+    /* === Emphasis and depth === */
+    --vis-focus-width: 2px;
+    --vis-focus-thin-width: 1px;
+    --vis-selection-rail-width: 4px;
+    --vis-diff-add-rail-width: 4px;
+    --vis-selection-edge-width: 2px;
+    --vis-file-bar-edge-width: 1px;
+    --vis-float-shadow: none;
+    --vis-menu-shadow: initial;
+    --vis-dialog-shadow: initial;
+    --vis-tooltip-shadow: initial;
+    --vis-popover-shadow: initial;
+    --vis-toast-shadow: initial;
+    --vis-window-shadow: initial;
+    --vis-sheet-scrim: initial;
+    --vis-queue-scrim: initial;
+    --vis-crop-scrim: initial;
+    --vis-artifact-scrim: initial;
+
+    --vis-secondary-opacity: 0.7;
+    --vis-muted-opacity: 0.6;
+    --vis-subtle-opacity: 0.4;
+    --vis-hover-opacity: 0.8;
+    --vis-drag-opacity: 0.4;
+    --vis-badge-opacity: 0.75;
+    --vis-note-opacity: 0.8;
+    --vis-divider-opacity: 0.3;
+    --vis-inactive-sort-opacity: 0.5;
+
+    /* One override can dim all disabled controls. Preserve the contrast of each role by default. */
+    --vis-disabled-opacity: initial;
+    --vis-disabled-action-opacity: var(--vis-disabled-opacity, 0.6);
+    --vis-disabled-pager-opacity: var(--vis-disabled-opacity, 0.55);
+    --vis-disabled-item-opacity: var(--vis-disabled-opacity, 0.5);
+    --vis-disabled-choice-opacity: var(--vis-disabled-opacity, 0.45);
+    --vis-disabled-muted-opacity: var(--vis-disabled-opacity, 0.4);
+    --vis-disabled-file-opacity: var(--vis-disabled-opacity, 0.3);
+
+    /* === Transitions === */
+    --vis-control-duration: 150ms;
+    --vis-panel-duration: 200ms;
+    --vis-sheet-duration: 300ms;
+    --vis-zoom-duration: 100ms;
 
     /* === Corners === */
     /* Shape is independent of the spacing scale. */
@@ -469,6 +558,9 @@
       --vis-control-height: --spacing(7);
       --vis-compact-height: --spacing(6);
       --vis-inline-button-height: --spacing(5);
+      --vis-item-small-height: --spacing(8);
+      --vis-disclosure-height: --spacing(6);
+      --vis-action-row-height: --spacing(7);
       --vis-menu-row-height: --spacing(6);
       --vis-menu-padding: --spacing(0.5);
       --vis-model-picker-row-height: --spacing(9);
@@ -478,7 +570,6 @@
       --vis-icon-mark: --spacing(3);
       --vis-icon-chip: --spacing(2.75);
       --vis-touch-target: --spacing(8);
-      --vis-action-gap: --spacing(3);
       --vis-header-height: --spacing(8);
     }
   }

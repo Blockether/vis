@@ -22,7 +22,7 @@ function ComposerNotice({ model }: { model: SessionViewModel }) {
       {(composerNotice ||
         (securePage && voiceModel?.status === 'downloading') ||
         (voiceRequested && voiceModel?.status !== 'ready')) && (
-        <div className="pointer-events-none absolute bottom-full left-0 mb-(--layout-sm) flex max-w-full items-center max-sm:left-(--layout-edge) max-sm:max-w-[calc(100%-2*var(--layout-edge))] gap-(--layout-xs) whitespace-pre-line border border-dialog-edge bg-panel px-(--layout-sm) py-(--layout-hairline) face-app type-session-badge text-dialog-hint transition-[opacity,transform,translate,scale,rotate] duration-150 starting:translate-y-1 starting:opacity-0 motion-reduce:transition-none">
+        <div className="pointer-events-none absolute bottom-full left-0 mb-(--layout-sm) flex max-w-full items-center max-sm:left-(--layout-edge) max-sm:max-w-[calc(100%-2*var(--layout-edge))] gap-(--layout-xs) whitespace-pre-line border border-dialog-edge bg-panel px-(--layout-sm) py-(--layout-hairline) face-app type-session-badge text-dialog-hint transition-[opacity,transform,translate,scale,rotate] starting:translate-y-1 starting:opacity-0 motion-reduce:transition-none">
           {composerNotice ? (
             <>
               <span className="min-w-0 break-words">{composerNotice}</span>

@@ -268,7 +268,7 @@ function copyGlyph({ iconOnly, compact, type, status }: {
     error: <AlertIcon className={cn('size-(--vis-icon-mark)', (iconOnly || compact) && 'text-err-ink')} />,
     idle: iconOnly && type === 'image/png'
       ? <ImageIcon className="size-(--vis-icon-mark)" />
-      : <CopyIcon className={cn('size-(--vis-icon-mark)', !iconOnly && 'opacity-60')} />,
+      : <CopyIcon className={cn('size-(--vis-icon-mark)', !iconOnly && 'opacity-(--vis-muted-opacity)')} />,
   }[status];
   return { icon };
 }

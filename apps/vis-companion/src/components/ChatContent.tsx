@@ -1762,12 +1762,12 @@ export const AttachmentRail = memo(function AttachmentRail({
       {head && (
         <div className="mt-(--layout-sm) min-w-0">
           <CollapsibleTrigger open={open} onClick={() => setOpen((current) => !current)}>
-            <ArrowOutIcon className="size-(--vis-icon-mark) shrink-0 opacity-70" />
+            <ArrowOutIcon className="size-(--vis-icon-mark) shrink-0 opacity-(--vis-secondary-opacity)" />
             <span className="min-w-0 truncate">
               {head.name}
               {head.count > 1 ? ` ×${head.count}` : ''}
             </span>
-            {rest > 0 && <span className="shrink-0 opacity-70">+{rest} more</span>}
+            {rest > 0 && <span className="shrink-0 opacity-(--vis-secondary-opacity)">+{rest} more</span>}
           </CollapsibleTrigger>
           <CollapsibleContent open={open}>
             <ul className="grid min-w-0 gap-(--layout-hairline) pl-(--layout-lg)">
@@ -5479,7 +5479,7 @@ const SELECTED_CHIP = [
   'not-supports-[-webkit-touch-callout:none]:data-[selected]:rounded-none',
   'not-supports-[-webkit-touch-callout:none]:data-[selected]:bg-primary',
   'not-supports-[-webkit-touch-callout:none]:data-[selected]:text-primary-foreground',
-  'not-supports-[-webkit-touch-callout:none]:data-[selected]:shadow-[2px_0_0_var(--vis-color-primary)]',
+  'not-supports-[-webkit-touch-callout:none]:data-[selected]:shadow-selected-edge',
   'supports-[-webkit-touch-callout:none]:data-[selected]:bg-transparent',
 ].join(' ');
 

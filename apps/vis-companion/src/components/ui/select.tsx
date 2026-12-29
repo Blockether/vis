@@ -282,7 +282,7 @@ export const Select = forwardRef<
         {asChild ? children : (
           <>
             <span className="min-w-0 truncate text-left">{content}</span>
-            <DropdownChevronIcon className={cn('size-(--vis-icon-row) shrink-0 text-dialog-hint transition-transform duration-150 motion-reduce:transition-none', isOpen && 'rotate-180')} />
+            <DropdownChevronIcon className={cn('size-(--vis-icon-row) shrink-0 text-dialog-hint transition-transform motion-reduce:transition-none', isOpen && 'rotate-180')} />
           </>
         )}
       </ButtonBase>
@@ -305,7 +305,7 @@ export const Select = forwardRef<
               aria-label={props['aria-label']}
               aria-labelledby={props['aria-labelledby'] ?? (props['aria-label'] ? undefined : triggerId)}
               aria-multiselectable={multiple ? true : undefined}
-              className={cn(dropdownSurface, 'absolute max-w-[min(24rem,calc(100vw-1.5rem))] overflow-y-auto overscroll-contain transition-opacity duration-150 starting:opacity-0 motion-reduce:transition-none')}
+              className={cn(dropdownSurface, 'absolute max-w-[min(24rem,calc(100vw-1.5rem))] overflow-y-auto overscroll-contain transition-opacity starting:opacity-0 motion-reduce:transition-none')}
               onKeyDown={onListKeyDown}
             >
               {rows.map((row, index) => (

@@ -11,5 +11,5 @@ export type SheetSide = keyof typeof placement;
 
 export function Sheet({ side, ...props }: Pick<ComponentProps<typeof Dialog>, 'children' | 'onOpenChange'> & { side: SheetSide }) {
   const [layer, pane] = placement[side];
-  return <Dialog {...props} variant="fit" data-side={side} className={`bg-black/40 sm:p-0 ${layer}`} paneClassName={pane} />;
+  return <Dialog {...props} variant="fit" data-side={side} className={`bg-sheet-scrim sm:p-0 ${layer}`} paneClassName={pane} />;
 }

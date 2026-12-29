@@ -33,11 +33,11 @@ import { HEADER_TRAIL, sessionStatusTone } from './navigator-style';
 
 // Put the focus ring around the full project title cell.
 const PROJECT_DISCLOSURE_CLASS =
-  'absolute inset-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-white';
+  'absolute inset-0 focus-visible:outline-none focus-visible:ring-(length:--vis-focus-thin-width) focus-visible:ring-inset focus-visible:ring-white';
 
 // The strip clips the tab, so put the focus outline inside its frame.
 const MACHINE_TAB_CLASS =
-  "relative inline-flex min-h-(--vis-touch-target) mouse:min-h-8 shrink-0 items-center gap-(--layout-compact) rounded-none px-(--layout-sm) first:pl-0 face-app type-navigation-caption transition-colors duration-150 after:absolute after:inset-x-0 after:-inset-y-1.5 after:content-[''] focus-visible:outline-2 focus-visible:-outline-offset-1 motion-reduce:transition-none mouse:h-7 mouse:after:content-none";
+  "relative inline-flex min-h-(--vis-touch-target) mouse:min-h-8 shrink-0 items-center gap-(--layout-compact) rounded-none px-(--layout-sm) first:pl-0 face-app type-navigation-caption transition-colors after:absolute after:inset-x-0 after:-inset-y-1.5 after:content-[''] focus-visible:outline-(length:--vis-focus-width) focus-visible:-outline-offset-1 motion-reduce:transition-none mouse:h-7 mouse:after:content-none";
 
 const HEADER_TYPE = 'type-navigation-title';
 
@@ -660,7 +660,7 @@ export function MachineTab({
         MACHINE_TAB_CLASS,
         'emphasis-label',
         // The status mark is a pseudo-element, so the name stays the tab's first child.
-        "before:size-1.5 before:shrink-0 before:content-['']",
+        "before:size-(--vis-status-mark-size) before:shrink-0 before:content-['']",
         isDown
           ? 'before:bg-err text-err-ink focus-visible:outline-err-ink'
           : isOn
@@ -691,7 +691,7 @@ export function MachineTab({
         </span>
       )}
       {hasUnread && <span className="sr-only">{unread} unread</span>}
-      {note && <span className={isNoteError ? 'text-err' : 'opacity-80'}>{note}</span>}
+      {note && <span className={isNoteError ? 'text-err' : 'opacity-(--vis-note-opacity)'}>{note}</span>}
     </Button>
   );
 }
@@ -805,7 +805,7 @@ export function NewSessionRow({
       aria-busy={isBusy || undefined}
       title={where ? `New session in ${where}` : 'New session'}
       onClick={onPress}
-      className="flex min-h-11 w-full items-center gap-(--layout-gap) bg-panel px-(--layout-gutter) text-left type-navigation-copy emphasis-label text-white active:bg-hover disabled:opacity-60 mouse:min-h-8 mouse:hover:bg-hover"
+      className="flex min-h-11 w-full items-center gap-(--layout-gap) bg-panel px-(--layout-gutter) text-left type-navigation-copy emphasis-label text-white active:bg-hover disabled:opacity-(--vis-disabled-action-opacity) mouse:min-h-8 mouse:hover:bg-hover"
     >
       <span className={LIST_MARK}>
         {isBusy ? <LoadingIcon className="size-(--vis-icon-row)" /> : <NewSessionIcon className="size-(--vis-icon-row)" />}

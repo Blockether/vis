@@ -108,7 +108,7 @@ export function PinnedSessions({ rows, context }: { rows: PinnedRow[]; context: 
           variant="plain"
           nativeClick
           type="button"
-          className="absolute inset-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-white"
+          className="absolute inset-0 focus-visible:outline-none focus-visible:ring-(length:--vis-focus-thin-width) focus-visible:ring-inset focus-visible:ring-white"
           aria-expanded={isOpen}
           aria-label={`${isOpen ? 'Collapse' : 'Expand'} pinned sessions`}
           onClick={toggle}

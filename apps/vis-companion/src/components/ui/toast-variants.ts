@@ -2,7 +2,7 @@ import { cva } from 'class-variance-authority';
 
 // Old kind neutral is default, ok is success, warn is warning and err is destructive.
 export const toastVariants = cva(
-  'pointer-events-auto relative border bg-panel pt-(--layout-xs) pr-(--layout-xs) pb-(--layout-control) pl-(--layout-md) face-app type-control-copy text-dialog-foreground shadow-float [overflow-wrap:anywhere] transition-[opacity,translate] duration-200 starting:-translate-x-2 starting:opacity-0 motion-reduce:transition-none',
+  'pointer-events-auto relative border bg-panel pt-(--layout-xs) pr-(--layout-xs) pb-(--layout-control) pl-(--layout-md) face-app type-control-copy text-dialog-foreground shadow-float [overflow-wrap:anywhere] transition-[opacity,translate] duration-(--vis-panel-duration) starting:-translate-x-2 starting:opacity-0 motion-reduce:transition-none',
   {
     variants: {
       variant: {
@@ -16,7 +16,7 @@ export const toastVariants = cva(
   },
 );
 
-export const toastTrackVariants = cva('absolute -inset-x-px bottom-0 h-1', {
+export const toastTrackVariants = cva('absolute -inset-x-px bottom-0 h-(--vis-toast-meter-size)', {
   variants: {
     variant: {
       default: 'bg-link/30',
@@ -28,7 +28,7 @@ export const toastTrackVariants = cva('absolute -inset-x-px bottom-0 h-1', {
   defaultVariants: { variant: 'default' },
 });
 
-export const toastFillVariants = cva('absolute -inset-x-px bottom-0 h-1 origin-left animate-toast-countdown', {
+export const toastFillVariants = cva('absolute -inset-x-px bottom-0 h-(--vis-toast-meter-size) origin-left animate-toast-countdown', {
   variants: {
     variant: {
       default: 'bg-link',

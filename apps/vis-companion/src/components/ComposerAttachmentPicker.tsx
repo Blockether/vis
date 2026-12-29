@@ -102,7 +102,7 @@ export function ComposerAttachmentPicker({
             />
             <dialog open
               aria-label="Attach"
-              className="absolute bottom-full left-0 z-30 mb-(--layout-compact) w-max min-w-40 overflow-hidden border border-edge bg-input py-(--layout-xs) [&>*]:border-b-0 [&>*]:pb-(--layout-sm) [&>*]:enabled:hover:bg-hover transition-[opacity,transform,translate,scale,rotate] duration-150 starting:translate-y-1 starting:opacity-0 motion-reduce:transition-none"
+              className="absolute bottom-full left-0 z-30 mb-(--layout-compact) w-max min-w-40 overflow-hidden border border-edge bg-input py-(--layout-xs) [&>*]:border-b-0 [&>*]:pb-(--layout-sm) [&>*]:enabled:hover:bg-hover transition-[opacity,transform,translate,scale,rotate] starting:translate-y-1 starting:opacity-0 motion-reduce:transition-none"
             >
               {isNative ? (
                 <>
@@ -140,7 +140,7 @@ export function ComposerAttachmentPicker({
           title={label}
         >
           <PlusIcon
-            className={`transition-transform duration-150 motion-reduce:transition-none ${expanded ? 'rotate-45' : ''}`}
+            className={`transition-transform motion-reduce:transition-none ${expanded ? 'rotate-45' : ''}`}
           />
         </Button>
       </div>

@@ -54,7 +54,7 @@ function fromChannels(format: Exclude<Format, 'HEX'>, values: number[], lastHue:
 
 const formats = ['HEX', 'RGB', 'HSL'] as const;
 const formatOptions = formats.map(value => ({ value, label: value }));
-const fieldInk = 'h-6 py-0 px-(--layout-xs) text-center figures-table focus:ring-1 focus:ring-accent-edge';
+const fieldInk = 'h-6 py-0 px-(--layout-xs) text-center figures-table focus:ring-(length:--vis-focus-thin-width) focus:ring-accent-edge';
 
 function ChannelFields({ format, hsv, onChange }: {
   format: Exclude<Format, 'HEX'>;
@@ -176,7 +176,7 @@ function ColourEditor({ color, onColor, onPick }: {
         {onPick && <Button nativeClick size="icon" variant="outline" aria-label="Pick colour from image"
           className="mx-(--layout-xs)" title="Pick colour from image" onClick={onPick}><PipetteIcon className="size-(--vis-icon-action)" /></Button>}
         <RangeSlider aria-label="Hue" min={0} max={360} value={Math.round(hsv.hue)}
-          className="min-h-6 flex-1 mouse:min-h-5" style={{ '--range-gradient': 'var(--hue-track)' } as CSSProperties}
+          className="min-h-(--layout-inline-height) flex-1 mouse:min-h-(--layout-inline-height)" style={{ '--range-gradient': 'var(--hue-track)' } as CSSProperties}
           onPointerDown={() => { draggingHue.current = true; }}
           onPointerCancel={() => { draggingHue.current = false; setHsv(fromHex(color)); }}
           onPointerUp={(event) => {

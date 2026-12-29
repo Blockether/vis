@@ -71,7 +71,7 @@ export function useSidebar(pane?: string): [boolean, () => void, () => void] {
  */
 export function sidebarRailClass(isUp: boolean): string {
   const box =
-    'relative h-full w-[26rem] min-w-[26rem] max-w-[26rem] shrink-0 border-r transition-[margin-left,visibility,border-color] duration-200 ease-in-out motion-reduce:transition-none';
+    'relative h-full w-[26rem] min-w-[26rem] max-w-[26rem] shrink-0 border-r transition-[margin-left,visibility,border-color] duration-(--vis-panel-duration) ease-in-out motion-reduce:transition-none';
   return isUp
     ? `${box} border-edge-strong`
     : `${box} -ml-(--layout-inspector) invisible border-transparent`;

@@ -22,7 +22,7 @@ export function SaveIndicator({ status = 'idle', label }: {
       className={`inline-flex shrink-0 items-center justify-center align-middle ml-(--layout-xs) size-(--vis-icon-row) ${ink}`}>
       {status === 'saving' ? <LoadingIcon className="size-(--vis-icon-row)" />
         : status === 'error' ? <AlertIcon className="size-(--vis-icon-row)" />
-        : <span aria-hidden="true" className="size-1.5 bg-current" />}
+        : <span aria-hidden="true" className="size-(--vis-status-mark-size) bg-current" />}
     </span>
   );
 }

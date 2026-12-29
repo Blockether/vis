@@ -11,7 +11,7 @@ export const iconSize = {
 export const buttonControlClass =
   'cursor-pointer disabled:cursor-not-allowed aria-disabled:cursor-not-allowed [&_svg]:pointer-events-none';
 
-export const settingsRowHeight = 'min-h-11 mouse:min-h-8';
+export const settingsRowHeight = 'min-h-(--vis-touch-target) mouse:min-h-(--vis-touch-target)';
 
 // Icon controls never draw an enclosing border, ring or circular face. Keyboard
 // focus adds an underline. The hit target remains independent of the glyph. The control
@@ -35,7 +35,7 @@ export const THINKING_LABEL = `face-app type-control-detail ${BAND_NAME} text-di
  * The back action and the sidebar toggle share this box. The glyph uses
  * the page ink so the navigation bar keeps the band's own fill.
  */
-export const BAND_EDGE_CLASS = `${iconControlClass} grid w-[calc(2.75rem+env(safe-area-inset-left))] shrink-0 place-items-center bg-transparent [&>svg]:ml-(--layout-safe-left) text-white transition-colors duration-150 enabled:hover:text-accent-ink motion-reduce:transition-none mouse:w-[calc(2.5rem+env(safe-area-inset-left))]`;
+export const BAND_EDGE_CLASS = `${iconControlClass} grid w-[calc(2.75rem+env(safe-area-inset-left))] shrink-0 place-items-center bg-transparent [&>svg]:ml-(--layout-safe-left) text-white transition-colors enabled:hover:text-accent-ink motion-reduce:transition-none mouse:w-[calc(2.5rem+env(safe-area-inset-left))]`;
 
 // The frame and focus ring are the same for single-line and multiline fields.
 export const fieldClass = 'block w-full min-w-0 rounded-none border-0 bg-input px-(--layout-field-inset) face-app type-field text-white placeholder:text-dialog-hint caret-accent-ink focus:outline-none disabled:text-muted';

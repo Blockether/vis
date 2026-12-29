@@ -48,7 +48,7 @@ type QueuedTurnsTrayProps = {
 const PRESS_THROUGH = 'disabled:pointer-events-none';
 
 // The icon of a row action. The invisible reach fills the row and meets the next icon halfway.
-const ROW_ICON_CLASS = 'relative shrink-0 focus-visible:outline-2 focus-visible:outline-accent-edge disabled:opacity-50 '
+const ROW_ICON_CLASS = 'relative shrink-0 focus-visible:outline-(length:--vis-focus-width) focus-visible:outline-accent-edge disabled:opacity-(--vis-disabled-item-opacity) '
   + `after:absolute after:-inset-2 after:content-[""] ${PRESS_THROUGH}`;
 
 /** Steer applies to plain messages only; a slash or bang command runs as its own turn. */
@@ -83,7 +83,7 @@ function SteerLine({ count, total, ...keys }: { count: number; total: number } &
       aria-valuemax={total}
       aria-valuenow={count}
       aria-valuetext={count ? `${count} of ${total} at the next step` : 'None'}
-      className="flex min-w-0 flex-1 items-center gap-(--layout-gap) face-app type-trace-copy text-accent-ink before:h-0.5 before:w-(--layout-gutter) before:shrink-0 before:bg-accent-ink before:content-[''] after:h-0.5 after:min-w-0 after:flex-1 after:bg-accent-ink after:content-[''] focus-visible:outline-2 focus-visible:outline-accent-edge"
+      className="flex min-w-0 flex-1 items-center gap-(--layout-gap) face-app type-trace-copy text-accent-ink before:h-0.5 before:w-(--layout-gutter) before:shrink-0 before:bg-accent-ink before:content-[''] after:h-0.5 after:min-w-0 after:flex-1 after:bg-accent-ink after:content-[''] focus-visible:outline-(length:--vis-focus-width) focus-visible:outline-accent-edge"
     >
       <span className="truncate">{text}</span>
     </div>
@@ -209,7 +209,7 @@ export function QueuedTurnsTray({
                 aria-label="Continue queue"
                 title="Continue queue"
                 disabled={resuming}
-                className={cn('relative ml-auto shrink-0 text-inherit disabled:opacity-50', PRESS_THROUGH)}
+                className={cn('relative ml-auto shrink-0 text-inherit disabled:opacity-(--vis-disabled-item-opacity)', PRESS_THROUGH)}
                 onClick={() => {
                   setResuming(true);
                   void client.resumeQueue(sid).catch(report).finally(() => setResuming(false));
@@ -227,7 +227,7 @@ export function QueuedTurnsTray({
             role="region"
             aria-label="Queued messages"
             tabIndex={0}
-            className="select-none touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain focus-visible:outline-2 focus-visible:outline-accent-edge focus-visible:outline-offset-[-2px] max-h-[calc(5*var(--layout-footer-height))]"
+            className="select-none touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain focus-visible:outline-(length:--vis-focus-width) focus-visible:outline-accent-edge focus-visible:outline-offset-[-2px] max-h-[calc(5*var(--layout-footer-height))]"
           >
             <ul role="list" className="m-0 list-none divide-y divide-edge">
               {entries.map((item, place) => {
@@ -252,9 +252,9 @@ export function QueuedTurnsTray({
                     key={item.turnId}
                     {...{ [MOTION_KEY]: item.turnId }}
                     {...row(place)}
-                    className={`${reorderRowClass} flex min-h-[calc(var(--layout-footer-height)-var(--layout-pixel))] items-center gap-(--layout-gap) edge-inner hover:bg-hover/60 transition-[opacity,background-color] duration-150 motion-reduce:transition-none${canMove ? ' cursor-grab data-dragging:cursor-grabbing' : ''}${isBusy ? ' opacity-50' : ''}`}
+                    className={`${reorderRowClass} flex min-h-[calc(var(--layout-footer-height)-var(--layout-pixel))] items-center gap-(--layout-gap) edge-inner hover:bg-hover/60 transition-[opacity,background-color] motion-reduce:transition-none${canMove ? ' cursor-grab data-dragging:cursor-grabbing' : ''}${isBusy ? ' opacity-(--vis-disabled-item-opacity)' : ''}`}
                   >
-                    <div className="min-w-0 flex-1 face-app type-trace-copy has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-accent-edge">
+                    <div className="min-w-0 flex-1 face-app type-trace-copy has-[:focus-visible]:outline-(length:--vis-focus-width) has-[:focus-visible]:outline-accent-edge">
                       {isReadOnly ? !rich && <span className={cn('block truncate', ink)}>{label}</span> : <Button
                         {...(canMove && rowKeys(place))}
                         id={editId}

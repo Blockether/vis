@@ -338,7 +338,7 @@ export function ChevronIcon({
     <Mark
       icon={ChevronRight}
       className={classes(
-        '[&>path]:origin-center [&>path]:transition-transform [&>path]:duration-150 motion-reduce:[&>path]:transition-none',
+        '[&>path]:origin-center [&>path]:transition-transform motion-reduce:[&>path]:transition-none',
         open ? '[&>path]:rotate-90' : back && '[&>path]:rotate-180',
         className,
       )}

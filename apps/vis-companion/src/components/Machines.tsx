@@ -227,7 +227,7 @@ function ReachDot({ state }: { state: AddressReach }) {
   return (
     <span
       aria-hidden="true"
-      className={`size-1.5 shrink-0 rounded-none ${
+      className={`size-(--vis-status-mark-size) shrink-0 rounded-none ${
         state === 'online'
           ? 'bg-ok'
           : state === 'offline'

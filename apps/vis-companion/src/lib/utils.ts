@@ -19,7 +19,7 @@ const merge = extendTailwindMerge({
       pr: ['edge-end'],
     },
     theme: {
-      shadow: ['float'],
+      shadow: ['float', 'crop', 'file-bar', 'selected-edge', 'focus-inset'],
     },
   },
 });

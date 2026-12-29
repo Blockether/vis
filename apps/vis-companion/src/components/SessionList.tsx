@@ -237,7 +237,7 @@ function SessionRowSurface({
       type="button"
       aria-current={isCurrent ? 'page' : isPreviewed ? 'true' : undefined}
       aria-pressed={onSelectionClick ? isSelected : undefined}
-      className={cn('data-pressed:bg-hover active:bg-hover focus-visible:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-edge', layout)}
+      className={cn('data-pressed:bg-hover active:bg-hover focus-visible:bg-hover focus-visible:outline-none focus-visible:ring-(length:--vis-focus-width) focus-visible:ring-inset focus-visible:ring-accent-edge', layout)}
       data-session-id={sessionId}
       data-row-surface=""
       data-pressed={isPressed ? '' : undefined}
@@ -336,7 +336,7 @@ function SessionStatusDot({ status }: { status: string }) {
       data-session-status-dot
       aria-hidden="true"
       className={cn(
-        'size-1.5',
+        'size-(--vis-status-mark-size)',
         status === 'IDLE' ? 'border border-current' : 'bg-current',
         pulse && 'animate-pulse motion-reduce:animate-none',
       )}
@@ -360,7 +360,7 @@ function SessionStatusMark({ status, inProject, renameBusy }: {
           ? "Unsent message waiting in this session's composer"
           : inputDescription ?? status
       }
-      className={`grid shrink-0 place-items-center ${inProject ? 'size-(--vis-icon-row)' : 'size-1.5'} ${sessionStatusTone(status)}`}
+      className={`grid shrink-0 place-items-center ${inProject ? 'size-(--vis-icon-row)' : 'size-(--vis-status-mark-size)'} ${sessionStatusTone(status)}`}
     >
       {inProject && status === 'LIVE' ? (
         <LoadingIcon className="size-(--vis-icon-row) text-dialog-hint" />
@@ -1489,7 +1489,7 @@ function rowClass(inProject: boolean, selected: boolean, current: boolean, carri
   return cn(
     inProject && 'group/session mx-(--layout-gutter)',
     selected ? 'bg-accent/15' : current && 'bg-standing',
-    carried && 'opacity-40',
+    carried && 'opacity-(--vis-drag-opacity)',
     !deleting && OFFSCREEN_ROW_CLASS,
   );
 }

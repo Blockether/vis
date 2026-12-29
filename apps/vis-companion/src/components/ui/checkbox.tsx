@@ -24,12 +24,12 @@ export const Checkbox = forwardRef<HTMLButtonElement, CheckboxProps>(function Ch
         <CheckboxPrimitive.Indicator
           forceMount
           className={cn(
-            'grid size-4 shrink-0 place-items-center border transition-colors duration-150 motion-reduce:transition-none',
+            'grid size-(--vis-choice-mark-size) shrink-0 place-items-center border transition-colors motion-reduce:transition-none',
             checked ? 'border-accent bg-accent text-accent-foreground' : 'border-field-edge bg-transparent text-transparent',
           )}
         >
           {checked === 'indeterminate' ? <MinusIcon className="size-(--vis-icon-mark)" /> : (
-            <CheckIcon className={cn('size-(--vis-icon-mark) transition-transform duration-150 motion-reduce:transition-none', checked ? 'scale-100' : 'scale-75')} />
+            <CheckIcon className={cn('size-(--vis-icon-mark) transition-transform motion-reduce:transition-none', checked ? 'scale-100' : 'scale-75')} />
           )}
         </CheckboxPrimitive.Indicator>
       </span>

@@ -4,6 +4,7 @@ import type { SessionSubscriptionHub } from '../lib/subscriptions';
 import { useEffect } from 'react';
 import { AssistantMessage } from '../components/ChatContent';
 import { OpenSessionContext } from '../lib/open-session';
+import { storyTrace } from '../dev/story-steps';
 import type { HeldTurn } from '../lib/types';
 const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 
@@ -22,13 +23,15 @@ const ANSWER = [
   '',
   'Testy TTS czekają na twoje „tak”.',
 ].join('\n');
-const turn = {
+const turn: HeldTurn = {
+  ...storyTrace(),
   turn_id: 't24',
   position: 24,
   status: 'done',
-  created_at: '2026-12-12T21:27:50Z',
+  created_at: Date.parse('2026-12-12T21:27:50Z'),
   request_kind: 'council',
   council: {
+    source: 'session',
     entry_id: 1129,
     thread_id: 1129,
     content: MESSAGE,
@@ -36,7 +39,7 @@ const turn = {
     author_title: 'Naprawa wklejania tekstu',
   },
   content: [{ id: 'answer', type: 'prose', markdown: ANSWER }],
-} as unknown as HeldTurn;
+};
 
 const hub = { subscribeFleet: () => () => {} } as unknown as SessionSubscriptionHub;
 

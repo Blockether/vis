@@ -382,11 +382,11 @@ function sessionNavigation(
   const arrows = isScreenUp && (
     <>
       <Button size="icon" variant="ghost" aria-label="Previous session" title="Previous session"
-        className="disabled:[&_svg]:opacity-40" disabled={!previousSession} onClick={previousSession?.open}>
+        className="disabled:[&_svg]:opacity-(--vis-disabled-muted-opacity)" disabled={!previousSession} onClick={previousSession?.open}>
         <KeyArrowIcon direction="left" className={iconSize.action} />
       </Button>
       <Button size="icon" variant="ghost" aria-label="Next session" title="Next session"
-        className="disabled:[&_svg]:opacity-40" disabled={!nextSession} onClick={nextSession?.open}>
+        className="disabled:[&_svg]:opacity-(--vis-disabled-muted-opacity)" disabled={!nextSession} onClick={nextSession?.open}>
         <KeyArrowIcon direction="right" className={iconSize.action} />
       </Button>
     </>
@@ -409,7 +409,7 @@ function sessionNavigation(
       {canSplit && !spaceOpen && (
         <Button size="icon" variant="ghost" aria-label="New session" aria-busy={newHere.isBusy || undefined}
           title={newHere.error ?? 'New session in this project'}
-          className="disabled:[&_svg]:opacity-40" disabled={!isScreenUp || newHere.isBusy} onClick={() => void startNewHere()}>
+          className="disabled:[&_svg]:opacity-(--vis-disabled-muted-opacity)" disabled={!isScreenUp || newHere.isBusy} onClick={() => void startNewHere()}>
           {newHere.isBusy ? (
             <LoadingIcon className="size-(--vis-icon-action)" />
           ) : newHere.error ? (
@@ -826,7 +826,7 @@ function AppName({ onSettings, onMachines }: {
         aria-haspopup="dialog"
         aria-expanded={menu !== null}
         onClick={openMenu}
-        className="flex min-w-0 items-center gap-(--layout-compact) type-page emphasis-heading text-white outline-none focus-visible:ring-1 focus-visible:ring-accent-edge"
+        className="flex min-w-0 items-center gap-(--layout-compact) type-page emphasis-heading text-white outline-none focus-visible:ring-(length:--vis-focus-thin-width) focus-visible:ring-accent-edge"
       >
         <span className="truncate">{name}</span>
         <ChevronIcon open className="size-(--vis-icon-row) shrink-0 text-dialog-hint" />

@@ -111,7 +111,7 @@ export function LivePanel({
     <aside aria-label="Live views" className="flex h-full min-h-0 min-w-0 flex-col bg-panel">
       {/* The height of the session header beside it: its rule and its close button
           continue the header's line. */}
-      <div className="box-content flex min-h-13 shrink-0 items-center gap-(--layout-gap) border-b border-edge-strong edge-start edge-end">
+      <div className="box-content flex min-h-(--vis-pane-header-height) shrink-0 items-center gap-(--layout-gap) border-b border-edge-strong edge-start edge-end">
         {owners.length > 1 ? (
           <div
             role="tablist"

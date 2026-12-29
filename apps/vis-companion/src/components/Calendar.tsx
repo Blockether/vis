@@ -21,15 +21,15 @@ import { pad, localDay } from './calendar-day';
 
 // Each day fills its cell and keeps the focus ring inside it.
 const CALENDAR_DAY_CLASS =
-  'relative grid h-10 place-items-center type-calendar figures-table outline-none transition-colors duration-150 focus-visible:ring-1 focus-visible:ring-inset motion-reduce:transition-none mouse:h-8';
+  'relative grid h-10 place-items-center type-calendar figures-table outline-none transition-colors focus-visible:ring-(length:--vis-focus-thin-width) focus-visible:ring-inset motion-reduce:transition-none mouse:h-8';
 
 // The date and time field keeps its frame marked while the panel is open.
 const DATE_TIME_TRIGGER_CLASS =
-  "relative flex h-8 w-full min-w-0 items-center gap-(--layout-gap) rounded-none border border-field-edge bg-input px-(--layout-control) text-left face-app type-control-detail text-white after:absolute after:inset-x-0 after:-inset-y-1.5 after:content-[''] enabled:hover:text-accent-ink focus-visible:border-accent-edge focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent-edge disabled:text-muted data-[state=open]:border-accent sm:px-(--layout-md) mouse:h-7 mouse:after:content-none";
+  "relative flex h-8 w-full min-w-0 items-center gap-(--layout-gap) rounded-none border border-field-edge bg-input px-(--layout-control) text-left face-app type-control-detail text-white after:absolute after:inset-x-0 after:-inset-y-1.5 after:content-[''] enabled:hover:text-accent-ink focus-visible:border-accent-edge focus-visible:outline-none focus-visible:ring-(length:--vis-focus-thin-width) focus-visible:ring-accent-edge disabled:text-muted data-[state=open]:border-accent sm:px-(--layout-md) mouse:h-7 mouse:after:content-none";
 
 // Center two digits in a fixed box with no side padding.
 const TIME_SEGMENT_CLASS =
-  'h-8 w-9 rounded-none border border-field-edge bg-input text-center face-app type-calendar figures-table text-white transition-[border-color,box-shadow] duration-150 focus:border-accent-edge focus:outline-none focus:ring-1 focus:ring-accent-edge disabled:text-muted motion-reduce:transition-none mouse:h-7';
+  'h-8 w-9 rounded-none border border-field-edge bg-input text-center face-app type-calendar figures-table text-white transition-[border-color,box-shadow] focus:border-accent-edge focus:outline-none focus:ring-(length:--vis-focus-thin-width) focus:ring-accent-edge disabled:text-muted motion-reduce:transition-none mouse:h-7';
 
 const DAY_MS = 86_400_000;
 
@@ -233,7 +233,7 @@ export function Calendar({
               const dayFace = isChosen
                 ? 'bg-accent text-accent-foreground'
                 : isUnavailable
-                  ? 'text-muted opacity-50'
+                  ? 'text-muted opacity-(--vis-disabled-item-opacity)'
                   : isToday
                     ? 'text-accent-ink'
                     : 'text-white hover:text-accent-ink';
@@ -529,6 +529,7 @@ export function DateTimeField({
             <div
               ref={panelRef}
               id={panelId}
+              data-shadow="popover"
               role="dialog"
               aria-label={label ?? 'Choose a date and time'}
               className="absolute w-[18.5rem] max-w-[calc(100vw-1.5rem)] overflow-y-auto overscroll-contain rounded-none border border-dialog-edge bg-panel p-(--layout-sm) shadow-float mouse:w-[16.5rem]"
