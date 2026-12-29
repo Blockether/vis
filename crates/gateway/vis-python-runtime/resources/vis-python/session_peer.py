@@ -30,10 +30,10 @@ finally:
 TYPE_CHECKING = False
 if TYPE_CHECKING:
     from asyncio import AbstractEventLoop, Task
-    from collections.abc import Callable, Collection, Iterable, Mapping
+    from collections.abc import Callable, Collection, Iterable
     from collections.abc import Set as AbstractSet
     from types import FrameType
-    from typing import BinaryIO, Literal, TypeAlias
+    from typing import BinaryIO, Literal, NotRequired, TypeAlias, TypedDict
 
     from blockether.vis import _types_generated as _types
     from blockether.vis._wire import JSONValue
@@ -57,6 +57,29 @@ if TYPE_CHECKING:
     )
     Frame: TypeAlias = Request | Answer
     Received: TypeAlias = "tuple[Frame, InputStream | None]"
+
+    class Invoke(TypedDict):
+        """An `invoke` before `Wire.send` puts the text of `args` at its end."""
+
+        id: int
+        op: Literal["invoke"]
+        eval: int
+        revision: int
+        tool: str
+        fold_span: NotRequired[_types.RuntimeSessionSpan]
+        args_blob: NotRequired[_types.RuntimeSessionBlob]
+
+    Sent: TypeAlias = (
+        Invoke
+        | _types.RuntimeSessionInvokeCancel
+        | _types.RuntimeSessionOutput
+        | _types.RuntimeSessionHelloReply
+        | _types.RuntimeSessionEvalReply
+        | _types.RuntimeSessionCaptureReply
+        | _types.RuntimeSessionSuccessReply
+        | _types.RuntimeSessionErrorReply
+    )
+    """A frame from this process to the host."""
     EvalValue: TypeAlias = _types.RuntimeSessionEvalReplyValue
     Outcome: TypeAlias = Literal["ok", "interrupted"] | _types.RuntimeSessionFault
     """How a block ended: with its status, or with its fault."""
@@ -558,7 +581,7 @@ class Wire:
 
     def send(
         self,
-        frame: Mapping[str, object],
+        frame: Sent,
         *,
         output: bool = False,
         fence: bool = False,
@@ -745,8 +768,8 @@ class Peer:
         self.restored = False
         self.owner = threading.get_ident()
 
-    def reply(self, frame: Request, value: object, *, fence: bool = False) -> None:
-        self.wire.send({"id": frame["id"], "value": value}, fence=fence)
+    def accept(self, frame: Request) -> None:
+        self.wire.send({"id": frame["id"], "value": {}})
 
     def reject(self, frame: Request, code: str, error: object) -> None:
         message = (
@@ -755,31 +778,29 @@ class Peer:
         )
         self.wire.send({"id": frame["id"], "error": {"code": code, "message": message}})
 
+    def next_id(self) -> int:
+        if self.sent == MAX_ID:
+            EXIT(1)
+        self.sent += 1
+        return self.sent
+
     def request(
         self,
-        op: Literal["invoke", "invoke_cancel"],
+        active: Active,
         pending: Call,
-        fields: Mapping[str, object],
+        frame: Invoke | _types.RuntimeSessionInvokeCancel,
         *,
         bulk: bytes | bytearray | None = None,
         args_json: bytes | bytearray | None = None,
     ) -> int:
-        if self.sent == MAX_ID:
-            EXIT(1)
-        self.sent += 1
-        active = self.active
-        assert active is not None  # Only a running eval sends requests.
-        active.requests[self.sent] = (op, pending)
-        if op == "invoke":
+        ident = frame["id"]
+        active.requests[ident] = (frame["op"], pending)
+        if frame["op"] == "invoke":
             active.output.flush()
-        self.wire.send(
-            {"id": self.sent, "op": op, "eval": active.ident, **fields},
-            args_json=args_json,
-            fence=True,
-        )
+        self.wire.send(frame, args_json=args_json, fence=True)
         if bulk is not None:
-            self.wire.send_bulk(self.sent, (bulk,), len(bulk))
-        return self.sent
+            self.wire.send_bulk(ident, (bulk,), len(bulk))
+        return ident
 
     def invoke(
         self,
@@ -825,16 +846,22 @@ class Peer:
     def send_call(
         self, active: Active, call: Call, revision: int, raw: bytes | bytearray
     ) -> None:
-        limits, tool = self.wire.limits, call.tool
-        fields: dict[str, object] = {"revision": revision, "tool": tool}
+        limits = self.wire.limits
+        frame: Invoke = {
+            "id": self.next_id(),
+            "op": "invoke",
+            "eval": active.ident,
+            "revision": revision,
+            "tool": call.tool,
+        }
         if call.fold_span is not None:
-            fields["fold_span"] = call.fold_span
+            frame["fold_span"] = call.fold_span
         if len(raw) > BULK_BYTES or len(raw) + 512 > limits["frame_bytes"]:
-            seal = {"bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}
-            fields["args_blob"] = seal
-            ident = self.request("invoke", call, fields, bulk=raw)
+            digest = hashlib.sha256(raw).hexdigest()
+            frame["args_blob"] = {"bytes": len(raw), "sha256": digest}
+            ident = self.request(active, call, frame, bulk=raw)
         else:
-            ident = self.request("invoke", call, fields, args_json=raw)
+            ident = self.request(active, call, frame, args_json=raw)
         active.calls[ident] = call
         call.result.add_done_callback(
             lambda future: (
@@ -891,7 +918,16 @@ class Peer:
     def cancel_call(self, active: Active, ident: int, call: Call) -> None:
         if self.active is active and ident in active.calls and not call.cancel_sent:
             call.cancel_sent = call.cancel_pending = True
-            self.request("invoke_cancel", call, {"call": ident})
+            self.request(
+                active,
+                call,
+                {
+                    "id": self.next_id(),
+                    "op": "invoke_cancel",
+                    "eval": active.ident,
+                    "call": ident,
+                },
+            )
 
     def completion(self, frame: Answer, stream: InputStream | None) -> None:
         active = self.active
@@ -1082,7 +1118,7 @@ class Peer:
         }
         if not isinstance(result, str):
             value["fault"] = result
-        self.reply(frame, value, fence=True)
+        self.wire.send({"id": frame["id"], "value": value}, fence=True)
         if not reusable:
             self.wire.finish()
 
@@ -1144,7 +1180,7 @@ class Peer:
         if self.reuse_tools:
             self.catalog = catalog
         self.revision = revision
-        self.reply(frame, {})
+        self.accept(frame)
 
     def transfer(
         self,
@@ -1175,7 +1211,7 @@ class Peer:
                     self.namespace, definitions, self.injected, self.definitions
                 )
                 self.restored = True
-                self.reply(frame, {})
+                self.accept(frame)
             else:
                 omissions: list[state.Omission] = []
                 sink = frame["sink"]
@@ -1188,7 +1224,7 @@ class Peer:
                     definitions=self.definitions,
                 )
                 self.wire.send_bulk(frame["id"], chunks, sink["max_bytes"])
-                self.reply(frame, {"omissions": omissions})
+                self.wire.send({"id": frame["id"], "value": {"omissions": omissions}})
         except (ValueError, TypeError, RecursionError, OSError) as error:
             self.reject(frame, "codec" if restore else "blob", error)
             if restore:
@@ -1210,7 +1246,7 @@ class Peer:
             "codec": CODEC,
             "limits": self.wire.limits,
         }
-        self.reply(frame, value)
+        self.wire.send({"id": frame["id"], "value": value})
         self.hello = True
 
     def run(self) -> None:
@@ -1227,7 +1263,7 @@ class Peer:
                 del frame, stream
                 continue
             if frame["op"] == "shutdown":
-                self.reply(frame, {})
+                self.accept(frame)
                 self.wire.finish()
             if not ready:
                 load_language()

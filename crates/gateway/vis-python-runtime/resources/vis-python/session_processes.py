@@ -25,7 +25,15 @@ if TYPE_CHECKING:
         Mapping,
         Sequence,
     )
-    from typing import IO, Literal, Self, TypeAlias
+    from typing import (
+        IO,
+        Literal,
+        NotRequired,
+        Self,
+        TypeAlias,
+        TypedDict,
+        Unpack,
+    )
 
     from _typeshed import ReadableBuffer, StrOrBytesPath, WriteableBuffer
     from blockether.vis import _types_generated as _types
@@ -33,7 +41,6 @@ if TYPE_CHECKING:
     from session_contract import GuestValue
 
     Call: TypeAlias = Callable[..., GuestValue]
-    AsyncCall: TypeAlias = Callable[[str, dict[str, object]], Awaitable[GuestValue]]
     Command: TypeAlias = StrOrBytesPath | Sequence[StrOrBytesPath]
     Environment: TypeAlias = Mapping[str, str] | Mapping[bytes, bytes]
     Sink: TypeAlias = int | IO[GuestValue] | None
@@ -52,6 +59,62 @@ if TYPE_CHECKING:
     Settled: TypeAlias = _types.ShellResultSettledShells
     Snapshot: TypeAlias = _types.ShellResultShellResult | _types.ShellResultLostShell
     Started: TypeAlias = _types.ShellResultShellTask
+    Stdin: TypeAlias = str | _types.SdkShellRequestStdin
+
+    class Launch(TypedDict, total=False):
+        """How to start a command: `command` for the shell, or the words of a program."""
+
+        command: str
+        argv: list[str]
+        args: Sequence[str]
+        cwd: str
+        env: Mapping[str, str | None]
+        inherit_env: bool
+        start_new_session: bool
+        launch_ops: list[LaunchOp]
+        pass_fds: list[int]
+        stdin: Stdin
+        is_stdin_open: bool
+        is_tty: bool
+        timeout: float
+
+    class Options(TypedDict, total=False):
+        """The options of an operation. Each operation takes some of them."""
+
+        id: str
+        stream: str
+        offset: int
+        limit: int
+        data: Stdin
+        is_last: bool
+        summary: bool
+        status: Literal["running", "finished"]
+
+    class Handle(TypedDict):
+        id: str
+        token: NotRequired[str]
+
+    class Request(TypedDict, total=False):
+        """The arguments of the three shell services."""
+
+        options: Launch | Options
+        handle: Handle
+        operation: Operation
+        handles: list[Handle]
+        timeout: float
+        steerable: bool
+
+    Operation: TypeAlias = Literal[
+        "send",
+        "read_text",
+        "read_bytes",
+        "snapshot",
+        "cancel",
+        "list",
+        "get",
+        "remove",
+    ]
+    AsyncCall: TypeAlias = Callable[[str, Request], Awaitable[GuestValue]]
 
 WAIT_STEP = 600
 PIPE_CHUNK = 64 * 1024
@@ -88,13 +151,13 @@ def install(call: Call | None, call_async: AsyncCall | None = None) -> None:
     )
 
 
-def _host(tool: str, **args: object) -> GuestValue:
+def _host(tool: str, **args: Unpack[Request]) -> GuestValue:
     if _call is None:
         raise RuntimeError(OFF)
     return _call(tool, args)
 
 
-async def _host_async(tool: str, **args: object) -> GuestValue:
+async def _host_async(tool: str, **args: Unpack[Request]) -> GuestValue:
     if _call_async is None:
         raise RuntimeError(OFF)
     return await _call_async(tool, args)
@@ -104,7 +167,7 @@ def _text(data: str | ReadableBuffer) -> str:
     return data if isinstance(data, str) else bytes(data).decode("utf-8", "replace")
 
 
-def _stdin(data: str | ReadableBuffer) -> str | dict[str, str]:
+def _stdin(data: str | ReadableBuffer) -> Stdin:
     if isinstance(data, str):
         return data
     return {"base64": base64.b64encode(memoryview(data)).decode("ascii")}
@@ -119,11 +182,11 @@ def _options(
     start_new_session: bool = False,
     preexec_fn: Callable[[], object] | None = None,
     launch: Sequence[LaunchOp] = (),
-) -> dict[str, object]:
+) -> Launch:
     launch_ops, new_session = _preexec(preexec_fn)
     launch_ops += launch
     single = isinstance(args, (str, bytes, os.PathLike))
-    options: dict[str, object]
+    options: Launch
     if shell:
         if not single:
             raise TypeError("Use a command string with shell=True")
@@ -171,9 +234,9 @@ def _write_sink(sink: Sink, data: bytes, inherited: IO[str]) -> None:
 
 class _ShellTask:
     def __init__(self, started: Started, stdout: Sink, stderr: Sink) -> None:
-        self.handle = {"id": started["id"]}
-        if started.get("token"):
-            self.handle["token"] = started["token"]
+        self.handle: Handle = {"id": started["id"]}
+        if token := started.get("token"):
+            self.handle["token"] = token
         self.snapshot = started["snapshot"]
         self.pid: int | None = None
         self.returncode: int | None = None
@@ -195,18 +258,16 @@ class _ShellTask:
         self.snapshot = snapshot
         return True
 
-    def wait_args(self, timeout: float) -> dict[str, object]:
+    def wait_args(self, timeout: float) -> Request:
         return {"handles": [self.handle], "timeout": timeout}
 
     def waited(self, reply: Settled) -> bool:
         return any(self.update(row["snapshot"]) for row in reply["finished"])
 
-    def operation(self, operation: str, **options: object) -> dict[str, object]:
+    def operation(self, operation: Operation, **options: Unpack[Options]) -> Request:
         return {"handle": self.handle, "operation": operation, "options": options}
 
-    def sends(
-        self, data: str | ReadableBuffer, last: bool
-    ) -> Iterator[dict[str, object]]:
+    def sends(self, data: str | ReadableBuffer, last: bool) -> Iterator[Request]:
         raw = data.encode() if isinstance(data, str) else memoryview(data).cast("B")
         for start in range(0, max(1, len(raw)), PIPE_CHUNK):
             end = start + PIPE_CHUNK
@@ -235,10 +296,10 @@ class _ShellTask:
         parts: list[str] = []
         offset, end, tail = 0, None, 0
         while end is None or offset < end:
-            options = {"stream": stream, "offset": offset, "limit": TEXT_CHUNK}
-            page: _types.ShellResultShellText = _host(
-                OPERATION, **self.operation("read_text", **options)
+            request = self.operation(
+                "read_text", stream=stream, offset=offset, limit=TEXT_CHUNK
             )
+            page: _types.ShellResultShellText = _host(OPERATION, **request)
             parts.append(page["text"])
             if end is None:
                 # A running command can write faster than this reads.
@@ -253,7 +314,7 @@ class _ShellTask:
                 offset = tail
         return "".join(parts)
 
-    def read_request(self, stream: str, offset: int) -> dict[str, object]:
+    def read_request(self, stream: str, offset: int) -> Request:
         return self.operation("read_bytes", stream=stream, offset=offset)
 
     @staticmethod
@@ -456,7 +517,7 @@ def _pass_fds(pass_fds: Collection[int]) -> list[int]:
     return fds
 
 
-def _hand_over(options: dict[str, object], fds: list[int]) -> None:
+def _hand_over(options: Launch, fds: list[int]) -> None:
     """Send fds over the descriptor channel just before the launch request names them."""
     global _fd_sequence
     if not fds:
@@ -512,7 +573,7 @@ def _handle_list(startupinfo: object) -> list[int]:
 
 def _windows_launch(
     creationflags: int, startupinfo: object
-) -> tuple[list[LaunchOp], dict[str, object]]:
+) -> tuple[list[LaunchOp], Launch]:
     """Map Windows creationflags and a handle_list to launch ops and shell options."""
     if isinstance(creationflags, bool) or not isinstance(creationflags, int):
         raise ValueError(UNSUPPORTED)
@@ -521,7 +582,7 @@ def _windows_launch(
     if rest or len(priority) > 1 or (priority and priority[0] not in PRIORITY_NICE):
         raise ValueError(UNSUPPORTED)
     ops: list[LaunchOp] = []
-    extra: dict[str, object] = {}
+    extra: Launch = {}
     if creationflags & CREATE_NEW_PROCESS_GROUP:
         extra["start_new_session"] = True
     if priority and PRIORITY_NICE[priority[0]]:
@@ -544,14 +605,14 @@ def _launch_defaults(
     umask: int = -1,
     pipesize: int = -1,
     process_group: int | None = None,
-) -> tuple[list[LaunchOp], list[int], dict[str, object]]:
+) -> tuple[list[LaunchOp], list[int], Launch]:
     """Refuse launch options a shell task cannot honour.
 
     Return launch ops, pass_fds to hand over, and extra shell options from Windows flags.
     """
     fds = _pass_fds(pass_fds)
     ops: list[LaunchOp] = []
-    extra: dict[str, object] = {}
+    extra: Launch = {}
     if os.name == "nt":
         ops, extra = _windows_launch(creationflags, startupinfo)
         creationflags, startupinfo = 0, None
@@ -1051,7 +1112,7 @@ class ShellTask:
         await shell.wait([self], timeout=timeout)
         return self
 
-    async def snapshot(self) -> dict[str, object]:
+    async def snapshot(self) -> JSONObject:
         """Return the state now, without its output and without waiting for exit."""
         row = await _host_async(OPERATION, **self._task.operation("snapshot"))
         snapshot = row["snapshot"]
@@ -1130,16 +1191,17 @@ class Shell:
     ) -> ShellTask:
         """Start a command and return its task after at most wait seconds."""
         _duration(wait)
-        options: dict[str, object] = {"command": command}
-        for key, value in dict(
-            cwd=None if cwd is None else os.fsdecode(cwd),
-            env=env,
-            stdin=None if stdin is None else _stdin(stdin),
-            timeout=timeout,
-            args=args,
-        ).items():
-            if value is not None:
-                options[key] = value
+        options: Launch = {"command": command}
+        if cwd is not None:
+            options["cwd"] = os.fsdecode(cwd)
+        if env is not None:
+            options["env"] = env
+        if stdin is not None:
+            options["stdin"] = _stdin(stdin)
+        if timeout is not None:
+            options["timeout"] = timeout
+        if args is not None:
+            options["args"] = args
         if tty:
             options["is_tty"] = True
         if stdin_open:
@@ -1210,7 +1272,7 @@ class Shell:
         The host filters by status ("running" or "finished"), skips offset tasks
         (a nonnegative integer), then applies limit (a positive integer).
         """
-        options: dict[str, object] = {}
+        options: Options = {}
         if summary is not False:
             options["summary"] = summary
         if status is not None:
@@ -1282,7 +1344,9 @@ def run(
     try:
         p._feed(input)
         if p.returncode is None:
-            reply = _host(WAIT, steerable=True, **p._task.wait_args(DEFAULT_WAIT))
+            request = p._task.wait_args(DEFAULT_WAIT)
+            request["steerable"] = True
+            reply = _host(WAIT, **request)
             if not p._task.waited(reply):
                 return ShellTask(p._task, p, check)
             p._collect()

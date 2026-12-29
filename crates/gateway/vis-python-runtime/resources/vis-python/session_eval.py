@@ -27,12 +27,12 @@ from session_state import DECLARATIONS, TRACKED, declaration
 
 TYPE_CHECKING = False
 if TYPE_CHECKING:
-    from collections.abc import Callable, Container, Iterable, Iterator, Mapping
+    from collections.abc import Callable, Container, Iterable, Iterator
     from types import CodeType, FrameType
     from typing import Literal, Protocol, TypeAlias
 
     from blockether.vis import _types_generated as _types
-    from session_contract import GuestValue, Namespace
+    from session_contract import GuestDict, GuestValue, Namespace
     from session_state import Declaration
 
     Kind: TypeAlias = Literal["import", "function"]
@@ -545,7 +545,7 @@ def literal_span(source: str, node: ast.expr, value: object) -> Span | None:
 
 
 def fold_span(
-    program: Program | None, caller: FrameType | None, args: Mapping[str, object]
+    program: Program | None, caller: FrameType | None, args: GuestDict
 ) -> Span | None:
     """Match the executing instruction, never another call with the same text."""
     if program is None or caller is None:
