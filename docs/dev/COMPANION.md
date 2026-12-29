@@ -13,6 +13,9 @@
   Use the shared icon button for an invisible hit area.
   Tab names and their close actions share one background and foreground. Keep the cross visible on touch and keyboard.
 - Apply these rules to mockups too. Test rendered controls, including open and active states.
+- For every UI change, inspect the rendered result on desktop and mobile in light and dark themes.
+  Check alignment, spacing, hierarchy, clipping and interactive states. Fix visible issues and inspect again before pushing.
+- Use the generated types of `src/lib/wire.generated.ts`. Never `Record<string, unknown>` or `as unknown as`.
 - Companion relay: no device tokens or OAuth callbacks.
 - Take the client of a gateway from `clientFor(conn)`: the list and the open session then share their reads.
 

@@ -11,14 +11,17 @@
 - `vis-gateway-server` supplies sockets, files, clocks and processes to `vis-gateway-core` and `vis-contract` via ports.
 - Python runtime and SDK: `crates/gateway/vis-python-runtime`. Runtimes run blocks, keep state, show
   values, bind tools and interrupt. Gateway owns supervision, tasks, shells, checkpoints and validation.
+  The SDK uses its generated types, never `dict[str, Any]`.
 - All languages have the same tool calls: `vis_lang::CALLS`. The prompt describes them once
   (`vis_lang::GUIDE`), and a test checks each language. Other arguments are only in the `doc` of a tool.
 - Shared types live in `crates/wire/vis-contract`, generated from `contract/schema/`. No other types crate.
+  Code that uses them lives in its own crate.
   Known shapes are structs and enums. Never read them as `row["status"]`. Translate a database row in one place.
   `ast-grep scan` refuses such reads and `json!({"status": ...})`.
 - An object of `contract/schema/` names its keys. For data of someone else, its description says
   "The <owner> chooses ..." or "The <owner> defines ...". `vis-gen` refuses any other open object.
 - Known names are enums too: `routes::{Param, QueryKey}`, `header::Header`, `env::Var`. Their `name()` gives the text.
+  Never write a bare string for a known status, header, query key or environment variable.
   JSON of a person, an extension or a foreign server stays `Value`. Say why at that place.
 - `vis-tools` has the code: host tools, extension workers (`worker`) and the jail (`jail`).
 - Write JSON with `vis_codec::json`, count it with `vis_codec::wire::json_len`. Never make a text only to measure it.
