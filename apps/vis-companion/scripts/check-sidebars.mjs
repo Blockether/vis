@@ -180,6 +180,23 @@ export async function checkSidebars(browser, base) {
       await style.evaluate((node) => node.remove());
       await panel.getByRole('button', { name: 'New browser', exact: true }).dblclick();
       assert.equal(await tab('Browser').count(), 1, 'Double click opens only one browser');
+      if (!touch) {
+        const review = tab('Review');
+        const cross = panel.getByRole('button', { name: 'Close Review tab' }).locator('svg');
+        await review.hover();
+        const box = await review.boundingBox();
+        const x = box.x + box.width / 2;
+        const y = box.y + box.height;
+        // A brief excursion over the Browser toolbar must not flash the Review cross.
+        for (const offset of [-1, 1, -1, 1, -1]) {
+          await page.mouse.move(x, y + offset);
+          assert.equal(await cross.evaluate(svg => getComputedStyle(svg).opacity), '1', 'Review cross during pointer jitter');
+        }
+        assert.equal(await tab('Browser').getAttribute('aria-selected'), 'true');
+        await page.mouse.move(x, y + 80);
+        await cross.evaluate(svg => Promise.all(svg.getAnimations().map(anim => anim.finished)));
+        assert.equal(await cross.evaluate(svg => getComputedStyle(svg).opacity), '0');
+      }
       await panel.getByRole('button', { name: 'Close Browser tab' }).click();
       assert.equal(await tab('Browser').count(), 0);
     } finally {

@@ -780,6 +780,8 @@
 @media (hover: hover) and (pointer: fine) {
   :is(.sidebar-header, .file-tab-bar) [role='tablist'] > :not(:hover, :focus-within)
     > [role='tab'][aria-selected='false'] + * svg {
+    /* Reveal immediately. Cancel a pending hide if the pointer returns across the toolbar edge. */
+    transition: opacity 0s var(--vis-control-duration);
     opacity: 0;
   }
 }
