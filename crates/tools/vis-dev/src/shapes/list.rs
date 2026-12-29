@@ -187,11 +187,12 @@ pub(super) const SHAPES: &[Shape] = &[
     shape("agents", "/$defs/ask", "AgentQuestion"),
     shape("agents", "/$defs/cancel", "AgentCancel"),
     shape("agents", "/$defs/record_request", "AgentRecordRequest"),
+    shape("agents", "/$defs/record_status", "AgentRecordStatus"),
     shape("agents", "/$defs/result", "AgentReport"),
     shape("agents", "/$defs/run", "AgentTasks"),
     shape("agents", "/$defs/run/properties/tasks/items", "AgentTask"),
     shape("agents", "/$defs/spawn", "AgentSpawn"),
-    shape("agents", "/$defs/agent/properties/status", "AgentStatus"),
+    shape("agents", "/$defs/status", "AgentStatus"),
     shape("agents", "/$defs/role", "AgentRole"),
     shape("agents", "/$defs/result/properties/outcome", "AgentOutcome"),
     shape("agents", "/$defs/team_clock", "TeamClock"),
@@ -1015,7 +1016,7 @@ pub(super) const SHAPES: &[Shape] = &[
             "ResetOutcome",
         )
     },
-    shape("provider", "/$defs/model/properties/billing", "Billing"),
+    shape("provider", "/$defs/billing", "Billing"),
     shape(
         "provider",
         "/$defs/model/properties/pricing_source/oneOf/1",

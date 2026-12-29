@@ -30,7 +30,8 @@ crate::vocab::vocabulary! {
         DependencyFailed => "dependency_failed",
         TurnFailed => "turn_failed",
     }
-    /// `agents.json` `/$defs/record/properties/status`.
+    /// The state of an agent in its record. An agent that waits for an answer is `asking`.
+    /// `agents.json` `/$defs/record_status`.
     AgentRecordStatus {
         Waiting => "waiting",
         Queued => "queued",
@@ -62,7 +63,8 @@ crate::vocab::vocabulary! {
         Failed => "failed",
         Cancelled => "cancelled",
     }
-    /// `agents.json` `/$defs/agent/properties/status`.
+    /// The state of an agent.
+    /// `agents.json` `/$defs/status`.
     AgentStatus {
         Waiting => "waiting",
         Queued => "queued",

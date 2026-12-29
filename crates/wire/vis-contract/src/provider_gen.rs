@@ -11,7 +11,8 @@ crate::vocab::vocabulary! {
         Unverified => "unverified",
         Verified => "verified",
     }
-    /// `provider.json` `/$defs/model/properties/billing`.
+    /// How a person pays for a model: with an API key, with an account, or not at all.
+    /// `provider.json` `/$defs/billing`.
     Billing {
         Local => "local",
         Metered => "metered",

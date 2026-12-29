@@ -26196,7 +26196,7 @@
           "minimum": 0
         },
         "status": {
-          "$ref": "agents.json#/$defs/agent/properties/status"
+          "$ref": "agents.json#/$defs/status"
         }
       },
       "required": [

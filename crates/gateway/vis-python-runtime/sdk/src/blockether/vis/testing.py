@@ -51,6 +51,7 @@ from blockether.vis._wire import (
     AuthorValue,
     BuiltNode,
     FrozenObject,
+    JSONInput,
     JSONObject,
     JSONValue,
     apply,
@@ -73,6 +74,13 @@ __all__ = ["LocalBackend", "LiveRecorder", "assert_tree", "assert_catalog", "bou
 
 def _json_text(value: object) -> str:
     return json.dumps(to_wire(value), allow_nan=False)
+
+
+def _text(value: object) -> str:
+    """An argument that must be text, such as the key of a stored value."""
+    if not isinstance(value, str):
+        raise TypeError(f"expected text, got {type(value).__name__}")
+    return value
 
 
 def _json(value: object) -> AuthorValue:
@@ -415,15 +423,15 @@ class LocalBackend:
             key = args["key"]
             return _json(store[key]) if key in store else args["default"]
         if op == "pop":
-            return store.pop(cast(str, args["key"]), args["default"])
+            return store.pop(_text(args["key"]), args["default"])
         if op == "keys":
             return list(store)
         if op == "items":
             return [(key, _json(value)) for key, value in store.items()]
         if op == "set":
-            store[cast(str, args["key"])] = _json(args["value"])
+            store[_text(args["key"])] = _json(args["value"])
         elif op == "delete":
-            store.pop(cast(str, args["key"]), None)
+            store.pop(_text(args["key"]), None)
         elif op == "clear":
             store.clear()
         elif op == "update":
@@ -436,7 +444,7 @@ class LocalBackend:
         if op == "Shell":
             if args["is_jailed"]:
                 raise errors.PermissionDenied("LocalBackend cannot start jailed shells")
-            session = cast(str, args["session"])
+            session = _text(args["session"])
             shell_id = args.get("id") or uuid.uuid4().hex
             if (previous := self._shells.get(shell_id)) is not None:
                 if previous.session != session:
@@ -487,7 +495,7 @@ class LocalBackend:
                 for key, value in self._shells.items()
                 if value.session == args["session"]
             ]
-        shell_id = cast(str, args["id"]) if op == "Shell.attach" else args["self"]["id"]
+        shell_id = _text(args["id"]) if op == "Shell.attach" else args["self"]["id"]
         record = args.get("_record") or self._shells[shell_id]
         if op == "Shell.attach":
             if (
@@ -518,7 +526,7 @@ class LocalBackend:
                     "start with is_tty=True or is_stdin_open=True"
                 )
             pipe.send(
-                cast(str, args["text"]),
+                _text(args["text"]),
                 is_enter=args["is_enter"],
                 is_last=args["is_last"],
             )
@@ -626,7 +634,7 @@ class LocalBackend:
         session_id = (
             _binding.session_id(binding)
             if op == "current"
-            else cast(str, args["id"])
+            else _text(args["id"])
             if op == "get"
             else args["self"]["id"]
         )
@@ -818,7 +826,7 @@ class LocalBackend:
                         or self._view_info(recorder)["placement"] == args["placement"]
                     )
                 ]
-            view_id = cast(str, args["id"]) if op == "get" else args["self"]["id"]
+            view_id = _text(args["id"]) if op == "get" else args["self"]["id"]
             recorder = self._views[view_id]
         if op == "get":
             if recorder._view_scope != "global" and recorder._session != session:
@@ -950,7 +958,7 @@ class LocalBackend:
                 if item.row["session_id"] == args["session"]
                 and (args["name"] is None or item.row["name"] == args["name"])
             ]
-        attachment_id = cast(str, args["target"]) if op == "get" else args["self"]["id"]
+        attachment_id = _text(args["target"]) if op == "get" else args["self"]["id"]
         item = self._attachments[attachment_id]
         if op == "get" and args["session"] != item.row["session_id"]:
             raise KeyError(attachment_id)
@@ -976,7 +984,7 @@ class LocalBackend:
         if op == "tools.call":
             with self._lock:
                 self._check_open()
-                fn = self._tools[cast(str, args["name"])]
+                fn = self._tools[_text(args["name"])]
             result = _records.invoke(fn, args["args"], args["kwargs"])
             if asyncio.iscoroutine(result):
                 result.close()
@@ -988,7 +996,7 @@ class LocalBackend:
         with self._lock:
             self._check_open()
             if domain == "fs":
-                return self._fs(name, args, cast(str, args["session"]))
+                return self._fs(name, args, _text(args["session"]))
             if domain == "state":
                 return self._state_call(name, args, binding)
             if domain == "notify":
@@ -1050,7 +1058,7 @@ class LocalBackend:
 
             with self._lock:
                 self._check_open()
-                fn = self._tools[cast(str, args["name"])]
+                fn = self._tools[_text(args["name"])]
             result = await asyncio.to_thread(
                 _records.invoke, fn, args["args"], args["kwargs"]
             )
@@ -1132,7 +1140,7 @@ class LocalBackend:
             root = self._context_root(binding)
             return sorted(p.relative_to(root) for p in root.rglob("*") if p.is_file())
         if op == "context.env":
-            return os.getenv(cast(str, args["name"]), args["default"])
+            return os.getenv(_text(args["name"]), args["default"])
         if op == "context.provider":
             return (binding.call or {}).get("provider")
         if op == "context.is_detached":
@@ -1584,33 +1592,33 @@ class LiveRecorder:
             return answer
 
     def _operator(self, raw: str | Mapping[str, object]) -> Outcome:
-        action: BuiltNode = {"action": raw} if isinstance(raw, str) else dict(raw)
-        _contracts.validate("view", "operator_action", action)
-        kind: str = action.pop("action")
+        row = {"action": raw} if isinstance(raw, str) else dict(raw)
+        action = _contracts.validate("view", "operator_action", row)
+        kind = action["action"]
         with self._condition:
             if self._ended:
                 return self._outcome(kind, reason="closed")
             app = self._open_view()["placement"] == "attachment"
-            if kind == "interrupt" and not app:
-                self.close(note=action.get("note"), is_from_human=True)
-                return self._outcome(kind)
             if app and self._listener is None and kind not in {"submit", "draft"}:
                 return self._outcome(kind, reason="disconnected")
+            if action["action"] == "activate":
+                return self._press(action["node_id"], action.get("copy"))
+            if action["action"] == "change":
+                return self.change(action["node_id"], action["value"])
+            if action["action"] == "select":
+                return self.select(action["node_id"], action["item_ids"])
+            if action["action"] == "interrupt" and not app:
+                self.close(note=action.get("note"), is_from_human=True)
+                return self._outcome(kind)
+            if action["action"] == "submit" and (app or "node_id" in action):
+                return self._submit(action)
+            if action["action"] == "draft" and app:
+                return self._draft(action)
+            if action["action"] == "shortcut" and app:
+                return self._shortcut(action["key"])
             if kind == "connect" and app:
                 return self._outcome(kind)
-            handler = {
-                "activate": self.activate,
-                "change": self.change,
-                "select": self.select,
-                "shortcut": self._shortcut if app else None,
-                "submit": self._submit_app if app else self.submit,
-                "draft": self._draft if app else None,
-            }.get(kind)
-            if handler is None:
-                return self._outcome(kind, reason="unsupported")
-            if kind == "select":
-                action["selected_ids"] = action.pop("item_ids")
-            return handler(**action)
+            return self._outcome(kind, reason="unsupported")
 
     def _outcome(self, action: str, **fields: object) -> Outcome:
         """What the gateway answers to an action of a person. A refusal has a `reason`."""
@@ -1621,34 +1629,31 @@ class LiveRecorder:
             **fields,
         }
 
-    def _draft(
-        self,
-        node_id: str,
-        body: str,
-        thread_id: str | None = None,
-        item_id: str | None = None,
-        **fields: object,
-    ) -> Outcome:
-        node = self.node(node_id)
-        thread = self._app_thread(node, thread_id, item_id, fields.get("anchor"))
-        thread["draft"] = body
+    def _draft(self, action: _types.ViewOperatorActionDraft) -> Outcome:
+        node_id = action["node_id"]
+        thread = self._app_thread(
+            self.node(node_id),
+            action.get("thread_id"),
+            action.get("item_id"),
+            action.get("anchor"),
+        )
+        thread["draft"] = action["body"]
         self._seq += 1
         self._open_view()["seq"] = self._seq
-        self._event("draft", node_id, thread_id=thread["id"], item_id=item_id)
+        item = {"item_id": action["item_id"]} if "item_id" in action else {}
+        self._event("draft", node_id, thread_id=thread["id"], **item)
         return self._outcome(
             "draft", node_id=node_id, thread_id=thread["id"], seq=self._seq
         )
 
-    def _submit_app(
-        self,
-        values: Mapping[str, JSONValue],
-        node_id: str | None = None,
-        idempotency_key: str | None = None,
-        **fields: object,
-    ) -> Outcome:
-        view = self._open_view()
+    def _submit(self, action: _types.ViewOperatorActionSubmit) -> Outcome:
+        view, node_id = self._open_view(), action.get("node_id")
+        values: Mapping[str, JSONInput] = action["values"]
+        token = action.get("idempotency_key")
+        if view["placement"] != "attachment" and node_id is not None:
+            return self.submit(node_id, values, idempotency_key=token)
         receipts = view.setdefault("submissions", [])
-        token = idempotency_key or uuid.uuid4().hex
+        token = token or uuid.uuid4().hex
         for receipt in receipts:
             if receipt["idempotency_key"] == token:
                 return self._received(receipt)
@@ -1662,7 +1667,7 @@ class LiveRecorder:
     def _record_submission(
         self,
         node_id: str | None,
-        values: Mapping[str, JSONValue],
+        values: Mapping[str, JSONInput],
         token: str,
     ) -> Outcome:
         receipts = self._open_view().setdefault("submissions", [])
@@ -1974,7 +1979,9 @@ class LiveRecorder:
 
     def activate(self, node_id: str) -> Outcome:
         """Simulate an accepted operator press and wake state() waiters."""
+        return self._press(node_id)
 
+    def _press(self, node_id: str, copy: _types.ViewEachCopy | None = None) -> Outcome:
         with self._condition:
             node = self.node(node_id)
             is_card = node.get("type") == "card" and node.get("is_selectable")
@@ -1996,7 +2003,7 @@ class LiveRecorder:
                 else {"clicks": node.get("clicks", 0) + 1}
             )
             self._patch_ops([{"op": "set", "node_id": node_id, **change}])
-            self._event("activate", node_id)
+            self._event("activate", node_id, **({"copy": copy} if copy else {}))
         return self._outcome("activate", node_id=node_id)
 
     def press_shortcut(self, key: str) -> Outcome:
@@ -2034,7 +2041,7 @@ class LiveRecorder:
             return self._outcome("shortcut", key=key)
 
     def _ask_owner(
-        self, node_id: str | None, judged: Set[str], values: dict[str, JSONValue]
+        self, node_id: str | None, judged: Set[str], values: Mapping[str, JSONInput]
     ) -> dict[str, str]:
         """Ask the owner to judge a submit, as the host does, and answer the errors.
 
@@ -2121,7 +2128,7 @@ class LiveRecorder:
             )
         )
 
-    def change(self, node_id: str, value: JSONValue) -> Outcome:
+    def change(self, node_id: str, value: JSONInput) -> Outcome:
         """Simulate the human setting one input; queue its `change` event."""
         with self._condition:
             node = self.node(node_id)
@@ -2139,7 +2146,7 @@ class LiveRecorder:
     def submit(
         self,
         node_id: str,
-        values: Mapping[str, JSONValue] | None = None,
+        values: Mapping[str, JSONInput] | None = None,
         *,
         idempotency_key: str | None = None,
     ) -> Outcome:

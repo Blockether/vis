@@ -2762,6 +2762,9 @@ class ProviderPricing(TypedDict):
     tiers: NotRequired[list[ProviderPricingTier]]
 
 
+ProviderBilling: TypeAlias = Literal["local", "metered", "subscription"]
+
+
 class ProviderModelModalities(TypedDict):
     input: list[CommonNonBlankString]
     output: list[CommonNonBlankString]
@@ -2866,7 +2869,7 @@ class ProviderModel(TypedDict):
     family: NotRequired[None | CommonNonBlankString]
     pricing: None | ProviderPricing
     pricing_source: NotRequired[None | Literal["catalog", "provider"]]
-    billing: Literal["local", "metered", "subscription"]
+    billing: ProviderBilling
     context: NotRequired[None | int]
     input_limit: NotRequired[None | int]
     output_limit: NotRequired[None | int]
@@ -3029,6 +3032,17 @@ SessionRole: TypeAlias = Literal["leader", "subagent"]
 CouncilEntryId: TypeAlias = int
 
 
+AgentsStatus: TypeAlias = Literal[
+    "waiting",
+    "queued",
+    "running",
+    "completed",
+    "failed",
+    "cancelled",
+    "blocked",
+]
+
+
 class SessionAgent(TypedDict):
     """The agent context of the session: a leader, or a subagent with its task."""
 
@@ -3042,17 +3056,7 @@ class SessionAgent(TypedDict):
     task_id: NotRequired[str]
     task_entry_id: NotRequired[CouncilEntryId]
     iterations_used: NotRequired[int]
-    status: NotRequired[
-        Literal[
-            "waiting",
-            "queued",
-            "running",
-            "completed",
-            "failed",
-            "cancelled",
-            "blocked",
-        ]
-    ]
+    status: NotRequired[AgentsStatus]
 
 
 class ModelPref(TypedDict):
@@ -3574,15 +3578,7 @@ class AgentsAgent(TypedDict):
     task: str
     title: str
     role: NotRequired[AgentsRole]
-    status: Literal[
-        "waiting",
-        "queued",
-        "running",
-        "completed",
-        "failed",
-        "cancelled",
-        "blocked",
-    ]
+    status: AgentsStatus
     after: NotRequired[list[str]]
     iterations_used: int
     provider: NotRequired[str]
@@ -5069,6 +5065,18 @@ class CouncilBinding(TypedDict):
 AgentSpawned: TypeAlias = AgentsAgent
 
 
+AgentsRecordStatus: TypeAlias = Literal[
+    "waiting",
+    "queued",
+    "running",
+    "asking",
+    "completed",
+    "failed",
+    "cancelled",
+    "blocked",
+]
+
+
 class AgentsRecordMessagesItem(TypedDict):
     entry_id: int
     content: str
@@ -5097,16 +5105,7 @@ class AgentsRecordError(TypedDict):
 class AgentsRecord(TypedDict):
     session_id: str
     id: NotRequired[str | None]
-    status: Literal[
-        "waiting",
-        "queued",
-        "running",
-        "asking",
-        "completed",
-        "failed",
-        "cancelled",
-        "blocked",
-    ]
+    status: AgentsRecordStatus
     after: NotRequired[list[str] | None]
     result: NotRequired[str | None]
     outcome: NotRequired[Literal["passed", "failed"] | None]
@@ -5223,17 +5222,7 @@ class AgentsTimelineItemsItem(TypedDict):
     at: int
     kind: Literal["started", "continued", "note", "message", "finished"]
     text: NotRequired[str]
-    status: NotRequired[
-        Literal[
-            "waiting",
-            "queued",
-            "running",
-            "completed",
-            "failed",
-            "cancelled",
-            "blocked",
-        ]
-    ]
+    status: NotRequired[AgentsStatus]
     outcome: NotRequired[Literal["passed", "failed"]]
 
 
@@ -6990,6 +6979,23 @@ class ClientCallResultFailure(TypedDict):
 ClientCallResult: TypeAlias = ClientCallResultSuccess | ClientCallResultFailure
 
 
+class HookBlock(TypedDict):
+    marker: Literal["block"]
+    reason: str
+    hint: NotRequired[str]
+
+
+class HookEnv(TypedDict):
+    marker: Literal["env"]
+    env: dict[str, str | None]
+
+
+class HookRepair(TypedDict):
+    marker: Literal["repair"]
+    source: str
+    notes: list[str]
+
+
 class SubscriptionReady(TypedDict):
     """The payload of subscription.ready: the fields after type and session_id."""
 
@@ -7341,6 +7347,89 @@ class SdkTable(TypedDict):
     local: list[str]
     low_level_routes: list[str]
     host_denied: list[str]
+
+
+class ViewOperatorActionSubmit(TypedDict):
+    action: Literal["submit"]
+    node_id: NotRequired[CommonNonBlankString]
+    values: dict[str, ViewInputValue]
+    idempotency_key: NotRequired[ViewIdempotencyKey]
+    base_seq: NotRequired[int]
+    revision: NotRequired[CommonNonBlankString]
+
+
+class ViewOperatorActionCancel(TypedDict):
+    action: Literal["cancel"]
+
+
+class ViewOperatorActionSelect(TypedDict):
+    action: Literal["select"]
+    node_id: CommonNonBlankString
+    item_ids: list[CommonNonBlankString]
+
+
+class ViewOperatorActionInterrupt(TypedDict):
+    action: Literal["interrupt"]
+    note: NotRequired[str]
+
+
+class ViewOperatorActionActivate(TypedDict):
+    action: Literal["activate"]
+    node_id: CommonNonBlankString
+    copy: NotRequired[ViewEachCopy]
+
+
+class ViewOperatorActionReorder(TypedDict):
+    """Move one item of a reorderable `each` or table before another item, or to the
+    end when `before_id` is null.
+    """
+
+    action: Literal["reorder"]
+    node_id: CommonNonBlankString
+    item_id: str
+    before_id: str | None
+    base_seq: int
+
+
+class ViewOperatorActionChange(TypedDict):
+    action: Literal["change"]
+    node_id: CommonNonBlankString
+    value: ViewInputValue
+    base_seq: NotRequired[int]
+
+
+class ViewOperatorActionDraft(TypedDict):
+    action: Literal["draft"]
+    node_id: CommonNonBlankString
+    thread_id: NotRequired[CommonNonBlankString]
+    anchor: NotRequired[ViewAnchor]
+    item_id: NotRequired[CommonNonBlankString]
+    body: str | None
+    base_seq: NotRequired[int]
+    revision: NotRequired[CommonNonBlankString]
+
+
+class ViewOperatorActionShortcut(TypedDict):
+    action: Literal["shortcut"]
+    key: ViewShortcutKey
+
+
+class ViewOperatorActionConnect(TypedDict):
+    action: Literal["connect"]
+
+
+ViewOperatorAction: TypeAlias = (
+    ViewOperatorActionSubmit
+    | ViewOperatorActionCancel
+    | ViewOperatorActionSelect
+    | ViewOperatorActionInterrupt
+    | ViewOperatorActionActivate
+    | ViewOperatorActionReorder
+    | ViewOperatorActionChange
+    | ViewOperatorActionDraft
+    | ViewOperatorActionShortcut
+    | ViewOperatorActionConnect
+)
 
 
 class ViewNode(TypedDict):

@@ -379,6 +379,14 @@
         "output"
       ]
     },
+    "billing": {
+      "description": "How a person pays for a model: with an API key, with an account, or not at all.",
+      "enum": [
+        "local",
+        "metered",
+        "subscription"
+      ]
+    },
     "model": {
       "description": "One model that the pickers show, with price, billing, capabilities and the limits report of its provider.",
       "type": "object",
@@ -427,11 +435,7 @@
           ]
         },
         "billing": {
-          "enum": [
-            "local",
-            "metered",
-            "subscription"
-          ]
+          "$ref": "#/$defs/billing"
         },
         "context": {
           "oneOf": [

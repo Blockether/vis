@@ -11,11 +11,21 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextvars import ContextVar
 from functools import cache, lru_cache
 from pathlib import Path
-from typing import TYPE_CHECKING, NamedTuple, TypedDict, TypeGuard, TypeVar, cast
+from typing import (
+    TYPE_CHECKING,
+    Literal,
+    NamedTuple,
+    TypedDict,
+    TypeGuard,
+    TypeVar,
+    cast,
+    overload,
+)
 
 if TYPE_CHECKING:
     from typing import NotRequired
 
+    from blockether.vis import _types_generated as _types
     from blockether.vis._backend._transport import RouteEntry
     from blockether.vis._backend.host import HostBackend
     from blockether.vis._extension_contract import ExtensionDeclaration
@@ -504,7 +514,96 @@ def _local_problems(name: str, definition: str | None, value: object) -> list[st
 _T = TypeVar("_T")
 
 
-def validate(name: str, definition: str | None, value: _T) -> _T:
+# The definitions that the SDK reads from an answer. A test holds each type to its definition.
+@overload
+def validate(
+    name: Literal["activity"], definition: Literal["projection"], value: object
+) -> _types.ActivityProjection: ...
+
+
+@overload
+def validate(
+    name: Literal["agents"], definition: Literal["record"], value: object
+) -> _types.AgentsRecord: ...
+
+
+@overload
+def validate(
+    name: Literal["agents"], definition: Literal["subagent_tasks"], value: object
+) -> _types.AgentsSubagentTasks: ...
+
+
+@overload
+def validate(
+    name: Literal["agents"], definition: Literal["timeline"], value: object
+) -> _types.AgentsTimeline: ...
+
+
+@overload
+def validate(
+    name: Literal["gateway"], definition: Literal["council_readiness"], value: object
+) -> _types.CouncilReadiness: ...
+
+
+@overload
+def validate(
+    name: Literal["gateway"], definition: Literal["council_watch_task"], value: object
+) -> _types.CouncilWatchTask: ...
+
+
+@overload
+def validate(
+    name: Literal["gateway"], definition: Literal["task_cancel"], value: object
+) -> _types.TaskCancel: ...
+
+
+@overload
+def validate(
+    name: Literal["gateway"], definition: Literal["task_status"], value: object
+) -> _types.TaskStatus: ...
+
+
+@overload
+def validate(
+    name: Literal["provider"], definition: Literal["model"], value: object
+) -> _types.ProviderModel: ...
+
+
+@overload
+def validate(
+    name: Literal["provider"], definition: Literal["models"], value: object
+) -> list[_types.ProviderModel]: ...
+
+
+@overload
+def validate(
+    name: Literal["provider"], definition: Literal["report"], value: object
+) -> _types.ProviderReport: ...
+
+
+@overload
+def validate(
+    name: Literal["view"], definition: Literal["input_view"], value: object
+) -> _types.ViewInputView: ...
+
+
+@overload
+def validate(
+    name: Literal["view"], definition: Literal["live_view"], value: object
+) -> _types.ViewLiveView: ...
+
+
+@overload
+def validate(
+    name: Literal["view"], definition: Literal["operator_action"], value: object
+) -> _types.ViewOperatorAction: ...
+
+
+@overload
+def validate(name: str, definition: str | None, value: _T) -> _T: ...
+
+
+def validate(name: str, definition: str | None, value: object) -> object:
     """Validate portable JSON data, returning it or raising a payload-free ValueError.
 
     The error names each failed field, rule and limit, never the value. Schemas

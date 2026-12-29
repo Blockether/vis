@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Self, TypeAlias
 from blockether.vis._entities._data import field
 from blockether.vis._ops import Entity, Maker, operation
 from blockether.vis.types import (
+    ProviderBilling,
     ProviderModelModalities,
     ProviderPricing,
     ProviderReport,
@@ -35,7 +36,7 @@ class Model(Entity[_Record]):
     pricing: ProviderPricing | None = field(
         "pricing", "The rates for this model.", None
     )
-    billing: str = field("billing", "The billing method of this model.")
+    billing: ProviderBilling = field("billing", "The billing method of this model.")
     provider_limits: ProviderReport = field(
         "limits", "The limits report of this provider."
     )

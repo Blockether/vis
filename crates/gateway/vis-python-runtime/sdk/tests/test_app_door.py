@@ -565,6 +565,7 @@ def test_the_recorder_answers_and_tells_an_action_as_the_gateway():
     view["nodes"] += [
         {"id": "port", "type": "plaintext", "label": "Port"},
         {"id": "send", "type": "button", "label": "Send", "action": "submit"},
+        {"id": "talk", "type": "thread", "messages": []},
     ]
     heard = []
     recorder = LiveRecorder(object())
@@ -575,6 +576,9 @@ def test_the_recorder_answers_and_tells_an_action_as_the_gateway():
         "activate": recorder.activate("go"),
         "change": recorder.change("port", "80"),
         "shortcut": recorder.press_shortcut("r"),
+        "draft": recorder._operator(
+            {"action": "draft", "node_id": "talk", "body": "a"}
+        ),
         "submit": recorder.submit("send"),
     }
     for action, answer in answers.items():
@@ -585,6 +589,7 @@ def test_the_recorder_answers_and_tells_an_action_as_the_gateway():
         "activate",
         "change",
         "shortcut",
+        "draft",
         "validate",
     ]
     for event in heard:

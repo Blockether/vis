@@ -1,5 +1,6 @@
 """The SDK reads its vocabulary from the vis-contract schemas, not from a copy."""
 
+import ast
 import copy
 import json
 import sys
@@ -449,3 +450,29 @@ def test_an_extension_takes_the_prompt_audiences_of_the_schema(monkeypatch, gate
     monkeypatch.setitem(audiences, "enum", ["all"])
     with pytest.raises(ValueError, match="prompt_audience must be one of: all$"):
         declaration("leader")._compile()._spec()
+
+
+def test_a_checked_definition_has_its_own_type():
+    """`validate` gives a type for the definitions that the SDK reads from an answer."""
+    source = ast.parse(Path(_contracts.__file__).read_text(encoding="utf-8"))
+    found = 0
+    for node in source.body:
+        if not isinstance(node, ast.FunctionDef) or node.name != "validate":
+            continue
+        words = [ast.unparse(arg.annotation) for arg in node.args.args[:2]]
+        if not all(word.startswith("Literal[") for word in words):
+            continue
+        name, definition = (
+            ast.literal_eval(word.removeprefix("Literal")).pop() for word in words
+        )
+
+        def named(key, schema=name):
+            prefix = "" if schema == "gateway" else schema
+            return f"_types.{prefix}_{key}".title().replace("_", "")
+
+        items = _contracts.definition(name, definition).get("items", {})
+        one = items.get("$ref", "").rpartition("/")[2]
+        answer = ast.unparse(node.returns).replace("_types", "Types")
+        assert answer in (named(definition), f"list[{named(one)}]")
+        found += 1
+    assert found

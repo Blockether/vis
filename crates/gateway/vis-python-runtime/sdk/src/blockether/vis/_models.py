@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 from blockether.vis._contracts import validate
 from blockether.vis._wire import _LazyModule, build
@@ -33,7 +33,7 @@ class Model:
     name: str
     label: str
     pricing: _types.ProviderPricing | None
-    billing: str
+    billing: _types.ProviderBilling
     is_reasoning_supported: bool
     reasoning_options: tuple[str, ...]
     is_tools_supported: bool
@@ -53,8 +53,7 @@ class Model:
     @classmethod
     def from_wire(cls, value: Mapping[str, object]) -> Model:
         """Make a model from its wire form. Raise ValueError when the data does not match the contract schema."""
-        validate("provider", "model", value)
-        row = cast("_types.ProviderModel", value)
+        row = validate("provider", "model", value)
         options = tuple(row["reasoning_options"])
         known = {**row, "reasoning_options": options}
         return build(cls, cls.__dataclass_fields__, known)

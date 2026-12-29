@@ -3,48 +3,47 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from typing import TYPE_CHECKING
 
-from blockether.vis._contracts import rule
 from blockether.vis._ops import operation
-from blockether.vis._wire import JSONObject
+
+if TYPE_CHECKING:
+    from blockether.vis import _types_generated as _types
 
 __all__ = ["block", "repair", "env"]
 
 
 @operation("hooks.block")
-def block(reason: object, hint: object = None) -> JSONObject:
+def block(reason: object, hint: object = None) -> _types.HookBlock:
     """Refuse the operation and give a reason."""
     ...
 
 
 @operation("hooks.repair")
-def repair(source: str, *, notes: Sequence[str]) -> JSONObject:
+def repair(source: str, *, notes: Sequence[str]) -> _types.HookRepair:
     """Return corrected source and describe the changes."""
     ...
 
 
 @operation("hooks.env")
-def env(variables: Mapping[str, str | None]) -> JSONObject:
+def env(variables: Mapping[str, str | None]) -> _types.HookEnv:
     """Allow the operation with changes to its environment."""
     ...
 
 
-def _block(reason: object, hint: object = None) -> JSONObject:
+def _block(reason: object, hint: object = None) -> _types.HookBlock:
     """Refuse the call a `before` op hook is deciding.
 
     The model reads `reason` as the tool failure. `hint` tells it what to do next;
     without one, the failure advises asking the user before a retry.
     """
-    refusal: JSONObject = {
-        "marker": rule("gateway", "hook_block", "properties", "marker")["const"],
-        "reason": str(reason),
-    }
+    refusal: _types.HookBlock = {"marker": "block", "reason": str(reason)}
     if hint is not None:
         refusal["hint"] = str(hint)
     return refusal
 
 
-def _repair(source: str, *, notes: Sequence[str]) -> JSONObject:
+def _repair(source: str, *, notes: Sequence[str]) -> _types.HookRepair:
     """Return repaired source from a before hook, without writing or running it.
 
     Only patch accepts this decision. Vis repairs py3 blocks
@@ -60,14 +59,10 @@ def _repair(source: str, *, notes: Sequence[str]) -> JSONObject:
         or not all(isinstance(note, str) and note.strip() for note in notes)
     ):
         raise ValueError("Repair notes must be a non-empty sequence of strings")
-    return {
-        "marker": rule("gateway", "hook_repair", "properties", "marker")["const"],
-        "source": source,
-        "notes": list(notes),
-    }
+    return {"marker": "repair", "source": source, "notes": list(notes)}
 
 
-def _env(variables: Mapping[str, str | None]) -> JSONObject:
+def _env(variables: Mapping[str, str | None]) -> _types.HookEnv:
     """Allow the call a `before` op hook is deciding, with more environment variables.
 
     The tool reads them with `call_env()` and gives them to the processes that
@@ -81,7 +76,4 @@ def _env(variables: Mapping[str, str | None]) -> JSONObject:
             raise ValueError("hooks.env names must be nonblank text without '='")
         if value is not None and not isinstance(value, str):
             raise ValueError(f"hooks.env value of {name} must be text or None")
-    return {
-        "marker": rule("gateway", "hook_env", "properties", "marker")["const"],
-        "env": dict(variables),
-    }
+    return {"marker": "env", "env": dict(variables)}

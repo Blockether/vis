@@ -147,7 +147,7 @@
       "type": "object",
       "properties": {
         "session_id": { "type": "string", "minLength": 1 },
-        "status": { "$ref": "#/$defs/agent/properties/status" },
+        "status": { "$ref": "#/$defs/status" },
         "cancelled": {
           "type": "array",
           "maxItems": 1,
@@ -239,6 +239,18 @@
         }
       ]
     },
+    "status": {
+      "description": "The state of an agent.",
+      "enum": [
+        "waiting",
+        "queued",
+        "running",
+        "completed",
+        "failed",
+        "cancelled",
+        "blocked"
+      ]
+    },
     "agent": {
       "type": "object",
       "properties": {
@@ -274,15 +286,7 @@
           "$ref": "#/$defs/role"
         },
         "status": {
-          "enum": [
-            "waiting",
-            "queued",
-            "running",
-            "completed",
-            "failed",
-            "cancelled",
-            "blocked"
-          ]
+          "$ref": "#/$defs/status"
         },
         "after": {
           "$comment": "The task ids that must complete before this task starts.",
@@ -459,6 +463,19 @@
         }
       }
     },
+    "record_status": {
+      "description": "The state of an agent in its record. An agent that waits for an answer is `asking`.",
+      "enum": [
+        "waiting",
+        "queued",
+        "running",
+        "asking",
+        "completed",
+        "failed",
+        "cancelled",
+        "blocked"
+      ]
+    },
     "record": {
       "type": "object",
       "properties": {
@@ -477,16 +494,7 @@
           ]
         },
         "status": {
-          "enum": [
-            "waiting",
-            "queued",
-            "running",
-            "asking",
-            "completed",
-            "failed",
-            "cancelled",
-            "blocked"
-          ]
+          "$ref": "#/$defs/record_status"
         },
         "after": {
           "anyOf": [
@@ -681,7 +689,7 @@
                 "minLength": 1
               },
               "status": {
-                "$ref": "#/$defs/agent/properties/status"
+                "$ref": "#/$defs/status"
               },
               "outcome": {
                 "$ref": "#/$defs/result/properties/outcome"

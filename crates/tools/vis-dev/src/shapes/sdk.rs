@@ -40,6 +40,9 @@ from blockether.vis._wire import JSONValue as JSONValue
 const NAMED: &[(&str, &str)] = &[
     (GATEWAY, "/$defs/decision_request"),
     (GATEWAY, "/$defs/client_call_result"),
+    (GATEWAY, "/$defs/hook_block"),
+    (GATEWAY, "/$defs/hook_env"),
+    (GATEWAY, "/$defs/hook_repair"),
     (GATEWAY, "/$defs/subscription_ready"),
     ("extension", "/$defs/app"),
     ("extension", "/$defs/app_action"),
@@ -58,6 +61,7 @@ const NAMED: &[(&str, &str)] = &[
     ("extension", "/$defs/tool_group"),
     ("extension-host", "/$defs/attachment_descriptor"),
     (SDK, "/$defs/table"),
+    ("view", "/$defs/operator_action"),
 ];
 
 /// The contract of the operations of the SDK.
