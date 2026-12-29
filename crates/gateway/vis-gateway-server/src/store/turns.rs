@@ -8,7 +8,10 @@ use vis_contract::{
     extensions::StateEntry,
     sessions::SessionGoal,
     steps::{IterationAttachment, StepError, StepStatus, StepUserInput},
-    turns::{QueueHold, RequestFile, RequestKind, TurnSettledStatus as Settled, TurnUtilization},
+    turns::{
+        AttachmentAudience, QueueHold, RequestFile, RequestKind, TurnSettledStatus as Settled,
+        TurnUtilization,
+    },
 };
 use vis_engine::{
     driver::{Record, Run},
@@ -338,7 +341,7 @@ impl StepWrite {
                 .map(|image| db::NewAttachment {
                     kind: Some("image".into()),
                     media_type: image.media_type,
-                    audience: Some("user".into()),
+                    audience: Some(AttachmentAudience::User),
                     base64: Some(image.data),
                     ..Default::default()
                 })

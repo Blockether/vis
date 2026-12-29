@@ -3,6 +3,7 @@
 use crate::views::{Sent, strict};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use vis_contract::turns::AttachmentAudience;
 
 pub const INLINE_LIMIT: usize = 128 * 1024;
 
@@ -91,7 +92,7 @@ impl Inline {
             media_type: &self.media_type,
             kind: self.kind(),
             size: self.bytes.len(),
-            audience: "user",
+            audience: AttachmentAudience::User,
             filename: self.filename.as_deref(),
         })
     }
@@ -105,7 +106,7 @@ struct Descriptor<'a> {
     media_type: &'a str,
     kind: &'static str,
     size: usize,
-    audience: &'static str,
+    audience: AttachmentAudience,
     #[serde(skip_serializing_if = "Option::is_none")]
     filename: Option<&'a str>,
 }

@@ -1,7 +1,7 @@
 use crate::prelude::*;
 use vis_contract::nullable::Nullable;
 pub use vis_contract::{
-    turns::{AttachmentOrigin, TurnAttachmentSource},
+    turns::{AttachmentAudience, AttachmentOrigin, TurnAttachmentSource},
     view::LiveOwner,
     voice::SpeechSegment,
 };
@@ -14,7 +14,7 @@ pub struct NewAttachment {
     pub kind: Option<String>,
     pub filename: Option<String>,
     pub reference: Option<String>,
-    pub audience: Option<String>,
+    pub audience: Option<AttachmentAudience>,
     pub base64: Option<String>,
     pub storage_uri: Option<String>,
     pub size: Option<i64>,
@@ -38,7 +38,7 @@ pub struct AttachmentInfo {
     pub filename: Option<String>,
     pub reference: Option<String>,
     pub version: i64,
-    pub audience: String,
+    pub audience: AttachmentAudience,
     pub transcription: Option<String>,
     pub transcription_segments: Option<Vec<SpeechSegment>>,
     pub storage_uri: Option<String>,

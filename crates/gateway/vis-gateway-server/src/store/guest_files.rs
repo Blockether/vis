@@ -2,7 +2,7 @@
 use super::{NativeStore, Worker, db, run_state};
 use crate::server::NativeRandom;
 use std::sync::{Arc, Mutex, PoisonError};
-use vis_contract::turns::{AttachmentAudience, TurnAttachmentSource};
+use vis_contract::turns::TurnAttachmentSource;
 use vis_engine::driver::{Invocation, Run};
 use vis_gateway_core::ports::Random;
 use vis_guest::runtime::services::attachments::{
@@ -223,7 +223,7 @@ fn descriptor(row: db::SessionAttachment<db::AttachmentMeta>) -> SessionFile {
             turn_id: row.turn_soul_id,
         },
         is_pending: false,
-        audience: AttachmentAudience::from_wire(&info.audience).unwrap_or(AttachmentAudience::Both),
+        audience: info.audience,
         call: row.iteration_id.map(|iteration_id| MadeBy {
             iteration_id,
             tool_call_id: info.tool_call_id,
@@ -373,7 +373,7 @@ impl Attachments for GuestFiles {
                     media_type: draft.media_type,
                     kind: Some(draft.kind),
                     filename: Some(draft.filename),
-                    audience: Some(draft.audience.wire().into()),
+                    audience: Some(draft.audience),
                     base64,
                     storage_uri,
                     size: Some(size),

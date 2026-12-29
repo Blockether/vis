@@ -257,7 +257,7 @@ fn answer_sources_are_bound_to_the_session_and_delivered_council_entries() {
             council_entry_id: Some(entries[0].cast_signed()),
             council_later_entry_ids: vec![entries[1].cast_signed()],
             attachments: vec![NewAttachment {
-                audience: Some("user".into()),
+                audience: Some(AttachmentAudience::User),
                 media_type: "text/plain".into(),
                 base64: Some("YQ==".into()),
                 ..Default::default()

@@ -157,7 +157,8 @@ pub(super) fn load(
             let found = steps.remove(&id).unwrap_or_default();
             let mut files = attachments.remove(&id).unwrap_or_default();
             files.retain(|a| {
-                a.info.audience != "model" && !tool_output::is_output(a.info.storage_uri.as_deref())
+                a.info.audience != AttachmentAudience::Model
+                    && !tool_output::is_output(a.info.storage_uri.as_deref())
             });
             let agents = by_turn.remove(&id);
             let files: Vec<_> = files.into_iter().map(turn_file).collect();
@@ -316,7 +317,7 @@ fn descriptor(iteration: &str, index: u64, info: db::AttachmentInfo) -> Iteratio
         media_type: info.media_type,
         filename: info.filename,
         version: natural(info.version),
-        audience: AttachmentAudience::from_wire(&info.audience).unwrap_or(AttachmentAudience::Both),
+        audience: info.audience,
         size: natural(info.size),
         storage: reference.map(|_| IterationAttachmentStorage::Reference),
         path: reference.map(str::to_owned),
@@ -345,7 +346,7 @@ pub(super) fn turn_file(row: db::Attachment) -> TurnAttachment {
         filename: info.filename,
         reference: info.reference,
         version: natural(info.version),
-        audience: AttachmentAudience::from_wire(&info.audience).unwrap_or(AttachmentAudience::Both),
+        audience: info.audience,
         storage_uri: info.storage_uri,
         size: natural(info.size),
         queued_turn_id: info.queued_turn_id.map(Into::into),
@@ -372,7 +373,7 @@ fn visible(rows: Vec<db::AttachmentMeta>) -> impl Iterator<Item = (u64, db::Atta
     let rows = rows.into_iter().map(|row| row.info);
     // Filter after numbering: visible siblings keep the same download URLs.
     (0..)
-        .zip(rows.filter(|info| info.audience != "model"))
+        .zip(rows.filter(|info| info.audience != AttachmentAudience::Model))
         .filter(|(_, info)| !tool_output::is_output(info.storage_uri.as_deref()))
 }
 
@@ -438,7 +439,7 @@ pub(super) fn artifact_meta(
         .iteration_attachments_meta(iteration)?
         .into_iter()
         .map(|a| a.info)
-        .filter(|a| a.audience != "model")
+        .filter(|a| a.audience != AttachmentAudience::Model)
         .nth(index)
         .filter(|row| !tool_output::is_output(row.storage_uri.as_deref())))
 }
@@ -484,7 +485,8 @@ pub(super) fn turn_attachments(
         db.sent_attachments(sid, turn, &options)?
     };
     rows.retain(|a| {
-        a.info.audience != "model" && !tool_output::is_output(a.info.storage_uri.as_deref())
+        a.info.audience != AttachmentAudience::Model
+            && !tool_output::is_output(a.info.storage_uri.as_deref())
     });
     Ok((!rows.is_empty()).then_some(rows))
 }

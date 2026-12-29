@@ -4295,7 +4295,7 @@ fn replay_png(name: &str) -> vis_store::NewAttachment {
     vis_store::NewAttachment {
         filename: Some(name.into()),
         media_type: "image/png".into(),
-        audience: Some("both".into()),
+        audience: Some(vis_contract::turns::AttachmentAudience::Both),
         base64: Some(PNG.into()),
         ..Default::default()
     }

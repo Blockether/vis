@@ -1,6 +1,7 @@
 use super::*;
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
+use vis_contract::turns::AttachmentAudience;
 use vis_gateway_core::snapshot::trajectory::{
     Budget, Document, ExtraMetrics, File, Metrics, ModelCall, Parent, StoredTurn, Trajectory,
 };
@@ -110,7 +111,7 @@ impl Builder<'_> {
         let mut attachments = BTreeMap::<String, Vec<File>>::new();
         for row in self.store.session_attachments_meta(sid).map_err(map_err)? {
             let info = row.attachment.info;
-            if info.audience != "model" {
+            if info.audience != AttachmentAudience::Model {
                 attachments
                     .entry(row.iteration_id.unwrap_or(row.turn_soul_id))
                     .or_default()

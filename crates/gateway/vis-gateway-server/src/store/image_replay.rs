@@ -5,7 +5,10 @@ use std::{
     collections::BTreeSet,
     fmt::{self, Write as _},
 };
-use vis_contract::context::{OmittedImage, OmittedImages};
+use vis_contract::{
+    context::{OmittedImage, OmittedImages},
+    turns::AttachmentAudience,
+};
 use vis_engine::{
     driver::Run,
     fold::{FoldSnapshot, Scope},
@@ -491,7 +494,8 @@ fn replay(
                 turn,
                 iteration: index,
             };
-            (info.audience != "user" && (row.turn_id != run.turn_id || index < iteration))
+            (info.audience != AttachmentAudience::User
+                && (row.turn_id != run.turn_id || index < iteration))
                 .then_some(scope)
         });
         let Some(scope) = scope else { continue };
@@ -846,7 +850,7 @@ mod tests {
             filename: Some(name.into()),
             media_type: "image/png".into(),
             base64: Some(PNG.into()),
-            audience: Some("both".into()),
+            audience: Some(AttachmentAudience::Both),
             tool_call_id: Some("call".into()),
             ..Default::default()
         }
@@ -1766,7 +1770,7 @@ mod tests {
             &db,
             &run,
             vec![db::NewAttachment {
-                audience: Some("user".into()),
+                audience: Some(AttachmentAudience::User),
                 ..image("hidden")
             }],
         );
@@ -1848,7 +1852,7 @@ mod tests {
             &db,
             &run,
             vec![db::NewAttachment {
-                audience: Some("user".into()),
+                audience: Some(AttachmentAudience::User),
                 ..image("hidden")
             }],
         );

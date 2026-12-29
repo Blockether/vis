@@ -30,6 +30,12 @@ fn fitting<T: DeserializeOwned>(cells: &mut Cells<'_>) -> rusqlite::Result<Optio
     cells.json_or(|rows| serde_json::from_value(rows).ok())
 }
 
+/// Who can see a file. All can see one whose word is not known.
+fn audience(cells: &mut Cells<'_>) -> rusqlite::Result<AttachmentAudience> {
+    let audience = cells.text()?.and_then(AttachmentAudience::from_wire);
+    Ok(audience.unwrap_or(AttachmentAudience::Both))
+}
+
 /// A file with the metadata of `METADATA`.
 const INFO: Columns<AttachmentInfo> = columns!(AttachmentInfo {
     id: "a.id",
@@ -41,7 +47,7 @@ const INFO: Columns<AttachmentInfo> = columns!(AttachmentInfo {
     filename: "a.filename",
     reference: "a.reference",
     version: "a.version",
-    audience: "a.audience",
+    audience: "a.audience" => audience,
     transcription: "json_extract(transcript.value,'$.text')" => transcription,
     transcription_segments: "json_extract(transcript.value,'$.segments')" => fitting,
     storage_uri: "a.storage_uri",
@@ -195,7 +201,7 @@ fn insert(
     target: &AttachmentTarget<'_>,
     input: &NewAttachment,
     default_kind: &str,
-    default_audience: &str,
+    default_audience: AttachmentAudience,
 ) -> Result<Option<StoredAttachment>> {
     let bytes = if input.storage_uri.is_none() {
         let encoded = input.base64.as_deref().unwrap_or_default();
@@ -231,11 +237,7 @@ fn insert(
         1
     };
     let id = supplied_id.map_or_else(|| new_id(db), |id| Ok(id.to_owned()))?;
-    let audience = match input.audience.as_deref().unwrap_or(default_audience) {
-        "user" => "user",
-        "model" => "model",
-        _ => "both",
-    };
+    let audience = input.audience.unwrap_or(default_audience).wire();
     crate::execute_cached(db, "INSERT INTO session_attachment(id,session_turn_soul_id,session_turn_iteration_id,tool_call_id,position,kind,media_type,filename,reference,version,
         audience,storage_uri,size_bytes,compaction_pending,created_at,queued_turn_id,bytes)
         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)",params![id,target.turn,target.iteration,input.tool_call_id,target.position,
@@ -383,7 +385,7 @@ pub(crate) fn insert_batch(
             },
             item,
             "image",
-            "both",
+            AttachmentAudience::Both,
         )?;
     }
     Ok(())
@@ -402,7 +404,7 @@ pub(crate) fn insert_sent(db: &Connection, sent: &SentAttachments, now: i64) -> 
             },
             item,
             "image",
-            "both",
+            AttachmentAudience::Both,
         )?
         .ok_or(crate::Error::Invalid("Invalid delivered attachment."))?;
     }
@@ -532,7 +534,7 @@ impl SqliteStore {
             let Some(turn)=one(db,"SELECT s.session_turn_soul_id FROM session_turn_iteration i JOIN session_turn_state s ON s.id=i.session_turn_state_id WHERE i.id=?1",[id],|r|r.get::<_,String>(0))? else{return Ok(None)};
             let position=crate::value(db, "SELECT coalesce(max(position)+1,0) FROM session_attachment WHERE session_turn_iteration_id=?1 AND tool_call_id IS NULL",[id],|r|r.get(0))?;
             let mut input=input.clone();input.tool_call_id=None;input.id=None;input.version=None;input.reference=None;input.transcription=None;input.transcription_segments=None;input.transcription_status=None;
-            insert(db,&AttachmentTarget{turn:&turn,iteration:Some(id),queued:None,position,now:crate::now_ms()},&input,"doc","user")
+            insert(db,&AttachmentTarget{turn:&turn,iteration:Some(id),queued:None,position,now:crate::now_ms()},&input,"doc",AttachmentAudience::User)
         })
     }
 }
@@ -1014,7 +1016,7 @@ mod replay_tests {
                 turn_id: turn.clone(),
                 attachments: vec![NewAttachment {
                     media_type: "image/png".into(),
-                    audience: Some("both".into()),
+                    audience: Some(AttachmentAudience::Both),
                     ..Default::default()
                 }],
                 ..Default::default()

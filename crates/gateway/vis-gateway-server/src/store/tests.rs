@@ -11,6 +11,7 @@ use vis_contract::{
     calls::{SavedActivity, SavedHistory, StoredCall},
     provider::{RouterFleet, RouterProvider},
     steps::{StepLimit, StepRead, StepRecord},
+    turns::AttachmentAudience,
 };
 use vis_gateway_core::{
     Body, Config, Gateway, Ports, Request, Response,
@@ -454,26 +455,26 @@ async fn replayed_images_filter_audience_and_report_unreadable_payloads() {
                 session_id: session_id.clone(),
                 ..Default::default()
             })?;
-            let image = |audience: &str| db::NewAttachment {
+            let image = |audience: AttachmentAudience| db::NewAttachment {
                 media_type: "image/png".into(),
                 base64: Some(PNG.into()),
-                audience: Some(audience.into()),
+                audience: Some(audience),
                 tool_call_id: Some("call".into()),
                 ..Default::default()
             };
             w.db.iteration_append(&db::NewIteration {
                 turn_id: turn.clone(),
                 attachments: vec![
-                    image("both"),
-                    image("user"),
+                    image(AttachmentAudience::Both),
+                    image(AttachmentAudience::User),
                     db::NewAttachment {
                         media_type: "image/jpeg".into(),
-                        ..image("both")
+                        ..image(AttachmentAudience::Both)
                     },
-                    image("model"),
+                    image(AttachmentAudience::Model),
                     db::NewAttachment {
                         storage_uri: Some("vis-ref:///never-open".into()),
-                        ..image("both")
+                        ..image(AttachmentAudience::Both)
                     },
                 ],
                 ..Default::default()
@@ -1441,7 +1442,7 @@ async fn session_create_rejects_bad_manifests_before_writing_and_attaches_valid_
     let body: Value = serde_json::from_slice(&bytes).unwrap();
     let sid = body["id"].as_str().unwrap();
     let attached = g.services().client_extensions.declarations(sid);
-    assert_eq!(attached[..], valid["extensions"].as_array().unwrap()[..]);
+    assert_eq!(attached, valid["extensions"].as_array().unwrap().clone());
     assert_eq!(events.calls.load(Ordering::SeqCst), 1);
     drop(g);
     drop(store);
@@ -1834,17 +1835,17 @@ async fn transcript_hydrates_visible_artifacts_and_exports_markdown() {
                     }))
                 },
             )?;
-            let image = |filename: &str, audience: &str| db::NewAttachment {
+            let image = |filename: &str, audience: AttachmentAudience| db::NewAttachment {
                 media_type: "image/png".into(),
                 base64: Some("AQID".into()),
                 filename: Some(filename.into()),
-                audience: Some(audience.into()),
+                audience: Some(audience),
                 ..Default::default()
             };
             let turn = w.db.turn_create(&db::NewTurn {
                 session_id: sid.clone(),
                 user_request: Some("Show the document".into()),
-                attachments: vec![image("request.png", "both")],
+                attachments: vec![image("request.png", AttachmentAudience::Both)],
                 ..Default::default()
             })?;
             w.db.iteration_append(&db::NewIteration {
@@ -1874,8 +1875,8 @@ async fn transcript_hydrates_visible_artifacts_and_exports_markdown() {
                     ..Default::default()
                 }),
                 attachments: vec![
-                    image("model-only.png", "model"),
-                    image("visible.png", "user"),
+                    image("model-only.png", AttachmentAudience::Model),
+                    image("visible.png", AttachmentAudience::User),
                 ],
                 ..Default::default()
             })?;
@@ -4013,7 +4014,7 @@ async fn show_attachment_reinspection_survives_store_restart() {
         let turn_id = w.db.turn_create(&db::NewTurn { session_id: session_id.clone(), ..Default::default() })?;
         let run_id = w.db.turn_states(&turn_id)?[0].state_id.clone();
         w.db.iteration_append(&db::NewIteration { turn_id: turn_id.clone(), attachments: vec![db::NewAttachment {
-            filename: Some("hidden.png".into()), media_type: "image/png".into(), audience: Some("user".into()),
+            filename: Some("hidden.png".into()), media_type: "image/png".into(), audience: Some(AttachmentAudience::User),
             base64: Some("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9kiZsAAAAASUVORK5CYII=".into()),
             tool_call_id: Some("image".into()), ..Default::default()
         }], ..Default::default() })?;
