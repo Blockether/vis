@@ -48,12 +48,17 @@ it('restores Modern from the single theme picker', async () => {
   expect(paintStoredTheme().id).toBe('high-contrast-dark');
 });
 
-it('uses the search height and a single frame with full-height mode dividers', () => {
+it('uses the search height and a single frame with full-height mode dividers', async () => {
+  const user = userEvent.setup();
   render(<SettingsDialog gateways={[]} onAddMachine={async () => {}} onClose={() => {}} />);
   const mode = screen.getByRole('radiogroup', { name: 'Mode' });
   expect(mode).toHaveClass('picker-height', 'border', 'border-field-edge', 'gap-(--layout-pixel)');
-  for (const option of screen.getAllByRole('radio')) {
-    expect(option).toHaveClass('type-picker-value', 'emphasis-strong');
+  for (const selected of screen.getAllByRole('radio')) {
+    await user.click(selected);
+    expect(selected).toHaveAttribute('aria-checked', 'true');
+    for (const option of screen.getAllByRole('radio')) {
+      expect(option).toHaveClass('type-picker-value', option === selected ? 'emphasis-strong' : 'emphasis-regular');
+    }
   }
   expect(screen.getByRole('combobox', { name: 'Theme' })).toHaveClass('picker-height');
   expect(screen.getByRole('searchbox').closest('[data-slot=search-input]')).toHaveClass('picker-height');

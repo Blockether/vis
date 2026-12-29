@@ -69,6 +69,7 @@
    SAME amber pair mirrored: Light's dark title band takes an amber face with dark ink,
    Dark's amber title band takes that pair swapped — an ink face with an amber mark. The
    branded way out is one identity, not another primary verb. */
+@custom-variant modern (&:where(:root[data-style='modern'] *));
 @custom-variant blockether-light
   (&:where([data-theme='blockether-light'], [data-theme='blockether-light'] *));
 @custom-variant blockether-dark

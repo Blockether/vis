@@ -45,7 +45,7 @@ it('finds application and machine settings with one search, and Escape clears it
   render(<SettingsDialog gateways={[{ url: URL_A, token: 't', label: 'tower' }]} onAddMachine={async () => {}} onClose={onClose} />);
   const search = screen.getByRole('searchbox', { name: 'Search settings' });
   expect(search.closest('[data-slot=search-input]')).toHaveClass('focus-within:ring-accent-edge', 'm-(--layout-sm)');
-  expect(search.closest('[data-slot=search-input]')).toHaveClass('search-band');
+  expect(search.closest('[data-slot=search-input]')).toHaveClass('search-band', 'modern:focus-within:ring-0', 'modern:focus-within:border-accent-edge');
   expect(search.closest('[data-slot=search-input]')).not.toHaveClass('min-h-(--layout-field)');
 
   await user.type(search, 'compress');
