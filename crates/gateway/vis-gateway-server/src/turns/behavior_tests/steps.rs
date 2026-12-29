@@ -60,8 +60,9 @@ async fn read(h: &Harness, sid: &str, tid: &str, query: &str) -> Value {
 }
 
 async fn stored(h: &Harness, sid: &str, tid: &str) -> Value {
-    let steps = h.store.turn_steps(sid.into(), tid.into()).await.unwrap();
-    json!(steps.unwrap())
+    let read = StepRead::All;
+    let steps = h.store.turn_steps(sid.into(), tid.into(), read).await;
+    json!(steps.unwrap().unwrap().steps)
 }
 
 async fn transcript_turn(h: &Harness, sid: &str, query: &str) -> Value {

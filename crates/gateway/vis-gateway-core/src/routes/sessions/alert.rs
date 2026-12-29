@@ -5,7 +5,7 @@ use crate::{
     services::ApiFuture,
     store::{TranscriptAttachments, TranscriptQuery},
 };
-use vis_contract::{content, sessions::SessionAlert, turns::RequestKind};
+use vis_contract::{content, sessions::SessionAlert, steps::StepLimit, turns::RequestKind};
 
 pub(super) fn route<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
@@ -29,6 +29,8 @@ pub(super) fn route<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFut
                 facts.session.id,
                 TranscriptQuery {
                     limit: Some(1),
+                    // The alert shows the answer and no step.
+                    step_limit: Some(StepLimit { steps: 1, bytes: 0 }),
                     attachments: TranscriptAttachments::Descriptors,
                     ..Default::default()
                 },

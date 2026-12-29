@@ -4,7 +4,7 @@ use vis_contract::{
     content::Block,
     context::Utilization,
     council::{CouncilOrigin, CouncilPublication, CouncilScope},
-    steps::{StepRecord, StepRevision, StepStatus},
+    steps::{StepLimit, StepRead, StepRecord, StepRevision, StepStatus},
     turns::RequestKind,
     usage::StoredHealth,
 };
@@ -285,7 +285,7 @@ fn the_end_of_a_turn_leaves_the_open_steps_of_other_turns() {
     }
     assert!(db.turn_finish(&ends, &FinishTurn::default()).unwrap());
     let status = |id: &str| {
-        db.turns_steps(&[id.to_owned()], None).unwrap()[id][0]
+        db.turns_steps(&[id.to_owned()], &StepRead::All).unwrap()[id][0]
             .revision
             .status
     };
@@ -752,7 +752,7 @@ fn packed(step: &serde_json::Value) -> PackedStep {
 }
 
 fn stored_steps(db: &SqliteStore, turn: &str) -> Vec<serde_json::Value> {
-    db.turns_steps(&[turn.to_owned()], None).unwrap()[turn]
+    db.turns_steps(&[turn.to_owned()], &StepRead::All).unwrap()[turn]
         .iter()
         .map(|row| json!(row.step))
         .collect()
@@ -769,13 +769,19 @@ fn a_limited_read_keeps_the_revisions_of_earlier_steps() {
         assert!(db.step_put(&turn, None, &packed(&step)).unwrap());
     }
     let ids = [turn.clone()];
-    let whole = db.turns_steps(&ids, None).unwrap().remove(&turn).unwrap();
-    let read = |newest| {
-        db.turns_steps(&ids, Some(newest))
+    let whole = db
+        .turns_steps(&ids, &StepRead::All)
+        .unwrap()
+        .remove(&turn)
+        .unwrap();
+    let within = |steps, bytes| {
+        let limit = StepLimit { steps, bytes };
+        db.turns_steps(&ids, &StepRead::Newest(limit))
             .unwrap()
             .remove(&turn)
             .unwrap()
     };
+    let read = |steps| within(steps, usize::MAX);
     let limited = read(2);
     assert_eq!(limited[2..], whole[2..]);
     for (short, full) in limited[..2].iter().zip(&whole) {
@@ -788,6 +794,61 @@ fn a_limited_read_keeps_the_revisions_of_earlier_steps() {
     }
     assert_eq!(read(4), whole);
     assert_eq!(read(9), whole);
+    // The bytes count from the newest step, and the step that passes them ends the read.
+    let last: usize = whole[2..].iter().map(|row| row.bytes).sum();
+    assert_eq!(within(9, last), limited);
+    assert_eq!(within(9, last + 1), limited);
+    let read = |bytes| {
+        within(9, bytes)
+            .iter()
+            .filter(|row| row.step.is_some())
+            .count()
+    };
+    assert_eq!([read(last - 1), read(0), read(usize::MAX)], [1, 0, 4]);
+    let at = |positions: &[u64]| {
+        let mut read = db
+            .turns_steps(&ids, &StepRead::At(positions.to_vec()))
+            .unwrap();
+        let rows = read.remove(&turn).unwrap();
+        assert!(
+            rows.iter()
+                .map(|row| &row.revision)
+                .eq(whole.iter().map(|row| &row.revision))
+        );
+        let steps = rows.into_iter().filter_map(|row| row.step);
+        steps.map(|step| step.position).collect::<Vec<_>>()
+    };
+    assert_eq!(at(&[4, 2, 9]), [2, 4]);
+    assert!(at(&[]).is_empty());
+}
+
+/// The size on the disk says little about a packed step: its head tells the size of its JSON.
+#[test]
+fn a_packed_step_counts_with_all_of_its_bytes() {
+    let db = SqliteStore::memory().unwrap();
+    let sid = session(&db);
+    let turn = turn(&db, &sid, "steps");
+    for (position, thinking) in [
+        (1, "a".to_owned()),
+        (2, "same ".repeat(40_000)),
+        (3, "b".to_owned()),
+    ] {
+        let step = serde_json::json!({"id":format!("{turn}:{position}"),"position":position,
+            "revision":1,"status":"done","blocks":[],"thinking":thinking});
+        assert!(db.step_put(&turn, None, &packed(&step)).unwrap());
+    }
+    let read = |bytes| {
+        let limit = StepLimit { steps: 16, bytes };
+        let rows = db
+            .turns_steps(std::slice::from_ref(&turn), &StepRead::Newest(limit))
+            .unwrap();
+        let rows = rows[&turn].iter();
+        rows.map(|row| (row.step.is_some(), row.bytes > 0))
+            .collect::<Vec<_>>()
+    };
+    let (yes, no) = ((true, true), (false, false));
+    assert_eq!(read(128 * 1024), [no, no, yes]);
+    assert_eq!(read(256 * 1024), [yes, yes, yes]);
 }
 
 #[test]

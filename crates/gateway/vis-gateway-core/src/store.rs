@@ -13,8 +13,8 @@ use vis_contract::{
     council::{CouncilEntry, CouncilPing, CouncilReplay, CouncilThread, NewCouncilEntry},
     open::Object,
     sessions::ModelPref,
-    steps::{SessionArtifact, Step},
-    turns::{ModelRoute, TranscriptTurn, Turn},
+    steps::{SessionArtifact, StepLimit, StepRead},
+    turns::{ModelRoute, TranscriptTurn, Turn, TurnSteps},
     usage::UsageTotals,
 };
 
@@ -241,9 +241,11 @@ pub enum ForkOutcome {
 pub struct TranscriptQuery {
     pub limit: Option<i64>,
     pub offset: Option<i64>,
-    /// Read this many of the newest stored steps of each turn in full. An earlier one has
-    /// only its id, position, revision and status.
-    pub step_limit: Option<usize>,
+    /// The newest stored steps of each turn to read in full. An earlier one has only its id,
+    /// position, revision and status.
+    pub step_limit: Option<StepLimit>,
+    /// The bytes of one page. The read stops at the turn that passes it, from the newest.
+    pub page_bytes: Option<usize>,
     pub attachments: TranscriptAttachments,
 }
 
@@ -442,7 +444,7 @@ pub trait Store: Send + Sync {
         session_usage(id: String) -> Option<UsageTotals>;
         session_turns(id: String) -> Vec<Turn>;
         session_turn(id: String, turn: String) -> Option<Turn>;
-        turn_steps(id: String, turn: String) -> Option<Vec<Step>>;
+        turn_steps(id: String, turn: String, read: StepRead) -> Option<TurnSteps>;
         session_fork(id: String, through: Option<String>) -> ForkOutcome;
         session_create(input: NewSession) -> SessionCreation;
         session_pin_model(id: String, pin: ModelPref) -> ();

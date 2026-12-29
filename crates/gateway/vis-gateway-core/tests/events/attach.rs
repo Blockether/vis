@@ -1,7 +1,10 @@
 use super::*;
 
 use serde::Deserialize;
-use vis_contract::steps::Step;
+use vis_contract::{
+    steps::{Step, StepRead, StepRevision},
+    turns::TurnSteps,
+};
 use vis_gateway_core::store::{SessionFacts, SessionRecord, Store, StoreFuture};
 
 struct Sessions;
@@ -1177,8 +1180,19 @@ fn a_steps_read_joins_the_stored_steps_with_the_newer_live_step() {
     #[derive(Debug)]
     struct Steps(Vec<Step>);
     impl Store for Steps {
-        fn turn_steps(&self, _: String, turn: String) -> StoreFuture<'_, Option<Vec<Step>>> {
-            Box::pin(async move { Ok((turn == TURN).then(|| self.0.clone())) })
+        fn turn_steps(
+            &self,
+            _: String,
+            turn: String,
+            _: StepRead,
+        ) -> StoreFuture<'_, Option<TurnSteps>> {
+            Box::pin(async move {
+                Ok((turn == TURN).then(|| TurnSteps {
+                    turn_id: turn.into(),
+                    revisions: self.0.iter().map(StepRevision::from).collect(),
+                    steps: self.0.clone(),
+                }))
+            })
         }
     }
     let step = |position: u64, revision: u64, status: &str| {

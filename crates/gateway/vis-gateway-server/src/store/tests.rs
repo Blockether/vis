@@ -10,6 +10,7 @@ use std::{
 use vis_contract::{
     calls::{SavedActivity, SavedHistory, StoredCall},
     provider::{RouterFleet, RouterProvider},
+    steps::{StepLimit, StepRead, StepRecord},
 };
 use vis_gateway_core::{
     Body, Config, Gateway, Ports, Request, Response,
@@ -3818,12 +3819,10 @@ async fn old_rows_read_as_steps_with_revision_1_and_their_stored_state() {
         })
         .await
         .unwrap();
-    let steps = store.turn_steps(sid, turn.clone()).await.unwrap().unwrap();
-    let revisions: Vec<_> = steps
-        .iter()
-        .map(vis_contract::steps::StepRevision::from)
-        .collect();
-    let steps = json!(steps);
+    let read = StepRead::All;
+    let found = store.turn_steps(sid, turn.clone(), read).await;
+    let found = found.unwrap().unwrap();
+    let (revisions, steps) = (found.revisions, json!(found.steps));
     assert_schema(
         "gateway",
         "turn_steps",
@@ -4544,5 +4543,95 @@ async fn spoken_languages_survive_reopen_and_settings_edits() {
     })
     .await
     .unwrap();
+    worker.join().unwrap();
+}
+
+/// A page has at most 256 KB of turns, so the store stops before it reads the turns that do not
+/// fit. A client that goes back page by page must still see each turn once.
+#[tokio::test]
+async fn pages_of_long_turns_join_without_a_gap() {
+    let home = Shadow::new();
+    let (store, opened, worker) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
+    assert_eq!(opened.await.unwrap(), Ok(()));
+    let sid = store
+        .session_create(NewSession::default())
+        .await
+        .unwrap()
+        .facts
+        .session
+        .id;
+    let session = sid.clone();
+    // The sizes are in KB: some turns fit beside others, some pass the page or a step limit alone.
+    let sizes: [&[usize]; 12] = [
+        &[1],
+        &[300],
+        &[90, 90],
+        &[2, 200, 3],
+        &[],
+        &[60],
+        &[60],
+        &[60, 1],
+        &[1, 1, 1],
+        &[130],
+        &[40, 40, 40],
+        &[5],
+    ];
+    let ids = store
+        .call(move |w| {
+            let mut ids = Vec::new();
+            for steps in sizes {
+                let turn = w.db.turn_create(&db::NewTurn {
+                    session_id: session.clone(),
+                    user_request: Some("Go on".into()),
+                    ..Default::default()
+                })?;
+                for (position, size) in (1_u64..).zip(steps) {
+                    let step = json!({"id": format!("{turn}:{position}"), "position": position,
+                        "revision": 1, "status": "done", "blocks": [],
+                        "thinking": "12345678".repeat(size * 128)});
+                    let step = db::PackedStep::new(&StepRecord::read(step).unwrap())?;
+                    assert!(w.db.step_put(&turn, None, &step)?);
+                }
+                ids.push(turn);
+            }
+            Ok(ids)
+        })
+        .await
+        .unwrap();
+    let query = |offset, limit, page_bytes| TranscriptQuery {
+        offset,
+        limit,
+        step_limit: Some(StepLimit {
+            steps: 16,
+            bytes: 128 * 1024,
+        }),
+        page_bytes,
+        attachments: TranscriptAttachments::Descriptors,
+    };
+    let whole = store
+        .transcript(sid.clone(), query(None, None, None))
+        .await
+        .unwrap();
+    assert_eq!(whole.rows.len(), ids.len());
+    let mut seen = Vec::new();
+    let mut end = 12_i64;
+    let mut pages = 0;
+    while end > 0 {
+        let start = (end - 24).max(0);
+        let query = query(Some(start), Some(end - start), Some(256 * 1024));
+        let page = store.transcript(sid.clone(), query).await.unwrap();
+        assert_eq!(page.total, 12);
+        assert_eq!(page.offset + page.rows.len() as i64, end);
+        assert!(page.offset < end, "each page has a turn");
+        seen.splice(0..0, page.rows);
+        end = page.offset;
+        pages += 1;
+    }
+    assert!(pages > 1, "one page took everything");
+    let turns = |rows: &[StoredTurn]| rows.iter().map(|row| json!(row.turn)).collect::<Vec<_>>();
+    assert_eq!(turns(&seen), turns(&whole.rows));
+    let steps: Vec<_> = seen.iter().map(|row| row.turn.steps.len()).collect();
+    assert_eq!(steps, [1, 0, 1, 1, 0, 1, 1, 2, 3, 0, 3, 1]);
+    drop(store);
     worker.join().unwrap();
 }

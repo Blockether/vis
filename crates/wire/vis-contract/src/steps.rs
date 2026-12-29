@@ -19,6 +19,35 @@ pub struct SessionArtifact {
     pub origin: Option<crate::turns::AttachmentOrigin>,
 }
 
+/// The newest steps of each turn that a read takes in full.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct StepLimit {
+    pub steps: usize,
+    /// The JSON of these steps together. The step that passes it is not read, nor one before it.
+    pub bytes: usize,
+}
+
+/// The steps of a turn that a read takes in full. Another step has only its revision.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub enum StepRead {
+    #[default]
+    All,
+    Newest(StepLimit),
+    /// The steps at these positions.
+    At(Vec<u64>),
+}
+
+impl StepRead {
+    /// Only the revisions.
+    pub const NONE: Self = Self::At(Vec::new());
+}
+
+impl From<Option<StepLimit>> for StepRead {
+    fn from(limit: Option<StepLimit>) -> Self {
+        limit.map_or(Self::All, Self::Newest)
+    }
+}
+
 impl From<&Step> for StepRevision {
     fn from(step: &Step) -> Self {
         Self {

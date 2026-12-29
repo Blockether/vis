@@ -12,6 +12,7 @@ use vis_contract::{
     context::Utilization,
     council::{CouncilEntry, CouncilOrigin, CouncilThread},
     sessions::SessionGoal,
+    steps::StepRead,
     usage::StoredHealth,
     voice::SpeechSegment,
 };
@@ -314,12 +315,11 @@ pub trait StepStore {
         state: Option<&TurnStateId>,
         step: &PackedStep,
     ) -> Result<bool>;
-    /// The steps of each turn. With `newest`, only that many of the last steps are read in
-    /// full. An earlier one has only its id, position, revision and status.
+    /// The steps of each turn. `read` names the ones to read in full.
     fn turns_steps(
         &self,
         ids: &[String],
-        newest: Option<usize>,
+        read: &StepRead,
     ) -> Result<BTreeMap<String, Vec<StoredStep>>>;
     /// The steps of each turn that the turn left before their model call was saved.
     fn unfinished_steps(&self, ids: &[String]) -> Result<BTreeMap<String, Vec<ReplayIteration>>>;

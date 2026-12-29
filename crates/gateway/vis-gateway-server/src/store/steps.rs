@@ -12,7 +12,7 @@ use vis_contract::{
     calls::{StoredCall, Unfinished},
     ids::{BlockId, StepId},
     nullable::Nullable,
-    steps::{IterationAttachment, Step, StepBlock, StepRevision, StepStatus},
+    steps::{IterationAttachment, Step, StepBlock, StepRead, StepRevision, StepStatus},
     turns::MessageAuthor,
 };
 use vis_engine::queue::Status;
@@ -30,6 +30,8 @@ pub(super) struct TurnSteps {
     pub(super) steps: Vec<Step>,
     /// What each saved model call of these steps cost and which model ran it.
     pub(super) calls: Vec<StepCall>,
+    /// The stored JSON of `steps`.
+    pub(super) bytes: usize,
 }
 
 impl TurnSteps {
@@ -73,19 +75,23 @@ fn name_senders(steps: &mut [Step], authors: Option<&db::MessageAuthors>) {
     }
 }
 
-/// The steps of the latest attempt of each turn. With `newest`, a step before that many of
-/// the last ones can have only its revision.
+/// The steps of the latest attempt of each turn in `ids`. A step that `read` does not name can have
+/// only its revision.
 pub(super) fn load(
     db: &dyn db::Store,
     sid: &str,
+    ids: &[String],
     turns: &BTreeMap<String, db::Turn>,
     authors: &BTreeMap<String, db::MessageAuthors>,
-    newest: Option<usize>,
+    read: &StepRead,
 ) -> db::Result<BTreeMap<String, TurnSteps>> {
-    let ids: Vec<_> = turns.keys().cloned().collect();
-    let mut stored = db.turns_steps(&ids, newest)?;
-    let calls = db.turns_iteration_usage(&ids)?;
-    let mut old = calls_without_steps(db, &ids, turns, &stored, &calls, newest)?;
+    let mut stored = db.turns_steps(ids, read)?;
+    let calls = db.turns_iteration_usage(ids)?;
+    let last = match read {
+        StepRead::Newest(limit) => Some(limit.steps),
+        StepRead::All | StepRead::At(_) => None,
+    };
+    let mut old = calls_without_steps(db, ids, turns, &stored, &calls, last)?;
     let call_ids: Vec<_> = calls.values().flatten().map(|it| it.id.clone()).collect();
     let mut attachments: BTreeMap<String, Vec<IterationAttachment>> = db
         .iterations_attachments_meta(&call_ids)?
@@ -93,7 +99,10 @@ pub(super) fn load(
         .map(|(id, rows)| (id.clone(), descriptors(&id, rows)))
         .collect();
     let mut found = BTreeMap::new();
-    for (id, turn) in turns {
+    for id in ids {
+        let Some(turn) = turns.get(id) else {
+            continue;
+        };
         let stored = stored.remove(id).unwrap_or_default();
         let calls = calls.get(id).map_or(&[][..], Vec::as_slice);
         let earlier: Vec<_> = old
@@ -118,6 +127,7 @@ pub(super) fn load(
                 .collect(),
             steps: Vec::new(),
             calls: usages(calls, &stored),
+            bytes: stored.iter().map(|row| row.bytes).sum(),
         };
         for step in from_calls(db, sid, turn, earlier, &mut attachments)? {
             result.push(step);
@@ -372,6 +382,7 @@ mod tests {
     use super::*;
     use crate::store::{NativeStore, tests::Shadow};
     use serde_json::json;
+    use vis_contract::steps::StepLimit;
 
     /// A limited read of a turn of an earlier Vis gives the same last steps, runs and
     /// revisions as a whole one, and does not unpack the rest.
@@ -428,8 +439,11 @@ mod tests {
                     }
                     let turn = w.db.session_turn(&sid, &id)?.unwrap();
                     let turns = BTreeMap::from([(id.clone(), turn)]);
-                    let read = |newest| -> db::Result<TurnSteps> {
-                        Ok(load(&*w.db, &sid, &turns, &BTreeMap::new(), newest)?
+                    let read = |newest: Option<usize>| -> db::Result<TurnSteps> {
+                        let bytes = usize::MAX;
+                        let read = newest.map(|steps| StepLimit { steps, bytes }).into();
+                        let ids = std::slice::from_ref(&id);
+                        Ok(load(&*w.db, &sid, ids, &turns, &BTreeMap::new(), &read)?
                             .remove(&id)
                             .unwrap())
                     };

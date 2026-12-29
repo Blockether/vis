@@ -71,6 +71,9 @@ impl NativeStore {
     }
 }
 
+/// The turns whose steps are read together. The page can be full after a few of them.
+const TURNS_AT_ONCE: usize = 4;
+
 pub(super) fn load(
     db: &dyn db::Store,
     logs: &Path,
@@ -78,10 +81,28 @@ pub(super) fn load(
     query: TranscriptQuery,
 ) -> db::Result<TranscriptPage> {
     let page = db.session_turn_window(sid, query.limit.unwrap_or(i64::MAX), query.offset)?;
-    let ids = page.turns.into_iter().map(|t| t.id).collect::<Vec<_>>();
+    let mut ids = page.turns.into_iter().map(|t| t.id).collect::<Vec<_>>();
     let mut turns = db.session_read_turns(sid, &ids)?;
     let mut authors = db.message_authors(sid, &ids)?;
-    let mut steps = steps::load(db, sid, &turns, &authors, query.step_limit)?;
+    let mut steps = BTreeMap::new();
+    let mut bytes = 0_usize;
+    let mut first = ids.len();
+    let read = query.step_limit.into();
+    while first > 0 && query.page_bytes.is_none_or(|most| bytes <= most) {
+        let from = first.saturating_sub(TURNS_AT_ONCE);
+        let part = ids.get(from..first).unwrap_or_default();
+        let found = steps::load(db, sid, part, &turns, &authors, &read)?;
+        bytes = found
+            .values()
+            .fold(bytes, |sum, turn| sum.saturating_add(turn.bytes));
+        steps.extend(found);
+        first = from;
+    }
+    // The page is full before these turns.
+    let skipped = i64::try_from(first).unwrap_or(i64::MAX);
+    for id in ids.drain(..first) {
+        turns.remove(&id);
+    }
     // The routing trace of a fallback call is only in the logs.
     let fallbacks = steps
         .values()
@@ -152,7 +173,7 @@ pub(super) fn load(
         .collect();
     Ok(TranscriptPage {
         total: page.total,
-        offset: page.offset,
+        offset: page.offset.saturating_add(skipped),
         rows,
     })
 }
@@ -243,7 +264,7 @@ pub(super) fn history(
     let mut counts = db.turns_block_counts(&ids)?;
     let mut authors = db.message_authors(sid, &ids)?;
     let mut steps = if with_steps {
-        steps::load(db, sid, &turns, &authors, None)?
+        steps::load(db, sid, &ids, &turns, &authors, &StepRead::All)?
     } else {
         BTreeMap::new()
     };

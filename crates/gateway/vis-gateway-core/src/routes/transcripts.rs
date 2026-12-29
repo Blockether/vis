@@ -15,8 +15,8 @@ use vis_contract::{
     foreign,
     nullable::Nullable,
     sessions::ForkPoints,
-    steps::{SessionArtifact, Step, StepRevision},
-    turns::{ForkPoint, ModelRoute, TranscriptTurn, TranscriptTurnStatus, TurnList, TurnSteps},
+    steps::{SessionArtifact, Step, StepLimit, StepRead, StepRevision},
+    turns::{ForkPoint, ModelRoute, TranscriptTurn, TranscriptTurnStatus, TurnList},
 };
 
 mod activity;
@@ -101,13 +101,13 @@ const PAGE_BYTES: usize = 2 * 1024 * 1024;
 const COMPACT_PAGE_BYTES: usize = 256 * 1024;
 const STEP_BYTES: usize = 128 * 1024;
 
-/// Keep the newest steps: at most `limit` of them, and together at most `STEP_BYTES`.
-fn keep_steps(steps: &mut Vec<Step>, limit: usize) {
+/// Keep the newest steps. The store reads no more than these, but a live step comes after it.
+fn keep_steps(steps: &mut Vec<Step>, limit: StepLimit) {
     let mut bytes = 0_usize;
-    let newest = steps.iter().rev().take(limit);
+    let newest = steps.iter().rev().take(limit.steps);
     let kept = newest.take_while(|step| {
         bytes = bytes.saturating_add(canonical_json_len(step));
-        bytes <= STEP_BYTES
+        bytes <= limit.bytes
     });
     let omitted = steps.len().saturating_sub(kept.count());
     steps.drain(..omitted);
@@ -247,13 +247,8 @@ async fn window<T>(
     if !valid_uuid(id) {
         return Err(not_found("session", id));
     }
-    let (query, iteration_limit) = transcript_window(req, default_limit)?;
-    let cap = if iteration_limit.is_some() {
-        COMPACT_PAGE_BYTES
-    } else {
-        PAGE_BYTES
-    };
-    let limit = query.limit;
+    let query = transcript_window(req, default_limit)?;
+    let (step_limit, page_bytes) = (query.step_limit, query.page_bytes);
     let id = id.to_ascii_lowercase();
     let page = g.services().store.transcript(id.clone(), query).await?;
     let total = page.total;
@@ -267,12 +262,12 @@ async fn window<T>(
             merge_live(&mut row.turn.steps, live);
         }
         let mut row = hydrate(row);
-        if let Some(limit) = iteration_limit {
+        if let Some(limit) = step_limit {
             keep_steps(&mut row.steps, limit);
         }
         let (length, kept) = turn(row);
         bytes += length + 1;
-        if limit.is_some() && bytes > cap && !turns.is_empty() {
+        if page_bytes.is_some_and(|most| bytes > most) && !turns.is_empty() {
             break;
         }
         turns.push_front(kept);
@@ -288,7 +283,7 @@ async fn window<T>(
 pub(super) fn transcript_window(
     req: &Request,
     default_limit: Option<i64>,
-) -> Result<(TranscriptQuery, Option<usize>), ApiError> {
+) -> Result<TranscriptQuery, ApiError> {
     let bad = || {
         ApiError::new(
             400,
@@ -311,18 +306,26 @@ pub(super) fn transcript_window(
     if iteration_limit.is_some_and(|n| n <= 0) {
         return Err(bad());
     }
-    let iteration_limit = iteration_limit.map(|n| n as usize);
-    let query = TranscriptQuery {
+    let step_limit = iteration_limit.map(|steps| StepLimit {
+        steps: usize::try_from(steps).unwrap_or(usize::MAX),
+        bytes: STEP_BYTES,
+    });
+    let page_bytes = if step_limit.is_some() {
+        COMPACT_PAGE_BYTES
+    } else {
+        PAGE_BYTES
+    };
+    Ok(TranscriptQuery {
         limit,
         offset,
-        step_limit: iteration_limit,
+        step_limit,
+        page_bytes: limit.map(|_| page_bytes),
         attachments: if req.query_raw("attachments").as_deref() == Some("descriptors") {
             TranscriptAttachments::Descriptors
         } else {
             TranscriptAttachments::InlineSmall
         },
-    };
-    Ok((query, iteration_limit))
+    })
 }
 
 pub(super) fn list_turns<'a>(
@@ -415,27 +418,23 @@ fn steps<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
             return Err(ApiError::turn_not_found(&tid));
         }
         let (sid, turn) = (sid.to_ascii_lowercase(), tid.to_ascii_lowercase());
-        let mut steps = g
+        let read = positions.clone().map_or(StepRead::All, StepRead::At);
+        let mut found = g
             .services()
             .store
-            .turn_steps(sid.clone(), turn.clone())
+            .turn_steps(sid.clone(), turn.clone(), read)
             .await?
             .ok_or_else(|| ApiError::turn_not_found(&tid))?;
         if let Some(live) = live_step(g, &sid, &turn) {
-            merge_live(&mut steps, live);
+            merge_live(&mut found.revisions, StepRevision::from(&live));
+            merge_live(&mut found.steps, live);
         }
-        let revisions: Vec<_> = steps.iter().map(StepRevision::from).collect();
         if let Some(positions) = positions {
-            steps.retain(|step| positions.contains(&step.position));
+            found
+                .steps
+                .retain(|step| positions.contains(&step.position));
         }
-        answer(
-            200,
-            TurnSteps {
-                turn_id: turn.into(),
-                revisions,
-                steps,
-            },
-        )
+        answer(200, found)
     })
 }
 
@@ -801,7 +800,7 @@ mod member_tests {
             if is_member {
                 request = request.with_member("bob");
             }
-            transcript_window(&request, None).unwrap().0.limit
+            transcript_window(&request, None).unwrap().limit
         };
         for query in ["", "?limit=-1", "?limit=51", "?limit=9223372036854775807"] {
             assert_eq!(limit(query, true), Some(MEMBER_PAGE), "{query}");

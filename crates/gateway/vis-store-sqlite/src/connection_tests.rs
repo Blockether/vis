@@ -1,7 +1,7 @@
 use super::*;
 use vis_contract::{
     calls::StoredCall,
-    steps::{Step, StepStatus},
+    steps::{Step, StepRead, StepStatus},
 };
 use vis_store::{
     AttachmentStore as _, Reinspection, SessionStore as _, Store as _, TurnStore as _,
@@ -1272,7 +1272,7 @@ fn upgrades_generation_49_with_the_turn_steps_and_no_rewrite() {
     assert_eq!(calls(&store), old);
     // The old turn keeps its calls: a reader makes its steps from them.
     let ids = [turn.clone()];
-    assert!(store.turns_steps(&ids, None).unwrap()[&turn].is_empty());
+    assert!(store.turns_steps(&ids, &StepRead::All).unwrap()[&turn].is_empty());
     // A resumed old turn stores its next step.
     let id = vis_contract::ids::StepId::at(&turn, 2);
     let step = Step::new(id, 2, 1, StepStatus::Running, Vec::new());
@@ -1285,7 +1285,7 @@ fn upgrades_generation_49_with_the_turn_steps_and_no_rewrite() {
             )
             .unwrap()
     );
-    let stored = &store.turns_steps(&ids, None).unwrap()[&turn][0];
+    let stored = &store.turns_steps(&ids, &StepRead::All).unwrap()[&turn][0];
     assert_eq!(stored.step.as_ref(), Some(&step));
 }
 

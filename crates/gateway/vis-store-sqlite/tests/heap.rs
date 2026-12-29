@@ -2,7 +2,11 @@
 
 use serde_json::json;
 use vis_contract::{
-    calls::StoredCall, context::Utilization, sessions::SessionGoal, usage::StoredHealth,
+    calls::StoredCall,
+    context::Utilization,
+    sessions::SessionGoal,
+    steps::{StepLimit, StepRead, StepRecord},
+    usage::StoredHealth,
 };
 use vis_store::*;
 use vis_store_sqlite::SqliteStore;
@@ -128,6 +132,45 @@ fn a_step_costs_little_more_than_its_text() {
         cost.bytes <= 2 * text + 6144 * STEPS,
         "{cost:?} for {text} bytes"
     );
+}
+
+/// A page of a session shows 128 KB of the steps of a turn. A step with megabytes of output, and
+/// the steps before it, must not be read for it.
+#[test]
+fn a_step_that_does_not_fit_costs_nothing() {
+    let (db, sid, _) = long_turn();
+    let turn = db
+        .turn_create(&NewTurn {
+            session_id: sid,
+            user_request: Some("Show the log.".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    // Text that does not pack: a stored view of a megabyte.
+    let mut seed = 1_u64;
+    let mut noise = |bytes: usize| -> String {
+        let letters = std::iter::repeat_with(|| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            char::from(b'0' + (seed >> 58) as u8)
+        });
+        letters.take(bytes).collect()
+    };
+    for (position, bytes) in [(1, 1_000_000), (2, 1_000_000), (3, 40)] {
+        let id = format!("{turn}:{position}");
+        let step = json!({"id": id, "position": position, "revision": 1, "status": "done",
+            "blocks": [{"id": format!("{id}:0"), "index": 0, "status": "done", "stdout": noise(bytes)}]});
+        let step = PackedStep::new(&StepRecord::read(step).unwrap()).unwrap();
+        assert!(db.step_put(&turn, None, &step).unwrap());
+    }
+    let limit = StepRead::Newest(StepLimit {
+        steps: 16,
+        bytes: 128 * 1024,
+    });
+    let ids = [turn];
+    let (turns, cost) = second(|| db.turns_steps(&ids, &limit).unwrap());
+    let steps = &turns[&ids[0]];
+    assert_eq!(steps.iter().filter(|row| row.step.is_some()).count(), 1);
+    assert!(cost.requests <= 60 && cost.bytes <= 8192, "{cost:?}");
 }
 
 /// The last request of a session is large, and the store does not read it.

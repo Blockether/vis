@@ -21,8 +21,8 @@ use vis_contract::{
         NewCouncilEntry,
     },
     sessions::ModelPref,
-    steps::{SessionArtifact, Step},
-    turns::{AttachmentAudience, Turn, TurnCost, TurnRole, TurnTokens},
+    steps::{SessionArtifact, StepRead},
+    turns::{AttachmentAudience, Turn, TurnCost, TurnRole, TurnSteps, TurnTokens},
     usage::UsageTotals,
 };
 use vis_engine::queue::Status;
@@ -1471,15 +1471,26 @@ impl Store for NativeStore {
             )))
         })
     }
-    fn turn_steps(&self, id: String, turn: String) -> StoreFuture<'_, Option<Vec<Step>>> {
+    fn turn_steps(
+        &self,
+        id: String,
+        turn: String,
+        read: StepRead,
+    ) -> StoreFuture<'_, Option<TurnSteps>> {
         self.read(move |r| {
             let Some(row) = r.db.session_turn(&id, &turn)? else {
                 return Ok(None);
             };
             let authors = r.db.message_authors(&id, std::slice::from_ref(&turn))?;
             let row = BTreeMap::from([(turn.clone(), row)]);
-            let mut found = steps::load(r.db, &id, &row, &authors, None)?;
-            Ok(Some(found.remove(&turn).unwrap_or_default().steps))
+            let ids = std::slice::from_ref(&turn);
+            let mut found = steps::load(r.db, &id, ids, &row, &authors, &read)?;
+            let found = found.remove(&turn).unwrap_or_default();
+            Ok(Some(TurnSteps {
+                turn_id: turn.into(),
+                revisions: found.revisions,
+                steps: found.steps,
+            }))
         })
     }
     fn session_fork(&self, id: String, through: Option<String>) -> StoreFuture<'_, ForkOutcome> {

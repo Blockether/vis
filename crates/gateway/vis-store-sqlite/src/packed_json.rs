@@ -1,6 +1,6 @@
 //! A TEXT JSON value or a BLOB containing one content-sized Zstandard frame.
 
-use rusqlite::types::{ToSqlOutput, Value as Sql};
+use rusqlite::types::{ToSqlOutput, Value as Sql, ValueRef};
 use vis_codec::compression;
 use vis_store::PackedJson;
 
@@ -16,6 +16,18 @@ pub(crate) fn from_text(text: String) -> Sql {
     match PackedJson::from_text(text) {
         PackedJson::Text(text) => Sql::Text(text),
         PackedJson::Zstd(frame) => Sql::Blob(frame),
+    }
+}
+
+/// The length of the JSON in a cell, without unpacking it. A frame that tells none has none.
+pub(crate) fn length(cell: ValueRef<'_>) -> usize {
+    match cell {
+        ValueRef::Text(text) => text.len(),
+        ValueRef::Blob(frame) => {
+            let size = compression::content_size(frame).unwrap_or_default();
+            usize::try_from(size).unwrap_or(usize::MAX)
+        }
+        ValueRef::Null | ValueRef::Integer(_) | ValueRef::Real(_) => 0,
     }
 }
 

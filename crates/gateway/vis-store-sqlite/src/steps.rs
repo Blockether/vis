@@ -1,7 +1,7 @@
 //! The stored transcript steps. A step is stored as the gateway sends it: one row
 //! per turn state and position, replaced while the step is open.
 
-use crate::columns::{Cells, Columns, Select, columns, select};
+use crate::columns::{Cells, Columns, Select, columns, select, text};
 use crate::types::*;
 use crate::{Result, SqliteStore, now_ms, packed_json, rows, turns::latest_run};
 use rusqlite::{Connection, params};
@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use vis_contract::{
     calls::{StoredCall, Unfinished},
     ids::StepId,
-    steps::{Step, StepBlock, StepRecord, StepRevision, StepStatus},
+    steps::{Step, StepBlock, StepRead, StepRecord, StepRevision, StepStatus},
 };
 
 /// Write one step of the turn state `state`.
@@ -93,37 +93,49 @@ impl RecordRow {
     }
 }
 
-/// The step that a client gets. The calls that wait show only when the step is closed.
+/// The short columns of a step that a client gets. Its view is the last column of the query.
 struct ShownRow {
     head: Head,
     call: Option<String>,
-    /// Whether the query reads the view.
+    /// Whether the read takes the step in full.
     is_shown: bool,
-    /// `None` also when the view is not readable.
-    step: Option<Step>,
 }
 
+const IS_SHOWN: &str =
+    "p.position>t.after AND (?4 IS NULL OR p.position IN (SELECT value FROM json_each(?4)))";
 const SHOWN: Columns<ShownRow> = columns!(ShownRow {
     head: HEAD.list => HEAD.read,
     call: "p.iteration_id",
-    is_shown: "p.position>t.after",
-    step: "CASE WHEN p.position>t.after THEN p.view END" => shown,
+    is_shown: IS_SHOWN,
 });
 
-fn shown(cells: &mut Cells<'_>) -> rusqlite::Result<Option<Step>> {
-    Ok(cells.packed(Step::from_json)?.flatten())
-}
-
-/// The steps of the latest attempt of each turn in a JSON array. Only the views of the newest `?2`
-/// are read.
-const SHOWN_OF_TURNS: Select<ShownRow> = select!(
+/// The steps of the latest attempt of each turn in a JSON array, from the newest. A view is read
+/// only when it is one of the newest `?2`, these views have at most `?3` bytes together, and its
+/// position is in the JSON array `?4`. The length of a stored view comes from the head of its row,
+/// so a view that is too large costs nothing.
+const SHOWN_OF_TURNS: &str = text!(
     "WITH latest AS MATERIALIZED (SELECT value turn,(SELECT id FROM session_turn_state
          WHERE session_turn_soul_id=value ORDER BY version DESC LIMIT 1) state FROM json_each(?1)),
-     whole AS MATERIALIZED (SELECT turn,state,CASE WHEN ?2<0 THEN 0 ELSE coalesce(
+     whole AS MATERIALIZED (SELECT turn,state,CASE WHEN ?2<0 THEN 0 ELSE max(coalesce(
          (SELECT position FROM session_turn_step WHERE session_turn_state_id=state
-         ORDER BY position DESC LIMIT 1 OFFSET ?2),0) END after FROM latest)" => SHOWN,
-    "FROM whole t JOIN session_turn_step p ON p.session_turn_state_id=t.state ORDER BY p.position"
+         ORDER BY position DESC LIMIT 1 OFFSET ?2),0),coalesce(
+         (SELECT max(position) FROM (SELECT position,sum(octet_length(view)) OVER (
+             ORDER BY position DESC) bytes FROM session_turn_step
+             WHERE session_turn_state_id=state ORDER BY position DESC LIMIT ?2)
+         WHERE bytes>?3),0)) END after FROM latest) SELECT ",
+    SHOWN.list,
+    ",CASE WHEN ",
+    IS_SHOWN,
+    " THEN p.view END FROM whole t JOIN session_turn_step p ON p.session_turn_state_id=t.state
+     ORDER BY p.position DESC"
 );
+
+/// The steps of a turn, from the newest, and the bytes that are free for one more. A turn that is
+/// full has none.
+struct Newest {
+    steps: Vec<StoredStep>,
+    free: Option<usize>,
+}
 
 /// Close a step that no gateway runs any more.
 pub(crate) fn closed(record: &mut StepRecord, status: StepStatus) {
@@ -201,27 +213,58 @@ pub(crate) fn link(
 pub(crate) fn turns_steps_on(
     db: &Connection,
     ids: &[String],
-    newest: Option<usize>,
+    read: &StepRead,
 ) -> Result<BTreeMap<String, Vec<StoredStep>>> {
+    let most = |count| i64::try_from(count).unwrap_or(i64::MAX);
     // SQLite reads a negative limit as no limit.
-    let newest = newest.map_or(-1, |count| i64::try_from(count).unwrap_or(i64::MAX));
-    let mut found: BTreeMap<String, Vec<StoredStep>> =
-        ids.iter().map(|id| (id.clone(), Vec::new())).collect();
+    let (steps, bytes) = match read {
+        StepRead::Newest(limit) => (most(limit.steps), limit.bytes),
+        StepRead::All | StepRead::At(_) => (-1, usize::MAX),
+    };
+    let positions = match read {
+        StepRead::At(positions) => Some(serde_json::to_string(positions)?),
+        StepRead::All | StepRead::Newest(_) => None,
+    };
+    let empty = || Newest {
+        steps: Vec::new(),
+        free: Some(bytes),
+    };
+    let mut found: BTreeMap<_, _> = ids.iter().map(|id| (id.clone(), empty())).collect();
     for batch in ids.chunks(500) {
         let ids = serde_json::to_string(batch)?;
-        SHOWN_OF_TURNS.each(db, params![ids, newest], |row| {
+        let params = params![ids, steps, most(bytes), positions];
+        crate::select_rows(db, SHOWN_OF_TURNS, params, &mut |row| {
+            let mut cells = Cells::new(row);
+            let row = (SHOWN.read)(&mut cells)?;
+            let view = cells.raw()?;
+            cells.end();
+            let bytes = packed_json::length(view);
             let revision = row.head.revision();
-            let unreadable = || row.is_shown.then(|| bare(revision.clone()));
-            let step = row.step.or_else(unreadable);
-            found.entry(row.head.turn).or_default().push(StoredStep {
+            let turn = found.entry(row.head.turn).or_insert_with(empty);
+            if row.is_shown {
+                turn.free = turn.free.and_then(|free| free.checked_sub(bytes));
+            }
+            let step = if row.is_shown && turn.free.is_some() {
+                let step = cells.unpack(view, Step::from_json)?.flatten();
+                Some(step.unwrap_or_else(|| bare(revision.clone())))
+            } else {
+                None
+            };
+            turn.steps.push(StoredStep {
                 iteration_id: row.call,
                 revision,
+                bytes: if step.is_some() { bytes } else { 0 },
                 step,
             });
             Ok(())
         })?;
     }
-    Ok(found)
+    let in_order = |mut turn: Newest| {
+        turn.steps.reverse();
+        turn.steps
+    };
+    let found = found.into_iter();
+    Ok(found.map(|(id, turn)| (id, in_order(turn))).collect())
 }
 
 /// The steps without a saved model call of the latest attempt of each turn in a JSON array.
@@ -313,9 +356,9 @@ impl StepStore for SqliteStore {
     fn turns_steps(
         &self,
         ids: &[String],
-        newest: Option<usize>,
+        read: &StepRead,
     ) -> vis_store::Result<BTreeMap<String, Vec<StoredStep>>> {
-        self.read(|db| turns_steps_on(db, ids, newest))
+        self.read(|db| turns_steps_on(db, ids, read))
     }
 
     fn unfinished_steps(

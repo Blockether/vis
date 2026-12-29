@@ -151,6 +151,11 @@ fn header(frame: &[u8]) -> Result<(u64, u64), Error> {
     Ok((size, window.unwrap_or(size)))
 }
 
+/// The size of the content that the header of a frame tells.
+pub fn content_size(frame: &[u8]) -> Result<u64, Error> {
+    header(frame).map(|(size, _)| size)
+}
+
 /// Expand exactly one frame. Check the content size and bound the decoder's
 /// window before allocation. Do not copy more than the declared size.
 pub fn decompress(frame: &[u8], max_size: usize) -> Result<Vec<u8>, Error> {

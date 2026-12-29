@@ -13,7 +13,7 @@ use vis_codec::lock::Lock;
 use vis_contract::{
     event::{SessionCreated, SessionDeleted, TitleUpdated, TurnEnded},
     gateway::{GatewayMetrics, SessionMetrics},
-    steps::StepRevision,
+    steps::StepRead,
     turns::{QueueHold, QueuePaused, RequestKind, Turn, TurnSettledStatus},
 };
 use vis_events::{Fleet, Hub, Kind, Limits, Payload, ReadyMetadata, SequenceError};
@@ -577,8 +577,9 @@ impl NativeEvents {
         let child = self.store.agent_get(sid.into()).await;
         end.subagent = matches!(child, Ok(Some(_))).then_some(true);
         // The end names each step, so a client reads the ones that it missed.
-        match self.store.turn_steps(sid.into(), tid.into()).await {
-            Ok(Some(steps)) => end.steps = Some(steps.iter().map(StepRevision::from).collect()),
+        let read = StepRead::NONE;
+        match self.store.turn_steps(sid.into(), tid.into(), read).await {
+            Ok(Some(found)) => end.steps = Some(found.revisions),
             Ok(None) => {}
             Err(error) => glog!(session = sid; "Cannot read the steps of turn {tid}: {error:?}"),
         }

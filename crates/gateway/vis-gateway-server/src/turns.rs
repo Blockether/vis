@@ -12,7 +12,7 @@ use vis_contract::{
     nullable::Nullable,
     provider::Pricing,
     sessions::{SessionGoal, SessionRole},
-    steps::{IterationAttachment, StepRevision, StepUserInput},
+    steps::{IterationAttachment, StepRead, StepUserInput},
     turns::{
         QueueSendNow, RequestFile, ThinkingDisplay, TurnCancel, TurnCancelStatus, TurnCost,
         TurnEditAction, TurnList, TurnQueueStep, TurnSettledStatus as Settled,
@@ -1057,8 +1057,9 @@ impl NativeTurns {
                 slots.enter(&cancel, facts.is_member()).await
             };
             // A resumed turn opens its step after the stored ones.
-            let prior_steps = match this.0.store.turn_steps(sid.clone(), id.clone()).await {
-                Ok(steps) => steps.unwrap_or_default(),
+            let read = StepRead::All;
+            let prior_steps = match this.0.store.turn_steps(sid.clone(), id.clone(), read).await {
+                Ok(found) => found.map(|found| found.steps).unwrap_or_default(),
                 Err(error) => {
                     glog!(session = sid; "Cannot read the steps of turn {id}: {error:?}");
                     Vec::new()
@@ -2677,11 +2678,11 @@ impl NativeTurns {
             .seq = seq;
         // A resumed turn has steps from before: attach lists them too.
         let store = &self.0.store;
-        let steps = store.turn_steps(run.session_id.clone(), run.turn_id.clone());
-        let steps = steps.await.ok().flatten().unwrap_or_default();
-        if !steps.is_empty() {
-            let revisions: Vec<_> = steps.iter().map(StepRevision::from).collect();
-            hub.seed_steps(&run.session_id, &run.turn_id, revisions);
+        let read = StepRead::NONE;
+        let found = store.turn_steps(run.session_id.clone(), run.turn_id.clone(), read);
+        let found = found.await.ok().flatten();
+        if let Some(found) = found.filter(|found| !found.revisions.is_empty()) {
+            hub.seed_steps(&run.session_id, &run.turn_id, found.revisions);
         }
     }
 }
@@ -2757,11 +2758,11 @@ impl NativeTurns {
         match self
             .0
             .store
-            .turn_steps(run.session_id.clone(), run.turn_id.clone())
+            .turn_steps(run.session_id.clone(), run.turn_id.clone(), StepRead::NONE)
             .await
         {
-            Ok(Some(steps)) => {
-                end.steps = Some(steps.iter().map(StepRevision::from).collect());
+            Ok(Some(found)) => {
+                end.steps = Some(found.revisions);
             }
             Ok(None) => {}
             Err(store) => {

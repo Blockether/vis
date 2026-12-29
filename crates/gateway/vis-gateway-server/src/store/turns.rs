@@ -1562,9 +1562,10 @@ mod tests {
         drop(write);
         // A runtime ends after its blocking jobs.
         drop(tokio);
-        let steps = store.turn_steps(run.session_id.clone(), run.turn_id.clone());
+        let read = StepRead::All;
+        let steps = store.turn_steps(run.session_id.clone(), run.turn_id.clone(), read);
         let saved = runtime().block_on(steps).unwrap();
-        assert_eq!(saved.map_or(0, |steps| steps.len()), 1);
+        assert_eq!(saved.map_or(0, |found| found.steps.len()), 1);
         drop(store);
         worker.join().unwrap();
     }
