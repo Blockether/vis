@@ -114,6 +114,7 @@ export const ToggleGroupItem = forwardRef<HTMLButtonElement, ToggleGroupItemProp
   value,
   disabled,
   className,
+  children,
   onClick,
   onFocus,
   ...props
@@ -145,7 +146,16 @@ export const ToggleGroupItem = forwardRef<HTMLButtonElement, ToggleGroupItemProp
       }}
       className={cn(toggleGroupItemVariants({ variant: group.variant, pressed }), className)}
       {...props}
-    />
+    >
+      {group.variant === 'picker' && typeof children === 'string' ? (
+        <span className="grid place-items-center">
+          {/* Measure the bold label in the same cell without adding a second text node. */}
+          <span aria-hidden="true" data-label={children}
+            className="invisible col-start-1 row-start-1 emphasis-strong after:content-[attr(data-label)]" />
+          <span className="col-start-1 row-start-1">{children}</span>
+        </span>
+      ) : children}
+    </ButtonBase>
   );
 });
 ToggleGroupItem.displayName = 'ToggleGroupItem';

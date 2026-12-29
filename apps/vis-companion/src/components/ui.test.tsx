@@ -94,6 +94,20 @@ describe('ConfirmRow', () => {
 
 });
 
+it('reserves the selected width for each picker label without duplicating its text', () => {
+  render(
+    <ToggleGroup variant="picker" type="single" aria-label="Layout" value="list" onValueChange={vi.fn()}>
+      <ToggleGroupItem value="list">List</ToggleGroupItem>
+      <ToggleGroupItem value="grid">Grid view</ToggleGroupItem>
+    </ToggleGroup>,
+  );
+  for (const name of ['List', 'Grid view']) {
+    const button = screen.getByRole('radio', { name });
+    expect(button.textContent).toBe(name);
+    expect(button.querySelector('[aria-hidden="true"]')).toHaveAttribute('data-label', name);
+  }
+});
+
 it('moves single-toggle focus without selecting until Space or Enter', async () => {
   const user = userEvent.setup();
   const onToggle = vi.fn();
