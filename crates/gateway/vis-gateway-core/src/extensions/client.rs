@@ -1,7 +1,7 @@
 //! Session callbacks owned by a live client lease. No executable code is stored.
 
 mod validate;
-pub(super) use validate::Refused;
+use validate::Refused;
 
 use super::Names;
 use crate::{ApiError, rules::Shape};
@@ -15,7 +15,7 @@ use std::{
     sync::Arc,
     task::{Context, Poll, Waker},
 };
-use vis_codec::lock::Lock;
+use vis_codec::{etag::json_sha256, lock::Lock};
 use vis_contract::{
     extensions::{ClientCall, ClientCalls},
     foreign,
@@ -37,35 +37,15 @@ struct Registration {
 struct Call {
     wire: ClientCall,
     cell: Arc<Lock<State>>,
-    response: Option<Value>,
-}
-
-impl Call {
-    /// Whether `result` is new. The same result again changes nothing.
-    fn waits_for(&self, result: &Value) -> Result<bool, ApiError> {
-        match &self.response {
-            Some(before) if before == result => Ok(false),
-            Some(_) => Err(ApiError::new(
-                409,
-                "client_call_conflict",
-                "Application call already has a different result",
-            )),
-            None => Ok(true),
-        }
-    }
+    /// The SHA-256 of the result, to know the same result again.
+    result: Option<[u8; 32]>,
 }
 
 #[derive(Default)]
 struct State {
-    reply: Option<Result<Reply, ApiError>>,
+    result: Option<Result<Value, ApiError>>,
     activity: Option<Value>,
     wake: Option<Waker>,
-}
-
-#[derive(Debug)]
-pub struct Reply {
-    pub payload: Value,
-    pub attachments: Vec<Value>,
 }
 
 /// A declaration era. A callback from a detached era cannot use a later lease.
@@ -98,11 +78,11 @@ impl Pending {
 }
 
 impl Future for Pending {
-    type Output = Result<Reply, ApiError>;
+    type Output = Result<Value, ApiError>;
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         let mut state = self.cell.lock();
-        if let Some(reply) = state.reply.take() {
-            Poll::Ready(reply)
+        if let Some(result) = state.result.take() {
+            Poll::Ready(result)
         } else {
             state.wake = Some(cx.waker().clone());
             Poll::Pending
@@ -114,7 +94,7 @@ impl Drop for Pending {
     fn drop(&mut self) {
         if let Some(r) = self.registry.0.lock().get_mut(&self.sid)
             && Arc::ptr_eq(&r.era, &self.era)
-            && r.calls.get(&self.id).is_some_and(|c| c.response.is_none())
+            && r.calls.get(&self.id).is_some_and(|c| c.result.is_none())
         {
             r.calls.remove(&self.id);
         }
@@ -138,7 +118,7 @@ pub(crate) fn public(status: u16, code: &'static str, message: &'static str) -> 
     ApiError::new(status, code, message).public(message)
 }
 
-pub(super) fn invalid_manifest(refused: Refused<'_>) -> ApiError {
+fn invalid_manifest(refused: Refused<'_>) -> ApiError {
     let code = "invalid_client_extension";
     let (name, message) = match refused {
         Refused::Forbidden(name) => (name, format!("A client extension cannot declare {name}.")),
@@ -429,7 +409,7 @@ impl Registry {
     pub fn pending(&self, sid: &str, owner: &str) -> Result<ClientCalls, ApiError> {
         let mut all = self.0.lock();
         let r = owned(all.get_mut(sid), owner)?;
-        let waiting = r.calls.values().filter(|call| call.response.is_none());
+        let waiting = r.calls.values().filter(|call| call.result.is_none());
         Ok(ClientCalls {
             calls: waiting.map(|call| call.wire.clone()).collect(),
         })
@@ -472,7 +452,7 @@ impl Registry {
                     kwargs,
                 },
                 cell: cell.clone(),
-                response: None,
+                result: None,
             },
         );
         Ok(Pending {
@@ -497,7 +477,7 @@ impl Registry {
             let call = owned(all.get_mut(sid), owner)?
                 .calls
                 .get(id)
-                .filter(|c| c.response.is_none())
+                .filter(|c| c.result.is_none())
                 .ok_or_else(gone)?;
             let mut state = call.cell.lock();
             state.activity = Some(value);
@@ -509,45 +489,27 @@ impl Registry {
         Ok(())
     }
 
-    /// Validate the complete result before resolving attachments.
-    pub fn result_ids(
-        &self,
-        sid: &str,
-        owner: &str,
-        id: &str,
-        value: &Value,
-    ) -> Result<Option<Vec<String>>, ApiError> {
-        let ids = validate::result(value)?;
-        let mut all = self.0.lock();
-        let call = owned(all.get_mut(sid), owner)?
-            .calls
-            .get(id)
-            .ok_or_else(gone)?;
-        Ok(call.waits_for(value)?.then_some(ids))
-    }
-
-    pub fn result(
-        &self,
-        sid: &str,
-        owner: &str,
-        id: &str,
-        payload: Value,
-        attachments: Vec<Value>,
-    ) -> Result<(), ApiError> {
-        validate::result(&payload)?;
+    /// Take the result of a call. The same result again changes nothing.
+    pub fn result(&self, sid: &str, owner: &str, id: &str, result: Value) -> Result<(), ApiError> {
+        validate::result(&result)?;
+        let digest = json_sha256(&result);
         let wake = {
             let mut all = self.0.lock();
             let r = owned(all.get_mut(sid), owner)?;
             let call = r.calls.get_mut(id).ok_or_else(gone)?;
-            if !call.waits_for(&payload)? {
-                return Ok(());
+            match call.result {
+                Some(before) if before == digest => return Ok(()),
+                Some(_) => {
+                    return Err(ApiError::new(
+                        409,
+                        "client_call_conflict",
+                        "Application call already has a different result",
+                    ));
+                }
+                None => call.result = Some(digest),
             }
-            call.response = Some(payload.clone());
             let mut state = call.cell.lock();
-            state.reply = Some(Ok(Reply {
-                payload,
-                attachments,
-            }));
+            state.result = Some(Ok(result));
             let wake = state.wake.take();
             drop(state);
             r.finished.push_back(id.into());
@@ -577,11 +539,11 @@ fn detach(r: Option<Registration>) {
     for c in r
         .into_iter()
         .flat_map(|r| r.calls.into_values())
-        .filter(|c| c.response.is_none())
+        .filter(|c| c.result.is_none())
     {
         let wake = {
             let mut state = c.cell.lock();
-            state.reply = Some(Err(ApiError::new(
+            state.result = Some(Err(ApiError::new(
                 410,
                 "client_call_gone",
                 "Application disconnected",
@@ -638,15 +600,15 @@ mod tests {
             |(registry, _, taken)| answer(registry, "right", taken),
             |(registry, call, taken)| {
                 assert_eq!(taken.load(Ordering::SeqCst), 1);
-                let reply = ready(call.take().unwrap()).unwrap().payload;
-                assert!(registry.result("s", "a", "1", reply, vec![]).is_ok());
+                let result = ready(call.take().unwrap()).unwrap();
+                assert!(registry.result("s", "a", "1", result).is_ok());
             },
         );
     }
 
     fn answer(registry: &Registry, text: &str, taken: &AtomicU8) {
         let result = json!({"status":"success","result":text});
-        if registry.result("s", "a", "1", result, vec![]).is_ok() {
+        if registry.result("s", "a", "1", result).is_ok() {
             taken.fetch_add(1, Ordering::SeqCst);
         }
     }

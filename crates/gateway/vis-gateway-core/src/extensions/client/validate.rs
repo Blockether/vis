@@ -5,7 +5,7 @@ use crate::{
     ApiError,
     rules::{Fault, Shape},
 };
-use serde::Deserialize;
+use serde::{Deserialize, de::IgnoredAny};
 use serde_json::Value;
 use vis_contract::foreign;
 
@@ -29,7 +29,7 @@ const FORBIDDEN: &[&str] = &[
 
 /// The field of a declaration that the gateway refuses.
 #[derive(Clone, Copy)]
-pub(in crate::extensions) enum Refused<'a> {
+pub(super) enum Refused<'a> {
     /// A client extension cannot have it.
     Forbidden(&'a str),
     Wrong(&'a str),
@@ -122,14 +122,15 @@ pub(super) fn duration_warnings(specs: &[Value]) -> Vec<(String, String)> {
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct Ended {
-    attachments: Vec<String>,
+    #[serde(deserialize_with = "foreign::rows")]
+    attachments: Vec<IgnoredAny>,
 }
 
-/// The attachments of an ended call.
-pub(super) fn result(end: &Value) -> Result<Vec<String>, ApiError> {
-    if !Shape::ClientCallResult.fits(end) {
+/// The gateway has no host that can take attachments with a result.
+pub(super) fn result(end: &Value) -> Result<(), ApiError> {
+    let Ended { attachments } = foreign::view(end);
+    if !attachments.is_empty() || !Shape::ClientCallResult.fits(end) {
         return Err(invalid_manifest(Refused::Unknown));
     }
-    let Ended { attachments } = foreign::view(end);
-    Ok(attachments)
+    Ok(())
 }

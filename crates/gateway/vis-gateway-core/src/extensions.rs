@@ -203,20 +203,6 @@ pub trait Host: Send + Sync {
     fn names<'a>(&'a self, _session: &'a SessionFacts) -> ApiFuture<'a, Names> {
         Box::pin(async { Ok(Names::default()) })
     }
-    /// Resolve result attachments in the same session, in upload ID order.
-    fn attachments<'a>(
-        &'a self,
-        _session: &'a SessionFacts,
-        ids: &'a [String],
-    ) -> ApiFuture<'a, Vec<Value>> {
-        Box::pin(async move {
-            if ids.is_empty() {
-                Ok(vec![])
-            } else {
-                Err(client::invalid_manifest(client::Refused::Unknown))
-            }
-        })
-    }
 }
 
 #[derive(Debug, Default)]

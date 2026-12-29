@@ -206,15 +206,8 @@ fn client_api<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a
                         ));
                     }
                     let body = r.body_json().await?;
-                    if let Some(ids) = registry.result_ids(sid, owner, &id, &body)? {
-                        let attachments = if ids.is_empty() {
-                            vec![]
-                        } else {
-                            host.attachments(&facts, &ids).await?
-                        };
-                        lease(g, r)?;
-                        registry.result(sid, owner, &id, body, attachments)?;
-                    }
+                    lease(g, r)?;
+                    registry.result(sid, owner, &id, body)?;
                 } else {
                     let body = r.body_json().await?;
                     lease(g, r)?;

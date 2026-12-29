@@ -392,9 +392,13 @@ fn lease_owns_manifest_and_result_and_disconnect_wakes_pending_call() {
     let ok = json!({"status":"success","result":"hello"});
     assert_schema("gateway", "client_call_result", &ok);
     call(&g, "POST", &result, &b, ok.clone(), 403);
+    let mut with_file = ok.clone();
+    with_file["attachments"] = json!(["upload"]);
+    assert_schema("gateway", "client_call_result", &with_file);
+    call(&g, "POST", &result, &a, with_file, 400);
     call(&g, "POST", &result, &a, ok.clone(), 200);
     call(&g, "POST", &result, &a, ok.clone(), 200);
-    assert_eq!(ready(pending).unwrap().payload, ok);
+    assert_eq!(ready(pending).unwrap(), ok);
     call(
         &g,
         "POST",

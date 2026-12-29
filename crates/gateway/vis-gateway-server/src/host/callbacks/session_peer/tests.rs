@@ -666,7 +666,7 @@ async fn client_grant_revocation_rejects_later_calls_in_the_same_eval() {
         let pending = registry.pending("session", "original").unwrap();
         let call = &pending.calls[0];
         assert_eq!(call.name, "fixture.echo");
-        registry.result("session", "original", &call.id, json!({"status":"success","result":42}), vec![]).unwrap();
+        registry.result("session", "original", &call.id, json!({"status":"success","result":42})).unwrap();
         assert_eq!(finish(&mut rx).await.1.unwrap(), json!(42));
         registry.detach_owned("session", "original").unwrap();
         register("replacement");

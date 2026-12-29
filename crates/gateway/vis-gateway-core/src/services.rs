@@ -1218,15 +1218,6 @@ pub trait SettingHost: Send + Sync {
             ))
         })
     }
-    fn reload_extensions(&self, _root: Option<String>) -> ApiFuture<'_, Value> {
-        Box::pin(async {
-            Err(ApiError::new(
-                501,
-                "not-implemented",
-                "route is not implemented",
-            ))
-        })
-    }
 }
 
 #[derive(Debug, Default)]

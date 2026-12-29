@@ -315,5 +315,5 @@ pub(super) async fn call_observed(
                 "The client did not answer the call.",
             )
         })??;
-    client_answer::read(reply.payload)
+    client_answer::read(reply)
 }
