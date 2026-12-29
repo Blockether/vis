@@ -48,11 +48,12 @@ function mount({ carried = false } = {}) {
     base: conn.url,
     heldProjectPage: () => null,
     heldSpaces: () => null,
-    // The wall the last fleet head carried, or none, as from an older gateway.
+    // The wall that the last fleet head carried, or none.
     headSpaces: vi.fn(() => (carried ? wall() : null)),
     isSessionDeleted: () => false,
     listProjectPage: vi.fn(async () => ({
       rows: [], total: 0, awaiting: [], spaceSessions: structuredClone(server.rows), nextCursor: '',
+      spaceSessionsRest: [], spacePage: wall(),
     })),
     listSpaces: vi.fn(async () => wall()),
     prefetchTranscript: vi.fn(),
@@ -98,20 +99,8 @@ function mount({ carried = false } = {}) {
       view.rerender(project());
       await act(async () => {});
     },
-    /** A fleet read moved this machine: the page and the groups are read again. */
+    /** A fleet read moved this machine: the page is read again. */
     async refresh() {
-      const pages = client.listProjectPage.mock.calls.length;
-      const walls = client.listSpaces.mock.calls.length;
-      revision += 1;
-      view.rerender(project());
-      await waitFor(() => {
-        expect(client.listProjectPage.mock.calls.length).toBeGreaterThan(pages);
-        expect(client.listSpaces.mock.calls.length).toBeGreaterThan(walls);
-      });
-      await act(async () => {});
-    },
-    /** A fleet read moved this machine: wait for the page read only. */
-    async move() {
       const pages = client.listProjectPage.mock.calls.length;
       revision += 1;
       view.rerender(project());
@@ -157,27 +146,25 @@ describe('session group revalidation', () => {
 
   // Regression, user report in this Vis session: a window resized across the desk rail
   // with a session open hides and shows the list, and each show read every project's
-  // wall twice. The fleet read on show moves `reads`, and that alone reads the wall.
-  it('reads the wall for a new fleet read, not for showing again', async () => {
+  // wall twice. The project page carries the wall.
+  it('never reads the wall apart from the project page', async () => {
     const { client, show, refresh } = mount();
-    await waitFor(() => expect(client.listSpaces).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(document.querySelectorAll('[data-session-id]')).toHaveLength(12));
 
     await show(false);
     await show(true);
-    expect(client.listSpaces).toHaveBeenCalledTimes(1);
-
     await refresh();
-    expect(client.listSpaces).toHaveBeenCalledTimes(2);
+    expect(client.listSpaces).not.toHaveBeenCalled();
   });
 
   // Regression, user report in this Vis session: each fleet read made every project on
   // the screen read its own wall, one request for each project. The head carries them.
   it('takes the live wall from the fleet head, without a read of its own', async () => {
-    const { client, move } = mount({ carried: true });
+    const { client, refresh } = mount({ carried: true });
     await waitFor(() => expect(document.querySelectorAll('[data-session-id]')).toHaveLength(12));
     const asked = client.headSpaces.mock.calls.length;
 
-    await move();
+    await refresh();
     expect(client.headSpaces.mock.calls.length).toBeGreaterThan(asked);
     expect(client.listSpaces).not.toHaveBeenCalled();
   });

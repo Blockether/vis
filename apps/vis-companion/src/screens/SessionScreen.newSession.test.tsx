@@ -56,7 +56,7 @@ describe('/new-session', () => {
     await runNewSession('/new-session Fix the login');
 
     await waitFor(() => expect(onOpenSession).toHaveBeenCalledWith('created', true));
-    // Select the project without a Space; the root is only a legacy fallback.
+    // Select the project without a Space.
     expect(createSession).toHaveBeenCalledWith({
       channel: 'web',
       root: '/Users/dev/notes',

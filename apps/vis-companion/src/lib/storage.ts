@@ -1,8 +1,8 @@
 // Cross-platform persistent settings. On native (iOS/Android) this uses the
 // Capacitor Preferences plugin; on the web it falls back to localStorage. This
 // is the companion's mirror of the TUI's on-disk settings: the gateway
-// connection (url + token) plus the active connection id are stored here so the
-// app reconnects to the SAME gateway the TUI/other channels use.
+// connection (url + token) is stored here so the app reconnects to the SAME
+// gateway the TUI/other channels use.
 
 import { themeSelection } from './appearance';
 import { Preferences } from '@capacitor/preferences';
@@ -12,7 +12,6 @@ import { AUTO_THEME_PREF } from './themes.generated';
 import type { GatewayConn, SpeechPrefs, ThemePref } from './types';
 
 const CONNS_KEY = 'vis.connections';
-const ACTIVE_KEY = 'vis.activeConnection';
 const PRIMARY_KEY = 'vis.primaryConnection';
 const THEME_PREF_KEY = 'vis.themePref';
 
@@ -161,7 +160,6 @@ export async function removeConnection(url: string): Promise<GatewayConn[]> {
   const forgotten = paired.find((c) => c.url === url);
   const conns = paired.filter((c) => c.url !== url);
   await saveConnections(conns);
-  if ((await getActiveUrl()) === url) await setActiveUrl(conns[0]?.url ?? null);
   if ((await getPrimaryUrl()) === url) await setPrimaryUrl(conns[0]?.url ?? null);
   await forgetGatewayNotify(url);
   forgetNotifyVerdict(url);
@@ -175,8 +173,7 @@ export async function removeConnection(url: string): Promise<GatewayConn[]> {
  *
  * A connection is keyed by URL, so switching to the Tailscale address must
  * REWRITE the entry rather than add a second machine: the token, label, id and
- * known alternates travel with it, both the current and primary pointers follow,
- * and the per-gateway subscribed-session list is re-keyed so live sessions survive
+ * known alternates travel with it, the primary pointer follows, and the per-gateway subscribed-session list is re-keyed so live sessions survive
  * the move. Returns the new list.
  */
 export async function switchConnectionUrl(
@@ -191,20 +188,11 @@ export async function switchConnectionUrl(
   const rest = conns.filter((c, i) => i !== idx && c.url !== to);
   rest.splice(Math.min(idx, rest.length), 0, moved);
   await saveConnections(rest);
-  if ((await getActiveUrl()) === from) await setActiveUrl(to);
   if ((await getPrimaryUrl()) === from) await setPrimaryUrl(to);
   const open = await loadOpenSession();
   if (open?.url === from) await saveOpenSession({ ...open, url: to });
   await moveGatewayNotify(from, to);
   return rest;
-}
-
-export async function getActiveUrl(): Promise<string | null> {
-  return getRaw(ACTIVE_KEY);
-}
-
-export async function setActiveUrl(url: string | null): Promise<void> {
-  await setRaw(ACTIVE_KEY, url ?? '');
 }
 
 /** The default gateway opened when the app starts. Exactly one saved gateway is primary. */
@@ -216,28 +204,19 @@ export async function setPrimaryUrl(url: string | null): Promise<void> {
   await setRaw(PRIMARY_KEY, url ?? '');
 }
 
-/**
- * Resolve the app's primary gateway, migrating the pre-primary active selection
- * (and finally the first saved gateway) so existing installations keep a default.
- */
+/** The app's primary gateway: the chosen one, else the first saved gateway. */
 export async function getPrimaryConnection(): Promise<GatewayConn | null> {
   const conns = await loadConnections();
   if (conns.length === 0) return null;
-  const [stored, legacy] = await Promise.all([getPrimaryUrl(), getActiveUrl()]);
-  const primary = conns.find((c) => c.url === stored || c.url === legacy) ?? conns[0];
+  const stored = await getPrimaryUrl();
+  const primary = conns.find((c) => c.url === stored) ?? conns[0];
   if (primary.url !== stored) await setPrimaryUrl(primary.url);
   return primary;
 }
 
-/**
- * The stored id, migrated from the old light/dark preference.
- * An id that the catalog does not hold is no choice: the default applies.
- */
+/** The stored id. An id that the theme picker does not offer is no choice: the default applies. */
 function normalizeThemePref(raw: string | null): ThemePref {
-  if (raw === 'light') return 'blockether-light';
-  if (raw === 'dark') return 'blockether-dark';
   const id = raw?.trim();
-  if (id === 'tokyonight-moon' || id === 'tokyonight-storm') return 'tokyonight-night';
   return id && themeSelection(id) ? id : DEFAULT_THEME_PREF;
 }
 
@@ -256,7 +235,7 @@ export function loadThemePrefSync(): ThemePref {
   return normalizeThemePref(localGet(THEME_PREF_KEY));
 }
 
-/** The selected app-local palette, migrated from the old light/dark preference. */
+/** The selected app-local palette. */
 export async function getThemePref(): Promise<ThemePref> {
   return normalizeThemePref(await getRaw(THEME_PREF_KEY));
 }
@@ -310,9 +289,6 @@ function normalizeRate(raw: string | null): number {
   return SPEECH_RATES.includes(value) ? value : DEFAULT_SPEECH_RATE;
 }
 
-// These gateway voices left Vis. Their id would now be refused.
-const RETIRED_TTS_ENGINES = new Set(['supertonic-local', 'zonos3-local']);
-
 export async function getSpeechPrefs(): Promise<SpeechPrefs> {
   const [asrEngine, ttsEngine, deviceVoice, gatewayVoice, rate] = await Promise.all([
     getRaw(SPEECH_ASR_ENGINE_KEY),
@@ -321,15 +297,11 @@ export async function getSpeechPrefs(): Promise<SpeechPrefs> {
     getRaw(SPEECH_GATEWAY_VOICE_KEY),
     getRaw(SPEECH_RATE_KEY),
   ]);
-  const retired = RETIRED_TTS_ENGINES.has(normalizeEngine(ttsEngine) ?? '');
-  if (retired) {
-    await Promise.all([setSpeechGatewayVoice(null), setSpeechTtsEngine(null)]);
-  }
   return {
     asrEngine: normalizeEngine(asrEngine),
-    ttsEngine: retired ? null : normalizeEngine(ttsEngine),
+    ttsEngine: normalizeEngine(ttsEngine),
     deviceVoice: normalizeEngine(deviceVoice),
-    gatewayVoice: retired ? null : normalizeEngine(gatewayVoice),
+    gatewayVoice: normalizeEngine(gatewayVoice),
     rate: normalizeRate(rate),
   };
 }
@@ -487,9 +459,9 @@ async function forgetGatewayNotify(url: string): Promise<void> {
 const REVOKE_KEY = 'vis.notifyRevocations';
 const REVOCATION_TTL_MS = 30 * 24 * 60 * 60_000;
 
-/** One revocation that is owed, and since when (absent in entries from older builds). */
+/** One revocation that is owed, and since when. */
 interface OwedRevocation extends GatewayConn {
-  owedSince?: number;
+  owedSince: number;
 }
 
 async function owedRevocations(): Promise<OwedRevocation[]> {
@@ -502,7 +474,8 @@ async function owedRevocations(): Promise<OwedRevocation[]> {
       (entry): entry is OwedRevocation =>
         Boolean(entry) &&
         typeof entry === 'object' &&
-        typeof (entry as GatewayConn).url === 'string',
+        typeof (entry as OwedRevocation).url === 'string' &&
+        typeof (entry as OwedRevocation).owedSince === 'number',
     );
   } catch {
     return [];
@@ -518,18 +491,11 @@ async function savePendingRevocations(pending: OwedRevocation[]): Promise<void> 
   await setRaw(REVOKE_KEY, JSON.stringify(pending));
 }
 
-/**
- * Drop each revocation owed for longer than `REVOCATION_TTL_MS`. An entry from
- * an older build has no date, so its clock starts now.
- */
+/** Drop each revocation owed for longer than `REVOCATION_TTL_MS`. */
 export async function expireRevocations(now: number = Date.now()): Promise<void> {
   const owed = await owedRevocations();
-  const kept = owed
-    .map((entry) => ({ ...entry, owedSince: entry.owedSince ?? now }))
-    .filter((entry) => now - entry.owedSince < REVOCATION_TTL_MS);
-  const isChanged =
-    kept.length !== owed.length || owed.some((entry) => typeof entry.owedSince !== 'number');
-  if (isChanged) await savePendingRevocations(kept);
+  const kept = owed.filter((entry) => now - entry.owedSince < REVOCATION_TTL_MS);
+  if (kept.length !== owed.length) await savePendingRevocations(kept);
 }
 
 /**

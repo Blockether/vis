@@ -28,7 +28,9 @@ function setup(note?: string, compact = false) {
     } })] }),
   }, {
     ...provider, id: 'openrouter', label: 'OpenRouter',
-    limits: providerReport({ limits: [limitRow({ label: 'Credits', is_unlimited: true })] }),
+    limits: providerReport({ limits: [limitRow({ label: 'Credits', is_unlimited: true, presentation: {
+      rank: 0, label: 'Credits', value: 'unlimited', summary_text: 'Credits unlimited', is_exhausted: false,
+    } })] }),
   }]);
   const status = vi.spyOn(client, 'status').mockResolvedValue(gatewayStatus());
   const setting = vi.spyOn(client, 'setting').mockResolvedValue({ id: 'keep_awake', type: 'enum', label: 'Keep computer awake', description: 'On prevents idle sleep while the gateway runs. Agent does so only during turns and automations. Off allows normal sleep. The screen can still turn off.', value: 'off' });

@@ -708,7 +708,7 @@ function useMachineSections({
   const settingRows = (group: SettingGroup) => rowList(group.toggles);
   const isReady = failure === null && groups !== null;
   const {
-    needle, general, providers, modelRows, voice, skills, extensions, otherGroups, generalRows, experimentalRows,
+    needle, general, providers, modelRows, skills, extensions, otherGroups, generalRows, experimentalRows,
     sounds, isNotificationsShown, isSpeechShown, isProvidersShown, isMcpShown,
     isGeneralShown, isEmpty, speechOptions, engineRows, isEnginesShown, isDecisionShown, isGenerationShown, decisionSearch,
   } = searchMachine(groups ?? [], search);
@@ -722,7 +722,7 @@ function useMachineSections({
   return {
     gateway, speechPrefs, onSpeechChange, contextSessionId, isProvidersOpen, focusProviderId,
     search, client, settingMachine, groups, failure, err, load, projectExtensions, settingRow,
-    rowList, settingRows, isReady, needle, general, providers, modelRows, voice, skills, extensions,
+    rowList, settingRows, isReady, needle, general, providers, modelRows, skills, extensions,
     otherGroups, generalRows, experimentalRows, sounds, isNotificationsShown, isSpeechShown,
     isProvidersShown, isMcpShown, isGeneralShown, speechOptions, engineRows, isEnginesShown,
     isDecisionShown, isGenerationShown, decisionSearch, isNoMatch, filtered, isPage,
@@ -733,7 +733,7 @@ type MachineSectionsModel = ReturnType<typeof useMachineSections>;
 
 function GeneralSection({ model }: { model: MachineSectionsModel }) {
   const {
-    gateway, client, rowList, settingRows, general, voice, generalRows, experimentalRows, sounds,
+    gateway, client, rowList, general, generalRows, experimentalRows, sounds,
     isNotificationsShown, isGeneralShown, isPage,
   } = model;
   return (
@@ -741,7 +741,6 @@ function GeneralSection({ model }: { model: MachineSectionsModel }) {
       {isGeneralShown && isPage('general') && (
       <SettingsSection title={general?.title ?? 'General'}>
         {rowList(generalRows)}
-        {voice && settingRows(voice)}
         {isNotificationsShown && (
           <NotificationsPanel client={client} gateway={gateway}>
             {rowList(sounds)}
@@ -1771,8 +1770,7 @@ function serverActions(server: McpServer, model: McpServersModel, idle: boolean,
   const needsSignIn =
     server.enabled && !server.is_killed && !isSigningIn && (needsOAuth(server) || (canSignIn && !server.is_authorized && challenged.has(server.name)));
   // A server that the gateway says needs no sign-in gets no sign-in verb.
-  const offersAuth =
-    isSigningIn || !!server.is_authorized || (server.needs_auth === undefined && !server.is_connected);
+  const offersAuth = isSigningIn || !!server.is_authorized;
   if (canSignIn && !needsSignIn && offersAuth)
     actions.push(
       // While the browser holds the sign-in, the same slot takes it back.
@@ -2035,13 +2033,10 @@ function hasStaticAuth(server: McpServer): boolean {
   return (server.header_names ?? []).some((name) => name.toLowerCase() === 'authorization');
 }
 
-/**
- * Whether an HTTP server waits for an OAuth sign-in. The gateway says so after a
- * connect met the challenge; a gateway without `needs_auth` keeps the old guess.
- */
+/** Whether an HTTP server waits for an OAuth sign-in. The gateway says so after a connect met the challenge. */
 function needsOAuth(server: McpServer): boolean {
   if (!server.url || server.is_authorized || hasStaticAuth(server)) return false;
-  return server.needs_auth ?? !server.is_connected;
+  return server.needs_auth === true;
 }
 
 /** Connection status is separate from the enable switch, which only reports configuration. */

@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import type { ProviderAccount, ProviderReport, RouterProvider } from '../lib/wire.generated';
-import { accountErrorText, providerAccounts } from '../lib/provider-accounts';
+import { providerAccounts } from '../lib/provider-accounts';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Text } from '@/components/ui/text';
@@ -54,7 +54,7 @@ export function ProviderAccounts({
       return next;
     });
     await Promise.resolve().then(verb).catch((e) => {
-      setErrors((current) => ({ ...current, [key]: accountErrorText(e) }));
+      setErrors((current) => ({ ...current, [key]: (e as Error).message }));
     }).finally(() => setBusy(null));
   }
 
@@ -66,7 +66,7 @@ export function ProviderAccounts({
     await Promise.resolve().then(() => onAdd(trimmed)).then(() => {
       setLabel('');
       setIsAdding(false);
-    }).catch((e) => setAddError(accountErrorText(e))).finally(() => setBusy(null));
+    }).catch((e) => setAddError((e as Error).message)).finally(() => setBusy(null));
   }
 
   return (

@@ -650,7 +650,7 @@
     ]
   },
   {
-    "name": "legacy _bash_wait polls retain the launch group identity",
+    "name": "bash_wait polls retain the launch group identity",
     "projection": {
       "state": "succeeded",
       "counts": {
@@ -685,7 +685,7 @@
             {
               "id": "poll-1",
               "sequence": 2,
-              "operation": "_bash_wait",
+              "operation": "bash_wait",
               "presenter": "generic",
               "signal": "generic",
               "state": "succeeded",

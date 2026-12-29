@@ -23,7 +23,6 @@ import {
   readCachedAttachment,
   writeCachedAttachment,
 } from './attachment-cache';
-import { hasWaveHeader } from './waveform';
 import {
   clearDraftMessage,
   dirtySessionIds,
@@ -548,12 +547,6 @@ function answerDeadline(): {
   };
 }
 
-/**
- * The gateways that said `Accept-Encoding: gzip` in an answer. Such a gateway
- * inflates a gzip request body; an older one does not, and gets plain bytes.
- */
-const inflatingGateways = new Set<string>();
-
 /** The floor and the ceiling of an upload that can go as gzip. The packed bytes are a second copy in memory. */
 const GZIP_UPLOAD_MIN_BYTES = 1024;
 const GZIP_UPLOAD_MAX_BYTES = 32 * 1024 * 1024;
@@ -610,11 +603,6 @@ const SSE_CONNECT_TIMEOUT_MS = 10_000;
  */
 const TRY_GAP_MS = 700;
 const MAX_SILENT_TRIES = 4;
-/**
- * Ask the event stream for a large app patch without its patch (view.json
- * `patch_event` `is_elided`). Only an opened app needs it, and that app reads its
- * view again. An older gateway ignores the option and sends every patch.
- */
 /** The first frame of the event stream. The hub follows the limit that the gateway names. */
 export type AttachStreamReady = Pick<StreamReady, 'type' | 'stream_id' | 'epoch'> & { max_sessions: number };
 
@@ -628,6 +616,10 @@ const CLOSED_SECTIONS = {
   live_views: { views: [] }, input_views: { requests: [] }, model_settings: { model: null, default: null },
 };
 const ATTACH_PATH = '/v1/attach';
+/**
+ * The event stream sends a large app patch without its patch (view.json `patch_event`
+ * `is_elided`). Only an opened app needs it, and that app reads its view again.
+ */
 const ATTACH_QUERY = 'fleet=true&app_patches=elided&app_opens=summary';
 /**
  * The gateway sends a heartbeat after 15 s without a frame (`HEARTBEAT_MS`). A stream that
@@ -946,15 +938,6 @@ function trackSseActivity() {
       return status >= 400 ? 'http_error' : 'network_error';
     },
   };
-}
-
-/** `bytes` as base64, in slices that stay below the argument limit of a call. */
-function bytesAsBase64(bytes: Uint8Array): string {
-  let binary = '';
-  for (let at = 0; at < bytes.length; at += 0x8000) {
-    binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
-  }
-  return btoa(binary);
 }
 
 /** The gateway's canonical `error.message`, or the bare status when it sent none. */
@@ -1702,11 +1685,11 @@ export interface ProjectPage {
    * The counts of the shelf rows a read with a shelf limit did NOT carry, one entry
    * for each band that holds more than the limit (`?shelf_limit=`). A band paints its
    * held rows and adds these counts to its status and to its `hidden` count. Empty
-   * on a read without a shelf limit, and absent from pins written by older clients.
+   * on a read without a shelf limit.
    */
-  spaceSessionsRest?: SessionShelfRest[];
-  /** The matching wall on a head read; absent from pins written by older clients. */
-  spacePage?: SpacePage | null;
+  spaceSessionsRest: SessionShelfRest[];
+  /** The matching wall of a head read; null for a later page. */
+  spacePage: SpacePage | null;
 }
 
 /**
@@ -1869,14 +1852,13 @@ export function sessionGoalFromWire(raw: unknown): SessionGoal | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const g = raw as Record<string, unknown>;
   if (
-    (g.history !== undefined && (
-      !Array.isArray(g.history) || g.history.length > GOAL_HISTORY_LIMIT ||
-      !g.history.every((item) => item && Number.isSafeInteger(item.changed_at) && item.changed_at >= 0 &&
-        item.changed_at <= 8_640_000_000_000_000 &&
-        GOAL_STATUSES.some(({ status }) => status === item.status) &&
-        GOAL_ACTORS.includes(item.actor) && GOAL_REASONS.includes(item.reason) &&
-        (item.turn_id === undefined || (typeof item.turn_id === 'string' && item.turn_id.length > 0)))
-    )) ||
+    !Array.isArray(g.history) ||
+    g.history.length > GOAL_HISTORY_LIMIT ||
+    !g.history.every((item) => item && Number.isSafeInteger(item.changed_at) && item.changed_at >= 0 &&
+      item.changed_at <= 8_640_000_000_000_000 &&
+      GOAL_STATUSES.some(({ status }) => status === item.status) &&
+      GOAL_ACTORS.includes(item.actor) && GOAL_REASONS.includes(item.reason) &&
+      (item.turn_id === undefined || (typeof item.turn_id === 'string' && item.turn_id.length > 0))) ||
     typeof g.id !== 'string' ||
     !g.id ||
     typeof g.objective !== 'string' ||
@@ -2204,14 +2186,6 @@ function attachmentPayloadBlob(attachment: InlineAttachmentPayload): Blob {
   return new Blob([bytes], { type: attachment.media_type });
 }
 
-// Older gateways stored WAV recordings as binary files, including in the device cache.
-async function playableSource(blob: Blob): Promise<ObjectUrl> {
-  if ((!blob.type || blob.type === 'application/octet-stream') && hasWaveHeader(await blob.slice(0, 12).arrayBuffer())) {
-    blob = blob.slice(0, blob.size, 'audio/wav');
-  }
-  return new ObjectUrl(blob);
-}
-
 export class GatewayClient {
   readonly base: string;
   private readonly token?: string;
@@ -2407,7 +2381,6 @@ export class GatewayClient {
           attemptSignal,
         );
         exchangeStatus = res.status;
-        if (/\bgzip\b/i.test(res.headers.get('Accept-Encoding') ?? '')) inflatingGateways.add(this.base);
       } catch (e) {
         throw stalled()
           ? new GatewayError(0, `gateway did not answer within ${seconds}s`)
@@ -2618,8 +2591,7 @@ export class GatewayClient {
 
   /**
    * `/healthz` is open even to a client the gateway refuses to serve, so this
-   * is how the app learns WHY it was refused — and how it detects the reverse
-   * case, a gateway too old to know it is too old.
+   * is how the app learns WHY it was refused, or that the gateway speaks another protocol.
    */
   health(signal?: AbortSignal, maxAgeMs = 0): Promise<Health> {
     const key = `${this.base}\u0000${this.token ?? ''}`;
@@ -2771,29 +2743,14 @@ export class GatewayClient {
     const reading = this.request<Devices>('GET', '/v1/devices', undefined, signal)
       .then((response) => {
         writeSnapshot(key, response);
-        writeSnapshot(this.snapshotKey('devices-unsupported'), false);
         deviceReads.set(key, Date.now());
         return response;
-      })
-      .catch((error: unknown) => {
-        // A gateway too old to carry the route answers 404/501, and will answer
-        // it again tomorrow. Remembering the refusal is what keeps the panel
-        // ABSENT on the next open instead of painting itself and then deleting
-        // itself, shoving everything below it up the screen.
-        if (error instanceof GatewayError && (error.status === 404 || error.status === 501))
-          writeSnapshot(this.snapshotKey('devices-unsupported'), true);
-        throw error;
       })
       .finally(() => {
         deviceFlights.delete(key);
       });
     deviceFlights.set(key, reading);
     return reading;
-  }
-
-  /** Whether THIS gateway has already said it carries no `/v1/devices`. */
-  isDevicesUnsupported(): boolean {
-    return readSnapshot<boolean>(this.snapshotKey('devices-unsupported')) === true;
   }
 
   /**
@@ -3608,7 +3565,7 @@ export class GatewayClient {
   /**
    * Run trusted extension code again where `target` runs. Machine settings reload
    * machine extensions only. Reading the catalog with `settings` never runs extension
-   * code. Gateways without this route answer 404.
+   * code.
    *
    * A reload can change the provider fleet even when some extensions fail, so the
    * router cache goes stale whatever the outcome.
@@ -3652,27 +3609,8 @@ export class GatewayClient {
 
   // ── Automations: prompts that run on a schedule or a webhook ────
 
-  /**
-   * Whether THIS gateway last answered `/v1/automations`: true or false, or null
-   * before its first answer. The Settings band paints from it, so it does not
-   * appear a round trip after the bands around it.
-   */
-  isAutomationsAvailable(): boolean | null {
-    return readSnapshot<boolean>(this.snapshotKey('automations-available'));
-  }
-
-  async automations(signal?: AbortSignal): Promise<AutomationsList> {
-    const key = this.snapshotKey('automations-available');
-    try {
-      const list = await this.request<AutomationsList>('GET', '/v1/automations', undefined, signal);
-      writeSnapshot(key, Array.isArray(list?.automations));
-      return list;
-    } catch (error) {
-      // An older gateway answers 404/501 again tomorrow; a lost network says nothing.
-      if (error instanceof GatewayError && (error.status === 404 || error.status === 501))
-        writeSnapshot(key, false);
-      throw error;
-    }
+  automations(signal?: AbortSignal): Promise<AutomationsList> {
+    return this.request('GET', '/v1/automations', undefined, signal);
   }
 
   createAutomation(input: AutomationsInput): Promise<AutomationsAutomation> {
@@ -4900,20 +4838,6 @@ export class GatewayClient {
 
   private readonly attachmentFetches = new Map<string, Promise<HeldAttachment[]>>();
 
-  /** One stored attachment as base64, for callers that need an inline payload. */
-  async fetchAttachmentBytes(
-    sid: string,
-    tid: string,
-    id: string,
-    signal?: AbortSignal,
-    size = 0,
-  ): Promise<string> {
-    const payload = await this.readTurnAttachment(sid, tid, id, signal, size);
-    return 'response' in payload
-      ? bytesAsBase64(new Uint8Array(await payload.response.arrayBuffer()))
-      : payload.base64;
-  }
-
   /** Use authenticated bytes when a link is unavailable or not permitted. */
   async turnAttachmentStreamUrl(sid: string, tid: string, id: string, signal?: AbortSignal): Promise<string | null> {
     if (this.isMember) return null;
@@ -4936,10 +4860,9 @@ export class GatewayClient {
     tid: string,
     id: string,
     signal?: AbortSignal,
-    size = 0,
     options?: { storedOnly?: boolean },
   ): Promise<Blob> {
-    const payload = await this.readTurnAttachment(sid, tid, id, signal, size, options?.storedOnly);
+    const payload = await this.readTurnAttachment(sid, tid, id, signal, options?.storedOnly);
     return 'response' in payload ? payload.response.blob() : attachmentPayloadBlob(payload);
   }
 
@@ -4948,33 +4871,12 @@ export class GatewayClient {
     tid: string,
     id: string,
     signal: AbortSignal | undefined,
-    size: number,
     storedOnly = false,
   ): Promise<{ response: Response } | InlineAttachmentPayload> {
     const own = storedOnly ? undefined : this.cachedSentAttachments(sid, tid)?.find((row) => row.id === id);
     if (own?.base64) return { base64: own.base64, media_type: own.media_type };
-    const turn = `/v1/sessions/${encodeURIComponent(sid)}/turns/${encodeURIComponent(tid)}/attachments`;
-    try {
-      return { response: await this.sessionFile(`${turn}/${encodeURIComponent(id)}`, { signal }) };
-    } catch (error) {
-      const type = (error as { body?: { error?: { type?: unknown } } }).body?.error?.type;
-      if (this.isMember || !(error instanceof GatewayError && error.status === 404 && type === 'not-found')) throw error;
-    }
-    // Only the owner can use the older gateway's base64 route.
-    const res = (
-      await this.requestFull<{ attachments?: HeldAttachment[] }>(
-        'GET',
-        `${turn}?id=${encodeURIComponent(id)}`,
-        undefined,
-        signal,
-        undefined,
-        false,
-        Math.ceil((size * 4) / 3),
-      )
-    ).data;
-    const row = res?.attachments?.find((attachment) => attachment.id === id);
-    if (!row?.base64) throw new GatewayError(404, 'The gateway has no bytes for this attachment.');
-    return { base64: row.base64, media_type: row.media_type };
+    const path = `/v1/sessions/${encodeURIComponent(sid)}/turns/${encodeURIComponent(tid)}/attachments/${encodeURIComponent(id)}`;
+    return { response: await this.sessionFile(path, { signal }) };
   }
 
   /**
@@ -5434,7 +5336,7 @@ export class GatewayClient {
         (root && key === this.snapshotKey('project-head', root)) ||
         page.rows.some((row) => row.id === sid) ||
         page.awaiting.some((row) => row.id === sid) ||
-        (page.spaceSessions ?? []).some((row) => row.id === sid)
+        page.spaceSessions.some((row) => row.id === sid)
       )
         snapshots.delete(key);
     }
@@ -6233,7 +6135,7 @@ export class GatewayClient {
     const deleted = res?.deleted_session_ids ?? [];
     for (const sid of detached) {
       const row = this.cachedSession(sid);
-      if (row) this.absorbSessionRow(sid, { ...row, space_ids: row.space_ids?.filter((id) => id !== gid) });
+      if (row) this.absorbSessionRow(sid, { ...row, space_ids: row.space_ids.filter((id) => id !== gid) });
     }
     for (const sid of deleted) this.forgetDeletedSession(sid);
     return { detached, deleted };
@@ -6327,10 +6229,7 @@ export class GatewayClient {
    * 247-turn session costs ~750 ms and 40 MB whole, ~50 ms and 4 MB for the
    * newest 30 — and the gateway caps a page in BYTES too, so it may answer with
    * FEWER rows than asked and a HIGHER `offset` than the one requested. Page
-   * from the returned `offset`; it is the only cursor that is true. A gateway
-   * too old to know the params answers with the full
-   * transcript and no `total`, so we synthesise the window from what arrived and
-   * everything below still works.
+   * from the returned `offset`; it is the only cursor that is true.
    */
   private async fetchTranscriptPage(
     sid: string,
@@ -6343,24 +6242,14 @@ export class GatewayClient {
     for (const [key, value] of Object.entries(query)) search.set(key, String(value));
     search.set('iteration_limit', String(iterationLimit));
     search.set('attachments', 'descriptors');
-    const suffix = search.toString();
-    const response = await this.request<Partial<Transcript>>(
+    const { turns, total, offset, has_more } = await this.request<Transcript>(
       'GET',
-      `/v1/sessions/${encodeURIComponent(sid)}/transcript${suffix ? `?${suffix}` : ''}`,
+      `/v1/sessions/${encodeURIComponent(sid)}/transcript?${search}`,
       undefined,
       signal,
       urgent,
     );
-    const turns = response.turns ?? [];
-    const total = typeof response.total === 'number' ? response.total : turns.length;
-    const offset =
-      typeof response.offset === 'number' ? response.offset : Math.max(0, total - turns.length);
-    return {
-      turns,
-      total,
-      offset,
-      hasMore: typeof response.has_more === 'boolean' ? response.has_more : offset > 0,
-    };
+    return { turns, total, offset, hasMore: has_more };
   }
 
   /** Page through sent attachment descriptors without changing the open transcript window. */
@@ -6685,8 +6574,7 @@ export class GatewayClient {
     // stamp says. Without this check one poisoned stamp (see `transcript`) made
     // every later revalidation answer "nothing moved" for the rest of the
     // session's life: the list showed an answer, and opening the session painted
-    // the transcript from before it. The stamp is persisted, so this is also the
-    // repair path for a snapshot written by an older build.
+    // the transcript from before it.
     const short =
       typeof row?.turn_count === 'number' && row.turn_count > this.transcriptWindow(sid).total;
     if (stamp && cached !== null && !provisional && !short && transcriptStamps.get(key) === stamp)
@@ -6759,7 +6647,7 @@ export class GatewayClient {
       const stored = await readCachedAttachment(saved);
       if (stored) {
         this.attachmentSizes.set(key, stored.size);
-        return playableSource(stored);
+        return new ObjectUrl(stored);
       }
       let blob: Blob | null = null;
       // The live descriptor can beat the durable attachment row by a few hundred
@@ -6823,7 +6711,7 @@ export class GatewayClient {
       this.attachmentSizes.set(key, blob.size);
       // Keeping it is best-effort and never blocks the source it just produced.
       void writeCachedAttachment(saved, blob);
-      return playableSource(blob);
+      return new ObjectUrl(blob);
     })().finally(() => attachmentDownloads.delete(download));
     pending.catch(() => {
       if (this.attachmentSources.get(key) === pending) this.attachmentSources.delete(key);
@@ -7234,7 +7122,7 @@ export class GatewayClient {
       media_type: attachment.media_type,
     });
     const plain = attachmentPayloadBlob(attachment);
-    const packed = inflatingGateways.has(this.base) ? await packedUpload(plain) : null;
+    const packed = await packedUpload(plain);
     signal?.throwIfAborted();
     const body = packed ?? plain;
     const path = `/v1/sessions/${encodeURIComponent(sid)}/attachments?${query.toString()}`;

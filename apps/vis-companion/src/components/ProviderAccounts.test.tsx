@@ -12,7 +12,7 @@ afterEach(cleanup);
 const accounts = fixture.row.accounts as ProviderAccount[];
 const row = routerProvider({ id: fixture.row.id, label: 'Codex', accounts });
 const [work, personal] = accounts;
-const notYet = () => Promise.reject(new GatewayError(501, 'Not Implemented'));
+const refuse = () => Promise.reject(new GatewayError(503, 'The sign-in service is busy.'));
 
 function view(props: Partial<Parameters<typeof ProviderAccounts>[0]> = {}) {
   const handlers = {
@@ -72,15 +72,15 @@ it('adds an account with a label and refuses a label with / or @', async () => {
   await waitFor(() => expect(handlers.onAdd).toHaveBeenCalledWith('home'));
 });
 
-it('says not available yet when the gateway answers 501, and keeps working', async () => {
-  view({ onAdd: notYet, onLimits: notYet, onSignOut: notYet });
+it('says why a verb failed, and keeps working', async () => {
+  view({ onAdd: refuse, onLimits: refuse, onSignOut: refuse });
   fireEvent.click(screen.getByRole('button', { name: 'Add account' }));
   fireEvent.change(screen.getByRole('textbox', { name: 'Account label' }), { target: { value: 'home' } });
   fireEvent.click(screen.getByRole('button', { name: 'Add' }));
-  expect(await screen.findByText('Accounts are not available yet on this gateway.')).toBeVisible();
+  expect(await screen.findByText('The sign-in service is busy.')).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Limits of work' }));
   await waitFor(() =>
-    expect(screen.getAllByText('Accounts are not available yet on this gateway.')).toHaveLength(2),
+    expect(screen.getAllByText('The sign-in service is busy.')).toHaveLength(2),
   );
   expect(screen.getByRole('button', { name: 'Sign in to private' })).toBeEnabled();
 });

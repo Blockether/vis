@@ -29,8 +29,6 @@
       } catch (e) {
         /* Private mode / storage disabled: no stored choice, so `auto` is the answer. */
       }
-      if (pref === 'light') pref = 'blockether-light';
-      else if (pref === 'dark') pref = 'blockether-dark';
       pref = pref ? pref.trim() : '';
       // Match the theme picker before the first frame, including automatic shades.
       var modern = pref === 'modern' || pref === 'modern-light' || pref === 'modern-dark';

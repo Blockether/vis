@@ -676,7 +676,6 @@ describe('collapsed tool results', () => {
         {
           id: 'iteration-1',
           blocks: Array.from({ length: 400 }, (_, index) => ({
-            op: 'bash',
             stdout: `${bodySentinel} ${index}\n`,
           })),
         },
@@ -706,7 +705,7 @@ describe('collapsed tool results', () => {
 describe('a turn declares no size it has not measured', () => {
 
   it('marks each trace step and the answer as parts the jump chip counts', () => {
-    const bash = { op: 'bash', stdout: 'ok\n' };
+    const bash = { stdout: 'ok\n' };
     const view = render(
       <AssistantMessage
         turn={{
@@ -732,7 +731,7 @@ describe('a turn declares no size it has not measured', () => {
   });
 });
 
-it('shows a non-Python failure without its structured payload', () => {
+it('shows the text of a failed step only while the steps are open', () => {
   const view = render(
     <AssistantMessage
       turn={{
@@ -742,19 +741,15 @@ it('shows a non-Python failure without its structured payload', () => {
           {
             id: 'iteration-1',
             blocks: [
-              { status: 'failed' as const,
-                op: 'bash',
-                error: 'Permission denied'                },
+              { status: 'failed' as const, error: 'Permission denied' },
             ],
           },
         ]),
       }}
     />,
   );
-  fireEvent.click(view.getByRole('button', { name: 'Expand steps: Shell command: 1 failed' }));
+  fireEvent.click(view.getByRole('button', { name: 'Expand steps: Execution failed: 1 failed' }));
   expect(view.getByText('Permission denied')).toBeVisible();
-  expect(view.container.textContent).not.toContain('internal detail');
-  expect(view.container.textContent).not.toContain('large input');
   fireEvent.click(view.getByRole('button', { name: /Collapse steps/ }));
   expect(view.queryByText('Permission denied')).toBeNull();
 });
@@ -802,7 +797,6 @@ describe('command turns expose one canonical result', () => {
                 {
                   scope: 't1/i1/f1',
                   tag: 'user-bash',
-                  op: 'bash',
                   code: '!ls',
                   stdout: 'README.md\nexit 0',
                 },
@@ -861,7 +855,7 @@ describe('a Python evaluation without detected Activity', () => {
   it('places an interrupted Python execution beside CODE without a result band', () => {
     const painted = renderOpenSteps(
       <AssistantMessage
-        turn={turnWith({ status: 'interrupted' as const,
+        turn={turnWith({ status: 'interrupted' as const, started_at: 1_000,
           code: 'walk_the_tree()',
           error: 'interrupted',
           duration_ms: 29,
@@ -895,7 +889,7 @@ describe('a Python evaluation without detected Activity', () => {
     (state) => {
       const painted = render(
         <AssistantMessage
-          turn={turnWith({ status: 'interrupted' as const,
+          turn={turnWith({ status: 'interrupted' as const, started_at: 1_000,
             code: 'run_suite()',
             error: 'Python execution was interrupted',
             duration_ms: 1237,
@@ -1114,7 +1108,7 @@ describe('Activity follows the combined Python source', () => {
     const painted = renderOpenSteps(
       <AssistantMessage
         turn={turnOf([
-          { status: 'interrupted' as const, code: 'first_form()', duration_ms: 29 },
+          { started_at: 1_000, status: 'interrupted' as const, code: 'first_form()', duration_ms: 29 },
           { code: 'second_form()', stdout: 'second result\n' },
           { status: 'failed' as const, code: 'third_form()', error: 'actual failure', duration_ms: 12 },
         ])}

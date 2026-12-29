@@ -107,7 +107,7 @@ def _encode(
             )
             plan = plans[id(cls)] = (cls, sequence, _derived_names(cls))
         _, sequence, names = plan
-        if sequence is not None or "__vis_sequence_field__" in vars(cls):
+        if sequence is not None:
             check_sequence(sequence, attrs)
         attrs = {key: item for key, item in attrs.items() if not key.startswith("_")}
         add_properties(value, attrs, names)
@@ -123,14 +123,11 @@ def _encode(
         )
     if seal is not None:
         if isinstance(attrs := getattr(value, "__dict__", None), dict):
-            sequence = vars(cls).get("__vis_sequence_field__")
-            if "__vis_sequence_field__" in vars(cls):
-                check_sequence(sequence, attrs)
             attrs = {
                 key: item for key, item in attrs.items() if not str(key).startswith("_")
             }
             return _encoded_record(
-                cls.__name__, attrs, sequence, None, seal, path, plans, limit
+                cls.__name__, attrs, None, None, seal, path, plans, limit
             )
         return value
     raise TypeError(f"unsupported callback result type: {cls.__name__}")

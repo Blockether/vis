@@ -4,14 +4,17 @@ from __future__ import annotations
 
 import base64
 import json
-import re
 from collections.abc import Mapping
 from typing import Any
 from urllib.parse import quote, urlencode
 
 from blockether.vis import errors
 from blockether.vis._backend._routes import RouteBackend
-from blockether.vis._backend._transport import Response, _decode_route
+from blockether.vis._backend._transport import (
+    Response,
+    _decode_route,
+    _gateway_error,
+)
 from blockether.vis._contracts import schema
 from blockether.vis._ops import table
 from blockether.vis._wire import to_wire
@@ -75,19 +78,7 @@ class HostRoutes(RouteBackend):
         except (ValueError, TypeError, KeyError):
             raise errors.ProtocolError("malformed host reply") from None
         if not 200 <= status < 300:
-            code = "http_error"
-            try:
-                reply = json.loads(content[:65536])
-                candidate = (reply.get("error") or {}).get("type") or reply.get(
-                    "reason"
-                )
-                if isinstance(candidate, str) and re.fullmatch(
-                    r"[a-z][a-z0-9_-]{0,63}", candidate
-                ):
-                    code = candidate
-            except (AttributeError, ValueError):
-                pass
-            error = errors.GatewayError(status, code)
+            error = _gateway_error(status, content)
             if status == 403:
                 raise errors.PermissionDenied(str(error)) from None
             raise error from None

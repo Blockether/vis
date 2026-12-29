@@ -119,7 +119,7 @@ def test_sync_bus_cannot_cross_calls(started):
 
 def test_package_config_has_no_host_runtime_lookups():
     def unexpected(*_):
-        pytest.fail("Do not read legacy runtime locations from the host.")
+        pytest.fail("Do not read runtime locations from the host.")
 
     with ServiceBackend().activate("demo", {"call": "first"}, unexpected):
         assert vis.python.environment() == "project"

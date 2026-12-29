@@ -10,7 +10,7 @@ import { render } from '@testing-library/react';
 
 import { projectPath, sessionIsArchived, sessionIsLive, sessionWasStopped } from '../lib/fleet';
 import { SessionsScreen } from './SessionsScreen';
-import type { ProjectOverview, Session, Space } from '../lib/wire.generated';
+import type { ProjectOverview, Session, Space, SpacePage } from '../lib/wire.generated';
 import type { GatewayConn } from '../lib/types';
 import type { SessionSubscriptionHub } from '../lib/subscriptions';
 import { answerTo, gatewayCall, sessionMatch, type Answers, type GatewayCall } from '../test-gateway';
@@ -181,6 +181,22 @@ function overviewFor(rows: Session[], saved: ProjectOverview['projects'][number]
     stopped_count: rows.filter((row) => row.is_unread === true && sessionWasStopped(row)).length,
   };
 }
+/** One page of the wall of Spaces, as `/v1/spaces` and the first page of a project answer it. */
+function wallPage(spaces: Space[], rows: Session[], limit = spaces.length, offset = 0): SpacePage {
+  const counted = spaces.map((group) => ({
+    ...group,
+    session_count: rows.filter((row) => row.space_ids?.includes(group.id)).length,
+  }));
+  return {
+    spaces: counted.slice(offset, offset + limit),
+    total: counted.length,
+    session_total: counted.reduce((total, group) => total + group.session_count, 0),
+    limit,
+    offset,
+    has_more: offset + limit < counted.length,
+  };
+}
+
 /**
  * The WINDOW a `/v1/sessions` read answers, and there is one of it: the gateway's
  * own order, narrowed to ONE project by `root=` before it is cut, then cut by
@@ -244,6 +260,7 @@ export function sessionsWindow(
     // stable project totals ride only beside the head.
     awaiting: inProject.filter((session) => session.is_awaiting_input === true),
     ...(aside ? { space_sessions: spaceSessions } : {}),
+    ...(aside && !after ? { space_page: wallPage(spaces, rows, count, offset) } : {}),
     ...(after || root || aside ? {} : { overview: overviewFor(ranked, projects) }),
     // The head of the fleet carries the live Spaces, as the gateway's does.
     ...(after || root || aside || view !== 'exclude' ? {} : {
@@ -483,20 +500,8 @@ export function renderSessionsScreen({
       return answer(group);
     }
     if (route === 'listSpaces' && machine.spaces) {
-      const offset = Number(query.offset ?? 0);
       const limit = Number(query.limit ?? machine.spaces.length);
-      const spaces = machine.spaces.map((group) => ({
-        ...group,
-        session_count: (machine.sessions ?? []).filter((row) => row.space_ids?.includes(group.id)).length,
-      }));
-      return answer({
-        spaces: spaces.slice(offset, offset + limit),
-        total: spaces.length,
-        session_total: spaces.reduce((total, group) => total + group.session_count, 0),
-        limit,
-        offset,
-        has_more: offset + limit < spaces.length,
-      });
+      return answer(wallPage(machine.spaces, machine.sessions ?? [], limit, Number(query.offset ?? 0)));
     }
     // The create answers a session with an id, the way the gateway's 201 does:
     // without one the screen has nothing to open.
@@ -529,6 +534,7 @@ export function renderSessionsScreen({
       return answer(sessionsWindow(machine.sessions ?? [], query, machine.projects, machine.spaces));
     }
     if (route === 'searchSessions') return answer(searchAnswer(machine.sessions ?? [], query));
+    if (route === 'transcript') return answer({ turns: [], total: 0, offset: 0, has_more: false });
     return answer({});
   }) as typeof fetch;
 

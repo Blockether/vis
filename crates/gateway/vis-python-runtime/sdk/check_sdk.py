@@ -25,7 +25,7 @@ ROOT = SDK_ROOT.parents[3]
 SDK = "blockether.vis"
 CONTRACTS = ROOT / "contract/schema"
 PACKAGE = SDK_ROOT / "src/blockether/vis"
-RULES = tuple(range(1, 12))
+RULES = tuple(range(1, 11))
 # Manual pages that rule 9 reads in addition to the *-api.md pages.
 API_PAGES = frozenset({"live-views.md", "components.md", "jail.md"})
 PATH_FIELD = re.compile(r"(?:^|/)(?:[:*])([^/]+)")
@@ -55,9 +55,6 @@ SIBLINGS = (
     "vis-lang-interface",
 )
 GATEWAY_SCOPES = {"global", "session", "extension"}
-LEGACY_FIXTURE = CONTRACTS.parent / "fixtures/sdk-legacy-v0.7.3.json"
-LEGACY_REVISION = "e9fcbc8233c65ca3d0959ed10b52925e935cf902"
-LEGACY_CLASSES = ("LiveView", "LiveAttachment")
 
 
 @cache
@@ -255,100 +252,6 @@ def public_operation(module: ModuleType, name: str) -> Any:
     return target
 
 
-def public_name(module: ModuleType, name: str) -> Any:
-    target: Any = module
-    for part in name.split("."):
-        if isinstance(target, ModuleType) and part not in getattr(
-            target, "__all__", ()
-        ):
-            raise AttributeError(part)
-        target = resolve(target, part)
-    return target
-
-
-def legacy_fixture() -> dict[str, Any]:
-    """Extract the public names from the pinned release sources in Git."""
-    result: dict[str, Any] = {"revision": LEGACY_REVISION, "members": {}}
-
-    def source_nodes(path: str) -> list[ast.stmt]:
-        source = subprocess.check_output(
-            [
-                "git",
-                "show",
-                f"{LEGACY_REVISION}:packages/vis-agent/src/blockether/vis/{path}",
-            ],
-            cwd=ROOT,
-        )
-        return ast.parse(source, filename=path).body
-
-    for module, path in (
-        ("extension", "extension.py"),
-        ("engine", "engine/__init__.py"),
-    ):
-        nodes = source_nodes(path)
-        exports = next(
-            ast.literal_eval(node.value)
-            for node in nodes
-            if isinstance(node, ast.Assign)
-            and any(
-                isinstance(target, ast.Name) and target.id == "__all__"
-                for target in node.targets
-            )
-        )
-        result[module] = sorted(exports, key=lambda name: (name.casefold(), name))
-        for node in nodes:
-            if isinstance(node, ast.ClassDef) and node.name in LEGACY_CLASSES:
-                result["members"][node.name] = sorted(
-                    member.name
-                    for member in node.body
-                    if isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef))
-                    and not member.name.startswith("_")
-                )
-    # Track the convenience method that has a separate migration note.
-    attachment = next(
-        node
-        for node in source_nodes("engine/_client.py")
-        if isinstance(node, ast.ClassDef) and node.name == "Attachment"
-    )
-    result["members"]["engine.Attachment"] = [
-        member.name
-        for member in attachment.body
-        if isinstance(member, ast.FunctionDef) and member.name == "text"
-    ]
-    return result
-
-
-@cache
-def legacy_names() -> frozenset[str]:
-    """Read the exports from the frozen v0.7.3 release fixture."""
-    source = json.loads(LEGACY_FIXTURE.read_text(encoding="utf-8"))
-    return frozenset(
-        [*source["extension"], *(f"engine.{name}" for name in source["engine"])]
-        + [
-            f"{cls}.{member}"
-            for cls, members in source["members"].items()
-            for member in members
-        ]
-    )
-
-
-def legacy_checks(table: dict[str, Any]) -> Iterator[tuple[str, str]]:
-    rows = table["legacy"]
-    names = legacy_names()
-    for name in sorted(names - rows.keys()):
-        yield name, "v0.7 name has no row in the sdk.json legacy table"
-    for name in sorted(rows.keys() - names):
-        if not rows[name].get("pre_release"):
-            yield name, "legacy row names no v0.7 name"
-    root, _ = import_surface()
-    for name, row in sorted(rows.items()):
-        if "to" in row:
-            try:
-                public_name(root, row["to"])
-            except AttributeError:
-                yield name, f"v0.8.0 home {row['to']} is not public"
-
-
 def parameters(target: Any, kind: str) -> tuple[inspect.Parameter, ...]:
     signature = tuple(inspect.signature(target).parameters.values())
     if (
@@ -532,8 +435,6 @@ SKIP_DIRS = {
     "build",
     ".tox",
 }
-# The internals of vis-agent can use private implementation modules until migration ends.
-INTERNAL = {PACKAGE / "extension.py", PACKAGE / "_outside.py"}
 
 
 def python_files(root: Path, suffixes: tuple[str, ...] = (".py",)) -> Iterator[Path]:
@@ -635,8 +536,6 @@ def migration_checks(siblings: bool, notes: list[str]) -> Iterator[tuple[str, st
                 notes.append(f"skip missing sibling {path}")
     for scope in scopes:
         for path in python_files(scope):
-            if path in INTERNAL or PACKAGE / "engine" in path.parents:
-                continue
             name = path.relative_to(ROOT) if path.is_relative_to(ROOT) else path
             for line, reason in import_checks(path):
                 yield f"{name}:{line}", reason
@@ -681,8 +580,6 @@ def check(
             failures = docs_checks(table)
         elif rule == 10:
             failures = migration_checks(siblings, notes if notes is not None else [])
-        elif rule == 11:
-            failures = legacy_checks(table)
         else:
             raise ValueError(f"unknown check rule: {rule}")
         errors.extend((rule, name, reason) for name, reason in failures)
@@ -694,10 +591,10 @@ def selected_rules(value: str) -> tuple[int, ...]:
         rules = tuple(dict.fromkeys(map(int, value.split(","))))
     except ValueError:
         raise argparse.ArgumentTypeError(
-            "select rules as integers from 1 to 11"
+            "select rules as integers from 1 to 10"
         ) from None
     if any(rule not in RULES for rule in rules):
-        raise argparse.ArgumentTypeError("select rules as integers from 1 to 11")
+        raise argparse.ArgumentTypeError("select rules as integers from 1 to 10")
     return rules
 
 
@@ -717,15 +614,7 @@ def main() -> int:
     parser.add_argument(
         "--json", action="store_true", help="print failures and notes as JSON"
     )
-    parser.add_argument(
-        "--print-legacy-fixture",
-        action="store_true",
-        help="print the v0.7.3 export fixture from Git instead of checking rules",
-    )
     args = parser.parse_args()
-    if args.print_legacy_fixture:
-        print(json.dumps(legacy_fixture(), indent=2))
-        return 0
     notes: list[str] = []
     failures = check(args.rules, siblings=args.siblings, notes=notes)
     if args.json:

@@ -356,8 +356,7 @@ export function useProjectPage(
   // for a `revision` that no page read answered yet: the read after a sent message.
   // The reader then goes back to the new order. Hiding the list reads nothing, and a
   // hidden read warms no transcript and reads no page ahead.
-  // Only a head in the wall's own view can answer it. Remember an absent page too:
-  // an older gateway needs a separate wall read, which can then run in parallel.
+  // Only a head in the wall's own view can answer it.
   // The head of the fleet carries the live Spaces. A machine without one has no page to
   // read, until a later head names the first Space. After a change on this device that head
   // is old, so the page is read.
@@ -365,12 +364,12 @@ export function useProjectPage(
   const isHeadEmpty = useSyncExternalStore(subscribeHead, () => isSpaces && getClient(conn).headSpaces()?.total === 0);
   const hasNoSpaces = isHeadEmpty && spacesRead === 0 && archived === 'exclude';
   const [answeredWall, setAnsweredWall] = useState<{
-    page: SpacePage | null;
+    page: SpacePage;
     view: ArchiveView;
     offset: number;
     read: number;
   } | null>(null);
-  const answerWall = useCallback((page: SpacePage | null, view: ArchiveView, offset: number, read: number) => {
+  const answerWall = useCallback((page: SpacePage, view: ArchiveView, offset: number, read: number) => {
     setAnsweredWall((held) => held?.page === page && held.view === view && held.offset === offset && held.read === read
       ? held : { page, view, offset, read });
   }, []);
@@ -389,8 +388,8 @@ export function useProjectPage(
     // The window over the BANDS is part of that question: the shelves are the other half
     // of this answer, so turning their page repaints from the page held for it.
     showHeldPage(limit, spacesRead);
-    const noteWall = (page: SpacePage | null | undefined) => {
-      answerWall(page ?? null, archived, bandOffset, spacesRead);
+    const noteWall = (page: SpacePage | null) => {
+      if (page) answerWall(page, archived, bandOffset, spacesRead);
       noteRefresh('page', spacesRead);
     };
     void (async () => {
@@ -414,7 +413,7 @@ export function useProjectPage(
           total: answer.total,
           awaiting: answer.awaiting,
           spaceSessions: keepUnchanged(held?.spaceSessions ?? NO_ROWS, answer.spaceSessions),
-          spaceSessionsRest: answer.spaceSessionsRest ?? NO_REST,
+          spaceSessionsRest: answer.spaceSessionsRest,
           bandOffset,
           view: archived,
           read: spacesRead,

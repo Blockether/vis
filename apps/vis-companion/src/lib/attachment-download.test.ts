@@ -92,15 +92,6 @@ function serveSlowly(parts: number, everyMs: number): void {
 }
 
 describe('downloading one produced artifact', () => {
-  it('gives legacy WAV downloads an audio type without retyping other RIFF files', async () => {
-    globalThis.fetch = async (input) => new Response(gatewayCall(input).params.idx === '0' ? 'RIFF1234WAVE' : 'RIFF1234WEBP', {
-      headers: { 'Content-Type': 'application/octet-stream' },
-    });
-    const client = new GatewayClient(CONN);
-    expect((await client.attachmentBlob('s1', 'i1', 0)).type).toBe('audio/wav');
-    expect((await client.attachmentBlob('s1', 'i1', 1)).type).toBe('application/octet-stream');
-  });
-
   it('asks the endpoint the descriptors index, with the bearer it demands', async () => {
     const gateway = mockGateway({ attachment: new Response(new Uint8Array(8), { headers: { 'Content-Type': 'image/png' } }) });
     const client = new GatewayClient(CONN);

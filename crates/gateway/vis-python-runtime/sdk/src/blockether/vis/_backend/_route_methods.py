@@ -1260,60 +1260,6 @@ class Routes:
         return response.json()
 
     @_sync_route
-    def get_session_activity(
-        self,
-        session_id: str,
-        activity_id: str,
-        *,
-        query: Query = _EMPTY_QUERY,
-        timeout: float | None = None,
-    ) -> _Exchange[_types.ActivityPage]:
-        """GET /v1/sessions/:sid/activity/:aid — a bounded page of complete Activity records.
-
-        Query with after, limit and q. Follow history.next_after until it is
-        null. When you combine pages into one copy, reject a changed revision.
-        """
-        response = yield _request(
-            "GET",
-            "/v1/sessions/:sid/activity/:aid",
-            path={"sid": session_id, "aid": activity_id},
-            query=query,
-            timeout=timeout,
-        )
-        return response.json()
-
-    @_sync_route
-    def get_session_activity_export(
-        self,
-        session_id: str,
-        activity_id: str,
-        *,
-        query: Query = _EMPTY_QUERY,
-        timeout: float | None = None,
-    ) -> _Exchange[_client.Response]:
-        """GET /v1/sessions/:sid/activity/:aid/export — complete unfiltered Activity text.
-
-        The gateway streams this response, and the returned Response buffers its
-        bytes. Supply revision to reject a changed history before the export
-        starts. Raises ProtocolError if a concurrent change marks the export
-        incomplete.
-        """
-        response = yield _request(
-            "GET",
-            "/v1/sessions/:sid/activity/:aid/export",
-            path={"sid": session_id, "aid": activity_id},
-            query=query,
-            timeout=timeout,
-        )
-        if response.content.endswith(
-            b"\n\nINCOMPLETE EXPORT: Activity changed. Reload and retry.\n"
-        ):
-            from blockether.vis.errors import ProtocolError
-
-            raise ProtocolError("Activity export is incomplete; reload and retry")
-        return response
-
-    @_sync_route
     def get_session_alert(
         self,
         session_id: str,

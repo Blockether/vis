@@ -31,8 +31,8 @@ export function commandLabel(text: string): string {
   return text.replace(/^[a-z]/, (letter) => letter.toUpperCase());
 }
 
-// Older shell receipts use the command line as their headline. Keep arguments
-// in the expanded terminal, even when the provider supplied no heading.
+// A shell row without a heading has the command line as its headline. Keep arguments
+// in the expanded terminal.
 function shellStart(command: string) {
   return command.trim().replace(/^cd\s+[^;&\n]+(?:&&|;)\s*/, '');
 }
@@ -51,7 +51,7 @@ export function operationIcon(row: ActivityRow | undefined) {
     const kind = fileCommand(command);
     if (kind) return kind;
   }
-  if (row.operation === 'grep' || row.operation === 'search') return 'search';
+  if (row.operation === 'grep') return 'search';
   if (row.operation === 'cat' || row.operation === 'ls') return 'files';
   return 'terminal';
 }
@@ -85,7 +85,7 @@ function activityTitle(row: ActivityRow | undefined): string {
   const headline = receiptHeadline(row)?.trim();
   const label = row.presentation && headline ? headline
     : [row.presentation ? row.fallback?.headline : headline, row.fallback?.object].filter(Boolean).join(' ');
-  return row.operation === 'grep' || row.operation === 'search' ? commandLabel(label) : label;
+  return row.operation === 'grep' ? commandLabel(label) : label;
 }
 
 export function digestCaption(
@@ -105,7 +105,7 @@ export function digestCaption(
   const heading = summaryHeading(thinking);
   const file = attachments.filter(attachmentIsArtifact).at(-1);
   const row = rows.find((item) => item.state === 'running') ?? rows.at(-1);
-  const operation = row?.operation ?? blocks.at(-1)?.op;
+  const operation = row?.operation;
   // A failed call has no attachment yet. Never put its markup in the caption.
   const attempt = !file && !row && /^\s*(?:await\s+)?(visualize|attach)\s*\(/m.exec(source)?.[1];
   if (isVisualization(file?.filename, file?.media_type) || operation === 'visualize' ||
@@ -122,7 +122,7 @@ export function digestCaption(
     const tests = [...new Set(current.map(testTitle).filter((test): test is string => Boolean(test)))];
     return 'Testing ' + testNames.format(tests);
   }
-  const edit = row?.presenter === 'patch' || operation === 'patch' || operation === 'edit' ||
+  const edit = row?.presenter === 'patch' || operation === 'patch' ||
     (row?.signal === 'mutation' && row.presenter !== 'shell');
   let fallback = rows.length ? 'Activity' : source ? 'Code execution' : thinking ? 'Thinking' : 'Output';
   if (edit) fallback = 'Editing files';

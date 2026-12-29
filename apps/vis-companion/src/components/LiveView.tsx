@@ -714,15 +714,11 @@ function searchLogWindow(node: LiveNodeOf<'log'>, windowStart: number, from: num
     lines: slice.map((match) => match.line),
     line_numbers: slice.map((match) => match.number),
     line_tones: slice.map((match) => match.tone),
+    page_offsets: [
+      from > 0 ? Math.max(0, from - LOG_PAGE) : null,
+      from + LOG_PAGE < matches.length ? from + LOG_PAGE : null,
+    ],
   };
-}
-
-function logPageOffsets(page?: ViewLog): NonNullable<ViewLog['page_offsets']> {
-  // Earlier gateways and local search do not supply continuations.
-  return page?.page_offsets ?? (page ? [
-    page.from > 0 ? Math.max(0, page.from - LOG_PAGE) : null,
-    page.from + LOG_PAGE < page.matched ? page.from + LOG_PAGE : null,
-  ] : [null, null]);
 }
 
 /**
@@ -819,7 +815,7 @@ function LogRows({
     [],
   );
 
-  const [previous, next] = logPageOffsets(result?.page);
+  const [previous, next] = result?.page?.page_offsets ?? [null, null];
 
   const clearSearch = () => {
     searchRequest.current += 1;

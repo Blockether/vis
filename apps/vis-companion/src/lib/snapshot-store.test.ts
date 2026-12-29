@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SnapshotStores } from './snapshot-store';
 
-const indexKey = 'vis.snapshots.v2';
+const indexKey = 'vis.snapshots';
 const key = (kind: string, id: string) => `http://gateway.example.com\u0000${kind}\u0000${id}`;
 const item = (name: string) => `${indexKey}:${JSON.stringify(name)}`;
 const stores = (): SnapshotStores => ({
@@ -297,46 +297,21 @@ describe('snapshot writes during polls', () => {
     expect(persisted().snapshots[key('session', 'busy')].server_time_ms).toBe(14);
   });
 
-  it('moves the cache of an earlier version into items and removes it', async () => {
-    const transcript = key('transcript', 'old');
-    localStorage.setItem(
-      'vis.snapshots.v1',
-      JSON.stringify({
-        v: 1,
-        snapshots: { [key('session', 'old')]: { id: 'old' }, [transcript]: [{ answer: 'Kept' }] },
-        stamps: { [transcript]: 'stamp' },
-        windows: { [transcript]: { offset: 4, total: 12 } },
-      }),
-    );
+  it('ignores and removes a cache of another shape', async () => {
     const { flushSnapshots, hydrateSnapshots } = await import('./snapshot-store');
+    const old = key('session', 'old');
+    localStorage.setItem(indexKey, JSON.stringify({ shape: 0, keys: [old] }));
+    localStorage.setItem(item(old), JSON.stringify({ value: { id: 'old' } }));
+    localStorage.setItem(`${indexKey}.other`, '{}');
     const cache = stores();
     hydrateSnapshots(cache);
-    // Its transcript rows have the old shape, so the gateway sends them again.
-    expect(cache.snapshots.has(transcript)).toBe(false);
-    expect(cache.windows.has(transcript)).toBe(false);
+    expect(cache.snapshots.size).toBe(0);
+
+    cache.snapshots.set(key('session', 'new'), { id: 'new' });
     flushSnapshots(cache);
-
-    expect(localStorage.getItem('vis.snapshots.v1')).toBeNull();
-    expect(persisted()).toEqual({
-      snapshots: { [key('session', 'old')]: { id: 'old' } },
-      stamps: {},
-      windows: {},
-    });
-
-    // The earlier version can run again and write its item. Then that item is the newest copy.
-    const newer = { id: 'old', title: 'Newer' };
-    localStorage.setItem(
-      'vis.snapshots.v1',
-      JSON.stringify({ v: 1, snapshots: { [key('session', 'old')]: newer }, stamps: {}, windows: {} }),
-    );
-    vi.resetModules();
-    const again = await import('./snapshot-store');
-    const cold = stores();
-    again.hydrateSnapshots(cold);
-    expect(cold.snapshots.get(key('session', 'old'))).toEqual(newer);
-    again.flushSnapshots(cold);
-    expect(localStorage.getItem('vis.snapshots.v1')).toBeNull();
-    expect(persisted()).toEqual({ snapshots: { [key('session', 'old')]: newer }, stamps: {}, windows: {} });
+    expect(persisted().snapshots).toEqual({ [key('session', 'new')]: { id: 'new' } });
+    const names = Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index));
+    expect(names.sort()).toEqual([indexKey, item(key('session', 'new'))]);
   });
 
   // User report 2026-12-08: after an app restart the team showed only when the stream answered.

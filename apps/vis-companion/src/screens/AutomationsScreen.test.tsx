@@ -123,17 +123,12 @@ describe('Automations board', () => {
 
   it('keeps a failed request visible and loads the list again on retry', async () => {
     const client = storyAutomationsClient();
-    // The band reads the list first to show itself; the second read fails.
-    const list = client.automations.bind(client);
-    const read = vi
-      .spyOn(client, 'automations')
-      .mockImplementationOnce(list)
-      .mockRejectedValueOnce(new Error('Machine unavailable.'));
+    const read = vi.spyOn(client, 'automations').mockRejectedValueOnce(new Error('Machine unavailable.'));
     renderBand(client);
     expect(await screen.findByText('Machine unavailable.')).toBeVisible();
     click('Retry');
     expect(await screen.findByText('Morning summary')).toBeVisible();
-    expect(read).toHaveBeenCalledTimes(3);
+    expect(read).toHaveBeenCalledTimes(2);
   });
 
   it('creates an automation step by step and opens it', async () => {

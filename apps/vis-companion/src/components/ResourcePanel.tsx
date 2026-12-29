@@ -66,7 +66,6 @@ const left = (capacity: number | null | undefined, used: number | null | undefin
   capacity == null || used == null ? null : Math.max(0, capacity - used);
 
 // Vis is the gateway, its workers and every session's processes. Other is the rest of the system.
-// Older gateways omit the host_* keys, so every check accepts undefined too.
 function HostMeters({ snapshot }: { snapshot: RunningProcesses }) {
   const { gateway, other, processes, host_memory_bytes: host, host_used_bytes: used } = snapshot;
   const all = [gateway, other, ...processes];

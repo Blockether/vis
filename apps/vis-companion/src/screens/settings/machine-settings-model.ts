@@ -121,10 +121,8 @@ export function searchMachine(groups: readonly SettingGroup[], search: string) {
   const section = (id: string) => shown.find((group) => group.id === id);
   const general = section('general');
   const providers = section('providers');
-  // Older gateways still send Voice as its own section; its rows stand in General.
-  const voice = section('voice');
   const skills = shown.filter(isSkillGroup);
-  const sectionIds = ['general', 'engines', 'providers', 'voice'];
+  const sectionIds = ['general', 'engines', 'providers'];
   // Panels without setting rows stand in a search only when their own name matches.
   const extensions = (hit('Extensions') ? sections : shown).filter(isExtensionGroup);
   const isNotificationsShown = hit('Notifications') || sounds.length > 0;
@@ -139,14 +137,14 @@ export function searchMachine(groups: readonly SettingGroup[], search: string) {
   const generalRows = general?.toggles.filter((toggle) => !toggle.is_experimental) ?? [];
   const experimentalRows = general?.toggles.filter((toggle) => toggle.is_experimental) ?? [];
   const isGeneralShown =
-    generalRows.length > 0 || experimentalRows.length > 0 || Boolean(voice) || isNotificationsShown;
+    generalRows.length > 0 || experimentalRows.length > 0 || isNotificationsShown;
   const otherGroups = shown.filter(
     (group) => group.toggles.length > 0 && !isExtensionGroup(group) && !isSkillGroup(group) && !sectionIds.includes(group.id),
   );
   const isEmpty =
     Boolean(needle) && !isGeneralShown && !isEnginesShown && !isProvidersShown && otherGroups.length === 0 && !skills.length && !isMcpShown && !extensions.length;
   return {
-    needle, general, providers, modelRows, voice, skills, extensions, otherGroups, generalRows, experimentalRows,
+    needle, general, providers, modelRows, skills, extensions, otherGroups, generalRows, experimentalRows,
     sounds, isNotificationsShown, isSpeechShown, isProvidersShown, isMcpShown,
     isGeneralShown, isEmpty, speechOptions, engineRows, isEnginesShown, isDecisionShown, isGenerationShown, decisionSearch,
   };

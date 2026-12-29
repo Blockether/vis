@@ -6,8 +6,7 @@ import { setPrivateLinkRoute } from '../lib/private-links';
 /**
  * Keeps the private links of the active gateway current. The app reads the proxy when it
  * connects and each time it shows again, because the configuration of the gateway can change.
- * A failed read keeps the current route. An older gateway has no proxy, so its links open
- * as before.
+ * A failed read keeps the current route.
  */
 export function usePrivateLinks(client: GatewayClient | null): void {
   useEffect(() => {

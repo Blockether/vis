@@ -74,10 +74,6 @@ def _gone(error: errors.GatewayError) -> bool:
     return error.status == 410 and error.code == "client_call_gone"
 
 
-def _result_too_large(error: errors.GatewayError) -> bool:
-    return error.status == 413 and error.code == "client_call_result_limit"
-
-
 _CALL_RESULT = "/v1/sessions/:sid/client-calls/:call_id/result"
 
 
@@ -103,16 +99,7 @@ def _pump(client: Client, sid: str, pending: Response | None = None) -> None:
                         "POST", _CALL_RESULT, path=path, body=receipt
                     )
                 except errors.GatewayError as error:
-                    if _result_too_large(error):
-                        bounded = extensions._replace_oversized_receipt(call["id"])
-                        try:
-                            client._backend.request(
-                                "POST", _CALL_RESULT, path=path, body=bounded
-                            )
-                        except errors.GatewayError as retry:
-                            if not _gone(retry):
-                                raise
-                    elif not _gone(error):
+                    if not _gone(error):
                         raise
     finally:
         extensions._draining = False
@@ -142,16 +129,7 @@ async def _apump(
                         "POST", _CALL_RESULT, path=path, body=receipt
                     )
                 except errors.GatewayError as error:
-                    if _result_too_large(error):
-                        bounded = extensions._replace_oversized_receipt(call["id"])
-                        try:
-                            await client._backend.arequest(
-                                "POST", _CALL_RESULT, path=path, body=bounded
-                            )
-                        except errors.GatewayError as retry:
-                            if not _gone(retry):
-                                raise
-                    elif not _gone(error):
+                    if not _gone(error):
                         raise
     finally:
         extensions._draining = False

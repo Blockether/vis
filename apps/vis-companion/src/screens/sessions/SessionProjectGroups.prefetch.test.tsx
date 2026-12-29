@@ -68,11 +68,13 @@ async function project(name: string) {
       bodies.push(params.sid!);
       return new Response(JSON.stringify({ turns, total: 1, offset: 0, has_more: false }));
     }
-    if (route === 'listSpaces') return new Response(JSON.stringify({
+    const space_page = {
       spaces: [{ id: GROUP, name: 'Ready group', color: 'blue', position: 0, session_count: spaceSessions.length }],
       total: 1, session_total: spaceSessions.length, offset: 0, limit: null, has_more: false,
+    };
+    return new Response(JSON.stringify({
+      sessions: loose, space_sessions: spaceSessions, space_page, total: loose.length,
     }));
-    return new Response(JSON.stringify({ sessions: loose, space_sessions: spaceSessions, total: loose.length }));
   }));
   const view = render(
     <>

@@ -1,6 +1,7 @@
 """Public remote SDK, exercised through real loopback HTTP (never a user gateway)."""
 
 import asyncio
+import base64
 import gzip
 import json
 import threading
@@ -354,34 +355,20 @@ def test_gateway_error_only_displays_public_text(marker, message, shown):
 
 
 @pytest.mark.parametrize(
-    "code, fields, guidance",
-    [
-        (
-            "input-too-long",
-            {"input_tokens": 9, "max_input_tokens": 8},
-            "9 tokens; the per-question limit is 8. Shorten",
-        ),
-        (
-            "invalid_client_extension",
-            {"manifest_field": "env"},
-            "Invalid client extension field: env.",
-        ),
-        ("shell-cwd-not-found", {}, "Shell cwd does not exist."),
-    ],
+    "status, raised", [(400, GatewayError), (403, PermissionDenied)]
 )
-def test_legacy_gateway_keeps_safe_guidance_but_never_displays_unmarked_text(
-    code, fields, guidance
-):
-    from blockether.vis._backend._transport import _gateway_error
+def test_an_extension_gets_the_public_text_of_a_refused_host_call(status, raised):
+    from blockether.vis._backend._host_routes import HostRoutes
 
-    error = {"type": code, "message": "private gateway details", **fields}
-    legacy = _gateway_error(400, json.dumps({"error": error}).encode())
-    assert guidance in str(legacy)
-    assert "private gateway details" not in str(legacy)
-    private = _gateway_error(
-        400, json.dumps({"error": dict(error, is_public=False)}).encode()
-    )
-    assert str(private) == f"Gateway HTTP 400 ({code})"
+    def answer(**fields):
+        error = {"type": "shell-cwd-not-found", "message": "No such folder.", **fields}
+        content = base64.b64encode(json.dumps({"error": error}).encode()).decode()
+        return HostRoutes._response({"status": status, "content": content})
+
+    with pytest.raises(raised, match="shell-cwd-not-found.*No such folder"):
+        answer(is_public=True)
+    with pytest.raises(raised, match=r"shell-cwd-not-found\)$"):
+        answer()
 
 
 def test_a_compressed_error_answer_keeps_its_type():
@@ -2014,33 +2001,6 @@ def test_job_stream_repairs_without_a_marker_id(is_async, sid):
                     jobs = list(events)
         assert len(jobs) == 1 and jobs[0].is_done
         assert sum(path == resource for _, path, _, _ in calls) == 1
-
-
-@pytest.mark.parametrize("incomplete", [False, True])
-def test_activity_export_rejects_marked_partial_response(incomplete):
-    # Regression #212: a transport can finish HTTP 200 after the stream was marked incomplete.
-    text = b"ACTIVITY\n" + b"Complete retained operation details\n" * 3000
-    if incomplete:
-        text += b"\n\nINCOMPLETE EXPORT: Activity changed. Reload and retry.\n"
-    route = "/v1/sessions/session-one/activity/history-one/export"
-
-    def respond(method, path, body):
-        if result := compatible(method, path, body):
-            return result
-        assert method == "GET" and path == route
-        return 200, text, "text/plain; charset=utf-8"
-
-    with endpoint(respond) as (url, calls), Client.gateway(url) as client:
-        if incomplete:
-            with pytest.raises(ProtocolError, match="incomplete"):
-                client.routes.get_session_activity_export("session-one", "history-one")
-        else:
-            response = client.routes.get_session_activity_export(
-                "session-one", "history-one"
-            )
-            assert response.content == text
-            assert len(response.content) > 65536
-        assert len([c for c in calls if c[1] == route]) == 1
 
 
 def _snapshot(manifest):

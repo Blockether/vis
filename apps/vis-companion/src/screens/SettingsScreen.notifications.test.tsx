@@ -42,7 +42,6 @@ const machine = () => {
   const unregistered: string[] = [];
   const client = {
     cachedDevices: () => null,
-    isDevicesUnsupported: () => false,
     devices: async () => ({
       devices: [deviceRow({ token_preview: maskToken(GRANT), is_relayed: true, relay_url: RELAY })],
       push: relayed,

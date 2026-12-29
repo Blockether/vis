@@ -40,7 +40,6 @@ import {
   docKindLabel,
   isCodeMedia,
   isMarkdownMedia,
-  isDiffMedia,
   isPdfMedia,
   isSubtitleMedia,
   isTableMedia,
@@ -63,7 +62,6 @@ import { Visualization } from './Visualization';
 import { ImageViewer } from './ImageViewer';
 import { MarkdownArtifact } from './MarkdownArtifact';
 import { CodeArtifact } from './CodeArtifact';
-import { DiffArtifact } from './DiffArtifact';
 import { ClipVideo, MediaRecording, RecordingPlayer } from './Media';
 import { clockTime } from './media-info';
 import { useFileActions } from './file-actions';
@@ -898,25 +896,6 @@ function ArtifactDetail({
     );
   }
 
-  if (isDiffMedia(artifact.mediaType)) {
-    return (
-      <DiffArtifact
-        source={blob}
-        chrome={({ actions, note, body }) => (
-          <DetailOverlay
-            name={artifact.name}
-            subtitle={note}
-            actions={actions}
-            share={share}
-            onClose={onClose}
-            fill
-          >
-            {body}
-          </DetailOverlay>
-        )}
-      />
-    );
-  }
   if (isCodeMedia(artifact.mediaType, artifact.name)) {
     return (
       <CodeArtifact

@@ -32,7 +32,7 @@ function elapsed(start: number | undefined, now: number): string | undefined {
 // Show a call the block waits for only after three seconds.
 const SETTLE_MS = 3000;
 
-// Older gateways have no label. Remove the Task ID from the name.
+// A Council task has no label. Remove the Task ID from its name.
 function label(task: BackgroundTask): string {
   return task.label ?? task.name.replace(/^t\d+\s+/, '');
 }

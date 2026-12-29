@@ -827,24 +827,6 @@ describe('a row that names its project', () => {
       ['/Users/me/vis-sandbox', 'vis-sandbox'],
     ]);
   });
-
-  // The header names the project and never its path: an older gateway stored the
-  // folder path as the project name, and its header must still say only the folder.
-  it('names a project whose stored name is a path by its folder', () => {
-    const legacy: ProjectOverview = {
-      ...overview,
-      projects: overview.projects.map((project) => ({ ...project, name: project.root })),
-    };
-    const groups = projectGroups(legacy, [
-      session('s5', { project_name: '~/vis-sandbox', root: '/Users/me/vis-sandbox' }),
-    ]);
-
-    expect(groups.map((group) => group.label)).toEqual(['vis', 'vis-sandbox']);
-    expect(projectLabel([session('s6', { project_name: 'Wallet app' })])).toBe('Wallet app');
-    expect(
-      projectLabel([session('s7', { project_name: 'C:\\Users\\me\\billing\\' })]),
-    ).toBe('billing');
-  });
 });
 
 // Regression: the screen answered "is this list still loading" three times over, from

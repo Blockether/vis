@@ -1,7 +1,5 @@
-// Provider accounts on the client: pin text and the answer of a gateway without
-// the account routes. The gateway router picks accounts; a client only names one
-// that the person chose (sign-in, sign-out, a limits read or a pin).
-import { GatewayError } from './gateway';
+// Provider accounts on the client: pin text. The gateway router picks accounts; a client
+// only names one that the person chose (sign-in, sign-out, a limits read or a pin).
 import type { ProviderAccount, RouterProvider } from './wire.generated';
 
 /** A session pin as text: `provider/model` or `provider@label/model`. */
@@ -11,9 +9,6 @@ export interface ProviderPin {
   label: string | null;
   model: string;
 }
-
-/** What a gateway without the account routes (501) makes every account verb say. */
-export const ACCOUNTS_NOT_AVAILABLE = 'Accounts are not available yet on this gateway.';
 
 /**
  * Read pin text. The model may hold `/`; a label never holds `/` or `@`.
@@ -87,14 +82,4 @@ export function routeText(
   const rows = row ? providerAccounts(row) : [];
   const label = rows.length > 1 ? rows[0].label || null : null;
   return formatPin({ provider: route.provider, label, model: route.model });
-}
-
-/** True when the gateway does not serve the account routes yet. */
-export function isNotAvailableYet(error: unknown): boolean {
-  return error instanceof GatewayError && error.status === 501;
-}
-
-/** The text that an account verb shows for a failure. */
-export function accountErrorText(error: unknown): string {
-  return isNotAvailableYet(error) ? ACCOUNTS_NOT_AVAILABLE : (error as Error).message;
 }

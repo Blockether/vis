@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Tabs } from '@/components/ui/tabs';
 import { Text } from '@/components/ui/text';
 import { CompactText } from '@/components/ui/text-context';
-import { GatewayError, type GatewayClient } from '../../lib/gateway';
+import type { GatewayClient } from '../../lib/gateway';
 import { OpenScopedSettings } from '../../lib/open-settings';
 import type { SettingsProjectExtensions, SettingGroup } from '../../lib/types';
 import type { Setting, SettingsTarget } from '../../lib/wire.generated';
@@ -105,15 +105,6 @@ function ExtensionGroup({
   );
 }
 
-function actionError(error: unknown): string {
-  const type = error instanceof GatewayError && error.status === 404
-    ? (error.body as { error?: { type?: unknown } } | undefined)?.error?.type
-    : undefined;
-  return type === 'not-found'
-    ? 'This gateway does not support extension reload. Update Vis on that machine.'
-    : (error as Error).message;
-}
-
 function ReloadDetails({ details, open, onToggle }: {
   details: ExtensionReloadReport['details'];
   open: boolean;
@@ -190,7 +181,7 @@ export function ExtensionsPanel({
       setStatus(extensionReloadStatus(result, !scoped, project));
       setReported(true);
     } catch (error) {
-      setStatus({ summary: [actionError(error)], details: [] });
+      setStatus({ summary: [(error as Error).message], details: [] });
     }
     setBusy(false);
   };

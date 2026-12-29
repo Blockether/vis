@@ -25,7 +25,7 @@ const runningActivity: ActivityProjection = {
 
 const steps = [turnStep('t-live', 1, {
   assistant_prose: 'Watching the deploy.',
-  blocks: [{ op: 'python', status: 'running', code: 'await gh.watch()', activity: runningActivity }],
+  blocks: [{ status: 'running', code: 'await gh.watch()', activity: runningActivity }],
 })];
 
 const runningRow = turnRow({

@@ -8,7 +8,6 @@
 //   content.json/$defs/block/oneOf/6/properties/error
 //   content.json/$defs/block/oneOf/6/properties/input
 //   content.json/$defs/block/oneOf/6/properties/output
-//   gateway.json/$defs/activity_page
 //   gateway.json/$defs/app_door_answer
 //   gateway.json/$defs/app_door_request/properties/envelope
 //   gateway.json/$defs/app_list/properties/views/items
@@ -133,8 +132,6 @@ export interface StepBlock {
   display_language?: RuntimeDisplayLanguage;
   scope?: string;
   started_at?: number;
-  op?: string;
-  result_kind?: string;
   result_detail?: FaultDetail;
   /** user-slash for a slash command, user-bash for a command of the user, else observation. */
   tag?: string;
@@ -1204,7 +1201,7 @@ export interface SessionGoal {
   objective: string;
   status: GoalStatus;
   /** The latest status changes of this goal, oldest first. */
-  history?: GoalTransition[];
+  history: GoalTransition[];
   /** Maximum loop iterations for this goal; null means unlimited. */
   iteration_budget: number | null;
   tokens_used: number;
@@ -4090,8 +4087,6 @@ export interface ContextMoreShells {
   ids: string[];
 }
 
-export type ActivityPage = { [key: string]: JsonValue };
-
 /** The page note that the model sees, or null when the note is blank. */
 export interface AgentNote {
   id: string;
@@ -5470,13 +5465,6 @@ export interface ActivityProjection {
   state: ActivityState;
   counts: ActivityCounts;
   rows: ActivityRow[];
-  history?: {
-    id: string;
-    revision: number;
-    total: number;
-    after: number;
-    next_after: number | null;
-  };
 }
 
 export type ActivityContent = (
@@ -6639,17 +6627,6 @@ export type ContentBlock =
       status?: number;
       provider?: string;
       request_id?: string;
-      /** Only in a turn of an earlier Vis. */
-      log_id?: string;
-      /** Only in a turn of an earlier Vis. */
-      body?: string;
-      /** Only in a turn of an earlier Vis. */
-      attempts?: {
-        provider?: string;
-        model?: string;
-        status?: number | string;
-        reason?: string;
-      }[];
     }
   | {
       id: CommonNonBlankString;
@@ -8708,10 +8685,9 @@ export type ViewPublicComponent = {
   children?: ViewPublicComponent[];
 } & ViewFormComponent;
 
-/** Host-stamped Activity invocation and optional persistent history that own a live view. */
+/** The tool call that owns a live view. */
 export interface ViewLiveOwner {
   invocation_id: string;
-  activity_id?: string;
 }
 
 /** Where a live view shows. */

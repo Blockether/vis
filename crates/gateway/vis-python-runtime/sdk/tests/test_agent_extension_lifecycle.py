@@ -35,7 +35,6 @@ def gateway(request):
         "values": {},
         "reject": False,
         "reject_results": False,
-        "reject_large_once": False,
         "busy": 0,
     }
 
@@ -116,14 +115,6 @@ def gateway(request):
             if suffix[2] == "activity":
                 state["activity"].setdefault(sid, []).append(json.loads(body))
             if suffix[2] == "result":
-                if state["reject_large_once"]:
-                    state["reject_large_once"] = False
-                    return 413, {
-                        "error": {
-                            "type": "client_call_result_limit",
-                            "message": "Too large",
-                        }
-                    }
                 if state["reject_results"]:
                     return 503, {"error": {"type": "unavailable", "message": "Retry"}}
                 state["result_bytes"].setdefault(sid, []).append(body)
@@ -395,28 +386,6 @@ def test_callback_result_posts_the_same_bytes_checked_at_the_limit(gateway, extr
             assert json.loads(actual)["status"] == "failure"
         else:
             assert actual == expected
-
-
-def test_legacy_gateway_size_refusal_settles_without_running_callback_again(gateway):
-    client, state, _ = gateway
-    seen = []
-
-    def remember(value: str) -> str:
-        """Return the input once."""
-        seen.append(value)
-        return value
-
-    with Agent("/work", client=client, extensions=[declaration(remember)]) as agent:
-        sid = agent.session.id
-        state["reject_large_once"] = True
-        queue(state, sid)
-        assert agent.send("Remember Ada").wait(timeout=30)["status"] == "completed"
-        queue(state, sid)
-        agent.session.read()
-        assert seen == ["Ada"]
-        assert len(state["results"][sid]) == 2
-        assert state["results"][sid][0] == state["results"][sid][1]
-        assert state["results"][sid][0]["error"]["type"] == "client_call_result_limit"
 
 
 def test_callback_result_limit_does_not_apply_to_manifests_or_arguments(monkeypatch):

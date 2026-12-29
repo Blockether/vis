@@ -1,8 +1,5 @@
 import { memo, type ReactElement, type ReactNode, useEffect, useState } from 'react';
 
-import { diffHeaderAnchors, diffHeaderPath } from '../lib/diff';
-import { useOpenPath } from '../lib/open-path';
-import { InlineButton } from './ui/button';
 import { MarkdownDocument } from './MarkdownDocument';
 import { readArtifactText } from './text-reader';
 import { Text } from '@/components/ui/text';
@@ -81,75 +78,14 @@ export const MarkdownArtifact = memo(function MarkdownArtifact({
 /**
  * PLAIN TEXT IS A DOCUMENT TOO.
  *
- * A `.txt` or a `.log` has no headings to render, so each LINE is a block of
- * its own, and a patch paints each line in the tone of its change.
+ * A `.txt` or a `.log` has no headings to render, so each LINE is a block of its own.
  */
-export const PlainText = memo(function PlainText({
-  text,
-  diff = false,
-}: {
-  text: string;
-  diff?: boolean;
-}) {
-  // A header points into the file the hunk under it changes, so the whole patch is
-  // measured once here rather than line by line as it is painted.
-  const lines = text.split('\n');
-  const anchors = diff ? diffHeaderAnchors(lines) : [];
+const PlainText = memo(function PlainText({ text }: { text: string }) {
   return (
     <div className="face-app type-document-copy text-foreground">
-      {diff && !text ? <p>No changes in this snapshot.</p> : null}
-      {lines.map((line, at) => (
-        <p
-          key={at}
-          className={`min-h-[18px] break-words whitespace-pre-wrap ${diff ? lineTone(line) : ''}`}
-        >
-          {diff ? diffLine(line, anchors[at]) : line}
-        </p>
+      {text.split('\n').map((line, at) => (
+        <p key={at} className="min-h-[18px] break-words whitespace-pre-wrap">{line}</p>
       ))}
     </div>
   );
 });
-
-function lineTone(line: string): string {
-  if (line.startsWith('+')) return 'text-ok';
-  if (line.startsWith('-')) return 'text-error';
-  if (line.startsWith('@@') || line.startsWith('diff --git')) return 'text-link-fg';
-  return '';
-}
-
-/**
- * THE FILE A PATCH NAMES, PRESSED.
- *
- * A diff header is the only place a snapshot says which file its hunks belong to,
- * and reading the change is usually the moment you want the file itself. The press
- * stops at the path, so the rest of the line stays plain text; with no
- * opener published the path stays plain words, exactly as an activity row does.
- */
-function DiffPath({ path, line, words }: { path: string; line?: number; words: string }) {
-  const openPath = useOpenPath();
-  if (!openPath) return <>{words}</>;
-  return (
-    <InlineButton
-      aria-label={`Open ${path}`}
-      title={path}
-      className="underline-offset-2 hover:underline"
-      onPointerDown={(event) => event.stopPropagation()}
-      onPointerUp={(event) => event.stopPropagation()}
-      onPress={() => openPath(path, line)}
-    >
-      {words}
-    </InlineButton>
-  );
-}
-
-function diffLine(line: string, anchor?: number): ReactNode {
-  const named = diffHeaderPath(line);
-  if (!named) return line;
-  return (
-    <>
-      {line.slice(0, named.start)}
-      <DiffPath path={named.path} line={anchor} words={line.slice(named.start, named.end)} />
-      {line.slice(named.end)}
-    </>
-  );
-}

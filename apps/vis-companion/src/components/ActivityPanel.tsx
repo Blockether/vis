@@ -999,7 +999,7 @@ function stepDetails(row: ActivityRow, depth: number, groupLabel?: string) {
     ? shell?.command.join(' ') || headline
     : row.presenter === 'shell'
       ? commandPreview(headline)
-      : row.operation === 'grep' || row.operation === 'search'
+      : row.operation === 'grep'
         ? commandLabel(headline)
         : headline;
   const linkedSummary =
@@ -1704,7 +1704,7 @@ function OperationIcon({ row }: { row: ActivityRow }) {
   const size = `${iconSize.row} ${tone}`;
   if (isTestRun(row)) return <AppIcon name="checklist" className={size} />;
   if (row.presenter === 'shell') return <AppIcon name={operationIcon(row)} className={size} />;
-  if (row.operation === 'grep' || row.operation === 'search') return <SearchIcon className={size} />;
+  if (row.operation === 'grep') return <SearchIcon className={size} />;
   if (row.operation === 'attach') return <ImageIcon className={size} />;
   if (row.signal === 'mutation') return <PencilIcon className={size} />;
   return <AppIcon name={row.signal === 'observation' ? 'files' : 'activity'} className={size} />;

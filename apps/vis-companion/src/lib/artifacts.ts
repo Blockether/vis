@@ -17,7 +17,6 @@
  * which is why the whole vocabulary is testable without rendering a session.
  */
 
-import schema from '../../../../contract/schema/diff.json';
 import { candidateMediaType, isVideoMediaType } from './attachments';
 import { fileTypeOf } from './file-types';
 import { APP_ATTACHMENT_MEDIA } from './live-view';
@@ -148,19 +147,12 @@ export function isTextMedia(mime: string | undefined, filename?: string | null):
 export function isDocMedia(mime: string | undefined, filename?: string | null): boolean {
   if (isXlsxMedia(mime, filename)) return false;
   return (
-    isDiffMedia(mime) ||
     FRAME_MEDIA.has(baseMedia(mime)) ||
     isTableMedia(mime, filename) ||
     isSubtitleMedia(mime, filename) ||
     isCodeMedia(mime, filename) ||
     isTextMedia(mime, filename)
   );
-}
-
-export const DIFF_MEDIA = schema.$defs.attachment.contentMediaType;
-
-export function isDiffMedia(mime: string | undefined): boolean {
-  return baseMedia(mime) === DIFF_MEDIA;
 }
 
 export function isPdfMedia(mime: string | undefined): boolean {
@@ -179,7 +171,6 @@ export function isMarkupMedia(mime: string | undefined): boolean {
 
 /** The chip beside the name: what KIND of document this is. */
 export function docKindLabel(mime: string | undefined, filename?: string): string {
-  if (isDiffMedia(mime)) return 'DIFF';
   if (isPdfMedia(mime)) return 'PDF';
   if (isTableMedia(mime, filename))
     return extensionOf(filename) === 'tsv' || baseMedia(mime) === 'text/tab-separated-values'

@@ -306,49 +306,23 @@ class ProviderStatus(_ProviderValue):
 
 @dataclass(frozen=True, slots=True)
 class ProviderModel(_ProviderValue):
-    """Model metadata returned by enrichment. extra keeps additional router fields.
-
-    is_tool_calls_supported and is_tool_call are old names of
-    is_tools_supported. is_image_input is an old name of is_vision_supported.
-    They still work. A new name wins over its old names.
-    """
+    """Model metadata returned by enrichment. extra keeps additional router fields."""
 
     name: str
     context: int | None = None
     is_tools_supported: bool | None = None
     is_vision_supported: bool | None = None
     extra: Mapping[str, JSONInput] | None = None
-    is_tool_call: bool | None = field(default=None, repr=False, compare=False)
-    is_image_input: bool | None = field(default=None, repr=False, compare=False)
-    is_tool_calls_supported: bool | None = field(
-        default=None, repr=False, compare=False
-    )
 
     def __post_init__(self) -> None:
         _provider_text(self.name, "model name", required=True)
         _provider_number(self.context, "context", integer=True, minimum=1)
         for value, name in (
             (self.is_tools_supported, "is_tools_supported"),
-            (self.is_tool_call, "is_tool_call"),
             (self.is_vision_supported, "is_vision_supported"),
-            (self.is_image_input, "is_image_input"),
-            (self.is_tool_calls_supported, "is_tool_calls_supported"),
         ):
             if value is not None:
                 _provider_bool(value, name)
-        # A new name wins over its old name.
-        if self.is_tools_supported is None:
-            older = self.is_tool_calls_supported
-            object.__setattr__(
-                self,
-                "is_tools_supported",
-                self.is_tool_call if older is None else older,
-            )
-        if self.is_vision_supported is None:
-            object.__setattr__(self, "is_vision_supported", self.is_image_input)
-        object.__setattr__(self, "is_tool_call", None)
-        object.__setattr__(self, "is_image_input", None)
-        object.__setattr__(self, "is_tool_calls_supported", None)
         _provider_extra(self)
 
 

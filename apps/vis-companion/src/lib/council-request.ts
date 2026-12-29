@@ -1,6 +1,6 @@
 import type { TurnCouncil, TurnCouncilEntry } from './wire.generated';
 
-/** Full Council text in arrival order, or the entry from an older gateway. */
+/** Full Council text in arrival order: all entries of a batch, or the one entry. */
 export function councilRequestContent(council?: TurnCouncil): string | undefined {
   return council?.entries?.length ? council.entries.map(({ content }) => content).join('\n\n') : council?.content;
 }

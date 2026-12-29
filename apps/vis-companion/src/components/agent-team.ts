@@ -13,7 +13,7 @@ export { axisMarks, formatAgentTime };
 /** The roles of the agents contract, in its order. A role is a label: it sets no limit. */
 export const ROLES: readonly { const: string; title: string }[] = agentsSchema.$defs.role.oneOf;
 
-// The mark of an agent without a role, in its row. An older agent can have no role.
+// The mark of an agent without a role, in its row.
 export const NO_ROLE = '—';
 
 // The ink of each contract role. A role that the Companion does not know reads like no role.

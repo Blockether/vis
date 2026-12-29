@@ -35,6 +35,7 @@ function client() {
       name: 'work',
       transport: 'streamable_http',
       url: 'https://gateway.example.com/mcp',
+      needs_auth: true,
       tools: 0,
       enabled: true,
     },

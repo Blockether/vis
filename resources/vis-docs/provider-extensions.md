@@ -68,7 +68,6 @@ the first source with headers.
 | Provider or model `api_style` | `anthropic`, `openai`, `openai-responses`, `gemini`, or aliases. An unknown model format logs a warning, drops the whole `enrich_models_fn` list, and keeps configured models. |
 | Per-model override | Set `extra={"api_style": "anthropic"}` on a `ProviderModel` to serve Claude on `/messages` and other models on the Responses API. |
 | [`ProviderModel.is_vision_supported`](configuration.md#images) | `True` sends pictures, `False` sends descriptions, and `None` follows the catalog. |
-| Old field names | `ProviderModel` still reads `is_tool_calls_supported`, `is_tool_call` and `is_image_input`. Use `is_tools_supported` and `is_vision_supported` in new code. |
 
 A record's `repr` hides tokens and headers. Keep credentials out of logs and status metadata. Return
 `None` when a credential is missing or empty.

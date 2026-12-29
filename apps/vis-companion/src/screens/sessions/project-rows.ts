@@ -273,11 +273,9 @@ export function useSpaceCatalog(
   // exists here is a band every client of the machine paints. A project has none.
   // The gateway owns the Spaces and their archive stamps, not this device.
   // A matching project head carries the wall with its rows. The fleet head can
-  // update live Space names without reading the project. Older gateways may need
-  // a separate read. Showing the list again does not ask for that read by itself.
-  const matching = answeredWall?.page && answeredWall.view === spacesArchived &&
+  // update live Space names without reading the project.
+  const matching = answeredWall?.view === spacesArchived &&
     answeredWall.offset === bandOffset && answeredWall.read === spacesRead ? answeredWall : null;
-  const needsLegacyWall = answeredWall?.page === null;
   const wallAsked = useRef('');
   const wallRead = useRef(0);
   const wallAnswer = useRef<typeof matching>(null);
@@ -287,10 +285,10 @@ export function useSpaceCatalog(
     wasVisible.current = isVisible;
     if (!isSpaces || !isVisible) return;
     const question = `${machineKey(conn)}\u0000${root}\u0000${spacesArchived}\u0000${bandOffset}\u0000${spacesRead}\u0000${reads}`;
-    const newPage = matching?.page && matching !== wallAnswer.current ? matching : null;
+    const newPage = matching && matching !== wallAnswer.current ? matching : null;
     if (!newPage && (question === wallAsked.current || (isBack && wallAsked.current !== ''))) return;
     const api = getClient(conn);
-    const take = (answer: SpacePage | null) => {
+    const take = (answer: SpacePage) => {
       wallAsked.current = question;
       wallRead.current = spacesRead;
       acceptSpaces(answer);
@@ -304,13 +302,14 @@ export function useSpaceCatalog(
       spacesArchived === 'exclude' && !bandWindow && wallRead.current === spacesRead
         ? api.headSpaces()
         : null;
-    if (carried || matching?.page) {
-      take(carried ?? matching?.page ?? null);
+    const held = carried ?? matching?.page;
+    if (held) {
+      take(held);
       return;
     }
-    // Wait for the matching head before falling back. If no project page is
-    // needed (a folded project or search), only the catalog can supply its wall.
-    if (isShowing && !searching && !needsLegacyWall) return;
+    // The matching head brings the wall. If no project page is needed (a folded
+    // project or search), only the catalog can supply it.
+    if (isShowing && !searching) return;
     const control = new AbortController();
     let live = true;
     void (async () => {
@@ -329,7 +328,7 @@ export function useSpaceCatalog(
     };
   }, [
     isSpaces, conn, root, isVisible, spacesArchived, bandWindow, bandOffset, getClient, spacesRead, reads,
-    acceptSpaces, isShowing, searching, matching, needsLegacyWall,
+    acceptSpaces, isShowing, searching, matching,
   ]);
 }
 

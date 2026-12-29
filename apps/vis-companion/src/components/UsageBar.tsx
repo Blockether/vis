@@ -8,7 +8,6 @@ import { onProviderAuthChange, ROUTER_TTL_MS, type GatewayClient } from '../lib/
 import type { ProviderLimitRow, RouterProvider } from '../lib/wire.generated';
 import { onAway, onWake } from '../lib/wake';
 import { AppIcon, ChevronIcon } from './icons';
-import { legacyQuotaValue } from './provider-limits';
 import { useProviderFleet } from './provider-auth';
 import { ButtonBase } from './ui/button';
 import { Popover, PopoverContent } from './ui/popover';
@@ -115,7 +114,7 @@ export function UsageBar({ client, sessionId, onManage, compact = false }: {
             ) : rows.map(({ provider, lowest, stale }) => {
               const reset = lowest?.row.window?.resets_at;
               const row = provider.limits?.dynamic?.limits?.[0];
-              const value = !lowest && row && (row.presentation?.value ?? legacyQuotaValue(row));
+              const value = !lowest && row?.presentation?.value;
               return (
                 <ButtonBase key={provider.id} type="button" className="app-focus-ring flex min-h-10 w-full items-center gap-(--layout-gap) px-(--layout-lg) text-left hover:bg-hover"
                   aria-label={lowest ? `${provider.label}, ${lowest.left}% left` : value ? `${provider.label} (${value})` : provider.label}

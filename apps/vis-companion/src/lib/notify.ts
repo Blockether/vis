@@ -103,9 +103,6 @@ export async function syncFleetPush(
     let state: Devices;
     try {
       state = await fleet.read(conn);
-      // A machine too old for the route, or one whose answer carries no list at
-      // all, has told us nothing about what it is holding.
-      if (!Array.isArray(state.devices)) throw new Error('no device list');
       noteReachable(conn.url);
     } catch {
       // Keep the last verdict and wait for the retry window or a network change.

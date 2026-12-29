@@ -102,7 +102,7 @@ function decode(saved: unknown) {
 function readCache(key: string) {
   try {
     const saved = JSON.parse(localStorage.getItem(key) ?? 'null');
-    return { changes: decode(saved?.edits ?? saved), dirty: saved?.pending === true };
+    return { changes: decode(saved?.edits), dirty: saved?.pending === true };
   } catch {
     return { changes: new Map<string, SavedEdit>(), dirty: false };
   }
@@ -152,14 +152,9 @@ async function sync(key: string, state: PreviewState, remote: Remote, load: bool
     if (load && !state.dirty) {
       state.loading = [];
       const result = await remote();
-      if (Array.isArray(result.edits)) {
-        state.changes = decode(result.edits);
-        for (const change of state.loading) applyEdit(state.changes, change);
-        cache(key, state);
-      } else if (!result.edits && state.changes.size) {
-        // Migrate the first device's local choices only for a new gateway record.
-        state.dirty = true;
-      }
+      state.changes = decode(result.edits);
+      for (const change of state.loading) applyEdit(state.changes, change);
+      cache(key, state);
     }
     state.loading = undefined;
     if (load) state.frames.forEach(frame => state.changes.forEach(change => send(frame, change)));

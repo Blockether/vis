@@ -1,7 +1,6 @@
 /** The TypeScript materializer against `internal.view.materializer` laws. */
 import { describe, expect, it, vi } from 'vitest';
 import fixture from './live-view.fixture.json';
-import legacyCanvas from '../../../../contract/fixtures/legacy-canvas-record.json';
 import canonical from '../../../../contract/fixtures/view.json';
 import primitives from '../../../../contract/fixtures/live-primitives.json';
 import liveChecks from '../../../../contract/fixtures/live-view-checks.json';
@@ -38,27 +37,6 @@ import {
   VIEW_PATCH_EVENT,
   isViewEvent,
 } from './view';
-
-it('restores separate canvas ids in old view records before it applies a new patch', () => {
-  const read = (frames: unknown[]) => liveRecordFromText(frames.map((frame) => JSON.stringify(frame)).join('\n'))?.view;
-  const check = (view: LiveView | undefined) => {
-    const board = view?.nodes[0];
-    if (board?.type !== 'canvas') throw new Error('Expected a canvas');
-    expect(view?.seq).toBe(legacyCanvas.expect.seq);
-    expect(board.cards.map(({ id }) => id)).toEqual(legacyCanvas.expect.card_ids);
-    expect(board.selected_ids).toEqual(legacyCanvas.expect.selected_ids);
-    expect(board.threads).toEqual([legacyCanvas.expect.thread]);
-    expect(view?.submissions?.[0].comments).toEqual([legacyCanvas.expect.comment]);
-  };
-  check(read(legacyCanvas.old));
-  check(read([...legacyCanvas.old, legacyCanvas.seal]));
-  const continued = read([...legacyCanvas.old, legacyCanvas.new]);
-  expect(continued?.seq).toBe(legacyCanvas.new.patch.seq);
-  const board = continued?.nodes[0];
-  if (board?.type !== 'canvas') throw new Error('Expected a canvas');
-  expect(board.cards.map(({ id }) => id)).toEqual(legacyCanvas.expect.card_ids);
-  expect(board.threads).toEqual([]);
-});
 
 it('keeps the canvas item of a delivered receipt comment', () => {
   const view = liveViewFromWire({ ...canonical.live, submissions: [{
@@ -873,16 +851,6 @@ describe('the record of a settled view', () => {
     expect(ids(record!.view)).toEqual([...ids(opened()), 'one', 'two']);
   });
 
-  it('ignores a recorded addition that repeats a held node ID', () => {
-    const record = liveRecordFromText([
-      openLine,
-      patchLine(1, [{ op: 'add-node', node_spec: status('hosts', 'Duplicate nested ID') }]),
-      patchLine(2, [{ op: 'add-node', node_spec: status('one', 'A later valid node') }]),
-    ].join('\n'));
-    expect(ids(record!.view)).toEqual([...ids(opened()), 'one']);
-    expect(record?.view.seq).toBe(2);
-  });
-
   it("takes the verdict's own picture over its replay of the patches", () => {
     // The trailer carries the state the MODEL was handed, so the app shows that
     // one — a record read at its two ends never folded the middle at all.
@@ -995,23 +963,6 @@ describe('the record of a settled view', () => {
     expect(liveRecordFromText('')).toBeNull();
     expect(liveRecordFromText('not json at all')).toBeNull();
     expect(liveRecordFromText(JSON.stringify({ kind: 'open', view: { id: 'x' } }))).toBeNull();
-  });
-});
-
-// The gate that refuses an older gateway has already run by the time a frame is
-// parsed, so a view still wearing the retired vocabulary is a contract violation
-// rather than a shape to tolerate: Activity belongs to a form, and a view that
-// carries one is not a picture this rail knows how to paint.
-describe('a view still wearing the retired Activity vocabulary', () => {
-  it('is refused rather than tolerated', () => {
-    const view = {
-      id: 'v-1',
-      title: 'Build',
-      nodes: [{ id: 'n1', type: 'status', text: 'go', tone: 'running' }],
-    };
-    expect(liveViewFromWire(view)).toMatchObject({ id: 'v-1' });
-    expect(liveViewFromWire({ ...view, classification: 'activity' })).toBeNull();
-    expect(liveViewFromWire({ ...view, activity: { state: 'running' } })).toBeNull();
   });
 });
 

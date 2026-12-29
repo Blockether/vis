@@ -37,10 +37,9 @@ const signing = pushStatus({ is_available: true, provider: 'apns', apns: { is_av
 const held: Devices = { devices: [deviceRow({ token_preview: maskToken('device-token') })], push: signing };
 
 /** A machine that answers, but never within the frame under test. */
-const slowMachine = (cached: Devices | null, hasDevices = true) =>
+const slowMachine = (cached: Devices | null) =>
   ({
     cachedDevices: () => cached,
-    isDevicesUnsupported: () => !hasDevices,
     devices: () => new Promise(() => undefined),
     pushTarget: () => ({
       status: async () => signing,
@@ -69,10 +68,10 @@ const makeLocalStorage = () => {
   } as unknown as Storage;
 };
 
-const open = (cached: Devices | null, hasDevices = true) =>
+const open = (cached: Devices | null) =>
   render(
     <NativeNotificationsPanel
-      client={slowMachine(cached, hasDevices)}
+      client={slowMachine(cached)}
       gateway={{ url: MACHINE, label: 'buildbox' }}
     />,
   );
@@ -127,17 +126,6 @@ describe('reopening the notifications panel', () => {
     });
     expect(control.getAttribute('aria-busy')).toBe('true');
     expect(control.hasAttribute('disabled')).toBe(true);
-  });
-
-  // Regression, same report: a machine too old to carry `/v1/devices` painted
-  // the whole panel and then deleted it, so MCP and everything under it jumped
-  // up the screen a moment after the dialog opened. The refusal is remembered
-  // per machine, so the next open never paints a panel it is about to remove.
-  it('stays away on a machine that already refused the device route', () => {
-    const view = open(null, false);
-
-    expect(view.container.firstChild).toBeNull();
-    expect(screen.queryByText('Notifications')).toBeNull();
   });
 
   // The whole fleet is answered by the launch sweep, so a machine whose Settings

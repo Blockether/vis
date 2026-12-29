@@ -139,7 +139,7 @@ export function SessionScreen({ fresh: isMade = false, ...props }: SessionScreen
   const appPicker = useAppPicker({ route, draftAttachments, sessionSurfaces, appViews });
   const reviewPanel = useReviewPanel({ route, conversation, readStatus, appViews, appPicker });
   const recordingUpdates = useRecordingUpdates({
-    route, conversation, turnState, voiceCapabilities, visibleTurns, appViews,
+    route, conversation, turnState, visibleTurns, appViews,
   });
   const sessionFiles = useSessionFiles({
     conversation, draft, sessionNotices, artifacts, draftAttachments, appViews, appPicker,

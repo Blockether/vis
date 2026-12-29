@@ -249,7 +249,7 @@ it('reveals a split digest with its head, without delaying the live step', async
   const tid = 'split-digest';
   const steps = Array.from({ length: 40 }, (_, i) => turnStep(tid, i + 1, {
     status: 'done', run: { head: 1, kind: 'steps' },
-    assistant_prose: i === 0 ? 'Full note' : undefined, blocks: [{ op: 'bash', stdout: 'ok' }],
+    assistant_prose: i === 0 ? 'Full note' : undefined, blocks: [{ stdout: 'ok' }],
   }));
   const live = turnStep(tid, 41, { assistant_prose: 'Current note' });
   let finish!: () => void;

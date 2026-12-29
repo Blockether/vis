@@ -260,7 +260,7 @@ def test_object_ingress_binds_group_calls_by_canonical_name():
             package.invoke_tool("helpers.greet", args)
 
 
-def test_legacy_declaration_projects_keyword_only_parameters():
+def test_declaration_projects_keyword_only_parameters():
     ext = Extension("legacy", description="Keep named parameters.")
 
     @ext.tool

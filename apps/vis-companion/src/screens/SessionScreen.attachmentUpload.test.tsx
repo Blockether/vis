@@ -322,7 +322,7 @@ it('does not read the attachment bytes again after staging', async () => {
   };
   const readBytes = vi.spyOn(file, 'base64', 'get');
   client.stageTurnAttachment('s1', file);
-  expect(uploads).toHaveLength(1);
+  await waitFor(() => expect(uploads).toHaveLength(1));
   await act(async () => uploads[0]?.finish('from-draft'));
   readBytes.mockClear();
   const sent = client.submitTurn('s1', 'Listen', { attachments: [file], onUploadProgress: () => {} });

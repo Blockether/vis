@@ -82,7 +82,7 @@ function AttachmentRow({ client, sid, file, preview, onShare }: {
 }) {
   const name = file.filename || 'Attachment';
   const read = useCallback((signal: AbortSignal) =>
-    client.fetchAttachmentBlob(sid, file.turnId, file.id, signal, file.size, { storedOnly: true }),
+    client.fetchAttachmentBlob(sid, file.turnId, file.id, signal, { storedOnly: true }),
   [client, sid, file]);
   return (
     <li className="py-(--layout-sm)">

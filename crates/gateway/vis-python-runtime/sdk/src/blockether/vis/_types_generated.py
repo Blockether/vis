@@ -1544,12 +1544,9 @@ class SdkViewStatus(TypedDict):
 
 
 class ViewLiveOwner(TypedDict):
-    """Host-stamped Activity invocation and optional persistent history that own a live
-    view.
-    """
+    """The tool call that owns a live view. The host stamps it."""
 
     invocation_id: str
-    activity_id: NotRequired[str]
 
 
 ViewPlacement: TypeAlias = Literal["inline", "panel", "attachment"]
@@ -2700,7 +2697,7 @@ class SessionGoal(TypedDict):
     id: str
     objective: str
     status: GoalStatus
-    history: NotRequired[list[GoalTransition]]
+    history: list[GoalTransition]
     iteration_budget: int | None
     tokens_used: int
     time_used_ms: int
@@ -2907,13 +2904,6 @@ class ContentBlockVariant8(TypedDict):
 CommonSnakeCaseId: TypeAlias = str
 
 
-class ContentBlockVariant9AttemptsItem(TypedDict):
-    provider: NotRequired[str]
-    model: NotRequired[str]
-    status: NotRequired[int | str]
-    reason: NotRequired[str]
-
-
 class ContentBlockVariant9(TypedDict):
     id: CommonNonBlankString
     type: Literal["error"]
@@ -2927,9 +2917,6 @@ class ContentBlockVariant9(TypedDict):
     status: NotRequired[int]
     provider: NotRequired[str]
     request_id: NotRequired[str]
-    log_id: NotRequired[str]
-    body: NotRequired[str]
-    attempts: NotRequired[list[ContentBlockVariant9AttemptsItem]]
 
 
 class ContentBlockVariant10(TypedDict):
@@ -3421,9 +3408,7 @@ ActivityTextFormat: TypeAlias = Literal["inline", "markdown"]
 
 
 class ActivityFallback(TypedDict):
-    """The headline and object when a row has no presentation. Old rows can omit this
-    value.
-    """
+    """The headline and object when a row has no presentation."""
 
     headline: str
     object: NotRequired[str]
@@ -3651,19 +3636,10 @@ class ActivityRow(TypedDict):
     handle_id: NotRequired[ActivityHandleId]
 
 
-class ActivityProjectionHistory(TypedDict):
-    id: str
-    revision: int
-    total: int
-    after: int
-    next_after: int | None
-
-
 class ActivityProjection(TypedDict):
     state: ActivityState
     counts: ActivityCounts
     rows: list[ActivityRow]
-    history: NotRequired[ActivityProjectionHistory]
 
 
 class StepBlock(TypedDict):
@@ -3681,8 +3657,6 @@ class StepBlock(TypedDict):
     display_language: NotRequired[RuntimeDisplayLanguage]
     scope: NotRequired[str]
     started_at: NotRequired[int]
-    op: NotRequired[str]
-    result_kind: NotRequired[str]
     result_detail: NotRequired[FaultDetail]
     tag: NotRequired[str]
     tool_call_id: NotRequired[str]
@@ -4231,9 +4205,6 @@ class SessionCreatedMinimal(TypedDict):
 
 
 SessionCreated: TypeAlias = SessionCreatedMinimal | SessionRecord
-
-
-ActivityPage: TypeAlias = dict[str, JSONValue]
 
 
 class SessionArtifactRow(TypedDict):
@@ -7473,7 +7444,6 @@ RESPONSE_TYPES: dict[str, str] = {
     "GET /v1/runtimes": "RuntimeList",
     "GET /v1/sessions": "SessionList",
     "GET /v1/sessions/:sid": "SessionRecord",
-    "GET /v1/sessions/:sid/activity/:aid": "ActivityPage",
     "GET /v1/sessions/:sid/agents/:child-id/timeline": "AgentTimeline",
     "GET /v1/sessions/:sid/alert": "SessionAlert",
     "GET /v1/sessions/:sid/app-launchers": "SessionAppLaunchers",

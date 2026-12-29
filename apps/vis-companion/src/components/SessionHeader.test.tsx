@@ -49,10 +49,10 @@ describe('SessionHeader', () => {
     const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
     const gateway = mockGateway({
       transcript: ({ query }) => query.offset === '0'
-        ? { offset: 0, total: 2, turns: [{ turn_id: 'old', attachments: [
+        ? { offset: 0, total: 2, has_more: false, turns: [{ turn_id: 'old', attachments: [
           { id: 'page', source: 'user', filename: 'page.html', media_type: 'text/html' },
         ] }] }
-        : { offset: 1, total: 2, turns: [{ turn_id: 'failed', status: 'failed', attachments: [
+        : { offset: 1, total: 2, has_more: true, turns: [{ turn_id: 'failed', status: 'failed', attachments: [
           { id: 'memo', source: 'user', filename: 'memo.txt', media_type: 'text/plain' },
           { id: 'photo', source: 'user', filename: 'photo.png', media_type: 'image/png' },
           { id: 'tool', source: 'tool', filename: 'tool.txt', media_type: 'text/plain' },

@@ -129,7 +129,7 @@ it('keeps a failed project extension visible and runs its code only on request',
   expect(read.mock.calls.length).toBeGreaterThan(reads);
 });
 
-it('reloads machine extensions from machine settings and explains an older gateway', async () => {
+it('reloads machine extensions from machine settings and shows a refusal', async () => {
   const user = userEvent.setup();
   vi.spyOn(GatewayClient.prototype, 'cachedSettings').mockReturnValue(null);
   vi.spyOn(GatewayClient.prototype, 'settings').mockResolvedValue(catalog('global', '~/.vis/extensions'));
@@ -142,7 +142,7 @@ it('reloads machine extensions from machine settings and explains an older gatew
       reload_id: 'reload-1',
     })
     .mockRejectedValueOnce(
-      new GatewayError(404, 'no such route', { error: { type: 'not-found', message: 'no such route' } }),
+      new GatewayError(500, 'The reload failed.'),
     );
   renderOpenBands(
     <MachineSettings
@@ -172,7 +172,7 @@ it('reloads machine extensions from machine settings and explains an older gatew
 
   await user.click(screen.getByRole('button', { name: 'Reload extensions' }));
   expect(
-    await within(band).findByText('This gateway does not support extension reload. Update Vis on that machine.'),
+    await within(band).findByText('The reload failed.'),
   ).toBeInTheDocument();
 });
 // #373: a machine reload counts the project extensions of the open session and opens Project settings.

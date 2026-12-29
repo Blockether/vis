@@ -251,22 +251,6 @@ class Routes:
     def get_session(
         self, session_id: str, *, query: Query = ..., timeout: float | None = ...
     ) -> _types.SessionRecord: ...
-    def get_session_activity(
-        self,
-        session_id: str,
-        activity_id: str,
-        *,
-        query: Query = ...,
-        timeout: float | None = ...,
-    ) -> _types.ActivityPage: ...
-    def get_session_activity_export(
-        self,
-        session_id: str,
-        activity_id: str,
-        *,
-        query: Query = ...,
-        timeout: float | None = ...,
-    ) -> _client.Response: ...
     def get_session_agents_timeline(
         self,
         session_id: str,
@@ -1746,22 +1730,6 @@ class AsyncRoutes:
     async def get_session(
         self, session_id: str, *, query: Query = ..., timeout: float | None = ...
     ) -> _types.SessionRecord: ...
-    async def get_session_activity(
-        self,
-        session_id: str,
-        activity_id: str,
-        *,
-        query: Query = ...,
-        timeout: float | None = ...,
-    ) -> _types.ActivityPage: ...
-    async def get_session_activity_export(
-        self,
-        session_id: str,
-        activity_id: str,
-        *,
-        query: Query = ...,
-        timeout: float | None = ...,
-    ) -> _client.Response: ...
     async def get_session_agents_timeline(
         self,
         session_id: str,

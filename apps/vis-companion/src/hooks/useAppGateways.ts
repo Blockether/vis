@@ -16,7 +16,6 @@ import {
   loadConnectionsSync,
   saveConnections,
   saveMachineOrder,
-  setActiveUrl,
   setPrimaryUrl,
   switchConnectionUrl,
   updateConnection,
@@ -176,7 +175,7 @@ async function recoverGatewayAddress(
 
 async function savePairing(conn: GatewayConn, makeActive: boolean) {
   const next = await upsertConnection(conn);
-  if (next.length === 1) await Promise.all([setPrimaryUrl(conn.url), setActiveUrl(conn.url)]);
+  if (next.length === 1) await setPrimaryUrl(conn.url);
   const selected = makeActive ? conn : await getPrimaryConnection();
   return { next, selected };
 }

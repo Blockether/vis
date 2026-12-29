@@ -258,7 +258,7 @@ Receipt records include `activity.ActivityReceipt`, `activity.ActivityArgumentGr
 
 ### Link receipts for one operation
 
-Reuse the resource ID across tools. [Read receipts](sessions-api.md#read-activity-history).
+Reuse the resource ID across tools.
 
 ### Report checks and outside effects
 

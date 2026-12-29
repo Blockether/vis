@@ -217,23 +217,6 @@ class ClientExtensions:
         self._receipt_bytes += len(receipt)
         return receipt
 
-    def _replace_oversized_receipt(self, ident: str) -> bytes:
-        """Settle a call when an older gateway refuses its result size."""
-        receipt = compact_json_bytes(
-            {
-                "status": "failure",
-                "error": {
-                    "type": "client_call_result_limit",
-                    "message": "The gateway refused the callback result size.",
-                },
-            }
-        )
-        if ident in self._completed:
-            fingerprint, previous = self._completed[ident]
-            self._completed[ident] = (fingerprint, receipt)
-            self._receipt_bytes += len(receipt) - len(previous)
-        return receipt
-
     async def adispatch(self, call: ClientCallsCallsItem) -> bytes:
         """Invoke a callback in the current async binding, at most once."""
         fingerprint, receipt = self._prepare(call)

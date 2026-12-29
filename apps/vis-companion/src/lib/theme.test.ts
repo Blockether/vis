@@ -63,11 +63,6 @@ describe('painting the stored palette before React renders', () => {
     expect(paintStoredTheme()).toEqual(dark);
     expect(document.documentElement.dataset.theme).toBe(dark.id);
   });
-
-  it('migrates the old light/dark preference instead of flashing the default', () => {
-    localStorage.setItem(THEME_PREF_KEY, 'dark');
-    expect(paintStoredTheme().id).toBe('blockether-dark');
-  });
 });
 
 // The request: the theme follows the system unless the person chose one.

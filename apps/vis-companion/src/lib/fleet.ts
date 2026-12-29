@@ -435,11 +435,9 @@ export function sessionIsLive(session: Session): boolean {
   return session.live;
 }
 
-const NO_SPACES: readonly string[] = [];
-
-/** The Spaces of a session. A row saved by an older app names none. */
+/** The Spaces of a session. */
 export function sessionSpaces(session: Session): readonly string[] {
-  return session.space_ids ?? NO_SPACES;
+  return session.space_ids;
 }
 
 /**
@@ -597,7 +595,7 @@ export function projectLabel(sessions: Session[]): string {
   const named = new Set(sessions.map((session) => session.project_name?.trim() || ''));
   const agreed = named.size === 1 ? [...named][0] : '';
   const root = sessions.map(projectPath).find(Boolean) ?? '';
-  return projectName(agreed, root);
+  return agreed.trim() || rootLabel(root);
 }
 
 /** Group by session root, preserving session order inside each group.
@@ -739,7 +737,7 @@ export function projectGroups(
     const sessions = byRoot.get(project.root) ?? NO_SESSIONS;
     return {
       root: project.root,
-      label: projectName(project.name, project.root),
+      label: project.name.trim() || rootLabel(project.root),
       projectId: project.project_id ?? '',
       tally: {
         count: project.session_count,
@@ -819,16 +817,6 @@ function agreedProjectId(sessions: Session[]): string {
 function rootLabel(root: string): string {
   if (!root) return 'No project';
   return root.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || homeifyPath(root);
-}
-
-/**
- * A project's name, never its path. An older gateway stored the folder path as the
- * name, so a name that is a path wears only its last folder name.
- */
-function projectName(name: string, root: string): string {
-  const named = name.trim();
-  if (!named) return rootLabel(root);
-  return /^(~|\/|[A-Za-z]:[\\/])/.test(named) ? rootLabel(named) : named;
 }
 
 /** Where a machine is working right now, as the menu says it out loud. */

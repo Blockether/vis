@@ -143,7 +143,7 @@ function layout(box: HTMLElement, width: number, height: number): void {
 const turn: HeldTurn = {
   turn_id: 'turn-1',
   status: 'completed',
-  ...storyTrace([{ id: 'iteration-1', blocks: [{ op: 'bash', stdout: 'ok\n' }] }]),
+  ...storyTrace([{ id: 'iteration-1', blocks: [{ stdout: 'ok\n' }] }]),
 } as HeldTurn;
 
 function mount(streaming = false) {

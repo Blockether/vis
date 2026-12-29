@@ -66,17 +66,17 @@ it('signs out of the chosen account and reads the fleet again', async () => {
   await waitFor(() => expect(vi.mocked(client.router).mock.calls.length).toBeGreaterThan(reads));
 });
 
-it('shows not available yet for a gateway without account routes', async () => {
-  const client = connected('accounts-501');
-  vi.spyOn(client, 'addProviderAccount').mockRejectedValue(new GatewayError(501, 'Not Implemented'));
-  vi.spyOn(client, 'startProviderAuth').mockRejectedValue(new GatewayError(501, 'Not Implemented'));
+it('shows why an account verb failed', async () => {
+  const client = connected('accounts-refused');
+  vi.spyOn(client, 'addProviderAccount').mockRejectedValue(new GatewayError(503, 'The sign-in service is busy.'));
+  vi.spyOn(client, 'startProviderAuth').mockRejectedValue(new GatewayError(503, 'The sign-in service is busy.'));
   await openCodex(client);
   fireEvent.click(screen.getByRole('button', { name: 'Add account' }));
   fireEvent.change(screen.getByRole('textbox', { name: 'Account label' }), { target: { value: 'home' } });
   fireEvent.click(screen.getByRole('button', { name: 'Add' }));
-  expect(await screen.findByText('Accounts are not available yet on this gateway.')).toBeVisible();
+  expect(await screen.findByText('The sign-in service is busy.')).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: `Sign in to ${personal.label}` }));
   await waitFor(() =>
-    expect(screen.getAllByText('Accounts are not available yet on this gateway.')).toHaveLength(2),
+    expect(screen.getAllByText('The sign-in service is busy.')).toHaveLength(2),
   );
 });

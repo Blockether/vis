@@ -281,6 +281,8 @@ describe('requests to one gateway', () => {
     beforeEach(() => {
       uploads.length = 0;
       vi.stubGlobal('XMLHttpRequest', Upload);
+      // The bytes go plain, so an upload starts after a few microtasks.
+      vi.stubGlobal('CompressionStream', undefined);
     });
 
     it('do not wait for downloads', async () => {
@@ -290,6 +292,7 @@ describe('requests to one gateway', () => {
       await vi.waitFor(() => expect(gateway.started).toBe(2));
       const file = photo('beside');
       client.stageTurnAttachment('s1', file);
+      await settle();
       expect(uploads).toHaveLength(1);
       client.discardDraftUpload('s1', file);
       while (gateway.started < 3) await gateway.answerOne();
@@ -301,9 +304,11 @@ describe('requests to one gateway', () => {
       const client = new GatewayClient(conn);
       const large = ['v1', 'v2', 'v3'].map((name) => ({ ...photo(name), base64: 'A'.repeat(8 * 1024 * 1024) }));
       for (const file of large) client.stageTurnAttachment('s1', file);
+      await settle();
       expect(uploads).toHaveLength(2);
       const small = photo('small');
       client.stageTurnAttachment('s2', small);
+      await settle();
       expect(uploads).toHaveLength(3);
       client.discardDraftUpload('s2', small);
       for (const file of large) client.discardDraftUpload('s1', file);
@@ -314,6 +319,7 @@ describe('requests to one gateway', () => {
       const client = new GatewayClient(conn);
       const files = ['1', '2', '3', '4', '5'].map(photo);
       for (const file of files) client.stageTurnAttachment('s1', file);
+      await settle();
       expect(uploads).toHaveLength(3);
       for (const file of files) client.discardDraftUpload('s1', file);
       await settle();

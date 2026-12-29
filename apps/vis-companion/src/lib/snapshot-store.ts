@@ -26,13 +26,12 @@ export interface SnapshotStores {
 // Another tab or an interrupted flush can leave items of different times. Thus each
 // item is complete, and a validator that describes other items must check them
 // (see `listDigest` in `gateway.ts`).
-const INDEX_KEY = 'vis.snapshots.v2';
+const INDEX_KEY = 'vis.snapshots';
 const ITEM_PREFIX = `${INDEX_KEY}:`;
-const EMPTY_INDEX = '{"v":2,"keys":[]}';
-
-// The single item of earlier versions. The first flush of this version removes it.
-// Thus if it is there, it is the newest copy: hydration reads it before the index.
-const LEGACY_KEY = 'vis.snapshots.v1';
+// Raise it when a saved snapshot changes its shape. A cache of another shape stays
+// unread, and the first flush removes it.
+const SHAPE = 3;
+const EMPTY_INDEX = `{"shape":${SHAPE},"keys":[]}`;
 
 /**
  * Resource kinds worth surviving an app kill. `setting`/`model`/`model-default`
@@ -65,9 +64,6 @@ const DURABLE_KINDS = new Set([
   // The notifications panel's device list: reopened constantly, changed rarely,
   // and its absence is the `Checking…` flash the panel is not allowed to have.
   'devices',
-  // A machine too old to carry `/v1/devices` says so once; remembering the
-  // refusal is what stops the panel painting itself and then deleting itself.
-  'devices-unsupported',
   // The rest of what the settings dialog opens on. Each one is small, changes
   // about once a week, and its absence is a panel that paints empty and fills
   // itself a round trip later — reported as the settings screen flickering.
@@ -77,8 +73,6 @@ const DURABLE_KINDS = new Set([
   'capabilities',
   'mcp-servers',
   'router',
-  // Whether the machine answers `/v1/automations`, so its band is in the first frame.
-  'automations-available',
 ]);
 
 // A transcript page is 24 turns and a single turn can be hundreds of kilobytes
@@ -99,21 +93,9 @@ const FLUSH_DEBOUNCE_MS = 400;
 // interval. The hide listeners below write the last changes.
 const MIN_FLUSH_INTERVAL_MS = 30_000;
 
-interface PersistedShape {
-  v: number;
-  snapshots: Record<string, unknown>;
-  stamps: Record<string, string>;
-  windows: Record<string, HeldWindow>;
-}
-
-// The shape of a persisted transcript turn: `steps` and `revisions` (docs/TRANSCRIPT.md).
-// A transcript of another shape stays unread, and the next flush removes it.
-const TRANSCRIPT_SHAPE = 2;
-
-/** The body of one item. Only a transcript has a shape, a stamp and a window. */
+/** The body of one item. Only a transcript has a stamp and a window. */
 interface ItemBody {
   value: unknown;
-  shape?: unknown;
   stamp?: unknown;
   window?: Partial<HeldWindow> | null;
 }
@@ -131,7 +113,7 @@ interface Planned {
 const stored = new Map<string, string>();
 let storedIndex: string | null = null;
 let storedKeys = new Set<string>();
-// The first flush also removes the legacy item and the items that no index lists.
+// The first flush also removes the items that this index does not list.
 let swept = false;
 let lastWriteAt = Number.NEGATIVE_INFINITY;
 
@@ -152,11 +134,11 @@ function itemName(key: string): string {
   return ITEM_PREFIX + JSON.stringify(key);
 }
 
-/** The keys of an index, or `null` if it is not a valid index. */
+/** The keys of an index, or `null` if it is not an index of this shape. */
 function indexKeys(raw: string): string[] | null {
   try {
-    const parsed = JSON.parse(raw) as { v?: unknown; keys?: unknown } | null;
-    if (parsed?.v !== 2 || !Array.isArray(parsed.keys)) return null;
+    const parsed = JSON.parse(raw) as { shape?: unknown; keys?: unknown } | null;
+    if (parsed?.shape !== SHAPE || !Array.isArray(parsed.keys)) return null;
     return parsed.keys.filter((key: unknown): key is string => typeof key === 'string');
   } catch {
     // A corrupt index must never keep the app from starting. The next flush replaces it.
@@ -175,7 +157,6 @@ function parseBody(body: string): ItemBody | null {
 
 /** Put one restored snapshot into the live caches. A live entry always wins. */
 function restore(stores: SnapshotStores, key: string, held: ItemBody): void {
-  if (kindOf(key) === 'transcript' && held.shape !== TRANSCRIPT_SHAPE) return;
   if (!stores.snapshots.has(key)) stores.snapshots.set(key, held.value);
   if (typeof held.stamp === 'string' && !stores.stamps.has(key)) stores.stamps.set(key, held.stamp);
   const window = held.window;
@@ -192,10 +173,6 @@ function restore(stores: SnapshotStores, key: string, held: ItemBody): void {
 export function hydrateSnapshots(stores: SnapshotStores): void {
   const store = storage();
   if (!store) return;
-  if (store.getItem(LEGACY_KEY) !== null) {
-    hydrateLegacy(store, stores);
-    return;
-  }
   const raw = store.getItem(INDEX_KEY);
   const keys = raw === null ? null : indexKeys(raw);
   if (keys === null) return;
@@ -207,22 +184,6 @@ export function hydrateSnapshots(stores: SnapshotStores): void {
     if (body === null || !held) continue;
     stored.set(key, body);
     restore(stores, key, held);
-  }
-}
-
-/** Read the single item of an earlier version. The first flush moves it to items. */
-function hydrateLegacy(store: Storage, stores: SnapshotStores): void {
-  const raw = store.getItem(LEGACY_KEY);
-  if (!raw) return;
-  try {
-    const parsed = JSON.parse(raw) as Partial<PersistedShape>;
-    const stamps = parsed.stamps ?? {};
-    const windows = parsed.windows ?? {};
-    for (const [key, value] of Object.entries(parsed.snapshots ?? {})) {
-      restore(stores, key, { value, stamp: stamps[key], window: windows[key] });
-    }
-  } catch {
-    // A corrupt blob must never keep the app from starting.
   }
 }
 
@@ -283,7 +244,7 @@ function plan(stores: SnapshotStores): { small: Planned[]; history: Planned[] } 
       ? `,"window":${JSON.stringify({ offset: held.offset + dropped, total: held.total })}`
       : '';
     const item = { key, name: itemName(key), body:
-      `{"value":${encoded},"shape":${TRANSCRIPT_SHAPE}${stampJson}${windowJson}}` };
+      `{"value":${encoded}${stampJson}${windowJson}}` };
     const added = cost(item, small.length + history.length === 0);
     if (length + added > MAX_BYTES) break;
     length += added;
@@ -292,13 +253,12 @@ function plan(stores: SnapshotStores): { small: Planned[]; history: Planned[] } 
   return { small, history };
 }
 
-/** Remove the legacy item and each item that `names` does not list. */
+/** Remove each item of this cache that `names` does not list. */
 function sweep(store: Storage, names: Set<string>): boolean {
   const stray: string[] = [];
   for (let index = 0; index < store.length; index += 1) {
     const name = store.key(index);
-    if (name !== null && (name === LEGACY_KEY || (name.startsWith(ITEM_PREFIX) && !names.has(name))))
-      stray.push(name);
+    if (name !== null && name !== INDEX_KEY && name.startsWith(INDEX_KEY) && !names.has(name)) stray.push(name);
   }
   for (const name of stray) store.removeItem(name);
   return stray.length > 0;
@@ -368,7 +328,7 @@ function writeSnapshots(stores: SnapshotStores, force: boolean): void {
   const listed = [...small, ...[...history].reverse()].filter(
     (item) => stored.get(item.key) === item.body,
   );
-  const index = `{"v":2,"keys":[${listed.map((item) => item.name.slice(ITEM_PREFIX.length)).join(',')}]}`;
+  const index = `{"shape":${SHAPE},"keys":[${listed.map((item) => item.name.slice(ITEM_PREFIX.length)).join(',')}]}`;
   const keysChanged =
     listed.length !== storedKeys.size || listed.some((item) => !storedKeys.has(item.key));
   if (index !== storedIndex && (keysChanged || force)) {

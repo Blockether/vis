@@ -106,12 +106,11 @@ def _items_field(
                     Items,
                 ]
     if not selected:
-        return vars(cls).get("__vis_sequence_field__")
+        return None
     hints = get_type_hints(
         type("_ItemsHints", (), {"__annotations__": selected}), include_extras=True
     )
-    legacy = vars(cls).get("__vis_sequence_field__")
-    if len(hints) > 1 or (legacy is not None and legacy not in hints):
+    if len(hints) > 1:
         raise TypeError(f"{cls.__name__} may mark only one field with Items")
     name, hint = next(iter(hints.items()))
     if name.startswith("_") or name not in dataclass_fields:
@@ -278,7 +277,7 @@ def _validate_setting_default(kind: object, default: object, choices: object) ->
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class _SettingDeclaration(Generic[_SettingValue]):
-    """Data shared by old and new setting declarations."""
+    """The data of one setting declaration."""
 
     id: str
     label: str
@@ -292,9 +291,6 @@ class _SettingDeclaration(Generic[_SettingValue]):
     is_secret: bool = False
     read: Callable[[str], _SettingValue | None] | None = None
     write: Callable[[str, _SettingValue | None], Any] | None = None
-
-    def __post_init__(self) -> None:
-        pass  # The old API validates at construction.
 
     def _prepare(self) -> None:
         for name, value in (("scopes", self.scopes), ("choices", self.choices)):

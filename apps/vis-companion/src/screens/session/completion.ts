@@ -29,9 +29,7 @@ const NO_SLASHES: SlashCommand[] = [];
 
 function mergeSlashCommands(remote: SlashCommand[]): SlashCommand[] {
   const byName = new Map<string, SlashCommand>();
-  for (const command of [...FALLBACK_SLASHES, ...remote]) {
-    if (command.name !== '/help') byName.set(command.name, command);
-  }
+  for (const command of [...FALLBACK_SLASHES, ...remote]) byName.set(command.name, command);
   return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 

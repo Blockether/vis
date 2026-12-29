@@ -7,6 +7,7 @@ import { sessionRowKey } from '../../lib/fleet';
 import type { GatewayClient } from '../../lib/gateway';
 import type { Session } from '../../lib/wire.generated';
 import { MachineSpaces, ProjectGroup, type SessionRowsContext } from './SessionProjectGroups';
+import { withWall } from './wall.fixture';
 
 const conn = STORY_FLEET_CONNS[0];
 const ROOT = STORY_NEWER_PROJECT.root;
@@ -39,7 +40,7 @@ function mount(initialRows = statusRows()) {
   const loose = Array.from({ length: 21 }, (_, index) => row(`loose-${index}`, {
     space_ids: [], is_unread: true, unread_answers: 1,
   }));
-  const client = {
+  const client = withWall({
     base: conn.url,
     heldProjectPage: () => null,
     heldSpaces: () => null,
@@ -65,7 +66,7 @@ function mount(initialRows = statusRows()) {
       total: 3, session_total: server.rows.length, offset: 0, limit: null, has_more: false,
     })),
     prefetchTranscript: vi.fn(),
-  };
+  });
   let context: SessionRowsContext = {
     getClient: () => client as unknown as GatewayClient,
     drafts: {}, needle: '', openRow: null, previewId: null, preview: null,

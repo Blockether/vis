@@ -6,9 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { renderSessionScreen, subscriptionHub, turnRow, turnStep } from './session-screen-harness';
 import { stepRevisions } from '../dev/story-steps';
-import { DIFF_MEDIA } from '../lib/artifacts';
 import type { Step, TurnSteps } from '../lib/wire.generated';
-import diffFixture from '../../../../contract/fixtures/diff.json';
 import { iterationAttachment } from '../test-wire';
 
 const ATTACHMENT_ID = '8e3a587d-232c-497d-a290-7d16cfcf0e02';
@@ -110,7 +108,7 @@ describe('an attachment link in an answer', () => {
       expect(within(preview).getByText('Available after the host file moves.')).toBeInTheDocument();
     });
   });
-  it('opens a diff named inside a report without changing the application route', async () => {
+  it('opens a patch named inside a report without changing the application route', async () => {
     const reportRow = {
       ...row,
       content: [{ id: 'answer', type: 'prose', markdown: `[Report](attachment://${ATTACHMENT_ID})` }],
@@ -129,8 +127,8 @@ describe('an attachment link in an answer', () => {
               iteration_id: 'iteration-1',
               attachment_id: DIFF_ID,
               kind: 'file',
-              filename: 'DIFF-ungroup-hover-hint.json',
-              media_type: DIFF_MEDIA,
+              filename: 'ungroup-hover-hint.patch',
+              media_type: 'text/x-diff',
               size: 1024,
             },
           ],
@@ -146,8 +144,8 @@ describe('an attachment link in an answer', () => {
         attachmentBlob: async (_sid: string, _iteration: string, index: number) =>
           new Blob([
             index === 0
-              ? '# Report\n\n[Review diff](DIFF-ungroup-hover-hint.json)'
-              : JSON.stringify(diffFixture),
+              ? '# Report\n\n[Review diff](ungroup-hover-hint.patch)'
+              : '--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-old\n+new\n',
           ]),
       },
     });
@@ -166,7 +164,7 @@ describe('an attachment link in an answer', () => {
         screen.queryByRole('dialog', { name: 'IMPLEMENTATION-ungroup-hover-hint.md' }),
       ).toBeNull();
       expect(
-        screen.getByRole('dialog', { name: 'DIFF-ungroup-hover-hint.json' }),
+        screen.getByRole('dialog', { name: 'ungroup-hover-hint.patch' }),
       ).toBeInTheDocument();
     });
   });

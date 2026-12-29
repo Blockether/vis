@@ -95,7 +95,7 @@ async function forgetRequest(own = localStorage.getItem(ADDING)): Promise<void> 
   for (const name of [PIN, ROLE, READER, OWNER, ADDING, FIRST_JOIN]) localStorage.removeItem(name);
 }
 
-/** The role as the gateway answers it now. An older pin has no role. */
+/** The role as the gateway answers it now. */
 export function saveRole(role: 'owner' | 'member'): void {
   localStorage.setItem(FIRST_JOIN, 'confirmed');
   localStorage.setItem(ROLE, role);

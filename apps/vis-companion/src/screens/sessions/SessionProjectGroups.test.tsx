@@ -18,6 +18,7 @@ import type { ArchiveView, BandWindow } from '../../lib/types';
 import { SHELF_ROWS } from './agent-nesting';
 import { MachineSpaces, ProjectGroup, type ProjectActions, type ProjectCreation } from './SessionProjectGroups';
 import { spaceRow } from '../../test-wire';
+import { withWall } from './wall.fixture';
 
 const conn = STORY_FLEET_CONNS[0];
 const ROOT = STORY_NEWER_PROJECT.root;
@@ -147,6 +148,7 @@ function mount(
   actions?: ProjectActions,
   archive?: (session: Session) => Promise<Session>,
 ) {
+  withWall(client as Parameters<typeof withWall>[0]);
   const started: ProjectCreation = creation ?? { state: null, start: vi.fn(async () => {}), importSnapshot: vi.fn() };
   const open = vi.fn();
   const requestDelete = vi.fn();
@@ -1340,34 +1342,21 @@ describe('ProjectGroup groups', () => {
     await waitFor(() => expect(wallet.querySelectorAll('[data-session-row]')).toHaveLength(4));
   });
 
-  // A DROPPED ROW NEVER FALLS BETWEEN TWO READS. The page under the bands answered first and
-  // no longer held the row, while the shelves still waited on the groups read that names
-  // them: the row painted in its new band, left the whole project for that roundtrip, then
-  // came back.
-  it('keeps a dropped row on its band while the groups read is still out', async () => {
+  // A DROPPED ROW NEVER FALLS BETWEEN TWO READS. The page of the project answered first and
+  // no longer held the row, while the shelves still waited on the page of the Spaces: the
+  // row painted in its new band, left the whole project for that roundtrip, then came back.
+  it('keeps a dropped row on its band while the page of the Spaces is still out', async () => {
     const loose = ROWS.slice(2);
     const before = { rows: loose, total: loose.length, awaiting: [], spaceSessions: ROWS.slice(0, 2), nextCursor: '' };
     let page = before;
-    let answerPage: () => void = () => {};
-    let answerSpaces: () => void = () => {};
+    const held = new Map<string, () => void>();
     const client = machine({
       heldProjectPage: () => page,
-      listProjectPage: vi.fn(async () => {
-        if (page !== before) {
-          await new Promise<void>((resolve) => {
-            answerPage = resolve;
-          });
-        }
+      listProjectPage: vi.fn(async (root: string) => {
+        if (page !== before) await new Promise<void>((resolve) => held.set(root, resolve));
         return page;
       }),
-      listSpaces: vi.fn(async () => {
-        if (page !== before) {
-          await new Promise<void>((resolve) => {
-            answerSpaces = resolve;
-          });
-        }
-        return wall([{ ...WALLET_SPACE, session_count: page.spaceSessions.length }]);
-      }),
+      listSpaces: vi.fn(async () => wall([{ ...WALLET_SPACE, session_count: page.spaceSessions.length }])),
       setSessionInSpace: vi.fn(async (sid: string, gid: string) => {
         const moved = { ...ROWS.find((row) => row.id === sid)!, space_ids: [gid] };
         page = {
@@ -1384,13 +1373,13 @@ describe('ProjectGroup groups', () => {
     const carrier = dragCarrier();
     fireEvent.dragStart(strip(document.body, ROWS[3].id), { dataTransfer: carrier });
     fireEvent.drop(wallet, { dataTransfer: carrier });
-    await waitFor(() => expect(client.listSpaces).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect([...held.keys()].sort()).toEqual([ALL_SPACES, ROOT].sort()));
     expect(wallet).toContainElement(surface(ROWS[3].id));
-    // The page lands first: the row has left it, and the band still paints it.
-    await act(async () => answerPage());
+    // The page of the project lands first: the row has left it, and the band still paints it.
+    await act(async () => held.get(ROOT)!());
     expect(wallet).toContainElement(surface(ROWS[3].id));
     expect(wallet.querySelectorAll('[data-session-row]')).toHaveLength(3);
-    await act(async () => answerSpaces());
+    await act(async () => held.get(ALL_SPACES)!());
     expect(wallet).toContainElement(surface(ROWS[3].id));
     expect(wallet.querySelectorAll('[data-session-row]')).toHaveLength(3);
   });
@@ -1538,8 +1527,8 @@ describe('ProjectGroup groups', () => {
     const steps = await screen.findByRole('navigation', {
       name: 'Pages of Archived Spaces',
     });
-    await waitFor(() => expect(screen.queryByText('Band 15')).toBeNull());
-    expect(screen.getByText('Band 14')).toBeInTheDocument();
+    expect(await screen.findByText('Band 14')).toBeInTheDocument();
+    expect(screen.queryByText('Band 15')).toBeNull();
     expect(within(steps).getByText('Page 1 of 2')).toBeInTheDocument();
     expect(client.listSpaces).toHaveBeenLastCalledWith(
       expect.any(AbortSignal),
@@ -1568,102 +1557,92 @@ describe('ProjectGroup groups', () => {
   });
 
   // Regression, user report: switching Groups pages changed the sessions under their bands
-  // while the two gateway reads were still arriving. Neither answer is a page on its own.
-  // Only the archived wall is paged, so that is where the two reads race.
-  it.each(['bands', 'sessions'] as const)(
-    'keeps the current archived group shelves while %s arrive last',
-    async (last) => {
-      const names = WIDE_WALL.slice(0, ARCHIVED_SPACES_PAGE + 1).map((group, index) => ({
-        ...group,
-        archived_at: PUT_AWAY,
-        session_count: index === 0 || index === ARCHIVED_SPACES_PAGE ? 1 : 0,
-      }));
-      const firstRow = { ...ROWS[0], space_ids: [names[0].id] };
-      const nextRow = { ...ROWS[1], space_ids: [names[ARCHIVED_SPACES_PAGE].id] };
-      const page = (spaceSessions: Session[]) => ({
-        rows: [],
-        total: 0,
-        awaiting: [],
-        spaceSessions,
-        nextCursor: '',
-      });
-      const turned = { limit: ARCHIVED_SPACES_PAGE, offset: ARCHIVED_SPACES_PAGE };
-      let release!: () => void;
-      const held = new Promise<void>((resolve) => {
-        release = resolve;
-      });
-      const client = machine({
-        heldProjectPage: () => null,
-        listProjectPage: vi.fn(
-          async (
-            _root: string, _limit: number, _after: string, _pins: unknown, _signal: AbortSignal,
-            _persist: boolean, view: ArchiveView, bands?: BandWindow,
-          ) => {
-            // Every band here is archived: the live reads file nothing under any of them.
-            if (view !== 'only') return page([]);
-            if (bands?.offset === turned.offset && last === 'sessions') await held;
-            return page(bands?.offset === turned.offset ? [nextRow] : [firstRow]);
-          },
-        ),
-        listSpaces: vi.fn(
-          async (_signal?: AbortSignal, view?: ArchiveView, bands?: BandWindow) => {
-            if (view !== 'only') return wall([]);
-            if (bands?.offset === turned.offset && last === 'bands') await held;
-            const offset = bands?.offset ?? 0;
-            return wall(
-              names.slice(offset, offset + ARCHIVED_SPACES_PAGE),
-              names.length,
-              offset,
-              ARCHIVED_SPACES_PAGE,
-            );
-          },
-        ),
-      });
-      const { user } = mount(client, undefined, '', []);
-      await user.click(await screen.findByRole('button', { name: 'Actions for Spaces' }));
-      await user.click(within(sheet('Spaces')).getByText('Show archived Spaces'));
-      const firstBand = await band(names[0].name);
-      await waitFor(() =>
-        expect(firstBand.querySelector(`[data-session-id="${firstRow.id}"]`)).toBeInTheDocument(),
+  // while the next page was still arriving. Only the archived wall is paged.
+  it('keeps the current archived group shelves while the next page arrives', async () => {
+    const names = WIDE_WALL.slice(0, ARCHIVED_SPACES_PAGE + 1).map((group, index) => ({
+      ...group,
+      archived_at: PUT_AWAY,
+      session_count: index === 0 || index === ARCHIVED_SPACES_PAGE ? 1 : 0,
+    }));
+    const firstRow = { ...ROWS[0], space_ids: [names[0].id] };
+    const nextRow = { ...ROWS[1], space_ids: [names[ARCHIVED_SPACES_PAGE].id] };
+    const page = (spaceSessions: Session[]) => ({
+      rows: [],
+      total: 0,
+      awaiting: [],
+      spaceSessions,
+      nextCursor: '',
+    });
+    const turned = { limit: ARCHIVED_SPACES_PAGE, offset: ARCHIVED_SPACES_PAGE };
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const client = machine({
+      heldProjectPage: () => null,
+      listProjectPage: vi.fn(
+        async (
+          _root: string, _limit: number, _after: string, _pins: unknown, _signal: AbortSignal,
+          _persist: boolean, view: ArchiveView, bands?: BandWindow,
+        ) => {
+          // Every band here is archived: the live reads file nothing under any of them.
+          if (view !== 'only') return page([]);
+          if (bands?.offset === turned.offset) await held;
+          return page(bands?.offset === turned.offset ? [nextRow] : [firstRow]);
+        },
+      ),
+      listSpaces: vi.fn(
+        async (_signal?: AbortSignal, view?: ArchiveView, bands?: BandWindow) => {
+          if (view !== 'only') return wall([]);
+          const offset = bands?.offset ?? 0;
+          return wall(
+            names.slice(offset, offset + ARCHIVED_SPACES_PAGE),
+            names.length,
+            offset,
+            ARCHIVED_SPACES_PAGE,
+          );
+        },
+      ),
+    });
+    const { user } = mount(client, undefined, '', []);
+    await user.click(await screen.findByRole('button', { name: 'Actions for Spaces' }));
+    await user.click(within(sheet('Spaces')).getByText('Show archived Spaces'));
+    const firstBand = await band(names[0].name);
+    await waitFor(() =>
+      expect(firstBand.querySelector(`[data-session-id="${firstRow.id}"]`)).toBeInTheDocument(),
+    );
+    const steps = screen.getByRole('navigation', {
+      name: 'Pages of Archived Spaces',
+    });
+    await user.click(within(steps).getByRole('button', { name: 'Next page' }));
+    await waitFor(() => {
+      expect(client.listProjectPage).toHaveBeenCalledWith(
+        ALL_SPACES, 0, '', expect.any(Map), expect.any(AbortSignal), true, 'only', turned, true, SHELF_ROWS,
       );
-      const steps = screen.getByRole('navigation', {
-        name: 'Pages of Archived Spaces',
-      });
-      await user.click(within(steps).getByRole('button', { name: 'Next page' }));
-      await waitFor(() => {
-        expect(client.listSpaces).toHaveBeenCalledWith(
-          expect.any(AbortSignal),
-          'only',
-          turned,
-        );
-        expect(client.listProjectPage).toHaveBeenCalledWith(
-          ALL_SPACES, 0, '', expect.any(Map), expect.any(AbortSignal), true, 'only', turned, true, SHELF_ROWS,
-        );
-      });
-      const nextName = names[ARCHIVED_SPACES_PAGE].name;
-      expect(screen.getByRole('button', { name: `Space ${names[0].name}` })).toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: `Space ${nextName}` })).toBeNull();
-      expect(screen.queryByRole('button', { name: 'Space Group' })).toBeNull();
-      expect(within(steps).getByText('Page 1 of 2')).toBeInTheDocument();
+    });
+    const nextName = names[ARCHIVED_SPACES_PAGE].name;
+    expect(screen.getByRole('button', { name: `Space ${names[0].name}` })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: `Space ${nextName}` })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Space Group' })).toBeNull();
+    expect(within(steps).getByText('Page 1 of 2')).toBeInTheDocument();
 
-      await act(async () => {
-        release();
-      });
-      const nextBand = await band(nextName);
-      expect(nextBand.querySelector(`[data-session-id="${nextRow.id}"]`)).toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: `Space ${names[0].name}` })).toBeNull();
-      expect(screen.queryByRole('button', { name: 'Space Group' })).toBeNull();
-      expect(within(steps).getByText('Page 2 of 2')).toBeInTheDocument();
+    await act(async () => {
+      release();
+    });
+    const nextBand = await band(nextName);
+    expect(nextBand.querySelector(`[data-session-id="${nextRow.id}"]`)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: `Space ${names[0].name}` })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Space Group' })).toBeNull();
+    expect(within(steps).getByText('Page 2 of 2')).toBeInTheDocument();
 
-      await user.click(within(steps).getByRole('button', { name: 'Previous page' }));
-      const restored = await band(names[0].name);
-      await waitFor(() =>
-        expect(restored.querySelector(`[data-session-id="${firstRow.id}"]`)).toBeInTheDocument(),
-      );
-      expect(screen.queryByRole('button', { name: `Space ${nextName}` })).toBeNull();
-      expect(within(steps).getByText('Page 1 of 2')).toBeInTheDocument();
-    },
-  );
+    await user.click(within(steps).getByRole('button', { name: 'Previous page' }));
+    const restored = await band(names[0].name);
+    await waitFor(() =>
+      expect(restored.querySelector(`[data-session-id="${firstRow.id}"]`)).toBeInTheDocument(),
+    );
+    expect(screen.queryByRole('button', { name: `Space ${nextName}` })).toBeNull();
+    expect(within(steps).getByText('Page 1 of 2')).toBeInTheDocument();
+  });
 
   it('reads deeper from the top at the end of the list, and keeps that depth when the Groups archive opens', async () => {
     const rows = Array.from({ length: 10 }, (_, index) => ({ ...LOOSE, id: `deep-${index}`, title: `Deep ${index}` }));

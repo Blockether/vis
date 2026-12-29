@@ -1,7 +1,4 @@
-"""The SDK outside Vis reads local state and accepts schema-backed payloads.
-
-The legacy backend still provides terminal dry-run behavior.
-"""
+"""The SDK outside Vis reads local state and accepts schema-backed payloads."""
 
 import json
 import logging

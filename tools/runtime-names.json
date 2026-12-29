@@ -121,10 +121,6 @@
       "778a421efc1fb5ff74004917a21f1d435f3ee5297d6fd3e7c2e987cc8177fe4a": 1,
       "f8bdb905f4ae90603f9889286f04a6b3a40596aa75a58f61b44bc86580bd3f93": 1
     },
-    "contract/fixtures/sdk-legacy-v0.7.3.json": {
-      "14f714b50ea3e2cf189a6256893c404e6134c5810a4fbafc0655d16538fdf89e": 1,
-      "4ec9d98a0e510cb67e558caa0b32f98e451ca6acaa0e62493e2f15afe112c309": 1
-    },
     "contract/schema/extension-host.json": {
       "119487ee317405912ad67b2473b2d54c89c9974d73fcbe418e25beecd881ca71": 1,
       "3e0ec98789f42ac57a8d98cb732aaf057b169dc57f855f40105a5f09c97163c5": 1,

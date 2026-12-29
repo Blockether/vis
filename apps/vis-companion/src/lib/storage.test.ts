@@ -42,10 +42,3 @@ describe('updateConnection', () => {
     expect((await loadConnections()).some((conn) => !conn.token)).toBe(false);
   });
 });
-
-it.each(['supertonic-local', 'zonos3-local'])('drops the retired engine %s and its preset together', async (engine) => {
-  const { getSpeechPrefs, setSpeechTtsEngine, setSpeechGatewayVoice } = await import('./storage');
-  await setSpeechTtsEngine(engine);
-  await setSpeechGatewayVoice('M1');
-  expect(await getSpeechPrefs()).toMatchObject({ ttsEngine: null, gatewayVoice: null });
-});

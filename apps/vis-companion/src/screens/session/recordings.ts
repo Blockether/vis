@@ -32,17 +32,15 @@ export function useRecordingUpdates({
   route: { client, sid },
   conversation: { turns },
   turnState: { connected, runningTurn, attachmentRows, recordingMetadata, rememberAttachmentRows, turnsRef },
-  voiceCapabilities: { capabilities },
   visibleTurns: { runningTurnId },
   appViews: { liveViews },
 }: Pick<SessionParts,
-  'route' | 'conversation' | 'turnState' | 'voiceCapabilities' | 'visibleTurns' | 'appViews'
+  'route' | 'conversation' | 'turnState' | 'visibleTurns' | 'appViews'
 >) {
   const watching = liveViews.at(-1)?.title ?? null;
   // The sender's own copy of a recording has its bytes but not the local transcript
   // the gateway started at upload. Revalidate while that transcript is pending; the
   // player below keeps its DOM identity while only the words underneath catch up.
-  const receivesAttachmentUpdates = connected && capabilities?.attachment_update_event === 'turn.attachment_updated';
   const runningTurnAttachments = useMemo(() => runningTurnId ? overlayRecordingMetadata(
     recordingRows(attachmentRows.get(runningTurnId), runningTurn?.attachments),
     recordingMetadata.get(runningTurnId),
@@ -54,7 +52,7 @@ export function useRecordingUpdates({
     const controller = new AbortController();
     let cancelled = false;
     const retry = recordingRetry();
-    // An older gateway never sends a duration: stop asking for it after a bound.
+    // A recording can stay without a duration: stop asking for it after a bound.
     let reads = 0;
     const applyRows = (rows: HeldAttachment[]) => {
       if (cancelled) return;
@@ -62,10 +60,10 @@ export function useRecordingUpdates({
       reads += 1;
       // A read just before the turn lands has no durable ID yet. An outcome
       // present at insert does not send an event, so give that read a safety retry.
-      const beforeInsert = receivesAttachmentUpdates && runningTurnHasPendingRecording &&
+      const beforeInsert = connected && runningTurnHasPendingRecording &&
         !rows.some((row) => row.id) && reads < RECORDING_READS;
       if (beforeInsert || runningRecordingsPending(rows, reads)) {
-        retry.schedule(refresh, receivesAttachmentUpdates ? RECORDING_EVENT_SAFETY_READ_MS : 1000);
+        retry.schedule(refresh, connected ? RECORDING_EVENT_SAFETY_READ_MS : 1000);
       }
     };
     const refresh = async () => {
@@ -81,7 +79,7 @@ export function useRecordingUpdates({
       controller.abort();
       retry.cancel();
     };
-  }, [client, sid, runningTurnId, runningTurnNeedsAttachmentRefresh, runningTurnHasPendingRecording, receivesAttachmentUpdates, rememberAttachmentRows]);
+  }, [client, sid, runningTurnId, runningTurnNeedsAttachmentRefresh, runningTurnHasPendingRecording, connected, rememberAttachmentRows]);
 
   // A recording can finish after its turn, or while this screen is closed.
   // Use the transcript to start recovery. The bounded row cache can evict a
@@ -97,7 +95,7 @@ export function useRecordingUpdates({
     let remaining = pendingRecordingTurns.split('|');
     // Check once for outcomes that were already stored when the turn landed.
     // With a live stream, further reads are only a safety net for lost events.
-    // Older gateways still need the fast backoff loop.
+    // Without the stream, the fast backoff loop reads the outcome.
     let attempt = 0;
     let reading = false;
     // A transcript row can be without bytes. It must not replace a copy that has them.
@@ -140,7 +138,7 @@ export function useRecordingUpdates({
         .map(([id]) => id);
       const wordsPending = updates.some(([, rows]) => rows === null || rows.some(recordingAwaitsWords));
       if (remaining.length && attempt < RECORDING_READS)
-        retry.schedule(refresh, receivesAttachmentUpdates
+        retry.schedule(refresh, connected
           ? RECORDING_EVENT_SAFETY_READ_MS
           : recordingReadDelay(attempt, wordsPending));
     };
@@ -156,7 +154,7 @@ export function useRecordingUpdates({
       stopWake();
       retry.cancel();
     };
-  }, [client, sid, pendingRecordingTurns, receivesAttachmentUpdates, rememberAttachmentRows, turnsRef]);
+  }, [client, sid, pendingRecordingTurns, connected, rememberAttachmentRows, turnsRef]);
 
   return { watching, runningTurnAttachments };
 }

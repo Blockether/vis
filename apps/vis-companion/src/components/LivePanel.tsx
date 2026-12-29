@@ -16,7 +16,7 @@ import type { GatewayClient } from '../lib/gateway';
 import type { LiveView as LiveViewModel } from '../lib/live-view';
 import { LIVE_PANEL_WIDTH, liveViewOwner, initialPanelWidth } from './panel-width';
 
-/** Only a width that the person chose is kept. The old key held every first width. */
+/** Only a width that the person chose is kept. */
 const WIDTH_KEY = 'vis.live-panel.chosen-width';
 
 /** Views as fold rows. A folded view shows only its title and state. */

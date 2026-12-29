@@ -20,6 +20,7 @@ await import('./screens/SettingsScreen').catch(() => {});
 import { App } from './App';
 import type { WebLaunch } from './lib/web-launch';
 import { answerTo, gatewayCall, type Answers, type GatewayCall } from './test-gateway';
+import { pushStatus } from './test-wire';
 import { attached } from './lib/attach-test-fixture';
 import { APP_MIN_GATEWAY_PROTOCOL, APP_PROTOCOL } from './lib/compat';
 import { searchAnswer, sessionsWindow } from './screens/sessions-screen-harness';
@@ -96,7 +97,6 @@ export function renderApp({
   const primaryConn = initiallyPaired ? (conns[primary] ?? conns[0]) : undefined;
   for (const prefix of ['', 'CapacitorStorage.']) {
     localStorage.setItem(`${prefix}vis.connections`, JSON.stringify(initiallyPaired ? conns : []));
-    localStorage.setItem(`${prefix}vis.activeConnection`, primaryConn?.url ?? '');
     localStorage.setItem(`${prefix}vis.primaryConnection`, primaryConn?.url ?? '');
   }
 
@@ -142,6 +142,7 @@ export function renderApp({
     }
     if (given !== undefined) return answer(given);
     if (route === 'router') return answer({ providers: [] });
+    if (route === 'devices') return answer({ devices: [], push: pushStatus() });
     if (route === 'streamAttach') {
       const id = `test-stream-${++streamNumber}`;
       const body = new ReadableStream<Uint8Array>({

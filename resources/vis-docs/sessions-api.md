@@ -147,8 +147,6 @@ Interactive requests to `POST /v1/sessions/:sid/review` return HTTP 503
 | List the global apps | `View.list(scope="global")` | `client.routes.get_apps(query=...)` |
 | Read one global app | `client.routes.get_app(view_id)` | `client.routes.get_app(view_id)` |
 | Press a button in a global app | `view.action(action)` | `client.routes.post_app_actions(view_id, body=...)` |
-| Read one page of Activity history | No typed call | `client.routes.get_session_activity(session_id, activity_id, query=...)` |
-| Export the full Activity history | No typed call | `client.routes.get_session_activity_export(session_id, activity_id, query=...)` |
 
 ## Create a session
 
@@ -384,7 +382,7 @@ async def follow(session, turn, seconds=60):
 
 | Where | What to read |
 |---|---|
-| `event.activity` | Full receipt with immutable rows, outcome counts, and evidence. Check `history` for paging. `groups` groups by operation and `argument_groups` by identical arguments. Both leave `rows` and serialization intact. |
+| `event.activity` | Full receipt with immutable rows, outcome counts, and evidence. `groups` groups by operation and `argument_groups` by identical arguments. Both leave `rows` and serialization intact. |
 | Row with persistent `handle_id` | The head gives the latest outcome. Expand `children` for states and evidence per call. The ID is scoped to the extension and Python form. [Link receipts](extension-api.md#link-receipts-for-one-operation) |
 | `event.view` | Decoded form, live view, patch, or close event. Read offline with `types.Event.from_wire`. On close, `event.view.result` gives the receipt and `result.to_wire()` gives JSON data. |
 
@@ -858,32 +856,6 @@ View.get(view_id, session=session).action({"action": "interrupt", "note": "Stop 
 ```
 
 `client.routes.post_session_view(session.id, view_id, body=...)` sends the action as raw JSON.
-
-## Read Activity history
-
-```python
-after, revision = 0, None
-while after is not None:
-    query = {"after": after, "limit": 32}
-    if revision is not None:
-        query["revision"] = revision
-    page = client.routes.get_session_activity(session_id, activity_id, query=query)
-    for row in page["rows"]:
-        print(row)
-    revision = page["history"]["revision"]
-    after = page["history"]["next_after"]
-```
-
-Pass `revision` to keep pages on one version. A changed history returns 409. Start at the first page.
-
-### Export Activity history
-
-```python
-response = client.routes.get_session_activity_export(session_id, activity_id, query={"revision": revision})
-print(response.content.decode())
-```
-
-If an incomplete export raises `ProtocolError`, read the history again and retry.
 
 ## Session operation names
 

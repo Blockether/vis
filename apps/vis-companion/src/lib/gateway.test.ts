@@ -1692,7 +1692,7 @@ describe('GatewayClient turn cancellation', () => {
     expect(editable).toEqual([{ ...row, base64: 'AAAA' }]);
   });
 
-  it('keeps an older gateway path attachment inline without keeping other payloads', async () => {
+  it('keeps a picture without an id inline without keeping other payloads', async () => {
     const pathImage = { filename: 'shot.png', media_type: 'image/png' };
     const recording = { id: 'a1', filename: 'talk.m4a', media_type: 'audio/mp4' };
     const fetchMock = vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({
@@ -1723,18 +1723,6 @@ describe('GatewayClient turn cancellation', () => {
 
     expect(fetchMock.mock.calls.map(([url]) => new URL(String(url)).search)).toEqual(['?transcription_only=true']);
     expect(rows).toEqual([recording]);
-  });
-
-  // Session 475b983a-62be-400c-aaf7-ff7bb4822c88: a transcript row leaves large bytes
-  // in the store, and the row that shows the attachment reads them.
-  it('reads the bytes of one stored attachment by its id', async () => {
-    const gateway = mockGateway({ turnAttachment: new Response(new Uint8Array([0, 0, 0])) });
-    const { GatewayClient } = await import('./gateway');
-
-    const bytes = await new GatewayClient(conn).fetchAttachmentBytes('session-1', 'turn-1', 'a1');
-
-    expect(gateway.calls[0]).toMatchObject({ route: 'turnAttachment', params: { sid: 'session-1', tid: 'turn-1', aid: 'a1' } });
-    expect(bytes).toBe('AAAA');
   });
 
   it('resolves a turn attachment ticket to a stream URL and maps only 404 to fallback', async () => {
@@ -1774,42 +1762,12 @@ describe('GatewayClient turn cancellation', () => {
     expect(encode).not.toHaveBeenCalled();
   });
 
-  it('decodes a legacy JSON attachment into a Blob', async () => {
-    const gateway = mockGateway({
-      turnAttachment: reply(404, { error: { type: 'not-found', message: 'no such route' } }),
-      turnAttachments: { attachments: [{ id: 'a1', media_type: 'audio/mp4', base64: 'AID/' }] },
-    });
-    const { GatewayClient } = await import('./gateway');
-
-    const blob = await new GatewayClient(conn).fetchAttachmentBlob('session-1', 'turn-1', 'a1');
-
-    expect(gateway.calls[1]).toMatchObject({
-      route: 'turnAttachments', params: { sid: 'session-1', tid: 'turn-1' }, query: { id: 'a1' },
-    });
-    expect(blob.type).toBe('audio/mp4');
-    expect(new Uint8Array(await blob.arrayBuffer())).toEqual(new Uint8Array([0, 128, 255]));
-  });
-
-  it('reads one attachment from an older gateway with the JSON route', async () => {
-    const gateway = mockGateway({
-      turnAttachment: reply(404, { error: { type: 'not-found', message: 'no such route' } }),
-      turnAttachments: { attachments: [{ id: 'a1', base64: 'AAAA' }] },
-    });
-    const { GatewayClient } = await import('./gateway');
-
-    const bytes = await new GatewayClient(conn).fetchAttachmentBytes('session-1', 'turn-1', 'a1');
-
-    expect(gateway.calls[1]).toMatchObject({
-      route: 'turnAttachments', params: { sid: 'session-1', tid: 'turn-1' }, query: { id: 'a1' },
-    });
-    expect(bytes).toBe('AAAA');
-  });
-
   // Session 475b983a-62be-400c-aaf7-ff7bb4822c88: a 33 MB recording took 16.8 s to send
   // at 2 MB each second. The limit of a request is 30 s with its body, so a link of
   // 1 MB each second failed the same upload and the same read.
   it('gives a large upload the time that its bytes need', async () => {
     vi.useFakeTimers();
+    vi.stubGlobal('CompressionStream', undefined);
     const fetchMock = vi
       .fn()
       .mockImplementationOnce(
@@ -1855,14 +1813,14 @@ describe('GatewayClient turn cancellation', () => {
     const { GatewayClient } = await import('./gateway');
 
     const outcome = new GatewayClient(conn)
-      .fetchAttachmentBytes('session-1', 'turn-1', 'a1', undefined, 33_208_749)
+      .fetchAttachmentBlob('session-1', 'turn-1', 'a1')
       .then(
-        (bytes) => bytes,
+        (blob) => blob.size,
         (error: Error) => error.message,
       );
     await vi.advanceTimersByTimeAsync(41_000);
 
-    expect(await outcome).toBe('AAAA');
+    expect(await outcome).toBe(3);
   });
 
   it('gives a long transcript export the time that its bytes need', async () => {
@@ -1891,14 +1849,12 @@ describe('GatewayClient turn cancellation', () => {
     expect(await outcome).toBe(12 * 1024 * 1024);
   });
 
-  // The app sent each upload plain: it could not read that the gateway inflates gzip.
   // A recording does not get smaller (measured: 33.21 MB to 32.44 MB), a text file does.
-  it('sends an upload as gzip only when gzip makes it smaller and the gateway inflates it', async () => {
-    const inflates = { headers: { 'Accept-Encoding': 'gzip' } };
+  it('sends an upload as gzip only when gzip makes it smaller', async () => {
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) =>
       gatewayCall(url, init).route === 'uploadAttachment'
-        ? new Response(JSON.stringify({ upload_id: 'upload-1', size: 1 }), inflates)
-        : new Response(JSON.stringify({ turn_id: 'turn-1' }), inflates),
+        ? new Response(JSON.stringify({ upload_id: 'upload-1', size: 1 }))
+        : new Response(JSON.stringify({ turn_id: 'turn-1' })),
     );
     vi.stubGlobal('fetch', fetchMock);
     const { GatewayClient } = await import('./gateway');
@@ -1920,21 +1876,17 @@ describe('GatewayClient turn cancellation', () => {
           coding: new Headers(init?.headers).get('Content-Encoding'),
           body: init?.body as Blob,
         }));
-    const client = new GatewayClient(conn);
 
-    // The gateway has not answered yet: the app does not know that it inflates.
-    await client.submitTurn('session-1', 'first', { attachments });
-    await client.submitTurn('session-1', 'second', { attachments });
+    await new GatewayClient(conn).submitTurn('session-1', 'first', { attachments });
 
-    const [plainNotes, packedNotes] = uploads('notes.txt');
-    expect(plainNotes?.coding).toBeNull();
+    const [packedNotes] = uploads('notes.txt');
     expect(packedNotes?.coding).toBe('gzip');
     expect(packedNotes!.body.size).toBeLessThan(text.length / 10);
     const inflated = packedNotes!.body.stream().pipeThrough(new DecompressionStream('gzip'));
     expect(await new Response(inflated).text()).toBe(text);
-    const [, laterTalk] = uploads('talk.m4a');
-    expect(laterTalk?.coding).toBeNull();
-    expect(laterTalk?.body.size).toBe(noise.length);
+    const [talk] = uploads('talk.m4a');
+    expect(talk?.coding).toBeNull();
+    expect(talk?.body.size).toBe(noise.length);
   });
 
   it('asks the gateway for a turn whose cached rows have no bytes', async () => {

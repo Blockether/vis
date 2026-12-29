@@ -1691,7 +1691,6 @@ export const STORY_TURN_STEPS: Step[] = storySteps([
         display_code:
           'r = grep({"query": ["TraceSegment", "buildSegments"],\n          "paths": ["src/components"], "context": 4})\nprint(r)',
         duration_ms: 1840,
-        result_kind: 'ok',
         activity: ACTIVITY_SETTLED,
       },
     ],
@@ -1705,7 +1704,6 @@ export const STORY_TURN_STEPS: Step[] = storySteps([
         scope: 'python',
         display_code: 'print(patch("src/components/ChatContent.tsx", edits))',
         duration_ms: 940,
-        result_kind: 'ok',
         // No activity at all: a bare edit that reported nothing but its own
         // result. The thread still marks it — a step is a step whether or not
         // the engine detected operations inside it — and a finished step must
@@ -1753,7 +1751,6 @@ export const STORY_TURN_STEPS_SETTLED: Step[] = STORY_TURN_STEPS.map((step) => {
       ...block,
       status,
       duration_ms: block.duration_ms ?? 3100,
-      result_kind: status === 'failed' ? 'error' : 'ok',
       activity:
         status === 'failed'
           ? ACTIVITY_FAILED
@@ -2009,14 +2006,6 @@ export const STORY_PROVIDER_ERRORS: ContentBlock[] = [
       provider: 'anthropic',
       request_id: 'req_01JISSUE167',
       retryable: true,
-      attempts: [
-        {
-          provider: 'anthropic',
-          model: 'claude-opus-4',
-          status: 429,
-          reason: 'rate-limit',
-        },
-      ],
     },
   ),
   storyProviderError(
@@ -2131,7 +2120,6 @@ export const STORY_PROVIDER_ERRORS: ContentBlock[] = [
     {
       status: 500,
       provider: 'gateway.example.com',
-      body: '<html>upstream service unavailable</html>',
       retryable: true,
     },
   ),
@@ -2541,6 +2529,7 @@ export const STORY_GOAL = {
   version: 1,
   created_at: 1780000000000,
   updated_at: 1780000032000,
+  history: [{ status: 'active' as const, changed_at: 1780000000000, actor: 'user' as const, reason: 'goal_set' as const }],
 };
 
 /** Settings transport with optional populated lists; every response stays in the preview. */
@@ -2737,7 +2726,6 @@ export function storyAutomationsClient({
   };
   return {
     automations: async () => ({ automations: [...automations] }),
-    isAutomationsAvailable: () => null,
     automationRuns: async (automationId) => ({
       runs: runs.filter((run) => run.automation_id === automationId),
     }),

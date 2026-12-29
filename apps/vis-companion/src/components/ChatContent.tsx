@@ -485,13 +485,9 @@ function fenced(body: string, lang = ''): string {
   return `${delimiter}${lang}\n${body}\n${delimiter}`;
 }
 
-/**
- * A closed block without a start never ran: its step ended first. A duration or an operation
- * proves work, because older stored blocks have no start.
- */
+/** A closed block without a start never ran: its step ended first. */
 function neverRan(block: HeldBlock): boolean {
-  return isStopped(block) && block.started_at === undefined && block.duration_ms === undefined &&
-    !hasOperations(block.activity);
+  return isStopped(block) && block.started_at === undefined;
 }
 
 /** Cancelled, or interrupted by a gateway stop. */
@@ -1879,12 +1875,7 @@ const NOTHING_ANSWERED: ReadonlySet<string> = new Set<string>();
  */
 function traceProse(step: HeldStep, answered: ReadonlySet<string>): string {
   if (step.presentation_content) return '';
-  const raw = step.assistant_prose?.trim() ?? '';
-  if (answered.has(raw)) return '';
-  // Older Astra traces lost message boundaries. Only split joined sentences in plain prose.
-  const prose = step.llm_model?.includes('astra') && !/[`/\\]/.test(raw)
-    ? raw.replace(/(\p{Ll}{3,}[.!?])(?=\p{Lu}\p{Ll}{2,}\b)/gu, '$1\n\n')
-    : raw;
+  const prose = step.assistant_prose?.trim() ?? '';
   return answered.has(prose) ? '' : prose.replace(/^(?::|&(?![A-Za-z][A-Za-z0-9]*;))[ \t]*(?=\p{L})/u, '');
 }
 
@@ -3222,23 +3213,6 @@ function errorText(value: unknown): string | undefined {
   return text || undefined;
 }
 
-function providerAttemptText(value: unknown): string | undefined {
-  if (value == null || typeof value !== 'object' || Array.isArray(value)) {
-    return undefined;
-  }
-  const attempt = value as Record<string, unknown>;
-  const provider = errorText(attempt.provider);
-  const model = errorText(attempt.model);
-  const status =
-    typeof attempt.status === 'number' || typeof attempt.status === 'string'
-      ? String(attempt.status).trim()
-      : '';
-  const reason = errorText(attempt.reason);
-  const route = [provider, model].filter(Boolean).join('/');
-  const verdict = [status, reason].filter(Boolean).join(' ');
-  return [route, verdict].filter(Boolean).join(': ') || undefined;
-}
-
 type ErrorBlock = Extract<ContentBlock, { type: 'error' }>;
 
 /** One failure, with the human decision first and the machine evidence under it. */
@@ -3250,25 +3224,19 @@ function failureDetails(block: ErrorBlock) {
   const nextStep = block.code === 'provider_model_unavailable' ? undefined : errorText(block.next_step);
   const provider = errorText(block.provider);
   const requestId = errorText(block.request_id);
-  const logId = errorText(block.log_id);
-  const attempts = (block.attempts ?? [])
-    .map(providerAttemptText)
-    .filter((one): one is string => Boolean(one));
-  const body = errorText(block.body);
   const facts = [
     provider,
     typeof block.status === 'number' && `HTTP ${block.status}`,
     requestId && `Request ${requestId}`,
-    logId && `Log id ${logId}`,
     errorText(block.code),
   ].filter(Boolean).join(' · ');
 
-  return { label: title ?? 'Turn failed', explanation, nextStep, provider, facts, attempts, body };
+  return { label: title ?? 'Turn failed', explanation, nextStep, provider, facts };
 }
 
 export function ErrorBlockCard({ block }: { block: ErrorBlock }) {
   const manageProviders = useContext(ProviderSettingsContext);
-  const { label, explanation, nextStep, provider, facts, attempts, body } = failureDetails(block);
+  const { label, explanation, nextStep, provider, facts } = failureDetails(block);
 
   return (
     <section
@@ -3293,24 +3261,6 @@ export function ErrorBlockCard({ block }: { block: ErrorBlock }) {
       )}
 
       {facts && <p className="mt-(--layout-xs) break-words text-dialog-hint">{facts}</p>}
-
-      {attempts.length > 0 && (
-        <div className="mt-(--layout-xs)">
-          <p className="emphasis-heading">Providers tried:</p>
-          <ul className="grid">
-            {attempts.map((attempt, index) => (
-              <li key={`${index}-${attempt}`} className="break-words">{attempt}</li>
-            ))}
-          </ul>
-        </div>
-      )}
-
-      {body && (
-        <div className="mt-(--layout-xs)">
-          <p className="emphasis-heading">Provider response:</p>
-          <pre className="max-h-40 overflow-y-auto whitespace-pre-wrap break-words">{body}</pre>
-        </div>
-      )}
     </section>
   );
 }
@@ -3326,7 +3276,6 @@ function BlockResult({ block }: { block: ContentBlock }) {
         id: block.id,
         index: 0,
         status: error === undefined ? 'done' : 'failed',
-        op: block.tool ?? undefined,
         stdout: stdout || undefined,
         error,
       };
@@ -4861,7 +4810,7 @@ function useStoredBytes(
   }, [ids]);
 
   const read = useCallback(
-    (id: string, size = 0): Promise<StoredAttachment> => {
+    (id: string): Promise<StoredAttachment> => {
       if (!source) return Promise.reject(new Error('The attachment has no bytes to read.'));
       const active = reads.current ?? new Map<string, AttachmentRead>();
       reads.current = active;
@@ -4874,7 +4823,7 @@ function useStoredBytes(
         }));
       };
       const controller = new AbortController();
-      const result = source.client.fetchAttachmentBlob(source.sid, source.turnId, id, controller.signal, size)
+      const result = source.client.fetchAttachmentBlob(source.sid, source.turnId, id, controller.signal)
         .then((blob) => {
           controller.signal.throwIfAborted();
           const url = URL.createObjectURL(blob);
@@ -4900,7 +4849,7 @@ function useStoredBytes(
   const load = useCallback(
     (att: HeldAttachment): Promise<Blob> =>
       att.id
-        ? read(att.id, att.size ?? 0).then((asset) => asset.blob)
+        ? read(att.id).then((asset) => asset.blob)
         : Promise.reject(new Error('The attachment has no bytes to read.')),
     [read],
   );
@@ -4908,7 +4857,7 @@ function useStoredBytes(
     if (!source || !att.id) throw new Error('The recording has no bytes to read.');
     const url = await source.client.turnAttachmentStreamUrl(source.sid, source.turnId, att.id, signal);
     signal.throwIfAborted();
-    return url ? mediaStreamSrc(url) : (await read(att.id, att.size ?? 0)).url;
+    return url ? mediaStreamSrc(url) : (await read(att.id)).url;
   };
   const canLoad = (att: HeldAttachment) => !!source && isStoredAttachment(att);
   const row = (att: HeldAttachment) =>
@@ -5339,7 +5288,7 @@ function markedPictures(parts: UserMessagePart[], pictures: HeldAttachment[]) {
   return byKey.size ? { parts: out, byKey, claimed } : null;
 }
 
-/** Legacy pictures can lack IDs. Count copies of each descriptor, not positions in the list. */
+/** A picture of a turn that is not stored yet has no ID. Count copies of each descriptor, not positions in the list. */
 function unmarkedPictures(pictures: HeldAttachment[]) {
   const copies = new Map<string, number>();
   return pictures.map((attachment, index) => {

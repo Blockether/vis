@@ -4,8 +4,8 @@ import type {
   AuthFlow,
 } from '../lib/types';
 import type { ProviderAccount, ProviderAdd, ProviderAuthPurpose, ProviderPreset, ProviderReport, ProviderResetOutcome, RouterProvider } from '../lib/wire.generated';
-import { accountErrorText, providerAccounts } from '../lib/provider-accounts';
-import { isQuotaSpent, legacyQuotaValue } from './provider-limits';
+import { providerAccounts } from '../lib/provider-accounts';
+import { isQuotaSpent } from './provider-limits';
 import { clientAuthFlow, watchAuth, type AuthWatch } from '../lib/oauth';
 import { CircleAlertIcon, CircleCheckIcon, CircleDashedIcon, CircleXIcon } from './icons';
 
@@ -36,11 +36,10 @@ export function isProviderAvailable(provider: RouterProvider, now: number): bool
 /**
  * The verb that signs a signed-out provider in, from the auth kind the gateway reports.
  * OAuth and API keys need a person; a managed or local credential has no such
- * step, so it gets null. An older gateway omits the kind and keeps the old Sign in.
+ * step, so it gets null.
  */
 export function providerSignInVerb(provider: RouterProvider): string | null {
   switch (provider.auth_kind) {
-    case undefined:
     case 'oauth':
       return 'Sign in';
     case 'api-key':
@@ -111,8 +110,7 @@ export function providerLimitsLine(provider: RouterProvider): string | null {
   const rows = report?.dynamic?.limits;
   if (!rows?.length) return null;
   const text = rows.slice(0, 2)
-    .map((row) => row.presentation?.summary_text ??
-      (row.label ? [row.label, legacyQuotaValue(row)].filter(Boolean).join(' ') : null))
+    .map((row) => row.presentation?.summary_text)
     .filter(Boolean)
     .join(' · ');
   return text || null;
@@ -563,7 +561,7 @@ export function useProviderAuth(
         watchFlow(presented);
       }).catch((e) => {
         if (generation === startGeneration.current)
-          setErr(account ? accountErrorText(e) : (e as Error).message, provider.id);
+          setErr((e as Error).message, provider.id);
       }).finally(() => {
         if (generation === startGeneration.current) setPending(null);
       });

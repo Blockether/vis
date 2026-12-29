@@ -48,6 +48,7 @@ export function sessionFixture(overrides: Partial<Session> = {}): Session {
     id: 's1',
     title: 'A session',
     status: 'idle',
+    space_ids: [],
     ...overrides,
   } as Session;
 }

@@ -927,8 +927,7 @@ function keyed<T>(value: unknown, parse: (raw: WireObject) => T | null): T[] {
 }
 
 /**
- * One node, or `null` when the app cannot paint it: an unknown type is a NEWER
- * engine talking to an older phone, and half a node is worse than none.
+ * One node, or `null` when the app cannot paint it: half a node is worse than none.
  */
 export function bindingAllowed(type: string, key: string): boolean {
   return Object.hasOwn(componentFields.get(type) ?? {}, key);
@@ -1297,12 +1296,6 @@ export function liveViewFromWire(raw: unknown): LiveView | null {
   const id = text(view.id);
   const title = text(view.title).trim();
   if (id === '' || title === '') return null;
-
-  // Protocol 7 emits no classified view and no `activity` key on one. A frame
-  // still carrying either is an OLDER gateway's shape reaching a client that
-  // cannot paint it, and the compatibility gate has already refused that
-  // gateway — so this is a contract violation, not a variant to tolerate.
-  if (view.classification !== undefined || view.activity !== undefined) return null;
 
   const isSummary = view.is_summary === true;
   const state = record(view.state);
@@ -2054,23 +2047,12 @@ function applyOp(view: LiveView, raw: unknown): LiveView {
   return nodes === view.nodes ? view : { ...view, nodes };
 }
 
-function applyAddition(view: LiveView, op: WireObject, isReplay = false): LiveView {
+function applyAddition(view: LiveView, op: WireObject): LiveView {
   const node = liveNodeFromWire(op.node_spec);
-  if (!node || (isReplay && !hasUniqueAddedIds(view.nodes, node))) return view;
+  if (!node) return view;
   const after = optionalText(op.after);
   const grown = after ? insertAfter(view.nodes, after, node) : null;
   return { ...view, nodes: grown ?? [...view.nodes, node] };
-}
-
-/** Old records can contain additions that conflict with an existing node. */
-function hasUniqueAddedIds(nodes: LiveNode[], added: LiveNode): boolean {
-  const ids = (tree: LiveNode[]): string[] => tree.flatMap((node) => [node.id, ...ids(nestedLiveNodes(node))]);
-  const seen = new Set(ids(nodes));
-  for (const id of ids([added])) {
-    if (seen.has(id)) return false;
-    seen.add(id);
-  }
-  return true;
 }
 
 /** The node with `id` anywhere in the tree of `nodes`. */
@@ -2197,15 +2179,6 @@ function splicedOps(view: LiveView, ops: readonly unknown[], splices: readonly u
  * fit the view makes it stale.
  */
 export function applyLivePatch(view: LiveView, frame: unknown): LiveView {
-  return foldLivePatch(view, frame, applyOp);
-}
-
-function applyRecordedOp(view: LiveView, raw: unknown): LiveView {
-  const op = record(raw);
-  return op?.op === 'add-node' ? applyAddition(view, op, true) : applyOp(view, raw);
-}
-
-function foldLivePatch(view: LiveView, frame: unknown, apply: typeof applyOp): LiveView {
   const envelope = record(frame);
   if (view.is_summary) {
     const seq = count(envelope?.is_elided === true ? envelope.last_seq : record(envelope?.patch)?.seq, 0);
@@ -2225,7 +2198,7 @@ function foldLivePatch(view: LiveView, frame: unknown, apply: typeof applyOp): L
   const splices = Array.isArray(envelope?.splices) ? envelope.splices : [];
   const resolved = splices.length ? splicedOps(view, ops, splices) : ops;
   if (resolved === null) return { ...view, is_stale: true };
-  return { ...resolved.reduce<LiveView>(apply, view), seq };
+  return { ...resolved.reduce<LiveView>(applyOp, view), seq };
 }
 
 /** The ops that can change the drafts of an app. */
@@ -2281,10 +2254,9 @@ export function isLiveViewEvent(event: SseEvent): boolean {
  * A close does NOT have to carry that picture. The patch stream already ends on
  * it — every one of a real session's closes was verified byte-identical to the
  * state `open` + patches produce — so a gateway that omits `result.view` settles
- * exactly the same view for a fraction of the bytes. One that still sends it is
- * still obeyed: it stays authoritative, which is what keeps this readable by an
- * older gateway and by the NDJSON record, where the close frame is the only
- * place the finished picture is written down.
+ * exactly the same view for a fraction of the bytes. The picture of a close frame
+ * stays authoritative: in the NDJSON record it is the only place where the
+ * finished picture is written down.
  */
 export function applyLiveViewEvent(views: LiveView[], event: SseEvent): LiveView[] {
   if (event.type === VIEW_CLOSE_EVENT) {
@@ -2292,9 +2264,8 @@ export function applyLiveViewEvent(views: LiveView[], event: SseEvent): LiveView
     if (viewId === '') return views;
     const at = views.findIndex((view) => view.id === viewId);
     if (at < 0) return views;
-    // A closed view is GONE. Protocol 7 has no classified Activity view to keep
-    // as a settled record here — the form that produced the work carries its own
-    // terminal snapshot, so nothing survives its own close frame any more.
+    // A closed view is GONE. The form that produced the work carries its own
+    // terminal snapshot, so nothing survives its own close frame.
     const kept = views.filter((view) => view.id !== viewId);
     return kept.length === views.length ? views : kept;
   }
@@ -2383,47 +2354,10 @@ function recordedViewFromWire(raw: unknown, declared: LiveView | null): LiveView
   });
 }
 
-/** Restore separate ids after reading the old part of a record. */
-function migrateCanvasIds(view: LiveView): LiveView {
-  const aliases = new Map<string, string>();
-  const key = (node: string, thread: string, item?: string) => JSON.stringify([node, thread, item]);
-  // Trim the blank class of the app contract at the ends (see NON_BLANK_DRAFT_CHAR).
-  const trimId = (id: string) =>
-    id.replace(/^[\x09-\x0d\x1c-\x20\u1680\u2000-\u2006\u2008-\u200a\u2028\u2029\u205f\u3000]+|[\x09-\x0d\x1c-\x20\u1680\u2000-\u2006\u2008-\u200a\u2028\u2029\u205f\u3000]+$/gu, '');
-  const migrate = (node: LiveNode): LiveNode => {
-    if (isLiveContainer(node)) return { ...node, children: node.children.map(migrate) };
-    if (node.type !== 'canvas' || node.cards.length === 0 || node.threads.length === 0) return node;
-    const cards = new Set(node.cards.map(({ id }) => trimId(id)));
-    const held = new Set([...cards, ...node.threads.map(({ id }) => trimId(id))]);
-    const threads = node.threads.map((thread) => {
-      const base = trimId(thread.id);
-      if (!cards.has(base)) return thread;
-      let suffix = 1;
-      while (held.has(`${base}-${suffix}`)) suffix += 1;
-      const id = `${base}-${suffix}`;
-      held.add(id);
-      aliases.set(key(node.id, thread.id, thread.item_id), id);
-      return { ...thread, id };
-    });
-    return { ...node, threads };
-  };
-  const nodes = view.nodes.map(migrate);
-  if (aliases.size === 0) return view;
-  const submissions = view.submissions?.map((receipt) => receipt.comments ? {
-    ...receipt,
-    comments: receipt.comments.map((comment) => {
-      const id = aliases.get(key(comment.node_id, comment.thread_id, comment.item_id));
-      return id === undefined ? comment : { ...comment, thread_id: id };
-    }),
-  } : receipt);
-  return { ...view, nodes, seq: view.seq + 1, ...(submissions ? { submissions } : {}) };
-}
-
 /** The NDJSON record of one view, or `null` when not one line of it is paintable. */
 export function liveRecordFromText(source: string): LiveRecord | null {
   let view: LiveView | null = null;
   let sealed: Omit<LiveRecord, 'view'> = {};
-  let hasSeparateCanvasIds = false;
   for (const line of source.split('\n')) {
     if (line.trim() === '') continue;
     let parsed: unknown;
@@ -2437,13 +2371,8 @@ export function liveRecordFromText(source: string): LiveRecord | null {
     const kind = text(frame.kind);
     if (kind === 'open') {
       view = liveViewFromWire(frame.view) ?? view;
-      hasSeparateCanvasIds = false;
     } else if (kind === 'patch' && view) {
-      if (!hasSeparateCanvasIds && frame.has_separate_canvas_ids === true) {
-        view = migrateCanvasIds(view);
-        hasSeparateCanvasIds = true;
-      }
-      view = foldLivePatch(view, frame, applyRecordedOp);
+      view = applyLivePatch(view, frame);
     } else if (kind === 'close') {
       const result = record(frame.result);
       if (!result) continue;
@@ -2475,7 +2404,7 @@ export function liveRecordFromText(source: string): LiveRecord | null {
       };
     }
   }
-  return view ? { view: migrateCanvasIds(view), ...sealed } : null;
+  return view ? { view, ...sealed } : null;
 }
 /**
  * How far a progress has come, as a fraction of one (`live/fraction`): its

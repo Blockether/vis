@@ -59,15 +59,14 @@ describe('skill slash search', () => {
   });
 });
 
-it('shows /rename as a chip and omits help even from an older gateway', async () => {
+it('shows /rename as a chip', async () => {
   const user = userEvent.setup();
   renderSessionScreen({ session: sessionFixture({ id: 'rename-menu' }), client: { slashes: async () => [
-    { name: '/help', doc: 'Legacy help' }, { name: '/rename', doc: 'Rename title' },
+    { name: '/rename', doc: 'Rename title' },
   ] } });
   const composer = screen.getByLabelText('Message Vis') as HTMLTextAreaElement;
   await user.type(composer, '/');
   await screen.findByText('Rename title');
-  expect(screen.queryByText('Legacy help')).toBeNull();
   const list = screen.getByRole('listbox', { name: 'Slash commands' });
   expect(list).not.toHaveTextContent('Slash commands');
   const chip = list.querySelector('[data-command="/rename"]');

@@ -60,8 +60,8 @@ describe('log search', () => {
   it('searches the durable record and pages by match offset, not source line', async () => {
     const load = vi
       .fn()
-      .mockResolvedValueOnce(page(['ERROR [disk]'], 0, 201))
-      .mockResolvedValueOnce(page(['error last'], 200, 201));
+      .mockResolvedValueOnce({ ...page(['ERROR [disk]'], 0, 201), page_offsets: [null, 200] })
+      .mockResolvedValueOnce({ ...page(['error last'], 200, 201), page_offsets: [0, null] });
     render(<LiveViewPanel view={view(['latest'])} load={load} />);
     search('ERROR');
     await waitFor(() => expect(output()).toContain('10: ERROR [disk]'));

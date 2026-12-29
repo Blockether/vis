@@ -13,12 +13,10 @@ import {
   isPdfMedia,
   isSubtitleMedia,
   isTextMedia,
-  isDiffMedia,
 } from '../lib/artifacts';
 import { openExternalUrl } from '../lib/desktop';
 import type { IterationAttachment } from '../lib/wire.generated';
 import { type DocumentChrome, MarkdownArtifact } from './MarkdownArtifact';
-import { DiffArtifact } from './DiffArtifact';
 import { CodeArtifact } from './CodeArtifact';
 import { PdfReader } from './PdfArtifact';
 import { Visualization, VisualizationPreview } from './Visualization';
@@ -424,9 +422,6 @@ export const DocOverlay = memo(function DocOverlay({
     });
 
   if (url && !failed) {
-    if (isDiffMedia(mime)) {
-      return <DiffArtifact source={url} chrome={chrome} />;
-    }
     if (isCodeMedia(mime, name)) {
       return <CodeArtifact source={url} name={name} chrome={chrome} onClose={onClose} />;
     }

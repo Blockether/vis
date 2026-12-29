@@ -1,14 +1,10 @@
 // @vitest-environment jsdom
 import { expect, it } from 'vitest';
 import fixture from '../../../../contract/fixtures/provider-accounts.json';
-import { GatewayError } from './gateway';
 import { routerProvider } from '../test-wire';
 import type { ProviderAccount } from './wire.generated';
 import {
-  ACCOUNTS_NOT_AVAILABLE,
-  accountErrorText,
   formatPin,
-  isNotAvailableYet,
   parsePin,
   pinText,
   pinnableAccounts,
@@ -56,11 +52,4 @@ it('names the account a session runs on, the primary when the route names none',
   expect(routeText({ ...route, account: fixture.row.accounts[1].account }, rows)).toBe('openai-codex@private/gpt-5');
   expect(routeText({ provider: 'other', model: 'm' }, rows)).toBe('other/m');
   expect(routeText(null, rows)).toBeNull();
-});
-
-it('names a 501 as not available yet and keeps other errors', () => {
-  expect(isNotAvailableYet(new GatewayError(501, 'Not Implemented'))).toBe(true);
-  expect(accountErrorText(new GatewayError(501, 'Not Implemented'))).toBe(ACCOUNTS_NOT_AVAILABLE);
-  expect(isNotAvailableYet(new GatewayError(404, 'unknown account'))).toBe(false);
-  expect(accountErrorText(new GatewayError(404, 'unknown account'))).toBe('unknown account');
 });

@@ -174,7 +174,7 @@ export async function syncWebPushRegistrations(
         if (subscription) await target.unregister(webPushToken(subscription));
       }
     } catch {
-      // An unreachable or older gateway is retried on the next wake or settings visit.
+      // An unreachable gateway is retried on the next wake or settings visit.
     }
   }, isCancelled);
 }

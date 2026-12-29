@@ -110,7 +110,7 @@ def test_shared_operation_groups(sample):
 def test_generic_handle_receipt_round_trips_and_groups_by_first_call():
     from blockether.vis.activity import ActivityProjection
 
-    fixture = _history_projection(2, paged=False)
+    fixture = _history_projection(2)
     children = [{**row, "handle_id": "compare-7"} for row in fixture["rows"]]
     fixture["rows"] = [{**children[0], "id": "group-call-0", "children": children}]
     projection = ActivityProjection.from_wire(fixture)
@@ -127,7 +127,7 @@ def test_generic_handle_receipt_round_trips_and_groups_by_first_call():
 def test_activity_fallback_round_trips_without_changing_old_rows():
     from blockether.vis.activity import ActivityProjection
 
-    fixture = _history_projection(2, paged=False)
+    fixture = _history_projection(2)
     row = fixture["rows"][0]
     del row["presentation"]
     row["fallback"] = {"headline": "Read", "object": "notes.txt"}
@@ -141,7 +141,7 @@ def test_activity_fallback_round_trips_without_changing_old_rows():
 def test_activity_receipt_rejects_invalid_handle_bounds_in_rows_and_presentations():
     from blockether.vis.activity import ActivityProjection
 
-    fixture = _history_projection(1, paged=False)
+    fixture = _history_projection(1)
     for invalid in ("界" * 171, "a\x00b"):
         for place in ("row", "presentation"):
             row = fixture["rows"][0]
@@ -370,7 +370,7 @@ def test_custom_activity_async_and_wire_roundtrip(updates):
     assert fixture["rows"][0]["presentation"]["headline"] == "success"
 
 
-def _history_projection(count, *, paged):
+def _history_projection(count):
     fixture = json.loads(
         (_contracts._DATA / "fixtures/activity.json").read_text(encoding="utf-8")
     )
@@ -391,14 +391,6 @@ def _history_projection(count, *, paged):
     ]
     fixture["state"] = "succeeded"
     fixture["counts"] = {"running": 0, "succeeded": count, "failed": 0, "cancelled": 0}
-    if paged:
-        fixture["history"] = {
-            "id": "00000000-0000-4000-8000-000000000212",
-            "revision": 480,
-            "total": 160,
-            "after": 0,
-            "next_after": count,
-        }
     return fixture
 
 
@@ -406,39 +398,11 @@ def test_activity_history_has_no_total_retention_cap():
     # Regression #212: delivery windows do not discard large inline histories.
     from blockether.vis.activity import ActivityProjection
 
-    fixture = _history_projection(160, paged=False)
+    fixture = _history_projection(160)
     assert len(json.dumps(fixture, ensure_ascii=False).encode()) > 65536
     projection = ActivityProjection.from_wire(fixture)
     assert len(projection.rows) == 160
     assert projection.to_wire() == fixture
-
-
-@pytest.mark.parametrize("next_after", [32, None])
-def test_activity_page_roundtrips_history_and_nullable_end(next_after):
-    from blockether.vis.activity import ActivityProjection
-
-    fixture = _history_projection(32, paged=True)
-    fixture["history"]["next_after"] = next_after
-    projection = ActivityProjection.from_wire(fixture)
-    assert projection.to_wire() == fixture
-    assert projection.history["total"] == 160
-    with pytest.raises(TypeError):
-        projection.history["after"] = 10
-
-
-def test_activity_page_counts_real_invocations_not_synthetic_groups():
-    from blockether.vis.activity import ActivityProjection
-
-    fixture = _history_projection(32, paged=True)
-    fixture["rows"] = [
-        {**fixture["rows"][0], "id": "group-1", "children": fixture["rows"]}
-    ]
-    assert ActivityProjection.from_wire(fixture).to_wire() == fixture
-    fixture["rows"][0]["children"].append(
-        {**fixture["rows"][0]["children"][0], "id": "call-33"}
-    )
-    with pytest.raises(ValueError):
-        ActivityProjection.from_wire(fixture)
 
 
 @pytest.mark.parametrize(
@@ -454,7 +418,7 @@ def test_complete_large_activity_content_roundtrips(content):
     # Regression #218: a complete result must not disappear at presentation admission.
     from blockether.vis.activity import ActivityProjection
 
-    fixture = _history_projection(1, paged=False)
+    fixture = _history_projection(1)
     fixture["rows"][0]["presentation"]["content"] = content
     assert ActivityProjection.from_wire(fixture).to_wire() == fixture
 
@@ -497,16 +461,16 @@ def test_activity_table_rows_carry_the_paths_that_open_them():
         vis.ActivityTable(["Name"], [["a"]], [7])
 
 
-def test_single_large_activity_invocation_roundtrips_as_one_page():
-    # Regression #218: a page budget cannot discard an indivisible invocation.
+def test_a_large_activity_invocation_roundtrips_and_ids_stay_unique():
+    # Regression #218: no size budget can discard an invocation.
     from blockether.vis.activity import ActivityProjection
 
-    fixture = _history_projection(1, paged=True)
+    fixture = _history_projection(1)
     fixture["rows"][0]["presentation"]["content"] = [
         {"type": "code", "text": "界" * 400000}
     ]
     assert ActivityProjection.from_wire(fixture).to_wire() == fixture
-    fixture["rows"].append({**fixture["rows"][0], "id": "second", "sequence": 2})
+    fixture["rows"].append({**fixture["rows"][0], "sequence": 2})
     with pytest.raises(ValueError):
         ActivityProjection.from_wire(fixture)
 

@@ -164,7 +164,7 @@ describe('execution grouping', () => {
 
   it('separates output from an error even if the operation has no source', () => {
     const view = renderOpenSteps(<StepTrace whole steps={storySteps(iterations([{ status: 'failed',
-      op: 'bash', stdout: 'partial output', error: 'Stopped early',
+      stdout: 'partial output', error: 'Stopped early',
     }]))} />);
     expect(view.getByRole('tab', { name: 'Code', selected: true })).toBeVisible();
     expect(view.getByText('partial output')).toBeVisible();
@@ -482,7 +482,7 @@ describe('execution grouping', () => {
     expect(view.container.textContent).toContain('first stage');
   });
 
-  it('joins inline and history receipts into the same Activity band and operation list', () => {
+  it('joins the receipts of several blocks into one Activity band and operation list', () => {
     const forms = [2, 2, 3].map((count, index) => {
       const receipt = activity('succeeded', `stage ${index + 1}`);
       receipt.counts.succeeded = count;
@@ -492,15 +492,6 @@ describe('execution grouping', () => {
         sequence: row,
         summary: `stage ${index + 1}, operation ${row + 1}`,
       }));
-      if (index !== 1) {
-        receipt.history = {
-          id: `12345678-1234-1234-1234-12345678901${index}`,
-          revision: 1,
-          total: count,
-          after: 0,
-          next_after: null,
-        };
-      }
       return { code: `stage_${index + 1}()`, duration_ms: 10, activity: receipt };
     });
     const original = JSON.stringify(forms);
@@ -577,14 +568,4 @@ describe('execution grouping', () => {
       expect(view.container.querySelectorAll('[data-execution-code]')).toHaveLength(2);
     },
   );
-});
-
-it('separates legacy Astra notes without repeating progress as the step title', () => {
-  const view = renderOpenSteps(<StepTrace whole steps={storySteps([{
-    id: 'notes', llm_model: 'gpt-6.3-astra', assistant_prose: 'Sprawdzam harmonogramy.Jeśli się uda, porównam wyniki.',
-    blocks: [{ status: 'failed', code: 'check()', error: 'failure' }],
-  }])} />);
-  expect(view.getByText('Sprawdzam harmonogramy.', { selector: 'p' })).toBeVisible();
-  expect(view.getByText('Jeśli się uda, porównam wyniki.', { selector: 'p' })).toBeVisible();
-  expect(view.getByRole('button', { name: /Collapse steps: Execution failed/ })).toBeVisible();
 });

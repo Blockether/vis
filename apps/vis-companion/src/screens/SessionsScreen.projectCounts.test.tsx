@@ -8,12 +8,11 @@ let restore = () => {};
 afterEach(() => restore());
 
 // Regression, user report (paraphrased: a project shows only its name, never its
-// folder): a header prints the name once, with no path and no path title, also when an
-// older gateway stored the path as the name.
+// folder): a header prints the name once, with no path and no path title.
 describe('what a project header names', () => {
   it.each([
-    { name: '~/project', root: '/Users/dev/project', shown: 'project' },
-    { name: 'C:\\Users\\dev\\project', root: 'C:\\Users\\dev\\project', shown: 'project' },
+    { name: '', root: '/Users/dev/project', shown: 'project' },
+    { name: '', root: 'C:\\Users\\dev\\project', shown: 'project' },
     { name: 'Billing API', root: '/Users/dev/work/project', shown: 'Billing API' },
   ])(
     'shows $name as $shown and never prints its folder',

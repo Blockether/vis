@@ -358,12 +358,6 @@ function useNativeNotifications({
   const [err, setErr] = useState<string | null>(null);
   const { status, setStatus } = useSaveStatus();
   const [requested, setRequested] = useState(false);
-  // An OLDER gateway simply has no /v1/devices route. That is not an error the
-  // user can act on — it is a missing capability upstream — so the whole panel
-  // (and every button in it) disappears instead of offering calls that 404.
-  // The refusal is remembered per machine, because a panel that paints itself
-  // and then deletes itself takes everything below it up the screen with it.
-  const [unsupported, setUnsupported] = useState(() => client.isDevicesUnsupported());
   // This device's own answer, remembered per gateway: a machine you disconnected
   // from stays silent across relaunches, and a machine you connected to stays
   // registered even while another gateway is the one you have open.
@@ -389,18 +383,8 @@ function useNativeNotifications({
         setNotify(wanted);
         setIsLoaded(true);
         setErr(null);
-        // A machine that was upgraded since the last visit answers now: take
-        // the remembered refusal back off rather than staying hidden until the
-        // app is relaunched.
-        setUnsupported(false);
       } catch (e) {
         if (signal?.aborted) return;
-        if (e instanceof GatewayError && (e.status === 404 || e.status === 501)) {
-          setUnsupported(true);
-          setDevices([]);
-          setErr(null);
-          return;
-        }
         setDevices([]);
         setErr(e instanceof GatewayError ? e.message : String(e));
       }
@@ -508,7 +492,7 @@ function useNativeNotifications({
   const hasBanner = Boolean(err) || !supported || Boolean(push && !available);
 
   return {
-    children, push, err, status, requested, unsupported, supported, enable, disable, refusedRelay,
+    children, push, err, status, requested, supported, enable, disable, refusedRelay,
     available, blocked, shown, machine, checking, hasBanner,
   };
 }
@@ -553,11 +537,8 @@ export function NativeNotificationsPanel(props: NativeNotificationsPanelProps) {
   const model = useNativeNotifications(props);
   const {
     children, status, requested, supported, enable, disable, available, blocked, shown, machine,
-    checking, unsupported,
+    checking,
   } = model;
-  // Gateway too old to know about push at all: render nothing.
-  if (unsupported) return children ? <SettingsPanel title="Notifications">{children}</SettingsPanel> : null;
-
   // Same band rule as the web panel: no address, one switch.
 
   return (

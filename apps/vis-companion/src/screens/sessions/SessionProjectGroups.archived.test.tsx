@@ -11,6 +11,7 @@ import type { ArchiveView, BandWindow, GatewayConn } from '../../lib/types';
 import { SHELF_ROWS } from './agent-nesting';
 import { MachineSpaces, ProjectGroup, type ProjectCreation } from './SessionProjectGroups';
 import { spaceRow } from '../../test-wire';
+import { withWall } from './wall.fixture';
 
 const conn = STORY_FLEET_CONNS[0];
 const ROOT = STORY_NEWER_PROJECT.root;
@@ -179,6 +180,7 @@ function mount(
   archive?: SessionRowCommands['archive'],
   needle = '',
 ) {
+  withWall(client as Parameters<typeof withWall>[0]);
   const creation: ProjectCreation = { state: null, start: vi.fn(async () => {}), importSnapshot: vi.fn() };
   const view = render(
     <>
@@ -446,7 +448,7 @@ describe('a project shows the sessions it archived', () => {
     await user.click(within(screen.getByRole('dialog', { name: MENU })).getByText('Archive Space'));
     await waitFor(() => expect(client.updateSpace).toHaveBeenCalledWith(WALLET.id, { archived: true }));
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Space Wallet work' })).toBeNull());
-    expect(painted()).toEqual([]);
+    await waitFor(() => expect(painted()).toEqual([]));
 
     await press(user, 'Show archived Spaces');
     const wallet = await band('Wallet work');

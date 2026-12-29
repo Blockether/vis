@@ -145,7 +145,7 @@ export function workTitle(row: ActivityRow, peers: readonly ActivityRow[] = [row
   return `${work} ${workNames.format(new Set(targets))}`;
 }
 
-/** Older test receipts used the operation as the whole title or its prefix. */
+/** The title of a test run: its own headline, else its language. */
 export function testTitle(row: ActivityRow): string | undefined {
   const language = testLanguage(row);
   if (!language) return undefined;
@@ -756,7 +756,7 @@ function activityRowFromWire(value: unknown, depth = 0): ActivityRow | null {
   const id = optionalText(raw.id);
   const sequence = activityCount(raw.sequence);
   const operation = optionalText(raw.operation);
-  const presenter = activityEnum(raw.presenter === 'bash' ? 'shell' : raw.presenter, ACTIVITY_PRESENTERS);
+  const presenter = activityEnum(raw.presenter, ACTIVITY_PRESENTERS);
   const signal = activityEnum(raw.signal, ACTIVITY_SIGNALS);
   const state = activityEnum(raw.state, ACTIVITY_STATES);
   const resourcesRaw = Array.isArray(raw.resources) ? raw.resources : null;

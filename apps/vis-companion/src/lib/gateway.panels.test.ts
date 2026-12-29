@@ -108,40 +108,6 @@ describe('settings panels across a cold start', () => {
     client.invalidateRouter();
     expect(client.cachedRouter()).toBeNull();
   });
-
-  it('remembers a machine that carries no /v1/devices, and forgets it once it does', async () => {
-    const old = vi.fn(() => Promise.resolve(json({ error: 'no route' }, 404)));
-    vi.stubGlobal('fetch', old);
-    const mod = await import('./gateway');
-    const client = new mod.GatewayClient(conn);
-
-    await expect(client.devices()).rejects.toThrow();
-    expect(client.isDevicesUnsupported()).toBe(true);
-
-    const upgraded = vi.fn(() =>
-      Promise.resolve(json({ devices: [], push: { is_available: false } })),
-    );
-    vi.stubGlobal('fetch', upgraded);
-    await client.devices();
-    expect(client.isDevicesUnsupported()).toBe(false);
-  });
-
-  it('remembers whether this machine has automations, also after a cold start', async () => {
-    const warm = vi.fn(() => Promise.resolve(json({ automations: [] })));
-    const first = await relaunch(warm as unknown as typeof fetch);
-    expect(new first.GatewayClient(conn).isAutomationsAvailable()).toBeNull();
-    await new first.GatewayClient(conn).automations();
-    first.persistGatewayCaches();
-
-    const old = vi.fn(() => Promise.resolve(json({ error: 'no route' }, 404)));
-    const second = await relaunch(old as unknown as typeof fetch);
-    const client = new second.GatewayClient(conn);
-    expect(client.isAutomationsAvailable()).toBe(true);
-    expect(old).not.toHaveBeenCalled();
-
-    await expect(client.automations()).rejects.toThrow();
-    expect(client.isAutomationsAvailable()).toBe(false);
-  });
 });
 
 describe('reading the provider fleet on demand', () => {

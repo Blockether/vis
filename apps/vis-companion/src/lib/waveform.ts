@@ -18,7 +18,7 @@ const chunkId = (view: DataView, at: number) =>
 /** At most this many samples are read per bar: a bar is an average, not a survey. */
 const PER_BAR = 256;
 
-export function hasWaveHeader(buffer: ArrayBuffer): boolean {
+function hasWaveHeader(buffer: ArrayBuffer): boolean {
   if (buffer.byteLength < 12) return false;
   const view = new DataView(buffer);
   return chunkId(view, 0) === 'RIFF' && chunkId(view, 8) === 'WAVE';

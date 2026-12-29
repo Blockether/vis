@@ -166,7 +166,7 @@ it('loads a picture whose bytes its transcript row left in the store', async () 
     expect(document.body.querySelector('[aria-modal="true"] img')).toHaveAttribute('src', 'blob:attachment-1'),
   );
   expect(create).toHaveBeenCalledWith(first);
-  expect(fetchAttachmentBlob).toHaveBeenCalledWith('s1', 't1', 'a1', expect.any(AbortSignal), 900_000);
+  expect(fetchAttachmentBlob).toHaveBeenCalledWith('s1', 't1', 'a1', expect.any(AbortSignal));
 
   view.rerender(
     <UserMessage
@@ -238,7 +238,7 @@ it('shows a recording’s duration and waveform and only streams on Play', async
   }
 });
 
-it('falls back to a Blob on Play and reuses it when sharing on an older gateway', async () => {
+it('plays a Blob when the gateway gives no link, and reuses it when sharing', async () => {
   stubObjectUrls();
   const blob = new Blob(['recording'], { type: 'audio/mp4' });
   const { fetchAttachmentBlob } = storeOf({ a2: blob });

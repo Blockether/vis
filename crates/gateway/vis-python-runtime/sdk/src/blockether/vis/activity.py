@@ -9,7 +9,6 @@ For authoring tool presentations, see the
 from __future__ import annotations
 
 import inspect
-import json
 import math
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, fields
@@ -256,7 +255,7 @@ class ActivityCounts:
 
 @dataclass(frozen=True, slots=True)
 class ActivityProjection:
-    """One form's Activity receipt, optionally a page of its durable history.
+    """One form's Activity receipt.
 
     For external data, use `from_wire` instead of direct construction. `rows` and nested
     values are immutable. `to_wire` makes an independent, mutable, JSON-compatible copy.
@@ -266,7 +265,6 @@ class ActivityProjection:
     state: str
     counts: ActivityCounts
     rows: tuple[ActivityRow, ...]
-    history: Mapping[str, Any] | None = None
 
     @property
     def groups(self) -> tuple[ActivityGroup, ...]:
@@ -297,15 +295,13 @@ class ActivityProjection:
         """Validate a receipt and construct immutable rows and nested records.
 
         Raises:
-            ValueError: The schema, identity uniqueness, presentation bounds or
-                history page limits are invalid.
+            ValueError: The schema, identity uniqueness or presentation bounds
+                are invalid.
         """
         validate("activity", "projection", value)
         ids = []
-        leaf_count = 0
 
         def visit(rows: Iterable[Mapping[str, Any]]) -> None:
-            nonlocal leaf_count
             for row in rows:
                 presentation = row.get("presentation")
                 for carrier in (row, presentation):
@@ -342,38 +338,15 @@ class ActivityProjection:
                     ):
                         raise ValueError("invalid activity table width")
                 ids.append(row["id"])
-                children = row.get("children", [])
-                if not children:
-                    leaf_count += 1
-                visit(children)
+                visit(row.get("children", []))
 
         visit(value["rows"])
-        if len(set(ids)) != len(ids) or (
-            "history" in value
-            and (
-                leaf_count
-                > definition("activity", "projection")["properties"]["history"][
-                    "x-vis-max-page-rows"
-                ]
-                or (
-                    leaf_count > 1
-                    and len(
-                        json.dumps(
-                            value, ensure_ascii=False, separators=(",", ":")
-                        ).encode()
-                    )
-                    > definition("activity", "projection")["properties"]["history"][
-                        "x-vis-page-target-bytes"
-                    ]
-                )
-            )
-        ):
-            raise ValueError("invalid activity projection identity or byte bound")
+        if len(set(ids)) != len(ids):
+            raise ValueError("invalid activity projection identity")
         return cls(
             value["state"],
             ActivityCounts(**value["counts"]),
             tuple(ActivityRow._from_validated(row) for row in value["rows"]),
-            freeze(value["history"]) if "history" in value else None,
         )
 
     def to_wire(self) -> dict[str, object]:

@@ -22,7 +22,7 @@ export function clampArtifactText(text: string): string {
   return `${text.slice(0, TEXT_ARTIFACT_LIMIT)}\n\n… truncated`;
 }
 
-/** The artifact's own downloaded bytes, or an object URL for legacy readers. */
+/** The text of the artifact's own downloaded bytes, or of its object URL. */
 export async function readArtifactText(source: Blob | string, signal?: AbortSignal): Promise<string> {
   if (source instanceof Blob) return clampArtifactText(await source.text());
   const response = await fetch(source, { signal });

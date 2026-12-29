@@ -114,7 +114,7 @@ export interface VoiceEngineAbsence {
 
 /**
  * A file of a turn as the app holds it. The gateway leaves out the bytes of a large one and
- * tells its `size`: read them with `GatewayClient.fetchAttachmentBytes`. A file that the
+ * tells its `size`: read them with `GatewayClient.fetchAttachmentBlob`. A file that the
  * composer adds has only the fields that it knows.
  */
 export interface HeldAttachment extends Partial<TurnAttachment> {
@@ -237,7 +237,7 @@ export interface QueuedTurn {
   /** What the row PAINTS: image paths already collapsed to `🖼 name.png`. */
   preview: string;
   attachments: QueuedAttachment[];
-  /** The gateway's delivery mode; a cached row from before the field means `turn_end`. */
+  /** The gateway's delivery mode. A stand-in has none, and it means `turn_end`. */
   deliver?: TurnQueuedPayload['deliver'];
   /** A stand-in shown while the gateway has not named the row; it takes no actions. */
   sending?: boolean;

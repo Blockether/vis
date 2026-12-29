@@ -48,7 +48,7 @@ describe('the desktop app on the gateway machine', () => {
           }),
         ]);
       });
-      expect(localStorage.getItem('vis.activeConnection')).toBe(LOOPBACK);
+      expect(localStorage.getItem('vis.primaryConnection')).toBe(LOOPBACK);
     } finally {
       view.unmount();
       view.restore();
@@ -65,7 +65,7 @@ describe('the desktop app on the gateway machine', () => {
     try {
       await waitFor(() => expect(asked(view.requests, LOOPBACK)).not.toEqual([]));
       expect(saved()[0]).toEqual(expect.objectContaining({ url: LAN, label: 'mac' }));
-      expect(localStorage.getItem('vis.activeConnection')).toBe(LAN);
+      expect(localStorage.getItem('vis.primaryConnection')).toBe(LAN);
     } finally {
       view.unmount();
       view.restore();
@@ -81,7 +81,7 @@ describe('a phone', () => {
       // on a phone 127.0.0.1 is the phone.
       await waitFor(() => expect(saved()[0]?.alts).toEqual([LAN, LOOPBACK]));
       expect(asked(view.requests, LOOPBACK)).toEqual([]);
-      expect(localStorage.getItem('vis.activeConnection')).toBe(LAN);
+      expect(localStorage.getItem('vis.primaryConnection')).toBe(LAN);
     } finally {
       view.unmount();
       view.restore();

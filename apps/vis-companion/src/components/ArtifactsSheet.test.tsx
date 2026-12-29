@@ -405,14 +405,14 @@ describe('an opened artifact', () => {
     const directClient = {
       attachmentUrl: async () => 'blob:report',
       attachmentBlob: async () =>
-        new Blob(['# Report\n\n[Review diff](DIFF-ungroup-hover-hint.json)']),
+        new Blob(['# Report\n\n[Review diff](ungroup-hover-hint.patch)']),
       retainAttachment: () => () => {},
       appViews: async () => [],
     } as unknown as GatewayClient;
     const open = vi.fn();
     render(
       <ArtifactLinkContext.Provider
-        value={{ byName: new Map([['DIFF-ungroup-hover-hint.json', diffId]]), open }}
+        value={{ byName: new Map([['ungroup-hover-hint.patch', diffId]]), open }}
       >
         <ArtifactsSheet
           client={directClient}

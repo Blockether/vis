@@ -14,7 +14,7 @@ export function GoalList({ goals, now, jump }: {
       {[...goals].reverse().map((goal) => {
         const { state, ink, words } = GOAL_MARKS[goal.status];
         // The last change of a replaced goal can name the turn of the next goal, so go to the first one.
-        const turn = goal.history?.find(({ turn_id }) => turn_id)?.turn_id;
+        const turn = goal.history.find(({ turn_id }) => turn_id)?.turn_id;
         const objective = goal.objective.trim();
         return (
           <li key={goal.id}>

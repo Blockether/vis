@@ -3,11 +3,11 @@ import { keyed } from '../lib/keyed';
 import { FormLabel } from '@/components/ui/form-label';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { AuthFlow } from '../lib/types';
-import type { ProviderAdd, ProviderLimitRow, ProviderPreset, RouterProvider } from '../lib/wire.generated';
+import type { ProviderAdd, ProviderPreset, RouterProvider } from '../lib/wire.generated';
 import { ProviderLimitReset } from './ProviderLimitReset';
 import { ProviderMark } from './ProviderMark';
 import { ProviderAccounts } from './ProviderAccounts';
-import { humanMs, legacyQuotaValue, providerQuotaMark } from './provider-limits';
+import { humanMs } from './provider-limits';
 import { openExternalUrl } from '../lib/desktop';
 import { useClock } from '../lib/clock';
 import { Alert } from '@/components/ui/alert';
@@ -53,15 +53,11 @@ export function ProviderLimitMeters({
   className?: string;
 }) {
   const rows = provider.limits?.dynamic?.limits ?? [];
-  // An older gateway can also report a raw value, but only presentation gives a meter.
-  const shown = rows
-    .map((row) => ({ row, label: row.presentation?.label ?? row.label }))
-    .filter((item): item is { row: ProviderLimitRow; label: string } => !!item.label);
+  const shown = rows.flatMap((row) => row.presentation ? [{ row, shown: row.presentation }] : []);
   if (!shown.length) return null;
   return (
     <ul aria-label={`${provider.label} limits`} className={`space-y-(--layout-control) ${className}`}>
-      {keyed(shown, ({ row, label }) => row.id ?? label).map(({ item: { row, label }, key }) => {
-        const left = row.presentation?.percent_left;
+      {keyed(shown, ({ row }) => row.id).map(({ item: { row, shown: { label, value, percent_left: left } }, key }) => {
         const resetAt = row.window?.resets_at;
         const reset = typeof resetAt === 'number' && resetAt > now ? humanMs(resetAt - now) : null;
         return (
@@ -71,7 +67,7 @@ export function ProviderLimitMeters({
                 {label}
               </Text>
               <Text variant="setting-value" className="shrink-0 figures-table">
-                {row.presentation?.value ?? legacyQuotaValue(row)}
+                {value}
                 {reset && ` · resets in ${reset}`}
               </Text>
             </span>
@@ -520,7 +516,7 @@ export function ProviderRows({ auth, focusId }: { auth: ProviderAuth; focusId?: 
         const authed = isProviderAuthed(provider);
         const rejected = providerAuthState(provider) === 'rejected';
         const isProbing = pending === `status:${provider.id}`;
-        const mark = providerQuotaMark(provider);
+        const mark = provider.limits?.dynamic?.quota_mark ?? null;
         const plan = provider.label.match(/^(.+) \((Subscription|Token Plan)\)$/);
         const limits = provider.limits?.dynamic?.limits ?? [];
         const unlimitedOnly = limits.length > 0 && limits.every((row) => row.is_unlimited);
@@ -529,9 +525,7 @@ export function ProviderRows({ auth, focusId }: { auth: ProviderAuth; focusId?: 
         const canExpand = authed && (!unlimitedOnly || hasAccounts);
         const isOpen = canExpand && expanded.has(provider.id);
         const panelId = `provider-limits-${provider.id}`;
-        const hasLimits = limits.some(
-          (row) => !!(row.presentation?.label ?? row.label),
-        );
+        const hasLimits = limits.length > 0;
 
         if (removing === provider.id && !provider.is_managed)
           return (
