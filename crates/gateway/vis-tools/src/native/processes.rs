@@ -5,7 +5,9 @@ use super::{
 use crate::{
     Caller, ContextSnapshot, Error, ProcessSnapshot, ProcessState, Processes, Removal,
     ShellRequest, Started, StreamLog,
+    shell::{Canceller, work},
 };
+mod tasks;
 mod workers;
 use crate::worker::host::exit;
 #[cfg(unix)]
@@ -25,11 +27,13 @@ use std::{
     thread::{self, JoinHandle},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+use tasks::Board;
+pub use tasks::TaskChange;
 use vis_codec::{
     future::wait_at_most,
     signal::{Signal, first},
 };
-use vis_contract::history::HistoryShellState;
+use vis_contract::{history::HistoryShellState, task::Task};
 use vis_gateway_core::services::ShellEnd;
 pub use workers::track_workers;
 pub(in crate::native) use workers::workers;
@@ -330,44 +334,99 @@ impl ResourceRoot {
     }
 }
 
-/// Called after a process of a registry has ended.
-pub(crate) type OnEnd = Arc<dyn Fn() + Send + Sync>;
+/// The host that hears about the processes of a registry. Both calls must return at once.
+pub trait ShellWatcher: Send + Sync {
+    /// A process of any session has ended.
+    fn process_ended(&self);
+    /// The task changes have news, or an earlier time for the next look.
+    fn tasks_changed(&self);
+}
 
+#[derive(Default)]
+struct Rows {
+    roots: BTreeMap<String, ResourceRoot>,
+    board: Board,
+}
+
+/// The processes of a gateway and their tasks. Lock the state of a process before the rows,
+/// never after.
 #[derive(Clone, Default)]
-pub(super) struct ResourceRegistry(Arc<Mutex<BTreeMap<String, ResourceRoot>>>, Option<OnEnd>);
+pub(super) struct ResourceRegistry {
+    rows: Arc<Mutex<Rows>>,
+    watcher: Option<Arc<dyn ShellWatcher>>,
+    /// A shell that ends sooner sends no task event.
+    settle: Duration,
+}
 
 impl fmt::Debug for ResourceRegistry {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        out.debug_tuple("ResourceRegistry").field(&self.0).finish()
+        out.debug_struct("ResourceRegistry")
+            .field("roots", &self.rows().roots)
+            .finish_non_exhaustive()
     }
 }
 
 impl ResourceRegistry {
-    pub(super) fn on_end(end: OnEnd) -> Self {
-        Self(Arc::default(), Some(end))
+    pub(super) fn watched(watcher: Arc<dyn ShellWatcher>, settle: Duration) -> Self {
+        Self {
+            rows: Arc::default(),
+            watcher: Some(watcher),
+            settle,
+        }
     }
 
-    fn entries(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, ResourceRoot>> {
-        self.0
+    fn rows(&self) -> std::sync::MutexGuard<'_, Rows> {
+        self.rows
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    fn watch(&self, process: &str, root: ResourceRoot) -> ResourceWatch {
-        self.entries().insert(process.into(), root);
-        ResourceWatch(self.clone(), process.into())
-    }
-
-    // The task number is reserved after launch. A fast exit must not let
-    // publication recreate a row already removed by the supervisor.
-    fn publish(&self, process: &str, id: &str) {
-        if let Some(root) = self.entries().get_mut(process) {
-            root.id = id.into();
+    /// Change the tasks. `change` gives whether the host must look at them.
+    fn change(&self, change: impl FnOnce(&mut Board) -> bool) {
+        let has_news = change(&mut self.rows().board);
+        if let Some(watcher) = self.watcher.as_ref().filter(|_| has_news) {
+            watcher.tasks_changed();
         }
     }
 
+    fn watch(&self, process: &str, root: ResourceRoot) -> ResourceWatch {
+        let life = root.generation.clone();
+        self.rows().roots.insert(process.into(), root);
+        ResourceWatch {
+            registry: self.clone(),
+            process: process.into(),
+            life,
+        }
+    }
+
+    // The task number is reserved after launch. A fast exit must not let
+    // publication recreate a root already removed by the supervisor.
+    /// Show the task of a running process. It comes back when the process has ended.
+    fn publish(&self, process: &str, task: Task) -> Option<Task> {
+        let at = Instant::now().checked_add(self.settle);
+        let is_first = {
+            let mut rows = self.rows();
+            let Rows { roots, board } = &mut *rows;
+            let Some(root) = roots.get_mut(process) else {
+                return Some(task);
+            };
+            root.id.clone_from(&task.id);
+            board.add(process, task, at?)
+        };
+        self.change(|_| is_first);
+        None
+    }
+
+    pub(super) fn tasks(&self, session: &str) -> Vec<Task> {
+        self.rows().board.list(session)
+    }
+
+    pub(super) fn task_changes(&self) -> (Vec<TaskChange>, Option<Instant>) {
+        self.rows().board.changes(Instant::now())
+    }
+
     pub(super) fn unchanged(&self, roots: &[ResourceRoot]) -> bool {
-        let entries = self.entries();
+        let entries = &self.rows().roots;
         entries.len() == roots.len()
             && entries
                 .values()
@@ -376,7 +435,8 @@ impl ResourceRegistry {
     }
 
     pub(super) fn roots(&self) -> Vec<ResourceRoot> {
-        self.entries()
+        self.rows()
+            .roots
             .values()
             .filter(|root| !root.id.is_empty())
             .cloned()
@@ -384,13 +444,30 @@ impl ResourceRegistry {
     }
 }
 
-struct ResourceWatch(ResourceRegistry, String);
+struct ResourceWatch {
+    registry: ResourceRegistry,
+    process: String,
+    life: std::sync::Weak<Mutex<Life>>,
+}
 
 impl Drop for ResourceWatch {
     fn drop(&mut self) {
-        self.0.entries().remove(&self.1);
-        if let Some(end) = &self.0.1 {
-            end();
+        // The rows come after the state, so read the state first.
+        let end = self.life.upgrade().and_then(|life| {
+            let life = life.lock().ok()?;
+            if let Life::Settled(state) = &*life {
+                Some(state.clone())
+            } else {
+                None
+            }
+        });
+        self.registry.rows().roots.remove(&self.process);
+        if let Some(watcher) = &self.registry.watcher {
+            watcher.process_ended();
+        }
+        if let Some(state) = end {
+            self.registry
+                .change(|board| board.end(&self.process, &state));
         }
     }
 }
@@ -681,10 +758,12 @@ const BRIDGE_TICK: Duration = Duration::from_millis(10);
 const DRAIN: Duration = Duration::from_millis(1);
 const LONGEST_DRAIN: Duration = Duration::from_millis(250);
 
-fn request_stop(entry: &Active) -> Result<bool, Error> {
+/// `tell` runs before the process can end, so its news comes before the end.
+fn request_stop(entry: &Active, tell: impl FnOnce()) -> Result<bool, Error> {
     let mut life = entry.state.lock().map_err(|_| unavailable())?;
     if matches!(*life, Life::Running) {
         *life = Life::StopRequested;
+        tell();
         entry.stop_asked.set();
         Ok(true)
     } else {
@@ -734,7 +813,7 @@ fn write_patiently(input: &mut (dyn Write + Send), mut data: &[u8]) -> io::Resul
 
 impl Active {
     fn stop(&mut self) -> Option<JoinHandle<()>> {
-        drop(request_stop(self));
+        drop(request_stop(self, || ()));
         self.thread.take()
     }
 }
@@ -839,6 +918,15 @@ impl NativeProcesses<'_> {
     }
 
     /// A stop request is not an exit. Do not read logs or sample process usage.
+    fn forget_task(&self, process: &str) {
+        if let Some(resources) = &self.resources {
+            resources.change(|board| {
+                board.forget(process);
+                false
+            });
+        }
+    }
+
     pub(super) fn is_idle(&self) -> bool {
         self.active.lock().is_ok_and(|active| {
             active.values().all(|entry| {
@@ -953,7 +1041,7 @@ impl Processes for NativeProcesses<'_> {
                     pid,
                     session_id: caller.session.clone(),
                     id: String::new(),
-                    label: crate::shell::work::task_label(request, 120),
+                    label: work::task_label(request, 120),
                     is_tty: request.tty,
                     generation: Arc::downgrade(&state),
                 },
@@ -1028,9 +1116,22 @@ impl Processes for NativeProcesses<'_> {
         self.read_snapshot(process)
     }
 
-    fn publish_task(&self, process: &str, id: &str) {
+    fn publish_task(&self, process: &str, task: Task) {
+        if let Some(resources) = &self.resources
+            && let Some(mut task) = resources.publish(process, task)
+            && let Ok(state) = self.process_state(process)
+        {
+            work::settle(&mut task, &state);
+            resources.change(|board| board.add(process, task, Instant::now()));
+        }
+    }
+
+    fn read_end(&self, process: &str) {
         if let Some(resources) = &self.resources {
-            resources.publish(process, id);
+            resources.change(|board| {
+                board.read(process);
+                false
+            });
         }
     }
 
@@ -1077,9 +1178,13 @@ impl Processes for NativeProcesses<'_> {
         })
     }
 
-    fn cancel(&self, process: &str) -> Result<bool, Error> {
+    fn cancel(&self, process: &str, by: Canceller) -> Result<bool, Error> {
         let active = self.active.lock().map_err(|_| unavailable())?;
-        request_stop(active.get(process).ok_or_else(missing)?)
+        request_stop(active.get(process).ok_or_else(missing)?, || {
+            if let Some((resources, reason)) = self.resources.as_ref().zip(by.reason()) {
+                resources.change(|board| board.stopping(process, reason));
+            }
+        })
     }
 
     fn send(&self, process: &str, data: &[u8], last: bool) -> Result<(), Error> {
@@ -1122,6 +1227,7 @@ impl Processes for NativeProcesses<'_> {
         if let Some(entry) = entry {
             retire(entry);
         }
+        self.forget_task(process);
     }
 
     fn remove(&self, process: &str) -> Result<Removal, Error> {
@@ -1152,6 +1258,7 @@ impl Processes for NativeProcesses<'_> {
                 entry.streams[1].clone(),
             ];
             retire(entry);
+            self.forget_task(process);
             PendingRemoval { state, files }
         };
         let result = remove_files(&mut removal.files, retry, |path| std::fs::remove_file(path));
@@ -1169,10 +1276,11 @@ impl Drop for NativeProcesses<'_> {
             .get_mut()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         for entry in active.values() {
-            let _ = request_stop(entry);
+            let _ = request_stop(entry, || ());
         }
-        for entry in std::mem::take(active).into_values() {
+        for (process, entry) in std::mem::take(active) {
             retire(entry);
+            self.forget_task(&process);
         }
     }
 }
@@ -1238,13 +1346,23 @@ mod wait_tests {
         }
     }
 
+    /// A running task as a client sees it.
+    pub(super) fn task(session: &str, id: &str) -> Task {
+        let mut task: Task = serde_json::from_value(vis_testkit::load_fixture("task")).unwrap();
+        task.session_id = session.into();
+        task.id = id.into();
+        task.state = vis_contract::task::TaskState::Running;
+        task.ended_at = None;
+        task
+    }
+
     impl ResourceRegistry {
         pub(in crate::native) fn test_watch(&self, session: &str, id: &str) -> impl Sized + use<> {
             let state = Arc::new(Mutex::new(Life::Running));
             let mut root = resource(&state);
             root.session_id = session.into();
             let watch = self.watch(id, root);
-            self.publish(id, id);
+            self.publish(id, task(session, id));
             (watch, state)
         }
     }
@@ -1382,22 +1500,48 @@ mod wait_tests {
     }
 
     #[test]
-    fn a_registry_tells_each_end_after_the_row_is_gone() {
-        let rows = Arc::new(Mutex::new(Vec::new()));
-        let told = Arc::clone(&rows);
-        let slot = Arc::new(std::sync::OnceLock::<ResourceRegistry>::new());
-        let seen = Arc::clone(&slot);
-        let registry = ResourceRegistry::on_end(Arc::new(move || {
-            told.lock()
-                .unwrap()
-                .push(seen.get().unwrap().entries().len());
-        }));
-        slot.set(registry.clone()).unwrap();
+    fn a_registry_tells_each_end_after_the_process_is_gone() {
+        #[derive(Default)]
+        struct Host {
+            registry: std::sync::OnceLock<ResourceRegistry>,
+            /// How many processes the registry has at each call.
+            ends: Mutex<Vec<usize>>,
+            news: Mutex<Vec<usize>>,
+        }
+        impl Host {
+            fn tell(&self, seen: &Mutex<Vec<usize>>) {
+                let count = self.registry.get().unwrap().rows().roots.len();
+                seen.lock().unwrap().push(count);
+            }
+        }
+        impl ShellWatcher for Host {
+            fn process_ended(&self) {
+                self.tell(&self.ends);
+            }
+            fn tasks_changed(&self) {
+                self.tell(&self.news);
+            }
+        }
+        let host = Arc::new(Host::default());
+        let registry = ResourceRegistry::watched(host.clone(), Duration::ZERO);
+        host.registry.set(registry.clone()).unwrap();
         let life = Arc::new(Mutex::new(Life::Running));
         let watch = registry.watch("first", resource(&life));
-        assert!(rows.lock().unwrap().is_empty());
+        assert!(registry.publish("first", task("session", "p1")).is_none());
+        assert_eq!(*host.news.lock().unwrap(), [1]);
+        assert_eq!(registry.task_changes().0.len(), 1);
+        assert!(host.ends.lock().unwrap().is_empty());
+        *life.lock().unwrap() = Life::Settled(ProcessState::Exited {
+            exit: 0,
+            finished_at: 1,
+        });
         drop(watch);
-        assert_eq!(*rows.lock().unwrap(), [0]);
+        assert_eq!(*host.ends.lock().unwrap(), [0]);
+        assert_eq!(*host.news.lock().unwrap(), [1, 0]);
+        assert_eq!(registry.task_changes().0.len(), 1);
+        // Publication after the end gives the task back, to be shown as ended.
+        let late = registry.publish("first", task("session", "p1"));
+        assert_eq!(late.unwrap().id, "p1");
     }
 
     #[test]
@@ -1406,7 +1550,7 @@ mod wait_tests {
         let first = Arc::new(Mutex::new(Life::Running));
         let watch = registry.watch("first", resource(&first));
         assert!(registry.roots().is_empty());
-        registry.publish("first", "p1");
+        registry.publish("first", task("session", "p1"));
         let old = registry.roots().pop().unwrap();
         assert!(old.live());
         let mut reaping = first.lock().unwrap();
@@ -1418,7 +1562,7 @@ mod wait_tests {
         assert!(!old.live());
         let second = Arc::new(Mutex::new(Life::Running));
         let _watch = registry.watch("second", resource(&second));
-        registry.publish("second", "p2");
+        registry.publish("second", task("session", "p2"));
         drop(watch);
         let rows = registry.roots();
         assert_eq!(rows.len(), 1);
@@ -1437,10 +1581,10 @@ mod wait_tests {
                 let process = i.to_string();
                 let watch = registry.watch(&process, resource(&state));
                 scope.spawn(move || drop(watch));
-                registry.publish(&process, "p1");
+                registry.publish(&process, task("session", "p1"));
             }
         });
-        assert!(registry.entries().is_empty());
+        assert!(registry.rows().roots.is_empty());
     }
 
     #[test]

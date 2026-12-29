@@ -183,7 +183,7 @@ pub(crate) struct Installed {
     prompt_counter: Lock<Option<vis_llm::ModelDriver>>,
     pub(crate) shells: sdk_shell::Shells,
     shell_context: vis_tools::native::ShellContext,
-    shell_ends: Arc<tokio::sync::Notify>,
+    shell_news: Arc<sdk_shell::News>,
     resource_cache: resources::Cache,
     gateway: Lock<Weak<vis_gateway_core::Gateway>>,
     provider_scopes: provider_scope::Scopes,
@@ -220,7 +220,7 @@ impl Installed {
             crate::host::spawn_blocking(move || discover_at_startup(&discover_from))
                 .await
                 .unwrap_or_else(|error| (Vec::new(), Err(error.to_string()), None));
-        let shell_ends = Arc::<tokio::sync::Notify>::default();
+        let (shell_context, shell_news) = sdk_shell::News::open(sdk_shell::SETTLE);
         Self {
             store,
             home,
@@ -235,11 +235,8 @@ impl Installed {
             shell_states: Default::default(),
             prompt_counter: Default::default(),
             shells: Default::default(),
-            shell_context: vis_tools::native::ShellContext::on_end({
-                let ends = shell_ends.clone();
-                Arc::new(move || ends.notify_waiters())
-            }),
-            shell_ends,
+            shell_context,
+            shell_news,
             resource_cache: Default::default(),
             gateway: Lock::default(),
             provider_scopes: Default::default(),
@@ -263,6 +260,11 @@ impl Installed {
         if previous.strong_count() == 0 {
             self.schedule_scope_reaper();
             self.start_prompt_warmer();
+            crate::server::spawn(Box::pin(
+                self.shell_news
+                    .clone()
+                    .send_tasks(self.shell_context.clone(), Arc::downgrade(gateway)),
+            ));
         }
     }
 
@@ -2784,6 +2786,7 @@ impl LazyWorker {
             shell_logs: Some(sdk_shell::log_files(self.home.clone())),
             task_number: Some(self.store.shell_task_number()),
             shell_context: Some(self.shell_context.clone()),
+            extension: None,
             attachments: Some(Box::new(GuestFiles {
                 store: self.store.clone(),
                 active: link.owner.clone(),
@@ -4102,6 +4105,7 @@ mod repair_tests {
                 shell_logs: None,
                 task_number: None,
                 shell_context: None,
+                extension: None,
                 attachments: None,
                 skills: None,
             },

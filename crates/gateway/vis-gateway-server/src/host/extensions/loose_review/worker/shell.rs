@@ -391,6 +391,7 @@ impl Shells {
                 shell_logs: None,
                 task_number: None,
                 shell_context: None,
+                extension: None,
                 attachments: None,
                 skills: None,
             },

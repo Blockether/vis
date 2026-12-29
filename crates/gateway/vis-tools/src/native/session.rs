@@ -41,7 +41,7 @@ use vis_gateway_core::{
 };
 
 mod shell_context;
-pub use shell_context::ShellContext;
+pub use shell_context::{ShellContext, WorkerShells};
 
 pub type RuntimeFactory = Box<dyn FnOnce(Arc<dyn SessionCalls>) -> Box<dyn Runtime> + Send>;
 
@@ -60,6 +60,8 @@ pub struct ToolPorts {
     pub shell_logs: Option<Box<ProcessLog>>,
     pub task_number: Option<Box<TaskNumber>>,
     pub shell_context: Option<ShellContext>,
+    /// The extension that the shells work for.
+    pub extension: Option<String>,
     pub attachments: Option<Box<dyn Attachments + Send>>,
     /// The skill view of the session. Without it, `doc` and `apropos` read
     /// every skill file and no package skill.
@@ -417,6 +419,7 @@ struct StatefulPorts {
     bridge: Option<std::path::PathBuf>,
     shell_logs: Option<Box<ProcessLog>>,
     task_number: Option<Box<TaskNumber>>,
+    extension: Option<String>,
     attachments: Option<Box<dyn Attachments + Send>>,
 }
 
@@ -438,6 +441,7 @@ impl ToolPorts {
             bridge: self.bridge,
             shell_logs: self.shell_logs,
             task_number: self.task_number,
+            extension: self.extension,
             attachments: self.attachments,
         };
         (files, stateful)
@@ -484,6 +488,7 @@ fn serve_state(
         .attachments
         .as_deref()
         .map(|store| AttachmentOutput(store, reports));
+    let dispatcher = dispatcher.with_extension(ports.extension.as_deref());
     let dispatcher = if let Some(reserve) = ports.task_number.as_deref() {
         dispatcher.with_task_number(reserve)
     } else {
@@ -670,11 +675,6 @@ impl Session {
     /// Keep a separate actor per principal; do not share an SDK namespace.
     pub async fn sdk_shell(&self, call: ShellCall) -> Result<ShellReply, ApiError> {
         self.actor_call(ActorCall::Shell(call)).await?.shell()
-    }
-
-    /// Use the exact session actor from the host registry.
-    pub async fn managed_work(&self, call: WorkCall) -> Result<WorkAnswer, ApiError> {
-        self.actor_call(ActorCall::Work(call)).await?.work()
     }
 
     async fn actor_call(&self, call: ActorCall) -> Result<ActorAnswer, ApiError> {
@@ -1320,6 +1320,7 @@ mod tests {
             shell_logs: None,
             task_number: None,
             shell_context: None,
+            extension: None,
             attachments: None,
             skills: None,
         }

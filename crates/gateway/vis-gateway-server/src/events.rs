@@ -21,7 +21,7 @@ use vis_events::{Fleet, Hub, Kind, Limits, Payload, ReadyMetadata, SequenceError
 use vis_gateway_core::{
     ApiError,
     ports::{BoxFuture, Clock},
-    services::{ApiFuture, BlockActivity, Events, LoadedSession, WorkCall},
+    services::{ApiFuture, BlockActivity, Events, LoadedSession},
     store::{SessionFacts, Store, StoreFuture},
 };
 
@@ -744,12 +744,7 @@ impl Events for NativeEvents {
             let gateway = self.push.lock().upgrade();
             let (tasks, (agents, team_clocks)) = match gateway {
                 Some(gateway) => (
-                    gateway
-                        .services()
-                        .shell
-                        .work(sid.to_owned(), WorkCall::Tasks)
-                        .await?
-                        .into_tasks(),
+                    gateway.services().shell.tasks(sid),
                     // The attach detail gives the whole team, so a client that
                     // comes back from the background sees it again.
                     vis_gateway_core::agents::team_frame(&gateway, sid).await?,

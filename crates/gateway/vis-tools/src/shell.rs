@@ -19,6 +19,7 @@ use vis_contract::{
         },
     },
     shell::{LaunchOp, ShellRange, ShellResult, ShellStage, ShellStatus, ShellStream, ShellText},
+    task::{self as contract, TaskCancelReason},
 };
 
 pub(crate) mod context;
@@ -145,7 +146,10 @@ pub enum Removal {
 pub trait Processes {
     fn start(&self, caller: &Caller, request: &ShellRequest) -> Result<Started, Error>;
     fn snapshot(&self, process: &str) -> Result<ProcessSnapshot, Error>;
-    fn publish_task(&self, _process: &str, _id: &str) {}
+    /// Show the task of a process that just started.
+    fn publish_task(&self, _process: &str, _task: contract::Task) {}
+    /// The agent has read the end of the process.
+    fn read_end(&self, _process: &str) {}
     fn process_state(&self, process: &str) -> Result<ProcessState, Error> {
         Ok(self.context_snapshot(process)?.state)
     }
@@ -157,7 +161,8 @@ pub trait Processes {
             last_output_at: snap.last_output_at,
         })
     }
-    fn cancel(&self, process: &str) -> Result<bool, Error>;
+    /// Ask the process to stop. True for the request that begins the stop.
+    fn cancel(&self, process: &str, by: Canceller) -> Result<bool, Error>;
     fn send(&self, process: &str, data: &[u8], last: bool) -> Result<(), Error>;
     /// Wait until one of the processes ends, a signal is set, or `millis` are over.
     fn await_end(&self, processes: &[&str], cancel: &[Signal], millis: u64);
@@ -169,12 +174,25 @@ pub trait Processes {
     }
 }
 
+/// Who asked for the stop of a process.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Canceller {
+pub enum Canceller {
     Model,
     Person,
     Turn,
     Owner,
+}
+
+impl Canceller {
+    /// The reason that a client shows. The model needs none for its own stop.
+    pub(crate) const fn reason(self) -> Option<TaskCancelReason> {
+        match self {
+            Self::Model => None,
+            Self::Person => Some(TaskCancelReason::Person),
+            Self::Turn => Some(TaskCancelReason::Turn),
+            Self::Owner => Some(TaskCancelReason::OwnerEnded),
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -193,7 +211,6 @@ struct Task {
     /// Who asked to cancel the process, once someone did.
     cancel: Option<Canceller>,
     resource_stopped: bool,
-    ack: bool,
 }
 
 #[derive(Default)]
@@ -287,11 +304,16 @@ impl Tasks {
     }
 
     /// Mark the end of the process as reported. Only the first call gives true.
-    fn first_end(&self, task: &Task) -> bool {
-        self.0
+    fn first_end(&self, task: &Task, adapter: &dyn Processes) -> bool {
+        let is_first = self
+            .0
             .lock()
             .get_mut(&task.key)
-            .is_some_and(|entry| !std::mem::replace(&mut entry.observed, true))
+            .is_some_and(|entry| !std::mem::replace(&mut entry.observed, true));
+        if is_first {
+            adapter.read_end(&task.started.process);
+        }
+        is_first
     }
 
     /// A reader has seen `stream` up to the byte `next`.
@@ -312,6 +334,7 @@ fn command_label(command: &str, max: usize) -> String {
         .collect::<Vec<_>>()
         .join(" ")
         .chars()
+        .filter(|c| !c.is_control())
         .take(max)
         .collect()
 }
@@ -389,6 +412,9 @@ fn stage(
     let uptime_ms = now.saturating_sub(started_at);
     let last_output = snapshot.last_output_at.unwrap_or(started_at);
     let mut notes: Vec<String> = note.into_iter().collect();
+    if status == ShellStatus::Stopped && !is_timeout && task.cancel == Some(Canceller::Person) {
+        notes.push("The person stopped this command.".into());
+    }
     // A running process has more text later. Its reader asks for the text itself.
     let is_final = !is_live && stage == ShellStage::Run;
     let mut final_text = |log: &StreamLog| {
@@ -526,7 +552,8 @@ fn report(
     result: &ShellResult,
 ) {
     if result.status != ShellStatus::Running
-        && tools.tasks.first_end(task)
+        && let Some(adapter) = tools.processes
+        && tools.tasks.first_end(task, adapter)
         && let Some(activity) = tools.activity
     {
         let output = shell_log::bounded(&snapshot.log).unwrap_or_default().0;
@@ -678,9 +705,9 @@ fn launch(
         read_stderr: 0,
         cancel: None,
         resource_stopped: false,
-        ack: false,
     };
-    adapter.publish_task(&task.started.process, &task.id);
+    let shown = work::row(tools, &task, &ProcessState::Running);
+    adapter.publish_task(&task.started.process, shown);
     tools.tasks.2.lock().insert(task.key.clone());
     tools.tasks.0.lock().insert(task.key.clone(), task.clone());
     Ok(task)
@@ -866,11 +893,20 @@ fn read_bytes(
 
 fn cancel(tools: &crate::Tools<'_>, task: &Task) -> Result<bool, Error> {
     let (_, adapter) = wall_and_processes(tools)?;
-    let accepted = adapter.cancel(&task.started.process)?;
-    if accepted && let Some(entry) = tools.tasks.0.lock().get_mut(&task.key) {
-        entry.cancel.get_or_insert(Canceller::Model);
+    let mut rows = tools.tasks.0.lock();
+    let entry = rows
+        .get_mut(&task.key)
+        .ok_or_else(|| Error::tool("The shell task is gone."))?;
+    stop(adapter, entry, Canceller::Model)
+}
+
+/// Each stop of a shell goes through here.
+fn stop(adapter: &dyn Processes, task: &mut Task, by: Canceller) -> Result<bool, Error> {
+    let is_accepted = adapter.cancel(&task.started.process, by)?;
+    if is_accepted {
+        task.cancel.get_or_insert(by);
     }
-    Ok(accepted)
+    Ok(is_accepted)
 }
 
 /// The state of a process now, for the model.

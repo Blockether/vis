@@ -35,7 +35,7 @@ use vis_contract::{
     settings::{SettingScope, SettingsExtension},
     task::{
         SessionResource, SessionResourceEnd, SessionResourceStop, SessionResources, Task,
-        TaskAcknowledgement, TaskCancel, TaskList, TaskLog, TaskStatus,
+        TaskAcknowledgement, TaskCancel, TaskLog, TaskStatus,
     },
     turns::{QueuePaused, Turn},
     web::WebBrand,
@@ -641,7 +641,6 @@ pub enum WorkCall {
     Resources,
     ResourceLogs(String),
     ResourceStop(String),
-    Tasks,
     Task {
         id: String,
         include_record: bool,
@@ -661,7 +660,6 @@ pub enum WorkCall {
 pub enum WorkAnswer {
     Resources(SessionResources),
     ResourceStop(SessionResourceStop),
-    Tasks(TaskList),
     Task(Box<TaskStatus>),
     Cancel(TaskCancel),
     Acknowledged(TaskAcknowledgement),
@@ -671,25 +669,12 @@ pub enum WorkAnswer {
 }
 
 impl WorkAnswer {
-    pub const fn tasks(tasks: Vec<Task>) -> Self {
-        Self::Tasks(TaskList { tasks })
-    }
-
     pub const fn resources(resources: Vec<SessionResource>) -> Self {
         Self::Resources(SessionResources { resources })
     }
 
     pub const fn log(lines: Option<Vec<String>>) -> Self {
         Self::Log(TaskLog { lines })
-    }
-
-    /// The tasks of a list. Empty for each other answer.
-    pub fn into_tasks(self) -> Vec<Task> {
-        if let Self::Tasks(list) = self {
-            list.tasks
-        } else {
-            Vec::new()
-        }
     }
 
     /// The rows of a resource list. Empty for each other answer.
@@ -713,7 +698,6 @@ impl WorkCall {
                 message: Some("No such resource in this session.".into()),
                 ..SessionResourceStop::new(SessionResourceEnd::Unknown)
             })),
-            Self::Tasks => Ok(WorkAnswer::tasks(Vec::new())),
             Self::OwnerEnded | Self::WaiterEnded(_) => Ok(WorkAnswer::Ended),
             Self::Task { .. }
             | Self::TaskCancel(_)
@@ -828,6 +812,12 @@ pub trait ShellHost: Send + Sync {
             let message = "The Shell jail is unavailable.";
             Err(ApiError::new(503, "shell-unavailable", message).public(message))
         })
+    }
+
+    /// The shells of a session as tasks: the ones that run, and the ones whose end the
+    /// agent has not read. It answers at once, also while a shell call runs.
+    fn tasks(&self, _session: &str) -> Vec<Task> {
+        Vec::new()
     }
 
     /// Person-facing work, after the route authorizes the gateway request.

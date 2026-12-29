@@ -1,7 +1,7 @@
 use super::native::{
     Launcher, NativeFiles, NativeProcesses, NativeSearch, Output, ShellChild, spawn_copied,
 };
-use super::shell_tests::{bash, operate, waited};
+use super::shell_tests::{bash, operate, task_of, waited};
 use super::tests::{Ids, asked, call, caller, refused};
 use super::*;
 use serde_json::{Value, json};
@@ -835,33 +835,21 @@ fn owner_ended_reaps_native_shells_and_leaves_the_leader_running() {
     let processes = NativeProcesses::new(&launcher, root.0.clone());
     let files = NativeFiles::new(&root, &ids);
     let mut tools = Tools::new(&files, &root, &ids).with_processes(&processes, &clock);
-    for session in ["child", "leader"] {
+    let [child, leader] = ["child", "leader"].map(|session| {
         bash(
             &mut tools,
             &caller(session),
             "while :; do /bin/sleep 1; done",
             json!({"id":"long"}),
-        );
-    }
+        )
+    });
     tools.managed_work("child", WorkCall::OwnerEnded).unwrap();
-    let deadline = Instant::now() + std::time::Duration::from_secs(5);
-    loop {
-        let list = tools.managed_work("child", WorkCall::Tasks).unwrap();
-        assert_schema("gateway", "task_list", &json!(list));
-        let task = list.into_tasks().remove(0);
-        if task.state == TaskState::Cancelled {
-            assert_eq!(task.cancel_reason, Some(TaskCancelReason::OwnerEnded));
-            assert!(task.ended_at.is_some());
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "child shell did not stop: {task:?}"
-        );
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    let leader = tools.managed_work("leader", WorkCall::Tasks).unwrap();
-    let task = leader.into_tasks().remove(0);
+    waited(&mut tools, &caller("child"), &child, 5.0);
+    let task = task_of(&tools, "child", &child);
+    assert_eq!(task.state, TaskState::Cancelled);
+    assert_eq!(task.cancel_reason, Some(TaskCancelReason::OwnerEnded));
+    assert!(task.ended_at.is_some());
+    let task = task_of(&tools, "leader", &leader);
     assert_eq!(task.state, TaskState::Running);
     assert_eq!(task.cancel_reason, None);
 }
@@ -1084,35 +1072,24 @@ fn a_stop_ends_only_the_shells_that_the_block_awaited() {
     let processes = NativeProcesses::new(&launcher, root.0.clone());
     let files = NativeFiles::new(&root, &ids);
     let mut tools = Tools::new(&files, &root, &ids).with_processes(&processes, &clock);
-    for id in ["awaited", "background"] {
+    let shells = ["awaited", "background"].map(|id| {
         bash(
             &mut tools,
             &caller("own"),
             "while :; do /bin/sleep 1; done",
             json!({"id":id}),
-        );
-    }
-    let tasks = || {
-        let list = tools.managed_work("own", WorkCall::Tasks).unwrap();
-        assert_schema("gateway", "task_list", &json!(list));
-        list.into_tasks()
-    };
-    let awaited = vec![tasks().remove(0).id, "p99".to_owned()];
+        )
+    });
+    let awaited = vec![
+        shells[0]["id"].as_str().unwrap().to_owned(),
+        "p99".to_owned(),
+    ];
     tools
         .managed_work("own", WorkCall::WaiterEnded(awaited))
         .unwrap();
-    let deadline = Instant::now() + std::time::Duration::from_secs(5);
-    let rows = loop {
-        let rows = tasks();
-        if rows[0].state == TaskState::Cancelled {
-            break rows;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "the shell did not stop: {rows:?}"
-        );
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    };
+    waited(&mut tools, &caller("own"), &shells[0], 5.0);
+    let rows = shells.each_ref().map(|shell| task_of(&tools, "own", shell));
+    assert_eq!(rows[0].state, TaskState::Cancelled);
     assert_eq!(rows[0].cancel_reason, Some(TaskCancelReason::Turn));
     assert_eq!(rows[1].state, TaskState::Running);
     assert_eq!(rows[1].cancel_reason, None);

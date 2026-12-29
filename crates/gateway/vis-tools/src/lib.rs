@@ -165,6 +165,8 @@ pub struct Tools<'a> {
     processes: Option<&'a dyn Processes>,
     tasks: shell::Tasks,
     task_number: Option<&'a TaskNumber>,
+    /// The extension that the shells work for.
+    extension: Option<&'a str>,
     library: Option<&'a dyn Library>,
     /// Each of them ends the call that runs.
     cancel: Vec<Signal>,
@@ -184,6 +186,7 @@ impl<'a> Tools<'a> {
             processes: None,
             tasks: shell::Tasks::default(),
             task_number: None,
+            extension: None,
             library: None,
             cancel: Vec::new(),
         }
@@ -222,6 +225,11 @@ impl<'a> Tools<'a> {
 
     pub fn with_task_number(mut self, next: &'a TaskNumber) -> Self {
         self.task_number = Some(next);
+        self
+    }
+
+    pub fn with_extension(mut self, name: Option<&'a str>) -> Self {
+        self.extension = name;
         self
     }
 

@@ -1,6 +1,6 @@
 use super::{
     Canceller, ProcessSnapshot, ProcessState, Task, command_label, context::end_and_exit,
-    log_error, sdk_error,
+    log_error, sdk_error, stop,
 };
 use crate::Tools;
 use vis_contract::{
@@ -8,7 +8,7 @@ use vis_contract::{
     task::{
         self as contract, SessionResource, SessionResourceEnd, SessionResourceKind,
         SessionResourceStatus, SessionResourceStop, TaskAcknowledgement, TaskCancel,
-        TaskCancelReason, TaskCancelRefusal, TaskKind, TaskOrigin, TaskState, TaskStatus,
+        TaskCancelRefusal, TaskKind, TaskOrigin, TaskState, TaskStatus,
     },
 };
 use vis_gateway_core::{
@@ -64,34 +64,41 @@ fn resource(task: &Task) -> SessionResource {
     }
 }
 
-fn row(task: &Task, state: &ProcessState) -> contract::Task {
-    let (ended, exit) = end_and_exit(state);
-    let state = match state {
-        ProcessState::Running => TaskState::Running,
-        ProcessState::Exited { .. } if exit == Some(0) => TaskState::Done,
-        ProcessState::Stopped { .. } => TaskState::Cancelled,
-        ProcessState::Exited { .. } | ProcessState::Failed { .. } => TaskState::Failed,
-    };
-    contract::Task {
+/// What a person sees of a shell.
+pub(super) fn row(tools: &Tools<'_>, task: &Task, state: &ProcessState) -> contract::Task {
+    let mut row = contract::Task {
         id: task.id.clone(),
         session_id: task.owner.as_str().into(),
         kind: TaskKind::Shell,
         name: format!("{} shell", task.id),
         label: Some(task_label(&task.request, 120)),
-        state,
-        origin: TaskOrigin::default(),
-        started_at: instant(task.started.started_at),
-        ended_at: ended.map(instant),
-        cancel_reason: match task.cancel {
-            Some(Canceller::Person) => Some(TaskCancelReason::Person),
-            Some(Canceller::Turn) => Some(TaskCancelReason::Turn),
-            Some(Canceller::Owner) => Some(TaskCancelReason::OwnerEnded),
-            Some(Canceller::Model) | None => None,
+        state: TaskState::Running,
+        origin: TaskOrigin {
+            extension: tools.extension.map(str::to_owned),
+            ..TaskOrigin::default()
         },
-        error: (state == TaskState::Failed).then(|| "Task failed".to_owned()),
+        started_at: instant(task.started.started_at),
+        ended_at: None,
+        cancel_reason: task.cancel.and_then(Canceller::reason),
+        error: None,
         view_ids: Vec::new(),
         detached: false,
-    }
+    };
+    settle(&mut row, state);
+    row
+}
+
+/// Give the row the state of its process.
+pub(crate) fn settle(row: &mut contract::Task, state: &ProcessState) {
+    let (ended, exit) = end_and_exit(state);
+    row.ended_at = ended.map(instant);
+    row.state = match state {
+        ProcessState::Running => TaskState::Running,
+        ProcessState::Exited { .. } if exit == Some(0) => TaskState::Done,
+        ProcessState::Stopped { .. } => TaskState::Cancelled,
+        ProcessState::Exited { .. } | ProcessState::Failed { .. } => TaskState::Failed,
+    };
+    row.error = (row.state == TaskState::Failed).then(|| "Task failed".to_owned());
 }
 
 fn log(snapshot: &ProcessSnapshot) -> Result<WorkAnswer, ApiError> {
@@ -124,7 +131,7 @@ pub(crate) fn call(
     rows.sort_by_key(|task| task.started.started_at);
     let snapshot = |task: &Task| processes.snapshot(&task.started.process).map_err(sdk_error);
     let running = |snap: &ProcessSnapshot| matches!(snap.state, ProcessState::Running);
-    // A list needs the state alone. A snapshot reads whole logs.
+    // A resource needs the state alone. A snapshot reads whole logs.
     let state = |task: &Task| {
         processes
             .process_state(&task.started.process)
@@ -140,25 +147,11 @@ pub(crate) fn call(
             };
             let mut failure = None;
             for task in rows {
-                match processes.cancel(&task.started.process).map_err(sdk_error) {
-                    Ok(true) => {
-                        task.cancel.get_or_insert(canceller);
-                    }
-                    Ok(false) => (),
-                    Err(error) => {
-                        failure.get_or_insert(error);
-                    }
+                if let Err(error) = stop(processes, task, canceller).map_err(sdk_error) {
+                    failure.get_or_insert(error);
                 }
             }
             failure.map_or(Ok(WorkAnswer::Ended), Err)
-        }
-        WorkCall::Tasks => {
-            let tasks = rows
-                .into_iter()
-                .filter(|task| !task.ack)
-                .map(|task| state(task).map(|state| row(task, &state)))
-                .collect::<Result<Vec<_>, _>>()?;
-            Ok(WorkAnswer::tasks(tasks))
         }
         WorkCall::Resources => {
             let mut resources = std::collections::BTreeMap::new();
@@ -182,9 +175,7 @@ pub(crate) fn call(
                 if matches!(request, WorkCall::ResourceLogs(_)) {
                     return log(&snap);
                 }
-                if processes.cancel(&task.started.process).map_err(sdk_error)? {
-                    task.cancel = Some(Canceller::Person);
-                }
+                stop(processes, task, Canceller::Person).map_err(sdk_error)?;
                 task.resource_stopped = true;
                 return Ok(WorkAnswer::ResourceStop(SessionResourceStop {
                     id: Some(id.clone()),
@@ -203,13 +194,15 @@ pub(crate) fn call(
             let snap = snapshot(task)?;
             match request {
                 WorkCall::Task { .. } => {
-                    let status = TaskStatus::new(row(task, &snap.state));
+                    let status = TaskStatus::new(row(tools, task, &snap.state));
                     Ok(WorkAnswer::Task(Box::new(status)))
                 }
                 WorkCall::TaskLog(_) => log(&snap),
                 WorkCall::TaskAcknowledge(_) => {
                     let ended = !running(&snap);
-                    task.ack |= ended;
+                    if ended {
+                        processes.read_end(&task.started.process);
+                    }
                     Ok(WorkAnswer::Acknowledged(TaskAcknowledgement {
                         acknowledged: ended,
                     }))
@@ -220,8 +213,7 @@ pub(crate) fn call(
                         refused(TaskCancelRefusal::AlreadyEnded)
                     } else if task.cancel.is_some() {
                         refused(TaskCancelRefusal::AlreadyRequested)
-                    } else if processes.cancel(&task.started.process).map_err(sdk_error)? {
-                        task.cancel = Some(Canceller::Person);
+                    } else if stop(processes, task, Canceller::Person).map_err(sdk_error)? {
                         TaskCancel::new(true)
                     } else if running(&snapshot(task)?) {
                         refused(TaskCancelRefusal::AlreadyRequested)

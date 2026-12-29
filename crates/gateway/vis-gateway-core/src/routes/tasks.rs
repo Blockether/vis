@@ -3,9 +3,10 @@ use super::{
     sessions,
 };
 use crate::{
-    Gateway, Method, Param, Params, QueryKey, Request, Response,
+    ApiError, Gateway, Method, Param, Params, QueryKey, Request, Response,
     services::{ApiFuture, WorkCall},
 };
+use vis_contract::task::TaskList;
 
 pub(super) const ROUTES: super::Area = &[
     (Method::Get, "/v1/sessions/:sid/tasks", list),
@@ -25,25 +26,29 @@ pub(super) const ROUTES: super::Area = &[
 
 fn work<'a>(g: &'a Gateway, p: Params<'a>, call: WorkCall) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let id = path_id(p, Param::Sid);
-        let session = sessions::lookup(g, &id)
-            .await?
-            .ok_or_else(|| not_found("session", &id))?;
+        let session = session(g, p).await?;
         if let WorkCall::Task { id, include_record } = &call
-            && let Some(task) =
-                crate::agents::task_status(g, &session.session.id, id, *include_record).await?
+            && let Some(task) = crate::agents::task_status(g, &session, id, *include_record).await?
         {
             return answer(200, task);
         }
-        answer(
-            200,
-            g.services().shell.work(session.session.id, call).await?,
-        )
+        answer(200, g.services().shell.work(session, call).await?)
     })
 }
 
+/// The full ID of the session that the path names.
+async fn session(g: &Gateway, p: Params<'_>) -> Result<String, ApiError> {
+    let id = path_id(p, Param::Sid);
+    let facts = sessions::lookup(g, &id).await?;
+    Ok(facts.ok_or_else(|| not_found("session", &id))?.session.id)
+}
+
 fn list<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
-    work(g, p, WorkCall::Tasks)
+    Box::pin(async move {
+        let session = session(g, p).await?;
+        let tasks = g.services().shell.tasks(&session);
+        answer(200, TaskList { tasks })
+    })
 }
 fn read<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     let include_record = match req.query_flag(QueryKey::IncludeRecord) {

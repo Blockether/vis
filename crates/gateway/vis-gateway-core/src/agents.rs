@@ -8,6 +8,7 @@ use crate::{
     services::{ApiFuture, RouteRow},
     signal::Signal,
     store::{ModelPin, SessionFacts},
+    tasks::announce,
     turns::{Call, Operation, Query},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -41,7 +42,7 @@ use vis_contract::{
         CouncilCall, CouncilEntry, CouncilPing, CouncilPublish, CouncilReadiness, CouncilRequest,
         CouncilWatch, CouncilWatchTask, CouncilWatchTaskKind, PingTarget,
     },
-    event::{Payload, StepTextField, TaskChanged},
+    event::{Payload, StepTextField},
     foreign,
     ids::{AgentRef, SessionId, TurnId},
     nullable::Nullable,
@@ -2006,12 +2007,12 @@ async fn announce_attempt(gw: &Gateway, owner: &str, id: &str) -> Result<(), Api
     let entry = gw.team().attempts.lock().get(&key).cloned();
     if let Some(a) = entry {
         let task = attempt_task(id, &a);
-        task_event(gw, owner, Payload::TaskStarted, task).await?;
+        announce(gw, Payload::TaskStarted, task).await?;
         // A child that ended meanwhile can have sent its end first. The end must be last.
         let latest = gw.team().attempts.lock().get(&key).cloned();
         if let Some(ended) = latest.filter(|a| a.record.is_some()) {
             let task = attempt_task(id, &ended);
-            return task_event(gw, owner, Payload::TaskEnded, task).await;
+            return announce(gw, Payload::TaskEnded, task).await;
         }
         let current = gw.services().store.agent_get(a.child).await?;
         if let Some(current) = current.filter(|row| row.status.is_terminal()) {
@@ -2019,23 +2020,6 @@ async fn announce_attempt(gw: &Gateway, owner: &str, id: &str) -> Result<(), Api
         }
     }
     Ok(())
-}
-
-async fn task_event(
-    gw: &Gateway,
-    owner: &str,
-    event: fn(TaskChanged) -> Payload,
-    task: Task,
-) -> Result<(), ApiError> {
-    gw.services()
-        .events
-        .publish_view(
-            Some(owner),
-            gw.ports().clock.wall_ms(),
-            event(TaskChanged { task }),
-            false,
-        )
-        .await
 }
 
 async fn settle_attempts(gw: &Gateway, row: &Agent) -> Result<(), ApiError> {
@@ -2052,13 +2036,13 @@ async fn settle_attempts(gw: &Gateway, row: &Agent) -> Result<(), ApiError> {
             .filter_map(|(key, a)| {
                 a.record = Some(rec.clone());
                 a.ended_at = Some(wall_at(gw));
-                Some((a.owner.clone(), attempt_task(key.rsplit_once(':')?.1, a)))
+                Some(attempt_task(key.rsplit_once(':')?.1, a))
             })
             .collect::<Vec<_>>()
     };
     gw.team().wake();
-    for (owner, task) in events {
-        task_event(gw, &owner, Payload::TaskEnded, task).await?;
+    for task in events {
+        announce(gw, Payload::TaskEnded, task).await?;
     }
     Ok(())
 }

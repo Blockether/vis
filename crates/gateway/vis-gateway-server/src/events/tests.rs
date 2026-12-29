@@ -1003,19 +1003,16 @@ async fn a_task_that_starts_during_the_load_is_newer_than_the_snapshot() {
     use vis_gateway_core::{
         Config, Gateway, Ports,
         ports::Readiness,
-        services::{Services, ShellHost, WorkAnswer},
+        services::{Services, ShellHost},
         testing::{CountedIds, InlineSpawner},
     };
     /// Reads the rows, then a task starts before the caller goes on.
     struct Starts(Arc<NativeEvents>, Vec<Task>);
     impl ShellHost for Starts {
-        fn work<'a>(&'a self, sid: String, _: WorkCall) -> ApiFuture<'a, WorkAnswer> {
-            Box::pin(async move {
-                let start = json!({"task":task("new")});
-                let start = payload(Kind::TaskStarted, start);
-                self.0.publish(&sid, start, false).await.unwrap();
-                Ok(WorkAnswer::tasks(self.1.clone()))
-            })
+        fn tasks(&self, sid: &str) -> Vec<Task> {
+            let start = payload(Kind::TaskStarted, json!({"task":task("new")}));
+            self.0.hub.publish(sid, 900, start, false).unwrap();
+            self.1.clone()
         }
     }
     fn task(id: &str) -> Task {

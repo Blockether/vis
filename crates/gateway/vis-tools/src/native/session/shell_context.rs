@@ -1,5 +1,5 @@
 use super::{ActorCall, Command, Dispatcher};
-use crate::native::processes::{OnEnd, ResourceRegistry, ResourceRoot};
+use crate::native::processes::{ResourceRegistry, ResourceRoot, ShellWatcher, TaskChange};
 use crate::shell::context::{Live, Samples};
 use std::{
     collections::BTreeMap,
@@ -8,8 +8,12 @@ use std::{
         atomic::{AtomicU64, Ordering},
         mpsc,
     },
+    time::{Duration, Instant},
 };
-use vis_contract::context::{MoreShells, Shell};
+use vis_contract::{
+    context::{MoreShells, Shell},
+    task::Task,
+};
 use vis_gateway_core::{
     ApiError,
     services::{ShellUpdate, Shells, WorkAnswer, WorkCall},
@@ -39,10 +43,38 @@ pub struct ShellContext(Arc<Mutex<Sessions>>, ResourceRegistry);
 
 pub(super) struct Registration(ShellContext, String, u64, bool);
 
+/// The shells of the worker of a session.
+#[derive(Clone, Debug)]
+pub struct WorkerShells(mpsc::Sender<Command>);
+
+impl WorkerShells {
+    pub async fn work(&self, call: WorkCall) -> Result<WorkAnswer, ApiError> {
+        Dispatcher::ask(&self.0, ActorCall::Work(call))
+            .await?
+            .work()
+    }
+}
+
 impl ShellContext {
-    /// Call `end` after each process of any session has ended.
-    pub fn on_end(end: OnEnd) -> Self {
-        Self(Arc::default(), ResourceRegistry::on_end(end))
+    /// `watcher` hears about the processes of all sessions. A shell that ends before `settle`
+    /// sends no task event.
+    pub fn watched(watcher: Arc<dyn ShellWatcher>, settle: Duration) -> Self {
+        Self(Arc::default(), ResourceRegistry::watched(watcher, settle))
+    }
+
+    /// The tasks of all shells of a session, oldest first. This waits for no actor.
+    pub fn tasks(&self, session: &str) -> Vec<Task> {
+        self.1.tasks(session)
+    }
+
+    /// The task changes since the last call, oldest first, and the time of the next look.
+    pub fn task_changes(&self) -> (Vec<TaskChange>, Option<Instant>) {
+        self.1.task_changes()
+    }
+
+    pub fn workers(&self, session: &str) -> Vec<WorkerShells> {
+        let owners = self.owners(session, true);
+        owners.into_iter().map(WorkerShells).collect()
     }
 
     pub(in crate::native) fn registry(&self) -> &ResourceRegistry {

@@ -50,6 +50,7 @@ mod signal;
 pub mod skills;
 pub mod snapshot;
 pub mod store;
+pub mod tasks;
 pub mod testing;
 pub mod tool_output;
 pub mod trace_run;

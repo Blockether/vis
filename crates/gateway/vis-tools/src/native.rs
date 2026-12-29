@@ -16,7 +16,6 @@ mod process_log;
 mod process_usage;
 mod processes;
 mod resources;
-mod sdk;
 mod search;
 mod session;
 
@@ -31,14 +30,13 @@ pub use library::{
 };
 pub use process_log::{is_log_in_use, open_process_log};
 pub use processes::{
-    Launcher, NativeProcesses, Output, OwnedShell, ProcessLog, ShellChild, spawn_copied,
-    track_workers,
+    Launcher, NativeProcesses, Output, OwnedShell, ProcessLog, ShellChild, ShellWatcher,
+    TaskChange, spawn_copied, track_workers,
 };
-pub use sdk::{ManagedShell, SdkSession, SdkShell};
 pub use search::NativeSearch;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub use session::ShellActor;
-pub use session::{RuntimeFactory, Session, ShellContext, ToolPorts};
+pub use session::{RuntimeFactory, Session, ShellContext, ToolPorts, WorkerShells};
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod fd_channel;

@@ -1,11 +1,72 @@
 //! Keep a confined process registry for each named lease and session.
 
 use super::Installed;
-use vis_contract::env::Var;
-use vis_gateway_core::{
-    ApiError, Header, Request,
-    services::{ApiFuture, ExtensionShell, ShellCall, ShellHost, ShellReply, WorkAnswer, WorkCall},
+use std::{
+    sync::{Arc, Weak},
+    time::{Duration, Instant},
 };
+use tokio::sync::Notify;
+use vis_contract::{env::Var, task::Task};
+use vis_gateway_core::{
+    ApiError, Gateway, Header, Request,
+    services::{ApiFuture, ExtensionShell, ShellCall, ShellHost, ShellReply, WorkAnswer, WorkCall},
+    tasks,
+};
+use vis_tools::native::{ShellContext, ShellWatcher, TaskChange};
+
+/// How long a shell runs before a client hears about it. A client also shows it only then, so
+/// a quick command costs no event.
+pub(super) const SETTLE: Duration = Duration::from_secs(3);
+
+/// What the processes of all sessions tell the gateway.
+#[derive(Default)]
+pub(super) struct News {
+    ended: Arc<Notify>,
+    tasks: Notify,
+}
+
+impl ShellWatcher for News {
+    fn process_ended(&self) {
+        self.ended.notify_waiters();
+    }
+
+    fn tasks_changed(&self) {
+        self.tasks.notify_one();
+    }
+}
+
+impl News {
+    /// The registry of a gateway, and the news from it.
+    pub(super) fn open(settle: Duration) -> (ShellContext, Arc<Self>) {
+        let news = Arc::<Self>::default();
+        (ShellContext::watched(news.clone(), settle), news)
+    }
+
+    /// Send the task changes of `shells` in their order. News or one timer wakes this.
+    pub(super) async fn send_tasks(self: Arc<Self>, shells: ShellContext, gateway: Weak<Gateway>) {
+        loop {
+            let (changes, next) = shells.task_changes();
+            for TaskChange { event, task } in changes {
+                let Some(gateway) = gateway.upgrade() else {
+                    return;
+                };
+                let session = task.session_id.clone();
+                if let Err(error) = tasks::announce(&gateway, event, task).await {
+                    glog!(session = session.as_str(); "Cannot publish the change of a shell: {error:?}");
+                }
+            }
+            let news = self.tasks.notified();
+            if let Some(at) = next {
+                tokio::select! {
+                    () = news => {},
+                    () = tokio::time::sleep_until(at.into()) => {},
+                }
+            } else {
+                news.await;
+            }
+        }
+    }
+}
 
 fn denied(message: &'static str) -> ApiError {
     ApiError::new(403, "permission-denied", message).public(message)
@@ -62,7 +123,11 @@ impl ShellHost for Installed {
     }
 
     fn next_shell_end(&self) -> vis_gateway_core::ports::BoxFuture<'static, ()> {
-        Box::pin(self.shell_ends.clone().notified_owned())
+        Box::pin(self.shell_news.ended.clone().notified_owned())
+    }
+
+    fn tasks(&self, session: &str) -> Vec<Task> {
+        self.shell_context.tasks(session)
     }
 
     fn work<'a>(&'a self, session: String, call: WorkCall) -> ApiFuture<'a, WorkAnswer> {
@@ -70,7 +135,8 @@ impl ShellHost for Installed {
             if matches!(call, WorkCall::OwnerEnded | WorkCall::WaiterEnded(_)) {
                 self.shell_context.stop(&session, call).await
             } else {
-                self.shells.work(&session, call).await
+                let workers = self.shell_context.workers(&session);
+                self.shells.work(&session, workers, call).await
             }
         })
     }
@@ -115,20 +181,18 @@ mod native {
     use std::{
         collections::BTreeMap,
         path::{Path, PathBuf},
-        sync::{Arc, PoisonError, RwLock, Weak},
-        time::{Duration, Instant},
+        sync::{PoisonError, RwLock},
     };
     use vis_codec::lock::Lock;
     use vis_config::{ConfigSources, SESSION_SOURCES};
-    use vis_contract::task::{SessionResource, Task};
-    use vis_gateway_core::Gateway;
+    use vis_contract::task::SessionResource;
     use vis_gateway_core::services::ShellStart;
     use vis_gateway_core::store::{SettingOwner, Store as _};
     use vis_policy::{Access, Policy};
     #[cfg(unix)]
     use vis_tools::jail::Jail;
     use vis_tools::jail::files::{Authority, Identity};
-    use vis_tools::native::{JailedShell, ShellActor, ToolPorts};
+    use vis_tools::native::{JailedShell, ShellActor, ToolPorts, WorkerShells};
     use vis_tools::{
         Random,
         native::{ProcessLog, open_process_log},
@@ -204,7 +268,6 @@ mod native {
     pub(crate) struct Shells(Lock<BTreeMap<Key, Arc<Entry>>>);
 
     struct Entry {
-        extension: Option<String>,
         actor: ShellActor,
         root: PathBuf,
         authority: Arc<LivePolicy>,
@@ -217,21 +280,43 @@ mod native {
             now.saturating_duration_since(self.used.get()) >= ttl
         }
 
-        fn mark_origin(&self, task: &mut Task) {
-            if let Some(name) = &self.extension {
-                task.origin.extension = Some(name.clone());
-            }
-        }
-
         async fn work(&self, call: WorkCall) -> Result<WorkAnswer, ApiError> {
-            let mut answer = self.actor.work(call).await;
-            if let Ok(WorkAnswer::Task(status)) = &mut answer {
-                self.mark_origin(&mut status.task);
-            }
+            let answer = self.actor.work(call).await;
             if !matches!(&answer, Err(error) if error.status == 404) {
                 self.used.set(Instant::now());
             }
             answer
+        }
+    }
+
+    /// An actor that runs shells of one session.
+    #[derive(Clone)]
+    enum Shop {
+        /// The shells of an SDK client or of an extension.
+        Client(Arc<Entry>),
+        /// The shells of the model.
+        Worker(WorkerShells),
+    }
+
+    impl Shop {
+        async fn work(&self, call: WorkCall) -> Result<WorkAnswer, ApiError> {
+            match self {
+                Self::Client(entry) => entry.work(call).await,
+                Self::Worker(shells) => shells.work(call).await,
+            }
+        }
+
+        /// The shells that run. This is no use of the actor, so an idle one still expires.
+        async fn resources(&self) -> Result<Vec<SessionResource>, ApiError> {
+            let call = WorkCall::Resources;
+            let answer = match self {
+                Self::Client(entry) => entry.actor.work(call).await,
+                Self::Worker(shells) => shells.work(call).await,
+            };
+            answer.map(WorkAnswer::into_resources).or_else(|error| {
+                // An actor that closes has no shells any more.
+                (error.status == 503).then(Vec::new).ok_or(error)
+            })
         }
     }
 
@@ -395,25 +480,31 @@ mod native {
                 .collect()
         }
 
-        pub(super) async fn work(&self, sid: &str, call: WorkCall) -> Result<WorkAnswer, ApiError> {
-            let entries = self.entries(sid);
+        pub(super) async fn work(
+            &self,
+            sid: &str,
+            workers: Vec<WorkerShells>,
+            call: WorkCall,
+        ) -> Result<WorkAnswer, ApiError> {
+            let clients = self.entries(sid).into_iter().map(Shop::Client);
+            let shops: Vec<_> = clients
+                .chain(workers.into_iter().map(Shop::Worker))
+                .collect();
             match &call {
-                WorkCall::Tasks => list_tasks(entries).await,
                 WorkCall::Resources | WorkCall::ResourceLogs(_) | WorkCall::ResourceStop(_) => {
-                    let mut by_alias = BTreeMap::<String, (SessionResource, Arc<Entry>)>::new();
-                    for entry in entries {
-                        let answer = entry.actor.work(WorkCall::Resources).await?;
-                        for row in answer.into_resources() {
+                    let mut by_alias = BTreeMap::<String, (SessionResource, Shop)>::new();
+                    for shop in shops {
+                        for row in shop.resources().await? {
                             let saved = by_alias.get(&row.id);
                             if saved.is_none_or(|(saved, _)| saved.created_at <= row.created_at) {
-                                by_alias.insert(row.id.clone(), (row, Arc::clone(&entry)));
+                                by_alias.insert(row.id.clone(), (row, shop.clone()));
                             }
                         }
                     }
                     match &call {
                         WorkCall::ResourceLogs(id) | WorkCall::ResourceStop(id) => {
                             match by_alias.remove(id) {
-                                Some((_, entry)) => entry.work(call).await,
+                                Some((_, shop)) => shop.work(call).await,
                                 None => call.offline(),
                             }
                         }
@@ -424,9 +515,10 @@ mod native {
                     }
                 }
                 _ => {
-                    for entry in entries {
-                        match entry.work(call.clone()).await {
-                            Err(error) if error.status == 404 => (),
+                    for shop in shops {
+                        match shop.work(call.clone()).await {
+                            // Not its task, or it closes.
+                            Err(error) if matches!(error.status, 404 | 503) => (),
                             answer => return answer,
                         }
                     }
@@ -434,19 +526,6 @@ mod native {
                 }
             }
         }
-    }
-
-    async fn list_tasks(entries: Vec<Arc<Entry>>) -> Result<WorkAnswer, ApiError> {
-        let mut tasks = Vec::new();
-        for entry in entries {
-            let mut rows = entry.actor.work(WorkCall::Tasks).await?.into_tasks();
-            for task in &mut rows {
-                entry.mark_origin(task);
-            }
-            tasks.append(&mut rows);
-        }
-        tasks.sort_by_key(|task| task.started_at);
-        Ok(WorkAnswer::tasks(tasks))
     }
 
     pub(super) fn confined(mut body: ShellStart) -> Result<ShellStart, ApiError> {
@@ -713,13 +792,13 @@ mod native {
                     shell_logs: Some(log_files(host.home.clone())),
                     task_number: Some(host.store.shell_task_number()),
                     shell_context: Some(host.shell_context.clone()),
+                    extension,
                     attachments: None,
                     skills: None,
                 },
             )
             .map_err(|_| unavailable())?;
             let entry = Arc::new(Entry {
-                extension,
                 actor,
                 root: root_dir,
                 authority,
@@ -779,13 +858,13 @@ mod native {
                 shell_logs: None,
                 shell_context: None,
                 task_number: None,
+                extension: Some("tools".into()),
                 attachments: None,
                 skills: None,
             },
         )
         .unwrap();
         Arc::new(Entry {
-            extension: Some("tools".into()),
             actor,
             root: root.clone(),
             scratch: root,
@@ -930,16 +1009,15 @@ mod native {
         let key = ("extension:tools".into(), "session".into());
         let shells = Shells::default();
         shells.0.lock().insert(key.clone(), entry.clone());
-        let list = shells.work("session", WorkCall::Tasks).await.unwrap();
-        let listed = list.into_tasks().remove(0);
-        assert_eq!(listed.origin.extension.as_deref(), Some("tools"));
         let call = WorkCall::Task {
-            id: listed.id.clone(),
+            id: live.id.clone(),
             include_record: false,
         };
-        let task = shells.work("session", call).await.unwrap();
-        let status = vis_contract::task::TaskStatus::new(listed);
-        assert_eq!(task, WorkAnswer::Task(Box::new(status)));
+        let answer = shells.work("session", Vec::new(), call).await.unwrap();
+        let WorkAnswer::Task(status) = answer else {
+            panic!("{answer:?}")
+        };
+        assert_eq!(status.task.origin.extension.as_deref(), Some("tools"));
         let ttl = Duration::from_millis(IDLE_MS.unsigned_abs());
         let future = entry.used.get().checked_add(ttl).unwrap();
         shells.sweep_idle(future, ttl).await;
@@ -977,6 +1055,9 @@ mod native {
 }
 
 pub(crate) use native::{Shells, log_files};
+
+#[cfg(all(test, unix))]
+mod task_tests;
 
 #[cfg(test)]
 mod tests {

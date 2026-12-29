@@ -14,8 +14,12 @@ use vis_contract::{
         Interpreter, ShellRange, ShellResult, ShellStage, ShellStart, ShellStatus, ShellStream,
         ShellText,
     },
+    task::Task,
 };
-use vis_gateway_core::ports::BoxFuture;
+use vis_gateway_core::{
+    ports::BoxFuture,
+    services::{WorkAnswer, WorkCall},
+};
 use vis_testkit::assert_schema;
 
 struct Time(AtomicU64);
@@ -49,6 +53,9 @@ struct Fake<'a> {
     has_bridge: bool,
     request: Lock<Option<ShellRequest>>,
     snapshots: AtomicUsize,
+    /// The tasks as clients saw them first.
+    tasks: Lock<Vec<Task>>,
+    ends_read: AtomicUsize,
 }
 impl Processes for Fake<'_> {
     fn start(&self, _: &Caller, r: &ShellRequest) -> Result<Started, Error> {
@@ -112,7 +119,13 @@ impl Processes for Fake<'_> {
             last_output_at: self.last_output_at.get(),
         })
     }
-    fn cancel(&self, _: &str) -> Result<bool, Error> {
+    fn publish_task(&self, _: &str, task: Task) {
+        self.tasks.lock().push(task);
+    }
+    fn read_end(&self, _: &str) {
+        self.ends_read.fetch_add(1, Ordering::SeqCst);
+    }
+    fn cancel(&self, _: &str, _: crate::shell::Canceller) -> Result<bool, Error> {
         Ok(!self.stop.swap(true, Ordering::SeqCst))
     }
     fn send(&self, _: &str, data: &[u8], last: bool) -> Result<(), Error> {
@@ -202,6 +215,20 @@ pub(super) fn waited(tools: &mut Tools<'_>, owner: &Caller, task: &Value, second
     call(tools, owner, service, json!([[task], 0]), Value::Null)
 }
 
+/// The task of a handle as a person sees it.
+pub(super) fn task_of(tools: &Tools<'_>, session: &str, handle: &Value) -> Task {
+    let call = WorkCall::Task {
+        id: handle["id"].as_str().unwrap().into(),
+        include_record: false,
+    };
+    let answer = tools.managed_work(session, call).unwrap();
+    assert_schema("gateway", "task_status", &json!(answer));
+    let WorkAnswer::Task(status) = answer else {
+        panic!("{answer:?}")
+    };
+    status.task
+}
+
 fn rig(clock: &Time, log: Vec<u8>) -> Fake<'_> {
     Fake {
         clock,
@@ -220,6 +247,8 @@ fn rig(clock: &Time, log: Vec<u8>) -> Fake<'_> {
         has_bridge: false,
         request: Lock::new(None),
         snapshots: AtomicUsize::new(0),
+        tasks: Lock::new(Vec::new()),
+        ends_read: AtomicUsize::new(0),
     }
 }
 
@@ -807,7 +836,7 @@ fn sdk_shell_start_reports_the_current_snapshot() {
 #[test]
 fn shell_task_names_the_tool_without_exposing_its_arguments() {
     use super::tests::TestFile;
-    use vis_gateway_core::services::{ShellCall, WorkCall};
+    use vis_gateway_core::services::ShellCall;
     let owner = caller("extension");
     let clock = Time(AtomicU64::new(0));
     let processes = rig(&clock, Vec::new());
@@ -826,15 +855,14 @@ fn shell_task_names_the_tool_without_exposing_its_arguments() {
     tools
         .sdk_shell(&owner, ShellCall::Start(start), [])
         .unwrap();
-    let list = tools.managed_work(&owner.session, WorkCall::Tasks).unwrap();
-    let label = list.into_tasks().remove(0).label;
+    let label = processes.tasks.lock().remove(0).label;
     assert_eq!(label.as_deref(), Some("cargo"));
 }
 
 #[test]
 fn shell_task_names_the_repl_without_exposing_its_arguments() {
     use super::tests::TestFile;
-    use vis_gateway_core::services::{ShellCall, WorkCall};
+    use vis_gateway_core::services::ShellCall;
     let owner = caller("extension");
     let clock = Time(AtomicU64::new(0));
     let processes = rig(&clock, Vec::new());
@@ -847,27 +875,26 @@ fn shell_task_names_the_repl_without_exposing_its_arguments() {
     tools
         .sdk_shell(&owner, ShellCall::Start(start), [])
         .unwrap();
-    let list = tools.managed_work(&owner.session, WorkCall::Tasks).unwrap();
-    let label = list.into_tasks().remove(0).label;
+    let label = processes.tasks.lock().remove(0).label;
     assert_eq!(label.as_deref(), Some("Node.js REPL"));
 }
 
 #[test]
 fn managed_resources_and_tasks_share_the_session_process() {
     use super::tests::TestFile;
-    use vis_gateway_core::services::{WorkAnswer, WorkCall};
     let owner = caller("owner");
     let clock = Time(AtomicU64::new(0));
     let processes = rig(&clock, b"one\r\ntwo\r\n".to_vec());
     let file = TestFile(Lock::new(Vec::new()), None);
     let id = Ids::default();
     let mut tools = Tools::new(&file, &TestPolicy, &id).with_processes(&processes, &clock);
-    let start = bash(&mut tools, &owner, "test", json!({"id":"resource"}));
+    let start = bash(&mut tools, &owner, "\u{1b}test", json!({"id":"resource"}));
     let id = start["id"].as_str().unwrap().to_owned();
     let work = |request| json!(tools.managed_work(&owner.session, request).unwrap());
-    let list = work(WorkCall::Tasks);
+    let list = json!({"tasks":*processes.tasks.lock()});
     assert_schema("gateway", "task_list", &list);
     assert_eq!(list["tasks"][0]["id"], id);
+    assert_eq!(list["tasks"][0]["label"], "test");
     let resources = work(WorkCall::Resources);
     assert_schema("gateway", "session_resources", &resources);
     assert_eq!(resources["resources"][0]["id"], "resource");
@@ -907,50 +934,49 @@ fn managed_resources_and_tasks_share_the_session_process() {
     let task_log = work(WorkCall::TaskLog(id.clone()));
     assert_schema("gateway", "task_log", &task_log);
     assert_eq!(task_log, resource_log);
+    assert_eq!(processes.ends_read.load(Ordering::SeqCst), 0);
     assert_eq!(
         work(WorkCall::TaskAcknowledge(id)),
         json!({"acknowledged":true})
     );
-    assert_eq!(work(WorkCall::Tasks), json!({"tasks":[]}));
+    assert_eq!(processes.ends_read.load(Ordering::SeqCst), 1);
+    // The agent learns who stopped it.
+    let read = operate(&mut tools, &owner, &start, "snapshot", json!({}));
+    assert_eq!(read["snapshot"]["status"], "stopped");
+    assert_eq!(read["snapshot"]["note"], "The person stopped this command.");
+    assert_eq!(processes.ends_read.load(Ordering::SeqCst), 2);
 }
 
 #[test]
 fn owner_ended_stops_only_its_live_shells_and_keeps_the_task() {
     use super::tests::TestFile;
     use vis_contract::task::{TaskCancelReason, TaskState};
-    use vis_gateway_core::services::WorkCall;
     let owner = caller("child");
     let clock = Time(AtomicU64::new(0));
     let processes = rig(&clock, b"ready\n".to_vec());
     let file = TestFile(Lock::new(Vec::new()), None);
     let ids = Ids::default();
     let mut tools = Tools::new(&file, &TestPolicy, &ids).with_processes(&processes, &clock);
-    bash(&mut tools, &owner, "sleep 600", json!({"id":"long"}));
+    let handle = bash(&mut tools, &owner, "sleep 600", json!({"id":"long"}));
     tools.managed_work("leader", WorkCall::OwnerEnded).unwrap();
     assert!(!processes.stop.load(Ordering::SeqCst));
     tools
         .managed_work(&owner.session, WorkCall::OwnerEnded)
         .unwrap();
     assert!(processes.stop.load(Ordering::SeqCst));
-    let list = tools.managed_work(&owner.session, WorkCall::Tasks).unwrap();
-    assert_schema("gateway", "task_list", &json!(list));
-    let task = list.clone().into_tasks().remove(0);
+    let task = task_of(&tools, &owner.session, &handle);
     assert_eq!(task.state, TaskState::Cancelled);
     assert_eq!(task.cancel_reason, Some(TaskCancelReason::OwnerEnded));
     assert!(task.ended_at.is_some());
     tools
         .managed_work(&owner.session, WorkCall::OwnerEnded)
         .unwrap();
-    assert_eq!(
-        tools.managed_work(&owner.session, WorkCall::Tasks).unwrap(),
-        list
-    );
+    assert_eq!(task_of(&tools, &owner.session, &handle), task);
 }
 
 #[test]
 fn shell_context_tracks_a_long_task_without_exposing_inputs() {
     use super::tests::TestFile;
-    use vis_gateway_core::services::WorkCall;
     let owner = caller("owner");
     let clock = Time(AtomicU64::new(0));
     let mut processes = rig(&clock, b"onetwo".to_vec());

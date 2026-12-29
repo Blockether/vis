@@ -438,7 +438,7 @@ result = event.view.result
 
 ## Track Tasks
 
-The list includes running Tasks and finished Tasks awaiting agent acknowledgement. Read acknowledged Tasks by ID. The session keeps up to 128. Unknown or discarded IDs raise `errors.GatewayError` with 404.
+The list has the shells of the session: each command that the agent, an extension or an SDK client runs. A finished shell stays in the list until its agent has read the end. After that, read it by ID. An unknown ID raises `errors.GatewayError` with 404.
 
 ```python
 for row in client.routes.get_session_tasks(session_id)["tasks"]:
@@ -455,7 +455,7 @@ if row["state"] == "running":
 |---|---|
 | `tasks`, `task` | List and single read, respectively |
 | `id`, `name`, `view_ids` | Task ID, name, live view IDs |
-| `kind` | `tool`, `shell`, `mcp`, or `subagent` |
+| `kind` | `shell` in the list. An event can also have `subagent`. |
 | `state` | `running`, `done`, `failed`, or `cancelled` |
 | `label` | Optional one-line Bash command or full tool name |
 | `requested` | True if the gateway accepted a stop with reason `person`. The Task may still run. |
@@ -468,9 +468,11 @@ On the [attachment stream](#attach-to-live-sessions), replace the list with `tas
 |---|---|
 | `task.started` | Add the row |
 | `task.updated` | Replace the row |
-| `task.ended` | Remove the row |
+| `task.ended` | Remove the row. Ignore an ID that you do not have. |
 
-A stop adds `cancel_reason` in `task.updated` while `running`. Read final state from `task.ended`.
+A shell sends `task.started` when it has run for 3 seconds. A shell that ends sooner sends no event, unless a list named it. The list names each running shell at once.
+
+When a person, the turn or the end of the session stops a Task, `task.updated` gives the `cancel_reason` while the state is still `running`. A stop by the agent has no reason. Read the final state from `task.ended`.
 
 To poll, use `GET /v1/sessions/:sid/events-since?tasks=true&cursor=-1` for `tasks` and `tasks_seq`. Use the response `cursor` for Task ends. Omit `tasks=true` to read all stored event types with a nonnegative cursor.
 
