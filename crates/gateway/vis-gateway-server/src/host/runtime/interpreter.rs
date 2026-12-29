@@ -780,6 +780,7 @@ fn abi(package: &Package) -> Option<String> {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[cfg(unix)]
     use vis_contract::runtime::RuntimeDescriptor;
 
     const TOY: Kind<'static> = Kind::External {
