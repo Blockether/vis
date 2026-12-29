@@ -1517,7 +1517,7 @@ function TableRows({
     // A table reads as a TABLE: a frame with a top and a bottom, a header band and a
     // rule between columns (user report: the bare rows did not read as a table). The
     // scroll viewport owns the frame, so a wide table scrolls inside it.
-    <div className="overflow-x-auto overscroll-x-contain border border-edge-strong">
+    <div data-table-frame className="overflow-x-auto overscroll-x-contain border border-edge-strong">
       <table
         className="w-full table-fixed border-collapse face-app type-media-copy"
         style={{ minWidth: tableMinWidth(steps) }}

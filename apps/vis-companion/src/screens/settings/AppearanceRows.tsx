@@ -4,19 +4,8 @@ import type { ReactNode } from 'react';
 import { SettingInfo } from '@/components/ui/setting-info';
 import { Select } from '@/components/ui/select';
 import { FontPreview } from './FontPreview';
-import { MODERN_THEME_PREF } from '../../lib/appearance';
-import { AUTO_THEME_PREF, THEMES } from '../../lib/themes.generated';
-
-const palettes = [
-  { value: AUTO_THEME_PREF, label: 'Auto' },
-  { value: MODERN_THEME_PREF, label: 'Modern' },
-  ...THEMES.map(({ id, label }) => ({ value: id, label })),
-].map(({ value, label }) => ({
-  value,
-  label,
-  content: <span className="type-appearance emphasis-strong">{label}</span>,
-  menuContent: <span className="type-appearance">{label}</span>,
-}));
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
+import { defaultFamily, families, modes, themeSelection } from '../../lib/appearance';
 
 export function GeneralRow({ label, hint, status, children }: { status?: SaveStatus; label: string; hint?: string; children: ReactNode }) {
   return (
@@ -36,12 +25,29 @@ export function AppearanceRows({ theme, status, onTheme }: {
   status: SaveStatus;
   onTheme: (theme: string) => void;
 }) {
+  const { family, mode } = themeSelection(theme) ?? { family: defaultFamily, mode: 'Auto' };
+  const saving = status === 'saving';
   return (
     <div>
-      <div className="pb-(--layout-sm)">
+      <div className="grid gap-y-(--layout-xs) pb-(--layout-sm) @md:grid-cols-2">
         <GeneralRow label="Theme" status={status}>
-          <Select aria-label="Theme" className="type-appearance w-44 max-w-[65%] ring-1 ring-inset ring-field-edge"
-            options={palettes} value={theme} disabled={status === 'saving'} onValueChange={onTheme} />
+          <Select aria-label="Theme" className="type-appearance w-36 max-w-[65%] ring-1 ring-inset ring-field-edge"
+            options={families.map((item) => ({
+              value: item[mode],
+              label: item.label,
+              content: <span className="type-appearance emphasis-strong">{item.label}</span>,
+              menuContent: <span className="type-appearance">{item.label}</span>,
+            }))}
+            value={theme} disabled={saving} onValueChange={onTheme} />
+        </GeneralRow>
+        <GeneralRow label="Mode">
+          <ToggleGroup type="single" aria-label="Mode" value={mode} disabled={saving}
+            onValueChange={(next) => {
+              const selected = modes.find((item) => item === next);
+              if (selected && selected !== mode) onTheme(family[selected]);
+            }}>
+            {modes.map((item) => <ToggleGroupItem key={item} value={item}>{item}</ToggleGroupItem>)}
+          </ToggleGroup>
         </GeneralRow>
       </div>
       <FontPreview />

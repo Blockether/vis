@@ -1,9 +1,7 @@
 import { currentBrand } from './brand';
-import { MODERN_THEME_PREF } from './appearance';
+import { defaultFamily, themeSelection } from './appearance';
 import { loadThemePrefSync } from './storage';
 import {
-  AUTO_THEME_PREF,
-  AUTO_THEMES,
   DEFAULT_THEME,
   THEMES,
   type ThemeChoice,
@@ -15,14 +13,8 @@ const DARK_SCHEME = '(prefers-color-scheme: dark)';
 /** The variables that the brand theme put on the root: a later paint without them removes them. */
 let brandColors: string[] = [];
 
-/** The preference of the last paint. A change of the system paints again for Auto and Modern. */
-let paintedPref: string | null = null;
-
-/** The palette for the color scheme that the system reports now. */
-function systemTheme(): ThemeChoice {
-  const isDark = globalThis.matchMedia?.(DARK_SCHEME).matches ?? false;
-  return AUTO_THEMES[isDark ? 'dark' : 'light'];
-}
+/** Only automatic choices should react to system changes. */
+let automaticPref: string | null = null;
 
 /**
  * Painting a theme is setting ONE attribute.
@@ -44,45 +36,41 @@ export function applyTheme(theme: ThemeChoice): void {
   for (const [name, color] of Object.entries(colors)) root.style.setProperty(name, color);
   brandColors = Object.keys(colors);
 
-
   const chrome = colors['--vis-color-bg'] ?? theme.chrome;
   const themeMeta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
   if (themeMeta && themeMeta.content !== chrome) themeMeta.content = chrome;
 }
 
-/**
- * The palette a stored preference names, or the default when it names none of them.
- * `auto` names the palette for the color scheme of the system.
- * A brand theme is the only palette: the preference does not count while it exists.
- */
+/** A brand fixes the palette. Modern shares Blockether colours. */
 export function resolveTheme(pref: string): ThemeChoice {
   const brand = currentBrand().theme;
-  const id = brand?.base ?? pref;
-  const theme =
-    id === AUTO_THEME_PREF || id === MODERN_THEME_PREF
-      ? systemTheme()
-      : (THEMES.find((choice) => choice.id === id) ?? DEFAULT_THEME);
+  const selection = themeSelection(pref);
+  let id = brand?.base ?? DEFAULT_THEME.id;
+  if (!brand && selection) {
+    const { family, mode } = selection;
+    const shade = mode === 'Auto'
+      ? (globalThis.matchMedia?.(DARK_SCHEME).matches ? 'Dark' : 'Light')
+      : mode;
+    id = (family.label === 'Modern' ? defaultFamily : family)[shade];
+  }
+  const theme = THEMES.find((choice) => choice.id === id) ?? DEFAULT_THEME;
   return brand?.label ? { ...theme, label: brand.label } : theme;
 }
 
-/** Paint the palette of a preference, and remember the preference for `followSystemTheme`. */
 export function paintThemePref(pref: string): ThemeChoice {
-  paintedPref = pref;
-  document.documentElement.dataset.style = pref === MODERN_THEME_PREF && !currentBrand().theme ? 'modern' : 'classic';
+  const selection = themeSelection(pref);
+  automaticPref = selection?.mode === 'Auto' ? pref : null;
+  document.documentElement.dataset.style = selection?.family.label === 'Modern' && !currentBrand().theme ? 'modern' : 'classic';
   const theme = resolveTheme(pref);
   applyTheme(theme);
   return theme;
 }
 
-/**
- * Paint again when the system changes its color scheme for Auto and Modern.
- * The media query sends the change, so nothing polls. Returns the function that stops it.
- */
 export function followSystemTheme(): () => void {
   const query = globalThis.matchMedia?.(DARK_SCHEME);
   if (!query) return () => {};
   const repaint = () => {
-    if (paintedPref === AUTO_THEME_PREF || paintedPref === MODERN_THEME_PREF) paintThemePref(paintedPref);
+    if (automaticPref) paintThemePref(automaticPref);
   };
   query.addEventListener?.('change', repaint);
   return () => query.removeEventListener?.('change', repaint);

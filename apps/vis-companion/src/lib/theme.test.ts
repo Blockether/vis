@@ -3,6 +3,7 @@
 // page that ships, not in a module that loads after it.
 import html from '../../index.html?raw';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { families, modes } from './appearance';
 import { watchThemePref } from './storage';
 import { followSystemTheme, paintStoredTheme, paintThemePref, resolveTheme } from './theme';
 import { AUTO_THEME_PREF, AUTO_THEMES, DEFAULT_THEME, THEMES } from './themes.generated';
@@ -101,11 +102,28 @@ describe('the auto theme', () => {
       system.set(true);
       expect(root.dataset.theme).toBe(AUTO_THEMES.dark.id);
 
-      const chosen = THEMES.find((theme) => theme.id === 'solarized-light')!;
+      const chosen = THEMES.find((theme) => theme.id === 'tokyonight-day')!;
       paintThemePref(chosen.id);
       system.set(false);
       system.set(true);
       expect(root.dataset.theme).toBe(chosen.id);
+    } finally {
+      stop();
+    }
+  });
+
+  it('keeps Tokyo when the system changes and restores the same palette on boot', () => {
+    const system = systemScheme(false);
+    const stop = followSystemTheme();
+    try {
+      localStorage.setItem(THEME_PREF_KEY, 'tokyo');
+      expect(paintStoredTheme().id).toBe('tokyonight-day');
+      system.set(true);
+      expect(document.documentElement.dataset.theme).toBe('tokyonight-night');
+      const inline = /<script>([\s\S]*?)<\/script>/.exec(html)?.[1] ?? '';
+      delete document.documentElement.dataset.theme;
+      new Function('document', 'localStorage', inline)(document, localStorage);
+      expect(document.documentElement.dataset.theme).toBe('tokyonight-night');
     } finally {
       stop();
     }
@@ -150,11 +168,11 @@ describe('a theme choice in another tab', () => {
       paintStoredTheme();
       expect(root.dataset.theme).toBe(AUTO_THEMES.dark.id);
 
-      otherTabStores(THEME_PREF_KEY, 'solarized-light');
-      expect(root.dataset.theme).toBe('solarized-light');
+      otherTabStores(THEME_PREF_KEY, 'tokyonight-day');
+      expect(root.dataset.theme).toBe('tokyonight-day');
       // A different key of the same origin changes nothing.
       otherTabStores('vis.connections', '[]');
-      expect(root.dataset.theme).toBe('solarized-light');
+      expect(root.dataset.theme).toBe('tokyonight-day');
 
       otherTabStores(THEME_PREF_KEY, AUTO_THEME_PREF);
       expect(root.dataset.theme).toBe(AUTO_THEMES.dark.id);
@@ -164,7 +182,7 @@ describe('a theme choice in another tab', () => {
       stop();
       stopSystem();
     }
-    otherTabStores(THEME_PREF_KEY, 'solarized-light');
+    otherTabStores(THEME_PREF_KEY, 'tokyonight-day');
     expect(root.dataset.theme).toBe(AUTO_THEMES.light.id);
   });
 });
@@ -195,6 +213,27 @@ describe('the boot stamp in index.html', () => {
       expect(document.documentElement.dataset.theme).toBe(AUTO_THEMES.dark.id);
     } finally {
       vi.unstubAllGlobals();
+    }
+  });
+
+  it('matches the first frame to every family and mode on both system schemes', () => {
+    try {
+      for (const dark of [false, true]) {
+        systemScheme(dark);
+        for (const family of families) {
+          for (const mode of modes) {
+            localStorage.setItem(THEME_PREF_KEY, family[mode]);
+            new Function('document', 'localStorage', inline)(document, localStorage);
+            const { theme, style } = document.documentElement.dataset;
+            expect(paintStoredTheme().id).toBe(theme);
+            expect(document.documentElement.dataset.style).toBe(style);
+            expect(style).toBe(family.label === 'Modern' ? 'modern' : 'classic');
+          }
+        }
+      }
+    } finally {
+      vi.unstubAllGlobals();
+      localStorage.clear();
     }
   });
 

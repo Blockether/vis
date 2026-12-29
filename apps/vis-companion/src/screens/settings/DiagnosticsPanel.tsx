@@ -11,11 +11,11 @@ import { SettingsPanel } from './SettingsLayout';
 
 function DiagnosticFact({ label, value }: { label: string; value: string }) {
   return (
-    <tr>
-      <th scope="row" className="h-(--layout-row) border border-edge bg-panel-2 px-(--layout-gutter) text-left type-description emphasis-strong text-dialog-hint">
+    <tr className="border-b border-edge last:border-b-0">
+      <th scope="row" className="h-(--layout-row) border-r border-edge bg-panel-2 px-(--layout-gutter) text-left type-description emphasis-strong text-dialog-hint">
         {label}
       </th>
-      <td className="border border-edge px-(--layout-gutter) text-right text-white [overflow-wrap:anywhere]">
+      <td className="px-(--layout-gutter) text-right text-white [overflow-wrap:anywhere]">
         <Text variant="setting-value" ink="inherit">{value}</Text>
       </td>
     </tr>
@@ -46,19 +46,21 @@ export function DiagnosticsPanel({
   return (
     <SettingsPanel title="Diagnostics" disclosure={{ isOpen, onToggle, label: foldLabel }}>
       <div className="px-(--layout-gutter) pb-(--layout-gutter)">
-        <table aria-label="Application diagnostics" className="w-full table-fixed border-collapse bg-panel">
-          <tbody>
-            <DiagnosticFact label="Version" value={APP_VERSION} />
-            <DiagnosticFact label="Build" value={APP_BUILD_NUMBER} />
-            <DiagnosticFact label="Commit" value={APP_BUILD_COMMIT} />
-            <DiagnosticFact label="Gateway protocol" value={`${APP_MIN_GATEWAY_PROTOCOL}+`} />
-            <DiagnosticFact label="Client protocol" value={`${APP_PROTOCOL}`} />
-            <DiagnosticFact
-              label="Retention"
-              value={`${RETAINED_LOG_POLICY.days} days · ${RETAINED_LOG_POLICY.megabytes} MB`}
-            />
-          </tbody>
-        </table>
+        <div data-table-frame className="overflow-hidden border border-edge-strong">
+          <table aria-label="Application diagnostics" className="w-full table-fixed border-collapse bg-panel">
+            <tbody>
+              <DiagnosticFact label="Version" value={APP_VERSION} />
+              <DiagnosticFact label="Build" value={APP_BUILD_NUMBER} />
+              <DiagnosticFact label="Commit" value={APP_BUILD_COMMIT} />
+              <DiagnosticFact label="Gateway protocol" value={`${APP_MIN_GATEWAY_PROTOCOL}+`} />
+              <DiagnosticFact label="Client protocol" value={`${APP_PROTOCOL}`} />
+              <DiagnosticFact
+                label="Retention"
+                value={`${RETAINED_LOG_POLICY.days} days · ${RETAINED_LOG_POLICY.megabytes} MB`}
+              />
+            </tbody>
+          </table>
+        </div>
         {!PERF_BUILD && import.meta.env.VITE_VIS_MEMORY_OVERLAY === '1' && (
           <div className="grid items-center gap-(--layout-gutter) pt-(--layout-gutter) @md:grid-cols-[1fr_auto] [&>[data-slot=alert]]:col-span-full">
             <Text as="p" variant="description">

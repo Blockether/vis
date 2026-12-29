@@ -32,15 +32,16 @@
       if (pref === 'light') pref = 'blockether-light';
       else if (pref === 'dark') pref = 'blockether-dark';
       pref = pref ? pref.trim() : '';
-      // The color of the browser chrome (`theme-color`) for the stamped palette, when the stamp knows it.
-      var chrome = null;
-      // Auto and Modern follow the color scheme of the system (`theme.ts` does the same).
-      if (pref === 'modern') document.documentElement.dataset.style = 'modern';
-      if (!pref || pref === 'auto' || pref === 'modern') {
-        var isDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-        pref = isDark ? 'blockether-dark' : 'blockether-light';
-        chrome = isDark ? '#0f1117' : '#faf3eb';
-      }
+      // Match the theme picker before the first frame, including automatic shades.
+      var modern = pref === 'modern' || pref === 'modern-light' || pref === 'modern-dark';
+      var tokyo = pref === 'tokyo' || /^tokyonight-(day|night|moon|storm)$/.test(pref);
+      var automatic = tokyo ? pref === 'tokyo' : !/^(modern|blockether)-(light|dark)$/.test(pref);
+      var isDark = automatic
+        ? window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
+        : tokyo ? pref !== 'tokyonight-day' : pref.endsWith('-dark');
+      document.documentElement.dataset.style = modern ? 'modern' : 'classic';
+      pref = tokyo ? (isDark ? 'tokyonight-night' : 'tokyonight-day') : (isDark ? 'blockether-dark' : 'blockether-light');
+      var chrome = tokyo ? (isDark ? '#1a1b26' : '#e1e2e7') : (isDark ? '#0f1117' : '#faf3eb');
       document.documentElement.dataset.theme = pref;
       // The theme of a white label is the only palette. The gateway brand (the
       // saved copy, `brand.ts`) comes before the build brand (`window.__VIS_BRAND__`).

@@ -10,6 +10,7 @@ import {
   DEFAULT_SPEECH_PREFS,
   getSpeechPrefs,
   getThemePref,
+  loadThemePrefSync,
   setThemePref,
   watchThemePref,
 } from '../lib/storage';
@@ -32,7 +33,6 @@ import {
   AddressIcon,
   McpIcon,
 } from '../components/icons';
-import { AUTO_THEME_PREF } from '../lib/themes.generated';
 import { Alert } from '@/components/ui/alert';
 import { DialogContent, Dialog } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
@@ -259,7 +259,7 @@ function useThinkingPreferences(
 
 /** The saved preferences of this device, kept current with the other tabs. */
 function useStoredPreferences() {
-  const [pref, setPref] = useState<ThemePref>(AUTO_THEME_PREF);
+  const [pref, setPref] = useState<ThemePref>(loadThemePrefSync);
   const [speechPrefs, setSpeechPrefs] = useState<SpeechPrefs>(DEFAULT_SPEECH_PREFS);
 
   useEffect(() => {

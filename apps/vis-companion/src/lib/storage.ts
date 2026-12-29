@@ -4,11 +4,11 @@
 // connection (url + token) plus the active connection id are stored here so the
 // app reconnects to the SAME gateway the TUI/other channels use.
 
-import { MODERN_THEME_PREF } from './appearance';
+import { themeSelection } from './appearance';
 import { Preferences } from '@capacitor/preferences';
 import { bridged } from './bridge';
 import { forgetNotifyVerdict } from './notify-verdict';
-import { AUTO_THEME_PREF, THEMES } from './themes.generated';
+import { AUTO_THEME_PREF } from './themes.generated';
 import type { GatewayConn, SpeechPrefs, ThemePref } from './types';
 
 const CONNS_KEY = 'vis.connections';
@@ -237,8 +237,8 @@ function normalizeThemePref(raw: string | null): ThemePref {
   if (raw === 'light') return 'blockether-light';
   if (raw === 'dark') return 'blockether-dark';
   const id = raw?.trim();
-  if (id === MODERN_THEME_PREF) return id;
-  return id && THEMES.some((theme) => theme.id === id) ? id : DEFAULT_THEME_PREF;
+  if (id === 'tokyonight-moon' || id === 'tokyonight-storm') return 'tokyonight-night';
+  return id && themeSelection(id) ? id : DEFAULT_THEME_PREF;
 }
 
 /**

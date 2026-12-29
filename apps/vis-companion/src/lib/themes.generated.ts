@@ -11,6 +11,7 @@ export interface ThemeChoice {
 /** Painted before any stored preference is read, and the fallback for an unknown id. */
 export const DEFAULT_THEME: ThemeChoice = { id: 'blockether-light', label: 'Blockether Light', mode: 'light', chrome: '#faf3eb' };
 
+/** Includes bases for gateway brands. Application offers the families in appearance.ts. */
 export const THEMES: readonly ThemeChoice[] = [
   DEFAULT_THEME,
   { id: 'blockether-dark', label: 'Blockether Dark', mode: 'dark', chrome: '#0f1117' },

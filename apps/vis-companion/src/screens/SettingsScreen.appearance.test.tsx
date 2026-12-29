@@ -19,7 +19,9 @@ it('restores Modern from the single theme picker', async () => {
   render(<SettingsDialog gateways={[]} onAddMachine={async () => {}} onClose={() => {}} />);
   expect(screen.queryByRole('group', { name: 'Accent color' })).toBeNull();
   await user.click(screen.getByRole('combobox', { name: 'Theme' }));
-  await user.click(await screen.findByRole('option', { name: 'Tokyo Night' }));
+  expect(screen.getAllByRole('option').map((item) => item.textContent)).toEqual(['Modern', 'Blockether', 'Tokyo']);
+  await user.click(await screen.findByRole('option', { name: 'Tokyo' }));
+  await user.click(screen.getByRole('radio', { name: 'Dark' }));
   const root = document.documentElement;
   await waitFor(() => expect(root.dataset.theme).toBe('tokyonight-night'));
   expect(screen.queryByRole('radiogroup', { name: 'Style' })).toBeNull();
@@ -31,6 +33,11 @@ it('restores Modern from the single theme picker', async () => {
   expect(screen.getByLabelText('Theme: Saved').querySelector('svg')).toBeNull();
   delete root.dataset.style;
   paintStoredTheme();
+  expect(root.dataset.style).toBe('modern');
+  expect(root.dataset.theme).toBe('blockether-dark');
+  expect(screen.getByRole('radio', { name: 'Dark' })).toHaveAttribute('aria-checked', 'true');
+  await user.click(screen.getByRole('radio', { name: 'Light' }));
+  expect(root.dataset.theme).toBe('blockether-light');
   expect(root.dataset.style).toBe('modern');
   expect(root.dataset.accent).toBeUndefined();
 });
@@ -50,7 +57,7 @@ it('updates the inline transcript and switches presets in Application', async ()
   expect(screen.queryByText('Appearance')).toBeNull();
   const page = screen.getByRole('main', { name: 'Application' });
   expect(page).toContainElement(screen.getByRole('heading', { name: 'Diagnostics' }));
-  expect(page).toContainElement(screen.getByRole('table', { name: 'Application diagnostics' }));
+  expect(screen.getByRole('table', { name: 'Application diagnostics' }).parentElement).toHaveAttribute('data-table-frame');
   expect(screen.queryByText(/sample conversation/i)).toBeNull();
   const preview = screen.getByRole('region', { name: 'Transcript preview' });
   expect(preview).toHaveClass('border', 'border-edge-strong', 'bg-ink', 'mx-(--layout-gutter)');
@@ -81,7 +88,7 @@ it('updates the inline transcript and switches presets in Application', async ()
   } finally {
     style.remove();
   }
-  for (const name of ['Modern', 'Auto']) {
+  for (const name of ['Modern', 'Blockether']) {
     await user.click(screen.getByRole('combobox', { name: 'Theme' }));
     await user.click(await screen.findByRole('option', { name }));
     expect(document.documentElement.dataset.style).toBe(name === 'Modern' ? 'modern' : 'classic');

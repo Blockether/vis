@@ -1600,7 +1600,9 @@ iframe[data-scaled-preview] {
 /* Only Modern rounds controls and floating surfaces. Keep full screens and icon actions flat. */
 :root[data-style='modern'] :is(
   [data-shaped],
-  .settings-view [data-slot='search-input'],
+  [data-slot='search-input'],
+  [data-slot='toggle'],
+  [data-slot='kbd'],
   [data-slot='input'],
   [data-slot='commit-input'],
   [data-slot='textarea'],
@@ -1614,6 +1616,8 @@ iframe[data-scaled-preview] {
 }
 :root[data-style='modern'] :is(
   [data-transcript-preview],
+  [data-table-frame],
+  [data-slot='floating-window'][data-mode='float'],
   [data-slot='dialog']:not([data-screen]) [data-slot='dialog-content'],
   [data-slot='dropdown-menu-content'],
   [data-slot='select-content'],
@@ -1630,4 +1634,8 @@ iframe[data-scaled-preview] {
 :root[data-style='modern'] [data-slot='toggle-group-item']:last-child {
   border-start-end-radius: var(--layout-sm);
   border-end-end-radius: var(--layout-sm);
+}
+
+:root[data-style='modern'] [data-slot='floating-window'][data-mode='float'] {
+  overflow: clip;
 }

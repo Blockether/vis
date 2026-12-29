@@ -617,6 +617,7 @@ const MarkdownPiece = memo(function MarkdownPiece({
       <div
         role="region"
         aria-label="Table"
+        data-table-frame
         tabIndex={0}
         className={`${compact ? 'my-(--layout-sm)' : 'my-(--layout-md)'} max-w-full overflow-x-auto overscroll-x-contain border border-edge-strong`}
       >
