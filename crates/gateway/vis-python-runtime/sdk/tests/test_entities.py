@@ -68,6 +68,14 @@ assert types.TurnRecord is sys.modules['blockether.vis._types_generated'].TurnRe
     subprocess.run([sys.executable, "-c", code], check=True)
 
 
+@pytest.mark.parametrize("package", ["blockether.vis", "blockether.vis.aio"])
+@pytest.mark.parametrize("name", sorted(vis._ENTITIES))
+def test_a_script_can_import_any_entity_first(package, name):
+    # The modules of the entities name each other, so the first one can find a cycle.
+    code = f"from {package} import {name}"
+    subprocess.run([sys.executable, "-c", code], check=True)
+
+
 def test_import_has_no_transport_side_effects():
     code = """
 import json

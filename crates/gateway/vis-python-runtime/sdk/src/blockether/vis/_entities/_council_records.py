@@ -4,11 +4,16 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Generic, Literal, Self, TypeVar, overload
+from typing import TYPE_CHECKING, Generic, Literal, Self, TypeVar, overload
 
-from blockether.vis import types as _types
 from blockether.vis._contracts import validate
-from blockether.vis._wire import apply
+from blockether.vis._wire import _LazyModule, apply
+
+if TYPE_CHECKING:
+    from blockether.vis import _types_generated as _types
+else:
+    # `types` gives the classes of this file, so it cannot load first.
+    _types = _LazyModule("blockether.vis._types_generated")
 
 _Row = TypeVar("_Row")
 _Item = TypeVar("_Item", bound="CouncilEntry | CouncilThread", covariant=True)
