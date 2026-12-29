@@ -1,15 +1,42 @@
 //! Reconcile persisted package declarations. Preview does not fetch or prepare packages.
 
 use super::*;
-use legacy::Status;
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    fmt::Write as _,
-};
+use std::{collections::BTreeMap, fmt::Write as _};
 use vis_config::Tier;
 
 /// `None` is a declaration of another shape.
 type Declarations = BTreeMap<String, Option<Declared>>;
+
+/// What `extension sync` did, or would do, with one package.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Status {
+    Current,
+    Installed,
+    Failed,
+    Pruned,
+    WouldInstall,
+    WouldUpdate,
+    WouldPrune,
+}
+
+impl Status {
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Current => "current",
+            Self::Installed => "installed",
+            Self::Failed => "failed",
+            Self::Pruned => "pruned",
+            Self::WouldInstall => "would-install",
+            Self::WouldUpdate => "would-update",
+            Self::WouldPrune => "would-prune",
+        }
+    }
+
+    /// The row is a package that sync reconciled, not a removal.
+    const fn is_package(self) -> bool {
+        !matches!(self, Self::Pruned | Self::WouldPrune)
+    }
+}
 
 fn directory(path: &Path) -> PathBuf {
     discovery::canonical_db(path).unwrap_or_else(|_| path.to_owned())
@@ -89,13 +116,7 @@ impl Sync<'_> {
         Ok(())
     }
 
-    fn scope(
-        &mut self,
-        scope: &str,
-        destination: &Path,
-        root: Option<&Path>,
-        specs: &Declarations,
-    ) -> io::Result<()> {
+    fn scope(&mut self, scope: &str, destination: &Path, specs: &Declarations) -> io::Result<()> {
         let store = self.store(destination);
         if !self.dry && store.try_exists()? {
             real_dir(&store)?;
@@ -103,15 +124,14 @@ impl Sync<'_> {
             for item in store.read_dir()? {
                 let item = item?;
                 if item.file_name().to_str().is_some_and(name_ok) && item.file_type()?.is_dir() {
-                    tidy(&item.path(), self.host.catalog, self.id())?;
+                    recover(&item.path(), self.host.catalog, self.id())?;
                 }
             }
         }
         let active: BTreeMap<_, _> = installed(&store)?.into_iter().collect();
-        let pending = self.legacy(scope, destination, root, specs);
         for (name, spec) in specs {
             let spec = spec.as_ref();
-            if is_glob(spec) || pending.contains(name) {
+            if is_glob(spec) {
                 continue;
             }
             let before = active.get(name).map(String::as_str);
@@ -150,136 +170,6 @@ impl Sync<'_> {
             }
         }
         Ok(())
-    }
-
-    /// Migrate old package links first. Return the names that sync must not reconcile.
-    fn legacy(
-        &mut self,
-        scope: &str,
-        destination: &Path,
-        root: Option<&Path>,
-        specs: &Declarations,
-    ) -> BTreeSet<String> {
-        let entries = self
-            .host
-            .runtime
-            .descriptor()
-            .discovery
-            .as_ref()
-            .and_then(|d| d.directory_entries.clone())
-            .unwrap_or_default();
-        let legacy = legacy::Scope {
-            id: self.id(),
-            entries: &entries,
-            catalog: self.host.catalog,
-            directory: destination,
-            root,
-            user: self.host.user,
-            dry: self.dry,
-        };
-        let pending = legacy.pending();
-        let rows = legacy.migrate_all(specs, &*self);
-        let active: BTreeSet<String> = installed(&self.store(destination))
-            .map(|rows| rows.into_iter().map(|(name, _)| name).collect())
-            .unwrap_or_default();
-        for row in rows {
-            let spec = specs
-                .get(&row.name)
-                .map(Option::as_ref)
-                .filter(|spec| !is_glob(*spec));
-            if let (Some(spec), Some(reason)) =
-                (spec.filter(|_| row.status == Status::Legacy), &row.error)
-            {
-                self.replace(scope, destination, &row.name, spec, reason);
-                continue;
-            }
-            if row.status == Status::Legacy && spec.is_none() && active.contains(&row.name) {
-                self.supersede(scope, destination, &row.name);
-                continue;
-            }
-            self.row(
-                scope,
-                &row.name,
-                row.status,
-                row.version.as_deref(),
-                row.error.as_deref(),
-            );
-        }
-        pending
-    }
-
-    /// Move aside an old package that cannot migrate when the runtime store
-    /// already has a package of that name. The old folder is out of date.
-    fn supersede(&mut self, scope: &str, destination: &Path, name: &str) {
-        if self.dry {
-            self.row(scope, name, Status::WouldRetireLegacy, None, None);
-            return;
-        }
-        match legacy::retire(destination, name) {
-            Ok(path) => {
-                let note = format!(
-                    "The installed package replaces it. Moved the legacy extension to {}.",
-                    path.display()
-                );
-                self.row(scope, name, Status::RetiredLegacy, None, Some(&note));
-            }
-            Err(error) => {
-                let text = format!("Kept the legacy extension. Cannot move it: {error}");
-                self.row(scope, name, Status::Legacy, None, Some(&text));
-            }
-        }
-    }
-
-    /// Replace an old package that cannot migrate with its declared package. The
-    /// old folder moves to a `.old-product` name. It moves back when the declared
-    /// package does not install.
-    fn replace(
-        &mut self,
-        scope: &str,
-        destination: &Path,
-        name: &str,
-        spec: Option<&Declared>,
-        kept: &str,
-    ) {
-        if self.dry {
-            self.row(scope, name, Status::WouldReplaceLegacy, None, None);
-            return;
-        }
-        let retired = match legacy::retire(destination, name) {
-            Ok(path) => path,
-            Err(error) => {
-                self.row(
-                    scope,
-                    name,
-                    Status::Legacy,
-                    None,
-                    Some(&format!("{kept} {error}")),
-                );
-                return;
-            }
-        };
-        let store = self.store(destination);
-        let result = installed(&store).and_then(|rows| {
-            let before = rows
-                .into_iter()
-                .find(|(row, _)| row == name)
-                .map(|(_, v)| v);
-            self.package(&store, name, spec, before.as_deref())
-        });
-        match result {
-            Ok((status, version)) => {
-                let note = format!("Moved the legacy extension to {}.", retired.display());
-                self.row(scope, name, status, version.as_deref(), Some(&note));
-            }
-            Err(error) => {
-                let restored = legacy::restore(destination, name, &retired);
-                let mut text = format!("{kept} The declared package did not install: {error}");
-                if let Err(error) = restored {
-                    let _ = write!(text, " Cannot move {} back: {error}", retired.display());
-                }
-                self.row(scope, name, Status::Legacy, None, Some(&text));
-            }
-        }
     }
 
     fn row(
@@ -376,47 +266,6 @@ impl Sync<'_> {
             options,
         )
     }
-}
-
-impl legacy::Installer for Sync<'_> {
-    fn checkout(
-        &self,
-        repository: &center::Repository,
-        revision: &str,
-    ) -> io::Result<(Scratch, PathBuf)> {
-        repository.checkout(revision)
-    }
-
-    fn install(
-        &self,
-        store: &Path,
-        project: &Path,
-        git: Option<(&center::Repository, &str)>,
-        managed: bool,
-        cutover: legacy::Cutover<'_>,
-    ) -> io::Result<()> {
-        let options = InstallOptions {
-            git: git.map(|(repository, revision)| GitOrigin {
-                repository,
-                revision,
-                approved: None,
-            }),
-            managed,
-            legacy: Some(cutover),
-            ..InstallOptions::default()
-        };
-        self.host.install_with(store, project, options).map(drop)
-    }
-}
-
-/// Finish an interrupted change, then clean a store that older versions of Vis
-/// filled. A removed package has no active link and keeps its source.
-fn tidy(container: &Path, catalog: &Path, id: &str) -> io::Result<()> {
-    recover(container, catalog, id)?;
-    if pointer(container, "current")?.is_some() {
-        keep_one(container, catalog, id)?;
-    }
-    Ok(())
 }
 
 fn owned(container: &Path, current: &str) -> io::Result<bool> {
@@ -541,10 +390,10 @@ pub(super) fn run(
     };
     let plan = Plan::new(sync.host.home, cwd, global, config);
     if !args.flag("project") {
-        sync.scope("global", &plan.global, None, &plan.persisted)?;
+        sync.scope("global", &plan.global, &plan.persisted)?;
     }
     if !args.flag("global") && !plan.alias {
-        sync.scope("project", &plan.project, Some(cwd), &plan.overlay)?;
+        sync.scope("project", &plan.project, &plan.overlay)?;
     }
     let (verb, suffix) = if sync.dry {
         ("Checked", "")

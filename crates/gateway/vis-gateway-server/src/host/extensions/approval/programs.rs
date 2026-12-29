@@ -288,46 +288,30 @@ pub(in super::super) fn review_executables(declaration: &Declaration) -> io::Res
         .collect()
 }
 
-/// The programs of an approval. `None` when its rows have another shape, as those of an older Vis.
-pub(in super::super) type Pins = Option<Vec<Program>>;
-
-#[expect(
-    clippy::unnecessary_wraps,
-    reason = "serde fills an absent field of the type `Pins` with it"
-)]
-pub(in super::super) fn no_pins() -> Pins {
-    Some(Vec::new())
-}
-
-pub(in super::super) fn read_pins<'de, D: Deserializer<'de>>(source: D) -> Result<Pins, D::Error> {
-    Ok(Vec::deserialize(Value::deserialize(source)?).ok())
-}
-
 /// The approved programs, when they match the manifest. The worker can run a
 /// jailed program directly, so its file is checked now too. Each host call
 /// checks the file again before it starts it.
 pub(in super::super) fn verify_executables(
     declaration: &Declaration,
-    pins: &Pins,
+    pins: &[Program],
 ) -> io::Result<BTreeMap<String, Program>> {
     let mut declared = declaration.permissions.executables.0.clone();
-    let rows = pins.clone().ok_or_else(|| io::Error::other("The host program approval is outdated or invalid. Reinstall the extension to review it again."))?;
-    if declared.len() != rows.len() {
+    if declared.len() != pins.len() {
         return Err(invalid());
     }
     let mut verified = BTreeMap::new();
-    for row in rows {
+    for row in pins {
         let permission = declared.remove(&row.name).ok_or_else(invalid)?;
-        if !valid_pin(&row) || row.permission() != permission {
+        if !valid_pin(row) || row.permission() != permission {
             return Err(invalid());
         }
         if row.jail {
-            let (real, digest) = executable(&row.path).map_err(|_| changed(&row))?;
+            let (real, digest) = executable(&row.path).map_err(|_| changed(row))?;
             if real != row.path || digest != row.sha256 {
-                return Err(changed(&row));
+                return Err(changed(row));
             }
         }
-        verified.insert(row.name.clone(), row);
+        verified.insert(row.name.clone(), row.clone());
     }
     Ok(verified)
 }
@@ -473,7 +457,7 @@ mod tests {
         let verify = |change: fn(&mut Program)| {
             let mut rows = approved.clone();
             change(&mut rows[0]);
-            verify_executables(&declaration, &Some(rows))
+            verify_executables(&declaration, &rows)
         };
         let programs = verify(|_| ()).unwrap();
         assert_eq!(programs["true"].hosts(), None);
@@ -481,9 +465,7 @@ mod tests {
         assert!(verify(|row| row.display = false).is_err());
         assert!(verify(|row| row.sha256 = "0".repeat(64)).is_err());
         assert!(verify(|row| row.name = "false".into()).is_err());
-        assert!(verify_executables(&declaration, &no_pins()).is_err());
-        let error = verify_executables(&declaration, &None).unwrap_err();
-        assert!(error.to_string().contains("Reinstall the extension"));
+        assert!(verify_executables(&declaration, &[]).is_err());
     }
 
     // User report: after a Spel CLI update, vis-spel did not load and the doctor only said
@@ -495,7 +477,7 @@ mod tests {
             read(json!({"permissions":{"executables":{"true":{"reason":"Check review."}}}}));
         let mut rows = review_executables_at(&declaration, "/usr/bin");
         rows[0].sha256 = "0".repeat(64);
-        let error = verify_executables(&declaration, &Some(rows))
+        let error = verify_executables(&declaration, &rows)
             .unwrap_err()
             .to_string();
         assert!(error.contains("Host program \"true\" changed"), "{error}");

@@ -617,7 +617,6 @@ fn select_runtime(
                 // A runtime update carried the approval: prepare the store again.
                 rebuild::want(home, user, id, &base);
             }
-            legacy::check_receipt(&receipt, &catalog, directory, &name, id)?;
             let (id, path) = crate::host::runtime::scratch::create_jailed("vis-ext-")?;
             let scratch = Scratch(path);
             let frozen = scratch.0.join("snapshot");

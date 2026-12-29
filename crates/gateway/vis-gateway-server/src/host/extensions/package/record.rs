@@ -90,9 +90,6 @@ pub(super) struct Journal {
     pub runtime_version: String,
     #[serde(rename = "runtime-digest")]
     pub runtime_digest: String,
-    /// The change also moves the package from the old store.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub migration: bool,
 }
 
 /// A version or null, and never absent.
@@ -157,7 +154,6 @@ mod tests {
             ("owner", json!("latest")),
             ("created", json!("true")),
             ("runtime-version", Value::Null),
-            ("migration", json!("true")),
         ] {
             let mut other = row.clone();
             other[key] = value;

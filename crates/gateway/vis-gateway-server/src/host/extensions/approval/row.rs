@@ -25,7 +25,7 @@ impl Identity {
     }
 }
 
-/// The part of a row that names its package. A row of an older Vis can have no more.
+/// The part of a row that names its package.
 #[derive(Deserialize)]
 pub(super) struct Owner {
     path: PathBuf,
@@ -59,11 +59,7 @@ pub(in super::super) struct Approval {
     pub reviewed_digest: Option<String>,
     pub snapshot_digest: String,
     pub grants: Vec<Grant>,
-    #[serde(
-        default = "programs::no_pins",
-        deserialize_with = "programs::read_pins"
-    )]
-    pub executables: Pins,
+    pub executables: Vec<Program>,
     /// Only the install message shows it.
     #[serde(
         default,
@@ -71,9 +67,6 @@ pub(in super::super) struct Approval {
         skip_serializing_if = "Option::is_none"
     )]
     pub prepared_artifact: Option<PreparedArtifact>,
-    /// The package moved from the old store. Then its cutover record must be there too.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub legacy_migration: bool,
 }
 
 impl Approval {
@@ -157,12 +150,16 @@ mod tests {
             ("runtime_digest", vec![json!("cd"), Value::Null]),
             ("snapshot_digest", vec![json!(1), Value::Null]),
             (
-                "grants",
-                vec![json!({}), json!([{"path":"/x"}]), Value::Null],
+                "executables",
+                vec![
+                    json!({}),
+                    json!([{"name":"git","path":"/usr/bin/git"}]),
+                    Value::Null,
+                ],
             ),
             (
-                "legacy_migration",
-                vec![json!("true"), json!(1), Value::Null],
+                "grants",
+                vec![json!({}), json!([{"path":"/x"}]), Value::Null],
             ),
         ] {
             for value in values {
@@ -172,24 +169,7 @@ mod tests {
             }
             let mut missing = row();
             missing.as_object_mut().unwrap().shift_remove(key);
-            assert_eq!(permits(missing), key == "legacy_migration", "{key}");
-        }
-    }
-
-    #[test]
-    fn programs_of_another_shape_are_outdated_and_not_absent() {
-        let read = |value: Value| {
-            let mut row = row();
-            row["executables"] = value;
-            Approval::deserialize(row).unwrap().executables
-        };
-        assert_eq!(read(json!([])), Some(Vec::new()));
-        for value in [
-            Value::Null,
-            json!({}),
-            json!([{"name":"git","path":"/usr/bin/git"}]),
-        ] {
-            assert_eq!(read(value), None);
+            assert!(!permits(missing), "{key}");
         }
     }
 }

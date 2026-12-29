@@ -3,7 +3,6 @@
 mod archive;
 mod center;
 pub(super) mod gateway_call;
-mod legacy;
 pub(in crate::host) mod manifest;
 pub(crate) mod native;
 #[cfg(test)]
@@ -952,12 +951,7 @@ fn recover(container: &Path, catalog: &Path, id: &str) -> io::Result<()> {
     let row: Journal = serde_json::from_value(row)
         .map_err(|_| bad("The package transaction is not valid. No files replaced."))?;
     let current = pointer(container, "current")?;
-    if current == row.next && legacy::abandoned(container, catalog, &row)? {
-        // The cutover record is missing: undo the switch and keep the old package.
-        point(container, &txn, "current", None)?;
-        point(container, &txn, ".sync-current", None)?;
-        discard(container, &txn, catalog, id, &row)
-    } else if current == row.next {
+    if current == row.next {
         let previous = row.previous.as_deref().filter(|_| row.previous != row.next);
         finish(container, &txn, catalog, id, previous, row.owner.as_deref())
     } else if current == row.previous {
@@ -1226,7 +1220,6 @@ struct InstallOptions<'a> {
     managed: bool,
     save: Option<&'a save::Save>,
     action: Option<&'static str>,
-    legacy: Option<legacy::Cutover<'a>>,
     /// A rebuild for a new runtime version: the reviewed files must have this digest.
     kept_review: Option<&'a str>,
     explicit_review: bool,
@@ -1257,7 +1250,6 @@ impl InstallHost<'_> {
             managed,
             save,
             action,
-            legacy,
             kept_review,
             explicit_review,
         } = options;
@@ -1315,13 +1307,6 @@ impl InstallHost<'_> {
             return Err(bad("The installation changed. Run the command again."));
         }
         let owner = pointer(&container, ".sync-current")?;
-        legacy::check_conflict(
-            legacy.as_ref(),
-            &container,
-            version,
-            previous.as_deref(),
-            owner.as_deref(),
-        )?;
         let mode = if git.is_some() {
             SourceKind::Github
         } else if archive.is_some() {
@@ -1393,7 +1378,7 @@ impl InstallHost<'_> {
                     "An installed name and version cannot change its declaration.",
                 ));
             }
-            receipt.executables = Some(executables.clone());
+            receipt.executables.clone_from(&executables);
             approval::verify_executables(&declaration, &receipt.executables)?;
             save_source()?;
             write(&approval::receipt_path(self.catalog, &identity), &receipt)?;
@@ -1407,7 +1392,6 @@ impl InstallHost<'_> {
                         created: false,
                         runtime_version: version_runtime.clone(),
                         runtime_digest,
-                        migration: false,
                     },
                 )?;
                 finish(&container, &txn, self.catalog, id, None, next_owner)?;
@@ -1551,7 +1535,6 @@ impl InstallHost<'_> {
                 created: !existing,
                 runtime_version: version_runtime.clone(),
                 runtime_digest: runtime_digest.clone(),
-                migration: legacy.is_some(),
             },
         )?;
         let prepared = (|| {
@@ -1565,7 +1548,6 @@ impl InstallHost<'_> {
                     "The declaration or implementation changed during install.",
                 ));
             }
-            legacy::check_stage(legacy.as_ref(), &stage)?;
             write(&stage.join("receipt.json"), &payload)?;
             let reviewed_digest = tree_digest(&stage)?;
             if kept_review.is_some_and(|kept| kept != reviewed_digest) {
@@ -1652,15 +1634,13 @@ impl InstallHost<'_> {
                 reviewed_digest: Some(reviewed_digest),
                 snapshot_digest: digest,
                 grants: session::grants::rows(&declaration)?.to_vec(),
-                executables: Some(executables.clone()),
+                executables: executables.clone(),
                 prepared_artifact: artifact.clone(),
-                legacy_migration: legacy.is_some(),
             };
             approval::verify_executables(&declaration, &receipt.executables)?;
             write(&approval::receipt_path(&catalog, &identity), &receipt)?;
             save_source()?;
             point(&container, &txn, "current", Some(version))?;
-            legacy::commit(legacy.as_ref(), id)?;
             Ok(artifact)
         })();
         let artifact = match prepared {

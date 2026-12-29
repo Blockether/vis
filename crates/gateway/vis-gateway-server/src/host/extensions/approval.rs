@@ -76,6 +76,22 @@ pub(super) fn document<T: DeserializeOwned>(path: &Path, limit: u64) -> io::Resu
     serde_json::from_slice(&bytes).map_err(|_| invalid())
 }
 
+/// Read the approval row at `path`. A row of another shape approves nothing.
+pub(super) fn read_row<T: DeserializeOwned>(path: &Path) -> io::Result<T> {
+    document(path, ROW_LIMIT).map_err(|error| {
+        if error.kind() != io::ErrorKind::InvalidData {
+            return error;
+        }
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "Vis cannot read the approval {}. Review the extension and install it again, or run `vis-agent extension sync --trust`.",
+                path.display()
+            ),
+        )
+    })
+}
+
 pub(super) fn real_dir(path: &Path) -> io::Result<()> {
     if !fs::symlink_metadata(path).map_err(at(path))?.is_dir()
         || path.canonical().map_err(at(path))? != path
@@ -310,7 +326,7 @@ pub(super) fn retired_row(
 
 fn checked_row(dir: &Path, path: &Path, identity: &Identity) -> io::Result<Approval> {
     real_dir(dir)?;
-    let row: Approval = document(path, ROW_LIMIT)?;
+    let row: Approval = read_row(path)?;
     row.permits(identity).then_some(row).ok_or_else(invalid)
 }
 
@@ -367,8 +383,7 @@ mod row;
 #[cfg(unix)]
 pub(super) use programs::{HomeMode, allowed_host_env};
 pub(super) use programs::{
-    Pins, Program, Programs, no_pins, read_pins, review_executables, verify_executables,
-    worker_programs,
+    Program, Programs, review_executables, verify_executables, worker_programs,
 };
 use row::Owner;
 pub(super) use row::{Approval, BindGrants, Identity};
@@ -504,9 +519,8 @@ mod tests {
             reviewed_digest: Some("files".into()),
             snapshot_digest: tree_digest(snapshot).unwrap(),
             grants: Vec::new(),
-            executables: Some(Vec::new()),
+            executables: Vec::new(),
             prepared_artifact: None,
-            legacy_migration: false,
         }
     }
 

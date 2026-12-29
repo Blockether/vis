@@ -6,6 +6,8 @@
 //! `cargo test -p vis-gateway-server --lib reload_stress -- --ignored --test-threads=1`.
 
 use super::*;
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 
 /// The durable state gets one row for each hook call, so a skipped call is visible.
 const PROBE: &str = r#"import time
@@ -538,7 +540,6 @@ async fn a_stop_in_a_block_keeps_its_output_so_far() {
 #[cfg(unix)]
 #[ignore = "Needs the pinned runtime package and OS jail resources"]
 async fn an_unreadable_directory_does_not_drop_the_guard() {
-    use std::os::unix::fs::PermissionsExt;
     run(Box::pin(async {
         let rig = Rig::new().await;
         assert!(
@@ -561,6 +562,7 @@ async fn an_unreadable_directory_does_not_drop_the_guard() {
 
 /// An `after` hook still holds the old extensions when the load of the next block fails.
 #[tokio::test]
+#[cfg(unix)]
 #[ignore = "Needs the pinned runtime package and OS jail resources"]
 async fn a_failed_load_does_not_run_old_tools() {
     run(Box::pin(async {
@@ -575,21 +577,19 @@ async fn a_failed_load_does_not_run_old_tools() {
         assert!(!old.guards(&rig.tool));
         let _hook = old.hold();
         rig.reload().await;
-        let config = rig.root.join("vis.yml");
-        fs::write(
-            &config,
-            "runtime_settings: {python: {environment: shared}}\n",
-        )
-        .unwrap();
+        let dir = rig.root.join(".vis/extensions");
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o000)).unwrap();
         let out = self::text(rig.raw(call).await);
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
         assert!(!out.contains("old code"), "{out}");
         assert!(old.is_revoked(), "{out}");
     }))
     .await;
 }
 
-/// The project config cannot be read when the turn renews its scope.
+/// Each block is refused while the extensions of the project cannot be read.
 #[tokio::test]
+#[cfg(unix)]
 #[ignore = "Needs the pinned runtime package and OS jail resources"]
 async fn a_failed_load_refuses_the_block() {
     run(Box::pin(async {
@@ -600,17 +600,17 @@ async fn a_failed_load_refuses_the_block() {
                 .contains("refused by v0")
         );
         rig.reload().await;
-        let config = rig.root.join("vis.yml");
-        fs::write(
-            &config,
-            "runtime_settings: {python: {environment: shared}}\n",
-        )
-        .unwrap();
+        let dir = rig.root.join(".vis/extensions");
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o000)).unwrap();
+        let mut refused = Vec::new();
         for n in 0..2 {
-            let out = rig.block(&format!("print('ran') # bad{n}")).await;
+            refused.push(rig.block(&format!("print('ran') # bad{n}")).await);
+        }
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+        for out in refused {
             assert!(out.contains("did not run"), "{out}");
         }
-        fs::remove_file(&config).unwrap();
+        rig.reload().await;
         let next = rig.block("print('refuse-me') # h2").await;
         assert!(next.contains("refused by v0"), "{next}");
         assert_eq!(rig.block("print('ran')").await.trim(), "ran");

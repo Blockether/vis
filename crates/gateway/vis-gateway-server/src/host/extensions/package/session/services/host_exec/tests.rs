@@ -18,7 +18,7 @@ fn reviewed() -> (Scratch, Approved, Vec<Program>) {
 fn review(programs: Value) -> (Vec<Program>, BTreeMap<String, Program>) {
     let declaration = declared(json!({"permissions":{"executables":programs}}));
     let rows = approval::review_executables(&declaration).unwrap();
-    let allowed = approval::verify_executables(&declaration, &Some(rows.clone())).unwrap();
+    let allowed = approval::verify_executables(&declaration, &rows).unwrap();
     (rows, allowed)
 }
 
@@ -272,8 +272,8 @@ fn printenv_review(mode: &str, variable: &str) -> (Vec<Program>, BTreeMap<String
     let rows = approval::review_executables(&declaration).unwrap();
     let mut changed = rows.clone();
     changed[0].env.clear();
-    assert!(approval::verify_executables(&declaration, &Some(changed)).is_err());
-    let programs = approval::verify_executables(&declaration, &Some(rows.clone())).unwrap();
+    assert!(approval::verify_executables(&declaration, &changed).is_err());
+    let programs = approval::verify_executables(&declaration, &rows).unwrap();
     (rows, programs)
 }
 

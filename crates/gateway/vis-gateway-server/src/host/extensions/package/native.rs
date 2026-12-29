@@ -1,7 +1,6 @@
 //! Publish and read native packages without involving a language runtime.
 use super::center;
 use super::*;
-use approval::Pins;
 pub use manifest::ProtocolRange;
 use session::grants::Grant;
 use vis_contract::worker::PROTOCOL_VERSION;
@@ -49,11 +48,7 @@ pub(super) struct NativeApproval {
     archive: ArchiveReview,
     tree_sha256: String,
     pub grants: Vec<Grant>,
-    #[serde(
-        default = "approval::no_pins",
-        deserialize_with = "approval::read_pins"
-    )]
-    pub executables: Pins,
+    pub executables: Vec<Program>,
     /// Always present: null is a declaration without names.
     #[serde(deserialize_with = "Deserialize::deserialize")]
     env: Option<Vec<String>>,
@@ -357,7 +352,7 @@ pub(super) fn publish_in(home: &Path, directory: &Path, reviewed: &Review) -> io
         archive: reviewed.archive.clone(),
         tree_sha256: reviewed.tree_sha256.clone(),
         grants: reviewed.grants.clone(),
-        executables: Some(reviewed.executables.clone()),
+        executables: reviewed.executables.clone(),
         env: reviewed.env.clone(),
     };
     commit(&container, &snapshot, &path, &receipt, reviewed)?;
@@ -402,17 +397,24 @@ fn commit(
         Err(error) => return Err(error),
     };
     if exists {
-        let mut previous_receipt: NativeApproval = document(path, approval::ROW_LIMIT)?;
-        // A program on the host can change between installs; the new pins replace the old.
-        previous_receipt
-            .executables
-            .clone_from(&receipt.executables);
-        // The same bytes can come from another source, such as a release link and
-        // then an Extension Center ID: only the provenance changes.
-        let archive = &mut previous_receipt.archive;
-        archive.source.clone_from(&receipt.archive.source);
-        archive.release.clone_from(&receipt.archive.release);
-        if previous_receipt != *receipt || tree_digest(snapshot)? != reviewed.tree_sha256 {
+        let is_same = match document::<NativeApproval>(path, approval::ROW_LIMIT) {
+            Ok(mut previous) => {
+                // A program on the host can change between installs; the new pins replace the old.
+                previous.executables.clone_from(&receipt.executables);
+                // The same bytes can come from another source, such as a release link and
+                // then an Extension Center ID: only the provenance changes.
+                previous.archive.source.clone_from(&receipt.archive.source);
+                previous
+                    .archive
+                    .release
+                    .clone_from(&receipt.archive.release);
+                previous == *receipt
+            }
+            // The person reviews these bytes now, so the new row replaces an unreadable one.
+            Err(error) if error.kind() == ErrorKind::InvalidData => true,
+            Err(error) => return Err(error),
+        };
+        if !is_same || tree_digest(snapshot)? != reviewed.tree_sha256 {
             return Err(bad(
                 "This native version already exists with different bytes or review facts.",
             ));
@@ -446,7 +448,7 @@ pub(super) fn read(
 ) -> io::Result<(Declaration, String, NativeApproval)> {
     let identity = identity(snapshot, target)?;
     let path = approval::receipt_path(&catalog(home), &identity);
-    let receipt: NativeApproval = document(&path, approval::ROW_LIMIT)?;
+    let receipt: NativeApproval = approval::read_row(&path)?;
     if receipt.identity != identity
         || receipt.archive.target != target.tag()
         || !archive::hex(&receipt.archive.archive_sha256)

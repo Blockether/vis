@@ -34,7 +34,7 @@ fn check_refusal(background: bool) {
         );
 
         // A pre-existing pin must not enable execution if review was skipped.
-        let pins = serde_json::from_value(json!([{
+        let pins: Vec<approval::Program> = serde_json::from_value(json!([{
             "name":"cmd.exe","path":path,"sha256":sha256,"size":size,
             "reason":reason,"jail":jail,"background":background,
             "home":"private","env":[],"files":[],"display":false
