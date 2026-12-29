@@ -1,38 +1,14 @@
 use super::*;
 use crate::{
-    HeaderText, coding::compressed_media_type, routes::tickets, services::FileContent,
-    store::ArtifactBytes,
+    HeaderText,
+    coding::compressed_media_type,
+    routes::tickets,
+    rules::Shape,
+    services::FileContent,
+    store::{ArtifactBytes, StoredFile, TurnFiles},
 };
 use serde::Serialize;
 use vis_contract::agents::{AgentNote, AgentNoteWrite};
-
-/// What these routes read of a stored file. The clients get the whole row.
-#[derive(Deserialize)]
-struct StoredFile {
-    id: String,
-    media_type: Option<String>,
-    filename: Option<String>,
-    storage_uri: Option<String>,
-}
-
-impl StoredFile {
-    fn read(row: Value) -> Result<Self, ApiError> {
-        Self::deserialize(row).map_err(|_| StoreError::Failed.into())
-    }
-
-    /// The path of a file that stays on the gateway machine.
-    fn reference(&self) -> Option<&str> {
-        let path = self.storage_uri.as_deref()?.strip_prefix("vis-ref://");
-        path.filter(|path| !path.is_empty())
-    }
-
-    /// The media type in lower case, without its parameters.
-    fn media(&self) -> String {
-        let media = self.media_type.as_deref().unwrap_or_default();
-        let kind = media.split(';').next().unwrap_or_default();
-        kind.trim().to_ascii_lowercase()
-    }
-}
 
 /// A file that a model call saved.
 async fn artifact(
@@ -45,8 +21,8 @@ async fn artifact(
         return Ok(None);
     };
     let store = &g.services().store;
-    let row = store.artifact_meta(sid.into(), iid.into(), index as usize);
-    row.await?.map(StoredFile::read).transpose()
+    let file = store.artifact_meta(sid.into(), iid.into(), index as usize);
+    Ok(file.await?)
 }
 
 fn iteration_error(
@@ -126,7 +102,6 @@ async fn open_reference(
     file: &StoredFile,
     path: &str,
 ) -> Result<Response, ApiError> {
-    let media_type = file.media_type.as_deref();
     let filename = file.filename.clone();
     g.services()
         .files
@@ -135,7 +110,7 @@ async fn open_reference(
             sid,
             FileContent::Reference {
                 path: path.into(),
-                media_type: media_type.unwrap_or("application/octet-stream").into(),
+                media_type: file.media_type.clone(),
                 filename: filename.filter(|name| !name.is_empty()),
             },
         )
@@ -231,10 +206,9 @@ pub(super) fn iteration<'a>(
     })
 }
 
-/// The attachments of a turn.
 #[derive(Serialize)]
 struct Attachments {
-    attachments: Vec<Value>,
+    attachments: TurnFiles,
 }
 
 pub(super) fn turn_list<'a>(
@@ -298,11 +272,10 @@ pub(super) fn turn_bytes<'a>(
         let sid = sid.to_ascii_lowercase();
         let store = &g.services().store;
         if req.member().is_none()
-            && let Some(row) = store
+            && let Some(file) = store
                 .turn_attachments(sid.clone(), tid.clone(), Some(aid.clone()), true)
                 .await?
-                .and_then(|v| v.into_iter().next())
-            && let file = StoredFile::read(row)?
+                .and_then(TurnFiles::into_stored)
             && let Some(path) = file.reference()
         {
             return open_reference(g, req, sid, &file, path).await;
@@ -315,67 +288,6 @@ pub(super) fn turn_bytes<'a>(
         }
         Err(turn_error(&tid, &aid))
     })
-}
-
-/// The body of a visualization write. Its edits are valid as in `visualization_state` of
-/// `contract/schema/gateway.json`.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Edits {
-    edits: Vec<Value>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Variant {
-    variant: u64,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Pick {
-    variant: u64,
-    path: String,
-    label: String,
-    comment: String,
-    comment_group: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Setting {
-    #[serde(rename = "group")]
-    _group: u64,
-    field: u64,
-    value: Value,
-}
-
-fn valid_edit(edit: &Value) -> bool {
-    if let Some(Variant { variant }) = object(edit) {
-        return variant < 64;
-    }
-    if let Some(pick) = object::<Pick>(edit) {
-        return pick.variant < 64
-            && (1..=320).contains(&pick.path.chars().count())
-            && (1..=80).contains(&pick.label.chars().count())
-            && pick
-                .comment_group
-                .as_ref()
-                .is_none_or(|id| (1..=64).contains(&id.chars().count()))
-            && pick.comment.chars().count() <= 2000;
-    }
-    object::<Setting>(edit).is_some_and(|setting| {
-        let is_value = match &setting.value {
-            Value::Bool(_) | Value::Number(_) => true,
-            Value::String(text) => text.encode_utf16().count() <= 160,
-            Value::Null | Value::Array(_) | Value::Object(_) => false,
-        };
-        setting.field < 12 && is_value
-    })
-}
-
-fn valid_visualization_edits(edits: &[Value]) -> bool {
-    edits.iter().all(valid_edit)
 }
 
 pub(super) fn visualization<'a>(
@@ -404,8 +316,7 @@ pub(super) fn visualization<'a>(
         })?;
         let save = if req.method == "PUT" {
             let body = req.body_json().await?;
-            let edits = object::<Edits>(&body);
-            if !edits.is_some_and(|body| valid_visualization_edits(&body.edits)) {
+            if !Shape::VisualizationState.fits(&body) {
                 return Err(invalid("Expected visualization edits."));
             }
             Some(body)
@@ -524,20 +435,23 @@ fn send(req: &Request, artifact: ArtifactBytes) -> Response {
 fn accepts_bounded_visualization_selections() {
     use serde_json::json;
 
+    let is_valid = |edit: &Value| Shape::VisualizationState.fits(&json!({"edits": [edit]}));
+
     let mut pick = json!({"variant":1,"path":"button#play","label":"Play","comment":"Use green"});
-    assert!(valid_edit(&pick));
-    assert!(valid_visualization_edits(&vec![pick.clone(); 31]));
+    assert!(is_valid(&pick));
+    let many = json!({"edits": vec![pick.clone(); 31]});
+    assert!(Shape::VisualizationState.fits(&many));
     pick["comment"] = json!("");
-    assert!(valid_edit(&pick));
+    assert!(is_valid(&pick));
     pick["comment"] = json!("x".repeat(2001));
-    assert!(!valid_edit(&pick));
+    assert!(!is_valid(&pick));
     pick["comment"] = json!("ok");
     pick["path"] = json!("");
-    assert!(!valid_edit(&pick));
+    assert!(!is_valid(&pick));
     pick["path"] = json!("button");
     pick["html"] = json!("<button>");
-    assert!(!valid_edit(&pick));
-    for (edit, is_valid) in [
+    assert!(!is_valid(&pick));
+    for (edit, is_good) in [
         (
             json!({"variant":1,"path":"a","label":"A","comment":"ok","comment_group":"1"}),
             true,
@@ -554,6 +468,6 @@ fn accepts_bounded_visualization_selections() {
         (json!({"group":0,"field":12,"value":true}), false),
         (json!({"group":0,"field":0,"value":null}), false),
     ] {
-        assert_eq!(valid_edit(&edit), is_valid, "{edit}");
+        assert_eq!(is_valid(&edit), is_good, "{edit}");
     }
 }

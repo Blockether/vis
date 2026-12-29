@@ -1,5 +1,7 @@
 import { afterEach } from 'vitest';
 
+import type { Session } from './lib/wire.generated';
+
 /**
  * The routes that tests answer, by the `GatewayClient` method that calls them. This is the
  * only place in a test that spells a path. `test-gateway.test.ts` checks the public paths
@@ -225,5 +227,33 @@ export function mockGateway(answers: Answers = {}) {
     to: (route: RouteName) => calls.filter((call) => call.route === route),
     /** Adds answers, or replaces them. */
     answer: (more: Answers) => { current = { ...current, ...more }; },
+  };
+}
+
+type SessionMatch = NonNullable<Session['match']>;
+type SessionHit = SessionMatch['hits'][number];
+
+/** Why a search row matched, as the gateway answers it. */
+export function sessionMatch(
+  { hits = [], ...match }: Partial<Omit<SessionMatch, 'hits'>> & { hits?: Partial<SessionHit>[] },
+): SessionMatch {
+  return {
+    rank: 0,
+    is_in_title: false,
+    is_in_request: false,
+    is_in_reply: false,
+    is_in_thinking: false,
+    request_snippet: null,
+    reply_snippet: null,
+    ...match,
+    hits: hits.map((hit) => ({
+      turn_id: 'turn',
+      turn_position: 0,
+      side: 'request',
+      snippet: null,
+      at: 0,
+      request_kind: 'user',
+      ...hit,
+    })),
   };
 }

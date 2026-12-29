@@ -1269,10 +1269,10 @@ export interface Session {
       turn_id: string;
       turn_position: number;
       part?: string;
-      side: 'request' | 'reply' | 'thinking';
+      side: SearchSide;
       snippet: string | null;
       at: number;
-      request_kind?: RequestKind;
+      request_kind: RequestKind;
       council?: TurnCouncil;
     }[];
     rank: number;
@@ -1280,8 +1280,8 @@ export interface Session {
     is_in_request: boolean;
     is_in_reply: boolean;
     is_in_thinking: boolean;
-    request_snippet?: string | null;
-    reply_snippet?: string | null;
+    request_snippet: string | null;
+    reply_snippet: string | null;
   };
   resume?: {
     cursor: number;
@@ -2876,6 +2876,9 @@ export interface SessionRead {
   is_unread: boolean;
 }
 
+/** Where a search found its words. */
+export type SearchSide = 'request' | 'reply' | 'thinking';
+
 export interface TranscriptSearch {
   hits: {
     turn_id: string;
@@ -2883,7 +2886,7 @@ export interface TranscriptSearch {
     part?: string;
     /** Which match of its part this hit is, from 0. */
     occurrence: number;
-    side: 'request' | 'reply' | 'thinking';
+    side: SearchSide;
     snippet: string;
     /** Half-open UTF-16 ranges, relative to the snippet. */
     offsets: {

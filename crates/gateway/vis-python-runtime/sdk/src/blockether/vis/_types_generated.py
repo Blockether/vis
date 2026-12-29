@@ -3164,14 +3164,17 @@ class QueuePausedMarker(TypedDict):
     at: NotRequired[int]
 
 
+SearchSide: TypeAlias = Literal["request", "reply", "thinking"]
+
+
 class SessionMatchHitsItem(TypedDict):
     turn_id: str
     turn_position: int
     part: NotRequired[str]
-    side: Literal["request", "reply", "thinking"]
+    side: SearchSide
     snippet: str | None
     at: int
-    request_kind: NotRequired[RequestKind]
+    request_kind: RequestKind
     council: NotRequired[TurnCouncil]
 
 
@@ -3184,8 +3187,8 @@ class SessionMatch(TypedDict):
     is_in_request: bool
     is_in_reply: bool
     is_in_thinking: bool
-    request_snippet: NotRequired[str | None]
-    reply_snippet: NotRequired[str | None]
+    request_snippet: str | None
+    reply_snippet: str | None
 
 
 class SessionResume(TypedDict):
@@ -5473,7 +5476,7 @@ class TranscriptSearchHitsItem(TypedDict):
     turn_position: int
     part: NotRequired[str]
     occurrence: int
-    side: Literal["request", "reply", "thinking"]
+    side: SearchSide
     snippet: str
     offsets: list[TranscriptSearchHitsItemOffsetsItem]
 

@@ -344,6 +344,27 @@ pub(super) const SHAPES: &[Shape] = &[
         "TranscriptionStatus",
     ),
     gateway("turns", "/$defs/turn_attachment", "TurnAttachment"),
+    gateway("search", "/$defs/search_side", "SearchSide"),
+    gateway("search", "/$defs/session/properties/match", "SessionMatch"),
+    gateway(
+        "search",
+        "/$defs/session/properties/match/properties/hits/items",
+        "SessionMatchHit",
+    ),
+    Shape {
+        derives: &["Default"],
+        ..gateway("search", "/$defs/transcript_search", "TranscriptSearch")
+    },
+    gateway(
+        "search",
+        "/$defs/transcript_search/properties/hits/items",
+        "TranscriptSearchHit",
+    ),
+    gateway(
+        "search",
+        "/$defs/transcript_search/properties/hits/items/properties/offsets/items",
+        "SearchOffset",
+    ),
     gateway("turns", "/$defs/turn_settled_status", "TurnSettledStatus"),
     gateway("projects", "/$defs/project", "Project"),
     gateway("projects", "/$defs/space", "Space"),

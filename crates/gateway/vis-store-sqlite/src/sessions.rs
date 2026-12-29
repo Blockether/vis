@@ -261,7 +261,7 @@ impl SessionStore for SqliteStore {
         mode: FindMode,
         offset: usize,
         limit: usize,
-    ) -> vis_store::Result<TranscriptSearchPage> {
+    ) -> vis_store::Result<TranscriptSearch> {
         SqliteStore::transcript_search(self, id, query, mode, offset, limit)
     }
     fn session_create(&self, input: &NewSession) -> vis_store::Result<String> {

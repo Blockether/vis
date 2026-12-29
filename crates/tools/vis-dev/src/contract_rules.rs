@@ -7,7 +7,14 @@ use vis_dev::openapi;
 /// The documents and the definitions that the gateway names. Each brings the ones it refers to.
 const ROOTS: [(&str, &[&str]); 3] = [
     ("activity", &["presentation"]),
-    ("gateway", &["client_call_result", "client_extensions"]),
+    (
+        "gateway",
+        &[
+            "client_call_result",
+            "client_extensions",
+            "visualization_state",
+        ],
+    ),
     (
         "view",
         &[

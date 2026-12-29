@@ -92,7 +92,7 @@ fn hits(
     query: &str,
     ids: Option<&str>,
     channel: Option<&str>,
-) -> Result<Vec<(String, SearchHit)>> {
+) -> Result<Vec<(String, SessionMatchHit)>> {
     let (fts, joins, at, part) = if reply {
         (
             REPLY,
@@ -153,8 +153,8 @@ fn hits(
         };
         result.push((
             sid,
-            SearchHit {
-                turn_id: turn,
+            SessionMatchHit {
+                turn_id: turn.into(),
                 turn_position: 0,
                 part,
                 side,
@@ -298,7 +298,8 @@ impl SqliteStore {
             groups.retain(|_, (is_in_title, hits)| attach_positions(hits, &positions, *is_in_title));
             let mut result=Vec::with_capacity(groups.len());
             for (id,(is_in_title,mut hits)) in groups {
-                hits.sort_by_key(|h|(h.side,std::cmp::Reverse(h.at)));
+                // Requests, then replies, then thinking.
+                hits.sort_by_key(|h|(h.side!=SearchSide::Request,h.side==SearchSide::Thinking,std::cmp::Reverse(h.at)));
                 let has=|side|hits.iter().any(|h|h.side==side);
                 let is_in_request=has(SearchSide::Request);
                 let is_in_reply=has(SearchSide::Reply);
@@ -307,21 +308,22 @@ impl SqliteStore {
                 let reply_snippet=hits.iter().filter(|h|h.side!=SearchSide::Request).find_map(|h|h.snippet.clone());
                 let rank=if is_in_title{0}else if is_in_request{1}else if is_in_reply{2}else{3};
                 hits.truncate(6);
-                result.push(SearchSession {id,rank,is_in_title,is_in_request,is_in_reply,is_in_thinking,request_snippet,reply_snippet,hits});
+                let found=SessionMatch {hits,rank,is_in_title,is_in_request,is_in_reply,is_in_thinking,request_snippet,reply_snippet};
+                result.push(SearchSession {id,found});
             }
-            result.sort_by(|a,b|activity.get(&b.id).cmp(&activity.get(&a.id)).then(a.rank.cmp(&b.rank)).then(a.id.cmp(&b.id)));
+            result.sort_by(|a,b|activity.get(&b.id).cmp(&activity.get(&a.id)).then(a.found.rank.cmp(&b.found.rank)).then(a.id.cmp(&b.id)));
             Ok(result)
         })
     }
 }
 
 fn attach_positions(
-    hits: &mut Vec<SearchHit>,
-    positions: &BTreeMap<String, usize>,
+    hits: &mut Vec<SessionMatchHit>,
+    positions: &BTreeMap<String, u64>,
     is_in_title: bool,
 ) -> bool {
     hits.retain_mut(|hit| {
-        let Some(&position) = positions.get(&hit.turn_id) else {
+        let Some(&position) = positions.get(hit.turn_id.as_str()) else {
             return false;
         };
         hit.turn_position = position;
@@ -340,7 +342,7 @@ fn attach_positions(
 /// turn with a turn state (an unfinished last turn stays out), and
 /// the hit adds `position - 1`, without reading each earlier turn. The hit
 /// itself is still checked: an orphan hit stays out, as in the window.
-fn turn_positions(db: &Connection, sessions: &str, found: &str) -> Result<BTreeMap<String, usize>> {
+fn turn_positions(db: &Connection, sessions: &str, found: &str) -> Result<BTreeMap<String, u64>> {
     let sql = "WITH RECURSIVE chain(sid,id,parent_state_id,depth) AS (
         SELECT s.session_soul_id,s.id,s.parent_state_id,0 FROM json_each(?1) j
         JOIN session_state s ON s.id=(SELECT id FROM session_state WHERE session_soul_id=j.value ORDER BY version DESC LIMIT 1)
@@ -388,7 +390,7 @@ mod tests {
         let mut expected = BTreeMap::new();
         for sid in ["a", "b"] {
             let window = store.session_turn_window(sid, 100, Some(0)).unwrap();
-            for (ordinal, turn) in window.turns.into_iter().enumerate() {
+            for (ordinal, turn) in (0_u64..).zip(window.turns) {
                 expected.insert(turn.id, ordinal);
             }
         }

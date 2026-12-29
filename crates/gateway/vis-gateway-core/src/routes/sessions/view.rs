@@ -3,12 +3,12 @@
 use super::{OpenSections, extensions, models, transcripts, views};
 use crate::{ApiError, Gateway, Request, store::SessionFacts};
 use serde::Serialize;
-use serde_json::Value;
 use std::borrow::Cow;
 use vis_contract::{
     agents::TeamCounts,
     extensions::KeybindingList,
     nullable::Nullable,
+    search::SessionMatch,
     sessions::{
         AttachCursor, ModelPref, ResponseControls, SessionAgent, SessionGoal, SessionModel,
         SessionOrigin, SessionResume, SessionRole, SessionStatus, SlashCatalog,
@@ -65,7 +65,7 @@ pub(in crate::routes) struct SessionView<'a> {
     pub(super) is_unread: Option<bool>,
     /// Why a search row matched the query.
     #[serde(rename = "match", skip_serializing_if = "Option::is_none")]
-    pub(super) found: Option<Value>,
+    pub(super) found: Option<SessionMatch>,
 }
 
 pub(in crate::routes) fn soul<'a>(g: &Gateway, facts: &'a SessionFacts) -> SessionView<'a> {
@@ -302,7 +302,7 @@ async fn agent_context(g: &Gateway, agent: &mut SessionAgent) -> Result<(), ApiE
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+    use serde_json::{Value, json};
     use vis_contract::agents::{Agent, AgentStatus};
 
     struct Child;

@@ -20,6 +20,7 @@ use vis_contract::{
         CouncilEntry, CouncilPing, CouncilPublication, CouncilReplay, CouncilThread,
         NewCouncilEntry,
     },
+    search::{SessionMatch, TranscriptSearch},
     sessions::ModelPref,
     steps::{SessionArtifact, StepRead},
     turns::{AttachmentAudience, Turn, TurnCost, TurnRole, TurnSteps, TurnTokens},
@@ -1374,18 +1375,14 @@ impl Store for NativeStore {
         channel: Option<String>,
         query: String,
         scope: Option<Vec<String>>,
-    ) -> StoreFuture<'_, BTreeMap<String, Value>> {
+    ) -> StoreFuture<'_, BTreeMap<String, SessionMatch>> {
         self.read(move |r| {
-            r.db.session_search(channel.as_deref(), &query, scope.as_deref())?
+            let sessions =
+                r.db.session_search(channel.as_deref(), &query, scope.as_deref())?;
+            let sessions = sessions
                 .into_iter()
-                .map(|hit| {
-                    let mut value = serde_json::to_value(&hit)?;
-                    if let Some(fields) = value.as_object_mut() {
-                        fields.remove("id");
-                    }
-                    Ok((hit.id, value))
-                })
-                .collect()
+                .map(|session| (session.id, session.found));
+            Ok(sessions.collect())
         })
     }
     fn transcript_search(
@@ -1394,7 +1391,7 @@ impl Store for NativeStore {
         find: TranscriptFind,
         offset: usize,
         limit: usize,
-    ) -> StoreFuture<'_, Option<Value>> {
+    ) -> StoreFuture<'_, Option<TranscriptSearch>> {
         self.read(move |r| {
             if r.db.session_get(&id)?.is_none() {
                 return Ok(None);
@@ -1403,13 +1400,9 @@ impl Store for NativeStore {
                 match_case: find.match_case,
                 regex: find.regex,
             };
-            Ok(Some(serde_json::to_value(r.db.transcript_search(
-                &id,
-                &find.query,
-                mode,
-                offset,
-                limit,
-            )?)?))
+            let found =
+                r.db.transcript_search(&id, &find.query, mode, offset, limit)?;
+            Ok(Some(found))
         })
     }
     fn session_usage(&self, id: String) -> StoreFuture<'_, Option<UsageTotals>> {
@@ -1792,12 +1785,15 @@ impl Store for NativeStore {
         id: String,
         iteration: String,
         index: usize,
-    ) -> StoreFuture<'_, Option<Value>> {
+    ) -> StoreFuture<'_, Option<StoredFile>> {
         self.call(move |w| {
-            transcript::artifact_meta(&*w.db, &id, &iteration, index)?
-                .map(serde_json::to_value)
-                .transpose()
-                .map_err(Into::into)
+            let file = transcript::artifact_meta(&*w.db, &id, &iteration, index)?;
+            Ok(file.map(|file| StoredFile {
+                id: file.id,
+                media_type: file.media_type,
+                filename: file.filename,
+                storage_uri: file.storage_uri,
+            }))
         })
     }
     fn turn_attachment_bytes(
@@ -1814,7 +1810,7 @@ impl Store for NativeStore {
         turn: String,
         attachment: Option<String>,
         descriptors: bool,
-    ) -> StoreFuture<'_, Option<Vec<Value>>> {
+    ) -> StoreFuture<'_, Option<TurnFiles>> {
         self.read(move |r| {
             // A held edit still lives in the queue, not in the transcript. Queued
             // inputs have no attachment ids and expose only user-supplied fields.
@@ -1829,17 +1825,13 @@ impl Store for NativeStore {
                         row.file.kind = None;
                         row.audience = None;
                         row.base64 = row.base64.filter(|_| !descriptors);
-                        json!(row)
+                        row
                     });
-                return Ok(Some(rows.collect()));
+                return Ok(Some(TurnFiles::Waiting(rows.collect())));
             }
             let rows = transcript::turn_attachments(r.db, &id, &turn, attachment, descriptors)?;
-            rows.map(|rows| {
-                rows.into_iter()
-                    .map(|row| serde_json::to_value(row).map_err(Into::into))
-                    .collect()
-            })
-            .transpose()
+            let files = |rows: Vec<_>| rows.into_iter().map(transcript::turn_file).collect();
+            Ok(rows.map(|rows| TurnFiles::Saved(files(rows))))
         })
     }
     fn settings_read(&self, owner: SettingOwner) -> StoreFuture<'_, Settings> {

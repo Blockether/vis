@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Session } from '../lib/wire.generated';
-import { gatewayCall, type GatewayCall } from '../test-gateway';
+import { gatewayCall, sessionMatch, type GatewayCall } from '../test-gateway';
 import { listSession, renderSessionsScreen, searchAnswer } from './sessions-screen-harness';
 
 let restore = () => {};
@@ -46,15 +46,7 @@ const first = listSession({ id: 'a1', title: 'First' });
 /** `First` as the search answers it: a list row carrying where the query hit it. */
 const matched = {
   ...first,
-  match: {
-    hits: [],
-    rank: 1,
-    is_in_title: false,
-    is_in_request: true,
-    is_in_reply: false,
-    is_in_thinking: false,
-    request_snippet: 'the needle',
-  },
+  match: sessionMatch({ rank: 1, is_in_request: true, request_snippet: 'the needle' }),
 };
 
 const machines = (found: Session[]) => [
@@ -379,8 +371,8 @@ describe('search results are ordered by freshness', () => {
           // The gateway's own order: today's session first, matched in a REPLY
           // (band 2); the ancient one second, matched in its very TITLE (band 0).
           sessions: [
-            { ...today, match: { rank: 2, is_in_reply: true, reply_snippet: 'a star to steer by' } },
-            { ...ancient, match: { rank: 0, is_in_title: true } },
+            { ...today, match: sessionMatch({ rank: 2, is_in_reply: true, reply_snippet: 'a star to steer by' }) },
+            { ...ancient, match: sessionMatch({ is_in_title: true }) },
           ],
         },
       },
@@ -413,15 +405,15 @@ describe('search lists each session as one flat row', () => {
           sessions: [
             {
               ...a1,
-              match: {
+              match: sessionMatch({
                 rank: 1,
                 is_in_request: true,
-                hits: [{ turn_id: 'needle-1', turn_position: 12, side: 'request', snippet: 'Where is the\nneedle now?', at: null }],
-              },
+                hits: [{ turn_id: 'needle-1', turn_position: 12, snippet: 'Where is the\nneedle now?' }],
+              }),
             },
             {
               ...a2,
-              match: { rank: 2, is_in_reply: true, hits: [{ side: 'reply', snippet: 'The needle is in the drawer.', at: null }] },
+              match: sessionMatch({ is_in_title: true }),
             },
           ],
         },
@@ -592,7 +584,7 @@ describe('the search starts on the session the reader is in', () => {
   /** `session` as the search answers it: a list row carrying one message that matched. */
   const hit = (session: Session, snippet: string) => ({
     ...session,
-    match: { rank: 1, is_in_request: true, hits: [{ side: 'request', snippet, at: null }] },
+    match: sessionMatch({ rank: 1, is_in_request: true, hits: [{ snippet }] }),
   });
   /** One machine holding both sessions, whose search answers with `sessions`. */
   const holding = (sessions: object[]) => [

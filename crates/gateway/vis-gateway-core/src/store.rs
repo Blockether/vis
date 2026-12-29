@@ -12,9 +12,10 @@ use vis_contract::{
     context::SessionContext,
     council::{CouncilEntry, CouncilPing, CouncilReplay, CouncilThread, NewCouncilEntry},
     open::Object,
+    search::{SessionMatch, TranscriptSearch},
     sessions::ModelPref,
     steps::{SessionArtifact, StepLimit, StepRead},
-    turns::{ModelRoute, TranscriptTurn, Turn, TurnSteps},
+    turns::{ModelRoute, RequestFile, TranscriptTurn, Turn, TurnAttachment, TurnSteps},
     usage::UsageTotals,
 };
 
@@ -340,6 +341,59 @@ pub struct ArtifactBytes {
     pub bytes: Vec<u8>,
 }
 
+/// What the file routes read of a file that a turn or a model call saved.
+#[derive(Clone, Debug)]
+pub struct StoredFile {
+    pub id: String,
+    pub media_type: String,
+    pub filename: Option<String>,
+    pub storage_uri: Option<String>,
+}
+
+impl StoredFile {
+    /// The path of a file that stays on the gateway machine.
+    pub(crate) fn reference(&self) -> Option<&str> {
+        let path = self.storage_uri.as_deref()?.strip_prefix("vis-ref://");
+        path.filter(|path| !path.is_empty())
+    }
+
+    /// The media type in lower case, without its parameters.
+    pub(crate) fn media(&self) -> String {
+        let kind = self.media_type.split(';').next().unwrap_or_default();
+        kind.trim().to_ascii_lowercase()
+    }
+}
+
+/// The files of a turn that a person can read.
+#[derive(Clone, Debug, Serialize)]
+#[serde(untagged)]
+pub enum TurnFiles {
+    Saved(Vec<TurnAttachment>),
+    /// The files of a message that still waits. They have no id yet.
+    Waiting(Vec<RequestFile>),
+}
+
+impl Default for TurnFiles {
+    fn default() -> Self {
+        Self::Saved(Vec::new())
+    }
+}
+
+impl TurnFiles {
+    /// The first saved file.
+    pub(crate) fn into_stored(self) -> Option<StoredFile> {
+        let Self::Saved(files) = self else {
+            return None;
+        };
+        files.into_iter().next().map(|file| StoredFile {
+            id: file.id,
+            media_type: file.media_type,
+            filename: file.filename,
+            storage_uri: file.storage_uri,
+        })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum SettingOwner {
     Global,
@@ -439,8 +493,8 @@ pub trait Store: Send + Sync {
         space_delete(id: String, delete_sessions: bool) -> SpaceDeletion;
         session_get(id: String) -> Option<SessionFacts>;
         session_list(filter: SessionLookup) -> Vec<SessionFacts>;
-        session_search(channel: Option<String>, query: String, scope: Option<Vec<String>>) -> BTreeMap<String, Value>;
-        transcript_search(id: String, find: TranscriptFind, offset: usize, limit: usize) -> Option<Value>;
+        session_search(channel: Option<String>, query: String, scope: Option<Vec<String>>) -> BTreeMap<String, SessionMatch>;
+        transcript_search(id: String, find: TranscriptFind, offset: usize, limit: usize) -> Option<TranscriptSearch>;
         session_usage(id: String) -> Option<UsageTotals>;
         session_turns(id: String) -> Vec<Turn>;
         session_turn(id: String, turn: String) -> Option<Turn>;
@@ -462,9 +516,9 @@ pub trait Store: Send + Sync {
         activity_page(id: String, activity: String, query: ActivityQuery) -> Option<ActivityPage>;
         session_child_ids(id: String) -> Vec<String>;
         artifact_bytes(id: String, iteration: String, index: usize) -> Option<ArtifactBytes>;
-        artifact_meta(id: String, iteration: String, index: usize) -> Option<Value>;
+        artifact_meta(id: String, iteration: String, index: usize) -> Option<StoredFile>;
         turn_attachment_bytes(id: String, turn: String, attachment: String) -> Option<ArtifactBytes>;
-        turn_attachments(id: String, turn: String, attachment: Option<String>, descriptors: bool) -> Option<Vec<Value>>;
+        turn_attachments(id: String, turn: String, attachment: Option<String>, descriptors: bool) -> Option<TurnFiles>;
         agent_task_number(id: String) -> i64;
         agent_get(id: String) -> Option<Agent>;
         agent_list(leader: String) -> Vec<Agent>;

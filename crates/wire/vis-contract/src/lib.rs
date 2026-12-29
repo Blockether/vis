@@ -53,6 +53,7 @@ pub mod refs;
 pub mod routes;
 mod routes_gen;
 pub mod runtime;
+pub mod search;
 pub mod secrets;
 pub mod sessions;
 pub mod settings;

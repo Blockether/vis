@@ -6,7 +6,7 @@ import gatewaySchema from '../../../../contract/schema/gateway.json';
 import councilWake from '../../../../contract/fixtures/council-wake.json';
 import viewCases from '../../../../contract/fixtures/view.json';
 import type { Session, SessionCreateRequest } from './wire.generated';
-import { gatewayCall, inOrder, mockGateway, reply, type GatewayCall } from '../test-gateway';
+import { gatewayCall, inOrder, mockGateway, reply, sessionMatch, type GatewayCall } from '../test-gateway';
 import { sessionRow } from '../test-wire';
 
 class MemoryStorage implements Storage {
@@ -2667,13 +2667,13 @@ it('rejects a marked HTTP 200 Activity export and preserves ordinary body failur
 
 describe('GatewayClient search scopes', () => {
   it('keeps the Council entry on a matched request', async () => {
-    const { council, request, request_kind } = councilWake.turns[0];
+    const { council, request } = councilWake.turns[0];
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
-      sessions: [{ id: 'lead', match: { hits: [{ side: 'request', snippet: request, request_kind, council }] } }],
+      sessions: [{ id: 'lead', match: sessionMatch({ hits: [{ snippet: request, request_kind: 'council', council }] }) }],
     }))));
     const { GatewayClient } = await import('./gateway');
     const search = await new GatewayClient(conn).searchSessions('completed');
-    expect(search.matches[0].hits).toEqual([{ side: 'request', snippet: request, at: null, requestKind: 'council', council }]);
+    expect(search.matches[0].hits).toEqual([{ turnId: 'turn', turnPosition: 0, side: 'request', snippet: request, at: 0, requestKind: 'council', council }]);
   });
 
   it('sends project and OR-group scopes with the cursor and keeps empty scopes explicit', async () => {

@@ -142,5 +142,5 @@ export function Marked({ text, needle, snippet }: { text: string; needle: string
 
 /** The first message hit, the one a press opens; a title-only match has none. */
 function firstHit(match: SessionMatch | null): SessionMatchHit | null {
-  return match?.hits.find((hit) => hit.turnId) ?? match?.hits[0] ?? null;
+  return match?.hits[0] ?? null;
 }

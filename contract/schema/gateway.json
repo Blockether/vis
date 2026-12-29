@@ -13225,11 +13225,7 @@
                     "type": "string"
                   },
                   "side": {
-                    "enum": [
-                      "request",
-                      "reply",
-                      "thinking"
-                    ]
+                    "$ref": "#/$defs/search_side"
                   },
                   "snippet": {
                     "type": [
@@ -13252,7 +13248,8 @@
                   "turn_position",
                   "side",
                   "snippet",
-                  "at"
+                  "at",
+                  "request_kind"
                 ]
               }
             },
@@ -13292,7 +13289,9 @@
             "is_in_title",
             "is_in_request",
             "is_in_reply",
-            "is_in_thinking"
+            "is_in_thinking",
+            "request_snippet",
+            "reply_snippet"
           ]
         },
         "resume": {
@@ -19278,6 +19277,15 @@
         "is_unread"
       ]
     },
+    "search_side": {
+      "description": "Where a search found its words.",
+      "type": "string",
+      "enum": [
+        "request",
+        "reply",
+        "thinking"
+      ]
+    },
     "transcript_search": {
       "type": "object",
       "properties": {
@@ -19302,11 +19310,7 @@
                 "minimum": 0
               },
               "side": {
-                "enum": [
-                  "request",
-                  "reply",
-                  "thinking"
-                ]
+                "$ref": "#/$defs/search_side"
               },
               "snippet": {
                 "type": "string"

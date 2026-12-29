@@ -1303,7 +1303,7 @@ fn search<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
         let mut listed = rows(g, &candidates, &marks);
         if let Some(hits) = &mut hits {
             for (row, facts) in listed.iter_mut().zip(&candidates) {
-                row.found = Some(hits.remove(&facts.session.id).unwrap_or_default());
+                row.found = hits.remove(&facts.session.id);
             }
         }
         seed_first_sight(g, "local", candidates, &marks).await;

@@ -2,9 +2,7 @@ use super::{common::*, sessions};
 use crate::{
     ApiError, Gateway, Method, Params, Request, Response,
     services::ApiFuture,
-    store::{
-        ForkOutcome, StoreError, StoredTurn, TranscriptAttachments, TranscriptFind, TranscriptQuery,
-    },
+    store::{ForkOutcome, StoredTurn, TranscriptAttachments, TranscriptFind, TranscriptQuery},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

@@ -27,6 +27,7 @@ pub(crate) enum Shape {
     LiveView,
     OperatorAction,
     Submission,
+    VisualizationState,
 }
 
 impl Shape {
@@ -42,6 +43,7 @@ impl Shape {
             Self::LiveView => "view/live_view",
             Self::OperatorAction => "view/operator_action",
             Self::Submission => "view/submission",
+            Self::VisualizationState => "gateway/visualization_state",
         }
     }
 

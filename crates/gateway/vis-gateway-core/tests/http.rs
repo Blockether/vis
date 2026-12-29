@@ -889,11 +889,11 @@ impl vis_gateway_core::store::Store for TicketStore {
         tid: String,
         id: Option<String>,
         _: bool,
-    ) -> vis_gateway_core::store::StoreFuture<'_, Option<Vec<Value>>> {
+    ) -> vis_gateway_core::store::StoreFuture<'_, Option<vis_gateway_core::store::TurnFiles>> {
         Box::pin(async move {
             Ok(
                 (sid == TICKET_SID && tid == TICKET_TID && id.as_deref() == Some("a+b"))
-                    .then(|| vec![json!({"id":"a+b"})]),
+                    .then(Default::default),
             )
         })
     }

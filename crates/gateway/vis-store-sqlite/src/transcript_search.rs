@@ -20,12 +20,12 @@ impl SqliteStore {
         mode: FindMode,
         offset: usize,
         limit: usize,
-    ) -> vis_store::Result<TranscriptSearchPage> {
+    ) -> vis_store::Result<TranscriptSearch> {
         if query.trim().is_empty() {
-            return Ok(TranscriptSearchPage::default());
+            return Ok(TranscriptSearch::default());
         }
         let Some(mut page) = Page::new(query, mode, offset, limit) else {
-            return Ok(TranscriptSearchPage::default());
+            return Ok(TranscriptSearch::default());
         };
         self.read(|db| {
             let mut turns = db.prepare_cached(text!(
@@ -43,7 +43,7 @@ impl SqliteStore {
                  WHERE i.session_turn_state_id=?1 ORDER BY i.position"
             ))?;
             let mut turns = turns.query([id])?;
-            let mut position = 0_usize;
+            let mut position = 0_u64;
             while let Some(row) = turns.next()? {
                 let mut cells = Cells::new(row);
                 let turn_id = cells.text()?.unwrap_or_default();
@@ -182,7 +182,7 @@ struct SpokenBlock<'a> {
 #[derive(Clone, Copy)]
 struct Target<'a> {
     turn_id: &'a str,
-    position: usize,
+    position: u64,
 }
 
 /// Folded text keeps the fast path of plain find. Matching case or a pattern reads the text as stored.
@@ -200,7 +200,8 @@ struct Page {
     folded: Vec<u8>,
     offset: usize,
     limit: usize,
-    answer: TranscriptSearchPage,
+    total: usize,
+    hits: Vec<TranscriptSearchHit>,
 }
 
 impl Page {
@@ -226,7 +227,8 @@ impl Page {
             folded: Vec::new(),
             offset,
             limit,
-            answer: TranscriptSearchPage::default(),
+            total: 0,
+            hits: Vec::new(),
         })
     }
 
@@ -250,9 +252,9 @@ impl Page {
         };
         let mut folded = None;
         for (occurrence, range) in ranges.iter().enumerate() {
-            let index = self.answer.total;
-            self.answer.total = index.saturating_add(1);
-            if index < self.offset || self.answer.hits.len() >= self.limit {
+            let index = self.total;
+            self.total = index.saturating_add(1);
+            if index < self.offset || self.hits.len() >= self.limit {
                 continue;
             }
             let (snippet, offsets) = if matches!(self.matcher, Matcher::Folded) {
@@ -261,12 +263,12 @@ impl Page {
             } else {
                 excerpt_stored(text, &ranges, occurrence)
             };
-            self.answer.hits.push(TranscriptSearchHit {
+            self.hits.push(TranscriptSearchHit {
                 turn_id: target.turn_id.into(),
                 turn_position: target.position,
                 side,
                 part: part.map(str::to_owned),
-                occurrence,
+                occurrence: wide(occurrence),
                 snippet,
                 offsets,
             });
@@ -288,11 +290,18 @@ impl Page {
         }
     }
 
-    fn finish(mut self) -> TranscriptSearchPage {
-        let end = self.offset.saturating_add(self.answer.hits.len());
-        self.answer.next_offset = (end < self.answer.total).then_some(end);
-        self.answer
+    fn finish(self) -> TranscriptSearch {
+        let end = self.offset.saturating_add(self.hits.len());
+        TranscriptSearch {
+            hits: self.hits,
+            total: wide(self.total),
+            next_offset: (end < self.total).then_some(wide(end)),
+        }
     }
+}
+
+fn wide(count: usize) -> u64 {
+    u64::try_from(count).unwrap_or(u64::MAX)
 }
 
 fn excerpt(text: &str, folded: &str, first: usize, query: &str) -> (String, Vec<SearchOffset>) {
@@ -319,11 +328,8 @@ fn excerpt(text: &str, folded: &str, first: usize, query: &str) -> (String, Vec<
     let prefix = if raw_lo == 0 { "" } else { "…" };
     let suffix = if raw_hi == text.len() { "" } else { "…" };
     let utf16 = |at| {
-        text.get(raw_lo..at)
-            .unwrap_or_default()
-            .encode_utf16()
-            .count()
-            .saturating_add(prefix.len().min(1))
+        let before = text.get(raw_lo..at).unwrap_or_default();
+        wide(before.encode_utf16().count()).saturating_add((!prefix.is_empty()).into())
     };
     let offsets = folded
         .get(fold_lo..fold_hi)
@@ -365,11 +371,8 @@ fn excerpt_stored(text: &str, ranges: &[Range<usize>], pick: usize) -> (String, 
     let prefix = if lo == 0 { "" } else { "…" };
     let suffix = if hi == text.len() { "" } else { "…" };
     let utf16 = |at| {
-        text.get(lo..at)
-            .unwrap_or_default()
-            .encode_utf16()
-            .count()
-            .saturating_add(prefix.len().min(1))
+        let before = text.get(lo..at).unwrap_or_default();
+        wide(before.encode_utf16().count()).saturating_add((!prefix.is_empty()).into())
     };
     let offsets = ranges
         .iter()

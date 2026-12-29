@@ -342,7 +342,7 @@ fn search(store: &dyn db::Store, args: &Arguments) -> io::Result<Output> {
         .map_err(io::Error::other)?;
     let rows: Vec<_> = groups
         .iter()
-        .flat_map(|group| group.hits.iter().map(|hit| (&group.id, hit)))
+        .flat_map(|group| group.found.hits.iter().map(|hit| (&group.id, hit)))
         .take(limit)
         .collect();
     if rows.is_empty() {
@@ -354,11 +354,7 @@ fn search(store: &dyn db::Store, args: &Arguments) -> io::Result<Output> {
         if rows.len() == 1 { "match" } else { "matches" }
     );
     for (id, hit) in rows {
-        let side = match hit.side {
-            db::SearchSide::Request => "request",
-            db::SearchSide::Reply => "reply",
-            db::SearchSide::Thinking => "thinking",
-        };
+        let side = hit.side.wire();
         let snippet = hit
             .snippet
             .as_deref()

@@ -13,7 +13,7 @@ import { SessionsScreen } from './SessionsScreen';
 import type { ProjectOverview, Session, Space } from '../lib/wire.generated';
 import type { GatewayConn } from '../lib/types';
 import type { SessionSubscriptionHub } from '../lib/subscriptions';
-import { answerTo, gatewayCall, type Answers, type GatewayCall } from '../test-gateway';
+import { answerTo, gatewayCall, sessionMatch, type Answers, type GatewayCall } from '../test-gateway';
 import type { SharedPayload } from '../lib/share-intake';
 import { projectTally, spaceRow, sessionRow } from '../test-wire';
 
@@ -272,7 +272,7 @@ export function searchAnswer(rows: Session[], asked: GatewayCall['query'] = {}) 
     (spaceIds === null || row.space_ids?.some((id) => spaceIds.has(id))));
   const matched = needle
     ? scoped.filter((row) => (row.title ?? '').toLowerCase().includes(needle))
-      .map((row) => ({ ...row, match: { rank: 0, is_in_title: true } }))
+      .map((row) => ({ ...row, match: sessionMatch({ is_in_title: true }) }))
     : scoped;
   const limit = Number(asked.limit ?? 50);
   const offset = Number(asked.after ?? 0);

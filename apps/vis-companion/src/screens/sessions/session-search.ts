@@ -435,7 +435,7 @@ export function useSearchSelection(
   const openResult = useCallback(
     (row: { conn: GatewayConn; session: Session }, hit: SessionMatchHit | null) => {
       rowCommands.read?.(row.conn, row.session);
-      if (!hit?.turnId) {
+      if (!hit) {
         void rowCommands.open(row.conn, row.session.id);
         return;
       }
@@ -444,7 +444,7 @@ export function useSearchSelection(
         turnPosition: hit.turnPosition,
         side: hit.side,
         part: hit.part,
-        terms: hit.turnPosition === undefined ? [] : searchTerms(searchNeedle),
+        terms: searchTerms(searchNeedle),
       });
     },
     [onOpen, rowCommands, searchNeedle],

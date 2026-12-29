@@ -78,15 +78,23 @@ fn fts_keeps_request_reply_and_title_bands() {
     let matches = db
         .session_search(Some("api"), "dia", Some(std::slice::from_ref(&sid)))
         .unwrap();
-    assert_eq!(matches[0].rank, 1);
-    assert!(matches[0].is_in_request && matches[0].is_in_reply);
+    assert_eq!(matches[0].found.rank, 1);
+    assert!(matches[0].found.is_in_request && matches[0].found.is_in_reply);
     assert_eq!(
-        matches[0].hits.iter().map(|h| h.side).collect::<Vec<_>>(),
+        matches[0]
+            .found
+            .hits
+            .iter()
+            .map(|h| h.side)
+            .collect::<Vec<_>>(),
         [SearchSide::Request, SearchSide::Reply]
     );
-    assert_eq!(matches[0].hits[0].turn_id, tid);
-    assert_eq!(matches[0].hits[0].turn_position, 0);
-    assert_eq!(matches[0].hits[1].part.as_deref(), Some(iter.as_str()));
+    assert_eq!(matches[0].found.hits[0].turn_id.as_str(), tid);
+    assert_eq!(matches[0].found.hits[0].turn_position, 0);
+    assert_eq!(
+        matches[0].found.hits[1].part.as_deref(),
+        Some(iter.as_str())
+    );
     // Session search reads requests and prose, as find in a session does: thinking stays out.
     assert!(
         db.session_search(None, "reasoning", None)
@@ -1106,7 +1114,7 @@ fn transcript_search_pages_display_text_in_transcript_order() {
     // Thinking and tool output are not what the person reads, so find skips them.
     assert_eq!(page.total, 3);
     assert_eq!(page.next_offset, Some(2));
-    assert_eq!(page.hits[0].turn_id, first);
+    assert_eq!(page.hits[0].turn_id.as_str(), first);
     assert_eq!(page.hits[0].turn_position, 0);
     assert_eq!(page.hits[0].offsets[0], SearchOffset { start: 3, end: 9 });
     assert_eq!(page.hits[1].side, SearchSide::Reply);
@@ -1120,7 +1128,7 @@ fn transcript_search_pages_display_text_in_transcript_order() {
         .transcript_search(&sid, "needle", FindMode::default(), 2, 10)
         .unwrap();
     assert_eq!(page.next_offset, None);
-    assert_eq!(page.hits[0].turn_id, second);
+    assert_eq!(page.hits[0].turn_id.as_str(), second);
     assert_eq!(page.hits[0].turn_position, 1);
 }
 
@@ -1241,10 +1249,10 @@ fn search_hit_positions_follow_the_transcript_across_branches() {
         asked.iter().collect::<Vec<_>>()
     );
     let found = db.session_search(Some("api"), "quokka", None).unwrap();
-    let hits = &found.iter().find(|s| s.id == sid).unwrap().hits;
+    let hits = &found.iter().find(|s| s.id == sid).unwrap().found.hits;
     let mut positions = hits
         .iter()
-        .map(|h| (h.turn_id.clone(), h.turn_position))
+        .map(|h| (h.turn_id.to_string(), h.turn_position))
         .collect::<Vec<_>>();
     positions.sort_by_key(|p| p.1);
     assert_eq!(
@@ -1255,7 +1263,7 @@ fn search_hit_positions_follow_the_transcript_across_branches() {
             (asked[10].clone(), 10)
         ]
     );
-    let hits = &found.iter().find(|s| s.id == other).unwrap().hits;
+    let hits = &found.iter().find(|s| s.id == other).unwrap().found.hits;
     assert_eq!(
         hits.iter().map(|h| h.turn_position).collect::<Vec<_>>(),
         [3]

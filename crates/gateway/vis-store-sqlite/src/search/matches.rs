@@ -212,7 +212,7 @@ mod tests {
         let session = add_session(&store, "api", 1, 60);
         let found = search(&store, "number 59", None);
         assert_eq!(found[0].id, session);
-        assert_eq!(found[0].hits.len(), 1);
+        assert_eq!(found[0].found.hits.len(), 1);
         assert_eq!(count(&store, super::REPLY_BRANCH, Run), 1);
         assert_eq!(count(&store, super::REPLIES, Run), 0);
     }

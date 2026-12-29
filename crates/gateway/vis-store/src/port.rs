@@ -55,7 +55,7 @@ pub trait SessionStore {
         mode: FindMode,
         offset: usize,
         limit: usize,
-    ) -> Result<TranscriptSearchPage>;
+    ) -> Result<TranscriptSearch>;
     fn session_create(&self, input: &NewSession) -> Result<String>;
     fn session_get(&self, id: &str) -> Result<Option<SessionRecord>>;
     /// Whether `owner` has the session. It reads nothing else of the session.

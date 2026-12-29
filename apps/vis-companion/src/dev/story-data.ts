@@ -699,17 +699,26 @@ export const STORY_SESSION_SEARCH_MATCH: SessionMatch = {
   replySnippet: null,
   hits: [
     {
+      turnId: 'windows-2',
+      turnPosition: 2,
+      requestKind: 'user',
       side: 'request',
       snippet: '**Windows** and _macOS_ need another check.',
       at: Date.UTC(2030, 0, 2, 11, 58, 0),
     },
     {
+      turnId: 'windows-1',
+      turnPosition: 1,
+      requestKind: 'user',
       side: 'reply',
       snippet:
         '**Checking Windows runtime guards.**\nKeep `WINDOWS` enabled; ~~skip Windows~~ is outdated.',
       at: Date.UTC(2030, 0, 2, 11, 57, 0),
     },
     {
+      turnId: 'windows-0',
+      turnPosition: 0,
+      requestKind: 'user',
       side: 'thinking',
       snippet:
         'Compare [Windows documentation](https://example.com/windows) with the `windows` tests.',

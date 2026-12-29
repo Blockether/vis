@@ -349,14 +349,14 @@ export function onTurnSending(
 // out loud), a short preview snippet, and when it happened. Several travel per
 // session, best band first.
 export interface SessionMatchHit {
-  turnId?: string;
-  turnPosition?: number;
+  turnId: string;
+  turnPosition: number;
   part?: string;
   side: TranscriptHit['side'];
-  requestKind?: RequestKind;
+  requestKind: RequestKind;
   council?: TurnCouncil;
   snippet: string;
-  at: number | null;
+  at: number;
 }
 
 // Where ONE row of a search answer matched, plus up to a handful of preview
@@ -404,29 +404,24 @@ export interface FindMode {
 function sessionMatch(sessionId: string, m: NonNullable<Session['match']>): SessionMatch {
   return {
     sessionId,
-    rank: Number(m.rank ?? 0),
-    inTitle: Boolean(m.is_in_title),
-    inRequest: Boolean(m.is_in_request),
-    inReply: Boolean(m.is_in_reply),
-    inThinking: Boolean(m.is_in_thinking),
-    requestSnippet: m.request_snippet ?? null,
-    replySnippet: m.reply_snippet ?? null,
-    hits: (m.hits ?? [])
+    rank: m.rank,
+    inTitle: m.is_in_title,
+    inRequest: m.is_in_request,
+    inReply: m.is_in_reply,
+    inThinking: m.is_in_thinking,
+    requestSnippet: m.request_snippet,
+    replySnippet: m.reply_snippet,
+    hits: m.hits
       .filter((h) => Boolean(h.snippet?.trim()) || h.request_kind === 'council')
       .map((h) => ({
-        side:
-          h.side === 'request'
-            ? ('request' as const)
-            : h.side === 'thinking'
-              ? ('thinking' as const)
-              : ('reply' as const),
+        side: h.side,
         snippet: h.snippet ?? '',
         turnId: h.turn_id,
         turnPosition: h.turn_position,
         part: h.part,
-        ...(h.request_kind ? { requestKind: h.request_kind } : {}),
+        requestKind: h.request_kind,
         ...(h.council ? { council: h.council } : {}),
-        at: h.at ?? null,
+        at: h.at,
       })),
   };
 }
