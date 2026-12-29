@@ -24,10 +24,14 @@ use vis_contract::{
     foreign,
     ids::{AgentRef, SessionId},
     open::Object,
+    package::Descriptor,
     runtime::{ToolBinding, ToolParameter},
 };
 use vis_gateway_core::{
-    ApiError, Gateway, agents, extensions::client::Binding, refs::Ref, store::SettingOwner,
+    ApiError, Gateway, agents,
+    extensions::{client::Binding, names_collide},
+    refs::Ref,
+    store::SettingOwner,
 };
 #[cfg(test)]
 use vis_tools::worker::host::HostFailure;
@@ -35,17 +39,7 @@ use vis_tools::worker::host::{CallbackCancel, SessionCalls, SessionRequest};
 
 use calls::OwnTool;
 
-pub(super) fn same_binding(left: &str, right: &str) -> bool {
-    fn flat(value: &str) -> impl Iterator<Item = u8> + '_ {
-        value.bytes().map(|byte| match byte {
-            b'/' | b'.' | b'-' => b'_',
-            byte => byte,
-        })
-    }
-    flat(left).eq(flat(right))
-}
-
-/// Each name that the gateway binds. No other tool can have one of them, or be inside one.
+/// Each tool name that the gateway binds.
 static OWN: LazyLock<Vec<String>> = LazyLock::new(|| {
     let services = super::runtime::bindings::with_session_services(Vec::new(), true);
     let services = services
@@ -55,16 +49,18 @@ static OWN: LazyLock<Vec<String>> = LazyLock::new(|| {
     calls.chain(services.map(|binding| binding.tool)).collect()
 });
 
-pub(super) fn reserved(name: &str) -> bool {
-    let path = |name: &str| name.replace('-', "_").replace('/', ".");
-    let within = |inner: &str, outer: &str| {
-        inner
-            .strip_prefix(outer)
-            .is_some_and(|rest| rest.starts_with('.'))
-    };
-    let asked = path(name);
-    OWN.iter()
-        .any(|own| same_binding(own, name) || within(&asked, own) || within(own, &asked))
+/// The names that no tool of an extension or a client can have: the tools of Vis, and the
+/// words and names of the session language. An MCP server with one of them gets `mcp_<name>`.
+/// The manual lists them in `extension-api.md`.
+pub(super) fn reserved_names(runtime: &Descriptor) -> Vec<String> {
+    let mut names = OWN.clone();
+    names.extend(["gather", "ctx"].map(str::to_owned));
+    if let Some(runtime) = &super::runtime::interpreter::language(runtime).session {
+        names.push(runtime.tool.name.clone());
+        names.extend(runtime.reserved_names.iter().flatten().cloned());
+        names.extend(runtime.keywords.iter().flatten().cloned());
+    }
+    names
 }
 
 #[derive(Default)]
@@ -216,7 +212,7 @@ impl Bindings {
                     !self
                         .tools
                         .iter()
-                        .any(|client| same_binding(&client.tool, &row.tool))
+                        .any(|client| names_collide(&client.tool, &row.tool))
                 }),
         )
     }
@@ -319,6 +315,22 @@ mod tests {
     use super::*;
     use serde_json::json;
     use vis_contract::services;
+
+    #[test]
+    fn the_manual_lists_each_reserved_name_of_vis() {
+        let manual = include_str!("../../../../../resources/vis-docs/extension-api.md");
+        let (_, list) = manual.split_once("### Reserved tool names").unwrap();
+        let (list, _) = list.split_once("\n###").unwrap();
+        let mut runtime = super::super::runtime::interpreter::LANGUAGE.clone();
+        let session = runtime.session.as_mut().unwrap();
+        session.reserved_names = Some(Vec::new());
+        session.keywords = Some(Vec::new());
+        let missing: Vec<_> = reserved_names(&runtime)
+            .into_iter()
+            .filter(|name| !list.contains(&format!("`{name}`")))
+            .collect();
+        assert_eq!(missing, Vec::<String>::new());
+    }
 
     #[test]
     fn fold_conflict_includes_only_an_available_suggestion() {

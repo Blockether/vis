@@ -43,6 +43,7 @@ use vis_contract::{
     extensions::ExtensionLayer,
     foreign,
     open::{Object, fields_of},
+    package::Descriptor,
     runtime::{ParameterKind, ToolBinding, ToolParameter},
     services::Arguments,
     worker::{
@@ -51,6 +52,7 @@ use vis_contract::{
     },
 };
 use vis_contract::{env::Var, worker::Namespace};
+use vis_gateway_core::extensions::{HeldTool, Names};
 #[cfg(unix)]
 use vis_policy::WorkerPaths;
 #[cfg(unix)]
@@ -1001,23 +1003,35 @@ struct Load<'a> {
 type Started<'a> = vis_gateway_core::ports::BoxFuture<'a, io::Result<(Worker, Bound, Declaration)>>;
 
 impl<'a> Load<'a> {
-    /// Reject conflicting settings before starting the package.
+    /// Reject conflicting settings and tool names before starting the package.
     fn plan(
         &self,
         claimed: &BTreeMap<&str, usize>,
+        names: &mut Names,
         snapshot: Snapshot,
         specs: &[vis_config::SettingSpec],
         starts: &mut Vec<Started<'a>>,
     ) -> Row {
-        if let Some(spec) = specs.iter().find(|spec| {
+        let shared = specs.iter().find(|spec| {
             claimed
                 .get(spec.id.as_str())
                 .is_some_and(|count| *count > 1)
-        }) {
+        });
+        let is_free = match shared {
+            Some(spec) => Err(format!(
+                "Another extension also declares the setting {}.",
+                spec.id
+            )),
+            None => {
+                let tools = named_tools(&snapshot.declaration, snapshot.source_dir.is_some());
+                names.take(snapshot.name(), tools.map(|tool| tool.public))
+            }
+        };
+        if let Err(why) = is_free {
             return Row::Failed(LoadFailure::new(
                 Some(snapshot.name().to_owned()),
                 Some(snapshot.installed.clone()),
-                &format!("Another extension also declares the setting {}.", spec.id),
+                &why,
             ));
         }
         let door = self.dispatcher.map(nested::Dispatcher::door);
@@ -1071,6 +1085,44 @@ fn admitted_row(
             failed.push(LoadFailure::new(Some(label.0), Some(label.1), &error));
             Ok(None)
         }
+    }
+}
+
+/// A declared tool with its name in the worker and its name in the session.
+struct NamedTool<'a> {
+    group: Option<&'a str>,
+    tool: &'a Whole<Tool>,
+    target: String,
+    public: String,
+}
+
+fn named_tools(decl: &Manifest, loose: bool) -> impl Iterator<Item = NamedTool<'_>> {
+    let grouped = !decl.groups.is_empty();
+    let alias = decl.alias.as_ref().unwrap_or(&decl.name);
+    decl.all_tools().map(move |(group, tool)| {
+        let id = &tool.id;
+        let target = group.map_or_else(|| id.clone(), |group| format!("{group}.{id}"));
+        let public = if loose {
+            target.clone()
+        } else if grouped {
+            format!("{}.{}", group.unwrap_or(alias), id)
+        } else {
+            format!("{alias}/{id}")
+        };
+        NamedTool {
+            group,
+            tool,
+            target,
+            public: public.replace('-', "_"),
+        }
+    })
+}
+
+/// The names that the extensions of one load cannot have.
+fn reserved(runtime: &Descriptor) -> Names {
+    Names {
+        reserved: crate::host::callbacks::reserved_names(runtime),
+        ..Names::default()
     }
 }
 
@@ -1910,6 +1962,28 @@ impl Extensions {
         Ok((rows, complete))
     }
 
+    /// Add the names of the extensions and tools that a scope declares. This starts no worker.
+    pub(in crate::host) async fn declared_names(
+        home: PathBuf,
+        root: Option<PathBuf>,
+        resources: &Path,
+        realm: ConfigSources,
+        runtime: Arc<Package>,
+        names: &mut Names,
+    ) -> io::Result<()> {
+        let (rows, _) = Self::reviewed(home, root, resources, realm, runtime).await?;
+        for (row, loose) in rows {
+            names
+                .tools
+                .extend(named_tools(&row, loose).map(|tool| HeldTool {
+                    name: tool.public,
+                    extension: row.name.clone(),
+                }));
+            names.extensions.push(row.name.clone());
+        }
+        Ok(())
+    }
+
     pub(in crate::host) fn load_report<'a>(
         home: PathBuf,
         root: Option<PathBuf>,
@@ -1978,6 +2052,7 @@ impl Extensions {
             }
             // Start the workers that the session needs at once at the same time.
             // Admit them in declaration order after all have answered.
+            let mut names = reserved(runtime.descriptor());
             let mut rows = Vec::new();
             let mut starts = Vec::new();
             let load = Load {
@@ -1992,7 +2067,7 @@ impl Extensions {
                 realm,
             };
             for (snapshot, specs) in snapshots.into_iter().zip(&declarations) {
-                rows.push(load.plan(&claimed, snapshot, specs, &mut starts));
+                rows.push(load.plan(&claimed, &mut names, snapshot, specs, &mut starts));
             }
             let mut started = join_all(starts).await.into_iter();
             for row in rows {
@@ -2050,33 +2125,14 @@ impl Extensions {
         self.workers.push(worker.clone());
         self.add_providers(index, &bound, decl);
         self.add_commands(&worker, &bound, decl);
-        let grouped = !decl.groups.is_empty();
-        let alias = decl.alias.as_ref().unwrap_or(&decl.name);
-        for (group, tool) in decl.all_tools() {
-            let id = &tool.id;
-            let target = group.map_or_else(|| id.clone(), |group| format!("{group}.{id}"));
-            let public = if loose {
-                target.clone()
-            } else if grouped {
-                format!("{}.{}", group.unwrap_or(alias), id)
-            } else {
-                format!("{alias}/{id}")
-            };
-            let public = public.replace('-', "_");
-            if crate::host::callbacks::reserved(&public)
-                || tools
-                    .keys()
-                    .any(|name| crate::host::callbacks::same_binding(name, &public))
-            {
-                continue;
-            }
-            let binding = declared_binding(loose, group, tool);
-            tools.entry(public).or_insert_with(|| Export {
+        for row in named_tools(decl, loose) {
+            let export = Export {
                 worker: index,
-                target,
-                declaration: tool.clone(),
-                binding,
-            });
+                target: row.target,
+                declaration: row.tool.clone(),
+                binding: declared_binding(loose, row.group, row.tool),
+            };
+            tools.insert(row.public, export);
         }
         self.hooks.extend(declared_hooks(decl, &bound, index));
         let context = decl.context.is_some() && bound.bound.iter().any(|id| id == "context");
@@ -2088,8 +2144,14 @@ impl Extensions {
         }
     }
 
-    pub(in crate::host) fn names(&self) -> impl Iterator<Item = &String> {
-        self.tools.keys()
+    pub(in crate::host) fn names(&self) -> impl Iterator<Item = HeldTool> {
+        self.tools.iter().filter_map(|(name, export)| {
+            let extension = self.workers.get(export.worker)?.owner.clone();
+            Some(HeldTool {
+                name: name.clone(),
+                extension,
+            })
+        })
     }
 
     pub(in crate::host) fn declarations(&self) -> impl Iterator<Item = ToolBinding> + '_ {
@@ -3103,24 +3165,63 @@ mod tests {
     }
 
     #[test]
-    fn host_services_keep_their_binding_names() {
-        use crate::host::callbacks::reserved;
-        for (name, expected) in [
-            ("update_goal", true),
-            ("edit", true),
-            ("edit.lines", true),
-            ("bash", !cfg!(windows)),
-            ("app", true),
-            ("app/open", true),
-            ("app/close", false),
-            ("task_wait", true),
-            ("read_text", true),
-            ("update/goal", true),
-            ("editor.edit", false),
-            ("greeter/greet", false),
+    fn an_extension_with_a_reserved_tool_name_does_not_load() {
+        let language = &crate::host::runtime::interpreter::LANGUAGE;
+        let take_all = |decl: &Manifest, loose: bool| {
+            let tools = named_tools(decl, loose).map(|tool| tool.public);
+            reserved(language).take(&decl.name, tools)
+        };
+        let take = |loose: bool, tool: &str| {
+            let decl = declared(json!({"name":"notes", "tools":[{"id":tool}]}));
+            take_all(&decl, loose)
+        };
+        for (tool, word) in [
+            ("update_goal", "update_goal"),
+            ("edit", "edit"),
+            ("edit.lines", "edit"),
+            ("app", "app.open"),
+            ("task-wait", "task.wait"),
+            ("read_text", "read_text"),
+            ("gather", "gather"),
+            ("print", "print"),
         ] {
-            assert_eq!(reserved(name), expected, "{name}");
+            let why = take(true, tool).unwrap_err();
+            let name = tool.replace('-', "_");
+            assert!(why.contains(&format!("`{name}` is reserved")), "{why}");
+            assert!(why.contains(&format!("uses `{word}`")), "{why}");
         }
+        for tool in ["app.close", "editor.edit", "greet"] {
+            assert_eq!(take(true, tool), Ok(()));
+        }
+        // An installed tool has its namespace before it.
+        assert_eq!(take(false, "edit"), Ok(()));
+        let group = |namespace: &str, id: &str| {
+            let methods = json!([{"id":id}]);
+            declared(json!({"name":"notes", "groups":[{"namespace":namespace, "methods":methods}]}))
+        };
+        let why = take_all(&group("task", "wait"), false);
+        assert!(why.unwrap_err().contains("`task.wait`"));
+    }
+
+    #[test]
+    fn two_extensions_cannot_have_one_tool_name() {
+        let mut names = reserved(&crate::host::runtime::interpreter::LANGUAGE);
+        let mut take = |name: &str, tools: Value| {
+            let decl = declared(json!({"name":name, "tools":tools}));
+            let tools = named_tools(&decl, true).map(|tool| tool.public);
+            names.take(name, tools)
+        };
+        take("first", json!([{"id":"notes.add"}])).unwrap();
+        assert_eq!(
+            take("second", json!([{"id":"other"}, {"id":"notes"}])).unwrap_err(),
+            "The tool name `notes` is taken: the extension `first` has the tool `notes.add`. Rename the tool."
+        );
+        // The refused extension holds no name.
+        assert_eq!(take("third", json!([{"id":"other"}])), Ok(()));
+        assert_eq!(
+            take("fourth", json!([{"id":"a-b"}, {"id":"a_b"}])).unwrap_err(),
+            "The tool name `a_b` is taken: the extension `fourth` has the tool `a_b`. Rename the tool."
+        );
     }
 
     #[test]

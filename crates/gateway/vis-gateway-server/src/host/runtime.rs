@@ -556,7 +556,10 @@ impl Installed {
         };
         let package = self.bind_session_package(id, portable).await?;
         let id = package.descriptor().id.clone();
-        let mut names = super::extensions::builtin_names();
+        let mut names = vis_gateway_core::extensions::Names {
+            reserved: super::callbacks::reserved_names(package.descriptor()),
+            ..Default::default()
+        };
         let root = input.root.as_deref().map(PathBuf::from);
         if let Some(resources) = &self.resources
             && !is_member
@@ -590,9 +593,7 @@ impl Installed {
             .map_err(|_| config_error())?;
             if input.client_extensions.is_some() {
                 names.extensions = extensions.iter().map(|row| row.name.clone()).collect();
-                names
-                    .symbols
-                    .extend(installed.names().map(|name| name.replace('/', ".")));
+                names.tools.extend(installed.names());
             }
             if input.model.is_none() && input.model_pref.is_none() {
                 input.model = default_model(&installed, &config.providers());
@@ -610,12 +611,11 @@ impl Installed {
         facts: &SessionFacts,
         names: &mut vis_gateway_core::extensions::Names,
     ) -> Result<(), ApiError> {
-        let Some(resources) = &self.resources else {
+        let Some(package) = self.package(&facts.session.runtime_id) else {
             return Ok(());
         };
-        let id = &facts.session.runtime_id;
-        let selected = self.package(id);
-        let Some(package) = selected else {
+        names.reserved = super::callbacks::reserved_names(package.descriptor());
+        let Some(resources) = &self.resources else {
             return Ok(());
         };
         let settings = self
@@ -624,12 +624,12 @@ impl Installed {
                 facts.session.id.clone(),
             ))
             .await?;
-        super::extensions::loose_names(
-            &self.home,
-            facts.root.as_deref().map(Path::new),
-            &package,
+        super::extensions::Installed::declared_names(
+            self.home.clone(),
+            facts.root.as_deref().map(PathBuf::from),
             resources,
             ConfigSources::from_saved(settings.get(vis_config::SESSION_SOURCES)),
+            package,
             names,
         )
         .await
@@ -2521,16 +2521,7 @@ impl LazyWorker {
             bindings.installed = Some(scope.extensions.clone());
             if configured {
                 let descriptor = self.package.descriptor();
-                let language = if descriptor.language == interpreter::LANGUAGE.language
-                    && descriptor
-                        .session
-                        .as_ref()
-                        .is_some_and(|s| s.keywords.is_none() && s.reserved_names.is_none())
-                {
-                    &*interpreter::LANGUAGE
-                } else {
-                    descriptor
-                };
+                let language = interpreter::language(descriptor);
                 let mut rows = bindings::with_session_services(bindings.declarations(), true);
                 rows.extend(bindings::session_services(true));
                 let bound = super::mcp::bindings::tool_bindings(

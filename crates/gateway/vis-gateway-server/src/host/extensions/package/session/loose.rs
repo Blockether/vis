@@ -413,33 +413,3 @@ pub(super) async fn pick(
     }
     Ok((selected.into_values().collect(), failed))
 }
-
-/// Collect names without binding workers or registering client code.
-pub(in crate::host) async fn names(
-    state: &Path,
-    session_root: Option<&Path>,
-    runtime: &Arc<Package>,
-    resources: &Path,
-    realm: ConfigSources,
-    names: &mut vis_gateway_core::extensions::Names,
-) -> io::Result<()> {
-    if runtime.descriptor().discovery.is_none()
-        || runtime.operation_unavailable(PackageOperation::Extension)
-    {
-        return Ok(());
-    }
-    let (home, user) = crate::host::runtime::host_roots(state)?;
-    let runtime = interpreter::bind_scope(runtime.clone(), &home).await?;
-    let (rows, _) = pick(&home, &user, session_root, realm, &runtime, resources).await?;
-    for row in rows {
-        names.extensions.push(row.name().to_owned());
-        let tools = row.declaration.all_tools().map(|(group, tool)| {
-            let id = &tool.id;
-            group
-                .map_or_else(|| id.clone(), |group| format!("{group}.{id}"))
-                .replace('-', "_")
-        });
-        names.symbols.extend(tools);
-    }
-    Ok(())
-}

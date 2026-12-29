@@ -193,10 +193,77 @@ pub trait Host: Send + Sync {
     }
 }
 
-#[derive(Debug, Default)]
+/// The names in a session that a new extension or tool cannot have.
+#[derive(Clone, Debug, Default)]
 pub struct Names {
     pub extensions: Vec<String>,
-    pub symbols: Vec<String>,
+    /// The tools of Vis and the words of the session language.
+    pub reserved: Vec<String>,
+    pub tools: Vec<HeldTool>,
+}
+
+/// A tool name and the extension that has it.
+#[derive(Clone, Debug)]
+pub struct HeldTool {
+    pub name: String,
+    pub extension: String,
+}
+
+impl Names {
+    /// Take each name of `tools` for `extension`, or take none and say which one is not free.
+    pub fn take(
+        &mut self,
+        extension: &str,
+        tools: impl IntoIterator<Item = String>,
+    ) -> Result<(), String> {
+        let before = self.tools.len();
+        for name in tools {
+            if let Err(why) = self.check(&name) {
+                self.tools.truncate(before);
+                return Err(why);
+            }
+            let extension = extension.to_owned();
+            self.tools.push(HeldTool { name, extension });
+        }
+        Ok(())
+    }
+
+    fn check(&self, tool: &str) -> Result<(), String> {
+        let mut reserved = self.reserved.iter();
+        if let Some(name) = reserved.find(|name| names_collide(name, tool)) {
+            return Err(format!(
+                "The tool name `{tool}` is reserved: Vis or the language of the session uses `{name}`. Rename the tool."
+            ));
+        }
+        let mut held = self.tools.iter();
+        if let Some(HeldTool { name, extension }) =
+            held.find(|held| names_collide(&held.name, tool))
+        {
+            return Err(format!(
+                "The tool name `{tool}` is taken: the extension `{extension}` has the tool `{name}`. Rename the tool."
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// True when the two names give one binding: a runtime can write `/`, `.` and `-` as `_`.
+#[must_use]
+pub fn is_same_binding(left: &str, right: &str) -> bool {
+    let flat = |byte| match byte {
+        b'/' | b'.' | b'-' => b'_',
+        byte => byte,
+    };
+    left.bytes().map(flat).eq(right.bytes().map(flat))
+}
+
+/// True when a session cannot bind both tools: they give one binding, or one of them is the
+/// namespace of the other.
+#[must_use]
+pub fn names_collide(left: &str, right: &str) -> bool {
+    // The shorter path ends first: it is the namespace of the longer one.
+    let mut parts = left.split(['/', '.']).zip(right.split(['/', '.']));
+    is_same_binding(left, right) || parts.all(|(left, right)| is_same_binding(left, right))
 }
 
 #[derive(Debug)]

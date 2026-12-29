@@ -126,7 +126,7 @@ async def load() -> str:
     assert!(
         extensions.contains("sdkservices/save"),
         "{:?}",
-        extensions.names().collect::<Vec<_>>()
+        extensions.names().map(|tool| tool.name).collect::<Vec<_>>()
     );
     let call =
         |name, kwargs| extensions.call(name, vis_contract::foreign::view::<Object>(kwargs).into());

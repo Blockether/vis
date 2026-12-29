@@ -1,6 +1,6 @@
 //! The checks of a client extension and of the result of its call against the contract.
 
-use super::{Expected, invalid_manifest, names_overlap, public};
+use super::{Expected, invalid_manifest, names_collide, public};
 use crate::{
     ApiError,
     rules::{Fault, Shape},
@@ -92,7 +92,7 @@ pub(super) fn manifest(wire: Value) -> Result<Vec<ClientExtension>, ApiError> {
     }
     if gates.any(|gate| {
         let mut tools = tools.clone();
-        tools.any(|tool| names_overlap(&tool.name, &gate.symbol))
+        tools.any(|tool| names_collide(&tool.name, &gate.symbol))
     }) {
         return Err(public(
             400,

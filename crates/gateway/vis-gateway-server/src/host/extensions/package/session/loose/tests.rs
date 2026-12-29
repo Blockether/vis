@@ -139,7 +139,7 @@ async fn pinned_discovery_binds_frozen_sources_and_safe_repository_contributions
         extensions.contains("greet"),
         "{}; {:?}",
         decl.json,
-        extensions.names().collect::<Vec<_>>()
+        extensions.names().map(|tool| tool.name).collect::<Vec<_>>()
     );
     assert!(!extensions.contains("hello/greet"));
     async fn invoke(extensions: &Extensions) -> Value {

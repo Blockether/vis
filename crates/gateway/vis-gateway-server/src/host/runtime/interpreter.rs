@@ -12,7 +12,11 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use vis_contract::{env::Var, foreign, package::Interpreter};
+use vis_contract::{
+    env::Var,
+    foreign,
+    package::{Descriptor, Interpreter, Session},
+};
 pub(super) use vis_python_runtime::virtualenv;
 #[cfg(windows)]
 pub(super) use vis_python_runtime::windows::prepare_shell;
@@ -268,6 +272,17 @@ pub(in crate::host) static LANGUAGE: LazyLock<vis_contract::package::Descriptor>
         ))
         .expect("built-in session descriptor")
     });
+
+/// The descriptor that has the names and words of the language of `runtime`. An older package
+/// of the built-in language does not list them.
+pub(in crate::host) fn language(runtime: &Descriptor) -> &Descriptor {
+    let lists = |session: &Session| session.keywords.is_some() || session.reserved_names.is_some();
+    if runtime.language == LANGUAGE.language && !runtime.session.as_ref().is_some_and(lists) {
+        &LANGUAGE
+    } else {
+        runtime
+    }
+}
 
 // Only new, extension-free sessions can opt in. Never retry a failed launch,
 // change a stored session, or bypass a machine interpreter override.

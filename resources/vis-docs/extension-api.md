@@ -138,6 +138,33 @@ Vis leaves out a setting that it cannot read. The settings page names it under t
 | `detachable=False` | Keeps the tool attached to the call. |
 | `tag` | [Describes the effect](extension-design.md#choose-a-useful-tool-boundary). |
 
+### Reserved tool names
+
+These names belong to Vis. An extension with one of them does not load, and a client cannot register
+one. The message names your tool and the name that it collides with. Rename the tool.
+
+| Names | Purpose |
+| --- | --- |
+| `ls`, `show`, `edit`, `grep` | Files. |
+| `bash`, `bash_operation`, `bash_wait` | The shell. On Windows: `powershell`, `powershell_operation`, `powershell_wait`. |
+| `attach`, `visualize`, `list_attachments`, `get_attachment`, `read_attachment`, `show_attachment` | Attachments. |
+| `doc`, `apropos` | Help. |
+| `ask_form`, `app.open`, `app.operation`, `view.media` | Forms, apps and views. |
+| `council.run`, `council.cancel`, `council.changed`, `council.ask`, `council.answer`, `council.result`, `council.record`, `council.publish`, `council.read`, `council.threads`, `council.get`, `council.members` | The Council. |
+| `task.wait`, `task.operation` | Tasks. |
+| `update_goal`, `fold_session`, `read_session`, `read_text`, `secrets.list`, `secrets.get` | The session. |
+| `gather`, `ctx`, `py3` | The session language. |
+
+- `app` is not free, because of `app.open`. `edit.lines` is not free, because of `edit`. `app.close`
+  is free.
+- `.`, `/`, `-` and `_` are the same character here: `task_wait` is `task.wait`.
+- The keywords and the built-in names of the session language are reserved too, such as `print`,
+  `open` and `list`.
+- Two extensions cannot have the same tool name. The second one does not load.
+
+A tool of an installed extension has the alias before its name: `inventory/edit` is free. A group
+has its own name in that place. A tool of an extension file has no alias, so `edit` is not free there.
+
 ### Name durations `timeout`
 
 A model or a person types tool parameters. Take a duration in seconds as a float, and name it

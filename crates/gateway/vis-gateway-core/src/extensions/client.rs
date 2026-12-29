@@ -3,7 +3,7 @@
 mod validate;
 use validate::Refused;
 
-use super::Names;
+use super::{Names, names_collide};
 use crate::ApiError;
 use serde_json::Value;
 use std::{
@@ -155,14 +155,8 @@ fn owned<'a>(
         .ok_or_else(|| owner_error("The client does not own these session extensions"))
 }
 
-fn conflict(message: &'static str) -> ApiError {
-    public(409, "client_extension_conflict", message)
-}
-
-fn names_overlap(a: &str, b: &str) -> bool {
-    a == b
-        || a.strip_prefix(b).is_some_and(|s| s.starts_with('.'))
-        || b.strip_prefix(a).is_some_and(|s| s.starts_with('.'))
+fn conflict(message: &str) -> ApiError {
+    ApiError::new(409, "client_extension_conflict", message).public(message)
 }
 
 /// A validated set of callbacks without any session or lease side effects.
@@ -219,20 +213,22 @@ fn check_names(
     by_name: &ByName<'_>,
     existing: &Names,
 ) -> Result<(), ApiError> {
-    let aliases: BTreeSet<_> = specs.iter().map(|spec| &spec.alias).collect();
-    let tools = specs.iter().flat_map(|spec| &spec.symbols);
-    let tools: Vec<_> = tools.map(|tool| tool.name.as_str()).collect();
-    if aliases.len() != specs.len()
-        || existing
-            .extensions
-            .iter()
-            .any(|n| by_name.contains_key(n.as_str()))
-        || tools.iter().enumerate().any(|(i, a)| {
-            tools.iter().skip(i + 1).any(|b| names_overlap(a, b))
-                || existing.symbols.iter().any(|b| names_overlap(a, b))
-        })
-    {
-        return Err(conflict("Extension or symbol name already exists"));
+    let mut held = existing.extensions.iter();
+    if let Some(name) = held.find(|name| by_name.contains_key(name.as_str())) {
+        let message = format!("The session already has an extension `{name}`.");
+        return Err(conflict(&message));
+    }
+    let mut aliases = BTreeSet::new();
+    if let Some(spec) = specs.iter().find(|spec| !aliases.insert(&spec.alias)) {
+        let message = format!("Two extensions have the alias `{}`.", spec.alias);
+        return Err(conflict(&message));
+    }
+    let mut names = existing.clone();
+    for spec in specs {
+        let tools = spec.symbols.iter().map(|tool| tool.name.clone());
+        names
+            .take(&spec.name, tools)
+            .map_err(|why| conflict(&why))?;
     }
     Ok(())
 }
@@ -522,6 +518,63 @@ mod tests {
         registry
             .register("s".into(), owner.into(), manifest(), &Names::default())
             .unwrap();
+    }
+
+    #[test]
+    fn a_refused_name_is_in_the_message() {
+        let named = |tool: &str| {
+            let text = manifest().to_string().replace("fixture.echo", tool);
+            serde_json::from_str::<Value>(&text).unwrap()
+        };
+        let existing = Names {
+            extensions: vec!["greeting".into()],
+            reserved: vec!["edit".into(), "task.wait".into()],
+            tools: vec![crate::extensions::HeldTool {
+                name: "notes/add".into(),
+                extension: "notes".into(),
+            }],
+        };
+        let refusal = |wire: Value| {
+            let registry = Registry::default();
+            let created = Manifest::check(wire.clone()).and_then(|own| own.fits(&existing));
+            let error = registry.register("s".into(), "a".into(), wire, &existing);
+            let error = error.unwrap_err();
+            assert_eq!(created.unwrap_err().envelope(), error.envelope());
+            assert_eq!(
+                (error.status, error.kind()),
+                (409, "client_extension_conflict")
+            );
+            error.envelope()["error"]["message"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        for (tool, word) in [
+            ("edit", "edit"),
+            ("edit.lines", "edit"),
+            ("task", "task.wait"),
+            ("task_wait", "task.wait"),
+        ] {
+            assert_eq!(
+                refusal(named(tool)),
+                format!(
+                    "The tool name `{tool}` is reserved: Vis or the language of the session uses `{word}`. Rename the tool."
+                )
+            );
+        }
+        assert_eq!(
+            refusal(named("notes.add")),
+            "The tool name `notes.add` is taken: the extension `notes` has the tool `notes/add`. Rename the tool."
+        );
+        let mut held = manifest();
+        held["extensions"][0]["name"] = "greeting".into();
+        assert_eq!(
+            refusal(held),
+            "The session already has an extension `greeting`."
+        );
+        let registry = Registry::default();
+        let free = registry.register("s".into(), "a".into(), named("notes.edit"), &existing);
+        assert!(free.is_ok());
     }
 
     #[test]

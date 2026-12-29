@@ -56,7 +56,7 @@ def gateway(request):
             return 409, {
                 "error": {
                     "type": "client_extension_conflict",
-                    "message": "Extension or symbol name already exists",
+                    "message": "Two extensions have the alias `tools`.",
                 }
             }
 

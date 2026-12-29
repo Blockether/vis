@@ -64,7 +64,7 @@ pub(crate) fn end_host_programs() {
 pub(super) use package::session::{
     AutomationCall, Extensions as Installed, Hold, HostContext as InstalledContext, LoadFailure,
     layers,
-    loose::{clear as clear_loose_discovery, names as loose_names},
+    loose::clear as clear_loose_discovery,
     package_skills, reads, run_automation,
     services::{Definition, release_session as release_worker_views, ui_media as media},
     setting_owner,
@@ -162,7 +162,7 @@ impl extensions::Host for NativeExtensions {
 
     fn names<'a>(&'a self, facts: &'a SessionFacts) -> ApiFuture<'a, Names> {
         Box::pin(async move {
-            let mut names = builtin_names();
+            let mut names = Names::default();
             #[cfg(any(
                 all(
                     any(target_os = "macos", target_os = "linux"),
@@ -183,25 +183,6 @@ impl extensions::Host for NativeExtensions {
             let _ = (&facts, &mut names);
             Ok(names)
         })
-    }
-}
-
-pub(super) fn builtin_names() -> Names {
-    Names {
-        symbols: [
-            "py3",
-            vis_contract::services::SHELL,
-            "council",
-            "vis",
-            "doc",
-            "apropos",
-            "ls",
-            "grep",
-            "attach",
-        ]
-        .map(str::to_owned)
-        .into(),
-        extensions: vec![],
     }
 }
 

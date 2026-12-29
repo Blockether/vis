@@ -314,7 +314,7 @@ impl Session {
         let (_, export) = self
             .tools
             .iter()
-            .find(|(binding, _)| crate::host::callbacks::same_binding(binding, name))
+            .find(|(binding, _)| vis_gateway_core::extensions::is_same_binding(binding, name))
             .ok_or_else(|| unknown(name, self.tools.keys()))?;
         let worker = self
             .workers

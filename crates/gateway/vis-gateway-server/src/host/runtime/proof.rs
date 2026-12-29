@@ -1199,11 +1199,19 @@ ext.expose(greet, name="greet")
             }]}
         })
     };
-    for (name, tool) in [("greeting", "lookup"), ("client-tool", "greet")] {
+    for (name, tool, word) in [
+        ("greeting", "lookup", "greeting"),
+        ("client-tool", "greet", "greet"),
+        ("client-tool", "edit", "edit"),
+        ("client-tool", "task", "task.wait"),
+        ("client-tool", "print", "print"),
+    ] {
         let (status, reply) =
             call(&gateway, "POST", "/v1/sessions", lease, request(name, tool)).await;
         assert_eq!(status, 409, "{name}/{tool}: {reply}");
         assert_eq!(reply["error"]["type"], "client_extension_conflict");
+        let message = reply["error"]["message"].as_str().unwrap();
+        assert!(message.contains(&format!("`{word}`")), "{message}");
     }
     let (status, sessions) = call(
         &gateway,
