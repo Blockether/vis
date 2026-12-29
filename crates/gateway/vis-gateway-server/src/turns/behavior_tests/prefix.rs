@@ -436,7 +436,7 @@ impl Work {
             kind: "image".into(),
             media_type: "image/png".into(),
             label: None,
-            audience: "both".into(),
+            audience: vis_contract::turns::AttachmentAudience::Both,
             data: AttachmentData::Bytes(vis_codec::base64::base64_decode(PNG).unwrap()),
         };
         files.record(&caller, draft).unwrap();

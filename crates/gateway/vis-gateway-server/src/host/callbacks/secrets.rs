@@ -2,9 +2,11 @@
 //! cannot store or delete one, so a model cannot unmask a value or plant one. No answer carries a value: only `secrets.get` returns one, to the
 //! block that asked, and the boundary masks the block's own printed output.
 
-use serde_json::{Map, Value, json};
-use vis_contract::secrets::SecretList;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use vis_contract::{foreign, secrets::SecretList};
 use vis_gateway_core::{ApiError, Gateway, secrets::Secrets};
+use vis_guest::runtime::Object;
 
 use super::{GET_SECRET, LIST_SECRETS};
 
@@ -17,28 +19,33 @@ pub(in crate::host) fn has_marker(text: &str) -> bool {
     text.contains(MARKER)
 }
 
+/// The arguments of `secrets.get`.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Named {
+    #[serde(deserialize_with = "foreign::filled")]
+    name: Option<String>,
+}
+
 pub(super) async fn call(
     gw: &Gateway,
     sid: &str,
     activation: &str,
     tool: &str,
-    args: Value,
+    args: Object,
 ) -> Result<Value, ApiError> {
-    let fields = args.as_object().cloned().unwrap_or_default();
-    let name = |key: &str| fields.get(key).and_then(Value::as_str);
     match tool {
         LIST_SECRETS => {
-            only(&fields, &[])?;
             active(gw, sid, activation)?;
             let secrets = gw.with_secrets(sid, |secrets| secrets.list(sid)).await?;
             Ok(json!(SecretList { secrets }))
         }
         GET_SECRET => {
-            only(&fields, &["name"])?;
             active(gw, sid, activation)?;
-            let name = name("name").ok_or_else(invalid)?;
+            let Named { name } = foreign::view(args);
+            let name = name.ok_or_else(invalid)?;
             let read = |secrets: &mut Secrets| {
-                let value = secrets.value(sid, name).map(str::to_owned);
+                let value = secrets.value(sid, &name).map(str::to_owned);
                 secrets.is_jailed(sid).then_some(value)
             };
             let Some(value) = gw.with_secrets(sid, read).await? else {
@@ -60,15 +67,6 @@ pub(super) async fn call(
         }
         _ => Err(invalid()),
     }
-}
-
-/// Refuse a call that names a field it does not take.
-fn only(fields: &Map<String, Value>, keys: &[&str]) -> Result<(), ApiError> {
-    fields
-        .keys()
-        .all(|key| keys.contains(&key.as_str()))
-        .then_some(())
-        .ok_or_else(invalid)
 }
 
 /// Refuse a call that is not made by the active block of the session.
@@ -147,6 +145,7 @@ pub(in crate::host) async fn restore_value(
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
+    use vis_guest::runtime::Object;
 
     use serde_json::json;
     use vis_gateway_core::{
@@ -221,7 +220,7 @@ mod tests {
             SID,
             "a",
             super::GET_SECRET,
-            json!({"name":"PW"}),
+            Object::from_iter([("name".into(), json!("PW"))]),
         ));
         assert!(direct.is_err());
         let gh = format!("{}GH]", super::MARKER);
@@ -245,7 +244,14 @@ mod tests {
                 turns: Arc::new(Block(is_active)),
                 ..Default::default()
             });
-            ready(super::call(&gw, SID, "a", super::LIST_SECRETS, json!({}))).is_ok()
+            ready(super::call(
+                &gw,
+                SID,
+                "a",
+                super::LIST_SECRETS,
+                Object::new(),
+            ))
+            .is_ok()
         };
         assert_eq!([true, false].map(is_answered), [true, false]);
     }

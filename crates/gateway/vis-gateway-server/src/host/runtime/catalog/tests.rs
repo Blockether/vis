@@ -3,6 +3,13 @@ use serde_json::{Value, json};
 use vis_contract::runtime::ToolParameter;
 use vis_guest::runtime::services::binding;
 
+fn named(args: Value) -> Arguments {
+    let Value::Object(args) = args else {
+        panic!("arguments have names");
+    };
+    args.into()
+}
+
 #[test]
 fn configure_uses_the_same_declarations_as_legacy() {
     let rows = crate::host::runtime::bindings::with_session_services(vec![], true);
@@ -23,29 +30,28 @@ fn configure_uses_the_same_declarations_as_legacy() {
     );
     assert!(
         catalog
-            .admit(
-                "session.ask_form",
-                json!({"request":{}}).as_object().unwrap()
-            )
+            .admit("session.ask_form", named(json!({"request":{}})))
             .is_ok()
     );
-    assert!(catalog.admit("session.ask_form", &Object::new()).is_err());
+    assert!(
+        catalog
+            .admit("session.ask_form", Arguments::default())
+            .is_err()
+    );
     assert!(
         catalog
             .admit(
                 "session.ask_form",
-                json!({"request":{},"session_id":"smuggled"})
-                    .as_object()
-                    .unwrap()
+                named(json!({"request":{},"session_id":"smuggled"}))
             )
             .is_err()
     );
     assert!(
         catalog
-            .admit("session.grep", json!({"query":"foo"}).as_object().unwrap())
+            .admit("session.grep", named(json!({"query":"foo"})))
             .is_ok()
     );
-    assert!(catalog.admit("unknown", &Object::new()).is_err());
+    assert!(catalog.admit("unknown", Arguments::default()).is_err());
 }
 
 #[test]
@@ -53,7 +59,7 @@ fn a_refused_admit_names_the_argument_and_the_ones_it_takes() {
     let catalog = Catalog::new(crate::host::runtime::bindings::session_services(true)).unwrap();
     let message = |args: Value| {
         let error = catalog
-            .admit("session.task_operation", args.as_object().unwrap())
+            .admit("session.task_operation", named(args))
             .unwrap_err();
         let envelope = error.envelope();
         envelope["error"]["message"]
@@ -74,12 +80,29 @@ fn a_refused_admit_names_the_argument_and_the_ones_it_takes() {
         catalog
             .admit(
                 "session.task_operation",
-                json!({"handle":{"id":"a18","token":"t"},"operation":"snapshot"})
-                    .as_object()
-                    .unwrap()
+                named(json!({"handle":{"id":"a18","token":"t"},"operation":"snapshot"}))
             )
             .is_ok()
     );
+}
+
+#[test]
+fn a_call_has_the_same_arguments_by_place_by_name_and_mixed() {
+    let catalog = Catalog::new(crate::host::runtime::bindings::session_services(true)).unwrap();
+    let handle = json!({"id":"a18","token":"t"});
+    let whole = json!({"handle":handle,"operation":"snapshot"});
+    let mixed = Arguments {
+        positional: vec![handle.clone()],
+        ..named(json!({"operation":"snapshot"}))
+    };
+    for args in [
+        named(whole.clone()),
+        vec![handle, json!("snapshot")].into(),
+        mixed,
+    ] {
+        let bound = catalog.admit("session.task_operation", args).unwrap();
+        assert_eq!(json!(bound), whole);
+    }
 }
 
 #[test]
@@ -117,19 +140,14 @@ fn language_calls_bind_once_and_validate_only_the_selected_runner() {
     let eval = tools.iter().find(|row| row.id == "py.repl_eval").unwrap();
     assert_eq!(eval.path, ["py", "repl_eval"]);
     assert_eq!(eval.params, [ToolParameter::new("code", true)]);
-    let route = |id, args: Value| catalog.admit(id, args.as_object().unwrap());
-    assert_eq!(
-        route("rs.run_tests", json!({"package":"sample"})).unwrap(),
-        "rs.run_tests"
-    );
-    assert_eq!(
-        route("py.run_tests", json!({"coverage":true})).unwrap(),
-        "py.run_tests"
-    );
-    assert_eq!(
-        route("other.run_tests", json!({})).unwrap(),
-        "other.run_tests"
-    );
+    let route = |id, args: Value| catalog.admit(id, named(args));
+    for (id, args) in [
+        ("rs.run_tests", json!({"package":"sample"})),
+        ("py.run_tests", json!({"coverage":true})),
+        ("other.run_tests", json!({})),
+    ] {
+        assert_eq!(json!(route(id, args.clone()).unwrap()), args, "{id}");
+    }
     assert!(route("rs.run_tests", json!({"coverage":true})).is_err());
     assert!(route("py.run_tests", json!({"language":"python"})).is_err());
     assert!(route("py.repl_eval", json!({})).is_err());

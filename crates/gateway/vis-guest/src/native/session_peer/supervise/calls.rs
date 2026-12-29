@@ -1,11 +1,13 @@
 use super::{request::Answer, *};
+use crate::runtime::services::Arguments;
+use serde::Serialize;
 
 #[derive(Debug)]
 pub struct Call {
     pub key: EvalKey,
     pub id: u64,
     pub tool: String,
-    pub args: Map<String, Value>,
+    pub args: Arguments,
     /// Inner literal bytes attested by the peer for this invoke only.
     pub fold_span: Option<std::ops::Range<usize>>,
 }
@@ -55,7 +57,7 @@ impl fmt::Debug for PreparedReply {
 }
 
 impl ReplyEncoder {
-    pub fn encode(self, value: Value) -> Option<PreparedReply> {
+    pub fn encode(self, value: &impl Serialize) -> Option<PreparedReply> {
         let lease = self.0.upgrade()?;
         prepare(&lease, Ok(value))
     }
@@ -135,10 +137,17 @@ fn current(state: &State, lease: &Arc<Lease>) -> bool {
 }
 
 fn finish(lease: &Arc<Lease>, result: Reply) -> bool {
-    prepare(lease, result).is_some_and(|reply| publish(lease, reply.encoded))
+    let reply = match result {
+        Ok(value) => prepare(lease, Ok(&value)),
+        Err(fault) => prepare::<Value>(lease, Err(&fault)),
+    };
+    reply.is_some_and(|reply| publish(lease, reply.encoded))
 }
 
-fn prepare(lease: &Arc<Lease>, result: Reply) -> Option<PreparedReply> {
+fn prepare<T: Serialize>(
+    lease: &Arc<Lease>,
+    result: std::result::Result<&T, &Fault>,
+) -> Option<PreparedReply> {
     let core = lease.core.upgrade()?;
     let id = lease.id;
     let limits = {
@@ -149,14 +158,8 @@ fn prepare(lease: &Arc<Lease>, result: Reply) -> Option<PreparedReply> {
         state.limits
     };
     let encoded = encode_call_result(id, result, limits).or_else(|_| {
-        encode_call_result(
-            id,
-            Err(Fault::new(
-                "limit",
-                "Host service result exceeds wire bounds",
-            )),
-            limits,
-        )
+        let fault = Fault::new("limit", "Host service result exceeds wire bounds");
+        encode_error(id, &fault, limits).map(CallResult::Inline)
     });
     Some(PreparedReply {
         lease: Arc::downgrade(lease),
@@ -200,12 +203,16 @@ enum CallResult {
     Bulk(ReplyBlob),
 }
 
-fn encode_call_result(id: u64, result: Reply, limits: Limits) -> io::Result<CallResult> {
+fn encode_call_result<T: Serialize>(
+    id: u64,
+    result: std::result::Result<&T, &Fault>,
+    limits: Limits,
+) -> io::Result<CallResult> {
     let value = match result {
         Ok(value) => value,
-        Err(error) => return encoded_reply(id, Err(error), limits).map(CallResult::Inline),
+        Err(fault) => return encode_error(id, fault, limits).map(CallResult::Inline),
     };
-    let bytes = wire::encode_payload(&value, limits.tool_result_bytes, limits.depth)?;
+    let (bytes, deepest) = wire::encode_payload(value, limits.tool_result_bytes, limits.depth)?;
     if bytes.len() > bulk::CHUNK_BYTES || bytes.len() + 512 > limits.frame_bytes {
         let header = Answer::ValueBlob(bulk::seal(&bytes)).encode(id, limits)?;
         let charge = header.capacity() + bytes.capacity();
@@ -219,7 +226,7 @@ fn encode_call_result(id: u64, result: Reply, limits: Limits) -> io::Result<Call
     }
     // The inline envelope consumes one level. Its u64 id and punctuation
     // fit in the frame headroom above. Reuse the already checked JSON.
-    if limits.depth == 0 || !wire::depth_ok(&value, limits.depth - 1) {
+    if deepest >= limits.depth {
         return Err(wire::invalid("session depth exceeded"));
     }
     let mut frame = Vec::with_capacity(bytes.len() + 40);
@@ -235,15 +242,17 @@ fn encoded_reply(id: u64, result: Reply, limits: Limits) -> io::Result<Vec<u8>> 
             Answer::Value(&value).encode(id, limits)
         }
         Ok(_) => Err(wire::invalid("tool result limit")),
-        Err(fault) => {
-            let error = serde_json::to_value(&fault)?;
-            if !wire::fits(&error, limits.metadata_bytes, limits.depth) {
-                return Err(wire::invalid("tool error limit"));
-            }
-            wire::validate("error", &error)?;
-            Answer::Error(&fault).encode(id, limits)
-        }
+        Err(fault) => encode_error(id, &fault, limits),
     }
+}
+
+fn encode_error(id: u64, fault: &Fault, limits: Limits) -> io::Result<Vec<u8>> {
+    let error = serde_json::to_value(fault)?;
+    if !wire::fits(&error, limits.metadata_bytes, limits.depth) {
+        return Err(wire::invalid("tool error limit"));
+    }
+    wire::validate("error", &error)?;
+    Answer::Error(fault).encode(id, limits)
 }
 
 fn end_wait(state: &mut State, id: u64) -> bool {
@@ -343,11 +352,13 @@ pub(super) struct Invoke {
     pub(super) eval: u64,
     pub(super) revision: u64,
     tool: String,
+    /// The arguments by name beside a list of the others.
+    kwargs: Option<Value>,
     fold_span: Option<std::ops::Range<usize>>,
 }
 
-/// The arguments of an invoke. Their shape belongs to the tool.
-pub(super) enum Arguments {
+/// The arguments of an invoke: an object with their names, or a list in their order.
+pub(super) enum Payload {
     Inline(Value),
     /// They follow as bytes with this seal.
     Stream(Seal),
@@ -362,6 +373,7 @@ enum InvokeKey {
     Revision,
     Tool,
     Args,
+    Kwargs,
     ArgsBlob,
     FoldSpan,
 }
@@ -375,10 +387,10 @@ pub(super) struct InvokeCancel {
 
 impl Invoke {
     /// The contract accepts only a frame with each fixed field and one form of the arguments.
-    pub(super) fn read(frame: Value) -> io::Result<(Self, Arguments)> {
+    pub(super) fn read(frame: Value) -> io::Result<(Self, Payload)> {
         wire::validate("invoke", &frame)?;
         let mut invoke = Self::default();
-        let mut args = Arguments::Inline(Value::Null);
+        let mut args = Payload::Inline(Value::Null);
         for (key, field) in wire::fields(frame)? {
             match InvokeKey::deserialize(wire::key(&key))? {
                 InvokeKey::Id => invoke.id = u64::deserialize(field)?,
@@ -386,8 +398,9 @@ impl Invoke {
                 InvokeKey::Eval => invoke.eval = u64::deserialize(field)?,
                 InvokeKey::Revision => invoke.revision = u64::deserialize(field)?,
                 InvokeKey::Tool => invoke.tool = String::deserialize(field)?,
-                InvokeKey::Args => args = Arguments::Inline(field),
-                InvokeKey::ArgsBlob => args = Arguments::Stream(Seal::deserialize(field)?),
+                InvokeKey::Args => args = Payload::Inline(field),
+                InvokeKey::Kwargs => invoke.kwargs = Some(field),
+                InvokeKey::ArgsBlob => args = Payload::Stream(Seal::deserialize(field)?),
                 InvokeKey::FoldSpan => invoke.fold_span = Some(Deserialize::deserialize(field)?),
             }
         }
@@ -402,6 +415,20 @@ impl InvokeCancel {
     }
 }
 
+/// `args` holds the arguments by name or by place. Only the places can have `kwargs` beside them.
+fn arguments(args: Value, kwargs: Option<Value>) -> io::Result<Arguments> {
+    match (args, kwargs) {
+        (Value::Object(named), None) => Ok(named.into()),
+        (Value::Array(positional), None) => Ok(positional.into()),
+        (Value::Array(positional), Some(Value::Object(named))) => {
+            Ok(Arguments { positional, named })
+        }
+        _ => Err(wire::invalid(
+            "invoke arguments are an object, or a list with kwargs",
+        )),
+    }
+}
+
 pub(super) fn invoke(
     core: &Arc<Core>,
     invoke: Invoke,
@@ -413,13 +440,17 @@ pub(super) fn invoke(
         eval,
         revision,
         tool,
+        kwargs,
         fold_span: evidence,
     } = invoke;
     let limits = core.state().limits;
-    let fits = wire::fits(&args, limits.args_bytes, limits.depth);
-    let Value::Object(args) = args else {
-        return Err(wire::invalid("named invoke arguments required"));
-    };
+    let more = kwargs.as_ref().map_or(0, vis_codec::wire::json_len);
+    let left = limits.args_bytes.saturating_sub(more);
+    let fits = wire::fits(&args, left, limits.depth)
+        && kwargs
+            .as_ref()
+            .is_none_or(|named| wire::fits(named, limits.args_bytes, limits.depth));
+    let args = arguments(args, kwargs)?;
     let key = EvalKey {
         generation: core.generation,
         eval,
@@ -468,14 +499,17 @@ pub(super) fn invoke(
 fn fold_span(
     span: std::ops::Range<usize>,
     source: &str,
-    args: &Map<String, Value>,
+    args: &Arguments,
 ) -> Option<std::ops::Range<usize>> {
-    /// The argument of a fold that a span can prove.
+    /// The argument of a fold that a span can prove: the second one.
     #[derive(Deserialize)]
     struct Fold<'a> {
         gist: &'a str,
     }
-    let Fold { gist } = Fold::deserialize(args).ok()?;
+    let gist = match args.positional.as_slice() {
+        [_, Value::String(gist), ..] => gist,
+        _ => Fold::deserialize(&args.named).ok()?.gist,
+    };
     (!gist.is_empty() && source.get(span.clone())? == gist).then_some(span)
 }
 
@@ -559,8 +593,7 @@ mod tests {
             depth: 3,
             ..Limits::default()
         };
-        let CallResult::Inline(frame) = encode_call_result(123, Ok(value.clone()), limits).unwrap()
-        else {
+        let CallResult::Inline(frame) = encode_call_result(123, Ok(&value), limits).unwrap() else {
             panic!()
         };
         assert_eq!(
@@ -568,17 +601,17 @@ mod tests {
             encoded_reply(123, Ok(value.clone()), limits).unwrap()
         );
         limits.depth -= 1;
-        assert!(encode_call_result(123, Ok(value.clone()), limits).is_err());
+        assert!(encode_call_result(123, Ok(&value), limits).is_err());
         limits.depth += 1;
         limits.tool_result_bytes -= 1;
-        assert!(encode_call_result(123, Ok(value), limits).is_err());
+        assert!(encode_call_result(123, Ok(&value), limits).is_err());
     }
 
     #[test]
     fn bulk_seals_exact_payload_without_line_ending() {
         let value = Value::String("x".repeat(bulk::CHUNK_BYTES));
         let expected = serde_json::to_vec(&value).unwrap();
-        let CallResult::Bulk(blob) = encode_call_result(5, Ok(value), Limits::default()).unwrap()
+        let CallResult::Bulk(blob) = encode_call_result(5, Ok(&value), Limits::default()).unwrap()
         else {
             panic!()
         };

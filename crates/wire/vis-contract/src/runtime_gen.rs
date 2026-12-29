@@ -17,14 +17,6 @@ crate::vocab::vocabulary! {
         OSError => "OSError",
         RuntimeError => "RuntimeError",
     }
-    /// `runtime.json` `/$defs/page_all/properties/door`.
-    PageAllDoor {
-        PageAll => "page_all",
-    }
-    /// `runtime.json` `/$defs/page_next/properties/door`.
-    PageNextDoor {
-        PageNext => "page_next",
-    }
     /// Whether the runtime saves its session state.
     /// `runtime.json` `/$defs/runtime_descriptor/properties/persistence`.
     RuntimeDescriptorPersistence {
@@ -39,27 +31,6 @@ crate::vocab::vocabulary! {
         KeywordOnly => "keyword_only",
         VarKeyword => "var_keyword",
     }
-}
-
-/// Use base64 to send and receive bytes.
-/// `runtime.json` `/$defs/bytes_envelope`.
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct BytesEnvelope {
-    /// Bounds: `pattern`
-    /// `^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?(?![\s\S])`.
-    #[serde(rename = "__vis_bytes__")]
-    pub vis_bytes__: String,
-}
-
-/// `runtime.json` `/$defs/display_envelope`.
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct DisplayEnvelope {
-    #[serde(rename = "__vis_display__")]
-    pub vis_display__: String,
-    /// A guest tool argument or result is JSON. A reserved key marks a protocol envelope. Decode
-    /// nested envelopes in arrays and ordinary maps. Send a path as a string. The host sends page,
-    /// print, bind, and display envelopes.
-    pub value: Option<crate::open::Any>,
 }
 
 /// `runtime.json` `/$defs/file_error`.
@@ -131,81 +102,6 @@ impl OutsideCode {
             line,
         }
     }
-}
-
-/// `runtime.json` `/$defs/page_all`.
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct PageAll {
-    pub door: PageAllDoor,
-    /// Bounds: `pattern` `^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`.
-    pub token: String,
-}
-
-/// Return page text, a cursor, extra data, and calls for more text.
-/// `runtime.json` `/$defs/page_envelope`.
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct PageEnvelope {
-    #[serde(rename = "__vis_page__")]
-    pub vis_page__: PageReply,
-}
-
-/// `runtime.json` `/$defs/page_next`.
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct PageNext {
-    pub door: PageNextDoor,
-    /// Bounds: `pattern` `^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`.
-    pub token: String,
-}
-
-/// Show text when the user prints the page. Decode the fields in data. If next is null, there is no
-/// next call.
-/// `runtime.json` `/$defs/page_envelope/properties/__vis_page__`.
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct PageReply {
-    pub text: String,
-    pub next_offset: Option<PageReplyNextOffset>,
-    pub next: Option<PageNext>,
-    pub all: PageAll,
-    pub data: std::collections::BTreeMap<String, crate::open::Any>,
-}
-
-/// Use one offset for a single list or one entry per path for a batch. A null entry means that path
-/// has no next page. Use next to decide whether to make another call.
-/// `runtime.json` `/$defs/page_envelope/properties/__vis_page__/properties/next_offset`.
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
-#[serde(untagged, try_from = "crate::open::Any")]
-pub enum PageReplyNextOffset {
-    Number(u64),
-    List(Vec<Option<u64>>),
-}
-
-impl TryFrom<crate::open::Any> for PageReplyNextOffset {
-    type Error = String;
-
-    fn try_from(value: crate::open::Any) -> Result<Self, String> {
-        match value {
-            crate::open::Any::Number(_) => crate::open::exact(value).map(Self::Number),
-            crate::open::Any::Array(_) => crate::open::exact(value).map(Self::List),
-            crate::open::Any::Null
-            | crate::open::Any::Bool(_)
-            | crate::open::Any::String(_)
-            | crate::open::Any::Object(_) => {
-                Err("The value is not one of: number, list.".to_owned())
-            }
-        }
-    }
-}
-
-/// Print the text if it is not null. Then decode and return value.
-/// `runtime.json` `/$defs/print_envelope`.
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct PrintEnvelope {
-    #[serde(rename = "__vis_print__")]
-    pub vis_print__: Option<String>,
-    /// A guest tool argument or result is JSON. A reserved key marks a protocol envelope. Decode
-    /// nested envelopes in arrays and ordinary maps. Send a path as a string. The host sends page,
-    /// print, bind, and display envelopes.
-    pub value: Option<crate::open::Any>,
 }
 
 /// `gateway.json` `/$defs/running_processes/properties/processes/items`.

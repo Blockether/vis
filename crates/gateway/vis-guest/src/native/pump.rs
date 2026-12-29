@@ -17,7 +17,7 @@ use crate::native::{
     Launcher, Package, StopScope, package::CommandPaths, process::Process,
 };
 use crate::{
-    CallId, FrameId, HostArguments, HostResult, Namespace,
+    CallId, FrameId, HostResult, Namespace,
     codec::{Decoder, Framing, encode},
     native::session_peer::wire::fits,
     runtime::{
@@ -974,40 +974,22 @@ impl Live {
         &self,
         id: FrameId,
         call: CallId,
-        mut service: String,
+        service: String,
         payload: Value,
         cancel: &CallbackCancel,
     ) -> Answer {
         let failure = || Fault::new("tool_failed", "The host tool call failed.");
-        let (name, args, kwargs) = if self.role == Role::Extension {
-            (None, vec![payload], None)
-        } else {
-            let Value::Object(payload) = payload else {
-                return Err(failure());
-            };
-            super::package_calls::arguments(&service, payload).ok_or_else(failure)?
-        };
-        if let Some(name) = name {
-            service = name.into();
-        }
-        let nested_tool = self.role == Role::Extension && service == "tool-call";
-        let gateway_stream = self.role == Role::Extension
-            && matches!(
-                service.as_str(),
-                "gateway-stream-open" | "gateway-stream-read" | "gateway-stream-close"
-            );
+        let nested_tool = service == "tool-call";
+        let gateway_stream = matches!(
+            service.as_str(),
+            "gateway-stream-open" | "gateway-stream-read" | "gateway-stream-close"
+        );
         let request = HostRequest {
             caller: self.namespace.clone(),
             id,
             active_block: call,
-            tool: service,
-            arguments: HostArguments {
-                session: None,
-                args,
-                kwargs,
-                tool_args: None,
-                call_display: None,
-            },
+            service,
+            payload,
         };
         let result = self.host.call(request, cancel.clone());
         match result.map_err(|_| failure())? {
@@ -1304,17 +1286,11 @@ mod tests {
             req: HostRequest,
             _: CallbackCancel,
         ) -> Result<HostResult, crate::native::HostFailure> {
-            let args = req.arguments;
             assert_eq!(req.caller.0, "session-scope");
-            let block = req.active_block.0;
-            assert!(args.session.is_none());
-            if req.tool == "state-keys" {
-                assert_eq!(block, "fixture-call");
-                assert_eq!(args.args, [Value::Null]);
-            } else {
-                assert_eq!(block, "block-1");
-            }
-            self.0.send(req.tool).unwrap();
+            assert_eq!(req.service, "state-keys");
+            assert_eq!(req.active_block.0, "fixture-call");
+            assert_eq!(req.payload, Value::Null);
+            self.0.send(req.service).unwrap();
             Ok(HostResult::Value { value: json!(42) })
         }
     }

@@ -5,10 +5,10 @@ use crate::host::callbacks::Bindings;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use vis_codec::wire::json_len;
-use vis_contract::runtime::{SessionTool, ToolParameterKind};
+use vis_contract::runtime::SessionTool;
 use vis_gateway_core::ApiError;
 use vis_guest::native::session_peer::wire::Limits;
-use vis_guest::runtime::{Object, ToolBinding};
+use vis_guest::runtime::{Object, ToolBinding, services::Arguments};
 
 /// The same immutable snapshot supplies the peer's stubs and validates invokes.
 #[derive(Debug)]
@@ -146,7 +146,8 @@ impl Catalog {
             .map(|tool| (tool.id.as_str(), tool.doc.as_deref().unwrap_or_default()))
     }
 
-    pub(in crate::host) fn admit(&self, id: &str, args: &Object) -> Result<&str, ApiError> {
+    /// The arguments of a call by their names, however the runtime gave them.
+    pub(in crate::host) fn admit(&self, id: &str, args: Arguments) -> Result<Object, ApiError> {
         let tool = self.0.get(id).ok_or_else(|| {
             ApiError::new(
                 403,
@@ -154,49 +155,11 @@ impl Catalog {
                 "The tool is not configured in this session.",
             )
         })?;
-        let is_open = |kind| kind == ToolParameterKind::VarKeyword;
-        let open = tool.params.iter().any(|param| is_open(param.kind));
-        let mut faults: Vec<String> = tool
-            .params
-            .iter()
-            .filter(|param| param.required && !args.contains_key(&param.name))
-            .map(|param| format!("missing required \"{}\"", shown(&param.name)))
-            .collect();
-        for (key, value) in args {
-            match tool.params.iter().find(|param| param.name == *key) {
-                Some(param)
-                    if param.kind == ToolParameterKind::VarPositional && !value.is_array() =>
-                {
-                    faults.push(format!("\"{}\" takes a list", shown(key)));
-                }
-                None if !open => faults.push(format!("unknown \"{}\"", shown(key))),
-                Some(_) | None => {}
-            }
-        }
-        if faults.is_empty() {
-            return Ok(&tool.id);
-        }
-        let takes: Vec<String> = tool.params.iter().map(|param| shown(&param.name)).collect();
-        let takes = if takes.is_empty() {
-            "It takes no arguments.".to_owned()
-        } else {
-            format!("It takes {}.", takes.join(", "))
-        };
-        Err(ApiError::new(
-            400,
-            "invalid-arguments",
-            format!(
-                "Invalid named tool arguments for {}: {}. {takes}",
-                shown(id),
-                faults.join(", ")
-            ),
-        ))
+        args.bind(&tool.params).map_err(|faults| {
+            let message = format!("Invalid tool arguments for {id}: {faults}");
+            ApiError::new(400, "invalid-arguments", message)
+        })
     }
-}
-
-/// A name as a fault names it: clipped, never a value that a caller wrote.
-fn shown(text: &str) -> String {
-    text.chars().take(64).collect()
 }
 
 /// The declaration that the peer gets.

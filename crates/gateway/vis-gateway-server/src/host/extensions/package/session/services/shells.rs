@@ -174,10 +174,7 @@ mod tests {
         services::{ApiFuture, Services, ShellHost, ShellStart, WorkAnswer},
         testing::{CountedIds, InlineSpawner, ManualClock},
     };
-    use vis_guest::{
-        HostArguments,
-        runtime::{Operation, RuntimeFuture, RuntimeWorker},
-    };
+    use vis_guest::runtime::{Operation, RuntimeFuture, RuntimeWorker, services::Arguments};
 
     /// A shell whose id is its command.
     struct Host {
@@ -312,8 +309,7 @@ mod tests {
         ]);
         let peer = Box::new(Peer(shells.clone()));
         let extensions = Extensions::with_tools(tools, peer, Some(shells));
-        let none: HostArguments = serde_json::from_value(json!({"args":[]})).unwrap();
-        let call = |name| extensions.call(name, none.clone());
+        let call = |name| extensions.call(name, Arguments::default());
         assert_eq!(call("fixture/pass").await.unwrap(), "passed");
         let limit = std::time::Duration::from_millis(50);
         assert!(
@@ -324,7 +320,9 @@ mod tests {
         assert_eq!(stopped.recv().await.unwrap(), ["hang"]);
 
         // Nobody stops this one, so the host does.
-        let late = extensions.call_within("fixture/hang", none, limit).await;
+        let late = extensions
+            .call_within("fixture/hang", Arguments::default(), limit)
+            .await;
         let late = late.unwrap_err().envelope().to_string();
         assert!(late.contains("did not end within"), "{late}");
         assert_eq!(stopped.recv().await.unwrap(), ["hang"]);

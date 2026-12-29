@@ -1,23 +1,23 @@
 //! The read-only history callbacks of an active session worker:
 //! `read_session` returns an index with text handles, `read_text` reads one.
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::VecDeque,
     sync::Mutex,
     time::{Duration, Instant},
 };
+use vis_contract::foreign;
 use vis_gateway_core::{
     ApiError, Gateway,
     history::{History, Query},
 };
-use vis_guest::{HostArguments, runtime::ToolBinding};
+use vis_guest::runtime::{Object, ToolBinding};
 
 pub(super) const TOOL: &str = "session.read_session";
 /// Hidden: `Text.read()` and large replies use it internally.
 pub(super) const TEXT_TOOL: &str = "session.read_text";
 const SELECTORS: &[&str] = &["session_id", "turn", "from_turn", "to_turn", "search"];
-const USAGE: &str = "read_session takes id, turn, from_turn, to_turn and search.";
 /// Replies larger than one tool result wait here for `read_text`.
 const KEPT_REPLIES: usize = 8;
 const KEEP: Duration = Duration::from_secs(600);
@@ -49,52 +49,59 @@ fn bad(message: &str) -> ApiError {
     ApiError::new(400, "invalid-request", message.to_owned())
 }
 
-fn arguments(args: HostArguments) -> Result<(Option<String>, Query), ApiError> {
-    let mut fields = args.kwargs.unwrap_or_default();
-    let mut positional = args.args.into_iter();
-    if let Some(id) = positional.next()
-        && (positional.next().is_some() || fields.insert("session_id".into(), id).is_some())
-    {
-        return Err(bad("Pass the session id only once."));
-    }
-    if let Some(id) = fields.remove("id")
-        && fields.insert("session_id".into(), id).is_some()
-    {
-        return Err(bad("Pass the session id only once."));
-    }
-    fields.retain(|_, v| !v.is_null());
-    let mut query = Query::default();
-    let mut id = None;
-    for (key, value) in fields {
-        let turn = || {
-            value
-                .as_i64()
-                .ok_or_else(|| bad(&format!("{key} must be a turn number.")))
+/// The arguments of `read_session`. A null counts as absent.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Selection {
+    session_id: Option<Value>,
+    turn: Option<Value>,
+    from_turn: Option<Value>,
+    to_turn: Option<Value>,
+    search: Option<Value>,
+}
+
+fn text(value: Option<Value>, fault: &str) -> Result<Option<String>, ApiError> {
+    let text = value.map(|value| value.as_str().map(str::to_owned));
+    text.map(|text| text.ok_or_else(|| bad(fault))).transpose()
+}
+
+impl Selection {
+    /// The session, or the one that asks, and what to read of it.
+    fn read(args: Object) -> Result<(Option<String>, Query), ApiError> {
+        let Self {
+            session_id,
+            turn,
+            from_turn,
+            to_turn,
+            search,
+        } = foreign::view(args);
+        let number = |name: &str, value: Option<Value>| {
+            let number = value.map(|value| {
+                value
+                    .as_i64()
+                    .ok_or_else(|| bad(&format!("{name} must be a turn number.")))
+            });
+            number.transpose()
         };
-        match key.as_str() {
-            "session_id" => {
-                id = Some(
-                    value
-                        .as_str()
-                        .ok_or_else(|| bad("The session id must be a string."))?
-                        .to_owned(),
-                );
-            }
-            "turn" => query.turn = Some(turn()?),
-            "from_turn" => query.from_turn = Some(turn()?),
-            "to_turn" => query.to_turn = Some(turn()?),
-            "search" => {
-                query.search = Some(
-                    value
-                        .as_str()
-                        .ok_or_else(|| bad("search must be text."))?
-                        .to_owned(),
-                );
-            }
-            _ => return Err(bad(USAGE)),
-        }
+        let query = Query {
+            turn: number("turn", turn)?,
+            from_turn: number("from_turn", from_turn)?,
+            to_turn: number("to_turn", to_turn)?,
+            search: text(search, "search must be text.")?,
+        };
+        Ok((text(session_id, "The session id must be a string.")?, query))
     }
-    Ok((id, query))
+}
+
+/// The arguments of `read_text`.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Part {
+    #[serde(rename = "ref", deserialize_with = "foreign::filled")]
+    reference: Option<String>,
+    from: Option<Value>,
+    #[serde(deserialize_with = "foreign::filled")]
+    session_id: Option<String>,
 }
 
 fn active(
@@ -186,10 +193,10 @@ pub(super) async fn read(
     actor: &str,
     activation: &str,
     manual: Option<&crate::store::guest_files::Active>,
-    args: HostArguments,
+    args: Object,
 ) -> Result<Value, ApiError> {
     active(gw, actor, activation, manual)?;
-    let (id, query) = arguments(args)?;
+    let (id, query) = Selection::read(args)?;
     let reply = vis_gateway_core::history::read(gw, actor, id.as_deref(), &query).await?;
     // A tool reply has its own byte limit, even when sent as a blob.
     let bytes = vis_guest::native::session_peer::wire::Limits::default().tool_result_bytes;
@@ -201,25 +208,17 @@ pub(super) async fn read_text(
     actor: &str,
     activation: &str,
     manual: Option<&crate::store::guest_files::Active>,
-    args: HostArguments,
+    args: Object,
 ) -> Result<Value, ApiError> {
     active(gw, actor, activation, manual)?;
-    let mut fields = args.kwargs.unwrap_or_default();
-    let mut positional = args.args.into_iter();
-    for key in ["ref", "from", "session_id"] {
-        if let Some(value) = positional.next() {
-            fields.insert(key.into(), value);
-        }
-    }
-    let reference = fields
-        .get("ref")
-        .and_then(Value::as_str)
-        .ok_or_else(|| bad("Pass the ref of a text handle."))?
-        .to_owned();
-    let from = fields
-        .get("from")
-        .filter(|v| !v.is_null())
-        .map_or(Some(0), Value::as_u64)
+    let Part {
+        reference,
+        from,
+        session_id,
+    } = foreign::view(args);
+    let reference = reference.ok_or_else(|| bad("Pass the ref of a text handle."))?;
+    let from = from
+        .map_or(Some(0), |from| from.as_u64())
         .and_then(|v| usize::try_from(v).ok())
         .ok_or_else(|| bad("from must be a whole number."))?;
     if let Some(token) = reference.strip_prefix("r:") {
@@ -237,12 +236,8 @@ pub(super) async fn read_text(
         return Ok(json!(vis_gateway_core::history::part(&row.json, from)));
     }
     // A handle names no session; the reply it came from does.
-    let target = fields
-        .get("session_id")
-        .and_then(Value::as_str)
-        .unwrap_or(actor)
-        .to_owned();
-    let text = vis_gateway_core::history::read_text(gw, actor, &target, &reference, from).await?;
+    let target = session_id.as_deref().unwrap_or(actor);
+    let text = vis_gateway_core::history::read_text(gw, actor, target, &reference, from).await?;
     Ok(json!(text))
 }
 
@@ -250,25 +245,22 @@ pub(super) async fn read_text(
 mod tests {
     use super::*;
 
-    fn input(args: Value, kwargs: Value) -> HostArguments {
-        serde_json::from_value(json!({"args": args, "kwargs": kwargs})).unwrap()
-    }
-
     #[test]
-    fn read_takes_id_turns_and_search_only() {
-        let (id, query) = arguments(input(
-            json!(["vis_session_id#abc"]),
-            json!({"search": "x", "turn": 2, "to_turn": null}),
-        ))
+    fn read_takes_a_session_turns_and_a_search() {
+        let read = |args| Selection::read(foreign::view(args));
+        let (id, query) = read(json!({
+            "session_id": "vis_session_id#abc", "search": "x", "turn": 2, "to_turn": null
+        }))
         .unwrap();
         assert_eq!(id.as_deref(), Some("vis_session_id#abc"));
         assert_eq!(query.search.as_deref(), Some("x"));
         assert_eq!((query.turn, query.to_turn), (Some(2), None));
-        let (id, _) = arguments(input(json!([]), json!({"id": "s"}))).unwrap();
-        assert_eq!(id.as_deref(), Some("s"));
-        assert!(arguments(input(json!(["a"]), json!({"session_id": "b"}))).is_err());
-        assert!(arguments(input(json!([]), json!({"turn": "2"}))).is_err());
-        let error = arguments(input(json!([]), json!({"view": 1}))).unwrap_err();
-        assert_eq!(error.envelope()["error"]["message"], USAGE);
+        for wrong in [
+            json!({"turn":"2"}),
+            json!({"search":1}),
+            json!({"session_id":1}),
+        ] {
+            assert!(read(wrong).is_err());
+        }
     }
 }

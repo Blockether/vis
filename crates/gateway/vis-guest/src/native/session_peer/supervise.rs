@@ -10,7 +10,7 @@ use crate::{
     runtime::{Fault, Role},
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::Value;
 use std::{
     collections::{BTreeMap, VecDeque},
     fmt,

@@ -48,10 +48,11 @@ use vis_contract::{
 use vis_guest::native::LaunchPurpose;
 use vis_guest::native::PackageRuntime;
 use vis_guest::{
-    CallId, HostArguments, Namespace,
+    CallId, Namespace,
     runtime::{
         Bind, BindOrigin, Bound, CALL_OWNED_BUS, Call, CallKind, GATEWAY_STREAM, Hello, Object,
         Operation as Frame, PROTOCOL_VERSION, Runtime, RuntimeWorker, ToolBinding,
+        services::Arguments,
     },
 };
 #[cfg(unix)]
@@ -2372,11 +2373,7 @@ impl Extensions {
     }
 
     /// The time limit that a call of this tool sets itself, or `None` for a tool without one.
-    pub(in crate::host) fn own_timeout(
-        &self,
-        name: &str,
-        args: &HostArguments,
-    ) -> Option<Duration> {
+    pub(in crate::host) fn own_timeout(&self, name: &str, args: &Arguments) -> Option<Duration> {
         let parameters = &self.export(name)?.declaration.parameters;
         parameters
             .iter()
@@ -2389,7 +2386,7 @@ impl Extensions {
     pub(in crate::host) async fn call(
         &self,
         name: &str,
-        args: HostArguments,
+        args: Arguments,
     ) -> Result<Value, vis_gateway_core::ApiError> {
         self.call_within(name, args, nested::BASE).await
     }
@@ -2397,7 +2394,7 @@ impl Extensions {
     async fn call_within(
         &self,
         name: &str,
-        args: HostArguments,
+        args: Arguments,
         base: Duration,
     ) -> Result<Value, vis_gateway_core::ApiError> {
         use vis_gateway_core::ApiError;
@@ -2553,12 +2550,15 @@ fn extension_prompt(decl: &Manifest, context: bool) -> Option<vis_engine::prompt
     Some(prompt)
 }
 
-fn arguments(parameters: &[Parameter], args: HostArguments) -> Option<Object> {
-    let mut input = args.kwargs.unwrap_or_default();
-    if args.args.len() > parameters.len() {
+fn arguments(parameters: &[Parameter], args: Arguments) -> Option<Object> {
+    let Arguments {
+        positional,
+        named: mut input,
+    } = args;
+    if positional.len() > parameters.len() {
         return None;
     }
-    for (value, param) in args.args.into_iter().zip(parameters) {
+    for (value, param) in positional.into_iter().zip(parameters) {
         if input.insert(param.name.clone(), value).is_some() {
             return None;
         }

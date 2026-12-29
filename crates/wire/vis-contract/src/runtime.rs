@@ -14,16 +14,6 @@ impl FileErrorEnvelope {
     }
 }
 
-impl PrintEnvelope {
-    /// The value of a call that prints nothing.
-    pub fn silent(value: impl Into<crate::open::Any>) -> Self {
-        Self {
-            vis_print__: None,
-            value: Some(value.into()),
-        }
-    }
-}
-
 impl ToolParameter {
     /// An argument that a call gives by its place or by its name.
     pub fn new(name: impl Into<String>, required: bool) -> Self {

@@ -107,7 +107,7 @@ fn a_frame_of_another_shape_ends_the_session_with_its_reason() {
             CONTRACT,
         ),
         (
-            r#"{"id":1,"op":"invoke","eval":EVAL,"revision":1,"tool":"t","args":[]}"#,
+            r#"{"id":1,"op":"invoke","eval":EVAL,"revision":1,"tool":"t","args":{},"kwargs":{}}"#,
             CONTRACT,
         ),
         (
@@ -158,20 +158,23 @@ fn a_frame_of_another_shape_ends_the_session_with_its_reason() {
 }
 
 #[test]
-fn streamed_arguments_need_names() {
+fn streamed_arguments_are_a_list_or_an_object() {
     let report = run(
         "",
         |_| {},
         |peer, eval| {
-            let seal = bulk::seal(b"[1]");
+            let seal = bulk::seal(b"1");
             peer.send(
                 json!({"id":1,"op":"invoke","eval":eval,"revision":1,"tool":"t","args_blob":seal}),
             );
-            bulk::write_chunk(&mut peer.write, 1, b"[1]").unwrap();
+            bulk::write_chunk(&mut peer.write, 1, b"1").unwrap();
             bulk::write_chunk(&mut peer.write, 1, b"").unwrap();
         },
     );
-    assert_eq!(reason(report), "named invoke arguments required");
+    assert_eq!(
+        reason(report),
+        "invoke arguments are an object, or a list with kwargs"
+    );
 }
 
 #[test]
@@ -317,7 +320,7 @@ fn a_literal_number_marker_reaches_the_host_as_a_map() {
     thread::scope(|scope| {
         let eval = scope.spawn(|| session.eval("", None, FOREGROUND).unwrap());
         let (call, reply) = rx.recv_timeout(Duration::from_secs(2)).unwrap();
-        assert!(call.args["a"].is_object());
+        assert!(call.args.named["a"].is_object());
         assert!(reply.finish(Ok(Value::Null)));
         assert!(eval.join().unwrap().reusable);
     });

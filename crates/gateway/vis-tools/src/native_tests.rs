@@ -1,8 +1,10 @@
 use super::native::{
     Launcher, NativeFiles, NativeProcesses, NativeSearch, Output, ShellChild, spawn_copied,
 };
-use super::tests::{Ids, args, call, caller};
+use super::shell_tests::{bash, operate, waited};
+use super::tests::{Ids, asked, call, caller, refused};
 use super::*;
+use serde_json::{Value, json};
 use std::{
     fs,
     os::unix::{
@@ -16,6 +18,7 @@ use std::{
 };
 use vis_contract::shell::{ShellResult, ShellStatus};
 use vis_gateway_core::ports::BoxFuture;
+use vis_guest::runtime::services::files::WalkOptions;
 use vis_testkit::{assert_schema, heap};
 
 struct Scratch(PathBuf);
@@ -106,7 +109,7 @@ fn native_files_detect_edit_races_and_never_follow_links() {
     let edit = call(
         &mut tools,
         &client,
-        "edit",
+        "session.edit",
         json!(["old", "beta", "result"]),
         Value::Null,
     );
@@ -134,34 +137,33 @@ fn file_tools_shorten_home_headers_without_changing_content_or_paths() {
         .with_search(&search, &clock)
         .with_display_home(&home.0);
     let client = caller("native");
-    let search = call(
-        &mut tools,
-        &client,
-        "grep",
-        json!([{"query":["needle"], "paths":[repo, sibling]}]),
-        Value::Null,
-    );
-    let result = search["__vis_page__"]["text"].as_str().unwrap();
+    let spec = json!({"query":["needle"], "paths":[repo, sibling]});
+    let result = grep(&mut tools, &client, spec);
     assert!(result.contains("\n~/other/file.txt  (1)"), "{result}");
     assert!(result.contains("\nlocal.txt  (1)"), "{result}");
     assert!(result.contains(line.trim_end()), "{result}");
 
-    let shown = call(&mut tools, &client, "show", json!([file]), Value::Null);
-    let shown = shown["__vis_page__"]["text"].as_str().unwrap();
+    let shown = call(
+        &mut tools,
+        &client,
+        "session.show",
+        json!([file]),
+        Value::Null,
+    );
+    let shown = shown.as_str().unwrap();
     assert!(shown.starts_with("~/other/file.txt  "), "{shown}");
     assert!(shown.contains(line.trim_end()), "{shown}");
 
-    let args = json!([sibling]);
-    let listed = call(&mut tools, &client, "ls", args.clone(), Value::Null);
+    let mut ls = |options| {
+        let request = json!([sibling, options]);
+        call(&mut tools, &client, "session.ls", request, Value::Null)
+    };
+    let listed = ls(json!({}));
     assert!(
-        listed["__vis_page__"]["text"]
-            .as_str()
-            .unwrap()
-            .starts_with("~/other\n"),
+        listed.as_str().unwrap().starts_with("~/other\n"),
         "{listed}"
     );
-    let paths = call(&mut tools, &client, "ls", args, json!({"as_paths":true}));
-    assert_eq!(paths, json!([file]));
+    assert_eq!(ls(json!({"as_paths":true})), json!([file]));
 }
 
 #[test]
@@ -177,18 +179,12 @@ fn native_search_uses_local_ignore_rules_and_checked_paths() {
     let search = NativeSearch::new(root.0.clone(), &root, &files, &clock);
     let mut tools = Tools::new(&files, &root, &id).with_search(&search, &clock);
     let client = caller("native");
-    let value = call(
-        &mut tools,
-        &client,
-        "grep",
-        json!([{"query":["needle"],"paths":["."]}]),
-        Value::Null,
-    );
-    let text = value["__vis_page__"]["text"].as_str().unwrap();
-    assert!(text.contains("keep.txt"), "{value}");
+    let spec = json!({"query":["needle"],"paths":["."]});
+    let text = grep(&mut tools, &client, spec);
+    assert!(text.contains("keep.txt"), "{text}");
     assert!(
         !text.contains("skip.txt") && !text.contains("link.txt"),
-        "{value}"
+        "{text}"
     );
 }
 
@@ -199,13 +195,11 @@ fn show_reads_a_large_file_into_one_block() {
     fs::write(root.0.join("large.txt"), &text).unwrap();
     let id = Ids::default();
     let files = NativeFiles::new(&root, &id);
-    let mut tools = Tools::new(&files, &root, &id);
-    let request = args(json!(["large.txt"]), Value::Null);
-    let (page, used) = heap::used(|| tools.call(&caller("native"), "show", request));
-    let Some(HostResult::Value { value }) = page else {
-        panic!("{page:?}");
-    };
-    let shown = value["__vis_page__"]["text"].as_str().unwrap();
+    let tools = Tools::new(&files, &root, &id);
+    let request = asked("session.show", json!(["large.txt"]), Value::Null);
+    let (answer, used) = heap::used(|| tools.call(&caller("native"), request));
+    let answer = json!(answer.unwrap());
+    let shown = answer.as_str().unwrap();
     assert!(shown.starts_with("large.txt  1-250 of 100000\n1│ a line of a large file\n"));
     assert!(used.bytes < text.len() + 128 * 1024, "{used:?}");
 }
@@ -285,37 +279,18 @@ fn package_shell_wait_and_snapshot_require_the_owned_handle() {
         .with_processes(&processes, &clock)
         .with_display_home(&root.0);
     let owner = caller("owner");
-    let started = call(
-        &mut tools,
-        &owner,
-        "session.shell",
-        json!([]),
-        json!({"options":{"command":r#"printf '%s' "$HOME""#}}),
-    );
+    let started = bash(&mut tools, &owner, r#"printf '%s' "$HOME""#, json!({}));
     assert_eq!(started["snapshot"]["shell"], "bash");
     assert_eq!(events.0.lock().len(), 1);
     assert_eq!(events.0.lock()[0].0.status, ShellStatus::Running);
     let handle = json!({"id":started["id"],"token":started["token"]});
     let snapshot = json!({"handle":handle,"operation":"snapshot","options":{}});
-    let unowned = tools.call(
-        &caller("other"),
-        "session.shell_operation",
-        args(json!([]), snapshot.clone()),
-    );
-    assert!(matches!(unowned, Some(HostResult::Error { .. })));
-    let mut forged = snapshot.clone();
+    let (other, asked) = (caller("other"), snapshot.clone());
+    refused(&mut tools, &other, OPERATION, json!([]), asked);
+    let mut forged = snapshot;
     forged["handle"]["token"] = json!("not-a-token");
-    assert!(matches!(
-        tools.call(&owner, "session.shell_operation", args(json!([]), forged)),
-        Some(HostResult::Error { .. })
-    ));
-    let waited = call(
-        &mut tools,
-        &owner,
-        "session.shell_wait",
-        json!([]),
-        json!({"handles":[handle],"timeout":3}),
-    );
+    refused(&mut tools, &owner, OPERATION, json!([]), forged);
+    let waited = waited(&mut tools, &owner, &handle, 3.0);
     assert_eq!(waited["done"], json!([0]));
     assert_eq!(waited["pending"], json!([]));
     let finished = &waited["finished"][0];
@@ -323,19 +298,27 @@ fn package_shell_wait_and_snapshot_require_the_owned_handle() {
     let home = root.0.to_str().unwrap();
     assert_eq!(finished["snapshot"]["stdout"], home);
     assert_eq!(finished["snapshot"]["cwd"], home);
-    let same = call(
-        &mut tools,
-        &owner,
-        "session.shell_operation",
-        json!([]),
-        snapshot,
-    );
+    let same = operate(&mut tools, &owner, &handle, "snapshot", json!({}));
     assert_eq!(same, *finished);
     let updates = events.0.lock();
     assert_eq!(updates.len(), 2);
     assert_eq!(updates[0].0.id, updates[1].0.id);
     assert_eq!(updates[1].0.status, ShellStatus::Exited);
     assert_eq!(updates[1].1, home);
+}
+
+const OPERATION: &str = "session.shell_operation";
+
+/// Act on a task by its id.
+fn by_id(tools: &mut Tools<'_>, owner: &Caller, operation: &str, options: Value) -> Value {
+    let request = json!({"operation":operation,"options":options});
+    call(tools, owner, OPERATION, json!([]), request)
+}
+
+/// The text of a search.
+fn grep(tools: &mut Tools<'_>, client: &Caller, spec: Value) -> String {
+    let text = call(tools, client, "session.grep", json!([]), spec);
+    text.as_str().unwrap().to_owned()
 }
 
 /// The files that stay after a session ran `command` and closed.
@@ -355,21 +338,9 @@ fn kept_files(command: &str) -> Vec<(String, String)> {
     let files = NativeFiles::new(&root, &ids);
     let mut tools = Tools::new(&files, &root, &ids).with_processes(&processes, &clock);
     let owner = caller("owner");
-    let started = call(
-        &mut tools,
-        &owner,
-        "session.shell",
-        json!([]),
-        json!({"options":{"command":command}}),
-    );
+    let started = bash(&mut tools, &owner, command, json!({}));
     let handle = json!({"id":started["id"],"token":started["token"]});
-    call(
-        &mut tools,
-        &owner,
-        "session.shell_wait",
-        json!([]),
-        json!({"handles":[handle],"timeout":3}),
-    );
+    waited(&mut tools, &owner, &handle, 3.0);
     drop(tools);
     drop(processes);
     let mut kept: Vec<_> = fs::read_dir(&logs)
@@ -415,34 +386,21 @@ fn a_finished_shell_keeps_each_stream_apart() {
     let files = NativeFiles::new(&root, &ids);
     let mut tools = Tools::new(&files, &root, &ids).with_processes(&processes, &clock);
     let owner = caller("owner");
-    let started = call(
+    let started = bash(
         &mut tools,
         &owner,
-        "session.shell",
-        json!([]),
-        json!({"options":{"command":"printf out1; printf err1 >&2; printf out2"}}),
+        "printf out1; printf err1 >&2; printf out2",
+        json!({}),
     );
     let handle = json!({"id":started["id"],"token":started["token"]});
-    let waited = call(
-        &mut tools,
-        &owner,
-        "session.shell_wait",
-        json!([]),
-        json!({"handles":[handle],"timeout":3}),
-    );
+    let waited = waited(&mut tools, &owner, &handle, 3.0);
     let result = &waited["finished"][0]["snapshot"];
     assert_schema("shell-result", "shell_result", result);
     assert_eq!(result["stdout"], "out1out2");
     assert_eq!(result["stderr"], "err1");
     for stream in ["stdout", "stderr"] {
         let options = json!({"stream":stream});
-        let part = call(
-            &mut tools,
-            &owner,
-            "session.shell_operation",
-            json!([]),
-            json!({"handle":handle,"operation":"read_text","options":options}),
-        );
+        let part = operate(&mut tools, &owner, &handle, "read_text", options);
         assert_eq!(part["text"], result[stream]);
         assert_eq!(part["next"], part["size"]);
     }
@@ -458,21 +416,9 @@ fn a_log_of_any_size_keeps_the_exit_code_and_the_end() {
     let files = NativeFiles::new(&root, &ids);
     let mut tools = Tools::new(&files, &root, &ids).with_processes(&processes, &clock);
     let owner = caller("owner");
-    let started = call(
-        &mut tools,
-        &owner,
-        "session.shell",
-        json!([]),
-        json!({"options":{"command":LONG_OUTPUT}}),
-    );
+    let started = bash(&mut tools, &owner, LONG_OUTPUT, json!({}));
     let handle = json!({"id":started["id"],"token":started["token"]});
-    let waited = call(
-        &mut tools,
-        &owner,
-        "session.shell_wait",
-        json!([]),
-        json!({"handles":[handle],"timeout":60}),
-    );
+    let waited = waited(&mut tools, &owner, &handle, 60.0);
     let result = &waited["finished"][0]["snapshot"];
     assert_eq!(result["exit"], 3, "{}", result["note"]);
     assert!(result["stdout"].as_str().unwrap().ends_with("x\nthe end\n"));
@@ -482,13 +428,7 @@ fn a_log_of_any_size_keeps_the_exit_code_and_the_end() {
     assert_eq!(fs::metadata(path).unwrap().len(), 6_000_009);
     // The runtime reads the text in parts, from any place.
     let options = json!({"stream":"stdout","offset":6_000_001_u64,"limit":262_144});
-    let part = call(
-        &mut tools,
-        &owner,
-        "session.shell_operation",
-        json!([]),
-        json!({"handle":handle,"operation":"read_text","options":options}),
-    );
+    let part = operate(&mut tools, &owner, &handle, "read_text", options);
     assert_eq!(
         part,
         json!({"text":"the end\n","next":6_000_009_u64,"size":6_000_009_u64})
@@ -520,39 +460,16 @@ fn a_shell_without_a_terminal_accepts_input_until_eof() {
             "a\n",
         ),
     ] {
-        let started = call(
-            &mut tools,
-            &owner,
-            "session.shell",
-            json!([]),
-            json!({"options":{"command":"/bin/cat; /bin/sleep 0.05","stdin":initial,"is_stdin_open":true}}),
-        );
+        let options = json!({"stdin":initial,"is_stdin_open":true});
+        let started = bash(&mut tools, &owner, "/bin/cat; /bin/sleep 0.05", options);
         let handle = json!({"id":started["id"],"token":started["token"]});
         for options in writes {
-            call(
-                &mut tools,
-                &owner,
-                "session.shell_operation",
-                json!([]),
-                json!({"handle":handle,"operation":"send","options":options}),
-            );
+            operate(&mut tools, &owner, &handle, "send", options);
         }
-        let sent = tools.call(
-            &owner,
-            "session.shell_operation",
-            args(
-                json!([]),
-                json!({"handle":handle,"operation":"send","options":{"text":"c"}}),
-            ),
-        );
-        assert!(format!("{sent:?}").contains("stdin is closed"));
-        let waited = call(
-            &mut tools,
-            &owner,
-            "session.shell_wait",
-            json!([]),
-            json!({"handles":[handle],"timeout":60}),
-        );
+        let more = json!([handle, "send", {"text":"c"}]);
+        let error = refused(&mut tools, &owner, OPERATION, more, Value::Null);
+        assert!(error.message.contains("stdin is closed"));
+        let waited = waited(&mut tools, &owner, &handle, 60.0);
         let result = &waited["finished"][0]["snapshot"];
         assert_eq!(result["exit"], 0);
         assert_eq!(result["stdout"], expected);
@@ -569,50 +486,30 @@ fn native_shell_reaps_exits_and_enforces_deadlines_without_waiters() {
     let files = NativeFiles::new(&root, &id);
     let mut tools = Tools::new(&files, &root, &id).with_processes(&processes, &clock);
     let client = caller("native");
-    let finished = call(
-        &mut tools,
-        &client,
-        "bash",
-        json!(["printf 'first\\n'; exit 3"]),
-        json!({"wait":2}),
-    );
-    let result = &finished["snapshot"];
+    let task = bash(&mut tools, &client, "printf 'first\\n'; exit 3", json!({}));
+    let ended = waited(&mut tools, &client, &task, 2.0);
+    let result = &ended["finished"][0]["snapshot"];
     assert_schema("shell-result", "shell_result", result);
     assert_eq!(result["status"], "exited");
     assert_eq!(result["exit"], 3);
     assert_eq!(result["stdout"], "first\n");
-    let t = call(
-        &mut tools,
-        &client,
-        "bash",
-        json!(["while :; do /bin/sleep 1; done"]),
-        json!({"timeout":0.05}),
-    );
-    let c = call(
-        &mut tools,
-        &client,
-        "bash",
-        json!(["while :; do /bin/sleep 1; done"]),
-        json!({"id":"cancel"}),
-    );
-    assert_eq!(
-        call(&mut tools, &client, "wait", json!([c, 0]), Value::Null)["state"],
-        "running"
-    );
-    assert_eq!(
-        call(&mut tools, &client, "cancel", json!([c]), Value::Null),
-        true
-    );
-    assert_eq!(
-        call(&mut tools, &client, "cancel", json!([c]), Value::Null),
-        false
-    );
-    let stop = call(&mut tools, &client, "wait", json!([c, 60]), Value::Null);
-    assert_eq!(stop["state"], "cancelled");
-    assert_eq!(stop["snapshot"]["timed_out"], false);
-    let timer = call(&mut tools, &client, "wait", json!([t, 60]), Value::Null);
-    assert_eq!(timer["snapshot"]["timed_out"], true);
-    assert_eq!(timer["snapshot"]["timeout_ms"], 50);
+    let forever = "while :; do /bin/sleep 1; done";
+    let timed = bash(&mut tools, &client, forever, json!({"timeout":0.05}));
+    let task = bash(&mut tools, &client, forever, json!({"id":"cancel"}));
+    let look = waited(&mut tools, &client, &task, 0.0);
+    assert_eq!(look["pending"], json!([0]));
+    for is_first in [true, false] {
+        let cancelled = operate(&mut tools, &client, &task, "cancel", json!({}));
+        assert_eq!(cancelled, is_first);
+    }
+    let stop = waited(&mut tools, &client, &task, 60.0);
+    let stop = &stop["finished"][0]["snapshot"];
+    assert_eq!(stop["status"], "stopped");
+    assert_eq!(stop["timed_out"], false);
+    let timer = waited(&mut tools, &client, &timed, 60.0);
+    let timer = &timer["finished"][0]["snapshot"];
+    assert_eq!(timer["timed_out"], true);
+    assert_eq!(timer["timeout_ms"], 50);
     tools.close();
 }
 
@@ -734,14 +631,8 @@ fn native_walks_follow_git_ignore_rules() {
 
     // The grep tool shows only matches in files that Git does not ignore.
     let mut tools = Tools::new(&files, &root, &id).with_search(&search, &clock);
-    let value = call(
-        &mut tools,
-        &client,
-        "grep",
-        json!([{"query":["needle"],"paths":[repo.to_str().unwrap()]}]),
-        Value::Null,
-    );
-    let text = value["__vis_page__"]["text"].as_str().unwrap();
+    let spec = json!({"query":["needle"],"paths":[repo.to_str().unwrap()]});
+    let text = grep(&mut tools, &client, spec);
     for name in vis_testkit::IgnoreFixture::VISIBLE {
         assert!(text.contains(name), "{name}: {text}");
     }
@@ -844,14 +735,8 @@ fn grep_settings_include_ignored_paths_and_always_exclude() {
 }
 
 fn grep_text(tools: &mut Tools<'_>, repo: &Path) -> String {
-    let value = call(
-        tools,
-        &caller("native"),
-        "grep",
-        json!([{"query":["needle"],"paths":[repo.to_str().unwrap()]}]),
-        Value::Null,
-    );
-    value["__vis_page__"]["text"].as_str().unwrap().to_owned()
+    let spec = json!({"query":["needle"],"paths":[repo.to_str().unwrap()]});
+    grep(tools, &caller("native"), spec)
 }
 
 #[test]
@@ -872,7 +757,7 @@ fn the_index_follows_new_files_and_tool_writes() {
     call(
         &mut tools,
         &caller("native"),
-        "edit",
+        "session.edit",
         json!([
             repo.join("main.rs").to_str().unwrap(),
             "fn main",
@@ -928,7 +813,7 @@ fn opened_files_rank_first_in_the_file_index() {
         call(
             &mut tools,
             &caller("native"),
-            "show",
+            "session.show",
             json!([repo.join(target).to_str().unwrap()]),
             Value::Null,
         );
@@ -955,11 +840,10 @@ fn owner_ended_reaps_native_shells_and_leaves_the_leader_running() {
     let files = NativeFiles::new(&root, &ids);
     let mut tools = Tools::new(&files, &root, &ids).with_processes(&processes, &clock);
     for session in ["child", "leader"] {
-        call(
+        bash(
             &mut tools,
             &caller(session),
-            "bash",
-            json!(["while :; do /bin/sleep 1; done"]),
+            "while :; do /bin/sleep 1; done",
             json!({"id":"long"}),
         );
     }
@@ -1007,13 +891,7 @@ fn process_argv_is_literal_and_identical_starts_are_independent() {
     let b = call(&mut tools, &owner, "session.shell", json!([]), start);
     assert_ne!(a["id"], b["id"]);
     for task in [a, b] {
-        call(
-            &mut tools,
-            &owner,
-            "session.shell_operation",
-            json!([]),
-            json!({"handle":task,"operation":"cancel","options":{}}),
-        );
+        operate(&mut tools, &owner, &task, "cancel", json!({}));
     }
 }
 
@@ -1042,14 +920,9 @@ fn partial_remove_retries_only_the_files_still_owned() {
     let files = NativeFiles::new(&root, &ids);
     let mut tools = Tools::new(&files, &root, &ids).with_processes(&processes, &clock);
     let owner = caller("owner");
-    let handle = call(
-        &mut tools,
-        &owner,
-        "bash",
-        json!(["printf proof"]),
-        json!({"wait":5}),
-    );
-    assert_eq!(handle["snapshot"]["exit"], 0);
+    let handle = bash(&mut tools, &owner, "printf proof", json!({}));
+    let ended = waited(&mut tools, &owner, &handle, 5.0);
+    assert_eq!(ended["finished"][0]["snapshot"]["exit"], 0);
     let remove = json!({"operation":"remove","options":{"id":handle["id"]}});
     // The log and the copy of stdout. The empty copy of stderr is gone.
     let paths = bash_files(&root.0);
@@ -1057,36 +930,18 @@ fn partial_remove_retries_only_the_files_still_owned() {
     let blocked = &paths[1];
     fs::remove_file(blocked).unwrap();
     fs::create_dir(blocked).unwrap();
-    assert!(matches!(
-        tools.call(
-            &owner,
-            "session.shell_operation",
-            args(json!([]), remove.clone())
-        ),
-        Some(HostResult::Error { .. })
-    ));
+    let first = remove.clone();
+    refused(&mut tools, &owner, OPERATION, json!([]), first);
     assert_eq!(bash_files(&root.0), vec![blocked.clone()]);
     assert_eq!(
-        call(
-            &mut tools,
-            &owner,
-            "session.shell_operation",
-            json!([]),
-            json!({"operation":"list","options":{"status":"finished"}})
-        ),
+        by_id(&mut tools, &owner, "list", json!({"status":"finished"})),
         json!([handle["id"]])
     );
     fs::write(&paths[0], b"new owner").unwrap();
     fs::remove_dir(blocked).unwrap();
     fs::write(blocked, b"retry").unwrap();
     assert_eq!(
-        call(
-            &mut tools,
-            &owner,
-            "session.shell_operation",
-            json!([]),
-            remove
-        ),
+        call(&mut tools, &owner, OPERATION, json!([]), remove),
         json!(true)
     );
     assert!(!blocked.exists());
@@ -1105,21 +960,9 @@ fn removal_deletes_only_the_files_of_that_shell() {
     let owner = caller("owner");
     let mut finished = Vec::new();
     for _ in 0..2 {
-        let started = call(
-            &mut tools,
-            &owner,
-            "session.shell",
-            json!([]),
-            json!({"options":{"command":"printf 'first\\n'; exit 3"}}),
-        );
+        let started = bash(&mut tools, &owner, "printf 'first\\n'; exit 3", json!({}));
         let handle = json!({"id":started["id"],"token":started["token"]});
-        let waited = call(
-            &mut tools,
-            &owner,
-            "session.shell_wait",
-            json!([]),
-            json!({"handles":[handle],"timeout":5}),
-        );
+        let waited = waited(&mut tools, &owner, &handle, 5.0);
         assert_eq!(waited["done"], json!([0]));
         assert_eq!(waited["finished"][0]["snapshot"]["exit"], 3);
         finished.push(started["id"].as_str().unwrap().to_owned());
@@ -1130,13 +973,7 @@ fn removal_deletes_only_the_files_of_that_shell() {
     let before = bash_files(&root.0);
     // Removing one generation deletes its own log and the copy of its stream.
     assert_eq!(
-        call(
-            &mut tools,
-            &owner,
-            "session.shell_operation",
-            json!([]),
-            json!({"operation":"remove","options":{"id":finished[0]}}),
-        ),
+        by_id(&mut tools, &owner, "remove", json!({"id":finished[0]})),
         json!(true)
     );
     let after = bash_files(&root.0);
@@ -1158,115 +995,45 @@ fn removal_deletes_only_the_files_of_that_shell() {
     assert_eq!(after.len(), 2);
     assert_eq!(fs::read(&unrelated).unwrap(), b"keep me");
     // A repeated remove cannot reach another task.
-    assert!(matches!(
-        tools.call(
-            &owner,
-            "session.shell_operation",
-            args(
-                json!([]),
-                json!({"operation":"remove","options":{"id":finished[0]}})
-            ),
-        ),
-        Some(HostResult::Error { .. })
-    ));
+    let again = json!({"operation":"remove","options":{"id":finished[0]}});
+    refused(&mut tools, &owner, OPERATION, json!([]), again);
     assert_eq!(bash_files(&root.0), after);
     assert_eq!(
-        call(
-            &mut tools,
-            &owner,
-            "session.shell_operation",
-            json!([]),
-            json!({"operation":"remove","options":{"id":finished[1]}}),
-        ),
+        by_id(&mut tools, &owner, "remove", json!({"id":finished[1]})),
         json!(true)
     );
     assert!(bash_files(&root.0).is_empty());
     assert_eq!(fs::read(&unrelated).unwrap(), b"keep me");
     // A live shell is refused and keeps its log. Only a terminal one is removed.
-    let long = call(
+    let long = bash(
         &mut tools,
         &owner,
-        "session.shell",
-        json!([]),
-        json!({"options":{"command":"while :; do /bin/sleep 1; done"}}),
+        "while :; do /bin/sleep 1; done",
+        json!({}),
     );
     let long_handle = json!({"id":long["id"],"token":long["token"]});
-    assert!(matches!(
-        tools.call(
-            &owner,
-            "session.shell_operation",
-            args(
-                json!([]),
-                json!({"operation":"remove","options":{"id":long["id"]}})
-            ),
-        ),
-        Some(HostResult::Error { .. })
-    ));
+    let again = json!({"operation":"remove","options":{"id":long["id"]}});
+    refused(&mut tools, &owner, OPERATION, json!([]), again);
     assert_eq!(bash_files(&root.0).len(), 3);
-    call(
-        &mut tools,
-        &owner,
-        "session.shell_operation",
-        json!([]),
-        json!({"handle":long_handle,"operation":"cancel","options":{}}),
-    );
-    call(
-        &mut tools,
-        &owner,
-        "session.shell_wait",
-        json!([]),
-        json!({"handles":[long_handle],"timeout":5}),
-    );
+    operate(&mut tools, &owner, &long_handle, "cancel", json!({}));
+    waited(&mut tools, &owner, &long_handle, 5.0);
     assert_eq!(
-        call(
-            &mut tools,
-            &owner,
-            "session.shell_operation",
-            json!([]),
-            json!({"operation":"remove","options":{"id":long["id"]}}),
-        ),
+        by_id(&mut tools, &owner, "remove", json!({"id":long["id"]})),
         json!(true)
     );
     assert!(bash_files(&root.0).is_empty());
     // A log the host already dropped is gone, not an error.
-    let short = call(
-        &mut tools,
-        &owner,
-        "session.shell",
-        json!([]),
-        json!({"options":{"command":"printf 'first\\n'; exit 3"}}),
-    );
+    let short = bash(&mut tools, &owner, "printf 'first\\n'; exit 3", json!({}));
     let short_handle = json!({"id":short["id"],"token":short["token"]});
-    call(
-        &mut tools,
-        &owner,
-        "session.shell_wait",
-        json!([]),
-        json!({"handles":[short_handle],"timeout":5}),
-    );
+    waited(&mut tools, &owner, &short_handle, 5.0);
     for file in bash_files(&root.0) {
         fs::remove_file(file).unwrap();
     }
     assert_eq!(
-        call(
-            &mut tools,
-            &owner,
-            "session.shell_operation",
-            json!([]),
-            json!({"operation":"remove","options":{"id":short["id"]}}),
-        ),
+        by_id(&mut tools, &owner, "remove", json!({"id":short["id"]})),
         json!(true)
     );
-    assert_eq!(
-        call(
-            &mut tools,
-            &owner,
-            "session.shell_operation",
-            json!([]),
-            json!({"operation":"list","options":{}}),
-        ),
-        json!([])
-    );
+    assert_eq!(by_id(&mut tools, &owner, "list", json!({})), json!([]));
     assert_eq!(fs::read(&unrelated).unwrap(), b"keep me");
 }
 
@@ -1288,9 +1055,8 @@ fn native_grep_shows_matches_and_listings_once_in_name_order() {
     let mut tools = Tools::new(&files, &root, &id).with_search(&search, &clock);
     let client = caller("native");
     let mut shown = |query: Value, mark: &str| -> Vec<String> {
-        let spec = json!([{"query": query, "paths": [repo.to_str().unwrap()]}]);
-        let value = call(&mut tools, &client, "grep", spec, Value::Null);
-        let text = value["__vis_page__"]["text"].as_str().unwrap().to_owned();
+        let spec = json!({"query": query, "paths": [repo.to_str().unwrap()]});
+        let text = grep(&mut tools, &client, spec);
         text.lines()
             .skip(1)
             .filter(|line| line.contains(mark))
@@ -1323,11 +1089,10 @@ fn a_stop_ends_only_the_shells_that_the_block_awaited() {
     let files = NativeFiles::new(&root, &ids);
     let mut tools = Tools::new(&files, &root, &ids).with_processes(&processes, &clock);
     for id in ["awaited", "background"] {
-        call(
+        bash(
             &mut tools,
             &caller("own"),
-            "bash",
-            json!(["while :; do /bin/sleep 1; done"]),
+            "while :; do /bin/sleep 1; done",
             json!({"id":id}),
         );
     }

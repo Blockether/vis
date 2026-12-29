@@ -1,15 +1,18 @@
-use super::tests::{Ids, TestPolicy, args, caller};
+use super::tests::{Ids, TestPolicy, asked, call, caller, refused};
 use super::*;
+use serde_json::{Value, json};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use vis_codec::lock::Lock;
 use vis_contract::{
     nullable::Nullable,
+    runtime::FileErrorKind,
     shell::{
         Interpreter, ShellRange, ShellResult, ShellStage, ShellStart, ShellStatus, ShellStream,
         ShellText,
     },
 };
 use vis_gateway_core::ports::BoxFuture;
+use vis_guest::runtime::services::shell::{EnvValue, ShellHandle};
 use vis_testkit::assert_schema;
 
 struct Time(AtomicU64);
@@ -162,6 +165,40 @@ pub(super) fn result(id: &str, command: &str, status: ShellStatus) -> ShellResul
     }
 }
 
+/// Start a command as a session does.
+pub(super) fn bash(
+    tools: &mut Tools<'_>,
+    owner: &Caller,
+    command: &str,
+    mut options: Value,
+) -> Value {
+    options["command"] = command.into();
+    let service = "session.shell";
+    call(tools, owner, service, json!([options]), Value::Null)
+}
+
+/// Act on a task by its handle.
+pub(super) fn operate(
+    tools: &mut Tools<'_>,
+    owner: &Caller,
+    task: &Value,
+    operation: &str,
+    options: Value,
+) -> Value {
+    let request = json!([task, operation, options]);
+    let service = "session.shell_operation";
+    call(tools, owner, service, request, Value::Null)
+}
+
+/// Wait for the end of a task, then look which ended.
+pub(super) fn waited(tools: &mut Tools<'_>, owner: &Caller, task: &Value, seconds: f64) -> Value {
+    let handle: ShellHandle = serde_json::from_value(task.clone()).unwrap();
+    let millis = (seconds * 1000.0) as u64;
+    crate::shell::await_first(tools, owner, &[handle], millis).unwrap();
+    let service = "session.shell_wait";
+    call(tools, owner, service, json!([[task], 0]), Value::Null)
+}
+
 fn rig(clock: &Time, log: Vec<u8>) -> Fake<'_> {
     Fake {
         clock,
@@ -250,7 +287,7 @@ fn a_long_log_is_read_at_both_ends_only() {
 
 #[test]
 fn a_long_log_is_named_and_read_in_parts() {
-    use super::tests::{TestFile, call};
+    use super::tests::TestFile;
     let owner = caller("owner");
     let clock = Time(AtomicU64::new(0));
     let log = format!("{}the end\n", "line\n".repeat(400_000)).into_bytes();
@@ -259,14 +296,9 @@ fn a_long_log_is_named_and_read_in_parts() {
     let file = TestFile(Lock::new(Vec::new()), None);
     let ids = Ids::default();
     let mut tools = Tools::new(&file, &TestPolicy, &ids).with_processes(&processes, &clock);
-    let task = call(
-        &mut tools,
-        &owner,
-        "bash",
-        json!(["job"]),
-        json!({"wait":1}),
-    );
-    let result = &task["snapshot"];
+    let task = bash(&mut tools, &owner, "job", json!({}));
+    let ended = waited(&mut tools, &owner, &task, 1.0);
+    let result = &ended["finished"][0]["snapshot"];
     assert_eq!(result["exit"], 7);
     let stdout = result["stdout"].as_str().unwrap();
     assert!(stdout.ends_with("line\nthe end\n"));
@@ -275,14 +307,7 @@ fn a_long_log_is_named_and_read_in_parts() {
     let (mut text, mut offset) = (String::new(), 0);
     loop {
         let options = json!({"stream":"stdout","offset":offset,"limit":10_000_000});
-        let call_options = json!({"handle":task,"operation":"read_text","options":options});
-        let part = call(
-            &mut tools,
-            &owner,
-            "session.shell_operation",
-            json!([]),
-            call_options,
-        );
+        let part = operate(&mut tools, &owner, &task, "read_text", options);
         assert!(part.to_string().len() <= 1024 * 1024);
         text.push_str(part["text"].as_str().unwrap());
         offset = part["next"].as_u64().unwrap();
@@ -315,60 +340,41 @@ fn a_part_never_cuts_a_character() {
 
 #[test]
 fn task_lifecycle_checks_capability_schema_and_timeout() {
-    use super::tests::{TestFile, call};
+    use super::tests::TestFile;
     let owner = caller("owner");
     let other = caller("other");
-    for (options, expect) in [(json!({}), "done"), (json!({"timeout":1}), "cancelled")] {
+    for (options, status) in [(json!({}), "exited"), (json!({"timeout":1}), "stopped")] {
         let id = Ids::default();
         let clock = Time(AtomicU64::new(0));
         let processes = rig(&clock, b"one\ntwo\n".to_vec());
         let file = TestFile(Lock::new(Vec::new()), None);
         let mut tools = Tools::new(&file, &TestPolicy, &id).with_processes(&processes, &clock);
-        let start = call(&mut tools, &owner, "bash", json!(["test"]), options);
+        let start = bash(&mut tools, &owner, "test", options);
         assert_eq!(start["id"], "p1");
         assert_eq!(start["snapshot"]["attach"], Value::Null);
         assert_schema("shell-result", "shell_result", &start["snapshot"]);
-        assert!(matches!(
-            tools.call(&other, "snapshot", args(json!([start]), Value::Null)),
-            Some(HostResult::Error { .. })
-        ));
+        let look = json!([start, "snapshot", {}]);
+        let service = "session.shell_operation";
+        refused(&mut tools, &other, service, look, Value::Null);
+        // The look gives the output of an ended process only, so a running one is not read.
         let before = processes.snapshots.load(Ordering::SeqCst);
-        let v = call(
-            &mut tools,
-            &owner,
-            "wait",
-            json!([start, 0.01]),
-            Value::Null,
-        );
-        assert_eq!(v, json!({"state":"running"}));
-        // A wait polls the state and reads the logs once, not on every poll.
-        assert_eq!(processes.snapshots.load(Ordering::SeqCst) - before, 1);
-        // The service gives the output of an ended process only, so a running one is not read.
-        let handle = json!({"id":start["id"],"token":start["token"]});
-        let before = processes.snapshots.load(Ordering::SeqCst);
-        let v = call(
-            &mut tools,
-            &owner,
-            "session.shell_wait",
-            json!([]),
-            json!({"handles":[handle],"timeout":0}),
-        );
+        let v = waited(&mut tools, &owner, &start, 0.01);
         assert_eq!(v, json!({"done":[],"pending":[0],"finished":[]}));
         assert_eq!(processes.snapshots.load(Ordering::SeqCst), before);
         assert!(!processes.stop.load(Ordering::SeqCst));
-        let again = call(
-            &mut tools,
-            &owner,
-            "bash",
-            json!([]),
-            json!({"op":"attach","id":start["snapshot"]["id"]}),
-        );
+        let join = json!([{"op":"attach","id":start["snapshot"]["id"]}]);
+        let again = call(&mut tools, &owner, "session.shell", join, Value::Null);
         assert_eq!(again["snapshot"]["already_running"], true);
         assert_eq!(again["id"], start["id"]);
-        let v = call(&mut tools, &owner, "wait", json!([start, 2]), Value::Null);
-        assert_schema("shell-result", "shell_result", &v["snapshot"]);
-        assert_eq!(v["state"], expect);
-        assert_eq!(v["snapshot"]["timed_out"], expect == "cancelled");
+        // A wait polls the state and reads the logs once, not on every poll.
+        let before = processes.snapshots.load(Ordering::SeqCst);
+        let v = waited(&mut tools, &owner, &start, 2.0);
+        assert_eq!(processes.snapshots.load(Ordering::SeqCst) - before, 1);
+        assert_eq!(v["done"], json!([0]));
+        let ended = &v["finished"][0]["snapshot"];
+        assert_schema("shell-result", "shell_result", ended);
+        assert_eq!(ended["status"], status);
+        assert_eq!(ended["timed_out"], status == "stopped");
         tools.close();
         assert_eq!(processes.retires.load(Ordering::SeqCst), 1);
     }
@@ -378,53 +384,37 @@ fn task_lifecycle_checks_capability_schema_and_timeout() {
 // Bash wrapper. The second start attached to the first process, so vitest never ran.
 #[test]
 fn a_start_with_other_words_or_env_does_not_attach_to_a_running_task() {
-    use super::tests::{TestFile, call};
+    use super::tests::TestFile;
+    use vis_gateway_core::services::ShellCall;
     let owner = caller("owner");
     let id = Ids::default();
     let clock = Time(AtomicU64::new(0));
     let processes = rig(&clock, b"one\n".to_vec());
     let file = TestFile(Lock::new(Vec::new()), None);
     let mut tools = Tools::new(&file, &TestPolicy, &id).with_processes(&processes, &clock);
-    let wrapper = json!(["vis_run"]);
-    let first = call(
-        &mut tools,
-        &owner,
-        "bash",
-        wrapper.clone(),
-        json!({"args": ["tsc"]}),
-    );
-    let words = call(
-        &mut tools,
-        &owner,
-        "bash",
-        wrapper.clone(),
-        json!({"args": ["vitest"]}),
-    );
+    let mut run = |word: &str, env: Option<&str>| {
+        let start = ShellStart {
+            args: vec![word.into()],
+            env: env.map(|out| [("OUT".into(), Some(out.into()))].into()),
+            ..ShellStart::new("vis_run")
+        };
+        tools
+            .sdk_shell(&owner, ShellCall::Start(start), [])
+            .unwrap()
+    };
+    let first = run("tsc", None);
+    let words = run("vitest", None);
     assert_ne!(words["id"], first["id"]);
-    assert_eq!(words["snapshot"]["already_running"], false);
-    let env = call(
-        &mut tools,
-        &owner,
-        "bash",
-        wrapper.clone(),
-        json!({"args": ["tsc"], "env": {"OUT": "/b"}}),
-    );
+    let env = run("tsc", Some("/b"));
     assert_ne!(env["id"], first["id"]);
-    let same = call(
-        &mut tools,
-        &owner,
-        "bash",
-        wrapper,
-        json!({"args": ["tsc"]}),
-    );
+    let same = run("tsc", None);
     assert_eq!(same["id"], first["id"]);
-    assert_eq!(same["snapshot"]["already_running"], true);
     tools.close();
 }
 
 #[test]
 fn private_binary_shell_operations() {
-    use super::tests::{TestFile, call};
+    use super::tests::TestFile;
     let id = Ids::default();
     let clock = Time(AtomicU64::new(0));
     let mut process = rig(&clock, Vec::new());
@@ -432,114 +422,78 @@ fn private_binary_shell_operations() {
     let owner = caller("binary");
     let file = TestFile(Lock::new(Vec::new()), None);
     let mut tools = Tools::new(&file, &TestPolicy, &id).with_processes(&process, &clock);
-    let started = call(
-        &mut tools,
-        &owner,
-        "bash",
-        json!(["test"]),
-        json!({"is_stdin_open":true,"wait":0}),
-    );
-    let op = |operation: &str, options: Value| json!({"handle":started,"operation":operation,"options":options});
+    let started = bash(&mut tools, &owner, "test", json!({"is_stdin_open":true}));
     let service = "session.shell_operation";
-    let read = op("read_bytes", json!({"stream":"stdout","offset":0}));
-    assert!(matches!(
-        tools.call(&caller("other"), service, args(json!([]), read.clone())),
-        Some(HostResult::Error { .. })
-    ));
-    for options in [
-        json!({"stream":"stdout","offset":-1}),
-        json!({"stream":"stdout","offset":65538}),
-        json!({"stream":"other","offset":0}),
+    let read = json!({"stream":"stdout","offset":0});
+    let foreign = json!([started, "read_bytes", read]);
+    refused(&mut tools, &caller("other"), service, foreign, Value::Null);
+    let huge = "AAAA".repeat(21846);
+    for (operation, options) in [
+        ("read_bytes", json!({"stream":"stdout","offset":-1})),
+        ("read_bytes", json!({"stream":"stdout","offset":65538})),
+        ("read_bytes", json!({"stream":"other","offset":0})),
+        ("send", json!({"data":{"base64":"?"}})),
+        ("send", json!({"data":{"base64":huge}})),
     ] {
-        let bad = op("read_bytes", options);
-        assert!(matches!(
-            tools.call(&owner, service, args(json!([]), bad)),
-            Some(HostResult::Error { .. })
-        ));
+        let bad = json!([started, operation, options]);
+        refused(&mut tools, &owner, service, bad, Value::Null);
     }
-    let send = op("send", json!({"data":{"base64":"AP8="}}));
-    call(&mut tools, &owner, service, json!([]), send);
+    let mut ask = |operation, options| operate(&mut tools, &owner, &started, operation, options);
+    ask("send", json!({"data":{"base64":"AP8="}}));
     assert_eq!(process.input.lock().as_slice(), &[0, 255]);
-    for data in [
-        json!({"base64":"?"}),
-        json!({"base64":"AAAA".repeat(21846)}),
-    ] {
-        let bad = op("send", json!({"data":data}));
-        assert!(matches!(
-            tools.call(&owner, service, args(json!([]), bad)),
-            Some(HostResult::Error { .. })
-        ));
-    }
-    let err = op("read_bytes", json!({"stream":"stderr","offset":0}));
     assert_eq!(
-        call(&mut tools, &owner, service, json!([]), err),
+        ask("read_bytes", json!({"stream":"stderr","offset":0})),
         json!({"base64":"","next":0,"eof":false})
     );
     clock.0.store(process.exits_at, Ordering::SeqCst);
-    let page = call(&mut tools, &owner, service, json!([]), read);
+    let page = ask("read_bytes", read);
     assert_eq!(page["next"], 65536);
     assert_eq!(page["eof"], false);
-    let tail = op("read_bytes", json!({"stream":"stdout","offset":65536}));
     assert_eq!(
-        call(&mut tools, &owner, service, json!([]), tail),
+        ask("read_bytes", json!({"stream":"stdout","offset":65536})),
         json!({"base64":"/w==","next":65537,"eof":true})
     );
 }
 
 #[test]
 fn send_defaults_to_enter_and_labels_control_keys() {
-    use super::tests::{TestFile, call};
+    use super::tests::TestFile;
     let id = Ids::default();
     let clock = Time(AtomicU64::new(0));
     let process = rig(&clock, Vec::new());
     let owner = caller("send");
     let file = TestFile(Lock::new(Vec::new()), None);
     let mut tools = Tools::new(&file, &TestPolicy, &id).with_processes(&process, &clock);
-    let started = call(
-        &mut tools,
-        &owner,
-        "bash",
-        json!(["test"]),
-        json!({"is_tty":true}),
-    );
-    let sent = call(
-        &mut tools,
-        &owner,
-        "send",
-        json!([started]),
-        json!({"text":"y\u{3}"}),
-    );
+    let started = bash(&mut tools, &owner, "test", json!({"is_tty":true}));
+    let mut send = |options| operate(&mut tools, &owner, &started, "send", options);
+    let sent = send(json!({"text":"y\u{3}"}));
     assert_schema("shell-result", "shell_result", &sent);
     assert_eq!(sent["keys"], "\"y\" C-c ↵");
     assert_eq!(process.input.lock().as_slice(), b"y\x03\n");
-    let sent = call(
-        &mut tools,
-        &owner,
-        "send",
-        json!([started]),
-        json!({"text":"n","is_enter":false,"is_last":true}),
-    );
+    let sent = send(json!({"text":"n","is_enter":false,"is_last":true}));
     assert_eq!(sent["keys"], "\"n\"");
     assert_eq!(process.input.lock().as_slice(), b"y\x03\nn");
 }
 
 #[test]
 fn bash_takes_stdin_bytes_a_terminal_flag_and_words() {
-    use super::tests::{TestFile, call};
+    use super::tests::TestFile;
     let id = Ids::default();
     let clock = Time(AtomicU64::new(0));
     let process = rig(&clock, Vec::new());
     let owner = caller("stdin");
     let file = TestFile(Lock::new(Vec::new()), None);
     let mut tools = Tools::new(&file, &TestPolicy, &id).with_processes(&process, &clock);
-    let refused = |tools: &mut Tools<'_>, opts: Value| {
-        format!(
-            "{:?}",
-            tools.call(&owner, "bash", args(json!(["cat"]), opts))
-        )
+    let refused = |tools: &mut Tools<'_>, options: Value| {
+        let service = "session.shell";
+        refused(tools, &owner, service, json!([options]), Value::Null).message
+    };
+    let cat = |mut options: Value| {
+        options["command"] = "cat".into();
+        options
     };
     for old in ["tty", "null"] {
-        assert!(refused(&mut tools, json!({"stdin": old})).contains("is_tty=True"));
+        assert!(refused(&mut tools, cat(json!({"stdin": old}))).contains("is_tty=True"));
     }
     for bad in [
         json!({"stdin": {"base64": "%%"}}),
@@ -552,7 +506,10 @@ fn bash_takes_stdin_bytes_a_terminal_flag_and_words() {
         json!({"is_stdin_open": "yes"}),
         json!({"args": ["ok", 1]}),
     ] {
-        assert!(refused(&mut tools, bad.clone()).contains("bash"), "{bad}");
+        assert!(
+            refused(&mut tools, cat(bad.clone())).contains("bash"),
+            "{bad}"
+        );
         assert!(process.request.lock().is_none(), "{bad}");
     }
     assert!(
@@ -562,40 +519,37 @@ fn bash_takes_stdin_bytes_a_terminal_flag_and_words() {
         )
         .contains("start_new_session only applies at launch")
     );
-    let started = call(
-        &mut tools,
-        &owner,
-        "bash",
-        json!(["cat"]),
-        json!({"stdin": {"base64": "AP8K"}, "args": ["a b", "$x"], "start_new_session": true}),
-    );
+    let options =
+        json!({"stdin": {"base64": "AP8K"}, "args": ["a b", "$x"], "start_new_session": true});
+    let started = bash(&mut tools, &owner, "cat", options);
     let request = process.request.lock().clone().unwrap();
     assert_eq!(request.stdin.as_deref(), Some(&b"\0\xff\n"[..]));
     assert_eq!(request.args, ["a b", "$x"]);
     assert_eq!(request.environment, crate::ShellEnvironment::Inherit);
     assert_eq!(request.session, ShellSession::New);
     assert!(!request.tty);
-    let sent = tools.call(&owner, "send", args(json!([started]), json!({"text": "y"})));
-    assert!(format!("{sent:?}").contains("stdin is closed"));
-    assert!(process.input.lock().is_empty());
-    call(
-        &mut tools,
-        &owner,
-        "bash",
-        json!(["read x"]),
-        json!({"stdin": "x\n", "is_tty": true, "inherit_env": false, "env": {"FOO": "bar"}}),
+    let send = asked(
+        "session.shell_operation",
+        json!([started, "send", {"text": "y"}]),
+        Value::Null,
     );
+    let error = tools.call(&owner, send).unwrap_err();
+    assert!(error.message.contains("stdin is closed"));
+    assert!(process.input.lock().is_empty());
+    let options =
+        json!({"stdin": "x\n", "is_tty": true, "inherit_env": false, "env": {"FOO": "bar"}});
+    bash(&mut tools, &owner, "read x", options);
     let request = process.request.lock().clone().unwrap();
     assert_eq!(request.stdin.as_deref(), Some(&b"x\n"[..]));
     assert_eq!(request.environment, crate::ShellEnvironment::Replace);
     assert_eq!(request.session, ShellSession::Default);
-    assert_eq!(request.env["FOO"], "bar");
+    assert_eq!(request.env["FOO"], EnvValue::Text("bar".into()));
     assert!(request.tty && request.args.is_empty());
 }
 
 #[test]
 fn bash_checks_launch_ops_and_pass_fds() {
-    use super::tests::{TestFile, call};
+    use super::tests::TestFile;
     use vis_contract::shell::{LaunchOp, Rlimit};
     let id = Ids::default();
     let clock = Time(AtomicU64::new(0));
@@ -627,18 +581,16 @@ fn bash_checks_launch_ops_and_pass_fds() {
         json!({"pass_fds": ["3"]}),
         json!({"pass_fds": many_fds}),
     ] {
-        let answer = format!(
-            "{:?}",
-            tools.call(&owner, "bash", args(json!(["cat"]), bad.clone()))
-        );
-        assert!(answer.contains("Error"), "{bad}: {answer}");
+        let mut options = bad.clone();
+        options["command"] = "cat".into();
+        let service = "session.shell";
+        refused(&mut tools, &owner, service, json!([options]), Value::Null);
         assert!(process.request.lock().is_none(), "{bad}");
     }
-    call(
+    bash(
         &mut tools,
         &owner,
-        "bash",
-        json!(["cat"]),
+        "cat",
         json!({"launch_ops": [
             {"op": "setpgid"},
             {"op": "umask", "value": 0o22},
@@ -896,7 +848,7 @@ fn shell_task_names_the_repl_without_exposing_its_arguments() {
 
 #[test]
 fn managed_resources_and_tasks_share_the_session_process() {
-    use super::tests::{TestFile, call};
+    use super::tests::TestFile;
     use vis_gateway_core::services::{WorkAnswer, WorkCall};
     let owner = caller("owner");
     let clock = Time(AtomicU64::new(0));
@@ -904,13 +856,7 @@ fn managed_resources_and_tasks_share_the_session_process() {
     let file = TestFile(Lock::new(Vec::new()), None);
     let id = Ids::default();
     let mut tools = Tools::new(&file, &TestPolicy, &id).with_processes(&processes, &clock);
-    let start = call(
-        &mut tools,
-        &owner,
-        "bash",
-        json!(["test"]),
-        json!({"id":"resource"}),
-    );
+    let start = bash(&mut tools, &owner, "test", json!({"id":"resource"}));
     let id = start["id"].as_str().unwrap().to_owned();
     let work = |request| json!(tools.managed_work(&owner.session, request).unwrap());
     let list = work(WorkCall::Tasks);
@@ -964,7 +910,7 @@ fn managed_resources_and_tasks_share_the_session_process() {
 
 #[test]
 fn owner_ended_stops_only_its_live_shells_and_keeps_the_task() {
-    use super::tests::{TestFile, call};
+    use super::tests::TestFile;
     use vis_contract::task::{TaskCancelReason, TaskState};
     use vis_gateway_core::services::WorkCall;
     let owner = caller("child");
@@ -973,13 +919,7 @@ fn owner_ended_stops_only_its_live_shells_and_keeps_the_task() {
     let file = TestFile(Lock::new(Vec::new()), None);
     let ids = Ids::default();
     let mut tools = Tools::new(&file, &TestPolicy, &ids).with_processes(&processes, &clock);
-    call(
-        &mut tools,
-        &owner,
-        "bash",
-        json!(["sleep 600"]),
-        json!({"id":"long"}),
-    );
+    bash(&mut tools, &owner, "sleep 600", json!({"id":"long"}));
     tools.managed_work("leader", WorkCall::OwnerEnded).unwrap();
     assert!(!processes.stop.load(Ordering::SeqCst));
     tools
@@ -1003,7 +943,7 @@ fn owner_ended_stops_only_its_live_shells_and_keeps_the_task() {
 
 #[test]
 fn shell_context_tracks_a_long_task_without_exposing_inputs() {
-    use super::tests::{TestFile, call};
+    use super::tests::TestFile;
     use vis_gateway_core::services::WorkCall;
     let owner = caller("owner");
     let clock = Time(AtomicU64::new(0));
@@ -1014,11 +954,10 @@ fn shell_context_tracks_a_long_task_without_exposing_inputs() {
     let ids = Ids::default();
     let mut tools = Tools::new(&file, &TestPolicy, &ids).with_processes(&processes, &clock);
     let command = "x".repeat(125);
-    let handle = call(
+    let handle = bash(
         &mut tools,
         &owner,
-        "bash",
-        json!([command]),
+        &command,
         json!({
             "stdin":"private input","args":["private arg"],"is_tty":true,
         }),
@@ -1040,18 +979,12 @@ fn shell_context_tracks_a_long_task_without_exposing_inputs() {
         })
     );
     assert_eq!(view(&tools, "other").running.len(), 0);
-    let snap = call(&mut tools, &owner, "snapshot", json!([handle]), Value::Null);
+    let snap = operate(&mut tools, &owner, &handle, "snapshot", json!({}))["snapshot"].take();
     assert_schema("shell-result", "shell_result", &snap);
     assert_eq!(snap["idle_ms"], 29_500);
     assert_eq!(snap["waiting_for_input"], false);
     let options = json!({"stream":"stdout","offset":0,"limit":4});
-    let part = call(
-        &mut tools,
-        &owner,
-        "session.shell_operation",
-        json!([]),
-        json!({"handle":handle,"operation":"read_text","options":options}),
-    );
+    let part = operate(&mut tools, &owner, &handle, "read_text", options);
     assert_eq!(part["next"], 4);
     assert_eq!(view(&tools, "owner").running[0].shell.new_bytes, 2);
     clock.0.store(60_500, Ordering::SeqCst);
@@ -1067,7 +1000,7 @@ fn shell_context_tracks_a_long_task_without_exposing_inputs() {
 #[test]
 fn shell_context_reports_a_long_exit_even_if_never_listed() {
     use super::shell::context::collect;
-    use super::tests::{TestFile, call};
+    use super::tests::TestFile;
     for (finished_at, expect_notice) in [(29_999, false), (30_000, true)] {
         let owner = caller("owner");
         let clock = Time(AtomicU64::new(0));
@@ -1077,13 +1010,8 @@ fn shell_context_reports_a_long_exit_even_if_never_listed() {
         let file = TestFile(Lock::new(Vec::new()), None);
         let ids = Ids::default();
         let mut tools = Tools::new(&file, &TestPolicy, &ids).with_processes(&processes, &clock);
-        call(
-            &mut tools,
-            &owner,
-            "bash",
-            json!(["test"]),
-            json!({"wait":60}),
-        );
+        let task = bash(&mut tools, &owner, "test", json!({}));
+        waited(&mut tools, &owner, &task, 60.0);
         assert!(clock.wall_ms() >= finished_at);
         let answer = collect(&tools, "owner");
         assert!(answer.running.is_empty());
@@ -1096,31 +1024,16 @@ fn shell_context_reports_a_long_exit_even_if_never_listed() {
     }
 }
 
-fn by_id(
-    tools: &mut Tools<'_>,
-    who: &Caller,
-    operation: &str,
-    options: Value,
-) -> Option<HostResult> {
-    tools.call(
-        who,
-        "session.shell_operation",
-        args(json!([]), json!({"operation":operation,"options":options})),
-    )
-}
-
 fn answered(tools: &mut Tools<'_>, who: &Caller, operation: &str, options: Value) -> Value {
-    match by_id(tools, who, operation, options) {
-        Some(HostResult::Value { value }) => value,
-        other => panic!("{operation} did not answer: {other:?}"),
-    }
+    let request = json!({"operation":operation,"options":options});
+    let service = "session.shell_operation";
+    call(tools, who, service, json!([]), request)
 }
 
-fn refused(tools: &mut Tools<'_>, who: &Caller, operation: &str, options: Value) -> bool {
-    matches!(
-        by_id(tools, who, operation, options),
-        Some(HostResult::Error { .. })
-    )
+fn is_refused(tools: &mut Tools<'_>, who: &Caller, operation: &str, options: Value) -> bool {
+    let request = json!({"operation":operation,"options":options});
+    let service = "session.shell_operation";
+    tools.call(who, asked(service, json!([]), request)).is_err()
 }
 
 /// A caller in the same session but another namespace, as an extension actor has.
@@ -1134,7 +1047,7 @@ fn extension(owner: &str) -> Caller {
 
 #[test]
 fn shell_list_filters_before_paging_without_consuming_exits() {
-    use super::tests::{TestFile, call};
+    use super::tests::TestFile;
     let owner = caller("owner");
     let clock = Time(AtomicU64::new(0));
     let mut processes = rig(&clock, b"private".to_vec());
@@ -1143,7 +1056,7 @@ fn shell_list_filters_before_paging_without_consuming_exits() {
     let ids = Ids::default();
     let mut tools = Tools::new(&file, &TestPolicy, &ids).with_processes(&processes, &clock);
     for command in ["first", "second"] {
-        call(&mut tools, &owner, "bash", json!([command]), json!({}));
+        bash(&mut tools, &owner, command, json!({}));
     }
     clock.0.store(30_000, Ordering::SeqCst);
     assert_eq!(
@@ -1173,15 +1086,15 @@ fn shell_list_filters_before_paging_without_consuming_exits() {
 
 #[test]
 fn shell_service_lists_and_gets_by_exact_id() {
-    use super::tests::{TestFile, call};
+    use super::tests::TestFile;
     let owner = caller("owner");
     let clock = Time(AtomicU64::new(0));
     let processes = rig(&clock, b"one\n".to_vec());
     let file = TestFile(Lock::new(Vec::new()), None);
     let ids = Ids::default();
     let mut tools = Tools::new(&file, &TestPolicy, &ids).with_processes(&processes, &clock);
-    let first = call(&mut tools, &owner, "bash", json!(["test"]), json!({}));
-    call(&mut tools, &owner, "bash", json!(["other"]), json!({}));
+    let first = bash(&mut tools, &owner, "test", json!({}));
+    bash(&mut tools, &owner, "other", json!({}));
     assert_eq!(first["id"], "p1");
     assert_eq!(
         answered(&mut tools, &owner, "list", json!({})),
@@ -1204,7 +1117,7 @@ fn shell_service_lists_and_gets_by_exact_id() {
         json!({"summary":1}),
         json!({"offset":-1}),
     ] {
-        assert!(refused(&mut tools, &owner, "list", options));
+        assert!(is_refused(&mut tools, &owner, "list", options));
     }
     // `get` answers with the handle `session.shell` gave, and never waits.
     let got = answered(&mut tools, &owner, "get", json!({"id":"p1"}));
@@ -1221,7 +1134,7 @@ fn shell_service_lists_and_gets_by_exact_id() {
         answered(&mut tools, &caller("other"), "list", json!({})),
         json!([])
     );
-    assert!(refused(
+    assert!(is_refused(
         &mut tools,
         &caller("other"),
         "get",
@@ -1232,38 +1145,32 @@ fn shell_service_lists_and_gets_by_exact_id() {
         answered(&mut tools, &other_namespace, "list", json!({})),
         json!([])
     );
-    assert!(refused(
+    assert!(is_refused(
         &mut tools,
         &other_namespace,
         "get",
         json!({"id":"p1"})
     ));
-    assert!(refused(&mut tools, &owner, "get", json!({"id":"p9"})));
-    assert!(refused(&mut tools, &owner, "get", json!({"id":"1"})));
-    assert!(refused(&mut tools, &owner, "get", json!({"id":"test"})));
-    assert!(refused(
+    assert!(is_refused(&mut tools, &owner, "get", json!({"id":"p9"})));
+    assert!(is_refused(&mut tools, &owner, "get", json!({"id":"1"})));
+    assert!(is_refused(&mut tools, &owner, "get", json!({"id":"test"})));
+    assert!(is_refused(
         &mut tools,
         &owner,
         "get",
         json!({"id":"p1","alias":"test"})
     ));
-    assert!(refused(&mut tools, &owner, "get", json!({})));
-    assert!(refused(&mut tools, &owner, "list", json!({"id":"p1"})));
+    assert!(is_refused(&mut tools, &owner, "get", json!({})));
+    assert!(is_refused(&mut tools, &owner, "list", json!({"id":"p1"})));
     // A call that names a handle still uses the handle, as before.
     let options = json!({"stream":"stdout","offset":0,"limit":4});
-    let part = call(
-        &mut tools,
-        &owner,
-        "session.shell_operation",
-        json!([]),
-        json!({"handle":first,"operation":"read_text","options":options}),
-    );
+    let part = operate(&mut tools, &owner, &first, "read_text", options);
     assert_eq!(part["text"], "one\n");
 }
 
 #[test]
 fn removing_a_shell_is_explicit_and_reports_retention() {
-    use super::tests::{TestFile, call};
+    use super::tests::TestFile;
     let owner = caller("owner");
     let clock = Time(AtomicU64::new(0));
     let mut processes = rig(&clock, Vec::new());
@@ -1272,11 +1179,11 @@ fn removing_a_shell_is_explicit_and_reports_retention() {
     let file = TestFile(Lock::new(Vec::new()), None);
     let ids = Ids::default();
     let mut tools = Tools::new(&file, &TestPolicy, &ids).with_processes(&processes, &clock);
-    let first = call(&mut tools, &owner, "bash", json!(["test"]), json!({}));
+    let first = bash(&mut tools, &owner, "test", json!({}));
     let handle = json!({"id":first["id"],"token":first["token"]});
     // A live or stopping task is refused and its record stays.
     processes.removal.set(Removal::Live);
-    assert!(refused(&mut tools, &owner, "remove", json!({"id":"p1"})));
+    assert!(is_refused(&mut tools, &owner, "remove", json!({"id":"p1"})));
     assert_eq!(
         answered(&mut tools, &owner, "list", json!({})),
         json!(["p1"])
@@ -1290,22 +1197,14 @@ fn removing_a_shell_is_explicit_and_reports_retention() {
         json!(true)
     );
     assert_eq!(answered(&mut tools, &owner, "list", json!({})), json!([]));
-    assert!(refused(&mut tools, &owner, "get", json!({"id":"p1"})));
-    assert!(refused(&mut tools, &owner, "remove", json!({"id":"p1"})));
+    assert!(is_refused(&mut tools, &owner, "get", json!({"id":"p1"})));
+    assert!(is_refused(&mut tools, &owner, "remove", json!({"id":"p1"})));
     // An old handle dies with the record.
-    assert!(matches!(
-        tools.call(
-            &owner,
-            "session.shell_operation",
-            args(
-                json!([]),
-                json!({"handle":handle,"operation":"snapshot","options":{}})
-            ),
-        ),
-        Some(HostResult::Error { .. })
-    ));
+    let look = json!([handle, "snapshot", {}]);
+    let service = "session.shell_operation";
+    refused(&mut tools, &owner, service, look, Value::Null);
     // Retention keeps the log: the answer is false and the record is gone.
-    call(&mut tools, &owner, "bash", json!(["second"]), json!({}));
+    bash(&mut tools, &owner, "second", json!({}));
     processes.removal.set(Removal::Retained);
     assert_eq!(
         answered(&mut tools, &owner, "remove", json!({"id":"p2"})),
@@ -1313,9 +1212,9 @@ fn removing_a_shell_is_explicit_and_reports_retention() {
     );
     assert_eq!(answered(&mut tools, &owner, "list", json!({})), json!([]));
     // A partial delete keeps the record, so the same id can be retried safely.
-    call(&mut tools, &owner, "bash", json!(["third"]), json!({}));
+    bash(&mut tools, &owner, "third", json!({}));
     processes.removal.set(Removal::Partial);
-    assert!(refused(&mut tools, &owner, "remove", json!({"id":"p3"})));
+    assert!(is_refused(&mut tools, &owner, "remove", json!({"id":"p3"})));
     assert_eq!(
         answered(&mut tools, &owner, "list", json!({})),
         json!(["p3"])
@@ -1330,7 +1229,7 @@ fn removing_a_shell_is_explicit_and_reports_retention() {
 
 #[test]
 fn alias_checks_ignore_oversized_logs_and_pending_deletions() {
-    use super::tests::{TestFile, call};
+    use super::tests::TestFile;
     let owner = caller("owner");
     let clock = Time(AtomicU64::new(0));
     let processes = rig(&clock, vec![]);
@@ -1338,22 +1237,21 @@ fn alias_checks_ignore_oversized_logs_and_pending_deletions() {
     let ids = Ids::default();
     let mut tools = Tools::new(&file, &TestPolicy, &ids).with_processes(&processes, &clock);
     let opts = json!({"id":"build"});
-    call(&mut tools, &owner, "bash", json!(["first"]), opts.clone());
+    bash(&mut tools, &owner, "first", opts.clone());
     processes.unreadable_log.store(true, Ordering::SeqCst);
-    assert!(matches!(
-        tools.call(&owner, "bash", args(json!(["second"]), opts.clone())),
-        Some(HostResult::Error { error, .. }) if error.contains("already running")
-    ));
+    let second = json!([{"command":"second","id":"build"}]);
+    let error = refused(&mut tools, &owner, "session.shell", second, Value::Null);
+    assert!(error.message.contains("already running"));
     clock.0.store(processes.exits_at, Ordering::SeqCst);
     processes.removal.set(Removal::Partial);
-    assert!(refused(&mut tools, &owner, "remove", json!({"id":"p1"})));
-    let next = call(&mut tools, &owner, "bash", json!(["second"]), opts);
+    assert!(is_refused(&mut tools, &owner, "remove", json!({"id":"p1"})));
+    let next = bash(&mut tools, &owner, "second", opts);
     assert_eq!(next["id"], "p2");
 }
 
 #[test]
 fn a_shell_the_host_dropped_is_unavailable_and_still_removable() {
-    use super::tests::{TestFile, call};
+    use super::tests::TestFile;
     let owner = caller("owner");
     let clock = Time(AtomicU64::new(0));
     let mut processes = rig(&clock, b"one\n".to_vec());
@@ -1361,7 +1259,7 @@ fn a_shell_the_host_dropped_is_unavailable_and_still_removable() {
     let file = TestFile(Lock::new(Vec::new()), None);
     let ids = Ids::default();
     let mut tools = Tools::new(&file, &TestPolicy, &ids).with_processes(&processes, &clock);
-    let first = call(&mut tools, &owner, "bash", json!(["test"]), json!({}));
+    let first = bash(&mut tools, &owner, "test", json!({}));
     let handle = json!({"id":first["id"],"token":first["token"]});
     // A restart keeps the record and the log, but no process to look at.
     processes.gone.store(true, Ordering::SeqCst);
@@ -1373,17 +1271,9 @@ fn a_shell_the_host_dropped_is_unavailable_and_still_removable() {
     let text = got.to_string();
     assert!(!text.contains("tail"), "{text}");
     // The stale record never becomes a handle to a new process.
-    assert!(matches!(
-        tools.call(
-            &owner,
-            "session.shell_operation",
-            args(
-                json!([]),
-                json!({"handle":handle,"operation":"wait","options":{}})
-            ),
-        ),
-        Some(HostResult::Error { .. })
-    ));
+    let look = json!([handle, "wait", {}]);
+    let service = "session.shell_operation";
+    refused(&mut tools, &owner, service, look, Value::Null);
     // A retained log is reported, and the record goes anyway.
     processes.removal.set(Removal::Retained);
     assert_eq!(
@@ -1395,7 +1285,7 @@ fn a_shell_the_host_dropped_is_unavailable_and_still_removable() {
 
 #[test]
 fn bash_reports_start_before_wait_and_exit_for_the_same_handle() {
-    use super::tests::{TestFile, call};
+    use super::tests::TestFile;
     struct Log<'a>(&'a Time, Lock<Vec<(u64, ShellResult, String)>>);
     impl Activity for Log<'_> {
         fn shell(&self, _: &Caller, result: &ShellResult, output: &str) {
@@ -1412,13 +1302,9 @@ fn bash_reports_start_before_wait_and_exit_for_the_same_handle() {
     let mut tools = Tools::new(&file, &TestPolicy, &id)
         .with_processes(&process, &clock)
         .with_activity(&log);
-    call(
-        &mut tools,
-        &caller("owner"),
-        "bash",
-        json!(["cargo test"]),
-        json!({"wait":1}),
-    );
+    let owner = caller("owner");
+    let task = bash(&mut tools, &owner, "cargo test", json!({}));
+    waited(&mut tools, &owner, &task, 1.0);
     let events = log.1.lock();
     assert_eq!(events.len(), 2);
     assert_eq!(events[0].0, 0);
@@ -1433,8 +1319,8 @@ fn bash_reports_start_before_wait_and_exit_for_the_same_handle() {
 }
 
 #[test]
-fn the_home_reads_as_a_tilde_only_in_output_that_has_no_text_beside_it() {
-    use super::tests::{TestFile, call};
+fn the_output_of_a_command_keeps_the_full_home() {
+    use super::tests::TestFile;
     let id = Ids::default();
     let clock = Time(AtomicU64::new(0));
     let process = rig(&clock, b"/Users/ann/a\n".to_vec());
@@ -1444,18 +1330,11 @@ fn the_home_reads_as_a_tilde_only_in_output_that_has_no_text_beside_it() {
     let mut tools = Tools::new(&file, &TestPolicy, &id)
         .with_processes(&process, &clock)
         .with_display_home(home);
-    let mut run =
-        |tool: &str, list: Value, options: Value| call(&mut tools, &owner, tool, list, options);
-    let started = run("bash", json!(["ls /Users/ann"]), json!({"wait":2}));
-    assert_eq!(started["snapshot"]["stdout"], "~/a\n");
+    let started = bash(&mut tools, &owner, "ls /Users/ann", json!({}));
     assert_eq!(started["snapshot"]["command"], "ls /Users/ann");
-    let waited = run("wait", json!([started, 1]), Value::Null);
-    assert_eq!(waited["value"]["stdout"], "~/a\n");
-    assert_eq!(waited["snapshot"]["stdout"], "~/a\n");
-    let shown = run(
-        "session.shell_operation",
-        json!([]),
-        json!({"handle":started,"operation":"snapshot"}),
-    );
-    assert_eq!(shown["snapshot"]["stdout"], "/Users/ann/a\n");
+    let ended = waited(&mut tools, &owner, &started, 2.0);
+    let shown = operate(&mut tools, &owner, &started, "snapshot", json!({}));
+    for snapshot in [&ended["finished"][0]["snapshot"], &shown["snapshot"]] {
+        assert_eq!(snapshot["stdout"], "/Users/ann/a\n");
+    }
 }

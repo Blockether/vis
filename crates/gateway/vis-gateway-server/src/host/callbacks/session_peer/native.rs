@@ -57,28 +57,32 @@ impl Reply for CallReply {
     }
 }
 
+/// The error as the code of a block reads it: its name, its message, and the rest as data.
 fn peer_error(error: &ApiError) -> Fault {
-    let envelope = error.envelope();
-    let mut data = envelope
-        .get("error")
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default();
-    let mut code = take_text(&mut data, "type", "tool-failed");
-    code.truncate(code.floor_char_boundary(128));
-    let mut message = take_text(&mut data, "message", "Host call failed.");
-    message.truncate(message.floor_char_boundary(65_536));
-    Fault {
+    #[derive(Default, Deserialize)]
+    #[serde(default)]
+    struct Fields {
+        #[serde(rename = "type", deserialize_with = "foreign::filled")]
+        code: Option<String>,
+        #[serde(deserialize_with = "foreign::filled")]
+        message: Option<String>,
+        #[serde(flatten)]
+        rest: Object,
+    }
+    let Fields {
         code,
         message,
-        data: (!data.is_empty()).then_some(Value::Object(data)),
-    }
-}
-
-fn take_text(data: &mut Object, key: &str, fallback: &str) -> String {
-    match data.remove(key) {
-        Some(Value::String(text)) if !text.is_empty() => text,
-        _ => fallback.into(),
+        rest,
+    } = foreign::view(error.fields());
+    let short = |text: Option<String>, limit: usize, fallback: &str| {
+        let mut text = text.unwrap_or_else(|| fallback.into());
+        text.truncate(text.floor_char_boundary(limit));
+        text
+    };
+    Fault {
+        code: short(code, 128, "tool-failed"),
+        message: short(message, 65_536, "Host call failed."),
+        data: (!rest.is_empty()).then_some(Value::Object(rest)),
     }
 }
 

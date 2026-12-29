@@ -5,13 +5,13 @@
 //! for all its tools, which takes the name and the arguments of MCP `tools/call`.
 
 use crate::host::callbacks::{McpKind, McpTool, secrets::MARKER};
-use serde_json::{Map, Value, json};
+use serde_json::json;
 use std::{cmp::Reverse, sync::Arc};
 use vis_codec::{lock::Lock, wire::json_len};
 use vis_contract::runtime::{SessionTool, ToolParameter};
 use vis_guest::{
-    HostResult,
-    native::{CallbackCancel, HostCalls, HostFailure, HostRequest},
+    native::{CallbackCancel, HostFailure, SessionCalls, SessionRequest},
+    runtime::services::{Answer, Error, SessionCall},
 };
 
 /// The tools and prompts of one server, each with a function of its own.
@@ -222,62 +222,47 @@ impl Help {
     }
 
     /// Add the pages to the facts that the worker sends with `doc` and `apropos`.
-    fn add(&self, request: &mut HostRequest) {
-        let [facts, query, ..] = request.arguments.args.as_mut_slice() else {
-            return;
-        };
-        let (Some(facts), Some(query)) = (facts.as_object_mut(), query.as_str()) else {
-            return;
-        };
-        let pages = Arc::clone(&self.0.lock());
-        match request.tool.as_str() {
-            "apropos" => {
-                for page in pages.iter() {
-                    // The first line is all that `apropos` shows, so it names the call.
-                    let call = page.call.as_ref();
-                    let text = call.map(|call| format!("{call}: {}", page.text));
-                    let text = text.unwrap_or_else(|| page.text.clone());
-                    put(facts, "docs", &page.id, text);
+    fn add(&self, call: &mut SessionCall) {
+        let pages = || Arc::clone(&self.0.lock());
+        if let SessionCall::Apropos(ask) = call {
+            for page in pages().iter() {
+                // The first line is all that `apropos` shows, so it names the call.
+                let call = page.call.as_ref();
+                let text = call.map(|call| format!("{call}: {}", page.text));
+                let text = text.unwrap_or_else(|| page.text.clone());
+                ask.facts.docs.set(page.id.clone(), text);
+            }
+        } else if let SessionCall::Doc(ask) = call {
+            let pages = pages();
+            let target = ask.target.trim();
+            let same = pages.iter().find(|page| page.id == target);
+            let alike = |page: &&Page| page.id.eq_ignore_ascii_case(target);
+            if let Some(page) = same.or_else(|| pages.iter().find(alike)) {
+                let facts = &mut ask.facts;
+                facts.docs.set(page.id.clone(), page.text.clone());
+                if let Some(call) = &page.call {
+                    facts.calls.set(page.id.clone(), call.clone());
                 }
             }
-            "doc" => {
-                let target = query.trim();
-                let same = pages.iter().find(|page| page.id == target);
-                let alike = |page: &&Page| page.id.eq_ignore_ascii_case(target);
-                if let Some(page) = same.or_else(|| pages.iter().find(alike)) {
-                    put(facts, "docs", &page.id, page.text.clone());
-                    if let Some(call) = &page.call {
-                        put(facts, "calls", &page.id, call.clone());
-                    }
-                }
-            }
-            _ => {}
         }
     }
 }
 
-/// Set the text of one name in a table of the facts.
-fn put(facts: &mut Map<String, Value>, table: &str, name: &str, text: String) {
-    let table = facts.entry(table).or_insert_with(|| json!({}));
-    if let Some(table) = table.as_object_mut() {
-        table.insert(name.to_owned(), text.into());
-    }
-}
-
 /// The host calls of a session worker, with the help that the gateway keeps for it.
-/// The session peer uses only `call`. The other hooks belong to extension workers.
 pub(in crate::host) struct Helped {
-    pub calls: Arc<dyn HostCalls>,
+    pub calls: Arc<dyn SessionCalls>,
     pub help: Arc<Help>,
 }
 
-impl HostCalls for Helped {
+impl SessionCalls for Helped {
     fn call(
         &self,
-        mut request: HostRequest,
+        mut request: SessionRequest,
         cancel: CallbackCancel,
-    ) -> Result<HostResult, HostFailure> {
-        self.help.add(&mut request);
+    ) -> Result<Result<Answer, Error>, HostFailure> {
+        if let Ok(call) = &mut request.call {
+            self.help.add(call);
+        }
         self.calls.call(request, cancel)
     }
 }

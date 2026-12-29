@@ -1,48 +1,73 @@
+use super::super::tasks::{Handle, old_handle};
 use super::*;
-use crate::{host::mcp::resources as mcp_resources, turns::task_wait::Waited};
-use std::{borrow::Cow, num::NonZeroU64, time::Instant};
+use crate::{
+    host::{extensions::media, mcp::resources as mcp_resources},
+    turns::task_wait::Waited,
+};
+use std::{num::NonZeroU64, time::Instant};
+use vis_contract::{runtime::FileErrorEnvelope, turns::AttachmentAudience};
 use vis_gateway_core::{
     agents::{GuestOutcome, GuestState},
     services::WorkCall,
     views::Owner,
 };
-use vis_guest::native::session_arguments;
+use vis_guest::runtime::services::{
+    self as native, Lane, Refused, Service, SessionCall,
+    attachments::{Attach, Part, Reading, SessionFile, Source, Target, filename},
+    shell::{ShellAnswer, ShellWait},
+};
 
 const WAIT_MAX: Duration = Duration::from_secs(1_800);
 /// The end of a process wakes its wait. This is for a host that cannot tell.
 const POLL: Duration = Duration::from_millis(250);
 
-/// A file target as the row that a listing gave.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Named<'a> {
-    #[serde(borrow, deserialize_with = "foreign::word")]
-    id: Option<Cow<'a, str>>,
-    #[serde(borrow, deserialize_with = "foreign::word")]
-    filename: Option<Cow<'a, str>>,
+/// What a service answers, or why it does not.
+type Native = Result<native::Answer, native::Error>;
+
+/// What a runtime reads of a service that ran: its answer, or the file error to raise.
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Told<T> {
+    Answer(T),
+    Refused(FileErrorEnvelope),
 }
 
-/// The shells that a wait names.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Awaited {
-    #[serde(deserialize_with = "foreign::rows")]
-    handles: Vec<Handle>,
+/// An error without a kind is a failed call.
+fn told<T>(result: Result<T, native::Error>) -> Result<Told<T>, ApiError> {
+    result.map(Told::Answer).or_else(|error| match error.kind {
+        Some(kind) => Ok(Told::Refused(FileErrorEnvelope::new(kind, error.message))),
+        None => Err(tool_failed(error)),
+    })
 }
 
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Handle {
-    #[serde(deserialize_with = "foreign::filled")]
-    id: Option<String>,
+fn tool_failed(error: native::Error) -> ApiError {
+    ApiError::new(400, "tool-failed", error.message)
 }
 
-/// A checked `task_wait_request`.
-#[derive(Deserialize)]
-struct TaskWait {
-    handles: Vec<Value>,
+/// A row of `list_attachments`.
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Listed {
+    File(SessionFile),
+    Resource(mcp_resources::Resource),
+}
+
+/// What the name of an attachment means.
+enum Found {
+    Resource(mcp_resources::Resource),
+    /// The session looked for a file of its own.
+    Session(Native),
+}
+
+/// A `task_wait_request`.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct TaskWait<'a> {
+    #[serde(borrow, deserialize_with = "foreign::rows")]
+    handles: Vec<Handle<'a>>,
+    #[serde(deserialize_with = "foreign::number")]
     timeout: Option<f64>,
-    mode: WaitMode,
+    mode: Option<WaitMode>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -53,56 +78,67 @@ enum WaitMode {
     All,
 }
 
-/// A checked `task_operation_request`.
-#[derive(Deserialize)]
-struct TaskOperation {
-    handle: Value,
-    operation: Operation,
+/// A `task_operation_request`.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct TaskOperation<'a> {
+    #[serde(borrow, deserialize_with = "foreign::object")]
+    handle: Handle<'a>,
+    operation: Option<Operation>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum Operation {
     Snapshot,
     Cancel,
 }
 
-/// A part of the base64 text of an attachment, with the cursor of the next part.
-#[derive(Serialize)]
-struct Chunk<'a> {
-    data: &'a str,
-    #[serde(rename = "__vis_attachment_next__")]
-    next: u64,
-}
-
-/// The arguments of `session.attach` for a file.
-#[derive(Serialize)]
-struct AttachFile<'a> {
-    source: &'a str,
-    options: AttachOptions,
-}
-
-#[derive(Serialize)]
-struct AttachOptions {
-    audience: &'static str,
-}
-
-/// The arguments of `session.read_attachment`.
-#[derive(Serialize)]
-struct AttachmentTarget<'a> {
-    target: &'a str,
-}
-
-/// The reply of `session.attach`.
+/// A checked `view_media_request`.
 #[derive(Deserialize)]
-struct Attached {
-    value: AttachedFile,
+struct MediaCall {
+    operation: String,
+    request: MediaSource,
 }
 
+/// The bytes or the path of a medium, or what the contract of a View takes.
 #[derive(Deserialize)]
-struct AttachedFile {
-    id: String,
-    size: Option<u64>,
+struct MediaSource {
+    base64: Option<String>,
+    path: Option<String>,
+    #[serde(flatten)]
+    request: media::Request,
+}
+
+/// The `view_media_reply`.
+#[derive(Serialize)]
+pub(super) struct MediaReply {
+    pub fields: Value,
+    /// The file that the medium comes from.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attachment_id: Option<String>,
+}
+
+/// The operation of an app call.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct AppCall<'a> {
+    #[serde(borrow, deserialize_with = "foreign::text")]
+    operation: std::borrow::Cow<'a, str>,
+}
+
+/// The arguments of `session.app_open`.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct AppOpen {
+    view: Value,
+}
+
+/// Which reply an app call gives.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct AppReply {
+    events: Option<serde::de::IgnoredAny>,
 }
 
 impl Services {
@@ -116,17 +152,18 @@ impl Services {
     ) -> Result<Output, ApiError> {
         let Invoke {
             id,
-            tool: requested,
+            tool,
             args,
             fold_span,
             ..
         } = call;
-        let tool = scope.catalog.admit(&requested, &args)?;
+        let tool = tool.as_str();
+        let args = scope.catalog.admit(tool, args)?;
         if !reply.live() || cancel.is_cancelled() {
             return Err(stale());
         }
         if crate::host::input::claims(tool) {
-            let body = crate::host::input::package_request(named(args))?;
+            let body = crate::host::input::package_request(args)?;
             return gw
                 .views()
                 .ask_input_observed(
@@ -147,20 +184,19 @@ impl Services {
             cancel,
             reply,
         };
+        // Box the larger service futures so file calls need only their own state.
+        // Native work keeps its admission until the blocking call returns.
+        if let Some(service) = Service::named(tool) {
+            return self.serve(&request, service, args).await;
+        }
         let Dispatch {
             sid,
             activation,
             bindings,
             ..
         } = &self.dispatch;
-        // Box the larger service futures so file calls need only their own state.
-        // Native work keeps its admission until the blocking call returns.
         let result = match tool {
-            "session.list_attachments" => Box::pin(self.list_attachments(&request, args)).await,
-            "session.get_attachment" => Box::pin(self.get_attachment(&request, args)).await,
-            "session.read_attachment" => Box::pin(self.read_attachment(&request, args)).await,
-            "session.view_media" => Box::pin(self.view_media(&request, Value::Object(args))).await,
-            "session.shell_wait" => Box::pin(self.shell_wait(&request, args)).await,
+            "session.view_media" => Box::pin(self.view_media(&request, args)).await,
             "session.task_wait" => {
                 interruptible(
                     cancel,
@@ -189,7 +225,7 @@ impl Services {
                         gw,
                         bindings.client.as_ref(),
                         tool,
-                        named(args),
+                        args.into(),
                         &|waiting| reply.waiting(waiting),
                     ),
                 )
@@ -198,63 +234,82 @@ impl Services {
             _ if is_gateway(tool, bindings) => {
                 interruptible(cancel, self.gateway_call(&request, tool, args, fold_span)).await
             }
-            _ => {
-                return self
-                    .native_with(&request, tool, args, native_output(reply))
-                    .await;
-            }
+            // The catalog has only tools that a service above answers.
+            _ => return Err(failed()),
         };
         result.map(Output::Value)
     }
 
-    /// The session's attachments, then the resources of its MCP servers.
-    async fn list_attachments(&self, request: &Request<'_>, args: Object) -> Answer {
-        let filename = args
-            .get("filename")
-            .and_then(Value::as_str)
-            .map(str::to_owned);
-        let mut result = self
-            .native_call(request, "session.list_attachments", args)
-            .await?;
-        if let (Some(owners), Some(rows)) =
-            (self.dispatch.bindings.mcp.as_deref(), result.as_array_mut())
-        {
-            let mut more = mcp_resources::rows(&request.gw.services().mcp, owners).await;
-            if let Some(filename) = &filename {
-                more.retain(|row| row.filename == *filename);
+    /// Answer a call of the session services.
+    async fn serve(
+        &self,
+        request: &Request<'_>,
+        service: Service,
+        args: Object,
+    ) -> Result<Output, ApiError> {
+        match service {
+            Service::ListAttachments => {
+                Box::pin(self.list_attachments(request, filename(args))).await
             }
-            self.scope.recheck(request.scope)?;
-            rows.extend(more.into_iter().map(|row| json!(row)));
+            Service::GetAttachment => Box::pin(self.get_attachment(request, args)).await,
+            Service::ReadAttachment => Box::pin(self.read_attachment(request, args)).await,
+            Service::ShellWait => Box::pin(self.shell_wait(request, args)).await,
+            Service::Ls
+            | Service::Show
+            | Service::Edit
+            | Service::Grep
+            | Service::Doc
+            | Service::Apropos
+            | Service::Attach
+            | Service::Visualize
+            | Service::ShowAttachment
+            | Service::Shell
+            | Service::ShellOperation => {
+                let read = move || SessionCall::read(service, args);
+                self.told(request, service, read).await
+            }
         }
-        Ok(result)
     }
 
-    /// The MCP resource that `target` names: its `mcp:<server>:<uri>` id, or
-    /// with `by_name` its filename. `None` for any other target.
+    /// The session's attachments, then the resources of its MCP servers.
+    async fn list_attachments(
+        &self,
+        request: &Request<'_>,
+        filename: Option<String>,
+    ) -> Result<Output, ApiError> {
+        let call = SessionCall::ListAttachments(filename.clone());
+        let frame = Frame::of(request.reply);
+        let files = match self.native(request, call).await? {
+            Ok(native::Answer::Files(files)) => files,
+            other => return frame.write(&told(other)?),
+        };
+        let mut rows: Vec<_> = files.into_iter().map(Listed::File).collect();
+        if let Some(owners) = self.dispatch.bindings.mcp.as_deref() {
+            let more = mcp_resources::rows(&request.gw.services().mcp, owners).await;
+            self.scope.recheck(request.scope)?;
+            let is_asked = |row: &mcp_resources::Resource| {
+                filename.as_ref().is_none_or(|name| row.filename == *name)
+            };
+            rows.extend(more.into_iter().filter(is_asked).map(Listed::Resource));
+        }
+        frame.write(&rows)
+    }
+
+    /// The MCP resource with this `mcp:<server>:<uri>` id, or with `by_name` this filename.
     async fn mcp_resource(
         &self,
         request: &Request<'_>,
-        args: &Object,
+        name: &str,
         by_name: bool,
     ) -> Result<Option<mcp_resources::Resource>, ApiError> {
         let Some(owners) = self.dispatch.bindings.mcp.as_deref() else {
             return Ok(None);
         };
-        let named: Named<'_>;
-        let id = match args.get("target") {
-            Some(Value::String(id)) => Some(id.as_str()),
-            Some(target) => {
-                named = foreign::view(target);
-                named.id.as_deref().or(named.filename.as_deref())
-            }
-            None => None,
-        };
-        let Some(id) = id else {
-            return Ok(None);
-        };
         let registry = &request.gw.services().mcp;
-        if mcp_resources::target(id).is_some() {
-            return mcp_resources::locate(registry, owners, id).await.map(Some);
+        if mcp_resources::target(name).is_some() {
+            return mcp_resources::locate(registry, owners, name)
+                .await
+                .map(Some);
         }
         if !by_name {
             return Ok(None);
@@ -262,90 +317,101 @@ impl Services {
         Ok(mcp_resources::rows(registry, owners)
             .await
             .into_iter()
-            .find(|row| row.filename == id))
+            .find(|row| row.filename == name))
     }
 
-    async fn get_attachment(&self, request: &Request<'_>, args: Object) -> Answer {
-        if let Some(row) = self.mcp_resource(request, &args, false).await? {
-            return Ok(json!(row));
+    /// Look for an attachment: a resource by its id, a file of the session, then a resource by
+    /// its filename.
+    async fn find(
+        &self,
+        request: &Request<'_>,
+        target: Target,
+        call: fn(Target) -> SessionCall,
+    ) -> Result<Found, ApiError> {
+        if let Some(row) = self.mcp_resource(request, &target.name, false).await? {
+            return Ok(Found::Resource(row));
         }
-        let probe = args.clone();
-        match self
-            .native_call(request, "session.get_attachment", args)
-            .await
+        let name = target.name.clone();
+        let result = self.native(request, call(target)).await?;
+        if result.as_ref().is_err_and(|error| error.kind.is_none())
+            && let Ok(Some(row)) = self.mcp_resource(request, &name, true).await
         {
-            Err(error) => match self.mcp_resource(request, &probe, true).await {
-                Ok(Some(row)) => Ok(json!(row)),
-                _ => Err(error),
-            },
-            result => result,
+            return Ok(Found::Resource(row));
         }
+        Ok(Found::Session(result))
     }
 
-    /// The base64 bytes of one attachment: of the session, or of an MCP resource.
-    async fn attachment_bytes(&self, request: &Request<'_>, args: Object) -> Answer {
-        let resource = |row: mcp_resources::Resource| async move {
-            let owners = self.dispatch.bindings.mcp.as_deref().ok_or_else(invalid)?;
-            let data = mcp_resources::read(&request.gw.services().mcp, owners, &row).await?;
-            self.scope.recheck(request.scope)?;
-            Ok(Value::String(data))
+    async fn get_attachment(
+        &self,
+        request: &Request<'_>,
+        args: Object,
+    ) -> Result<Output, ApiError> {
+        let service = Service::GetAttachment;
+        let target = match Target::read(service, args) {
+            Ok(target) => target,
+            Err(error) => return self.refuse(request, service, error).await,
         };
-        if let Some(row) = self.mcp_resource(request, &args, false).await? {
-            return resource(row).await;
-        }
-        let probe = args.clone();
+        let frame = Frame::of(request.reply);
         match self
-            .native_call(request, "session.read_attachment", args)
-            .await
+            .find(request, target, SessionCall::GetAttachment)
+            .await?
         {
-            Err(error) => match self.mcp_resource(request, &probe, true).await {
-                Ok(Some(row)) => resource(row).await,
-                _ => Err(error),
-            },
-            result => result,
+            Found::Resource(row) => frame.write(&row),
+            Found::Session(result) => frame.write(&told(result)?),
         }
     }
 
-    async fn read_attachment(&self, request: &Request<'_>, args: Object) -> Answer {
+    /// The base64 text of an attachment, a part at a time.
+    async fn read_attachment(
+        &self,
+        request: &Request<'_>,
+        args: Object,
+    ) -> Result<Output, ApiError> {
         // Base64 is ASCII. Leave room for the envelope under the 1 MiB result
         // limit and keep each cursor single-use and local to this eval.
         const CHUNK: usize = 768 * 1024;
         const CACHE_BYTES: usize = 64 * 1024 * 1024;
+        let service = Service::ReadAttachment;
+        let frame = Frame::of(request.reply);
         let reads = &self.scope.attachments;
-        let (data, offset) = if let Some(cursor) = args
-            .get("target")
-            .and_then(|v| v.get("__vis_attachment_next__"))
-        {
-            let id = cursor.as_u64().ok_or_else(invalid)?;
-            reads.lock().remove(&id).ok_or_else(invalid)?
-        } else {
-            let result = self.attachment_bytes(request, args).await?;
-            let Value::String(data) = result else {
-                return Ok(result);
-            };
-            if data.len() <= CHUNK {
-                return Ok(Value::String(data));
+        let (data, offset) = match Reading::read(args) {
+            Ok(Reading::Next(cursor)) => reads.lock().remove(&cursor).ok_or_else(invalid)?,
+            Ok(Reading::File(target)) => {
+                let found = self.find(request, target, SessionCall::ReadAttachment);
+                let data = match found.await? {
+                    Found::Resource(row) => self.resource_bytes(request, &row).await?,
+                    Found::Session(Ok(native::Answer::Text(data))) => data,
+                    Found::Session(other) => return frame.write(&told(other)?),
+                };
+                self.scope.recheck(request.scope)?;
+                let used: usize = reads.lock().values().map(|(s, _)| s.len()).sum();
+                if data.len() > CHUNK && data.len().saturating_add(used) > CACHE_BYTES {
+                    return Err(overloaded());
+                }
+                (data, 0)
             }
-            self.scope.recheck(request.scope)?;
-            let used: usize = reads.lock().values().map(|(s, _)| s.len()).sum();
-            if data.len().saturating_add(used) > CACHE_BYTES {
-                return Err(overloaded());
-            }
-            (data, 0)
+            Err(error) => return self.refuse(request, service, error).await,
         };
         let end = offset.saturating_add(CHUNK);
         if end >= data.len() {
-            return Ok(Value::String(
-                data.get(offset..).ok_or_else(failed)?.to_owned(),
-            ));
+            return frame.write(&data.get(offset..).ok_or_else(failed)?);
         }
-        let part = data.get(offset..end).ok_or_else(failed)?;
-        let result = json!(Chunk {
-            data: part,
+        let part = Part {
+            data: data.get(offset..end).ok_or_else(failed)?,
             next: request.id,
-        });
+        };
+        let part = frame.write(&part)?;
         reads.lock().insert(request.id, (data, end));
-        Ok(result)
+        Ok(part)
+    }
+
+    async fn resource_bytes(
+        &self,
+        request: &Request<'_>,
+        row: &mcp_resources::Resource,
+    ) -> Result<String, ApiError> {
+        let owners = self.dispatch.bindings.mcp.as_deref().ok_or_else(invalid)?;
+        mcp_resources::read(&request.gw.services().mcp, owners, row).await
     }
 
     async fn gateway_call(
@@ -372,7 +438,7 @@ impl Services {
             sid,
             activation,
             tool,
-            named(args),
+            args,
             bindings,
             Control {
                 cancel: request.cancel,
@@ -383,121 +449,129 @@ impl Services {
         .await
     }
 
-    async fn native_call(&self, request: &Request<'_>, tool: &str, args: Object) -> Answer {
-        self.native_with(request, tool, args, Ok).await
+    async fn native(&self, request: &Request<'_>, call: SessionCall) -> Result<Native, ApiError> {
+        let service = call.service();
+        self.native_with(request, service, move || Ok(call), |result| result)
+            .await
     }
 
+    /// The answer of a service as the frame of its call.
+    async fn told(
+        &self,
+        request: &Request<'_>,
+        service: Service,
+        read: impl FnOnce() -> Result<SessionCall, Refused> + Send + 'static,
+    ) -> Result<Output, ApiError> {
+        let frame = Frame::of(request.reply);
+        self.native_with(request, service, read, |result| frame.write(&told(result)?))
+            .await?
+    }
+
+    /// The native host also shows a call that its reader refused.
+    async fn refuse(
+        &self,
+        request: &Request<'_>,
+        service: Service,
+        error: native::Error,
+    ) -> Result<Output, ApiError> {
+        self.told(request, service, move || Err(Refused::of(service, error)))
+            .await
+    }
+
+    /// Read the call, ask the native host and use its answer on one thread that may block.
     async fn native_with<T: Send + 'static>(
         &self,
         request: &Request<'_>,
-        tool: &str,
-        args: Object,
-        finish: impl FnOnce(Value) -> Result<T, ApiError> + Send + 'static,
+        service: Service,
+        read: impl FnOnce() -> Result<SessionCall, Refused> + Send + 'static,
+        finish: impl FnOnce(Native) -> T + Send + 'static,
     ) -> Result<T, ApiError> {
-        let _ordered = match tool {
-            "session.shell" | "session.shell_operation" | "session.shell_wait" => {
-                Some(self.shell_ops.lock().await)
-            }
-            _ if native_reads(tool) => None,
-            _ => Some(self.file_writes.lock().await),
+        let _ordered = match service.lane() {
+            Lane::Free => None,
+            Lane::Writes => Some(self.file_writes.lock().await),
+            Lane::Shells => Some(self.shell_ops.lock().await),
         };
         self.scope.recheck(request.scope)?;
         if request.cancel.is_cancelled() {
             return Err(stale());
         }
-        if tool == "session.attach"
-            && args
-                .get("source")
-                .is_some_and(|source| source.get("app").is_some())
-        {
-            return Err(ApiError::new(
-                400,
-                "invalid-arguments",
-                "Use the app tool to open a view.",
-            ));
-        }
-        let (name, args, kwargs) = session_arguments(tool, args).ok_or_else(invalid)?;
-        let req = HostRequest {
-            caller: self.namespace.clone(),
-            id: NonZeroU64::new(request.id).ok_or_else(invalid)?,
-            active_block: request.scope.block.clone(),
-            tool: name.unwrap_or(tool).into(),
-            arguments: HostArguments {
-                args,
-                kwargs,
-                session: None,
-                tool_args: None,
-                call_display: None,
-            },
-        };
+        let caller = self.namespace.clone();
+        let active_block = request.scope.block.clone();
+        let id = NonZeroU64::new(request.id).ok_or_else(invalid)?;
         let native = self.native.clone();
         let cancel = request.cancel.clone();
         tokio::task::spawn_blocking(move || {
-            let result = native.call(req, cancel).map_err(|_| failed())?;
-            finish(native_answer(result)?)
+            let request = SessionRequest {
+                caller,
+                active_block,
+                id,
+                call: read(),
+            };
+            native.call(request, cancel).map(finish)
         })
         .await
         .map_err(|_| failed())?
+        .map_err(|_| failed())
     }
 
     /// Wait for shells. The end of a wait leaves them running. Only a stop of the turn ends the
     /// shell that the block awaits. A wait for several shells watches them, so they stay.
-    async fn shell_wait(&self, request: &Request<'_>, mut args: Object) -> Answer {
-        let answer = self.first_exit(request, &mut args).await;
+    async fn shell_wait(&self, request: &Request<'_>, args: Object) -> Result<Output, ApiError> {
+        let wait = match ShellWait::read(args) {
+            Ok(wait) => wait,
+            Err(error) => return self.refuse(request, Service::ShellWait, error).await,
+        };
+        let answer = self.first_exit(request, &wait).await;
         if request.cancel.is_cancelled() && (request.scope.stopped)() {
-            let mut handles = foreign::view::<Awaited>(&args).handles;
-            let awaited = handles.pop().filter(|_| handles.is_empty());
-            let ids = awaited.and_then(|handle| handle.id).into_iter().collect();
+            let ids = match wait.handles.as_slice() {
+                [awaited] => vec![awaited.id.clone()],
+                _ => Vec::new(),
+            };
             let (sid, shell) = (&self.dispatch.sid, &request.gw.services().shell);
             if let Err(error) = shell.work(sid.clone(), WorkCall::WaiterEnded(ids)).await {
                 glog!(session = sid; "Cannot stop the shell of a stopped block: {error:?}");
             }
         }
-        answer
+        Frame::of(request.reply).write(&told(answer?)?)
     }
 
-    async fn first_exit(&self, request: &Request<'_>, args: &mut Object) -> Answer {
-        let timeout = args.insert("timeout".into(), json!(0)).unwrap_or_default();
-        let timeout = wait_seconds(&timeout)?;
-        // Blocking subprocess APIs promise an exit status, not a pending snapshot.
-        let steerable = match args.remove("steerable") {
-            None => false,
-            Some(Value::Bool(value)) => value,
-            Some(_) => return Err(invalid()),
-        };
+    async fn first_exit(
+        &self,
+        request: &Request<'_>,
+        wait: &ShellWait,
+    ) -> Result<Native, ApiError> {
         let mut input = request
             .gw
             .services()
             .turns
             .wait_for_input(&self.dispatch.sid, &self.dispatch.activation);
-        let deadline = Instant::now().checked_add(timeout).ok_or_else(invalid)?;
+        let deadline = Instant::now()
+            .checked_add(wait.timeout)
+            .ok_or_else(invalid)?;
         loop {
             // Listen before the look, so that an end between them counts.
             let ended = request.gw.services().shell.next_shell_end();
             // A zero-time observation validates the handle under the shell
             // actor's authority. Never park while queued on that actor.
             request.reply.waiting(false);
-            let mut result = self
-                .native_call(request, "session.shell_wait", args.clone())
-                .await?;
-            if result.get("__vis_file_error__").is_some()
-                || result
-                    .get("done")
-                    .and_then(Value::as_array)
-                    .is_none_or(|done| !done.is_empty())
-                || Instant::now() >= deadline
-            {
-                return Ok(result);
-            }
+            let look = SessionCall::ShellWait(wait.handles.clone());
+            let mut settled = match self.native(request, look).await? {
+                Ok(native::Answer::Shell(ShellAnswer::Settled(settled)))
+                    if settled.done.is_empty() && Instant::now() < deadline =>
+                {
+                    settled
+                }
+                result => return Ok(result),
+            };
             request.reply.waiting(true);
             tokio::select! {
                 biased;
                 () = request.cancel.cancelled() => return Err(stale()),
-                () = &mut input, if steerable => {
+                // Blocking subprocess APIs promise an exit status, not a pending snapshot.
+                () = &mut input, if wait.is_steerable => {
                     request.reply.waiting(false);
-                    result.as_object_mut().ok_or_else(invalid)?
-                        .insert("steered".into(), true.into());
-                    return Ok(result);
+                    settled.steered = true;
+                    return Ok(Ok(native::Answer::Shell(ShellAnswer::Settled(settled))));
                 }
                 () = ended => {},
                 () = tokio::time::sleep(POLL.min(deadline.saturating_duration_since(Instant::now()))) => {},
@@ -505,63 +579,57 @@ impl Services {
         }
     }
 
-    async fn view_media(&self, request: &Request<'_>, args: Value) -> Answer {
+    async fn view_media(&self, request: &Request<'_>, args: Object) -> Answer {
+        const MAX_BYTES: i64 = 700_000;
+        let args = Value::Object(args);
         require_shape("view_media_request", &args)?;
-        let mut args = object(args)?;
-        let mut body = object(args.remove("request").ok_or_else(invalid)?)?;
-        let op = args
-            .get("operation")
-            .and_then(Value::as_str)
-            .ok_or_else(invalid)?;
-        if let Some(base64) = body.remove("base64") {
-            body.insert("data".into(), tagged_bytes(base64));
-        }
-        let path = body.remove("path");
-        let attachment = if let Some(path) = path.as_ref().and_then(Value::as_str) {
-            let row = self
-                .native_call(
-                    request,
-                    "session.attach",
-                    object(json!(AttachFile {
-                        source: path,
-                        options: AttachOptions { audience: "user" },
-                    }))?,
-                )
-                .await?;
-            let Attached { value: file } = serde_json::from_value(row).map_err(|_| failed())?;
-            if file.size.is_none_or(|size| size > 700_000) {
+        let MediaCall {
+            operation,
+            request: source,
+        } = serde_json::from_value(args).map_err(|_| invalid())?;
+        let (data, attachment_id) = if let Some(path) = source.path {
+            let attach = Attach {
+                audience: AttachmentAudience::User,
+                ..Attach::of(Source::Path(path))
+            };
+            let attached = self.native(request, SessionCall::Attach(attach)).await?;
+            let native::Answer::Attached(row) = attached.map_err(tool_failed)? else {
+                return Err(failed());
+            };
+            let file = row.value.file();
+            if file.size > MAX_BYTES {
                 return Err(ApiError::new(
                     413,
                     "result-too-large",
                     "The View media file is too large.",
                 ));
             }
-            let data = self
-                .native_call(
-                    request,
-                    "session.read_attachment",
-                    object(json!(AttachmentTarget { target: &file.id }))?,
-                )
-                .await?;
-            body.insert("data".into(), tagged_bytes(data));
-            Some(file.id)
+            let id = file.id.clone();
+            let read = SessionCall::ReadAttachment(Target::newest(id.clone()));
+            let native::Answer::Text(data) =
+                self.native(request, read).await?.map_err(tool_failed)?
+            else {
+                return Err(failed());
+            };
+            (Some(data), Some(id))
         } else {
-            None
+            (source.base64, None)
         };
-        let mut result = media_reply(op, &Value::Object(body))?;
-        if let Some(id) = attachment
-            && let Some(fields) = result.as_object_mut()
-        {
-            fields.insert("attachment_id".into(), id.into());
-        }
-        response_shape("view_media_reply", result)
+        let fields = media::fields(&operation, source.request.with_data(data))
+            .map_err(|message| ApiError::new(400, "invalid-media", message))?;
+        let reply = MediaReply {
+            fields,
+            attachment_id,
+        };
+        response_shape("view_media_reply", json!(reply))
     }
 
-    async fn app(&self, request: Request<'_>, tool: &str, mut args: Object) -> Answer {
-        let watch = args
-            .get("operation")
-            .is_some_and(|op| op == "watch" || op == "events");
-        let _ordered = if watch {
+    async fn app(&self, request: Request<'_>, tool: &str, args: Object) -> Answer {
+        let is_read = {
+            let AppCall { operation } = foreign::view(&args);
+            matches!(operation.as_ref(), "watch" | "events")
+        };
+        let _ordered = if is_read {
             None
         } else {
             Some(self.app_writes.lock().await)
@@ -570,7 +638,7 @@ impl Services {
         let views = request.gw.views();
         let sid = &self.dispatch.sid;
         if tool == "session.app_open" {
-            let view = args.remove("view").ok_or_else(invalid)?;
+            let AppOpen { view } = foreign::view(args);
             return views
                 .guest_app_open(request.gw, sid, &self.view_owner, view)
                 .await;
@@ -592,7 +660,8 @@ impl Services {
                 },
             )
             .await?;
-        let definition = if result.get("events").is_some() {
+        let AppReply { events } = foreign::view(&result);
+        let definition = if events.is_some() {
             "app_events_reply"
         } else {
             "app_write_reply"
@@ -622,46 +691,6 @@ struct Request<'a> {
     reply: &'a dyn Reply,
 }
 
-fn object(value: Value) -> Result<Object, ApiError> {
-    let Value::Object(map) = value else {
-        return Err(invalid());
-    };
-    Ok(map)
-}
-
-/// Bytes in the JSON of a session frame.
-#[derive(Serialize)]
-struct TaggedBytes {
-    #[serde(rename = "__vis_bytes__")]
-    base64: Value,
-}
-
-/// `view_media_reply` without the attachment that `view_media` adds.
-#[derive(Serialize)]
-struct MediaReply {
-    fields: Value,
-}
-
-fn tagged_bytes(data: Value) -> Value {
-    json!(TaggedBytes { base64: data })
-}
-
-pub(super) fn media_reply(op: &str, body: &Value) -> Answer {
-    let fields = crate::host::extensions::ui_media_fields(op, body)
-        .map_err(|message| ApiError::new(400, "invalid-media", message))?;
-    Ok(json!(MediaReply { fields }))
-}
-
-pub(super) fn named(args: Object) -> HostArguments {
-    HostArguments {
-        session: None,
-        args: vec![],
-        kwargs: Some(args),
-        tool_args: None,
-        call_display: None,
-    }
-}
-
 fn is_gateway(tool: &str, bindings: &Bindings) -> bool {
     matches!(
         tool,
@@ -673,28 +702,6 @@ fn is_gateway(tool: &str, bindings: &Bindings) -> bool {
             .installed
             .as_ref()
             .is_some_and(|ext| ext.contains(tool))
-}
-
-fn native_answer(result: HostResult) -> Answer {
-    match result {
-        HostResult::Value { value } => Ok(value),
-        HostResult::Error {
-            error, error_data, ..
-        } => {
-            let mut fault = ApiError::new(400, "tool-failed", error);
-            if let Some(data) = error_data {
-                fault = fault.extra("native", Value::Object(data));
-            }
-            Err(fault)
-        }
-    }
-}
-
-fn native_reads(tool: &str) -> bool {
-    matches!(
-        tool,
-        "session.show" | "session.grep" | "session.ls" | "session.doc" | "session.apropos"
-    )
 }
 
 fn invalid() -> ApiError {
@@ -714,40 +721,31 @@ fn refuse(field: &str, problem: impl std::fmt::Display, fix: &str) -> ApiError {
     )
 }
 
-/// A half-filled or textual handle. The shape only sees a type, so name the fix here.
-fn handle_fault(body: &Value) -> Option<ApiError> {
-    let handle = body.get("handle")?;
-    match handle {
-        Value::Object(fields) => {
-            let missing: Vec<&str> = ["id", "token"]
-                .into_iter()
-                .filter(|key| fields.get(*key).and_then(Value::as_str).is_none())
-                .collect();
-            (!missing.is_empty())
-                .then(|| {
-                    refuse(
-                        "handle",
-                        format!("the handle has no {}", missing.join(" and no ")),
-                        "Pass the handle from council.run unchanged: {\"id\", \"token\"}.",
-                    )
-                })
-                .or_else(|| crate::host::callbacks::tasks::old_handle(handle))
+/// A half-filled handle, or none. The shape only sees a type, so name the fix here.
+fn handle_fault(handle: &Handle<'_>) -> Option<ApiError> {
+    let missing = match (handle.id.is_empty(), handle.token.is_empty()) {
+        (false, false) => return old_handle(&handle.id),
+        (true, true) => {
+            return Some(refuse(
+                "handle",
+                "a handle is the object that council.run returned, not a task or session ID",
+                "To stop a child by ID use council.cancel(task).",
+            ));
         }
-        Value::String(_) | Value::Number(_) => Some(refuse(
-            "handle",
-            "a handle is the object that council.run returned, not a task or session ID",
-            "To stop a child by ID use council.cancel(task).",
-        )),
-        Value::Null | Value::Bool(_) | Value::Array(_) => None,
-    }
+        (true, false) => "id",
+        (false, true) => "token",
+    };
+    Some(refuse(
+        "handle",
+        format!("the handle has no {missing}"),
+        "Pass the handle from council.run unchanged: {\"id\", \"token\"}.",
+    ))
 }
 
 /// `mode` decides how many handles a wait takes; a count alone reads as a broken schema.
-fn mode_fault(args: &Value) -> Option<ApiError> {
-    let handles = args.get("handles").and_then(Value::as_array)?;
-    let mode = args.get("mode").and_then(Value::as_str)?;
-    let count = handles.len();
-    (mode == "one" && count != 1).then(|| {
+fn mode_fault(wait: &TaskWait<'_>) -> Option<ApiError> {
+    let count = wait.handles.len();
+    (wait.mode == Some(WaitMode::One) && count != 1).then(|| {
         refuse(
             "mode",
             format!("mode=\"one\" waits for one handle, {count} given"),
@@ -756,39 +754,8 @@ fn mode_fault(args: &Value) -> Option<ApiError> {
     })
 }
 
-/// A time limit under an old unit name; the wait takes `timeout` in seconds.
-fn unit_fault(args: &Value) -> Option<ApiError> {
-    let field = ["timeout_ms", "timeout_s"]
-        .into_iter()
-        .find(|key| args.get(*key).is_some())?;
-    Some(refuse(field, "unknown argument", "Use timeout=<seconds>."))
-}
-
 fn failed() -> ApiError {
     ApiError::new(500, "tool-failed", "The session service did not complete.")
-}
-
-/// The `timeout` seconds of a shell wait, refused with the bound that it breaks.
-fn wait_seconds(timeout: &Value) -> Result<Duration, ApiError> {
-    if timeout.is_null() {
-        return Ok(Duration::ZERO);
-    }
-    seconds(timeout, "Leave timeout out to observe the shells once.")
-}
-
-/// `timeout` in seconds from 0 to the wait bound.
-fn seconds(timeout: &Value, fix: &str) -> Result<Duration, ApiError> {
-    let seconds = timeout
-        .as_f64()
-        .filter(|n| (0.0..=WAIT_MAX.as_secs_f64()).contains(n))
-        .ok_or_else(|| {
-            refuse(
-                "timeout",
-                "expected a number of seconds from 0 to 1800",
-                fix,
-            )
-        })?;
-    Ok(Duration::from_secs_f64(seconds))
 }
 
 async fn wait_tasks(
@@ -799,35 +766,32 @@ async fn wait_tasks(
     args: Object,
 ) -> Answer {
     let args = Value::Object(args);
-    if let Some(fault) = mode_fault(&args).or_else(|| unit_fault(&args)) {
+    let asked: TaskWait<'_> = foreign::view(&args);
+    if let Some(fault) = mode_fault(&asked) {
         return Err(fault);
     }
     require_shape("task_wait_request", &args)?;
     let TaskWait {
         handles: owned,
         timeout,
-        mode,
-    } = serde_json::from_value(args).map_err(|_| invalid())?;
-    if let Some(fault) = owned
-        .iter()
-        .find_map(crate::host::callbacks::tasks::old_handle)
-    {
+        mode: Some(mode),
+    } = asked
+    else {
+        return Err(invalid());
+    };
+    if let Some(fault) = owned.iter().find_map(|handle| old_handle(&handle.id)) {
         return Err(fault);
     }
     let timeout = timeout.map_or(Ok(WAIT_MAX), |seconds| {
         Duration::try_from_secs_f64(seconds).map_err(|_| invalid())
     })?;
     let end = Instant::now().checked_add(timeout).ok_or_else(invalid)?;
-    let rows = owned
-        .iter()
-        .map(|handle| handles.resolve(handle))
-        .collect::<Vec<_>>();
-    let mut ids = Vec::with_capacity(rows.len());
-    for (index, (id, handle)) in rows.iter().zip(&owned).enumerate() {
-        match id.as_deref() {
-            Some(id) => ids.push(id),
-            None => return Err(lost_handle(request.gw, sid, handle, index).await),
+    let mut ids = Vec::with_capacity(owned.len());
+    for (index, handle) in owned.iter().enumerate() {
+        if !handles.owns(handle) {
+            return Err(lost_handle(request.gw, sid, handle, index).await);
         }
+        ids.push(handle.id.as_ref());
     }
     let request = &request;
     let ids = &ids;
@@ -897,21 +861,20 @@ async fn task_operation(
     args: Object,
 ) -> Answer {
     let body = Value::Object(args);
-    if let Some(fault) = handle_fault(&body) {
+    let TaskOperation { handle, operation } = foreign::view(&body);
+    if let Some(fault) = handle_fault(&handle) {
         return Err(fault);
     }
     require_shape("task_operation_request", &body)?;
-    let TaskOperation { handle, operation } =
-        serde_json::from_value(body).map_err(|_| invalid())?;
-    let Some(id) = handles.resolve(&handle) else {
+    if !handles.owns(&handle) {
         let turn = ended_turn(request.gw, sid, &handle).await;
         return Err(turn.map_or_else(task_not_found, |turn| task_ended_with(&turn)));
-    };
-    let gw = request.gw;
-    let result = match operation {
-        Operation::Cancel => Value::Bool(agents::cancel_task(gw, sid, activation, &id).await?),
+    }
+    let (gw, id) = (request.gw, &handle.id);
+    let result = match operation.ok_or_else(invalid)? {
+        Operation::Cancel => Value::Bool(agents::cancel_task(gw, sid, activation, id).await?),
         Operation::Snapshot => {
-            json!(agents::guest_task(gw, sid, activation, &id, agents::GuestTask::Inspect).await?)
+            json!(agents::guest_task(gw, sid, activation, id, agents::GuestTask::Inspect).await?)
         }
     };
     response_shape("task_operation_reply", result)
@@ -922,12 +885,12 @@ fn task_not_found() -> ApiError {
 }
 
 /// The cancelled leader turn that took this handle with it, if any.
-async fn ended_turn(gw: &Gateway, sid: &str, handle: &Value) -> Option<String> {
-    let id = handle.get("id").and_then(task)?;
+async fn ended_turn(gw: &Gateway, sid: &str, handle: &Handle<'_>) -> Option<String> {
+    let id = task(&handle.id)?;
     agents::cancelled_turn(gw, sid, id).await.ok().flatten()
 }
 
-async fn lost_handle(gw: &Gateway, sid: &str, handle: &Value, index: usize) -> ApiError {
+async fn lost_handle(gw: &Gateway, sid: &str, handle: &Handle<'_>, index: usize) -> ApiError {
     ended_turn(gw, sid, handle)
         .await
         .map_or_else(|| task_not_owned(index), |turn| task_ended_with(&turn))
@@ -1000,55 +963,42 @@ mod tests {
 
     #[test]
     fn a_one_handle_wait_names_the_mode_that_takes_several() {
-        let several =
-            json!({"handles": [handle("a18"), handle("a19"), handle("a20")], "mode": "one"});
-        let text = message(mode_fault(&several).unwrap());
+        let fault = |args: Value| mode_fault(&foreign::view(&args)).map(message);
+        let several = [handle("a18"), handle("a19"), handle("a20")];
+        let text = fault(json!({"handles": several, "mode": "one"})).unwrap();
         assert!(text.contains("/mode"), "{text}");
         assert!(
             text.contains("3 given") && text.contains("mode=\"first\""),
             "{text}"
         );
-        let one = json!({"handles": [handle("a18")], "mode": "one"});
-        assert!(
-            mode_fault(&one).is_none(),
-            "one handle in mode one is a wait"
+        assert_eq!(
+            fault(json!({"handles": [handle("a18")], "mode": "one"})),
+            None
         );
-        let first = json!({"handles": [handle("a18"), handle("a19")], "mode": "first"});
-        assert!(
-            mode_fault(&first).is_none(),
-            "several handles in mode first"
-        );
-        assert!(
-            mode_fault(&json!({"handles": [handle("a18")], "mode": 1})).is_none(),
-            "the shape refuses a mode that is not text"
-        );
+        assert_eq!(fault(json!({"handles": several, "mode": "first"})), None);
+        // The shape refuses a mode that is not text.
+        assert_eq!(fault(json!({"handles": several, "mode": 1})), None);
     }
 
     #[test]
     fn a_task_operation_names_a_handle_that_is_an_id_or_has_no_token() {
-        let id = message(handle_fault(&json!({"handle": "a18", "operation": "snapshot"})).unwrap());
+        let fault = |handle: Value| {
+            let body = json!({"handle": handle, "operation": "snapshot"});
+            let TaskOperation { handle, .. } = foreign::view(&body);
+            handle_fault(&handle).map(message)
+        };
+        let id = fault(json!("a18")).unwrap();
         assert!(
             id.contains("/handle") && id.contains("council.cancel(task)"),
             "{id}"
         );
-        let partial = message(
-            handle_fault(&json!({"handle": json!({"id": "a1"}), "operation": "cancel"})).unwrap(),
-        );
+        let partial = fault(json!({"id": "a1"})).unwrap();
         assert!(partial.contains("no token"), "{partial}");
-        assert!(
-            handle_fault(&json!({"handle": handle("a1"), "operation": "snapshot"})).is_none(),
-            "a full handle passes"
-        );
-        let saved = message(
-            handle_fault(&json!({"handle": handle("council:t1"), "operation": "cancel"})).unwrap(),
-        );
+        assert_eq!(fault(handle("a1")), None, "a full handle passes");
+        let saved = fault(handle("council:t1")).unwrap();
         assert!(
             saved.contains("council:t1") && saved.contains("a2"),
             "{saved}"
-        );
-        assert!(
-            handle_fault(&json!({"operation": "snapshot"})).is_none(),
-            "an absent handle is the shape's fault"
         );
     }
 
@@ -1136,17 +1086,6 @@ mod tests {
     }
 
     #[test]
-    fn a_shell_wait_timeout_names_its_bound() {
-        let text = message(wait_seconds(&json!(3600)).unwrap_err());
-        assert!(
-            text.contains("/timeout") && text.contains("0 to 1800"),
-            "{text}"
-        );
-        assert_eq!(wait_seconds(&Value::Null).unwrap(), Duration::ZERO);
-        assert_eq!(wait_seconds(&json!(1)).unwrap(), Duration::from_secs(1));
-    }
-
-    #[test]
     fn a_refused_task_wait_names_the_field_and_its_bound() {
         let one = json!({"id": "a18", "token": "t"});
         let ok = json!({"handles": [one], "mode": "one", "timeout": 1_800});
@@ -1155,15 +1094,6 @@ mod tests {
         assert!(require_shape("task_wait_request", &all).is_ok());
         let long = refusal(json!({"handles": [one], "mode": "one", "timeout": 3_600}));
         assert!(long.contains("/timeout") && long.contains("1800"), "{long}");
-        for old in ["timeout_ms", "timeout_s"] {
-            let text =
-                message(unit_fault(&json!({"handles": [one], "mode": "one", old: 1})).unwrap());
-            assert!(
-                text.contains(old) && text.contains("timeout=<seconds>"),
-                "{text}"
-            );
-        }
-        assert!(unit_fault(&json!({"handles": [one], "mode": "one", "timeout": 1})).is_none());
         let bare = refusal(json!({"handles": ["a18"], "mode": "one"}));
         assert!(bare.contains("/handles/0"), "{bare}");
         // The contract holds the count of a one-handle wait, under the gate of its mode.

@@ -3,7 +3,7 @@
 use super::*;
 use crate::store::NativeStore;
 use std::sync::Arc;
-use vis_guest::{HostArguments, native::Target};
+use vis_guest::native::Target;
 
 fn copy(source: &Path, destination: &Path) {
     assert!(
@@ -155,7 +155,7 @@ class Greetings(Greetings):
     let greet = |kwargs| {
         extensions.call(
             "greetings.greet",
-            serde_json::from_value::<HostArguments>(json!({"args":[], "kwargs":kwargs})).unwrap(),
+            vis_contract::foreign::view::<Object>(kwargs).into(),
         )
     };
     // A flattened object loses the record type when returned to the caller.

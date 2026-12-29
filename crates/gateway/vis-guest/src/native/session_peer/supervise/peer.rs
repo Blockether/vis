@@ -1,5 +1,5 @@
 use super::{
-    calls::{Arguments, Invoke, InvokeCancel},
+    calls::{Invoke, InvokeCancel, Payload},
     *,
 };
 use serde::{Deserializer, de::IgnoredAny};
@@ -309,7 +309,7 @@ fn open_invoke(
     charge: usize,
     limits: Limits,
 ) -> io::Result<()> {
-    let (invoke, Arguments::Stream(seal)) = Invoke::read(frame)? else {
+    let (invoke, Payload::Stream(seal)) = Invoke::read(frame)? else {
         return Err(wire::invalid("invalid invoke frame"));
     };
     if incoming.is_some() {
@@ -387,7 +387,7 @@ fn dispatch(core: &Arc<Core>, head: Head, frame: Value, charge: usize) -> io::Re
     }
     match head.op {
         Unchecked::Valid(PeerOp::Invoke) => {
-            let (invoke, Arguments::Inline(args)) = Invoke::read(frame)? else {
+            let (invoke, Payload::Inline(args)) = Invoke::read(frame)? else {
                 return Err(wire::invalid("invalid invoke frame"));
             };
             note_request(core, invoke.id)?;

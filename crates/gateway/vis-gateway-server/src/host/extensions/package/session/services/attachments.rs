@@ -2,19 +2,24 @@
 
 use super::{super::HostContext, problem};
 use crate::{
-    host::extensions::package::gateway_call::given,
     host::runtime::{FileGate, WorkerAuthority},
     server::NativeRandom,
     store::guest_files::GuestFiles,
 };
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
+use vis_codec::base64::base64_decode;
+use vis_contract::{foreign, turns::AttachmentAudience};
+use vis_guest::HostResult;
 use vis_guest::native::{CallbackCancel, HostFailure, HostRequest};
-use vis_guest::{HostArguments, HostResult};
+use vis_guest::runtime::services::{
+    Answer, Error, SessionCall,
+    attachments::{Attach, Source, Target},
+};
 use vis_policy::{Access, Policy};
 use vis_tools::native::{FileAuthority, Scope};
 use vis_tools::{Caller, Tools, native::NativeFiles};
@@ -40,89 +45,84 @@ impl Door {
         })
     }
 
-    fn arguments(self, payload: Value) -> Option<(&'static str, HostArguments)> {
-        let (tool, args) = match self {
+    /// The call that the payload of this service means. `None` when it has another shape.
+    fn call(self, payload: Value) -> Option<Result<SessionCall, Error>> {
+        Some(Ok(match self {
             Self::Attach => {
-                let options = payload.as_object()?;
-                if options.contains_key("path") == options.contains_key("base64")
-                    || options.keys().any(|key| {
-                        ![
-                            "path",
-                            "base64",
-                            "filename",
-                            "media_type",
-                            "media_type_hint",
-                            "kind",
-                            "audience",
-                            "label",
-                        ]
-                        .contains(&key.as_str())
-                    })
-                {
-                    return None;
-                }
-                ("__vis_attach_page__", vec![payload])
+                let file = File::deserialize(payload).ok()?;
+                return Some(file.attach()?.map(SessionCall::Attach));
             }
-            Self::List => {
-                if !payload.is_null() && !payload.is_string() {
-                    return None;
-                }
-                ("list_attachments", vec![payload])
-            }
-            Self::Get | Self::Read | Self::Show => {
-                let [target, version] = payload.as_array()?.as_slice() else {
-                    return None;
-                };
-                let target = if target.is_string() {
-                    target.clone()
-                } else {
-                    json!(target.as_i64()?.to_string())
-                };
-                if !version.is_null() && version.as_i64().is_none() {
-                    return None;
-                }
-                let tool = match self {
-                    Self::Get => "get_attachment",
-                    Self::Read => "__vis_read_attachment__",
-                    _ => "__vis_reinspect_attachment__",
-                };
-                (tool, vec![target, version.clone()])
-            }
-        };
-        Some((
-            tool,
-            HostArguments {
-                args,
-                kwargs: None,
-                tool_args: None,
-                call_display: None,
-                session: None,
-            },
-        ))
+            Self::List => SessionCall::ListAttachments(Option::deserialize(payload).ok()?),
+            Self::Get => SessionCall::GetAttachment(target(payload)?),
+            Self::Read => SessionCall::ReadAttachment(target(payload)?),
+            Self::Show => SessionCall::ShowAttachment(target(payload)?),
+        }))
     }
 }
 
-/// The answer of `__vis_attach_page__`: a refusal, or a value that can be null.
+/// The payload of `attach`: a path, or the bytes as base64 text.
 #[derive(Deserialize)]
-struct AttachReply {
-    #[serde(rename = "__vis_file_error__")]
-    error: Option<Refusal>,
-    #[serde(default, deserialize_with = "given")]
-    value: Option<Value>,
+#[serde(deny_unknown_fields)]
+struct File {
+    path: Option<String>,
+    base64: Option<String>,
+    #[serde(default, deserialize_with = "foreign::filled")]
+    filename: Option<String>,
+    #[serde(default, deserialize_with = "foreign::filled")]
+    media_type: Option<String>,
+    #[serde(default, deserialize_with = "foreign::filled")]
+    media_type_hint: Option<String>,
+    #[serde(default, deserialize_with = "foreign::filled")]
+    kind: Option<String>,
+    #[serde(default, deserialize_with = "foreign::filled")]
+    label: Option<String>,
+    audience: Option<AttachmentAudience>,
 }
 
-#[derive(Deserialize)]
-struct Refusal {
-    message: String,
+impl File {
+    fn attach(self) -> Option<Result<Attach, Error>> {
+        let source = match (self.path, self.base64) {
+            (Some(path), None) => Source::Path(path),
+            (None, Some(data)) => match base64_decode(&data) {
+                Some(bytes) => Source::Bytes(bytes),
+                None => return Some(Err(Error::tool("attach: invalid base64."))),
+            },
+            (Some(_), Some(_)) | (None, None) => return None,
+        };
+        Some(Ok(Attach {
+            source,
+            filename: self.filename,
+            kind: self.kind,
+            media_type: self.media_type,
+            media_type_hint: self.media_type_hint,
+            label: self.label,
+            audience: self.audience.unwrap_or(AttachmentAudience::Both),
+        }))
+    }
 }
 
-impl AttachReply {
-    fn read(reply: Value) -> Option<HostResult> {
-        let Self { error, value } = serde_json::from_value(reply).ok()?;
-        match error {
-            Some(refusal) => Some(problem(refusal.message)),
-            None => value.map(|value| HostResult::Value { value }),
-        }
+/// `[target, version]`. An id can also be a number.
+fn target(payload: Value) -> Option<Target> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Name {
+        Text(String),
+        Number(i64),
+    }
+    let (name, version) = <(Name, Option<i64>)>::deserialize(payload).ok()?;
+    let name = match name {
+        Name::Text(name) => name,
+        Name::Number(id) => id.to_string(),
+    };
+    Some(Target { name, version })
+}
+
+/// The answer without the words for a model.
+fn reply(answer: &Answer) -> serde_json::Result<Value> {
+    if let Answer::Attached(row) = answer {
+        serde_json::to_value(&row.value)
+    } else {
+        serde_json::to_value(answer)
     }
 }
 
@@ -176,7 +176,10 @@ impl AttachmentAccess {
         payload: Value,
         cancel: &CallbackCancel,
     ) -> Result<HostResult, HostFailure> {
-        let (tool, args) = door.arguments(payload).ok_or(HostFailure)?;
+        let call = match door.call(payload).ok_or(HostFailure)? {
+            Ok(call) => call,
+            Err(error) => return Ok(problem(error.message)),
+        };
         let caller = Caller {
             session: self.scope.session.clone(),
             namespace: request.caller,
@@ -192,53 +195,46 @@ impl AttachmentAccess {
         let native = NativeFiles::new(&authority, &NativeRandom);
         let result = Tools::new(&native, &authority, &NativeRandom)
             .with_attachments(&self.files)
-            .call_with_cancel(&caller, tool, args, [cancel.signal()]);
+            .call_with_cancel(&caller, Ok(call), [cancel.signal()]);
         match result {
-            Some(HostResult::Value { value }) if matches!(door, Door::Attach) => {
-                AttachReply::read(value)
-            }
-            result => result,
+            Ok(answer) => reply(&answer)
+                .map(|value| HostResult::Value { value })
+                .map_err(|_| HostFailure),
+            Err(error) => Ok(problem(error.message)),
         }
-        .ok_or(HostFailure)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn an_attach_answer_can_have_a_text_for_the_runtime_beside_its_value() {
-        let read = AttachReply::read;
-        for value in [json!({"id":"one"}), Value::Null] {
-            let reply = read(json!({"__vis_print__":"Attached.","value":value}));
-            assert!(matches!(reply, Some(HostResult::Value { value: read }) if read == value));
-        }
-        let refused =
-            read(json!({"__vis_file_error__":{"kind":"ValueError","message":"No file."}}));
-        assert!(matches!(refused, Some(HostResult::Error { error, .. }) if error == "No file."));
-        assert!(read(json!({"__vis_print__":null})).is_none());
-    }
+    use serde_json::json;
 
     #[test]
     fn extension_attachment_door_cannot_name_another_owner_or_native_tool() {
         let payload = json!({"filename":"note.txt","base64":"SGk="});
-        let (tool, args) = Door::Attach.arguments(payload.clone()).unwrap();
-        assert_eq!(tool, "__vis_attach_page__");
-        assert_eq!(args.args, [payload]);
-        assert!(args.session.is_none());
+        let Some(Ok(SessionCall::Attach(attach))) = Door::Attach.call(payload) else {
+            panic!("the payload is a file");
+        };
+        assert_eq!(attach.source, Source::Bytes(b"Hi".to_vec()));
+        assert_eq!(attach.filename.as_deref(), Some("note.txt"));
         for invalid in [
             json!({"path":"note.txt","base64":"SGk="}),
             json!({"path":"note.txt","session":"other"}),
             json!({"path":"note.txt","scope":"global"}),
+            json!({"filename":"note.txt"}),
         ] {
-            assert!(Door::Attach.arguments(invalid).is_none());
+            assert!(Door::Attach.call(invalid).is_none());
         }
+        let damaged = Door::Attach.call(json!({"base64":"%"}));
+        assert!(matches!(damaged, Some(Err(error)) if error.message.contains("base64")));
         assert!(Door::named("fs.read").is_none());
-        assert_eq!(
-            Door::Read.arguments(json!([3, null])).unwrap().1.args,
-            [json!("3"), Value::Null]
-        );
+        let read = Door::Read.call(json!([3, null]));
+        assert!(matches!(
+            read,
+            Some(Ok(SessionCall::ReadAttachment(target))) if target == Target::newest("3")
+        ));
+        assert!(Door::Get.call(json!(["note.txt", "1"])).is_none());
     }
 
     #[test]

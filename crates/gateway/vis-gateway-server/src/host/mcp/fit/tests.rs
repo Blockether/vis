@@ -4,7 +4,13 @@ use crate::host::{
     runtime::{bindings, catalog},
 };
 use vis_contract::runtime::ToolParameterKind;
-use vis_guest::{CallId, HostArguments, Namespace, runtime::ToolBinding};
+use vis_guest::{
+    CallId, Namespace,
+    runtime::{
+        ToolBinding,
+        services::discovery::{Apropos, Doc, Facts},
+    },
+};
 
 /// A server with `count` tools of six fields, each with `prose` bytes of help.
 fn server(alias: &str, count: usize, prose: usize) -> Server {
@@ -65,39 +71,72 @@ fn frame(tools: Vec<McpTool>) -> usize {
     frame.to_string().len()
 }
 
-/// Hands the first argument back as the answer.
-struct Echo;
+/// Keeps the call that it gets.
+#[derive(Default)]
+struct Kept(Lock<Option<SessionCall>>);
 
-impl HostCalls for Echo {
-    fn call(&self, request: HostRequest, _: CallbackCancel) -> Result<HostResult, HostFailure> {
-        let value = request.arguments.args.into_iter().next().unwrap();
-        Ok(HostResult::Value { value })
+impl SessionCalls for Kept {
+    fn call(
+        &self,
+        request: SessionRequest,
+        _: CallbackCancel,
+    ) -> Result<Result<Answer, Error>, HostFailure> {
+        self.0.set(request.call.ok());
+        Ok(Ok(Answer::Text(String::new())))
     }
 }
 
-/// The facts that `doc` and `apropos` read after the gateway added its pages.
-fn discover(help: &Arc<Help>, tool: &str, target: &str) -> Value {
+/// The call that the session gets after the gateway added its pages.
+fn helped(help: &Arc<Help>, call: SessionCall) -> SessionCall {
+    let kept = Arc::<Kept>::default();
     let calls = Helped {
-        calls: Arc::new(Echo),
+        calls: kept.clone(),
         help: Arc::clone(help),
     };
-    let facts = json!({"names":["srv.call_tool"],"docs":{"srv.call_tool":"Call one."}});
-    let request = HostRequest {
+    let request = SessionRequest {
         caller: Namespace("worker".into()),
         active_block: CallId("block".into()),
         id: 1.try_into().unwrap(),
-        tool: tool.into(),
-        arguments: HostArguments {
-            args: vec![facts, target.into()],
-            kwargs: None,
-            session: None,
-            tool_args: None,
-            call_display: None,
-        },
+        call: Ok(call),
     };
-    match calls.call(request, CallbackCancel::default()) {
-        Ok(HostResult::Value { value }) => value,
-        _ => panic!("no answer"),
+    calls
+        .call(request, CallbackCancel::default())
+        .unwrap()
+        .unwrap();
+    kept.0.replace(None).unwrap()
+}
+
+/// What the worker knows itself.
+fn known() -> Facts {
+    let mut facts = Facts::default();
+    let name = "srv.call_tool";
+    facts.names.push(name.into());
+    facts.docs.set(name.into(), "Call one.".into());
+    facts
+}
+
+/// The facts that `doc` reads.
+fn doc(help: &Arc<Help>, target: &str) -> Facts {
+    let ask = Doc {
+        facts: known(),
+        target: target.into(),
+        ..Doc::default()
+    };
+    match helped(help, SessionCall::Doc(ask)) {
+        SessionCall::Doc(ask) => ask.facts,
+        other => panic!("another call: {other:?}"),
+    }
+}
+
+/// The facts that `apropos` reads.
+fn apropos(help: &Arc<Help>, pattern: &str) -> Facts {
+    let ask = Apropos {
+        facts: known(),
+        pattern: pattern.into(),
+    };
+    match helped(help, SessionCall::Apropos(ask)) {
+        SessionCall::Apropos(ask) => ask.facts,
+        other => panic!("another call: {other:?}"),
     }
 }
 
@@ -163,18 +202,16 @@ fn the_gateway_keeps_the_help_before_a_server_loses_its_functions() {
     );
     let help = Arc::<Help>::default();
     help.set(bound.pages);
-    let facts = discover(&help, "doc", " srv.create_issue_7 ");
-    let text = facts["docs"]["srv.create_issue_7"].as_str().unwrap();
+    let facts = doc(&help, " srv.create_issue_7 ");
+    let text = facts.docs.get("srv.create_issue_7").unwrap();
     assert!(text.contains("- owner (string, required)"));
-    assert!(
-        facts.get("calls").is_none(),
+    assert_eq!(
+        facts.calls.names().count(),
+        0,
         "the worker knows the signature"
     );
-    assert_eq!(facts["docs"].as_object().unwrap().len(), 2);
-    let facts = discover(&help, "apropos", "issue");
-    assert_eq!(facts["docs"].as_object().unwrap().len(), 101);
-    let untouched = discover(&help, "show", "srv.create_issue_7");
-    assert_eq!(untouched["docs"].as_object().unwrap().len(), 1);
+    assert_eq!(facts.docs.names().count(), 2);
+    assert_eq!(apropos(&help, "issue").docs.names().count(), 101);
 }
 
 #[test]
@@ -205,15 +242,15 @@ fn only_the_largest_server_gets_one_function_for_its_tools() {
     let help = Arc::<Help>::default();
     help.set(bound.pages);
     let call = r#"large.call_tool("create-issue-3", {"owner": ..., "repo": ...})"#;
-    let facts = discover(&help, "doc", "Large.create_issue_3");
-    assert_eq!(facts["calls"]["large.create_issue_3"], call);
+    let facts = doc(&help, "Large.create_issue_3");
+    assert_eq!(facts.calls.get("large.create_issue_3"), Some(call));
     let text = "Create issue 3.\n\n[secret PW]\n\nEnd.";
-    assert_eq!(facts["docs"]["large.create_issue_3"], text);
+    assert_eq!(facts.docs.get("large.create_issue_3"), Some(text));
     // One line of `apropos` shows the name, the call and the summary.
-    let facts = discover(&help, "apropos", "issue");
+    let facts = apropos(&help, "issue");
     let line = format!("{call}: {text}");
-    assert_eq!(facts["docs"]["large.create_issue_3"], line);
-    let prompt = facts["docs"]["large.prompts.review"].as_str().unwrap();
+    assert_eq!(facts.docs.get("large.create_issue_3"), Some(line.as_str()));
+    let prompt = facts.docs.get("large.prompts.review").unwrap();
     assert!(
         prompt.starts_with(r#"large.get_prompt("review"): "#),
         "{prompt}"
@@ -227,7 +264,7 @@ fn a_server_without_room_is_left_out_and_named() {
     assert_eq!(ids, ["one.call_tool"]);
     let help = Arc::<Help>::default();
     help.set(bound.pages);
-    let facts = discover(&help, "doc", "two");
-    let text = facts["docs"]["two"].as_str().unwrap();
+    let facts = doc(&help, "two");
+    let text = facts.docs.get("two").unwrap();
     assert!(text.contains("MCP server two is left out"), "{text}");
 }

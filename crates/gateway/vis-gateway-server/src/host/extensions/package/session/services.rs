@@ -14,7 +14,7 @@ mod scratch;
 pub(super) mod settings;
 mod shells;
 mod speech;
-mod ui_media;
+pub(in crate::host) mod ui_media;
 pub(super) use attachments::AttachmentAccess;
 pub(super) use bus::Bus;
 pub(in crate::host) use host_exec::end_all as end_host_programs;
@@ -22,7 +22,6 @@ pub(super) use interactive::Interactive;
 pub(in crate::host) use relay::release_session;
 pub(super) use relay::{Relay, WorkerPeer};
 pub(super) use shells::Shells;
-pub(in crate::host) use ui_media::reply as ui_media_fields;
 
 use crate::{host::extensions::package::gateway_call::shaped, store::NativeStore};
 use serde::Deserialize;
@@ -460,9 +459,8 @@ impl HostCalls for Services {
         mut request: HostRequest,
         cancel: CallbackCancel,
     ) -> Result<HostResult, HostFailure> {
-        let [payload] = <[Value; 1]>::try_from(std::mem::take(&mut request.arguments.args))
-            .map_err(|_| HostFailure)?;
-        let service = Service::named(&request.tool).ok_or(HostFailure)?;
+        let payload = std::mem::take(&mut request.payload);
+        let service = Service::named(&request.service).ok_or(HostFailure)?;
         if cancel.is_cancelled() {
             return Err(HostFailure);
         }
@@ -593,7 +591,8 @@ impl HostCalls for Services {
                 else {
                     return Err(HostFailure);
                 };
-                match ui_media::reply(rule.as_str().ok_or(HostFailure)?, request) {
+                let rule = rule.as_str().ok_or(HostFailure)?;
+                match ui_media::fields(rule, ui_media::Request::read(request)) {
                     Ok(value) => value,
                     Err(error) => return Ok(problem(error)),
                 }

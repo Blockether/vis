@@ -1359,7 +1359,7 @@ mod wait_tests {
                 display: String::new(),
             },
             environment: crate::ShellEnvironment::Inherit,
-            env: serde_json::Map::new(),
+            env: std::collections::BTreeMap::new(),
             allow_read_write: Vec::new(),
             tty: false,
             session: crate::ShellSession::Default,

@@ -128,8 +128,6 @@ def checked(value):
         raise kinds.get(fault["kind"], OSError)(fault["message"])
     if "__vis_bytes__" in value:
         return base64.b64decode(value["__vis_bytes__"])
-    if "__vis_page__" in value:
-        return value["__vis_page__"]["text"]
     if "__vis_print__" in value:
         if value["__vis_print__"] is not None:
             print(value["__vis_print__"])

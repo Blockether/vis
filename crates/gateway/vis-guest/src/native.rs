@@ -9,8 +9,6 @@ pub mod open_files;
 #[cfg(any(unix, windows))]
 mod package;
 #[cfg(any(unix, windows))]
-mod package_calls;
-#[cfg(any(unix, windows))]
 mod peer;
 #[cfg(any(unix, windows))]
 mod process;
@@ -40,9 +38,7 @@ pub use package::{
     windows_python_jail_error,
 };
 #[cfg(any(unix, windows))]
-pub use package_calls::{SESSION_ASK_FORM, arguments as session_arguments, file_bindings};
-#[cfg(any(unix, windows))]
-pub use peer::{CallbackCancel, HostCalls, HostFailure, HostRequest};
+pub use peer::{CallbackCancel, HostCalls, HostFailure, HostRequest, SessionCalls, SessionRequest};
 #[cfg(any(unix, windows))]
 pub use process::{ControlPipes, LaunchPurpose, LaunchStdio, Launcher, StopScope, WorkerProcess};
 #[cfg(any(unix, windows))]

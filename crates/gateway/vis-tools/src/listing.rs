@@ -1,15 +1,10 @@
-use crate::{Access, Caller, Error, Page, PathGrant, Policy, Replay, Window, integer, page_count};
-use serde::Deserialize;
-use serde_json::{Value, json};
+use crate::{Access, Caller, Error, PathGrant, Policy};
+use serde_json::Value;
 use std::{borrow::Cow, collections::BTreeMap, ops::Range};
-use vis_contract::{foreign, runtime::PageReplyNextOffset};
-
-#[derive(Clone, Debug, Default)]
-pub struct WalkOptions {
-    pub depth: usize,
-    pub hidden: bool,
-    pub ignored: bool,
-}
+use vis_guest::runtime::services::{
+    Answer, Extent,
+    files::{Ls, WalkOptions},
+};
 
 #[derive(Clone, Debug)]
 pub struct Entry {
@@ -59,93 +54,13 @@ pub(crate) fn sort_and_filter(
     });
 }
 
-/// The options of `ls`. An entry of `paths` can have its own. Where a null is refused or has
-/// a meaning, it is not the same as no option.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Options {
-    #[serde(deserialize_with = "foreign::given")]
-    depth: Option<Value>,
-    #[serde(deserialize_with = "foreign::given")]
-    is_hidden: Option<Value>,
-    /// Another spelling of `is_hidden`. This one wins.
-    hidden: Option<Value>,
-    #[serde(deserialize_with = "foreign::given")]
-    is_ignored: Option<Value>,
-    #[serde(deserialize_with = "foreign::given")]
-    as_paths: Option<Value>,
-    pattern: Option<Value>,
-    #[serde(deserialize_with = "foreign::given")]
-    limit: Option<Value>,
-    #[serde(deserialize_with = "foreign::given")]
-    offset: Option<Value>,
-    #[serde(deserialize_with = "foreign::given")]
-    max_pages: Option<Value>,
-}
-
-fn flag(key: &str, value: Option<&Value>) -> Result<Option<bool>, Error> {
-    value
-        .map(|value| {
-            value
-                .as_bool()
-                .ok_or_else(|| Error::tool(format!("ls: {key} must be a boolean")))
-        })
-        .transpose()
-}
-
-impl Options {
-    /// What to walk. This checks each flag, also one that the walk does not need.
-    fn walk(&self) -> Result<WalkOptions, Error> {
-        let depth = self.depth.as_ref().map_or(Ok(1), |depth| {
-            integer(depth)
-                .and_then(|s| s.parse::<i64>().ok())
-                .map(|depth| depth as usize)
-                .ok_or_else(|| Error::tool("ls: depth must be a non-negative integer"))
-        })?;
-        let is_hidden = flag("is_hidden", self.is_hidden.as_ref())?;
-        let is_ignored = flag("is_ignored", self.is_ignored.as_ref())?;
-        flag("as_paths", self.as_paths.as_ref())?;
-        let hidden = flag("hidden", self.hidden.as_ref())?;
-        Ok(WalkOptions {
-            depth,
-            hidden: hidden.or(is_hidden).unwrap_or(false),
-            ignored: is_ignored.unwrap_or(false),
-        })
-    }
-}
-
-/// An entry of `paths` that has its own options.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Place<'a> {
-    #[serde(borrow, deserialize_with = "foreign::word")]
-    path: Option<Cow<'a, str>>,
-}
-
-fn count(label: &str, value: &Value, min: usize, nullable: bool) -> Result<Option<usize>, Error> {
-    if nullable && value.is_null() {
-        return Ok(None);
-    }
-    integer(value)
-        .map(|s| s.parse::<usize>().unwrap_or(usize::MAX))
-        .filter(|n| *n >= min)
-        .map(Some)
-        .ok_or_else(|| {
-            Error::tool(format!(
-                "ls: {label} must be an int >= {min}{}, got {}",
-                if nullable { " or None" } else { "" },
-                crate::python_text(value)
-            ))
-        })
-}
-
 fn entry_name(entry: &Entry) -> Cow<'_, str> {
     let name = &entry.name;
     if name.is_empty()
         || name.starts_with(['"', '+'])
         || name.contains(|c: char| c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c))
     {
-        json!(name).to_string().into()
+        Value::from(name.as_str()).to_string().into()
     } else {
         name.into()
     }
@@ -303,32 +218,37 @@ fn tree_lines(
     }
 }
 
+/// Write the entries of one folder. Gives the offset of the first entry that is left out.
 fn section(
     path: &str,
     list: &Listing,
     offset: usize,
     limit: Option<usize>,
-) -> (String, Option<usize>) {
+    text: &mut String,
+) -> Option<usize> {
+    text.push_str(path);
     if list.entries.is_empty() {
-        return (format!("{path}  empty"), None);
+        text.push_str("  empty");
+        return None;
     }
     let mut rows = rows(&list.entries);
     let total = rows.len();
     let dirs = list.entries.iter().filter(|e| e.directory).count();
     let files = list.entries.len() - dirs;
     if offset >= total {
-        return (
-            format!("{path}  {dirs}d {files}f  · offset {offset} is past the last entry ({total})"),
-            None,
-        );
+        text.push_str(&format!(
+            "  {dirs}d {files}f  · offset {offset} is past the last entry ({total})"
+        ));
+        return None;
     }
     let hi = limit.map_or(total, |n| offset.saturating_add(n).min(total));
     let next = (hi < total).then_some(hi);
-    let mut text = if next.is_some() || offset != 0 {
-        format!("{path}  {dirs}d {files}f  {}-{hi} of {total}", offset + 1)
-    } else {
-        path.to_owned()
-    };
+    if next.is_some() || offset != 0 {
+        text.push_str(&format!(
+            "  {dirs}d {files}f  {}-{hi} of {total}",
+            offset + 1
+        ));
+    }
     for at in offset..hi {
         let mut parent = rows.get(at).and_then(|row| row.parent);
         while let Some(row) = parent.and_then(|at| rows.get_mut(at)) {
@@ -339,8 +259,8 @@ fn section(
             parent = row.parent;
         }
     }
-    tree_lines(&rows, 0..list.entries.len(), 0, &(offset..hi), &mut text);
-    (text, next)
+    tree_lines(&rows, 0..list.entries.len(), 0, &(offset..hi), text);
+    next
 }
 
 fn flat_paths(root: &str, entries: &[Entry], output: &mut Vec<String>) {
@@ -361,172 +281,69 @@ fn flat_paths(root: &str, entries: &[Entry], output: &mut Vec<String>) {
     }
 }
 
-pub(crate) fn ls(
-    tools: &crate::Tools<'_>,
-    caller: &Caller,
-    args: &Replay,
-) -> Result<Window, Error> {
-    let mut opts = args.options_after(1);
-    let options: Options = foreign::view(&opts);
-    options.walk()?;
-    let paths = if args.arg(0).is_null() {
-        ".".into()
-    } else {
-        args.arg(0).clone()
-    };
-    let batch = paths.is_array();
-    let specs = paths
-        .as_array()
-        .cloned()
-        .unwrap_or_else(|| vec![paths.clone()]);
-    let max_pages = page_count(options.max_pages.as_ref())?;
-    let as_paths = options.as_paths == Some(Value::Bool(true));
-    if as_paths && (options.limit.is_some() || options.offset.is_some()) {
-        return Err(Error::tool(
-            "ls: limit and offset require a text page, not as_paths=True",
-        ));
-    }
-    if specs.is_empty() {
-        return Err(Error::tool("ls `paths` must be a non-empty array of paths"));
-    }
-    let limit = count("limit", &options.limit.unwrap_or(json!(250)), 1, true)?;
-    let raw_offset = options.offset.unwrap_or(json!(0));
-    let offsets = if let Some(offsets) = raw_offset
-        .as_array()
-        .filter(|v| batch && v.len() == specs.len())
-    {
-        offsets
-            .iter()
-            .map(|n| count("offset", n, 0, false).map(Option::unwrap_or_default))
-            .collect::<Result<Vec<_>, _>>()?
-    } else {
-        vec![count("offset", &raw_offset, 0, false)?.unwrap_or_default(); specs.len()]
-    };
-    let requests = specs
+pub(crate) fn ls(tools: &crate::Tools<'_>, caller: &Caller, call: &Ls) -> Result<Answer, Error> {
+    let grants = call
+        .places
         .iter()
-        .map(|spec| {
-            let path = spec
-                .as_str()
-                .map(Cow::Borrowed)
-                .or_else(|| foreign::view::<Place<'_>>(spec).path)
-                .filter(|s| !s.trim().is_empty())
-                .ok_or_else(|| {
-                    Error::tool(
-                        "ls `paths` entries must be a path string or a {\"path\": …} object",
-                    )
-                })?;
-            let mut per_path = opts.clone();
-            if let Some(per) = spec.as_object() {
-                per_path.extend(per.clone());
-            }
-            let own: Options = foreign::view(&per_path);
-            let walk = own.walk()?;
-            let pattern = match own.pattern {
-                None => None,
-                Some(Value::String(pattern)) => Some(pattern),
-                Some(_) => {
-                    return Err(Error::tool("ls: `pattern` must be a glob string or None"));
-                }
-            };
-            let grant = tools
-                .policy
-                .path(caller, Access::List, &path)
-                .map_err(|e| Error::tool(format!("ls blocked: {e}")))?;
-            Ok::<_, Error>((path.into_owned(), grant, walk, pattern))
+        .map(|place| {
+            let grant = tools.policy.path(caller, Access::List, &place.path);
+            grant.map_err(|error| Error::tool(format!("ls blocked: {error}")))
         })
         .collect::<Result<Vec<_>, _>>()?;
     let adapter = tools
         .search
         .ok_or_else(|| Error::tool("Directory listing is not available on this host."))?;
-    let listings = requests
+    let listings = call
+        .places
         .iter()
-        .map(|(_, grant, walk, pattern)| {
-            let pattern = pattern
-                .as_ref()
-                .map(|p| crate::glob::Pattern::new(p))
-                .transpose()?;
-            let mut list = adapter.list(caller, grant, walk)?;
+        .zip(&grants)
+        .map(|(place, grant)| {
+            let pattern = place.pattern.as_deref();
+            let pattern = pattern.map(crate::glob::Pattern::new).transpose()?;
+            let mut list = adapter.list(caller, grant, &place.walk)?;
             sort_and_filter(&mut list.entries, tools.policy, caller, &|name| {
                 pattern.as_ref().is_none_or(|p| p.matches(name))
             });
-            Ok::<_, Error>(list)
+            Ok(list)
         })
-        .collect::<Result<Vec<_>, _>>()?;
+        .collect::<Result<Vec<_>, Error>>()?;
     if let Some(activity) = tools.activity {
-        activity.listing(
-            caller,
-            &listings,
-            &requests
-                .iter()
-                .map(|(_, _, _, pattern)| pattern.clone())
-                .collect::<Vec<_>>(),
-        );
+        activity.call(caller, crate::activity_rows::listing(&listings));
     }
-    if as_paths {
+    if call.is_paths {
         let mut out = Vec::new();
-        for (request, listing) in requests.iter().zip(listings) {
-            flat_paths(&request.0, &listing.entries, &mut out);
+        for (place, listing) in call.places.iter().zip(&listings) {
+            flat_paths(&place.path, &listing.entries, &mut out);
         }
-        return Ok(Window::Value(out.into()));
+        return Ok(Answer::Paths(out));
     }
-    let is_window = options.max_pages.is_some();
-    let window_limit = if is_window {
-        limit.zip(max_pages).map(|(a, b)| a.saturating_mul(b))
-    } else {
-        limit
-    };
-    let (texts, cursors): (Vec<_>, Vec<_>) = listings
-        .iter()
-        .zip(offsets)
-        .map(|(list, offset)| section(&tools.path_label(&list.path), list, offset, window_limit))
-        .unzip();
-    let mut text = texts.join("\n\n");
-    let cursor = if batch {
-        let offsets = cursors
-            .iter()
-            .map(|at| at.map(crate::shell::wide))
-            .collect();
-        Some(PageReplyNextOffset::List(offsets))
-    } else {
-        let first = cursors.first().copied().flatten();
-        first.map(|at| PageReplyNextOffset::Number(crate::shell::wide(at)))
-    };
-    let all = Replay::new("ls", vec![paths.clone()], opts.clone());
-    let active: Vec<_> = specs
-        .into_iter()
-        .zip(cursors)
-        .filter_map(|(spec, at)| Some((spec, at?)))
-        .collect();
-    if is_window {
-        if let Some(n) = max_pages
-            && let Some((_, first)) = active.first()
-        {
-            let start = if batch {
-                String::new()
-            } else {
-                format!("resume at offset {first}, ")
-            };
-            text.push_str(&format!("\n… stopped after {n} pages — more entries remain. {start}increase max_pages or remove the limit."));
+    let pages = call.extent.pages();
+    let limit = call.limit.filter(|_| call.extent != Extent::Whole);
+    let limit = limit.map(|limit| limit.saturating_mul(pages));
+    let mut text = String::new();
+    let mut resume = None;
+    for (list, place) in listings.iter().zip(&call.places) {
+        if !text.is_empty() {
+            text.push_str("\n\n");
         }
-        return Ok(Window::text(text));
+        let next = section(
+            &tools.path_label(&list.path),
+            list,
+            place.offset,
+            limit,
+            &mut text,
+        );
+        resume = resume.or(next);
     }
-    let next = if active.is_empty() {
-        None
-    } else if batch {
-        let (specs, offsets): (Vec<_>, Vec<_>) = active.into_iter().unzip();
-        opts.insert("offset".into(), json!(offsets));
-        Some(Replay::new("ls", vec![Value::Array(specs)], opts))
-    } else {
-        opts.insert("offset".into(), json!(cursor));
-        Some(Replay::new("ls", vec![paths], opts))
-    };
-    Ok(Window::Page(Box::new(Page {
-        text,
-        cursor,
-        next,
-        all,
-        data: BTreeMap::new(),
-    })))
+    if let (Extent::Pages(_), Some(first)) = (call.extent, resume) {
+        let start = if call.is_list {
+            String::new()
+        } else {
+            format!("resume at offset {first}, ")
+        };
+        text.push_str(&format!("\n… stopped after {pages} pages — more entries remain. {start}increase max_pages or remove the limit."));
+    }
+    Ok(Answer::Text(text))
 }
 
 /// Listing and search data are facts from the host. A tool cannot use a listing

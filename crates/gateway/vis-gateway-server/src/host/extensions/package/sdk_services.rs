@@ -3,7 +3,7 @@
 use super::*;
 use crate::store::NativeStore;
 use std::sync::Arc;
-use vis_guest::{HostArguments, native::Target};
+use vis_guest::native::Target;
 
 fn copy(source: &Path, destination: &Path) {
     assert!(
@@ -128,12 +128,8 @@ async def load() -> str:
         "{:?}",
         extensions.names().collect::<Vec<_>>()
     );
-    let call = |name, kwargs| {
-        extensions.call(
-            name,
-            serde_json::from_value::<HostArguments>(json!({"args":[], "kwargs":kwargs})).unwrap(),
-        )
-    };
+    let call =
+        |name, kwargs| extensions.call(name, vis_contract::foreign::view::<Object>(kwargs).into());
     assert_eq!(
         call("sdkservices/save", json!({"message":"Zażółć"}))
             .await

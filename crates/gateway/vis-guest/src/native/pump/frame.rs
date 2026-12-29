@@ -171,7 +171,7 @@ mod tests {
 
         fn call(&self, request: HostRequest, _: CallbackCancel) -> Result<HostResult, HostFailure> {
             Ok(HostResult::Value {
-                value: request.arguments.args.into(),
+                value: request.payload,
             })
         }
     }

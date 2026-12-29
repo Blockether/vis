@@ -442,16 +442,30 @@
         "eval": {"$ref": "#/$defs/id"},
         "revision": {"$ref": "#/$defs/revision"},
         "tool": {"type": "string", "minLength": 1, "maxLength": 128, "x-vis-max-bytes": 128},
-        "args": {"type": "object"},
-        "args_blob": {"$ref": "#/$defs/invoke_blob"},
+        "args": {
+          "oneOf": [{"type": "object"}, {"type": "array"}],
+          "description": "An object with each argument under its name, or a list with each argument at its place in `params`."
+        },
+        "kwargs": {
+          "type": "object",
+          "description": "Arguments under their names, beside a list in `args`. An argument in both is a fault."
+        },
+        "args_blob": {
+          "$ref": "#/$defs/invoke_blob",
+          "description": "The JSON of `args` follows as a blob."
+        },
         "fold_span": {
           "$ref": "#/$defs/span",
           "description": "Only for session.fold_session. The peer verified this exact direct call in the current eval. The range in the original eval source contains only the verbatim gist inside its quotes. Omit for helpers, variables, computed values, repairs or uncertain attribution."
         }
       },
       "required": ["id", "op", "eval", "revision", "tool"],
-      "oneOf": [{"required": ["args"]}, {"required": ["args_blob"]}],
-      "description": "Peer to host. Validate the tool, named arguments and permission in the matching eval and revision."
+      "oneOf": [
+        {"required": ["args"], "properties": {"args": {"type": "object"}}, "not": {"required": ["kwargs"]}},
+        {"required": ["args"], "properties": {"args": {"type": "array"}}},
+        {"required": ["args_blob"]}
+      ],
+      "description": "Peer to host. Validate the tool, its arguments and permission in the matching eval and revision."
     },
     "invoke_cancel": {
       "type": "object",

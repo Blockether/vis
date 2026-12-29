@@ -13,7 +13,7 @@ use std::{
 use vis_codec::lock::Lock;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 use vis_guest::native::session_peer::supervise::{PreparedReply, ReplyEncoder};
-use vis_guest::{CallId, Namespace, runtime::Object};
+use vis_guest::{CallId, Namespace, runtime::services::Arguments};
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(in crate::host) struct Ticket {
@@ -43,20 +43,34 @@ pub(in crate::host) trait Reply: Send + Sync {
     fn finish(self: Box<Self>, result: Result<Output, ApiError>);
 }
 
-// Reuse the native worker for JSON and the bulk digest. Only the local
-// service may send the prepared bytes after checking the scope again.
-fn native_output(reply: &dyn Reply) -> impl FnOnce(Value) -> Result<Output, ApiError> + use<> {
+/// Writes an answer as the frame of its call, on the thread that has it. Only the local service
+/// may send the bytes, after it checked the scope again.
+struct Frame {
     #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-    let encoder = reply.encoder();
-    move |value| {
+    encoder: Option<ReplyEncoder>,
+}
+
+impl Frame {
+    fn of(reply: &dyn Reply) -> Self {
+        #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+        let _ = reply;
+        Self {
+            #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+            encoder: reply.encoder(),
+        }
+    }
+
+    fn write(self, answer: &impl Serialize) -> Result<Output, ApiError> {
         #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-        if let Some(encoder) = encoder {
+        if let Some(encoder) = self.encoder {
             return encoder
-                .encode(value)
+                .encode(answer)
                 .map(Output::Prepared)
                 .ok_or_else(stale);
         }
-        Ok(Output::Value(value))
+        serde_json::to_value(answer)
+            .map(Output::Value)
+            .map_err(|_| ApiError::new(500, "tool-failed", "The answer is not JSON."))
     }
 }
 
@@ -64,7 +78,7 @@ pub(in crate::host) struct Invoke {
     pub ticket: Ticket,
     pub id: u64,
     pub tool: String,
-    pub args: Object,
+    pub args: Arguments,
     pub fold_span: Option<std::ops::Range<usize>>,
 }
 
@@ -195,7 +209,7 @@ pub(in crate::host) struct Ports {
     pub activation: String,
     pub namespace: Namespace,
     pub bindings: Bindings,
-    pub native: Arc<dyn HostCalls>,
+    pub native: Arc<dyn SessionCalls>,
     /// A host-issued ID unique to the worker generation.
     pub view_owner: String,
 }
@@ -240,7 +254,7 @@ fn stale() -> ApiError {
 struct Services {
     dispatch: Dispatch,
     scope: ScopeControl,
-    native: Arc<dyn HostCalls>,
+    native: Arc<dyn SessionCalls>,
     namespace: Namespace,
     view_owner: String,
     file_writes: Mutex<()>,

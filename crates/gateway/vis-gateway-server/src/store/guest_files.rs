@@ -2,13 +2,13 @@
 use super::{NativeStore, Worker, db, run_state};
 use crate::server::NativeRandom;
 use std::sync::{Arc, Mutex, PoisonError};
-use vis_contract::turns::TurnAttachmentSource;
+use vis_contract::turns::{AttachmentAudience, TurnAttachmentSource};
 use vis_engine::driver::{Invocation, Run};
 use vis_gateway_core::ports::Random;
-use vis_tools::{
-    AttachmentData, AttachmentDraft, Attachments, Caller, Error, FileRow, MadeBy, MediaInfo,
-    PendingFile, Reference, SessionFile, StoredFile,
+use vis_guest::runtime::services::attachments::{
+    FileRow, MadeBy, PendingFile, Reference, SessionFile, StoredFile,
 };
+use vis_tools::{AttachmentData, AttachmentDraft, Attachments, Caller, Error, MediaInfo};
 
 #[derive(Clone)]
 struct InvocationOwner {
@@ -223,7 +223,7 @@ fn descriptor(row: db::SessionAttachment<db::AttachmentMeta>) -> SessionFile {
             turn_id: row.turn_soul_id,
         },
         is_pending: false,
-        audience: info.audience,
+        audience: AttachmentAudience::from_wire(&info.audience).unwrap_or(AttachmentAudience::Both),
         call: row.iteration_id.map(|iteration_id| MadeBy {
             iteration_id,
             tool_call_id: info.tool_call_id,
@@ -359,7 +359,7 @@ impl Attachments for GuestFiles {
                     },
                     tool_call_id: owner.tool_call.clone(),
                     is_pending: true,
-                    audience: draft.audience.clone(),
+                    audience: draft.audience,
                     reference: path.map(Reference::to),
                 };
                 let shown = SessionFile::Pending(row.clone());
@@ -373,7 +373,7 @@ impl Attachments for GuestFiles {
                     media_type: draft.media_type,
                     kind: Some(draft.kind),
                     filename: Some(draft.filename),
-                    audience: Some(draft.audience),
+                    audience: Some(draft.audience.wire().into()),
                     base64,
                     storage_uri,
                     size: Some(size),

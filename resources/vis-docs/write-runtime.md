@@ -152,6 +152,9 @@ lines 1, 3, and 5; the peer sends the rest.
 - `context.session` holds the session ID, runtime and optional project root ID. Resolve each
   live grant in `context.access.filesystem` by ID in `context.filesystem`. A path or cached
   session snapshot grants no access.
+- Send `args` as an object by name or as a list by position. With a list, `kwargs` can hold the
+  rest by name. `params` gives the order. These three calls are equal: `"args":{"path":"a","start":5}`,
+  `"args":["a",5]` and `"args":["a"],"kwargs":{"start":5}`.
 - Replace bindings and context atomically while idle. Use the same `revision` in `eval` and
   its tool calls. The gateway checks tool names, arguments, results, and access.
 - The `eval` field in an `invoke` or `output` frame is the active eval request ID. Number

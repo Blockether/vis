@@ -16,10 +16,7 @@
         "limit": 1
       },
       "expect": {
-        "text": "rows.txt  1-1 of 2\n1│ first",
-        "next_offset": 2,
-        "footer": "… more lines remain; next starts at 2.",
-        "window": "rows.txt  1-2 of 2\n1│ first\n2│ second"
+        "text": "rows.txt  1-1 of 2\n1│ first"
       }
     },
     {
@@ -36,10 +33,7 @@
         "limit": 1
       },
       "expect": {
-        "text": "a/b.txt  1-1 of 2\n1│ first",
-        "next_offset": 2,
-        "footer": "… more lines remain; next starts at 2.",
-        "window": "a/b.txt  1-2 of 2\n1│ first\n2│ second"
+        "text": "a/b.txt  1-1 of 2\n1│ first"
       }
     },
     {
@@ -57,10 +51,7 @@
         "limit": 1
       },
       "expect": {
-        "text": "dir/../x.txt  1-1 of 2\n1│ first",
-        "next_offset": 2,
-        "footer": "… more lines remain; next starts at 2.",
-        "window": "dir/../x.txt  1-2 of 2\n1│ first\n2│ second"
+        "text": "dir/../x.txt  1-1 of 2\n1│ first"
       }
     },
     {
@@ -75,9 +66,7 @@
         "limit": 250
       },
       "expect": {
-        "text": "rows.txt  0 lines of 0",
-        "next_offset": null,
-        "footer": null
+        "text": "rows.txt  0 lines of 0"
       }
     },
     {
@@ -92,9 +81,7 @@
         "limit": 250
       },
       "expect": {
-        "text": "rows.txt  1-1 of 1\n1│ only",
-        "next_offset": null,
-        "footer": null
+        "text": "rows.txt  1-1 of 1\n1│ only"
       }
     },
     {
@@ -109,9 +96,7 @@
         "limit": 250
       },
       "expect": {
-        "text": "rows.txt  1-3 of 3\n1│ one\n2│ two\n3│ three",
-        "next_offset": null,
-        "footer": null
+        "text": "rows.txt  1-3 of 3\n1│ one\n2│ two\n3│ three"
       }
     },
     {
@@ -126,9 +111,7 @@
         "limit": 250
       },
       "expect": {
-        "text": "rows.txt  0 lines of 2",
-        "next_offset": null,
-        "footer": null
+        "text": "rows.txt  0 lines of 2"
       }
     },
     {
@@ -159,9 +142,7 @@
         "limit": 1
       },
       "expect": {
-        "text": "rows.txt  2-2 of 3\n2│ two",
-        "next_offset": 3,
-        "footer": "… more lines remain; next starts at 3."
+        "text": "rows.txt  2-2 of 3\n2│ two"
       }
     },
     {
@@ -176,9 +157,7 @@
         "limit": 1
       },
       "expect": {
-        "text": "rows.txt  1-2 of 3\n1│ one\n2│ two",
-        "next_offset": null,
-        "footer": null
+        "text": "rows.txt  1-2 of 3\n1│ one\n2│ two"
       }
     },
     {
@@ -241,9 +220,7 @@
         "limit": 250
       },
       "expect": {
-        "text": "rows.txt  0 lines of 1",
-        "next_offset": null,
-        "footer": null
+        "text": "rows.txt  0 lines of 1"
       }
     },
     {
@@ -258,9 +235,7 @@
         "limit": 250
       },
       "expect": {
-        "text": "rows.txt  1-1 of 1\n1│ a",
-        "next_offset": null,
-        "footer": null
+        "text": "rows.txt  1-1 of 1\n1│ a"
       }
     },
     {
@@ -275,9 +250,7 @@
         "limit": 1208925819614629174706176
       },
       "expect": {
-        "text": "rows.txt  1-1 of 1\n1│ a",
-        "next_offset": null,
-        "footer": null
+        "text": "rows.txt  1-1 of 1\n1│ a"
       }
     },
     {
@@ -709,7 +682,7 @@
       "file": {"text": "one\ntwo\n"},
       "input_path": "././rows.txt",
       "call": {"tool": "show", "start": 1, "end": null, "limit": 1},
-      "expect": {"text": "rows.txt  1-1 of 2\n1│ one", "next_offset": 2, "footer": "… more lines remain; next starts at 2."}
+      "expect": {"text": "rows.txt  1-1 of 2\n1│ one"}
     },
     {
       "name": "edit-checks-path-before-empty-old",
@@ -734,7 +707,7 @@
       }
     },
     {
-      "name": "edit-decodes-before-invalid-pair",
+      "name": "edit-checks-its-pairs-before-it-reads-the-file",
       "file": {
         "base64": "Yf8="
       },
@@ -748,15 +721,15 @@
         ]
       },
       "expect": {
-        "error_type": "ValueError",
-        "message": "rows.txt: not UTF-8 at byte 1",
+        "error_type": "TypeError",
+        "message": "edit: change #1 must be an (old, new) pair of strings",
         "file": {
           "base64": "Yf8="
         }
       }
     },
     {
-      "name": "edit-first-match-error-before-later-invalid-pair",
+      "name": "edit-names-a-later-invalid-pair-before-a-missing-text",
       "file": {
         "text": "a"
       },
@@ -774,8 +747,8 @@
         ]
       },
       "expect": {
-        "error_type": "ValueError",
-        "message": "edit: old #1: expected one match, found 0",
+        "error_type": "TypeError",
+        "message": "edit: change #2 must be an (old, new) pair of strings",
         "file": {
           "text": "a"
         }

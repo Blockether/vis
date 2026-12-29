@@ -1,7 +1,7 @@
 use crate::native::{FileAuthority, Scope};
 use crate::{
-    Activity, AttachmentDraft, Attachments, Caller, Clock, Error, Listing, MediaInfo, Random,
-    SessionFile, TaskNumber, Tools,
+    Activity, AttachmentDraft, Attachments, Caller, Clock, Error, MediaInfo, Random, TaskNumber,
+    Tools,
     native::{Launcher, NativeFiles, NativeProcesses, NativeSearch, ProcessLog},
 };
 use serde::Deserialize;
@@ -20,9 +20,10 @@ use std::{
 };
 use vis_codec::{future::BoxFuture, lock::Lock, signal::Signal};
 use vis_contract::{
-    activity::{Projection, Row, State},
+    activity::{Presenter, Projection, Row, State},
     shell::ShellResult,
     steps::FaultDetail,
+    turns::AttachmentAudience,
 };
 use vis_engine::{
     driver::{self, Invocation, Tools as _},
@@ -33,16 +34,19 @@ use vis_gateway_core::{
     services::{ShellCall, WorkAnswer, WorkCall},
 };
 use vis_guest::jail::files::Authority;
-use vis_guest::native::{CallbackCancel, HostCalls, HostFailure, HostRequest};
+use vis_guest::native::{CallbackCancel, HostFailure, SessionCalls, SessionRequest};
 use vis_guest::{
-    CallId, HostResult,
-    runtime::{Descriptor, Eval, Evaluation, Fault, Object, Role, Runtime, RuntimeWorker},
+    CallId,
+    runtime::{
+        Descriptor, Eval, Evaluation, Fault, Object, Role, Runtime, RuntimeWorker,
+        services::{Answer, Lane, Refused, SessionCall, attachments::SessionFile},
+    },
 };
 
 mod shell_context;
 pub use shell_context::ShellContext;
 
-pub type RuntimeFactory = Box<dyn FnOnce(Arc<dyn HostCalls>) -> Box<dyn Runtime> + Send>;
+pub type RuntimeFactory = Box<dyn FnOnce(Arc<dyn SessionCalls>) -> Box<dyn Runtime> + Send>;
 
 /// The host supplies live authority and native service adapters. Read-only calls use the
 /// callback threads. The dispatcher owns shell, edit and attachment state.
@@ -60,43 +64,16 @@ pub struct ToolPorts {
     pub task_number: Option<Box<TaskNumber>>,
     pub shell_context: Option<ShellContext>,
     pub attachments: Option<Box<dyn Attachments + Send>>,
-    /// A separate registry for bootstrap services and non-tool callbacks.
-    pub other_callbacks: Option<Arc<dyn HostCalls>>,
     /// The skill view of the session. Without it, `doc` and `apropos` read
     /// every skill file and no package skill.
     pub skills: Option<crate::native::SkillGate>,
-}
-
-/// Data for the gateway's Activity publisher. Keep these records out of the
-/// model reply; the publisher still checks the run when it writes them.
-#[derive(Clone, Debug)]
-pub enum ActivityRecord {
-    Listing {
-        listings: Vec<Listing>,
-        patterns: Vec<Option<String>>,
-    },
-    /// The state of a command, and its output so far.
-    Shell(Box<ShellResult>, String),
-    /// One finished call of a file or search verb, as its Activity row.
-    Row(Box<Row>),
-}
-
-impl ActivityRecord {
-    /// The Activity row that a client shows for this record.
-    fn row(&self) -> Row {
-        match self {
-            Self::Listing { listings, .. } => crate::activity_rows::listing(listings),
-            Self::Shell(result, output) => crate::activity_rows::shell(result, output),
-            Self::Row(row) => (**row).clone(),
-        }
-    }
 }
 
 // Host callbacks run on other threads. Only the evaluation future publishes
 // their updates, in order, before returning the final block result.
 #[derive(Default)]
 struct PendingActivity {
-    events: std::collections::VecDeque<ActivityRecord>,
+    rows: Vec<Row>,
     waiter: Option<Waker>,
 }
 
@@ -104,9 +81,10 @@ struct PendingActivity {
 struct BlockActivity(Vec<Row>);
 
 impl BlockActivity {
-    fn record(&mut self, event: &ActivityRecord) -> bool {
-        let shell = matches!(event, ActivityRecord::Shell(..));
-        let row = event.row();
+    /// Add a finished call or the new state of a command. A command can run for long, so its
+    /// state goes out while the block runs.
+    fn record(&mut self, row: Row) -> bool {
+        let shell = row.presenter == Presenter::Shell;
         if shell
             && row.handle_id.is_some()
             && let Some(slot) = self
@@ -157,8 +135,8 @@ impl PendingActivity {
                 let mut pending = queue
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
-                for event in pending.events.drain(..) {
-                    has_news |= activity.record(&event);
+                for row in pending.rows.drain(..) {
+                    has_news |= activity.record(row);
                 }
                 pending.waiter = Some(cx.waker().clone());
             }
@@ -196,10 +174,9 @@ enum Command {
     Call {
         lease: Arc<Lease>,
         caller: Caller,
-        name: String,
-        args: Box<vis_guest::HostArguments>,
+        call: Box<Result<SessionCall, Refused>>,
         cancel: CallbackCancel,
-        reply: mpsc::Sender<Option<HostResult>>,
+        reply: mpsc::Sender<Result<Answer, Error>>,
     },
     Sdk(Box<Sdk>),
     ShutDown,
@@ -276,75 +253,64 @@ struct Host {
     files: Arc<FileTools>,
     active: Active,
     commands: mpsc::Sender<Command>,
-    other: Option<Arc<dyn HostCalls>>,
 }
 
-impl HostCalls for Host {
+impl SessionCalls for Host {
     fn call(
         &self,
-        request: HostRequest,
+        request: SessionRequest,
         cancel: CallbackCancel,
-    ) -> Result<HostResult, HostFailure> {
+    ) -> Result<Result<Answer, Error>, HostFailure> {
         if request.caller != self.scope.namespace || cancel.is_cancelled() {
             return Err(HostFailure);
         }
-        let call = request.active_block.clone();
         let lease = self
             .active
             .lock()
             .map_err(|_| HostFailure)?
             .clone()
             .ok_or(HostFailure)?;
-        if lease.revoked() || lease.id != call {
+        if lease.revoked() || lease.id != request.active_block {
             return Err(HostFailure);
         }
         let caller = Caller {
             session: self.scope.session.clone(),
-            namespace: request.caller.clone(),
-            call: Some(call),
+            namespace: request.caller,
+            call: Some(request.active_block),
         };
-        if let Some(other) = self.other.as_ref().filter(|other| other.claims(&request)) {
-            return other.call(request, cancel);
-        }
-        if read_only(&request.tool) {
-            return self
-                .files
-                .call(&self.scope, &lease, &caller, request, &cancel);
+        let call = request.call;
+        let service = call
+            .as_ref()
+            .map_or_else(|refused| refused.service, SessionCall::service);
+        // Only the dispatcher has the state of edits, files and shells.
+        if service.lane() == Lane::Free {
+            return self.files.call(&self.scope, &lease, &caller, call, &cancel);
         }
         let (reply, result) = mpsc::channel();
         self.commands
             .send(Command::Call {
-                lease: Arc::clone(&lease),
+                lease,
                 caller,
-                name: request.tool.clone(),
-                args: Box::new(request.arguments.clone()),
-                cancel: cancel.clone(),
+                call: Box::new(call),
+                cancel,
                 reply,
             })
             .map_err(|_| HostFailure)?;
-        match result.recv().map_err(|_| HostFailure)? {
-            Some(result) => Ok(result),
-            None if !lease.revoked() && !cancel.is_cancelled() => self
-                .other
-                .as_ref()
-                .ok_or(HostFailure)?
-                .call(request, cancel),
-            None => Err(HostFailure),
-        }
+        result.recv().map_err(|_| HostFailure)
     }
 }
 
 #[derive(Default)]
 struct Reports(Lock<Option<Arc<Lease>>>);
 impl Reports {
-    fn append(&self, record: ActivityRecord) {
+    fn append(&self, row: Row) {
         if let Some(lease) = self.0.lock().as_ref().filter(|x| !x.revoked()) {
             let waiter = {
                 let mut pending = lease
                     .activity
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
-                pending.events.push_back(record);
+                pending.rows.push(row);
                 pending.waiter.take()
             };
             if let Some(waiter) = waiter {
@@ -354,20 +320,11 @@ impl Reports {
     }
 }
 impl Activity for Reports {
-    fn listing(&self, _caller: &Caller, listings: &[Listing], patterns: &[Option<String>]) {
-        self.append(ActivityRecord::Listing {
-            listings: listings.to_vec(),
-            patterns: patterns.to_vec(),
-        });
-    }
     fn shell(&self, _caller: &Caller, result: &ShellResult, output: &str) {
-        self.append(ActivityRecord::Shell(
-            Box::new(result.clone()),
-            output.into(),
-        ));
+        self.append(crate::activity_rows::shell(result, output));
     }
     fn call(&self, _caller: &Caller, row: Row) {
-        self.append(ActivityRecord::Row(Box::new(row)));
+        self.append(row);
     }
 }
 
@@ -390,7 +347,7 @@ impl Attachments for AttachmentOutput<'_> {
         caller: &Caller,
         draft: AttachmentDraft,
     ) -> Result<(SessionFile, Option<String>), Error> {
-        let model = draft.audience != "user";
+        let model = draft.audience != AttachmentAudience::User;
         let result = self.0.record(caller, draft)?;
         if model && let Some(lease) = self.1.0.lock().as_ref().filter(|x| !x.revoked()) {
             lease
@@ -410,15 +367,6 @@ impl Attachments for AttachmentOutput<'_> {
     fn reinspect(&self, caller: &Caller, id: &str) -> Result<bool, Error> {
         self.0.reinspect(caller, id)
     }
-    fn app(&self, caller: &Caller, value: &Value) -> Result<Value, Error> {
-        self.0.app(caller, value)
-    }
-}
-
-/// Only callers of these verbs may use a per-call dispatcher. Page replay can
-/// also run shell operations, so it stays on the stateful dispatcher.
-fn read_only(tool: &str) -> bool {
-    matches!(tool, "show" | "grep" | "ls" | "doc" | "apropos")
 }
 
 struct FileTools {
@@ -426,7 +374,6 @@ struct FileTools {
     random: Box<dyn Random + Send + Sync>,
     clock: Box<dyn Clock + Send + Sync>,
     library: crate::native::NativeLibrary,
-    pages: crate::Pages,
 }
 
 impl FileTools {
@@ -435,22 +382,17 @@ impl FileTools {
         scope: &Scope,
         lease: &Arc<Lease>,
         caller: &Caller,
-        request: HostRequest,
+        call: Result<SessionCall, Refused>,
         cancel: &CallbackCancel,
-    ) -> Result<HostResult, HostFailure> {
+    ) -> Result<Result<Answer, Error>, HostFailure> {
         let reports = Reports(Lock::new(Some(Arc::clone(lease))));
-        self.with_tools(scope, &reports, |mut tools| {
-            run_call(
-                &mut tools,
-                lease,
-                caller,
-                &request.tool,
-                request.arguments,
-                cancel,
-            )
-        })
-        .filter(|_| !lease.revoked() && !cancel.is_cancelled())
-        .ok_or(HostFailure)
+        let answer = self.with_tools(scope, &reports, |mut tools| {
+            run_call(&mut tools, lease, caller, call, cancel)
+        });
+        if lease.revoked() || cancel.is_cancelled() {
+            return Err(HostFailure);
+        }
+        Ok(answer)
     }
 
     fn with_tools<R>(
@@ -465,13 +407,11 @@ impl FileTools {
         };
         let files = NativeFiles::new(&authority, self.random.as_ref());
         let search = NativeSearch::new(scope.root.clone(), &authority, &files, self.clock.as_ref());
-        let mut tools = Tools::new(&files, &authority, self.random.as_ref())
+        run(Tools::new(&files, &authority, self.random.as_ref())
             .with_display_home(&scope.home)
             .with_search(&search, self.clock.as_ref())
             .with_activity(reports)
-            .with_library(&self.library);
-        tools.pages = self.pages.clone();
-        run(tools)
+            .with_library(&self.library))
     }
 }
 
@@ -495,7 +435,6 @@ impl ToolPorts {
                 home: scope.home.clone(),
                 skills: self.skills,
             },
-            pages: crate::Pages::default(),
         });
         let stateful = StatefulPorts {
             shell: self.shell,
@@ -584,8 +523,7 @@ fn serve_state(
         let Command::Call {
             lease,
             caller,
-            name,
-            args,
+            call,
             cancel,
             reply,
         } = command
@@ -596,7 +534,7 @@ fn serve_state(
             continue;
         }
         reports.0.replace(Some(Arc::clone(&lease)));
-        let result = run_call(&mut dispatcher, &lease, &caller, &name, *args, &cancel);
+        let result = run_call(&mut dispatcher, &lease, &caller, *call, &cancel);
         reports.0.replace(None);
         if !lease.revoked() && !cancel.is_cancelled() {
             let _ = reply.send(result);
@@ -650,15 +588,11 @@ fn run_call(
     tools: &mut Tools<'_>,
     lease: &Arc<Lease>,
     caller: &Caller,
-    name: &str,
-    args: vis_guest::HostArguments,
+    call: Result<SessionCall, Refused>,
     cancel: &CallbackCancel,
-) -> Option<HostResult> {
-    if lease.revoked() || cancel.is_cancelled() {
-        return None;
-    }
+) -> Result<Answer, Error> {
     let ends = [lease.revoked.clone(), cancel.signal()];
-    tools.call_with_cancel(caller, name, args, ends)
+    tools.call_with_cancel(caller, call, ends)
 }
 
 struct Dispatcher {
@@ -830,24 +764,18 @@ impl ShellActor {
 }
 
 impl Dispatcher {
-    fn start(
-        scope: Scope,
-        mut ports: ToolPorts,
-        active: Active,
-    ) -> Result<(Self, Arc<Host>), Fault> {
+    fn start(scope: Scope, ports: ToolPorts, active: Active) -> Result<(Self, Arc<Host>), Fault> {
         let (commands, input) = mpsc::channel();
         let context = ports
             .shell_context
             .as_ref()
             .map(|view| view.register(&scope.session, &commands, true));
-        let other = ports.other_callbacks.take();
         let (files, stateful) = ports.split(&scope);
         let host = Arc::new(Host {
             scope: scope.clone(),
             files: Arc::clone(&files),
             active,
             commands: commands.clone(),
-            other,
         });
         let thread = thread::Builder::new()
             .name("vis-tools-session".into())
@@ -1189,7 +1117,7 @@ mod evaluation_tests {
         assert!(run.as_mut().poll(&mut cx).is_pending());
         let event = |id, status| {
             let result = crate::shell_tests::result(id, "cargo test", status);
-            reports.append(ActivityRecord::Shell(Box::new(result), String::new()));
+            reports.append(crate::activity_rows::shell(&result, ""));
         };
         event("a", ShellStatus::Running);
         assert!(signal.0.load(Ordering::Acquire));
@@ -1263,7 +1191,7 @@ mod evaluation_tests {
         ));
         let start = |id: usize| {
             let result = crate::shell_tests::result(&id.to_string(), "ls", ShellStatus::Running);
-            reports.append(ActivityRecord::Shell(Box::new(result), String::new()));
+            reports.append(crate::activity_rows::shell(&result, ""));
         };
         start(0);
         assert!(run.as_mut().poll(&mut cx).is_pending());
@@ -1365,7 +1293,7 @@ mod evaluation_tests {
 mod tests {
     use super::*;
     use std::{path::Path, time::Duration};
-    use vis_guest::{FrameId, HostArguments, Namespace, jail::files::Identity};
+    use vis_guest::{FrameId, Namespace, jail::files::Identity, runtime::services::files::Show};
 
     struct Slow;
     impl Authority for Slow {
@@ -1410,7 +1338,6 @@ mod tests {
             task_number: None,
             shell_context: None,
             attachments: None,
-            other_callbacks: None,
             skills: None,
         }
     }
@@ -1498,25 +1425,22 @@ mod tests {
             Dispatcher::start(scope, ports, Arc::new(Mutex::new(Some(lease)))).unwrap();
         let call = |id| {
             host.call(
-                HostRequest {
+                SessionRequest {
                     caller: host.scope.namespace.clone(),
                     active_block: CallId("eval".into()),
                     id: FrameId::new(id).unwrap(),
-                    tool: "show".into(),
-                    arguments: HostArguments {
-                        session: None,
-                        args: vec!["Cargo.toml".into()],
-                        kwargs: None,
-                        tool_args: None,
-                        call_display: None,
-                    },
+                    call: Ok(SessionCall::Show(Show {
+                        path: "Cargo.toml".into(),
+                        start: 1,
+                        end: 250,
+                    })),
                 },
                 CallbackCancel::default(),
             )
             .unwrap()
         };
         let start = Instant::now();
-        assert!(matches!(call(1), HostResult::Value { .. }));
+        assert!(call(1).is_ok());
         let single = start.elapsed();
         const CALLS: usize = 12;
         let gate = Barrier::new(CALLS + 1);
@@ -1533,7 +1457,7 @@ mod tests {
             let start = Instant::now();
             gate.wait();
             for call in calls {
-                assert!(matches!(call.join().unwrap(), HostResult::Value { .. }));
+                assert!(call.join().unwrap().is_ok());
             }
             start.elapsed()
         });

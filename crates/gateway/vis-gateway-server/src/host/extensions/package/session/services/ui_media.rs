@@ -95,7 +95,7 @@ static CONTRACT: LazyLock<Contract> = LazyLock::new(|| contracts::document("view
 /// What a worker asks about a picture or a medium.
 #[derive(Default, Deserialize)]
 #[serde(default)]
-struct Request {
+pub(in crate::host) struct Request {
     #[serde(deserialize_with = "given")]
     path: Option<Value>,
     #[serde(deserialize_with = "or_default")]
@@ -526,8 +526,22 @@ fn media_type<'a>(rule: &'a Rule, kind: Option<&Value>, bytes: &[u8]) -> Result<
     }
 }
 
-pub(in crate::host) fn reply(rule: &str, request: &Value) -> Result<Value, String> {
-    let request = Request::deserialize(request).unwrap_or_default();
+impl Request {
+    pub(in crate::host) fn read(request: &Value) -> Self {
+        Self::deserialize(request).unwrap_or_default()
+    }
+
+    /// The same request about these bytes, as base64 text.
+    pub(in crate::host) fn with_data(self, base64: Option<String>) -> Self {
+        Self {
+            data: base64.map(|base64| Tagged { base64 }),
+            ..self
+        }
+    }
+}
+
+/// The fields of the View node with this picture or medium.
+pub(in crate::host) fn fields(rule: &str, request: Request) -> Result<Value, String> {
     match rule {
         "picture" => picture(&CONTRACT.rules.picture, request),
         "media" => media(&CONTRACT.rules.media, &request),
@@ -558,14 +572,14 @@ mod tests {
             let name = case["name"].as_str().unwrap();
             let rule = case["rule"].as_str().unwrap();
             let mut request = case["request"].clone();
-            let fields = request.as_object_mut().unwrap();
-            if let Some(data) = fields.get("data").and_then(Value::as_str) {
-                fields.insert("data".into(), json!({"__vis_bytes__":data}));
+            let row = request.as_object_mut().unwrap();
+            if let Some(data) = row.get("data").and_then(Value::as_str) {
+                row.insert("data".into(), json!({"__vis_bytes__":data}));
             }
-            if let Some(count) = fields.remove("repeat_bytes").and_then(|n| n.as_u64()) {
-                fields.insert("data".into(), json!({"__vis_bytes__":base64_encode(&vec![0; usize::try_from(count).unwrap()])}));
+            if let Some(count) = row.remove("repeat_bytes").and_then(|n| n.as_u64()) {
+                row.insert("data".into(), json!({"__vis_bytes__":base64_encode(&vec![0; usize::try_from(count).unwrap()])}));
             }
-            let result = reply(rule, &request);
+            let result = fields(rule, Request::read(&request));
             let expected = &case["expect"];
             if let Some(value) = expected.get("value") {
                 assert_eq!(result, Ok(value.clone()), "{name}");
@@ -589,11 +603,11 @@ mod tests {
             }
         }
         assert_eq!(
-            reply("picture", &json!({"path":"/image.gif"})).unwrap_err(),
+            fields("picture", Request::read(&json!({"path":"/image.gif"}))).unwrap_err(),
             "a picture is bytes or a file path"
         );
         assert_eq!(
-            reply("media", &json!({"data":"494433"})).unwrap_err(),
+            fields("media", Request::read(&json!({"data":"494433"}))).unwrap_err(),
             "media is bytes, a file path or a web address"
         );
     }

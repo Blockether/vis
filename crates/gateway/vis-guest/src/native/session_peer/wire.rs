@@ -262,7 +262,7 @@ impl<'de> Visitor<'de> for Strict<'_> {
     }
 }
 
-pub(super) fn depth_ok(value: &Value, depth: usize) -> bool {
+fn depth_ok(value: &Value, depth: usize) -> bool {
     match value {
         Value::Array(values) => depth > 0 && values.iter().all(|v| depth_ok(v, depth - 1)),
         Value::Object(values) => depth > 0 && values.values().all(|v| depth_ok(v, depth - 1)),
@@ -274,21 +274,26 @@ pub(crate) fn fits(value: &Value, cap: usize, depth: usize) -> bool {
     depth_ok(value, depth) && vis_codec::wire::json_len(value) <= cap
 }
 
-pub(super) fn encode_payload(value: &Value, cap: usize, depth: usize) -> io::Result<Vec<u8>> {
-    if !depth_ok(value, depth) {
+/// The text of a payload, and how deep it nests.
+pub(super) fn encode_payload(
+    value: &impl Serialize,
+    cap: usize,
+    depth: usize,
+) -> io::Result<(Vec<u8>, usize)> {
+    let (bytes, deepest) = vis_codec::json::nested(value)?;
+    if deepest > depth {
         return Err(invalid("session depth exceeded"));
     }
-    let bytes = vis_codec::json::to_vec(value)?;
     if bytes.len() > cap {
         return Err(invalid("session byte limit exceeded"));
     }
-    Ok(bytes)
+    Ok((bytes, deepest))
 }
 
 pub(crate) fn encode(value: &Value, limits: Limits) -> io::Result<Vec<u8>> {
     // Only frame_bytes counts the LF.
     let cap = limits.frame_bytes.saturating_sub(1);
-    let mut bytes = encode_payload(value, cap, limits.depth)?;
+    let (mut bytes, _) = encode_payload(value, cap, limits.depth)?;
     bytes.push(b'\n');
     Ok(bytes)
 }

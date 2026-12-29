@@ -471,9 +471,9 @@ impl Launcher for PolicyShell {
 mod tests {
     use super::*;
     use crate::{Namespace, PathGrant};
-    use serde_json::{Map, Value};
     use std::{collections::BTreeMap, fs, path::PathBuf};
     use vis_guest::jail::files::Identity;
+    use vis_guest::runtime::services::shell::{EnvSource, EnvValue};
 
     struct Live(vis_policy::Policy);
     impl Authority for Live {
@@ -492,14 +492,7 @@ mod tests {
         fn base(&self, _: &Caller, _: &Path) -> Result<BTreeMap<String, String>, Error> {
             Ok([("PATH".to_owned(), "/usr/bin:/bin".to_owned())].into())
         }
-        fn source(
-            &self,
-            _: &Caller,
-            _: &Path,
-            _: &str,
-            _: &str,
-            _: &Map<String, Value>,
-        ) -> Option<String> {
+        fn source(&self, _: &Caller, _: &Path, _: &str, _: &EnvSource) -> Option<String> {
             None
         }
     }
@@ -555,7 +548,7 @@ mod tests {
                 display: String::new(),
             },
             environment: crate::ShellEnvironment::Inherit,
-            env: Map::new(),
+            env: BTreeMap::new(),
             allow_read_write: Vec::new(),
             tty: false,
             session: crate::ShellSession::New,
@@ -591,7 +584,7 @@ mod tests {
                 display: String::new(),
             },
             environment: crate::ShellEnvironment::Inherit,
-            env: Map::new(),
+            env: BTreeMap::new(),
             allow_read_write: Vec::new(),
             tty: false,
             session: crate::ShellSession::Default,
@@ -608,9 +601,13 @@ mod tests {
             ..request("env")
         };
         assert_eq!(run(&shell, &caller, &clean, &log), "");
-        clean.env.insert("ONLY".into(), "a b".into());
+        clean
+            .env
+            .insert("ONLY".into(), EnvValue::Text("a b".into()));
         assert_eq!(run(&shell, &caller, &clean, &log), "ONLY=a b\n");
-        clean.env.insert("LD_PRELOAD".into(), "blocked".into());
+        clean
+            .env
+            .insert("LD_PRELOAD".into(), EnvValue::Text("blocked".into()));
         assert!(shell.prepare(&caller, &clean).is_err());
         let terminal = ShellRequest {
             tty: true,
@@ -674,7 +671,7 @@ mod tests {
                     display: String::new(),
                 },
                 environment: crate::ShellEnvironment::Inherit,
-                env: Map::new(),
+                env: BTreeMap::new(),
                 allow_read_write: Vec::new(),
                 tty,
                 session: crate::ShellSession::Default,
@@ -736,7 +733,7 @@ mod tests {
                 display: String::new(),
             },
             environment: crate::ShellEnvironment::Inherit,
-            env: Map::new(),
+            env: BTreeMap::new(),
             allow_read_write: Vec::new(),
             tty: false,
             session: crate::ShellSession::Default,
@@ -825,7 +822,7 @@ mod tests {
                     display: String::new(),
                 },
                 environment: crate::ShellEnvironment::Inherit,
-                env: Map::new(),
+                env: BTreeMap::new(),
                 allow_read_write: Vec::new(),
                 tty: false,
                 session: crate::ShellSession::Default,
@@ -898,7 +895,7 @@ mod tests {
                 display: String::new(),
             },
             environment: crate::ShellEnvironment::Inherit,
-            env: Map::new(),
+            env: BTreeMap::new(),
             allow_read_write: Vec::new(),
             tty: false,
             session: crate::ShellSession::Default,
@@ -961,7 +958,7 @@ mod tests {
                 display: String::new(),
             },
             environment: crate::ShellEnvironment::Inherit,
-            env: Map::new(),
+            env: BTreeMap::new(),
             allow_read_write: Vec::new(),
             tty: false,
             session: crate::ShellSession::Default,

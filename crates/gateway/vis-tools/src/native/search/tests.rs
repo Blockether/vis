@@ -34,14 +34,9 @@ impl Project {
         let search =
             NativeSearch::new(self.0.clone(), self, &files, &TestClock).with_global_excludes(None);
         let mut tools = Tools::new(&files, self, &ids).with_search(&search, &TestClock);
-        let page = call(
-            &mut tools,
-            &caller("search"),
-            "grep",
-            json!([spec]),
-            Value::Null,
-        );
-        page["__vis_page__"]["text"].as_str().unwrap().to_owned()
+        let service = "session.grep";
+        let text = call(&mut tools, &caller("search"), service, json!([]), spec);
+        text.as_str().unwrap().to_owned()
     }
 }
 

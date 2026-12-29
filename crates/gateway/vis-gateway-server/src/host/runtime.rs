@@ -95,6 +95,7 @@ use vis_guest::{
 /// Windows loads one copy-in jail per spawn from these resources.
 #[cfg(windows)]
 type Jail = PathBuf;
+use vis_guest::runtime::services::shell::EnvSource;
 use vis_llm_providers::{canonical::ToolDefinition, ports::BoxFuture};
 #[cfg(target_os = "linux")]
 use vis_policy::Egress;
@@ -2732,7 +2733,6 @@ impl LazyWorker {
                 store: self.store.clone(),
                 active: link.owner.clone(),
             })),
-            other_callbacks: None,
             skills: Some(self.skills.clone()),
         };
         let start = Session::start(
@@ -3400,14 +3400,7 @@ impl vis_tools::native::Environment for UserEnv {
         }
         Ok(values)
     }
-    fn source(
-        &self,
-        _: &vis_tools::Caller,
-        _: &Path,
-        _: &str,
-        _: &str,
-        _: &serde_json::Map<String, Value>,
-    ) -> Option<String> {
+    fn source(&self, _: &vis_tools::Caller, _: &Path, _: &str, _: &EnvSource) -> Option<String> {
         None
     }
 }
@@ -3554,14 +3547,7 @@ impl vis_tools::native::Environment for ShellEnv {
             Ok(env)
         }
     }
-    fn source(
-        &self,
-        _: &vis_tools::Caller,
-        _: &Path,
-        _: &str,
-        _: &str,
-        _: &serde_json::Map<String, Value>,
-    ) -> Option<String> {
+    fn source(&self, _: &vis_tools::Caller, _: &Path, _: &str, _: &EnvSource) -> Option<String> {
         None
     }
 }
@@ -3946,7 +3932,6 @@ mod repair_tests {
                 task_number: None,
                 shell_context: None,
                 attachments: None,
-                other_callbacks: None,
                 skills: None,
             },
             Box::new(|_| Box::new(Start)),

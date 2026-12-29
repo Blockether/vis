@@ -1,7 +1,7 @@
 use super::index::{self, Global, Index, Kind as Walk, Settings};
 use crate::{
     Access, Caller, Candidate, Candidates, Clock, Entry, Error, Files, GrepSpec, Listing,
-    PathGrant, Policy, Search, Skip, Skipped, WalkOptions,
+    PathGrant, Policy, Search, Skip, Skipped,
 };
 use fff_search::{ListEntry, ListOptions, list_directory_with};
 use std::{
@@ -12,6 +12,7 @@ use std::{
     time::Duration,
 };
 use vis_codec::lock::Lock;
+use vis_guest::runtime::services::files::WalkOptions;
 
 #[cfg(unix)]
 use super::file_port::{open_dir, path_error};

@@ -1,23 +1,7 @@
 //! Text operations shared by the file services.
 
-use serde::Deserialize;
-use serde_json::Value;
+use super::services::{Error, files::Change};
 use vis_contract::runtime::FileErrorKind;
-
-#[derive(Debug)]
-pub struct FileFault {
-    pub kind: FileErrorKind,
-    pub message: String,
-}
-
-impl FileFault {
-    fn new(kind: FileErrorKind, message: impl Into<String>) -> Self {
-        Self {
-            kind,
-            message: message.into(),
-        }
-    }
-}
 
 /// Keep the original line endings for unified diffs, including standalone CR.
 fn lines_inclusive(mut text: &str) -> impl Iterator<Item = &str> {
@@ -68,8 +52,8 @@ pub fn lines(text: &str) -> impl Iterator<Item = (usize, &str)> {
     })
 }
 
-fn invalid_span() -> FileFault {
-    FileFault::new(FileErrorKind::ValueError, "edit: invalid text range")
+fn invalid_span() -> Error {
+    Error::file(FileErrorKind::ValueError, "edit: invalid text range")
 }
 
 struct Span<'a> {
@@ -86,18 +70,11 @@ pub struct EditedText {
     pub first_change: usize,
 }
 
-pub fn edit_text(before: &str, changes: &[Value]) -> Result<EditedText, FileFault> {
+pub fn edit_text(before: &str, changes: &[Change]) -> Result<EditedText, Error> {
     let mut spans = Vec::new();
-    for (i, change) in changes.iter().enumerate() {
-        let index = i.saturating_add(1);
-        let (old, new) = <(&str, &str)>::deserialize(change).map_err(|_| {
-            FileFault::new(
-                FileErrorKind::TypeError,
-                format!("edit: change #{index} must be an (old, new) pair of strings"),
-            )
-        })?;
+    for (Change { old, new }, index) in changes.iter().zip(1..) {
         let Some(first) = old.chars().next() else {
-            return Err(FileFault::new(
+            return Err(Error::file(
                 FileErrorKind::ValueError,
                 format!("edit: old #{index} is empty (no match checked)"),
             ));
@@ -123,7 +100,7 @@ pub fn edit_text(before: &str, changes: &[Value]) -> Result<EditedText, FileFaul
                 .ok_or_else(invalid_span)?;
         }
         if count != 1 {
-            return Err(FileFault::new(
+            return Err(Error::file(
                 FileErrorKind::ValueError,
                 format!("edit: old #{index}: expected one match, found {count}"),
             ));
@@ -140,7 +117,7 @@ pub fn edit_text(before: &str, changes: &[Value]) -> Result<EditedText, FileFaul
         if let [first, second] = pair
             && second.start < first.end
         {
-            return Err(FileFault::new(
+            return Err(Error::file(
                 FileErrorKind::ValueError,
                 format!(
                     "edit: old #{} overlaps old #{}; one match each",
@@ -167,7 +144,13 @@ pub fn edit_text(before: &str, changes: &[Value]) -> Result<EditedText, FileFaul
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+
+    fn change(old: &str, new: &str) -> Change {
+        Change {
+            old: old.into(),
+            new: new.into(),
+        }
+    }
 
     #[test]
     fn lines_keep_utf8_offsets_and_mixed_endings() {
@@ -211,11 +194,11 @@ mod tests {
 
     #[test]
     fn edit_counts_overlaps() {
-        let error = edit_text("ééé", &[json!(["éé", "x"])]).unwrap_err();
+        let error = edit_text("ééé", &[change("éé", "x")]).unwrap_err();
         assert!(error.message.ends_with("expected one match, found 2"));
-        let error = edit_text("aaaa", &[json!(["aa", ""])]).unwrap_err();
+        let error = edit_text("aaaa", &[change("aa", "")]).unwrap_err();
         assert!(error.message.ends_with("expected one match, found 3"));
-        let edited = edit_text("é🙃a終", &[json!(["終", "!"]), json!(["🙃", "x"])]).unwrap();
+        let edited = edit_text("é🙃a終", &[change("終", "!"), change("🙃", "x")]).unwrap();
         assert_eq!(edited.first_change, "é".len());
         assert_eq!(edited.text, "éxa!");
     }

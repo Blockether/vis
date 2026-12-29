@@ -2,18 +2,23 @@
 
 use serde::Deserialize;
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::{borrow::Cow, collections::BTreeMap};
 use vis_codec::lock::Lock;
-use vis_contract::ids::SessionId;
+use vis_contract::{foreign, ids::SessionId};
 use vis_gateway_core::{ApiError, Gateway};
+use vis_guest::runtime::Object;
 
 const MAX_HANDLES: usize = 1024;
 
-/// A handle as the guest holds it: a subagent task `a2` or a watch `w1`.
-#[derive(Deserialize)]
-struct Handle {
-    id: String,
-    token: String,
+/// A handle as the guest holds it: a subagent task `a2` or a watch `w1`. A word that it does not
+/// have is empty.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub(super) struct Handle<'a> {
+    #[serde(borrow, deserialize_with = "foreign::text")]
+    pub id: Cow<'a, str>,
+    #[serde(borrow, deserialize_with = "foreign::text")]
+    pub token: Cow<'a, str>,
 }
 
 /// The issued handles by id.
@@ -62,28 +67,33 @@ impl Handles {
         Ok(token)
     }
 
-    /// The id of the task, when this guest owns `handle`.
-    pub(super) fn resolve(&self, handle: &Value) -> Option<String> {
-        let handle = Handle::deserialize(handle).ok()?;
+    /// Whether this guest got `handle`.
+    pub(super) fn owns(&self, handle: &Handle<'_>) -> bool {
         let handles = self.0.lock();
-        (handles.get(&handle.id)?.token == handle.token).then_some(handle.id)
+        let issued = handles.get(handle.id.as_ref());
+        issued.is_some_and(|issued| issued.token == handle.token)
     }
 
-    fn child(&self, handle: &Value) -> Option<SessionId> {
-        let id = self.resolve(handle)?;
-        self.0.lock().get(&id)?.child.clone()
+    fn child(&self, handle: &Handle<'_>) -> Option<SessionId> {
+        let handles = self.0.lock();
+        let issued = handles.get(handle.id.as_ref())?;
+        issued
+            .child
+            .clone()
+            .filter(|_| issued.token == handle.token)
     }
 
-    pub(super) fn resolve_children(&self, row: &mut Value, field: &str) -> Result<(), ApiError> {
-        let Some(values) = row.get_mut(field).and_then(Value::as_array_mut) else {
+    pub(super) fn resolve_children(&self, row: &mut Object, field: &str) -> Result<(), ApiError> {
+        let Some(Value::Array(values)) = row.get_mut(field) else {
             return Ok(());
         };
         for value in values {
-            if let Some(fault) = old_handle(value) {
-                return Err(fault);
-            }
             if value.is_object() {
-                let child = self.child(value).ok_or_else(missing)?;
+                let handle: Handle<'_> = foreign::view(&*value);
+                if let Some(fault) = old_handle(&handle.id) {
+                    return Err(fault);
+                }
+                let child = self.child(&handle).ok_or_else(missing)?;
                 *value = child.to_string().into();
             } else if self.0.lock().values().any(|issued| *value == issued.token) {
                 return Err(super::refused(format!(
@@ -94,8 +104,11 @@ impl Handles {
         Ok(())
     }
 
-    pub(super) fn resolve_specs(&self, args: &mut Value) -> Result<(), ApiError> {
-        let spec = |row: &mut Value| self.resolve_children(row, "after");
+    pub(super) fn resolve_specs(&self, args: &mut Object) -> Result<(), ApiError> {
+        let spec = |row: &mut Value| {
+            let row = row.as_object_mut();
+            row.map_or(Ok(()), |row| self.resolve_children(row, "after"))
+        };
         match args.get_mut("tasks") {
             Some(Value::Array(rows)) => rows.iter_mut().try_for_each(spec),
             Some(task) => spec(task),
@@ -105,9 +118,9 @@ impl Handles {
 }
 
 /// A handle saved before tasks had ids like `a2`, such as `{"id": "council:t2"}`.
-pub(super) fn old_handle(handle: &Value) -> Option<ApiError> {
-    let id = handle.get("id")?.as_str()?;
-    super::task(&Value::from(id)).is_none().then(|| {
+pub(super) fn old_handle(id: &str) -> Option<ApiError> {
+    let is_old = !id.is_empty() && super::task(id).is_none();
+    is_old.then(|| {
         ApiError::new(
             404,
             "task-not-found",
@@ -133,6 +146,10 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    fn object(value: Value) -> Object {
+        foreign::view(value)
+    }
+
     fn issued<const N: usize>(rows: [(&str, &str, Option<&str>); N]) -> Handles {
         let rows = rows.map(|(id, token, child)| {
             let issued = Issued {
@@ -147,7 +164,7 @@ mod tests {
     #[test]
     fn council_ping_resolves_owned_children_only() {
         let handles = issued([("a1", "owned", Some("child")), ("w1", "watch", None)]);
-        let mut args = json!({"ping":[{"id":"a1", "token":"owned"}, "peer"]});
+        let mut args = object(json!({"ping":[{"id":"a1", "token":"owned"}, "peer"]}));
         handles.resolve_children(&mut args, "ping").unwrap();
         assert_eq!(args["ping"], json!(["child", "peer"]));
         for handle in [
@@ -157,7 +174,7 @@ mod tests {
         ] {
             assert!(
                 handles
-                    .resolve_children(&mut json!({"ping":[handle]}), "ping")
+                    .resolve_children(&mut object(json!({"ping":[handle]})), "ping")
                     .is_err()
             );
         }
@@ -166,20 +183,20 @@ mod tests {
     #[test]
     fn a_saved_council_prefixed_handle_names_the_new_id_form() {
         let handles = Handles::default();
-        let mut args = json!({"ping":[{"id":"council:t2", "token":"saved"}]});
+        let mut args = object(json!({"ping":[{"id":"council:t2", "token":"saved"}]}));
         let error = handles.resolve_children(&mut args, "ping").unwrap_err();
         let text = error.envelope()["error"]["message"].to_string();
         assert!(text.contains("council:t2") && text.contains("a2"), "{text}");
-        assert!(old_handle(&json!({"id":"a2", "token":"t"})).is_none());
-        assert!(old_handle(&json!({"id":"w1", "token":"t"})).is_none());
+        assert!(old_handle("a2").is_none());
+        assert!(old_handle("w1").is_none());
     }
 
     #[test]
     fn council_task_references_require_the_bound_handle() {
         let handles = issued([("a1", "owned-token", Some("owned-child"))]);
-        let mut foreign = json!({"tasks":[{"after":[{"id":"a1", "token":"other-token"}]}]});
-        assert!(handles.resolve_specs(&mut foreign).is_err());
-        let mut owned = foreign;
+        let mut other = object(json!({"tasks":[{"after":[{"id":"a1", "token":"other-token"}]}]}));
+        assert!(handles.resolve_specs(&mut other).is_err());
+        let mut owned = other;
         owned["tasks"][0]["after"][0]["token"] = "owned-token".into();
         handles.resolve_specs(&mut owned).unwrap();
         assert_eq!(owned["tasks"][0]["after"][0], "owned-child");

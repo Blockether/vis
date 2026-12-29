@@ -8,17 +8,19 @@ struct Paused {
     release: SyncMutex<std::sync::mpsc::Receiver<()>>,
 }
 
-impl HostCalls for Paused {
-    fn call(&self, _: HostRequest, cancel: CallbackCancel) -> Result<HostResult, HostFailure> {
+impl SessionCalls for Paused {
+    fn call(
+        &self,
+        _: SessionRequest,
+        cancel: CallbackCancel,
+    ) -> Result<Result<Said, Error>, HostFailure> {
         self.started.send(cancel).map_err(|_| HostFailure)?;
         self.release
             .lock()
             .unwrap()
             .recv_timeout(Duration::from_secs(3))
             .map_err(|_| HostFailure)?;
-        Ok(HostResult::Value {
-            value: json!("late"),
-        })
+        Ok(Ok(Said::Text("late".into())))
     }
 }
 

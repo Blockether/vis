@@ -40,14 +40,12 @@ pub fn tilde(text: &str, home: &Path) -> String {
     out
 }
 
-impl crate::Error {
-    /// Show the home as `~` in the message. File text stays exact, so an edit can match it.
-    pub(crate) fn with_tilde(mut self, home: Option<&Path>) -> Self {
-        if let Some(home) = home {
-            self.message = tilde(&self.message, home);
-        }
-        self
+/// Show the home as `~` in the message. File text stays exact, so an edit can match it.
+pub(crate) fn with_tilde(mut error: crate::Error, home: Option<&Path>) -> crate::Error {
+    if let Some(home) = home {
+        error.message = tilde(&error.message, home);
     }
+    error
 }
 
 #[cfg(test)]
@@ -67,6 +65,6 @@ mod tests {
             "/Users/ann2/x, /Users/ann.bak, ~,"
         );
         let denied = crate::Error::tool("/Users/ann/secret: denied");
-        assert_eq!(denied.with_tilde(Some(home)).message, "~/secret: denied");
+        assert_eq!(with_tilde(denied, Some(home)).message, "~/secret: denied");
     }
 }

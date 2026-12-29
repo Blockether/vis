@@ -43,9 +43,6 @@
     "resources/vis-docs/python-sdk.md"
   ],
   "neutral": {
-    "contract/engine/prompts/common.txt": {
-      "e5c3c3ca2e36ee6d09bce4ad3a69cbcdd0cda1e4106f3ce37b395c77f2cbc8f5": 1
-    },
     "contract/engine/resources/META-INF/vis/distribution.json": {
       "2b13d372175b849eaf7da23d97dbe77aba8ec09e62e8618764845d9e36b02cf4": 1,
       "da13dbc015792b3b92f194ec02ff357f745b0ba84f6ff56ca88a8485b01eb3a6": 1
@@ -143,10 +140,6 @@
     "contract/schema/runtime-package.json": {
       "be1cc36c3734512adf23d34fe02435c22f6537ed863c9d9cdb2dd54f53cea5b6": 1
     },
-    "contract/schema/runtime.json": {
-      "45c82baa3d7c2f059262478a3755a125b2a9594dff4707a36cdc160f96f6d6d1": 1,
-      "ef1221decffe88a16159c616e3490ed152fec0ccdb919372b1615c5cfb4eb55d": 1
-    },
     "contract/schema/sdk.json": {
       "0a80c502ee0de66db24e501ea7661e66f926c9a6ef6a69eddef111c2af55ba36": 1,
       "5631b60e9fbc859b798e56961dbaeaf1dfb6d6ace25c217efdcbc04bf9ceef01": 1,
@@ -165,18 +158,7 @@
       "f895639f025f79e9cc384cdfad5da062d0ca2688821ba2ee6c56966fe7d302c4": 1
     },
     "contract/schema/symbol.json": {
-      "455ae7249e62b281e2ecc5fd5e5f00bcca9eeea91e83957ab35f8e11ab9787d7": 1,
-      "f1e0fd7910d666c2a7ac0d5cbad7218d3f36b0771df67d67704b3c6f9ec878b3": 1
-    },
-    "contract/schema/toggle.json": {
-      "20439200090afbc98bdb74660c7bdae69fcfabe6460bb21bdb8ca0112c0daef5": 1
-    },
-    "crates/gateway/vis-gateway-core/src/prompt.rs": {
-      "0d6d66a810cd7845a9284a12311e97561055164bb0ae9f65b2e724eb09ee05b8": 1,
-      "6de58767f3555c9e743b26b08bb735e387188e984ba3cb7445adcd1521dbe3a3": 1,
-      "7f35a3290cda022ad8b99d43d0e08a7ac4d3893c1147a105a20760e08af91880": 1,
-      "dd1f4522858c9ade712c20af0eb1d01301800f5853812733318a213fb71a4cb3": 1,
-      "fdd6a739811c451d29551df8bc939370328cb596f14dcb25841244c6b9b5f90d": 1
+      "455ae7249e62b281e2ecc5fd5e5f00bcca9eeea91e83957ab35f8e11ab9787d7": 1
     },
     "crates/gateway/vis-gateway-core/src/routes/manual.rs": {
       "dc43b40f0d7dd6b509c3e979d5f4dbcc801aeefcaebd2986e864dae1c64edd64": 1
@@ -230,30 +212,13 @@
       "00ba6e3bef37c49030304b20cf47e36384df7c99f09a4f36db17520a3f3db3a3": 1,
       "13afd986cd7eb829d2ee6a099b640b2fff7f6563af31033473ff0a57207c0e81": 1,
       "1509326f7d3980b7601a6203487c462dcca8006f2520159553058846488f6ccd": 1,
-      "1eaf0b72cc92bb0c1d117a3912de52288f71dc8675bd8b8a555bf0873cb4b21d": 1,
       "445b8dd1237d26f1420423259cc50304a7bfa6d4ef34b7bb9261ec786ec94ad8": 1,
       "4a8f0f57222aed9366ac482793205e272fef478e0f1a811accbc21b4e295595c": 1,
       "6ea3bca6ebe183978ee7520f0c87c12b94b1cd19febc08b1efa09e6cfa1c6400": 1,
-      "7cf28c548c65848602cf72afb11870a7c463082ff34774377102474a4d5dc74b": 1,
-      "814b974711babfffb6c1850d243093055e0a3681e85ff3002497c4cef9d5cdd2": 1,
       "822ba772b0182f7495147bac9da0fe13567fe6015e75d6e4bcae18cba5313e4c": 1,
       "92f985706a2840a47e7471dca62f8e162609e7f8e7bd0a9c3fe9be16889c477b": 1,
-      "93a39b7ee1a4845a869e444d9d77e199906952598be6a5f3e7877064e0105c30": 1,
-      "ad0132fda481c1511bed8f5902fbf2462937adcda422df0db26640048ca6cb5b": 1,
-      "b305bbaccdf16ffff7138eaa924c881acc485172c8c791fa403839a4eb350907": 1,
       "c03b60d71c76273eb2f674d1ece8bebdbeca496cfde09fe8cba73451f5ccc250": 1,
       "c4e7cf88711c1b3cc190639138d451c7818edba600b6b80101c6ff9c15c616be": 1
-    },
-    "crates/gateway/vis-tools/src/attachments.rs": {
-      "4b1a00f71cd4eb96b4a08aa37823adcac6a665c100dfb0f60a6dc873e0dcb154": 1,
-      "f8bec2254da35e86e61be903c8acdadb5092ec9b7d94da4d8af511e347222ecf": 1
-    },
-    "crates/gateway/vis-tools/src/lib.rs": {
-      "49371fc8125b92c5645776cfcfbe2e86927d2f201a53148b381d4162976c9fd3": 1,
-      "c520f5d00a2a8506befc5fa3b6417b5ffd1a5f7fd13a67789af0ed2f080ed1f1": 1
-    },
-    "crates/gateway/vis-tools/src/listing.rs": {
-      "e6ffa48df7bd3623dddf1b34d93f2edf1046f1971418bfe9ed735874faa21840": 1
     },
     "crates/gateway/vis-tools/src/native/windows.rs": {
       "045617068259fbc9f0c35e0d3ddf23d6d49c7ebf4150f223eb95cf29c8607021": 1,
@@ -300,24 +265,19 @@
     "apps/vis-companion/src/components/AgentTeam.test.tsx": 1,
     "apps/vis-companion/src/components/ChatContent.activity.test.tsx": 2,
     "apps/vis-companion/src/components/ChatContent.ramp.test.tsx": 1,
-    "apps/vis-companion/src/components/ChatContent.test.tsx": 20,
-    "apps/vis-companion/src/components/ChatContent.tsx": 10,
+    "apps/vis-companion/src/components/ChatContent.test.tsx": 18,
+    "apps/vis-companion/src/components/ChatContent.tsx": 3,
     "apps/vis-companion/src/components/CodeArtifact.test.tsx": 1,
     "apps/vis-companion/src/components/ExecutionTrace.test.tsx": 2,
     "apps/vis-companion/src/components/LivePrimitives.test.tsx": 1,
-    "apps/vis-companion/src/components/ViewDetail.test.tsx": 1,
     "apps/vis-companion/src/components/language-logos/python.svg": 6,
     "apps/vis-companion/src/dev/rich-activity.ts": 5,
     "apps/vis-companion/src/dev/story-data.ts": 4,
     "apps/vis-companion/src/lib/activity.ts": 1,
-    "apps/vis-companion/src/lib/artifacts.test.ts": 1,
     "apps/vis-companion/src/lib/attachments.test.ts": 1,
     "apps/vis-companion/src/lib/private-links.ts": 1,
-    "apps/vis-companion/src/lib/running-turn.test.ts": 7,
-    "apps/vis-companion/src/lib/running-turn.ts": 3,
     "apps/vis-companion/src/lib/syntax.ts": 2,
     "apps/vis-companion/src/lib/transcript-display.ts": 2,
-    "apps/vis-companion/src/lib/transcript-export.test.ts": 1,
     "apps/vis-companion/src/look/team-example.ts": 5,
     "apps/vis-companion/src/look/team-preview.tsx": 3,
     "apps/vis-companion/src/prototypes/navigation/navigation-data.ts": 2,
@@ -352,7 +312,7 @@
     "apps/vis-docs/worker.test.js": 28,
     "crates/gateway/vis-agent/src/dev.rs": 3,
     "crates/gateway/vis-cli/src/lib.rs": 1,
-    "crates/gateway/vis-cli/tests/cli.rs": 6,
+    "crates/gateway/vis-cli/tests/cli.rs": 2,
     "crates/gateway/vis-config/src/builtins.json": 1,
     "crates/gateway/vis-config/tests/config.rs": 7,
     "crates/gateway/vis-gateway-server/Cargo.toml": 4,
@@ -387,7 +347,6 @@
     "crates/gateway/vis-llm-providers/src/canonical.rs": 3,
     "crates/gateway/vis-llm-providers/tests/codecs.rs": 2,
     "crates/gateway/vis-llm-providers/tests/fixtures/chat.sse": 1,
-    "crates/gateway/vis-llm-providers/tests/provider_wire.rs": 1,
     "crates/gateway/vis-llm/src/native/credentials/tests.rs": 1,
     "crates/gateway/vis-llm/tests/model.rs": 1,
     "crates/gateway/vis-store-sqlite/src/sql.rs": 1,
@@ -414,7 +373,7 @@
     "crates/lang/vis-lang-python/src/mypy_cache.rs": 1,
     "crates/lang/vis-lang-python/src/project.rs": 18,
     "crates/lang/vis-lang-python/src/provision.rs": 49,
-    "crates/lang/vis-lang-python/src/pytest.rs": 28,
+    "crates/lang/vis-lang-python/src/pytest.rs": 23,
     "crates/lang/vis-lang-python/src/repair.rs": 5,
     "crates/lang/vis-lang-python/src/repl.rs": 37,
     "crates/lang/vis-lang-python/src/repl_driver.py": 2,
@@ -423,18 +382,17 @@
     "crates/lang/vis-lang-python/src/tools.rs": 50,
     "crates/lang/vis-lang-python/src/typecheck.rs": 33,
     "crates/lang/vis-lang-python/src/version.rs": 25,
-    "crates/lang/vis-lang-python/tests/declaration.rs": 4,
+    "crates/lang/vis-lang-python/tests/declaration.rs": 1,
     "crates/lang/vis-lang-python/tests/fixtures/declaration.json": 26,
     "crates/lang/vis-lang-python/tests/fixtures/parity.json": 2,
-    "crates/lang/vis-lang-python/tests/fixtures/repair_corpus.json": 515,
+    "crates/lang/vis-lang-python/tests/fixtures/repair_corpus.json": 320,
     "crates/lang/vis-lang-python/tests/mcp_repl.py": 12,
     "crates/lang/vis-lang-python/tests/prepare.rs": 69,
-    "crates/lang/vis-lang-python/tests/repair_corpus.rs": 3,
+    "crates/lang/vis-lang-python/tests/repair_corpus.rs": 2,
     "crates/lang/vis-lang-python/tests/repair_rules.rs": 1,
     "crates/lang/vis-lang-rust/README.md": 1,
     "crates/lang/vis-lang-rust/tests/mcp_repl.py": 1,
     "crates/relay/README.md": 1,
-    "crates/relay/vis-relay-worker/cloudflare/package-lock.json": 1,
     "crates/tools/vis-dev/src/openapi.rs": 1,
     "crates/tools/vis-dev/src/shapes.rs": 1,
     "docs/CLI.md": 3,
@@ -462,7 +420,7 @@
     "resources/vis-docs/council-api.md": 6,
     "resources/vis-docs/council.md": 7,
     "resources/vis-docs/extending.md": 6,
-    "resources/vis-docs/extension-api.md": 36,
+    "resources/vis-docs/extension-api.md": 35,
     "resources/vis-docs/extension-design.md": 28,
     "resources/vis-docs/extension-development.md": 23,
     "resources/vis-docs/extension-packages.md": 45,
@@ -481,7 +439,7 @@
     "resources/vis-docs/quickstart.md": 5,
     "resources/vis-docs/rationale.md": 6,
     "resources/vis-docs/reporting-bugs.md": 1,
-    "resources/vis-docs/sessions-api.md": 49,
+    "resources/vis-docs/sessions-api.md": 46,
     "resources/vis-docs/sessions.md": 1,
     "resources/vis-docs/shortcuts.md": 2,
     "resources/vis-docs/site.json": 21,
@@ -491,7 +449,7 @@
     "ruff.toml": 3,
     "scripts/build_preview.py": 1,
     "scripts/build_space.py": 1,
-    "tests/sdk/extension-services.json": 3,
+    "tests/sdk/extension-services.json": 1,
     "tests/sdk_smoke.py": 2,
     "tests/test_release_notices.py": 1,
     "tests/test_release_sbom.py": 3,
@@ -507,9 +465,8 @@
     "tools/release/release": 3,
     "tools/release/sbom.py": 2,
     "tools/release/sign-macos-release": 1,
-    "tools/release/test-release": 5,
+    "tools/release/test-release": 4,
     "tools/sdk-source": 2,
-    "tools/session-home.py": 1,
     "tools/size/size-link-map": 1,
     "tools/size/size-report": 1,
     "tools/stage-linux-jail-test": 1,

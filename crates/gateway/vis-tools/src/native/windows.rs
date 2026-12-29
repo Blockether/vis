@@ -1988,8 +1988,7 @@ mod tests {
             _: &Caller,
             _: &Path,
             _: &str,
-            _: &str,
-            _: &serde_json::Map<String, serde_json::Value>,
+            _: &vis_guest::runtime::services::shell::EnvSource,
         ) -> Option<String> {
             None
         }
@@ -2098,7 +2097,7 @@ mod tests {
             },
             environment: crate::ShellEnvironment::Inherit,
             session: crate::ShellSession::Default,
-            env: serde_json::Map::new(),
+            env: std::collections::BTreeMap::new(),
             allow_read_write: Vec::new(),
             tty: false,
             stdin: None,

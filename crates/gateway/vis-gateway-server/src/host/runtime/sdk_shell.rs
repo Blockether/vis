@@ -705,7 +705,6 @@ mod native {
                     task_number: Some(host.store.shell_task_number()),
                     shell_context: Some(host.shell_context.clone()),
                     attachments: None,
-                    other_callbacks: None,
                     skills: None,
                 },
             )
@@ -759,7 +758,6 @@ mod native {
                 shell_context: None,
                 task_number: None,
                 attachments: None,
-                other_callbacks: None,
                 skills: None,
             },
         )

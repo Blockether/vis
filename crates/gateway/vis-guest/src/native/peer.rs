@@ -1,6 +1,9 @@
 //! Host callbacks admitted by the package peer.
 
-use crate::{CallId, FrameId, HostArguments, HostResult, Namespace};
+use crate::{
+    CallId, FrameId, HostResult, Namespace,
+    runtime::services::{self, Answer, Refused, SessionCall},
+};
 use serde_json::Value;
 use vis_codec::signal::{Signal, Wait, WeakSignal};
 
@@ -38,15 +41,26 @@ impl CallbackCancel {
     }
 }
 
-/// A callback admitted for the connected worker and its active block.
+/// A callback of an extension worker, admitted for its active call.
 /// The namespace comes from the connection, not the guest arguments.
 #[derive(Debug)]
 pub struct HostRequest {
     pub caller: Namespace,
     pub active_block: CallId,
     pub id: FrameId,
-    pub tool: String,
-    pub arguments: HostArguments,
+    pub service: String,
+    pub payload: Value,
+}
+
+/// A call of a service, admitted for the active block of a session.
+/// The namespace comes from the connection, not the guest arguments.
+#[derive(Debug)]
+pub struct SessionRequest {
+    pub caller: Namespace,
+    pub active_block: CallId,
+    pub id: FrameId,
+    /// A refused call also reaches the host: it shows the call that failed.
+    pub call: Result<SessionCall, Refused>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -83,11 +97,6 @@ pub trait HostCalls: Send + Sync + 'static {
         false
     }
 
-    /// A host can reserve a callback that overlaps the built-in tool names.
-    fn claims(&self, _request: &HostRequest) -> bool {
-        false
-    }
-
     /// A callback may call back into the same peer. An interrupt makes the
     /// cancellation flag true and discards a late result. Handlers should
     /// cancel their own work when they see the flag.
@@ -96,4 +105,18 @@ pub trait HostCalls: Send + Sync + 'static {
         request: HostRequest,
         cancel: CallbackCancel,
     ) -> std::result::Result<HostResult, HostFailure>;
+}
+
+/// The native tools of one session.
+pub trait SessionCalls: Send + Sync + 'static {
+    /// The outer error says that the host did not run the call. An interrupt makes the
+    /// cancellation flag true and discards a late result.
+    ///
+    /// # Errors
+    /// The host does not serve this caller, or the call ended without an answer.
+    fn call(
+        &self,
+        request: SessionRequest,
+        cancel: CallbackCancel,
+    ) -> Result<Result<Answer, services::Error>, HostFailure>;
 }

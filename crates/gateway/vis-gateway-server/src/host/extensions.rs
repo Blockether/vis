@@ -65,7 +65,7 @@ pub(super) use package::session::{
     PackageLayer, layers,
     loose::{clear as clear_loose_discovery, names as loose_names},
     package_skills, run_automation,
-    services::{contract_problems, release_session as release_worker_views, ui_media_fields},
+    services::{contract_problems, release_session as release_worker_views, ui_media as media},
     setting_owner,
 };
 
@@ -225,7 +225,7 @@ pub(super) async fn call(
     gw: &vis_gateway_core::Gateway,
     binding: Option<&extensions::client::Binding>,
     name: &str,
-    args: vis_guest::HostArguments,
+    args: vis_guest::runtime::services::Arguments,
 ) -> Result<serde_json::Value, vis_gateway_core::ApiError> {
     call_observed(gw, binding, name, args, &|_| {}).await
 }
@@ -285,7 +285,7 @@ pub(super) async fn call_observed(
     gw: &vis_gateway_core::Gateway,
     binding: Option<&extensions::client::Binding>,
     name: &str,
-    args: vis_guest::HostArguments,
+    args: vis_guest::runtime::services::Arguments,
     waiting: &(dyn Fn(bool) + Sync),
 ) -> Result<serde_json::Value, vis_gateway_core::ApiError> {
     use vis_gateway_core::ApiError;
@@ -296,13 +296,10 @@ pub(super) async fn call_observed(
         gw.ports().random.uuid().ok_or_else(|| {
             ApiError::new(500, "internal-error", "Cannot generate a client call ID.")
         })?;
-    let pending = gw.services().client_extensions.invoke(
-        binding,
-        id,
-        name,
-        args.args,
-        args.kwargs.unwrap_or_default(),
-    )?;
+    let pending =
+        gw.services()
+            .client_extensions
+            .invoke(binding, id, name, args.positional, args.named)?;
     let mut pending = std::pin::pin!(pending);
     let observed = std::future::poll_fn(|cx| {
         let step = pending.as_mut().poll(cx);

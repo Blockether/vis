@@ -87,6 +87,20 @@
   "invoke": {
     "frame": {"id": 1, "op": "invoke", "eval": 3, "revision": 1, "tool": "say", "args": {"value": "hello"}}
   },
+  "invoke by position": {
+    "frame": {"id": 1, "op": "invoke", "eval": 3, "revision": 1, "tool": "say", "args": ["hello"]}
+  },
+  "invoke by position and by name": {
+    "frame": {
+      "id": 1,
+      "op": "invoke",
+      "eval": 3,
+      "revision": 1,
+      "tool": "say",
+      "args": ["hello"],
+      "kwargs": {"loud": true}
+    }
+  },
   "invoke reply": {"frame": {"id": 1, "value": ["hello"]}},
   "invoke cancel": {"frame": {"id": 2, "op": "invoke_cancel", "eval": 3, "call": 1}},
   "cancel reply": {"definition": "cancel_reply", "frame": {"id": 2, "value": "already_done"}},

@@ -144,16 +144,7 @@ async fn pinned_discovery_binds_frozen_sources_and_safe_repository_contributions
     assert!(!extensions.contains("hello/greet"));
     async fn invoke(extensions: &Extensions) -> Value {
         extensions
-            .call(
-                "greet",
-                HostArguments {
-                    session: None,
-                    args: vec![],
-                    kwargs: None,
-                    tool_args: None,
-                    call_display: None,
-                },
-            )
+            .call("greet", Arguments::default())
             .await
             .unwrap()
     }
@@ -218,16 +209,7 @@ ext.expose(Group(), name={name:?})
     assert_eq!(names(&declarations), expected);
     for name in expected {
         let value = extensions
-            .call(
-                &format!("{name}.greet"),
-                HostArguments {
-                    session: None,
-                    args: vec![],
-                    kwargs: None,
-                    tool_args: None,
-                    call_display: None,
-                },
-            )
+            .call(&format!("{name}.greet"), Arguments::default())
             .await
             .unwrap();
         assert_eq!(value, format!("{name}-value"));
@@ -423,16 +405,7 @@ async fn pinned_discovery_honors_scope_globs_reload_and_manifest_precedence() {
     assert_eq!(names(&declarations), ["hello"]);
     assert!(!extensions.contains("greet"));
     let value = extensions
-        .call(
-            "hello/greet",
-            HostArguments {
-                session: None,
-                args: vec![],
-                kwargs: None,
-                tool_args: None,
-                call_display: None,
-            },
-        )
+        .call("hello/greet", Arguments::default())
         .await
         .unwrap();
     assert_eq!(value, "manifest");
@@ -603,16 +576,7 @@ async def proof() -> str:
         }, &host, StartOptions { specs: vec![], sources: ConfigSources::default(), nested: None, automation_input: None, activity: None, worker_settings: Object::new() }).await.unwrap();
         let extensions = Extensions::with_worker(worker, bound, &declaration);
         let value = extensions
-            .call(
-                "metadata/proof",
-                HostArguments {
-                    session: None,
-                    args: vec![],
-                    kwargs: None,
-                    tool_args: None,
-                    call_display: None,
-                },
-            )
+            .call("metadata/proof", Arguments::default())
             .await
             .unwrap();
         if service == "temp-dir" {

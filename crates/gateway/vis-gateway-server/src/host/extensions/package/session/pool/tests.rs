@@ -104,18 +104,7 @@ async def temp():
 }
 
 async fn invoke(worker: &Extensions, tool: &str) -> Result<Value, vis_gateway_core::ApiError> {
-    worker
-        .call(
-            tool,
-            HostArguments {
-                session: None,
-                args: vec![],
-                kwargs: None,
-                tool_args: None,
-                call_display: None,
-            },
-        )
-        .await
+    worker.call(tool, Arguments::default()).await
 }
 
 async fn inspect(worker: &Extensions, tool: &str) -> Value {

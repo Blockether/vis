@@ -50,15 +50,3 @@ pub enum HostResult {
         cancelled: Option<bool>,
     },
 }
-
-#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
-pub struct HostArguments {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub session: Option<Namespace>,
-    pub args: Vec<Value>,
-    pub kwargs: Option<Map<String, Value>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tool_args: Option<Vec<Value>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub call_display: Option<String>,
-}

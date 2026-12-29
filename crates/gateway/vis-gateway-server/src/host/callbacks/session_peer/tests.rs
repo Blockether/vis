@@ -1,5 +1,9 @@
 use super::*;
 use tokio::sync::Notify;
+use vis_guest::runtime::services::{
+    Answer as Said, Error, SessionCall,
+    shell::{Ask, Settled, ShellAnswer},
+};
 
 mod revocation;
 
@@ -156,13 +160,22 @@ impl Reply for FakeReply {
     }
 }
 
+/// A list gives the arguments by place, an object by name.
+fn arguments(args: Value) -> Arguments {
+    match args {
+        Value::Array(args) => args.into(),
+        Value::Object(args) => args.into(),
+        other => panic!("no arguments: {other}"),
+    }
+}
+
 fn send(bridge: &Bridge, tx: &mpsc::UnboundedSender<Event>, id: u64, tool: &str, args: Value) {
     bridge.invoke(
         Invoke {
             ticket: TICKET,
             id,
             tool: tool.into(),
-            args: args.as_object().unwrap().clone(),
+            args: arguments(args),
             fold_span: None,
         },
         Box::new(FakeReply(id, tx.clone())),
@@ -188,23 +201,20 @@ struct Echo {
     release: SyncMutex<std::sync::mpsc::Receiver<()>>,
     started: mpsc::UnboundedSender<String>,
 }
-impl HostCalls for Echo {
-    fn call(&self, request: HostRequest, _: CallbackCancel) -> Result<HostResult, HostFailure> {
-        let source = request
-            .arguments
-            .args
-            .first()
-            .or_else(|| {
-                request
-                    .arguments
-                    .kwargs
-                    .as_ref()?
-                    .get("options")?
-                    .get("command")
-            })
-            .and_then(Value::as_str)
-            .ok_or(HostFailure)?;
-        let _ = self.started.send(source.into());
+impl SessionCalls for Echo {
+    fn call(
+        &self,
+        request: SessionRequest,
+        _: CallbackCancel,
+    ) -> Result<Result<Said, Error>, HostFailure> {
+        let source = match request.call.map_err(|_| HostFailure)? {
+            SessionCall::Show(show) => show.path,
+            SessionCall::Edit(edit) => edit.path,
+            SessionCall::ReadAttachment(target) => target.name,
+            SessionCall::Shell(Ask::Start(launch)) => launch.command,
+            other => panic!("no fake for {other:?}"),
+        };
+        let _ = self.started.send(source.clone());
         if source == "slow" {
             self.release
                 .lock()
@@ -212,13 +222,11 @@ impl HostCalls for Echo {
                 .recv_timeout(Duration::from_secs(3))
                 .map_err(|_| HostFailure)?;
         }
-        Ok(HostResult::Value {
-            value: if source == "large.wav" {
-                "YWJj".repeat(566_092).into()
-            } else {
-                source.into()
-            },
-        })
+        Ok(Ok(Said::Text(if source == "large.wav" {
+            "YWJj".repeat(566_092)
+        } else {
+            source
+        })))
     }
 }
 
@@ -254,7 +262,7 @@ async fn a_removal_waits_for_a_callback_reply() {
             ticket: TICKET,
             id: 1,
             tool: "session.show".into(),
-            args: json!({"path":"fast"}).as_object().unwrap().clone(),
+            args: arguments(json!({"path":"fast"})),
             fold_span: None,
         },
         Box::new(Checked(sent)),
@@ -263,19 +271,41 @@ async fn a_removal_waits_for_a_callback_reply() {
 }
 
 struct NoNative;
-impl HostCalls for NoNative {
-    fn call(&self, _: HostRequest, _: CallbackCancel) -> Result<HostResult, HostFailure> {
+impl SessionCalls for NoNative {
+    fn call(
+        &self,
+        _: SessionRequest,
+        _: CallbackCancel,
+    ) -> Result<Result<Said, Error>, HostFailure> {
         Err(HostFailure)
     }
 }
 
-fn setup(gw: &Arc<Gateway>, native: Arc<dyn HostCalls>) -> (Bridge, ScopeControl, Arc<Catalog>) {
+/// The one shell of a wait still runs.
+struct PendingShell;
+impl SessionCalls for PendingShell {
+    fn call(
+        &self,
+        request: SessionRequest,
+        _: CallbackCancel,
+    ) -> Result<Result<Said, Error>, HostFailure> {
+        assert!(matches!(request.call, Ok(SessionCall::ShellWait(_))));
+        Ok(Ok(Said::Shell(ShellAnswer::Settled(Settled {
+            done: vec![],
+            pending: vec![0],
+            finished: vec![],
+            steered: false,
+        }))))
+    }
+}
+
+fn setup(gw: &Arc<Gateway>, native: Arc<dyn SessionCalls>) -> (Bridge, ScopeControl, Arc<Catalog>) {
     setup_with(gw, native, None)
 }
 
 fn setup_with(
     gw: &Arc<Gateway>,
-    native: Arc<dyn HostCalls>,
+    native: Arc<dyn SessionCalls>,
     installed: Option<Arc<crate::host::extensions::Installed>>,
 ) -> (Bridge, ScopeControl, Arc<Catalog>) {
     let bindings = Bindings {
@@ -301,7 +331,7 @@ fn setup_with(
     (bridge, scope, catalog)
 }
 
-fn worker(gw: &Arc<Gateway>, native: Arc<dyn HostCalls>, active: Arc<AtomicBool>) -> Bridge {
+fn worker(gw: &Arc<Gateway>, native: Arc<dyn SessionCalls>, active: Arc<AtomicBool>) -> Bridge {
     let (bridge, scope, catalog) = setup(gw, native);
     scope.set(Some(EvalScope {
         ticket: TICKET,
@@ -315,18 +345,6 @@ fn worker(gw: &Arc<Gateway>, native: Arc<dyn HostCalls>, active: Arc<AtomicBool>
 
 #[tokio::test]
 async fn steering_returns_pending_shells_without_cancelling_or_restarting_them() {
-    struct PendingShell;
-    impl HostCalls for PendingShell {
-        fn call(&self, req: HostRequest, _: CallbackCancel) -> Result<HostResult, HostFailure> {
-            assert_eq!(req.tool, "session.shell_wait");
-            let args = req.arguments.kwargs.unwrap();
-            assert_eq!(args["timeout"], 0);
-            assert!(!args.contains_key("steerable"));
-            Ok(HostResult::Value {
-                value: json!({"done":[],"pending":[0],"finished":[]}),
-            })
-        }
-    }
     async {
         let turn = Arc::new(ActiveTurn::default());
         let (gw, _, _) = gateway_with_turn(Arc::new(StoreStub), turn.clone());
@@ -364,14 +382,6 @@ async fn steering_returns_pending_shells_without_cancelling_or_restarting_them()
 
 #[tokio::test]
 async fn only_a_stop_ends_the_shell_that_the_block_awaits() {
-    struct PendingShell;
-    impl HostCalls for PendingShell {
-        fn call(&self, _: HostRequest, _: CallbackCancel) -> Result<HostResult, HostFailure> {
-            Ok(HostResult::Value {
-                value: json!({"done":[],"pending":[0],"finished":[]}),
-            })
-        }
-    }
     struct Shells(mpsc::UnboundedSender<(String, WorkCall)>);
     impl ShellHost for Shells {
         fn work<'a>(&'a self, session: String, call: WorkCall) -> ApiFuture<'a, WorkAnswer> {
@@ -582,7 +592,7 @@ async fn fake_peer_replies_out_of_order_and_rechecks_lost_grants() {
             active.clone(),
         );
         let (tx, mut rx) = mpsc::unbounded_channel();
-        send(&bridge, &tx, 1, "session.show", json!({"path":"slow"}));
+        send(&bridge, &tx, 1, "session.show", json!(["slow"]));
         assert_eq!(running.recv().await.as_deref(), Some("slow"));
         send(&bridge, &tx, 2, "session.show", json!({"path":"fast"}));
         let (id, result) = finish(&mut rx).await;
@@ -792,7 +802,9 @@ async fn apps_are_generation_owned_and_media_uses_the_view_port() {
 
         let body = json!({"url":"https://example.com/image.png", "kind":"image"});
         send(&bridge, &tx, 3, "session.view_media", json!({"operation":"media","request":body}));
-        assert_eq!(finish(&mut rx).await.1.unwrap(), services::media_reply("media", &body).unwrap());
+        let media = crate::host::extensions::media::Request::read(&body);
+        let fields = crate::host::extensions::media::fields("media", media).unwrap();
+        assert_eq!(finish(&mut rx).await.1.unwrap(), json!({"fields":fields}));
         send(&bridge, &tx, 4, "session.view_media", json!({"operation":"media","request":{"url":"https://example.com/image.png","path":"foo"}}));
         assert_eq!(finish(&mut rx).await.1.unwrap_err().status, 400);
     }.await;

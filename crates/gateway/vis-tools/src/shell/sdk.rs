@@ -112,7 +112,6 @@ fn launch(tools: &Tools<'_>, caller: &Caller, body: ShellStart) -> Result<Task, 
             let call = Call {
                 door,
                 ask: Ask::Start(Box::new(launch)),
-                wait_ms: 0,
                 can_join: true,
             };
             start(tools, caller, call)
@@ -164,7 +163,7 @@ pub(crate) fn call(
         }
         ShellCall::Input { id, input } => {
             let task = find(tools, caller, &id, false)?;
-            let input = Input::text(&input.text, input.is_enter, input.is_last, &task);
+            let input = Input::text(input.text, input.is_enter, input.is_last);
             let sent = send(tools, &task, input).map_err(sdk_error)?;
             Ok(json!(ShellResult { id, ..sent }))
         }

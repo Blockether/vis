@@ -5,32 +5,44 @@
 //! It sends these facts with each call. The host ranks and formats them.
 
 use crate::{Error, Guide, matcher};
-use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
-use std::{borrow::Cow, collections::BTreeMap};
-use vis_contract::{foreign, runtime::DisplayEnvelope};
+use std::borrow::Cow;
+use vis_guest::runtime::services::{
+    Displayed,
+    discovery::{Apropos, Doc, Facts, Hit},
+};
 
 const BODY: usize = 160;
 
-struct Entry {
-    name: String,
-    kind: String,
-    text: String,
-    call: Option<String>,
-    /// A guide or a skill: its summary and the text that `apropos` searches.
-    guide: Option<(String, String)>,
+struct Entry<'a> {
+    name: &'a str,
+    kind: &'a str,
+    text: &'a str,
+    call: Call<'a>,
+    /// The page of a guide or a skill.
+    guide: Option<&'a Guide>,
 }
 
-impl Entry {
+/// How a session calls an entry.
+enum Call<'a> {
+    Whole(&'a str),
+    /// The arguments. They follow the name.
+    Signed(&'a str),
+    Bare,
+}
+
+impl Entry<'_> {
     fn summary(&self) -> String {
-        self.guide
-            .as_ref()
-            .map_or_else(|| body(&self.text), |(summary, _)| body(summary))
+        body(self.guide.map_or(self.text, |guide| &guide.summary))
     }
     fn searched(&self) -> &str {
-        self.guide
-            .as_ref()
-            .map_or(self.text.as_str(), |(_, search)| search.as_str())
+        self.guide.map_or(self.text, |guide| &guide.search)
+    }
+    fn call(&self) -> Cow<'_, str> {
+        match self.call {
+            Call::Whole(call) => call.into(),
+            Call::Signed(arguments) => format!("{}{arguments}", self.name).into(),
+            Call::Bare => self.name.into(),
+        }
     }
 }
 
@@ -66,9 +78,6 @@ const BUILTINS: &[(&str, &str)] = &[
         "gather",
         "Run some calls at the same time and return each result.",
     ),
-    ("next_page", "Read the next page of a paged result."),
-    ("pages", "Read some pages of a paged result."),
-    ("all", "Read every page of a paged result as one text."),
     ("attach", "Attach a file, bytes or a figure to the reply."),
     ("attachments", "List the attachments of this session."),
     ("attachment", "Read the metadata of one attachment."),
@@ -93,100 +102,54 @@ fn builtin(name: &str) -> Option<&'static str> {
         .map(|(_, text)| *text)
 }
 
-/// Empty for a value of another type.
-#[derive(Default, Deserialize)]
-struct Text<'a>(#[serde(borrow, deserialize_with = "foreign::text")] Cow<'a, str>);
-
-/// One text for each name.
-#[derive(Default, Deserialize)]
-#[serde(transparent)]
-struct Table<'a>(#[serde(borrow)] BTreeMap<String, Text<'a>>);
-
-impl Table<'_> {
-    /// Empty when the table does not have the name.
-    fn text(&self, name: &str) -> &str {
-        self.0.get(name).map_or("", |text| &text.0)
-    }
-}
-
-/// What the runtime knows of its session.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Facts<'a> {
-    #[serde(borrow, deserialize_with = "foreign::texts")]
-    names: Vec<Cow<'a, str>>,
-    #[serde(borrow, deserialize_with = "foreign::object")]
-    docs: Table<'a>,
-    #[serde(borrow, deserialize_with = "foreign::object")]
-    kinds: Table<'a>,
-    #[serde(borrow, deserialize_with = "foreign::object")]
-    calls: Table<'a>,
-    /// The arguments of a tool. They follow its name.
-    #[serde(borrow, deserialize_with = "foreign::object")]
-    sigs: Table<'a>,
-    /// The helpers that the session defined itself.
-    #[serde(borrow, deserialize_with = "foreign::object")]
-    def_docs: Table<'a>,
-    #[serde(borrow, deserialize_with = "foreign::object")]
-    def_calls: Table<'a>,
-}
-
-/// What the runtime found at the name itself.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Live<'a> {
-    #[serde(borrow, deserialize_with = "foreign::text")]
-    doc: Cow<'a, str>,
-    #[serde(borrow, deserialize_with = "foreign::text")]
-    signature: Cow<'a, str>,
-}
-
 /// The tools of the session, then the guides and skills that the host reads.
 /// A tool name wins over a guide or a skill with the same name.
-fn corpus(facts: &Value, guides: Vec<Guide>) -> Vec<Entry> {
-    let mut entries = tools(&foreign::view(facts));
+fn corpus<'a>(facts: &'a Facts, guides: &'a [Guide]) -> Vec<Entry<'a>> {
+    let mut entries = tools(facts);
     for guide in guides {
         if entries.iter().any(|entry| entry.name == guide.name) {
             continue;
         }
         entries.push(Entry {
-            name: guide.name,
-            kind: guide.kind.to_owned(),
-            text: guide.text,
-            call: None,
-            guide: Some((guide.summary, guide.search)),
+            name: &guide.name,
+            kind: guide.kind,
+            text: &guide.text,
+            call: Call::Bare,
+            guide: Some(guide),
         });
     }
     entries
 }
 
-fn tools(facts: &Facts<'_>) -> Vec<Entry> {
-    let mut names: Vec<&str> = facts.names.iter().map(Cow::as_ref).collect();
-    for name in facts.docs.0.keys() {
-        if !names.contains(&name.as_str()) {
+fn tools(facts: &Facts) -> Vec<Entry<'_>> {
+    let mut names: Vec<&str> = facts.names.iter().map(String::as_str).collect();
+    for name in facts.docs.names() {
+        if !names.contains(&name) {
             names.push(name);
         }
     }
-    let filled = |text: &str| Some(text.to_owned()).filter(|text| !text.is_empty());
-    names
-        .into_iter()
-        .map(|name| {
-            // A name with a def gist is the session's own helper.
-            let is_own = facts.def_docs.0.contains_key(name);
-            let kind = filled(facts.kinds.text(name));
-            let text = filled(facts.docs.text(name)).or_else(|| builtin(name).map(str::to_owned));
-            let signed = || filled(facts.sigs.text(name)).map(|sig| format!("{name}{sig}"));
-            Entry {
-                name: name.to_owned(),
-                kind: kind.unwrap_or_else(|| if is_own { "local" } else { "tool" }.to_owned()),
-                text: text.unwrap_or_else(|| facts.def_docs.text(name).to_owned()),
-                call: filled(facts.calls.text(name))
-                    .or_else(signed)
-                    .or_else(|| filled(facts.def_calls.text(name))),
-                guide: None,
-            }
-        })
-        .collect()
+    let entry = |name| {
+        // A name with a def gist is the session's own helper.
+        let kind = if facts.def_docs.has(name) {
+            "local"
+        } else {
+            "tool"
+        };
+        let text = facts.docs.get(name).or_else(|| builtin(name));
+        let call = facts.calls.get(name).map(Call::Whole);
+        let call = call.or_else(|| facts.sigs.get(name).map(Call::Signed));
+        let call = call.or_else(|| facts.def_calls.get(name).map(Call::Whole));
+        Entry {
+            name,
+            kind: facts.kinds.get(name).unwrap_or(kind),
+            text: text
+                .or_else(|| facts.def_docs.get(name))
+                .unwrap_or_default(),
+            call: call.unwrap_or(Call::Bare),
+            guide: None,
+        }
+    };
+    names.into_iter().map(entry).collect()
 }
 
 /// The first prose line, cut to one display row.
@@ -203,37 +166,29 @@ fn body(text: &str) -> String {
 }
 
 /// `apropos` lists tools, not the session's own `def`s or private names.
-fn visible(entry: &Entry) -> bool {
+fn visible(entry: &Entry<'_>) -> bool {
     entry.kind != "local" && !entry.name.starts_with('_')
 }
 
-/// One tool, guide or skill that `apropos` finds.
-#[derive(Serialize)]
-struct Hit<'a> {
-    name: &'a str,
-    kind: &'a str,
-    body: String,
-}
-
-pub(crate) fn apropos(facts: &Value, pattern: &str, guides: Vec<Guide>) -> Result<Value, Error> {
-    let regex = matcher::build(pattern, true)
-        .or_else(|| matcher::build(&regex_escape(pattern), true))
+pub(crate) fn apropos(call: &Apropos, guides: &[Guide]) -> Result<Displayed<Vec<Hit>>, Error> {
+    let regex = matcher::build(&call.pattern, true)
+        .or_else(|| matcher::build(&regex_escape(&call.pattern), true))
         .ok_or_else(|| Error::tool("apropos: use a valid pattern."))?;
-    let mut hits: Vec<(bool, Entry)> = corpus(facts, guides)
-        .into_iter()
-        .filter(visible)
-        .filter_map(|entry| {
-            let named = regex.is_match(entry.name.as_str());
-            (named || regex.is_match(entry.searched())).then_some((named, entry))
-        })
-        .collect();
+    let entries = corpus(&call.facts, guides);
     // Name matches first; the corpus order stays inside each group.
-    hits.sort_by_key(|(named, _)| !named);
-    let hits: Vec<Hit<'_>> = hits
+    let (named, others): (Vec<_>, Vec<_>) = entries
         .iter()
-        .map(|(_, entry)| Hit {
-            name: &entry.name,
-            kind: &entry.kind,
+        .filter(|entry| visible(entry))
+        .partition(|entry| regex.is_match(entry.name));
+    let others = others
+        .into_iter()
+        .filter(|entry| regex.is_match(entry.searched()));
+    let hits: Vec<Hit> = named
+        .into_iter()
+        .chain(others)
+        .map(|entry| Hit {
+            name: entry.name.to_owned(),
+            kind: entry.kind.to_owned(),
             body: entry.summary(),
         })
         .collect();
@@ -244,15 +199,14 @@ pub(crate) fn apropos(facts: &Value, pattern: &str, guides: Vec<Guide>) -> Resul
             text => format!("{kind} {name} — {text}"),
         })
         .collect();
-    let display = if lines.is_empty() {
-        "apropos: no matches".to_owned()
-    } else {
-        lines.join("\n")
-    };
-    Ok(json!(DisplayEnvelope {
-        vis_display__: display,
-        value: Some(json!(hits)),
-    }))
+    Ok(Displayed {
+        text: if lines.is_empty() {
+            "apropos: no matches".to_owned()
+        } else {
+            lines.join("\n")
+        },
+        value: hits,
+    })
 }
 
 fn regex_escape(text: &str) -> String {
@@ -265,7 +219,7 @@ fn regex_escape(text: &str) -> String {
 }
 
 /// The tools of the session, then the names of the guides and the skills.
-fn index(entries: &[Entry]) -> String {
+fn index(entries: &[Entry<'_>]) -> String {
     let rows: Vec<String> = entries
         .iter()
         .filter(|entry| visible(entry) && entry.guide.is_none())
@@ -279,7 +233,7 @@ fn index(entries: &[Entry]) -> String {
         let names: Vec<&str> = entries
             .iter()
             .filter(|entry| entry.kind == kind && entry.guide.is_some())
-            .map(|entry| entry.name.as_str())
+            .map(|entry| entry.name)
             .collect();
         if !names.is_empty() {
             out.push_str(&format!("\n{title}: {}", names.join(", ")));
@@ -288,36 +242,29 @@ fn index(entries: &[Entry]) -> String {
     out
 }
 
-pub(crate) fn doc(facts: &Value, target: &str, live: &Value, guides: Vec<Guide>) -> String {
-    let entries = corpus(facts, guides);
-    let target = target.trim();
+pub(crate) fn doc(call: &Doc, guides: &[Guide]) -> String {
+    let entries = corpus(&call.facts, guides);
+    let target = call.target.trim();
     if target.is_empty() {
         return index(&entries);
     }
     let lower = target.to_lowercase();
-    let found = entries
-        .iter()
-        .find(|entry| entry.name == target)
-        .or_else(|| {
-            entries
-                .iter()
-                .find(|entry| entry.name.to_lowercase() == lower)
-        });
+    let found = entries.iter().find(|entry| entry.name == target);
+    let alike = |entry: &&Entry<'_>| entry.name.to_lowercase() == lower;
+    let found = found.or_else(|| entries.iter().find(alike));
     if let Some(entry) = found.filter(|entry| entry.guide.is_some()) {
-        return entry.text.clone();
+        return entry.text.to_owned();
     }
     if let Some(entry) = found.filter(|entry| !entry.text.is_empty()) {
-        let head = entry.call.clone().unwrap_or_else(|| entry.name.clone());
-        return format!("{head}\n\n{}", entry.text);
+        return format!("{}\n\n{}", entry.call(), entry.text);
     }
-    let Live { doc, signature } = foreign::view(live);
-    if !doc.is_empty() {
-        return format!("{target}{signature}\n\n{doc}");
+    if !call.live.doc.is_empty() {
+        return format!("{target}{}\n\n{}", call.live.signature, call.live.doc);
     }
     if let Some(entry) = found {
         return format!(
             "{}\n\nThis session defined it and it carries no docstring. defs(\"{}\") returns its source.",
-            entry.call.clone().unwrap_or_else(|| entry.name.clone()),
+            entry.call(),
             entry.name
         );
     }
@@ -327,6 +274,33 @@ pub(crate) fn doc(facts: &Value, target: &str, live: &Value, guides: Vec<Guide>)
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::{Value, json};
+    use vis_guest::runtime::services::{Service, SessionCall};
+
+    fn call(service: Service, arguments: Value) -> SessionCall {
+        let Value::Object(arguments) = arguments else {
+            panic!("arguments have names");
+        };
+        SessionCall::read(service, arguments).unwrap()
+    }
+
+    fn doc(target: &str, live: Value, guides: &[Guide]) -> String {
+        let arguments = json!({"facts":facts(),"target":target,"live":live});
+        let SessionCall::Doc(call) = call(Service::Doc, arguments) else {
+            panic!("a page");
+        };
+        super::doc(&call, guides)
+    }
+
+    /// The text and the hits of a search.
+    fn apropos(pattern: &str, guides: &[Guide]) -> (String, Value) {
+        let arguments = json!({"facts":facts(),"pattern":pattern});
+        let SessionCall::Apropos(call) = call(Service::Apropos, arguments) else {
+            panic!("a search");
+        };
+        let found = super::apropos(&call, guides).unwrap();
+        (found.text, json!(found.value))
+    }
 
     fn facts() -> Value {
         json!({
@@ -340,9 +314,9 @@ mod tests {
 
     #[test]
     fn apropos_finds_tools_by_name_and_text() {
-        let reply = apropos(&facts(), "file|search|myst", vec![]).unwrap();
+        let (display, hits) = apropos("file|search|myst", &[]);
         assert_eq!(
-            reply["value"],
+            hits,
             json!([
                 {"name":"mystery","kind":"tool","body":""},
                 {"name":"grep","kind":"tool","body":"Search text in the session root."},
@@ -350,71 +324,60 @@ mod tests {
                 {"name":"ls","kind":"tool","body":"List files and folders in the session root."}
             ])
         );
-        let display = reply["__vis_display__"].as_str().unwrap();
         assert!(
             display.starts_with("tool mystery\ntool grep — Search text in the session root.\n")
         );
-        assert_eq!(
-            apropos(&facts(), "helper", vec![]).unwrap()["__vis_display__"],
-            "apropos: no matches"
-        );
-        assert_eq!(apropos(&facts(), "(", vec![]).unwrap()["value"], json!([]));
+        assert_eq!(apropos("helper", &[]).0, "apropos: no matches");
+        assert_eq!(apropos("(", &[]).1, json!([]));
     }
 
     #[test]
     fn doc_prints_the_call_and_the_whole_text() {
         assert_eq!(
-            doc(&facts(), "grep", &Value::Null, vec![]),
+            doc("grep", Value::Null, &[]),
             "grep(spec)\n\nSearch text in the session root.\nMore."
         );
-        assert!(doc(&facts(), "", &Value::Null, vec![]).contains("  show — Read a file."));
+        assert!(doc("", Value::Null, &[]).contains("  show — Read a file."));
+        let live = json!({"doc":"Serialize.","signature":"(obj)"});
         assert_eq!(
-            doc(
-                &facts(),
-                "json.dumps",
-                &json!({"doc":"Serialize.","signature":"(obj)"}),
-                vec![]
-            ),
+            doc("json.dumps", live, &[]),
             "json.dumps(obj)\n\nSerialize."
         );
-        assert!(doc(&facts(), "nope", &Value::Null, vec![]).starts_with("doc: no entry"));
+        assert!(doc("nope", Value::Null, &[]).starts_with("doc: no entry"));
     }
 
     #[test]
     fn apropos_and_doc_reach_guides_and_skills() {
-        let guides = || {
-            vec![
-                Guide::page(
-                    "jail",
-                    "Process jail",
-                    "# Process jail\n\nThe jail limits files.\n\n## When to use\n\n- Untrusted code.\n",
-                ),
-                Guide::page("grep", "Grep guide", "# Grep guide\n\nShadowed.\n"),
-                Guide::skill(
-                    "release",
-                    "~/.agents/skills/release/SKILL.md",
-                    "# Release\n\nShip it.\n",
-                )
-                .unwrap(),
-            ]
-        };
-        let reply = apropos(&facts(), "untrusted|ship", guides()).unwrap();
+        let guides = [
+            Guide::page(
+                "jail",
+                "Process jail",
+                "# Process jail\n\nThe jail limits files.\n\n## When to use\n\n- Untrusted code.\n",
+            ),
+            Guide::page("grep", "Grep guide", "# Grep guide\n\nShadowed.\n"),
+            Guide::skill(
+                "release",
+                "~/.agents/skills/release/SKILL.md",
+                "# Release\n\nShip it.\n",
+            )
+            .unwrap(),
+        ];
         assert_eq!(
-            reply["value"],
+            apropos("untrusted|ship", &guides).1,
             json!([
                 {"name":"jail","kind":"guide","body":"The jail limits files."},
                 {"name":"release","kind":"skill","body":"Ship it."}
             ])
         );
         assert_eq!(
-            doc(&facts(), "jail", &Value::Null, guides()),
+            doc("jail", Value::Null, &guides),
             "# Process jail\n\nThe jail limits files.\n\n## When to use\n\n- Untrusted code.\n"
         );
         assert_eq!(
-            doc(&facts(), "grep", &Value::Null, guides()),
+            doc("grep", Value::Null, &guides),
             "grep(spec)\n\nSearch text in the session root.\nMore."
         );
-        let index = doc(&facts(), "", &Value::Null, guides());
+        let index = doc("", Value::Null, &guides);
         assert!(
             index.ends_with("\nGuides: jail\nSkills: release"),
             "{index}"

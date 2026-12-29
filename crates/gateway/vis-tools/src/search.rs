@@ -1,19 +1,15 @@
 use crate::{
-    Access, Caller, Error, Page, Replay, Window,
+    Access, Caller, Error,
     file::{lines, number_line},
     glob::Pattern,
-    integer, page_count,
 };
 use regex_automata::meta::Regex;
-use serde::Deserialize;
-use serde_json::{Map, Value, json};
 use std::{
     borrow::Cow,
-    collections::BTreeMap,
     fmt::{self, Write},
     ops::Range,
 };
-use vis_contract::{foreign, runtime::PageReplyNextOffset};
+use vis_guest::runtime::services::{Extent, Grep};
 
 const MAX_FILE_BYTES: usize = 256 * 1024 * 1024;
 const MAX_RESULT_BYTES: usize = 50 * 1024;
@@ -92,116 +88,6 @@ pub struct Candidates {
     /// Files that the search did not read, but not the binary files that it found.
     pub skipped: Vec<Skipped>,
     pub timed_out: bool,
-}
-
-fn string_list(
-    raw: Option<&Value>,
-    allow_blank: bool,
-    fallback: &[&str],
-) -> Result<Vec<String>, Error> {
-    let Some(raw) = raw.filter(|v| !v.is_null()) else {
-        return Ok(fallback.iter().map(|s| (*s).into()).collect());
-    };
-    let parsed = raw
-        .as_str()
-        .filter(|s| s.trim().starts_with('['))
-        .and_then(|s| serde_json::from_str::<Value>(s).ok());
-    let raw = parsed.as_ref().unwrap_or(raw);
-    let values = if let Some(s) = raw.as_str() {
-        vec![s]
-    } else if let Some(a) = raw.as_array() {
-        a.iter()
-            .map(Value::as_str)
-            .collect::<Option<Vec<_>>>()
-            .ok_or_else(|| {
-                Error::tool("grep field must be a string or non-empty vector of strings.")
-            })?
-    } else {
-        return Err(Error::tool(
-            "grep field must be a string or non-empty vector of strings.",
-        ));
-    };
-    if values.is_empty() {
-        return Ok(fallback.iter().map(|s| (*s).into()).collect());
-    }
-    if !allow_blank && values.iter().any(|v| v.trim().is_empty()) {
-        return Err(Error::tool("grep string values must be non-blank."));
-    }
-    Ok(values
-        .into_iter()
-        .filter(|s| !s.trim().is_empty())
-        .map(str::to_owned)
-        .collect())
-}
-
-/// The spec of a `grep` call. Some keys have more than one spelling: the first one that is
-/// there counts, also with a null.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-pub(crate) struct Options {
-    #[serde(deserialize_with = "foreign::given")]
-    pub query: Option<Value>,
-    #[serde(deserialize_with = "foreign::given")]
-    any: Option<Value>,
-    #[serde(deserialize_with = "foreign::given")]
-    all: Option<Value>,
-    #[serde(deserialize_with = "foreign::given")]
-    pattern: Option<Value>,
-    is_literal: Option<Value>,
-    /// Gone. A spec that still has it is refused.
-    #[serde(deserialize_with = "foreign::given")]
-    is_regex: Option<Value>,
-    is_files_only: Option<Value>,
-    #[serde(deserialize_with = "foreign::given")]
-    paths: Option<Value>,
-    #[serde(deserialize_with = "foreign::given")]
-    path: Option<Value>,
-    #[serde(deserialize_with = "foreign::given")]
-    include: Option<Value>,
-    #[serde(deserialize_with = "foreign::given")]
-    glob: Option<Value>,
-    #[serde(deserialize_with = "foreign::given")]
-    globs: Option<Value>,
-    exclude: Option<Value>,
-    is_hidden: Option<Value>,
-    is_ignored: Option<Value>,
-    #[serde(deserialize_with = "foreign::given")]
-    context: Option<Value>,
-    #[serde(deserialize_with = "foreign::given")]
-    context_lines: Option<Value>,
-    before: Option<Value>,
-    after: Option<Value>,
-    #[serde(deserialize_with = "foreign::given")]
-    limit: Option<Value>,
-    #[serde(deserialize_with = "foreign::given")]
-    max_results: Option<Value>,
-    #[serde(deserialize_with = "foreign::given")]
-    max_count: Option<Value>,
-    #[serde(deserialize_with = "foreign::given")]
-    max_matches: Option<Value>,
-    offset: Option<Value>,
-}
-
-/// The option of the call itself, not of its spec.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Paging {
-    #[serde(deserialize_with = "foreign::given")]
-    max_pages: Option<Value>,
-}
-
-/// Any value but null and false sets a switch.
-fn is_set(switch: Option<&Value>) -> bool {
-    switch.is_some_and(|value| !value.is_null() && value != &Value::Bool(false))
-}
-
-fn nonnegative(label: &str, value: Option<&Value>, fallback: usize) -> Result<usize, Error> {
-    let Some(value) = value.filter(|v| !v.is_null()) else {
-        return Ok(fallback);
-    };
-    integer(value)
-        .map(|s| s.parse().unwrap_or(usize::MAX))
-        .ok_or_else(|| Error::tool(format!("grep :{label} must be a non-negative integer")))
 }
 
 fn format_count(n: usize, unit: &str) -> String {
@@ -689,63 +575,20 @@ struct Request<'a> {
 }
 
 impl<'a> Request<'a> {
-    fn read(
-        tools: &crate::Tools<'a>,
-        caller: &Caller,
-        raw: &Map<String, Value>,
-    ) -> Result<Self, Error> {
-        let clock = tools
+    fn new(tools: &crate::Tools<'a>, caller: &Caller, call: Grep) -> Result<Self, Error> {
+        let (clock, search) = tools
             .clock
+            .zip(tools.search)
             .ok_or_else(|| Error::tool("Search is not available on this host."))?;
-        let search = tools
-            .search
-            .ok_or_else(|| Error::tool("Search is not available on this host."))?;
-        let options: Options = foreign::view(raw);
-        if options.is_regex.is_some() {
-            return Err(Error::tool(
-                "grep: \"is_regex\" is gone. A query is a regex; add \"is_literal\": True to match the exact text.",
-            ));
-        }
-        let query = options.query.or(options.any);
-        let query = query.or(options.all).or(options.pattern);
-        let regex = !is_set(options.is_literal.as_ref());
-        let files_only = is_set(options.is_files_only.as_ref());
-        let is_blank = |query: &Value| query.as_str().is_some_and(|s| s.trim().is_empty());
-        let terms = string_list(query.filter(|q| !is_blank(q)).as_ref(), false, &[])?;
-        let tests = LineMatcher::compile(&terms, regex)?;
-        let paths = string_list(options.paths.or(options.path).as_ref(), false, &["."])?;
-        let includes = options.include.or(options.glob).or(options.globs);
-        let includes = string_list(includes.as_ref(), true, &[])?;
-        let excludes = string_list(options.exclude.as_ref(), true, &[])?;
         let globs = |list: &[String]| {
-            list.iter()
-                .map(|s| Pattern::new(s))
-                .collect::<Result<Vec<_>, _>>()
+            let globs = list.iter().map(|glob| Pattern::new(glob));
+            globs.collect::<Result<Vec<_>, _>>()
         };
-        let includes = globs(&includes)?;
-        let excludes = globs(&excludes)?;
-        let context = options.context.or(options.context_lines);
-        let context = nonnegative("context", context.as_ref(), 0)?;
-        let limit = options.limit.or(options.max_results);
-        let limit = limit.or(options.max_count).or(options.max_matches);
-        let spec = GrepSpec {
-            terms,
-            regex,
-            files_only,
-            hidden: is_set(options.is_hidden.as_ref()),
-            ignored: is_set(options.is_ignored.as_ref()),
-            limit: limit
-                .as_ref()
-                .and_then(integer)
-                .and_then(|s| s.parse().ok())
-                .filter(|n| *n > 0)
-                .unwrap_or(if files_only { 500 } else { 50 }),
-            offset: nonnegative("offset", options.offset.as_ref(), 0)?,
-            before: nonnegative("before", options.before.as_ref(), context)?,
-            after: nonnegative("after", options.after.as_ref(), context)?,
-            deadline_ms: 0,
-        };
-        let mut roots = paths
+        let tests = LineMatcher::compile(&call.terms, call.is_regex)?;
+        let includes = globs(&call.include)?;
+        let excludes = globs(&call.exclude)?;
+        let mut roots = call
+            .paths
             .iter()
             .map(|path| tools.policy.path(caller, Access::Search, path))
             .collect::<Result<Vec<_>, _>>()?;
@@ -767,7 +610,18 @@ impl<'a> Request<'a> {
         Ok(Self {
             clock,
             search,
-            spec,
+            spec: GrepSpec {
+                terms: call.terms,
+                regex: call.is_regex,
+                files_only: call.is_files_only,
+                hidden: call.is_hidden,
+                ignored: call.is_ignored,
+                limit: call.limit,
+                offset: call.offset,
+                before: call.before,
+                after: call.after,
+                deadline_ms: 0,
+            },
             tests,
             includes,
             excludes,
@@ -912,80 +766,25 @@ fn search(
     Ok(pages)
 }
 
-fn spec(args: &Replay) -> Result<&Map<String, Value>, Error> {
-    match args.arg(0).as_object() {
-        Some(raw) => Ok(raw),
-        None if args.args.is_empty() => Ok(&args.options),
-        None => Err(Error::tool(
-            "grep takes one spec map: {\"query\": [...], \"paths\": [...]}.",
-        )),
-    }
-}
-
-/// Up to `count` pages of one search. A call for one of them alone searches again.
-pub(crate) fn pages(
-    tools: &crate::Tools<'_>,
-    caller: &Caller,
-    args: &Replay,
-    count: usize,
-) -> Result<Vec<Page>, Error> {
-    let mut spec = spec(args)?.clone();
-    let mut request = Request::read(tools, caller, &spec)?;
-    let found = search(tools, caller, &mut request, count)?;
-    let replay = |spec: &Map<String, Value>| {
-        Replay::new("grep", vec![Value::Object(spec.clone())], Map::new())
-    };
-    let mut pages = Vec::with_capacity(found.len());
-    for Found { text, next } in found {
-        let all = replay(&spec);
-        let next = next.map(|at| {
-            spec.insert("offset".into(), json!(at));
-            (
-                PageReplyNextOffset::Number(crate::shell::wide(at)),
-                replay(&spec),
-            )
-        });
-        let (cursor, next) = next.unzip();
-        pages.push(Page {
-            text,
-            cursor,
-            next,
-            all,
-            data: BTreeMap::new(),
-        });
-    }
-    Ok(pages)
-}
-
-pub(crate) fn grep(
-    tools: &crate::Tools<'_>,
-    caller: &Caller,
-    args: &Replay,
-) -> Result<Window, Error> {
-    let Paging { max_pages } = foreign::view(args.options_after(1));
-    if max_pages.is_none() {
-        let page = pages(tools, caller, args, 1)?.pop();
+/// The text of the pages that the call wants. One page names the next offset itself.
+pub(crate) fn grep(tools: &crate::Tools<'_>, caller: &Caller, call: Grep) -> Result<String, Error> {
+    let extent = call.extent;
+    let mut request = Request::new(tools, caller, call)?;
+    let mut pages = search(tools, caller, &mut request, extent.pages())?;
+    if extent == Extent::Page {
+        let page = pages.pop();
         let page = page.ok_or_else(|| Error::tool("The search has no page."))?;
-        return Ok(Window::Page(Box::new(page)));
+        return Ok(page.text);
     }
-    let mut request = Request::read(tools, caller, spec(args)?)?;
-    let count = page_count(max_pages.as_ref())?.unwrap_or(usize::MAX);
-    let pages = search(tools, caller, &mut request, count)?;
-    let bytes = pages.iter().map(|page| page.text.len().saturating_add(1));
-    let mut text = String::with_capacity(bytes.sum());
-    let mut next = None;
-    for page in pages {
-        if !text.is_empty() {
-            text.push('\n');
-        }
-        text.push_str(&page.text);
-        next = page.next;
-    }
+    let next = pages.last().and_then(|page| page.next);
+    let texts: Vec<_> = pages.into_iter().map(|page| page.text).collect();
+    let mut text = texts.join("\n");
     if let Some(at) = next {
         let _ = write!(
             text,
-            "\n… stopped after {count} pages — more hits remain. Repeat the search with offset {at}, increase max_pages or narrow the search."
+            "\n… stopped after {} pages — more hits remain. Repeat the search with offset {at}, increase max_pages or narrow the search.",
+            extent.pages()
         );
     }
-    Ok(Window::text(text))
+    Ok(text)
 }

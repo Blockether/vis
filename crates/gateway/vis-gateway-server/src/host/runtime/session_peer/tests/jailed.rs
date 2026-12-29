@@ -30,7 +30,7 @@ struct Calls {
 
 impl CallHandler for Calls {
     fn invoke(&self, call: Call, reply: CallReply) {
-        match call.args.get("name").and_then(Value::as_str) {
+        match call.args.named.get("name").and_then(Value::as_str) {
             Some("slow") => {
                 reply.set_waiting(true);
                 self.slow.lock().unwrap().replace(reply);

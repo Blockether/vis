@@ -1,16 +1,13 @@
 //! Assemble gateway-owned bindings from the admitted ports.
 
-use vis_guest::{native::file_bindings, runtime::ToolBinding};
+use vis_guest::runtime::{ToolBinding, services};
 
 pub(in crate::host) fn with_session_services(
     mut declarations: Vec<ToolBinding>,
     shell: bool,
 ) -> Vec<ToolBinding> {
-    declarations.extend(file_bindings());
-    if shell {
-        declarations.extend(vis_tools::Tools::session_shell_bindings());
-    }
-    declarations.push(crate::host::input::binding());
+    declarations.extend(services::bindings(shell));
+    declarations.push(services::input_binding());
     declarations
 }
 

@@ -199,7 +199,15 @@
   },
   "output zero sequence": {"frame": {"event": "output", "eval": 3, "seq": 0, "stream": "stdout", "text": "x"}},
   "legacy worker output": {"frame": {"event": "output", "block": "test", "stream": "stdout", "data": "x"}},
-  "invoke positional args": {"frame": {"id": 1, "op": "invoke", "eval": 3, "revision": 1, "tool": "say", "args": []}},
+  "invoke with an argument that is no list and no object": {
+    "frame": {"id": 1, "op": "invoke", "eval": 3, "revision": 1, "tool": "say", "args": "hello"}
+  },
+  "invoke with names in two places": {
+    "frame": {"id": 1, "op": "invoke", "eval": 3, "revision": 1, "tool": "say", "args": {"value": "hello"}, "kwargs": {}}
+  },
+  "invoke with names alone in kwargs": {
+    "frame": {"id": 1, "op": "invoke", "eval": 3, "revision": 1, "tool": "say", "kwargs": {"value": "hello"}}
+  },
   "cancel with no call": {"frame": {"id": 1, "op": "invoke_cancel", "eval": 3}},
   "interrupt with no eval": {"frame": {"id": 2, "op": "interrupt", "reason": "deadline"}},
   "nonempty shutdown": {"frame": {"id": 4, "op": "shutdown", "session": "unknown"}},

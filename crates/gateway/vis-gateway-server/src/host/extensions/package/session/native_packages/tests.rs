@@ -131,13 +131,7 @@ async fn greet(extensions: &Extensions) {
     let got = extensions
         .call(
             "greet/greet",
-            HostArguments {
-                session: None,
-                args: vec![],
-                kwargs: Some(Object::from_iter([("name".into(), json!("Vis"))])),
-                tool_args: None,
-                call_display: None,
-            },
+            Object::from_iter([("name".into(), json!("Vis"))]).into(),
         )
         .await
         .unwrap();

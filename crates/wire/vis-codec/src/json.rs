@@ -26,6 +26,15 @@ pub fn to_vec(value: &(impl Serialize + ?Sized)) -> Result<Vec<u8>> {
     Ok(out)
 }
 
+/// The same bytes, and how deep their lists and objects nest.
+pub fn nested(value: &(impl Serialize + ?Sized)) -> Result<(Vec<u8>, usize)> {
+    let mut out = Vec::with_capacity(128);
+    let mut json = Json::new(Out::Text(&mut out), Style::Plain);
+    value.serialize(&mut json)?;
+    let deepest = json.deepest;
+    Ok((out, deepest))
+}
+
 /// Write the text behind the bytes of `out`. After an error a part of it stays there.
 pub fn append(out: &mut Vec<u8>, value: &(impl Serialize + ?Sized)) -> Result<()> {
     write(out, value, Style::Plain)
@@ -85,6 +94,10 @@ struct Json<'a> {
     out: Out<'a>,
     style: Style,
     place: Place,
+    /// The open lists and objects around the next value.
+    level: usize,
+    /// The most of them at one time.
+    deepest: usize,
 }
 
 /// The name that `serde_json` gives the struct of a number with all of its digits.
@@ -241,7 +254,20 @@ impl<'a> Json<'a> {
             out,
             style,
             place: Place::Value,
+            level: 0,
+            deepest: 0,
         }
+    }
+
+    const fn enter(&mut self, levels: usize) {
+        self.level = self.level.saturating_add(levels);
+        if self.deepest < self.level {
+            self.deepest = self.level;
+        }
+    }
+
+    const fn leave(&mut self, levels: usize) {
+        self.level = self.level.saturating_sub(levels);
     }
 
     /// Text that needs no escape.
@@ -383,12 +409,14 @@ impl<'a> Json<'a> {
 struct Open<'a, 'o> {
     json: &'a mut Json<'o>,
     is_first: bool,
+    /// One bracket for each level that it closes.
     end: &'static str,
 }
 
 impl<'a, 'o> Open<'a, 'o> {
     fn new(json: &'a mut Json<'o>, start: &str, end: &'static str) -> Self {
         json.raw(start);
+        json.enter(end.len());
         Self {
             json,
             is_first: true,
@@ -411,6 +439,7 @@ impl<'a, 'o> Open<'a, 'o> {
 
     fn close(self) {
         self.json.place = Place::Value;
+        self.json.leave(self.end.len());
         self.json.raw(self.end);
     }
 }
@@ -515,7 +544,9 @@ impl<'a, 'o> Serializer for &'a mut Json<'o> {
         value: &T,
     ) -> Result<()> {
         self.variant(name)?;
+        self.enter(1);
         value.serialize(&mut *self)?;
+        self.leave(1);
         self.raw("}");
         Ok(())
     }
@@ -699,6 +730,15 @@ mod tests {
     use serde_json::{Value, json};
     use std::collections::{BTreeMap, HashMap};
 
+    fn levels(value: &Value) -> usize {
+        let inner = |deepest: Option<usize>| deepest.unwrap_or_default() + 1;
+        match value {
+            Value::Array(items) => inner(items.iter().map(levels).max()),
+            Value::Object(fields) => inner(fields.values().map(levels).max()),
+            Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => 0,
+        }
+    }
+
     /// All forms of the writer against `serde_json`.
     fn check(value: &(impl Serialize + ?Sized)) {
         let plain = serde_json::to_string(value).unwrap();
@@ -707,6 +747,11 @@ mod tests {
         let mut behind = b"start ".to_vec();
         append(&mut behind, value).unwrap();
         assert_eq!(behind, format!("start {plain}").into_bytes());
+        let deepest = levels(&serde_json::from_str(&plain).unwrap());
+        assert_eq!(
+            nested(value).unwrap(),
+            (plain.clone().into_bytes(), deepest)
+        );
         let mut pieces = Vec::new();
         in_pieces(value, &mut |piece| pieces.extend_from_slice(piece)).unwrap();
         assert_eq!(pieces, plain.into_bytes());

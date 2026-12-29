@@ -1,5 +1,6 @@
 use super::super::clock::FOREGROUND;
 use super::*;
+use crate::runtime::Object;
 use serde_json::json;
 use std::io::{BufRead, BufReader, PipeReader, PipeWriter, pipe};
 use std::sync::mpsc;
@@ -170,12 +171,12 @@ fn dispatcher_moves_decoded_arguments_to_handler() {
         let id = start.recv_timeout(Duration::from_secs(1)).unwrap();
         let frame = json!({"id":1,"op":"invoke","eval":id,"revision":1,"tool":"echo","args":{"data":"x".repeat(65536)}});
         let original = frame["args"]["data"].as_str().unwrap().as_ptr();
-        let (invoke, calls::Arguments::Inline(args)) = calls::Invoke::read(frame).unwrap() else {
+        let (invoke, calls::Payload::Inline(args)) = calls::Invoke::read(frame).unwrap() else {
             panic!()
         };
         calls::invoke(&session.core, invoke, args, 66000).unwrap();
         let (call, reply) = rx.recv_timeout(Duration::from_secs(1)).unwrap();
-        let delivered = call.args["data"].as_str().unwrap().as_ptr();
+        let delivered = call.args.named["data"].as_str().unwrap().as_ptr();
         assert!(reply.finish(Ok(Value::Null)));
         assert!(eval.join().unwrap().reusable);
         assert_eq!(original, delivered);
@@ -268,7 +269,7 @@ fn prepared_reply_belongs_to_one_call() {
         let eval = scope.spawn(|| session.eval("", None, FOREGROUND).unwrap());
         let (_, first) = rx.recv_timeout(Duration::from_secs(2)).unwrap();
         let (_, second) = rx.recv_timeout(Duration::from_secs(2)).unwrap();
-        let prepared = first.encoder().unwrap().encode("private".into()).unwrap();
+        let prepared = first.encoder().unwrap().encode(&"private").unwrap();
         assert!(!second.send(prepared));
         assert!(first.finish(Ok("allowed".into())));
         assert!(eval.join().unwrap().reusable);
@@ -341,7 +342,7 @@ fn cancel_during_wait_fences_old_reply_and_requires_interrupt_settlement() {
         let eval = scope.spawn(|| session.eval("", None, FOREGROUND).unwrap());
         let (_, reply) = rx.recv_timeout(Duration::from_secs(2)).unwrap();
         assert!(reply.set_waiting(true));
-        let prepared = reply.encoder().unwrap().encode("stale".into()).unwrap();
+        let prepared = reply.encoder().unwrap().encode(&"stale").unwrap();
         assert!(session.interrupt(InterruptReason::User).unwrap());
         let report = eval.join().unwrap();
         assert!(report.reusable && report.result.is_err());
@@ -516,14 +517,16 @@ fn fold_spans_belong_to_one_invoke_and_match_eval_bytes() {
         peer.hello(|_| {});
         peer.configure();
         let eval = peer.recv("eval")["id"].clone();
-        for (id, start, end, gist) in [
-            (1, 3, 10, "Łódź"),
-            (2, 4, 10, "Łódź"),
-            (3, 3, 10, "other"),
-            (4, 3, 99, "Łódź"),
+        for (id, start, end, args) in [
+            (1, 3, 10, json!({"key":"t1","gist":"Łódź"})),
+            (2, 4, 10, json!({"key":"t1","gist":"Łódź"})),
+            (3, 3, 10, json!({"key":"t1","gist":"other"})),
+            (4, 3, 99, json!({"key":"t1","gist":"Łódź"})),
+            (5, 3, 10, json!(["t1", "Łódź"])),
+            (6, 3, 10, json!(["Łódź"])),
         ] {
             peer.send(json!({"id":id,"op":"invoke","eval":eval,"revision":1,
-                "tool":"session.fold_session","args":{"key":"t1","gist":gist},
+                "tool":"session.fold_session","args":args,
                 "fold_span":{"start":start,"end":end}}));
             assert_eq!(peer.frame()["id"], id);
         }
@@ -532,10 +535,69 @@ fn fold_spans_belong_to_one_invoke_and_match_eval_bytes() {
     });
     thread::scope(|scope| {
         let eval = scope.spawn(|| session.eval("λ'Łódź'", None, FOREGROUND).unwrap());
-        for expected in [Some(3..10), None, None, None] {
+        for expected in [Some(3..10), None, None, None, Some(3..10), None] {
             let (call, reply) = rx.recv_timeout(Duration::from_secs(2)).unwrap();
             assert_eq!(call.fold_span, expected);
-            assert!(!call.args.contains_key("fold_span"));
+            assert!(!call.args.named.contains_key("fold_span"));
+            assert!(reply.finish(Ok("done".into())));
+        }
+        assert!(eval.join().unwrap().reusable);
+    });
+    session.core.enqueue(&Request::Shutdown {}).unwrap();
+    fake.join().unwrap();
+}
+
+#[test]
+fn an_invoke_brings_its_arguments_by_name_by_place_or_both() {
+    use crate::runtime::services::Arguments;
+    let (tx, rx) = mpsc::channel();
+    let (session, fake) = make_session(Arc::new(Calls(tx)), |mut peer| {
+        peer.hello(|_| {});
+        peer.configure();
+        let eval = peer.recv("eval")["id"].clone();
+        let invoke =
+            |id: u64| json!({"id":id,"op":"invoke","eval":eval,"revision":1,"tool":"echo"});
+        for (id, key, args, kwargs) in [
+            (1, "args", json!({"a":1}), None),
+            (2, "args", json!([1, null]), None),
+            (3, "args", json!([1]), Some(json!({"b":2}))),
+            (4, "args_blob", json!([1]), Some(json!({"b":2}))),
+        ] {
+            let bytes = args.to_string().into_bytes();
+            let mut frame = invoke(id);
+            frame[key] = if key == "args" {
+                args
+            } else {
+                json!(bulk::seal(&bytes))
+            };
+            if let Some(kwargs) = kwargs {
+                frame["kwargs"] = kwargs;
+            }
+            peer.send(frame);
+            if key == "args_blob" {
+                bulk::write_chunk(&mut peer.write, id, &bytes).unwrap();
+                bulk::write_chunk(&mut peer.write, id, b"").unwrap();
+            }
+            assert_eq!(peer.frame()["value"], "done");
+        }
+        peer.terminal(&eval, 0);
+        let _ = peer.frame();
+    });
+    let names = |key: &str, value: u64| Object::from_iter([(key.to_owned(), json!(value))]);
+    let both = || Arguments {
+        positional: vec![json!(1)],
+        named: names("b", 2),
+    };
+    thread::scope(|scope| {
+        let eval = scope.spawn(|| session.eval("x", None, FOREGROUND).unwrap());
+        for expected in [
+            Arguments::from(names("a", 1)),
+            Arguments::from(vec![json!(1), Value::Null]),
+            both(),
+            both(),
+        ] {
+            let (call, reply) = rx.recv_timeout(Duration::from_secs(2)).unwrap();
+            assert_eq!(call.args, expected);
             assert!(reply.finish(Ok("done".into())));
         }
         assert!(eval.join().unwrap().reusable);
@@ -572,12 +634,12 @@ fn a_reverse_invoke_stream_keeps_control_live_and_returns_a_blob() {
     thread::scope(|scope| {
         let eval = scope.spawn(|| session.eval("'fact'", None, FOREGROUND).unwrap());
         let (call, reply) = rx.recv_timeout(Duration::from_secs(2)).unwrap();
-        assert_eq!(call.args["key"], "a".repeat(70_000));
+        assert_eq!(call.args.named["key"], "a".repeat(70_000));
         assert_eq!(call.fold_span, Some(1..5));
         let prepared = reply
             .encoder()
             .unwrap()
-            .encode(json!("b".repeat(70_000)))
+            .encode(&"b".repeat(70_000))
             .unwrap();
         assert!(reply.send(prepared));
         let report = eval.join().unwrap();

@@ -338,13 +338,11 @@ impl HostCalls for Services {
         if cancel.is_cancelled() {
             return Err(HostFailure);
         }
-        let tool = request.tool.as_str();
+        let tool = request.service.as_str();
         if !handles_service(tool) {
             return self.inner.call(request, cancel);
         }
-        let [payload] = &request.arguments.args[..] else {
-            return Err(HostFailure);
-        };
+        let payload = &request.payload;
         if self.extension_reply_is_masked(&request.active_block, payload) {
             return Err(HostFailure);
         }

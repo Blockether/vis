@@ -22,7 +22,6 @@ mod home;
 mod library;
 mod listing;
 mod matcher;
-mod page;
 mod search;
 mod shell;
 mod shell_log;
@@ -32,30 +31,32 @@ pub mod native;
 pub use home::tilde;
 pub use library::{Guide, Library, skill_meta, valid_skill_name};
 
-pub use attachments::{
-    ATTACHMENT_LIMIT, AttachmentData, AttachmentDraft, Attachments, FileRow, MadeBy, MediaInfo,
-    PendingFile, Reference, SessionFile, StoredFile,
-};
+pub use attachments::{ATTACHMENT_LIMIT, AttachmentData, AttachmentDraft, Attachments, MediaInfo};
 pub use file::{MAX_TEXT_BYTES, spelling};
 pub use glob::Pattern as PathGlob;
-pub use listing::{Entry, Listing, Search, WalkOptions};
+pub use listing::{Entry, Listing, Search};
 pub use search::{Candidate, Candidates, GrepSpec, Skip, Skipped};
 pub use shell::{
-    ContextSnapshot, ProcessSnapshot, ProcessState, Processes, Removal, ShellDoor,
-    ShellEnvironment, ShellMode, ShellRequest, ShellSession, Started, StreamLog, powershell,
+    ContextSnapshot, ProcessSnapshot, ProcessState, Processes, Removal, ShellDoor, ShellRequest,
+    Started, StreamLog, powershell,
 };
 pub use vis_gateway_core::ports::{Clock, Random};
-pub use vis_guest::{CallId, HostArguments, HostResult, Namespace};
+pub use vis_guest::{
+    CallId, Namespace,
+    runtime::services::{
+        Error,
+        shell::{ShellEnvironment, ShellMode, ShellSession},
+    },
+};
 
-use page::{Door, Page, PageCall, Pages, Replay, Window, page_count};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::borrow::Cow;
 use vis_codec::signal::Signal;
 use vis_contract::{
     activity::{Evidence, Row},
-    runtime::{FileErrorEnvelope, FileErrorKind, PrintEnvelope, ToolParameter},
     shell::ShellResult,
 };
+use vis_guest::runtime::services::{Answer, Printed, Refused, Service, SessionCall};
 
 /// The peer verifies the namespace and call before dispatch. Never use payload
 /// `session` as the caller. The application session can own several namespaces.
@@ -65,55 +66,6 @@ pub struct Caller {
     pub namespace: Namespace,
     pub call: Option<CallId>,
 }
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Error {
-    pub kind: Option<FileErrorKind>,
-    pub message: String,
-}
-
-impl Error {
-    pub fn file(kind: FileErrorKind, message: impl Into<String>) -> Self {
-        Self {
-            kind: Some(kind),
-            message: message.into(),
-        }
-    }
-
-    pub fn tool(message: impl Into<String>) -> Self {
-        Self {
-            kind: None,
-            message: message.into(),
-        }
-    }
-
-    pub fn changed(display: &str) -> Self {
-        Self::file(
-            FileErrorKind::RuntimeError,
-            format!("{display}: file changed during the call; no edit was written."),
-        )
-    }
-
-    fn into_host(self) -> HostResult {
-        match self.kind {
-            Some(kind) => HostResult::Value {
-                value: json!(FileErrorEnvelope::new(kind, self.message)),
-            },
-            None => HostResult::Error {
-                error: self.message,
-                error_data: None,
-                cancelled: None,
-            },
-        }
-    }
-}
-
-impl std::fmt::Display for Error {
-    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        out.write_str(&self.message)
-    }
-}
-impl std::error::Error for Error {}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Access {
@@ -178,38 +130,8 @@ fn lossy(bytes: &[u8]) -> Cow<'_, str> {
     std::str::from_utf8(bytes).map_or_else(|_| String::from_utf8_lossy(bytes), Cow::Borrowed)
 }
 
-fn python_text(value: &Value) -> String {
-    match value {
-        Value::Null => "None".into(),
-        Value::Bool(v) => if *v { "True" } else { "False" }.into(),
-        Value::String(s) if !s.contains('\'') => format!(
-            "'{}'",
-            s.replace('\\', "\\\\")
-                .replace('\n', "\\n")
-                .replace('\r', "\\r")
-                .replace('\t', "\\t")
-        ),
-        Value::Array(values) => format!(
-            "[{}]",
-            values
-                .iter()
-                .map(python_text)
-                .collect::<Vec<_>>()
-                .join(", ")
-        ),
-        _ => value.to_string(),
-    }
-}
-
-/// Return decimal digits when the wire value is a nonnegative JSON integer.
-fn integer(value: &Value) -> Option<String> {
-    let digits = value.as_number()?.to_string();
-    digits.bytes().all(|b| b.is_ascii_digit()).then_some(digits)
-}
-
 /// The engine supplies the Activity sink. It is not part of the guest reply.
 pub trait Activity {
-    fn listing(&self, _caller: &Caller, _listings: &[Listing], _patterns: &[Option<String>]) {}
     /// `output` has both streams in the order they came.
     fn shell(&self, _caller: &Caller, _result: &ShellResult, _output: &str) {}
     /// One finished call of a file or search verb, as its Activity row.
@@ -228,7 +150,6 @@ pub struct Tools<'a> {
     files: &'a dyn Files,
     policy: &'a dyn Policy,
     random: &'a dyn Random,
-    pages: Pages,
     display_home: Option<&'a std::path::Path>,
     search: Option<&'a dyn Search>,
     clock: Option<&'a dyn Clock>,
@@ -248,7 +169,6 @@ impl<'a> Tools<'a> {
             files,
             policy,
             random,
-            pages: Pages::default(),
             display_home: None,
             search: None,
             clock: None,
@@ -308,7 +228,6 @@ impl<'a> Tools<'a> {
         if let Some(adapter) = self.processes {
             self.tasks.close(adapter);
         }
-        self.pages = Pages::default();
     }
 
     fn cancelled(&self) -> bool {
@@ -319,58 +238,36 @@ impl<'a> Tools<'a> {
     pub fn call_with_cancel(
         &mut self,
         caller: &Caller,
-        tool: &str,
-        args: HostArguments,
+        call: Result<SessionCall, Refused>,
         cancel: impl IntoIterator<Item = Signal>,
-    ) -> Option<HostResult> {
+    ) -> Result<Answer, Error> {
         self.cancel.extend(cancel);
-        let answer = self.call(caller, tool, args);
+        let answer = self.call(caller, call);
         self.cancel.clear();
         answer
     }
 
-    /// Unknown names are left for the rest of the callback registry.
-    pub fn call(&mut self, caller: &Caller, tool: &str, args: HostArguments) -> Option<HostResult> {
-        let handler = match tool {
-            "show" | "edit" | "grep" | "ls" | "doc" | "apropos" | "__vis_page_call__" => Some(tool),
-            _ if attachments::owns(tool) || shell::owns(tool) => Some(tool),
-            _ => None,
-        }?;
-        let request = Replay::new(handler, args.args, args.kwargs.unwrap_or_default());
-        let result = if handler == "__vis_page_call__" {
-            self.page_call(caller, request.arg(0))
-        } else {
-            self.invoke(caller, &request)
-                .and_then(|window| self.seal(caller, window))
+    /// Answer one call. A refused one still shows as a failed call.
+    pub fn call(
+        &self,
+        caller: &Caller,
+        call: Result<SessionCall, Refused>,
+    ) -> Result<Answer, Error> {
+        let answer = match call {
+            Ok(call) => self
+                .policy
+                .tool(caller, call.service().verb())
+                .and_then(|()| self.run(caller, call)),
+            Err(refused) => self
+                .policy
+                .tool(caller, refused.service.verb())
+                .and_then(|()| {
+                    let subject = refused.subject.unwrap_or_default();
+                    self.report(caller, refused.service, subject, Err(&refused.error));
+                    Err(refused.error)
+                }),
         };
-        Some(match result {
-            Ok(value) => HostResult::Value { value },
-            Err(error) if self.cancelled() && error.message == "The block was cancelled." => {
-                HostResult::Error {
-                    error: error.message,
-                    error_data: None,
-                    cancelled: Some(true),
-                }
-            }
-            Err(error) => error.with_tilde(self.display_home).into_host(),
-        })
-    }
-
-    /// Describe the session shell services. Bind only when a shell launcher is available.
-    pub fn session_shell_bindings() -> Vec<vis_guest::runtime::ToolBinding> {
-        shell::SESSION_SERVICES
-            .iter()
-            .map(|(name, fields, summary)| {
-                let parameter = |name: &&str| {
-                    ToolParameter::new(*name, !matches!(*name, "handle" | "steerable"))
-                };
-                vis_guest::runtime::ToolBinding {
-                    tool: (*name).into(),
-                    parameters: fields.iter().map(parameter).collect(),
-                    summary: (*summary).into(),
-                }
-            })
-            .collect()
+        answer.map_err(|error| home::with_tilde(error, self.display_home))
     }
 
     /// Only call this entry point after admitting an SDK principal. The
@@ -409,160 +306,87 @@ impl<'a> Tools<'a> {
         self.library.map(Library::guides).unwrap_or_default()
     }
 
-    fn invoke(&self, caller: &Caller, replay: &Replay) -> Result<Window, Error> {
-        let name = replay.tool.as_str();
-        self.policy.tool(
-            caller,
-            if shell::session_service(name) {
-                "bash"
-            } else {
-                name
-            },
-        )?;
-        let (result, diff) = if name == "edit" {
-            match file::edit(self.files, self.policy, caller, replay) {
-                Ok((preview, None)) => return Ok(Window::Edited(preview)),
-                Ok((preview, evidence)) => {
-                    self.changed(caller, replay);
-                    (Ok(Window::Edited(preview)), evidence)
-                }
-                Err(error) => (Err(error), None),
+    fn run(&self, caller: &Caller, call: SessionCall) -> Result<Answer, Error> {
+        match call {
+            SessionCall::Ls(call) => listing::ls(self, caller, &call),
+            SessionCall::Show(call) => {
+                let shown = file::show(self, caller, &call);
+                self.report(
+                    caller,
+                    Service::Show,
+                    call.path,
+                    shown.as_ref().map(|_| None),
+                );
+                shown.map(Answer::Text)
             }
-        } else {
-            (self.run_verb(caller, replay), None)
-        };
-        self.report(caller, replay, result.as_ref().err(), diff);
-        result
+            SessionCall::Edit(call) => {
+                let (preview, diff) = match file::edit(self.files, self.policy, caller, &call) {
+                    Ok((preview, Some(diff))) => (preview, diff),
+                    Ok((preview, None)) => return Ok(Answer::Edited(Printed::silent(preview))),
+                    Err(error) => {
+                        self.report(caller, Service::Edit, call.path, Err(&error));
+                        return Err(error);
+                    }
+                };
+                self.changed(caller, &call.path);
+                self.report(caller, Service::Edit, call.path, Ok(Some(diff)));
+                Ok(Answer::Edited(Printed::silent(preview)))
+            }
+            SessionCall::Grep(call) => {
+                let words = call.words();
+                let found = search::grep(self, caller, call);
+                self.report(caller, Service::Grep, words, found.as_ref().map(|_| None));
+                found.map(Answer::Text)
+            }
+            SessionCall::Doc(call) => Ok(Answer::Text(discovery::doc(&call, &self.guides()))),
+            SessionCall::Apropos(call) => {
+                discovery::apropos(&call, &self.guides()).map(Answer::Found)
+            }
+            SessionCall::Attach(call) => {
+                attachments::attach(self, caller, call).map(Answer::Attached)
+            }
+            SessionCall::ListAttachments(filename) => {
+                attachments::list(self, caller, filename.as_deref()).map(Answer::Files)
+            }
+            SessionCall::GetAttachment(target) => {
+                attachments::get(self, caller, &target).map(Answer::File)
+            }
+            SessionCall::ReadAttachment(target) => {
+                attachments::read(self, caller, &target).map(Answer::Text)
+            }
+            SessionCall::ShowAttachment(target) => {
+                attachments::show(self, caller, &target).map(Answer::Shown)
+            }
+            SessionCall::Shell(ask) => shell::open(self, caller, ask).map(Answer::Shell),
+            SessionCall::ShellOperation(operation) => {
+                shell::operate(self, caller, operation).map(Answer::Shell)
+            }
+            SessionCall::ShellWait(handles) => {
+                shell::look_at(self, caller, &handles).map(Answer::Shell)
+            }
+        }
     }
 
+    /// Show one finished call of a file or search verb: its change, or why it failed.
     fn report(
         &self,
         caller: &Caller,
-        replay: &Replay,
-        error: Option<&Error>,
-        diff: Option<Evidence>,
+        service: Service,
+        subject: String,
+        outcome: Result<Option<Evidence>, &Error>,
     ) {
         if let Some(activity) = self.activity
-            && let Some(mut row) = activity_rows::call(replay, error)
+            && let Some(row) = activity_rows::call(service, subject, outcome)
         {
-            if let Some(diff) = diff {
-                row.evidence = vec![diff];
-            }
             activity.call(caller, row);
         }
     }
 
-    /// Up to `count` pages from `next` on. A search makes them all at once.
-    fn following(
-        &self,
-        caller: &Caller,
-        mut next: Option<Replay>,
-        count: usize,
-    ) -> Result<Vec<Page>, Error> {
-        let mut pages = Vec::new();
-        while let Some(request) = next.filter(|_| pages.len() < count) {
-            if request.tool == "grep" {
-                self.policy.tool(caller, "grep")?;
-                let found = search::pages(self, caller, &request, count);
-                for _ in 0..found.as_ref().map_or(1, Vec::len) {
-                    self.report(caller, &request, found.as_ref().err(), None);
-                }
-                return found;
-            }
-            let Window::Page(page) = self.invoke(caller, &request)? else {
-                break;
-            };
-            next = page.next.clone();
-            pages.push(*page);
-        }
-        Ok(pages)
-    }
-
-    fn run_verb(&self, caller: &Caller, replay: &Replay) -> Result<Window, Error> {
-        match replay.tool.as_str() {
-            "grep" => search::grep(self, caller, replay),
-            "ls" => listing::ls(self, caller, replay),
-            "show" => file::show(self, caller, replay),
-            "apropos" => discovery::apropos(
-                replay.arg(0),
-                replay.arg(1).as_str().unwrap_or_default(),
-                self.guides(),
-            )
-            .map(Window::Value),
-            "doc" => Ok(Window::text(discovery::doc(
-                replay.arg(0),
-                replay.arg(1).as_str().unwrap_or_default(),
-                replay.arg(2),
-                self.guides(),
-            ))),
-            _ if attachments::owns(&replay.tool) => attachments::invoke(self, caller, replay),
-            _ if shell::owns(&replay.tool) => shell::invoke(self, caller, replay),
-            _ => Err(Error::tool("The tool is not bound to this block.")),
-        }
-    }
-
-    fn changed(&self, caller: &Caller, replay: &Replay) {
-        let Some(search) = self.search else {
-            return;
-        };
-        let Some(path) = replay.arg(0).as_str().map(spelling) else {
-            return;
-        };
-        if let Ok(grant) = self.policy.path(caller, Access::Write, &path) {
+    fn changed(&self, caller: &Caller, path: &str) {
+        if let Some(search) = self.search
+            && let Ok(grant) = self.policy.path(caller, Access::Write, &spelling(path))
+        {
             search.changed(&grant.path);
-        }
-    }
-
-    fn seal(&mut self, caller: &Caller, window: Window) -> Result<Value, Error> {
-        match window {
-            Window::Value(value) => Ok(value),
-            Window::Edited(preview) => Ok(json!(PrintEnvelope::silent(preview))),
-            Window::Page(page) => self.pages.seal(self.random, caller, *page),
-        }
-    }
-
-    fn page_call(&mut self, caller: &Caller, request: &Value) -> Result<Value, Error> {
-        self.policy.tool(caller, "__vis_page_call__")?;
-        let call = PageCall::read(request)?;
-        let saved = self.pages.admit(caller, &call)?;
-        match call.door {
-            Door::Next => {
-                let next = saved.next.ok_or_else(page::expired)?;
-                let window = self.invoke(caller, &next)?;
-                self.seal(caller, window)
-            }
-            Door::All => {
-                let mut all = saved.all;
-                let count = call.max_pages.unwrap_or_else(|| {
-                    if all.tool == "grep" {
-                        json!(10)
-                    } else {
-                        Value::Null
-                    }
-                });
-                page_count(Some(&count))?;
-                all.options.insert("max_pages".into(), count);
-                let window = self.invoke(caller, &all)?;
-                self.seal(caller, window)
-            }
-            Door::Pages => {
-                let count = match &call.max_pages {
-                    None | Some(Value::Null) => 10,
-                    Some(n) => integer(n)
-                        .ok_or_else(|| {
-                            Error::file(
-                                FileErrorKind::ValueError,
-                                "The page count must be a non-negative integer.",
-                            )
-                        })?
-                        .parse()
-                        .unwrap_or(usize::MAX),
-                };
-                self.following(caller, saved.next, count.saturating_sub(1))?
-                    .into_iter()
-                    .map(|page| self.pages.seal(self.random, caller, page))
-                    .collect()
-            }
         }
     }
 }

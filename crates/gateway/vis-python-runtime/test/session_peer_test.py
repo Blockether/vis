@@ -1806,7 +1806,7 @@ print(a,b,c,d,sep=chr(10))""",
             tools,
             [
                 "folded",
-                {"__vis_page__": {"text": "file", "all": {"token": "opaque"}}},
+                "file",
                 "history",
                 "opened",
                 {

@@ -25,7 +25,7 @@ use vis_gateway_core::store::SessionFacts;
 use vis_guest::{
     CallId,
     native::{
-        CommandPaths, HostCalls, LaunchPurpose, LaunchStdio, Launcher, WorkerProcess,
+        CommandPaths, LaunchPurpose, LaunchStdio, Launcher, SessionCalls, WorkerProcess,
         session_peer::{
             bulk::Seal,
             supervise::{
@@ -148,7 +148,7 @@ pub(in super::super) fn factory(
 struct RuntimeStart {
     package: Arc<Package>,
     launcher: Arc<dyn Launcher>,
-    native: Arc<dyn HostCalls>,
+    native: Arc<dyn SessionCalls>,
     scope: Scope,
     slot: Started,
 }
@@ -263,7 +263,7 @@ pub(super) fn codec(descriptor: &Descriptor) -> io::Result<Codec> {
 pub(in super::super) struct Peer {
     session: Arc<Session>,
     relay: Arc<Relay>,
-    native: Arc<dyn HostCalls>,
+    native: Arc<dyn SessionCalls>,
     scope: Scope,
     codec: Codec,
     revision: AtomicU64,

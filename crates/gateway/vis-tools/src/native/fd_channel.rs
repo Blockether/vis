@@ -47,7 +47,9 @@ impl FdChannel {
     pub fn receive(&self, count: usize) -> Result<Vec<OwnedFd>, Error> {
         let refused = |why: &str| Error::tool(format!("pass_fds: {why}"));
         let mut space = [MaybeUninit::uninit();
-            rustix::cmsg_space!(ScmRights(crate::shell::options::MAX_PASS_FDS + 1))];
+            rustix::cmsg_space!(ScmRights(
+                vis_guest::runtime::services::shell::MAX_PASS_FDS + 1
+            ))];
         let mut control = RecvAncillaryBuffer::new(&mut space);
         let mut payload = [0_u8; 9];
         #[cfg(target_os = "linux")]

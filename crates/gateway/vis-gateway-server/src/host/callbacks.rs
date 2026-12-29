@@ -7,7 +7,7 @@ pub(in crate::host) mod session_peer;
 mod tasks;
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use std::{
     sync::{Arc, Weak},
     time::Duration,
@@ -31,9 +31,8 @@ use vis_gateway_core::{
 #[cfg(test)]
 use vis_guest::native::HostFailure;
 use vis_guest::{
-    HostArguments, HostResult,
-    native::{CallbackCancel, HostCalls, HostRequest},
-    runtime::ToolBinding,
+    native::{CallbackCancel, SessionCalls, SessionRequest},
+    runtime::{Object, ToolBinding, services},
 };
 
 const GOAL: &str = "update_goal";
@@ -95,15 +94,6 @@ const CALLS: &[(&str, &[&str], &str)] = &[
         &[],
         "List the active sessions of the Space.",
     ),
-];
-
-/// Calls that managed a limit. The error tells an old block that no limit exists.
-const LIMIT_CALLS: &[&str] = &[
-    "council.ask_budget",
-    "council.ask_files",
-    "council.extend",
-    "council.grant",
-    "council.deny",
 ];
 
 /// List the secrets of the session. No value comes back.
@@ -169,7 +159,7 @@ fn council_options(tool: &str) -> &'static [&'static str] {
             "reply_required",
             "reply_to",
         ],
-        _ => vis_guest::runtime::services::council_read_options(tool).unwrap_or_default(),
+        _ => services::council_read_options(tool).unwrap_or_default(),
     }
 }
 
@@ -189,7 +179,7 @@ pub(super) fn reserved(name: &str) -> bool {
         history::TOOL,
         history::TEXT_TOOL,
         PACKAGE_FOLD,
-        vis_guest::native::SESSION_ASK_FORM,
+        services::SESSION_ASK_FORM,
     ]
     .iter()
     .chain(SECRET_CALLS.iter().map(|(call, _, _)| call))
@@ -262,7 +252,7 @@ impl McpTool {
     }
 
     /// The MCP arguments of one call. Keywords in `rest` join the named ones.
-    fn arguments(&self, args: HostArguments) -> Result<Value, ApiError> {
+    fn arguments(&self, mut args: Object) -> Result<Value, ApiError> {
         let invalid = || {
             ApiError::new(
                 400,
@@ -270,24 +260,20 @@ impl McpTool {
                 format!("Pass {} its MCP arguments by name.", self.id),
             )
         };
-        if !args.args.is_empty() {
-            return Err(invalid());
-        }
-        let mut named = args.kwargs.unwrap_or_default();
         if let Some(rest) = &self.rest
-            && let Some(extra) = named.remove(rest)
+            && let Some(extra) = args.remove(rest)
         {
             let Value::Object(extra) = extra else {
                 return Err(invalid());
             };
             for (key, value) in extra {
-                if named.insert(key, value).is_some() {
+                if args.insert(key, value).is_some() {
                     return Err(invalid());
                 }
             }
         }
         // Omitted keys stay absent. An explicit null can clear a remote field.
-        Ok(Value::Object(named))
+        Ok(Value::Object(args))
     }
 }
 
@@ -413,49 +399,8 @@ impl Bindings {
 }
 
 /// The id of a Council Task handle: a subagent task `a2` or a watch `w1`.
-fn task(id: &Value) -> Option<&str> {
-    let id = id.as_str()?;
+fn task(id: &str) -> Option<&str> {
     matches!(Ref::parse(id)?, Ref::Agent(_) | Ref::Watch(_)).then_some(id)
-}
-
-fn arguments(name: &str, args: HostArguments) -> Result<Value, ApiError> {
-    if LIMIT_CALLS.contains(&name) {
-        return Err(ApiError::new(
-            400,
-            "invalid-request",
-            "There is no limit. Continue the task.",
-        ));
-    }
-    let positions = CALLS
-        .iter()
-        .chain(SECRET_CALLS)
-        .find(|(call, _, _)| *call == name)
-        .map_or(&[][..], |(_, keys, _)| *keys);
-    if args.args.len() > positions.len() {
-        let takes = if positions.is_empty() {
-            "no positional arguments".to_owned()
-        } else {
-            format!(
-                "at most {} positional arguments ({})",
-                positions.len(),
-                positions.join(", ")
-            )
-        };
-        return Err(refused(format!(
-            "{name} takes {takes}, got {}",
-            args.args.len()
-        )));
-    }
-    let mut fields = args.kwargs.unwrap_or_default();
-    for (key, value) in positions.iter().zip(args.args) {
-        if fields.insert((*key).into(), value).is_some() {
-            return Err(refused(format!(
-                "{name} received \"{key}\" twice, by position and by name. Pass it once"
-            )));
-        }
-    }
-    ids(name, &fields)?;
-    Ok(Value::Object(fields))
 }
 
 fn refused(problem: impl std::fmt::Display) -> ApiError {
@@ -507,7 +452,7 @@ const COUNCIL_IDS: &[(&str, &[&str], &str, &str)] = &[
 ];
 
 /// The ID arguments of `name`: a handle dict, a list or a string where an ID belongs.
-fn ids(name: &str, fields: &Map<String, Value>) -> Result<(), ApiError> {
+fn ids(name: &str, fields: &Object) -> Result<(), ApiError> {
     let Some((_, keys, form, fix)) = COUNCIL_IDS.iter().find(|(call, _, _, _)| *call == name)
     else {
         return Ok(());
@@ -548,6 +493,23 @@ fn json_type(value: &Value) -> &'static str {
     }
 }
 
+/// The arguments of `fold_session`. The store checks them.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Fold {
+    key: Value,
+    #[serde(deserialize_with = "foreign::given")]
+    gist: Option<Value>,
+}
+
+/// The arguments of `update_goal`.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Goal {
+    #[serde(deserialize_with = "foreign::filled")]
+    status: Option<String>,
+}
+
 struct Dispatch {
     gw: Weak<Gateway>,
     sid: String,
@@ -584,7 +546,7 @@ async fn dispatch(
     sid: &str,
     activation: &str,
     name: &str,
-    args: HostArguments,
+    mut args: Object,
     bindings: &Bindings,
     control: Control<'_>,
 ) -> Result<Value, ApiError> {
@@ -614,30 +576,8 @@ async fn dispatch(
                     "Folding requires an active session block.",
                 )
             })?;
-        let mut args = args;
-        let mut fields = args.kwargs.take().unwrap_or_default();
-        let invalid = || {
-            ApiError::new(
-                400,
-                "vis/fold-session-key",
-                "fold_session takes a key and an optional gist.",
-            )
-        };
-        if args.args.len() > 2
-            || fields
-                .keys()
-                .any(|key| !matches!(key.as_str(), "key" | "gist"))
-        {
-            return Err(invalid());
-        }
-        for (key, value) in ["key", "gist"].into_iter().zip(args.args) {
-            if fields.insert(key.into(), value).is_some() {
-                return Err(invalid());
-            }
-        }
-        let key = fields.remove("key").ok_or_else(invalid)?;
+        let Fold { key, gist } = foreign::view(args);
         let store = binding.store.clone();
-        let gist = fields.remove("gist");
         let audit = binding.audit.clone();
         let before = binding.ledger.snapshot();
         return guard
@@ -660,27 +600,18 @@ async fn dispatch(
             .map(Value::String);
     }
     if name == GOAL && bindings.goal {
-        let kwargs = args.kwargs.unwrap_or_default();
-        let status = match args.args.as_slice() {
-            [status] if kwargs.is_empty() => status.as_str(),
-            [] if kwargs.len() == 1 => kwargs.get("status").and_then(Value::as_str),
-            _ => None,
-        }
-        .ok_or_else(|| {
-            ApiError::new(
-                400,
-                "invalid-request",
-                "update_goal requires status exactly once, as a positional or keyword argument.",
-            )
+        let Goal { status } = foreign::view(args);
+        let status = status.ok_or_else(|| {
+            ApiError::new(400, "invalid-request", "update_goal requires a status.")
         })?;
         return gw
             .services()
             .turns
-            .update_goal(sid.into(), activation.into(), status.into())
+            .update_goal(sid.into(), activation.into(), status)
             .await;
     }
     if secret_call(name) {
-        return secrets::call(gw, sid, activation, name, arguments(name, args)?).await;
+        return secrets::call(gw, sid, activation, name, args).await;
     }
     let mcp = bindings.mcp_tools.iter().find(|tool| tool.id == name);
     let client = bindings.tools.iter().any(|tool| tool.tool == name);
@@ -713,13 +644,15 @@ async fn dispatch(
                 .await;
         }
         if !client && let Some(extension) = extension {
+            let args = args.into();
             let own = extension.own_timeout(name, &args);
             let message = gw.services().turns.wait_for_input(sid, activation);
-            return on_own_time(control.waiting, own, message, extension.call(name, args)).await;
+            let call = extension.call(name, args);
+            return on_own_time(control.waiting, own, message, call).await;
         }
-        return super::extensions::call(gw, bindings.client.as_ref(), name, args).await;
+        return super::extensions::call(gw, bindings.client.as_ref(), name, args.into()).await;
     }
-    let mut args = arguments(name, args)?;
+    ids(name, &args)?;
     if name == "council.run" && bindings.task_door {
         bindings.handles.resolve_specs(&mut args)?;
     }
@@ -749,7 +682,6 @@ async fn dispatch(
                 "Cannot allocate a Council operation id.",
             )
         })?;
-        let args = args.as_object().cloned().unwrap_or_default();
         let mut message = council::Message::read(args, council::Purpose::Talk)?;
         if let Some(scope) = &mut source.scope {
             scope.next_form = form;
@@ -766,6 +698,7 @@ async fn dispatch(
         }
         return Ok(json!(entry));
     }
+    let args = Value::Object(args);
     let response =
         agents::host_call_observed(gw, sid, activation, name, args, control.waiting).await?;
     match name {
@@ -1020,15 +953,7 @@ mod tests {
             detail: String::new(),
             rest: Some("extra".into()),
         };
-        let args = HostArguments {
-            args: vec![],
-            kwargs: json!({"owner":null,"extra":{"assignee":null}})
-                .as_object()
-                .cloned(),
-            session: None,
-            tool_args: None,
-            call_display: None,
-        };
+        let args = foreign::view(json!({"owner":null,"extra":{"assignee":null}}));
         assert_eq!(
             tool.arguments(args).unwrap(),
             json!({"owner":null,"assignee":null})
@@ -1043,17 +968,8 @@ mod tests {
             .into()
     }
 
-    fn call(name: &str, args: Value) -> Result<Value, ApiError> {
-        arguments(
-            name,
-            HostArguments {
-                args: vec![],
-                kwargs: args.as_object().cloned(),
-                session: None,
-                tool_args: None,
-                call_display: None,
-            },
-        )
+    fn call(name: &str, args: Value) -> Result<(), ApiError> {
+        ids(name, &foreign::view(args))
     }
 
     #[test]
@@ -1097,20 +1013,6 @@ mod tests {
     }
 
     #[test]
-    fn a_removed_limit_call_says_that_no_limit_exists() {
-        let bindings = Bindings {
-            council: true,
-            subagents: true,
-            ..Default::default()
-        };
-        for name in LIMIT_CALLS {
-            let text = message(call(name, json!({"reason": "more"})).unwrap_err());
-            assert_eq!(text, "There is no limit. Continue the task.", "{name}");
-            assert!(bindings.declarations().iter().all(|row| row.tool != *name));
-        }
-    }
-
-    #[test]
     fn an_id_of_the_right_form_passes_the_gateway() {
         assert!(
             call("council.cancel", json!({"task": "a18"})).is_ok(),
@@ -1123,43 +1025,43 @@ mod tests {
     }
 
     #[test]
-    fn too_many_positional_arguments_name_the_keys() {
-        let text = message(
-            arguments(
-                "council.get",
-                HostArguments {
-                    args: vec![json!(1), json!(2)],
-                    kwargs: None,
-                    session: None,
-                    tool_args: None,
-                    call_display: None,
-                },
-            )
-            .unwrap_err(),
+    fn a_council_call_takes_its_arguments_by_place_and_by_name() {
+        use crate::host::runtime::catalog::Catalog;
+        let bindings = Bindings {
+            council: true,
+            subagents: true,
+            ..Default::default()
+        };
+        let catalog = Catalog::new(bindings.declarations()).unwrap();
+        let bound = |name, positional: Value, named: Value| {
+            let (Value::Array(positional), Value::Object(named)) = (positional, named) else {
+                panic!("a list and a map");
+            };
+            let args = services::Arguments { positional, named };
+            catalog
+                .admit(name, args)
+                .map(|args| json!(args))
+                .map_err(message)
+        };
+        assert_eq!(
+            bound(
+                "council.result",
+                json!(["All green"]),
+                json!({"outcome":"passed"})
+            ),
+            Ok(json!({"text":"All green","outcome":"passed"}))
         );
+        let extra = bound("council.get", json!([1, 2, 3]), json!({})).unwrap_err();
         assert!(
-            text.contains("council.get takes at most 1 positional"),
-            "{text}"
+            extra.contains("3 arguments by position") && extra.contains("entry_id"),
+            "{extra}"
         );
-        assert!(text.contains("entry_id"), "{text}");
-    }
-
-    #[test]
-    fn a_positional_and_named_argument_name_the_doubled_key() {
-        let text = message(
-            arguments(
-                "council.record",
-                HostArguments {
-                    args: vec![json!("child")],
-                    kwargs: Some(Map::from_iter([("session_id".into(), json!("child"))])),
-                    session: None,
-                    tool_args: None,
-                    call_display: None,
-                },
-            )
-            .unwrap_err(),
+        let twice = bound(
+            "council.record",
+            json!(["child"]),
+            json!({"session_id":"child"}),
         );
-        assert!(text.contains("\"session_id\" twice"), "{text}");
+        assert!(twice.unwrap_err().contains("\"session_id\" given twice"));
     }
 
     #[test]
@@ -1190,12 +1092,12 @@ mod tests {
         let handle = json!(owned(&gw, &bindings, id, child.clone()).unwrap());
         assert_eq!(handle["id"], "a2");
         assert_eq!(handle.as_object().unwrap().len(), 2, "{handle}");
-        assert_eq!(bindings.handles.resolve(&handle).unwrap(), "a2");
+        assert!(bindings.handles.owns(&foreign::view(&handle)));
         let again = owned(&gw, &bindings, id, child).unwrap();
         assert_eq!(json!(again), handle, "a follow-up run keeps the handle");
         let mut forged = handle;
         forged["token"] = "forged".into();
-        assert!(bindings.handles.resolve(&forged).is_none());
+        assert!(!bindings.handles.owns(&foreign::view(&forged)));
     }
 
     #[test]

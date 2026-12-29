@@ -37,7 +37,7 @@ pub(super) fn own_timeout(input: &Object) -> Option<Duration> {
 pub(super) async fn invoke(
     worker: &Worker,
     export: &Export,
-    args: HostArguments,
+    args: Arguments,
     scope: Scope<'_>,
     mut ancestors: Chain,
 ) -> Result<Value, ApiError> {
@@ -183,7 +183,7 @@ struct Invocation {
     worker: usize,
     owner: CallId,
     name: String,
-    args: HostArguments,
+    args: Arguments,
     cancel: CallbackCancel,
     reply: oneshot::Sender<HostResult>,
 }
@@ -259,8 +259,8 @@ impl Door {
         };
         let [
             Value::String(name),
-            Value::Array(args),
-            Value::Object(kwargs),
+            Value::Array(positional),
+            Value::Object(named),
         ] = <[Value; 3]>::try_from(parts).map_err(|_| HostFailure)?
         else {
             return Err(HostFailure);
@@ -274,13 +274,7 @@ impl Door {
                 worker: self.worker.load(Ordering::Relaxed),
                 owner,
                 name,
-                args: HostArguments {
-                    session: None,
-                    args,
-                    kwargs: Some(kwargs),
-                    tool_args: None,
-                    call_display: None,
-                },
+                args: Arguments { positional, named },
                 cancel,
                 reply,
             })
@@ -295,7 +289,7 @@ impl Session {
         worker_index: usize,
         owner: &CallId,
         name: &str,
-        args: HostArguments,
+        args: Arguments,
     ) -> Result<Value, ApiError> {
         let chain = self
             .chains
@@ -419,11 +413,10 @@ mod tests {
             Ok(HostResult::Value { value: Value::Null })
         ));
         let args = call.args;
-        assert_eq!(args.args.first().unwrap().as_str().unwrap().as_ptr(), first);
-        let kwargs = args.kwargs.unwrap();
+        let texts = [&args.positional[0], &args.named["key"]];
         assert_eq!(
-            kwargs.get("key").unwrap().as_str().unwrap().as_ptr(),
-            second
+            texts.map(|text| text.as_str().unwrap().as_ptr()),
+            [first, second]
         );
     }
 }

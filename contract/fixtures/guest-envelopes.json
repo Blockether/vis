@@ -42,22 +42,6 @@
       "printed": "attached a.png\n"
     },
     {
-      "name": "page",
-      "reply": {
-        "__vis_page__": {
-          "text": "a.py  1-1 of 1\n1│ x",
-          "next_offset": null,
-          "next": null,
-          "all": {
-            "token": "t"
-          },
-          "data": {}
-        }
-      },
-      "value": "a.py  1-1 of 1\n1│ x",
-      "printed": ""
-    },
-    {
       "name": "display",
       "reply": {
         "__vis_display__": "tool grep",
