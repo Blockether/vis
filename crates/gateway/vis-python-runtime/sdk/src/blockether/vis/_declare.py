@@ -60,10 +60,12 @@ from blockether.vis.providers import (
 
 if TYPE_CHECKING:
     from blockether.vis import _extension_contract as _contract
+    from blockether.vis import _extension_declaration as _root
     from blockether.vis import _types_generated as _types
     from blockether.vis._symbols import _CatalogSpec, _MethodEntry
 else:
     _contract = _LazyModule("blockether.vis._extension_contract")
+    _root = _LazyModule("blockether.vis._extension_declaration")
     _types = _LazyModule("blockether.vis._types_generated")
 
 ToolTag = Literal["observation", "mutation", "verification", "external"]
@@ -544,7 +546,7 @@ class Extension:
             if faults := declaration_problems("extension", None, data):
                 raise ValueError(f"Invalid package declaration: {' '.join(faults)}")
             package = _extension_bindings.PackageBindings(
-                cast("_contract.ExtensionDeclaration", data)
+                cast("_root.ExtensionDeclaration", data)
             )
         self._package = package
         if package is not None:
@@ -1142,14 +1144,14 @@ class Extension:
 
     def _declaration(
         self,
-    ) -> tuple[_contract.ExtensionDeclaration, _contract.Callbacks]:
+    ) -> tuple[_root.ExtensionDeclaration, _contract.Callbacks]:
         from ._extension_contract import project
 
         if self._package is not None:
             self._package.finish(self._methods)
             declaration = _extension_bindings.to_wire(self._package.declaration)
             return (
-                cast("_contract.ExtensionDeclaration", declaration),
+                cast("_root.ExtensionDeclaration", declaration),
                 self._package.callbacks,
             )
         return project(self._compile()._spec())
@@ -1164,7 +1166,7 @@ class Extension:
                 reply["grants"] = [grant.copy() for grant in self._package.grants]
         return reply
 
-    def to_declaration(self) -> _contract.ExtensionDeclaration:
+    def to_declaration(self) -> _root.ExtensionDeclaration:
         """Return the JSON declaration. Callback IDs refer to local implementations."""
         return self._declaration()[0]
 
