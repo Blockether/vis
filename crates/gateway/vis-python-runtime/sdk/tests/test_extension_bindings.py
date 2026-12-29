@@ -540,8 +540,8 @@ def test_callback_slots_and_app_names_do_not_change_on_reload():
     assert old.callbacks.keys() == new.callbacks.keys()
 
 
-# A small runtime has none of these modules. Only `Generic` takes type arguments
-# there, and `TypedDict` is only a base. An extension loads the SDK in it too.
+# MicroPython has none of the modules in `absent`. Only `Generic` takes type
+# arguments there, and `TypedDict` is only a base. It loads each module below.
 SMALL_RUNTIME = """
 import builtins, typing
 def arguments(cls, params, of=typing._generic_class_getitem):
@@ -553,7 +553,8 @@ def typed_dict(*args, **kwargs):
     raise TypeError(f"TypedDict({args[0]!r}, ...) at import")
 typed_dict.__mro_entries__ = typing.TypedDict.__mro_entries__
 typing.TypedDict = typed_dict
-absent = {"concurrent", "enum", "gzip", "itertools", "logging", "mimetypes", "queue", "urllib"}
+absent = {"abc", "concurrent", "copy", "enum", "gzip", "itertools", "logging", "mimetypes"}
+absent |= {"queue", "secrets", "shutil", "urllib"}
 load = builtins.__import__
 def guarded(name, globals=None, locals=None, fromlist=(), level=0):
     owner = (globals or {}).get("__name__", "")
@@ -563,7 +564,13 @@ def guarded(name, globals=None, locals=None, fromlist=(), level=0):
 builtins.__import__ = guarded
 from blockether.vis import Extension, _binding, _extension_bindings, activity, errors
 from blockether.vis import _declare, _extension_contract, fs, hitl, tools
-from blockether.vis._entities import shell, voice
+from blockether.vis import _activity_runtime, _attachments, _extension_refs, _host_protocol
+from blockether.vis import _local_shell, _models, _ui_runtime, _ui_types
+from blockether.vis import access, brand, hooks, keybindings, live_check, machine, notify
+from blockether.vis import providers, python, secrets, slash, sounds, speech, state
+from blockether.vis._backend import _callbacks, _extension_waits, _native_auth
+from blockether.vis._backend import _package_streams, _transport_types
+from blockether.vis._entities import history, shell, voice
 """
 
 

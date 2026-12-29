@@ -1,5 +1,7 @@
 """Load the async twins of the public SDK modules."""
 
+from __future__ import annotations
+
 from importlib import import_module
 from types import ModuleType
 

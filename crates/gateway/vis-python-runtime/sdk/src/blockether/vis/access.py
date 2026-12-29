@@ -1,5 +1,7 @@
 """Request access that an extension needs for an external program."""
 
+from __future__ import annotations
+
 from collections.abc import Callable
 from contextvars import ContextVar
 from typing import Literal

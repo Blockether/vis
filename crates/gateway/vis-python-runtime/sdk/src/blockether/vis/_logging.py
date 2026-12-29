@@ -1,5 +1,7 @@
 """Send stdlib log records from a host binding to Vis."""
 
+from __future__ import annotations
+
 import logging
 from contextvars import ContextVar
 from threading import Lock
