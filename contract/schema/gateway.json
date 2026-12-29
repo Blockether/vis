@@ -19348,6 +19348,86 @@
         "thinking"
       ]
     },
+    "space_agent_listing": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "ticket": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "alias": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$"
+        },
+        "attached": {
+          "type": "boolean"
+        },
+        "audience": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "required": [
+        "ticket",
+        "alias",
+        "attached",
+        "audience"
+      ]
+    },
+    "space_agent_change": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "ticket": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "required": [
+        "ticket"
+      ]
+    },
+    "space_agent_changed": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "accepted": {
+          "type": "boolean",
+          "const": true
+        }
+      },
+      "required": [
+        "accepted"
+      ]
+    },
+    "space_agent_discovery": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "alias": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$"
+        },
+        "human": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "offer": {
+          "$ref": "#/$defs/space_agent_offer"
+        },
+        "audience": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "required": [
+        "alias",
+        "human",
+        "offer",
+        "audience"
+      ]
+    },
     "space_agent_offer": {
       "type": "object",
       "additionalProperties": false,

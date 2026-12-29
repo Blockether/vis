@@ -146,6 +146,77 @@ class _Accepted(_Scoped):
         return cls(*_scope(row), True)
 
 
+_ALIAS = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,47}")
+
+
+@dataclass(frozen=True, slots=True)
+class _Listing(_Record):
+    ticket: str
+    alias: str
+    attached: bool
+    audience: str
+
+    @classmethod
+    def from_wire(cls, value: object) -> Self:
+        row = _fields(value, ("ticket", "alias", "attached", "audience"))
+        attached = row["attached"]
+        if not isinstance(attached, bool):
+            raise ValueError("Invalid attachment state")
+        return cls(
+            _id(row["ticket"], "ticket"),
+            _id(row["alias"], "alias", _ALIAS),
+            attached,
+            _id(row["audience"], "audience"),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class _Change(_Record):
+    ticket: str
+
+    @classmethod
+    def from_wire(cls, value: object) -> Self:
+        return cls(_id(_fields(value, ("ticket",))["ticket"], "ticket"))
+
+
+@dataclass(frozen=True, slots=True)
+class _Changed(_Record):
+    accepted: Literal[True]
+
+    @classmethod
+    def from_wire(cls, value: object) -> Self:
+        if _fields(value, ("accepted",))["accepted"] is not True:
+            raise ValueError("Unconfirmed Space change")
+        return cls(True)
+
+
+@dataclass(frozen=True, slots=True)
+class _Discovery(_Record):
+    alias: str
+    human: str
+    offer: _Offer
+    audience: str
+
+    @classmethod
+    def from_wire(cls, value: object) -> Self:
+        row = _fields(value, ("alias", "human", "offer", "audience"))
+        offer = _Offer.from_wire(row["offer"])
+        if offer.message is not None:
+            raise ValueError("Discovery cannot select a file")
+        return cls(
+            _id(row["alias"], "alias", _ALIAS),
+            _id(row["human"], "human"),
+            offer,
+            _id(row["audience"], "audience"),
+        )
+
+    def to_wire(self) -> dict[str, object]:
+        row = asdict(self)
+        row["offer"] = self.offer.to_wire()
+        self.from_wire(row)
+        return row
+
+
 def _file_metadata_text(value: object, field: str) -> str:
     text = _text(value, field)
     if len(text) > _MAX_FILE_METADATA_BYTES or (

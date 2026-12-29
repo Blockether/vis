@@ -42,6 +42,32 @@ impl SpaceAgentAsk {
     }
 }
 
+/// `gateway.json` `/$defs/space_agent_change`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SpaceAgentChange {
+    /// Bounds: `pattern` `^[0-9a-f]{64}$`.
+    pub ticket: String,
+}
+
+/// `gateway.json` `/$defs/space_agent_changed`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SpaceAgentChanged {
+    /// Bounds: only `true`.
+    pub accepted: bool,
+}
+
+/// `gateway.json` `/$defs/space_agent_discovery`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SpaceAgentDiscovery {
+    /// Bounds: `pattern` `^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$`.
+    pub alias: String,
+    /// Bounds: `pattern` `^[0-9a-f]{64}$`.
+    pub human: String,
+    pub offer: SpaceAgentOffer,
+    /// Bounds: `pattern` `^[0-9a-f]{64}$`.
+    pub audience: String,
+}
+
 /// `gateway.json` `/$defs/space_agent_entry`.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SpaceAgentEntry {
@@ -78,6 +104,18 @@ pub struct SpaceAgentFile {
     /// The file size in bytes.
     /// Bounds: `maximum` 1048576.
     pub size: u64,
+}
+
+/// `gateway.json` `/$defs/space_agent_listing`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SpaceAgentListing {
+    /// Bounds: `pattern` `^[0-9a-f]{64}$`.
+    pub ticket: String,
+    /// Bounds: `pattern` `^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$`.
+    pub alias: String,
+    pub attached: bool,
+    /// Bounds: `pattern` `^[0-9a-f]{64}$`.
+    pub audience: String,
 }
 
 /// `gateway.json` `/$defs/space_agent_offer`.

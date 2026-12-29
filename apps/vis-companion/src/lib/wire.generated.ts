@@ -2942,6 +2942,28 @@ export interface SessionRead {
 /** Where a search found its words. */
 export type SearchSide = 'request' | 'reply' | 'thinking';
 
+export interface SpaceAgentListing {
+  ticket: string;
+  alias: string;
+  attached: boolean;
+  audience: string;
+}
+
+export interface SpaceAgentChange {
+  ticket: string;
+}
+
+export interface SpaceAgentChanged {
+  accepted: true;
+}
+
+export interface SpaceAgentDiscovery {
+  alias: string;
+  human: string;
+  offer: SpaceAgentOffer;
+  audience: string;
+}
+
 export interface SpaceAgentOffer {
   scope: string;
   space: string;

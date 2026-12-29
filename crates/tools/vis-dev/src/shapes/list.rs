@@ -366,6 +366,26 @@ pub(super) const SHAPES: &[Shape] = &[
         "TranscriptionStatus",
     ),
     gateway("turns", "/$defs/turn_attachment", "TurnAttachment"),
+    gateway(
+        "space_agent",
+        "/$defs/space_agent_listing",
+        "SpaceAgentListing",
+    ),
+    gateway(
+        "space_agent",
+        "/$defs/space_agent_change",
+        "SpaceAgentChange",
+    ),
+    gateway(
+        "space_agent",
+        "/$defs/space_agent_changed",
+        "SpaceAgentChanged",
+    ),
+    gateway(
+        "space_agent",
+        "/$defs/space_agent_discovery",
+        "SpaceAgentDiscovery",
+    ),
     gateway("space_agent", "/$defs/space_agent_offer", "SpaceAgentOffer"),
     gateway("space_agent", "/$defs/space_agent_ask", "SpaceAgentAsk"),
     gateway(

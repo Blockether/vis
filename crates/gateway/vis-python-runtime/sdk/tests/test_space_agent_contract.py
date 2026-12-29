@@ -7,7 +7,11 @@ import pytest
 from blockether.vis._space_agent import (
     _Accepted,
     _Ask,
+    _Change,
+    _Changed,
+    _Discovery,
     _Entry,
+    _Listing,
     _Offer,
 )
 from jsonschema import Draft202012Validator
@@ -28,12 +32,44 @@ _RECORDS = {
 
 def test_schema_has_only_the_agent_owned_flow_records():
     assert {key for key in _SCHEMA["$defs"] if key.startswith("space_agent_")} == {
+        "space_agent_listing",
+        "space_agent_change",
+        "space_agent_changed",
+        "space_agent_discovery",
         "space_agent_offer",
         "space_agent_ask",
         "space_agent_accepted",
         "space_agent_entry",
         "space_agent_file",
     }
+
+
+def test_agent_controller_round_trips_only_reviewed_data():
+    token = "a" * 64
+    offer = {k: v for k, v in _ROWS["offer"].items() if k != "message"}
+    listing = {
+        "ticket": token,
+        "alias": "Research",
+        "attached": False,
+        "audience": token,
+    }
+    discovery = {"alias": "Research", "human": token, "offer": offer, "audience": token}
+    for record, row in (
+        (_Listing, listing),
+        (_Change, {"ticket": token}),
+        (_Changed, {"accepted": True}),
+        (_Discovery, discovery),
+    ):
+        assert record.from_wire(row).to_wire() == row
+        with pytest.raises(ValueError):
+            record.from_wire(dict(row, session="private"))
+    for alias in ("", "@Bob", "A/B", "a" * 49, "x\n"):
+        with pytest.raises(ValueError):
+            _Listing.from_wire(dict(listing, alias=alias))
+    with pytest.raises(ValueError):
+        _Discovery.from_wire(dict(discovery, offer=dict(offer, message=1)))
+    with pytest.raises(ValueError):
+        _Changed.from_wire({"accepted": 1})
 
 
 def test_fixture_has_one_example_for_each_record():
