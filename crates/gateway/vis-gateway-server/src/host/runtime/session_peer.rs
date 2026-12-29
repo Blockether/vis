@@ -2,17 +2,18 @@
 
 use super::Package;
 use std::{io, path::Path};
-use vis_contract::package::{Descriptor, Role};
+use vis_contract::{
+    package::{Descriptor, Role},
+    session_peer::PROTOCOL,
+};
 
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub(super) mod live;
 
-pub(super) const PEER_PROTOCOL: u8 = 2;
-
 pub(super) fn available(descriptor: &Descriptor) -> bool {
     cfg!(any(target_os = "macos", target_os = "linux", windows))
         && descriptor.descriptor_version == 3
-        && descriptor.protocol_for(Role::Session) == Some(PEER_PROTOCOL)
+        && descriptor.protocol_for(Role::Session) == Some(PROTOCOL)
         && vis_tools::worker::host::Target::host().is_some_and(|target| {
             !descriptor
                 .platforms
@@ -44,7 +45,12 @@ fn validate_frame(definition: Option<&str>, frame: &serde_json::Value) -> Result
     } else {
         vis_testkit::validate_root_schema(SCHEMA, frame)?;
     }
-    vis_contract::session_peer::validate_frame_limits(frame).map_err(str::to_owned)
+    let text = frame.get("text").and_then(serde_json::Value::as_str);
+    let most = vis_contract::session_peer::Limits::MAX.output_event_bytes;
+    if text.is_some_and(|text| text.len() > most) {
+        return Err("The text of the output is too long.".into());
+    }
+    Ok(())
 }
 
 /// Check the hello negotiation independently of the transport.

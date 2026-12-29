@@ -86,7 +86,7 @@ fn a_success_without_an_end_retires_and_fresh_peer_restores() {
             let mut marker = [0xff];
             peer.read.read_exact(&mut marker).unwrap();
             assert_eq!(marker, [0]);
-            let (id, chunk) = bulk::read_chunk(&mut peer.read).unwrap();
+            let (id, chunk) = read_chunk(&mut peer.read).unwrap();
             assert_eq!(request["id"], id);
             if chunk.is_empty() {
                 break;
@@ -101,12 +101,7 @@ fn a_success_without_an_end_retires_and_fresh_peer_restores() {
         finish(&mut peer);
     });
     fresh
-        .restore(
-            head.as_slice(),
-            &saved.seal,
-            fresh.codec.clone(),
-            deadline(),
-        )
+        .restore(head.as_slice(), saved.seal, &fresh.codec, deadline())
         .unwrap();
     let report = fresh.eval("read", None, FOREGROUND).unwrap();
     assert!(report.reusable);

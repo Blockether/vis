@@ -11,13 +11,10 @@ use std::{
 use vis_contract::{
     config::Sandbox,
     runtime::{SessionTool, ToolParameter},
+    session_peer::{Codec, InterruptReason, Limits, REUSE_TOOLS},
 };
-use vis_tools::worker::host::session_peer::{
-    supervise::{
-        Call, CallHandler, CallReply, EvalKey, InterruptReason, Launch, Offer, Session,
-        SessionError,
-    },
-    wire::{Codec, Limits},
+use vis_tools::worker::host::session_peer::supervise::{
+    Call, CallHandler, CallReply, EvalKey, Launch, Offer, Session, SessionError,
 };
 use vis_tools::worker::host::{LaunchPurpose, LaunchStdio, Launcher, WorkerProcess};
 
@@ -153,11 +150,9 @@ fn launch_at(
             run_dir: &scratch,
             offer: Offer {
                 codec: codec.clone(),
-                features: vec![
-                    vis_tools::worker::host::session_peer::supervise::REUSE_TOOLS.into(),
-                ],
+                features: vec![REUSE_TOOLS.into()],
                 required_features: vec![],
-                limits: Limits::default(),
+                limits: Limits::MAX,
             },
             calls,
             retired: Arc::new(|_| {}),
@@ -238,7 +233,7 @@ fn real_session_peer_parks_interrupts_and_round_trips_state() {
     peer.shutdown(deadline()).unwrap();
     let (fresh, _, _new_scratch) = launch(calls, 102);
     fresh
-        .restore(bytes.as_slice(), &capture.seal, codec, deadline())
+        .restore(bytes.as_slice(), capture.seal, &codec, deadline())
         .unwrap();
     let report = fresh.eval("print(persisted)", None, FOREGROUND).unwrap();
     assert!(report.reusable, "{report:?}");

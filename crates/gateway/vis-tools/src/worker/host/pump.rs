@@ -15,7 +15,6 @@ use writer::Writer;
 use crate::worker::HostResult;
 use crate::worker::HostValue;
 use crate::worker::codec::{Decoder, Framing, encode};
-use crate::worker::host::session_peer::wire::fits;
 use crate::worker::host::{
     CallbackCancel, ControlPipes, Error, HostCalls, HostRequest, LaunchPurpose, LaunchStdio,
     Launcher, Package, StopScope, package::CommandPaths, process::Process,
@@ -44,14 +43,14 @@ use vis_contract::{
     package::{Descriptor, PackageOperation, Role},
     worker::{
         BindOrigin, Bound, CALL_OWNED_BUS, Call, CallId, CallKind, Capabilities, DISCOVER,
-        DISCOVER_BYTES, FRAME_BYTES, Fault, FrameId, GATEWAY_STREAM, MAX_PENDING_HOST_CALLS,
-        Operation, PROTOCOL_VERSION, Reply, Request, VIEW_EVENTS, discovery_entry,
+        DISCOVER_BYTES, FRAME_BYTES, Fault, FrameId, GATEWAY_STREAM, MAX_ID,
+        MAX_PENDING_HOST_CALLS, Operation, PROTOCOL_VERSION, Reply, Request, VIEW_EVENTS,
+        discovery_entry,
     },
 };
 
 const MAX_FRAME_BURST: u32 = 4096;
 const CALL_DEPTH: usize = 16;
-const MAX_ID: u64 = 9_007_199_254_740_991;
 const REQUEST: Duration = Duration::from_secs(5);
 /// The host ends a tool call by its own limit. This is only the longest life of a block.
 const TOOL: Duration = Duration::from_secs(2110);
@@ -1103,7 +1102,7 @@ impl State {
             Effect::Discover
                 if answer
                     .as_ref()
-                    .is_ok_and(|value| !fits(value, DISCOVER_BYTES, usize::MAX)) =>
+                    .is_ok_and(|value| vis_codec::wire::json_len(value) > DISCOVER_BYTES) =>
             {
                 return Err(protocol());
             }

@@ -85,7 +85,7 @@ pub fn supports_protocol_range(min: u8, max: u8) -> bool {
     min > 0
         && [
             vis_contract::worker::PROTOCOL_VERSION,
-            super::session_peer::PEER_PROTOCOL,
+            vis_contract::session_peer::PROTOCOL,
         ]
         .into_iter()
         .any(|wire| (min..=max).contains(&wire))

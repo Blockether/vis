@@ -44,12 +44,10 @@ async fn a_legacy_target_is_checked_before_preparing_its_runtime() {
 mod session_launch {
     use super::*;
     use std::process::Command;
+    use vis_contract::session_peer::{Codec, Limits};
     use vis_tools::worker::host::{
         LaunchPurpose, LaunchStdio, Launcher, WorkerProcess,
-        session_peer::{
-            supervise::{Call, CallHandler, CallReply, EvalKey, Launch, Offer, Session},
-            wire::{Codec, Limits},
-        },
+        session_peer::supervise::{Call, CallHandler, CallReply, EvalKey, Launch, Offer, Session},
     };
 
     struct Calls;
@@ -97,7 +95,7 @@ mod session_launch {
                         },
                         features: vec![],
                         required_features: vec![],
-                        limits: Limits::default(),
+                        limits: Limits::MAX,
                     },
                     calls: Arc::new(Calls),
                     retired: Arc::new(|_| {}),

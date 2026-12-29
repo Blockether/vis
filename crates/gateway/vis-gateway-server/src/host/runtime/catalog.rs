@@ -9,9 +9,9 @@ use vis_contract::{
     open::Object,
     runtime::{SessionTool, ToolBinding},
     services::Arguments,
+    session_peer::Limits,
 };
 use vis_gateway_core::ApiError;
-use vis_tools::worker::host::session_peer::wire::Limits;
 
 /// The same immutable snapshot supplies the peer's stubs and validates invokes.
 #[derive(Debug)]
@@ -23,7 +23,7 @@ const CONTEXT_ROOM: usize = 64 << 10;
 /// The bytes that the other declarations leave for MCP tools in one configure frame.
 pub(in crate::host) fn mcp_room(others: Vec<ToolBinding>) -> usize {
     let used = Catalog::new(others).map_or(0, |catalog| json_len(&catalog.tools()));
-    Limits::default()
+    Limits::MAX
         .configure_bytes
         .saturating_sub(CONTEXT_ROOM)
         .saturating_sub(used)

@@ -1,9 +1,13 @@
-use super::super::clock::FOREGROUND;
+use super::super::{clock::FOREGROUND, tests::pipe::read_chunk};
 use super::*;
 use serde_json::json;
 use std::io::{BufRead, BufReader, PipeReader, PipeWriter, pipe};
 use std::sync::mpsc;
-use vis_contract::open::Object;
+use vis_contract::{
+    open::Object,
+    services::Arguments,
+    session_peer::{Invoke, InvokeArgs},
+};
 
 struct Fake {
     read: BufReader<PipeReader>,
@@ -39,7 +43,7 @@ impl Fake {
             let mut marker = [1];
             self.read.read_exact(&mut marker).unwrap();
             assert_eq!(marker, [0]);
-            let (id, chunk) = bulk::read_chunk(&mut self.read).unwrap();
+            let (id, chunk) = read_chunk(&mut self.read).unwrap();
             assert_eq!(id, expected);
             if chunk.is_empty() {
                 break;
@@ -93,7 +97,7 @@ fn make_session(
                     id: "fake".into(),
                     version: 1,
                 },
-                limits: Limits::default(),
+                limits: Limits::MAX,
                 features: vec![REUSE_TOOLS.into()],
                 required_features: vec![],
             },
@@ -169,12 +173,21 @@ fn dispatcher_moves_decoded_arguments_to_handler() {
     thread::scope(|scope| {
         let eval = scope.spawn(|| session.eval("", None, FOREGROUND).unwrap());
         let id = start.recv_timeout(Duration::from_secs(1)).unwrap();
-        let frame = json!({"id":1,"op":"invoke","eval":id,"revision":1,"tool":"echo","args":{"data":"x".repeat(65536)}});
-        let original = frame["args"]["data"].as_str().unwrap().as_ptr();
-        let (invoke, calls::Payload::Inline(args)) = calls::Invoke::read(frame).unwrap() else {
-            panic!()
+        let args = serde_json::from_value(json!({"data":"x".repeat(65536)})).unwrap();
+        let args = Arguments {
+            positional: Vec::new(),
+            named: args,
         };
-        calls::invoke(&session.core, invoke, args, 66000).unwrap();
+        let original = args.named["data"].as_str().unwrap().as_ptr();
+        let invoke = Invoke {
+            id: 1,
+            eval: id.as_u64().unwrap(),
+            revision: 1,
+            tool: "echo".into(),
+            args: InvokeArgs::Inline(args),
+            fold_span: None,
+        };
+        calls::invoke(&session.core, invoke, 66000, 66000).unwrap();
         let (call, reply) = rx.recv_timeout(Duration::from_secs(1)).unwrap();
         let delivered = call.args.named["data"].as_str().unwrap().as_ptr();
         assert!(reply.finish(Ok(Value::Null)));
@@ -653,10 +666,4 @@ fn a_reverse_invoke_stream_keeps_control_live_and_returns_a_blob() {
 #[test]
 fn a_cold_worker_start_gets_more_than_ten_seconds() {
     assert!(LAUNCH_LIMIT >= Duration::from_secs(30));
-}
-
-#[test]
-fn an_output_stream_reads_its_wire_text() {
-    let read: Vec<Stream> = serde_json::from_value(json!(["stdout", "stderr"])).unwrap();
-    assert_eq!(read, [Stream::Stdout, Stream::Stderr]);
 }

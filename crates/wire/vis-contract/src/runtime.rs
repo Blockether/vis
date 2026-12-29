@@ -5,7 +5,7 @@ use crate::{
     extensions::{CallableParameter, CallableParameterKind},
     steps::SourceSpan,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 include!("runtime_gen.rs");
 
@@ -35,13 +35,15 @@ pub struct Evaluation {
 }
 
 /// Why a block failed, as its runtime reports it.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BlockFault {
     pub code: String,
     pub message: String,
     /// The part of the source that failed.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub span: Option<SourceSpan>,
     /// The code outside the block that this part called.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub outside: Option<OutsideCode>,
 }
 

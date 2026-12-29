@@ -7,13 +7,13 @@ use std::{
     process::{Child, Command, ExitStatus},
     time::Instant,
 };
-use vis_contract::runtime::SessionTool;
+use vis_contract::{
+    runtime::SessionTool,
+    session_peer::{Codec, InterruptReason, Limits},
+};
 use vis_tools::worker::host::{
     ControlPipes, LaunchPurpose, LaunchStdio, Launcher, StopScope, WorkerProcess,
-    session_peer::{
-        supervise::{InterruptReason, Launch, Offer, Session, SessionError},
-        wire::{Codec, Limits},
-    },
+    session_peer::supervise::{Launch, Offer, Session, SessionError},
 };
 
 mod toy;
@@ -147,7 +147,7 @@ fn connect(bridge: Bridge, tools: &[SessionTool]) -> Session {
                     id: "fake".into(),
                     version: 1,
                 },
-                limits: Limits::default(),
+                limits: Limits::MAX,
                 features: vec![],
                 required_features: vec![],
             },

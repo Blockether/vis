@@ -1,6 +1,12 @@
-use super::{request::Answer, *};
-use serde::Serialize;
-use vis_contract::services::Arguments;
+use super::*;
+use serde::{Deserialize, Serialize};
+use vis_contract::{
+    services::Arguments,
+    session_peer::{CancelAnswer, Invoke, InvokeArgs, InvokeCancel, Numbered, Reply as Body},
+};
+
+/// What the host gives for a call.
+type CallAnswer = std::result::Result<Value, Fault>;
 
 #[derive(Debug)]
 pub struct Call {
@@ -9,7 +15,7 @@ pub struct Call {
     pub tool: String,
     pub args: Arguments,
     /// Inner literal bytes attested by the peer for this invoke only.
-    pub fold_span: Option<std::ops::Range<usize>>,
+    pub fold_span: Option<Range<usize>>,
 }
 
 /// Invoked in receive order off the reader. Enqueue work on your executor and return.
@@ -110,7 +116,7 @@ impl CallReply {
         alive
     }
 
-    pub fn finish(mut self, result: Reply) -> bool {
+    pub fn finish(mut self, result: CallAnswer) -> bool {
         self.lease
             .take()
             .is_some_and(|lease| finish(&lease, result))
@@ -136,7 +142,7 @@ fn current(state: &State, lease: &Arc<Lease>) -> bool {
             .is_some_and(|current| Arc::ptr_eq(current, lease))
 }
 
-fn finish(lease: &Arc<Lease>, result: Reply) -> bool {
+fn finish(lease: &Arc<Lease>, result: CallAnswer) -> bool {
     let reply = match result {
         Ok(value) => prepare(lease, Ok(&value)),
         Err(fault) => prepare::<Value>(lease, Err(&fault)),
@@ -212,47 +218,53 @@ fn encode_call_result<T: Serialize>(
         Ok(value) => value,
         Err(fault) => return encode_error(id, fault, limits).map(CallResult::Inline),
     };
-    let (bytes, deepest) = wire::encode_payload(value, limits.tool_result_bytes, limits.depth)?;
-    if bytes.len() > bulk::CHUNK_BYTES || bytes.len() + 512 > limits.frame_bytes {
-        let header = Answer::ValueBlob(bulk::seal(&bytes)).encode(id, limits)?;
-        let charge = header.capacity() + bytes.capacity();
-        return Ok(CallResult::Bulk(ReplyBlob {
-            header,
-            id,
-            bytes,
-            offset: 0,
-            charge,
-        }));
+    let numbered = |body: &Body<'_, T>| vis_codec::json::nested(&Numbered { id, body });
+    let (mut text, deepest) = numbered(&Body::Value(value))?;
+    // The frame ends with the value and one brace.
+    let start = value_start(id);
+    let size = text.len().saturating_sub(start + 1);
+    if size > limits.tool_result_bytes {
+        return Err(wire::invalid("session byte limit exceeded"));
     }
-    // The inline envelope consumes one level. Its u64 id and punctuation
-    // fit in the frame headroom above. Reuse the already checked JSON.
-    if deepest >= limits.depth {
+    let is_bulk = size > bulk::CHUNK_BYTES || size + 512 > limits.frame_bytes;
+    // The frame around the value takes one level. A blob has no frame.
+    if deepest - usize::from(is_bulk) > limits.depth {
         return Err(wire::invalid("session depth exceeded"));
     }
-    let mut frame = Vec::with_capacity(bytes.len() + 40);
-    write!(frame, r#"{{"id":{id},"value":"#)?;
-    frame.extend_from_slice(&bytes);
-    frame.extend_from_slice(b"}\n");
-    Ok(CallResult::Inline(frame))
+    if !is_bulk {
+        text.push(b'\n');
+        return Ok(CallResult::Inline(text));
+    }
+    let left = start..start + size;
+    let seal = Body::<T>::ValueBlob(bulk::seal(&text[left.clone()]));
+    let header = wire::encode(&Numbered { id, body: &seal }, limits)?;
+    Ok(CallResult::Bulk(ReplyBlob {
+        charge: header.capacity() + text.capacity(),
+        header,
+        id,
+        text,
+        left,
+    }))
 }
 
-fn encoded_reply(id: u64, result: Reply, limits: Limits) -> io::Result<Vec<u8>> {
-    match result {
-        Ok(value) if wire::fits(&value, limits.tool_result_bytes, limits.depth) => {
-            Answer::Value(&value).encode(id, limits)
-        }
-        Ok(_) => Err(wire::invalid("tool result limit")),
-        Err(fault) => encode_error(id, &fault, limits),
-    }
+/// Where the value starts in the frame of a reply.
+fn value_start(id: u64) -> usize {
+    let empty = Numbered {
+        id,
+        body: &Body::Value(&0),
+    };
+    vis_codec::wire::json_len(&empty) - "0}".len()
 }
 
 fn encode_error(id: u64, fault: &Fault, limits: Limits) -> io::Result<Vec<u8>> {
-    let error = serde_json::to_value(fault)?;
-    if !wire::fits(&error, limits.metadata_bytes, limits.depth) {
+    if vis_codec::wire::json_len(fault) > limits.metadata_bytes {
         return Err(wire::invalid("tool error limit"));
     }
-    wire::validate(Definition::Error, &error)?;
-    Answer::Error(fault).encode(id, limits)
+    if !fault.is_session_fault() {
+        return Err(wire::violation());
+    }
+    let body = &Body::<()>::Error(fault);
+    wire::encode(&Numbered { id, body }, limits)
 }
 
 fn end_wait(state: &mut State, id: u64) -> bool {
@@ -269,7 +281,7 @@ pub(super) enum Work {
 }
 
 pub(super) fn dispatch(handler: Arc<dyn CallHandler>) -> io::Result<mpsc::SyncSender<Work>> {
-    let (send, receive) = mpsc::sync_channel(Limits::default().pending_invokes * 2);
+    let (send, receive) = mpsc::sync_channel(Limits::MAX.pending_invokes * 2);
     thread::Builder::new()
         .name("vis-peer-dispatch".into())
         .spawn(move || {
@@ -331,126 +343,43 @@ pub(super) fn abort_all(state: &mut State) -> io::Result<()> {
     let mut result = Ok(());
     for (id, lease) in std::mem::take(&mut state.calls) {
         cancel(state.dispatch.as_ref(), &lease);
-        result =
-            result.and_then(|()| reply(state, id, Err(Fault::new("cancelled", "Eval cancelled"))));
+        result = result.and_then(|()| refuse(state, id, "cancelled", "Eval cancelled"));
     }
     result
 }
 
-fn reply(state: &mut State, id: u64, result: Reply) -> io::Result<()> {
-    let bytes = encoded_reply(id, result, state.limits)?;
+fn refuse(state: &mut State, id: u64, code: &str, message: &str) -> io::Result<()> {
+    let bytes = encode_error(id, &Fault::new(code, message), state.limits)?;
+    answer(state, bytes)
+}
+
+fn answer(state: &mut State, bytes: Vec<u8>) -> io::Result<()> {
     state.urgent(Message {
         request: None,
         bytes,
     })
 }
 
-/// An invoke of the peer without its arguments.
-#[derive(Default)]
-pub(super) struct Invoke {
-    pub(super) id: u64,
-    pub(super) eval: u64,
-    pub(super) revision: u64,
-    tool: String,
-    /// The arguments by name beside a list of the others.
-    kwargs: Option<Value>,
-    fold_span: Option<std::ops::Range<usize>>,
-}
-
-/// The arguments of an invoke: an object with their names, or a list in their order.
-pub(super) enum Payload {
-    Inline(Value),
-    /// They follow as bytes with this seal.
-    Stream(Seal),
-}
-
-#[derive(Deserialize)]
-#[serde(field_identifier, rename_all = "snake_case")]
-enum InvokeKey {
-    Id,
-    Op,
-    Eval,
-    Revision,
-    Tool,
-    Args,
-    Kwargs,
-    ArgsBlob,
-    FoldSpan,
-}
-
-#[derive(Deserialize)]
-pub(super) struct InvokeCancel {
-    pub(super) id: u64,
-    eval: u64,
-    call: u64,
-}
-
-impl Invoke {
-    /// The contract accepts only a frame with each fixed field and one form of the arguments.
-    pub(super) fn read(frame: Value) -> io::Result<(Self, Payload)> {
-        wire::validate(Definition::Invoke, &frame)?;
-        let mut invoke = Self::default();
-        let mut args = Payload::Inline(Value::Null);
-        for (key, field) in wire::fields(frame)? {
-            match InvokeKey::deserialize(wire::key(&key))? {
-                InvokeKey::Id => invoke.id = u64::deserialize(field)?,
-                InvokeKey::Op => {}
-                InvokeKey::Eval => invoke.eval = u64::deserialize(field)?,
-                InvokeKey::Revision => invoke.revision = u64::deserialize(field)?,
-                InvokeKey::Tool => invoke.tool = String::deserialize(field)?,
-                InvokeKey::Args => args = Payload::Inline(field),
-                InvokeKey::Kwargs => invoke.kwargs = Some(field),
-                InvokeKey::ArgsBlob => args = Payload::Stream(Seal::deserialize(field)?),
-                InvokeKey::FoldSpan => invoke.fold_span = Some(Deserialize::deserialize(field)?),
-            }
-        }
-        Ok((invoke, args))
-    }
-}
-
-impl InvokeCancel {
-    pub(super) fn read(frame: Value) -> io::Result<Self> {
-        wire::validate(Definition::InvokeCancel, &frame)?;
-        Ok(serde_json::from_value(frame)?)
-    }
-}
-
-/// `args` holds the arguments by name or by place. Only the places can have `kwargs` beside them.
-fn arguments(args: Value, kwargs: Option<Value>) -> io::Result<Arguments> {
-    match (args, kwargs) {
-        (Value::Object(named), None) => Ok(named.into()),
-        (Value::Array(positional), None) => Ok(positional.into()),
-        (Value::Array(positional), Some(Value::Object(named))) => {
-            Ok(Arguments { positional, named })
-        }
-        _ => Err(wire::invalid(
-            "invoke arguments are an object, or a list with kwargs",
-        )),
-    }
-}
-
+/// Give a call to the host. The peer sent it in `sent` bytes.
 pub(super) fn invoke(
     core: &Arc<Core>,
     invoke: Invoke,
-    args: Value,
     charge: usize,
+    sent: usize,
 ) -> io::Result<()> {
     let Invoke {
         id,
         eval,
         revision,
         tool,
-        kwargs,
+        args,
         fold_span: evidence,
     } = invoke;
+    let InvokeArgs::Inline(args) = args else {
+        return Err(wire::violation());
+    };
     let limits = core.state().limits;
-    let more = kwargs.as_ref().map_or(0, vis_codec::wire::json_len);
-    let left = limits.args_bytes.saturating_sub(more);
-    let fits = wire::fits(&args, left, limits.depth)
-        && kwargs
-            .as_ref()
-            .is_none_or(|named| wire::fits(named, limits.args_bytes, limits.depth));
-    let args = arguments(args, kwargs)?;
+    let fits = has_room(&args, sent, limits.args_bytes);
     let key = EvalKey {
         generation: core.generation,
         eval,
@@ -466,8 +395,8 @@ pub(super) fn invoke(
     let charge = charge * 2;
     {
         let mut state = core.state();
-        if let Some(refusal) = admission(core, &mut state, &call, fits, charge)? {
-            reply(&mut state, id, Err(refusal))?;
+        if let Some((code, message)) = admission(core, &mut state, &call, fits, charge)? {
+            refuse(&mut state, id, code, message)?;
             core.changed.notify_all();
             return Ok(());
         }
@@ -495,12 +424,20 @@ pub(super) fn invoke(
     Ok(())
 }
 
+/// Whether the arguments have at most `most` bytes.
+fn has_room(args: &Arguments, sent: usize, most: usize) -> bool {
+    let Arguments { positional, named } = args;
+    if named.is_empty() {
+        wire::fits(positional, sent, most)
+    } else if positional.is_empty() {
+        wire::fits(named, sent, most)
+    } else {
+        wire::fits(&(positional, named), sent, most.saturating_add("[,]".len()))
+    }
+}
+
 // Bad evidence must not change the result of an otherwise valid call.
-fn fold_span(
-    span: std::ops::Range<usize>,
-    source: &str,
-    args: &Arguments,
-) -> Option<std::ops::Range<usize>> {
+fn fold_span(span: Range<usize>, source: &str, args: &Arguments) -> Option<Range<usize>> {
     /// The argument of a fold that a span can prove: the second one.
     #[derive(Deserialize)]
     struct Fold<'a> {
@@ -519,7 +456,7 @@ fn admission(
     call: &Call,
     fits: bool,
     charge: usize,
-) -> io::Result<Option<Fault>> {
+) -> io::Result<Option<(&'static str, &'static str)>> {
     let live = state
         .eval
         .as_mut()
@@ -537,18 +474,15 @@ fn admission(
             .as_ref()
             .is_some_and(|clock| clock.expired(Instant::now()))
     {
-        return Ok(Some(Fault::new(
-            "cancelled",
-            "Eval is no longer admitting calls",
-        )));
+        return Ok(Some(("cancelled", "Eval is no longer admitting calls")));
     }
     if !fits {
-        return Ok(Some(Fault::new("limit", "Invoke exceeds argument bounds")));
+        return Ok(Some(("limit", "Invoke exceeds argument bounds")));
     }
     if core.working_calls.load(Ordering::Acquire) >= state.limits.pending_invokes
         || core.work.load(Ordering::Acquire) + charge > state.limits.inbound_work_bytes / 2
     {
-        return Ok(Some(Fault::new("overload", "Invoke lane is full")));
+        return Ok(Some(("overload", "Invoke lane is full")));
     }
     core.working_calls.fetch_add(1, Ordering::AcqRel);
     core.work.fetch_add(charge, Ordering::AcqRel);
@@ -566,16 +500,14 @@ pub(super) fn invoke_cancel(
     let status = if let Some(lease) = state.calls.remove(&call) {
         end_wait(&mut state, call);
         cancel(state.dispatch.as_ref(), &lease);
-        reply(
-            &mut state,
-            call,
-            Err(Fault::new("cancelled", "Invoke cancelled")),
-        )?;
-        "accepted"
+        refuse(&mut state, call, "cancelled", "Invoke cancelled")?;
+        CancelAnswer::Accepted
     } else {
-        "already_done"
+        CancelAnswer::AlreadyDone
     };
-    reply(&mut state, id, Ok(status.into()))?;
+    let body = &Body::Value(&status);
+    let bytes = wire::encode(&Numbered { id, body }, state.limits)?;
+    answer(&mut state, bytes)?;
     core.changed.notify_all();
     Ok(())
 }
@@ -591,14 +523,14 @@ mod tests {
         let mut limits = Limits {
             tool_result_bytes: serde_json::to_vec(&value).unwrap().len(),
             depth: 3,
-            ..Limits::default()
+            ..Limits::MAX
         };
         let CallResult::Inline(frame) = encode_call_result(123, Ok(&value), limits).unwrap() else {
             panic!()
         };
         assert_eq!(
-            frame,
-            encoded_reply(123, Ok(value.clone()), limits).unwrap()
+            frame.strip_suffix(b"\n").unwrap(),
+            json!({"id":123,"value":value}).to_string().as_bytes()
         );
         limits.depth -= 1;
         assert!(encode_call_result(123, Ok(&value), limits).is_err());
@@ -611,11 +543,10 @@ mod tests {
     fn bulk_seals_exact_payload_without_line_ending() {
         let value = Value::String("x".repeat(bulk::CHUNK_BYTES));
         let expected = serde_json::to_vec(&value).unwrap();
-        let CallResult::Bulk(blob) = encode_call_result(5, Ok(&value), Limits::default()).unwrap()
-        else {
+        let CallResult::Bulk(blob) = encode_call_result(5, Ok(&value), Limits::MAX).unwrap() else {
             panic!()
         };
-        assert_eq!(blob.bytes, expected);
+        assert_eq!(blob.text[blob.left], expected);
         assert_eq!(
             serde_json::from_slice::<Value>(&blob.header).unwrap(),
             json!({"id":5,"value_blob":bulk::seal(&expected)})

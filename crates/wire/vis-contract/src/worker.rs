@@ -26,6 +26,9 @@ pub const DISCOVER_BYTES: usize = 1024 * 1024;
 pub const FRAME_BYTES: usize = 20 * 1024 * 1024;
 pub const STATE_BYTES: u32 = 256 * 1024 * 1024;
 
+/// The largest ID: a whole number that each peer reads exactly.
+pub const MAX_ID: u64 = 9_007_199_254_740_991;
+
 /// The session whose names a worker holds.
 #[derive(Clone, Debug, Eq, Hash, PartialEq, Deserialize, Serialize)]
 #[serde(transparent)]

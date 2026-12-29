@@ -1,4 +1,5 @@
-use super::{request::Source, *};
+use super::*;
+use vis_contract::session_peer::Source;
 
 impl Session {
     /// Register a cancellable eval before encoding or handing it to the writer.
@@ -62,7 +63,7 @@ impl Session {
             output: Vec::new(),
             truncated: false,
             source: Arc::from(source),
-            source_offset: None,
+            source_left: None,
         });
         Ok(id)
     }
@@ -82,7 +83,7 @@ impl Session {
             },
             name,
         };
-        let bytes = request.encode(id, limits)?;
+        let bytes = wire::encode_request(id, &request, limits)?;
         {
             let mut state = self.core.state();
             state.check_open()?;
@@ -90,8 +91,8 @@ impl Session {
             if eval.cancelled.is_some() {
                 return Ok(());
             }
-            eval.source_offset = bulk.then_some(0);
-            state.register(id, request.reply(), bytes);
+            eval.source_left = bulk.then_some(0..source.len());
+            state.register(id, request.answer(), bytes);
             state.used = true;
             self.core.changed.notify_all();
         }
@@ -128,7 +129,7 @@ impl Session {
                 .map(|cancelled| cancelled.expires)
                 .or_else(|| eval.clock.as_ref().map(Clock::deadline))
                 .unwrap_or(queued_deadline);
-            let sending = eval.clock.is_none() || eval.source_offset.is_some();
+            let sending = eval.clock.is_none() || eval.source_left.is_some();
             let deadline = if sending {
                 deadline.min(queued_deadline)
             } else {
@@ -151,8 +152,7 @@ impl Session {
             state.pending.remove(&interrupt);
         }
         drop(state);
-        let truncated =
-            eval.truncated || result.as_ref().is_ok_and(|v| EvalFlags::read(v).truncated);
+        let truncated = eval.truncated || result.as_ref().is_ok_and(|answer| answer.truncated);
         let mut result = result;
         if !reusable {
             core.fail("eval did not prove reusable state");
@@ -173,7 +173,7 @@ impl Session {
     }
 }
 
-fn completed(state: &mut State, id: u64) -> Option<(Result<Value>, bool, bool)> {
+fn completed(state: &mut State, id: u64) -> Option<(Result<EvalAnswer>, bool, bool)> {
     let eval = state.eval.as_ref()?;
     if let Some(cancelled) = eval.cancelled {
         match cancelled.interrupt {
@@ -192,17 +192,20 @@ fn completed(state: &mut State, id: u64) -> Option<(Result<Value>, bool, bool)> 
             None => {}
         }
     }
-    if eval.source_offset.is_some() {
+    if eval.source_left.is_some() {
         return None;
     }
-    let body = state.pending.get_mut(&id)?.result.take()?;
-    let reusable = body
-        .as_ref()
-        .is_ok_and(|value| EvalFlags::read(value).reusable);
-    let result = if eval.cancelled.is_some() {
+    let is_cancelled = eval.cancelled.is_some();
+    let answer = match state.pending.get_mut(&id)?.result.take()? {
+        Ok(Answer::Eval(answer)) => Ok(*answer),
+        Ok(_) => Err(wire::violation().into()),
+        Err(fault) => Err(SessionError::Peer(fault)),
+    };
+    let reusable = answer.as_ref().is_ok_and(|answer| answer.reusable);
+    let result = if is_cancelled {
         Err(cancel_error())
     } else {
-        body.map_err(SessionError::Peer)
+        answer
     };
     Some((result, reusable, !reusable))
 }
@@ -237,7 +240,7 @@ fn cancel_eval(state: &mut State, reason: InterruptReason) -> Result<bool> {
         calls::abort_all(state)?;
         let irq = state.next()?;
         let request = Request::Interrupt { eval: id, reason };
-        let bytes = request.encode(irq, state.limits)?;
+        let bytes = wire::encode_request(irq, &request, state.limits)?;
         state.urgent(Message {
             request: Some(irq),
             bytes,
@@ -245,7 +248,7 @@ fn cancel_eval(state: &mut State, reason: InterruptReason) -> Result<bool> {
         state.pending.insert(
             irq,
             Pending {
-                def: request.reply(),
+                kind: request.answer(),
                 sent: false,
                 result: None,
             },

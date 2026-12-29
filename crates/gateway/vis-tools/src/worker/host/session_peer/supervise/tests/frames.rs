@@ -253,7 +253,8 @@ fn an_eval_answer_has_bounds() {
         if let Some(expected) = expected {
             assert_eq!(reason(report), expected, "{fields}");
         } else {
-            assert_eq!(report.result.unwrap(), answer, "{fields}");
+            let read = Answer::Eval(Box::new(report.result.unwrap()));
+            assert_eq!(Some(read), AnswerKind::Eval.read(answer), "{fields}");
         }
     }
 }
@@ -301,7 +302,7 @@ fn a_literal_number_marker_reaches_the_host_as_a_map() {
             .unwrap();
         },
     );
-    assert!(report.result.unwrap()["value"].is_object());
+    assert!(report.result.unwrap().value.unwrap().is_object());
 
     let (tx, rx) = mpsc::channel();
     let (session, fake) = make_session(Arc::new(Calls(tx)), move |mut peer| {

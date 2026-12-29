@@ -1,19 +1,19 @@
 //! One confined process generation. A reader never waits for a service or writer.
 
 use super::{
-    bulk::{self, Seal},
+    bulk::{self, Chunk},
     clock::Clock,
-    wire::{self, Codec, Definition, Limits},
+    wire,
 };
 use crate::worker::host::{
     ControlPipes, LaunchPurpose, LaunchStdio, Launcher, StopScope, process::Process,
 };
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, VecDeque},
     fmt,
     io::{self, BufReader, Read, Write},
+    ops::Range,
     path::Path,
     process::Command,
     sync::{
@@ -25,20 +25,23 @@ use std::{
     time::{Duration, Instant},
 };
 use vis_codec::etag::Sha256;
-use vis_contract::{package::Role, runtime::SessionTool, worker::Fault};
+use vis_contract::{
+    package::{Role, Sha256 as Digest},
+    runtime::SessionTool,
+    session_peer::{
+        Answer, AnswerKind, CaptureAnswer, Codec, EvalAnswer, HelloAnswer, InterruptReason, Limits,
+        Omission, Output, PROTOCOL, REUSE_TOOLS, Request, Seal, Sink, are_features, is_id,
+    },
+    worker::Fault,
+};
 
 mod calls;
 mod eval;
 mod peer;
-mod request;
 #[cfg(test)]
 mod tests;
 mod transfer;
 pub use calls::{Call, CallHandler, CallReply, PreparedReply, ReplyEncoder};
-use request::{Request, Sink};
-
-/// A configure frame may retain the last acknowledged tool declarations.
-pub const REUSE_TOOLS: &str = "reuse-tools";
 
 const START_LIMIT: Duration = Duration::from_secs(10);
 // A first jailed worker start on a fresh Windows ARM64 runner took over 10 s.
@@ -74,33 +77,8 @@ impl fmt::Display for SessionError {
 impl std::error::Error for SessionError {}
 
 type Result<T> = std::result::Result<T, SessionError>;
-type Reply = std::result::Result<Value, Fault>;
+type Reply = std::result::Result<Answer, Fault>;
 type Retired = dyn Fn(u64) + Send + Sync;
-
-/// The flags of an eval answer. The answer itself stays JSON for the caller.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct EvalFlags {
-    last_seq: Option<u64>,
-    truncated: bool,
-    reusable: bool,
-}
-impl EvalFlags {
-    fn read(value: &Value) -> Self {
-        Self::deserialize(value).unwrap_or_default()
-    }
-}
-
-/// The features a hello answer selects.
-#[derive(Deserialize)]
-struct Selected {
-    features: Vec<String>,
-}
-
-#[derive(Deserialize)]
-struct Captured {
-    omissions: Vec<Omission>,
-}
 
 /// The host supplies the reviewed interpreter command, environment and jail.
 /// The retirement hook signals phase 2 to restore the prior checkpoint, never
@@ -123,28 +101,6 @@ pub struct Offer {
     pub limits: Limits,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum InterruptReason {
-    User,
-    Deadline,
-    Stop,
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
-#[serde(rename_all = "lowercase")]
-pub enum Stream {
-    Stdout,
-    Stderr,
-}
-
-#[derive(Debug)]
-pub struct Output {
-    pub seq: u64,
-    pub stream: Stream,
-    pub text: String,
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct EvalKey {
     pub generation: u64,
@@ -158,7 +114,7 @@ pub struct EvalKey {
     reason = "Reuse, truncation and incomplete evidence are independent"
 )]
 pub struct EvalReport {
-    pub result: Result<Value>,
+    pub result: Result<EvalAnswer>,
     pub cancelled: Option<InterruptReason>,
     pub reusable: bool,
     pub output: Vec<Output>,
@@ -170,13 +126,6 @@ pub struct EvalReport {
 pub struct Capture {
     pub seal: Seal,
     pub omissions: Vec<Omission>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Omission {
-    pub name: String,
-    pub reason: String,
 }
 
 struct Permit;
@@ -231,7 +180,8 @@ struct State {
     recover: bool,
     clean_eof: bool,
     normal: Option<Message>,
-    outbound: Option<Vec<u8>>,
+    /// A chunk of a restore, and the request that it belongs to.
+    outbound: Option<(u64, Vec<u8>)>,
     capture: Option<CaptureStream>,
     urgent: VecDeque<Message>,
     blobs: VecDeque<ReplyBlob>,
@@ -257,16 +207,19 @@ struct CaptureStream {
 }
 
 struct Pending {
-    def: Definition,
+    kind: AnswerKind,
     sent: bool,
     result: Option<Reply>,
 }
 
+/// The value of a reply. It goes to the peer in chunks.
 struct ReplyBlob {
     header: Vec<u8>,
     id: u64,
-    bytes: Vec<u8>,
-    offset: usize,
+    /// The whole text of the frame.
+    text: Vec<u8>,
+    /// The bytes of the value in it that the peer does not have.
+    left: Range<usize>,
     charge: usize,
 }
 
@@ -286,7 +239,8 @@ struct Eval {
     output: Vec<Output>,
     truncated: bool,
     source: Arc<str>,
-    source_offset: Option<usize>,
+    /// The bytes of the source that the peer does not have, while they go out in chunks.
+    source_left: Option<Range<usize>>,
 }
 
 #[derive(Clone, Copy)]
@@ -384,7 +338,7 @@ impl Core {
         }
     }
 
-    fn wait_reply(&self, id: u64, deadline: Instant) -> Result<Value> {
+    fn wait_reply(&self, id: u64, deadline: Instant) -> Result<Answer> {
         let mut state = self.state();
         loop {
             if let Some(result) = state
@@ -419,11 +373,11 @@ impl Core {
         let id = state.next()?;
         let limits = state.limits;
         drop(state);
-        let bytes = request.encode(id, limits)?;
+        let bytes = wire::encode_request(id, request, limits)?;
         let mut state = self.state();
         state.check_open()?;
         admit(&mut state, id);
-        state.register(id, request.reply(), bytes);
+        state.register(id, request.answer(), bytes);
         self.changed.notify_all();
         Ok(id)
     }
@@ -438,15 +392,18 @@ impl State {
 
     fn next(&mut self) -> io::Result<u64> {
         self.next_id += 1;
-        wire::validate(Definition::Id, &self.next_id.into())?;
-        Ok(self.next_id)
+        if is_id(self.next_id) {
+            Ok(self.next_id)
+        } else {
+            Err(wire::violation())
+        }
     }
 
-    fn register(&mut self, id: u64, def: Definition, bytes: Vec<u8>) {
+    fn register(&mut self, id: u64, kind: AnswerKind, bytes: Vec<u8>) {
         self.pending.insert(
             id,
             Pending {
-                def,
+                kind,
                 sent: false,
                 result: None,
             },
@@ -557,14 +514,16 @@ impl Session {
 
     fn hello(&mut self, offer: &Offer, deadline: Instant) -> Result<()> {
         let id = self.core.enqueue(&Request::Hello {
-            protocol_version: request::PROTOCOL,
+            protocol_version: PROTOCOL,
             role: Role::Session,
             limits: offer.limits,
             features: &offer.features,
         })?;
-        let reply = self.core.wait_reply(id, deadline)?;
-        self.reuse_tools = Selected::deserialize(&reply)
-            .is_ok_and(|reply| reply.features.iter().any(|f| f == REUSE_TOOLS));
+        let Answer::Hello(HelloAnswer { features, .. }) = self.core.wait_reply(id, deadline)?
+        else {
+            return Err(wire::violation().into());
+        };
+        self.reuse_tools = features.iter().any(|name| name == REUSE_TOOLS);
         Ok(())
     }
 
@@ -676,11 +635,13 @@ impl Session {
             }
             drop(self.core.deadline(state, deadline));
         };
-        let reply = self.core.wait_reply(id, deadline)?;
-        let Captured { omissions } = serde_json::from_value(reply).map_err(io::Error::other)?;
+        let Answer::Capture(CaptureAnswer { omissions }) = self.core.wait_reply(id, deadline)?
+        else {
+            return Err(wire::violation().into());
+        };
         let seal = Seal {
             bytes: total,
-            sha256: bulk::hex(&hash.finalize()),
+            sha256: Digest(hash.finalize()),
         };
         Ok((
             Capture { seal, omissions },
@@ -691,21 +652,21 @@ impl Session {
     pub fn restore(
         &self,
         source: impl Read + Send,
-        seal: &Seal,
-        codec: Codec,
+        seal: Seal,
+        codec: &Codec,
         deadline: Instant,
     ) -> Result<()> {
         let _op = self.operation()?;
         self.check_bulk(seal.bytes)?;
-        if self.core.state().used || codec != self.codec || !wire::sha256(&seal.sha256) {
+        if self.core.state().used || *codec != self.codec {
             return Err(wire::invalid(
-                "restore requires a fresh configured generation and its reviewed codec and seal",
+                "restore requires a fresh configured generation and its reviewed codec",
             )
             .into());
         }
         let id = self.core.enqueue(&Request::Restore {
             source: seal,
-            codec: &codec,
+            codec,
         })?;
         self.core.state().used = true;
         let result = self
@@ -776,15 +737,12 @@ struct Connection {
 }
 
 fn validate_offer(offer: &Offer) -> Result<()> {
-    if !offer.limits.within(Limits::default()) {
+    if !offer.limits.within(Limits::MAX) {
         return Err(wire::invalid("invalid session offer limits").into());
     }
-    let checked = |definition, part: serde_json::Result<Value>| {
-        part.map_err(io::Error::from)
-            .and_then(|part| wire::validate(definition, &part))
-    };
-    checked(Definition::Codec, serde_json::to_value(&offer.codec))?;
-    checked(Definition::Features, serde_json::to_value(&offer.features))?;
+    if !offer.codec.is_valid() || !are_features(&offer.features) {
+        return Err(wire::violation().into());
+    }
     if !offer
         .required_features
         .iter()

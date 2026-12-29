@@ -1,142 +1,21 @@
 use super::{
-    calls::{Invoke, InvokeCancel, Payload},
+    super::frame::{self, Body, Frame, Received},
     *,
 };
-use serde::{Deserializer, de::IgnoredAny};
+use vis_contract::session_peer::{Invoke, InvokeArgs, Repair, arguments, read_fault};
 
-/// The fields that tell the kinds of peer frames apart. The contract then checks the whole frame.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Head {
-    id: Unchecked<u64>,
-    op: Unchecked<PeerOp>,
-    event: Unchecked<IgnoredAny>,
-    error: Unchecked<IgnoredAny>,
-    args_blob: Unchecked<IgnoredAny>,
-}
+/// A pipe gives at most this many bytes at once.
+const PIPE_BYTES: usize = 65_536;
 
-/// A field before the contract checks its frame. A null is `Invalid`, not `Absent`.
-#[derive(Default)]
-enum Unchecked<T> {
-    #[default]
-    Absent,
-    Invalid,
-    Valid(T),
-}
-
-/// An identifier takes only a text, not a map with one key.
-#[derive(Deserialize)]
-#[serde(field_identifier, rename_all = "snake_case")]
-enum PeerOp {
-    Invoke,
-    InvokeCancel,
-    #[serde(other)]
-    Other,
-}
-
-#[derive(Deserialize)]
-struct OutputFrame {
-    eval: u64,
-    seq: u64,
-    stream: Stream,
-    text: String,
-}
-
-/// What a reply has next to its id. The value belongs to the request.
-enum Body {
-    Value(Value),
-    Error(Value),
-}
-
-#[derive(Deserialize)]
-#[serde(field_identifier, rename_all = "snake_case")]
-enum ReplyKey {
-    Id,
-    Value,
-    Error,
-}
-
-/// The fields of an eval answer that have bounds.
-#[derive(Default)]
-struct Answer<'a> {
-    display: Option<&'a str>,
-    repair: Option<wire::Repair>,
-    fault: Option<&'a Value>,
-    value: Option<&'a Value>,
-}
-
-#[derive(Deserialize)]
-#[serde(field_identifier, rename_all = "snake_case")]
-enum AnswerKey {
-    Display,
-    Repair,
-    Fault,
-    Value,
-    #[serde(other)]
-    Other,
-}
-
-#[derive(Deserialize)]
-struct FaultPlace {
-    span: Option<Span>,
-}
-
-#[derive(Deserialize)]
-struct Span {
-    start: usize,
-    end: usize,
-}
-
-/// What a hello answer selects.
-#[derive(Deserialize)]
-struct Hello {
-    limits: Limits,
-    codec: Codec,
-    features: Vec<String>,
-}
-
-impl Head {
-    fn read(frame: &Value) -> Self {
-        // Serde takes a list as a struct too.
-        frame
-            .as_object()
-            .and_then(|row| Self::deserialize(row).ok())
-            .unwrap_or_default()
-    }
-}
-
-impl<'de, T: Deserialize<'de>> Deserialize<'de> for Unchecked<T> {
-    fn deserialize<D: Deserializer<'de>>(input: D) -> std::result::Result<Self, D::Error> {
-        Ok(T::deserialize(input).map_or(Self::Invalid, Self::Valid))
-    }
-}
-
-impl<T> Unchecked<T> {
-    fn is_present(&self) -> bool {
-        !matches!(self, Self::Absent)
-    }
-
-    fn valid(self) -> Option<T> {
-        match self {
-            Self::Valid(value) => Some(value),
-            Self::Absent | Self::Invalid => None,
-        }
-    }
-}
-
-impl Body {
-    fn read(definition: Definition, frame: Value) -> io::Result<Self> {
-        wire::validate(definition, &frame)?;
-        let mut body = None;
-        for (key, field) in wire::fields(frame)? {
-            match ReplyKey::deserialize(wire::key(&key))? {
-                ReplyKey::Id => {}
-                ReplyKey::Value => body = Some(Self::Value(field)),
-                ReplyKey::Error => body = Some(Self::Error(field)),
-            }
-        }
-        body.ok_or_else(|| wire::invalid("invalid reply frame"))
-    }
+/// What the writer sends next.
+enum Next {
+    Line(Vec<u8>),
+    /// A part of the source of the eval.
+    Source(u64, Arc<str>, Range<usize>),
+    /// A part of the value of the active reply.
+    Value(Range<usize>),
+    /// A part of a restored state.
+    State(u64, Vec<u8>),
 }
 
 pub(super) fn start(core: &Arc<Core>, pipes: ControlPipes) -> io::Result<()> {
@@ -149,8 +28,8 @@ pub(super) fn start(core: &Arc<Core>, pipes: ControlPipes) -> io::Result<()> {
     thread::Builder::new()
         .name("vis-peer-reader".into())
         .spawn(move || {
-            let error =
-                read_all(&reader, BufReader::new(pipes.read)).expect_err("reader ends on error");
+            let error = read_all(&reader, BufReader::with_capacity(PIPE_BYTES, pipes.read))
+                .expect_err("reader ends on error");
             if error.kind() == io::ErrorKind::UnexpectedEof {
                 reader.state().clean_eof = true;
             }
@@ -168,79 +47,76 @@ pub(super) fn start(core: &Arc<Core>, pipes: ControlPipes) -> io::Result<()> {
 
 fn write_all(core: &Core, mut pipe: impl Write) -> io::Result<()> {
     let mut active = None;
-    loop {
-        let Some(message) = take(core, &mut active)? else {
-            return Ok(());
-        };
-        pipe.write_all(&message.bytes)?;
+    while let Some(next) = take(core, &mut active) {
+        match next {
+            Next::Line(bytes) => pipe.write_all(&bytes)?,
+            Next::Source(id, source, part) => {
+                bulk::write_chunk(&mut pipe, id, &source.as_bytes()[part])?;
+            }
+            Next::State(id, bytes) => bulk::write_chunk(&mut pipe, id, &bytes)?,
+            Next::Value(part) => {
+                let Some(blob) = &active else {
+                    continue;
+                };
+                bulk::write_chunk(&mut pipe, blob.id, &blob.text[part.clone()])?;
+                // An empty chunk ends the value.
+                if part.is_empty() {
+                    core.state().urgent_bytes -= blob.charge;
+                    active = None;
+                }
+            }
+        }
     }
+    Ok(())
 }
 
-fn chunk(id: u64, data: &[u8], offset: usize) -> io::Result<(Message, Option<usize>)> {
-    let end = (offset + bulk::CHUNK_BYTES).min(data.len());
-    let mut bytes = Vec::with_capacity(end - offset + 13);
-    bulk::write_chunk(&mut bytes, id, &data[offset..end])?;
-    Ok((
-        Message {
-            request: None,
-            bytes,
-        },
-        (end != offset).then_some(end),
-    ))
+/// Take the next chunk from `left`. The empty one at the end tells the peer that it has all bytes.
+fn next_part(left: &mut Range<usize>) -> Range<usize> {
+    let end = left.end.min(left.start + bulk::CHUNK_BYTES);
+    let part = left.start..end;
+    left.start = end;
+    part
 }
 
-fn take(core: &Core, active: &mut Option<ReplyBlob>) -> io::Result<Option<Message>> {
+fn take(core: &Core, active: &mut Option<ReplyBlob>) -> Option<Next> {
     let mut state = core.state();
     loop {
         if state.closed.is_some() {
-            return Ok(None);
+            return None;
         }
         if let Some(message) = state.urgent.pop_front() {
             state.urgent_bytes -= message.bytes.capacity();
             commit(core, &mut state, &message);
-            return Ok(Some(message));
+            return Some(Next::Line(message.bytes));
         }
         if let Some(message) = state.normal.take() {
             commit(core, &mut state, &message);
-            return Ok(Some(message));
+            return Some(Next::Line(message.bytes));
         }
-        if let Some(bytes) = state.outbound.take() {
+        if let Some((id, chunk)) = state.outbound.take() {
             core.changed.notify_all();
-            return Ok(Some(Message {
-                request: None,
-                bytes,
-            }));
+            return Some(Next::State(id, chunk));
         }
         // A source is immutable and already sealed. Stream it from the eval,
         // checking for interrupts between chunks just like a tool reply.
         if let Some(eval) = state.eval.as_mut()
             && eval.clock.is_some()
-            && let Some(offset) = eval.source_offset
+            && let Some(left) = &mut eval.source_left
         {
-            let (message, next) = chunk(eval.id, eval.source.as_bytes(), offset)?;
-            eval.source_offset = next;
-            if next.is_none() {
+            let part = next_part(left);
+            if part.is_empty() {
+                eval.source_left = None;
                 core.changed.notify_all();
             }
-            return Ok(Some(message));
+            return Some(Next::Source(eval.id, Arc::clone(&eval.source), part));
         }
         if let Some(blob) = active {
-            let (message, next) = chunk(blob.id, &blob.bytes, blob.offset)?;
-            if let Some(offset) = next {
-                blob.offset = offset;
-            } else {
-                state.urgent_bytes -= blob.charge;
-                *active = None;
-            }
-            return Ok(Some(message));
+            return Some(Next::Value(next_part(&mut blob.left)));
         }
         if let Some(mut blob) = state.blobs.pop_front() {
-            let bytes = std::mem::take(&mut blob.header);
+            let header = std::mem::take(&mut blob.header);
             *active = Some(blob);
-            return Ok(Some(Message {
-                request: None,
-                bytes,
-            }));
+            return Some(Next::Line(header));
         }
         state = core
             .changed
@@ -263,7 +139,7 @@ fn commit(core: &Core, state: &mut State, message: &Message) {
 }
 
 fn read_all(core: &Arc<Core>, mut input: impl io::BufRead) -> io::Result<()> {
-    let mut incoming = None;
+    let mut incoming: Option<InvokeStream> = None;
     loop {
         let mut limits = core.state().limits;
         limits.inbound_work_bytes = limits
@@ -271,50 +147,75 @@ fn read_all(core: &Arc<Core>, mut input: impl io::BufRead) -> io::Result<()> {
             .saturating_sub(core.work.load(Ordering::Acquire));
         if input.fill_buf()?.first() == Some(&0) {
             input.consume(1);
-            let (id, chunk) = bulk::read_chunk(&mut input)?;
-            if incoming.is_some() {
-                invoke_chunk(core, &mut incoming, id, chunk, limits)?;
+            let chunk = Chunk::read(&mut input)?;
+            if let Some(stream) = &mut incoming {
+                if stream.add(chunk, &mut input)? {
+                    let stream = incoming.take().expect("active invoke stream");
+                    stream.finish(core, limits)?;
+                }
             } else {
-                core.capture_chunk(id, chunk)?;
+                let mut bytes = Vec::new();
+                chunk.read_into(&mut input, &mut bytes)?;
+                core.capture_chunk(chunk.id, bytes)?;
             }
             continue;
         }
-        let (frame, charge) = wire::read(&mut input, limits)?;
-        let head = Head::read(&frame);
-        if head.args_blob.is_present() {
-            open_invoke(core, &mut incoming, frame, charge, limits)?;
-        } else {
-            if !head.op.is_present()
-                && let (Some(stream), Unchecked::Valid(id)) = (&incoming, &head.id)
-                && *id == stream.invoke.eval
-            {
-                return Err(wire::invalid("eval settled with unfinished invoke stream"));
+        let Received {
+            frame,
+            charge,
+            sent,
+        } = wire::read(&mut input, limits, |line, budget| {
+            frame::read(line, limits.depth, budget)
+        })?;
+        match frame {
+            Frame::Output(output) => add_output(core, output)?,
+            Frame::Invoke(invoke) => match &invoke.args {
+                InvokeArgs::Inline(_) => {
+                    note_request(core, invoke.id)?;
+                    calls::invoke(core, invoke, charge, sent)?;
+                }
+                InvokeArgs::Blob { seal, .. } => {
+                    if incoming.is_some() {
+                        return Err(wire::invalid("overlapping invoke streams"));
+                    }
+                    let size = open_invoke(core, &invoke, *seal, limits)?;
+                    incoming = Some(InvokeStream {
+                        seal: *seal,
+                        invoke,
+                        bytes: Vec::with_capacity(size),
+                        charge,
+                        sent,
+                    });
+                }
+            },
+            Frame::InvokeCancel(cancel) => {
+                note_request(core, cancel.id)?;
+                calls::invoke_cancel(core, cancel)?;
             }
-            dispatch(core, head, frame, charge)?;
+            Frame::Reply(id, body) => {
+                if body.is_some()
+                    && let Some(stream) = &incoming
+                    && id == stream.invoke.eval
+                {
+                    return Err(wire::invalid("eval settled with unfinished invoke stream"));
+                }
+                reply(core, id, body, sent)?;
+            }
         }
     }
 }
 
+/// An invoke whose arguments still come.
 struct InvokeStream {
     invoke: Invoke,
     seal: Seal,
     bytes: Vec<u8>,
     charge: usize,
+    sent: usize,
 }
 
-fn open_invoke(
-    core: &Core,
-    incoming: &mut Option<InvokeStream>,
-    frame: Value,
-    charge: usize,
-    limits: Limits,
-) -> io::Result<()> {
-    let (invoke, Payload::Stream(seal)) = Invoke::read(frame)? else {
-        return Err(wire::invalid("invalid invoke frame"));
-    };
-    if incoming.is_some() {
-        return Err(wire::invalid("overlapping invoke streams"));
-    }
+/// The size of the arguments, when the eval can take the call.
+fn open_invoke(core: &Core, invoke: &Invoke, seal: Seal, limits: Limits) -> io::Result<usize> {
     note_request(core, invoke.id)?;
     {
         let state = core.state();
@@ -328,48 +229,48 @@ fn open_invoke(
         }
     }
     let size = usize::try_from(seal.bytes).map_err(io::Error::other)?;
-    if invoke.id == 0 || size > limits.args_bytes || size > limits.inbound_work_bytes / 4 {
+    if size > limits.args_bytes || size > limits.inbound_work_bytes / 4 {
         return Err(wire::invalid("invoke stream bound exceeded"));
     }
-    *incoming = Some(InvokeStream {
-        invoke,
-        seal,
-        bytes: Vec::with_capacity(size),
-        charge,
-    });
-    Ok(())
+    Ok(size)
 }
 
-fn invoke_chunk(
-    core: &Arc<Core>,
-    incoming: &mut Option<InvokeStream>,
-    id: u64,
-    chunk: Vec<u8>,
-    limits: Limits,
-) -> io::Result<()> {
-    let stream = incoming.as_mut().expect("active invoke stream");
-    let received = u64::try_from(stream.bytes.len() + chunk.len()).map_err(io::Error::other)?;
-    if stream.invoke.id != id || received > stream.seal.bytes {
-        return Err(wire::invalid("unknown invoke stream or size overflow"));
+impl InvokeStream {
+    /// Read a chunk into its place. Whether it was the last one.
+    fn add(&mut self, chunk: Chunk, input: &mut impl Read) -> io::Result<bool> {
+        let received = u64::try_from(self.bytes.len() + chunk.size).map_err(io::Error::other)?;
+        if self.invoke.id != chunk.id || received > self.seal.bytes {
+            return Err(wire::invalid("unknown invoke stream or size overflow"));
+        }
+        chunk.read_into(input, &mut self.bytes)?;
+        Ok(chunk.size == 0)
     }
-    if !chunk.is_empty() {
-        stream.bytes.extend(chunk);
-        return Ok(());
+
+    fn finish(self, core: &Arc<Core>, limits: Limits) -> io::Result<()> {
+        let Self {
+            mut invoke,
+            seal,
+            bytes,
+            charge,
+            sent,
+        } = self;
+        if bulk::seal(&bytes) != seal {
+            return Err(wire::invalid("invoke stream seal mismatch"));
+        }
+        let budget = limits
+            .inbound_work_bytes
+            .saturating_sub(bytes.capacity() + charge);
+        let (args, args_charge) = wire::decode(&bytes, limits.depth, budget)?;
+        let sent = sent + bytes.len();
+        drop(bytes);
+        if let InvokeArgs::Blob { kwargs, .. } = invoke.args {
+            let args = arguments(args, kwargs).ok_or_else(|| {
+                wire::invalid("invoke arguments are an object, or a list with kwargs")
+            })?;
+            invoke.args = InvokeArgs::Inline(args);
+        }
+        calls::invoke(core, invoke, charge + args_charge, sent)
     }
-    let InvokeStream {
-        invoke,
-        bytes,
-        seal,
-        charge,
-    } = incoming.take().expect("active invoke stream");
-    if bulk::seal(&bytes) != seal {
-        return Err(wire::invalid("invoke stream seal mismatch"));
-    }
-    let budget = limits
-        .inbound_work_bytes
-        .saturating_sub(bytes.capacity() + charge);
-    let (args, args_charge) = wire::decode(&bytes, limits.depth, budget)?;
-    calls::invoke(core, invoke, args, charge + args_charge)
 }
 
 fn note_request(core: &Core, id: u64) -> io::Result<()> {
@@ -381,36 +282,8 @@ fn note_request(core: &Core, id: u64) -> io::Result<()> {
     Ok(())
 }
 
-fn dispatch(core: &Arc<Core>, head: Head, frame: Value, charge: usize) -> io::Result<()> {
-    if head.event.is_present() {
-        return output(core, frame);
-    }
-    match head.op {
-        Unchecked::Valid(PeerOp::Invoke) => {
-            let (invoke, Payload::Inline(args)) = Invoke::read(frame)? else {
-                return Err(wire::invalid("invalid invoke frame"));
-            };
-            note_request(core, invoke.id)?;
-            calls::invoke(core, invoke, args, charge)
-        }
-        Unchecked::Valid(PeerOp::InvokeCancel) => {
-            let cancel = InvokeCancel::read(frame)?;
-            note_request(core, cancel.id)?;
-            calls::invoke_cancel(core, cancel)
-        }
-        Unchecked::Valid(PeerOp::Other) => Err(wire::invalid("unexpected peer request")),
-        Unchecked::Absent | Unchecked::Invalid => reply(core, head, frame),
-    }
-}
-
-fn output(core: &Core, frame: Value) -> io::Result<()> {
-    wire::validate(Definition::Output, &frame)?;
-    let OutputFrame {
-        eval: id,
-        seq,
-        stream,
-        text,
-    } = serde_json::from_value(frame).map_err(|_| wire::invalid("invalid output frame"))?;
+fn add_output(core: &Core, output: Output) -> io::Result<()> {
+    let id = output.eval;
     let mut state = core.state();
     let limits = state.limits;
     let waiting = state
@@ -422,19 +295,19 @@ fn output(core: &Core, frame: Value) -> io::Result<()> {
         .as_mut()
         .filter(|eval| waiting && eval.id == id)
         .ok_or_else(|| wire::invalid("output after terminal or for another eval"))?;
-    if seq != eval.last_seq + 1
-        || !usize::try_from(seq).is_ok_and(|seq| seq <= limits.output_events)
-        || text.len() > limits.output_event_bytes
+    if output.seq != eval.last_seq + 1
+        || !usize::try_from(output.seq).is_ok_and(|seq| seq <= limits.output_events)
+        || output.text.len() > limits.output_event_bytes
     {
         return Err(wire::invalid("invalid output sequence or event size"));
     }
-    eval.last_seq = seq;
-    let bytes = eval.bytes + text.len();
+    eval.last_seq = output.seq;
+    let bytes = eval.bytes + output.text.len();
     if eval.truncated || bytes > limits.output_bytes || bytes > limits.inbound_work_bytes / 4 {
         eval.truncated = true;
     } else {
         eval.bytes = bytes;
-        eval.output.push(Output { seq, stream, text });
+        eval.output.push(output);
     }
     Ok(())
 }
@@ -448,13 +321,8 @@ fn grace_ended(state: &State) -> bool {
         .is_some_and(|cancel| Instant::now() >= cancel.expires)
 }
 
-fn reply(core: &Core, head: Head, frame: Value) -> io::Result<()> {
-    let is_error = head.error.is_present();
-    let id = head
-        .id
-        .valid()
-        .ok_or_else(|| wire::invalid("missing reply id"))?;
-    let (definition, limits, source) = {
+fn reply(core: &Core, id: u64, body: Option<Body>, sent: usize) -> io::Result<()> {
+    let (kind, limits, source) = {
         let state = core.state();
         let pending = state
             .pending
@@ -466,22 +334,40 @@ fn reply(core: &Core, head: Head, frame: Value) -> io::Result<()> {
             .as_ref()
             .filter(|eval| eval.id == id)
             .map(|eval| Arc::clone(&eval.source));
-        (pending.def, state.limits, source)
+        (pending.kind, state.limits, source)
     };
-    let shape = if is_error {
-        Definition::ErrorReply
-    } else {
-        definition
+    let body = body.ok_or_else(wire::violation)?;
+    let metadata = |value: &Value| {
+        if wire::fits(value, sent, limits.metadata_bytes) {
+            Ok(())
+        } else {
+            Err(wire::invalid("session metadata exceeds limit"))
+        }
     };
-    let body = Body::read(shape, frame)?;
-    let body = decode_reply(body, definition, limits, source.as_deref())?;
-    let negotiated = if definition == Definition::HelloReply {
-        body.as_ref()
-            .ok()
-            .map(|value| negotiate(&core.offer, value))
-            .transpose()?
-    } else {
-        None
+    let body = match body {
+        Body::Error(error) => {
+            let fits = metadata(&error);
+            let fault = read_fault(error).ok_or_else(wire::violation)?;
+            fits?;
+            Err(fault)
+        }
+        Body::Value(value) => {
+            let fits = match kind {
+                AnswerKind::Hello | AnswerKind::Eval => Ok(()),
+                AnswerKind::Done | AnswerKind::Cancel | AnswerKind::Capture => metadata(&value),
+            };
+            let answer = kind.read(value).ok_or_else(wire::violation)?;
+            fits?;
+            Ok(answer)
+        }
+    };
+    let negotiated = match &body {
+        Ok(Answer::Hello(hello)) => Some(negotiate(&core.offer, hello)?),
+        Ok(Answer::Eval(answer)) => {
+            eval_bounds(answer, source.as_deref().unwrap_or_default(), limits, sent)?;
+            None
+        }
+        _ => None,
     };
     let mut state = core.state();
     if let Some(limits) = negotiated {
@@ -490,11 +376,10 @@ fn reply(core: &Core, head: Head, frame: Value) -> io::Result<()> {
     if state.closed.is_some() {
         return Err(wire::invalid("session closed"));
     }
-    if matches!(definition, Definition::EvalReply | Definition::CancelReply) && grace_ended(&state)
-    {
+    if matches!(kind, AnswerKind::Eval | AnswerKind::Cancel) && grace_ended(&state) {
         return Err(wire::invalid("interrupt grace expired before peer proof"));
     }
-    if definition == Definition::CaptureReply
+    if kind == AnswerKind::Capture
         && body.is_ok()
         && state
             .capture
@@ -503,7 +388,7 @@ fn reply(core: &Core, head: Head, frame: Value) -> io::Result<()> {
     {
         return Err(wire::invalid("capture replied before bulk end"));
     }
-    if definition == Definition::EvalReply {
+    if kind == AnswerKind::Eval {
         terminal(&mut state, id, &body)?;
     }
     state
@@ -515,36 +400,6 @@ fn reply(core: &Core, head: Head, frame: Value) -> io::Result<()> {
     Ok(())
 }
 
-fn decode_reply(
-    body: Body,
-    definition: Definition,
-    limits: Limits,
-    source: Option<&str>,
-) -> io::Result<Reply> {
-    match body {
-        Body::Error(error) => {
-            metadata(&error, limits)?;
-            Ok(Err(serde_json::from_value(error)?))
-        }
-        Body::Value(value) => {
-            if let Some(source) = source {
-                eval_bounds(&value, source, limits)?;
-            } else if definition != Definition::HelloReply {
-                metadata(&value, limits)?;
-            }
-            Ok(Ok(value))
-        }
-    }
-}
-
-fn metadata(value: &Value, limits: Limits) -> io::Result<()> {
-    if wire::fits(value, limits.metadata_bytes, limits.depth) {
-        Ok(())
-    } else {
-        Err(wire::invalid("session metadata exceeds limit"))
-    }
-}
-
 fn terminal(state: &mut State, id: u64, body: &Reply) -> io::Result<()> {
     let eval = state
         .eval
@@ -554,14 +409,12 @@ fn terminal(state: &mut State, id: u64, body: &Reply) -> io::Result<()> {
     if !state.calls.is_empty() {
         return Err(wire::invalid("eval settled with pending calls"));
     }
-    if let Ok(value) = body
-        && EvalFlags::read(value).last_seq != Some(eval.last_seq)
-    {
-        return Err(wire::invalid("eval terminal output fence mismatch"));
+    if let Ok(Answer::Eval(answer)) = body {
+        if answer.last_seq != eval.last_seq {
+            return Err(wire::invalid("eval terminal output fence mismatch"));
+        }
+        eval.truncated |= answer.truncated;
     }
-    eval.truncated |= body
-        .as_ref()
-        .is_ok_and(|value| EvalFlags::read(value).truncated);
     if eval.cancelled.is_none()
         && eval
             .clock
@@ -577,88 +430,63 @@ fn terminal(state: &mut State, id: u64, body: &Reply) -> io::Result<()> {
     Ok(())
 }
 
-impl<'a> Answer<'a> {
-    fn read(answer: &'a Value) -> io::Result<Self> {
-        let mut bounded = Self::default();
-        for (key, field) in answer.as_object().into_iter().flatten() {
-            match AnswerKey::deserialize(wire::key(key))? {
-                AnswerKey::Display => bounded.display = Some(<&str>::deserialize(field)?),
-                AnswerKey::Repair => bounded.repair = Some(wire::Repair::deserialize(field)?),
-                AnswerKey::Fault => bounded.fault = Some(field),
-                AnswerKey::Value => bounded.value = Some(field),
-                AnswerKey::Other => {}
-            }
-        }
-        Ok(bounded)
-    }
-}
-
-fn eval_bounds(value: &Value, source: &str, limits: Limits) -> io::Result<()> {
-    let answer = Answer::read(value)?;
-    if answer
-        .display
-        .is_some_and(|s| s.len() > limits.display_bytes)
-    {
+fn eval_bounds(answer: &EvalAnswer, source: &str, limits: Limits, sent: usize) -> io::Result<()> {
+    let display = answer.display.as_ref().map_or(0, String::len);
+    if display > limits.display_bytes {
         return Err(wire::invalid("eval display exceeds limit"));
     }
-    if let Some(fault) = answer.fault {
-        metadata(fault, limits)?;
+    if let Some(fault) = &answer.fault
+        && !wire::fits(fault, sent, limits.metadata_bytes)
+    {
+        return Err(wire::invalid("session metadata exceeds limit"));
     }
-    if let Some(result) = answer.value
-        && !wire::fits(result, limits.tool_result_bytes, limits.depth)
+    if let Some(value) = &answer.value
+        && !wire::fits(value, sent, limits.tool_result_bytes)
     {
         return Err(wire::invalid("eval result exceeds limit"));
     }
-    let repaired;
-    let actual = if let Some(wire::Repair { start, end, text }) = answer.repair {
-        check_span(start, end, source)?;
-        if source.len() - (end - start) + text.len() > limits.source_bytes {
+    let span = answer.fault.as_ref().and_then(|fault| fault.span.as_ref());
+    let mut repaired = None;
+    if let Some(Repair { start, end, text }) = &answer.repair {
+        let [head, old, tail] = split(source, *start..*end)?;
+        if source.len() - old.len() + text.len() > limits.source_bytes {
             return Err(wire::invalid("repaired source exceeds limit"));
         }
-        let prefix = source
-            .get(..start)
-            .ok_or_else(|| wire::invalid("invalid repair start"))?;
-        let suffix = source
-            .get(end..)
-            .ok_or_else(|| wire::invalid("invalid repair end"))?;
-        repaired = [prefix, text.as_str(), suffix].concat();
-        repaired.as_str()
-    } else {
-        source
-    };
-    if let Some(fault) = answer.fault
-        && let Some(Span { start, end }) = FaultPlace::deserialize(fault)?.span
-    {
-        check_span(start, end, actual)?;
+        repaired = span.map(|_| [head, text, tail].concat());
+    }
+    if let Some(span) = span {
+        // The fault has its place in the source that ran.
+        let [start, end] =
+            [span.start, span.end].map(|at| usize::try_from(at).unwrap_or(usize::MAX));
+        split(repaired.as_deref().unwrap_or(source), start..end)?;
     }
     Ok(())
 }
 
-fn check_span(start: usize, end: usize, source: &str) -> io::Result<()> {
-    if start <= end && source.is_char_boundary(start) && source.is_char_boundary(end) {
-        Ok(())
-    } else {
-        Err(wire::invalid("invalid UTF-8 source span"))
-    }
+/// The text before a span, in it and behind it.
+fn split(source: &str, Range { start, end }: Range<usize>) -> io::Result<[&str; 3]> {
+    let parts = || {
+        Some([
+            source.get(..start)?,
+            source.get(start..end)?,
+            source.get(end..)?,
+        ])
+    };
+    parts().ok_or_else(|| wire::invalid("invalid UTF-8 source span"))
 }
 
-fn negotiate(offer: &Offer, value: &Value) -> io::Result<Limits> {
-    let Hello {
-        limits,
-        codec,
-        features,
-    } = Hello::deserialize(value)?;
-    let offered = features
-        .iter()
-        .all(|feature| offer.features.contains(feature));
-    let required = offer
-        .required_features
-        .iter()
-        .all(|feature| features.contains(feature));
-    if codec != offer.codec || !limits.within(offer.limits) || !offered || !required {
-        return Err(wire::invalid(
+fn negotiate(offer: &Offer, hello: &HelloAnswer) -> io::Result<Limits> {
+    let mut offered = hello.features.iter();
+    let mut required = offer.required_features.iter();
+    if hello.codec == offer.codec
+        && hello.limits.within(offer.limits)
+        && offered.all(|feature| offer.features.contains(feature))
+        && required.all(|feature| hello.features.contains(feature))
+    {
+        Ok(hello.limits)
+    } else {
+        Err(wire::invalid(
             "session hello disagrees with reviewed requirements",
-        ));
+        ))
     }
-    Ok(limits)
 }

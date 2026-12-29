@@ -69,6 +69,7 @@ pub mod shell;
 pub mod snapshot;
 pub mod space_agent;
 pub mod steps;
+pub mod strict;
 pub mod task;
 pub mod turns;
 pub mod usage;

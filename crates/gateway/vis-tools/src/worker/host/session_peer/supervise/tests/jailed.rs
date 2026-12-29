@@ -59,7 +59,7 @@ fn direct_jail_denies_outside_access_streams_state_and_reaps_tree() {
                 codec: codec.clone(),
                 features: vec![],
                 required_features: vec![],
-                limits: Limits::default(),
+                limits: Limits::MAX,
             },
             calls: Arc::new(Calls(tx)),
             retired: Arc::new(move |generation| retired.send(generation).unwrap()),
@@ -96,7 +96,7 @@ fn exercise(
     )?;
     let bytes = b"checkpoint";
     session
-        .restore(&bytes[..], &bulk::seal(bytes), codec, deadline())
+        .restore(&bytes[..], bulk::seal(bytes), &codec, deadline())
         .expect("restore state");
     let mut out = Vec::new();
     let capture = session

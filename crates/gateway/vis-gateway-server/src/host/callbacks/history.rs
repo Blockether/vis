@@ -155,7 +155,7 @@ pub(super) fn keep(
     frame: Frame,
 ) -> Result<Output, ApiError> {
     // A tool reply has its own byte limit, even when sent as a blob.
-    let bytes = vis_tools::worker::host::session_peer::wire::Limits::default().tool_result_bytes;
+    let bytes = vis_contract::session_peer::Limits::MAX.tool_result_bytes;
     let json = vis_codec::json::to_string(reply)
         .map_err(|e| ApiError::new(500, "internal-error", e.to_string()))?;
     if json.len() <= bytes {

@@ -5,29 +5,30 @@ impl Core {
         &self,
         id: u64,
         mut source: impl Read,
-        seal: &Seal,
+        seal: Seal,
         deadline: Instant,
     ) -> Result<()> {
         let mut hash = Sha256::new();
         let mut remaining = seal.bytes;
-        let mut buffer = vec![0; bulk::CHUNK_BYTES];
-        let limit = u64::try_from(buffer.len()).map_err(io::Error::other)?;
+        let limit = u64::try_from(bulk::CHUNK_BYTES).map_err(io::Error::other)?;
         while remaining != 0 {
             let count = remaining.min(limit);
             let size = usize::try_from(count).map_err(io::Error::other)?;
-            let chunk = &mut buffer[..size];
-            source.read_exact(chunk)?;
-            hash.update(&*chunk);
+            let mut chunk = Vec::with_capacity(size);
+            if source.by_ref().take(count).read_to_end(&mut chunk)? != size {
+                return Err(io::Error::from(io::ErrorKind::UnexpectedEof).into());
+            }
+            hash.update(&chunk);
             self.queue_chunk(id, chunk, deadline)?;
             remaining -= count;
         }
-        if source.read(&mut buffer[..1])? != 0 || bulk::hex(&hash.finalize()) != seal.sha256 {
+        if source.read(&mut [0])? != 0 || Digest(hash.finalize()) != seal.sha256 {
             return Err(wire::invalid("bulk source does not match seal").into());
         }
-        self.queue_chunk(id, &[], deadline)
+        self.queue_chunk(id, Vec::new(), deadline)
     }
 
-    fn queue_chunk(&self, id: u64, chunk: &[u8], deadline: Instant) -> Result<()> {
+    fn queue_chunk(&self, id: u64, chunk: Vec<u8>, deadline: Instant) -> Result<()> {
         let mut state = self.state();
         loop {
             state.check_open()?;
@@ -38,9 +39,7 @@ impl Core {
                 return Err(wire::invalid("restore request missing").into());
             };
             if pending.sent && state.outbound.is_none() {
-                let mut bytes = Vec::with_capacity(chunk.len() + 13);
-                bulk::write_chunk(&mut bytes, id, chunk)?;
-                state.outbound = Some(bytes);
+                state.outbound = Some((id, chunk));
                 self.changed.notify_all();
                 return Ok(());
             }

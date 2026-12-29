@@ -8,7 +8,6 @@ use crate::host::{
     callbacks::{Bindings, session_peer as callbacks},
     project_work,
 };
-use serde::Deserialize;
 use serde_json::Value;
 use std::{
     io,
@@ -23,6 +22,7 @@ use vis_codec::lock::Lock;
 use vis_contract::{
     package::{Descriptor, PackageOperation, Role},
     runtime::{BlockFault, Eval, Evaluation},
+    session_peer::{Codec, InterruptReason, Limits, REUSE_TOOLS, Repair, Seal},
     worker::{CallId, Fault, Operation},
 };
 use vis_gateway_core::store::SessionFacts;
@@ -30,13 +30,8 @@ use vis_store::{CheckpointCodec, CheckpointIdentity};
 use vis_tools::native::RuntimeFactory;
 use vis_tools::worker::host::{
     CommandPaths, LaunchPurpose, LaunchStdio, Launcher, SessionCalls, WorkerProcess,
-    session_peer::{
-        bulk::Seal,
-        supervise::{
-            Call, CallHandler, CallReply, EvalKey, EvalReport, InterruptReason, Launch, Offer,
-            REUSE_TOOLS, Session, SessionError,
-        },
-        wire::{Codec, Limits, Repair},
+    session_peer::supervise::{
+        Call, CallHandler, CallReply, EvalKey, EvalReport, Launch, Offer, Session, SessionError,
     },
 };
 use vis_tools::worker::runtime::{Runtime, RuntimeFuture, RuntimeWorker};
@@ -168,7 +163,7 @@ impl Runtime for RuntimeStart {
                 codec: codec.clone(),
                 features: vec![REUSE_TOOLS.into()],
                 required_features: features,
-                limits: Limits::default(),
+                limits: Limits::MAX,
             };
             let scratch = self
                 .scope
@@ -376,16 +371,12 @@ impl Peer {
         let codec = self.codec.clone();
         generation
             .restore(false, move |file, row| {
+                let seal = Seal {
+                    bytes: row.bytes,
+                    sha256: row.sha256.parse().map_err(io::Error::other)?,
+                };
                 session
-                    .restore(
-                        file,
-                        &Seal {
-                            bytes: row.bytes,
-                            sha256: row.sha256,
-                        },
-                        codec,
-                        deadline(STATE_LIMIT),
-                    )
+                    .restore(file, seal, &codec, deadline(STATE_LIMIT))
                     .map_err(io::Error::other)
             })
             .await
@@ -456,7 +447,7 @@ impl Live {
                             .map_err(io::Error::other)?;
                         Ok(ledger::Report {
                             bytes: result.seal.bytes,
-                            sha256: result.seal.sha256,
+                            sha256: result.seal.sha256.to_string(),
                             omissions: result
                                 .omissions
                                 .into_iter()
@@ -592,14 +583,15 @@ fn evaluate(report: EvalReport, source: String) -> (Evaluation, Option<String>) 
     if report.incomplete {
         stdout.push_str("\n[Output incomplete.]\n");
     }
-    let answer = report.result.map_or_else(
-        |lost| EvalAnswer::failed("session-peer", lost.to_string()),
-        |answer| {
-            serde_json::from_value(answer)
-                .unwrap_or_else(|_| EvalAnswer::failed("eval-error", "The block failed."))
-        },
-    );
-    if let Some(display) = answer.display {
+    let (display, fault, change) = match report.result {
+        Ok(answer) => (answer.display, answer.fault, answer.repair),
+        Err(lost) => (
+            None,
+            Some(BlockFault::new("session-peer", lost.to_string())),
+            None,
+        ),
+    };
+    if let Some(display) = display {
         append_display(&mut stdout, display);
     }
     let cancelled = report.cancelled.map(|reason| match reason {
@@ -610,8 +602,8 @@ fn evaluate(report: EvalReport, source: String) -> (Evaluation, Option<String>) 
             BlockFault::new("interrupted", "The block was interrupted.")
         }
     });
-    let error = cancelled.or(answer.fault);
-    let repaired = answer.repair.and_then(|change| repair(source, &change));
+    let error = cancelled.or(fault);
+    let repaired = change.and_then(|change| repair(source, &change));
     (
         Evaluation {
             stdout,
@@ -630,23 +622,6 @@ fn append_display(stdout: &mut String, display: String) {
     }
 }
 
-/// What the host reads in the answer of a block. The peer checked it against its contract.
-#[derive(Default, Deserialize)]
-struct EvalAnswer {
-    display: Option<String>,
-    fault: Option<BlockFault>,
-    repair: Option<Repair>,
-}
-
-impl EvalAnswer {
-    fn failed(code: &str, message: impl Into<String>) -> Self {
-        Self {
-            fault: Some(BlockFault::new(code, message)),
-            ..Self::default()
-        }
-    }
-}
-
 fn repair(mut source: String, change: &Repair) -> Option<String> {
     let place = change.start..change.end;
     source.get(place.clone())?;
@@ -658,8 +633,22 @@ fn repair(mut source: String, change: &Repair) -> Option<String> {
 mod evaluation_tests {
     use super::*;
     use serde_json::json;
+    use vis_contract::{
+        open::Object,
+        session_peer::{Answer, AnswerKind, EvalAnswer},
+    };
 
-    fn report(result: Result<Value, SessionError>) -> EvalReport {
+    /// The answer of a peer with these fields too.
+    fn answer(more: Object) -> EvalAnswer {
+        let mut fields = json!({"status":"error","reusable":true,"last_seq":0,"truncated":false});
+        fields.as_object_mut().unwrap().extend(more);
+        let Some(Answer::Eval(answer)) = AnswerKind::Eval.read(fields) else {
+            panic!("no eval answer");
+        };
+        *answer
+    }
+
+    fn report(result: Result<EvalAnswer, SessionError>) -> EvalReport {
         EvalReport {
             result,
             cancelled: None,
@@ -690,22 +679,15 @@ mod evaluation_tests {
 
     #[test]
     fn a_fault_keeps_its_place_and_the_code_outside_the_block() {
-        let fault = |fault: Value| {
-            let result = Ok(json!({"status": "error", "value": null, "fault": fault}));
-            let (evaluation, _) = evaluate(report(result), "".into());
-            evaluation.error.unwrap()
-        };
-        let read = fault(
-            json!({"code": "syntax", "message": "ZeroDivisionError: division by zero",
+        let fault = json!({"code": "syntax", "message": "ZeroDivisionError: division by zero",
             "span": {"start": 1, "end": 4},
-            "outside": {"name": "helper", "text": "def helper(): 1 / 0", "start_line": 1, "line": 1}}),
-        );
+            "outside": {"name": "helper", "text": "def helper(): 1 / 0", "start_line": 1, "line": 1}});
+        let answer = answer(Object::from_iter([("fault".into(), fault)]));
+        let read = evaluate(report(Ok(answer)), "".into()).0.error.unwrap();
         assert_eq!(read.code, "syntax");
         assert_eq!(read.message, "ZeroDivisionError: division by zero");
         assert_eq!(json!(read.span), json!({"start": 1, "end": 4}));
         assert_eq!(read.outside.unwrap().text, "def helper(): 1 / 0");
-        let broken = fault(json!({"code": 1}));
-        assert_eq!(broken, BlockFault::new("eval-error", "The block failed."));
     }
 
     #[test]
@@ -722,9 +704,13 @@ mod evaluation_tests {
 
     #[test]
     fn display_only_reuses_the_peer_buffer() {
-        let result = json!({"display": "λ".repeat(65536), "value": 42});
-        let display = result["display"].as_str().unwrap().as_ptr();
-        let (evaluation, repaired) = evaluate(report(Ok(result)), "".into());
+        let more = [
+            ("display".into(), "λ".repeat(32768).into()),
+            ("value".into(), 42.into()),
+        ];
+        let answer = answer(Object::from_iter(more));
+        let display = answer.display.as_ref().unwrap().as_ptr();
+        let (evaluation, repaired) = evaluate(report(Ok(answer)), "".into());
         assert_eq!(evaluation.stdout.as_ptr(), display);
         assert_eq!((evaluation.error, repaired), (None, None));
     }

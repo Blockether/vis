@@ -1,37 +1,93 @@
 //! Runtime package descriptor at the contract pin.
 
 use serde::{
-    Deserialize, Deserializer, Serialize,
+    Deserialize, Deserializer, Serialize, Serializer,
     de::{self, MapAccess, Visitor},
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt,
+    str::FromStr,
 };
 
 mod validate;
 pub use validate::{environment_name, valid_id};
 
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(try_from = "String")]
-pub struct Sha256(String);
+/// A SHA-256 digest. Its text has 64 lowercase hexadecimal digits.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Sha256(pub [u8; 32]);
 
 impl Sha256 {
-    pub fn as_str(&self) -> &str {
-        &self.0
+    fn text(self) -> [u8; 64] {
+        let digit = |value: u8| b"0123456789abcdef".get(usize::from(value)).copied();
+        let mut text = [b'0'; 64];
+        let (pairs, _) = text.as_chunks_mut::<2>();
+        for ([high, low], byte) in pairs.iter_mut().zip(self.0) {
+            *high = digit(byte >> 4).unwrap_or_default();
+            *low = digit(byte & 15).unwrap_or_default();
+        }
+        text
     }
 }
 
-impl TryFrom<String> for Sha256 {
-    type Error = &'static str;
+impl fmt::Display for Sha256 {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.write_str(str::from_utf8(&self.text()).unwrap_or_default())
+    }
+}
 
-    fn try_from(value: String) -> Result<Self, Self::Error> {
-        (value.len() == 64
-            && value
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
-        .then_some(Self(value))
-        .ok_or("Use a lowercase SHA-256 digest.")
+impl fmt::Debug for Sha256 {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, out)
+    }
+}
+
+impl FromStr for Sha256 {
+    type Err = &'static str;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        const REFUSAL: &str = "Use a lowercase SHA-256 digest.";
+        let digit = |byte: u8| {
+            let digit = char::from(byte)
+                .to_digit(16)
+                .filter(|_| !byte.is_ascii_uppercase());
+            digit
+                .and_then(|digit| u8::try_from(digit).ok())
+                .ok_or(REFUSAL)
+        };
+        let (pairs, _) = text.as_bytes().as_chunks::<2>();
+        let mut digest = [0; 32];
+        if text.len() != 64 {
+            return Err(REFUSAL);
+        }
+        for (byte, [high, low]) in digest.iter_mut().zip(pairs) {
+            *byte = digit(*high)? << 4 | digit(*low)?;
+        }
+        Ok(Self(digest))
+    }
+}
+
+impl Serialize for Sha256 {
+    fn serialize<S: Serializer>(&self, out: S) -> Result<S::Ok, S::Error> {
+        out.serialize_str(str::from_utf8(&self.text()).unwrap_or_default())
+    }
+}
+
+impl<'de> Deserialize<'de> for Sha256 {
+    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        struct Digits;
+        impl Visitor<'_> for Digits {
+            type Value = Sha256;
+
+            fn expecting(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+                out.write_str("a SHA-256 digest")
+            }
+
+            fn visit_str<E: de::Error>(self, text: &str) -> Result<Sha256, E> {
+                text.parse().map_err(E::custom)
+            }
+        }
+        from.deserialize_str(Digits)
     }
 }
 
@@ -353,7 +409,7 @@ fn plain_entry(entry: &str) -> bool {
     entry.chars().count() <= 1024 && entry.split('/').all(plain)
 }
 
-fn unique<T: PartialEq>(values: &[T], max: usize) -> bool {
+pub(crate) fn unique<T: PartialEq>(values: &[T], max: usize) -> bool {
     values.len() <= max
         && values
             .iter()

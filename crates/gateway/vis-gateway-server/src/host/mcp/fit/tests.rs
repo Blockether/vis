@@ -141,7 +141,7 @@ fn apropos(help: &Arc<Help>, pattern: &str) -> Facts {
 
 #[test]
 fn any_number_of_mcp_tools_fits_into_one_configure_frame() {
-    let limit = vis_tools::worker::host::session_peer::wire::Limits::default().configure_bytes;
+    let limit = vis_contract::session_peer::Limits::MAX.configure_bytes;
     for (count, prose) in [
         (50, 200),
         (180, 200),
