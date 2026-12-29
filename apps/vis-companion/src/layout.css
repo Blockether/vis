@@ -774,6 +774,7 @@
 /* Compact labels depend on the space left by the split and menu controls. */
 .sidebar-header [role='tablist'] {
   container-type: inline-size;
+  overflow-y: hidden;
 }
 
 .session-sidebar .pane-header {

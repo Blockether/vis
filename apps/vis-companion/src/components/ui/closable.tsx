@@ -42,13 +42,12 @@ const cross = cva('group/close shrink-0 items-center justify-center', {
     selected: { true: '', false: '' },
   },
   compoundVariants: [
-    // The field of the cross swaps the two colours of its tab, so it needs no rule before it.
-    { face: 'tab', selected: true, className: 'bg-accent-foreground text-accent' },
-    { face: 'tab', selected: false, className: 'bg-dialog-hint text-panel hover:bg-accent hover:text-accent-foreground' },
+    { face: 'tab', selected: true, className: 'text-accent-foreground hover:opacity-(--vis-hover-opacity)' },
+    { face: 'tab', selected: false, className: 'text-dialog-hint hover:text-accent-ink' },
   ],
 });
 
-/** In a chip only the glyph changes its fill on hover. In a tab the whole field does. */
+/** A file tab keeps one background across its name and close action. */
 function CloseMark({ face }: { face: Face }) {
   return <CloseIcon className={cn(iconSize.chip,
     face === 'chip' && 'group-hover/close:bg-accent group-hover/close:text-accent-foreground')} />;

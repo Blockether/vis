@@ -116,6 +116,7 @@ export async function checkSidebars(browser, base) {
         }
         const metrics = await panel.evaluate((node, touch) => {
           const box = (selector) => node.querySelector(selector).getBoundingClientRect();
+          const strip = node.querySelector('header [role=tablist]');
           const bar = box('header');
           const actions = [...node.querySelectorAll('header button, .search-actions button:enabled')];
           const missed = actions.filter((button) => {
@@ -124,14 +125,14 @@ export async function checkSidebars(browser, base) {
             return touch && ![1, 43].every((y) => button.contains(document.elementFromPoint(rect.left + rect.width / 2, top + y)));
           }).map((button) => button.ariaLabel ?? button.textContent);
           return {
-            bar: bar.height, tabs: [...new Set([...node.querySelectorAll('header [role=tab]')].map((tab) => tab.offsetHeight))],
+            vertical: getComputedStyle(strip).overflowY, bar: bar.height, tabs: [...new Set([...node.querySelectorAll('header [role=tab]')].map((tab) => tab.offsetHeight))],
             rows: [...node.querySelectorAll('nav button')].map((el) => el.offsetHeight),
             labels: [...node.querySelectorAll('header [role=tab]')].every((el) => el.innerText.trim() && el.clientWidth >= el.scrollWidth),
             icons: ['[data-slot=close-button] svg', '.search-actions svg', '[title="src/"] svg', '[title="src/"] .lucide-folder'].map((selector) => box(selector).width),
             missed,
           };
         }, touch);
-        assert.deepEqual(metrics, { bar: header, tabs: [header], rows: [rowHeight, rowHeight], labels: true, icons: [action, action, mark, row], missed: [] },
+        assert.deepEqual(metrics, { vertical: 'hidden', bar: header, tabs: [header], rows: [rowHeight, rowHeight], labels: true, icons: [action, action, mark, row], missed: [] },
           'Session sidebar at ' + width);
         if ([320, 390, 768, 1280].includes(width)) {
           for (const [name, selector] of [
@@ -152,6 +153,10 @@ export async function checkSidebars(browser, base) {
         node.querySelector('nav button .lucide-folder').getBoundingClientRect().width,
       ]), [52, 48, 17]);
       await style.evaluate((node) => node.remove());
+      await panel.getByRole('button', { name: 'New browser', exact: true }).dblclick();
+      assert.equal(await tab('Browser').count(), 1, 'Double click opens only one browser');
+      await panel.getByRole('button', { name: 'Close Browser tab' }).click();
+      assert.equal(await tab('Browser').count(), 0);
     } finally {
       await page.close();
     }

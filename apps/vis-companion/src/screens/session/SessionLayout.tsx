@@ -8,7 +8,6 @@ import { FileFinder } from '../../components/FileFinder';
 import { useVisitState } from '../../lib/review-memory';
 import { nextActiveFile, withOpenFile, type OpenFile } from '../../lib/open-files';
 import { FilePanel } from '../../components/FilePanel';
-import { FilePreview } from '../../components/FilePreview';
 import { HumanInputPrompt } from '../../components/HumanInputPrompt';
 import { LivePanel, ResizablePanel } from '../../components/LivePanel';
 import { PasteEditor } from '../../components/PasteEditor';
@@ -35,18 +34,17 @@ import type { SessionViewModel } from './model';
 
 function WorkspaceFiles({ model, id }: { model: SessionViewModel; id: string }) {
   const { client, sid } = model.route;
-  const { fileComments, addFileComment, dropFileComment, promptFileComments, openPath } = model.sessionFiles;
-  const { panelKey, docksPanel } = model.appViews;
+  const { fileComments, addFileComment, dropFileComment, promptFileComments } = model.sessionFiles;
+  const { panelKey } = model.appViews;
   const [files, setFiles] = useVisitState<OpenFile[]>(panelKey + id + ':files', []);
   const [active, select] = useVisitState<string | null>(panelKey + id + ':active', null);
   return <>
-    <FileFinder client={client} sid={sid} instance={id} hasFiles={docksPanel && files.length > 0}
+    <FileFinder client={client} sid={sid} instance={id} hasFiles={files.length > 0}
       onOpen={path => {
-        if (!docksPanel) return openPath(path);
         setFiles(current => withOpenFile(current, { path }));
         select(path);
       }} />
-    {docksPanel && files.length > 0 && <div className="min-h-0 flex-1">
+    {files.length > 0 && <div className="min-h-0 flex-1">
       <FilePanel client={client} sid={sid} files={files} active={active} onSelect={select}
         onCloseFile={path => {
           select(nextActiveFile(files, path, active));
@@ -103,7 +101,7 @@ function SessionPanels({ model }: { model: SessionViewModel }) {
       onOpen={openPath}
       fileGroup={id => <WorkspaceFiles key={id} id={id} model={model} />}
       files={
-        openFiles.length > 0 && docksPanel ? (
+        openFiles.length > 0 ? (
           <FilePanel
             client={client}
             sid={sid}
@@ -269,7 +267,7 @@ function SessionTopBar({ model }: { model: SessionViewModel }) {
 }
 
 export function SessionLayout({ model }: { model: SessionViewModel }) {
-  const { client, sid, onOpenSession, onManageProviders } = model.route;
+  const { client, onOpenSession, onManageProviders } = model.route;
   const { previewSession, isArchived } = model.conversation;
   const { surfaceRef } = model.sessionNotices;
   const { artifactLinks } = model.artifacts;
@@ -278,7 +276,7 @@ export function SessionLayout({ model }: { model: SessionViewModel }) {
   const { attachCapturedImage } = model.composerPayload;
   const { revealApp } = model.appPicker;
   const { reviewAvailable, openReviewPath } = model.reviewPanel;
-  const { sessionRoots, previewed, setPreviewed, openPath, codeComments, promptDesign } = model.sessionFiles;
+  const { sessionRoots, openPath, codeComments, promptDesign } = model.sessionFiles;
   const { isSubagent } = model.headerModel;
 
   const screen = (
@@ -334,15 +332,6 @@ export function SessionLayout({ model }: { model: SessionViewModel }) {
           </CodeCommentsContext.Provider>
         </ArtifactLinkContext.Provider>
       </OpenSessionContext.Provider>
-      {previewed ? (
-        <FilePreview
-          client={client}
-          sid={sid}
-          path={previewed.path}
-          line={previewed.line}
-          onClose={() => setPreviewed(null)}
-        />
-      ) : null}
     </OpenPathContext.Provider>
   );
 }

@@ -330,12 +330,9 @@ describe("FilePanel", () => {
       expect(close).not.toHaveClass("mouse:opacity-0");
       expect(close.previousElementSibling).not.toHaveAttribute("data-close-rule");
     }
-    // Each tab swaps its own two colours under the cross.
-    expect(open.parentElement).not.toHaveClass("bg-accent-surface");
-    expect(active).toHaveClass("bg-accent-foreground", "text-accent");
-    expect(inactive.parentElement).not.toHaveClass("bg-accent-surface");
-    expect(inactive).not.toHaveClass("bg-accent");
-    expect(inactive).toHaveClass("bg-dialog-hint", "text-panel", "hover:bg-accent", "hover:text-accent-foreground");
+    expect(active).toHaveClass("text-accent-foreground");
+    expect(inactive).toHaveClass("text-dialog-hint");
+    for (const close of [active, inactive]) expect(close.className).not.toMatch(/(?:^| )bg-/);
     expect(screen.getByRole("button", { name: "Close files" }).previousElementSibling).toHaveAttribute("data-close-rule");
     fireEvent.click(screen.getByRole("button", { name: "Close NOTES.md" }));
     expect(onCloseFile).toHaveBeenCalledWith(NOTES);

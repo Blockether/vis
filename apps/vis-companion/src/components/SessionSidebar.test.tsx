@@ -51,7 +51,10 @@ it('starts without a browser, adds browsers with plus and closes any tab indepen
   expect(screen.queryByRole('tab', { name: 'Browser' })).toBeNull();
   click('Close Review tab');
   expect(screen.getByRole('tab', { name: 'Files' })).toHaveAttribute('aria-selected', 'true');
-  click('New browser');
+  const plus = screen.getByRole('button', { name: 'New browser' });
+  fireEvent.click(plus, { detail: 1 });
+  fireEvent.click(plus, { detail: 2 });
+  expect(screen.getAllByRole('tab', { name: 'Browser' })).toHaveLength(1);
   click('New browser');
   expect(screen.getAllByRole('button', { name: 'Close Browser tab' })).toHaveLength(2);
   fireEvent.click(screen.getAllByRole('button', { name: 'Close Browser tab' })[0]);

@@ -1,10 +1,4 @@
-/**
- * THE FILES THAT THE READER OPENED, BESIDE THE TRANSCRIPT.
- *
- * On a wide screen a press on a path opens the file here, in a tab, instead of in a
- * sheet over the transcript. The reader keeps the conversation in view and can step
- * between the files. A press on an open file moves its tab to the new line.
- */
+/** Open files keep their tabs whether the sidebar is docked or full screen. */
 
 import { TabList } from "./ui/tabs";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";

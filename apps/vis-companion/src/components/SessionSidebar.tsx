@@ -220,7 +220,11 @@ function Workspace({ fileGroup, storage, scope, sid, kinds, selected, onSelect, 
             tabClassName: 'touch-pan-x select-none picker-height pl-(--layout-compact) pr-(--layout-xs) gap-(--layout-xs) rhythm-tab',
             actions: <div className="flex shrink-0 items-center gap-(--layout-icon-gap) pl-(--layout-compact) edge-end">
               {current.kind === 'review' && <div className="contents" ref={setActions} />}
-              <Button size="icon" variant="ghost" aria-label="New browser" title="New browser" onClick={() => split()}>
+              <Button nativeClick size="icon" variant="ghost" aria-label="New browser" title="New browser"
+                onKeyDown={event => {
+                  if (event.repeat && event.key === 'Enter') event.preventDefault();
+                }}
+                onClick={event => { if (event.detail <= 1) split(); }}>
                 <PlusIcon />
               </Button>
               <DropdownMenu label="Group actions" icon={<MoreIcon />} align="end" items={[

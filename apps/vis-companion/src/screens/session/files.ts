@@ -12,7 +12,7 @@ export function useSessionFiles({
   sessionNotices: { setError },
   artifacts: { closeArtifacts },
   draftAttachments: { setPastes, pasteCounterRef },
-  appViews: { docksPanel, panelKey, setSideTab, setPanelChoice },
+  appViews: { panelKey, setSideTab, setPanelChoice },
   appPicker: { setPickedAppId },
 }: Pick<SessionParts,
   'conversation' | 'draft' | 'sessionNotices' | 'artifacts' | 'draftAttachments' | 'appViews' |
@@ -25,28 +25,18 @@ export function useSessionFiles({
     () => [session?.root],
     [session?.root],
   );
-  // A PATH IN THIS TRANSCRIPT IS READ HERE, AND OPENED THERE. The device reading the
-  // session rarely holds the tree the row names, so the press first shows the file
-  // itself — the gateway reads a bounded window and the sheet stands at the line the
-  // press named. The editor on the machine that ran the step is one band button
-  // further in, where it helps whoever is sitting at that machine.
-  // A wide screen opens the file in a tab of the side panel, beside the transcript.
-  const [previewed, setPreviewed] = useState<{ path: string; line?: number } | null>(null);
+  // Keep the same tabs when the sidebar moves over the transcript.
   const [openFiles, setOpenFiles] = useVisitState<OpenFile[]>(`${panelKey}:files`, []);
   const [activeFile, setActiveFile] = useVisitState<string | null>(`${panelKey}:active`, null);
   const openPath = useCallback((path: string, line?: number) => {
     setError(null);
-    if (!docksPanel) {
-      setPreviewed({ path, line });
-      return;
-    }
     setPickedAppId(null);
     setSideTab('files');
     setPanelChoice(true);
     setOpenFiles((files) => withOpenFile(files, { path, line }));
     setActiveFile(path);
   }, [
-    docksPanel, setPreviewed, setOpenFiles, setActiveFile, setPickedAppId, setPanelChoice,
+    setOpenFiles, setActiveFile, setPickedAppId, setPanelChoice,
     setSideTab, setError,
   ]);
   const closeFile = (path: string) => {
@@ -83,7 +73,7 @@ export function useSessionFiles({
   }, [closeArtifacts, setPrompt, pasteCounterRef, setPastes, composerRef]);
 
   return {
-    sessionRoots, previewed, setPreviewed, openFiles, setOpenFiles, activeFile, setActiveFile, openPath,
+    sessionRoots, openFiles, setOpenFiles, activeFile, setActiveFile, openPath,
     closeFile, fileComments, addFileComment, dropFileComment, promptFileComments, codeComments,
     promptDesign, promptReviewComments: appendToPrompt,
   };
