@@ -30,26 +30,26 @@ fn message_hash(
     receiver: NonZeroU64,
     recipient: &Session<'_>,
 ) -> Result<String> {
-    hash(serde_json::json!([
+    hash(&(
         "council-artifact",
-        message.space_id,
-        message.author_session_id,
+        &message.space_id,
+        &message.author_session_id,
         sender,
         receiver,
         recipient.id,
-        recipient.request.subject,
+        &recipient.request.subject,
         recipient.request.membership,
-        message.idempotency_key,
-        message.activation_id,
-        message.title,
-        message.content,
-        message.reply_required
-    ]))
+        &message.idempotency_key,
+        &message.activation_id,
+        &message.title,
+        &message.content,
+        message.reply_required,
+    ))
 }
 
-fn hash(value: serde_json::Value) -> Result<String> {
+fn hash(value: &impl serde::Serialize) -> Result<String> {
     Ok(vis_codec::etag::sha256_hex(
-        &serde_json::to_vec(&value).map_err(|_| denied())?,
+        &serde_json::to_vec(value).map_err(|_| denied())?,
     ))
 }
 
@@ -63,15 +63,15 @@ pub(super) fn sender_tag(message: &NewCouncilEntry) -> Result<&str> {
 }
 
 fn fingerprint(sender: &str, message_hash: &str, descriptor: &Descriptor) -> Result<String> {
-    let digest = hash(serde_json::json!([
+    let digest = hash(&(
         message_hash,
         descriptor.publisher(),
         descriptor.name(),
         descriptor.revision(),
         descriptor.media_type(),
         descriptor.size(),
-        descriptor.digest()
-    ]))?;
+        descriptor.digest(),
+    ))?;
     Ok(format!("artifact:{sender}:{digest}"))
 }
 
@@ -235,5 +235,19 @@ impl Archive {
             }
         }
         Err(denied())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::hash;
+    use serde_json::json;
+
+    /// Stored messages keep these hashes, so they must not change.
+    #[test]
+    fn the_hash_of_a_row_is_the_hash_of_its_json_list() {
+        let row = ("a \"ż\"\n", 7_u64, None::<String>, Some("x"), true);
+        let list = json!(["a \"ż\"\n", 7, null, "x", true]);
+        assert_eq!(hash(&row).unwrap(), hash(&list).unwrap());
     }
 }

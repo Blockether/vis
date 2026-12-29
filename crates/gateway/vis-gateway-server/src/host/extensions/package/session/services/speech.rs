@@ -7,7 +7,7 @@ use crate::{
     host::extensions::package::gateway_call::{given, shaped},
 };
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 use vis_codec::base64::base64_encode;
 use vis_gateway_core::{Body, Gateway, Request, Response};
 use vis_guest::HostResult;
@@ -122,7 +122,7 @@ impl Door {
         };
         if matches!(self, Self::Sample) && reply.status == 200 {
             return HostResult::Value {
-                value: json!({"base64": base64_encode(&bytes)}),
+                value: audio(&bytes),
             };
         }
         let value: Value = match serde_json::from_slice(&bytes) {
@@ -148,7 +148,7 @@ fn error(status: u16, error: String) -> HostResult {
     HostResult::Error {
         error,
         error_data: Some(
-            [("http-status".into(), json!(status))]
+            [("http-status".into(), status.into())]
                 .into_iter()
                 .collect(),
         ),
@@ -156,9 +156,15 @@ fn error(status: u16, error: String) -> HostResult {
     }
 }
 
+/// The bytes of a recording for a worker. The text moves into the value, without a copy.
+fn audio(bytes: &[u8]) -> Value {
+    Value::from_iter([("base64", base64_encode(bytes))])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     use vis_testkit::assert_schema;
 
     #[test]

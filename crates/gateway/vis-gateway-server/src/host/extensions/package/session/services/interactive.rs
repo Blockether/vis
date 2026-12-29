@@ -219,12 +219,32 @@ impl Question {
         } else {
             "plaintext"
         };
-        json!({
-            "title": self.title.as_deref().unwrap_or("Input needed"),
-            "nodes": [{"type":kind,"id":"value","label":self.prompt}],
-            "timeout_ms": self.timeout_ms,
+        json!(Form {
+            title: self.title.as_deref().unwrap_or("Input needed"),
+            nodes: [Field {
+                kind,
+                id: "value",
+                label: &self.prompt,
+            }],
+            timeout_ms: self.timeout_ms,
         })
     }
+}
+
+/// The View of a question.
+#[derive(Serialize)]
+struct Form<'a> {
+    title: &'a str,
+    nodes: [Field<'a>; 1],
+    timeout_ms: Option<u64>,
+}
+
+#[derive(Serialize)]
+struct Field<'a> {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    id: &'static str,
+    label: &'a str,
 }
 
 /// The keys of a live View call that choose its owner. The View registry checks the rest.

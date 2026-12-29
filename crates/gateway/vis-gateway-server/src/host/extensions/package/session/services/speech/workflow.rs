@@ -1,6 +1,6 @@
 //! Run the installed worker speech workflow through fixed local routes.
 
-use super::segment;
+use super::{audio, segment};
 use crate::{
     client::{PROTOCOL, escaped, refusal},
     host::extensions::package::gateway_call::shaped,
@@ -9,12 +9,12 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
 use std::{future::pending, time::Duration};
 use tokio::time::{Instant, sleep, timeout, timeout_at};
-use vis_codec::base64::{base64_decode, base64_encode};
+use vis_codec::base64::base64_decode;
 use vis_contract::{
     nullable::Nullable,
     voice::{
-        Forgotten, ImportedVoice, SpeechJob, SpeechModelState, SpeechModelStatus, SpeechVoices,
-        VoiceEdit,
+        Forgotten, ImportedVoice, SpeechJob, SpeechJobSpeechSpans, SpeechModelState,
+        SpeechModelStatus, SpeechVoices, VoiceEdit,
     },
 };
 use vis_gateway_core::{Body, Gateway, Request, Response};
@@ -177,11 +177,18 @@ impl Reply {
 
     fn audio(self) -> Result<Value> {
         if self.status == 200 {
-            return Ok(json!({"base64": base64_encode(&self.bytes)}));
+            return Ok(audio(&self.bytes));
         }
         self.read::<Value>()?;
         Err(Failure::new("The gateway did not return speech audio."))
     }
+}
+
+/// The answer of a transcription.
+#[derive(Serialize)]
+struct Transcript {
+    text: Option<String>,
+    speech_spans: Option<Vec<SpeechJobSpeechSpans>>,
 }
 
 fn request(method: &str, path: &str, body: Option<(Vec<u8>, &'static str)>) -> Request {
@@ -265,7 +272,10 @@ impl Route<'_> {
                 continue;
             }
             if !speak {
-                return Ok(json!({"text":job.text,"speech_spans":job.speech_spans}));
+                return Ok(json!(Transcript {
+                    text: job.text,
+                    speech_spans: job.speech_spans,
+                }));
             }
             return self
                 .call("GET", &format!("{path}/audio"), None)
@@ -400,8 +410,8 @@ pub(in super::super) async fn call(
 mod tests {
     use super::*;
     use std::sync::Arc;
-    use vis_codec::lock::Lock;
-    use vis_contract::voice::{SpeechDirection, SpeechJobSpeechSpans};
+    use vis_codec::{base64::base64_encode, lock::Lock};
+    use vis_contract::voice::SpeechDirection;
     use vis_gateway_core::{
         Config, Ports,
         ports::{
