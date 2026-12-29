@@ -16,10 +16,10 @@ function DiagnosticFact({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex min-h-(--layout-row) min-w-0 items-center gap-(--layout-gap) bg-panel px-(--layout-gutter)">
       <dt className="min-w-0 flex-1 break-words">
-        <Text variant="label">{label}</Text>
+        <Text variant="description">{label}</Text>
       </dt>
       <dd className="max-w-[70%] break-words text-right text-white">
-        <Text variant="setting-value">
+        <Text variant="setting-value" ink="inherit">
           {value}
         </Text>
       </dd>
@@ -85,7 +85,7 @@ export function DiagnosticsPanel({
       <>
         <dl
           aria-label="Application diagnostics"
-          className="grid grid-cols-2 gap-(--layout-pixel) bg-edge"
+          className="grid grid-cols-1 @md:grid-cols-2 gap-(--layout-pixel) bg-edge"
         >
           <DiagnosticFact label="Version" value={APP_VERSION} />
           <DiagnosticFact label="Build" value={APP_BUILD_NUMBER} />
@@ -97,37 +97,37 @@ export function DiagnosticsPanel({
             value={`${RETAINED_LOG_POLICY.days} days · ${RETAINED_LOG_POLICY.megabytes} MB`}
           />
         </dl>
-        <div className="space-y-(--layout-sm) px-(--layout-gutter) py-(--layout-section)">
+        <div className="grid items-center gap-(--layout-gutter) p-(--layout-gutter) @md:grid-cols-[1fr_auto] [&>[data-slot=alert]]:col-span-full">
           <Text as="p" variant="description">
             No credentials or request bodies are recorded.
           </Text>
-          {exported && <Alert variant="success">{exported}</Alert>}
-          {exportError && <Alert variant="destructive">{exportError}</Alert>}
           <Button
             variant="outline"
             size="panel"
-            className="w-full"
+            className="w-full bg-input ring-1 ring-inset ring-field-edge hover:bg-hover"
             disabled={isExporting}
             aria-busy={isExporting}
             onClick={() => void exportLogs()}
           >
             {isExporting ? 'Preparing logs…' : 'Export app logs'}
           </Button>
+          {exportError && <Alert variant="destructive">{exportError}</Alert>}
+          {exported && <Alert variant="success">{exported}</Alert>}
           {!PERF_BUILD && (
             <>
               <Text as="p" variant="description">
                 The memory overlay counts what Vis keeps in memory for each session.
                 Switching it reloads Vis.
               </Text>
-              {overlayError && <Alert variant="destructive">{overlayError}</Alert>}
               <Button
                 variant="outline"
                 size="panel"
-                className="w-full"
+                className="w-full bg-input ring-1 ring-inset ring-field-edge hover:bg-hover"
                 onClick={switchOverlay}
               >
                 {isOverlayOn ? 'Hide memory overlay' : 'Show memory overlay'}
               </Button>
+              {overlayError && <Alert variant="destructive">{overlayError}</Alert>}
             </>
           )}
         </div>

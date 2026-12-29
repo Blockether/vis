@@ -450,7 +450,7 @@ function useSettingsDialog({
           choose(id);
         }}
         className={cn(
-          'rail-list-row w-full min-w-0 text-left text-dialog-hint transition-colors duration-150 hover:text-foreground focus-visible:underline focus-visible:outline-none aria-[current=page]:text-foreground',
+          'rail-list-row w-full min-w-0 text-left text-dialog-hint transition-colors duration-150 hover:text-foreground focus-visible:underline focus-visible:outline-none hover:bg-hover aria-[current=page]:bg-accent-surface aria-[current=page]:text-accent-ink',
           id === 'application'
             ? 'min-h-10 type-navigation-section emphasis-heading mouse:min-h-8'
             : 'session-row-height type-navigation-detail emphasis-label',
@@ -543,7 +543,7 @@ function SettingsNavigation({ model, showPage }: { model: SettingsDialogModel; s
               aria-expanded={unavailable ? undefined : open}
               aria-current={!isAdding && unavailable && model.unavailable && model.selected === conn ? 'page' : undefined}
               onClick={() => unavailable ? model.openMachine(conn) : setExpandedId(open ? undefined : id)}
-              className="flex project-row-height min-w-0 flex-1 items-center gap-(--layout-gap) text-left type-navigation-detail emphasis-label text-dialog-hint hover:text-foreground focus-visible:underline focus-visible:outline-none aria-expanded:text-foreground aria-[current=page]:text-foreground">
+              className="flex project-row-height min-w-0 flex-1 items-center gap-(--layout-gap) text-left type-navigation-detail emphasis-label text-dialog-hint hover:text-foreground focus-visible:underline focus-visible:outline-none aria-expanded:text-foreground hover:bg-hover aria-[current=page]:bg-accent-surface aria-[current=page]:text-accent-ink">
               {unavailable ? <CircleAlertIcon className="size-(--vis-icon-row) shrink-0 text-err" />
                 : <AddressIcon className="size-(--vis-icon-row) shrink-0" />}
               <span className="min-w-0 truncate">{label}</span>
@@ -614,12 +614,12 @@ function SettingsNavigation({ model, showPage }: { model: SettingsDialogModel; s
     <nav
       aria-label="Settings sections"
       className={cn(
-        'flex min-h-0 w-full shrink-0 flex-col overflow-y-auto overscroll-contain bg-panel-2 pt-(--layout-sm) sm:w-80',
+        'flex min-h-0 w-full shrink-0 flex-col overflow-y-auto overscroll-contain bg-panel-2 sm:w-80',
         showPage && !needle && 'hidden sm:flex',
         needle && 'shrink-0 sm:flex-1 sm:shrink-0 sm:flex-none',
       )}
     >
-      <div className="sticky top-0 z-10 bg-panel-2">
+      <div className="sticky top-0 z-10 bg-panel-2 pb-(--layout-sm)">
         <SettingsSearch inputRef={searchInput} value={search} onChange={setSearch} onClear={clearSearch} shortcut />
       </div>
       {!needle && (
@@ -722,12 +722,12 @@ function SettingsContent({ model, actions, title, machineAvailable, showIdentity
     setDiagOpen, health, retry, hiddenMachines, shownMachines, isDiagnosticsShown,
   } = model;
   const application = (
-    <>
+    <div className="@container">
       <GeneralPreferences model={model} />
       {isDiagnosticsShown && (
         <DiagnosticsPanel isOpen={diagOpen} onToggle={() => setDiagOpen((open) => !open)} />
       )}
-    </>
+    </div>
   );
   const machineSettings = (conn: GatewayConn, only?: MachineSection) => (
     <MachineSettings

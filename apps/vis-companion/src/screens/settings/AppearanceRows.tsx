@@ -17,8 +17,6 @@ const palettes = [
   content: <span className="type-appearance">{label}</span>,
 }));
 
-const picker = 'type-appearance max-w-[65%] justify-end border-0 bg-transparent pr-0 focus-visible:underline focus-visible:ring-0';
-
 export function GeneralRow({ label, hint, status, children }: { status?: SaveStatus; label: string; hint?: string; children: ReactNode }) {
   return (
     <div className="flex min-h-(--layout-row) items-center justify-between gap-(--layout-gap) px-(--layout-gutter)">
@@ -42,25 +40,35 @@ export function AppearanceRows({ show, theme, value, status, onTheme, onChange }
 }) {
   const saving = status.style === 'saving';
   return (
-    <div className="settings-expanded bg-panel pb-(--layout-sm)">
-      {show.style && (
-        <GeneralRow label="Style" status={status.style}>
-          <ToggleGroup type="single" aria-label="Style" value={value.style} disabled={saving}
-            onValueChange={(style) => {
-              if ((style === 'classic' || style === 'modern') && style !== value.style) onChange({ style });
-            }}>
-            <ToggleGroupItem value="classic">Classic</ToggleGroupItem>
-            <ToggleGroupItem value="modern">Modern</ToggleGroupItem>
-          </ToggleGroup>
-        </GeneralRow>
-      )}
+    <div>
+      <div className="flex flex-col gap-(--layout-sm) p-(--layout-gutter) @md:flex-row @md:items-center @md:justify-between">
+        {show.style && (
+          <div className="flex items-center justify-between gap-(--layout-gutter)">
+            <span className="flex items-center type-appearance emphasis-label">
+              Style
+              <span className="w-(--layout-xl)"><SaveIndicator status={status.style} label="Style" /></span>
+            </span>
+            <ToggleGroup type="single" aria-label="Style" value={value.style} disabled={saving}
+              onValueChange={(style) => {
+                if ((style === 'classic' || style === 'modern') && style !== value.style) onChange({ style });
+              }}>
+              <ToggleGroupItem value="classic">Classic</ToggleGroupItem>
+              <ToggleGroupItem value="modern">Modern</ToggleGroupItem>
+            </ToggleGroup>
+          </div>
+        )}
+        {show.theme && (
+          <div className="flex items-center justify-between gap-(--layout-gutter)">
+            <span className="flex items-center type-appearance emphasis-label">
+              Theme
+              <span className="w-(--layout-xl)"><SaveIndicator status={status.theme} label="Theme" /></span>
+            </span>
+            <Select aria-label="Theme" className="type-appearance w-36 ring-1 ring-inset ring-field-edge" options={palettes} value={theme}
+              disabled={status.theme === 'saving'} onValueChange={onTheme} />
+          </div>
+        )}
+      </div>
       <FontPreview />
-      {show.theme && (
-        <GeneralRow label="Theme" status={status.theme}>
-          <Select aria-label="Theme" className={`w-44 ${picker}`} options={palettes} value={theme}
-            disabled={status.theme === 'saving'} onValueChange={onTheme} />
-        </GeneralRow>
-      )}
     </div>
   );
 }

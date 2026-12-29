@@ -11,6 +11,8 @@ export function SettingsSearch({ inputRef, value, onChange, onClear, shortcut }:
   return (
     <SearchInput
       ref={inputRef}
+      className="min-h-(--layout-field) focus-within:ring-2 focus-within:ring-inset focus-within:ring-accent-edge"
+      actions={shortcut && !value ? <kbd aria-hidden="true" className="hidden mouse:inline">/</kbd> : undefined}
       aria-label="Search settings"
       aria-keyshortcuts={shortcut ? '/' : undefined}
       placeholder="Search settings"

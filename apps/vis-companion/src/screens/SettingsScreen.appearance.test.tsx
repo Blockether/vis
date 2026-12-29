@@ -57,9 +57,9 @@ it('updates the inline transcript and switches presets in Application', async ()
   expect(preview).toHaveClass('border', 'border-edge-strong', 'bg-ink', 'mx-(--layout-gutter)');
   const feed = screen.getByRole('feed', { name: 'Session turns' });
   expect(preview).toContainElement(feed);
-  const group = preview.closest('.settings-expanded');
-  expect(group).toContainElement(screen.getByRole('combobox', { name: 'Theme' }));
-  expect(group).toContainElement(screen.getByRole('radiogroup', { name: 'Style' }));
+  expect(preview.closest('.settings-expanded')).toBeNull();
+  expect(screen.getByRole('combobox', { name: 'Theme' })).toAppearBefore(preview);
+  expect(screen.getByRole('radiogroup', { name: 'Style' })).toAppearBefore(preview);
   expect(page).toContainElement(preview);
   expect(feed.querySelector('[data-turn-id] .type-request')).toBeInTheDocument();
   expect(feed.querySelector('[data-turn-id] pre')).toBeInTheDocument();

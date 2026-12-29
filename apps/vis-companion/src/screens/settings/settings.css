@@ -12,7 +12,6 @@
 .settings-view [data-slot="select-trigger"]:not([data-transcript-preview] *) {
   column-gap: var(--layout-gap);
   background: transparent;
-  box-shadow: none;
 }
 
 .settings-view [data-slot="select-trigger"]:not([data-transcript-preview] *):focus-visible {
