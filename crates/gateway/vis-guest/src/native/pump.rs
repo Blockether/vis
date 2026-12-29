@@ -253,9 +253,9 @@ impl PackageRuntime {
         let mut command = self.command(role)?;
         command
             .current_dir(&self.root)
-            .env("VIS_HOME", &self.scratch)
-            .env("TMPDIR", &self.scratch)
-            .env("HOME", &self.scratch);
+            .env(crate::Var::VisHome, &self.scratch)
+            .env(crate::Var::TmpDir, &self.scratch)
+            .env(crate::Var::Home, &self.scratch);
         let purpose = LaunchPurpose::Extension {
             run_dir: self.scratch.clone(),
         };

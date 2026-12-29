@@ -3,7 +3,7 @@
 use super::{
     bulk::{self, Seal},
     clock::Clock,
-    wire::{self, Codec, Limits},
+    wire::{self, Codec, Definition, Limits},
 };
 use crate::native::{
     ControlPipes, LaunchPurpose, LaunchStdio, Launcher, StopScope, process::Process,
@@ -257,7 +257,7 @@ struct CaptureStream {
 }
 
 struct Pending {
-    def: &'static str,
+    def: Definition,
     sent: bool,
     result: Option<Reply>,
 }
@@ -438,11 +438,11 @@ impl State {
 
     fn next(&mut self) -> io::Result<u64> {
         self.next_id += 1;
-        wire::validate("id", &self.next_id.into())?;
+        wire::validate(Definition::Id, &self.next_id.into())?;
         Ok(self.next_id)
     }
 
-    fn register(&mut self, id: u64, def: &'static str, bytes: Vec<u8>) {
+    fn register(&mut self, id: u64, def: Definition, bytes: Vec<u8>) {
         self.pending.insert(
             id,
             Pending {
@@ -783,8 +783,8 @@ fn validate_offer(offer: &Offer) -> Result<()> {
         part.map_err(io::Error::from)
             .and_then(|part| wire::validate(definition, &part))
     };
-    checked("codec", serde_json::to_value(&offer.codec))?;
-    checked("features", serde_json::to_value(&offer.features))?;
+    checked(Definition::Codec, serde_json::to_value(&offer.codec))?;
+    checked(Definition::Features, serde_json::to_value(&offer.features))?;
     if !offer
         .required_features
         .iter()

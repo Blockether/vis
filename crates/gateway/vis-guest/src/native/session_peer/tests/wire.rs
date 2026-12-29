@@ -28,7 +28,8 @@ fn encoded_lf_and_decoded_depth_have_independent_limits() {
 
 #[test]
 fn contract_fixture_shapes_agree_with_native_admission() {
-    use super::super::wire::validate;
+    use super::super::wire::{Definition, validate};
+    use serde::{Deserialize, de::IntoDeserializer};
     use serde_json::Value;
     let fixtures = [
         (
@@ -53,7 +54,10 @@ fn contract_fixture_shapes_agree_with_native_admission() {
                 } else {
                     "success_reply"
                 });
-            assert_eq!(validate(definition, frame).is_ok(), valid, "{name}");
+            let definition: Result<_, serde::de::value::Error> =
+                Definition::deserialize(definition.into_deserializer());
+            let is_valid = definition.is_ok_and(|name| validate(name, frame).is_ok());
+            assert_eq!(is_valid, valid, "{name}");
         }
     }
 }
@@ -79,7 +83,7 @@ fn literal_number_marker_stays_a_map() {
 }
 
 mod configure {
-    use super::super::super::wire::validate;
+    use super::super::super::wire::{Definition, validate};
     use serde_json::{Value, json};
     use vis_testkit::{load_fixture, validate_schema};
 
@@ -95,13 +99,16 @@ mod configure {
                 .as_object_mut()
                 .unwrap()
                 .extend(overlay.as_object().unwrap().clone());
-            assert!(validate("configure", &frame(context)).is_err(), "{name}");
+            assert!(
+                validate(Definition::Configure, &frame(context)).is_err(),
+                "{name}"
+            );
         }
     }
 
     #[test]
     fn requires_a_full_replacement_or_cwd_alone() {
-        validate("configure", &frame(json!({"cwd":"."}))).unwrap();
+        validate(Definition::Configure, &frame(json!({"cwd":"."}))).unwrap();
         for key in [
             "session",
             "filesystem",
@@ -112,7 +119,10 @@ mod configure {
         ] {
             let mut context = load_fixture("session-context");
             context.as_object_mut().unwrap().remove(key);
-            assert!(validate("configure", &frame(context)).is_err(), "{key}");
+            assert!(
+                validate(Definition::Configure, &frame(context)).is_err(),
+                "{key}"
+            );
         }
     }
 
@@ -121,12 +131,15 @@ mod configure {
         for (cwd, accepted) in [(".", true), ("a\0b", false)] {
             let request = frame(json!({"cwd":cwd}));
             validate_schema("runtime-session", "configure", &request).unwrap();
-            assert_eq!(validate("configure", &request).is_ok(), accepted);
+            assert_eq!(validate(Definition::Configure, &request).is_ok(), accepted);
             let context = json!({"cwd":cwd});
-            assert_eq!(validate("session_context", &context).is_ok(), accepted);
+            assert_eq!(
+                validate(Definition::SessionContext, &context).is_ok(),
+                accepted
+            );
         }
         let context = load_fixture("session-context");
-        validate("session_context", &context).unwrap();
+        validate(Definition::SessionContext, &context).unwrap();
     }
 
     #[test]
@@ -149,7 +162,7 @@ mod configure {
             context["shells"] = shells;
             let request = frame(context);
             assert_eq!(
-                validate("configure", &request).is_ok(),
+                validate(Definition::Configure, &request).is_ok(),
                 accepted,
                 "{request}"
             );
@@ -169,7 +182,7 @@ mod configure {
             context["shells"] = json!({"p1":{}, "_more":{"count":count,"items":items}});
             let request = frame(context);
             validate_schema("runtime-session", "configure", &request).unwrap();
-            assert_eq!(validate("configure", &request).is_ok(), accepted);
+            assert_eq!(validate(Definition::Configure, &request).is_ok(), accepted);
         }
     }
 
@@ -191,7 +204,7 @@ mod configure {
             let request = frame(context);
             validate_schema("runtime-session", "configure", &request).unwrap();
             assert!(
-                validate("configure", &request).is_err(),
+                validate(Definition::Configure, &request).is_err(),
                 "{left} and {right}"
             );
         }
@@ -205,14 +218,14 @@ mod configure {
         for context in [missing, cache.clone(), dangling] {
             let request = frame(context);
             validate_schema("runtime-session", "configure", &request).unwrap();
-            assert!(validate("configure", &request).is_err());
+            assert!(validate(Definition::Configure, &request).is_err());
         }
         cache["access"]["filesystem"] = json!({"project":"read-write"});
-        validate("configure", &frame(cache)).unwrap();
+        validate(Definition::Configure, &frame(cache)).unwrap();
         for path in ["/", "/Lib", "D:/", r"\\?\C:\code", r"\\host\share"] {
             let mut context = base.clone();
             context["filesystem"]["project"]["path"] = path.into();
-            validate("configure", &frame(context)).unwrap();
+            validate(Definition::Configure, &frame(context)).unwrap();
         }
         for path in [
             "relative",
@@ -224,7 +237,10 @@ mod configure {
         ] {
             let mut context = base.clone();
             context["filesystem"]["project"]["path"] = path.into();
-            assert!(validate("configure", &frame(context)).is_err(), "{path}");
+            assert!(
+                validate(Definition::Configure, &frame(context)).is_err(),
+                "{path}"
+            );
         }
     }
 
@@ -239,7 +255,7 @@ mod configure {
         context["access"]["network"] = json!({"allow_private":false,"inbound_ports":[80]});
         let base = frame(context);
         validate_schema("runtime-session", "configure", &base).unwrap();
-        validate("configure", &base).unwrap();
+        validate(Definition::Configure, &base).unwrap();
         let mut count = 0;
         for path in [
             "/session",
@@ -289,7 +305,7 @@ mod configure {
                 *request["context"].pointer_mut(path).unwrap() = replacement.clone();
                 let expected = validate_schema("runtime-session", "configure", &request).is_ok();
                 assert_eq!(
-                    validate("configure", &request).is_ok(),
+                    validate(Definition::Configure, &request).is_ok(),
                     expected,
                     "{path} = {replacement}"
                 );

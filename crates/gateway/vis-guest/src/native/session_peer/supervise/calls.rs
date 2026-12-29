@@ -251,7 +251,7 @@ fn encode_error(id: u64, fault: &Fault, limits: Limits) -> io::Result<Vec<u8>> {
     if !wire::fits(&error, limits.metadata_bytes, limits.depth) {
         return Err(wire::invalid("tool error limit"));
     }
-    wire::validate("error", &error)?;
+    wire::validate(Definition::Error, &error)?;
     Answer::Error(fault).encode(id, limits)
 }
 
@@ -388,7 +388,7 @@ pub(super) struct InvokeCancel {
 impl Invoke {
     /// The contract accepts only a frame with each fixed field and one form of the arguments.
     pub(super) fn read(frame: Value) -> io::Result<(Self, Payload)> {
-        wire::validate("invoke", &frame)?;
+        wire::validate(Definition::Invoke, &frame)?;
         let mut invoke = Self::default();
         let mut args = Payload::Inline(Value::Null);
         for (key, field) in wire::fields(frame)? {
@@ -410,7 +410,7 @@ impl Invoke {
 
 impl InvokeCancel {
     pub(super) fn read(frame: Value) -> io::Result<Self> {
-        wire::validate("invoke_cancel", &frame)?;
+        wire::validate(Definition::InvokeCancel, &frame)?;
         Ok(serde_json::from_value(frame)?)
     }
 }

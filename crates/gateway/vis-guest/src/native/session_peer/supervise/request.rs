@@ -3,7 +3,7 @@
 use super::{
     InterruptReason,
     bulk::Seal,
-    wire::{self, Codec, Limits},
+    wire::{self, Codec, Definition, Limits},
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -84,26 +84,26 @@ struct Numbered<'a, T> {
 
 impl Request<'_> {
     /// The definition of the request in the contract.
-    const fn definition(&self) -> &'static str {
+    const fn definition(&self) -> Definition {
         match self {
-            Self::Hello { .. } => "hello",
-            Self::Configure { .. } => "configure",
-            Self::Eval { .. } => "eval",
-            Self::Interrupt { .. } => "interrupt",
-            Self::Capture { .. } => "capture",
-            Self::Restore { .. } => "restore",
-            Self::Shutdown {} => "shutdown",
+            Self::Hello { .. } => Definition::Hello,
+            Self::Configure { .. } => Definition::Configure,
+            Self::Eval { .. } => Definition::Eval,
+            Self::Interrupt { .. } => Definition::Interrupt,
+            Self::Capture { .. } => Definition::Capture,
+            Self::Restore { .. } => Definition::Restore,
+            Self::Shutdown {} => Definition::Shutdown,
         }
     }
 
     /// The definition of its answer.
-    pub(super) const fn reply(&self) -> &'static str {
+    pub(super) const fn reply(&self) -> Definition {
         match self {
-            Self::Hello { .. } => "hello_reply",
-            Self::Eval { .. } => "eval_reply",
-            Self::Interrupt { .. } => "cancel_reply",
-            Self::Capture { .. } => "capture_reply",
-            Self::Configure { .. } | Self::Restore { .. } | Self::Shutdown {} => "ack",
+            Self::Hello { .. } => Definition::HelloReply,
+            Self::Eval { .. } => Definition::EvalReply,
+            Self::Interrupt { .. } => Definition::CancelReply,
+            Self::Capture { .. } => Definition::CaptureReply,
+            Self::Configure { .. } | Self::Restore { .. } | Self::Shutdown {} => Definition::Ack,
         }
     }
 
@@ -124,7 +124,7 @@ impl Answer<'_> {
     pub(super) fn encode(&self, id: u64, limits: Limits) -> io::Result<Vec<u8>> {
         let frame = serde_json::to_value(Numbered { id, body: self })?;
         if matches!(self, Self::ValueBlob(_)) {
-            wire::validate("invoke_blob_reply", &frame)?;
+            wire::validate(Definition::InvokeBlobReply, &frame)?;
         }
         wire::encode(&frame, limits)
     }

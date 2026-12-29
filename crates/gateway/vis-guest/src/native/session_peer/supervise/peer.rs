@@ -125,7 +125,7 @@ impl<T> Unchecked<T> {
 }
 
 impl Body {
-    fn read(definition: &str, frame: Value) -> io::Result<Self> {
+    fn read(definition: Definition, frame: Value) -> io::Result<Self> {
         wire::validate(definition, &frame)?;
         let mut body = None;
         for (key, field) in wire::fields(frame)? {
@@ -404,7 +404,7 @@ fn dispatch(core: &Arc<Core>, head: Head, frame: Value, charge: usize) -> io::Re
 }
 
 fn output(core: &Core, frame: Value) -> io::Result<()> {
-    wire::validate("output", &frame)?;
+    wire::validate(Definition::Output, &frame)?;
     let OutputFrame {
         eval: id,
         seq,
@@ -468,9 +468,14 @@ fn reply(core: &Core, head: Head, frame: Value) -> io::Result<()> {
             .map(|eval| Arc::clone(&eval.source));
         (pending.def, state.limits, source)
     };
-    let body = Body::read(if is_error { "error_reply" } else { definition }, frame)?;
+    let shape = if is_error {
+        Definition::ErrorReply
+    } else {
+        definition
+    };
+    let body = Body::read(shape, frame)?;
     let body = decode_reply(body, definition, limits, source.as_deref())?;
-    let negotiated = if definition == "hello_reply" {
+    let negotiated = if definition == Definition::HelloReply {
         body.as_ref()
             .ok()
             .map(|value| negotiate(&core.offer, value))
@@ -485,10 +490,11 @@ fn reply(core: &Core, head: Head, frame: Value) -> io::Result<()> {
     if state.closed.is_some() {
         return Err(wire::invalid("session closed"));
     }
-    if matches!(definition, "eval_reply" | "cancel_reply") && grace_ended(&state) {
+    if matches!(definition, Definition::EvalReply | Definition::CancelReply) && grace_ended(&state)
+    {
         return Err(wire::invalid("interrupt grace expired before peer proof"));
     }
-    if definition == "capture_reply"
+    if definition == Definition::CaptureReply
         && body.is_ok()
         && state
             .capture
@@ -497,7 +503,7 @@ fn reply(core: &Core, head: Head, frame: Value) -> io::Result<()> {
     {
         return Err(wire::invalid("capture replied before bulk end"));
     }
-    if definition == "eval_reply" {
+    if definition == Definition::EvalReply {
         terminal(&mut state, id, &body)?;
     }
     state
@@ -511,7 +517,7 @@ fn reply(core: &Core, head: Head, frame: Value) -> io::Result<()> {
 
 fn decode_reply(
     body: Body,
-    definition: &str,
+    definition: Definition,
     limits: Limits,
     source: Option<&str>,
 ) -> io::Result<Reply> {
@@ -523,7 +529,7 @@ fn decode_reply(
         Body::Value(value) => {
             if let Some(source) = source {
                 eval_bounds(&value, source, limits)?;
-            } else if definition != "hello_reply" {
+            } else if definition != Definition::HelloReply {
                 metadata(&value, limits)?;
             }
             Ok(Ok(value))

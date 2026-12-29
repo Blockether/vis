@@ -10,10 +10,11 @@ use rusqlite::{
     Connection, ToSql, params, params_from_iter,
     types::{Null, ToSqlOutput, ValueRef},
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::IgnoredAny};
 use serde_json::Value;
 use std::{borrow::Cow, collections::BTreeMap};
 use vis_contract::{
+    foreign,
     snapshot::{self, Attachment, Row, Tree},
     steps::{StepRecord, StepStatus},
     turns::AttachmentPreview,
@@ -57,6 +58,19 @@ impl Turn {
 /// The cells of a row that the restore reads itself.
 pub(crate) fn cells<'a, T: Deserialize<'a>>(row: &'a Row) -> Result<T> {
     T::deserialize(row).map_err(|_| INVALID)
+}
+
+/// The ID that a saved session gives itself.
+#[derive(Deserialize)]
+struct OwnId<'a> {
+    id: Option<&'a str>,
+}
+
+/// Whether a saved state has a cell for its model. The cell can be null.
+#[derive(Deserialize)]
+struct RootModel {
+    #[serde(default, deserialize_with = "foreign::given")]
+    llm_root_model: Option<IgnoredAny>,
 }
 
 #[derive(Deserialize)]
@@ -173,8 +187,8 @@ impl Plan {
                 "Managed session trees are not supported in snapshot import.",
             ));
         }
-        let id = session.soul.get("id").and_then(Value::as_str);
-        if session.parent_id.is_some() || id != Some(&tree.root_id) {
+        let own: OwnId<'_> = cells(&session.soul)?;
+        if session.parent_id.is_some() || own.id != Some(&tree.root_id) {
             return Err(INVALID);
         }
         let turns = session.turns.into_iter().map(Turn::read);
@@ -256,7 +270,7 @@ impl Plan {
             ("root_id", &root_id),
             ("version", &0),
         ];
-        if input.is_atif && !self.state.contains_key("llm_root_model") {
+        if input.is_atif && cells::<RootModel>(&self.state)?.llm_root_model.is_none() {
             own.push(("llm_root_model", &""));
         }
         insert(

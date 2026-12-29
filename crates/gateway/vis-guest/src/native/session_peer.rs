@@ -3,6 +3,7 @@
 
 pub mod bulk;
 pub mod clock;
+mod rules;
 pub mod supervise;
 pub mod wire;
 

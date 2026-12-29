@@ -20,6 +20,9 @@ pub mod log;
 #[cfg(feature = "native")]
 pub mod native;
 pub mod runtime;
+mod var;
+
+pub use var::Var;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};

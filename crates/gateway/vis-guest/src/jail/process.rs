@@ -286,7 +286,7 @@ fn unconfined(
     profile: &Profile,
 ) -> io::Result<(Child, Streams)> {
     if let Some(path) = std::env::var_os("PATH") {
-        command.env("PATH", path);
+        command.env(crate::Var::Path, path);
     }
     let launch = LaunchPolicy::default().with_launch(profile)?;
     child_streams(

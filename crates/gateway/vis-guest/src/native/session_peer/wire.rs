@@ -12,27 +12,10 @@ use std::{
     collections::{HashMap, HashSet},
     fmt,
     io::{self, BufRead},
-    sync::LazyLock,
 };
 
-static SCHEMA: LazyLock<Value> = LazyLock::new(|| {
-    serde_json::from_slice(&vis_codec::compression::embedded(include_bytes!(
-        "runtime-session.gen.json.zst"
-    )))
-    .expect("session peer schema")
-});
-static PACKAGE: LazyLock<Value> = LazyLock::new(|| {
-    serde_json::from_slice(&vis_codec::compression::embedded(include_bytes!(
-        "runtime-package.gen.json.zst"
-    )))
-    .expect("runtime package schema")
-});
-static RUNTIME: LazyLock<Value> = LazyLock::new(|| {
-    serde_json::from_slice(&vis_codec::compression::embedded(include_bytes!(
-        "runtime.gen.json.zst"
-    )))
-    .expect("runtime schema")
-});
+use super::rules;
+pub(super) use super::rules::Definition;
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -57,10 +40,7 @@ macro_rules! limits {
 
         impl Default for Limits {
             fn default() -> Self {
-                let maximum = |path| {
-                    SCHEMA.pointer(path).and_then(Value::as_u64).expect("limit maximum")
-                };
-                Self { $($name: usize::try_from(maximum(concat!("/$defs/limits/properties/", stringify!($name), "/maximum"))).expect("bounded limit")),+ }
+                Self { $($name: rules::limit(stringify!($name)).expect("limit maximum")),+ }
             }
         }
 
@@ -329,15 +309,18 @@ pub(super) fn key(name: &str) -> StrDeserializer<'_, serde_json::Error> {
 
 /// Validate only the keywords used by the session wire. The contract, not
 /// serde's treatment of unknown fields, owns the accepted frame shapes.
-pub(crate) fn validate(def: &str, value: &Value) -> io::Result<()> {
-    let rule = SCHEMA.get("$defs").and_then(|defs| defs.get(def));
-    if rule.is_some_and(|rule| !rule.is_null() && matches_rule(&SCHEMA, rule, value))
-        && match def {
-            "configure" => Configure::deserialize(value).is_ok_and(|frame| frame.context.agrees()),
-            "session_context" => Context::deserialize(value).is_ok_and(|context| context.agrees()),
-            _ => true,
+pub(crate) fn validate(definition: Definition, value: &Value) -> io::Result<()> {
+    let agrees = || match definition {
+        Definition::Configure => {
+            Configure::deserialize(value).is_ok_and(|frame| frame.context.agrees())
         }
-    {
+        #[cfg(test)]
+        Definition::SessionContext => {
+            Context::deserialize(value).is_ok_and(|context| context.agrees())
+        }
+        _ => true,
+    };
+    if definition.accepts(value) && agrees() {
         Ok(())
     } else {
         Err(invalid("session frame violates the wire contract"))
@@ -495,174 +478,6 @@ fn path_key(path: &str) -> Option<String> {
         count += 1;
     }
     (!unc || count >= 2).then_some(key)
-}
-
-const SHELL_ID: &str = "^p[1-9][0-9]*$";
-
-fn shell_id(name: &str) -> bool {
-    matches!(name.as_bytes(), [b'p', b'1'..=b'9', rest @ ..] if rest.iter().all(u8::is_ascii_digit))
-}
-
-fn extra_fields(schema: &Value, rule: &Value, value: &Value) -> bool {
-    let Some(entries) = value.as_object() else {
-        return true;
-    };
-    let patterns = rule.get("patternProperties").and_then(Value::as_object);
-    let extra = rule.get("additionalProperties");
-    if patterns.is_none() && extra.is_none() {
-        return true;
-    }
-    entries.iter().all(|(name, item)| {
-        let declared = rule
-            .get("properties")
-            .and_then(|map| map.get(name))
-            .is_some();
-        let matched = patterns
-            .and_then(|rules| rules.get(SHELL_ID))
-            .filter(|_| shell_id(name));
-        if let Some(sub) = matched {
-            return matches_rule(schema, sub, item);
-        }
-        declared || extra.is_none_or(|sub| matches_rule(schema, sub, item))
-    })
-}
-
-fn matches_rule(schema: &Value, rule: &Value, value: &Value) -> bool {
-    if rule == true {
-        return true;
-    }
-    rule.as_object().is_some_and(|fields| {
-        extra_fields(schema, rule, value)
-            && fields
-                .iter()
-                .all(|(key, rule)| constraint(schema, key, rule, value))
-    })
-}
-
-fn string_bound(key: &str, rule: &Value, v: &Value) -> bool {
-    let Some((text, bound)) = v
-        .as_str()
-        .zip(rule.as_u64().and_then(|n| usize::try_from(n).ok()))
-    else {
-        return false;
-    };
-    match key {
-        "minLength" => text.chars().count() >= bound,
-        "maxLength" => text.chars().count() <= bound,
-        _ => text.len() <= bound,
-    }
-}
-
-fn matches_type(rule: &Value, v: &Value) -> bool {
-    match rule.as_str() {
-        Some("string") => v.is_string(),
-        Some("integer") => v.is_u64(),
-        Some("object") => v.is_object(),
-        Some("array") => v.is_array(),
-        Some("boolean") => v.is_boolean(),
-        _ => false,
-    }
-}
-
-fn constraint(schema: &Value, key: &str, rule: &Value, v: &Value) -> bool {
-    match key {
-        "$ref" => reference(schema, rule, v),
-        "description" => true,
-        "type" => matches_type(rule, v),
-        "const" => v == rule,
-        "enum" => rule.as_array().is_some_and(|xs| xs.contains(v)),
-        "oneOf" => rule
-            .as_array()
-            .is_some_and(|xs| xs.iter().filter(|r| matches_rule(schema, r, v)).count() == 1),
-        "minimum" => v.as_u64().zip(rule.as_u64()).is_some_and(|(v, n)| v >= n),
-        "maximum" => v.as_u64().zip(rule.as_u64()).is_some_and(|(v, n)| v <= n),
-        "properties" => properties(schema, rule, v),
-        "required" => rule.as_array().is_some_and(|xs| {
-            xs.iter()
-                .all(|key| key.as_str().and_then(|k| v.get(k)).is_some())
-        }),
-        "items" => v
-            .as_array()
-            .is_some_and(|xs| xs.iter().all(|v| matches_rule(schema, rule, v))),
-        "uniqueItems" => {
-            rule == true
-                && v.as_array()
-                    .is_some_and(|xs| xs.iter().enumerate().all(|(i, v)| !xs[..i].contains(v)))
-        }
-        "minItems" => v
-            .as_array()
-            .zip(rule.as_u64())
-            .is_some_and(|(v, n)| usize::try_from(n).is_ok_and(|n| v.len() >= n)),
-        "maxItems" => v
-            .as_array()
-            .zip(rule.as_u64())
-            .is_some_and(|(v, n)| usize::try_from(n).is_ok_and(|n| v.len() <= n)),
-        "minLength" | "maxLength" | "x-vis-max-bytes" => string_bound(key, rule, v),
-        "pattern" => pattern(rule, v),
-        "not" => !matches_rule(schema, rule, v),
-        // Checked next to `properties`, with the complete rule in scope.
-        "additionalProperties" => rule.is_boolean() || rule.is_object(),
-        "patternProperties" => rule
-            .as_object()
-            .is_some_and(|rules| rules.keys().all(|k| k == SHELL_ID)),
-        "propertyNames" => v.as_object().is_some_and(|fields| {
-            fields.keys().all(|key| {
-                rule.get("pattern").and_then(Value::as_str) == Some(r"\S") && !key.trim().is_empty()
-            })
-        }),
-        "maxProperties" => v
-            .as_object()
-            .zip(rule.as_u64())
-            .is_some_and(|(m, n)| usize::try_from(n).is_ok_and(|n| m.len() <= n)),
-        _ => false,
-    }
-}
-
-fn reference(schema: &Value, rule: &Value, v: &Value) -> bool {
-    let Some((file, path)) = rule.as_str().and_then(|s| s.split_once('#')) else {
-        return false;
-    };
-    let schema = match file {
-        "" => schema,
-        "runtime-package.json" => &PACKAGE,
-        "runtime.json" => &RUNTIME,
-        _ => return false,
-    };
-    schema
-        .pointer(path)
-        .is_some_and(|rule| matches_rule(schema, rule, v))
-}
-
-fn properties(schema: &Value, rule: &Value, v: &Value) -> bool {
-    v.as_object().is_some_and(|fields| {
-        fields.iter().all(|(key, value)| {
-            rule.get(key)
-                .is_none_or(|rule| matches_rule(schema, rule, value))
-        })
-    })
-}
-
-fn pattern(rule: &Value, v: &Value) -> bool {
-    let Some(v) = v.as_str() else {
-        return false;
-    };
-    match rule.as_str() {
-        Some(SHELL_ID) => shell_id(v),
-        Some(r"\S") => !v.trim().is_empty(),
-        Some(r"^(?:/|[A-Za-z]:[\\/]|\\\\)") => {
-            v.starts_with('/')
-                || v.starts_with(r"\\")
-                || matches!(v.as_bytes(), [drive, b':', b'/' | b'\\', ..] if drive.is_ascii_alphabetic())
-        }
-        Some(r"^[0-9a-f]{64}$(?![\s\S])") => sha256(v),
-        Some("^[a-z][a-z0-9-]{0,39}$") => {
-            v.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
-                && v.bytes()
-                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-        }
-        Some(r"[\r\n\u2028\u2029]") => v.contains(['\r', '\n', '\u{2028}', '\u{2029}']),
-        _ => false,
-    }
 }
 
 pub(crate) fn sha256(text: &str) -> bool {
