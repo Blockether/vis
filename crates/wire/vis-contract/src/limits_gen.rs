@@ -2,3 +2,6 @@
 
 /// The most subagents of one leader that are queued or running at the same time.
 pub const MAX_ACTIVE_CHILDREN: usize = 8;
+
+/// The most bytes of one picture in a file preview.
+pub const PREVIEW_IMAGE_BYTES: u64 = 8388608;

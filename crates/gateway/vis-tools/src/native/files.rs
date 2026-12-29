@@ -30,6 +30,7 @@ use std::{
     time::{Duration, Instant},
 };
 use vis_contract::{
+    PREVIEW_IMAGE_BYTES,
     base64::{base64_decode, base64_encode},
     files::{
         FileKind, FileOpened, FilePreview, FilePreviewImageMediaType, FileStat, FileStatus,
@@ -631,8 +632,7 @@ impl FileGrant {
             .map_err(io_error)?;
         let size = size(&stat);
         if let Some(media_type) = file_image(&data).and_then(FilePreviewImageMediaType::from_wire) {
-            let cap = 5 * 1024 * 1024;
-            if size > cap {
+            if size > PREVIEW_IMAGE_BYTES {
                 return Err(ApiError::new(
                     413,
                     "image-too-large",
@@ -645,7 +645,7 @@ impl FileGrant {
             if !same(&stat, &next) {
                 return Err(failed());
             }
-            let data = bounded(file, cap)?;
+            let data = bounded(file, PREVIEW_IMAGE_BYTES)?;
             return Ok(FileReply::Preview(FilePreview::Image {
                 path: shown(&path),
                 media_type,
@@ -1251,6 +1251,39 @@ mod preview_tests {
         let end = preview("long.rs", PREVIEW_LINES + 10);
         assert_eq!(end["first_line"], PREVIEW_LINES / 2 + 10);
         assert_eq!(end["is_truncated"], true);
+        std::fs::remove_dir_all(&temp).unwrap();
+    }
+
+    // The contract gave one limit for a picture and the code had a smaller one of its own.
+    #[test]
+    fn a_picture_previews_up_to_the_limit_of_the_contract() {
+        let temp = std::env::temp_dir().join(format!("vis-picture-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&temp);
+        std::fs::create_dir_all(&temp).unwrap();
+        let temp = temp.canonicalize().unwrap();
+        let grant = FileGrant {
+            scope: Scope {
+                session: "s".into(),
+                namespace: vis_contract::worker::Namespace("s".into()),
+                root: temp.clone(),
+                scratch: None,
+                home: temp.clone(),
+            },
+            live: Arc::new(Open),
+        };
+        let path = temp.join("shot.png");
+        let shown = path.to_string_lossy().into_owned();
+        std::fs::write(&path, b"\x89PNG\r\n\x1a\n").unwrap();
+        let sized = |bytes| {
+            let file = File::options().write(true).open(&path).unwrap();
+            file.set_len(bytes).unwrap();
+            grant.preview(&shown, 1)
+        };
+        assert!(matches!(
+            sized(PREVIEW_IMAGE_BYTES),
+            Ok(FileReply::Preview(FilePreview::Image { size_bytes, .. })) if size_bytes == PREVIEW_IMAGE_BYTES
+        ));
+        assert_eq!(sized(PREVIEW_IMAGE_BYTES + 1).err().unwrap().status, 413);
         std::fs::remove_dir_all(&temp).unwrap();
     }
 

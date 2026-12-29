@@ -381,12 +381,7 @@ impl<'a> Layer<'a> {
             return None;
         }
         let values = super::files::toggles(self.raw)?;
-        let old_name = || {
-            Key::Bash
-                .is(&spec.id)
-                .then(|| values.get(Key::Shell.wire()))
-        };
-        spec.coerce(values.get(&spec.id).or_else(|| old_name().flatten())?)
+        spec.coerce(values.get(&spec.id)?)
     }
     fn access(&self, field: AccessField) -> Option<Cow<'a, Value>> {
         let value = self.stored.map_or_else(

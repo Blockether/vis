@@ -53,8 +53,6 @@ keys! {
     Roots => "roots",
     Runtime => "runtime",
     Servers => "servers",
-    // The first name of the `bash` toggle.
-    Shell => "shell",
     Toggles => "toggles",
     VisionMemory => "vision_memory",
 }

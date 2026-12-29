@@ -45,7 +45,7 @@ mod limits_gen;
 pub mod mcp;
 pub mod media;
 mod media_gen;
-pub use limits_gen::MAX_ACTIVE_CHILDREN;
+pub use limits_gen::{MAX_ACTIVE_CHILDREN, PREVIEW_IMAGE_BYTES};
 pub mod naming;
 pub mod nullable;
 pub mod open;

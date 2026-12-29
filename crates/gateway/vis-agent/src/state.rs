@@ -62,18 +62,7 @@ pub(crate) fn track(layout: &Layout) -> Option<Track> {
 /// The saved selection, or the default for an installation that never chose one.
 pub(crate) fn components(layout: &Layout) -> Components {
     read_line(&layout.file(COMPONENTS))
-        .and_then(|text| {
-            if text == "tui" {
-                return Some(Components::NONE);
-            }
-            Components::read(
-                &text
-                    .split(',')
-                    .filter(|name| *name != "tui")
-                    .collect::<Vec<_>>()
-                    .join(","),
-            )
-        })
+        .and_then(|text| Components::read(&text))
         .unwrap_or(Components::DEFAULT)
 }
 
@@ -225,10 +214,6 @@ mod tests {
         assert_eq!(track(&layout), Some(Track::Beta));
         assert_eq!(components(&layout).to_string(), "none");
         assert_eq!(runtimes(&layout), "lisp");
-        fs::write(layout.file(COMPONENTS), "tui,desktop").unwrap();
-        assert_eq!(components(&layout).to_string(), "desktop");
-        fs::write(layout.file(COMPONENTS), "tui").unwrap();
-        assert_eq!(components(&layout).to_string(), "none");
         fs::write(layout.file(COMPONENTS), "bad,gui\n").unwrap();
         assert_eq!(components(&layout).to_string(), "web");
         fs::remove_dir_all(dir).unwrap();
