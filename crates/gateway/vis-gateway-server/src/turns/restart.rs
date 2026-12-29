@@ -6,7 +6,7 @@ use crate::store::{restart::Replay, turns::stored_step};
 use std::collections::BTreeSet;
 use std::sync::atomic::Ordering;
 use vis_engine::transcript::Step;
-use vis_store::PendingKind;
+use vis_store::{PendingKind, PendingTurn};
 
 impl NativeTurns {
     /// Wait until no turn runs and each ended one is settled. Returns how many are left.
@@ -64,46 +64,61 @@ impl NativeTurns {
         })
     }
 
-    /// Go on with the turns of the last gateway. They need the keys and the tools of the login
-    /// shell, so they wait for it. The gateway serves its lists meanwhile.
+    /// Go on with the work of the last gateway. A client sees each saved queue and its pause at
+    /// once. The turns need the keys and the tools of the login shell, so only they wait for it.
     pub(super) async fn restore_turns(&self) -> Result<(), ApiError> {
-        let Some(gateway) = self.gateway().filter(|_| login::is_pending()) else {
+        if !login::is_pending() {
             return self.recover().await;
-        };
+        }
+        self.load_saved().await?;
         let host = Arc::downgrade(&self.0);
         self.0.tasks.lock().spawn(async move {
-            gateway.services().providers.ready().await;
-            drop(gateway);
+            login::ready().await;
             let Some(this) = host.upgrade().map(Self) else {
                 return;
             };
+            if let Some(gateway) = this.gateway() {
+                gateway.services().providers.ready().await;
+            }
             if let Err(error) = this.recover().await {
                 glog!("Cannot restore pending turns: {error:?}");
             }
             let ids: Vec<_> = this.0.sessions.lock().keys().cloned().collect();
             for sid in ids {
-                if let Err(error) = this.start_queued(&sid).await {
-                    glog!(session = sid; "Cannot start a queued turn: {error:?}");
-                }
+                this.start_queued(&sid, false).await;
             }
         });
         Ok(())
     }
 
-    /// Start the message of a session that came before the login shell answered.
-    async fn start_queued(&self, sid: &str) -> Result<(), ApiError> {
+    /// Start the first message of a queue that waited. One that cannot start stops no other.
+    async fn start_queued(&self, sid: &str, is_new_owner: bool) {
+        if let Err(error) = self.drain_queue(sid, is_new_owner).await {
+            glog!(session = sid; "Cannot start a queued turn: {error:?}");
+        }
+    }
+
+    /// A new owner also saves a queue that starts nothing, so that its rows name this process.
+    async fn drain_queue(&self, sid: &str, is_new_owner: bool) -> Result<(), ApiError> {
         let state = self.session(sid);
         let mut slot = state.lock().await;
         if !slot.loaded || slot.queue.running().is_some() || slot.queue.queued().next().is_none() {
             return Ok(());
         }
         let facts = self.0.store.session_get(sid.to_owned()).await?;
-        let Some(facts) = facts.filter(has_seat) else {
+        let Some(facts) = facts else {
             return Ok(());
         };
+        if !has_seat(&facts) {
+            glog!(session = sid; "The person of this session has no access. Its work stays stopped.");
+            return Ok(());
+        }
         let mut queue = slot.queue.clone();
         queue.set_draining(self.draining());
         let effects = queue.drain_idle(self.wall_ms());
+        if !is_new_owner && effects.launch.is_none() && effects.events.is_empty() {
+            return Ok(());
+        }
         self.transition(&mut slot, queue, effects, &facts, state.clone())
             .await?;
         Ok(())
@@ -148,28 +163,46 @@ impl NativeTurns {
         Ok(())
     }
 
-    async fn load_pending(&self) -> Result<(), ApiError> {
-        let pending = self.0.store.pending_turns().await?;
-        let cutoff = self.resume_cutoff().await;
-        let live_foreign: BTreeSet<_> = pending
-            .turns
+    /// Read the saved queues. Gives the saved work without the sessions that another live
+    /// gateway still has.
+    async fn load_saved(&self) -> Result<Vec<PendingTurn>, ApiError> {
+        let saved = self.0.store.pending_turns().await?;
+        let mut turns = saved.turns;
+        let is_foreign = |row: &PendingTurn| {
+            row.owner != self.0.owner && row.owner.owner_pid.is_some_and(pid_alive)
+        };
+        let live_foreign: BTreeSet<_> = turns
             .iter()
-            .filter(|row| row.owner != self.0.owner && row.owner.owner_pid.is_some_and(pid_alive))
+            .filter(|row| is_foreign(row))
             .map(|row| row.session_id.clone())
             .collect();
         self.0
             .waiting_for_owner
             .store(!live_foreign.is_empty(), Ordering::SeqCst);
-        let mut queued = BTreeSet::new();
-        for row in pending.turns {
+        turns.retain(|row| !live_foreign.contains(&row.session_id));
+        let mut sessions: BTreeSet<_> = saved.holds.into_keys().collect();
+        sessions.retain(|sid| !live_foreign.contains(sid));
+        sessions.extend(turns.iter().map(|row| row.session_id.clone()));
+        for sid in sessions {
+            let state = self.session(&sid);
+            self.load(&mut *state.lock().await, &sid).await?;
+        }
+        Ok(turns)
+    }
+
+    async fn load_pending(&self) -> Result<(), ApiError> {
+        let saved = self.load_saved().await?;
+        let cutoff = self.resume_cutoff().await;
+        let mut queued = BTreeMap::<_, bool>::new();
+        for row in saved {
             // Hold the claim until the resumed turn is active.
             let claimed = self.claim();
-            if live_foreign.contains(&row.session_id) || claimed.is_none() {
+            if claimed.is_none() {
                 continue;
             }
             let sid = row.session_id.clone();
             if row.kind == PendingKind::Queued {
-                queued.insert(sid);
+                *queued.entry(sid).or_default() |= row.owner != self.0.owner;
                 continue;
             }
             if row.owner == self.0.owner {
@@ -189,17 +222,6 @@ impl NativeTurns {
             }
             if let Some(recovered) = self.0.store.resume_turn(row, self.0.owner, cutoff).await? {
                 let turn = recovered.checkpoint.turn;
-                if !slot.loaded {
-                    // Load the tail before the resumed driver can settle and write it.
-                    let (turns, paused) = self.0.store.load_queue(sid.clone()).await?;
-                    slot.queue.restore(turns, paused);
-                    self.0.events.set_queue(
-                        &sid,
-                        slot.queue.queued().map(Turn::wire).collect(),
-                        slot.queue.hold(),
-                    );
-                    slot.loaded = true;
-                }
                 if !slot.queue.restore_running(turn.clone()) {
                     continue;
                 }
@@ -220,40 +242,12 @@ impl NativeTurns {
                 );
             }
         }
-        if live_foreign.is_empty() {
+        if !self.0.waiting_for_owner.load(Ordering::SeqCst) {
             // After the loop above: a parked turn that cannot go on ends there.
             self.end_left_children().await?;
         }
-        for sid in queued {
-            let Some(facts) = self.0.store.session_get(sid.clone()).await? else {
-                continue;
-            };
-            if !has_seat(&facts) {
-                glog!(session = sid; "The person of this session has no access. Its work stays stopped.");
-                continue;
-            }
-            let (turns, paused) = self.0.store.load_queue(sid.clone()).await?;
-            let state = self.session(&sid);
-            let mut slot = state.lock().await;
-            if slot.loaded {
-                continue;
-            }
-            let mut queue = slot.queue.clone();
-            queue.restore(turns, paused);
-            let effects = queue.drain_idle(self.wall_ms());
-            self.transition(&mut slot, queue, effects, &facts, state.clone())
-                .await?;
-            slot.loaded = true;
-            // A hold that outlived the gateway still ends by itself.
-            if let Some(expires_at) = slot
-                .queue
-                .queued()
-                .filter_map(|turn| turn.presentation.edit.as_ref())
-                .map(|hold| hold.expires_at)
-                .min()
-            {
-                self.watch_edit_hold(&sid, expires_at);
-            }
+        for (sid, is_new_owner) in queued {
+            self.start_queued(&sid, is_new_owner).await;
         }
         Ok(())
     }

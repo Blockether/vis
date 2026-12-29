@@ -1902,11 +1902,7 @@ impl NativeTurns {
         let sid = &facts.session.id;
         let state = self.session(sid);
         let mut slot = state.lock().await;
-        if !slot.loaded {
-            let (turns, paused) = self.0.store.load_queue(sid.clone()).await?;
-            slot.queue.restore(turns, paused);
-            slot.loaded = true;
-        }
+        self.load(&mut slot, sid).await?;
         // The message stays in Council. It starts no work of a person without access.
         if !restart::has_seat(&facts) {
             return Ok(false);
@@ -2123,12 +2119,24 @@ impl NativeTurns {
         Ok(turns)
     }
 
-    /// Read the saved queue of a session, once.
+    /// Read the saved queue of a session, once. A client that opens the session sees it from now
+    /// on, with its pause.
     async fn load(&self, slot: &mut Session, sid: &str) -> Result<(), ApiError> {
-        if !slot.loaded {
-            let (turns, paused) = self.0.store.load_queue(sid.to_owned()).await?;
-            slot.queue.restore(turns, paused);
-            slot.loaded = true;
+        if slot.loaded {
+            return Ok(());
+        }
+        let (turns, paused) = self.0.store.load_queue(sid.to_owned()).await?;
+        slot.queue.restore(turns, paused);
+        slot.loaded = true;
+        let rows = slot.queue.queued().map(Turn::wire).collect();
+        self.0.events.set_queue(sid, rows, slot.queue.hold());
+        // A hold that outlived the gateway still ends by itself.
+        let edits = slot
+            .queue
+            .queued()
+            .filter_map(|turn| turn.presentation.edit.as_ref());
+        if let Some(expires_at) = edits.map(|hold| hold.expires_at).min() {
+            self.watch_edit_hold(sid, expires_at);
         }
         Ok(())
     }

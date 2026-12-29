@@ -591,7 +591,7 @@ fn an_open_event_stream_does_not_hold_the_exit() {
 
 /// The startup files of a person can take seconds. The port, a known session, the lists and the
 /// settings do not wait for them. A message stays queued, also over a restart, and its turn gets
-/// a key that only this shell exports.
+/// a key that only this shell exports. A client sees the queue and its pause during the wait.
 #[test]
 fn the_port_opens_before_the_login_shell_answers() {
     use serde_json::{Value, json};
@@ -615,7 +615,7 @@ fn the_port_opens_before_the_login_shell_answers() {
     let shell = test.root.join("shell");
     let script = "#!/bin/sh\nread -r _ < \"$PIPE\"\nexport PATH=/usr/bin:/bin KEY_OF_THE_SHELL=from-the-shell\nfor last; do :; done\neval \"$last\"\n";
     vis_testkit::write_program(&shell, script).unwrap();
-    let pipes = ["first", "second", "third"].map(|name| test.root.join(name));
+    let pipes = ["first", "second", "third", "fourth"].map(|name| test.root.join(name));
     let made = Command::new("mkfifo").args(&pipes).status().unwrap();
     assert!(made.success());
     let start = |test: &mut TestHome, pipe: &Path| {
@@ -648,7 +648,18 @@ fn the_port_opens_before_the_login_shell_answers() {
         );
         answer
     };
-    let read = |port| {
+    // A client opens the session before anything else reads its queue.
+    let read = |port, waiting: &[&str], pause: Value| {
+        let path = format!("{session}?include=queued");
+        let open = at_once(port, "GET", &path, Value::Null, 200);
+        let turns = open["queued_turns"].as_array().into_iter().flatten();
+        let turns: Vec<_> = turns
+            .map(|turn| turn["request"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            (&turns[..], &open["queue_paused"]["reason"]),
+            (waiting, &pause)
+        );
         for path in [
             "/healthz",
             "/v1/fs",
@@ -664,20 +675,21 @@ fn the_port_opens_before_the_login_shell_answers() {
     };
 
     let port = start(&mut test, &pipes[0]);
-    read(port);
+    read(port, &[], Value::Null);
     let turns = format!("{session}/turns");
     for request in ["the first message", "the second message"] {
         let turn = at_once(port, "POST", &turns, json!({"request":request}), 202);
         assert_eq!(turn["status"], "queued");
     }
-    read(port);
+    let both = ["the first message", "the second message"];
+    read(port, &both, Value::Null);
     signal(test.daemon.as_ref().unwrap(), "-TERM");
     test.wait_end();
     // The shell of a gateway that ended goes on alone. Let it end too.
     answer(&pipes[0]);
 
     let port = start(&mut test, &pipes[1]);
-    read(port);
+    read(port, &both, Value::Null);
     answer(&pipes[1]);
     let (accepted, calls) = mpsc::channel();
     thread::spawn(move || {
@@ -714,14 +726,34 @@ fn the_port_opens_before_the_login_shell_answers() {
     daemon.kill().unwrap();
     daemon.wait().unwrap();
     let port = start(&mut test, &pipes[2]);
-    read(port);
+    read(port, &["the second message"], Value::Null);
     let request = json!({"request":"the third message"});
     let turn = at_once(port, "POST", &turns, request, 202);
     assert_eq!(turn["status"], "queued");
     answer(&pipes[2]);
-    let (_resumed, body) = call();
+    let (mut resumed, body) = call();
     assert!(body.contains("the first message"));
     assert!(!body.contains("the second message") && !body.contains("the third message"));
+
+    // The turn fails, so the queue is on hold when this gateway ends.
+    let refusal = "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    resumed.get_mut().write_all(refusal.as_bytes()).unwrap();
+    wait_for("the pause of the queue", || {
+        let open = send_json(
+            port,
+            "GET",
+            &format!("{session}?include=queued"),
+            Value::Null,
+            200,
+        );
+        (!open["queue_paused"].is_null()).then_some(())
+    });
+    signal(test.daemon.as_ref().unwrap(), "-TERM");
+    test.wait_end();
+    let port = start(&mut test, &pipes[3]);
+    let held = ["the second message", "the third message"];
+    read(port, &held, json!("turn_failed"));
+    answer(&pipes[3]);
 }
 
 #[test]
