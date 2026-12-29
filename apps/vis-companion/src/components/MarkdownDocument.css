@@ -1,0 +1,49 @@
+/* Document spacing is independent of the compact grouping of transcript blocks. */
+article.markdown-document > [data-markdown] > * {
+  margin-top: 0;
+  margin-bottom: var(--layout-lg);
+}
+
+article.markdown-document > [data-markdown] > :is(h1, h2, h3, h4, h5, h6, .markdown-heading),
+article.markdown-document > [data-markdown] > div[align] > h2 {
+  margin-top: var(--layout-xxl);
+  margin-bottom: var(--layout-lg);
+}
+
+article.markdown-document > [data-markdown] > :first-child {
+  margin-top: 0;
+}
+
+article.markdown-document > [data-markdown] > :last-child {
+  margin-bottom: 0;
+}
+
+.markdown-document :is(h1, h2) {
+  padding-bottom: var(--layout-word);
+  border-bottom: var(--layout-pixel) solid var(--color-edge);
+}
+
+.markdown-document h2.flex {
+  gap: var(--layout-fixed-5);
+  min-height: calc(1lh + var(--layout-word) + var(--layout-pixel));
+}
+
+.markdown-document p.flex {
+  gap: var(--layout-compact) var(--layout-xs);
+}
+
+.markdown-document [data-code-block] pre {
+  padding-block: var(--layout-lg);
+}
+
+.markdown-document [data-code-block] pre > code > div {
+  padding-left: var(--layout-lg);
+}
+
+.markdown-document [data-code-block] pre > code > div:not(:first-child) {
+  padding-right: var(--layout-lg);
+}
+
+.markdown-document :is(td, th) {
+  padding: var(--layout-compact) calc(var(--layout-md) + var(--layout-pixel));
+}

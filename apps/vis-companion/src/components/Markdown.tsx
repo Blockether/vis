@@ -126,7 +126,7 @@ function imagePath(path: string, url: string) {
 
 function imageRowClass(align: unknown) {
   return cn(
-    'my-(--layout-md) flex flex-wrap items-center gap-(--layout-sm) [&>a]:min-w-0 [&>a]:max-w-full [&>a>img]:block',
+    'flex flex-wrap items-center [&>a]:min-w-0 [&>a]:max-w-full [&>a>img]:block',
     align === 'center' && 'justify-center',
     align === 'right' && 'justify-end',
   );
@@ -490,6 +490,7 @@ const MarkdownPiece = memo(function MarkdownPiece({
           </p>
         );
       }
+      if (documentMode) return <p>{paragraph}</p>;
       if ((authored || (justifyHardBreaks && hardBreaks)) && !nested) {
         const lines: ReactNode[][] = [[]];
         for (const part of Children.toArray(paragraph)) {

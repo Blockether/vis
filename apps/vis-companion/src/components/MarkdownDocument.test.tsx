@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, expect, it } from 'vitest';
 
@@ -33,11 +34,29 @@ it('spaces linked badges and wrapped downloads independently of HTML whitespace'
   const text = `<div align="center"><h2>${links.join('\n  ')}</h2></div>\n\n<p>${links.join('')}</p>\n\n<p>Read ${links[0]}</p>`;
   render(<TextBody text={text} name="README.md" mime="text/markdown" />);
   const heading = screen.getByRole('heading');
-  expect(heading.closest('article')).toHaveClass('py-(--layout-lg)');
+  expect(heading.closest('article')).toHaveClass('p-(--layout-action)');
   expect(heading).toHaveClass('justify-center');
   const [downloads, prose] = document.querySelectorAll('article p');
   for (const row of [heading, downloads]) {
-    expect(row).toHaveClass('flex', 'flex-wrap', 'gap-(--layout-sm)', 'my-(--layout-md)');
+    expect(row).toHaveClass('flex', 'flex-wrap');
   }
   expect(prose).not.toHaveClass('flex');
+});
+
+it('separates adjacent README headings and leaves the last paragraph flush with page padding', () => {
+  const text = '## [Benchmarks](https://example.com)\n\n## License\n\nFirst paragraph.\n\nLast paragraph.';
+  render(<TextBody text={text} name="README.md" mime="text/markdown" />);
+  const style = document.createElement('style');
+  style.textContent = ':root { --layout-xxl: 24px; --layout-lg: 16px; }' + readFileSync('src/components/MarkdownDocument.css', 'utf8');
+  document.head.append(style);
+  try {
+    const [, license] = screen.getAllByRole('heading');
+    const [first, last] = document.querySelectorAll('article p');
+    expect(getComputedStyle(license).marginTop).toBe('24px');
+    expect(getComputedStyle(license).marginBottom).toBe('16px');
+    expect(getComputedStyle(first).marginBottom).toBe('16px');
+    expect(getComputedStyle(last).marginBottom).toBe('0px');
+  } finally {
+    style.remove();
+  }
 });

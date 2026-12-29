@@ -1,3 +1,4 @@
+import './MarkdownDocument.css';
 import { useSyncExternalStore } from 'react';
 import { Markdown, type DocumentSource } from './Markdown';
 
@@ -23,7 +24,7 @@ export function MarkdownDocument({
 }) {
   const mode = useSyncExternalStore(watchTheme, scheme, () => 'light' as const);
   return (
-    <article className="min-h-full min-w-0 bg-document px-(--layout-gutter) py-(--layout-lg) face-interface type-document-copy text-foreground">
+    <article className="min-h-full min-w-0 bg-document markdown-document p-(--layout-action) type-document-page text-foreground">
       <Markdown documentMode={mode} source={source} onOpenAttachment={onOpenAttachment}>{children}</Markdown>
     </article>
   );
