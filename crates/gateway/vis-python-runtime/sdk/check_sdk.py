@@ -333,6 +333,9 @@ def surface_checks(rule: int, table: SdkTable) -> Iterator[tuple[str, str]]:
                 yield name, "cannot check a missing public operation"
             continue
         if rule == 1:
+            # The backend gets the id of an operation. A plain function belongs to `local`.
+            if op["route"] is None and not hasattr(members[0], "__vis_operation__"):
+                yield name, "operation has no route and calls no backend"
             continue
         try:
             left, right = (parameters(member, op["kind"]) for member in members)

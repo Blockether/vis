@@ -7313,7 +7313,6 @@ class SdkOperation(TypedDict):
     kind: Literal["function", "classmethod", "method", "constructor"]
     scope: Literal["global", "session", "extension", "call", "local"]
     params: SdkNames
-    returns: str
     stream: bool
     route: str | None
     path: dict[str, str]
@@ -7690,7 +7689,6 @@ SdkOperationId: TypeAlias = Literal[
     "context.is_detached",
     "context.project_root",
     "context.provider",
-    "context.run_in_thread",
     "context.session_root",
     "context.vc_files",
     "events.publish",

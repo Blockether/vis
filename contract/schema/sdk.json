@@ -15,7 +15,6 @@
           "version",
           "session"
         ],
-        "returns": "Attachment",
         "stream": false,
         "route": "GET /v1/sessions/:sid/artifacts",
         "path": {
@@ -34,7 +33,6 @@
           "turns",
           "session"
         ],
-        "returns": "list[Attachment]",
         "stream": false,
         "route": "GET /v1/sessions/:sid/artifacts",
         "path": {
@@ -56,7 +54,6 @@
           "label",
           "audience"
         ],
-        "returns": "Attachment",
         "stream": false,
         "route": null,
         "path": {},
@@ -71,7 +68,6 @@
         "kind": "method",
         "scope": "session",
         "params": [],
-        "returns": "bytes",
         "stream": false,
         "route": "GET /v1/sessions/:sid/iterations/:iid/attachments/:idx",
         "path": {
@@ -88,7 +84,6 @@
         "kind": "method",
         "scope": "local",
         "params": [],
-        "returns": "Attachment",
         "stream": false,
         "route": null,
         "path": {},
@@ -105,7 +100,6 @@
           "media_type",
           "session"
         ],
-        "returns": "Attachment",
         "stream": false,
         "route": "POST /v1/sessions/:sid/attachments",
         "path": {
@@ -127,7 +121,6 @@
           "space",
           "session"
         ],
-        "returns": "Council",
         "stream": false,
         "route": "GET /v1/sessions/:sid/council",
         "path": {
@@ -150,7 +143,6 @@
           "session_id",
           "text"
         ],
-        "returns": "SubagentRecord",
         "stream": false,
         "route": "POST /v1/sessions/:sid/agents/answer",
         "path": {
@@ -170,7 +162,6 @@
         "params": [
           "after"
         ],
-        "returns": "CouncilWatch",
         "stream": false,
         "route": "POST /v1/sessions/:sid/council/changed",
         "path": {
@@ -189,7 +180,6 @@
         "params": [
           "entry_id"
         ],
-        "returns": "CouncilEntry",
         "stream": false,
         "route": "GET /v1/sessions/:sid/council/entries/:entry-id",
         "path": {
@@ -210,7 +200,6 @@
         "kind": "method",
         "scope": "session",
         "params": [],
-        "returns": "list[CouncilMember]",
         "stream": false,
         "route": "GET /v1/sessions/:sid/council/members",
         "path": {
@@ -238,7 +227,6 @@
           "reply_required",
           "reply_to"
         ],
-        "returns": "CouncilEntry",
         "stream": false,
         "route": "POST /v1/sessions/:sid/council/entries",
         "path": {
@@ -274,7 +262,6 @@
           "after",
           "limit"
         ],
-        "returns": "CouncilPage[CouncilEntry]",
         "stream": false,
         "route": "GET /v1/sessions/:sid/council/entries",
         "path": {
@@ -299,7 +286,6 @@
         "params": [
           "tasks"
         ],
-        "returns": "list[SubagentTask]",
         "stream": false,
         "route": "POST /v1/sessions/:sid/agents/run",
         "path": {
@@ -321,7 +307,6 @@
           "role",
           "key"
         ],
-        "returns": "Subagent",
         "stream": false,
         "route": "POST /v1/sessions/:sid/agents",
         "path": {
@@ -344,7 +329,6 @@
           "after",
           "limit"
         ],
-        "returns": "CouncilPage[CouncilThread]",
         "stream": false,
         "route": "GET /v1/sessions/:sid/council/threads",
         "path": {
@@ -368,7 +352,6 @@
         "params": [
           "session_id"
         ],
-        "returns": "AgentsTimeline",
         "stream": false,
         "route": "GET /v1/sessions/:sid/agents/:child-id/timeline",
         "path": {
@@ -389,7 +372,6 @@
           "title",
           "idempotency_key"
         ],
-        "returns": "CouncilEntry",
         "stream": false,
         "route": "POST /v1/sessions/:sid/council/wake",
         "path": {
@@ -416,7 +398,6 @@
           "session_ids",
           "timeout"
         ],
-        "returns": "CouncilEvent",
         "stream": false,
         "route": "POST /v1/sessions/:sid/council/changed",
         "path": {
@@ -434,7 +415,6 @@
         "kind": "method",
         "scope": "local",
         "params": [],
-        "returns": "Council",
         "stream": false,
         "route": null,
         "path": {},
@@ -449,7 +429,6 @@
           "name",
           "color"
         ],
-        "returns": "Space",
         "stream": false,
         "route": "POST /v1/spaces",
         "path": {},
@@ -466,7 +445,6 @@
         "params": [
           "delete_sessions"
         ],
-        "returns": "SpaceDeleted",
         "stream": false,
         "route": "DELETE /v1/spaces/:gid",
         "path": {
@@ -490,7 +468,6 @@
           "name",
           "color"
         ],
-        "returns": "Space",
         "stream": false,
         "route": "POST /v1/spaces",
         "path": {},
@@ -510,7 +487,6 @@
         "params": [
           "id"
         ],
-        "returns": "Space",
         "stream": false,
         "route": "GET /v1/spaces",
         "path": {},
@@ -524,7 +500,6 @@
         "params": [
           "archived"
         ],
-        "returns": "list[Space]",
         "stream": false,
         "route": "GET /v1/spaces",
         "path": {},
@@ -542,7 +517,6 @@
           "color",
           "archived"
         ],
-        "returns": "Space",
         "stream": false,
         "route": "PATCH /v1/spaces/:gid",
         "path": {
@@ -560,7 +534,6 @@
         "kind": "method",
         "scope": "session",
         "params": [],
-        "returns": "ViewOutcome",
         "stream": false,
         "route": "POST /v1/sessions/:sid/views/:view-id/actions",
         "path": {
@@ -582,7 +555,6 @@
         "params": [
           "values"
         ],
-        "returns": "ViewOutcome",
         "stream": false,
         "route": "POST /v1/sessions/:sid/views/:view-id/actions",
         "path": {
@@ -605,7 +577,6 @@
         "params": [
           "provider"
         ],
-        "returns": "ProviderReport",
         "stream": false,
         "route": "GET /v1/providers/:provider-id/limits",
         "path": {
@@ -623,7 +594,6 @@
           "is_available",
           "timeout"
         ],
-        "returns": "list[Model]",
         "stream": false,
         "route": "GET /v1/models",
         "path": {},
@@ -638,7 +608,6 @@
         "params": [
           "query"
         ],
-        "returns": "SessionArtifacts",
         "stream": false,
         "route": "GET /v1/sessions/:sid/artifacts",
         "path": {
@@ -660,7 +629,6 @@
         "params": [
           "space"
         ],
-        "returns": "Session",
         "stream": false,
         "route": "PUT /v1/sessions/:sid/spaces/:gid",
         "path": {
@@ -677,7 +645,6 @@
         "params": [
           "idempotency_key"
         ],
-        "returns": "TurnCancel",
         "stream": false,
         "route": "POST /v1/sessions/:sid/cancel-current",
         "path": {
@@ -704,7 +671,6 @@
           "runtime_id",
           "timeout"
         ],
-        "returns": "Session",
         "stream": false,
         "route": "POST /v1/sessions",
         "path": {},
@@ -730,7 +696,6 @@
         "kind": "classmethod",
         "scope": "local",
         "params": [],
-        "returns": "Session",
         "stream": false,
         "route": null,
         "path": {},
@@ -742,7 +707,6 @@
         "kind": "method",
         "scope": "session",
         "params": [],
-        "returns": "None",
         "stream": false,
         "route": "DELETE /v1/sessions/:sid",
         "path": {
@@ -762,7 +726,6 @@
           "retry_delay",
           "idle_timeout"
         ],
-        "returns": "Iterator[Event]",
         "stream": true,
         "route": "GET /v1/sessions/:sid/events-since",
         "path": {
@@ -782,7 +745,6 @@
         "kind": "method",
         "scope": "session",
         "params": [],
-        "returns": "bytes",
         "stream": false,
         "route": "GET /v1/sessions/:sid/snapshot",
         "path": {
@@ -799,7 +761,6 @@
         "params": [
           "through_turn_id"
         ],
-        "returns": "Session",
         "stream": false,
         "route": "POST /v1/sessions/:sid/forks",
         "path": {
@@ -818,7 +779,6 @@
         "params": [
           "id"
         ],
-        "returns": "Session",
         "stream": false,
         "route": "GET /v1/sessions/:sid",
         "path": {
@@ -838,7 +798,6 @@
           "idempotency_key",
           "options"
         ],
-        "returns": "Turn",
         "stream": false,
         "route": "POST /v1/sessions/:sid/turns",
         "path": {
@@ -866,7 +825,6 @@
         "kind": "method",
         "scope": "session",
         "params": [],
-        "returns": "list[SessionGoal]",
         "stream": false,
         "route": "GET /v1/sessions/:sid/goals",
         "path": {
@@ -883,7 +841,6 @@
         "params": [
           "action"
         ],
-        "returns": "SessionGoal",
         "stream": false,
         "route": "POST /v1/sessions/:sid/goal",
         "path": {
@@ -899,7 +856,6 @@
         "kind": "method",
         "scope": "session",
         "params": [],
-        "returns": "list[Space]",
         "stream": false,
         "route": "GET /v1/sessions/:sid/council",
         "path": {
@@ -919,7 +875,6 @@
           "to_turn",
           "search"
         ],
-        "returns": "SessionHistory",
         "stream": false,
         "route": "GET /v1/sessions/:sid/history",
         "path": {
@@ -947,7 +902,6 @@
           "cursor",
           "include_empty"
         ],
-        "returns": "Page[Session]",
         "stream": false,
         "route": "GET /v1/sessions",
         "path": {},
@@ -970,7 +924,6 @@
         "kind": "classmethod",
         "scope": "global",
         "params": [],
-        "returns": "list[RuntimeDescriptor]",
         "stream": false,
         "route": "GET /v1/runtimes",
         "path": {},
@@ -983,7 +936,6 @@
         "kind": "method",
         "scope": "session",
         "params": [],
-        "returns": "SessionModel",
         "stream": false,
         "route": "GET /v1/sessions/:sid",
         "path": {
@@ -1000,7 +952,6 @@
         "params": [
           "project"
         ],
-        "returns": "SessionOptions",
         "stream": false,
         "route": null,
         "path": {},
@@ -1012,7 +963,6 @@
         "kind": "method",
         "scope": "session",
         "params": [],
-        "returns": "Session",
         "stream": false,
         "route": "GET /v1/sessions/:sid",
         "path": {
@@ -1027,7 +977,6 @@
         "kind": "method",
         "scope": "session",
         "params": [],
-        "returns": "SessionModel",
         "stream": false,
         "route": "PATCH /v1/sessions/:sid/model",
         "path": {
@@ -1055,7 +1004,6 @@
         "params": [
           "space"
         ],
-        "returns": "Session",
         "stream": false,
         "route": "DELETE /v1/sessions/:sid/spaces/:gid",
         "path": {
@@ -1076,7 +1024,6 @@
           "key",
           "timeout"
         ],
-        "returns": "Session",
         "stream": false,
         "route": "POST /v1/sessions/actions/import",
         "path": {},
@@ -1100,7 +1047,6 @@
           "max_corrections",
           "options"
         ],
-        "returns": "TurnRecord | ResponseModel",
         "stream": false,
         "route": "POST /v1/sessions/:sid/turns",
         "path": {
@@ -1127,7 +1073,6 @@
           "provider",
           "model"
         ],
-        "returns": "SessionModel",
         "stream": false,
         "route": "PATCH /v1/sessions/:sid/model",
         "path": {
@@ -1149,7 +1094,6 @@
           "idempotency_key",
           "options"
         ],
-        "returns": "Turn",
         "stream": false,
         "route": "POST /v1/sessions/:sid/turns",
         "path": {
@@ -1173,7 +1117,6 @@
         "params": [
           "data"
         ],
-        "returns": "dict[str, JSONValue]",
         "stream": false,
         "route": null,
         "path": {},
@@ -1188,7 +1131,6 @@
           "format",
           "query"
         ],
-        "returns": "Response",
         "stream": false,
         "route": "GET /v1/sessions/:sid/transcript",
         "path": {
@@ -1212,7 +1154,6 @@
         "kind": "method",
         "scope": "session",
         "params": ["turn_id"],
-        "returns": "TurnRecord",
         "stream": false,
         "route": "GET /v1/sessions/:sid/turns/:tid",
         "path": {"sid": "self.id", "tid": "turn_id"},
@@ -1227,7 +1168,6 @@
         "params": [
           "query"
         ],
-        "returns": "list[TurnRecord]",
         "stream": false,
         "route": "GET /v1/sessions/:sid/turns",
         "path": {
@@ -1249,7 +1189,6 @@
         "params": [
           "fields"
         ],
-        "returns": "Session",
         "stream": false,
         "route": "PATCH /v1/sessions/:sid",
         "path": {
@@ -1269,7 +1208,6 @@
         "kind": "method",
         "scope": "extension",
         "params": [],
-        "returns": "Any",
         "stream": false,
         "route": "GET /v1/settings",
         "path": {},
@@ -1304,7 +1242,6 @@
           "allow_read_write",
           "session"
         ],
-        "returns": "Shell",
         "stream": false,
         "route": "POST /v1/sessions/:sid/shell",
         "path": {
@@ -1334,7 +1271,6 @@
           "id",
           "is_jailed"
         ],
-        "returns": "Shell",
         "stream": false,
         "route": "GET /v1/sessions/:sid/shell/:shell-id",
         "path": {
@@ -1352,7 +1288,6 @@
         "params": [
           "session"
         ],
-        "returns": "list[Shell]",
         "stream": false,
         "route": "GET /v1/sessions/:sid/shell",
         "path": {
@@ -1367,7 +1302,6 @@
         "kind": "method",
         "scope": "session",
         "params": [],
-        "returns": "ShellResult | None",
         "stream": false,
         "route": "GET /v1/sessions/:sid/shell/:shell-id",
         "related_routes": [
@@ -1386,7 +1320,6 @@
         "kind": "method",
         "scope": "session",
         "params": [],
-        "returns": "ShellStatus",
         "stream": false,
         "route": "POST /v1/sessions/:sid/shell/:shell-id/stop",
         "path": {
@@ -1406,7 +1339,6 @@
           "is_enter",
           "is_last"
         ],
-        "returns": "ShellStatus",
         "stream": false,
         "route": "POST /v1/sessions/:sid/shell/:shell-id/input",
         "path": {
@@ -1428,7 +1360,6 @@
         "params": [
           "timeout"
         ],
-        "returns": "ShellResult",
         "stream": false,
         "route": "GET /v1/sessions/:sid/shell/:shell-id",
         "related_routes": [
@@ -1459,7 +1390,6 @@
         "params": [
           "action"
         ],
-        "returns": "ViewOutcome",
         "stream": false,
         "route": "POST /v1/sessions/:sid/views/:view-id/actions",
         "path": {
@@ -1483,7 +1413,6 @@
           "on_reload",
           "session"
         ],
-        "returns": "View",
         "stream": false,
         "route": "POST /v1/sessions/:sid/views/live",
         "path": {
@@ -1511,7 +1440,6 @@
           "selection_snapshots",
           "model_result"
         ],
-        "returns": "dict | str | None",
         "stream": false,
         "route": "POST /v1/sessions/:sid/views/live/:view-id/close",
         "path": {
@@ -1537,7 +1465,6 @@
         "kind": "method",
         "scope": "extension",
         "params": [],
-        "returns": "dict",
         "stream": false,
         "route": "POST /v1/sessions/:sid/views/live/:view-id/archive",
         "path": {
@@ -1563,7 +1490,6 @@
           "item_id",
           "submission_id"
         ],
-        "returns": "dict",
         "stream": false,
         "route": "POST /v1/sessions/:sid/views/live/:view-id/reply",
         "path": {
@@ -1593,7 +1519,6 @@
           "status",
           "note"
         ],
-        "returns": "dict | None",
         "stream": false,
         "route": "POST /v1/sessions/:sid/views/live/:view-id/submission",
         "path": {
@@ -1616,7 +1541,6 @@
         "kind": "method",
         "scope": "extension",
         "params": [],
-        "returns": "dict | None",
         "stream": false,
         "route": "GET /v1/sessions/:sid/views/live/:view-id/state",
         "path": {
@@ -1635,7 +1559,6 @@
         "kind": "method",
         "scope": "extension",
         "params": [],
-        "returns": "dict",
         "stream": false,
         "route": "GET /v1/sessions/:sid/views/live/:view-id/state",
         "path": {
@@ -1657,7 +1580,6 @@
           "node_id",
           "thread_id"
         ],
-        "returns": "dict",
         "stream": false,
         "route": "GET /v1/sessions/:sid/views/live/:view-id/state",
         "path": {
@@ -1678,7 +1600,6 @@
         "params": [
           "status"
         ],
-        "returns": "list[dict]",
         "stream": false,
         "route": "GET /v1/sessions/:sid/views/live/:view-id/state",
         "path": {
@@ -1699,7 +1620,6 @@
         "params": [
           "submission_id"
         ],
-        "returns": "dict",
         "stream": false,
         "route": "GET /v1/sessions/:sid/views/live/:view-id/state",
         "path": {
@@ -1720,7 +1640,6 @@
         "params": [
           "options"
         ],
-        "returns": "list[ui.ViewEvent]",
         "stream": false,
         "route": "GET /v1/sessions/:sid/views/live/:view-id/events",
         "path": {
@@ -1746,7 +1665,6 @@
         "kind": "method",
         "scope": "extension",
         "params": [],
-        "returns": "Awaitable[str]",
         "stream": false,
         "route": "POST /v1/sessions/:sid/views/live/:view-id/watch",
         "path": {
@@ -1778,7 +1696,6 @@
         "params": [
           "callback"
         ],
-        "returns": "int",
         "stream": false,
         "route": "GET /v1/sessions/:sid/views/live/:view-id/events",
         "path": {
@@ -1804,7 +1721,6 @@
         "kind": "method",
         "scope": "extension",
         "params": [],
-        "returns": "View",
         "stream": false,
         "route": "PATCH /v1/sessions/:sid/views/live/:view-id",
         "path": {
@@ -1830,7 +1746,6 @@
         "params": [
           "shortcuts"
         ],
-        "returns": "dict",
         "stream": false,
         "route": "PATCH /v1/sessions/:sid/views/live/:view-id",
         "path": {
@@ -1858,7 +1773,6 @@
         "params": [
           "text"
         ],
-        "returns": "dict",
         "stream": false,
         "route": "PATCH /v1/sessions/:sid/views/live/:view-id",
         "path": {
@@ -1888,7 +1802,6 @@
           "level",
           "detail"
         ],
-        "returns": "View",
         "stream": false,
         "route": "PATCH /v1/sessions/:sid/views/live/:view-id",
         "path": {
@@ -1919,7 +1832,6 @@
           "node",
           "after"
         ],
-        "returns": "ui.Node | View",
         "stream": false,
         "route": "PATCH /v1/sessions/:sid/views/live/:view-id",
         "path": {
@@ -1948,7 +1860,6 @@
         "params": [
           "node_id"
         ],
-        "returns": "View",
         "stream": false,
         "route": "PATCH /v1/sessions/:sid/views/live/:view-id",
         "path": {
@@ -1977,7 +1888,6 @@
           "id",
           "session"
         ],
-        "returns": "View",
         "stream": false,
         "route": "GET /v1/sessions/:sid/views/live/:view-id",
         "path": {
@@ -2000,7 +1910,6 @@
           "archived",
           "session"
         ],
-        "returns": "list[View]",
         "stream": false,
         "route": "GET /v1/sessions/:sid",
         "path": {
@@ -2028,7 +1937,6 @@
           "session",
           "options"
         ],
-        "returns": "View",
         "stream": false,
         "route": "POST /v1/sessions/:sid/views/live",
         "path": {
@@ -2059,7 +1967,6 @@
         "params": [
           "nodes"
         ],
-        "returns": "None",
         "stream": false,
         "route": "PATCH /v1/sessions/:sid/views/live/:view-id",
         "path": {
@@ -2086,7 +1993,6 @@
           "transcript",
           "engine"
         ],
-        "returns": "Voice",
         "stream": false,
         "route": "POST /v1/speech/voices",
         "path": {},
@@ -2111,7 +2017,6 @@
         "params": [
           "engine"
         ],
-        "returns": "bool",
         "stream": false,
         "route": "DELETE /v1/speech/voices/:voice-id",
         "path": {
@@ -2130,7 +2035,6 @@
         "params": [
           "id"
         ],
-        "returns": "Voice",
         "stream": false,
         "route": "GET /v1/speech/voices",
         "path": {},
@@ -2143,7 +2047,6 @@
         "kind": "classmethod",
         "scope": "global",
         "params": [],
-        "returns": "list[Voice]",
         "stream": false,
         "route": "GET /v1/speech/voices",
         "path": {},
@@ -2158,7 +2061,6 @@
         "params": [
           "engine"
         ],
-        "returns": "bytes",
         "stream": false,
         "route": "GET /v1/speech/voices/:voice-id/sample",
         "path": {
@@ -2180,7 +2082,6 @@
           "transcript",
           "engine"
         ],
-        "returns": "Voice",
         "stream": false,
         "route": "PATCH /v1/speech/voices/:voice-id",
         "path": {
@@ -2211,7 +2112,6 @@
         "params": [
           "activity"
         ],
-        "returns": "ActivityReceipt",
         "stream": false,
         "route": null,
         "path": {},
@@ -2226,7 +2126,6 @@
         "kind": "function",
         "scope": "global",
         "params": [],
-        "returns": "None",
         "stream": false,
         "route": "DELETE /v1/web/brand",
         "path": {},
@@ -2238,7 +2137,6 @@
         "kind": "function",
         "scope": "global",
         "params": [],
-        "returns": "WebBrand",
         "stream": false,
         "route": "GET /v1/web/brand",
         "path": {},
@@ -2256,7 +2154,6 @@
           "links",
           "theme"
         ],
-        "returns": "WebBrand",
         "stream": false,
         "route": "PUT /v1/web/brand",
         "path": {},
@@ -2274,7 +2171,6 @@
         "kind": "function",
         "scope": "call",
         "params": [],
-        "returns": "dict[str, str | None]",
         "stream": false,
         "route": null,
         "path": {},
@@ -2289,7 +2185,6 @@
           "name",
           "default"
         ],
-        "returns": "str | None",
         "stream": false,
         "route": null,
         "path": {},
@@ -2301,7 +2196,6 @@
         "kind": "function",
         "scope": "call",
         "params": [],
-        "returns": "bool",
         "stream": false,
         "route": null,
         "path": {},
@@ -2313,7 +2207,6 @@
         "kind": "function",
         "scope": "local",
         "params": [],
-        "returns": "Path",
         "stream": false,
         "route": null,
         "path": {},
@@ -2328,22 +2221,6 @@
         "kind": "function",
         "scope": "local",
         "params": [],
-        "returns": "str | None",
-        "stream": false,
-        "route": null,
-        "path": {},
-        "query": [],
-        "body": null
-      },
-      {
-        "id": "context.run_in_thread",
-        "kind": "function",
-        "scope": "local",
-        "params": [
-          "fn",
-          "args"
-        ],
-        "returns": "Any",
         "stream": false,
         "route": null,
         "path": {},
@@ -2355,7 +2232,6 @@
         "kind": "function",
         "scope": "local",
         "params": [],
-        "returns": "Path",
         "stream": false,
         "route": null,
         "path": {},
@@ -2370,7 +2246,6 @@
         "kind": "function",
         "scope": "local",
         "params": [],
-        "returns": "list[Path] | None",
         "stream": false,
         "route": null,
         "path": {},
@@ -2389,7 +2264,6 @@
           "data",
           "scope"
         ],
-        "returns": "int",
         "stream": false,
         "route": "POST /v1/events",
         "path": {},
@@ -2413,7 +2287,6 @@
           "pattern",
           "scope"
         ],
-        "returns": "Subscription",
         "stream": true,
         "route": "GET /v1/events",
         "path": {},
@@ -2437,7 +2310,6 @@
           "dst",
           "session"
         ],
-        "returns": "int",
         "stream": false,
         "route": "POST /v1/sessions/:sid/fs/actions/copy",
         "path": {
@@ -2458,7 +2330,6 @@
           "path",
           "session"
         ],
-        "returns": "bool",
         "stream": false,
         "route": "POST /v1/sessions/:sid/fs/actions/exists",
         "path": {
@@ -2478,7 +2349,6 @@
           "path",
           "session"
         ],
-        "returns": "list[str]",
         "stream": false,
         "route": "POST /v1/sessions/:sid/fs/actions/list",
         "path": {
@@ -2498,7 +2368,6 @@
           "path",
           "session"
         ],
-        "returns": "bool",
         "stream": false,
         "route": "POST /v1/sessions/:sid/fs/actions/mkdir",
         "path": {
@@ -2519,7 +2388,6 @@
           "dst",
           "session"
         ],
-        "returns": "None",
         "stream": false,
         "route": "POST /v1/sessions/:sid/fs/actions/move",
         "path": {
@@ -2540,7 +2408,6 @@
           "path",
           "session"
         ],
-        "returns": "bytes",
         "stream": false,
         "route": "POST /v1/sessions/:sid/fs/actions/read",
         "path": {
@@ -2561,7 +2428,6 @@
           "encoding",
           "session"
         ],
-        "returns": "str",
         "stream": false,
         "route": "POST /v1/sessions/:sid/fs/actions/read_text",
         "path": {
@@ -2582,7 +2448,6 @@
           "path",
           "session"
         ],
-        "returns": "bool",
         "stream": false,
         "route": "POST /v1/sessions/:sid/fs/actions/remove",
         "path": {
@@ -2602,7 +2467,6 @@
           "path",
           "session"
         ],
-        "returns": "dict[str, Any] | None",
         "stream": false,
         "route": "POST /v1/sessions/:sid/fs/actions/stat",
         "path": {
@@ -2624,7 +2488,6 @@
           "append",
           "session"
         ],
-        "returns": "int",
         "stream": false,
         "route": "POST /v1/sessions/:sid/fs/actions/write",
         "path": {
@@ -2647,7 +2510,6 @@
           "nodes",
           "options"
         ],
-        "returns": "Answer",
         "stream": false,
         "route": "POST /v1/sessions/:sid/views/input",
         "path": {
@@ -2675,7 +2537,6 @@
         "params": [
           "session"
         ],
-        "returns": "list[InputRequest]",
         "stream": false,
         "route": "GET /v1/sessions/:sid",
         "path": {
@@ -2692,7 +2553,6 @@
           "reason",
           "hint"
         ],
-        "returns": "dict[str, Any]",
         "stream": false,
         "route": null,
         "path": {},
@@ -2706,7 +2566,6 @@
         "params": [
           "variables"
         ],
-        "returns": "dict[str, Any]",
         "stream": false,
         "route": null,
         "path": {},
@@ -2721,7 +2580,6 @@
           "source",
           "notes"
         ],
-        "returns": "dict[str, Any]",
         "stream": false,
         "route": null,
         "path": {},
@@ -2735,7 +2593,6 @@
         "params": [
           "session"
         ],
-        "returns": "list[Keybinding]",
         "stream": false,
         "route": "GET /v1/sessions/:sid",
         "path": {
@@ -2754,7 +2611,6 @@
           "group",
           "session"
         ],
-        "returns": "KeybindingRunResult",
         "stream": false,
         "route": "POST /v1/sessions/:sid/keybindings/run",
         "path": {
@@ -2772,7 +2628,6 @@
         "kind": "function",
         "scope": "global",
         "params": [],
-        "returns": "str",
         "stream": false,
         "route": "GET /v1/settings",
         "path": {},
@@ -2790,7 +2645,6 @@
         "kind": "function",
         "scope": "global",
         "params": [],
-        "returns": "str | None",
         "stream": false,
         "route": "POST /v1/settings",
         "path": {},
@@ -2814,7 +2668,6 @@
         "kind": "function",
         "scope": "global",
         "params": [],
-        "returns": "str | None",
         "stream": false,
         "route": "GET /v1/settings",
         "path": {},
@@ -2835,7 +2688,6 @@
           "name",
           "locked"
         ],
-        "returns": "str",
         "stream": false,
         "route": "POST /v1/settings",
         "path": {},
@@ -2865,7 +2717,6 @@
         "params": [
           "name"
         ],
-        "returns": "str | None",
         "stream": false,
         "route": "POST /v1/settings",
         "path": {},
@@ -2897,7 +2748,6 @@
           "notice_id",
           "scope"
         ],
-        "returns": "None",
         "stream": false,
         "route": "POST /v1/notifications",
         "path": {},
@@ -2932,7 +2782,6 @@
           "notice_id",
           "scope"
         ],
-        "returns": "None",
         "stream": false,
         "route": "POST /v1/notifications",
         "path": {},
@@ -2967,7 +2816,6 @@
           "notice_id",
           "scope"
         ],
-        "returns": "None",
         "stream": false,
         "route": "POST /v1/notifications",
         "path": {},
@@ -3002,7 +2850,6 @@
           "notice_id",
           "scope"
         ],
-        "returns": "None",
         "stream": false,
         "route": "POST /v1/notifications",
         "path": {},
@@ -3031,7 +2878,6 @@
         "kind": "function",
         "scope": "local",
         "params": [],
-        "returns": "str",
         "stream": false,
         "route": null,
         "path": {},
@@ -3043,7 +2889,6 @@
         "kind": "function",
         "scope": "local",
         "params": [],
-        "returns": "str",
         "stream": false,
         "route": null,
         "path": {},
@@ -3055,7 +2900,6 @@
         "kind": "function",
         "scope": "local",
         "params": [],
-        "returns": "PythonRuntime",
         "stream": false,
         "route": null,
         "path": {},
@@ -3069,7 +2913,6 @@
         "params": [
           "handle"
         ],
-        "returns": "bool",
         "stream": false,
         "route": "DELETE /v1/secrets/:name/cache",
         "path": {
@@ -3086,7 +2929,6 @@
         "params": [
           "handle"
         ],
-        "returns": "str | None",
         "stream": false,
         "route": "POST /v1/secrets/:name/reveal",
         "path": {
@@ -3103,7 +2945,6 @@
         "params": [
           "name"
         ],
-        "returns": "str | None",
         "stream": false,
         "route": null,
         "path": {},
@@ -3115,7 +2956,6 @@
         "kind": "function",
         "scope": "session",
         "params": [],
-        "returns": "list[SecretInfo]",
         "stream": false,
         "route": "GET /v1/sessions/:sid/secrets",
         "path": {},
@@ -3131,7 +2971,6 @@
           "path",
           "text"
         ],
-        "returns": "None",
         "stream": false,
         "route": null,
         "path": {},
@@ -3147,7 +2986,6 @@
           "body",
           "data"
         ],
-        "returns": "SlashResult",
         "stream": false,
         "route": null,
         "path": {},
@@ -3163,7 +3001,6 @@
           "body",
           "data"
         ],
-        "returns": "SlashResult",
         "stream": false,
         "route": null,
         "path": {},
@@ -3177,7 +3014,6 @@
         "params": [
           "name"
         ],
-        "returns": "SoundSettings",
         "stream": false,
         "route": "POST /v1/settings",
         "path": {},
@@ -3206,7 +3042,6 @@
         "params": [
           "name"
         ],
-        "returns": "SoundSettings",
         "stream": false,
         "route": "POST /v1/settings",
         "path": {},
@@ -3233,7 +3068,6 @@
         "kind": "function",
         "scope": "global",
         "params": [],
-        "returns": "SoundSettings",
         "stream": false,
         "route": "GET /v1/settings",
         "path": {},
@@ -3253,7 +3087,6 @@
           "slot",
           "value"
         ],
-        "returns": "bool",
         "stream": false,
         "route": "POST /v1/settings/:id/preview",
         "path": {
@@ -3279,7 +3112,6 @@
           "error",
           "activate"
         ],
-        "returns": "SoundSettings",
         "stream": false,
         "route": "POST /v1/settings",
         "path": {},
@@ -3313,7 +3145,6 @@
           "enabled",
           "preset"
         ],
-        "returns": "SoundSettings",
         "stream": false,
         "route": "POST /v1/settings",
         "path": {},
@@ -3347,7 +3178,6 @@
           "job_id",
           "options"
         ],
-        "returns": "Iterator[JobEvent]",
         "stream": true,
         "route": "GET /v1/speech/jobs/:job-id/events",
         "path": {
@@ -3365,7 +3195,6 @@
           "engine",
           "prepare"
         ],
-        "returns": "VoiceModel",
         "stream": false,
         "route": "GET /v1/speech/model",
         "path": {},
@@ -3389,7 +3218,6 @@
           "seed",
           "timeout"
         ],
-        "returns": "SpeechAudio",
         "stream": false,
         "route": "POST /v1/speech",
         "path": {},
@@ -3416,7 +3244,6 @@
           "engine",
           "timeout"
         ],
-        "returns": "Transcript",
         "stream": false,
         "route": "POST /v1/voice",
         "path": {},
@@ -3438,7 +3265,6 @@
           "job_id",
           "options"
         ],
-        "returns": "Iterator[JobEvent]",
         "stream": true,
         "route": "GET /v1/voice/jobs/:job-id/events",
         "path": {
@@ -3453,7 +3279,6 @@
         "kind": "function",
         "scope": "extension",
         "params": [],
-        "returns": "None",
         "stream": false,
         "route": "POST /v1/state/:owner/actions/clear",
         "path": {
@@ -3470,7 +3295,6 @@
         "params": [
           "key"
         ],
-        "returns": "None",
         "stream": false,
         "route": "DELETE /v1/state/:owner/:key",
         "path": {
@@ -3489,7 +3313,6 @@
           "key",
           "default"
         ],
-        "returns": "Any",
         "stream": false,
         "route": "GET /v1/state/:owner/:key",
         "path": {
@@ -3505,7 +3328,6 @@
         "kind": "function",
         "scope": "extension",
         "params": [],
-        "returns": "list[tuple[str, Any]]",
         "stream": false,
         "route": "GET /v1/state/:owner",
         "path": {
@@ -3520,7 +3342,6 @@
         "kind": "function",
         "scope": "extension",
         "params": [],
-        "returns": "list[str]",
         "stream": false,
         "route": "GET /v1/state/:owner",
         "path": {
@@ -3538,7 +3359,6 @@
           "key",
           "default"
         ],
-        "returns": "Any",
         "stream": false,
         "route": "POST /v1/state/:owner/actions/pop",
         "path": {
@@ -3562,7 +3382,6 @@
           "key",
           "value"
         ],
-        "returns": "None",
         "stream": false,
         "route": "PUT /v1/state/:owner/:key",
         "path": {
@@ -3585,7 +3404,6 @@
         "params": [
           "values"
         ],
-        "returns": "None",
         "stream": false,
         "route": "POST /v1/state/:owner/actions/update",
         "path": {
@@ -3606,7 +3424,6 @@
           "args",
           "kwargs"
         ],
-        "returns": "Any",
         "stream": false,
         "route": null,
         "path": {},
@@ -3620,7 +3437,6 @@
         "params": [
           "name"
         ],
-        "returns": "ToolNamespace",
         "stream": false,
         "route": null,
         "path": {},
@@ -3712,6 +3528,7 @@
       "brand",
       "context",
       "context.routes",
+      "context.run_in_thread",
       "contracts",
       "contracts.*",
       "errors",
@@ -3911,7 +3728,6 @@
         "kind",
         "scope",
         "params",
-        "returns",
         "stream",
         "route",
         "path",
@@ -3942,10 +3758,6 @@
         },
         "params": {
           "$ref": "#/$defs/names"
-        },
-        "returns": {
-          "type": "string",
-          "minLength": 1
         },
         "stream": {
           "type": "boolean"
