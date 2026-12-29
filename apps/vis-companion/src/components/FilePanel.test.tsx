@@ -324,12 +324,13 @@ describe("FilePanel", () => {
     // The active close icon uses the label ink until hovered.
     expect(open.parentElement).not.toHaveClass("bg-accent-surface");
     const active = screen.getByRole("button", { name: "Close app.ts" });
+    expect(active).toHaveClass("text-accent-foreground");
     expect(active.querySelector("svg")).not.toHaveClass("bg-accent-foreground");
-    expect(active).toHaveClass("text-accent-foreground", "hover:[&_svg]:bg-accent-foreground", "hover:[&_svg]:text-accent");
+    expect(active.querySelector("svg")).toHaveClass("group-hover/close:bg-accent-foreground", "group-hover/close:text-accent");
     expect(screen.getByRole("tab", { name: "NOTES.md" }).parentElement).not.toHaveClass("bg-accent-surface");
     const inactive = screen.getByRole("button", { name: "Close NOTES.md" });
     expect(inactive.querySelector("svg")).not.toHaveClass("bg-accent");
-    expect(inactive).toHaveClass("hover:[&_svg]:bg-accent", "hover:[&_svg]:text-accent-foreground");
+    expect(inactive.querySelector("svg")).toHaveClass("group-hover/close:bg-accent", "group-hover/close:text-accent-foreground");
     // A thin rule stands before each cross.
     for (const name of ["Close NOTES.md", "Close files"])
       expect(screen.getByRole("button", { name }).previousElementSibling).toHaveAttribute("data-close-rule");

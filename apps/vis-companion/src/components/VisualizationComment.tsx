@@ -4,9 +4,8 @@ import { layoutViewport } from '../lib/viewport-metrics';
 import { menuPosition, type MenuPosition } from '../lib/anchored-menu';
 import { hasHardwarePointer } from '../lib/pointer';
 import type { VisualPick } from '../lib/visualization-selection';
-import { CloseMark } from './ui/closable';
+import { CloseAction } from './ui/closable';
 import { DraftEditor } from './ReviewDraft';
-import { Button } from './ui/button';
 import { Popover, PopoverContent } from './ui/popover';
 
 export function VisualizationComment({ pick, members, unselect, frame, box, change, close }: {
@@ -56,14 +55,12 @@ export function VisualizationComment({ pick, members, unselect, frame, box, chan
         <div className="flex gap-(--layout-xs) overflow-x-auto pb-(--layout-sm)">
           {members.map(item => (
             <div key={item.path} title={item.label}
-              className="flex min-h-6 max-w-full shrink-0 items-center gap-(--layout-hairline) border border-accent-ink px-(--layout-xs)">
+              className="flex min-h-6 max-w-full shrink-0 items-center gap-(--layout-hairline) border border-accent-ink pl-(--layout-xs)">
               <code className="type-control-caption casing-heading emphasis-strong text-accent-ink">{item.path.split(' > ').at(-1)?.split(/[:#]/)[0]}</code>
               <span className="flex min-w-0 type-selection-label text-muted">(<span className="max-w-16 truncate">{item.label}</span>)</span>
-              <span className="shrink-0 border-l border-edge-strong pl-(--layout-hairline)">
-                <Button nativeClick variant="ghost" size="icon" type="button" aria-label={`Unselect ${item.label}`}
-                  onClick={() => unselect(item.path)}>
-                  <CloseMark />
-                </Button>
+              <span className="inline-flex shrink-0 items-center text-accent-ink">
+                <CloseAction face="chip" className="h-6" nativeClick type="button" aria-label={`Unselect ${item.label}`}
+                  onClick={() => unselect(item.path)} />
               </span>
             </div>
           ))}

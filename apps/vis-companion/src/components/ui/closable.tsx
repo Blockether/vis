@@ -33,9 +33,9 @@ const name = cva('items-center gap-(--layout-xs)', {
   compoundVariants: [{ face: 'tab', selected: false, className: 'hover:text-white' }],
 });
 
-const rule = cva('h-3 w-px shrink-0 self-center', {
+const rule = cva('w-px shrink-0 self-center', {
   variants: {
-    face: { tab: '', chip: 'bg-code-duration/40' },
+    face: { tab: 'h-3', chip: 'h-(--layout-sm) bg-code-duration/40' },
     selected: { true: 'bg-accent-foreground/40', false: '' },
   },
   compoundVariants: [{ face: 'tab', selected: false, className: 'bg-dialog-hint/40' }],
@@ -45,16 +45,33 @@ const cross = cva('items-center justify-center hover:opacity-80', {
   variants: {
     face: {
       tab: 'flex w-9 shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent-edge mouse:w-6',
-      chip: 'inline-flex h-4 min-w-6',
+      chip: 'inline-flex h-4 w-6 shrink-0 mouse:w-(--layout-lg)',
     },
   },
 });
 
 /** Only the glyph changes the fill. The hit area keeps the background of its label. */
-export function CloseMark({ inverted = false }: { inverted?: boolean }) {
+function CloseMark({ inverted }: { inverted: boolean }) {
   return <CloseIcon className={cn(iconSize.chip, inverted
-    ? 'bg-accent-foreground text-accent'
-    : 'bg-accent text-accent-foreground')} />;
+    ? 'group-hover/close:bg-accent-foreground group-hover/close:text-accent'
+    : 'group-hover/close:bg-accent group-hover/close:text-accent-foreground')} />;
+}
+
+export function CloseAction({ face, selected = false, className, ...props }: Action & {
+  face: Face;
+  selected?: boolean;
+  'aria-label': string;
+}) {
+  return (
+    <>
+      <span aria-hidden="true" data-close-rule className={rule({ face, selected })} />
+      <Button variant="plain" title={props['aria-label']} {...props} className={cn(
+        'group/close', cross({ face }), selected && 'text-accent-foreground', className,
+      )}>
+        <CloseMark inverted={selected} />
+      </Button>
+    </>
+  );
 }
 
 /** A name that opens something and a cross that closes it: a tab of a bar or a chip in a text. */
@@ -80,16 +97,7 @@ export function Closable({ face, icon, label, selected = false, open, close, act
         <span className={cn('truncate', face === 'tab' ? 'min-w-0' : 'max-w-[46vw]')}>{label}</span>
       </Button>
       {action}
-      <span aria-hidden="true" data-close-rule className={rule({ face, selected })} />
-      <Button variant="plain" title={close['aria-label']} {...close} className={cn(
-        cross({ face }),
-        face === 'tab' && (selected
-          ? 'text-accent-foreground hover:[&_svg]:bg-accent-foreground hover:[&_svg]:text-accent'
-          : 'hover:[&_svg]:bg-accent hover:[&_svg]:text-accent-foreground'),
-        close.className,
-      )}>
-        {face === 'tab' ? <CloseIcon className={iconSize.chip} /> : <CloseMark inverted={selected} />}
-      </Button>
+      <CloseAction face={face} selected={selected} {...close} />
     </span>
   );
 }

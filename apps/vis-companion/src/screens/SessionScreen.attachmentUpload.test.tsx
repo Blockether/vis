@@ -99,7 +99,9 @@ async function pick() {
   fireEvent.change(screen.getByLabelText('Choose attachment files'), {
     target: { files: [new File([PNG], 'shot.png', { type: 'image/png' })] },
   });
-  await screen.findByRole('button', { name: 'Remove shot.png' });
+  const remove = await screen.findByRole('button', { name: 'Remove shot.png' });
+  expect(remove.querySelector('svg')).not.toHaveClass('bg-accent');
+  expect(remove.querySelector('svg')).toHaveClass('group-hover/close:bg-accent', 'group-hover/close:text-accent-foreground');
 }
 
 function send() {

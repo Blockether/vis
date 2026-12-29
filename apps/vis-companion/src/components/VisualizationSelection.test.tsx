@@ -55,12 +55,14 @@ it('puts expand in the toolbar and adds only explicit picks from this preview to
   send(pause);
   expect(comment()).toHaveValue('Make smaller');
   const cross = screen.getByRole('button', {name: 'Unselect Pause'});
-  expect(cross.querySelector('svg')).toHaveClass('bg-accent', 'text-accent-foreground');
+  expect(cross.querySelector('svg')).not.toHaveClass('bg-accent');
+  expect(cross.querySelector('svg')).toHaveClass('group-hover/close:bg-accent', 'group-hover/close:text-accent-foreground');
   const chip = cross.parentElement!.parentElement!;
   expect(within(chip).getByText('button')).toHaveClass('type-control-caption', 'casing-heading', 'emphasis-strong', 'text-accent-ink');
   expect(chip).toHaveTextContent('(Pause)');
   expect(within(chip).getByText('Pause').parentElement).toHaveClass('type-selection-label');
-  expect(chip.lastElementChild).toHaveClass('border-l');
+  expect(cross.previousElementSibling).toHaveClass('h-(--layout-sm)');
+  expect(cross).toHaveClass('mouse:w-(--layout-lg)');
   expect(bar.getByText('2').parentElement).toBe(pick.parentElement);
   expect(pick.parentElement).not.toContainElement(bar.getByRole('button', {name: 'Add to prompt'}));
   await user.click(cross);
