@@ -47,6 +47,7 @@ crate::vocab::vocabulary! {
 pub struct McpAppRpc {
     pub server: String,
     pub method: McpAppRpcMethod,
+    /// The MCP standard defines the parameters of each method.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub params: Option<crate::open::Object>,
 }

@@ -7,7 +7,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use crate::openapi;
+use crate::{contract_names, openapi};
 
 /// Suffixes that name a unit other than integer milliseconds.
 const UNIT_SUFFIXES: &[&str] = &["_at_ms", "_s", "_sec", "_secs", "_seconds"];
@@ -22,13 +22,8 @@ const RULE: &str = "Name a duration *_ms and an instant *_at, both in integer mi
 
 /// Check the property names of every schema in `contract/schema`.
 pub(crate) fn check(root: &Path) -> std::io::Result<()> {
-    let mut names: Vec<_> = std::fs::read_dir(root.join("contract/schema"))?
-        .filter_map(|row| row.ok()?.file_name().into_string().ok())
-        .filter_map(|name| name.strip_suffix(".json").map(str::to_owned))
-        .collect();
-    names.sort();
     let mut problems = Vec::new();
-    for name in names {
+    for name in contract_names(root)? {
         let schema = openapi::read_schema(root, &name);
         walk(&schema, &format!("{name}.json#"), &mut problems);
     }

@@ -20,6 +20,7 @@ struct Schemas {
     runtime: Rule,
     #[serde(default)]
     runtime_package: Rule,
+    provider: Rule,
 }
 
 /// A part of `distribution.json`.
@@ -36,6 +37,7 @@ impl Schemas {
             "toggle.json" => Some(&self.toggle),
             "runtime.json" => Some(&self.runtime),
             "runtime-package.json" => Some(&self.runtime_package),
+            "provider.json" => Some(&self.provider),
             _ => None,
         }
     }
@@ -547,9 +549,10 @@ mod tests {
             toggle,
             runtime,
             runtime_package,
+            provider,
             ..
         } = &*SCHEMAS;
-        for document in [config, gateway, toggle, runtime, runtime_package] {
+        for document in [config, gateway, toggle, runtime, runtime_package, provider] {
             walk(document, document);
         }
         assert!(!distribution_runtime().is_empty());

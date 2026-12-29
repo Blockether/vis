@@ -166,7 +166,7 @@
           "minLength": 1
         },
         "pricing": {
-          "type": "object"
+          "$ref": "provider.json#/$defs/pricing"
         },
         "is_vision_supported": {
           "type": "boolean"
@@ -1565,7 +1565,7 @@
             "pattern": ".*\\S.*"
           },
           "additionalProperties": {
-            "description": "The value of one setting. An object setting, such as sound_presets, stores an object or a list; its owner checks the shape.",
+            "description": "The value of one setting. An object setting, such as sound_presets, stores an object or a list. The setting defines its shape.",
             "type": [
               "string",
               "boolean",

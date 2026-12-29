@@ -6147,6 +6147,7 @@ pub struct ViewClose {
     pub artifact_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model_result: Option<String>,
+    /// The author chooses this data about the selected nodes. The gateway does not read it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub selection_snapshots: Option<crate::open::Object>,
 }

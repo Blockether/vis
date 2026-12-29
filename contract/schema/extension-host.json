@@ -516,7 +516,7 @@
         "op": {"const": "call"},
         "id": {"$ref": "common.json#/$defs/non_blank_string"},
         "args": {"type": "array", "items": {}},
-        "options": {"type": "object"}
+        "options": {"description": "The caller chooses these arguments of the handler, by name.", "type": "object"}
       },
       "additionalProperties": false,
       "required": ["op", "id", "args"]
@@ -527,7 +527,7 @@
         "op": {"const": "callback"},
         "version": {"const": 1},
         "id": {"type": "string"},
-        "payload": {"type": "object"}
+        "payload": {"description": "The branch below has the shape for its `id`. The extension defines what each other handler takes.", "type": "object"}
       },
       "oneOf": [
         {"properties": {"id": {"enum": ["activation", "context"]}, "payload": {"$ref": "#/$defs/callback_environment"}}},
@@ -565,7 +565,7 @@
             "op": {"type": "string"}, "args": {"type": "array"}, "result": {},
             "session_id": {"type": "string"}, "turn": {"type": "integer"}, "iteration": {"type": "integer"},
             "call_id": {"type": "string"}, "started_at": {"type": "integer", "minimum": 0}, "ended_at": {"type": "integer", "minimum": 0},
-            "preview": {"type": "object"}, "operation": {"type": "string"}, "path": {"type": "string"}
+            "preview": {"description": "The tool chooses what it shows of the call.", "type": "object"}, "operation": {"type": "string"}, "path": {"type": "string"}
           }},
         {
           "required": ["phase", "environment", "answer", "iteration", "blocks"], "additionalProperties": false,
@@ -880,7 +880,7 @@
           "prefixItems": [
             {"$ref": "common.json#/$defs/non_blank_string"},
             {"type": "array", "items": {}},
-            {"type": "object"}
+            {"description": "The caller chooses these arguments of the tool, by name.", "type": "object"}
           ],
           "items": false
         },

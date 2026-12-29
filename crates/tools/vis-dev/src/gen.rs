@@ -28,6 +28,7 @@ use vis_dev::route_words::{Audience, Method};
 mod attach;
 mod config_schema;
 mod contract_rules;
+mod open_objects;
 mod shapes;
 mod speech_catalog;
 mod time_names;
@@ -40,15 +41,20 @@ fn main() -> std::io::Result<()> {
     })
 }
 
-/// Every contract schema by its file name, for the `contract-problems` extension service.
-fn contract_documents(root: &Path) -> Vec<u8> {
-    let mut names: Vec<_> = std::fs::read_dir(root.join("contract/schema"))
-        .expect("read contract schemas")
+/// The names of the schemas in `contract/schema`, in order.
+fn contract_names(root: &Path) -> std::io::Result<Vec<String>> {
+    let mut names: Vec<_> = std::fs::read_dir(root.join("contract/schema"))?
         .filter_map(|row| row.ok()?.file_name().into_string().ok())
         .filter_map(|name| name.strip_suffix(".json").map(str::to_owned))
         .collect();
     names.sort();
-    let documents: serde_json::Map<String, Value> = names
+    Ok(names)
+}
+
+/// Every contract schema by its file name, for the `contract-problems` extension service.
+fn contract_documents(root: &Path) -> Vec<u8> {
+    let documents: serde_json::Map<String, Value> = contract_names(root)
+        .expect("read contract schemas")
         .into_iter()
         .map(|name| {
             let schema = openapi::read_schema(root, &name);
@@ -75,6 +81,7 @@ fn holds(path: &Path, text: &[u8], data: &[u8]) -> bool {
 
 fn generate(root: &Path, check: bool) -> std::io::Result<()> {
     time_names::check(root)?;
+    open_objects::check(root)?;
     let schema = openapi::read_schema(root, "gateway");
     let attach_limits = attach::limits(&schema)?;
     let session_peer = openapi::read_schema(root, "runtime-session");

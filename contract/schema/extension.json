@@ -445,7 +445,22 @@
       "properties": {
         "id": {"$ref": "common.json#/$defs/non_blank_string"},
         "label": {"$ref": "common.json#/$defs/non_blank_string"},
-        "preset": {"type": "object"},
+        "preset": {
+          "description": "How to call the models of the provider. The extension can add settings of the router.",
+          "type": "object",
+          "properties": {
+            "default_models": {"type": "array", "items": {"type": "string"}},
+            "base_url": {"type": "string"},
+            "api_style": {"type": "string"},
+            "responses_path": {"type": "string"},
+            "llm_headers": {"type": "object", "additionalProperties": {"type": "string"}},
+            "extra_body": {
+              "description": "The provider defines these fields. The gateway puts them into each request.",
+              "type": "object"
+            },
+            "is_hidden": {"type": "boolean"}
+          }
+        },
         "is_managed": {"type": "boolean"},
         "callbacks": {
           "type": "object",

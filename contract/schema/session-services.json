@@ -3,7 +3,6 @@
   "$id": "https://vis.blockether.com/schema/session-services.json",
   "title": "Session service payloads and replies",
   "description": "These definitions apply to the value or payload of an admitted session service, not to the full worker frame. A refusal returns the fault value.",
-  "type": "object",
   "$defs": {
     "handle": {
       "type": "object",

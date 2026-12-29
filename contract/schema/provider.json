@@ -93,7 +93,7 @@
           ]
         },
         "subject": {
-          "description": "What the limit is for, in the words of the provider extension, for example a model ID. Vis does not read it.",
+          "description": "What the limit is for. The provider extension chooses it, for example a model ID. Vis does not read it.",
           "type": "object"
         },
         "kind": {

@@ -353,6 +353,21 @@ fn an_unknown_provider_or_model_key_is_an_error_that_names_the_file() {
 }
 
 #[test]
+fn a_price_that_no_cost_can_use_has_a_notice() {
+    for (pricing, key) in [
+        ("{input: 1, output: 2, cached: 1}", "pricing.cached"),
+        ("{input: \"free\", output: 2}", "pricing.input"),
+    ] {
+        let text = format!(
+            "providers:\n  - id: p\n    models:\n      - {{name: m, pricing: {pricing}}}\n"
+        );
+        let (_, notices) = model_notices(&text);
+        let found: Vec<_> = notices.iter().map(|notice| notice.key.as_str()).collect();
+        assert_eq!(found, [format!("providers[0].models[0].{key}")], "{text}");
+    }
+}
+
+#[test]
 fn supported_provider_and_model_keys_have_no_notices() {
     for text in [
         concat!(
@@ -360,6 +375,11 @@ fn supported_provider_and_model_keys_have_no_notices() {
             "        is_tools_supported: true\n        is_reasoning_supported: true\n",
             "        is_vision_supported: false\n        is_parallel_tool_calls_supported: false\n",
             "        label: Chat\n        pricing: {input: 1.0, output: 2.0}\n",
+        ),
+        concat!(
+            "providers:\n  - id: p\n    models:\n      - name: m\n",
+            "        pricing: {input: 1, output: 2, cache_read: 0.1, cache_write_1h: 2, ",
+            "tiers: [{above_tokens: 200000, input: 2}]}\n",
         ),
         concat!(
             "providers:\n  - id: code\n    base_url: https://cloudcode.example\n",

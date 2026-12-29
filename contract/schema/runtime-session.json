@@ -456,12 +456,12 @@
         "revision": {"$ref": "#/$defs/revision"},
         "tool": {"type": "string", "minLength": 1, "maxLength": 128, "x-vis-max-bytes": 128},
         "args": {
-          "oneOf": [{"type": "object"}, {"type": "array"}],
+          "oneOf": [{"description": "The model chooses these arguments of the tool, by name.", "type": "object"}, {"type": "array"}],
           "description": "An object with each argument under its name, or a list with each argument at its place in `params`."
         },
         "kwargs": {
           "type": "object",
-          "description": "Arguments under their names, beside a list in `args`. An argument in both is a fault."
+          "description": "The model chooses these arguments by name, beside a list in `args`. An argument in both is a fault."
         },
         "args_blob": {
           "$ref": "#/$defs/invoke_blob",
@@ -474,7 +474,7 @@
       },
       "required": ["id", "op", "eval", "revision", "tool"],
       "oneOf": [
-        {"required": ["args"], "properties": {"args": {"type": "object"}, "args_blob": false, "kwargs": false}},
+        {"required": ["args"], "properties": {"args": {"description": "The model chooses these arguments of the tool, by name.", "type": "object"}, "args_blob": false, "kwargs": false}},
         {"required": ["args"], "properties": {"args": {"type": "array"}, "args_blob": false}},
         {"required": ["args_blob"], "properties": {"args": false}}
       ],

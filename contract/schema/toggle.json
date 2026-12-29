@@ -290,6 +290,7 @@
             ],
             "properties": {
               "default": {
+                "description": "The setting defines the shape of its value.",
                 "type": [
                   "object",
                   "array"

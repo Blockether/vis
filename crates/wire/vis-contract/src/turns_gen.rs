@@ -1044,6 +1044,7 @@ pub struct TurnRequest {
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub reasoning_default: crate::nullable::Nullable<crate::open::Any>,
+    /// The provider defines these fields. The gateway puts them into the request to the model.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub extra_body: Option<crate::open::Object>,
     #[serde(skip_serializing_if = "Option::is_none")]

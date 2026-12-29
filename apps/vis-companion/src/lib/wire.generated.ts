@@ -4,7 +4,6 @@
 // The contract leaves these places open, so their type is any JSON:
 //   config.json/$defs/config/properties/toggles/additionalProperties
 //   config.json/$defs/config/properties/toggles/additionalProperties/items
-//   config.json/$defs/model/properties/pricing
 //   content.json/$defs/block/oneOf/6/properties/error
 //   content.json/$defs/block/oneOf/6/properties/input
 //   content.json/$defs/block/oneOf/6/properties/output
@@ -307,6 +306,7 @@ export type SdkViewUpdate =
         | ViewLiveOp
         | {
             op: 'add-node';
+            /** The author chooses it: a node of view.json. */
             node_spec: { [key: string]: JsonValue };
             after?: CommonNonBlankString | null;
           }
@@ -320,6 +320,7 @@ export interface SdkViewClose {
   error?: string;
   artifact_id?: string;
   model_result?: string;
+  /** The author chooses this data about the selected nodes. */
   selection_snapshots?: { [key: string]: JsonValue };
 }
 
@@ -517,6 +518,7 @@ export interface SdkFsMetadata {
 }
 
 export interface SdkStateEntries {
+  /** The extension chooses the keys and the values of its state. */
   value: { [key: string]: JsonValue };
 }
 
@@ -525,6 +527,7 @@ export interface SdkValue {
 }
 
 export interface SdkStateUpdate {
+  /** The extension chooses the keys and the values of its state. */
   values: { [key: string]: JsonValue };
 }
 
@@ -803,6 +806,7 @@ export interface TurnRequest {
   provider?: string;
   model?: string;
   reasoning_default?: JsonValue;
+  /** The provider defines these fields. */
   extra_body?: { [key: string]: JsonValue };
   turn_features?: TurnFeatures;
   attachments?: TurnRequestFile[];
@@ -884,7 +888,7 @@ export interface AppEnvelope {
     | 'unwatch'
     | 'events';
   view_id?: string;
-  /** The view that `open` shows, as `view` of view.json. */
+  /** The author chooses it, as `view` of view.json. */
   view?: { [key: string]: JsonValue };
   validators?: string[];
   /** The callback of an extension that gets the events of the view. */
@@ -964,6 +968,7 @@ export interface GenerationAnswer {
 export type DecisionRequest = {
   precision?: DecisionPrecision;
   model?: 'd3-edge' | 'd1-omni-600M' | 'd1-3B';
+  /** The caller chooses what the model decides about. */
   state: string | { [key: string]: JsonValue } | JsonValue[] | null;
   questions?: { [key: string]:
     | {
@@ -1169,6 +1174,7 @@ export interface McpAppRpc {
     | 'resources/read'
     | 'resources/list'
     | 'resources/templates/list';
+  /** The MCP standard defines the parameters of each method. */
   params?: { [key: string]: JsonValue };
 }
 
@@ -1518,6 +1524,7 @@ export interface ClientCalls {
     id: string;
     name: string;
     args: JsonValue[];
+    /** The caller chooses these arguments of the tool, by name. */
     kwargs: { [key: string]: JsonValue };
   }[];
 }
@@ -1926,6 +1933,7 @@ export interface SettingWrite {
   is_locked?: boolean;
 }
 
+/** The setting defines the shape of its value. */
 export type SettingValue = boolean | string | number | JsonValue[] | { [key: string]: JsonValue };
 
 export interface SettingChange {
@@ -3728,7 +3736,9 @@ export interface DecisionModels {
 
 export interface OpenapiDocument {
   openapi: string;
+  /** The OpenAPI standard defines this shape. */
   info?: { [key: string]: JsonValue };
+  /** The OpenAPI standard defines this shape. */
   paths: { [key: string]: JsonValue };
 }
 
@@ -4427,11 +4437,15 @@ export interface McpAppEnvelope {
     name: string;
     title?: string;
     description?: string;
+    /** The MCP server chooses this JSON Schema of the arguments. */
     inputSchema?: { [key: string]: JsonValue };
+    /** The MCP server chooses this data. */
     _meta?: { [key: string]: JsonValue };
   };
   resource_uri: string;
+  /** The model chooses these arguments of the tool. */
   arguments: { [key: string]: JsonValue };
+  /** The MCP standard defines the result of a tool. */
   result: { [key: string]: JsonValue };
   html: string;
   csp: {
@@ -4450,6 +4464,7 @@ export interface McpAppEnvelope {
 /** The answer to one MCP request of a hosted MCP App view: the raw MCP result, or a JSON-RPC error that the host gives to the view. */
 export type McpAppRpcAnswer =
   | {
+      /** The MCP standard defines the result of each method. */
       result: { [key: string]: JsonValue };
     }
   | {
@@ -6267,7 +6282,7 @@ export interface ConfigModel {
   output_limit?: number;
   is_tools_supported?: boolean;
   label?: string;
-  pricing?: { [key: string]: JsonValue };
+  pricing?: ProviderPricing;
   is_vision_supported?: boolean;
   is_reasoning_supported?: boolean;
   is_parallel_tool_calls_supported?: boolean;
@@ -7056,7 +7071,7 @@ export interface ProviderLimitRow {
   id: CommonNonBlankString;
   label: CommonNonBlankString;
   scope: 'account' | 'model' | 'plan' | 'workspace';
-  /** What the limit is for, in the words of the provider extension, for example a model ID. */
+  /** What the limit is for. */
   subject?: { [key: string]: JsonValue };
   kind: 'credits' | 'rate' | 'requests' | 'sessions' | 'tokens' | 'usd';
   precision: 'derived' | 'estimate' | 'exact' | 'unknown';

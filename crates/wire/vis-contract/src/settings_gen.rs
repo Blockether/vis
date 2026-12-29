@@ -229,6 +229,7 @@ pub struct Setting {
     pub overridden_by: Option<SettingOverride>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
+    /// The setting defines the shape of its value.
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub value: crate::nullable::Nullable<crate::open::Any>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -248,6 +249,7 @@ pub struct Setting {
     pub applies: Option<SettingApplies>,
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub own_value: crate::nullable::Nullable<crate::open::Any>,
+    /// The setting defines the shape of its value.
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub inherited_value: crate::nullable::Nullable<crate::open::Any>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -330,6 +332,7 @@ pub struct SettingChange {
     /// Bounds: `minLength` 1.
     pub id: String,
     pub action: SettingChangeAction,
+    /// The setting defines the shape of its value.
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub value: crate::nullable::Nullable<crate::open::Any>,
 }
@@ -377,6 +380,7 @@ pub struct SettingOverride {
     pub scope: SettingScope,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
+    /// The setting defines the shape of its value.
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub value: crate::nullable::Nullable<crate::open::Any>,
 }
@@ -417,6 +421,7 @@ pub struct SettingWrite {
     pub target_id: Option<String>,
     pub id: String,
     pub action: SettingAction,
+    /// The setting defines the shape of its value.
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub value: crate::nullable::Nullable<crate::open::Any>,
     /// Only for `agent_name`, with the value action. true saves the name and locks it: the gateway

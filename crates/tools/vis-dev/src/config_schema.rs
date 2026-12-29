@@ -20,10 +20,17 @@ struct Distribution {
 }
 
 pub(crate) fn project(root: &Path) -> Vec<u8> {
-    let schemas: BTreeMap<_, _> = ["config", "gateway", "toggle", "runtime", "runtime-package"]
-        .into_iter()
-        .map(|name| (name, super::openapi::read_schema(root, name)))
-        .collect();
+    let schemas: BTreeMap<_, _> = [
+        "config",
+        "gateway",
+        "provider",
+        "runtime",
+        "runtime-package",
+        "toggle",
+    ]
+    .into_iter()
+    .map(|name| (name, super::openapi::read_schema(root, name)))
+    .collect();
     let mut defs = BTreeMap::<(&str, String), Value>::new();
     let config = schemas.get("config").expect("the config schema");
     let config = rule(config, "config", &schemas, &mut defs);

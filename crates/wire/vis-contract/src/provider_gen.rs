@@ -343,8 +343,8 @@ pub struct LimitRow {
     /// Bounds: `minLength` 1, `pattern` `\S`.
     pub label: String,
     pub scope: LimitScope,
-    /// What the limit is for, in the words of the provider extension, for example a model ID. Vis
-    /// does not read it.
+    /// What the limit is for. The provider extension chooses it, for example a model ID. Vis does
+    /// not read it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub subject: Option<crate::open::Object>,
     pub kind: LimitKind,

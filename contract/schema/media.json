@@ -3,7 +3,6 @@
   "$id": "https://vis.blockether.com/schema/media.json",
   "title": "Vis file types by extension",
   "description": "The one table of file extensions. The gateway types an attachment by it when neither the caller nor the bytes say what it is. The Companion names files by it and colours code with its Prism language. Keys are lower-case extensions without the dot.",
-  "type": "object",
   "$defs": {
     "type": {
       "type": "object",

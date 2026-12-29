@@ -9792,6 +9792,7 @@
         "nodes": {
           "type": "array",
           "items": {
+            "description": "The author chooses it: an input node of view.json. The gateway checks it and names what is wrong.",
             "type": "object"
           },
           "minItems": 1
@@ -9859,6 +9860,7 @@
         "nodes": {
           "type": "array",
           "items": {
+            "description": "The author chooses it: a node of view.json. The gateway checks it and names what is wrong.",
             "type": "object"
           },
           "minItems": 1
@@ -9903,6 +9905,7 @@
             "nodes": {
               "type": "array",
               "items": {
+                "description": "The author chooses it: a node of view.json. The gateway checks it and names what is wrong.",
                 "type": "object"
               },
               "minItems": 1
@@ -9939,6 +9942,7 @@
                         "const": "add-node"
                       },
                       "node_spec": {
+                        "description": "The author chooses it: a node of view.json. The gateway checks it and names what is wrong.",
                         "type": "object"
                       },
                       "after": {
@@ -9996,6 +10000,7 @@
           "type": "string"
         },
         "selection_snapshots": {
+          "description": "The author chooses this data about the selected nodes. The gateway does not read it.",
           "type": "object"
         }
       },
@@ -10699,6 +10704,7 @@
       "type": "object",
       "properties": {
         "value": {
+          "description": "The extension chooses the keys and the values of its state.",
           "type": "object",
           "additionalProperties": true
         }
@@ -10722,6 +10728,7 @@
       "type": "object",
       "properties": {
         "values": {
+          "description": "The extension chooses the keys and the values of its state.",
           "type": "object"
         }
       },
@@ -11530,6 +11537,7 @@
         },
         "reasoning_default": {},
         "extra_body": {
+          "description": "The provider defines these fields. The gateway puts them into the request to the model.",
           "type": "object"
         },
         "turn_features": {
@@ -11747,7 +11755,7 @@
           "minLength": 1
         },
         "view": {
-          "description": "The view that `open` shows, as `view` of view.json. The gateway checks it and names what is wrong.",
+          "description": "The author chooses it, as `view` of view.json. The gateway checks it and names what is wrong.",
           "type": "object"
         },
         "validators": {
@@ -11784,7 +11792,7 @@
           "description": "All nodes of the view in a `patch`, instead of `patch`. Each one is a node of view.json.",
           "type": "array",
           "items": {
-            "description": "A node of view.json. The gateway checks it and names what is wrong.",
+            "description": "The author chooses it: a node of view.json. The gateway checks it and names what is wrong.",
             "type": "object"
           }
         },
@@ -12049,6 +12057,7 @@
           "default": "d3-edge"
         },
         "state": {
+          "description": "The caller chooses what the model decides about.",
           "type": [
             "string",
             "object",
@@ -12680,6 +12689,7 @@
           ]
         },
         "params": {
+          "description": "The MCP standard defines the parameters of each method.",
           "type": "object"
         }
       },
@@ -14078,6 +14088,7 @@
                 "items": {}
               },
               "kwargs": {
+                "description": "The caller chooses these arguments of the tool, by name.",
                 "type": "object",
                 "additionalProperties": true
               }
@@ -15528,6 +15539,7 @@
       ]
     },
     "setting_value": {
+      "description": "The setting defines the shape of its value.",
       "type": [
         "boolean",
         "string",
@@ -22224,9 +22236,11 @@
           "minLength": 1
         },
         "info": {
+          "description": "The OpenAPI standard defines this shape.",
           "type": "object"
         },
         "paths": {
+          "description": "The OpenAPI standard defines this shape.",
           "type": "object"
         }
       },
@@ -24592,9 +24606,11 @@
               "type": "string"
             },
             "inputSchema": {
+              "description": "The MCP server chooses this JSON Schema of the arguments.",
               "type": "object"
             },
             "_meta": {
+              "description": "The MCP server chooses this data.",
               "type": "object"
             }
           },
@@ -24607,9 +24623,11 @@
           "pattern": "^ui://"
         },
         "arguments": {
+          "description": "The model chooses these arguments of the tool.",
           "type": "object"
         },
         "result": {
+          "description": "The MCP standard defines the result of a tool.",
           "type": "object"
         },
         "html": {
@@ -24669,6 +24687,7 @@
             ]
           },
           "additionalProperties": {
+            "description": "The MCP standard defines the options of each permission.",
             "type": "object"
           }
         },
@@ -24707,6 +24726,7 @@
         {
           "properties": {
             "result": {
+              "description": "The MCP standard defines the result of each method.",
               "type": "object"
             }
           },

@@ -11,6 +11,7 @@
       ],
       "properties": {
         "aggregate_key": {
+          "description": "The extension chooses this key.",
           "type": [
             "array",
             "boolean",
@@ -20,6 +21,7 @@
           ]
         },
         "kind": {
+          "description": "The extension chooses this kind.",
           "type": [
             "array",
             "boolean",
@@ -47,6 +49,7 @@
           "const": "py-state"
         },
         "content": {
+          "description": "The extension chooses this value of its state.",
           "type": [
             "array",
             "boolean",

@@ -113,6 +113,7 @@ pub struct ClientCall {
     /// `^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)*$`.
     pub name: String,
     pub args: Vec<crate::open::Any>,
+    /// The caller chooses these arguments of the tool, by name.
     pub kwargs: crate::open::Object,
 }
 
@@ -528,6 +529,7 @@ impl StatePop {
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StateUpdate {
+    /// The extension chooses the keys and the values of its state.
     pub values: crate::open::Object,
 }
 

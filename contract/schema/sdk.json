@@ -4002,6 +4002,7 @@
           "uniqueItems": true
         },
         "defaults": {
+          "description": "The value of each parameter that a caller leaves out. The operation defines them.",
           "type": "object"
         },
         "derived": {
