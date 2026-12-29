@@ -33,7 +33,7 @@ use vis_gateway_core::automation::RunFilter;
 use vis_gateway_core::{ports::BoxFuture, secrets::SecretRow, store::*, views::ViewRecord};
 use vis_store as db;
 
-mod agents;
+pub(crate) mod agents;
 mod automation;
 pub(crate) mod backend;
 mod config_env;
@@ -856,6 +856,8 @@ impl vis_inference::SpokenLanguageStore for NativeStore {
         let id = session.to_owned();
         self.call_blocking(move |w| {
             let settings = w.db.session_settings(&id)?;
+            // Saved settings are a map of setting ids, and an extension adds its own.
+            // ast-grep-ignore: json-read-by-name
             let session = settings.get(DICTATION_LANGUAGE).and_then(Value::as_str);
             Ok(vis_inference::SpokenLanguages {
                 session: session.map(str::to_owned),

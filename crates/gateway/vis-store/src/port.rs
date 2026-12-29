@@ -378,6 +378,8 @@ pub trait AgentStore {
     /// The agents of `sessions`, by session ID.
     fn agents_of(&self, sessions: &[String]) -> Result<Vec<AgentRow>>;
     fn agent_list(&self, leader: Option<&str>) -> Result<Vec<AgentRow>>;
+    /// The running children whose last turn ended. Their gateway died between the two.
+    fn agents_of_ended_turns(&self) -> Result<Vec<EndedChild>>;
     fn agent_latest_notes(&self, children: &[String]) -> Result<BTreeMap<String, String>>;
     fn team_clocks(
         &self,

@@ -35,6 +35,16 @@ pub struct AgentRow {
     pub elapsed_ms: u64,
 }
 
+/// A child whose row still runs after its last turn ended.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EndedChild {
+    pub agent: AgentRow,
+    /// How the last turn ended.
+    pub status: AgentStatus,
+    /// The last time that the store knows of the work.
+    pub ended_at: u64,
+}
+
 /// The row that the gateway uses and sends. An empty list is absent.
 impl From<AgentRow> for Agent {
     fn from(row: AgentRow) -> Self {

@@ -658,7 +658,7 @@ fn a_late_finish_keeps_the_follow_up() {
     let previous = scheduler.rows.lock()[0].clone();
     ready(scheduler.agent_patch(id.clone(), AgentStatus::Cancelled.into())).unwrap();
     ready(scheduler.agent_resume(id.clone(), 1, 2000)).unwrap();
-    ready(finish(&gw, &id, &previous, AgentStatus::Cancelled)).unwrap();
+    ready(finish(&gw, &id, &previous, AgentStatus::Cancelled, 100)).unwrap();
     let row = scheduler.rows.lock()[0].clone();
     assert_eq!(row.status, AgentStatus::Queued, "{row:?}");
     assert!(row.finished_at.is_none(), "{row:?}");
@@ -675,7 +675,7 @@ fn a_cancel_during_a_finish_is_kept() {
     let batch = ready(run(&gw, &facts(LEADER.into()), titled(["first"]))).unwrap();
     let id = batch[0].session_id.as_str();
     let previous = scheduler.rows.lock()[0].clone();
-    ready(finish(&gw, id, &previous, AgentStatus::Completed)).unwrap();
+    ready(finish(&gw, id, &previous, AgentStatus::Completed, 100)).unwrap();
     let row = scheduler.rows.lock()[0].clone();
     assert_eq!(row.status, AgentStatus::Cancelled, "{row:?}");
     assert!(row.finished_at.is_some(), "{row:?}");

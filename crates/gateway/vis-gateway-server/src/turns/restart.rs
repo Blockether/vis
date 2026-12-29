@@ -9,6 +9,7 @@ use vis_engine::transcript::Step;
 use vis_store::PendingKind;
 
 impl NativeTurns {
+    /// Wait until no turn runs and each ended one is settled. Returns how many are left.
     async fn wait_until_idle(&self, duration: u64) -> usize {
         let clock = &self.0.clock;
         let deadline = clock.monotonic_ms().saturating_add(duration);
@@ -17,7 +18,7 @@ impl NativeTurns {
             // Listen before the count: the last run can end between the two.
             let mut told = std::pin::pin!(idle.notified());
             told.as_mut().enable();
-            let running = self.running_count();
+            let running = self.0.runs.lock().unsettled();
             let left = deadline.saturating_sub(clock.monotonic_ms());
             if running == 0 || left == 0 {
                 return running;
@@ -42,17 +43,19 @@ impl NativeTurns {
 
     pub(super) async fn drain_turns(&self, timeout: u64, grace: u64) -> Result<Drain, ApiError> {
         self.0.runs.lock().draining = true;
-        let forced = self.wait_until_idle(timeout).await;
+        self.wait_until_idle(timeout).await;
         for warmer in self.0.warmers.lock().values() {
             warmer.disarm();
         }
-        {
+        let forced = {
             let mut runs = self.0.runs.lock();
+            let forced = runs.running();
             runs.force_park |= forced != 0;
             for run in runs.active.values() {
                 run.cancel.force_park();
             }
-        }
+            forced
+        };
         let running = self.wait_until_idle(grace).await;
         Ok(Drain {
             parked: self.0.runs.lock().parked,
@@ -123,6 +126,24 @@ impl NativeTurns {
                     }
                 }
             });
+        }
+        Ok(())
+    }
+
+    /// End each child whose gateway died between the end of its turn and the end of its agent.
+    /// Its leader gets the slot back.
+    async fn end_left_children(&self) -> Result<(), ApiError> {
+        let Some(gw) = self.gateway() else {
+            return Ok(());
+        };
+        for left in crate::store::agents::of_ended_turns(&self.0.store).await? {
+            let child: Agent = left.agent.into();
+            let sid = child.session_id.as_str();
+            glog!(session = sid; "The agent ends now. Its last turn ended before this start.");
+            // One child that cannot end does not stop the start.
+            if let Err(error) = agents::finish(&gw, sid, &child, left.status, left.ended_at).await {
+                glog!(session = sid; "Subagent finish failed: {error:?}");
+            }
         }
         Ok(())
     }
@@ -198,6 +219,10 @@ impl NativeTurns {
                     Some(recovered.replay),
                 );
             }
+        }
+        if live_foreign.is_empty() {
+            // After the loop above: a parked turn that cannot go on ends there.
+            self.end_left_children().await?;
         }
         for sid in queued {
             let Some(facts) = self.0.store.session_get(sid.clone()).await? else {

@@ -1502,12 +1502,13 @@ fn release_later(gw: &Gateway, sid: &str) {
     }));
 }
 
-/// The turn owner calls this after its final answer is committed.
+/// The turn owner calls this after its final answer is committed. The work ended at `ended_at`.
 pub async fn finish(
     gw: &Gateway,
     sid: &str,
     previous: &Agent,
     status: AgentStatus,
+    ended_at: u64,
 ) -> Result<(), ApiError> {
     let store = &gw.services().store;
     let row = store.agent_get(sid.into()).await?;
@@ -1547,7 +1548,7 @@ pub async fn finish(
         // The leader turns of the row stay: a turn of the child is not one of them.
         let change = AgentPatch {
             expected_status: Some(row.status),
-            finished_at: Some(gw.ports().clock.wall_ms()),
+            finished_at: Some(ended_at),
             result,
             ..status.into()
         };
@@ -2981,10 +2982,10 @@ mod tests {
             let shell = Arc::new(Shell::default());
             let released = Arc::new(Released::default());
             let gw = team_gateway_with(store, shell.clone(), released.clone());
-            ready(finish(&gw, "leader", &row, AgentStatus::Completed)).unwrap();
+            ready(finish(&gw, "leader", &row, AgentStatus::Completed, 100)).unwrap();
             assert!(shell.0.lock().is_empty());
             assert!(released.0.lock().is_empty());
-            ready(finish(&gw, "a", &row, *status)).unwrap();
+            ready(finish(&gw, "a", &row, *status, 100)).unwrap();
             assert_eq!(*shell.0.lock(), vec![("a".into(), WorkCall::OwnerEnded)]);
             // The finished child gives back its extension workers too.
             assert_eq!(*released.0.lock(), vec!["a".to_owned()]);

@@ -3590,6 +3590,45 @@ fn a_restart_keeps_the_queued_times_and_the_pause_marker() {
 }
 
 #[test]
+fn a_stop_keeps_the_pause_of_a_turn_that_fails_at_that_moment() {
+    run(async {
+        let home = Home::new();
+        let script = Arc::new(Script::default());
+        script.hold_then_fail();
+        let factories = |script: &Arc<Script>| Scripted {
+            script: script.clone(),
+            titles: false,
+        };
+        let h = Harness::start(&home, factories(&script), "{}").await;
+        let sid = h.session(Some("Queue")).await;
+        h.submit(&sid, json!({"request":"work"})).await;
+        h.until(async || script.calls.lock().len() == 1).await;
+        h.submit(&sid, json!({"request":"later"})).await;
+        let watch = h.gateway.extension_session(&sid, Arc::new(|| true));
+        let mut events = watch.unwrap().stream(0).await.unwrap();
+        script.release.notify_one();
+        // The end is sent before the queue takes it.
+        let mut seen = String::new();
+        while !seen.contains("turn.failed") {
+            let next = std::future::poll_fn(|cx| events.as_mut().poll_next(cx)).await;
+            seen = String::from_utf8(next.unwrap()).unwrap();
+        }
+        drop(events);
+        h.stop().await;
+
+        let again = Arc::new(Script::default());
+        let h = Harness::start(&home, factories(&again), "{}").await;
+        Turns::restore(&h.turns).await.unwrap();
+        let path = format!("/v1/sessions/{sid}/turns?status=queued");
+        let (_, after) = h.call("GET", &path, Value::Null).await;
+        assert_eq!(after["queue_paused"]["reason"], "turn_failed", "{after}");
+        assert_eq!(after["turns"][0]["request"], "later", "{after}");
+        assert_eq!(again.calls.lock().len(), 0);
+        h.stop().await;
+    });
+}
+
+#[test]
 fn a_queued_turn_keeps_numbers_above_i64() {
     run(async {
         let home = Home::new();

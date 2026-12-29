@@ -354,10 +354,12 @@ struct Runs {
     active: HashMap<String, ActiveRun>,
     /// Admitted turns that are not active yet.
     claims: usize,
+    /// Ended runs whose queue and agent do not have the end yet.
+    settling: usize,
     draining: bool,
     force_park: bool,
     parked: usize,
-    /// Told when the last run or claim ends.
+    /// Told when nothing is left that a drain waits for.
     idle: Arc<Notify>,
 }
 
@@ -366,8 +368,13 @@ impl Runs {
         self.active.len().saturating_add(self.claims)
     }
 
+    /// What a drain waits for: each run, and what an ended run still has to store.
+    fn unsettled(&self) -> usize {
+        self.running().saturating_add(self.settling)
+    }
+
     fn tell_idle(&self) {
-        if self.running() == 0 {
+        if self.unsettled() == 0 {
             self.idle.notify_waiters();
         }
     }
@@ -382,6 +389,23 @@ impl Runs {
             self.active.remove(sid);
             self.tell_idle();
         }
+    }
+}
+
+/// Counts one ended run until its queue and its agent have the end. A drain waits for it.
+struct Settling<'a>(&'a Lock<Runs>);
+impl<'a> Settling<'a> {
+    fn start(runs: &'a Lock<Runs>) -> Self {
+        let mut open = runs.lock();
+        open.settling = open.settling.saturating_add(1);
+        Self(runs)
+    }
+}
+impl Drop for Settling<'_> {
+    fn drop(&mut self) {
+        let mut runs = self.0.lock();
+        runs.settling = runs.settling.saturating_sub(1);
+        runs.tell_idle();
     }
 }
 
@@ -1153,6 +1177,8 @@ impl NativeTurns {
             slot.live = None;
             slot.goal = None;
             let parked = matches!(result, Ok(RunResult::Parked { .. }));
+            // Held to the end of this task: a stop cuts nothing that follows.
+            let _settling = Settling::start(&this.0.runs);
             if parked {
                 this.0.events.hub().park_started_attach_turn(&sid, &id);
             }
@@ -1258,7 +1284,8 @@ impl NativeTurns {
                     Landing::Completed => AgentStatus::Completed,
                     _ => AgentStatus::Failed,
                 };
-                if let Err(error) = agents::finish(&gw, &sid, &agent, status).await {
+                let ended_at = this.wall_ms();
+                if let Err(error) = agents::finish(&gw, &sid, &agent, status, ended_at).await {
                     glog!(session = sid; "Subagent finish failed: {error:?}");
                 }
             }

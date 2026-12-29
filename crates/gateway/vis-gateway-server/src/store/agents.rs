@@ -20,6 +20,11 @@ pub(super) fn get(store: &NativeStore, id: String) -> StoreFuture<'_, Option<Age
     store.read_now(move |r| Ok(r.db.agent_info(&id)?.map(Into::into)))
 }
 
+/// The children that a dead gateway left running after their last turn.
+pub(crate) fn of_ended_turns(store: &NativeStore) -> StoreFuture<'_, Vec<db::EndedChild>> {
+    store.read(|r| r.db.agents_of_ended_turns())
+}
+
 /// The agents with the last prose of each as its note.
 pub(super) fn with_notes(db: &dyn db::Store, rows: Vec<db::AgentRow>) -> db::Result<Vec<Agent>> {
     let ids: Vec<_> = rows.iter().map(|row| row.session_id.clone()).collect();

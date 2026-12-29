@@ -330,3 +330,63 @@ fn a_ping_after_the_leader_moved_continues_the_child_in_the_new_root() {
         t.stop().await;
     });
 }
+
+/// The team, whose child has stored its turn. The end of its agent row waits for `end`.
+async fn ending(home: &Home) -> Team {
+    let t = Team::start(home, Script::default()).await;
+    t.h.host.hold_end.store(true, Ordering::SeqCst);
+    t.script.reply("Checked.");
+    let turn = t.work().await;
+    t.h.until(async || !t.h.host.hold_end.load(Ordering::SeqCst))
+        .await;
+    assert_eq!(status(&t.h, &t.child, &turn).await, "completed");
+    assert_eq!(t.row().await.status, AgentStatus::Running);
+    t
+}
+
+#[test]
+fn a_stop_waits_until_the_agent_of_an_ended_child_has_ended() {
+    run(async {
+        let home = Home::new();
+        let t = ending(&home).await;
+        let (stopped, ()) = tokio::join!(t.h.turns.shutdown(), async {
+            // The turn of the leader parks. Only the end of the child is left.
+            t.h.until(async || t.h.turns.running_count() == 0).await;
+            t.h.host.end.notify_one();
+        });
+        stopped.unwrap();
+        assert_eq!(t.row().await.status, AgentStatus::Completed);
+        t.h.stop().await;
+    });
+}
+
+#[test]
+fn a_start_ends_the_agent_of_a_child_whose_turn_ended_before_a_crash() {
+    run(async {
+        let home = Home::new();
+        let t = ending(&home).await;
+        let (leader, child) = (t.leader.clone(), t.child.clone());
+        // A crash cuts each task where it stands.
+        t.h.turns.stop_tasks().await;
+        t.h.turns.0.runs.lock().active.clear();
+        t.h.stop().await;
+
+        const LATE: u64 = 1 << 50;
+        let script = Arc::new(Script::default());
+        let factories = Scripted {
+            script: script.clone(),
+            titles: false,
+        };
+        let h = Harness::start(&home, factories, "{}").await;
+        h.clock.0.store(LATE, Ordering::SeqCst);
+        Turns::restore(&h.turns).await.unwrap();
+        let row = h.store.agent_get(child).await.unwrap().unwrap();
+        assert_eq!(row.status, AgentStatus::Completed);
+        assert_eq!(row.result.as_deref(), Some("Checked."));
+        // The time without a gateway is no work of the child.
+        assert!(row.finished_at.unwrap() < LATE, "{row:?}");
+        let team = h.store.session_get(leader).await.unwrap().unwrap().team;
+        assert_eq!((team.active, team.total), (0, 1));
+        h.stop().await;
+    });
+}

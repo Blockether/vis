@@ -160,7 +160,7 @@ fn request_kind(cells: &mut Cells<'_>) -> rusqlite::Result<RequestKind> {
     Ok(cells.word(RequestKind::from_wire)?.unwrap_or_default())
 }
 
-fn prior_outcome(cells: &mut Cells<'_>) -> rusqlite::Result<Option<PriorOutcome>> {
+pub(crate) fn prior_outcome(cells: &mut Cells<'_>) -> rusqlite::Result<Option<PriorOutcome>> {
     cells.word(PriorOutcome::from_wire)
 }
 

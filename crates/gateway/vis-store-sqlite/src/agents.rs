@@ -211,17 +211,43 @@ pub(crate) fn add_agents(db: &Connection, pages: &mut [SessionPageFacts]) -> Res
     Ok(())
 }
 
-impl SqliteStore {
-    pub fn agent_end_orphan(&self, sid: &str) -> vis_store::Result<Option<AgentRow>> {
-        const START: &str = "coalesce(started_at,resumed_at,created_at)";
-        self.write(|db|{
-            let end=format!("max({START},coalesce(claimed_at,0))");
-            db.execute(&format!("UPDATE session_agent SET status=?2,finished_at=coalesce(finished_at,{end}),worked_ms=worked_ms+CASE WHEN finished_at IS NULL AND started_at IS NOT NULL THEN {end}-{START} ELSE 0 END WHERE session_id=?1 AND status IN (?3,?4)"),params![sid,AgentStatus::Failed.wire(),AgentStatus::Queued.wire(),AgentStatus::Running.wire()])?;
-            let agent=agent_info(db,sid)?;
-            if let Some(a)=&agent {refresh_teams(db,&a.leader_id)?;}
-            Ok(agent)
-        })
+/// The end of the last turn of each running child. A parked turn has not ended.
+const ENDED_CHILDREN: &str = "SELECT a.session_id,t.status,t.prior_outcome,
+        max(coalesce(a.started_at,a.resumed_at,a.created_at),q.created_at+t.duration_ms)
+    FROM session_agent a
+    JOIN session_turn_soul q ON q.id=(
+        SELECT x.id FROM session_turn_soul x JOIN session_state s ON s.id=x.session_state_id
+        WHERE s.session_soul_id=a.session_id ORDER BY s.version DESC,x.position DESC LIMIT 1)
+    JOIN session_turn_state t ON t.id=(
+        SELECT x.id FROM session_turn_state x
+        WHERE x.session_turn_soul_id=q.id ORDER BY x.version DESC LIMIT 1)
+    WHERE a.status='running' AND t.status<>'running' AND NOT EXISTS(
+        SELECT 1 FROM gateway_pending_turn p WHERE p.session_id=a.session_id AND p.kind='parked')";
+
+fn ended_children(db: &Connection) -> Result<Vec<EndedChild>> {
+    let ends = rows(db, ENDED_CHILDREN, [], |row| {
+        let mut cells = Cells::new(row);
+        let child: String = cells.get()?;
+        let status = crate::turn_status(&mut cells)?;
+        let outcome = crate::turns::prior_outcome(&mut cells)?;
+        let status = match (status, outcome) {
+            (TurnStatus::Done, _) => AgentStatus::Completed,
+            (TurnStatus::Interrupted, Some(PriorOutcome::Cancelled)) => AgentStatus::Cancelled,
+            (TurnStatus::Running | TurnStatus::Error | TurnStatus::Interrupted, _) => {
+                AgentStatus::Failed
+            }
+        };
+        Ok((child, status, cells.get()?))
+    })?;
+    let mut children = Vec::with_capacity(ends.len());
+    for (child, status, ended_at) in ends {
+        children.extend(agent_info(db, &child)?.map(|agent| EndedChild {
+            agent,
+            status,
+            ended_at,
+        }));
     }
+    Ok(children)
 }
 
 fn as_nonempty_json<T: Serialize>(v: &[T]) -> Result<Option<String>> {
@@ -329,6 +355,10 @@ impl AgentStore for SqliteStore {
                 |leader| AGENTS_OF_LEADER.all(db, [leader]),
             )
         })
+    }
+
+    fn agents_of_ended_turns(&self) -> vis_store::Result<Vec<EndedChild>> {
+        self.read(ended_children)
     }
 
     fn agents_of(&self, sessions: &[String]) -> vis_store::Result<Vec<AgentRow>> {
@@ -599,6 +629,15 @@ mod tests {
         (db, leader, child, other)
     }
 
+    /// The child failed, now or at `at`.
+    fn end(db: &SqliteStore, child: &str, at: Option<u64>) -> AgentRow {
+        let failed = AgentPatch {
+            finished_at: at,
+            ..AgentStatus::Failed.into()
+        };
+        db.agent_update(child, &failed).unwrap().unwrap()
+    }
+
     #[test]
     fn latest_progress_note_skips_empty_steps_and_previous_attempts() {
         let (db, _, child, _) = sessions();
@@ -619,7 +658,7 @@ mod tests {
         let notes = || db.agent_latest_notes(std::slice::from_ref(&child)).unwrap();
         assert_eq!(notes()[&child], "Inspecting the worker.");
         db.agent_claim_iteration(&child).unwrap();
-        db.agent_end_orphan(&child).unwrap();
+        end(&db, &child, None);
         db.agent_resume(&child, 1, now()).unwrap().unwrap();
         assert!(notes().is_empty());
     }
@@ -670,10 +709,7 @@ mod tests {
             Ok(())
         })
         .unwrap();
-        assert_eq!(
-            db.agent_end_orphan(&child).unwrap().unwrap().status,
-            AgentStatus::Failed
-        );
+        end(&db, &child, None);
         assert_eq!(
             db.agent_claim_iteration(&child).unwrap(),
             AgentClaim::Granted
@@ -685,7 +721,7 @@ mod tests {
             db.agent_checkpoint(&child).unwrap(),
             Some(checkpoint.to_string())
         );
-        assert!(db.agent_end_orphan(&child).unwrap().is_some());
+        end(&db, &child, None);
         assert!(db.agent_resume(&child, 0, 100).unwrap().is_some());
         assert_eq!(
             db.agent_checkpoint(&child).unwrap(),
@@ -694,33 +730,57 @@ mod tests {
     }
 
     #[test]
-    fn orphan_ends_at_last_claim_and_follow_up_keeps_the_earlier_run() {
+    fn a_child_left_running_ends_with_its_turn_and_a_follow_up_keeps_that_run() {
         let (db, leader, child, _) = sessions();
-        let lead_turn = db
-            .turn_create(&crate::NewTurn {
-                session_id: leader.clone(),
+        let turn_of = |session: &str| {
+            let input = crate::NewTurn {
+                session_id: session.into(),
+                status: Some(TurnStatus::Running),
                 ..Default::default()
-            })
-            .unwrap();
-        db.write(|sql| {
-            sql.execute("UPDATE session_agent SET status='running',started_at=20,claimed_at=30,iterations_used=4 WHERE session_id=?1",[&child])?;
-            Ok(())
-        }).unwrap();
-        let end = db.agent_end_orphan(&child).unwrap().unwrap();
-        assert_eq!(end.finished_at, Some(30));
-        assert_eq!(end.worked_ms, 10);
-        assert_eq!(db.agent_end_orphan(&child).unwrap(), Some(end));
+            };
+            db.turn_create(&input).unwrap()
+        };
+        let lead_turn = turn_of(&leader);
+        let turn = turn_of(&child);
+        let set = |sql: &str| {
+            db.write(|db| Ok(db.execute(sql, [])?)).unwrap();
+        };
+        set("UPDATE session_agent SET status='running',started_at=20");
+        set("UPDATE session_turn_soul SET created_at=20");
+        assert_eq!(db.agents_of_ended_turns().unwrap(), []);
+        let last = |status, prior_outcome| {
+            let finish = FinishTurn {
+                status: Some(status),
+                duration_ms: Some(10),
+                prior_outcome,
+                ..Default::default()
+            };
+            assert!(db.turn_finish(&turn, &finish).unwrap());
+            let ended = db.agents_of_ended_turns().unwrap().remove(0);
+            set("UPDATE session_turn_state SET status='running',prior_outcome=NULL");
+            assert_eq!((&ended.agent.session_id, ended.ended_at), (&child, 30));
+            ended.status
+        };
+        let cancelled = Some(PriorOutcome::Cancelled);
+        assert_eq!(last(TurnStatus::Done, None), AgentStatus::Completed);
+        assert_eq!(last(TurnStatus::Error, None), AgentStatus::Failed);
+        assert_eq!(last(TurnStatus::Interrupted, None), AgentStatus::Failed);
+        assert_eq!(
+            last(TurnStatus::Interrupted, cancelled),
+            AgentStatus::Cancelled
+        );
+
+        let ended = end(&db, &child, Some(30));
+        assert_eq!((ended.finished_at, ended.worked_ms), (Some(30), 10));
         let resumed = db.agent_resume(&child, 0, LATE).unwrap().unwrap();
         assert_eq!(resumed.status, AgentStatus::Queued);
         assert_eq!(resumed.runs[0].start, 20);
         assert_eq!(resumed.runs[0].end, 30);
         assert_eq!(resumed.turn_ids, ["team", lead_turn.as_str()]);
         assert!(db.agent_resume(&child, 0, LATE).unwrap().is_none());
-        assert_eq!(
-            db.latest_child_turn(&leader).unwrap().turn.unwrap().id,
-            lead_turn
-        );
-        assert_eq!(db.latest_child_turn(&child).unwrap().total, 0);
+        let tip = db.latest_child_turn(&leader).unwrap();
+        assert_eq!(tip.turn.unwrap().id, lead_turn);
+        assert_eq!(db.latest_child_turn(&child).unwrap().total, 1);
     }
 
     #[test]
