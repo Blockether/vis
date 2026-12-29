@@ -79,8 +79,6 @@
 //   view.json/$defs/component/oneOf/39/properties/validate/items
 //   view.json/$defs/expr
 //   view.json/$defs/view_state
-//   voice.json/$defs/event.session.ready/properties/capabilities
-//   voice.json/$defs/event.session.ready/properties/limits
 
 export type JsonValue =
   | string
@@ -9495,12 +9493,12 @@ export interface VoiceState {
     | 'muted';
 }
 
+/** The call can start. */
 export interface VoiceEventSessionReady {
   type: 'session.ready';
   state: VoiceState;
-  /** The capabilities of the start answer. */
-  capabilities: { [key: string]: JsonValue };
-  limits: { [key: string]: JsonValue };
+  capabilities: VoiceLiveCapabilities;
+  limits: VoiceLiveLimits;
 }
 
 export interface VoiceEventSessionState {

@@ -353,6 +353,7 @@
     },
     "event.session.ready": {
       "type": "object",
+      "description": "The call can start. capabilities and limits are those of the start answer. A client does not check their keys, so that a new one does not end a call.",
       "properties": {
         "type": {
           "const": "session.ready"
@@ -361,11 +362,10 @@
           "$ref": "#/$defs/state"
         },
         "capabilities": {
-          "type": "object",
-          "description": "The capabilities of the start answer. They stay open here, because clients check each event with this schema and a new field must not end a call."
+          "$ref": "gateway.json#/$defs/voice_live_capabilities"
         },
         "limits": {
-          "type": "object"
+          "$ref": "gateway.json#/$defs/voice_live_limits"
         }
       },
       "required": [

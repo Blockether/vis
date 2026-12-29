@@ -467,13 +467,13 @@ impl VoiceEngine {
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "type", try_from = "VoiceEventFields")]
 pub enum VoiceEvent {
+    /// The call can start. capabilities and limits are those of the start answer. A client does not
+    /// check their keys, so that a new one does not end a call.
     #[serde(rename = "session.ready")]
     SessionReady {
         state: VoiceState,
-        /// The capabilities of the start answer. They stay open here, because clients check each
-        /// event with this schema and a new field must not end a call.
-        capabilities: crate::open::Object,
-        limits: crate::open::Object,
+        capabilities: VoiceLiveCapabilities,
+        limits: VoiceLimits,
     },
     #[serde(rename = "session.state")]
     SessionState { state: VoiceState },
@@ -604,8 +604,8 @@ enum VoiceEventWord {
 struct VoiceEventFields {
     r#type: VoiceEventWord,
     state: Option<VoiceState>,
-    capabilities: Option<crate::open::Object>,
-    limits: Option<crate::open::Object>,
+    capabilities: Option<VoiceLiveCapabilities>,
+    limits: Option<VoiceLimits>,
     utterance_id: Option<serde_json::Value>,
     revision: Option<u32>,
     text: Option<String>,

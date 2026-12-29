@@ -19,8 +19,12 @@ type Rule = {
   maxLength?: number;
 };
 function valid(rule: Rule, value: unknown): boolean {
+  // A shape of another file is the gateway's to check: a new key there must not end a call.
   if (rule.$ref)
-    return valid((schema.$defs as Record<string, Rule>)[rule.$ref.split('/').at(-1)!], value);
+    return (
+      !rule.$ref.startsWith('#') ||
+      valid((schema.$defs as Record<string, Rule>)[rule.$ref.split('/').at(-1)!], value)
+    );
   if (rule.oneOf) return rule.oneOf.filter((part) => valid(part, value)).length === 1;
   if ('const' in rule && value !== rule.const) return false;
   if (rule.enum && !rule.enum.includes(value)) return false;

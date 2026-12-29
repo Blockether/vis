@@ -41,6 +41,15 @@ describe('live voice binary contract', () => {
       }),
     ).toThrow();
   });
+  it('accepts a capability that this client does not know', () => {
+    const state = {
+      voice_session_id: 'v', capture_generation: 1, output_epoch: 1, capture: 'live',
+      utterance: 'idle', agent: 'idle', output: 'idle',
+    };
+    const ready = { type: 'session.ready', state, capabilities: { later: true }, limits: {} };
+    expect(parseLiveVoiceEvent(JSON.stringify(ready))).toEqual(ready);
+    expect(() => parseLiveVoiceEvent(JSON.stringify({ ...ready, later: true }))).toThrow();
+  });
   it('validates events and controls from the canonical schema', () => {
     expect(
       parseLiveVoiceEvent(

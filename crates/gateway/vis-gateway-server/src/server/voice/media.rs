@@ -13,8 +13,7 @@ use endpoint::{Endpoint, Event};
 use output::Output;
 pub(crate) use output::speech_text;
 use record::{Entry, Record};
-use serde::Serialize;
-use serde_json::{Map, Value};
+use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
     future::{pending, poll_fn},
@@ -164,13 +163,6 @@ fn state_event(lease: &Lease) -> VoiceEvent {
 }
 
 /// The fields of `value`, for a part of an event that the contract keeps open.
-fn object(value: &impl Serialize) -> Map<String, Value> {
-    match serde_json::to_value(value) {
-        Ok(Value::Object(fields)) => fields,
-        _ => Map::new(),
-    }
-}
-
 fn error_event(code: &str, message: &str, fatal: bool) -> VoiceEvent {
     VoiceEvent::Error {
         code: code.into(),
@@ -1120,8 +1112,8 @@ pub(super) async fn run(
     };
     let ready = VoiceEvent::SessionReady {
         state: lease.state(),
-        capabilities: object(&lease.capabilities),
-        limits: object(&lease.limits),
+        capabilities: lease.capabilities.clone(),
+        limits: lease.limits,
     };
     if prepared && send(&mut write, &ready).await.is_ok() {
         loop {
