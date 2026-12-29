@@ -8,7 +8,7 @@ const root = resolve(import.meta.dirname, '..');
 const cases = JSON.parse(readFileSync(resolve(root, 'src/look/run-cases.json'), 'utf8'));
 const notes = [...cases.settled, ...cases.live].map((step) => step.assistant_prose).filter(Boolean);
 
-/** The ink of a file icon and of a cross stands at the same distance from the edges of its tab. */
+/** The cross stands in the middle of a field at the tab edge. With a mouse its ink mirrors the file icon. */
 async function checkFileTabs(page, device) {
   await page.goto(`${server.resolvedUrls.local[0]}look.html?scene=FilePanel&state=code&theme=blockether-light`);
   await page.waitForSelector('body[data-look-ready="code"]');
@@ -20,21 +20,32 @@ async function checkFileTabs(page, device) {
         const tab = item.getBoundingClientRect();
         const lead = item.querySelector('[role="tab"] svg').getBoundingClientRect();
         const cross = item.querySelector('.lucide-x').getBoundingClientRect();
+        const button = item.querySelector('.lucide-x').closest('button');
+        const field = button.getBoundingClientRect();
+        const end = tab.right - parseFloat(getComputedStyle(item).borderRightWidth);
+        const name = getComputedStyle(item.querySelector('[role="tab"]'));
+        const paint = getComputedStyle(button);
         // In its 24 units a page starts at 4 and a cross ends at 18.
         return {
           left: lead.left - tab.left + lead.width * 4 / 24,
-          right: tab.right - parseFloat(getComputedStyle(item).borderRightWidth) - cross.right + cross.width * 6 / 24,
-          target: item.querySelector('.lucide-x').closest('button').offsetWidth,
+          right: end - cross.right + cross.width * 6 / 24,
+          centre: (cross.left + cross.right - field.left - field.right) / 2,
+          gap: end - field.right,
+          target: field.width,
+          isOpen: item.querySelector('[role="tab"]').ariaSelected === 'true',
+          isSwapped: paint.color === name.backgroundColor && paint.backgroundColor === name.color,
         };
       }));
     assert.equal(tabs.length, 3);
-    for (const { left, right, target } of tabs) {
-      assert.ok(Math.abs(left - right) < 0.1, `${device}/file tab ${tokens}: left ${left}, right ${right}`);
-      if (device !== 'desktop') assert.ok(target >= 36, `${device}/file tab ${tokens}: close target ${target}`);
+    for (const { left, right, centre, gap, target, isOpen, isSwapped } of tabs) {
+      assert.ok(Math.abs(centre) < 0.1 && Math.abs(gap) < 0.1, `${device}/file tab ${tokens}: cross off centre by ${centre}, gap ${gap}`);
+      assert.equal(isSwapped, isOpen, `${device}/file tab ${tokens}: colours of the cross`);
+      if (device === 'desktop') assert.ok(Math.abs(left - right) < 0.1, `${device}/file tab ${tokens}: left ${left}, right ${right}`);
+      else assert.ok(target >= 36, `${device}/file tab ${tokens}: close target ${target}`);
     }
     await style.evaluate((node) => node.remove());
   }
-  console.log(`${device}/file tabs: equal edges`);
+  console.log(`${device}/file tabs: centred crosses`);
 }
 
 const server = await createServer({ root, logLevel: 'error', server: { host: '127.0.0.1', port: 0 } });

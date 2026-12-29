@@ -314,27 +314,21 @@ describe("FilePanel", () => {
       expect(tab).toHaveClass("px-(--layout-sm)", "type-control-caption", "emphasis-heading");
       expect(tab.className).not.toMatch(/(^| )p[lr]-/);
     }
-    // Keep the full touch target. The cross ends as far from the edge as the file icon starts.
-    for (const name of ["Close app.ts", "Close NOTES.md"]) {
-      const close = screen.getByRole("button", { name });
-      expect(close).toHaveClass("w-9", "mouse:w-auto", "pr-tab-cross");
-      expect(close.previousElementSibling).toHaveClass("h-(--layout-sm)");
-      expect(close).not.toHaveClass("mouse:opacity-0");
-      expect(close.previousElementSibling).not.toHaveClass("mouse:opacity-0");
-    }
-    // The active close icon uses the label ink until hovered.
-    expect(open.parentElement).not.toHaveClass("bg-accent-surface");
+    // Keep the full touch target. The cross has its own field and no rule before it.
     const active = screen.getByRole("button", { name: "Close app.ts" });
-    expect(active).toHaveClass("text-accent-foreground");
-    expect(active.querySelector("svg")).not.toHaveClass("bg-accent-foreground");
-    expect(active.querySelector("svg")).toHaveClass("group-hover/close:bg-accent-foreground", "group-hover/close:text-accent");
-    expect(screen.getByRole("tab", { name: "NOTES.md" }).parentElement).not.toHaveClass("bg-accent-surface");
     const inactive = screen.getByRole("button", { name: "Close NOTES.md" });
-    expect(inactive.querySelector("svg")).not.toHaveClass("bg-accent");
-    expect(inactive.querySelector("svg")).toHaveClass("group-hover/close:bg-accent", "group-hover/close:text-accent-foreground");
-    // A thin rule stands before each cross.
-    for (const name of ["Close NOTES.md", "Close files"])
-      expect(screen.getByRole("button", { name }).previousElementSibling).toHaveAttribute("data-close-rule");
+    for (const close of [active, inactive]) {
+      expect(close).toHaveClass("w-9", "mouse:w-auto", "px-tab-cross", "justify-center");
+      expect(close).not.toHaveClass("mouse:opacity-0");
+      expect(close.previousElementSibling).not.toHaveAttribute("data-close-rule");
+    }
+    // The open tab swaps its two colours under the cross. Another tab does so only on hover.
+    expect(open.parentElement).not.toHaveClass("bg-accent-surface");
+    expect(active).toHaveClass("bg-accent-foreground", "text-accent");
+    expect(inactive.parentElement).not.toHaveClass("bg-accent-surface");
+    expect(inactive).not.toHaveClass("bg-accent");
+    expect(inactive).toHaveClass("hover:bg-accent", "hover:text-accent-foreground");
+    expect(screen.getByRole("button", { name: "Close files" }).previousElementSibling).toHaveAttribute("data-close-rule");
     fireEvent.click(screen.getByRole("button", { name: "Close NOTES.md" }));
     expect(onCloseFile).toHaveBeenCalledWith(NOTES);
     const bar = screen.getByLabelText("Close files").parentElement!;

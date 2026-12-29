@@ -33,28 +33,25 @@ const name = cva('items-center gap-(--layout-xs)', {
   compoundVariants: [{ face: 'tab', selected: false, className: 'hover:text-white' }],
 });
 
-const rule = cva('h-(--layout-sm) w-px shrink-0 self-center', {
-  variants: {
-    face: { tab: '', chip: 'bg-code-duration/40' },
-    selected: { true: 'bg-accent-foreground/40', false: '' },
-  },
-  compoundVariants: [{ face: 'tab', selected: false, className: 'bg-dialog-hint/40' }],
-});
-
-const cross = cva('shrink-0 items-center hover:opacity-(--vis-hover-opacity)', {
+const cross = cva('group/close shrink-0 items-center justify-center', {
   variants: {
     face: {
-      tab: 'flex w-9 mouse:w-auto justify-end pl-(--layout-xs) pr-tab-cross focus-visible:outline-none focus-visible:ring-(length:--vis-focus-thin-width) focus-visible:ring-inset focus-visible:ring-accent-edge',
-      chip: 'inline-flex h-4 w-6 mouse:w-(--layout-lg) justify-center',
+      tab: 'flex w-9 mouse:w-auto px-tab-cross focus-visible:outline-none focus-visible:ring-(length:--vis-focus-thin-width) focus-visible:ring-inset focus-visible:ring-accent-edge',
+      chip: 'inline-flex h-4 w-6 mouse:w-(--layout-lg) hover:opacity-(--vis-hover-opacity)',
     },
+    selected: { true: '', false: '' },
   },
+  compoundVariants: [
+    // The field of the cross swaps the two colours of the open tab, so it needs no rule before it.
+    { face: 'tab', selected: true, className: 'bg-accent-foreground text-accent' },
+    { face: 'tab', selected: false, className: 'hover:bg-accent hover:text-accent-foreground' },
+  ],
 });
 
-/** Only the glyph changes the fill. The hit area keeps the background of its label. */
-function CloseMark({ inverted }: { inverted: boolean }) {
-  return <CloseIcon className={cn(iconSize.chip, inverted
-    ? 'group-hover/close:bg-accent-foreground group-hover/close:text-accent'
-    : 'group-hover/close:bg-accent group-hover/close:text-accent-foreground')} />;
+/** In a chip only the glyph changes its fill on hover. In a tab the whole field does. */
+function CloseMark({ face }: { face: Face }) {
+  return <CloseIcon className={cn(iconSize.chip,
+    face === 'chip' && 'group-hover/close:bg-accent group-hover/close:text-accent-foreground')} />;
 }
 
 export function CloseAction({ face, selected = false, className, ...props }: Action & {
@@ -64,11 +61,11 @@ export function CloseAction({ face, selected = false, className, ...props }: Act
 }) {
   return (
     <>
-      <span aria-hidden="true" data-close-rule className={rule({ face, selected })} />
-      <Button variant="plain" title={props['aria-label']} {...props} className={cn(
-        'group/close', cross({ face }), selected && 'text-accent-foreground', className,
-      )}>
-        <CloseMark inverted={selected} />
+      {face === 'chip' && (
+        <span aria-hidden="true" data-close-rule className="h-(--layout-sm) w-px shrink-0 self-center bg-code-duration/40" />
+      )}
+      <Button variant="plain" title={props['aria-label']} {...props} className={cn(cross({ face, selected }), className)}>
+        <CloseMark face={face} />
       </Button>
     </>
   );
