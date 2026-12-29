@@ -76,7 +76,7 @@ it('gives list and settings rows the 44px height of a finger, and menu rows 32px
 it('gives the search row, the project options and the machine switch the reach of a finger', () => {
   const trigger = (file: string, mark: string) => read(file).split(mark)[1].slice(0, 700);
   expect(trigger('src/components/ui/search-input.tsx', 'function SearchTrigger')).toContain('cn(searchRow,');
-  expect(trigger('src/layout.css', '@utility search-band')).toContain('height: var(--vis-touch-target)');
+  expect(trigger('src/layout.css', '@utility picker-height')).toContain('height: var(--vis-touch-target)');
   expect(trigger('src/components/SessionNavigator.tsx', 'label="Project list options"')).toContain('min-h-(--vis-touch-target)');
   expect(trigger('src/components/SessionNavigator.tsx', 'MACHINE_TAB_CLASS =')).toContain('min-h-(--vis-touch-target)');
 });

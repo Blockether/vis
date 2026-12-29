@@ -1601,6 +1601,7 @@ iframe[data-scaled-preview] {
 :root[data-style='modern'] :is(
   [data-shaped],
   .search-band,
+  [data-slot='toggle-group'].picker-height,
   [data-slot='toggle'],
   [data-slot='kbd'],
   [data-slot='input'],

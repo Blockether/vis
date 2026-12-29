@@ -9,7 +9,7 @@ import { defaultFamily, families, modes, themeSelection } from '../../lib/appear
 
 export function GeneralRow({ label, hint, status, children, compact }: { compact?: boolean; status?: SaveStatus; label: string; hint?: string; children: ReactNode }) {
   return (
-    <div className={`flex min-h-(--layout-row) items-center gap-(--layout-sm) ${compact ? '' : 'justify-between px-(--layout-gutter)'}`}>
+    <div className={`flex items-center gap-(--layout-sm) ${compact ? '' : 'min-h-(--layout-row) justify-between px-(--layout-gutter)'}`}>
       <div className="flex min-w-0 items-center">
         <span className="type-appearance emphasis-label">{label}</span>
         <SaveIndicator status={status} label={label} />
@@ -31,7 +31,7 @@ export function AppearanceRows({ theme, status, onTheme }: {
     <div>
       <div className="flex flex-wrap items-center justify-between gap-x-(--layout-xxl) gap-y-(--layout-xs) px-(--layout-gutter) pb-(--layout-sm)">
         <GeneralRow compact label="Theme" status={status}>
-          <Select aria-label="Theme" className="type-appearance w-32 ring-1 ring-inset ring-field-edge"
+          <Select aria-label="Theme" className="picker-height type-appearance w-32 ring-1 ring-inset ring-field-edge"
             options={families.map((item) => ({
               value: item[mode],
               label: item.label,
@@ -41,7 +41,7 @@ export function AppearanceRows({ theme, status, onTheme }: {
             value={theme} disabled={saving} onValueChange={onTheme} />
         </GeneralRow>
         <GeneralRow compact label="Mode">
-          <ToggleGroup type="single" aria-label="Mode" value={mode} disabled={saving}
+          <ToggleGroup variant="picker" type="single" aria-label="Mode" value={mode} disabled={saving}
             onValueChange={(next) => {
               const selected = modes.find((item) => item === next);
               if (selected && selected !== mode) onTheme(family[selected]);

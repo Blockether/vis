@@ -10,7 +10,7 @@ import {
   BRAND_HREF as HREF, BRAND_LINK_PROPERTIES as LINK, BRAND_PROPERTIES as BRAND, BRAND_THEME_PROPERTIES as THEME,
 } from './gateway-vocabulary.generated.ts';
 import viewSchema from '../../../../contract/schema/view.json' with { type: 'json' };
-import { THEMES } from './themes.generated.ts';
+import { BRAND_THEMES } from './themes.generated.ts';
 import type { WebBrand } from './wire.generated.ts';
 
 const ICONS: readonly string[] = viewSchema.$defs.app_icon.enum;
@@ -66,7 +66,7 @@ function themeFault(theme: unknown): string | null {
   const fault =
     keyFault('theme', theme, THEME) ??
     textFault('theme.base', base, THEME.base) ??
-    (THEMES.some((choice) => choice.id === base) ? null : `theme.base is not a shipped theme: ${String(base)}`) ??
+    (BRAND_THEMES.some((choice) => choice.id === base) ? null : `theme.base is not a shipped theme: ${String(base)}`) ??
     (label === undefined ? null : textFault('theme.label', label, THEME.label));
   if (fault || colors === undefined) return fault;
   if (!isRecord(colors)) return 'theme.colors must be an object';

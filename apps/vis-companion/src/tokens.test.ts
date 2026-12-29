@@ -68,7 +68,7 @@ it('gives links a readable colour in every theme', () => {
     return 0.2126 * r + 0.7152 * g + 0.0722 * b;
   };
   const themes = Array.from(palettes.matchAll(/--vis-color-bg: (#\w{6});[\s\S]*?--vis-color-link-fg: (#\w{6});/g));
-  expect(themes).toHaveLength(12);
+  expect(themes).toHaveLength(THEMES.length);
   for (const [, page, link] of themes) {
     const [low, high] = [light(page), light(link)].sort((a, b) => a - b);
     expect((high + 0.05) / (low + 0.05), `${link} on ${page}`).toBeGreaterThanOrEqual(4.5);

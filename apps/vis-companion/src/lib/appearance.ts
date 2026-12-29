@@ -8,6 +8,7 @@ export const families = [
   { label: 'Modern', Auto: 'modern', Light: 'modern-light', Dark: 'modern-dark' },
   defaultFamily,
   { label: 'Tokyo', Auto: 'tokyo', Light: 'tokyonight-day', Dark: 'tokyonight-night' },
+  { label: 'Paper', Auto: 'paper-auto', Light: 'paper', Dark: 'high-contrast-dark' },
 ] as const;
 
 export function themeSelection(pref: string) {

@@ -19,7 +19,7 @@ it('restores Modern from the single theme picker', async () => {
   render(<SettingsDialog gateways={[]} onAddMachine={async () => {}} onClose={() => {}} />);
   expect(screen.queryByRole('group', { name: 'Accent color' })).toBeNull();
   await user.click(screen.getByRole('combobox', { name: 'Theme' }));
-  expect(screen.getAllByRole('option').map((item) => item.textContent)).toEqual(['Modern', 'Blockether', 'Tokyo']);
+  expect(screen.getAllByRole('option').map((item) => item.textContent)).toEqual(['Modern', 'Blockether', 'Tokyo', 'Paper']);
   await user.click(await screen.findByRole('option', { name: 'Tokyo' }));
   await user.click(screen.getByRole('radio', { name: 'Dark' }));
   const root = document.documentElement;
@@ -34,12 +34,26 @@ it('restores Modern from the single theme picker', async () => {
   delete root.dataset.style;
   paintStoredTheme();
   expect(root.dataset.style).toBe('modern');
-  expect(root.dataset.theme).toBe('blockether-dark');
+  expect(root.dataset.theme).toBe('modern-dark');
   expect(screen.getByRole('radio', { name: 'Dark' })).toHaveAttribute('aria-checked', 'true');
   await user.click(screen.getByRole('radio', { name: 'Light' }));
-  expect(root.dataset.theme).toBe('blockether-light');
+  expect(root.dataset.theme).toBe('modern-light');
   expect(root.dataset.style).toBe('modern');
   expect(root.dataset.accent).toBeUndefined();
+  await user.click(screen.getByRole('combobox', { name: 'Theme' }));
+  await user.click(await screen.findByRole('option', { name: 'Paper' }));
+  await waitFor(() => expect(root.dataset.theme).toBe('paper'));
+  expect(root.dataset.style).toBe('classic');
+  await user.click(screen.getByRole('radio', { name: 'Dark' }));
+  expect(paintStoredTheme().id).toBe('high-contrast-dark');
+});
+
+it('uses the search height and a single frame with full-height mode dividers', () => {
+  render(<SettingsDialog gateways={[]} onAddMachine={async () => {}} onClose={() => {}} />);
+  const mode = screen.getByRole('radiogroup', { name: 'Mode' });
+  expect(mode).toHaveClass('picker-height', 'border', 'border-field-edge', 'gap-(--layout-pixel)');
+  expect(screen.getByRole('combobox', { name: 'Theme' })).toHaveClass('picker-height');
+  expect(screen.getByRole('searchbox').closest('[data-slot=search-input]')).toHaveClass('picker-height');
 });
 
 it('finds the theme by font name', () => {

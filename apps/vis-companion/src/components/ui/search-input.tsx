@@ -3,7 +3,7 @@ import { cn } from '@/lib/utils';
 import { ClearIcon, CloseIcon, SearchIcon } from '../icons';
 import { Button } from './button';
 
-const searchRow = 'search-band rail-list-row m-(--layout-sm) border border-field-edge focus-within:ring-2 focus-within:ring-inset focus-within:ring-accent-edge min-w-0 shrink-0 rounded-none text-dialog-hint';
+const searchRow = 'picker-height search-band rail-list-row m-(--layout-sm) border border-field-edge focus-within:ring-2 focus-within:ring-inset focus-within:ring-accent-edge min-w-0 shrink-0 rounded-none text-dialog-hint';
 
 function SearchMark() {
   return (

@@ -229,6 +229,12 @@
 }
 
 :root[data-style='modern'] {
+  --text-ui: 12px;
+  --text-ui--line-height: 18px;
+  --text-body: 13px;
+  --text-body--line-height: 20px;
+  --text-title: 14px;
+  --text-title--line-height: 22px;
   --font-sans: 'Hanken Grotesk Variable', system-ui, sans-serif;
   --font-mono: var(--font-jetbrains);
 }

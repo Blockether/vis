@@ -1,5 +1,5 @@
 import { currentBrand } from './brand';
-import { defaultFamily, themeSelection } from './appearance';
+import { themeSelection } from './appearance';
 import { loadThemePrefSync } from './storage';
 import {
   DEFAULT_THEME,
@@ -41,7 +41,7 @@ export function applyTheme(theme: ThemeChoice): void {
   if (themeMeta && themeMeta.content !== chrome) themeMeta.content = chrome;
 }
 
-/** A brand fixes the palette. Modern shares Blockether colours. */
+/** A brand fixes the palette. Otherwise resolve the shade within the selected family. */
 export function resolveTheme(pref: string): ThemeChoice {
   const brand = currentBrand().theme;
   const selection = themeSelection(pref);
@@ -51,7 +51,7 @@ export function resolveTheme(pref: string): ThemeChoice {
     const shade = mode === 'Auto'
       ? (globalThis.matchMedia?.(DARK_SCHEME).matches ? 'Dark' : 'Light')
       : mode;
-    id = (family.label === 'Modern' ? defaultFamily : family)[shade];
+    id = family[shade];
   }
   const theme = THEMES.find((choice) => choice.id === id) ?? DEFAULT_THEME;
   return brand?.label ? { ...theme, label: brand.label } : theme;

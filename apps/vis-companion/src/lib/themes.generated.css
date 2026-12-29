@@ -645,6 +645,56 @@
   --vis-color-code-syntax-string: color-mix(in oklab, var(--vis-color-err), #0d6a20 34%);
 }
 
+[data-theme='modern-light'] {
+  color-scheme: light;
+  --vis-color-bg: #ffffff;
+  --vis-color-surface: #ffffff;
+  --vis-color-fg: #202020;
+  --vis-color-primary: #181818;
+  --vis-color-primary-fg: #ffffff;
+  --vis-color-ok: #087c53;
+  --vis-color-err: #c43434;
+  --vis-color-warning: #855400;
+  --vis-color-link-fg: #0965c0;
+
+  --vis-color-panel2: color-mix(in srgb, var(--vis-color-bg), var(--vis-color-fg) 3%);
+  --vis-color-input-field-bg: color-mix(in srgb, var(--vis-color-bg), var(--vis-color-fg) 5%);
+  --vis-color-dim: color-mix(in srgb, var(--vis-color-fg), var(--vis-color-bg) 32%);
+  --vis-color-line: color-mix(in srgb, var(--vis-color-bg), var(--vis-color-fg) 9%);
+  --vis-color-line2: color-mix(in srgb, var(--vis-color-bg), var(--vis-color-fg) 15%);
+  --vis-color-user-bubble-bg: color-mix(in srgb, var(--vis-color-bg), var(--vis-color-fg) 6%);
+  --vis-color-code-bg: var(--vis-color-panel2);
+  --vis-color-code-border: var(--vis-color-line);
+  --vis-color-dialog-border: var(--vis-color-line2);
+  --vis-color-ai-role-fg: var(--vis-color-fg);
+  --vis-color-standing: var(--vis-color-user-bubble-bg);
+}
+
+[data-theme='modern-dark'] {
+  color-scheme: dark;
+  --vis-color-bg: #212121;
+  --vis-color-surface: #212121;
+  --vis-color-fg: #ececec;
+  --vis-color-primary: #f5f5f5;
+  --vis-color-primary-fg: #171717;
+  --vis-color-ok: #64d9a5;
+  --vis-color-err: #ff8484;
+  --vis-color-warning: #edbe70;
+  --vis-color-link-fg: #79baff;
+
+  --vis-color-panel2: color-mix(in srgb, var(--vis-color-bg), black 28%);
+  --vis-color-dim: color-mix(in srgb, var(--vis-color-fg), var(--vis-color-bg) 32%);
+  --vis-color-line: color-mix(in srgb, var(--vis-color-bg), var(--vis-color-fg) 10%);
+  --vis-color-line2: color-mix(in srgb, var(--vis-color-bg), var(--vis-color-fg) 16%);
+  --vis-color-user-bubble-bg: color-mix(in srgb, var(--vis-color-bg), var(--vis-color-fg) 9%);
+  --vis-color-input-field-bg: color-mix(in srgb, var(--vis-color-bg), var(--vis-color-fg) 6%);
+  --vis-color-code-bg: var(--vis-color-panel2);
+  --vis-color-code-border: var(--vis-color-line);
+  --vis-color-dialog-border: var(--vis-color-line2);
+  --vis-color-ai-role-fg: var(--vis-color-fg);
+  --vis-color-standing: var(--vis-color-user-bubble-bg);
+}
+
 /* Space hues, one per token of the gateway's closed palette. They sit
    outside the themes above: a group keeps its colour when the theme changes. */
 @theme {

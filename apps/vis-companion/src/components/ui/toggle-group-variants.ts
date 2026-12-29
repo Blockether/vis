@@ -3,6 +3,7 @@ import { cva } from 'class-variance-authority';
 export const toggleGroupVariants = cva('flex max-w-full', {
   variants: {
     variant: {
+      picker: 'picker-height gap-(--layout-pixel) overflow-hidden border border-field-edge bg-field-edge',
       default: 'flex-wrap pl-(--layout-pixel) min-w-0 [&>*]:max-w-full',
       segments: 'flex-wrap pl-(--layout-pixel) pt-(--layout-pixel)',
     },
@@ -14,6 +15,7 @@ export const toggleGroupItemVariants = cva(
   {
     variants: {
       variant: {
+        picker: 'inline-flex h-full flex-1 type-control-detail px-(--layout-control)',
         default: '-ml-(--layout-pixel) border type-control-detail inline-flex h-8 min-w-0 px-(--layout-control) focus-visible:ring-2 focus-visible:ring-accent-edge mouse:h-7',
         segments: '-ml-(--layout-pixel) border type-control-detail -mt-(--layout-pixel) flex min-h-11 min-w-16 px-(--layout-md) transition-colors duration-150 focus-visible:border-accent-edge focus-visible:ring-1 focus-visible:ring-accent-edge motion-reduce:transition-none mouse:min-h-7',
       },

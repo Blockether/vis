@@ -248,15 +248,19 @@
   border-bottom: 1px solid var(--color-dialog-edge);
 }
 
-/* Search fields and their triggers share the same height and both edges. */
-@utility search-band {
-  height: var(--vis-touch-target);
-  background: var(--color-input);
-  border-block: 1px solid var(--color-dialog-edge);
+/* Compact fields share a baseline and keep the full touch target. */
+@utility picker-height {
+  &[data-slot] {
+    height: var(--vis-touch-target);
 
-  @variant mouse {
-    height: var(--layout-xxl);
+    @variant mouse {
+      height: var(--layout-xxl);
+    }
   }
+}
+
+@utility search-band {
+  background: var(--color-input);
 
   & .rail-icon {
     color: var(--vis-color-fg);

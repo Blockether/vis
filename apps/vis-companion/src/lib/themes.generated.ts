@@ -12,7 +12,7 @@ export interface ThemeChoice {
 export const DEFAULT_THEME: ThemeChoice = { id: 'blockether-light', label: 'Blockether Light', mode: 'light', chrome: '#faf3eb' };
 
 /** Includes bases for gateway brands. Application offers the families in appearance.ts. */
-export const THEMES: readonly ThemeChoice[] = [
+export const BRAND_THEMES: readonly ThemeChoice[] = [
   DEFAULT_THEME,
   { id: 'blockether-dark', label: 'Blockether Dark', mode: 'dark', chrome: '#0f1117' },
   { id: 'high-contrast-dark', label: 'High Contrast Dark', mode: 'dark', chrome: '#000000' },
@@ -25,6 +25,12 @@ export const THEMES: readonly ThemeChoice[] = [
   { id: 'tokyonight-storm', label: 'Tokyo Storm', mode: 'dark', chrome: '#24283b' },
   { id: 'vis-dark', label: 'Vis Dark', mode: 'dark', chrome: '#0c0e12' },
   { id: 'vis-light', label: 'Vis Light', mode: 'light', chrome: '#ffffff' },
+];
+
+export const THEMES: readonly ThemeChoice[] = [
+  ...BRAND_THEMES,
+  { id: 'modern-light', label: 'Modern Light', mode: 'light', chrome: '#ffffff' },
+  { id: 'modern-dark', label: 'Modern Dark', mode: 'dark', chrome: '#212121' },
 ];
 
 /** The preference that follows the color scheme of the system. It names no palette. */
