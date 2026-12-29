@@ -34,7 +34,7 @@ pub(crate) mod store_cleanup;
 #[cfg(windows)]
 use crate::compat::fs::{DirBuilderExt, canonicalize};
 use crate::{
-    host::{environment, extensions::PackageLayer, project_work},
+    host::{environment, extensions::reads, project_work},
     policy_settings,
     server::NativeRandom,
 };
@@ -63,7 +63,7 @@ use vis_contract::{
     config::Sandbox,
     context::{Environment, VersionControlKind},
     event::{NoticeLevel, Notification, Payload},
-    extensions::ReloadedScope,
+    extensions::{ExtensionLayer, ReloadedScope},
     foreign,
     open::{self, Object},
     package::{self, Descriptor, Role},
@@ -345,14 +345,14 @@ impl Installed {
                 let mut failed_count = 0;
                 for package in &self.packages {
                     if self.resources.is_some() {
-                        let scope_root = root.clone().filter(|_| scope == PackageLayer::Project);
+                        let scope_root = root.clone().filter(|_| scope == ExtensionLayer::Project);
                         let bound = self
                             .extension_scope(
                                 "",
                                 scope_root,
                                 ConfigSources {
-                                    global: scope == PackageLayer::Global,
-                                    project: scope == PackageLayer::Project,
+                                    global: scope == ExtensionLayer::Global,
+                                    project: scope == ExtensionLayer::Project,
                                 },
                                 package.clone(),
                             )
@@ -371,7 +371,7 @@ impl Installed {
                         }
                     }
                 }
-                let owner_root = root.as_deref().filter(|_| scope == PackageLayer::Project);
+                let owner_root = root.as_deref().filter(|_| scope == ExtensionLayer::Project);
                 self.sync_automations(owner_root, catalog, complete).await?;
                 report.add(ReloadedScope {
                     scope: scope.into(),
@@ -436,7 +436,7 @@ impl Installed {
         crate::host::spawn_blocking(move || {
             let (home, user) = host_roots(&state).ok()?;
             super::extensions::layers(&home, &user, root.as_deref())
-                .filter(|(layer, _)| layer.enabled(sources))
+                .filter(|(layer, _)| reads(sources, *layer))
                 .all(|(_, dir)| match fs::read_dir(dir) {
                     Ok(mut entries) => entries.next().is_none(),
                     Err(error) => error.kind() == io::ErrorKind::NotFound,

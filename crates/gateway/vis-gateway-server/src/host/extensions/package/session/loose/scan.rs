@@ -203,8 +203,8 @@ pub(super) fn scan(
     let mut expanded = Vec::new();
     let mut failed = Vec::new();
     for (layer, directory) in layers(home, user, root_dir) {
-        let project = layer == PackageLayer::Project;
-        if !layer.enabled(realm) {
+        let project = layer == ExtensionLayer::Project;
+        if !reads(realm, layer) {
             continue;
         }
         readable(&directory)?;

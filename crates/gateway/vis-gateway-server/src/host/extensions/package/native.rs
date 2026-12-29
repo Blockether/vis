@@ -318,7 +318,7 @@ fn scope(globals: &Globals, project: bool) -> io::Result<(PathBuf, PathBuf)> {
         );
     let home = create_dir(&home)?;
     let root = env::current_dir()?.canonical()?;
-    let scope = session::PackageLayer::of(project);
+    let scope = session::selected(project);
     let directory = session::layers(&home, &user, Some(&root))
         .find(|(layer, _)| *layer == scope)
         .map(|(_, directory)| directory)

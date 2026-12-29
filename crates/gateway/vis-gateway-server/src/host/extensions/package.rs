@@ -46,6 +46,7 @@ use std::{
 use vis_cli::{Arguments, Extension, Globals, Name, Output};
 use vis_config::{Config, ConfigPaths, ConfigSources};
 use vis_contract::{
+    extensions::ExtensionLayer,
     foreign,
     open::{Object, fields_of},
     package::{PackageOperation, Role},
@@ -326,7 +327,7 @@ pub(crate) fn command(globals: &Globals, op: Extension, args: &Arguments) -> Out
 }
 
 fn manage(
-    mut scopes: impl Iterator<Item = (session::PackageLayer, PathBuf)>,
+    mut scopes: impl Iterator<Item = (ExtensionLayer, PathBuf)>,
     catalog: &Path,
     runtime: &str,
     op: Extension,
@@ -339,7 +340,7 @@ fn manage(
         .value(Name::Name)
         .filter(|name| name_ok(name))
         .ok_or_else(|| bad("Use the installed extension name."))?;
-    let scope = session::PackageLayer::of(args.flag(Name::Project));
+    let scope = session::selected(args.flag(Name::Project));
     let directory = scopes
         .find_map(|(layer, path)| (layer == scope).then_some(path))
         .ok_or_else(|| bad("No active installation matches this extension."))?;
@@ -347,7 +348,7 @@ fn manage(
 }
 
 fn package_list(
-    scopes: impl Iterator<Item = (session::PackageLayer, PathBuf)>,
+    scopes: impl Iterator<Item = (ExtensionLayer, PathBuf)>,
     runtime: &str,
 ) -> io::Result<String> {
     use std::fmt::Write as _;
@@ -370,7 +371,7 @@ fn package_list(
                     .map(|((name, version), base)| (name, version, native::KIND, base)),
             )
             .collect();
-        if scope == session::PackageLayer::Global {
+        if scope == ExtensionLayer::Global {
             rows.extend(base.iter().flat_map(|base| {
                 built_in::versions()
                     .map(move |(name, version)| (name, version, built_in::KIND, base))
@@ -385,7 +386,7 @@ fn package_list(
             } else {
                 ""
             };
-            writeln!(out, "{}  {name}  {version}  {kind}{status}", scope.as_str())
+            writeln!(out, "{}  {name}  {version}  {kind}{status}", scope.wire())
                 .map_err(io::Error::other)?;
         }
     }
@@ -1679,7 +1680,7 @@ fn installed_message(
         );
     }
     let name = git.map_or(name, |g| g.repository.slug());
-    let mode = mode.name();
+    let mode = mode.wire();
     let _ = writeln!(
         out,
         "{action} {name}@{version} ({mode}). Start Vis or reload to load the extension."
@@ -1743,7 +1744,7 @@ mod replace_tests {
         symlink("1.0.0", native.join("current")).unwrap();
         symlink("2.0.0", runtime.join("current")).unwrap();
         let listed = package_list(
-            [(session::PackageLayer::Global, directory.0.clone())].into_iter(),
+            [(ExtensionLayer::Global, directory.0.clone())].into_iter(),
             "example",
         )
         .unwrap();

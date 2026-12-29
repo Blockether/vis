@@ -63,9 +63,9 @@ pub(crate) fn end_host_programs() {
 ))]
 pub(super) use package::session::{
     AutomationCall, Extensions as Installed, Hold, HostContext as InstalledContext, LoadFailure,
-    PackageLayer, layers,
+    layers,
     loose::{clear as clear_loose_discovery, names as loose_names},
-    package_skills, run_automation,
+    package_skills, reads, run_automation,
     services::{Definition, release_session as release_worker_views, ui_media as media},
     setting_owner,
 };

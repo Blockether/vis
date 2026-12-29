@@ -2,14 +2,18 @@
 
 use super::*;
 use crate::host::extensions::{
-    Installed as Workers, InstalledContext, PackageLayer,
+    Installed as Workers, InstalledContext,
     package::manifest::{App, Declaration, Placement},
+    reads,
 };
 use std::collections::BTreeSet;
 use tokio::sync::Notify;
 use vis_codec::future::BoxFuture;
 use vis_contract::{
-    context::Extensions, extensions::ReloadedScope, sessions::SlashCommand, view::SessionSurface,
+    context::Extensions,
+    extensions::{ExtensionLayer, ReloadedScope},
+    sessions::SlashCommand,
+    view::SessionSurface,
 };
 use vis_gateway_core::{
     services::ApiFuture,
@@ -86,8 +90,8 @@ impl Catalog {
         let mut report = vis_gateway_core::extensions::Reload::default();
         let project_dir = root.map(|root| root.join(".vis/extensions"));
         for (scope, path) in super::super::extensions::layers(home, user, root) {
-            let project = scope == PackageLayer::Project;
-            if !scope.enabled(sources) {
+            let project = scope == ExtensionLayer::Project;
+            if !reads(sources, scope) {
                 continue;
             }
             let names: Vec<_> = self
@@ -632,7 +636,7 @@ impl Installed {
             return Ok(());
         };
         for (scope, _) in super::super::extensions::layers(home, user, root) {
-            let project = scope == PackageLayer::Project;
+            let project = scope == ExtensionLayer::Project;
             let owner = root.filter(|_| project);
             let realm = ConfigSources {
                 global: !project,

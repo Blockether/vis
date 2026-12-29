@@ -449,43 +449,20 @@ fn check_installed_bind(decl: &Manifest, bound: &Bound) -> io::Result<Vec<grants
     grants::check_bound(decl, requests, true)
 }
 
-/// The extension folder that a package comes from. Its text goes into the key of a
-/// state directory.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
-#[serde(rename_all = "lowercase")]
-pub(in crate::host) enum PackageLayer {
-    Global,
-    Project,
-}
-
-impl From<PackageLayer> for ExtensionLayer {
-    fn from(layer: PackageLayer) -> Self {
-        match layer {
-            PackageLayer::Global => Self::Global,
-            PackageLayer::Project => Self::Project,
-        }
+/// The layer that `--project` selects.
+pub(super) const fn selected(project: bool) -> ExtensionLayer {
+    if project {
+        ExtensionLayer::Project
+    } else {
+        ExtensionLayer::Global
     }
 }
 
-impl PackageLayer {
-    /// The layer that `--project` selects.
-    pub(super) fn of(project: bool) -> Self {
-        if project { Self::Project } else { Self::Global }
-    }
-
-    pub(in crate::host) fn as_str(self) -> &'static str {
-        match self {
-            Self::Global => "global",
-            Self::Project => "project",
-        }
-    }
-
-    /// True when the session reads the configuration of this layer.
-    pub(in crate::host) fn enabled(self, sources: ConfigSources) -> bool {
-        match self {
-            Self::Global => sources.global,
-            Self::Project => sources.project,
-        }
+/// True when a session with `sources` reads the configuration of `layer`.
+pub(in crate::host) const fn reads(sources: ConfigSources, layer: ExtensionLayer) -> bool {
+    match layer {
+        ExtensionLayer::Global => sources.global,
+        ExtensionLayer::Project => sources.project,
     }
 }
 
@@ -493,7 +470,7 @@ pub(in crate::host) fn layers(
     home: &Path,
     user: &Path,
     session_root: Option<&Path>,
-) -> impl Iterator<Item = (PackageLayer, PathBuf)> {
+) -> impl Iterator<Item = (ExtensionLayer, PathBuf)> {
     let global = env::var_os("VIS_EXTENSIONS_DIR")
         .filter(|p| !p.is_empty())
         .map_or_else(
@@ -507,8 +484,8 @@ pub(in crate::host) fn layers(
         .map(|root| root.join(".vis/extensions"))
         .filter(|p| real(p) != real(&global));
     [
-        (PackageLayer::Global, Some(global)),
-        (PackageLayer::Project, project),
+        (ExtensionLayer::Global, Some(global)),
+        (ExtensionLayer::Project, project),
     ]
     .into_iter()
     .filter_map(|(layer, path)| Some((layer, path?)))
@@ -524,7 +501,7 @@ fn pick(
 ) -> io::Result<Review> {
     let canonical_root = session_root.map(Path::canonical).transpose()?;
     let session_root = canonical_root.as_deref();
-    let scopes = layers(home, user, session_root).filter(|(layer, _)| layer.enabled(scope));
+    let scopes = layers(home, user, session_root).filter(|(layer, _)| reads(scope, *layer));
     let mut review = Review::default();
     let mut digest = None;
     for (layer, directory) in scopes {
@@ -539,7 +516,7 @@ fn pick(
             select_runtime(&source, runtime, &mut digest, &mut review, settings);
         }
         if include_native {
-            if layer == PackageLayer::Global {
+            if layer == ExtensionLayer::Global {
                 built_in::select(&source, &mut review);
             }
             native_packages::select(&source, &mut review);
@@ -553,7 +530,7 @@ struct PackageScope<'a> {
     home: &'a Path,
     user: &'a Path,
     session_root: Option<&'a Path>,
-    layer: PackageLayer,
+    layer: ExtensionLayer,
     directory: &'a Path,
 }
 
@@ -668,7 +645,7 @@ fn select_runtime(
                 prepared,
                 policy,
                 session_root: session_root.map(Path::to_owned),
-                project: layer == PackageLayer::Project,
+                project: layer == ExtensionLayer::Project,
                 source_dir: None,
                 loose_review: None,
                 state_directory: Some(state_directory::Directory::for_package(
@@ -702,7 +679,7 @@ fn select_runtime(
                     issues.push(SettingIssue {
                         name,
                         path: root.join("vis-extension.json"),
-                        project: layer == PackageLayer::Project,
+                        project: layer == ExtensionLayer::Project,
                         stale,
                     });
                 }
@@ -2948,19 +2925,8 @@ mod tests {
             .collect();
         std::fs::remove_dir_all(&root).unwrap();
         if env::var_os("VIS_EXTENSIONS_DIR").is_none() {
-            assert_eq!(scopes, [PackageLayer::Global]);
+            assert_eq!(scopes, [ExtensionLayer::Global]);
         }
-    }
-
-    #[test]
-    fn a_package_layer_keeps_its_text() {
-        for layer in [PackageLayer::Global, PackageLayer::Project] {
-            assert_eq!(json!(layer), json!(layer.as_str()));
-        }
-        assert_eq!(
-            json!([PackageLayer::Global, PackageLayer::Project]),
-            json!(["global", "project"])
-        );
     }
 
     // A grant whose parent is missing must not stop jailed extension commands.

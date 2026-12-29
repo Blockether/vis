@@ -12,22 +12,13 @@ use vis_gateway_core::services::{HistoryLog, HistoryLogKind, ShellEnd};
 use vis_llm_providers::canonical::RoutingKind;
 use vis_store::logs::{ROUTING, RoutingLine, is_date, safe_name};
 
-/// The source of a log file.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum LogKind {
-    Shell,
-    Runtime,
-    Routing,
-}
-
-impl LogKind {
-    /// The folder of a day that holds these logs, for an execution log.
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Shell => "shell",
-            Self::Runtime => "runtime",
-            Self::Routing => "routing",
-        }
+vis_contract::vocabulary! {
+    /// The source of a log file. An execution log is in a folder of this name in the folder of
+    /// its day.
+    LogKind {
+        Shell => "shell",
+        Runtime => "runtime",
+        Routing => "routing",
     }
 }
 
@@ -69,7 +60,7 @@ pub(crate) fn dates(root: &Path) -> Vec<String> {
 }
 
 fn execution_entries(root: &Path, date: &str, kind: LogKind, sid: &str) -> Vec<Entry> {
-    let source = kind.as_str();
+    let source = kind.wire();
     let folder = format!("{date}/{source}/{sid}");
     if [
         root.to_owned(),

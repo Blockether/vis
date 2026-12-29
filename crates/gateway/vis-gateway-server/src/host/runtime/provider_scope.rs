@@ -535,7 +535,7 @@ impl Installed {
         let runtime = &facts.runtime_id;
         let (home, user) = host_roots(&self.home).map_err(|_| config_error())?;
         if !crate::host::extensions::layers(&home, &user, root.as_deref())
-            .any(|(layer, path)| layer.enabled(sources) && path.is_dir())
+            .any(|(layer, path)| crate::host::extensions::reads(sources, layer) && path.is_dir())
         {
             scopes.remove(session);
             return Ok(None);

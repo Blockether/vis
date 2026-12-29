@@ -91,7 +91,7 @@ async def temp():
             state_directory::Directory::for_package(
                 home,
                 runtime,
-                PackageLayer::Global,
+                ExtensionLayer::Global,
                 home,
                 name,
             )

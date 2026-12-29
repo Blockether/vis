@@ -1,15 +1,13 @@
 //! Makes a definition from the input of a person or of an extension.
 
 use super::{invalid, schedule};
-use crate::{ApiError, views::Sent};
+use crate::ApiError;
 use serde::Deserialize;
-use serde_json::Value;
 use vis_contract::{
     automations::{
         AutomationInput, AutomationPatch, Definition, Delivery, DeliveryInput, Target,
         TargetPersistent, TargetTemporary, Trigger,
     },
-    foreign,
     nullable::Nullable,
 };
 
@@ -88,7 +86,7 @@ pub(crate) fn patched(
     check(definition, now)
 }
 
-#[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
 enum DeclaredSession {
     #[default]
@@ -97,7 +95,7 @@ enum DeclaredSession {
 }
 
 /// An automation of an extension declaration (`extension.json` `/$defs/automation`).
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct Declared {
     pub key: String,
     name: String,
@@ -114,19 +112,6 @@ pub struct Declared {
 
 const fn yes() -> bool {
     true
-}
-
-/// The automations of a reviewed extension declaration.
-#[must_use]
-pub fn declared(extension: &Value) -> Vec<Declared> {
-    #[derive(Default, Deserialize)]
-    #[serde(default)]
-    struct Extension {
-        automations: Sent<Vec<Sent<Declared>>>,
-    }
-    let Extension { automations } = foreign::view(extension);
-    let rows = automations.into_value().into_iter().flatten();
-    rows.filter_map(Sent::into_value).collect()
 }
 
 /// The definition of an automation that an extension of the project `root` declares.
@@ -152,7 +137,7 @@ pub fn owned_definition(row: Declared, root: &str, now: u64) -> Result<Definitio
 mod tests {
     use super::*;
     use crate::{Request, rules::Shape};
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     fn body() -> Value {
         json!({

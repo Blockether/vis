@@ -7,31 +7,20 @@ use vis_config::Tier;
 /// `None` is a declaration of another shape.
 type Declarations = BTreeMap<String, Option<Declared>>;
 
-/// What `extension sync` did, or would do, with one package.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Status {
-    Current,
-    Installed,
-    Failed,
-    Pruned,
-    WouldInstall,
-    WouldUpdate,
-    WouldPrune,
+vis_contract::vocabulary! {
+    /// What `extension sync` did, or would do, with one package.
+    Status {
+        Current => "current",
+        Installed => "installed",
+        Failed => "failed",
+        Pruned => "pruned",
+        WouldInstall => "would-install",
+        WouldUpdate => "would-update",
+        WouldPrune => "would-prune",
+    }
 }
 
 impl Status {
-    const fn name(self) -> &'static str {
-        match self {
-            Self::Current => "current",
-            Self::Installed => "installed",
-            Self::Failed => "failed",
-            Self::Pruned => "pruned",
-            Self::WouldInstall => "would-install",
-            Self::WouldUpdate => "would-update",
-            Self::WouldPrune => "would-prune",
-        }
-    }
-
     /// The row is a package that sync reconciled, not a removal.
     const fn is_package(self) -> bool {
         !matches!(self, Self::Pruned | Self::WouldPrune)
@@ -182,7 +171,7 @@ impl Sync<'_> {
     ) {
         self.count += usize::from(status.is_package());
         self.failed += usize::from(status == Status::Failed);
-        let _ = write!(self.out, "{scope}  {name}  {}", status.name());
+        let _ = write!(self.out, "{scope}  {name}  {}", status.wire());
         if let Some(version) = version {
             let _ = write!(self.out, "  {version}");
         }

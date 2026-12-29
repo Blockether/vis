@@ -7,7 +7,7 @@ use crate::host::extensions::{
 use crate::turns::host_commands::SlashResult;
 use vis_contract::{automations::AutomationOwner, worker::CallId};
 use vis_gateway_core::{
-    automation::{AutomationActivation, AutomationRunner, declared},
+    automation::{AutomationActivation, AutomationRunner},
     services::ApiFuture,
     store::{SettingOwner, StoreError},
 };
@@ -57,7 +57,7 @@ impl Installed {
         let mut rows = BTreeMap::new();
         for (name, (runtime, extension)) in catalog {
             runtimes.insert(name.clone(), runtime);
-            rows.insert(name, declared(&extension.json));
+            rows.insert(name, extension.automations.clone());
         }
         let owned: Vec<_> = rows
             .iter()

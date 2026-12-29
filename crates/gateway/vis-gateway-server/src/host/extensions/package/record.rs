@@ -57,21 +57,12 @@ pub(super) struct Receipt {
     pub archive_sha256: Option<String>,
 }
 
-/// Where the files of a package came from, as install and old sync records name it.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum SourceKind {
-    Github,
-    Archive,
-    Source,
-}
-
-impl SourceKind {
-    pub(crate) const fn name(self) -> &'static str {
-        match self {
-            Self::Github => "github",
-            Self::Archive => "archive",
-            Self::Source => "source",
-        }
+vis_contract::vocabulary! {
+    /// Where the files of a package came from.
+    SourceKind {
+        Github => "github",
+        Archive => "archive",
+        Source => "source",
     }
 }
 
@@ -131,17 +122,6 @@ mod tests {
             json!({"source":"owner/tool","branch":"main"}),
         ] {
             assert_eq!(Declared::read(&raw), None, "{raw}");
-        }
-    }
-
-    #[test]
-    fn a_source_kind_keeps_its_text() {
-        for (kind, text) in [
-            (SourceKind::Github, "github"),
-            (SourceKind::Archive, "archive"),
-            (SourceKind::Source, "source"),
-        ] {
-            assert_eq!(kind.name(), text);
         }
     }
 

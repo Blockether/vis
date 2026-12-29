@@ -5,6 +5,7 @@ use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned, de::Erro
 use serde_json::Value;
 use std::{collections::BTreeMap, io, ops::Deref};
 use vis_contract::{foreign, view::AppSurfaces};
+use vis_gateway_core::automation;
 
 /// Top-level keys that moved into `permissions`.
 pub(in crate::host::extensions) const MOVED: [&str; 4] =
@@ -89,7 +90,7 @@ pub(in crate::host) struct Manifest {
     pub keybindings: Vec<Keybinding>,
     pub apps: Vec<App>,
     pub app_actions: Vec<AppAction>,
-    pub automations: Vec<Automation>,
+    pub automations: Vec<automation::Declared>,
     pub providers: Vec<Whole<Provider>>,
     pub network_filters: Vec<Callback>,
 }
@@ -454,12 +455,6 @@ pub(in crate::host) enum Placement {
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub(in crate::host) struct AppAction {
     pub id: String,
-}
-
-/// The key of an automation. `vis_gateway_core::automation::declared` reads the rest.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-pub(in crate::host) struct Automation {
-    pub key: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]

@@ -396,7 +396,7 @@ mod tests {
             home: &home,
             user: &user,
             session_root: Some(&project),
-            layer: PackageLayer::Global,
+            layer: ExtensionLayer::Global,
             directory: &directory,
         };
         for (name, declaration, make) in PACKAGES {

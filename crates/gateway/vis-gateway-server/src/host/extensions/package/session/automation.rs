@@ -3,7 +3,6 @@
 use super::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 use vis_contract::automations::AutomationOwner;
-use vis_gateway_core::automation::declared;
 
 pub(in crate::host) fn cannot_ask() -> &'static str {
     "The automation asked for input. An automation cannot answer questions."
@@ -58,7 +57,9 @@ async fn resolve_owner(
         }
         (runtime, rows.into_iter().find(owns)?)
     };
-    declared(&snapshot.declaration.json)
+    snapshot
+        .declaration
+        .automations
         .iter()
         .any(|row| row.key == owner.key)
         .then_some(())?;

@@ -12,7 +12,7 @@ impl Directory {
     pub(super) fn for_package(
         home: &Path,
         runtime: &str,
-        layer: PackageLayer,
+        layer: ExtensionLayer,
         directory: &Path,
         name: &str,
     ) -> io::Result<Self> {
@@ -60,7 +60,7 @@ mod tests {
         let dir = Directory::for_package(
             Path::new("state"),
             "example",
-            PackageLayer::Project,
+            ExtensionLayer::Project,
             Path::new("/work/café/.vis/extensions"),
             "sample",
         )

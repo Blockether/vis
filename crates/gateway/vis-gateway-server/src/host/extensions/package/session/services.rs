@@ -684,7 +684,8 @@ mod tests {
 
     #[test]
     fn installed_worker_has_a_state_directory_service() {
-        use crate::{host::extensions::PackageLayer, server::Canonical};
+        use crate::server::Canonical;
+        use vis_contract::extensions::ExtensionLayer;
         let root = std::env::temp_dir().join(format!(
             "vis-state-directory-{}",
             crate::server::NativeRandom.uuid().unwrap()
@@ -712,10 +713,10 @@ mod tests {
             .open()
             .unwrap()
         };
-        let path = location(PackageLayer::Global);
+        let path = location(ExtensionLayer::Global);
         std::fs::write(std::path::Path::new(&path).join("cache"), b"kept").unwrap();
-        assert_eq!(location(PackageLayer::Global), path);
-        let project = location(PackageLayer::Project);
+        assert_eq!(location(ExtensionLayer::Global), path);
+        let project = location(ExtensionLayer::Project);
         assert_ne!(project, path);
         #[cfg(unix)]
         {
@@ -725,7 +726,7 @@ mod tests {
                 super::super::state_directory::Directory::for_package(
                     &root,
                     "portable",
-                    PackageLayer::Project,
+                    ExtensionLayer::Project,
                     &root.join("extensions"),
                     "sample",
                 )

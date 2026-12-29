@@ -13,7 +13,7 @@ use vis_codec::id::is_uuid;
 use vis_contract::{
     context::{AppNote, AppNoteKind},
     ids::SessionId,
-    open::or_default,
+    open::{fitting_rows, or_default},
 };
 use vis_gateway_core::views::ViewRecord;
 use vis_store as db;
@@ -99,13 +99,14 @@ struct PageNote {
 
 /// The notes of the pages in `file`. An entry of another shape is left out.
 fn read_pages(file: &Path) -> db::Result<Vec<PageNote>> {
-    let rows: Vec<serde_json::Value> = match fs::read(file) {
-        Ok(bytes) => serde_json::from_slice(&bytes)?,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => Vec::new(),
-        Err(err) => return Err(err.into()),
-    };
-    let rows = rows.into_iter().map(serde_json::from_value);
-    Ok(rows.filter_map(Result::ok).collect())
+    match fs::read(file) {
+        Ok(bytes) => {
+            let mut json = serde_json::Deserializer::from_slice(&bytes);
+            Ok(fitting_rows(&mut json)?)
+        }
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(err) => Err(err.into()),
+    }
 }
 
 fn session(row: &ViewRecord) -> Option<&str> {
