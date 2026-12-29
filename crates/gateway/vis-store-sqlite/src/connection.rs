@@ -158,6 +158,8 @@ struct Pool {
     #[cfg(feature = "authority")]
     session_gates: Mutex<BTreeMap<String, Weak<Mutex<u64>>>>,
     #[cfg(feature = "authority")]
+    assignments: Mutex<BTreeMap<String, u64>>,
+    #[cfg(feature = "authority")]
     session_tree: std::sync::RwLock<()>,
     compaction: Mutex<crate::attachments::Compaction>,
     readers: Vec<Mutex<Connection>>,
@@ -235,6 +237,8 @@ impl SqliteStore {
             #[cfg(feature = "authority")]
             session_gates: Mutex::default(),
             #[cfg(feature = "authority")]
+            assignments: Mutex::default(),
+            #[cfg(feature = "authority")]
             session_tree: Default::default(),
             readers,
         });
@@ -258,6 +262,8 @@ impl SqliteStore {
             spaces: Mutex::default(),
             #[cfg(feature = "authority")]
             session_gates: Mutex::default(),
+            #[cfg(feature = "authority")]
+            assignments: Mutex::default(),
             #[cfg(feature = "authority")]
             session_tree: Default::default(),
             readers: Vec::new(),
@@ -369,6 +375,30 @@ impl SqliteStore {
     #[cfg(feature = "authority")]
     pub(crate) fn session_tree(&self) -> Result<&std::sync::RwLock<()>> {
         Ok(&self.pool()?.session_tree)
+    }
+    /// Only sessions with a steering ledger need a durable-in-process mark.
+    /// A dropped pool or invalidated assignment must never reuse the old value.
+    #[cfg(feature = "authority")]
+    pub fn steering_assignment(&self, id: &str) -> Result<u64> {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let mut assignments = self.pool()?.assignments.lock().map_err(|_| Error::Closed)?;
+        if let Some(mark) = assignments.get(id) {
+            return Ok(*mark);
+        }
+        let mark = NEXT
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
+            .map_err(|_| Error::Closed)?;
+        assignments.insert(id.to_owned(), mark);
+        Ok(mark)
+    }
+    #[cfg(feature = "authority")]
+    pub(crate) fn invalidate_assignment(&self, id: &str) -> Result<()> {
+        self.pool()?
+            .assignments
+            .lock()
+            .map_err(|_| Error::Closed)?
+            .remove(id);
+        Ok(())
     }
     fn pool(&self) -> Result<&Pool> {
         let pool = self.pool.as_deref().ok_or(Error::Closed)?;

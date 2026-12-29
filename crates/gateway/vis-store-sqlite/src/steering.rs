@@ -127,6 +127,8 @@ pub struct State {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Project {
+    #[serde(default)]
+    assignment: u64,
     boot: [u8; 32],
     epoch: u64,
 }
@@ -282,11 +284,12 @@ impl State {
         executor: NonZeroU64,
         boot: [u8; 32],
         epoch: u64,
+        assignment: u64,
     ) -> Option<()> {
         if !epoch.is_multiple_of(2)
             || self.project.is_some_and(|old| {
                 if old.boot == boot {
-                    old.epoch > epoch
+                    old.epoch > epoch || old.assignment > assignment
                 } else {
                     self.executor.is_none_or(|previous| executor <= previous)
                 }
@@ -294,7 +297,11 @@ impl State {
         {
             return None;
         }
-        let project = Project { boot, epoch };
+        let project = Project {
+            boot,
+            epoch,
+            assignment,
+        };
         let changed = self.project != Some(project);
         let needs_rotation = self.executor == Some(executor);
         self.enter_executor(executor)?;
@@ -327,6 +334,11 @@ impl State {
         self.compact(window);
         self.window = Some(window);
         Some(())
+    }
+
+    /// A new host lease must advance even if the previous executor was clean.
+    pub fn accepts_fresh_executor(&self, executor: NonZeroU64) -> bool {
+        self.executor.is_none_or(|old| executor > old)
     }
 
     /// The host fences the previous worker before advancing this generation.

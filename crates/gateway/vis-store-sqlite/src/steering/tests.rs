@@ -62,10 +62,20 @@ fn pending() -> Receipt {
 }
 
 #[test]
+fn fresh_executor_must_advance_the_ledger() {
+    let mut state = State::default();
+    let first = NonZeroU64::MIN;
+    assert!(state.accepts_fresh_executor(first));
+    state.enter_executor(first).unwrap();
+    assert!(!state.accepts_fresh_executor(first));
+    assert!(state.accepts_fresh_executor(first.checked_add(1).unwrap()));
+}
+
+#[test]
 fn changing_project_discards_finished_output_but_keeps_the_running_fence() {
     let id = [1; 32];
     let mut state = State::default();
-    state.enter_project(NonZeroU64::MIN, [2; 32], 0).unwrap();
+    state.enter_project(NonZeroU64::MIN, [2; 32], 0, 1).unwrap();
     state.receipts.insert(
         id,
         Receipt {
@@ -76,7 +86,9 @@ fn changing_project_discards_finished_output_but_keeps_the_running_fence() {
     let mut ready = state.clone();
     ready.finished(id).unwrap();
     for snapshot in [&mut state, &mut ready] {
-        snapshot.enter_project(NonZeroU64::MIN, [2; 32], 2).unwrap();
+        snapshot
+            .enter_project(NonZeroU64::MIN, [2; 32], 2, 1)
+            .unwrap();
     }
     assert_eq!(state.receipts[&id].phase, Phase::Started);
     assert_eq!(ready.receipts[&id].phase, Phase::PublicationDenied);
@@ -347,7 +359,7 @@ fn a_new_gateway_cannot_reuse_project_consent_at_the_same_epoch() {
         .update(
             || true,
             |s| {
-                s.enter_project(first, [1; 32], 0)?;
+                s.enter_project(first, [1; 32], 0, 1)?;
                 s.revision += 1;
                 s.grants.push(Grant {
                     admissions: Some(SeatPins {
@@ -375,29 +387,29 @@ fn a_new_gateway_cannot_reuse_project_consent_at_the_same_epoch() {
     drop(ledger);
     let mut db = Ledger::open(&dir.0, SCOPE, slot.clone()).unwrap();
     assert!(
-        db.update(|| true, |s| s.enter_project(first, [2; 32], 0))
+        db.update(|| true, |s| s.enter_project(first, [2; 32], 0, 1))
             .is_err()
     );
     assert!(
-        db.update(|| true, |s| s.enter_project(first, [1; 32], 1))
+        db.update(|| true, |s| s.enter_project(first, [1; 32], 1, 1))
             .is_err()
     );
     slot.0.lock().unwrap().reject = true;
     assert!(
-        db.update(|| true, |s| s.enter_project(next, [2; 32], 0))
+        db.update(|| true, |s| s.enter_project(next, [2; 32], 0, 1))
             .is_err()
     );
     slot.0.lock().unwrap().reject = false;
     assert_eq!(read(&mut db).unwrap().next_pending(), Some(id));
-    db.update(|| true, |s| s.enter_project(next, [2; 32], 0))
+    db.update(|| true, |s| s.enter_project(next, [2; 32], 0, 1))
         .unwrap();
     let mut state = read(&mut db).unwrap();
     assert_eq!(state.receipts[&id].phase, Phase::Withdrawn);
     assert!(state.grants.is_empty() && state.next_pending().is_none());
     assert!(state.admit(unused, pending()).is_none());
-    assert!(state.enter_project(first, [1; 32], 0).is_none());
-    state.enter_project(next, [2; 32], 2).unwrap();
-    assert!(state.enter_project(next, [2; 32], 0).is_none());
+    assert!(state.enter_project(first, [1; 32], 0, 1).is_none());
+    state.enter_project(next, [2; 32], 2, 1).unwrap();
+    assert!(state.enter_project(next, [2; 32], 0, 1).is_none());
 }
 
 #[test]

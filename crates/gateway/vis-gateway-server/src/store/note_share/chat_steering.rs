@@ -192,6 +192,46 @@ fn stamps(room: &Room, admissions: [Stamp; 2]) -> [Stamp; 2] {
     })
 }
 impl Desk {
+    /// The caller holds the authority and project fences. Direct sharing changes
+    /// require the same desk; pin local navigation through the final handoff.
+    pub(crate) fn worker_origins<T>(
+        &mut self,
+        registry: &impl Admissions,
+        gateway: IdentityId,
+        owner: IdentityId,
+        include: impl Fn(&SharedSpaceId, &[IdentityId], &[Stamp]) -> bool,
+        deliver: impl FnOnce(&[SharedSpaceId]) -> Result<T, Invalid>,
+    ) -> Result<T, Invalid> {
+        if self.host.id() != gateway {
+            return Err(Invalid);
+        }
+        let mut selected = std::collections::BTreeMap::new();
+        for room in self.direct(registry, owner, None)? {
+            if !include(&room.space, &room.people, &room.audience) {
+                continue;
+            }
+            let local = room.local.clone().ok_or(Invalid)?;
+            let lease = vis_store_sqlite::steering::SpaceLease::capture(&self.main, &local)
+                .map_err(|_| Invalid)?;
+            if selected.insert(local, (room, lease)).is_some() {
+                return Err(Invalid);
+            }
+        }
+        let _pins = selected
+            .values()
+            .map(|(_, lease)| lease.pin().map_err(|_| Invalid))
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut origins = Vec::new();
+        for (room, _) in selected.values() {
+            if !room.live(&self.main) {
+                return Err(Invalid);
+            }
+            origins.push(room.space.clone());
+        }
+        origins.sort();
+        deliver(&origins)
+    }
+
     // Serialize the audience change with all synchronous handoffs for this
     // local Space. Regranting access must not revive an old selection.
     pub(super) fn change_direct(

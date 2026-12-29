@@ -134,7 +134,15 @@ fn isolated(
     member::bind(&root, &row).unwrap();
     let mut desk = open().unwrap();
     share(&mut desk, leader, visitor, Origin::Direct, &Right::SHARED);
-    attachment(&mut desk, leader, visitor, &dir.join("bob-chat"), leader);
+    attachment(
+        &mut desk,
+        leader,
+        visitor,
+        &dir.join("bob-chat"),
+        leader,
+        store,
+        &id,
+    );
     desk.check(visitor, &id, &Origin::Direct, Right::Read)
         .unwrap();
     assert!(open().is_err());
@@ -182,7 +190,22 @@ fn attachment(
     user: &Client<'_, Host>,
     home: &std::path::Path,
     member: &Client<'_, Host>,
+    store: &vis_store_sqlite::SqliteStore,
+    sid: &str,
 ) {
+    use crate::client_proof::session::steering::attachment::WorkerScope;
+    use vis_store::SessionStore;
+    let row = store.session_scope(sid).unwrap().unwrap();
+    let worker = WorkerScope {
+        session: sid,
+        runtime: &row.runtime_id,
+        owner_row: row.owner_id.as_deref().unwrap_or("local"),
+        root: row.root.as_deref().unwrap(),
+        epoch: crate::host::project_work::generation(sid),
+        assignment: store.steering_assignment(sid).unwrap(),
+        current: &|| true,
+        hand_over: &|send| send(),
+    };
     let (mut chat, local) = crate::store::project_admin::note_share::tests::direct_chat(home);
     let admission = member
         .authority
@@ -195,6 +218,54 @@ fn attachment(
     assert!(desk.attach(user, &mut chat, &room).is_err());
     assert!(desk.offer(&mut chat, user, &room, None).is_err());
     let attached = desk.attach(owner, &mut chat, &room).unwrap();
+    for wrong in [
+        WorkerScope {
+            assignment: 0,
+            ..worker
+        },
+        WorkerScope {
+            hand_over: &|_| {},
+            ..worker
+        },
+        WorkerScope {
+            session: "wrong",
+            ..worker
+        },
+        WorkerScope {
+            owner_row: "wrong",
+            ..worker
+        },
+        WorkerScope {
+            root: "/wrong",
+            ..worker
+        },
+        WorkerScope {
+            runtime: "wrong",
+            ..worker
+        },
+        WorkerScope {
+            epoch: worker.epoch + 2,
+            ..worker
+        },
+    ] {
+        assert!(
+            desk.project_origins(&mut chat, wrong, |_| panic!("wrong worker"))
+                .is_err()
+        );
+    }
+    let first = Cell::new(true);
+    let replaced = WorkerScope {
+        current: &|| first.replace(false),
+        ..worker
+    };
+    assert!(
+        desk.project_origins(&mut chat, replaced, |_| panic!("retired worker"))
+            .is_err()
+    );
+    let projected = desk
+        .project_origins(&mut chat, worker, |ids| ids.to_vec())
+        .unwrap();
+    assert_eq!(projected.as_slice(), std::slice::from_ref(&room));
     let origins = desk.origins(owner, &mut chat).unwrap();
     assert_eq!(origins.as_slice(), std::slice::from_ref(&room));
     assert!(desk.attachments(user).is_err());
@@ -223,6 +294,8 @@ fn attachment(
     assert!(desk.detach(user, &attached).is_err());
     desk.detach(owner, &attached).unwrap();
     assert!(desk.start(user, queued.request()).is_err());
+    desk.project_origins(&mut chat, worker, |ids| assert!(ids.is_empty()))
+        .unwrap();
     assert!(attached.origin(desk, owner, &mut chat).is_err());
     assert!(desk.attach(owner, &mut chat, &room).is_err());
     share(desk, owner, user, origin.clone(), &[Right::Send]);
@@ -234,11 +307,132 @@ fn attachment(
     share(desk, owner, user, origin, &[Right::Send]);
     chat.unshare_fixture(&local, member.target.human, admission);
     assert!(fresh.origin(desk, owner, &mut chat).is_err());
+    desk.project_origins(&mut chat, worker, |ids| assert!(ids.is_empty()))
+        .unwrap();
     assert!(desk.origins(owner, &mut chat).unwrap().is_empty());
     let saved = desk.attachments(owner).unwrap().pop().unwrap();
     assert!(desk.detach(owner, &attached).is_err());
     desk.detach(owner, &saved).unwrap();
     assert!(desk.attachments(owner).unwrap().is_empty());
+}
+
+fn ordinary_owner(
+    sessions: &Sessions<'_, Host>,
+    owner: &Client<'_, Host>,
+    member: &Client<'_, Host>,
+    dir: &std::path::Path,
+    base: &std::path::Path,
+) {
+    use vis_store::{NavigationStore, NewProject, NewSession, SessionStore};
+    use vis_store_sqlite::ownership::session::MAIN_OWNER;
+    let home = dir.canonicalize().unwrap().join("ordinary");
+    let db = home.join("ledger");
+    let root = home.join("project");
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&db)
+        .unwrap();
+    std::fs::create_dir(&root).unwrap();
+    let store = sessions.store;
+    let project = store
+        .project_create(&NewProject {
+            name: "Personal".into(),
+            root: Some(root.to_str().unwrap().into()),
+            ..Default::default()
+        })
+        .unwrap();
+    let sid = store
+        .session_create(&NewSession {
+            root: root.to_str().unwrap().into(),
+            claimed: Some(true),
+            ..Default::default()
+        })
+        .unwrap();
+    store.session_set_project(&sid, Some(&project.id)).unwrap();
+    let gateway = owner.target.gateway;
+    let pins = Pins(
+        gateway,
+        [
+            (owner.target.human, MAIN_OWNER.into()),
+            (
+                member.target.human,
+                sessions
+                    .members
+                    .owner(gateway, member.target.human)
+                    .unwrap(),
+            ),
+        ],
+    );
+    let main = Sessions {
+        authority: sessions.authority,
+        store,
+        members: &pins,
+    };
+    let host = Issuer::new(
+        &|_| {
+            Some(Current {
+                epoch: std::num::NonZeroU64::MIN,
+            })
+        },
+        base,
+    );
+    let key = scope_key(owner.target, &sid, None);
+    let slot = home.join("slot");
+    std::fs::write(&slot, empty_seal(key)).unwrap();
+    let open = || {
+        Desk::open(
+            &main,
+            owner,
+            &sid,
+            None,
+            &host,
+            SteeringStorage::fixture(Ledger::open(&db, key, Slot(slot.clone())).unwrap()),
+            std::num::NonZeroU64::MIN,
+        )
+    };
+    let mut desk = open().unwrap();
+    attachment(
+        &mut desk,
+        owner,
+        member,
+        &home.join("room"),
+        member,
+        store,
+        &sid,
+    );
+    assert!(desk.review(member).is_err());
+    let (mut chat, local) =
+        crate::store::project_admin::note_share::tests::direct_chat(&home.join("rebind"));
+    let admission = member
+        .authority
+        .registry(|registry| Ok(registry.admission))
+        .unwrap();
+    let room = chat.share_fixture(&local, member.target.human, admission);
+    share(
+        &mut desk,
+        owner,
+        member,
+        Origin::Space(room.clone()),
+        &[Right::Send],
+    );
+    let attached = desk.attach(owner, &mut chat, &room).unwrap();
+    store
+        .session_set_model_pref(&sid, Some("local"), Some("local"), None)
+        .unwrap();
+    assert!(attached.offer(&mut desk, &mut chat, member, None).is_ok());
+    store.session_set_project(&sid, None).unwrap();
+    assert!(desk.review(owner).is_err());
+    assert!(open().is_err());
+    store.session_set_project(&sid, Some(&project.id)).unwrap();
+    assert!(attached.offer(&mut desk, &mut chat, member, None).is_err());
+    drop(desk);
+    assert!(
+        attached
+            .offer(&mut open().unwrap(), &mut chat, member, None)
+            .is_err()
+    );
 }
 
 mod executor;
@@ -252,6 +446,7 @@ pub(super) async fn exercise<'a>(
     generation: &Cell<u64>,
 ) -> Desk<'a, Host> {
     isolated(sessions, &user, &owner, dir, policy.base);
+    ordinary_owner(sessions, &owner, &user, dir, policy.base);
     let direct = Origin::Direct;
     let space =
         Origin::Space(SharedSpaceId::parse("space:0123456789abcdef0123456789abcdef").unwrap());
@@ -272,7 +467,15 @@ pub(super) async fn exercise<'a>(
         Some(&std::fs::File::open(&folder).unwrap())
     ));
     let mut desk = reopen();
-    attachment(&mut desk, &owner, &user, &dir.join("alice-chat"), &user);
+    attachment(
+        &mut desk,
+        &owner,
+        &user,
+        &dir.join("alice-chat"),
+        &user,
+        sessions.store,
+        id,
+    );
     assert!(Desk::open(sessions, &user, id, None, policy, storage(), first).is_err());
     assert!(Desk::open(sessions, &owner, other, None, policy, storage(), first).is_err());
     assert_ne!(

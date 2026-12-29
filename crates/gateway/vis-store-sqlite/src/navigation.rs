@@ -119,7 +119,7 @@ pub(crate) fn add_to_group(db: &Connection, id: &str, sid: &str) -> Result<bool>
 impl SqliteStore {
     // Take the tree writer before SQLite. Assignment, even if later restored,
     // invalidates routes and readers for the project and any moved roots.
-    fn invalidate_project(&self, db: &Connection, id: &str) -> Result<()> {
+    fn invalidate_project(&self, db: &Connection, id: &str, reassigned: bool) -> Result<()> {
         let sessions = rows(
             db,
             "SELECT id FROM session_soul WHERE project_id=?1 UNION SELECT st.session_soul_id FROM session_state st JOIN session_root r ON r.id=st.root_id JOIN project p ON p.root=r.root WHERE p.id=?1",
@@ -127,6 +127,9 @@ impl SqliteStore {
             |row| row.get::<_, String>(0),
         )?;
         for sid in sessions {
+            if reassigned {
+                self.invalidate_assignment(&sid)?;
+            }
             let gate = self.session_gate(&sid)?;
             drop(crate::steering::changing(&gate)?);
         }
@@ -214,7 +217,7 @@ impl NavigationStore for SqliteStore {
         self.write(|db| {
             let Some(before)=PROJECT_BY_ID.one(db,[id])? else {return Ok(None)};
             #[cfg(feature="authority")]
-            self.invalidate_project(db,id)?;
+            self.invalidate_project(db,id,input.archived.is_some_and(|a| a != before.archived_at.is_some()) || input.root.is_some() && input.root != before.root)?;
             // The host chooses the folder of a member, and no patch can change it.
             if before.owner_id!="local" && input.root.is_some() && input.root!=before.root {
                 return Err(Error::Invalid("The folder of a member project stays."));
@@ -241,7 +244,7 @@ impl NavigationStore for SqliteStore {
         self.write(|db| {
             let project = PROJECT_BY_ID.one(db, [id])?;
             #[cfg(feature = "authority")]
-            self.invalidate_project(db, id)?;
+            self.invalidate_project(db, id, true)?;
             let n = db.execute("DELETE FROM project WHERE id=?1", [id])?;
             if let Some(root) = project.and_then(|p| p.root) {
                 db.execute("DELETE FROM automation WHERE owner_root=?1", [root])?;
@@ -259,7 +262,17 @@ impl NavigationStore for SqliteStore {
             drop(crate::steering::changing(&gate)?);
         }
         self.write(|db| {
+            #[cfg(feature = "authority")]
+            let changed = db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM session_soul WHERE id=?1 AND project_id IS NOT ?2)",
+                params![sid, pid],
+                |r| r.get::<_, bool>(0),
+            )?;
             assign_project(db, sid, pid)?;
+            #[cfg(feature = "authority")]
+            if changed {
+                self.invalidate_assignment(sid)?;
+            }
             Ok(sid.into())
         })
     }
@@ -282,6 +295,8 @@ impl NavigationStore for SqliteStore {
                         AND (coalesce(owner_id,'local')='local' OR NOT EXISTS(SELECT 1 FROM project WHERE id=?1))
                         AND NOT EXISTS(SELECT 1 FROM project p WHERE p.id=?1
                             AND p.owner_id<>coalesce(session_soul.owner_id,'local'))",params![pid,id])?;
+                    #[cfg(feature="authority")]
+                    if db.changes() != 0 { self.invalidate_assignment(id)?; }
                 }
             }
             let members=rows(db,"SELECT id FROM session_soul WHERE project_id=?1 ORDER BY project_position,created_at DESC",[pid],|r|r.get::<_,String>(0))?;

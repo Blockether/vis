@@ -93,6 +93,13 @@ pub fn provision(store: &SqliteStore, subject: &str) -> vis_store::Result<String
     })
 }
 
+/// A live ordinary session and its exact project. This is not a file grant.
+#[derive(Debug, PartialEq, Eq)]
+pub struct MainProject {
+    pub id: String,
+    pub root: String,
+}
+
 /// Host-pinned row and independently derived gateway/human label.
 pub struct Binding {
     pub row: String,
@@ -455,6 +462,34 @@ impl Binding {
                    AND s.forked_from_session_id IS NULL AND NOT EXISTS (SELECT 1 FROM space_member m WHERE m.session_id=s.id)
                    AND s.imported_from IS NULL AND s.external_id IS NULL AND s.claimed_at IS NOT NULL";
 
+    /// Only the verified gateway owner can supply MAIN_OWNER. Never accept a
+    /// project selected by the browser or a stale root from an older state.
+    pub fn steering_main_project(
+        &self,
+        store: &SqliteStore,
+        id: &str,
+    ) -> vis_store::Result<MainProject> {
+        store.read(|db| {
+            let project = db.query_row(
+                "SELECT s.project_id, r.root FROM session_soul s
+                 JOIN session_state st ON st.session_soul_id=s.id
+                 JOIN session_root r ON r.id=st.root_id
+                 WHERE s.id=?1 AND s.imported_from IS NULL AND s.forked_from_session_id IS NULL
+                 AND st.version=(SELECT max(version) FROM session_state WHERE session_soul_id=s.id)
+                 AND st.parent_state_id IS NULL",
+                [id],
+                |row| {
+                    Ok(MainProject {
+                        id: row.get(0)?,
+                        root: row.get(1)?,
+                    })
+                },
+            )?;
+            self.main_in(db, &project.id, &project.root, id, false)?;
+            Ok(project)
+        })
+    }
+
     /// Return the current root only for a live private session of this binding.
     pub fn private_root(&self, store: &SqliteStore, id: &str) -> vis_store::Result<String> {
         store.read(|db| {
@@ -734,6 +769,15 @@ mod tests {
             id
         };
         let id = session(None);
+        assert_eq!(
+            main.steering_main_project(&store, &id).unwrap(),
+            MainProject {
+                id: growth.clone(),
+                root: "/growth".into()
+            }
+        );
+        assert!(person.steering_main_project(&store, &id).is_err());
+        assert!(main.private_root(&store, &id).is_err());
         let audit = session(Some("prompt-audit:1"));
         let child = session(None);
         store
@@ -754,6 +798,7 @@ mod tests {
             Some((id.clone(), Some("Report review".into())))
         );
         for hidden in [&audit, &child] {
+            assert!(main.steering_main_project(&store, hidden).is_err());
             assert!(choice(&main, growth_pin, hidden).is_err());
             assert!(!main.is_council_choice(&store, growth_pin, hidden).unwrap());
         }
@@ -767,6 +812,7 @@ mod tests {
         };
         assert!(choice(&main, owned, &id).is_err());
         store.session_set_project(&id, Some(&other)).unwrap();
+        assert!(main.steering_main_project(&store, &id).is_err());
         assert!(choice(&main, growth_pin, &id).is_err());
     }
 

@@ -10,9 +10,9 @@ pub(crate) struct Attachment {
     space: SharedSpaceId,
 }
 
-fn audience(access: &Access) -> [u8; 32] {
+fn audience(stamps: &[[u8; 32]]) -> [u8; 32] {
     let mut hash = Sha256::new().chain_update(b"vis:attached-audience\0");
-    for stamp in access.audience() {
+    for stamp in stamps {
         hash.update(stamp);
     }
     hash.finalize()
@@ -23,17 +23,18 @@ pub(super) fn current(state: &State, access: &Access) -> Result<SpaceBinding, In
         .attachments
         .get(access.space().as_str())
         .copied()
-        .filter(|binding| binding.audience == audience(access))
+        .filter(|binding| binding.audience == audience(access.audience()))
         .ok_or(Invalid)
 }
 
 fn has_sender<R: Admissions>(
     live: &super::Live<'_, '_, R>,
     state: &State,
-    access: &Access,
+    space: &SharedSpaceId,
+    people: &[super::IdentityId],
 ) -> bool {
-    let origin = Origin::Space(access.space().clone());
-    access.people().iter().any(|&person| {
+    let origin = Origin::Space(space.clone());
+    people.iter().any(|&person| {
         person != live.owner.human
             && live
                 .require(state, person, &live.id, &origin, Right::Send)
@@ -41,7 +42,102 @@ fn has_sender<R: Admissions>(
     })
 }
 
+/// Supplied only by the host that owns the current worker, never by HTTP.
+#[derive(Clone, Copy)]
+pub(crate) struct WorkerScope<'a> {
+    pub session: &'a str,
+    pub owner_row: &'a str,
+    pub runtime: &'a str,
+    pub root: &'a str,
+    pub epoch: u64,
+    pub assignment: u64,
+    pub current: &'a dyn Fn() -> bool,
+    pub hand_over: &'a dyn Fn(&mut dyn FnMut()),
+}
+
 impl<R: Admissions> Desk<'_, R> {
+    /// A snapshot for ctx, not authorization for a later operation. The callback
+    /// must be synchronous and must not reenter the host.
+    pub(crate) fn project_origins<T>(
+        &mut self,
+        chat: &mut Chat,
+        worker: WorkerScope<'_>,
+        deliver: impl FnOnce(&[SharedSpaceId]) -> T,
+    ) -> Result<T, Invalid> {
+        use super::{Live, project_work};
+        use vis_store::SessionStore;
+        let access = &self.access;
+        if worker.session != access.id || worker.epoch != self.project_epoch || !(worker.current)()
+        {
+            return Err(Invalid);
+        }
+        let boot = Self::boot()?;
+        access.sessions.authority.registry(|registry| {
+            project_work::hand_over(|| {
+                if !project_work::accepts(worker.session, worker.epoch) {
+                    return Err(Invalid);
+                }
+                let live = Live::new(access, registry, access.owner)?;
+                let row = access
+                    .sessions
+                    .store
+                    .session_scope(worker.session)
+                    .map_err(|_| Invalid)?
+                    .ok_or(Invalid)?;
+                if live.assignment != worker.assignment
+                    || live.owner_binding().row != worker.owner_row
+                    || row.runtime_id != worker.runtime
+                    || row.root.as_deref() != Some(worker.root)
+                    || row.is_archived
+                {
+                    return Err(Invalid);
+                }
+                self.ledger
+                    .update_guarded(
+                        || access.root_current(),
+                        || None,
+                        |state, current| {
+                            state.enter_project(
+                                self.executor,
+                                boot,
+                                worker.epoch,
+                                live.assignment,
+                            )?;
+                            chat.worker_origins(
+                                registry,
+                                access.owner.gateway,
+                                access.owner.human,
+                                |space, people, stamps| {
+                                    state
+                                        .attachments
+                                        .get(space.as_str())
+                                        .is_some_and(|binding| binding.audience == audience(stamps))
+                                        && has_sender(&live, state, space, people)
+                                },
+                                |ids| {
+                                    if !(worker.current)() {
+                                        return Err(Invalid);
+                                    }
+                                    let mut output = None;
+                                    let mut send = Some(deliver);
+                                    (worker.hand_over)(&mut || {
+                                        if current()
+                                            && let Some(send) = send.take()
+                                        {
+                                            output = Some(send(ids));
+                                        }
+                                    });
+                                    output.ok_or(Invalid)
+                                },
+                            )
+                            .ok()
+                        },
+                    )
+                    .map_err(|_| Invalid)
+            })
+        })
+    }
+
     pub(crate) fn attach(
         &mut self,
         owner: &Client<'_, R>,
@@ -54,7 +150,7 @@ impl<R: Admissions> Desk<'_, R> {
         let (access, _) = chat.select_for_session(owner, space, None)?.into_parts();
         let binding = self.live(owner, |live, state, actor| {
             let _guard = live.pin_chat(&access, Some(owner.credential))?;
-            if actor != live.owner.human || !has_sender(live, state, &access) {
+            if actor != live.owner.human || !has_sender(live, state, space, access.people()) {
                 return Err(Invalid);
             }
             if state.attachments.contains_key(space.as_str()) {
@@ -66,7 +162,7 @@ impl<R: Admissions> Desk<'_, R> {
             state.revision = state.revision.checked_add(1).ok_or(Invalid)?;
             let binding = SpaceBinding {
                 generation: state.revision,
-                audience: audience(&access),
+                audience: audience(access.audience()),
             };
             state.attachments.insert(space.as_str().to_owned(), binding);
             Ok(binding)
@@ -170,7 +266,7 @@ impl Attachment {
                 return Err(Invalid);
             }
             let _guard = live.pin_chat(&access, Some(owner.credential))?;
-            if !has_sender(live, state, &access) {
+            if !has_sender(live, state, &self.space, access.people()) {
                 return Err(Invalid);
             }
             Ok(&self.space)

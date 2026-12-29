@@ -266,7 +266,12 @@ impl<'a, R: Admissions> Desk<'a, R> {
                     let (committed, remaining) = self
                         .ledger
                         .update_guarded(current, expired, |state, leased| {
-                            state.enter_project(self.executor, boot, self.project_epoch)?;
+                            state.enter_project(
+                                self.executor,
+                                boot,
+                                self.project_epoch,
+                                live.assignment,
+                            )?;
                             let result = commit(&live, state, target.human, leased).ok()?;
                             Some((result, mention::Pending::remaining(state)))
                         })
@@ -521,7 +526,12 @@ impl<'a, R: Admissions> Desk<'a, R> {
                     .update(
                         || self.access.root_current(),
                         |state| {
-                            state.enter_project(self.executor, boot, self.project_epoch)?;
+                            state.enter_project(
+                                self.executor,
+                                boot,
+                                self.project_epoch,
+                                live.assignment,
+                            )?;
                             live.host.pending.prune(scope, state).ok()?;
                             let stale = state
                                 .grants

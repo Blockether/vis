@@ -9,7 +9,7 @@ use crate::client_proof::{
 use crate::host::runtime::member;
 use crate::identity_files::bootstrap::personal::{MainPin, Membership};
 use vis_gateway_core::membership::Role;
-use vis_store_sqlite::ownership::session::Binding;
+use vis_store_sqlite::ownership::session::{Binding, MAIN_OWNER};
 
 pub(crate) trait Admissions: Approved {
     fn verified_seat(
@@ -32,7 +32,12 @@ pub(crate) trait Admissions: Approved {
         if member::is_ended(&binding.row) {
             return Err(Invalid);
         }
-        Ok(binding.bound(store).map_err(|_| Invalid)?.then_some(Seat {
+        let valid = if binding.row == MAIN_OWNER {
+            person.role == Role::Owner && !returning
+        } else {
+            binding.bound(store).map_err(|_| Invalid)?
+        };
+        Ok(valid.then_some(Seat {
             binding,
             person,
             returning,
@@ -71,12 +76,13 @@ impl Seat {
 }
 
 pub(super) struct Root {
+    project: Option<String>,
     path: std::path::PathBuf,
     file: std::fs::File,
     stamp: [u8; 32],
 }
 impl Root {
-    fn open(path: &std::path::Path) -> Result<Self, Invalid> {
+    fn open(path: &std::path::Path, project: Option<&str>) -> Result<Self, Invalid> {
         use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
         let file = std::fs::File::options()
             .read(true)
@@ -84,12 +90,16 @@ impl Root {
             .open(path)
             .map_err(|_| Invalid)?;
         let meta = file.metadata().map_err(|_| Invalid)?;
-        let stamp = Sha256::new()
+        let mut hash = Sha256::new()
             .chain_update(b"vis:steering-root\0")
             .chain_update(meta.dev().to_be_bytes())
-            .chain_update(meta.ino().to_be_bytes())
-            .finalize();
+            .chain_update(meta.ino().to_be_bytes());
+        if let Some(id) = project {
+            hash.update(id.as_bytes());
+        }
+        let stamp = hash.finalize();
         Ok(Self {
+            project: project.map(str::to_owned),
             path: path.to_owned(),
             file,
             stamp,
@@ -97,13 +107,15 @@ impl Root {
     }
     fn current(&self) -> bool {
         self.path.canonicalize().is_ok_and(|path| path == self.path)
-            && Self::open(&self.path).is_ok_and(|root| root.stamp == self.stamp)
+            && Self::open(&self.path, self.project.as_deref())
+                .is_ok_and(|root| root.stamp == self.stamp)
     }
 }
 
 pub(super) struct Live<'s, 'a, R> {
     access: &'s Access<'a, R>,
     registry: &'s R,
+    pub(super) assignment: u64,
     pub(super) pin: vis_store_sqlite::steering::SessionPin<'s>,
     leader: Seat,
     actor: IdentityId,
@@ -166,15 +178,26 @@ impl<R: Admissions> Access<'_, R> {
             if leader.person.role != Role::Owner {
                 return Err(Invalid);
             }
-            let root = binding.private_root(store, &self.id).map_err(|_| Invalid)?;
+            let (root, project) = if binding.row == MAIN_OWNER {
+                let active = binding
+                    .steering_main_project(store, &self.id)
+                    .map_err(|_| Invalid)?;
+                (active.root, Some(active.id))
+            } else {
+                (
+                    binding.private_root(store, &self.id).map_err(|_| Invalid)?,
+                    None,
+                )
+            };
             let path = std::path::Path::new(&root);
             let pinned = if let Some(current) = self.root.get() {
                 current
             } else {
-                let candidate = Root::open(path)?;
+                let candidate = Root::open(path, project.as_deref())?;
                 self.root.get_or_init(|| candidate)
             };
-            if pinned.path != path
+            if pinned.project != project
+                || pinned.path != path
                 || !pinned.current()
                 || member::owns(path)
                 || !member::outside_private(&[], Some(&pinned.file))
@@ -212,6 +235,11 @@ impl<'s, 'a, R: Admissions> Live<'s, 'a, R> {
         Ok(Self {
             access,
             registry,
+            assignment: access
+                .sessions
+                .store
+                .steering_assignment(&access.id)
+                .map_err(|_| Invalid)?,
             pin,
             leader,
             actor,

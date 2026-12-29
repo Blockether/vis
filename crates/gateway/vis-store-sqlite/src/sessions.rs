@@ -408,7 +408,7 @@ impl SessionStore for SqliteStore {
                 SELECT s.id FROM tree t JOIN session_state st ON st.session_soul_id=t.id JOIN session_soul s ON s.parent_state_id=st.id)
                 SELECT t.id,t.id<>?1 AND a.session_id IS NULL FROM tree t LEFT JOIN session_agent a ON a.session_id=t.id",[id],|r| Ok((r.get::<_,String>(0)?,r.get::<_,bool>(1)?)))?;
             #[cfg(feature="authority")]
-            for (child,_) in &tree {let gate=self.session_gate(child)?;drop(crate::steering::changing(&gate)?);}
+            for (child,_) in &tree {self.invalidate_assignment(child)?;let gate=self.session_gate(child)?;drop(crate::steering::changing(&gate)?);}
             let leader=one(db,"SELECT leader_id FROM session_agent WHERE session_id=?1",[id],|r|r.get::<_,String>(0))?;
             crate::execute_cached(db, "DELETE FROM session_soul WHERE id=?1",[id])?;
             // Subagents below the root have their leader in the tree. Only the root can leave one.
@@ -436,6 +436,8 @@ impl SessionStore for SqliteStore {
         }
         self.write(|db| {
             let Some(parent)=latest_state(db,id)? else {return Ok(None)};
+            #[cfg(feature="authority")]
+            self.invalidate_assignment(id)?;
             let state=SessionStateId::new(new_id(db)?);
             let root_id=crate::roots::insert_root(db,&input.root)?;
             crate::execute_cached(db, "INSERT INTO session_state (id,session_soul_id,parent_state_id,root_id,title,version,llm_root_model,llm_root_provider,created_at)

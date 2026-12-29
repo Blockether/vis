@@ -50,6 +50,8 @@ impl SqliteStore {
             if is_closed == Some(true) {
                 return Err(crate::Error::Invalid("A member session stays in the folder of its project."));
             }
+            #[cfg(feature="authority")]
+            self.invalidate_assignment(session)?;
             // The old row stays as the root history of the session.
             let id = insert_root(db, root)?;
             crate::execute_cached(db, "UPDATE session_state SET root_id=?2 WHERE id=?1", params![state.as_str(),id])?;
