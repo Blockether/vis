@@ -89,7 +89,10 @@ fn reject_other_bindings(resources: &Path, probe: &Path, raw: &[u8]) {
             "groups",
             json!([{"namespace":"private","methods":[{"id":"hidden"}]}]),
         ),
-        ("hooks", json!([{"id":"private"}])),
+        (
+            "hooks",
+            json!([{"id":"private","phase":"before","handler":"hook","ops":["read"]}]),
+        ),
         ("context", json!({"handler":"context"})),
         ("activation", json!({"handler":"activation"})),
         ("network_filters", json!([{"handler":"filter"}])),
