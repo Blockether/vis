@@ -12,6 +12,7 @@ use std::{
 use tokio::time::{Instant, sleep_until, timeout};
 use vis_codec::base64::base64_encode;
 use vis_codec::lock::Lock;
+use vis_contract::open::fields_of;
 use vis_gateway_core::{
     events::{ByteStream, ExtensionSession},
     ports::BoxFuture,
@@ -106,6 +107,13 @@ struct Fault {
     message: &'static str,
 }
 
+/// The error data of a refused stream call. The worker reads its code.
+#[derive(Serialize)]
+struct Refusal<'a> {
+    #[serde(rename = "type")]
+    kind: &'a str,
+}
+
 fn value(answer: impl Serialize) -> HostResult {
     let value = json!(answer);
     HostResult::Value { value }
@@ -114,7 +122,7 @@ fn value(answer: impl Serialize) -> HostResult {
 fn fault(code: &str, message: &str) -> HostResult {
     HostResult::Error {
         error: message.into(),
-        error_data: Some([("type".into(), json!(code))].into_iter().collect()),
+        error_data: Some(fields_of(Refusal { kind: code })),
         cancelled: None,
     }
 }

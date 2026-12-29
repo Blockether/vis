@@ -12,9 +12,10 @@
 //! a program outside the jail. A `literal` is no secret: the schema refuses it on
 //! secret names.
 
-use std::{collections::BTreeMap, path::Path};
+use std::{borrow::Cow, collections::BTreeMap, path::Path};
 
-use serde_json::{Map, Value};
+use serde::Deserialize;
+use vis_contract::{foreign, open::Object};
 use vis_gateway_core::secrets::{SecretRow, Source, looks_secret};
 
 use crate::host::extensions::loose_review::worker::environment::{assignment, read_dotenv};
@@ -26,19 +27,16 @@ const MAX_ROWS: usize = 256;
 /// the merged configuration. `root` is the project the references read `.env` from.
 pub(crate) fn rows(
     session: &str,
-    declared: &Value,
+    declared: &Object,
     root: Option<&Path>,
     now: i64,
 ) -> Vec<SecretRow> {
-    let Some(declared) = declared.as_object() else {
-        return Vec::new();
-    };
     let mut dotenv = None;
     declared
         .iter()
         .take(MAX_ROWS)
         .filter_map(|(name, entry)| {
-            let value = resolve(entry.as_object()?, root, &mut dotenv)?;
+            let value = resolve(&foreign::view(entry), root, &mut dotenv)?;
             looks_secret(name, &value).then(|| SecretRow {
                 session: Some(session.to_owned()),
                 name: name.clone(),
@@ -52,18 +50,27 @@ pub(crate) fn rows(
         .collect()
 }
 
+/// Where a value comes from. Any other source gives no secret.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Reference<'a> {
+    #[serde(borrow, deserialize_with = "foreign::word")]
+    env: Option<Cow<'a, str>>,
+    #[serde(borrow, deserialize_with = "foreign::word")]
+    dotenv: Option<Cow<'a, str>>,
+}
+
 /// The value of one `env` or `dotenv` reference, trimmed, or `None`.
 fn resolve(
-    entry: &Map<String, Value>,
+    reference: &Reference<'_>,
     root: Option<&Path>,
     dotenv: &mut Option<BTreeMap<String, String>>,
 ) -> Option<String> {
-    let text = |key: &str| entry.get(key).and_then(Value::as_str).map(str::trim);
-    let value = match (text("env"), text("dotenv")) {
-        (Some(key), _) => host_value(key),
-        (None, Some(key)) => dotenv
+    let value = match (&reference.env, &reference.dotenv) {
+        (Some(name), _) => host_value(name.trim()),
+        (None, Some(name)) => dotenv
             .get_or_insert_with(|| root.map(read_project).unwrap_or_default())
-            .get(key)
+            .get(name.trim())
             .cloned(),
         (None, None) => None,
     }?;
@@ -95,11 +102,15 @@ fn read_project(root: &Path) -> BTreeMap<String, String> {
 mod tests {
     use std::fs;
 
-    use serde_json::json;
+    use serde_json::{Value, json};
 
-    use super::{Source, rows};
+    use super::{SecretRow, Source};
 
     const SESSION: &str = "s";
+
+    fn rows(declared: &Value, root: Option<&std::path::Path>) -> Vec<SecretRow> {
+        super::rows(SESSION, declared.as_object().unwrap(), root, 7)
+    }
 
     fn project(tag: &str, text: &str) -> std::path::PathBuf {
         let root =
@@ -115,7 +126,7 @@ mod tests {
         let root = project("dotenv", "OTHER=plain\nAPI_TOKEN=from-dotenv-123\n");
         let declared =
             json!({"API_TOKEN": {"dotenv": "API_TOKEN"}, "MISSING_TOKEN": {"dotenv": "ABSENT"}});
-        let found = rows(SESSION, &declared, Some(&root), 7);
+        let found = rows(&declared, Some(&root));
         let _ = fs::remove_dir_all(&root);
         assert_eq!(found.len(), 1);
         let row = found.first().unwrap();
@@ -134,7 +145,7 @@ mod tests {
     #[test]
     fn an_env_reference_is_a_secret_only_when_it_looks_like_one() {
         let declared = json!({"SEARCH_PATH": {"env": "PATH"}});
-        assert!(rows(SESSION, &declared, None, 7).is_empty());
+        assert!(rows(&declared, None).is_empty());
     }
 
     #[test]
@@ -147,7 +158,7 @@ mod tests {
             "VIS_MANAGED": {"literal": "true"},
             "BROKEN": "plain",
         });
-        assert!(rows(SESSION, &declared, None, 7).is_empty());
+        assert!(rows(&declared, None).is_empty());
         assert!(!marker.exists());
     }
 }

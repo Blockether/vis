@@ -3,12 +3,15 @@
 use super::{NativeStore, db};
 use std::{path::PathBuf, sync::Arc};
 use vis_config::{Config, ConfigPaths, ConfigSources};
+use vis_contract::foreign;
 use vis_gateway_core::{
     secrets::{SecretRow, Source},
     store::{Store, StoreFuture},
 };
 
-use crate::config::NativeConfigFiles;
+use crate::{
+    config::NativeConfigFiles, host::extensions::loose_review::worker::environment::Variables,
+};
 
 fn row(s: db::SecretRow) -> SecretRow {
     SecretRow {
@@ -144,13 +147,11 @@ impl NativeStore {
             let Ok(config) = read.await else {
                 return Ok(Vec::new());
             };
-            let Some(declared) = config.raw().get("environment").cloned() else {
-                return Ok(Vec::new());
-            };
+            let Variables { environment } = foreign::view(config.raw());
             let now = i64::try_from(crate::server::wall_ms()).unwrap_or(i64::MAX);
             let root = root.map(PathBuf::from);
             let rows = crate::host::spawn_blocking(move || {
-                super::config_env::rows(&session, &declared, root.as_deref(), now)
+                super::config_env::rows(&session, &environment, root.as_deref(), now)
             })
             .await;
             rows.map_err(|_| vis_gateway_core::store::StoreError::Failed)

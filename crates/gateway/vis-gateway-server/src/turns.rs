@@ -36,7 +36,7 @@ pub(crate) use delegation::{Duty, council_request, is_history, project_agent_che
 pub(crate) mod fixture;
 mod fold_audit;
 pub(crate) mod goals;
-mod host_commands;
+pub(crate) mod host_commands;
 mod injection;
 mod media;
 mod meter;

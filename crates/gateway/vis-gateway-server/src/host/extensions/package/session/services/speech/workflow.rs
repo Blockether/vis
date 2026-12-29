@@ -6,12 +6,13 @@ use crate::{
     host::extensions::package::gateway_call::shaped,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use std::{future::pending, time::Duration};
 use tokio::time::{Instant, sleep, timeout, timeout_at};
 use vis_codec::base64::base64_decode;
 use vis_contract::{
     nullable::Nullable,
+    open::fields_of,
     voice::{
         Forgotten, ImportedVoice, SpeechJob, SpeechJobSpeechSpans, SpeechModelState,
         SpeechModelStatus, SpeechVoices, VoiceEdit,
@@ -41,10 +42,9 @@ impl Failure {
     fn unavailable() -> HostResult {
         HostResult::Error {
             error: "Local speech inference is unavailable.".into(),
-            error_data: Some(Map::from_iter([(
-                "reason".into(),
-                json!("inference-unavailable"),
-            )])),
+            error_data: Some(fields_of(Unavailable {
+                reason: "inference-unavailable",
+            })),
             cancelled: None,
         }
     }
@@ -52,12 +52,23 @@ impl Failure {
     fn reply(self) -> HostResult {
         HostResult::Error {
             error: self.message,
-            error_data: self
-                .status
-                .map(|code| Map::from_iter([("http-status".into(), json!(code))])),
+            error_data: self.status.map(|status| fields_of(Refused { status })),
             cancelled: self.cancelled.then_some(true),
         }
     }
+}
+
+/// The error data when no speech engine can answer.
+#[derive(Serialize)]
+struct Unavailable {
+    reason: &'static str,
+}
+
+/// The error data of a speech route that refused the request.
+#[derive(Serialize)]
+struct Refused {
+    #[serde(rename = "http-status")]
+    status: u16,
 }
 
 struct Route<'a> {

@@ -1,11 +1,10 @@
 //! Text attachments for one authenticated Personal project. Only a fresh
 //! adapter can establish a new selection after a grant changes.
 use super::{
-    Answer, Approved, Attached, Client, Error, Login, Picker, Query, Reply, Requests, Result,
-    Target, TextFormat,
+    Answer, Approved, Attached, Client, Error, Login, Outline, Picker, Query, Reply, Requests,
+    Result, Target, TextFormat,
 };
 use serde::Deserialize;
-use serde_json::Value;
 
 pub(crate) struct Personal {
     target: Target,
@@ -42,22 +41,13 @@ fn note_format(path: &str) -> Option<TextFormat> {
 }
 
 fn parse(body: &[u8]) -> Result<Request> {
-    // Reject positional structs and object-shaped unit variants. Decode the
-    // original bytes for duplicate field rejection.
-    let fields: Value = serde_json::from_slice(body).map_err(|_| Error::Closed)?;
-    if !fields
-        .get("action")
-        .and_then(Value::as_object)
-        .is_some_and(|action| action.len() == 1 && action.values().all(Value::is_object))
-    {
-        return Err(Error::Closed);
-    }
+    let outline = Outline::read(body).ok_or(Error::Closed)?;
+    let fields = outline.only_action().ok_or(Error::Closed)?;
     let input: Request = serde_json::from_slice(body).map_err(|_| Error::Closed)?;
     match &input.action {
+        // Serde also reads a format from an object. Only a text names one here.
         Action::Save { text, .. }
-            if fields
-                .pointer("/action/save/format")
-                .is_some_and(Value::is_string)
+            if fields.format.is_some()
                 && !text.is_empty()
                 && text.len() <= 2 * 1024 * 1024
                 && !text.contains('\0') =>

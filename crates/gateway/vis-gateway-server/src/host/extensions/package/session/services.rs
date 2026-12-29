@@ -24,7 +24,7 @@ pub(super) use relay::{Relay, WorkerPeer};
 pub(super) use shells::Shells;
 
 use crate::{host::extensions::package::gateway_call::shaped, store::NativeStore};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::{
     collections::BTreeMap,
@@ -372,20 +372,20 @@ impl Services {
             Service::Items => false,
             _ => return Ok(value),
         };
-        let mut entries: Vec<_> = value.as_object().ok_or(HostFailure)?.iter().collect();
-        entries.sort_unstable_by(|a, b| a.0.encode_utf16().cmp(b.0.encode_utf16()));
-        Ok(Value::Array(
-            entries
-                .into_iter()
-                .map(|(key, value)| {
-                    if keys {
-                        json!(key)
-                    } else {
-                        json!([key, value])
-                    }
-                })
-                .collect(),
-        ))
+        let Value::Object(fields) = value else {
+            return Err(HostFailure);
+        };
+        let mut entries: Vec<_> = fields.into_iter().collect();
+        entries.sort_unstable_by(|(a, _), (b, _)| a.encode_utf16().cmp(b.encode_utf16()));
+        let rows = entries.into_iter().map(|(key, value)| {
+            let key = Value::String(key);
+            if keys {
+                key
+            } else {
+                Value::Array(vec![key, value])
+            }
+        });
+        Ok(rows.collect())
     }
 }
 
@@ -654,11 +654,21 @@ impl HostCalls for Services {
 // The pinned host has no hook delta here: this gateway runs no package `before` hooks.
 // A session call sees its scratch directory, and a call without a session sees none.
 fn hook_env(session: bool, scratch: Option<&std::path::Path>) -> Result<Value, HostFailure> {
-    let Some(dir) = scratch.filter(|_| session) else {
-        return Ok(json!({}));
-    };
-    let dir = dir.to_str().ok_or(HostFailure)?;
-    Ok(json!({"TMPDIR": dir, "VIS_SESSION_TMPDIR": dir}))
+    let dir = scratch.filter(|_| session);
+    let dir = dir.map(|dir| dir.to_str().ok_or(HostFailure)).transpose()?;
+    Ok(json!(HookEnv {
+        temp: dir,
+        session_temp: dir,
+    }))
+}
+
+/// The environment variables that a hook gets.
+#[derive(Serialize)]
+struct HookEnv<'a> {
+    #[serde(rename = "TMPDIR", skip_serializing_if = "Option::is_none")]
+    temp: Option<&'a str>,
+    #[serde(rename = "VIS_SESSION_TMPDIR", skip_serializing_if = "Option::is_none")]
+    session_temp: Option<&'a str>,
 }
 
 #[cfg(test)]

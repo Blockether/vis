@@ -1,6 +1,7 @@
 //! Run host slash commands without a model.
 use super::*;
-use std::path::Path;
+use std::{borrow::Cow, path::Path};
+use vis_contract::foreign;
 use vis_engine::reducer::Outcome;
 use vis_gateway_core::turns::slashes::{self, Command};
 
@@ -113,14 +114,7 @@ pub(super) async fn run(
             .ok_or(RunError::StaleRun)?,
         Command::Reload => match slashes::reload(&gateway, &run.session_id, args).await {
             Ok(text) => text,
-            Err(error) => format!(
-                "**Reload failed**\n\n{}",
-                error
-                    .envelope()
-                    .pointer("/error/message")
-                    .and_then(Value::as_str)
-                    .unwrap_or("The extension runtime is not available.")
-            ),
+            Err(error) => format!("**Reload failed**\n\n{}", error.message()),
         },
         Command::Slashes | Command::Usage => slashes::read(&gateway, &facts, command, args)
             .await
@@ -163,24 +157,51 @@ pub(super) async fn run(
     audit(host, run, turn, markdown).await.map(Some)
 }
 
+/// What a callback of an extension gives as the result of a slash command.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub(crate) struct SlashResult<'a> {
+    #[serde(borrow, deserialize_with = "foreign::word")]
+    marker: Option<Cow<'a, str>>,
+    #[serde(borrow, deserialize_with = "foreign::word")]
+    pub status: Option<Cow<'a, str>>,
+    #[serde(borrow, deserialize_with = "foreign::word")]
+    pub title: Option<Cow<'a, str>>,
+    #[serde(borrow, deserialize_with = "foreign::word")]
+    pub body: Option<Cow<'a, str>>,
+}
+
+impl<'a> SlashResult<'a> {
+    /// `None` for an answer without the marker of such a result.
+    pub(crate) fn read(reply: &'a Value) -> Option<Self> {
+        let result: Self = foreign::view(reply);
+        (result.marker.as_deref() == Some("slash_result")).then_some(result)
+    }
+}
+
 fn command_answer(reply: Value) -> Result<String, String> {
     if let Value::String(text) = reply {
         return Ok(text);
     }
-    let field = |key| reply.get(key).and_then(Value::as_str);
-    if field("marker") == Some("slash_result")
-        && let Some(title) = field("title")
-    {
-        let text = field("body")
-            .filter(|body| !body.is_empty())
-            .map_or_else(|| title.into(), |body| format!("{title}\n\n{body}"));
-        match field("status") {
-            Some("ok") => return Ok(text),
-            Some("error") => return Err(text),
-            _ => (),
-        }
+    let invalid = || Err("The callback returned an invalid slash command result.".into());
+    let Some(SlashResult {
+        status,
+        title: Some(title),
+        body,
+        ..
+    }) = SlashResult::read(&reply)
+    else {
+        return invalid();
+    };
+    let text = match body.as_deref() {
+        None | Some("") => title.into_owned(),
+        Some(body) => format!("{title}\n\n{body}"),
+    };
+    match status.as_deref() {
+        Some("ok") => Ok(text),
+        Some("error") => Err(text),
+        _ => invalid(),
     }
-    Err("The callback returned an invalid slash command result.".into())
 }
 
 pub(super) async fn run_extension(
@@ -193,12 +214,7 @@ pub(super) async fn run_extension(
     progress(host, run, turn, &command.name).await?;
     let answer = match command.call.await {
         Ok(reply) => command_answer(reply),
-        Err(error) => Err(error
-            .envelope()
-            .pointer("/error/message")
-            .and_then(Value::as_str)
-            .unwrap_or("The extension callback did not complete.")
-            .into()),
+        Err(error) => Err(error.message().to_owned()),
     };
     let (markdown, failed) = match answer {
         Ok(text) => (text, false),
@@ -258,6 +274,27 @@ pub(super) async fn audit(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_callback_answers_with_a_text_or_a_slash_result() {
+        let answer = |status: &str, body: Value| {
+            let row = json!({"marker":"slash_result","status":status,"title":"Done","body":body});
+            command_answer(row)
+        };
+        let invalid = "The callback returned an invalid slash command result.";
+        assert_eq!(command_answer(json!("ready")).unwrap(), "ready");
+        assert_eq!(answer("ok", json!("Text")).unwrap(), "Done\n\nText");
+        assert_eq!(answer("ok", json!(7)).unwrap(), "Done");
+        assert_eq!(answer("error", json!("")).unwrap_err(), "Done");
+        assert_eq!(answer("other", json!("Text")).unwrap_err(), invalid);
+        for reply in [
+            json!(null),
+            json!({"marker":"other","status":"ok","title":"Done"}),
+            json!({"marker":"slash_result","status":"ok","title":1}),
+        ] {
+            assert_eq!(command_answer(reply).unwrap_err(), invalid);
+        }
+    }
 
     #[test]
     fn command_path_cannot_expand_the_session_root() {

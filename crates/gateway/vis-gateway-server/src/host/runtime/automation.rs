@@ -4,8 +4,8 @@ use super::*;
 use crate::host::extensions::{
     AutomationCall, InstalledContext, package::manifest::Declaration, run_automation,
 };
-use serde::Deserialize;
-use vis_contract::{automations::AutomationOwner, open::or_default};
+use crate::turns::host_commands::SlashResult;
+use vis_contract::automations::AutomationOwner;
 use vis_gateway_core::{
     automation::{AutomationActivation, AutomationRunner, declared},
     services::ApiFuture,
@@ -172,41 +172,21 @@ impl Installed {
     }
 }
 
-/// The reply of a callback that uses the result of a slash command.
-#[derive(Deserialize)]
-#[serde(tag = "marker")]
-enum Reply {
-    #[serde(rename = "slash_result")]
-    Slash {
-        #[serde(default, deserialize_with = "or_default")]
-        status: Option<String>,
-        #[serde(default, deserialize_with = "or_default")]
-        body: Option<String>,
-        #[serde(default, deserialize_with = "or_default")]
-        title: Option<String>,
-    },
-}
-
 /// The answer of a callback. An empty one is silent.
 fn outcome(reply: Value) -> Result<String, String> {
-    fn text(value: Option<String>) -> Option<String> {
-        let value = value?.trim().to_owned();
-        Some(value).filter(|text| !text.is_empty())
+    fn text(value: Option<&str>) -> Option<String> {
+        let value = value?.trim();
+        (!value.is_empty()).then(|| value.to_owned())
     }
     let answer = match reply {
         Value::Null => None,
-        Value::String(reply) => text(Some(reply)),
+        Value::String(reply) => text(Some(&reply)),
         reply => {
-            let Ok(result) = Reply::deserialize(&reply) else {
+            let Some(result) = SlashResult::read(&reply) else {
                 return Ok(reply.to_string());
             };
-            let Reply::Slash {
-                status,
-                body,
-                title,
-            } = result;
-            let message = text(body).or_else(|| text(title));
-            if status.as_deref() == Some("error") {
+            let message = text(result.body.as_deref()).or_else(|| text(result.title.as_deref()));
+            if result.status.as_deref() == Some("error") {
                 return Err(message.unwrap_or_else(|| "The automation callback failed.".into()));
             }
             message

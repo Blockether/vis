@@ -1,12 +1,31 @@
 //! Load the approved classifier and connect session runs to the guard.
 use super::NativeTurns;
+use serde::Deserialize;
 use serde_json::Value;
-use std::{path::Path, sync::Arc};
+use std::{borrow::Cow, path::Path, sync::Arc};
 use vis_codec::etag::sha256_hex;
+use vis_contract::foreign;
 use vis_gateway_core::turns::Inspection;
 use vis_inference::BertClassifier;
 use vis_injection_guard::Mode;
 pub(super) use vis_injection_guard::{Guard, Run};
+
+/// The settings of the machine that choose the classifier.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Global<'a> {
+    #[serde(borrow, deserialize_with = "foreign::object")]
+    jail: Jail<'a>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Jail<'a> {
+    #[serde(borrow, deserialize_with = "foreign::word")]
+    injection_guard: Option<Cow<'a, str>>,
+    #[serde(borrow, deserialize_with = "foreign::word")]
+    injection_model_sha256: Option<Cow<'a, str>>,
+}
 
 fn load_model(path: &Path, pin: &str) -> Option<Arc<BertClassifier>> {
     use std::io::Read;
@@ -43,16 +62,16 @@ fn configured_model(home: &Path, mode: Mode, pin: Option<String>) -> Option<Arc<
 
 impl NativeTurns {
     pub(crate) async fn configure_injection(&self, home: &Path, global: &Value) {
-        let jail = global.get("jail");
-        let field = |key: &str| jail?.get(key)?.as_str();
-        let mode = match field("injection_guard") {
+        let Global { jail } = foreign::view(global);
+        let mode = match jail.injection_guard.as_deref() {
             Some("off") => Mode::Off,
             Some("rules") => Mode::Rules,
             Some("model") => Mode::Model,
             _ => Mode::Auto,
         };
+        let has_pin = jail.injection_model_sha256.is_some();
         let model = if matches!(mode, Mode::Auto | Mode::Model) {
-            let pin = field("injection_model_sha256").map(str::to_owned);
+            let pin = jail.injection_model_sha256.map(Cow::into_owned);
             let home = home.to_owned();
             tokio::task::spawn_blocking(move || configured_model(&home, mode, pin))
                 .await
@@ -61,10 +80,7 @@ impl NativeTurns {
         } else {
             None
         };
-        if model.is_none()
-            && (mode == Mode::Model
-                || (mode == Mode::Auto && field("injection_model_sha256").is_some()))
-        {
+        if model.is_none() && (mode == Mode::Model || (mode == Mode::Auto && has_pin)) {
             glog!(
                 "Injection classifier unavailable. Check models/injection.vbrt and jail.injection_model_sha256."
             );

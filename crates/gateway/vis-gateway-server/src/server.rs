@@ -1141,16 +1141,7 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
     // Shutdown still cancels work and closes the workers. Its last step
     // writes turn state, which cannot succeed after the store is gone.
     match shutdown {
-        Err(error)
-            if store_watch.is_lost()
-                && error
-                    .envelope()
-                    .pointer("/error/type")
-                    .and_then(Value::as_str)
-                    == Some("store-unavailable") =>
-        {
-            Ok(())
-        }
+        Err(error) if store_watch.is_lost() && error.kind() == "store-unavailable" => Ok(()),
         result => {
             result.map_err(|error| io::Error::other(format!("Cannot end active turns: {error:?}")))
         }

@@ -16,8 +16,56 @@ use crate::client_proof::{
     enrollment::Target,
 };
 use answer::{Answer, Attached};
-use std::time::{Duration, Instant};
+use serde::Deserialize;
+use std::{
+    borrow::Cow,
+    collections::BTreeMap,
+    time::{Duration, Instant},
+};
+use vis_contract::foreign;
 use vis_store::{Error, Result};
+
+/// The outline of a request. Serde also reads a struct from an array, so each level of a body must
+/// be an object here. The body is read again for its fields: that refuses a field that comes twice.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Outline<'a> {
+    #[serde(borrow)]
+    action: Level<BTreeMap<String, Level<ActionFields<'a>>>>,
+}
+
+/// An object, or `None` for any other JSON.
+#[derive(Default, Deserialize)]
+#[serde(transparent)]
+struct Level<T>(
+    #[serde(
+        deserialize_with = "foreign::maybe",
+        bound(deserialize = "T: Deserialize<'de>")
+    )]
+    Option<T>,
+);
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct ActionFields<'a> {
+    #[serde(borrow, deserialize_with = "foreign::word")]
+    format: Option<Cow<'a, str>>,
+}
+
+impl<'a> Outline<'a> {
+    /// `None` for a body that is no object.
+    fn read(body: &'a [u8]) -> Option<Self> {
+        serde_json::from_slice::<Level<Self>>(body).ok()?.0
+    }
+
+    /// The fields of the only action. `None` when the body has none, or one that is no object.
+    fn only_action(&self) -> Option<&ActionFields<'a>> {
+        let actions = self.action.0.as_ref()?;
+        let mut fields = actions.values();
+        let only = fields.next()?.0.as_ref();
+        only.filter(|_| fields.next().is_none())
+    }
+}
 
 #[derive(Default)]
 pub(crate) struct Picker(Option<Selection>);
@@ -37,7 +85,7 @@ struct Download {
     content: FileContent<Vec<u8>>,
 }
 
-#[derive(Clone, Copy, serde::Deserialize)]
+#[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum TextFormat {
     Markdown,

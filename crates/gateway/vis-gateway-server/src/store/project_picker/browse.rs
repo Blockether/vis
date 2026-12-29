@@ -1,11 +1,10 @@
 //! One shared project candidate supplied by the host, scoped to one tab.
 //! Only the picker can publish its metadata or content.
 use super::{
-    Answer, Approved, Attached, Client, Error, Login, Picker, Query, Reply, Requests, Result,
-    Target, TextFormat, answer::Shared,
+    Answer, Approved, Attached, Client, Error, Login, Outline, Picker, Query, Reply, Requests,
+    Result, Target, TextFormat, answer::Shared,
 };
 use serde::Deserialize;
-use serde_json::Value;
 use vis_codec::base64::base64_encode;
 
 pub(crate) struct Browser {
@@ -63,9 +62,7 @@ impl Browser {
         body: &[u8],
         send: impl FnOnce(Answer),
     ) {
-        // Serde also accepts positional arrays for structs. Require objects at
-        // each level and still decode the original bytes to reject duplicates.
-        let Ok(Value::Object(fields)) = serde_json::from_slice::<Value>(body) else {
+        let Some(outline) = Outline::read(body) else {
             send(Answer::DENIED);
             return;
         };
@@ -73,12 +70,7 @@ impl Browser {
             serde_json::from_slice(body),
             Ok(Discover { discover: true })
         );
-        if !discover
-            && !fields
-                .get("action")
-                .and_then(Value::as_object)
-                .is_some_and(|action| action.len() == 1 && action.values().all(Value::is_object))
-        {
+        if !discover && outline.only_action().is_none() {
             send(Answer::DENIED);
             return;
         }

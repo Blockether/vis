@@ -5,7 +5,10 @@ use crate::{config::NativeConfigFiles, host::extensions::package::gateway_call::
 use serde::Deserialize;
 use std::sync::Arc;
 use vis_config::{Config, ConfigPaths, ConfigSources};
-use vis_contract::{foreign, open::or_default};
+use vis_contract::{
+    foreign,
+    open::{Object, or_default},
+};
 
 const MAX_DOTENV_BYTES: u64 = 256 * 1024;
 
@@ -39,7 +42,7 @@ impl Environment {
         .await
         .ok()?;
         Some(Self {
-            declared: sources_of(&foreign::view::<Variables>(config.raw()).environment),
+            declared: sources_of(foreign::view(config.raw())),
             root: root.map(Path::to_owned),
             dotenv: None,
         })
@@ -90,17 +93,18 @@ impl Environment {
 /// The variables that the configuration declares, each in one of several shapes.
 #[derive(Default, Deserialize)]
 #[serde(default)]
-struct Variables {
-    environment: Value,
+pub(crate) struct Variables {
+    #[serde(deserialize_with = "foreign::object")]
+    pub environment: Object,
 }
 
 /// The names that the configuration gives a source. Null and false give none. An entry of
 /// another shape has no value, and no fallback.
-fn sources_of(environment: &Value) -> BTreeMap<String, Source> {
-    let entries = environment.as_object().into_iter().flatten();
+fn sources_of(variables: Variables) -> BTreeMap<String, Source> {
+    let entries = variables.environment.into_iter();
     entries
-        .filter(|(_, entry)| !entry.is_null() && **entry != false)
-        .map(|(name, entry)| (name.clone(), shaped(entry.clone()).unwrap_or_default()))
+        .filter(|(_, entry)| !entry.is_null() && *entry != false)
+        .map(|(name, entry)| (name, shaped(entry).unwrap_or_default()))
         .collect()
 }
 
@@ -187,11 +191,11 @@ LOCAL=local
         )
         .unwrap();
         let mut env = Environment {
-            declared: sources_of(&json!({
+            declared: sources_of(foreign::view(json!({"environment": {
                 "DECLARED": {"literal": 3}, "MASK": {"dotenv": "MASK"},
                 "VALUE": {"dotenv": "ALIAS"}, "UNSET": {"command": ["not-run"]},
                 "LOCAL": false, "ODD": ["LOCAL"],
-            })),
+            }}))),
             root: Some(temp.0.clone()),
             dotenv: None,
         };

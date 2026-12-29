@@ -423,32 +423,57 @@ fn request(server: &str, params: Value) -> Option<(Value, Vec<Field>)> {
         .collect::<Option<Vec<_>>>()?;
     let nodes = fields.iter().map(Field::node).collect::<Option<Vec<_>>>()?;
     let message = filled(params.message.as_ref()).map(str::trim);
-    let (nodes, description) = if nodes.is_empty() {
-        let text = message.unwrap_or("Continue?");
-        let question = json!([{"id":"question","type":"paragraph","text":text}]);
-        (question, None)
+    let title = format!("MCP server {server} asks for input");
+    let (submit_label, cancel_label) = ("Send", "Decline");
+    let body = if nodes.is_empty() {
+        let text = message.unwrap_or("Continue?").to_owned();
+        json!(Asked {
+            title,
+            submit_label,
+            cancel_label,
+            nodes: vec![Paragraph::new("question", text)],
+            description: None,
+        })
     } else {
-        (json!(nodes), message)
+        json!(Asked {
+            title,
+            submit_label,
+            cancel_label,
+            nodes,
+            description: message,
+        })
     };
-    let body = json!(Asked {
-        title: format!("MCP server {server} asks for input"),
-        submit_label: "Send",
-        cancel_label: "Decline",
-        nodes,
-        description,
-    });
     Some((body, fields))
 }
 
-/// The View that asks for the input.
+/// The View that asks the person for the input or the permission.
 #[derive(Serialize)]
-struct Asked<'a> {
-    title: String,
-    submit_label: &'static str,
-    cancel_label: &'static str,
-    nodes: Value,
+pub(super) struct Asked<'a, Node> {
+    pub title: String,
+    pub submit_label: &'static str,
+    pub cancel_label: &'static str,
+    pub nodes: Vec<Node>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    description: Option<&'a str>,
+    pub description: Option<&'a str>,
+}
+
+/// A text of the View.
+#[derive(Serialize)]
+pub(super) struct Paragraph {
+    id: String,
+    #[serde(rename = "type")]
+    kind: &'static str,
+    text: String,
+}
+
+impl Paragraph {
+    pub(super) fn new(id: impl Into<String>, text: String) -> Self {
+        Self {
+            id: id.into(),
+            kind: "paragraph",
+            text,
+        }
+    }
 }
 
 fn content(fields: &[Field], values: &Map<String, Value>) -> Option<Map<String, Value>> {
