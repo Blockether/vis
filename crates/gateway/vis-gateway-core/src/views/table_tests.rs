@@ -1,45 +1,64 @@
-use super::{derive, number, numbers};
-use crate::views::ops::Op;
+use super::{copy_numbers, number, numbers};
+use crate::views::{materialize::apply, ops::Op};
+use serde::Deserialize;
 use serde_json::{Value, json};
+use vis_contract::{
+    open,
+    view::{Component, ComponentTable, LiveView, Row},
+};
 
-fn fixture() -> Value {
-    let text = include_str!("../../../../../contract/fixtures/table-order.json");
-    serde_json::from_str(text).expect("table-order.json is JSON")
+/// `contract/fixtures/table-order.json`.
+#[derive(Deserialize)]
+struct Fixture {
+    cases: Vec<Case>,
 }
 
-/// Drop what the gateway sets, so a test can set it again.
-fn authored(mut table: Value) -> Value {
-    for key in ["columns", "rows"] {
-        for item in table[key].as_array_mut().into_iter().flatten() {
-            if let Some(item) = item.as_object_mut() {
-                item.shift_remove("is_numeric");
-                item.shift_remove("numbers");
-            }
-        }
-    }
-    table
+#[derive(Deserialize)]
+struct Case {
+    name: String,
+    table: Value,
 }
 
-/// Numbers compare by value, so 10 and 10.0 are the same.
-fn same(a: &Value, b: &Value) -> bool {
-    match (a, b) {
-        (Value::Number(x), Value::Number(y)) => x.as_f64() == y.as_f64(),
-        (Value::Array(x), Value::Array(y)) => {
-            x.len() == y.len() && x.iter().zip(y).all(|(x, y)| same(x, y))
-        }
-        (Value::Object(x), Value::Object(y)) => {
-            x.len() == y.len() && x.iter().all(|(k, v)| y.get(k).is_some_and(|w| same(v, w)))
-        }
-        _ => a == b,
+fn table(mut fields: Value) -> ComponentTable {
+    for (key, value) in [
+        ("id", json!("t")),
+        ("max_rows", json!(9)),
+        ("order", json!("insertion")),
+    ] {
+        let fields = fields.as_object_mut().unwrap();
+        fields.entry(key).or_insert(value);
     }
+    serde_json::from_value(fields).unwrap()
+}
+
+fn row(id: &str, cell: &str) -> Row {
+    Row::new(id.into(), vec![cell.into()])
 }
 
 #[test]
 fn the_gateway_sets_the_fixture_numbers() {
-    for case in fixture()["cases"].as_array().into_iter().flatten() {
-        let mut table = authored(case["table"].clone());
-        numbers(&mut table);
-        assert!(same(&table, &case["table"]), "{}: {table}", case["name"]);
+    let text = include_str!("../../../../../contract/fixtures/table-order.json");
+    let fixture: Fixture = serde_json::from_str(text).unwrap();
+    assert!(!fixture.cases.is_empty());
+    for Case { name, table: given } in fixture.cases {
+        let expected = table(given);
+        let mut read = expected.clone();
+        for column in &mut read.columns {
+            column.is_numeric = None;
+        }
+        for row in &mut read.rows {
+            row.numbers = None;
+        }
+        numbers(&mut read);
+        assert_eq!(read.columns, expected.columns, "{name}");
+        // 10 and 10.0 are the same here.
+        let values = |table: &ComponentTable| -> Vec<_> {
+            let read = |number: &Option<open::Number>| number.map(open::Number::as_f64);
+            let rows = table.rows.iter();
+            rows.map(|row| Some(row.numbers.as_ref()?.iter().map(read).collect::<Vec<_>>()))
+                .collect()
+        };
+        assert_eq!(values(&read), values(&expected), "{name}");
     }
 }
 
@@ -77,41 +96,75 @@ fn numbers_read_like_javascript() {
 
 #[test]
 fn a_table_without_numbers_keeps_its_rows() {
-    let mut table =
-        json!({"columns":[{"id":"a","label":"A"}],"rows":[{"id":"r","cells":["x"],"numbers":[1]}]});
-    numbers(&mut table);
-    assert_eq!(table["rows"][0].get("numbers"), None);
-    assert_eq!(table["columns"][0].get("is_numeric"), None);
+    let mut table = table(
+        json!({"columns":[{"id":"a","label":"A"}],"rows":[{"id":"r","cells":["x"],"numbers":[1]}]}),
+    );
+    assert!(!numbers(&mut table));
+    assert_eq!(table.rows, [row("r", "x")]);
+    assert_eq!(table.columns[0].is_numeric, None);
 }
 
-/// The operation after `derive`, and the one that comes after it.
-fn derived(table: &mut Value, op: Value) -> (Value, Option<Value>) {
-    let Ok(Op::Node(mut op)) = Op::read(op) else {
-        panic!("a node operation");
-    };
-    let next = derive(table, &mut op).map(|next| Op::Node(next).into_wire());
-    (Op::Node(op).into_wire(), next)
+#[test]
+fn a_row_has_a_number_for_each_column() {
+    let mut table = table(json!({
+        "columns": [{"id":"a","label":"A"}, {"id":"b","label":"B"}, {"id":"c","label":"C"}],
+        "rows": [{"id":"r","cells":["1","x"]}, {"id":"s","cells":["","2","3"]}],
+    }));
+    assert!(numbers(&mut table));
+    let rows: Vec<_> = table.rows.iter().map(|row| json!(row.numbers)).collect();
+    assert_eq!(rows, [json!([1.0, null, null]), json!([null, null, 3.0])]);
 }
 
 #[test]
 fn an_op_carries_the_numbers_of_its_rows() {
-    let mut table = json!({"id":"t","columns":[{"id":"n","label":"N"}],"rows":[{"id":"a","cells":["1"]},{"id":"b","cells":["2"]}]});
+    let mut table = table(json!({"columns":[{"id":"n","label":"N"}],"rows":[]}));
+    table.rows = vec![row("a", "1"), row("b", "2")];
     numbers(&mut table);
-    let op = json!({"op":"append","node_id":"t","rows":[{"id":"b","cells":["2"]}]});
-    let (op, next) = derived(&mut table, op);
-    assert_eq!(next, None);
-    assert_eq!(op["rows"][0]["numbers"], json!([2.0]));
+    let mut rows = [row("b", "2"), row("gone", "3")];
+    copy_numbers(&table, &mut rows);
+    assert_eq!(json!(rows[0].numbers), json!([2.0]));
+    assert_eq!(rows[1].numbers, None);
 }
 
 #[test]
+fn a_text_cell_ends_a_numeric_column() {
+    let mut table = table(json!({"columns":[{"id":"n","label":"N"}],"rows":[]}));
+    table.rows = vec![row("a", "1")];
+    assert!(numbers(&mut table));
+    assert!(!numbers(&mut table));
+    table.rows.push(row("b", "x"));
+    assert!(numbers(&mut table));
+    assert_eq!(table.columns[0].is_numeric, None);
+    assert!(table.rows.iter().all(|row| row.numbers.is_none()));
+}
+
+/// A client changes only the rows of an operation, so it needs the other ones too.
+#[test]
 fn a_changed_numeric_column_sends_the_whole_table() {
-    let mut table = json!({"id":"t","columns":[{"id":"n","label":"N"}],"rows":[{"id":"a","cells":["1"]},{"id":"b","cells":["x"]}]});
-    let op = json!({"op":"append","node_id":"t","rows":[{"id":"b","cells":["x"]}]});
-    // Before the op, the column was numeric; the text cell turns it to text.
-    table["columns"][0]["is_numeric"] = json!(true);
-    let set = derived(&mut table, op).1.expect("a whole-table set");
-    assert_eq!(set["op"], "set");
-    assert_eq!(set["node_id"], "t");
-    assert_eq!(set["columns"][0].get("is_numeric"), None);
-    assert_eq!(set["rows"][0].get("numbers"), None);
+    let mut table = table(json!({"columns":[{"id":"n","label":"N"}],"rows":[]}));
+    table.rows = vec![row("a", "1")];
+    numbers(&mut table);
+    let nodes = vec![Component::Table(table.into())];
+    let mut view = LiveView::new("v".into(), "Table".into(), Vec::new(), nodes, 0, 1, 0);
+    let mut sent = |cell: &str| {
+        let op = json!({"op":"append","node_id":"t","rows":[{"id":"b","cells":[cell]}]});
+        let ops = vec![Op::read(op).unwrap()];
+        let (next, ops) = apply(view.clone(), ops, 1, 0).unwrap();
+        view = next;
+        json!(ops)
+    };
+    let row = |cell: &str| json!({"id": "b", "cells": [cell]});
+    let numeric = json!({"id": "b", "cells": ["2"], "numbers": [2.0]});
+    assert_eq!(
+        sent("2"),
+        json!([{"op": "append", "node_id": "t", "rows": [numeric]}])
+    );
+    let table = json!({
+        "op": "set", "node_id": "t", "columns": [{"id": "n", "label": "N"}],
+        "rows": [{"id": "a", "cells": ["1"]}, row("x")],
+    });
+    assert_eq!(
+        sent("x"),
+        json!([{"op": "append", "node_id": "t", "rows": [row("x")]}, table])
+    );
 }

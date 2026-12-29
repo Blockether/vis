@@ -1,7 +1,7 @@
 //! The summary of an app, as `view.open` and the list of the views send it.
 
-use serde_json::{Value, json};
-use vis_contract::view::{LiveView, LiveViewSummary};
+use serde_json::json;
+use vis_contract::view::{Component, ComponentParagraph, LiveView, LiveViewSummary};
 use vis_testkit::heap::{Counting, used};
 
 #[global_allocator]
@@ -42,7 +42,8 @@ fn a_summary_has_each_key_but_not_the_body() {
 #[test]
 fn a_summary_is_written_without_a_copy() {
     let mut app = app(1);
-    app.nodes = vec![Value::from("x".repeat(1000)); 1000];
+    let text = ComponentParagraph::new("p".into(), "x".repeat(1000));
+    app.nodes = vec![Component::Paragraph(text.into()); 1000];
     let summary = LiveViewSummary::from(&app);
     let mut out = Vec::with_capacity(1024);
     let (written, used) = used(|| serde_json::to_writer(&mut out, &summary));

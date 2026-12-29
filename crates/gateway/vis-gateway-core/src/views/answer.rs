@@ -1,7 +1,6 @@
 //! What a door of a view answers. Each answer is written once, without a tree of JSON.
 
 use serde::{Serialize, Serializer};
-use serde_json::{Value, json};
 use vis_contract::view::{
     DraftEntry, LiveView, LiveViewSummary, Submission, ViewEvents, ViewOpened, ViewState,
     ViewStatus, ViewWatchReply,
@@ -20,33 +19,6 @@ pub enum ViewAnswer {
     Replied(Box<Replied>),
     Watch(Box<ViewWatchReply>),
     Events(Box<ViewEvents>),
-}
-
-impl ViewAnswer {
-    /// The answer as a tree, for a host that checks or changes it. The nodes move.
-    #[must_use]
-    pub fn into_json(mut self) -> Value {
-        let nodes = self.view_mut().map(|view| std::mem::take(&mut view.nodes));
-        let mut row = json!(self);
-        if let (Some(nodes), Some(place)) = (nodes, row.pointer_mut("/view/nodes")) {
-            *place = nodes.into();
-        }
-        row
-    }
-
-    pub(super) fn view_mut(&mut self) -> Option<&mut LiveView> {
-        match self {
-            Self::Opened(opened) => Some(&mut opened.view),
-            Self::State(state) => state.view.as_mut(),
-            Self::Status(_)
-            | Self::Archived(_)
-            | Self::Verdict(_)
-            | Self::Moved(_)
-            | Self::Replied(_)
-            | Self::Watch(_)
-            | Self::Events(_) => None,
-        }
-    }
 }
 
 impl From<ViewOpened> for ViewAnswer {

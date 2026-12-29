@@ -5,11 +5,13 @@ mod catalog;
 mod comments;
 #[cfg(test)]
 mod cost_tests;
+mod declared;
 mod delivery;
 mod doors;
 mod extension;
 mod faults;
 mod form;
+mod items;
 mod logic;
 mod logs;
 mod materialize;
@@ -62,9 +64,9 @@ use vis_contract::{
     event::{self, Payload, ViewClosed, ViewClosedLive, ViewPatched, ViewPatchedKind},
     nullable::Nullable,
     view::{
-        LivePatch, LiveResult, LiveView, Placement, Submission, ViewEnding, ViewEvent,
-        ViewEventKind, ViewEvents, ViewOpened, ViewPicture, ViewReadiness, ViewState, ViewStatus,
-        ViewWatch, ViewWatchReply,
+        ClientOp, Component, LivePatch, LiveResult, LiveView, Placement, Submission, ViewEnding,
+        ViewEvent, ViewEventKind, ViewEvents, ViewOpened, ViewPicture, ViewReadiness, ViewState,
+        ViewStatus, ViewWatch, ViewWatchReply,
     },
 };
 
@@ -336,7 +338,7 @@ impl Entry {
 
     /// The patches after `since` when they have less text than the whole view.
     pub(crate) fn answer(&self, since: Option<u64>) -> Answer {
-        let mut view = self.picture();
+        let view = self.picture();
         let Some(since) = since else {
             return Answer::View(view.into());
         };
@@ -350,11 +352,8 @@ impl Entry {
         };
         let patches: Vec<_> = deltas.iter().skip(start).cloned().collect();
         drop(deltas);
-        let size = patches
-            .iter()
-            .map(|delta| delta.text_chars())
-            .sum::<usize>();
-        if size < view_chars(&mut view) {
+        let size = patches.iter().map(|delta| text_chars(&delta.patch));
+        if size.sum::<usize>() < text_chars(&view) {
             return Answer::Patches(patches);
         }
         Answer::View(view.into())
@@ -399,17 +398,17 @@ impl Entry {
             return Ok(None);
         }
         let view = row.picture(is_owner_gone);
-        let Some(Edit { mut ops, event }) = make(&view)? else {
+        let Some(Edit { ops, event }) = make(&view)? else {
             return Ok(None);
         };
         let (seq, stored) = if ops.is_empty() && event.is_some() {
             (view.seq, None)
         } else {
             let seq = next_seq(view.seq)?;
-            row.view = materialize::apply(view, &mut ops, seq, now)?;
+            let (view, ops) = materialize::apply(view, ops, seq, now)?;
+            row.view = view;
             logs::capture(&mut row, &ops);
             self.keep_writes(&row.view, &ops, seq);
-            let ops = ops.into_iter().map(Op::into_wire).collect();
             let view_id = self.id.clone();
             let delta = Arc::new(Delta {
                 first_seq: seq,
@@ -445,13 +444,13 @@ impl Entry {
     }
 
     /// Remember which nodes `ops` wrote. A removed node goes when there are too many.
-    fn keep_writes(&self, view: &LiveView, ops: &[Op], seq: u64) {
+    fn keep_writes(&self, view: &LiveView, ops: &[ClientOp], seq: u64) {
         let mut writes = self.writes.lock();
-        let written = ops.iter().filter_map(Op::written);
+        let written = ops.iter().filter_map(ops::written);
         writes.extend(written.map(|id| (id.to_owned(), seq)));
         if writes.len() > WRITE_LIMIT {
             let held = node::flatten(&view.nodes).into_iter();
-            let held: HashSet<_> = held.filter_map(node::Node::id).collect();
+            let held: HashSet<_> = held.map(Component::id).collect();
             writes.retain(|id, _| held.contains(id.as_str()));
         }
     }
@@ -593,34 +592,14 @@ fn owner_event(view_id: &str, event: &ViewEvent) -> Value {
     json!(OwnerEvent { event, view_id })
 }
 
-impl Delta {
-    fn text_chars(&self) -> usize {
-        let ops = self.patch.ops.iter().map(text_chars).sum::<usize>();
-        ops.saturating_add(self.patch.view_id.encode_utf16().count())
-    }
-}
-
 fn next_seq(seq: u64) -> Result<u64, ApiError> {
     let next = seq.checked_add(1);
     next.ok_or_else(|| invalid_patch("the View sequence is exhausted"))
 }
 
-fn text_chars(v: &Value) -> usize {
-    match v {
-        Value::String(s) => s.encode_utf16().count(),
-        Value::Object(m) => m.values().map(text_chars).sum(),
-        Value::Array(a) => a.iter().map(text_chars).sum(),
-        _ => 0,
-    }
-}
-
-/// The text of the whole view. The nodes move out and back.
-fn view_chars(view: &mut LiveView) -> usize {
-    let nodes = std::mem::take(&mut view.nodes);
-    let head = text_chars(&json!(view));
-    view.nodes = nodes;
-    let nodes = view.nodes.iter().map(text_chars).sum::<usize>();
-    head.saturating_add(nodes)
+/// How much text a client gets with `value`.
+fn text_chars(value: &impl Serialize) -> usize {
+    vis_codec::json::text_units(value, usize::MAX).unwrap_or(usize::MAX)
 }
 
 #[derive(Debug)]
@@ -726,6 +705,10 @@ impl ViewRegistry {
     }
 
     fn restore(&self, mut row: ViewRecord) -> Option<EntryRef> {
+        // An entry that is here already is newer than its row.
+        if let Some(entry) = self.entries.lock().get(&row.view.id) {
+            return Some(entry.clone());
+        }
         // A view file can be corrupt. Load only a picture that publish could make.
         if !materialize::stored_ok(&row.view) {
             return None;

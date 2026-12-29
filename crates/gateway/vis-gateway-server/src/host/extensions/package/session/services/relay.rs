@@ -558,7 +558,7 @@ mod tests {
             }),
         ))
         .unwrap();
-        let live = live.into_json();
+        let live = json!(live);
         let inputs = Inputs::new(Secrets::default());
         let input = open_input(&gw, sid);
         let cancel = vis_tools::worker::host::CallbackCancel::default();

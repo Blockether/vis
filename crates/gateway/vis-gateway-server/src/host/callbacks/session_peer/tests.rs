@@ -866,7 +866,7 @@ async fn a_revoked_callback_cannot_close_a_view_after_loading_it() {
         assert!(views.1.lock().is_empty());
         assert!(store.row.lock().as_ref().unwrap().result.is_none());
         let closed = gw.views().guest_app_operation(&gw, ("session", "activation"), "gen", close, &|_| {}, &|| Ok(())).await.unwrap();
-        let closed = closed.into_json();
+        let closed = json!(closed);
         assert_eq!((&closed["is_open"], &closed["result"]), (&json!(false), &json!("Done.")));
     }.await;
 }

@@ -1291,7 +1291,7 @@ impl TurnStarted {
 }
 
 /// `view.json` `/$defs/close_event`.
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "kind", try_from = "ViewClosedFields")]
 pub enum ViewClosed {
     #[serde(rename = "input")]
@@ -1305,7 +1305,7 @@ pub enum ViewClosed {
 }
 
 /// The fields of `ViewClosed::Live`.
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct ViewClosedLive {
     /// Bounds: `minLength` 1, `pattern` `\S`.
     pub view_id: String,
@@ -1382,7 +1382,7 @@ impl TryFrom<ViewClosedFields> for ViewClosed {
 }
 
 /// `view.json` `/$defs/open_event`.
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "kind", try_from = "ViewOpenedFields")]
 pub enum ViewOpened {
     #[serde(rename = "input")]
@@ -1444,7 +1444,7 @@ impl TryFrom<ViewOpenedFields> for ViewOpened {
 
 /// Bounds: a rule in `oneOf`.
 /// `view.json` `/$defs/patch_event`.
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ViewPatched {
     pub kind: ViewPatchedKind,
     /// Bounds: `minLength` 1, `pattern` `\S`.

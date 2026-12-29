@@ -316,6 +316,10 @@ crate::vocab::vocabulary! {
         Path => "path",
         Url => "url",
     }
+    /// `view.json` `/$defs/live_table/properties/op`.
+    LiveTableOp {
+        Set => "set",
+    }
     /// How serious one app log entry is.
     /// `view.json` `/$defs/log_level`.
     LogLevel {
@@ -782,6 +786,35 @@ impl ChartSeries {
             label,
             tone: None,
             values,
+        }
+    }
+}
+
+/// One operation of a patch as a client gets it.
+/// `view.json` `/$defs/client_op`.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(untagged, try_from = "crate::open::Any")]
+pub enum ClientOp {
+    LiveOp(Box<LiveOp>),
+    LiveTable(Box<LiveTable>),
+}
+
+impl TryFrom<crate::open::Any> for ClientOp {
+    type Error = String;
+
+    fn try_from(value: crate::open::Any) -> Result<Self, String> {
+        match value {
+            crate::open::Any::Object(_) if value.get("columns").is_some() => {
+                crate::open::exact(value).map(Self::LiveTable)
+            }
+            crate::open::Any::Object(_) => crate::open::exact(value).map(Self::LiveOp),
+            crate::open::Any::Null
+            | crate::open::Any::Bool(_)
+            | crate::open::Any::Number(_)
+            | crate::open::Any::String(_)
+            | crate::open::Any::Array(_) => {
+                Err("The value is not one of: object, object.".to_owned())
+            }
         }
     }
 }
@@ -4215,7 +4248,7 @@ pub struct InputResult {
 /// Public input View projection. Routing, validation rules and secret-storage flags stay at the
 /// host; created_at and origin are engine stamps.
 /// `view.json` `/$defs/input_view`.
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct InputView {
     /// Bounds: `minLength` 1, `pattern` `\S`.
     pub id: String,
@@ -4228,7 +4261,7 @@ pub struct InputView {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
     /// Bounds: `minItems` 1.
-    pub nodes: Vec<crate::open::Any>,
+    pub nodes: Vec<Component>,
     /// Bounds: `minLength` 1, `pattern` `\S`.
     pub submit_label: String,
     /// Bounds: `minLength` 1, `pattern` `\S`.
@@ -4337,7 +4370,7 @@ impl ListItem {
 /// Public live close receipt. SSE may omit the already-streamed view; consumers retain the picture
 /// assembled from open and patch events. Journal polling may include the settled view.
 /// `view.json` `/$defs/live_close`.
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct LiveClose {
     /// Bounds: `minLength` 1, `pattern` `\S`.
     pub view_id: String,
@@ -4871,17 +4904,17 @@ pub struct LiveOwner {
 }
 
 /// `view.json` `/$defs/live_patch`.
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct LivePatch {
     /// Bounds: `minLength` 1, `pattern` `\S`.
     pub view_id: String,
     pub seq: u64,
     /// Bounds: `minItems` 1.
-    pub ops: Vec<crate::open::Any>,
+    pub ops: Vec<ClientOp>,
 }
 
 /// `view.json` `/$defs/live_result`.
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct LiveResult {
     /// Bounds: `minLength` 1, `pattern` `\S`.
     pub view_id: String,
@@ -4930,8 +4963,22 @@ impl LiveResult {
     }
 }
 
+/// All columns and rows of a table. The gateway adds it to a patch that changed which columns are
+/// numeric.
+/// `view.json` `/$defs/live_table`.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct LiveTable {
+    pub op: LiveTableOp,
+    /// Bounds: `minLength` 1, `pattern` `\S`.
+    pub node_id: String,
+    /// Bounds: `minItems` 1.
+    pub columns: Vec<TableColumn>,
+    /// Bounds: `maxItems` 5000.
+    pub rows: Vec<Row>,
+}
+
 /// `view.json` `/$defs/live_view`.
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct LiveView {
     /// Bounds: `minLength` 1, `pattern` `\S`.
     pub id: String,
@@ -5007,7 +5054,7 @@ pub struct LiveView {
     /// Bounds: `minItems` 1, `uniqueItems` true.
     pub channel_ids: Vec<String>,
     /// Bounds: `minItems` 1.
-    pub nodes: Vec<crate::open::Any>,
+    pub nodes: Vec<Component>,
     /// The keyboard shortcuts of an app, with unique keys. Only an app takes shortcuts.
     /// Bounds: `maxItems` 32.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -5045,7 +5092,7 @@ impl LiveView {
         id: String,
         title: String,
         channel_ids: Vec<String>,
-        nodes: Vec<crate::open::Any>,
+        nodes: Vec<Component>,
         timeout_ms: u64,
         seq: u64,
         created_at: u64,
@@ -6067,7 +6114,7 @@ pub struct ViewClose {
 
 /// How a live view ended: its result, or one word for an app that a new one replaced.
 /// `gateway.json` `/$defs/view_ending`.
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(untagged, try_from = "crate::open::Any")]
 pub enum ViewEnding {
     Object(Box<LiveResult>),
@@ -6165,7 +6212,7 @@ impl ViewEvent {
 }
 
 /// `gateway.json` `/$defs/sdk_view_events`.
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ViewEvents {
     pub events: Vec<ViewEvent>,
     pub cursor: u64,
@@ -6249,7 +6296,7 @@ impl ViewLog {
 }
 
 /// `gateway.json` `/$defs/sdk_view_result`.
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ViewOpened {
     /// Bounds: `minLength` 1.
     pub view_id: String,
@@ -6316,7 +6363,7 @@ impl ViewOutcome {
 }
 
 /// `view.json` `/$defs/view`.
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ViewPicture {
     /// Bounds: `minLength` 1, `pattern` `\S`.
     pub title: String,
@@ -6330,13 +6377,13 @@ pub struct ViewPicture {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub state: Option<crate::open::Object>,
     /// Bounds: `minItems` 0.
-    pub nodes: Vec<crate::open::Any>,
+    pub nodes: Vec<Component>,
 }
 
 impl ViewPicture {
     /// The required fields. Each other field is absent.
     #[must_use]
-    pub const fn new(title: String, nodes: Vec<crate::open::Any>) -> Self {
+    pub const fn new(title: String, nodes: Vec<Component>) -> Self {
         Self {
             title,
             description: None,
@@ -6378,7 +6425,7 @@ impl ViewReply {
 }
 
 /// `gateway.json` `/$defs/sdk_view_state`.
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ViewState {
     pub view_id: String,
     pub is_open: bool,
@@ -6402,7 +6449,7 @@ impl ViewState {
 }
 
 /// `gateway.json` `/$defs/sdk_view_status`.
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ViewStatus {
     /// Bounds: `minLength` 1.
     pub view_id: String,
@@ -6444,7 +6491,7 @@ pub struct ViewWatch {
 }
 
 /// `gateway.json` `/$defs/sdk_view_watch_reply`.
-#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ViewWatchReply {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub watch_id: Option<String>,

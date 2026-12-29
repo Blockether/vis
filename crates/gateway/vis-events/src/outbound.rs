@@ -1,4 +1,5 @@
 use crate::{Frame, Payload};
+#[cfg(test)]
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
@@ -35,30 +36,14 @@ pub(crate) struct Outbound {
     seen_apps: HashSet<(Sid, String)>,
 }
 
-fn chars_above<'a>(values: impl IntoIterator<Item = &'a Value>) -> bool {
-    fn used(x: &Value, left: &mut usize) -> bool {
-        match x {
-            Value::String(s) => {
-                let size = s.encode_utf16().take(*left + 1).count();
-                if size > *left {
-                    return true;
-                }
-                *left -= size;
-                false
-            }
-            Value::Object(m) => m.values().any(|v| used(v, left)),
-            Value::Array(a) => a.iter().any(|v| used(v, left)),
-            Value::Null | Value::Bool(_) | Value::Number(_) => false,
-        }
-    }
-    let mut left = APP_ELIDE_CHARS;
-    values.into_iter().any(|v| used(v, &mut left))
+/// True when `value` has more text than a client wants at once.
+fn is_much(value: &impl serde::Serialize) -> bool {
+    vis_codec::json::text_units(value, APP_ELIDE_CHARS).is_none()
 }
 
 /// The body of an app is long. The client reads it when it shows the app.
 fn is_long(view: &LiveView) -> bool {
-    let rest = json!([view.log, view.submissions, view.agent_note]);
-    chars_above(view.nodes.iter().chain([&rest]))
+    is_much(&(&view.nodes, &view.log, &view.submissions, &view.agent_note))
 }
 
 impl Outbound {
@@ -203,7 +188,7 @@ impl Sent {
 /// The patch of an app without its operations, when they are long.
 fn elided(event: &ViewPatched) -> Option<ViewPatched> {
     let patch = event.patch.as_ref()?;
-    chars_above(&patch.ops).then(|| ViewPatched {
+    is_much(&patch.ops).then(|| ViewPatched {
         patch: None,
         is_elided: Some(true),
         last_seq: Some(patch.seq),

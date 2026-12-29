@@ -435,6 +435,14 @@ impl Fields {
     pub(crate) fn iter(&self) -> impl Iterator<Item = (&str, &Rule)> {
         self.0.iter().map(|(name, rule)| (&**name, rule))
     }
+
+    /// True when each field of `given` has a rule here and keeps it. It says nothing about the
+    /// fields that are not there.
+    pub(crate) fn fit(&'static self, given: &serde_json::Map<String, Value>) -> bool {
+        let is_ok =
+            |(key, value): (&String, &Value)| self.get(key).is_some_and(|rule| fits(rule, value));
+        given.iter().all(is_ok)
+    }
 }
 
 impl<'de> Deserialize<'de> for Fields {
@@ -533,6 +541,20 @@ impl Rule {
 
     pub(crate) fn default(&self) -> Option<&Value> {
         self.form()?.default.as_deref()
+    }
+
+    /// True when a list may have `count` items.
+    pub(crate) fn holds(&'static self, count: usize) -> bool {
+        self.settled().is_some_and(|form| {
+            form.min_items.is_none_or(|least| count >= least)
+                && form.max_items.is_none_or(|most| count <= most)
+        })
+    }
+
+    /// True when a list may have `item` in it.
+    pub(crate) fn item_fits(&'static self, item: &Value) -> bool {
+        let rule = self.settled().and_then(|form| form.items.as_ref());
+        rule.is_none_or(|rule| fits(rule, item))
     }
 
     /// The named form of the items of a list.

@@ -6,7 +6,7 @@ use super::{
     FormOpening, Owner, ViewRegistry, fields,
     form::{Form, secret_handle},
     id, invalid_patch,
-    node::{Node, children_mut, flatten},
+    node::flatten,
     operator::{Step, Stop},
 };
 use crate::{ApiError, Gateway, ports::Clock};
@@ -17,7 +17,7 @@ use std::{collections::BTreeMap, sync::Arc};
 use vis_codec::lock::Lock;
 use vis_contract::{
     open::Object,
-    view::{InputAnswer, InputReason, ViewRefusal},
+    view::{Component, InputAnswer, InputReason, ViewRefusal},
 };
 
 const VALIDATE_MS: u64 = 10_000;
@@ -274,28 +274,12 @@ fn counts(spec: &Object, fields: &[Field]) -> Result<BTreeMap<String, u8>, ApiEr
     counts.collect()
 }
 
-/// A client gets no secret and no word about which text is one.
-fn mask(nodes: &mut [Value]) {
-    for node in nodes {
-        let is_secret = Node::new(node).is_secret();
-        if let Some(row) = node.as_object_mut() {
-            row.shift_remove("is_secret");
-            if is_secret {
-                row.shift_remove("default");
-                row.shift_remove("value");
-            }
-        }
-        if let Some(children) = children_mut(node) {
-            mask(children);
-        }
-    }
-}
-
 impl Input {
-    pub(super) fn new(spec: &Object, nodes: &mut [Value]) -> Result<Self, ApiError> {
+    pub(super) fn new(spec: &Object, nodes: &mut [Component]) -> Result<Self, ApiError> {
         let fields: Vec<_> = flatten(nodes).into_iter().filter_map(Field::read).collect();
         let counts = counts(spec, &fields)?;
-        mask(nodes);
+        // A client gets no secret and no word about which text is one.
+        nodes.iter_mut().for_each(Component::mask);
         Ok(Self {
             fields,
             counts,

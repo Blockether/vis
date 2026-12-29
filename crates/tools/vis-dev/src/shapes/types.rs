@@ -45,12 +45,16 @@ pub(super) enum Form {
 impl Form {
     /// The names of the fields that an object of this form can have.
     fn names(&self) -> Vec<&str> {
-        let fields: Vec<&Field> = match self {
-            Self::Structure { fields, .. } => fields.iter().collect(),
-            Self::Tagged { variants, .. } => variants.iter().flat_map(|row| &row.fields).collect(),
-            Self::Words(_) | Self::Either(_) => Vec::new(),
+        let (tag, fields): (_, Vec<&Field>) = match self {
+            Self::Structure { fields, .. } => (None, fields.iter().collect()),
+            Self::Tagged { tag, variants, .. } => {
+                let fields = variants.iter().flat_map(|row| &row.fields);
+                (Some(tag.as_str()), fields.collect())
+            }
+            Self::Words(_) | Self::Either(_) => (None, Vec::new()),
         };
-        fields.iter().map(|field| field.name.as_str()).collect()
+        let fields = fields.iter().map(|field| field.name.as_str());
+        tag.into_iter().chain(fields).collect()
     }
 }
 

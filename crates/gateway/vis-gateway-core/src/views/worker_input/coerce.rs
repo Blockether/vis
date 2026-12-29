@@ -1,9 +1,11 @@
 //! Convert an operator value to the type of its input field.
 
-use crate::views::node::{Kind, Node};
-use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
+use vis_contract::{
+    open::Number,
+    view::{Component, ComponentRange, ComponentWord, DatetimeMode},
+};
 
 /// One input of a form.
 pub(super) struct Field {
@@ -37,18 +39,9 @@ struct Range {
 }
 
 struct Datetime {
-    mode: Mode,
+    mode: DatetimeMode,
     min: Option<String>,
     max: Option<String>,
-}
-
-#[derive(Clone, Copy, Default, Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum Mode {
-    #[default]
-    Date,
-    Time,
-    Datetime,
 }
 
 #[derive(Clone, Copy)]
@@ -57,83 +50,67 @@ struct Length {
     max: Option<u64>,
 }
 
-/// The keys of an input node that say which values fit. The node passed its contract check.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Keys {
-    options: Vec<Choosable>,
-    is_multiple: bool,
-    mode: Mode,
-    /// A number, or the text of a date.
-    min: Option<Value>,
-    max: Option<Value>,
-    step: Option<Value>,
-    min_length: Option<u64>,
-    max_length: Option<u64>,
-}
-
-#[derive(Deserialize)]
-struct Choosable {
-    value: String,
-}
-
-impl Keys {
-    fn range(&self) -> Range {
-        let number = |value: &Option<Value>| value.as_ref().and_then(Value::as_f64);
-        let is_whole = |value: &Option<Value>| {
-            let value = value.as_ref();
-            value.is_none_or(|value| value.is_i64() || value.is_u64())
+impl Form {
+    /// `None` for a node that takes no value.
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "the contract has nine fields among all its nodes"
+    )]
+    fn read(node: &Component) -> Option<Self> {
+        let text = |min, max| Self::Text {
+            is_multiline: node.word() == ComponentWord::Multiline,
+            length: Length { min, max },
         };
-        Range {
-            min: number(&self.min).unwrap_or(0.0),
-            max: number(&self.max).unwrap_or(100.0),
-            is_whole: is_whole(&self.min) && is_whole(&self.max) && is_whole(&self.step),
-        }
+        Some(match node {
+            Component::Checkbox(_) => Self::Checkbox,
+            Component::Range(node) => Self::Range(node.as_ref().into()),
+            Component::Datetime(node) => Self::Datetime(Datetime {
+                mode: node.mode,
+                min: node.min.clone(),
+                max: node.max.clone(),
+            }),
+            Component::Otp(node) => Self::Otp(Length {
+                min: Some(node.min_length),
+                max: Some(node.max_length),
+            }),
+            Component::Select(node) => Self::Choice(Choice {
+                allowed: node.options.iter().map(|row| row.value.clone()).collect(),
+                is_multiple: node.is_multiple == Some(true),
+                is_select: true,
+            }),
+            Component::Toggle(node) => Self::Choice(Choice {
+                allowed: node.options.iter().map(|row| row.value.clone()).collect(),
+                is_multiple: node.is_multiple == Some(true),
+                is_select: false,
+            }),
+            Component::Multiline(node) => text(node.min_length, node.max_length),
+            Component::Password(node) => text(node.min_length, node.max_length),
+            Component::Plaintext(node) => text(node.min_length, node.max_length),
+            _ => return None,
+        })
     }
+}
 
-    fn datetime(&self) -> Datetime {
-        let text = |value: &Option<Value>| value.as_ref()?.as_str().map(str::to_owned);
-        Datetime {
-            mode: self.mode,
-            min: text(&self.min),
-            max: text(&self.max),
+impl From<&ComponentRange> for Range {
+    fn from(node: &ComponentRange) -> Self {
+        let is_whole = |number: Number| matches!(number, Number::Whole(_));
+        Self {
+            min: node.min.as_f64(),
+            max: node.max.as_f64(),
+            is_whole: [node.min, node.max, node.step].into_iter().all(is_whole),
         }
     }
 }
 
 impl Field {
     /// `None` for a node that takes no value.
-    pub(super) fn read(node: Node<'_>) -> Option<Self> {
-        let kind = node.kind();
-        if !kind.is_field() {
-            return None;
-        }
-        let keys = Keys::deserialize(node.json()).unwrap_or_default();
-        let length = Length {
-            min: keys.min_length,
-            max: keys.max_length,
-        };
-        let form = match kind {
-            Kind::Checkbox => Form::Checkbox,
-            Kind::Range => Form::Range(keys.range()),
-            Kind::Datetime => Form::Datetime(keys.datetime()),
-            Kind::Otp => Form::Otp(length),
-            Kind::Select | Kind::Toggle => Form::Choice(Choice {
-                allowed: keys.options.into_iter().map(|row| row.value).collect(),
-                is_multiple: keys.is_multiple,
-                is_select: kind == Kind::Select,
-            }),
-            _ => Form::Text {
-                is_multiline: kind == Kind::Multiline,
-                length,
-            },
-        };
+    pub(super) fn read(node: &Component) -> Option<Self> {
         Some(Self {
-            id: node.id()?.to_owned(),
-            is_secret: node.is_secret(),
-            default: node.default().cloned(),
+            id: node.id().to_owned(),
+            is_secret: node.is_private(),
+            default: node.default_value().given().map(Option::unwrap_or_default),
             is_required: node.is_required(),
-            form,
+            form: Form::read(node)?,
         })
     }
 
@@ -310,9 +287,9 @@ impl Datetime {
             return blank(required);
         }
         let (is_valid, format) = match self.mode {
-            Mode::Time => (time(value), "HH:MM"),
-            Mode::Date => (date(value), "YYYY-MM-DD"),
-            Mode::Datetime => {
+            DatetimeMode::Time => (time(value), "HH:MM"),
+            DatetimeMode::Date => (date(value), "YYYY-MM-DD"),
+            DatetimeMode::Datetime => {
                 let parts = value.split_once('T');
                 let is_valid = parts.is_some_and(|(d, t)| date(d) && time(t));
                 (is_valid, "YYYY-MM-DDTHH:MM")

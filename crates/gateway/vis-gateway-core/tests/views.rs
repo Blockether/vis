@@ -94,9 +94,7 @@ use vis_gateway_core::{
     store::{SessionFacts, SessionRecord, Store, StoreFuture},
     testing::{CountedIds, InlineSpawner, ManualClock, race, ready},
     turns::{Call, Operation, Submission, Turns},
-    views::{
-        Delivery, ExtensionViewBinding, Owner, ViewAnswer, ViewRecord, WorkerListener, WorkerViews,
-    },
+    views::{Delivery, ExtensionViewBinding, Owner, ViewRecord, WorkerListener, WorkerViews},
 };
 use vis_testkit::{assert_schema, heap, load_fixture};
 
@@ -110,9 +108,7 @@ fn extension_live(
 ) -> Result<Value, ApiError> {
     let views = gw.views();
     let answer = ready(views.extension_live(gw, sid, extension, binding, envelope))?;
-    let text = json!(answer);
-    assert_eq!(answer.into_json(), text);
-    Ok(text)
+    Ok(json!(answer))
 }
 
 /// The JSON that a worker of an extension gets.
@@ -124,7 +120,7 @@ fn worker_live(
     payload: Value,
 ) -> Result<(Value, Option<WorkerListener>), ApiError> {
     let (answer, listener) = ready(worker.live(gw, sid, owner, payload))?;
-    Ok((ViewAnswer::into_json(answer), listener))
+    Ok((json!(answer), listener))
 }
 
 fn setup() -> Gateway {

@@ -1,128 +1,88 @@
 //! Sort keys of table columns. The gateway reads each cell once, so clients
 //! compare numbers and never parse cells.
 
-use super::ops::{NodeOp, Verb};
-use serde_json::{Value, json};
+use std::{collections::HashMap, iter};
+use vis_contract::{
+    open::Number,
+    view::{ComponentTable, Row},
+};
 
-/// Mark the numeric columns of `table` and give each row its `numbers`.
-pub(super) fn numbers(table: &mut Value) {
-    let width = list(table, "columns").len();
-    let cells: Vec<Vec<Cell>> = list(table, "rows")
-        .iter()
-        .map(|row| (0..width).map(|at| Cell::read(row, at)).collect())
-        .collect();
-    let numeric: Vec<bool> = (0..width)
-        .map(|at| {
-            let mut column = cells.iter().filter_map(|row| row.get(at));
-            let mut filled = false;
-            column.all(|cell| {
-                filled |= !matches!(cell, Cell::Empty);
-                !matches!(cell, Cell::Text)
-            }) && filled
-        })
-        .collect();
-    let columns = table.get_mut("columns").and_then(Value::as_array_mut);
-    let columns = columns
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_object_mut);
-    for (column, is_numeric) in columns.zip(&numeric) {
-        column.shift_remove("is_numeric");
-        if *is_numeric {
-            column.insert("is_numeric".into(), json!(true));
-        }
-    }
-    let any = numeric.contains(&true);
-    let Some(rows) = table.get_mut("rows").and_then(Value::as_array_mut) else {
-        return;
-    };
-    for (row, cells) in rows.iter_mut().zip(&cells) {
-        let Some(row) = row.as_object_mut() else {
-            continue;
-        };
-        row.shift_remove("numbers");
-        if any {
-            let values = cells
-                .iter()
-                .zip(&numeric)
-                .map(|(cell, is_numeric)| match cell {
-                    Cell::Number(n) if *is_numeric => json!(n),
-                    Cell::Number(_) | Cell::Empty | Cell::Text => Value::Null,
-                });
-            row.insert("numbers".into(), Value::Array(values.collect()));
-        }
-    }
+/// What the cells of a column are.
+#[derive(Clone, Copy, Default)]
+struct Column {
+    has_number: bool,
+    has_text: bool,
 }
 
-/// Set the keys of a table that an op changed, and the same keys in `op`, so a client
-/// that applies `op` gets them. When the numeric columns change, every row changes:
-/// the result is then one `set` op with all columns and rows, to send after `op`.
-pub(super) fn derive(table: &mut Value, op: &mut NodeOp) -> Option<NodeOp> {
-    let flags = |table: &Value| -> Vec<bool> {
-        let columns = list(table, "columns").iter();
-        let flag = columns.map(|column| column.get("is_numeric") == Some(&Value::Bool(true)));
-        flag.collect()
-    };
-    let before = flags(table);
-    numbers(table);
-    let field = |key: &str| table.get(key).cloned().unwrap_or_default();
-    if flags(table) != before {
-        let keys = ["columns", "rows"];
-        return Some(NodeOp {
-            verb: Verb::Set,
-            node_id: op.node_id.clone(),
-            fields: keys
-                .map(|key| (key.to_owned(), field(key)))
-                .into_iter()
-                .collect(),
-        });
+impl Column {
+    const fn is_numeric(self) -> bool {
+        self.has_number && !self.has_text
     }
-    if let Some(columns) = op.fields.get_mut("columns") {
-        *columns = field("columns");
-    }
-    let rows = op.fields.get_mut("rows").and_then(Value::as_array_mut)?;
-    let by_id: std::collections::HashMap<&Value, Option<&Value>> = list(table, "rows")
-        .iter()
-        .map(|row| (row.get("id").unwrap_or(&Value::Null), row.get("numbers")))
-        .collect();
-    for row in rows.iter_mut().filter_map(Value::as_object_mut) {
-        let numbers = row
-            .get("id")
-            .and_then(|id| by_id.get(id).copied().flatten())
-            .cloned();
-        row.shift_remove("numbers");
-        if let Some(numbers) = numbers {
-            row.insert("numbers".into(), numbers);
-        }
-    }
-    None
-}
 
-fn list<'a>(table: &'a Value, key: &str) -> &'a [Value] {
-    let list = table.get(key).and_then(Value::as_array);
-    list.map_or(&[], Vec::as_slice)
-}
-
-/// One cell, read like JavaScript `Number()` without its empty-string zero.
-enum Cell {
-    Empty,
-    Number(f64),
-    Text,
-}
-
-impl Cell {
-    fn read(row: &Value, at: usize) -> Self {
-        let text = row
-            .get("cells")
-            .and_then(|cells| cells.get(at))
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .trim_matches(is_js_space);
+    /// Read a cell like JavaScript `Number()`, but an empty one is no number.
+    fn read(&mut self, cell: &str) -> Option<Number> {
+        let text = cell.trim_matches(is_js_space);
         if text.is_empty() {
-            Self::Empty
-        } else {
-            number(text).map_or(Self::Text, Self::Number)
+            return None;
         }
+        let value = number(text);
+        self.has_number |= value.is_some();
+        self.has_text |= value.is_none();
+        value.map(Number::Real)
+    }
+}
+
+/// Mark the numeric columns of `table` and give each row its `numbers`. True when other columns
+/// than before are numeric.
+pub(super) fn numbers(table: &mut ComponentTable) -> bool {
+    let width = table.columns.len();
+    let mut columns = vec![Column::default(); width];
+    let mut read = Vec::with_capacity(width.saturating_mul(table.rows.len()));
+    for row in &table.rows {
+        let cells = row.cells.iter().map(String::as_str).chain(iter::repeat(""));
+        let cells = columns.iter_mut().zip(cells);
+        read.extend(cells.map(|(column, cell)| column.read(cell)));
+    }
+    let mut is_changed = false;
+    for (column, read) in table.columns.iter_mut().zip(&columns) {
+        let is_numeric = read.is_numeric().then_some(true);
+        is_changed |= column.is_numeric != is_numeric;
+        column.is_numeric = is_numeric;
+    }
+    let has_numbers = columns.iter().any(|column| column.is_numeric());
+    for (row, read) in table.rows.iter_mut().zip(read.chunks(width.max(1))) {
+        if !has_numbers {
+            row.numbers = None;
+            continue;
+        }
+        let numbers = row.numbers.get_or_insert_default();
+        let read = read.iter().zip(&columns);
+        numbers.clear();
+        numbers.extend(read.map(|(number, column)| number.filter(|_| column.is_numeric())));
+    }
+    is_changed
+}
+
+/// Give the rows of an operation the numbers that `table` has for them.
+pub(super) fn copy_numbers(table: &ComponentTable, rows: &mut [Row]) {
+    // New rows are most often the last ones of the table, in the same order.
+    let first = table.rows.len().saturating_sub(rows.len());
+    let last = table.rows.get(first..).unwrap_or_default();
+    let is_last = last.len() == rows.len() && last.iter().zip(&*rows).all(|(a, b)| a.id == b.id);
+    if is_last {
+        for (row, held) in rows.iter_mut().zip(last) {
+            row.numbers.clone_from(&held.numbers);
+        }
+        return;
+    }
+    let held: HashMap<&str, &Row> = table
+        .rows
+        .iter()
+        .map(|row| (row.id.as_str(), row))
+        .collect();
+    for row in rows {
+        let held = held.get(row.id.as_str());
+        row.numbers = held.and_then(|held| held.numbers.clone());
     }
 }
 

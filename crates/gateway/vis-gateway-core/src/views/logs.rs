@@ -1,76 +1,47 @@
 //! The whole text of the log nodes. A picture has only the last lines of each.
 
-use super::{
-    Entry, ViewRecord,
-    materialize::log_window,
-    node::{Kind, Node, children_mut},
-    ops::{Op, Verb},
-};
-use serde_json::Value;
+use super::{Entry, ViewRecord, items};
 use std::collections::BTreeMap;
-use vis_contract::view::{Tone, ViewLog};
+use vis_contract::view::{ClientOp, Component, LiveOp, Tone, ViewLog};
 
 pub(super) type Logs = BTreeMap<String, Vec<(String, Option<Tone>)>>;
 
 /// Keep the lines that `ops` added to the view of `row`, and cut its log nodes.
-pub(super) fn capture(row: &mut ViewRecord, ops: &[Op]) {
+pub(super) fn capture(row: &mut ViewRecord, ops: &[ClientOp]) {
     let ViewRecord { view, logs, .. } = row;
     for op in ops {
-        match op {
-            Op::RemoveNode(id) => {
-                logs.remove(id);
+        let ClientOp::LiveOp(op) = op else {
+            continue;
+        };
+        if let LiveOp::RemoveNode(op) = &**op {
+            logs.remove(&op.node_id);
+        } else if let LiveOp::Clear(op) = &**op {
+            if let Some(log) = logs.get_mut(&op.node_id) {
+                log.clear();
             }
-            Op::Node(op) if op.verb == Verb::Clear => {
-                if let Some(log) = logs.get_mut(&op.node_id) {
-                    log.clear();
-                }
-            }
-            Op::Node(op) if op.verb == Verb::Append => {
-                if let Some(lines) = op.lines() {
-                    let new = lines.iter().map(|line| (line, op.tone()));
-                    logs.entry(op.node_id.clone())
-                        .or_default()
-                        .extend(rows(new));
-                }
-            }
-            Op::Node(_)
-            | Op::Thread(_)
-            | Op::AddNode { .. }
-            | Op::Submission(_)
-            | Op::Shortcuts(_)
-            | Op::AgentNote(_)
-            | Op::Log(_) => {}
+        } else if let LiveOp::Append(op) = &**op
+            && let Some(lines) = &op.lines
+        {
+            let new = lines.iter().map(|line| (line.clone(), op.tone));
+            logs.entry(op.node_id.clone()).or_default().extend(new);
         }
     }
     cut(&mut view.nodes, logs);
 }
 
-fn cut(nodes: &mut [Value], logs: &mut Logs) {
+fn cut(nodes: &mut [Component], logs: &mut Logs) {
     for node in nodes {
-        let reader = Node::new(node);
-        if reader.kind() == Kind::Log
-            && let Some(id) = reader.id()
-        {
-            if !logs.contains_key(id) {
-                let (lines, tones) = reader.log();
-                let tones = tones.iter().map(Some).chain(std::iter::repeat(None));
-                logs.insert(id.to_owned(), rows(lines.iter().zip(tones)).collect());
+        if let Component::Log(log) = node {
+            if !logs.contains_key(&log.id) {
+                let tones = log.line_tones.iter().flatten().copied();
+                let tones = tones.chain(std::iter::repeat(None));
+                let lines = log.lines.iter().cloned().zip(tones);
+                logs.insert(log.id.clone(), lines.collect());
             }
-            log_window(node);
+            items::cut(log);
         }
-        if let Some(children) = children_mut(node) {
-            cut(children, logs);
-        }
+        cut(node.children_mut().map_or(&mut [], Vec::as_mut_slice), logs);
     }
-}
-
-fn rows<'a>(
-    lines: impl Iterator<Item = (&'a Value, Option<&'a Value>)>,
-) -> impl Iterator<Item = (String, Option<Tone>)> {
-    lines.filter_map(|(line, tone)| {
-        let tone = tone.and_then(Value::as_str).and_then(Tone::from_wire);
-        Some((line.as_str()?.to_owned(), tone))
-    })
 }
 
 impl Entry {

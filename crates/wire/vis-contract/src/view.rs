@@ -1,5 +1,7 @@
 //! A view: what an extension or an SDK program shows, and what a person does with it. `vis-gen`
-//! writes the types from `contract/schema/view.json`. The nodes stay JSON.
+//! writes the types from `contract/schema/view.json`.
+
+mod nodes;
 
 include!("view_gen.rs");
 
@@ -128,62 +130,9 @@ impl LiveView {
     pub fn drafts(&self) -> Vec<DraftEntry> {
         let mut drafts = Vec::new();
         if self.is_closed != Some(true) {
-            collect_drafts(&self.nodes, &mut drafts);
+            nodes::collect_drafts(&self.nodes, &mut drafts);
         }
         drafts
-    }
-}
-
-fn collect_drafts(nodes: &[serde_json::Value], found: &mut Vec<DraftEntry>) {
-    for node in nodes {
-        let has_draft = |thread: &&serde_json::Value| is_text(thread.get("draft"));
-        let threads = thread_rows(node).iter().filter(has_draft);
-        for thread in threads.filter_map(read_thread) {
-            let node_id = node.get("id").and_then(serde_json::Value::as_str);
-            found.extend(thread.into_draft(node_id.unwrap_or_default()));
-        }
-        collect_drafts(rows(node, "children"), found);
-    }
-}
-
-fn is_text(value: Option<&serde_json::Value>) -> bool {
-    value.is_some_and(serde_json::Value::is_string)
-}
-
-fn rows<'a>(node: &'a serde_json::Value, key: &str) -> &'a [serde_json::Value] {
-    let rows = node.get(key).and_then(serde_json::Value::as_array);
-    rows.map_or(&[], Vec::as_slice)
-}
-
-/// The JSON of each thread of `node`.
-fn thread_rows(node: &serde_json::Value) -> &[serde_json::Value] {
-    match node.get("type").and_then(serde_json::Value::as_str) {
-        Some("thread") => std::slice::from_ref(node),
-        Some("diff" | "canvas") => rows(node, "threads"),
-        _ => &[],
-    }
-}
-
-fn read_thread(row: &serde_json::Value) -> Option<Thread> {
-    <Thread as serde::Deserialize>::deserialize(row).ok()
-}
-
-impl Thread {
-    /// The threads of `node`: those of a diff or a canvas, or the thread node itself.
-    #[must_use]
-    pub fn all_of(node: &serde_json::Value) -> Vec<Self> {
-        thread_rows(node).iter().filter_map(read_thread).collect()
-    }
-
-    /// The saved draft. The messages of the thread are what it answers.
-    fn into_draft(self, node_id: &str) -> Option<DraftEntry> {
-        let messages: Vec<_> = self.messages.into_iter().map(|row| row.body).collect();
-        Some(DraftEntry {
-            anchor: self.anchor,
-            item_id: self.item_id,
-            quote: (!messages.is_empty()).then(|| messages.join("\n\n")),
-            ..DraftEntry::new(node_id.to_owned(), self.id, self.draft?)
-        })
     }
 }
 

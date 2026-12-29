@@ -1,13 +1,13 @@
-use crate::views::{materialize, node::Node};
+use crate::views::materialize;
 use serde_json::{Value, json};
-use vis_contract::view::{EachCopy, LiveView, ViewRefusal};
+use vis_contract::view::{Component, EachCopy, LiveView, ViewRefusal};
 
-fn check(state: &Value, nodes: &[Value]) -> Result<(), String> {
+fn check(state: &Value, nodes: &[Component]) -> Result<(), String> {
     super::check(Some(state), nodes)
 }
 
-fn nodes(n: Value) -> Vec<Value> {
-    vec![n]
+fn nodes(n: Value) -> Vec<Component> {
+    materialize::normalize_nodes(vec![n], true).expect("a node of the contract")
 }
 
 #[test]
@@ -125,19 +125,22 @@ fn the_logic_fixture_is_a_valid_view() {
 
 #[test]
 fn a_copy_names_its_each_and_template() {
-    let nodes = [
+    let nodes = vec![
         json!({"id":"rows","type":"each","items":{"$lit":[]},"key":"/id","children":[
-            {"id":"row","type":"section","children":[{"id":"go","type":"button","label":"Go"}]}]}),
-        json!({"id":"go2","type":"button","label":"Out"}),
+            {"id":"row","type":"section","children":[
+                {"id":"go","type":"button","label":"Go","action":"activate"}]}]}),
+        json!({"id":"go2","type":"button","label":"Out","action":"activate"}),
     ];
+    let nodes = materialize::normalize_nodes(nodes, true).expect("nodes");
     let template = |each: &str, id: &str| {
         let copy = EachCopy {
             each_id: each.into(),
             key: "a".into(),
         };
-        super::copy_template(&nodes, &copy, id).map(|node| node.json()["label"].clone())
+        let node = super::copy_template(&nodes, &copy, id)?;
+        node.label().map(str::to_owned)
     };
-    assert_eq!(template("rows", "go"), Some(json!("Go")));
+    assert_eq!(template("rows", "go"), Some("Go".to_owned()));
     assert_eq!(template("rows", "go2"), None);
     assert_eq!(template("row", "go"), None);
 }
@@ -169,7 +172,7 @@ fn a_reorderable_each_needs_literal_unique_keys() {
     let lit = json!({"$lit":[{"id":"a"},{"id":"b"}]});
     assert_eq!(check(&state, &each(lit.clone())), Ok(()));
     assert_eq!(
-        super::order_ids(Node::new(&each(lit)[0])),
+        super::order_ids(&each(lit)[0]),
         Some(vec!["a".to_owned(), "b".to_owned()])
     );
     assert!(
@@ -205,11 +208,16 @@ fn a_sort_slot_is_declared() {
 
 #[test]
 fn a_reorder_names_known_items() {
-    let table = json!({"id":"t","type":"table","is_reorderable":true,
-        "rows":[{"id":"a"},{"id":"b"}]});
-    let reorder = |table: &Value, item: &str, before: Option<&str>| {
-        super::reorder(Some(Node::new(table)), "t", item, before)
+    let table = |is_reorderable: bool| {
+        let node = json!({"id":"t","type":"table","is_reorderable":is_reorderable,
+            "columns":[{"id":"n","label":"Name"}],
+            "rows":[{"id":"a","cells":["A"]},{"id":"b","cells":["B"]}]});
+        nodes(node).remove(0)
     };
+    let reorder = |table: &Component, item: &str, before: Option<&str>| {
+        super::reorder(Some(table), "t", item, before)
+    };
+    let (table, fixed) = (table(true), table(false));
     let moved = json!(reorder(&table, "b", Some("a")).expect("a move"));
     assert_eq!(
         moved,
@@ -220,7 +228,6 @@ fn a_reorder_names_known_items() {
     let unknown = Err(ViewRefusal::UnknownItem);
     assert_eq!(reorder(&table, "z", None), unknown);
     assert_eq!(reorder(&table, "a", Some("a")), unknown);
-    let fixed = json!({"id":"t","type":"table","rows":[{"id":"a"}]});
     let refused = Err(ViewRefusal::NotReorderable);
     assert_eq!(reorder(&fixed, "a", None), refused);
     let missing = super::reorder(None, "t", "a", None);
@@ -229,8 +236,11 @@ fn a_reorder_names_known_items() {
 
 #[test]
 fn a_local_button_sends_no_press() {
-    let sends = |node: Value| Node::new(&node).sends_press();
-    assert!(sends(json!({"type":"button"})));
-    assert!(!sends(json!({"type":"button","is_local":true})));
-    assert!(!sends(json!({"type":"paragraph"})));
+    let sends = |node: Value| nodes(node)[0].sends_press();
+    let button = json!({"id":"b","type":"button","label":"Go","action":"activate"});
+    assert!(sends(button.clone()));
+    let mut local = button;
+    local["is_local"] = true.into();
+    assert!(!sends(local));
+    assert!(!sends(json!({"id":"p","type":"paragraph","text":"x"})));
 }

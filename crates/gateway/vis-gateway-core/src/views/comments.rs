@@ -3,24 +3,24 @@
 
 use super::{
     Edit, Entry, EntryRef, ViewRegistry,
-    materialize::{canvas_id, check_node, put_thread},
-    node::{Kind, Node, find, flatten},
-    ops::{Op, Verb},
+    materialize::canvas_id,
+    node::{find, flatten},
+    ops::Op,
 };
 use crate::{ApiError, Gateway, prompt::blank};
-use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use vis_contract::{
     turns::TurnComment,
     view::{
-        Anchor, DraftEntry, LiveView, Submission, SubmissionComment, Thread, ThreadAuthor,
-        ThreadAuthorKind, ThreadMessage, ViewEvent, ViewEventKind,
+        Anchor, Component, ComponentCanvas, ComponentWord, DraftEntry, LiveView, Submission,
+        SubmissionComment, Thread, ThreadAuthor, ThreadAuthorKind, ThreadMessage, ViewEvent,
+        ViewEventKind,
     },
 };
 
 /// The most messages of a thread, and the most characters of one text in it.
-const fn limits(kind: Kind) -> (usize, usize) {
-    if matches!(kind, Kind::Canvas) {
+const fn limits(kind: ComponentWord) -> (usize, usize) {
+    if matches!(kind, ComponentWord::Canvas) {
         (50, 4_000)
     } else {
         (200, 20_000)
@@ -44,22 +44,22 @@ impl Place {
     }
 
     /// The thread of `node` at this place, or an empty one that has the id `new_id`.
-    fn thread(&self, node: Node<'_>, new_id: String) -> Result<Thread, String> {
-        let kind = node.kind();
+    fn thread(&self, node: &Component, new_id: String) -> Result<Thread, String> {
+        let kind = node.word();
         if !kind.has_threads() {
             return Err("only a canvas, a diff or a thread node has threads".into());
         }
-        let mut threads = Thread::all_of(node.json()).into_iter();
         if let Some(id) = self.wanted() {
-            let found = threads.find(|thread| thread.id == id);
-            return found.ok_or_else(|| "no such thread".into());
+            let threads = node.all_threads();
+            let found = threads.iter().find(|thread| thread.id == id);
+            return found.cloned().ok_or_else(|| "no such thread".into());
         }
-        if kind == Kind::Thread {
-            return threads.next().ok_or_else(|| "no such thread".into());
+        if let Component::Thread(node) = node {
+            return Ok(node.as_ref().into());
         }
         let mut thread = Thread::new(new_id, Vec::new());
-        if kind == Kind::Canvas {
-            thread.item_id = Some(self.item(node)?.to_owned());
+        if let Component::Canvas(canvas) = node {
+            thread.item_id = Some(self.item(canvas)?.to_owned());
         } else {
             let anchor = self.anchor.clone();
             thread.anchor = Some(anchor.ok_or("a new diff thread needs an anchor")?);
@@ -68,19 +68,19 @@ impl Place {
     }
 
     /// The item of the canvas `node` that a new thread is about.
-    fn item(&self, node: Node<'_>) -> Result<&str, &'static str> {
+    fn item(&self, canvas: &ComponentCanvas) -> Result<&str, &'static str> {
         let item = self.item_id.as_deref().map(canvas_id);
         let item = item.filter(|item| !item.is_empty());
         let item = item.ok_or("a new canvas thread needs an item id")?;
-        let mut cards = node.cards().iter().map(Node::new);
+        let mut cards = canvas.cards.iter();
         cards
-            .any(|card| card.id() == Some(item))
+            .any(|card| card.id == item)
             .then_some(item)
             .ok_or("the canvas has no item with that id")
     }
 }
 
-fn check_text(text: &str, kind: Kind, what: &str) -> Result<(), String> {
+fn check_text(text: &str, kind: ComponentWord, what: &str) -> Result<(), String> {
     let (_, most) = limits(kind);
     if text.chars().nth(most).is_some() {
         return Err(format!("{what} holds at most {most} characters"));
@@ -88,7 +88,7 @@ fn check_text(text: &str, kind: Kind, what: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn check_room(thread: &Thread, kind: Kind) -> Result<(), String> {
+fn check_room(thread: &Thread, kind: ComponentWord) -> Result<(), String> {
     let (most, _) = limits(kind);
     if thread.messages.len() >= most {
         return Err(format!("this thread holds at most {most} messages"));
@@ -107,14 +107,14 @@ pub(super) struct Saved {
 /// and no draft goes away. A blank draft in a thread with messages stays: it takes the messages
 /// along without a note.
 pub(super) fn save_draft(
-    node: Node<'_>,
+    node: &Component,
     place: &Place,
     body: Option<&str>,
     new_id: String,
 ) -> Result<Saved, String> {
-    let kind = node.kind();
+    let kind = node.word();
     let text = body.filter(|text| !blank(text));
-    let is_new = kind != Kind::Thread && place.wanted().is_none();
+    let is_new = kind != ComponentWord::Thread && place.wanted().is_none();
     if text.is_none() && is_new && kind.has_threads() {
         return Ok(Saved::default());
     }
@@ -125,16 +125,12 @@ pub(super) fn save_draft(
     }
     let is_empty = before.messages.is_empty();
     let draft = text.or_else(|| body.filter(|_| !is_empty).map(|_| ""));
-    let node_id = node.id().unwrap_or_default();
+    let node_id = node.id();
     let thread_id = Some(before.id.clone());
     let op = if draft == before.draft.as_deref() {
         None
-    } else if draft.is_none() && is_empty && kind != Kind::Thread {
-        Some(Op::node(
-            Verb::Remove,
-            node_id,
-            [("item_ids", json!([before.id]))],
-        ))
+    } else if draft.is_none() && is_empty && kind != ComponentWord::Thread {
+        Some(Op::remove(node_id, before.id))
     } else {
         let draft = draft.map(str::to_owned);
         Some(Op::thread(node_id, Thread { draft, ..before }))
@@ -144,12 +140,12 @@ pub(super) fn save_draft(
 
 /// The thread of `node` with a new message of its owner.
 pub(super) fn answer(
-    node: Node<'_>,
+    node: &Component,
     place: &Place,
     message: ThreadMessage,
     new_id: String,
 ) -> Result<Thread, String> {
-    let kind = node.kind();
+    let kind = node.word();
     if blank(&message.body) {
         return Err("a reply needs text".into());
     }
@@ -170,17 +166,21 @@ pub(super) struct Posted {
 /// Post each draft of `nodes` with text. A full thread takes no message more, so only the receipt
 /// has the comment.
 pub(super) fn post_drafts(
-    nodes: &[Node<'_>],
+    nodes: &[&Component],
     submission_id: &str,
     now: u64,
     new_id: impl Fn() -> Result<String, ApiError>,
 ) -> Result<Posted, ApiError> {
     let mut posted = Posted::default();
     for node in nodes {
-        let node_id = node.id().unwrap_or_default();
-        for mut thread in Thread::all_of(node.json()) {
-            let Some(body) = thread.draft.take_if(|draft| !blank(draft)) else {
+        let node_id = node.id();
+        for held in &*node.all_threads() {
+            let Some(body) = held.draft.clone().filter(|draft| !blank(draft)) else {
                 continue;
+            };
+            let mut thread = Thread {
+                draft: None,
+                ..held.clone()
             };
             let id = new_id()?;
             posted.comments.push(SubmissionComment {
@@ -193,7 +193,7 @@ pub(super) fn post_drafts(
                     body.clone(),
                 )
             });
-            if check_room(&thread, node.kind()).is_ok() {
+            if check_room(&thread, node.word()).is_ok() {
                 let author = ThreadAuthor::new(ThreadAuthorKind::Human);
                 thread.messages.push(ThreadMessage {
                     submission_id: Some(submission_id.to_owned()),
@@ -204,121 +204,6 @@ pub(super) fn post_drafts(
         }
     }
     Ok(posted)
-}
-
-/// A new state of one thread.
-#[derive(Debug)]
-pub(crate) struct ThreadOp {
-    pub(super) node_id: String,
-    pub(super) change: ThreadChange,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(untagged)]
-pub(super) enum ThreadChange {
-    /// The whole thread.
-    Whole(Thread),
-    /// The thread as its owner knows it. The draft of the person and the stored messages stay.
-    Owned(Thread),
-    /// Only the resolution, by the owner.
-    Resolved(Resolution),
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-pub(super) struct Resolution {
-    id: String,
-    is_resolved: bool,
-}
-
-impl ThreadOp {
-    /// The operation of an owner.
-    pub(super) fn read(row: Value) -> Option<Self> {
-        #[derive(Deserialize)]
-        struct Row {
-            node_id: String,
-            thread: Value,
-        }
-        let Row { node_id, thread } = serde_json::from_value(row).ok()?;
-        let change = match Thread::deserialize(&thread) {
-            Ok(thread) => ThreadChange::Owned(thread),
-            Err(_) => ThreadChange::Resolved(serde_json::from_value(thread).ok()?),
-        };
-        Some(Self { node_id, change })
-    }
-
-    /// Put the thread into its node. The operation then has the whole thread for the clients.
-    pub(super) fn put(&mut self, node: &mut Value) -> Result<(), String> {
-        let reader = Node::new(node);
-        let kind = reader.kind();
-        if !kind.has_threads() {
-            let (id, name) = (&self.node_id, reader.type_name());
-            return Err(format!("node {id}: thread does not apply to a {name} node"));
-        }
-        if kind == Kind::Canvas {
-            self.change.trim();
-        }
-        let held = Thread::all_of(node).into_iter();
-        let thread = self.change.whole(held)?;
-        if kind == Kind::Thread && Some(thread.id.as_str()) != Node::new(node).id() {
-            return Err("a thread patch needs the node id and its messages".into());
-        }
-        put_thread(node, kind, &thread);
-        self.change = ThreadChange::Whole(thread);
-        check_node(node, kind, &self.node_id)
-    }
-}
-
-impl ThreadChange {
-    fn trim(&mut self) {
-        match self {
-            Self::Whole(thread) | Self::Owned(thread) => {
-                thread.id = canvas_id(&thread.id).to_owned();
-                let item = thread.item_id.as_deref().map(canvas_id);
-                thread.item_id = item.map(str::to_owned);
-            }
-            Self::Resolved(change) => change.id = canvas_id(&change.id).to_owned(),
-        }
-    }
-
-    fn whole(&self, mut held: impl Iterator<Item = Thread>) -> Result<Thread, String> {
-        Ok(match self {
-            Self::Whole(thread) => thread.clone(),
-            Self::Resolved(change) => {
-                let before = held.find(|thread| thread.id == change.id);
-                Thread {
-                    is_resolved: Some(change.is_resolved),
-                    ..before.ok_or("no such thread")?
-                }
-            }
-            Self::Owned(thread) => {
-                let before = held.find(|before| before.id == thread.id);
-                owned(thread.clone(), before)
-            }
-        })
-    }
-}
-
-/// The thread that an owner sent. A stored message keeps its text, and the draft of the person
-/// stays: an owner never writes one.
-fn owned(sent: Thread, before: Option<Thread>) -> Thread {
-    let Some(before) = before else {
-        return Thread {
-            draft: None,
-            ..sent
-        };
-    };
-    let messages = sent.messages.into_iter().map(|new| {
-        let stored = before.messages.iter().find(|old| old.id == new.id);
-        stored.cloned().unwrap_or(new)
-    });
-    Thread {
-        id: sent.id,
-        messages: messages.collect(),
-        anchor: sent.anchor.or(before.anchor),
-        item_id: sent.item_id.or(before.item_id),
-        is_resolved: sent.is_resolved.or(before.is_resolved),
-        draft: before.draft,
-    }
 }
 
 /// The saved drafts that a message of the session takes along.
@@ -370,14 +255,14 @@ impl ViewRegistry {
     }
 }
 
-fn removal(node: Node<'_>, draft: &DraftEntry) -> Option<Edit> {
-    let mut threads = Thread::all_of(node.json()).into_iter();
-    let thread = threads.find(|thread| thread.id == draft.thread_id)?;
+fn removal(node: &Component, draft: &DraftEntry) -> Option<Edit> {
+    let threads = node.all_threads();
+    let thread = threads.iter().find(|thread| thread.id == draft.thread_id)?;
     if thread.draft.as_ref() != Some(&draft.body) {
         return None;
     }
     let place = Place {
-        thread_id: Some(thread.id),
+        thread_id: Some(thread.id.clone()),
         ..Place::default()
     };
     let saved = save_draft(node, &place, None, String::new()).ok()?;
@@ -435,11 +320,11 @@ fn line(view: &LiveView, draft: &DraftEntry, reference: Option<&str>) -> String 
 }
 
 fn item_title<'a>(view: &'a LiveView, draft: &DraftEntry, id: &'a str) -> &'a str {
-    let node = find(&view.nodes, &draft.node_id);
-    let cards = node.map(Node::cards).unwrap_or_default().iter();
-    let mut cards = cards.map(Node::new);
-    let card = cards.find(|card| card.id() == Some(id));
-    card.and_then(Node::title).unwrap_or(id)
+    let Some(Component::Canvas(canvas)) = find(&view.nodes, &draft.node_id) else {
+        return id;
+    };
+    let card = canvas.cards.iter().find(|card| card.id == id);
+    card.map_or(id, |card| &card.title)
 }
 
 /// A path and a line, a range of lines, or a range across the two sides of a diff.
@@ -469,7 +354,7 @@ pub(super) fn send_text(view: &LiveView, send: &Submission) -> String {
         line(view, &draft, None)
     }));
     lines.extend(send.values.iter().flatten().map(|row| {
-        let label = find(&view.nodes, &row.node_id).and_then(Node::label);
+        let label = find(&view.nodes, &row.node_id).and_then(Component::label);
         let value = match &row.value {
             Some(Value::String(text)) => text.trim().replace('\n', "\n  "),
             value => json!(value).to_string(),
@@ -480,8 +365,8 @@ pub(super) fn send_text(view: &LiveView, send: &Submission) -> String {
 }
 
 /// The nodes in the trees `scope` that have threads.
-pub(super) fn thread_nodes(scope: &[Value]) -> Vec<Node<'_>> {
+pub(super) fn thread_nodes(scope: &[Component]) -> Vec<&Component> {
     let mut nodes = flatten(scope);
-    nodes.retain(|node| node.kind().has_threads());
+    nodes.retain(|node| node.word().has_threads());
     nodes
 }

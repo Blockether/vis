@@ -4,7 +4,7 @@ use super::{
     Owner, ViewRegistry,
     doors::are_objects,
     id, invalid_patch, logic, materialize,
-    node::{Node, find, flatten, submit_scope},
+    node::{find, flatten, submit_scope},
     operator::{Asked, Step, given_values, is_missing, read_action, submit_key},
     sent::{Sent, fields},
     worker_input::Input,
@@ -24,7 +24,7 @@ use vis_contract::{
     event::{Payload, ViewClosed, ViewOpened},
     open::Object,
     view::{
-        InputAnswer, InputCreated, InputOrigin, InputReason, InputResult, InputView,
+        Component, InputAnswer, InputCreated, InputOrigin, InputReason, InputResult, InputView,
         OperatorAction, OperatorActionSubmit, ViewOutcome, ViewRefusal,
     },
 };
@@ -450,23 +450,23 @@ impl ViewRegistry {
         let nodes = &form.view.nodes;
         let node = request.node_id.as_deref().and_then(|id| find(nodes, id));
         let button = node.filter(|node| node.is_submit_button());
-        if button.is_some_and(Node::is_disabled) {
+        if button.is_some_and(Component::is_disabled) {
             return Err(ViewRefusal::Disabled.into());
         }
         if let Some(input) = &form.input {
             return input.submit(gw, self, form, &request.values).await;
         }
-        let scope = button.and_then(|button| submit_scope(nodes, button.id()?));
+        let scope = button.and_then(|button| submit_scope(nodes, button.id()));
         let mut inputs = flatten(scope.unwrap_or(nodes));
-        inputs.retain(|node| node.kind().is_field());
+        inputs.retain(|node| node.word().is_field());
         let mut values = given_values(&inputs, &request.values);
         if is_missing(&inputs, &values) {
             return Err(ViewRefusal::MissingValues.into());
         }
         // Only the asking caller sees the opaque handles. The close event has no values.
         let mut secrets = Vec::new();
-        for node in inputs.iter().filter(|node| node.is_secret()) {
-            let value = node.id().and_then(|id| values.get_mut(id));
+        for node in inputs.iter().filter(|node| node.is_private()) {
+            let value = values.get_mut(node.id());
             let Some(value) = value.filter(|value| !value.is_null()) else {
                 continue;
             };

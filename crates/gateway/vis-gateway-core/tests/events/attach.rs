@@ -454,10 +454,10 @@ fn projects_live_and_missed_app_frames_before_measuring() {
     wire(&mut stream);
     let mut view = load_fixture("view")["live"].clone();
     view["placement"] = json!("attachment");
-    view["nodes"] = json!(["x".repeat(1_100_000)]);
+    view["nodes"] = json!([{"id":"p","type":"paragraph","text":"x".repeat(1_100_000)}]);
     let mut patch = load_fixture("view")["patch"].clone();
     patch["seq"] = json!(1);
-    patch["ops"] = json!([{"op":"append","id":"log","text":"x".repeat(1_120_000)}]);
+    patch["ops"] = json!([{"op":"append","node_id":"log","lines":["x".repeat(1_120_000)]}]);
     publish(
         &gw,
         A,

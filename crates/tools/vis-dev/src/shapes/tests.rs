@@ -386,6 +386,15 @@ fn two_objects_of_a_union_need_a_mark() {
     );
 }
 
+/// Each operation has an `op`, so only the columns tell the table of the gateway apart.
+#[test]
+fn the_word_of_a_union_is_no_mark() {
+    let view = generated("view_gen.rs");
+    let code = "Any::Object(_) if value.get(\"columns\").is_some() => {\n                \
+                crate::open::exact(value).map(Self::LiveTable)";
+    assert!(view.contains(code));
+}
+
 #[test]
 fn a_float_takes_eq_from_each_type_around_it() {
     let inner = |kind: &str| {

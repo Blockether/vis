@@ -5,22 +5,23 @@ use super::{
     comments::{COMMENTS, Place, Saved, post_drafts, save_draft, thread_nodes},
     delivery::tell_agent,
     id, invalid, logic,
-    node::{Kind, Node, find, flatten, submit_scope},
+    node::{find, flatten, submit_scope},
     nonblank,
-    ops::{Op, Verb},
+    ops::Op,
     sent::{Sent, fields},
 };
 use crate::{ApiError, Gateway, rules::Shape};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::collections::BTreeMap;
 use vis_contract::{
     nullable::Nullable,
     open::Object,
     view::{
-        EachCopy, LiveView, OperatorAction, OperatorActionActivate, OperatorActionChange,
-        OperatorActionDraft, OperatorActionSubmit, SettlementReason, Submission, SubmissionComment,
-        SubmissionStatus, SubmissionValue, ViewEvent, ViewEventKind, ViewOutcome, ViewRefusal,
+        Component, ComponentWord, EachCopy, LiveOpSet, LiveView, OperatorAction,
+        OperatorActionActivate, OperatorActionChange, OperatorActionDraft, OperatorActionSubmit,
+        SettlementReason, Submission, SubmissionComment, SubmissionStatus, SubmissionValue,
+        ViewEvent, ViewEventKind, ViewOutcome, ViewRefusal,
     },
 };
 
@@ -146,21 +147,23 @@ pub(super) fn submit_key<'a>(
 }
 
 /// The sent value of each input, else the one that its node has.
-pub(super) fn given_values(inputs: &[Node<'_>], sent: &BTreeMap<String, Value>) -> Object {
+pub(super) fn given_values(inputs: &[&Component], sent: &BTreeMap<String, Value>) -> Object {
     let values = inputs.iter().filter_map(|node| {
-        let id = node.id()?;
-        let value = sent.get(id).or(node.value()).or(node.default())?;
-        Some((id.to_owned(), value.clone()))
+        let id = node.id();
+        let value = match sent.get(id) {
+            Some(value) => value.clone(),
+            None => node.shown_value().given()?.unwrap_or_default(),
+        };
+        Some((id.to_owned(), value))
     });
     values.collect()
 }
 
 /// True when a required input is empty.
-pub(super) fn is_missing(inputs: &[Node<'_>], values: &Object) -> bool {
+pub(super) fn is_missing(inputs: &[&Component], values: &Object) -> bool {
     let is_empty = |value: Option<&Value>| value.is_none_or(|v| v.is_null() || *v == "");
-    let required = inputs.iter().filter(|node| node.is_required());
-    let mut ids = required.filter_map(|node| node.id());
-    ids.any(|id| is_empty(values.get(id)))
+    let mut required = inputs.iter().filter(|node| node.is_required());
+    required.any(|node| is_empty(values.get(node.id())))
 }
 
 pub(super) fn find_receipt<'a>(view: &'a LiveView, key: &str) -> Option<&'a Submission> {
@@ -269,7 +272,7 @@ impl<'a> Act<'a> {
         }
     }
 
-    fn target(&self, id: &str) -> Step<Node<'_>> {
+    fn target(&self, id: &str) -> Step<&Component> {
         find(&self.view.nodes, id).ok_or_else(|| ViewRefusal::UnknownNode.into())
     }
 
@@ -279,7 +282,7 @@ impl<'a> Act<'a> {
         &self,
         id: &str,
         base: Option<u64>,
-        make: impl FnOnce(Node<'_>) -> Edit + Send,
+        make: impl FnOnce(&Component) -> Edit + Send,
     ) -> Step<u64> {
         let mut refusal = ViewRefusal::Closed;
         let edit = |view: &LiveView| {
@@ -301,18 +304,17 @@ impl<'a> Act<'a> {
         let base = request.base_seq.filter(|_| self.view.is_app());
         let id = request.node_id;
         let target = self.target(&id)?;
-        if !target.kind().is_field() {
+        if !target.word().is_field() {
             return Err(ViewRefusal::UnknownNode.into());
         }
-        if target.is_secret() {
+        if target.is_private() {
             return Err(ViewRefusal::Unsupported.into());
         }
         let mut event = ViewEvent::of(ViewEventKind::Change);
         event.node_id = Some(id.clone());
         event.value = request.value.clone().into();
-        let value = request.value.unwrap_or_default();
-        let op = Op::node(Verb::SetValue, &id, [("value", value)]);
-        let edit = |_: Node<'_>| Edit {
+        let op = Op::value(&id, request.value);
+        let edit = |_: &Component| Edit {
             ops: vec![op],
             event: Some(event),
         };
@@ -322,15 +324,18 @@ impl<'a> Act<'a> {
     }
 
     async fn select(mut self, id: String, item_ids: Vec<String>) -> Step<ViewOutcome> {
-        let kind = self.target(&id)?.kind();
-        if !matches!(kind, Kind::Table | Kind::Canvas) {
+        let kind = self.target(&id)?.word();
+        if !matches!(kind, ComponentWord::Table | ComponentWord::Canvas) {
             return Err(ViewRefusal::Unsupported.into());
         }
         let mut event = ViewEvent::of(ViewEventKind::Select);
         event.node_id = Some(id.clone());
         event.item_ids = Some(item_ids.clone());
-        let op = Op::node(Verb::Set, &id, [("selected_ids", json!(item_ids))]);
-        let edit = |_: Node<'_>| Edit {
+        let op = Op::set(LiveOpSet {
+            selected_ids: Some(item_ids.clone()),
+            ..LiveOpSet::new(id.clone())
+        });
+        let edit = |_: &Component| Edit {
             ops: vec![op],
             event: Some(event),
         };
@@ -357,8 +362,8 @@ impl<'a> Act<'a> {
         let is_counted = copy.is_none() && target.clicks().is_some();
         let event = press(&id, copy);
         if is_counted {
-            let edit = |node: Node<'_>| Edit {
-                ops: vec![click(node, &id)],
+            let edit = |node: &Component| Edit {
+                ops: vec![click(node)],
                 event: Some(event),
             };
             self.edit_node(&id, None, edit).await?;
@@ -478,7 +483,7 @@ impl<'a> Act<'a> {
             let why = "submit requires the node_id of a submit button";
             return Err(invalid_action(self.entry.id(), why).into());
         }
-        if button.is_some_and(Node::is_disabled) {
+        if button.is_some_and(Component::is_disabled) {
             return Err(ViewRefusal::Disabled.into());
         }
         if is_app {
@@ -488,8 +493,8 @@ impl<'a> Act<'a> {
         if is_missing(&inputs, &values) {
             return Err(ViewRefusal::MissingValues.into());
         }
-        let is_sent = |node: &Node<'_>| node.id().is_some_and(|id| values.contains_key(id));
-        if inputs.iter().any(|node| node.is_secret() && is_sent(node)) {
+        let is_sent = |node: &Component| values.contains_key(node.id());
+        if inputs.iter().any(|node| node.is_private() && is_sent(node)) {
             // A secret handle needs the host. Never copy a secret into a View event or row.
             return Err(ViewRefusal::Unsupported.into());
         }
@@ -525,9 +530,9 @@ impl<'a> Act<'a> {
     }
 
     /// The names of `inputs` that the app checks itself.
-    fn checked_inputs(&self, inputs: &[Node<'_>]) -> Vec<String> {
+    fn checked_inputs(&self, inputs: &[&Component]) -> Vec<String> {
         let names = self.entry.validators.lock();
-        let inputs = inputs.iter().filter_map(|node| node.name());
+        let inputs = inputs.iter().map(|node| node.field_name());
         let checked = inputs.filter(|name| names.iter().any(|known| known == name));
         checked.map(str::to_owned).collect()
     }
@@ -675,10 +680,10 @@ const fn waits_for_owner(action: &OperatorAction) -> bool {
 
 /// What a submission takes from the picture.
 struct Taken<'a> {
-    button: Option<Node<'a>>,
-    inputs: Vec<Node<'a>>,
+    button: Option<&'a Component>,
+    inputs: Vec<&'a Component>,
     /// The nodes whose drafts a Send of an app posts.
-    threads: Vec<Node<'a>>,
+    threads: Vec<&'a Component>,
 }
 
 impl<'a> Taken<'a> {
@@ -686,19 +691,19 @@ impl<'a> Taken<'a> {
         let nodes = &view.nodes;
         let node = request.node_id.as_deref().and_then(|id| find(nodes, id));
         let button = node.filter(|node| node.is_submit_button());
-        let scope = match button.and_then(Node::id) {
+        let scope = match button.map(Component::id) {
             Some(id) => submit_scope(nodes, id).unwrap_or(nodes),
             None if request.node_id.is_none() => nodes,
             // Another node sends no inputs.
             None => &[],
         };
-        let commented = node.filter(|node| node.kind().has_threads());
+        let commented = node.filter(|node| node.word().has_threads());
         let mut threads = commented.map_or_else(|| thread_nodes(scope), |node| vec![node]);
         if !view.is_app() {
             threads.clear();
         }
         let mut inputs = flatten(scope);
-        inputs.retain(|node| node.kind().is_field());
+        inputs.retain(|node| node.word().is_field());
         Self {
             button,
             inputs,
@@ -711,34 +716,40 @@ impl<'a> Taken<'a> {
 fn check_picture(
     entry: &Entry,
     request: &OperatorActionSubmit,
-    inputs: &[Node<'_>],
-    threads: &[Node<'_>],
+    inputs: &[&Component],
+    threads: &[&Component],
 ) -> Result<(), ViewRefusal> {
     if is_revised(threads, request.revision.as_deref()) {
         return Err(ViewRefusal::StaleRevision);
     }
-    let mut sent = inputs.iter().chain(threads).filter_map(|node| node.id());
-    if sent.any(|id| entry.is_written(id, request.base_seq)) {
+    let mut sent = inputs.iter().chain(threads);
+    if sent.any(|node| entry.is_written(node.id(), request.base_seq)) {
         return Err(ViewRefusal::Conflict);
     }
     Ok(())
 }
 
 /// The click on the button and the values of the inputs.
-fn sent_ops(button: Option<Node<'_>>, inputs: &[Node<'_>], values: &Object) -> Vec<Op> {
-    let clicked = button.and_then(|button| Some(click(button, button.id()?)));
-    let shown = inputs.iter().filter(|node| !node.is_secret());
+fn sent_ops(button: Option<&Component>, inputs: &[&Component], values: &Object) -> Vec<Op> {
+    let clicked = button.map(click);
+    let shown = inputs.iter().filter(|node| !node.is_private());
     let values = shown.map(|node| {
-        let id = node.id().unwrap_or_default();
-        let value = values.get(id).cloned().unwrap_or_default();
-        Op::node(Verb::SetValue, id, [("value", value)])
+        let value = values.get(node.id()).filter(|value| !value.is_null());
+        Op::value(node.id(), value.cloned())
     });
     clicked.into_iter().chain(values).collect()
 }
 
 /// True when no diff of `nodes` shows the version that the person reviewed.
-fn is_revised(nodes: &[Node<'_>], reviewed: Option<&str>) -> bool {
-    let mut shown = nodes.iter().filter_map(|node| node.revision()).peekable();
+fn is_revised(nodes: &[&Component], reviewed: Option<&str>) -> bool {
+    let shown = nodes.iter().filter_map(|node| {
+        if let Component::Diff(diff) = node {
+            diff.new_revision.as_deref()
+        } else {
+            None
+        }
+    });
+    let mut shown = shown.peekable();
     reviewed.is_some_and(|reviewed| shown.peek().is_some() && shown.all(|new| new != reviewed))
 }
 
@@ -749,10 +760,13 @@ fn press(id: &str, copy: Option<EachCopy>) -> ViewEvent {
     event
 }
 
-/// Count a press of the button `id`.
-fn click(button: Node<'_>, id: &str) -> Op {
+/// Count a press of `button`.
+fn click(button: &Component) -> Op {
     let clicks = button.clicks().unwrap_or_default().saturating_add(1);
-    Op::node(Verb::Set, id, [("clicks", json!(clicks))])
+    Op::set(LiveOpSet {
+        clicks: Some(clicks),
+        ..LiveOpSet::new(button.id().to_owned())
+    })
 }
 
 /// The question of a submission to its app.
