@@ -190,7 +190,7 @@ function Workspace({ fileGroup, storage, scope, sid, kinds, selected, onSelect, 
       }
       const choices = group.tabs.map(tab => ({
         id: tab.id, label: titles[tab.kind], icon: <SidebarTabIcon tab={tab.kind} />,
-        after: <span className={cn('flex shrink-0 items-center', tab === current && 'bg-accent text-accent-foreground')}>
+        after: <span className={cn('flex shrink-0 items-center pr-(--layout-compact)', tab === current && 'bg-accent text-accent-foreground')}>
           <CloseButton aria-label={'Close ' + titles[tab.kind] + ' tab'} onClick={() => close(group, tab.id)} />
         </span>,
         events: {
@@ -217,8 +217,8 @@ function Workspace({ fileGroup, storage, scope, sid, kinds, selected, onSelect, 
         <Tabs label="Session sidebar" choices={choices} selected={current.id} onSelect={id => activate(tree, id)}
           className="flex min-h-0 flex-1 flex-col space-y-0"
           bar={{ compact: true, className: cn(sessionBarClass(), 'sidebar-header @container relative border-b-0 after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:border-b after:border-edge'),
-            tabClassName: 'touch-pan-x select-none picker-height px-(--layout-tab) first:pl-(--layout-edge) gap-(--layout-xs) rhythm-tab',
-            actions: <div className="flex shrink-0 items-center gap-(--layout-icon-gap) edge-end">
+            tabClassName: 'touch-pan-x select-none picker-height pl-(--layout-compact) pr-(--layout-xs) gap-(--layout-xs) rhythm-tab',
+            actions: <div className="flex shrink-0 items-center gap-(--layout-icon-gap) pl-(--layout-compact) edge-end">
               {current.kind === 'review' && <div className="contents" ref={setActions} />}
               <Button size="icon" variant="ghost" aria-label="New browser" title="New browser" onClick={() => split()}>
                 <PlusIcon />

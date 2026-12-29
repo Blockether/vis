@@ -103,6 +103,17 @@ export async function checkSidebars(browser, base) {
         await resize(width);
         const { header, row, action, mark } = expectedScale(width, !touch && width >= 640);
         assert.deepEqual(await search(panel.locator('.search-band')), settings.get(width), 'Find files at ' + width);
+        const spacing = await panel.getByRole('tab').evaluateAll(tabs => tabs.map(tab => {
+          const close = tab.nextElementSibling;
+          const icon = tab.querySelector('svg').getBoundingClientRect();
+          const cross = close.querySelector('svg').getBoundingClientRect();
+          return [icon.left - tab.getBoundingClientRect().left, close.getBoundingClientRect().right - cross.right,
+            Math.abs(icon.top + icon.height / 2 - cross.top - cross.height / 2)];
+        }));
+        for (const [left, right, offset] of spacing) {
+          assert.ok(left > 0 && Math.abs(left - right) <= 1 && offset <= 1,
+            'Tab insets and vertical alignment at ' + width + ': ' + [left, right, offset]);
+        }
         const metrics = await panel.evaluate((node, touch) => {
           const box = (selector) => node.querySelector(selector).getBoundingClientRect();
           const bar = box('header');

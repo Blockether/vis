@@ -816,6 +816,10 @@
     padding-bottom: var(--layout-header-reach);
     margin-bottom: calc(-1 * var(--layout-header-reach));
   }
+  /* Keep each close target on its side of the gap to the tab icon. */
+  .sidebar-header [role='tablist'] .icon-control::after {
+    width: calc(100% + var(--layout-compact));
+  }
   .sidebar-header [role='tab'] {
     position: relative;
   }

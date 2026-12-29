@@ -198,7 +198,7 @@ it('toggles native review without a live app and switches to Files', async () =>
   expect(bar).toBeInTheDocument();
   expect(tab).toHaveClass('bg-accent', 'text-accent-foreground');
   expect(tab).not.toHaveClass('border-b');
-  for (const item of [files, tab]) expect(item).toHaveClass('px-(--layout-tab)', 'gap-(--layout-xs)', 'rhythm-tab');
+  for (const item of [files, tab]) expect(item).toHaveClass('pl-(--layout-compact)', 'pr-(--layout-xs)', 'gap-(--layout-xs)', 'rhythm-tab');
   expect(within(bar).getByRole('button', { name: 'Refresh' })).toBeVisible();
   expect(within(bar).queryByRole('button', { name: 'More actions' })).toBeNull();
   fireEvent.keyDown(tab, { key: 'ArrowLeft' });
