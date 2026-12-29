@@ -185,9 +185,9 @@ fn a_global_secret_reaches_another_session_and_can_be_dropped() {
     assert_eq!(listed.1["secrets"][0]["name"], "DATABASE_URL");
     let dropped = call(&fresh, "DELETE", &secrets_route("DATABASE_URL"), None);
     assert_eq!(dropped.0, 200, "{}", dropped.1);
-    assert_eq!(dropped.1, json!(true));
+    assert_eq!(dropped.1, json!({"value":true}));
     let again = call(&fresh, "DELETE", &secrets_route("DATABASE_URL"), None);
-    assert_eq!(again.1, json!(false));
+    assert_eq!(again.1, json!({"value":false}));
     assert!(host.rows.lock().is_empty());
 }
 
@@ -488,7 +488,7 @@ fn a_reset_during_the_write_keeps_the_new_state() {
 
     store.next(reset_and_read(&gateway));
     let gone = call(&gateway, "DELETE", &secrets_route("TOKEN"), None);
-    assert_eq!(gone, (200, json!(true)));
+    assert_eq!(gone, (200, json!({"value":true})));
     assert_eq!(value(&gateway, SID), None);
 }
 
@@ -598,7 +598,7 @@ fn two_changes_of_one_secret_never_mix() {
     // The value that was replaced can still be in the output of a tool.
     assert_eq!(masked(&gateway, "old-long-value"), "[secret hidden]");
     let gone = call(&gateway, "DELETE", &secrets_route("TOKEN"), None);
-    assert_eq!(gone, (200, json!(true)));
+    assert_eq!(gone, (200, json!({"value":true})));
 }
 
 #[test]
@@ -673,7 +673,10 @@ fn a_configuration_read_during_a_deletion_keeps_no_deleted_secret() {
     });
     call(&gateway, "DELETE", &secrets_route("TOKEN"), None);
     assert_eq!(value(&gateway, SID).as_deref(), Some("config-long-value"));
-    assert_eq!(call(&gateway, "DELETE", &route, None), (200, json!(true)));
+    assert_eq!(
+        call(&gateway, "DELETE", &route, None),
+        (200, json!({"value":true}))
+    );
     assert_eq!(value(&gateway, OTHER), None);
 }
 

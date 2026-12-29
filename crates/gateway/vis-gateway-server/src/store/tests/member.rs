@@ -238,7 +238,7 @@ async fn a_member_session_never_gets_a_global_secret() {
     let kept: Vec<_> = kept.iter().map(|row| row.name.as_str()).collect();
     assert_eq!(
         (refused, gone, kept),
-        (403, json!(false), vec!["BEFORE_KEY"])
+        (403, json!({"value":false}), vec!["BEFORE_KEY"])
     );
     let own = json!({"value": "from-bob"});
     call(&g, "PUT", &path(&bobs, "BOB_KEY"), own, 200, None).await;
@@ -254,7 +254,7 @@ async fn a_member_session_never_gets_a_global_secret() {
         None,
     )
     .await;
-    assert_eq!(gone, json!(true));
+    assert_eq!(gone, json!({"value":true}));
     // The jail of a member does not depend on a configuration.
     assert!(store.secret_jail(bobs.clone()).await.unwrap());
     assert!(!store.secret_jail(alice.clone()).await.unwrap());

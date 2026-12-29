@@ -133,7 +133,7 @@ fn drop_secret<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'
             .await?
             .map_err(refused)?;
         if !own && !global {
-            return answer(200, false);
+            return answer(200, Held { value: false });
         }
         let owner = own.then_some(sid);
         let store = &g.services().store;
@@ -143,7 +143,7 @@ fn drop_secret<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'
         let gone = gone?;
         // Only now: a failed write must not uncover the value.
         drop(change.repeat(|secrets| secrets.delete(owner.as_deref(), &name)));
-        answer(200, gone)
+        answer(200, Held { value: gone })
     })
 }
 
@@ -162,7 +162,7 @@ fn reveal<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, 
     secret(g, req, p, true)
 }
 
-/// The answer about a secret handle: its value, or whether it was there.
+/// The answer about a secret: its value, or whether it was there.
 #[derive(Serialize)]
 struct Held<T> {
     value: T,
