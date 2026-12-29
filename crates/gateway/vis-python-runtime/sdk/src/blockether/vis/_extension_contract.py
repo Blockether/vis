@@ -5,15 +5,16 @@ from __future__ import annotations
 import json
 from hashlib import sha256
 from os import fspath
-from typing import TYPE_CHECKING, Literal, NotRequired, TypeAlias, TypedDict, cast
+from typing import TYPE_CHECKING, Literal, TypeAlias, TypedDict, cast
 
 from ._records import encode_declaration
-from ._wire import AuthorValue, JSONValue, _LazyModule
+from ._wire import AuthorValue, _LazyModule
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
     from . import _types_generated as _types
+    from ._extension_declaration import ExtensionDeclaration
     from ._symbols import _NamespaceSpec, _SymbolSpec
 
     class CompiledSpec(TypedDict):
@@ -51,45 +52,6 @@ _Table: TypeAlias = Literal[
 """A field that is a list of rows both in the extension and in its declaration."""
 Callbacks: TypeAlias = "dict[str, Callable[..., object]]"
 """The callbacks of an extension by their stable IDs."""
-
-
-class _Implementations(TypedDict, total=False):
-    python: str
-
-
-# The root of `extension.json`. The generator has no type for an object that names some keys
-# and gives the others a type, as `implementations` does. A test compares the keys.
-ExtensionDeclaration = TypedDict(
-    "ExtensionDeclaration",
-    {
-        "$defs": NotRequired[dict[str, JSONValue]],
-        "contract_version": Literal[1, 2],
-        "name": str,
-        "description": str,
-        "version": NotRequired[str],
-        "category": NotRequired[str],
-        "alias": NotRequired[str],
-        "activation": NotRequired["_types.ExtensionCallback"],
-        "context": NotRequired["_types.ExtensionCallback"],
-        "prompt": NotRequired[str],
-        "prompt_audience": NotRequired[str],
-        "hooks": NotRequired["list[_types.ExtensionHook]"],
-        "slash_commands": NotRequired["list[_types.ExtensionSlashCommand]"],
-        "keybindings": NotRequired["list[_types.ExtensionKeybinding]"],
-        "settings": NotRequired["list[_types.ExtensionSetting]"],
-        "permissions": NotRequired["_types.ExtensionPermissions"],
-        "skills": NotRequired[list[JSONValue]],
-        "tools": "list[_types.ExtensionTool]",
-        "groups": NotRequired["list[_types.ExtensionToolGroup]"],
-        "implementations": _Implementations,
-        "runtime": NotRequired[str],
-        "apps": NotRequired["list[_types.ExtensionApp]"],
-        "app_actions": NotRequired["list[_types.ExtensionAppAction]"],
-        "automations": NotRequired["list[_types.ExtensionAutomation]"],
-        "providers": NotRequired["list[_types.ExtensionProvider]"],
-        "network_filters": NotRequired["list[_types.ExtensionNetworkFilter]"],
-    },
-)
 
 _PROVIDER_FIELDS = ("id", "label", "preset", "is_managed")
 _SCALAR_TYPES: dict[str, _types.ExtensionJsonType] = {

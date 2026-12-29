@@ -112,10 +112,14 @@ def _validate_input(args: Args) -> None:
     )
 
 
-_Record: TypeAlias = "SdkShell"
+if TYPE_CHECKING:
+    _Base: TypeAlias = Entity[SdkShell]
+else:
+    # The small runtime cannot subscript a class of its own.
+    _Base = Entity
 
 
-class Shell(Entity[_Record]):
+class Shell(_Base):
     """A process that starts when you make the Shell handle."""
 
     @operation("Shell", kind="constructor", validate=_validate_start)

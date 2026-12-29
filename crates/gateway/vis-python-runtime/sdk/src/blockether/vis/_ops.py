@@ -141,11 +141,15 @@ class Entity(Generic[_Row]):
         return hash((type(self).__name__, self._data.get("id")))
 
 
-AnyEntity: TypeAlias = Entity[Mapping[str, object]]
-"""An entity of any record."""
+if TYPE_CHECKING:
+    AnyEntity: TypeAlias = Entity[Mapping[str, object]]
+    """An entity of any record."""
+else:
+    # The small runtime cannot subscript a class of its own.
+    AnyEntity = Entity
 
 
-_Entity = TypeVar("_Entity", bound=Entity[Mapping[str, object]])
+_Entity = TypeVar("_Entity", bound="AnyEntity")
 
 
 def entity_binding(target: object, flavor: Literal["sync", "async"]) -> Binding | None:

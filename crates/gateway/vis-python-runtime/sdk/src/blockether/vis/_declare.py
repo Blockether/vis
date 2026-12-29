@@ -35,7 +35,7 @@ from typing import (
 from weakref import WeakKeyDictionary
 
 from blockether.vis import _binding, _extension_bindings, errors
-from blockether.vis._ops import Entity, operation
+from blockether.vis._ops import AnyEntity, operation
 from blockether.vis._symbols import (
     Automation,
     GlobalApp,
@@ -344,7 +344,7 @@ class _SettingDeclaration(Generic[_SettingValue]):
         return spec
 
 
-class Setting(Entity[Mapping[str, object]], Generic[_SettingValue]):
+class Setting(AnyEntity, Generic[_SettingValue]):
     """A declared setting. Read it with the binding of the current callback."""
 
     def __init__(

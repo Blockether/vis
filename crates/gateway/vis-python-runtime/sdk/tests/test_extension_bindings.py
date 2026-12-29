@@ -540,9 +540,19 @@ def test_callback_slots_and_app_names_do_not_change_on_reload():
     assert old.callbacks.keys() == new.callbacks.keys()
 
 
-# A small runtime has none of these modules, and an extension loads the SDK in it too.
-ABSENT = """
-import builtins
+# A small runtime has none of these modules. Only `Generic` takes type arguments
+# there, and `TypedDict` is only a base. An extension loads the SDK in it too.
+SMALL_RUNTIME = """
+import builtins, typing
+def arguments(cls, params, of=typing._generic_class_getitem):
+    if cls is not typing.Generic and cls.__module__.startswith("blockether.vis"):
+        raise TypeError(f"{cls.__name__}[...] at import")
+    return of(cls, params)
+typing._generic_class_getitem = arguments
+def typed_dict(*args, **kwargs):
+    raise TypeError(f"TypedDict({args[0]!r}, ...) at import")
+typed_dict.__mro_entries__ = typing.TypedDict.__mro_entries__
+typing.TypedDict = typed_dict
 absent = {"concurrent", "enum", "gzip", "itertools", "logging", "mimetypes", "queue", "urllib"}
 load = builtins.__import__
 def guarded(name, globals=None, locals=None, fromlist=(), level=0):
@@ -552,11 +562,16 @@ def guarded(name, globals=None, locals=None, fromlist=(), level=0):
     return load(name, globals, locals, fromlist, level)
 builtins.__import__ = guarded
 from blockether.vis import Extension, _binding, _extension_bindings, activity, errors
+from blockether.vis import _declare, _extension_contract, fs, hitl, tools
+from blockether.vis._entities import shell, voice
 """
 
 
 def test_an_extension_loads_the_sdk_in_a_runtime_with_few_modules():
     loaded = subprocess.run(
-        [sys.executable, "-c", ABSENT], capture_output=True, text=True, check=False
+        [sys.executable, "-c", SMALL_RUNTIME],
+        capture_output=True,
+        text=True,
+        check=False,
     )
     assert loaded.returncode == 0, loaded.stderr

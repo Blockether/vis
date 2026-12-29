@@ -23,10 +23,14 @@ def _voices(raw: list[VoiceRow], maker: Maker) -> list[Voice]:
     return maker.many(Voice, raw)
 
 
-_Record: TypeAlias = "VoiceRow"
+if TYPE_CHECKING:
+    _Base: TypeAlias = Entity[VoiceRow]
+else:
+    # The small runtime cannot subscript a class of its own.
+    _Base = Entity
 
 
-class Voice(Entity[_Record]):
+class Voice(_Base):
     """A voice and the speech engine that can use it."""
 
     label: str = field("label", "The name shown for this voice.")

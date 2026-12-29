@@ -535,7 +535,7 @@ def test_task_accepts_owner_ended_cancellation():
 
 
 def test_the_declaration_type_names_the_keys_of_the_contract():
-    from blockether.vis._extension_contract import ExtensionDeclaration
+    from blockether.vis._extension_declaration import ExtensionDeclaration
 
     root = _contracts.schema("extension")
     assert ExtensionDeclaration.__required_keys__ == set(root["required"])
