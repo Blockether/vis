@@ -15,6 +15,69 @@
   }
 
   :root {
+    /* === Typography === */
+    --vis-font-app: 'JetBrains Mono Variable', monospace;
+    --vis-font-code: 'Fira Code Variable', 'JetBrains Mono Variable', monospace;
+
+    /* Layout uses these line heights as lengths. */
+    --vis-text-chip: 8px;
+    --vis-leading-chip: 14px;
+    --vis-text-meta: 10px;
+    --vis-leading-meta: 16px;
+    --vis-text-ui: 11px;
+    --vis-leading-ui: 16px;
+    --vis-text-body: 12px;
+    --vis-leading-body: 18px;
+    --vis-text-title: 13px;
+    --vis-leading-title: 20px;
+    --vis-text-message: 14px;
+    --vis-leading-message: 22px;
+    --vis-text-subhead: 15px;
+    --vis-leading-subhead: 22px;
+    --vis-text-head: 17px;
+    --vis-leading-head: 24px;
+    --vis-text-display: 24px;
+    --vis-leading-display: 30px;
+
+    --vis-weight-regular: 400;
+    --vis-weight-label: 500;
+    --vis-weight-heading: 600;
+    --vis-weight-strong: 700;
+    --vis-weight-brand: 800;
+    --vis-weight-display: 900;
+
+    /* Leave component overrides unset so the local role picks its responsive default. */
+    --vis-transcript-font: initial;
+    --vis-transcript-text: initial;
+    --vis-transcript-leading: initial;
+    --vis-transcript-weight: initial;
+    --vis-composer-font: initial;
+    --vis-composer-text: initial;
+    --vis-composer-leading: initial;
+    --vis-composer-weight: initial;
+    --vis-search-font: initial;
+    --vis-search-text: initial;
+    --vis-search-leading: initial;
+    --vis-search-weight: initial;
+    --vis-picker-font: initial;
+    --vis-picker-text: initial;
+    --vis-picker-leading: initial;
+    --vis-picker-weight: initial;
+    --vis-picker-selected-weight: initial;
+    --vis-model-picker-font: initial;
+    --vis-model-picker-text: initial;
+    --vis-model-picker-leading: initial;
+    --vis-model-picker-weight: initial;
+
+    /* Separate renderers measure text outside the app's normal flow. */
+    --vis-diagram-font: initial;
+    --vis-diagram-text: 14px;
+    --vis-visualization-font: ui-monospace, monospace;
+    --vis-visualization-text: 14px;
+    --vis-visualization-leading: 1.5;
+    --vis-annotation-font: system-ui, -apple-system, "Segoe UI", sans-serif;
+    --vis-annotation-weight: 600;
+
     /* === Icons === */
     /* A control whose whole face is an icon: header, composer, dialog. */
     --vis-icon-action: --spacing(5);
@@ -45,5 +108,16 @@
       --vis-action-gap: --spacing(3);
       --vis-header-height: --spacing(8);
     }
+  }
+
+  :root[data-style='modern'] {
+    --vis-font-app: 'Hanken Grotesk Variable', system-ui, sans-serif;
+    --vis-font-code: 'JetBrains Mono Variable', monospace;
+    --vis-text-ui: 12px;
+    --vis-leading-ui: 18px;
+    --vis-text-body: 13px;
+    --vis-leading-body: 20px;
+    --vis-text-title: 14px;
+    --vis-leading-title: 22px;
   }
 }

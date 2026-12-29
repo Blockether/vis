@@ -496,6 +496,21 @@ describe('justified prose', () => {
     expect(prose).not.toHaveAttribute('data-justified-lines');
   });
 
+  it('measures a new transcript font even when the column width stays fixed', async () => {
+    render(<Markdown>{coded}</Markdown>);
+    await settle();
+    const before = reads.mock.calls.length;
+    const root = document.documentElement.style;
+    try {
+      root.setProperty('--vis-transcript-font', 'serif');
+      await settle();
+      await frame();
+      expect(reads.mock.calls.length).toBeGreaterThan(before);
+    } finally {
+      root.removeProperty('--vis-transcript-font');
+    }
+  });
+
   it('reads its lines again after fonts load', async () => {
     const view = render(<Markdown>{coded}</Markdown>);
     await settle();

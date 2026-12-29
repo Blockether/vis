@@ -11,7 +11,8 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { proseLines, textRects, type ProseLine } from '../lib/prose-lines';
+import { watchTypography } from '../lib/typography';
+import { clearGlyphWidths, proseLines, textRects, type ProseLine } from '../lib/prose-lines';
 import { ProseLanguage } from '../lib/text-language';
 import { flushSync } from 'react-dom';
 
@@ -219,6 +220,7 @@ const waiting = new Set<Paragraph>();
 const held = new Set<Paragraph>();
 const scrollers = new WeakMap<Element, Element | null>();
 const observers = new Map<Element | null, { observer: IntersectionObserver; size: number }>();
+let stopWatchingType: (() => void) | undefined;
 let fontSet: FontFaceSet | null = null;
 let awaitedFonts: FontFaceSet | null = null;
 let placementQueued = false;
@@ -450,6 +452,7 @@ function selectionChanged() {
 }
 
 function fontsLoaded() {
+  clearGlyphWidths();
   for (const paragraph of paragraphs.values()) paragraph.fontsChanged();
 }
 
@@ -472,6 +475,7 @@ function watchFonts() {
 
 function register(paragraph: Paragraph): () => void {
   if (!paragraphs.size) {
+    stopWatchingType = watchTypography(fontsLoaded);
     window.addEventListener('resize', windowResized);
     document.addEventListener('selectionchange', selectionChanged);
   }
@@ -503,6 +507,8 @@ function unregister(paragraph: Paragraph) {
     }
   }
   if (paragraphs.size) return;
+  stopWatchingType?.();
+  stopWatchingType = undefined;
   window.removeEventListener('resize', windowResized);
   document.removeEventListener('selectionchange', selectionChanged);
   fontSet?.removeEventListener('loadingdone', fontsLoaded);

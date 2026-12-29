@@ -15,42 +15,40 @@
 - Companion relay: no device tokens or OAuth callbacks.
 - Take the client of a gateway from `clientFor(conn)`: the list and the open session then share their reads.
 
-## User themes (proposal)
+## Theme typography
 
-1. Start with app and code font families, the text scale, line heights and weights in `tokens.css`.
-   Keep the current Theme and Mode defaults, including Modern. Put defaults in `@layer base`.
-   Let `typography.css` map the public names to the existing roles. Keep line heights used in layout
-   calculations as lengths. Check the font readers in diagrams, visualizations and annotations too.
-2. Give components independent overrides where needed. Start with the transcript, composer, search and
-   pickers. Then cover spacing, control heights, icons and corners. Name roles by purpose.
-   A public name is a commitment to saved themes.
-3. Keep public defaults on `:root`. Resolve local defaults where the value is used. A descendant that
-   sets the public name hides the user's root override. The phone transcript icons do this today.
+Set public names on `:root` in an unlayered rule or on the root style. Remove an override to restore
+the active theme. `src/tokens.css` holds the defaults in `@layer base`, including Modern.
+`src/typography.css` maps them to the existing type roles.
 
-Example for an unregistered component property. `initial` lets the local fallback apply until the user
-sets a value. The private fallback can vary with the available space.
+- Set `--vis-font-app` and `--vis-font-code` to font stacks.
+- Pair `--vis-text-<step>` with `--vis-leading-<step>`. Use lengths for both. Layout uses the line
+  heights in calculations. The steps are chip, meta, ui, body, title, message, subhead, head and display.
+- Set `--vis-weight-<role>` for regular, label, heading, strong, brand and display.
+- Each of transcript, composer, search, picker and model-picker has a font, text, leading and weight
+  override. Use `--vis-picker-selected-weight` for the selected value. A picker includes its menu.
+  On phones the small transcript labels still use the ui step. Code keeps its own face.
+- Diagrams, visualization frames and image annotations read separate roles in `tokens.css`.
+  Visualization frames take their font when the frame opens.
+
+For example, set the body size for the app and use a larger draft. Keep the transcript at the body size.
 
 ```css
-/* tokens.css */
-@layer base {
-  :root {
-    --vis-text-body: 12px;
-    --vis-composer-text: initial;
-  }
-}
-
-/* typography.css */
-.type-composer {
-  font-size: var(--vis-composer-text, var(--composer-text, var(--vis-text-body)));
+:root {
+  --vis-text-body: 14px;
+  --vis-leading-body: 21px;
+  --vis-composer-text: 16px;
+  --vis-composer-leading: 24px;
 }
 ```
 
-Verify unchanged defaults with touch and mouse in each theme and mode. Override the base size, then
-the composer alone, then remove both. Check that the transcript follows only the base and reset restores
-the original layout. Keep touch targets and phone input minimums intact.
+Component overrides start at `initial`. Resolve their fallback locally. Setting a public name on a
+descendant hides a root override. Keep the phone input minimum and touch targets intact.
+Run `npm run test:typography` and `npm run test:spacing` in `apps/vis-companion` to check the cascade,
+component isolation, reset and layout on phone, tablet and desktop.
 
-Open decisions include the editor format, device or gateway storage, density-specific overrides and
-precedence between user and brand settings.
+Future work includes spacing, control heights, icons and corners. The phone transcript currently
+sets icon sizes locally. The editor format, storage, density overrides and brand precedence remain open.
 
 ## Tests
 - Companion tests mock only the edges: browser, Capacitor and network. Never mock our own modules to skip them.

@@ -1,5 +1,6 @@
-import { memo, useEffect, useRef, useState, type ReactNode } from 'react';
+import { memo, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { render as renderDiagram } from 'pele';
+import { watchTypography } from '../lib/typography';
 import { canvasPngBlob } from '../lib/image-file';
 import { AppIcon, ImageIcon, FullScreenIcon } from './icons';
 import { Button } from '@/components/ui/button';
@@ -10,7 +11,7 @@ import { CopyButton } from '@/components/ui/copy-button';
 // ranks and draws the flowchart with box-drawing glyphs,
 // this component hands the same source to Pele and shows the SVG it draws.
 //
-// Pele renders synchronously, so each source is drawn once and kept: a block
+// Pele renders synchronously, so each source and font pair is drawn once and kept: a block
 // that mounts again (scrolling, a new message, a session switch) paints its
 // cached picture in the first frame. Colours are CSS variables, so a new palette
 // needs no new drawing. Bundle Pele with chat so an open tab never needs
@@ -18,7 +19,7 @@ import { CopyButton } from '@/components/ui/copy-button';
 
 type Drawing = { svg: string } | { failed: true };
 
-/** Drawings kept per source; a long transcript re-mounts its blocks often. */
+/** Drawings kept per source and font; a long transcript re-mounts its blocks often. */
 const DRAWING_CACHE_SIZE = 200;
 
 /** Pixels per diagram unit in a copied picture: sharp on a Retina paste target. */
@@ -30,23 +31,30 @@ const drawings = new Map<string, Drawing>();
 /** Each drawing needs ids of its own: two diagrams share one document. */
 let sequence = 0;
 
+function diagramFamily() {
+  return getComputedStyle(document.documentElement).getPropertyValue('--diagram-family').trim() || undefined;
+}
+
+function diagramSize() {
+  return parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--diagram-size')) || undefined;
+}
+
 /** The cached drawing of a source, or a new one. A failure is cached too. */
-function drawDiagram(source: string): Drawing {
-  const cached = drawings.get(source);
+function drawDiagram(source: string, family: string | undefined, size: number | undefined): Drawing {
+  const key = JSON.stringify([source, family, size]);
+  const cached = drawings.get(key);
   if (cached) {
-    drawings.delete(source);
-    drawings.set(source, cached);
+    drawings.delete(key);
+    drawings.set(key, cached);
     return cached;
   }
   let drawing: Drawing;
   try {
     sequence += 1;
-    const style = getComputedStyle(document.documentElement);
-    const family = style.getPropertyValue('--diagram-family').trim() || undefined;
     const { svg } = renderDiagram(source, {
       fontFamily: family,
       fontFamilyMono: family,
-      fontSize: parseFloat(style.getPropertyValue('--diagram-size')) || undefined,
+      fontSize: size,
       idPrefix: `vis-diagram-${sequence}-`,
       // A diagram arrives with model output in it: no links and no remote images.
       links: false,
@@ -59,7 +67,7 @@ function drawDiagram(source: string): Drawing {
   } catch {
     drawing = { failed: true };
   }
-  drawings.set(source, drawing);
+  drawings.set(key, drawing);
   if (drawings.size > DRAWING_CACHE_SIZE) {
     const oldest = drawings.keys().next().value;
     if (oldest !== undefined) drawings.delete(oldest);
@@ -110,7 +118,7 @@ async function diagramPng(svg: string, block: Element): Promise<Blob> {
   return canvasPngBlob(canvas);
 }
 
-const diagramTheme = 'overflow-hidden bg-code [--pele-accent:var(--color-accent)] [--pele-bg:var(--color-code)] [--pele-border:var(--color-muted)] [--pele-fg:var(--color-code-foreground)] [--pele-font-mono:var(--font-mono)] [--pele-font:var(--font-mono)] [--pele-line:var(--color-muted)] [--pele-muted:var(--color-muted)] [--pele-surface-alt:var(--color-accent-surface)] [--pele-surface:var(--color-code-ok)]';
+const diagramTheme = 'overflow-hidden bg-code [--pele-accent:var(--color-accent)] [--pele-bg:var(--color-code)] [--pele-border:var(--color-muted)] [--pele-fg:var(--color-code-foreground)] [--pele-font-mono:var(--diagram-face)] [--pele-font:var(--diagram-face)] [--pele-line:var(--color-muted)] [--pele-muted:var(--color-muted)] [--pele-surface-alt:var(--color-accent-surface)] [--pele-surface:var(--color-code-ok)]';
 
 export const MermaidBlock = memo(function MermaidBlock({
   source,
@@ -134,8 +142,10 @@ export const MermaidBlock = memo(function MermaidBlock({
     void document.fonts.ready.then(() => setFontsReady(true));
   }, [fontsReady]);
 
+  const family = useSyncExternalStore(watchTypography, diagramFamily);
+  const size = useSyncExternalStore(watchTypography, diagramSize);
   if (!fontsReady) return null;
-  const drawing = drawDiagram(source);
+  const drawing = drawDiagram(source, family, size);
   if ('failed' in drawing) return <>{fallback}</>;
 
   const copies = (

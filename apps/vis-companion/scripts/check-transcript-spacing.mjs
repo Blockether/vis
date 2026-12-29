@@ -76,9 +76,11 @@ try {
     await page.evaluate(() => document.fonts.ready);
     const offsets = await page.locator('.type-answer').first().evaluate((answer) => {
       const textLeft = (item) => item.getBoundingClientRect().left + parseFloat(getComputedStyle(item).paddingLeft);
+      // A sublist always indents by one bullet, even below a wider number.
+      const bullet = parseFloat(getComputedStyle(answer.querySelector('ul.markdown-list > li')).paddingLeft);
       return {
         markers: Array.from(answer.querySelectorAll('.markdown-list > li > .markdown-list'), (list) =>
-          list.firstElementChild.getBoundingClientRect().left - textLeft(list.parentElement)),
+          list.firstElementChild.getBoundingClientRect().left - list.parentElement.getBoundingClientRect().left - bullet),
         tables: Array.from(answer.querySelectorAll('.markdown-list + [aria-label="Table"]'), (table) =>
           table.getBoundingClientRect().left - textLeft(table.previousElementSibling.lastElementChild)),
       };
@@ -213,7 +215,9 @@ try {
         const current = boxes[i];
         if (current.kind === 'panel' && boxes[i - 1].kind !== 'digest') continue;
         const gap = current.top - boxes[i - 1].bottom;
-        const wanted = current.kind === 'digest' && boxes[i - 1].isClosed ? closedSteps : expected;
+        // queued-gaps measures 17px to the ink on either side of the band.
+        const queued = current.kind === 'queued' || boxes[i - 1].kind === 'queued';
+        const wanted = queued ? 17 : current.kind === 'digest' && boxes[i - 1].isClosed ? closedSteps : expected;
         assert.ok(Math.abs(gap - wanted) <= slack, `${device}/${state}: ${current.kind} ${current.text.slice(0, 40)}: gap ${gap}, expected ${wanted}`);
         checked++;
       }

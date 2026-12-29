@@ -4,35 +4,36 @@
 @import '@fontsource-variable/fira-code';
 @import '@fontsource-variable/hanken-grotesk';
 @import '@fontsource-variable/hanken-grotesk/wght-italic.css';
+/* Translate the public scale into Tailwind roles. */
 @theme {
-  --font-jetbrains: 'JetBrains Mono Variable', monospace;
-  --font-sans: var(--font-jetbrains);
-  --font-mono: var(--font-fira-code);
-  --font-fira-code: 'Fira Code Variable', 'JetBrains Mono Variable', monospace;
-}
+  --font-sans: var(--vis-font-app);
+  --font-mono: var(--vis-font-code);
+  --font-weight-normal: var(--vis-weight-regular);
+  --font-weight-medium: var(--vis-weight-label);
+  --font-weight-semibold: var(--vis-weight-heading);
+  --font-weight-bold: var(--vis-weight-strong);
+  --font-weight-extrabold: var(--vis-weight-brand);
+  --font-weight-black: var(--vis-weight-display);
 
-/* Size and baseline pairs. Use the named roles below in components. */
-@theme {
   --text-*: initial;
-
-  --text-chip: 8px;
-  --text-chip--line-height: 14px;
-  --text-meta: 10px;
-  --text-meta--line-height: 16px;
-  --text-ui: 11px;
-  --text-ui--line-height: 16px;
-  --text-body: 12px;
-  --text-body--line-height: 18px;
-  --text-title: 13px;
-  --text-title--line-height: 20px;
-  --text-message: 14px;
-  --text-message--line-height: 22px;
-  --text-subhead: 15px;
-  --text-subhead--line-height: 22px;
-  --text-head: 17px;
-  --text-head--line-height: 24px;
-  --text-display: 24px;
-  --text-display--line-height: 30px;
+  --text-chip: var(--vis-text-chip);
+  --text-chip--line-height: var(--vis-leading-chip);
+  --text-meta: var(--vis-text-meta);
+  --text-meta--line-height: var(--vis-leading-meta);
+  --text-ui: var(--vis-text-ui);
+  --text-ui--line-height: var(--vis-leading-ui);
+  --text-body: var(--vis-text-body);
+  --text-body--line-height: var(--vis-leading-body);
+  --text-title: var(--vis-text-title);
+  --text-title--line-height: var(--vis-leading-title);
+  --text-message: var(--vis-text-message);
+  --text-message--line-height: var(--vis-leading-message);
+  --text-subhead: var(--vis-text-subhead);
+  --text-subhead--line-height: var(--vis-leading-subhead);
+  --text-head: var(--vis-text-head);
+  --text-head--line-height: var(--vis-leading-head);
+  --text-display: var(--vis-text-display);
+  --text-display--line-height: var(--vis-leading-display);
 }
 
 /* Each column pairs font size with line height from the scale above.
@@ -41,6 +42,12 @@
 @layer components {
   /*                    Phone     Tablet       Desktop */
   .type-request, .type-answer, .type-progress, .type-composer, .type-transcript { @apply text-body; }
+  .type-composer {
+    font-family: var(--vis-composer-font, inherit);
+    font-weight: var(--vis-composer-weight, inherit);
+    --text-body: var(--vis-composer-text, var(--vis-text-body));
+    --text-body--line-height: var(--vis-composer-leading, var(--vis-leading-body));
+  }
   .type-turn-meta     { @apply text-ui sm:text-body; }
   .type-thinking      { @apply text-ui; }
 
@@ -58,6 +65,14 @@
 /* Around the prose the transcript has one size: steps, their tabs, Activity, badges, stamps and
    footers. A phone reads it one step below the prose, a wider screen at the size of the prose. */
 .transcript-column {
+  --font-sans: var(--vis-transcript-font, var(--vis-font-app));
+  --font-weight-normal: var(--vis-transcript-weight, var(--vis-weight-regular));
+  --text-body: var(--vis-transcript-text, var(--vis-text-body));
+  --text-body--line-height: var(--vis-transcript-leading, var(--vis-leading-body));
+  font-family: var(--font-sans);
+  font-weight: var(--font-weight-normal);
+  font-size: var(--text-body);
+  line-height: var(--text-body--line-height);
   --text-chip: var(--text-ui);
   --text-chip--line-height: var(--text-ui--line-height);
   --text-meta: var(--text-ui);
@@ -66,6 +81,47 @@
     --text-ui: var(--text-body);
     --text-ui--line-height: var(--text-body--line-height);
   }
+}
+
+/* Capture the local ui step before a control overrides it. The transcript promotes
+   this step to body on wider screens, including controls embedded in a table. */
+:root, .transcript-column {
+  --control-text: var(--text-ui);
+  --control-leading: var(--text-ui--line-height);
+}
+
+/* Both search controls use the field role. Settings uses the larger title step. */
+.search-band.type-field, [data-slot="search-input"] > .type-field {
+  --font-sans: var(--vis-search-font, var(--vis-font-app));
+  --text-ui: var(--vis-search-text, var(--control-text));
+  --text-ui--line-height: var(--vis-search-leading, var(--control-leading));
+  --text-title: var(--vis-search-text, var(--vis-text-title));
+  --text-title--line-height: var(--vis-search-leading, var(--vis-leading-title));
+  font-weight: var(--vis-search-weight, inherit);
+}
+
+/* Cover the trigger, the portalled list and the segmented picker. */
+@layer components {
+  [data-slot="select-trigger"], [data-slot="select-content"], .type-picker-value {
+    --font-sans: var(--vis-picker-font, var(--vis-font-app));
+    --font-weight-normal: var(--vis-picker-weight, var(--vis-weight-regular));
+    --font-weight-bold: var(--vis-picker-selected-weight, var(--vis-weight-strong));
+    --text-ui: var(--vis-picker-text, var(--control-text));
+    --text-ui--line-height: var(--vis-picker-leading, var(--control-leading));
+    --text-body: var(--vis-picker-text, var(--vis-text-body));
+    --text-body--line-height: var(--vis-picker-leading, var(--vis-leading-body));
+    --text-title: var(--vis-picker-text, var(--vis-text-title));
+    --text-title--line-height: var(--vis-picker-leading, var(--vis-leading-title));
+    font-weight: var(--vis-picker-weight, inherit);
+  }
+}
+
+/* The provider and model lists sit beside their own search and effort controls. */
+.picker-body {
+  font-family: var(--vis-model-picker-font, inherit);
+  font-size: var(--vis-model-picker-text, inherit);
+  line-height: var(--vis-model-picker-leading, inherit);
+  font-weight: var(--vis-model-picker-weight, inherit);
 }
 
 /* The digest uses a shared collapsible trigger with its own default size. */
@@ -211,13 +267,21 @@
 @utility rhythm-tab { @apply leading-3.5; }
 @utility rhythm-trace { @apply leading-3.5; }
 
+/* Pele measures in pixels. Resolve rem and calc() before JavaScript reads the size. */
+@property --diagram-size {
+  syntax: '<length>';
+  inherits: true;
+  initial-value: 0px;
+}
 
 :root {
-  --visualization-font: 14px/1.5 ui-monospace, monospace;
-  --diagram-size: 14px;
-  --diagram-family: 'JetBrains Mono Variable', ui-monospace, SFMono-Regular, monospace;
-  --annotation-family: system-ui, -apple-system, "Segoe UI", sans-serif;
-  --annotation-weight: 600;
+  --visualization-font: var(--vis-visualization-text)/var(--vis-visualization-leading) var(--vis-visualization-font);
+  --diagram-size: var(--vis-diagram-text);
+  /* Keep the original measuring face and code ink until a diagram font is chosen. */
+  --diagram-family: var(--vis-diagram-font, 'JetBrains Mono Variable', ui-monospace, SFMono-Regular, monospace);
+  --diagram-face: var(--vis-diagram-font, var(--font-mono));
+  --annotation-family: var(--vis-annotation-font);
+  --annotation-weight: var(--vis-annotation-weight);
   --preview-upright: normal;
   --preview-spacing: 0;
   --preview-caption: 10px;
@@ -227,17 +291,6 @@
   --preview-heading: 600;
   --preview-detail: 11px;
   --preview-badge-line: 1;
-}
-
-:root[data-style='modern'] {
-  --text-ui: 12px;
-  --text-ui--line-height: 18px;
-  --text-body: 13px;
-  --text-body--line-height: 20px;
-  --text-title: 14px;
-  --text-title--line-height: 22px;
-  --font-sans: 'Hanken Grotesk Variable', system-ui, sans-serif;
-  --font-mono: var(--font-jetbrains);
 }
 
 pre, code, kbd, samp, .face-code { font-family: var(--font-mono); }
@@ -258,7 +311,7 @@ code.bg-result-path:not(pre code) { font: inherit; }
 /* Native controls, diffs and editor surfaces. */
 @layer base {
   body {
-    @apply font-sans text-body antialiased;
+    @apply font-sans text-body font-normal antialiased;
     font-synthesis: none;
     text-rendering: optimizeLegibility;
     -moz-osx-font-smoothing: grayscale;
@@ -286,7 +339,7 @@ code.bg-result-path:not(pre code) { font: inherit; }
   line-height: 16px;
 }
 .diff-toolbar button.diff-command {
-  font-weight: 500;
+  font-weight: var(--vis-weight-label);
 }
 .diff-file-path {
   font-size: 12px;
@@ -302,10 +355,10 @@ code.bg-result-path:not(pre code) { font: inherit; }
 }
 .diff-tree-header {
   font-size: 12px;
-  font-weight: 500;
+  font-weight: var(--vis-weight-label);
 }
 .diff-tree-header span {
-  font-weight: 400;
+  font-weight: var(--vis-weight-regular);
 }
 .diff-tree-folder,
 .diff-tree-file {
@@ -314,7 +367,7 @@ code.bg-result-path:not(pre code) { font: inherit; }
 }
 .diff-tree-status {
   font-size: 12px;
-  font-weight: 600;
+  font-weight: var(--vis-weight-heading);
 }
 .diff-no-changes {
   font-size: 12px;
@@ -337,7 +390,7 @@ code.bg-result-path:not(pre code) { font: inherit; }
 }
 
 #vis-boot-recovery { font: 15px/1.4 -apple-system, system-ui, sans-serif; }
-#vis-boot-recovery > :first-child { font-weight: 600; }
+#vis-boot-recovery > :first-child { font-weight: var(--vis-weight-heading); }
 #vis-boot-recovery > :last-child { font: 12px/1.4 ui-monospace, monospace; }
 
 @utility type-markdown-title { @apply text-message; }

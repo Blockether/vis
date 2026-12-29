@@ -29,6 +29,23 @@ it('sets each public variable in tokens.css or a theme, and uses each one', () =
   expect([...known].filter((name) => !used.has(name))).toEqual([]);
 });
 
+it('maps every text step to a public size and a line height usable in layout', () => {
+  const typography = readFileSync('src/typography.css', 'utf8');
+  const scale = typography.split('@theme {')[1].split('}')[0];
+  const steps = Array.from(scale.matchAll(/--text-([a-z]+):/g), ([, name]) => name);
+  expect(steps).toContain('body');
+  for (const step of steps) {
+    expect(scale).toContain(`--text-${step}: var(--vis-text-${step});`);
+    expect(scale).toContain(`--text-${step}--line-height: var(--vis-leading-${step});`);
+    for (const role of ['text', 'leading']) {
+      const prefix = `--vis-${role}-${step}: `;
+      const sizes = tokens.split(prefix).slice(1).map((part) => part.split(';')[0]);
+      expect(sizes.length, prefix).toBeGreaterThan(0);
+      for (const size of sizes) expect(size, prefix).toMatch(/^[1-9]\d*(?:\.\d+)?(?:px|rem)$/);
+    }
+  }
+});
+
 it('keeps colours in the themes, and the same names in the gateway', () => {
   const colours = names(palettes);
   expect([...colours].filter((name) => !name.startsWith('--vis-color-'))).toEqual([]);

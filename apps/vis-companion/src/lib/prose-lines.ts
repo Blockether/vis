@@ -69,6 +69,12 @@ export type ProseLine = {
 };
 
 const glyphs = new Map<string, number>();
+
+/** A loaded web font replaces fallback metrics under the same CSS name. */
+export function clearGlyphWidths() {
+  glyphs.clear();
+}
+
 let canvas: CanvasRenderingContext2D | null | undefined;
 
 /**

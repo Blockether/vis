@@ -1,0 +1,160 @@
+// Exercise the compiled cascade, including the menu mounted outside Settings.
+import assert from 'node:assert/strict';
+import { resolve } from 'node:path';
+import { chromium, webkit } from 'playwright';
+import { createServer } from 'vite';
+
+const root = resolve(import.meta.dirname, '..');
+const server = await createServer({ root, logLevel: 'error', server: { host: '127.0.0.1', port: 0, hmr: false } });
+await server.listen();
+
+async function check(page, width, modern) {
+  const theme = modern ? 'modern-dark' : 'blockether-light';
+  await page.goto(server.resolvedUrls.local[0] + 'look.html?scene=Typography&state=embedded&theme=' + theme);
+  await page.waitForSelector('body[data-look-ready=embedded]');
+  await page.evaluate(() => document.fonts.ready);
+  assert.equal(await page.evaluate(() => matchMedia('(pointer: coarse)').matches), width < 1280);
+  const read = () => page.evaluate(() => {
+    const type = (selector) => {
+      const node = document.querySelector(selector);
+      if (!node) throw new Error('Missing ' + selector);
+      const style = getComputedStyle(node);
+      return [style.fontSize, style.lineHeight, style.fontWeight, style.fontFamily.split(',')[0].replaceAll(/["']/g, '')];
+    };
+    return {
+      body: type('body'),
+      answer: type('.transcript-column .type-answer'),
+      meta: type('.transcript-column .type-turn-meta'),
+      draft: type('.type-composer'),
+      address: type('[aria-label="Address"]'),
+      settings: type('[aria-label="Settings"]'),
+      search: type('[aria-label="Sessions"]'),
+      trigger: type('button.search-band'),
+      theme: type('[role=combobox] .type-picker-value'),
+      mode: type('button.type-picker-value[aria-checked=false]'),
+      active: type('button.type-picker-value[aria-checked=true]'),
+    };
+  });
+  const initial = await read();
+  const family = modern ? 'Hanken Grotesk Variable' : 'JetBrains Mono Variable';
+  const base = modern ? ['13px', '20px'] : ['12px', '18px'];
+  const small = modern ? ['12px', '18px'] : ['11px', '16px'];
+  const title = modern ? ['14px', '22px'] : ['13px', '20px'];
+  const regular = [...base, '400', family];
+  const strong = [...base, '700', family];
+  assert.deepEqual(initial, {
+    body: regular, answer: regular, draft: regular,
+    address: [...(width < 1280 ? ['16px', '24px'] : small), '400', family],
+    meta: [...(width < 640 ? small : base), '700', family],
+    settings: [...title, '400', family],
+    search: [...small, '400', family], trigger: [...small, '400', family],
+    theme: strong, mode: regular, active: strong,
+  });
+
+  const embedded = () => page.evaluate(() => ['Table', 'Column'].map((name) => {
+    const style = getComputedStyle(document.querySelector(`[aria-label="${name}"]`));
+    return [style.fontSize, style.lineHeight];
+  }));
+  const detail = width < 640 ? small : base;
+  assert.deepEqual(await embedded(), [detail, detail]);
+
+  const baseEdit = await page.addStyleTag({ content: `
+    :root { --vis-text-body: 15px; --vis-leading-body: 23px; --vis-font-app: serif;
+            --vis-weight-regular: 450; --vis-weight-strong: 750; --vis-font-code: monospace; }
+  ` });
+  const edited = await read();
+  assert.deepEqual(edited.body, ['15px', '23px', '450', 'serif']);
+  assert.deepEqual(edited.answer, edited.body);
+  assert.deepEqual(edited.draft, edited.body);
+  assert.deepEqual(edited.active, ['15px', '23px', '750', 'serif']);
+  assert.equal(await page.locator('pre').first().evaluate((node) => getComputedStyle(node).fontFamily), 'monospace');
+
+  // Change each surface in isolation, then remove the override.
+  for (const [component, targets] of Object.entries({
+    composer: ['draft'], transcript: ['answer', 'meta'], search: ['settings', 'search', 'trigger'],
+    picker: ['theme', 'mode', 'active'],
+  })) {
+    const css = await page.addStyleTag({ content: `:root {
+      --vis-${component}-text: 14px; --vis-${component}-leading: 19px;
+      --vis-${component}-font: sans-serif; --vis-${component}-weight: 500;
+    }` });
+    const result = await read();
+    for (const [key, before] of Object.entries(edited)) {
+      if (!targets.includes(key)) assert.deepEqual(result[key], before, component + ' changed ' + key);
+      else {
+        const pair = key === 'meta' && width < 640 ? small : ['14px', '19px'];
+        const weight = before[2] === '750' ? '750' : '500';
+        assert.deepEqual(result[key], [...pair, weight, 'sans-serif'], component + ' missed ' + key);
+      }
+    }
+    if (component === 'search') assert.deepEqual((await embedded())[0], ['14px', '19px']);
+    if (component === 'picker') {
+      assert.deepEqual((await embedded())[1], ['14px', '19px']);
+      const selected = await page.addStyleTag({ content: ':root { --vis-picker-selected-weight: 850; }' });
+      const heavier = await read();
+      assert.equal(heavier.theme[2], '850');
+      assert.equal(heavier.active[2], '850');
+      assert.equal(heavier.mode[2], '500');
+      await selected.evaluate((node) => node.remove());
+      await page.getByRole('combobox', { name: 'Theme' }).click();
+      const item = page.locator('[role=option] .type-appearance').first();
+      assert.deepEqual(await item.evaluate((node) => {
+        const style = getComputedStyle(node);
+        return [style.fontFamily, style.fontSize, style.lineHeight, style.fontWeight];
+      }), ['sans-serif', '14px', '19px', '500']);
+      await page.keyboard.press('Escape');
+    }
+    await css.evaluate((node) => node.remove());
+    assert.deepEqual(await read(), edited);
+  }
+  await baseEdit.evaluate((node) => node.remove());
+  assert.deepEqual(await read(), initial);
+
+  const renderer = await page.addStyleTag({ content: `
+    :root { --vis-diagram-text: 1.25rem; --vis-diagram-font: serif;
+            --vis-annotation-font: monospace; --vis-annotation-weight: 550;
+            --vis-visualization-font: sans-serif; --vis-visualization-text: 16px; }
+  ` });
+  assert.deepEqual(await page.evaluate(() => {
+    const css = getComputedStyle(document.documentElement);
+    return ['--diagram-size', '--diagram-family', '--diagram-face', '--annotation-family',
+      '--annotation-weight', '--visualization-font'].map((name) => css.getPropertyValue(name).trim());
+  }), ['20px', 'serif', 'serif', 'monospace', '550', '16px/1.5 sans-serif']);
+  await renderer.evaluate((node) => node.remove());
+}
+
+async function checkModels(page) {
+  await page.goto(server.resolvedUrls.local[0] + 'look.html?scene=ModelPicker&state=balanced');
+  const model = page.locator('.picker-model').first();
+  const search = page.getByRole('searchbox');
+  const before = await search.evaluate((node) => getComputedStyle(node).font);
+  await page.addStyleTag({ content: `
+    :root { --vis-model-picker-text: 15px; --vis-model-picker-leading: 21px;
+            --vis-model-picker-weight: 500; --vis-model-picker-font: serif; }
+  ` });
+  assert.deepEqual(await model.evaluate((node) => {
+    const style = getComputedStyle(node);
+    return [style.fontFamily, style.fontSize, style.lineHeight, style.fontWeight];
+  }), ['serif', '15px', '21px', '500']);
+  assert.equal(await search.evaluate((node) => getComputedStyle(node).font), before);
+}
+
+try {
+  for (const engine of [chromium, webkit]) {
+    const browser = await engine.launch();
+    try {
+      for (const width of [390, 768, 1280]) {
+        const touch = width < 1280;
+        const page = await browser.newPage({ viewport: { width, height: 1000 }, hasTouch: touch, isMobile: touch, reducedMotion: 'reduce' });
+        for (const modern of [false, true]) await check(page, width, modern);
+        await checkModels(page);
+        await page.close();
+        console.log(engine.name(), width, 'classic and Modern passed');
+      }
+    } finally {
+      await browser.close();
+    }
+  }
+} finally {
+  await server.close();
+}

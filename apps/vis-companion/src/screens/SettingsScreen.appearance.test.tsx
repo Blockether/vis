@@ -125,8 +125,8 @@ it('updates the inline transcript and switches presets in Application', async ()
 });
 
 it('pairs the Vis website text and code faces in Modern', () => {
-  const css = readFileSync('src/typography.css', 'utf8');
+  const css = readFileSync('src/tokens.css', 'utf8');
   const modern = css.match(/:root\[data-style='modern'\]\s*\{([^}]+)\}/)?.[1];
-  expect(modern).toContain("--font-sans: 'Hanken Grotesk Variable'");
-  expect(modern).toContain('--font-mono: var(--font-jetbrains)');
+  expect(modern).toContain("--vis-font-app: 'Hanken Grotesk Variable'");
+  expect(modern).toContain("--vis-font-code: 'JetBrains Mono Variable', monospace");
 });

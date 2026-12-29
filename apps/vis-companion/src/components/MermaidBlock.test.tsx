@@ -57,6 +57,26 @@ describe('a mermaid fence', () => {
     expect(screen.getByRole('img', { name: 'Diagram' }).innerHTML).toBe(drawn);
   });
 
+  it('redraws a mounted source for a new font and reuses the original on reset', async () => {
+    const root = document.documentElement.style;
+    render(<MermaidBlock source={SOURCE} compact={false} fallback={fallback} />);
+    const picture = await screen.findByRole('img', { name: 'Diagram' });
+    const first = picture.innerHTML;
+    try {
+      await act(async () => { root.setProperty('--diagram-size', '21px'); });
+      expect(picture.innerHTML).toContain('font:21px');
+      const larger = picture.innerHTML;
+      await act(async () => { root.setProperty('--diagram-family', 'serif'); });
+      expect(picture.innerHTML).not.toBe(larger);
+    } finally {
+      await act(async () => {
+        root.removeProperty('--diagram-size');
+        root.removeProperty('--diagram-family');
+      });
+    }
+    expect(picture.innerHTML).toBe(first);
+  });
+
   it('takes its colours from the code palette and keeps the drawing on a palette change', async () => {
     render(<MermaidBlock source={SOURCE} compact={false} fallback={fallback} />);
     const picture = await screen.findByRole('img', { name: 'Diagram' });

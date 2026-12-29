@@ -3,7 +3,8 @@ import type { RefObject } from 'react';
 import { caretAt, deleteLetter, editMarkdown, pastInline, touchesHidden, type MarkdownEdit } from '../lib/markdown-edit';
 import { isLiteralLine, readMarkdown, runsWithin, sourceLinks, type HiddenKind, type MarkdownBlock, type MarkdownDoc } from '../lib/markdown-source';
 import { isMessageLink } from '../lib/message-links';
-import { measuredText, proseLines, resumePoint, type ProseFlow, type ProseLine } from '../lib/prose-lines';
+import { watchTypography } from '../lib/typography';
+import { clearGlyphWidths, measuredText, proseLines, resumePoint, type ProseFlow, type ProseLine } from '../lib/prose-lines';
 import { SESSION_ID_MARKER_PREFIX } from '../lib/session-id';
 import { CODE_DEFAULT_CLASS, highlightSegments } from '../lib/syntax';
 import { textLanguage } from '../lib/text-language';
@@ -150,7 +151,11 @@ export class ComposerBox {
       this.undo.push(() => sizes.disconnect());
     }
     const fonts = document.fonts as FontFaceSet | undefined;
-    const loaded = () => this.reset();
+    const loaded = () => {
+      clearGlyphWidths();
+      this.reset();
+    };
+    this.undo.push(watchTypography(loaded));
     fonts?.addEventListener('loadingdone', loaded);
     this.undo.push(() => fonts?.removeEventListener('loadingdone', loaded));
     const listen = <K extends keyof HTMLElementEventMap>(type: K, run: (event: HTMLElementEventMap[K]) => void) => {
