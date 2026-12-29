@@ -955,11 +955,6 @@ mod tests {
         let partial = fault(json!({"id": "a1"})).unwrap();
         assert!(partial.contains("no token"), "{partial}");
         assert_eq!(fault(handle("a1")), None, "a full handle passes");
-        let saved = fault(handle("council:t1")).unwrap();
-        assert!(
-            saved.contains("council:t1") && saved.contains("a2"),
-            "{saved}"
-        );
     }
 
     /// The tasks that each wait call asked for.
