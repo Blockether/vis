@@ -261,7 +261,7 @@ export function useFollowStar(
 }
 
 export function useSpaceCatalog(
-  { isSpaces, root, conn, getClient, isVisible, reads }: ReturnType<typeof useProjectSource>,
+  { isSpaces, root, conn, getClient, isVisible, reads, canManageSpaces }: ReturnType<typeof useProjectSource>,
   { spacesArchived, bandWindow, bandOffset }: ReturnType<typeof usePageWindow>,
   {
     spacesRead, acceptSpaces,
@@ -309,7 +309,8 @@ export function useSpaceCatalog(
     }
     // The matching head brings the wall. If no project page is needed (a folded
     // project or search), only the catalog can supply it.
-    if (isShowing && !searching) return;
+    // Members get their private wall from the session list, not the owner-only catalog.
+    if (!canManageSpaces || (isShowing && !searching)) return;
     const control = new AbortController();
     let live = true;
     void (async () => {
@@ -328,7 +329,7 @@ export function useSpaceCatalog(
     };
   }, [
     isSpaces, conn, root, isVisible, spacesArchived, bandWindow, bandOffset, getClient, spacesRead, reads,
-    acceptSpaces, isShowing, searching, matching,
+    acceptSpaces, isShowing, searching, matching, canManageSpaces,
   ]);
 }
 

@@ -1,4 +1,4 @@
-use super::{answer, lookup, not_found, path_id, soul, valid_uuid};
+use super::{answer, lookup, not_found, path_id, soul, spaces, valid_uuid};
 use crate::{
     ApiError, Gateway, Header, Param, Params, QueryKey, Request, Response,
     services::{ApiFuture, SnapshotImport},
@@ -66,6 +66,10 @@ pub(super) fn import<'a>(
     Box::pin(async move {
         let root = req.query_str(QueryKey::Root);
         req.check_host_folder(root.as_deref()).await?;
+        let space_id = match req.query_str(QueryKey::SpaceId) {
+            Some(id) => Some(spaces::existing(g, &id).await?),
+            None => None,
+        };
         let host = g.services().snapshots.as_ref().ok_or_else(unavailable)?;
         let limit = size_limit(g).await;
         let too_large = || {
@@ -101,7 +105,7 @@ pub(super) fn import<'a>(
                 limit,
                 SnapshotImport {
                     root,
-                    space_id: req.query_owned(QueryKey::SpaceId),
+                    space_id,
                     key: req.query_owned(QueryKey::Key),
                 },
             )

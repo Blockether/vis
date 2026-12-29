@@ -69,6 +69,14 @@ pub(in crate::routes) struct SessionView<'a> {
 }
 
 pub(in crate::routes) fn soul<'a>(g: &Gateway, facts: &'a SessionFacts) -> SessionView<'a> {
+    for_reader(g, facts, None)
+}
+
+pub(super) fn for_reader<'a>(
+    g: &Gateway,
+    facts: &'a SessionFacts,
+    reader: Option<&str>,
+) -> SessionView<'a> {
     let session = &facts.session;
     let model_pref = session.model_pref.as_ref().map(|pin| {
         // An account belongs to the owner of the gateway.
@@ -100,7 +108,11 @@ pub(in crate::routes) fn soul<'a>(g: &Gateway, facts: &'a SessionFacts) -> Sessi
         project_id: session.project_id.as_deref(),
         project_name: session.project_name.as_deref(),
         project_position: session.project_position,
-        space_ids: &session.space_ids,
+        space_ids: if session.owner_id.as_deref().unwrap_or("local") == reader.unwrap_or("local") {
+            &session.space_ids
+        } else {
+            &[]
+        },
         favorite_rank: session.favorite_rank,
         archived_at: session.archived_at,
         origin: session.origin.as_ref(),
@@ -219,7 +231,7 @@ pub(super) async fn open_session<'a>(
     attach: Option<AttachCursor>,
 ) -> Result<OpenSession<'a>, ApiError> {
     let sid = &s.session.id;
-    let mut session = soul(g, s);
+    let mut session = for_reader(g, s, req.member());
     let mut sections = queue_sections(g, s, include, attach);
     agent_context(g, &mut session.agent).await?;
     if include.has("transcript") {

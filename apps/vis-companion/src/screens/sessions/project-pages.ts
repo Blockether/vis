@@ -60,7 +60,9 @@ export function useProjectSource(
   const pageCheck = reading.pageCheck;
   const reads = (reading.reads ?? 0) + nudge;
   const { state: creating, start: onNewSession, importSnapshot } = creation;
-  const base = useMemo(() => getClient(conn).base, [conn, getClient]);
+  const client = getClient(conn);
+  const { base } = client;
+  const canManageSpaces = !client.isMember;
   const pendingDeleteId =
     rowActions.deletion.target && machineKey(rowActions.deletion.target.conn) === machineKey(conn)
       ? rowActions.deletion.target.session.id
@@ -68,7 +70,7 @@ export function useProjectSource(
   return {
     isSpaces, project, root, sessions, tally, conn, getClient, drafts, needle, rowActions, openRow, previewId,
     preview, readFloors, pageSize, isVisible, revision, pageCheck, reads, creating, onNewSession,
-    importSnapshot, base, pendingDeleteId,
+    importSnapshot, base, pendingDeleteId, canManageSpaces,
   };
 }
 

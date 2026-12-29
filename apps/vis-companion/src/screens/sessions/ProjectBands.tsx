@@ -389,7 +389,7 @@ function SpaceBand({
   create?: ReactNode;
   isRenaming: boolean;
   selection?: SectionSelection;
-  onActions: (anchor: HTMLElement, point?: { x: number; y: number }) => void;
+  onActions?: (anchor: HTMLElement, point?: { x: number; y: number }) => void;
   onRename: (name: string) => Promise<void>;
   onCancelRename: () => void;
 }) {
@@ -422,7 +422,7 @@ function SpaceBand({
     <div
       className="group/header sticky top-[calc(var(--project-header-height,3.5rem)+var(--spaces-header-height,0px))] z-1 flex project-row-height items-stretch bg-panel mouse:static"
       onContextMenu={(event) => {
-        if (!hasHardwarePointer() || event.target instanceof HTMLInputElement) return;
+        if (!onActions || !hasHardwarePointer() || event.target instanceof HTMLInputElement) return;
         event.preventDefault();
         onActions(event.currentTarget, { x: event.clientX, y: event.clientY });
       }}
@@ -469,7 +469,7 @@ function SpaceBand({
         )}
       </Button>
       {isRenaming && <NameField name={name} onRename={onRename} onCancel={onCancelRename} />}
-      <HeaderActions align="center">
+      {onActions && <HeaderActions align="center">
         {create}
         <Button
           size="icon"
@@ -483,7 +483,7 @@ function SpaceBand({
         </Button>
         {/* Select all stands in the column of the row checkboxes, after the menu. */}
         {selection && <SelectAll name={name} selection={selection} />}
-      </HeaderActions>
+      </HeaderActions>}
     </div>
   );
 }
@@ -563,7 +563,7 @@ export function ProjectHeader({ view }: { view: ProjectView }) {
 }
 
 export function ProjectBands({ view }: { view: ProjectView }) {
-  const { conn, getClient, creating, base } = view.projectSource;
+  const { conn, getClient, creating, base, canManageSpaces } = view.projectSource;
   const { isSpaceRevealing, setShelfLimits } = view.pageWindow;
   const { setSpacesRead, setPresentedSpaces, setSpaces } = view.spacePages;
   const { bands } = view.spaceBands;
@@ -594,11 +594,11 @@ export function ProjectBands({ view }: { view: ProjectView }) {
         label="Spaces"
         isArchived={isSpaceRevealing}
         navigation={spacePager}
-        action={{
+        action={canManageSpaces ? {
           label: 'Actions for archived Spaces',
           expanded: menu?.step.kind === 'root',
           open: (anchor, point) => openMenu(anchor, { kind: 'root' }, point),
-        }}
+        } : undefined}
       />}
       {bands.map((band) => {
         const shelf = spaceShelf(band.id);
@@ -609,7 +609,7 @@ export function ProjectBands({ view }: { view: ProjectView }) {
           <SessionDropArea
             key={band.id}
             motionKey={`space:${band.id}`}
-            onDropSession={isSpaceRevealing ? undefined : (ids) => void fileSessions(ids, band.id, true)}
+            onDropSession={canManageSpaces && !isSpaceRevealing ? (ids) => void fileSessions(ids, band.id, true) : undefined}
           >
             <SpaceBand
               name={band.name}
@@ -617,18 +617,18 @@ export function ProjectBands({ view }: { view: ProjectView }) {
               onToggle={() => foldSpace(band.id, !isOpen)}
               color={band.color}
               status={filed.statuses.get(band.id)!}
-              create={!band.archived && !shelf.shown.length && !hidden && (
+              create={canManageSpaces && !band.archived && !shelf.shown.length && !hidden && (
                 <Button size="icon" variant="ghost" aria-label={`New session in ${band.name}`}
                   disabled={busy} aria-busy={busy || undefined} aria-haspopup="dialog"
                   onClick={(event) => openMenu(event.currentTarget, { kind: 'pick-project', id: band.id, to: 'create' })}>
                   {busy ? <LoadingIcon className="size-(--vis-icon-action)" /> : <NewSessionIcon className="size-(--vis-icon-action)" />}
                 </Button>
               )}
-              isRenaming={renamingSpaceId === band.id}
+              isRenaming={canManageSpaces && renamingSpaceId === band.id}
               selection={selecting === band.id ? sectionSelection : undefined}
-              onActions={(anchor, point) => openMenu(anchor, selecting === band.id
+              onActions={canManageSpaces ? (anchor, point) => openMenu(anchor, selecting === band.id
                 ? { kind: 'bulk', section: band.id }
-                : { kind: 'space', id: band.id }, point)}
+                : { kind: 'space', id: band.id }, point) : undefined}
               onRename={async (name) => {
                 const changed = await getClient(conn).updateSpace(band.id, { name });
                 const rename = (rows: Space[]) =>

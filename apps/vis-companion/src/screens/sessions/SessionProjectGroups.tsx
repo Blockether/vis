@@ -226,7 +226,7 @@ export type ProjectGroupProps = {
 
 function getSessionRows(
   {
-    conn, drafts, needle, rowActions, openRow, previewId, readFloors, base, pendingDeleteId,
+    conn, drafts, needle, rowActions, openRow, previewId, readFloors, base, pendingDeleteId, canManageSpaces,
   }: ReturnType<typeof useProjectSource>,
   { isSpaceRevealing, isSessionRevealing }: ReturnType<typeof usePageWindow>,
   { spaceById }: ReturnType<typeof useSpaceBands>,
@@ -282,7 +282,7 @@ function getSessionRows(
         onPick={isPicking ? onRowPick : undefined}
         onSelectionClick={onRowSelectionClick}
         dragIds={selectedSet.has(session.id) ? selectedIds : undefined}
-        isDraggable={(!isPicking || hasHardwarePointer()) && !isMoving && (space === undefined ? !isSessionRevealing : !isSpaceRevealing)}
+        isDraggable={canManageSpaces && (!isPicking || hasHardwarePointer()) && !isMoving && (space === undefined ? !isSessionRevealing : !isSpaceRevealing)}
       />
     );
   };
@@ -461,6 +461,7 @@ export const MachineSpaces = memo(function MachineSpaces({ projects, ...props }:
     };
   }, [projects, props.machine.sessions]);
   const view = useProjectView({ ...props, group, initiallyOpen: true });
+  const { canManageSpaces } = view.projectSource;
   const { isVisible } = props.reading;
   const { rowsRef } = view.followStar;
   const { menu, openMenu } = view.spaceActionsMenu;
@@ -491,7 +492,7 @@ export const MachineSpaces = memo(function MachineSpaces({ projects, ...props }:
       <div
         className="group/header flex project-row-height items-stretch bg-panel"
         onContextMenu={(event) => {
-          if (!hasHardwarePointer()) return;
+          if (!canManageSpaces || !hasHardwarePointer()) return;
           event.preventDefault();
           openMenu(event.currentTarget, { kind: 'root' }, { x: event.clientX, y: event.clientY });
         }}
@@ -509,7 +510,7 @@ export const MachineSpaces = memo(function MachineSpaces({ projects, ...props }:
           Spaces
           <ChevronIcon open={open} className="size-(--vis-icon-row)" />
         </Button>
-        <HeaderActions align="center">
+        {canManageSpaces && <HeaderActions align="center">
           <Button
             size="icon"
             className={CONTEXT_TRIGGER}
@@ -521,7 +522,7 @@ export const MachineSpaces = memo(function MachineSpaces({ projects, ...props }:
           >
             <DotsIcon className="size-(--vis-icon-action)" />
           </Button>
-        </HeaderActions>
+        </HeaderActions>}
       </div>
       {dropFailure && (
         <p role="alert" className="border-b border-edge px-(--layout-lg) py-(--layout-md) face-app type-caption text-danger">
@@ -531,8 +532,10 @@ export const MachineSpaces = memo(function MachineSpaces({ projects, ...props }:
       <div ref={rowsRef} hidden={!open} className="[--project-header-height:0px]">
         <ProjectBands view={view} />
       </div>
-      <SessionSpacesMenu view={view} />
-      <ProjectActionsMenu view={view} />
+      {canManageSpaces && <>
+        <SessionSpacesMenu view={view} />
+        <ProjectActionsMenu view={view} />
+      </>}
     </section>
   );
 });

@@ -1,4 +1,4 @@
-use super::{common::*, sessions};
+use super::{common::*, sessions, spaces};
 use crate::{
     ApiError, Gateway, Method, Param, Params, QueryKey, Request, Response,
     services::ApiFuture,
@@ -85,8 +85,7 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
             }
         }
         let spaces = if req.query_raw(QueryKey::Include).as_deref() == Some("spaces") {
-            let store = &g.services().store;
-            Some(store.space_list(owner, ArchiveFilter::Include).await?)
+            Some(spaces::visible(g, member, owner.as_deref(), ArchiveFilter::Include).await?)
         } else {
             None
         };

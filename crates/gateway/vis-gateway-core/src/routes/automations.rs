@@ -1,3 +1,4 @@
+use super::spaces;
 use crate::{
     ApiError, Gateway, Method, Param, Params, QueryKey, Request, Response,
     automation::{self as auto, RunFilter, webhook},
@@ -62,11 +63,17 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
     })
 }
 
-async fn check_target(req: &Request, target: &Target) -> Result<(), ApiError> {
+async fn check_target(g: &Gateway, req: &Request, target: &Target) -> Result<(), ApiError> {
     if matches!(target, Target::Session { .. }) {
         return Ok(());
     }
-    req.check_host_folder(target.root().map(str::trim)).await
+    req.check_host_folder(target.root().map(str::trim)).await?;
+    if let Target::New(target) = target
+        && let Some(id) = &target.space_id
+    {
+        spaces::existing(g, id).await?;
+    }
+    Ok(())
 }
 
 fn create<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {
@@ -82,7 +89,7 @@ fn create<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
         let now = auto::now(g);
         let input = req.checked(Shape::AutomationInput).await?;
         let definition = auto::definition(input, now)?;
-        check_target(req, &definition.target).await?;
+        check_target(g, req, &definition.target).await?;
         let row = AutomationRecord::new(auto::id(g)?, definition, now);
         db.automation_put(row.clone()).await?;
         auto::changed(g, &row.id);
@@ -114,7 +121,7 @@ fn patch<'a>(g: &'a Gateway, req: &'a Request, params: Params<'a>) -> ApiFuture<
         let updated = auto::patched(&row.definition, patch, now)?;
         // Turning off a stored automation does not need authority to use its folder.
         if updated.enabled || updated.target != row.definition.target {
-            check_target(req, &updated.target).await?;
+            check_target(g, req, &updated.target).await?;
         }
         row.definition = updated;
         touch(&mut row, now);
@@ -142,7 +149,7 @@ fn delete<'a>(g: &'a Gateway, _: &'a Request, params: Params<'a>) -> ApiFuture<'
 fn run_now<'a>(g: &'a Gateway, req: &'a Request, params: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let row = named(g, params).await?;
-        check_target(req, &row.definition.target).await?;
+        check_target(g, req, &row.definition.target).await?;
         let kind = RunTriggerKind::Manual;
         let key = format!("{}:{}", kind.wire(), auto::id(g)?);
         let prompt = Some(row.definition.prompt.clone());

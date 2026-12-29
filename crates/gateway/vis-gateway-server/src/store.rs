@@ -239,6 +239,11 @@ impl Worker {
         {
             return Err(db::Error::Conflict(vis_store::Conflict::Constraint));
         }
+        for id in &input.space_ids {
+            if self.db.space_get(id)?.is_none_or(|s| s.owner_id != owner) {
+                return Err(db::Error::Invalid("Session and Space owners differ."));
+            }
+        }
         if owner == MAIN_OWNER {
             let root = input.root.clone().or_else(|| project.and_then(|p| p.root));
             if input.project_id.is_some() && root.is_none() {
@@ -254,11 +259,6 @@ impl Worker {
             return Err(db::Error::Invalid(
                 "A member session starts in the folder of its project.",
             ));
-        }
-        for id in &input.space_ids {
-            if self.db.space_get(id)?.is_none_or(|s| s.owner_id != owner) {
-                return Err(db::Error::Invalid("Session and Space owners differ."));
-            }
         }
         Ok(Some(root))
     }
@@ -1284,7 +1284,9 @@ impl Store for NativeStore {
         self.read(move |r| r.db.space_get(&id))
     }
     fn space_list(&self, owner: Option<String>, a: ArchiveFilter) -> StoreFuture<'_, Vec<Space>> {
-        self.read(move |r| r.db.space_list(owner.as_deref(), a))
+        self.read(move |r| {
+            r.db.space_list(Some(owner.as_deref().unwrap_or(MAIN_OWNER)), a)
+        })
     }
     fn space_create(
         &self,

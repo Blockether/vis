@@ -27,14 +27,32 @@ pub(super) struct Page {
     has_more: bool,
 }
 
+/// A query can narrow the viewer's Spaces, not select another owner's Spaces.
+pub(super) async fn visible(
+    g: &Gateway,
+    viewer: Option<&str>,
+    owner: Option<&str>,
+    archive: ArchiveFilter,
+) -> Result<Vec<Space>, ApiError> {
+    let viewer = viewer.unwrap_or("local");
+    if owner.is_some_and(|owner| owner != viewer) {
+        return Ok(Vec::new());
+    }
+    Ok(g.services()
+        .store
+        .space_list(Some(viewer.into()), archive)
+        .await?)
+}
+
 pub(super) async fn page(
     g: &Gateway,
-    owner: Option<String>,
+    viewer: Option<&str>,
+    owner: Option<&str>,
     archive: ArchiveFilter,
     limit: Option<i64>,
     offset: Option<i64>,
 ) -> Result<Page, ApiError> {
-    let rows = g.services().store.space_list(owner, archive).await?;
+    let rows = visible(g, viewer, owner, archive).await?;
     let total = rows.len();
     let session_total: i64 = rows.iter().map(|row| row.session_count).sum();
     let offset = offset.unwrap_or(0).max(0) as usize;
@@ -58,7 +76,8 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
     Box::pin(async move {
         let payload = page(
             g,
-            req.query_owned(QueryKey::Owner),
+            req.member(),
+            req.query_str(QueryKey::Owner).as_deref(),
             archived(req)?,
             req.query_str(QueryKey::Limit).and_then(|s| s.parse().ok()),
             req.query_str(QueryKey::Offset).and_then(|s| s.parse().ok()),
@@ -73,15 +92,20 @@ fn create<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
         let body: SpaceCreate = req.body().await?;
         let filled = |text: String| Some(text).filter(|text| !text.trim().is_empty());
         let name = filled(body.name).ok_or_else(|| invalid("name must be a non-blank string"))?;
+        let owner = body.owner_id.and_then(filled);
+        if owner.as_deref().is_some_and(|owner| owner != "local") {
+            return Err(invalid("owner_id must be local"));
+        }
         let space = g
             .services()
             .store
-            .space_create(body.owner_id.and_then(filled), name, body.color)
+            .space_create(owner, name, body.color)
             .await?;
         answer(201, space)
     })
 }
 
+/// A member's private Space looks missing to a gateway-owner route.
 pub(super) async fn existing(g: &Gateway, id: &str) -> Result<String, ApiError> {
     let normalized = id.to_ascii_lowercase();
     if valid_uuid(id)
@@ -89,7 +113,7 @@ pub(super) async fn existing(g: &Gateway, id: &str) -> Result<String, ApiError> 
             .store
             .space_get(normalized.clone())
             .await?
-            .is_some()
+            .is_some_and(|space| space.owner_id == "local")
     {
         Ok(normalized)
     } else {
@@ -209,12 +233,9 @@ fn leave<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, Res
 
 /// Add a session to a Space or take it out. Both are safe to repeat.
 async fn member(g: &Gateway, p: Params<'_>, joins: bool) -> Result<Response, ApiError> {
-    let gid = p.get(Param::Gid).unwrap_or_default().to_owned();
+    let space = existing(g, &path_id(p, Param::Gid)).await?;
     let id = path_id(p, Param::Sid);
-    let s = sessions::record(g, &id)
-        .await?
-        .ok_or_else(|| not_found("session", &id))?;
-    let space = existing(g, &gid).await?;
+    let s = sessions::local_record(g, &id).await?;
     let store = &g.services().store;
     if joins {
         store.space_add_session(space, s.session.id).await?;

@@ -9,8 +9,8 @@ use vis_gateway_core::{
     ports::Readiness,
     services::{ApiFuture, Services, SessionHost},
     store::{
-        ModelPin, NewSession, Project, SessionCreation, SessionFacts, SessionRecord, Store,
-        StoreFuture,
+        ArchiveFilter, ModelPin, NewSession, Project, SessionCreation, SessionFacts, SessionLookup,
+        SessionRecord, Space, Store, StoreFuture,
     },
     testing::{CountedIds, InlineSpawner, ManualClock, ready},
 };
@@ -395,6 +395,270 @@ fn an_unchecked_login_is_refused_before_anything_else() {
         };
         let body: serde_json::Value = serde_json::from_slice(body).unwrap();
         assert_eq!(body["error"]["type"], "unauthorized");
+    }
+}
+
+const LOCAL_SPACE: &str = "00000000-0000-4000-8000-0000000000aa";
+const BOB_SPACE: &str = "00000000-0000-4000-8000-0000000000bb";
+const BOB_SESSION: &str = "00000000-0000-4000-8000-0000000000bc";
+const BOB: &str = "bob-row";
+
+struct SpaceStore;
+
+fn space_row(id: &str, owner: &str) -> Space {
+    Space {
+        id: id.into(),
+        owner_id: owner.into(),
+        name: "Personal".into(),
+        color: vis_contract::projects::SpaceColor::Slate,
+        active_at: 0,
+        session_count: 1,
+        created_at: 0,
+        archived_at: None,
+    }
+}
+
+impl Store for SpaceStore {
+    fn automations(&self) -> StoreFuture<'_, Vec<AutomationRecord>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    fn space_list(
+        &self,
+        owner: Option<String>,
+        archive: ArchiveFilter,
+    ) -> StoreFuture<'_, Vec<Space>> {
+        Box::pin(async move {
+            Ok([space_row(LOCAL_SPACE, "local"), space_row(BOB_SPACE, BOB)]
+                .into_iter()
+                .filter(|space| {
+                    archive != ArchiveFilter::Only
+                        && space.owner_id == owner.as_deref().unwrap_or("local")
+                })
+                .collect())
+        })
+    }
+
+    fn space_get(&self, id: String) -> StoreFuture<'_, Option<Space>> {
+        Box::pin(async move {
+            Ok([space_row(LOCAL_SPACE, "local"), space_row(BOB_SPACE, BOB)]
+                .into_iter()
+                .find(|space| space.id == id))
+        })
+    }
+
+    fn project_list(&self, _: Option<String>, _: ArchiveFilter) -> StoreFuture<'_, Vec<Project>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    fn session_record(&self, id: String) -> StoreFuture<'_, Option<SessionFacts>> {
+        Box::pin(async move {
+            if !matches!(id.as_str(), ID | BOB_SESSION) {
+                return Ok(None);
+            }
+            let is_bob = id == BOB_SESSION;
+            let mut facts = ProjectStore { root: None }
+                .session_record(id)
+                .await?
+                .unwrap();
+            facts.session.owner_id = is_bob.then(|| BOB.into());
+            facts.session.space_ids = vec![if is_bob { BOB_SPACE } else { LOCAL_SPACE }.into()];
+            Ok(Some(facts))
+        })
+    }
+
+    fn session_get(&self, id: String) -> StoreFuture<'_, Option<SessionFacts>> {
+        self.session_record(id)
+    }
+
+    fn agent_get(&self, _: String) -> StoreFuture<'_, Option<vis_contract::agents::Agent>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn council_page(
+        &self,
+        _: String,
+        _: Option<u64>,
+        _: u64,
+        _: u64,
+    ) -> StoreFuture<'_, Vec<vis_contract::council::CouncilEntry>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    fn session_list(&self, lookup: SessionLookup) -> StoreFuture<'_, Vec<SessionFacts>> {
+        Box::pin(async move {
+            let id = match lookup.owner.as_deref().unwrap_or("local") {
+                "local" => ID,
+                BOB => BOB_SESSION,
+                _ => return Ok(Vec::new()),
+            };
+            Ok(self.session_record(id.into()).await?.into_iter().collect())
+        })
+    }
+
+    fn session_read_marks(
+        &self,
+        _: String,
+    ) -> StoreFuture<'_, std::collections::BTreeMap<String, i64>> {
+        Box::pin(async { Ok(Default::default()) })
+    }
+}
+
+fn space_gateway() -> Gateway {
+    Gateway::with_services(
+        Config::default(),
+        Ports {
+            clock: Arc::new(ManualClock::default()),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
+        },
+        Readiness::Ready,
+        Services {
+            store: Arc::new(SpaceStore),
+            ..Services::default()
+        },
+    )
+}
+
+#[test]
+fn a_foreign_owner_filter_does_not_list_private_spaces() {
+    let gateway = space_gateway();
+    for (path, expected) in [
+        ("/v1/spaces?owner=bob-row", Vec::<Space>::new()),
+        ("/v1/projects?include=spaces&owner=bob-row", Vec::new()),
+        (
+            "/v1/spaces?owner=local",
+            vec![space_row(LOCAL_SPACE, "local")],
+        ),
+        (
+            "/v1/projects?include=spaces&owner=local",
+            vec![space_row(LOCAL_SPACE, "local")],
+        ),
+    ] {
+        let response = ready(gateway.handle(json_request("GET", path, serde_json::Value::Null)));
+        assert_eq!(response.status, 200, "{path}");
+        let Body::Bytes(body) = response.body else {
+            panic!("expected JSON")
+        };
+        let response: SpaceRows = serde_json::from_slice(&body).unwrap();
+        assert_eq!(response.spaces, expected, "{path}");
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct SpaceRows {
+    spaces: Vec<Space>,
+}
+
+#[test]
+fn a_members_session_list_uses_the_login_for_spaces_and_sessions() {
+    #[derive(serde::Deserialize)]
+    struct SessionRow {
+        id: String,
+        space_ids: Vec<String>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Page {
+        spaces: Vec<Space>,
+        space_page: SpaceRows,
+        space_sessions: Vec<SessionRow>,
+    }
+    let gateway = space_gateway();
+    let request = json_request(
+        "GET",
+        "/v1/sessions?spaces=aside&include_empty=true&owner=local",
+        serde_json::Value::Null,
+    )
+    .with_member(BOB);
+    let response = ready(gateway.handle(request));
+    assert_eq!(response.status, 200);
+    let Body::Bytes(body) = response.body else {
+        panic!("expected JSON")
+    };
+    let page: Page = serde_json::from_slice(&body).unwrap();
+    assert_eq!(page.spaces, vec![space_row(BOB_SPACE, BOB)]);
+    assert_eq!(page.space_page.spaces, page.spaces);
+    let [session] = page.space_sessions.as_slice() else {
+        panic!("expected one shelved session")
+    };
+    assert_eq!(session.id, BOB_SESSION);
+    assert_eq!(session.space_ids, [BOB_SPACE]);
+}
+
+#[test]
+fn a_gateway_owner_cannot_create_a_members_private_space() {
+    let gateway = space_gateway();
+    let request = json_request(
+        "POST",
+        "/v1/spaces",
+        serde_json::json!({"name": "Personal", "owner_id": BOB}),
+    );
+    assert_eq!(ready(gateway.handle(request)).status, 400);
+}
+
+#[test]
+fn a_guessed_private_space_is_not_found_on_owner_routes() {
+    use serde_json::json;
+    let gateway = space_gateway();
+    let mut failures = Vec::new();
+    for (method, path, body) in [
+        (
+            "PATCH",
+            format!("/v1/spaces/{}", BOB_SPACE.to_ascii_uppercase()),
+            json!({"name": "renamed"}),
+        ),
+        ("DELETE", format!("/v1/spaces/{BOB_SPACE}"), json!(null)),
+        (
+            "DELETE",
+            format!("/v1/spaces/{BOB_SPACE}?sessions=delete"),
+            json!(null),
+        ),
+        (
+            "PUT",
+            format!("/v1/sessions/{ID}/spaces/{BOB_SPACE}"),
+            json!(null),
+        ),
+        (
+            "DELETE",
+            format!("/v1/sessions/{ID}/spaces/{BOB_SPACE}"),
+            json!(null),
+        ),
+        (
+            "DELETE",
+            format!("/v1/sessions/{BOB_SESSION}/spaces/{LOCAL_SPACE}"),
+            json!(null),
+        ),
+        (
+            "POST",
+            "/v1/sessions".into(),
+            json!({"space_ids": [BOB_SPACE]}),
+        ),
+        (
+            "POST",
+            format!("/v1/sessions/actions/import?space_id={BOB_SPACE}"),
+            json!(null),
+        ),
+        (
+            "POST",
+            "/v1/automations".into(),
+            json!({"name": "Check", "prompt": "Check", "target": {"mode": "new", "space_id": BOB_SPACE}, "triggers": [{"kind": "every", "seconds": 60}]}),
+        ),
+    ] {
+        let response = ready(gateway.handle(json_request(method, &path, body)));
+        if response.status != 404 {
+            failures.push(format!("{method} {path}: {}", response.status));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn a_foreign_session_cannot_open_its_private_space_council() {
+    let gateway = space_gateway();
+    for (sid, gid, expected) in [(ID, LOCAL_SPACE, 200), (BOB_SESSION, BOB_SPACE, 404)] {
+        let path = format!("/v1/sessions/{sid}/council/entries?space_id={gid}");
+        let response = ready(gateway.handle(json_request("GET", &path, serde_json::Value::Null)));
+        assert_eq!(response.status, expected, "{path}");
     }
 }
 

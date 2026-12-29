@@ -83,6 +83,22 @@ pub(super) async fn record(g: &Gateway, id: &str) -> Result<Option<SessionFacts>
         .await?)
 }
 
+/// An owner-only route cannot use a member's session as authority.
+pub(super) async fn local_record(g: &Gateway, id: &str) -> Result<SessionFacts, ApiError> {
+    // Council child sessions can have non-UUID IDs.
+    let key = if valid_uuid(id) {
+        id.to_ascii_lowercase()
+    } else {
+        id.to_owned()
+    };
+    g.services()
+        .store
+        .session_record(key)
+        .await?
+        .filter(|s| !s.is_member())
+        .ok_or_else(|| not_found("session", id))
+}
+
 /// A session of another owner looks like a missing one.
 pub(crate) async fn check_owner(
     g: &Gateway,
@@ -719,11 +735,12 @@ pub(super) fn unread_answers(s: &SessionFacts, marks: &BTreeMap<String, i64>, li
 
 fn rows<'a>(
     g: &Gateway,
+    req: &Request,
     facts: &[&'a SessionFacts],
     marks: &BTreeMap<String, i64>,
 ) -> Vec<SessionView<'a>> {
     let row = |facts: &&'a SessionFacts| {
-        let mut row = soul(g, facts);
+        let mut row = view::for_reader(g, facts, req.member());
         let unread = unread_answers(facts, marks, row.live);
         row.unread_answers = Some(unread);
         row.is_unread = Some(unread > 0);
@@ -915,7 +932,17 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
             .query_str(QueryKey::SpaceOffset)
             .and_then(|s| s.parse().ok());
         let wall = if aside && (space_limit.is_some() || after.is_none()) {
-            Some(spaces::page(g, owner.clone(), archive, space_limit, space_offset).await?)
+            Some(
+                spaces::page(
+                    g,
+                    owner.as_deref(),
+                    None,
+                    archive,
+                    space_limit,
+                    space_offset,
+                )
+                .await?,
+            )
         } else {
             None
         };
@@ -1020,8 +1047,8 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
         let marks = g.services().store.session_read_marks(reader.into()).await?;
         let is_head = after.is_none();
         let mut page = SessionPage {
-            sessions: rows(g, &candidates, &marks),
-            awaiting: rows(g, &awaiting, &marks),
+            sessions: rows(g, req, &candidates, &marks),
+            awaiting: rows(g, req, &awaiting, &marks),
             root: root.map(Cow::into_owned),
             total,
             limit,
@@ -1037,7 +1064,7 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
         };
         if is_head {
             if aside {
-                page.space_sessions = Some(rows(g, &shelved, &marks));
+                page.space_sessions = Some(rows(g, req, &shelved, &marks));
                 page.space_sessions_rest = shelf_counts(g, &unshelved, &marks, &archived_spaces);
             }
             page.overview = Some(projects::overview(g, owner.as_deref(), &all, &dirty).await?);
@@ -1047,12 +1074,8 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
                 && prefix.is_none()
                 && archive == ArchiveFilter::Exclude
             {
-                let store = &g.services().store;
-                page.spaces = Some(
-                    store
-                        .space_list(owner.clone(), ArchiveFilter::Exclude)
-                        .await?,
-                );
+                page.spaces =
+                    Some(spaces::visible(g, owner.as_deref(), None, ArchiveFilter::Exclude).await?);
             }
             page.space_page = wall;
         }
@@ -1111,7 +1134,7 @@ fn matches_root(
     }
 }
 
-/// Without `owner` the Spaces of everybody.
+/// Without `owner` only the gateway owner's Spaces.
 pub(super) async fn archive_spaces(
     g: &Gateway,
     owner: Option<&str>,
@@ -1136,7 +1159,10 @@ pub(super) async fn is_shelved(g: &Gateway, s: &SessionFacts) -> Result<bool, Ap
     if s.session.archived_at.is_some() || s.session.space_ids.is_empty() {
         return Ok(s.session.archived_at.is_some());
     }
-    Ok(is_archived(s, &archive_spaces(g, None).await?))
+    Ok(is_archived(
+        s,
+        &archive_spaces(g, s.session.owner_id.as_deref()).await?,
+    ))
 }
 
 fn recent(s: &SessionFacts, order: SessionOrder) -> Rank<'_> {
@@ -1242,7 +1268,7 @@ fn search<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
             .store
             .session_read_marks("local".into())
             .await?;
-        let mut listed = rows(g, &candidates, &marks);
+        let mut listed = rows(g, req, &candidates, &marks);
         if let Some(hits) = &mut hits {
             for (row, facts) in listed.iter_mut().zip(&candidates) {
                 row.found = hits.remove(&facts.session.id);

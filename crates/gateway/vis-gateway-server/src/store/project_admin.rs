@@ -98,7 +98,7 @@ impl Requests<'_> {
             .unwrap_or(Err(vis_store::Error::Closed))
     }
 
-    /// The one project of a member. A closed one stays closed.
+    /// Ensure the member has a Personal project and a private Space, even on older accounts.
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub(crate) fn personal(&self, owner: &str, root: &str) -> vis_store::Result<()> {
         self.0.keep_apart(owner, Some(root))?;
@@ -109,6 +109,13 @@ impl Requests<'_> {
                 root: Some(root.into()),
                 ..Default::default()
             })?;
+        }
+        let spaces = self
+            .0
+            .db
+            .space_list(Some(owner), vis_store::ArchiveFilter::Include)?;
+        if !spaces.iter().any(|space| space.name == "Personal") {
+            self.0.db.space_create(Some(owner), "Personal", None)?;
         }
         Ok(())
     }

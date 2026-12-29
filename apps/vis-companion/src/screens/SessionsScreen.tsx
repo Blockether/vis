@@ -573,7 +573,7 @@ function ProjectsList({ view }: { view: SessionsView }) {
           ))}
         </nav>
       )}
-      {sessions !== null && sections.filter(({ machine }) => !clientFor(machine.conn).isMember).map(({ machine, groups, reading }) => (
+      {sessions !== null && sections.map(({ machine, groups, reading }) => (
         <MachineSpaces
           key={machineKey(machine.conn)}
           machine={machine}

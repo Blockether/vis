@@ -1818,6 +1818,15 @@ async fn a_member_keeps_one_own_row_in_the_main_store() {
     assert_eq!(projects(Some(&row)), [personal.clone()]);
     assert_eq!(projects(None), []);
 
+    let personal_spaces = || {
+        open("main")
+            .space_list(Some(&row), vis_store::ArchiveFilter::Include)
+            .unwrap()
+    };
+    let spaces = personal_spaces();
+    assert_eq!(spaces.len(), 1);
+    assert_eq!(spaces[0].name, "Personal");
+    assert_eq!(spaces[0].owner_id, row);
     // A restart keeps the row. Another database never gets a new one.
     let stop = |store, worker: std::thread::JoinHandle<()>| {
         crate::server::identity::close();
@@ -1841,6 +1850,7 @@ async fn a_member_keeps_one_own_row_in_the_main_store() {
         let member = login(&laptop).await.unwrap();
         assert_eq!(seat(&member).await, expected, "another store: {is_other}");
         if !is_other {
+            assert_eq!(personal_spaces(), spaces);
             assert_eq!(projects(Some(&row)), [personal.clone()]);
         }
         if is_other {

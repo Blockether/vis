@@ -1,6 +1,9 @@
 //! Council and managed subagent requests for one session.
 
-use super::common::{answer, not_found, path_id, valid_uuid};
+use super::{
+    common::{answer, path_id},
+    sessions,
+};
 use crate::{
     Gateway, Handler, Method, Param, Params, QueryKey, Request, Response,
     agents::{self, Command},
@@ -61,6 +64,12 @@ fn whole(text: &str) -> Option<i64> {
     text.parse().ok()
 }
 
+/// The Space log is reached through an owned session, not just its ID.
+async fn council_session(gw: &Gateway, params: Params<'_>) -> Result<String, crate::ApiError> {
+    let id = path_id(params, Param::Sid);
+    Ok(sessions::local_record(gw, &id).await?.session.id)
+}
+
 fn binding<'a>(
     gw: &'a Gateway,
     request: &'a Request,
@@ -68,10 +77,8 @@ fn binding<'a>(
 ) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let _: CouncilSpaceRequest = arguments(&query(request), Shape::CouncilSpaceRequest)?;
-        answer(
-            200,
-            council::binding(gw, &path_id(params, Param::Sid)).await?,
-        )
+        let sid = council_session(gw, params).await?;
+        answer(200, council::binding(gw, &sid).await?)
     })
 }
 
@@ -84,7 +91,7 @@ fn entry<'a>(gw: &'a Gateway, request: &'a Request, params: Params<'a>) -> ApiFu
             whole(&id).map_or_else(|| id.into(), Any::from),
         );
         let read = ReadRequest::Entry(arguments(&fields, Shape::CouncilGetRequest)?);
-        let sid = path_id(params, Param::Sid);
+        let sid = council_session(gw, params).await?;
         answer(200, council::read(gw, &sid, read).await?)
     })
 }
@@ -96,7 +103,7 @@ fn members<'a>(
 ) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let read = arguments(&query(request), Shape::CouncilSpaceRequest)?;
-        let sid = path_id(params, Param::Sid);
+        let sid = council_session(gw, params).await?;
         answer(
             200,
             council::read(gw, &sid, ReadRequest::Members(read)).await?,
@@ -111,7 +118,7 @@ fn entries<'a>(
 ) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let read = arguments(&query(request), Shape::CouncilPageRequest)?;
-        let sid = path_id(params, Param::Sid);
+        let sid = council_session(gw, params).await?;
         answer(
             200,
             council::read(gw, &sid, ReadRequest::Entries(read)).await?,
@@ -126,7 +133,7 @@ fn threads<'a>(
 ) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let read = arguments(&query(request), Shape::CouncilThreadsRequest)?;
-        let sid = path_id(params, Param::Sid);
+        let sid = council_session(gw, params).await?;
         answer(
             200,
             council::read(gw, &sid, ReadRequest::Threads(read)).await?,
@@ -140,7 +147,6 @@ fn publish<'a>(
     params: Params<'a>,
 ) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let sid = path_id(params, Param::Sid);
         let message = if request.path.ends_with("/wake") {
             Message::wake(request.checked(Shape::CouncilWake).await?)
         } else {
@@ -150,6 +156,7 @@ fn publish<'a>(
             source: CouncilSource::Sdk,
             ..message
         };
+        let sid = council_session(gw, params).await?;
         answer(200, council::publish(gw, &sid, message).await?)
     })
 }
@@ -160,17 +167,7 @@ fn changed<'a>(
     params: Params<'a>,
 ) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let sid = path_id(params, Param::Sid);
-        if !valid_uuid(&sid)
-            || gw
-                .services()
-                .store
-                .session_get(sid.clone())
-                .await?
-                .is_none()
-        {
-            return Err(not_found("session", &sid));
-        }
+        let sid = council_session(gw, params).await?;
         let CouncilWatch { after } = request.body().await?;
         answer(
             200,

@@ -418,6 +418,37 @@ async fn settings_and_automations_of_the_owner_leave_a_member_alone() {
 }
 
 #[tokio::test]
+async fn a_local_session_cannot_start_in_the_space_of_a_member() {
+    let home = Shadow::new();
+    let path = home.0.join("vis.mdb");
+    let bob = provision(&SqliteStore::open(&path).unwrap(), "bob").unwrap();
+    let (store, opened, worker) =
+        NativeStore::start(path.to_string_lossy().into_owned(), home.0.clone()).unwrap();
+    opened.await.unwrap().unwrap();
+    let space = store
+        .space_create(Some(bob), "Personal".into(), None)
+        .await
+        .unwrap();
+    let result = store
+        .session_create(NewSession {
+            root: Some(home.0.to_string_lossy().into_owned()),
+            space_ids: vec![space.id],
+            ..Default::default()
+        })
+        .await;
+    assert!(
+        store
+            .session_list(Default::default())
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(result.is_err());
+    drop(store);
+    worker.join().unwrap();
+}
+
+#[tokio::test]
 async fn a_project_without_a_root_does_not_inherit_the_gateway_directory() {
     let home = Shadow::new();
     let path = home.0.join("vis.mdb");
@@ -990,7 +1021,7 @@ async fn a_member_reads_only_own_projects_and_sessions() {
     };
     let roots = [folder("hers"), folder("his")];
     let [hers, his] = roots.clone();
-    let ([alices, alice], [bobs, bobs_session], space) = store
+    let ([alices, alice], [bobs, bobs_session], space, private_space) = store
         .call({
             let bob = bob.clone();
             move |w| {
@@ -1021,7 +1052,8 @@ async fn a_member_reads_only_own_projects_and_sessions() {
                 let (alices, bobs) = (add("local", "Alice", hers)?, add(&bob, "Bob", his)?);
                 let space = w.db.space_create(None, "Alice space", None)?;
                 w.db.space_add_session(&space.id, &alices[1])?;
-                Ok((alices, bobs, space.id))
+                let private = w.db.space_create(Some(&bob), "Bob space", None)?;
+                Ok((alices, bobs, space.id, private.id))
             }
         })
         .await
@@ -1055,6 +1087,12 @@ async fn a_member_reads_only_own_projects_and_sessions() {
             String::from_utf8(body).unwrap().replace("\\/", "/"),
         )
     };
+    for is_member in [true, false] {
+        let (status, page) = ask("GET", "/v1/sessions?spaces=aside", is_member).await;
+        assert_eq!(status, 200);
+        assert_eq!(page.contains("Bob space"), is_member);
+        assert_eq!(page.contains("Alice space"), !is_member);
+    }
     let account = "alices-account".to_owned();
     let hers = [&alices, &alice, &space, &roots[0], &account].map(String::as_str);
     let mut leaks = Vec::new();
@@ -1096,6 +1134,15 @@ async fn a_member_reads_only_own_projects_and_sessions() {
             };
             assert!(!is_all || text.contains(own.as_str()), "{path} {text}");
         }
+    }
+    let pair = (private_space.clone(), bobs_session.clone());
+    store
+        .call(move |w| w.db.space_add_session(&pair.0, &pair.1))
+        .await
+        .unwrap();
+    for is_member in [true, false] {
+        let (_, detail) = ask("GET", &format!("/v1/sessions/{bobs_session}"), is_member).await;
+        assert_eq!(detail.contains(&private_space), is_member);
     }
     // One session: the own one opens, another one looks like a missing one.
     let missing = "00000000-0000-4000-8000-000000000000";
