@@ -132,7 +132,7 @@ mod tests {
         WorkerQuery {
             session: "s".into(),
             owner_row: "row".into(),
-            runtime: "python".into(),
+            runtime: "toy".into(),
             root: "/project".into(),
             epoch: super::super::project_work::generation("s"),
             assignment: 4,
@@ -168,7 +168,7 @@ mod tests {
         let query = query(&cache);
         let mut data = SessionContext::live(
             "s",
-            Some("python".into()),
+            Some("toy".into()),
             None,
             peer::Access::default(),
             vec![],
@@ -221,7 +221,7 @@ mod tests {
         let worker = query(&directory.0);
         let ctx = SessionContext::live(
             "s",
-            Some("python".into()),
+            Some("toy".into()),
             None,
             peer::Access::default(),
             vec![],
@@ -244,7 +244,7 @@ mod tests {
             });
             let ctx = SessionContext::live(
                 "s",
-                Some("python".into()),
+                Some("toy".into()),
                 None,
                 peer::Access::default(),
                 vec![],
