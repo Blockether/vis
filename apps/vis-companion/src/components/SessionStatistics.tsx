@@ -78,10 +78,8 @@ function Statistics({ client, sessionId }: Props) {
         ? <UsageTotals client={client} sessions={sessions} />
         : <ButtonBase type="button" className="app-focus-ring min-h-10 shrink-0 px-(--layout-lg) text-left type-detail text-accent-ink"
             onClick={() => setTotals(true)}>Load token and cost totals</ButtonBase>)}
-      <div className="shrink-0 border-y border-edge">
-        <SearchInput value={query} onClear={() => setQuery('')} onChange={event => setQuery(event.target.value)}
-          aria-label="Filter sessions" placeholder="Filter sessions" />
-      </div>
+      <SearchInput value={query} onClear={() => setQuery('')} onChange={event => setQuery(event.target.value)}
+        aria-label="Filter sessions" placeholder="Filter sessions" />
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
         {!shown.length && <p className="p-(--layout-lg) type-detail text-muted">No sessions</p>}
         {shown.map(row => <ButtonBase key={row.id} type="button" onClick={() => setSelected(row)}

@@ -7,6 +7,7 @@ import {
 import { DialogContent, Dialog } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { SearchInput } from '@/components/ui/search-input';
 import { Item } from '@/components/ui/item';
 import { Toggle } from '@/components/ui/toggle';
 import { automations, destinations, machines, projects, sessions, type Destination, type Machine, type Session } from './navigation-data';
@@ -192,7 +193,7 @@ function DestinationContent({ view }: { view: Exclude<Destination, 'sessions'> }
   if (view === 'settings') return <SettingsContent />;
   if (view === 'search') return (
     <div className="grid gap-(--layout-gap)">
-      <Input aria-label="Search sessions" placeholder="Search sessions" value={query} onChange={(event) => setQuery(event.target.value)} />
+      <SearchInput onClear={() => setQuery('')} aria-label="Search sessions" placeholder="Search sessions" value={query} onChange={(event) => setQuery(event.target.value)} />
       {sessions.filter(({ title }) => title.toLowerCase().includes(query.toLowerCase())).map(({ id, title }) => (
         <p key={id} className="border-b border-edge py-(--layout-sm) type-navigation-detail">{title}</p>
       ))}

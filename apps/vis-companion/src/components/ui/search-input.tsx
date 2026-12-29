@@ -3,7 +3,7 @@ import { cn } from '@/lib/utils';
 import { ClearIcon, CloseIcon, SearchIcon } from '../icons';
 import { Button } from './button';
 
-const searchRow = 'rail-list-row min-w-0 shrink-0 rounded-none text-dialog-hint';
+const searchRow = 'search-band rail-list-row min-w-0 shrink-0 rounded-none text-dialog-hint';
 
 function SearchMark() {
   return (
@@ -24,7 +24,7 @@ export function SearchTrigger({ onPress, label }: { onPress: (() => void) | null
       aria-keyshortcuts="/"
       title={label}
       onClick={() => onPress?.()}
-      className={cn(searchRow, 'min-h-(--layout-field) pointer-coarse:min-h-(--vis-touch-target) w-full bg-panel text-left face-app type-field active:bg-hover pointer-fine:hover:bg-hover')}
+      className={cn(searchRow, 'w-full text-left face-app type-field active:bg-hover pointer-fine:hover:bg-hover')}
     >
       <SearchMark />
       Search
@@ -50,7 +50,7 @@ export function SearchInput({
   useImperativeHandle(ref, () => field.current!, []);
   return (
     <div data-slot="search-input" className={cn(
-      searchRow, 'h-(--layout-field)',
+      searchRow,
       breadcrumbs && '[&_input]:min-w-16',
       className,
     )}>
@@ -63,7 +63,7 @@ export function SearchInput({
         autoCorrect="off"
         autoCapitalize="none"
         spellCheck={false}
-        className="h-full min-w-0 flex-1 appearance-none rounded-none border-0 bg-transparent px-0 py-(--layout-field-block) face-app type-field text-dialog-foreground caret-accent-ink outline-none placeholder:text-dialog-hint [&::-webkit-search-cancel-button]:hidden"
+        className="h-full min-w-0 flex-1 appearance-none rounded-none border-0 bg-transparent p-0 face-app type-field text-dialog-foreground caret-accent-ink outline-none placeholder:text-dialog-hint [&::-webkit-search-cancel-button]:hidden"
         value={value}
         {...props}
       />

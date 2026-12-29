@@ -240,10 +240,15 @@
   border-bottom: 1px solid var(--color-dialog-edge);
 }
 
-/* A search across the whole width above its list: a bright field with a line below. */
+/* Search fields and their triggers share the same height and both edges. */
 @utility search-band {
+  height: var(--vis-touch-target);
   background: var(--color-input);
-  border-bottom: 1px solid var(--color-dialog-edge);
+  border-block: 1px solid var(--color-dialog-edge);
+
+  @variant mouse {
+    height: var(--layout-xxl);
+  }
 
   & .rail-icon {
     color: var(--vis-color-fg);

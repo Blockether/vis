@@ -3,7 +3,7 @@ import type { GatewayClient } from '../lib/gateway';
 import { homeifyPath, projectName } from '../lib/path';
 import type { Project } from '../lib/wire.generated';
 import { ProjectsIcon } from './icons';
-import { DropdownMenuItem, DropdownMenuNote, DropdownMenuSeparator } from './ui/dropdown-menu';
+import { DropdownMenuItem, DropdownMenuNote } from './ui/dropdown-menu';
 import { COMPACT_MENU } from './ui/menu-sizes';
 import { SearchInput } from './ui/search-input';
 
@@ -57,7 +57,6 @@ export function ProjectList({ client, error, isCurrent, isDisabled, onLoad, onSe
     <>
       <SearchInput autoFocus aria-label="Search projects" placeholder="Search projects"
         value={query} onChange={(event) => setQuery(event.target.value)} onClear={() => setQuery('')} />
-      <DropdownMenuSeparator />
       <div className="flex min-h-0 flex-col overflow-y-auto overscroll-contain">
         {failure && <DropdownMenuNote role="alert">{failure}</DropdownMenuNote>}
         {!failure && !matches && <DropdownMenuNote>Loading projects…</DropdownMenuNote>}
