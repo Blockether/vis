@@ -190,7 +190,9 @@ pub(super) fn bash(
 ) -> Value {
     options["command"] = command.into();
     let service = services::SHELL;
-    call(tools, owner, service, json!([options]), Value::Null)
+    let task = call(tools, owner, service, json!([options]), Value::Null);
+    assert_schema("shell-result", "shell_task", &task);
+    task
 }
 
 /// Act on a task by its handle.
@@ -203,7 +205,16 @@ pub(super) fn operate(
 ) -> Value {
     let request = json!([task, operation, options]);
     let service = services::SHELL_OPERATION;
-    call(tools, owner, service, request, Value::Null)
+    let answer = call(tools, owner, service, request, Value::Null);
+    let shape = match operation {
+        "snapshot" => "shell_state",
+        "read_text" => "shell_text",
+        "read_bytes" => "stream_bytes",
+        "send" => "shell_result",
+        _ => return answer,
+    };
+    assert_schema("shell-result", shape, &answer);
+    answer
 }
 
 /// Wait for the end of a task, then look which ended.
@@ -212,7 +223,9 @@ pub(super) fn waited(tools: &mut Tools<'_>, owner: &Caller, task: &Value, second
     let millis = (seconds * 1000.0) as u64;
     crate::shell::await_first(tools, owner, &[handle], millis).unwrap();
     let service = services::SHELL_WAIT;
-    call(tools, owner, service, json!([[task], 0]), Value::Null)
+    let settled = call(tools, owner, service, json!([[task], 0]), Value::Null);
+    assert_schema("shell-result", "settled_shells", &settled);
+    settled
 }
 
 /// The task of a handle as a person sees it.
@@ -1059,7 +1072,20 @@ fn shell_context_reports_a_long_exit_even_if_never_listed() {
 fn answered(tools: &mut Tools<'_>, who: &Caller, operation: &str, options: Value) -> Value {
     let request = json!({"operation":operation,"options":options});
     let service = services::SHELL_OPERATION;
-    call(tools, who, service, json!([]), request)
+    let answer = call(tools, who, service, json!([]), request);
+    match operation {
+        "get" => assert_schema("shell-result", "shell_task", &answer),
+        "list" => {
+            // Without a summary, each row is only the ID of a shell.
+            for row in answer.as_array().unwrap() {
+                if !row.is_string() {
+                    assert_schema("shell-result", "listed_shell", row);
+                }
+            }
+        }
+        _ => {}
+    }
+    answer
 }
 
 fn is_refused(tools: &mut Tools<'_>, who: &Caller, operation: &str, options: Value) -> bool {
