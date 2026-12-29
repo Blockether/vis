@@ -5,7 +5,7 @@ import { useVisitState } from '../lib/review-memory';
 import { currentPrivateRoute, proxyOptions, watchPrivateLinks, type HostInvoke } from '../lib/private-links';
 
 export type Selection = { label: string; path: string };
-export type BrowserReply = { kind: 'browser'; id: string; ok: boolean; text: string };
+export type BrowserReply = { kind: 'browser'; id: string; ok: boolean; text: string; reset?: boolean };
 export type PageEvent = BrowserReply | { kind: 'load'; url: string; loading: boolean } | ({ kind: 'selection'; url: string } & Selection) | { kind: 'cancel' };
 type Bounds = { x: number; y: number; width: number; height: number };
 type Navigation = { kind: 'browser'; id: string; command: BrowserCommand } | { kind: 'back' | 'forward' | 'reload' } | { kind: 'navigate'; url: string }
@@ -78,9 +78,13 @@ export function DesktopPage({ ref, session, invoke, active, url, userAgent, scal
           return Promise.resolve();
         }
         const install = !installed.current;
+        if (install && action.command.kind === 'evaluate') {
+          onPage({ kind: 'browser', id: action.id, ok: false, text: 'Take a snapshot of the visible tab first.' });
+          return Promise.resolve();
+        }
         installed.current = action.command.kind !== 'detach';
         const reply = pageChannel(page => {
-          if (page.kind === 'browser' && !page.ok) installed.current = false;
+          if (page.kind === 'browser' && page.reset) installed.current = false;
           onPage(page);
         });
         return invoke('browser_panel_update', { panel, action: { ...action, install, deadlineMs, reply } });

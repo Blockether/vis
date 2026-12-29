@@ -167,6 +167,16 @@ to page commands. On a site you maintain, serve a copy of `/vis-browser.js` from
 Load it with `<script src="/vis-browser.js" data-vis-parent="https://vis.example.org"></script>`.
 Use the exact origin of your Vis app, including the port if needed.
 
+### Allow JavaScript on one page
+
+Choose **Allow JS** on a trusted page while agent control is on. The agent can run code that reads
+and changes data on that page. Choose **Stop JS** to block further scripts. Reloading, navigating,
+switching Browser tabs or stopping agent control also clears permission.
+
+On macOS, scripts share the page DOM but run in a separate JavaScript world.
+In the web app, the site must also add `data-vis-evaluate` to the script tag above.
+The site's content security policy can still block evaluation.
+
 ### Inspect the page
 
 Open **Browser options** and choose **Page diagnostics**. You can inspect the page without giving the agent control.
@@ -182,7 +192,7 @@ In the web app, diagnostics need the same site script as page commands.
 
 Choose **Refresh** to read the current values. On desktop, **Browser options** → **Open DevTools**
 opens the native inspector for the same tab. Use it to inspect markup or debug JavaScript.
-The agent can read error counts and locations. Browser tools cannot run arbitrary JavaScript.
+The agent can read error counts and locations without **Allow JS**.
 
 ### Browser tools
 
@@ -199,9 +209,19 @@ In a session, use `await apropos("^browser")` to list the tools and `await doc("
   Use `browser.navigate(tab, url)`, `browser.back(tab)`, `browser.forward(tab)` or `browser.reload(tab)` to move around.
 - `browser.press(tab, key)` and `browser.scroll(tab, direction)` work on the page.
   `browser.screenshot(tab)` captures it on macOS.
-- `browser.console(tab)` counts page errors. `browser.network.list(tab)` and `browser.network.get(tab, id)`
-  report resource timings. Use `browser.trace.start(tab)`, `browser.trace.stop(tab)` and `browser.trace.analyze(tab)`
-  to measure page activity. `browser.heap.snapshot(tab)` reports memory totals when the engine provides them.
+- After a snapshot, find or wait, use `browser.evaluate(tab, expression)` with **Allow JS**.
+  Read related values together, for example `await browser.evaluate(tab, "[document.title, document.links.length]")`.
+  An expression or a block with `return` can use `await`. Send up to 4096 UTF-8 bytes. The result is JSON text
+  up to 8192 characters. Vis waits up to 3 seconds for a promise. A timeout does not stop running code.
+  Check the page before repeating any action.
+- `browser.console(tab)` counts page errors. `browser.heap.snapshot(tab)` reports memory totals when available.
+- `browser.network.list(tab)` lists recent requests. Filter by type, extension or both with
+  `browser.network.list(tab, "fetch.json")`. Use `browser.network.get(tab, id)` for timing details.
+- Start `browser.trace.start(tab)` before an action. After the action, call `browser.network.wait(tab, "fetch.json")`
+  to wait up to 3 seconds for the first matching completion from a request started during this trace.
+  Use a fresh trace for each action. Two requests with the same type and extension can both match.
+  WebKit can label a beacon as `other`. Missing timing data does not prove a request failed.
+  Call `browser.trace.stop(tab)` even on timeout, then `browser.trace.analyze(tab)` to read the totals.
 
 ## Control a running session
 

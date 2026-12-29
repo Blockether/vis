@@ -107,7 +107,7 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
     setComments(true);
   }
 
-  const { control, frame, inspect, disconnect, reply } = useBrowserPage(slot, native, {
+  const { control, frame, inspect, disconnect, javascript, allowJavascript, reply } = useBrowserPage(slot, native, {
     inspecting: tools,
     focused: active && focused, back: history.pages[history.index - 1], forward: history.pages[history.index + 1],
     url, loading, error, desktop: !!invoke, obstructed: picking || showHistory || comments, go,
@@ -117,6 +117,7 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
     if (page.kind === 'browser') return reply(page);
     if (page.kind === 'selection') return selected(page);
     if (page.kind === 'cancel') return setPicking(false);
+    disconnect();
     setPicking(false);
     setLoading(page.loading);
     if (!page.loading) {
@@ -281,8 +282,11 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
           ] : []),
         ]} />
       </form>
-      {control?.enabled && focused && <div className="flex items-center justify-between edge-start edge-end type-control-detail text-fg">
+      {control?.enabled && focused && <div className="flex flex-wrap items-center justify-between edge-start edge-end type-control-detail text-fg">
         <span role="status">{control.status}</span>
+        {url && !loading && !error && !showHistory && <Button variant="ghost" aria-pressed={javascript}
+          title="Let the agent run JavaScript that can read and change data on this page until you leave or reload it."
+          onClick={() => allowJavascript(!javascript)}>{javascript ? 'Stop JS' : 'Allow JS'}</Button>}
         <Button variant="ghost" onClick={control.toggle}>Stop agent control</Button>
       </div>}
       {inspectorError && <div role="alert" className="edge-start edge-end type-control-detail text-fg">{inspectorError}</div>}

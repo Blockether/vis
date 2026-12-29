@@ -13,7 +13,7 @@ function page(method: string) {
 it('gives apropos a complete first line and doc the callable help for every Browser operation', () => {
   const sample = new Map([
     ['tab', 'tab-2'], ['url', 'https://example.test/'], ['id', 'r2'], ['ref', 'control_5'],
-    ['text', 'Gdańsk'], ['key', 'Enter'], ['direction', 'down'],
+    ['expression', 'document.title'], ['filter', 'fetch.json'], ['text', 'Gdańsk'], ['key', 'Enter'], ['direction', 'down'],
   ]);
   for (const symbol of symbols) {
     const { name, doc, contract } = symbol;
@@ -27,7 +27,7 @@ it('gives apropos a complete first line and doc the callable help for every Brow
     const parsed = parseCall({ id: 'help', name, args, kwargs: {} });
     expect('browser.' + (parsed.kind === 'page' ? parsed.action.kind : parsed.kind)).toBe(name);
   }
-  expect(() => parseCall({ id: 'unsupported', name: 'browser.evaluate', args: [], kwargs: {} })).toThrow();
+  expect(() => parseCall({ id: 'unsupported', name: 'browser.unknown', args: [], kwargs: {} })).toThrow();
 });
 
 it('documents the actual tab record and one-block workflow for a shared page', async () => {
@@ -66,4 +66,25 @@ it('makes diagnostic capabilities and their limits discoverable by topic', () =>
   expect(page('trace.start')).toContain('browser.trace.analyze(tab)');
   expect(page('heap.snapshot')).toContain('jsHeapAvailable');
   expect(page('screenshot')).toContain('PNG');
+});
+
+it('requires a bounded expression and tags JavaScript as an external action', () => {
+  const name = 'browser.evaluate';
+  const expr = (expression: string) => parseCall({ id: 'x', name, kwargs: { expression }, args: ['tab'] });
+  expect(symbols.find(s => s.name === name)?.tag).toBe('external');
+  expect(page('evaluate')).toMatch(/JavaScript.*JSON/);
+  expect(expr('document.title')).toMatchObject({ action: { kind: 'evaluate', expression: 'document.title' } });
+  for (const text of [' ', '€'.repeat(1400), 'a\0b']) expect(() => expr(text)).toThrow();
+});
+
+it('matches only network categories and accepts an omitted list filter', () => {
+  const args = { id: 'x', name: 'browser.network.list', args: ['tab'], kwargs: {} };
+  expect(parseCall(args)).toMatchObject({ action: { kind: 'network.list' } });
+  expect(parseCall({ ...args, kwargs: { filter: 'FETCH.json' } })).toMatchObject({ action: { filter: 'fetch.json' } });
+  expect(() => parseCall({ ...args, kwargs: { other: 'x' } })).toThrow();
+  expect(() => parseCall({ ...args, name: 'browser.network.wait' })).toThrow();
+  for (const filter of ['a.b.c', 'fetch?key', 'abc/', 'a'.repeat(25)]) {
+    expect(() => parseCall({ ...args, kwargs: { filter } })).toThrow();
+  }
+  expect(page('network.wait')).toContain('trace.start');
 });

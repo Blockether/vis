@@ -1,4 +1,4 @@
-import { useCallback, useContext, useLayoutEffect, useRef, type RefObject } from 'react';
+import { useCallback, useContext, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { isPrivateLink } from '../lib/private-links';
 import { browserCovered, BrowserContext, type BrowserAction } from '../lib/browser-control';
@@ -32,6 +32,13 @@ function destination(page: Page, command: BrowserAction) {
 export function useBrowserPage(slot: string, native: RefObject<PageHandle | null>, page: Page) {
   const control = useContext(BrowserContext);
   const tabs = control?.enabled ? control.tabs : null;
+  // The owner grants code execution for one visible document, independently of tab control.
+  const [javascript, setJavascript] = useState(false);
+  const grant = useRef(false);
+  const allowJavascript = useCallback((enabled: boolean) => {
+    grant.current = enabled;
+    setJavascript(enabled);
+  }, []);
   const frame = useRef<HTMLIFrameElement>(null);
   const current = useRef(page);
   const receive = useRef<((reply: BrowserReply) => void) | null>(null);
@@ -40,15 +47,19 @@ export function useBrowserPage(slot: string, native: RefObject<PageHandle | null
   const channel = useRef<((command: BrowserAction, signal: AbortSignal) => Promise<string>) | null>(null);
   const connected = !!tabs || page.inspecting;
   useLayoutEffect(() => {
+    if (grant.current && (!tabs || !page.focused || page.loading || page.error || current.current.url !== page.url)) {
+      allowJavascript(false);
+    }
     current.current = page;
     if (!page.loading || !page.focused || page.obstructed) ready.current?.();
   });
 
-  function disconnect() {
+  const disconnect = useCallback(() => {
+    if (grant.current) allowJavascript(false);
     port.current?.postMessage({ id: randomUuid(), command: { kind: 'detach' } });
     port.current?.close();
     port.current = null;
-  }
+  }, [allowJavascript]);
 
   useLayoutEffect(() => {
     if (!connected) return;
@@ -70,6 +81,9 @@ export function useBrowserPage(slot: string, native: RefObject<PageHandle | null
       const available = () => !closed && !signal.aborted && !document.hidden &&
         current.current.focused && !current.current.obstructed && !browserCovered();
       if (!available()) throw new Error('Return to the visible Browser page first.');
+      if (command.kind === 'evaluate' && (!grant.current || current.current.loading)) {
+        throw new Error('JavaScript is off. Only the owner can choose Allow JS on this page.');
+      }
       const move = destination(current.current, command);
       const url = move ? move.url : current.current.url;
       if (!url) throw new Error(move ? 'No page in that direction.' : 'Navigate to a website first.');
@@ -117,6 +131,7 @@ export function useBrowserPage(slot: string, native: RefObject<PageHandle | null
           receive.current = null;
           cancel = undefined;
           if (!available()) reject(new Error('Tab changed. Check the page before retrying.'));
+          else if (command.kind === 'evaluate' && (!grant.current || current.current.url !== url)) reject(new Error('Page or JavaScript permission changed.'));
           else if (ok) resolve(text.slice(0, 8192));
           else reject(new Error(text.slice(0, 256)));
         }
@@ -128,7 +143,7 @@ export function useBrowserPage(slot: string, native: RefObject<PageHandle | null
           finish(false, desktop
             ? 'No answer from Browser. Check the page before retrying.'
             : 'No response. Use the desktop Browser or enable the Vis bridge on your site.');
-        }, desktop || command.kind === 'wait' ? 5000 : 1600);
+        }, desktop || command.kind === 'wait' || command.kind === 'network.wait' || command.kind === 'evaluate' ? 5000 : 1600);
         receive.current = reply => {
           if (reply?.kind !== 'browser' || reply.id !== id || typeof reply.ok !== 'boolean' || typeof reply.text !== 'string') return;
           finish(reply.ok, reply.text);
@@ -169,12 +184,12 @@ export function useBrowserPage(slot: string, native: RefObject<PageHandle | null
       if (attached) native.current?.send({ kind: 'browser', id: randomUuid(), command: { kind: 'detach' } });
       cancel?.();
     };
-  }, [slot, tabs, native, connected]);
+  }, [slot, tabs, native, connected, disconnect]);
 
   const inspect = useCallback(async (kind: Diagnostic, signal: AbortSignal) => {
     if (!channel.current) throw new Error('Open a visible page first.');
     return channel.current({ kind }, signal);
   }, []);
 
-  return { control, frame, inspect, disconnect, reply: (event: BrowserReply) => receive.current?.(event) };
+  return { control, frame, inspect, disconnect, javascript, allowJavascript, reply: (event: BrowserReply) => receive.current?.(event) };
 }

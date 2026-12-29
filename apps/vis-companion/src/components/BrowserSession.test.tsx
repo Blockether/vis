@@ -113,6 +113,9 @@ it('addresses one visible native panel and never replays a click on a lost ackno
     if (action?.kind !== 'browser') return;
     expect(payload.panel).toEqual(panel);
     commands.push(action.command.kind);
+    if (action.command.expression === 'Promise.reject()') {
+      return notify({ kind: 'browser', id: action.id, ok: false, text: 'Promise rejected' });
+    }
     notify({ kind: 'browser', id: 'wrong', ok: true, text: 'not the reply' });
     notify({ kind: 'browser', id: action.id, ok: true, text: action.command.kind });
   });
@@ -143,10 +146,16 @@ it('addresses one visible native panel and never replays a click on a lost ackno
     expect(await send('browser.click', { tab, ref: 't-2' })).toMatchObject({ status: 'failure' });
     expect(commands).toEqual(['snapshot', 'fill', 'click']);
   } finally { dialog.remove(); }
+  await send('browser.snapshot', { tab });
+  fireEvent.click(screen.getByRole('button', { name: 'Allow JS' }));
+  const evaluate = (expression: string) => send('browser.evaluate', { tab, expression });
+  expect(await evaluate('Promise.reject()')).toMatchObject({ status: 'failure' });
+  expect(await evaluate('6 * 7')).toMatchObject({ result: 'evaluate' });
+  expect(commands.slice(-3)).toEqual(['snapshot', 'evaluate', 'evaluate']);
   fireEvent.click(screen.getByRole('button', { name: 'Stop agent control' }));
   await waitFor(() => expect(gateway.to('clientRelease')).toHaveLength(1));
   act(() => notify({ kind: 'browser', id: 'late', ok: true, text: 'late reply' }));
-  expect(gateway.to('clientResult')).toHaveLength(8);
+  expect(gateway.to('clientResult')).toHaveLength(11);
 });
 
 it('keeps tab identities through manual focus, sidebar hiding, navigation and close', async () => {
@@ -233,14 +242,15 @@ function timedSession() {
   const client = new GatewayClient({ url: 'https://gateway.test', token: 'test-token' });
   const first = client.browser('first');
   const second = client.browser('second');
-  const session = (running: boolean, transport = first) => (
-    <BrowserSession visible running={running} transport={transport} reveal={vi.fn()}><Control /></BrowserSession>
+  const session = (running: boolean, transport = first, executing = false) => (
+    <BrowserSession visible running={running} executing={executing} transport={transport} reveal={vi.fn()}><Control /></BrowserSession>
   );
   const view = render(session(false));
   fireEvent.click(screen.getByText('Control'));
   return {
     gateway, completed, enqueue, peak: () => peak,
     turn: () => view.rerender(session(true)),
+    block: () => view.rerender(session(true, first, true)),
     switchSession: () => view.rerender(session(true, second)),
     advance: (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); }),
   };
@@ -260,6 +270,18 @@ it('drains ready browser calls without timer gaps and backs off on an empty queu
   expect(completed[7] - start).toBe(32);
   expect(completed[8] - completed[7]).toBeLessThanOrEqual(20);
   expect(polls).toBeLessThanOrEqual(16);
+  expect(peak()).toBe(1);
+});
+
+it('wakes on a running code block after backing off during model output', async () => {
+  const { completed, enqueue, turn, block, advance, peak } = timedSession();
+  turn();
+  await advance(1000);
+  const start = Date.now();
+  enqueue(1);
+  block();
+  await advance(12);
+  expect(completed).toEqual([start + 4]);
   expect(peak()).toBe(1);
 });
 
@@ -352,4 +374,34 @@ it('waits immediately after opening a web tab without an extra snapshot', async 
   });
   expect(await send('browser.wait', { tab, text: 'button Continue' }))
     .toMatchObject({ status: 'success', result: '[e7] button Continue' });
+});
+
+it('allows agent JavaScript only on an approved live document and revokes it on reload', async () => {
+  const { send } = harness(false, 'eval-page');
+  toggle();
+  await screen.findByText('Agent control on');
+  const opening = send('browser.tabs.open', { url: 'https://test-page.test/' });
+  const page = await screen.findByTitle('Browser page');
+  fireEvent.load(page);
+  const tab = tabId(await opening);
+  if (!(page instanceof HTMLIFrameElement) || !page.contentWindow) throw new Error('No page.');
+  const received: string[] = [];
+  vi.spyOn(page.contentWindow, 'postMessage').mockImplementation((_hello, options) => {
+    const port = options?.transfer?.[0];
+    if (!(port instanceof MessagePort)) throw new Error('No port.');
+    port.onmessage = ({ data }) => {
+      if (data.command.kind === 'detach') return port.close();
+      received.push(data.command.kind);
+      port.postMessage({ kind: 'browser', id: data.id, ok: true, text: '42' });
+    };
+  });
+  const evaluate = () => send('browser.evaluate', { tab, expression: '6 * 7' });
+  await send('browser.snapshot', { tab });
+  expect(await evaluate()).toMatchObject({ status: 'failure', error: { message: expect.stringContaining('Allow JS') } });
+  fireEvent.click(screen.getByRole('button', { name: 'Allow JS' }));
+  expect(await evaluate()).toMatchObject({ status: 'success', result: '42' });
+  fireEvent.load(page);
+  await send('browser.snapshot', { tab });
+  expect(await evaluate()).toMatchObject({ status: 'failure' });
+  expect(received).toEqual(['snapshot', 'evaluate', 'snapshot']);
 });

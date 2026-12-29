@@ -20,9 +20,11 @@ vis_contract::vocabulary! {
         Press => "browser.press",
         Scroll => "browser.scroll",
         Wait => "browser.wait",
+        Evaluate => "browser.evaluate",
         Screenshot => "browser.screenshot",
         Console => "browser.console",
         NetworkList => "browser.network.list",
+        NetworkWait => "browser.network.wait",
         NetworkGet => "browser.network.get",
         TraceStart => "browser.trace.start",
         TraceStop => "browser.trace.stop",
@@ -37,6 +39,8 @@ vis_contract::vocabulary! {
         Key => "key",
         Direction => "direction",
         Id => "id",
+        Expression => "expression",
+        Filter => "filter",
     }
     Direction {
         Up => "up",
@@ -71,6 +75,8 @@ impl Tool {
             Self::Click => &[Field::Tab, Field::Ref],
             Self::Fill => &[Field::Tab, Field::Ref, Field::Text],
             Self::Find | Self::Wait => &[Field::Tab, Field::Text],
+            Self::Evaluate => &[Field::Tab, Field::Expression],
+            Self::NetworkList | Self::NetworkWait => &[Field::Tab, Field::Filter],
             Self::NetworkGet => &[Field::Tab, Field::Id],
             Self::Press => &[Field::Tab, Field::Key],
             Self::Scroll => &[Field::Tab, Field::Direction],
@@ -82,7 +88,6 @@ impl Tool {
             | Self::Snapshot
             | Self::Screenshot
             | Self::Console
-            | Self::NetworkList
             | Self::TraceStart
             | Self::TraceStop
             | Self::TraceAnalyze
@@ -92,7 +97,12 @@ impl Tool {
 
     /// The catalog already bound positional arguments to their names.
     pub fn validate(self, args: &Arguments) -> Result<(), String> {
-        let fields = self.fields();
+        let fields = match self {
+            Self::NetworkList if !args.named.contains_key(Field::Filter.wire()) => {
+                &[Field::Tab][..]
+            }
+            _ => self.fields(),
+        };
         if !args.positional.is_empty() || args.named.len() != fields.len() {
             return Err("Unexpected arguments for this browser action.".into());
         }
@@ -124,6 +134,20 @@ impl Field {
             }
             Self::Key => Key::from_wire(text).is_some(),
             Self::Direction => Direction::from_wire(text).is_some(),
+            Self::Expression => {
+                text.len() <= 4096 && !text.trim().is_empty() && !text.contains('\0')
+            }
+            Self::Filter => {
+                let part = |s: &str, limit| {
+                    !s.is_empty()
+                        && s.len() <= limit
+                        && s.bytes().all(|c| c.is_ascii_alphanumeric())
+                };
+                match text.split_once('.') {
+                    Some((kind, extension)) => part(kind, 24) && part(extension, 8),
+                    None => part(text, 24),
+                }
+            }
             Self::Text if tool == Tool::Fill => text.len() <= 8192 && !text.contains('\0'),
             Self::Text => !text.is_empty() && text.len() <= 512 && !text.contains('\0'),
         }
@@ -222,6 +246,19 @@ mod tests {
             ),
             ("browser.find", "text", "Gdańsk", ""),
             ("browser.wait", "text", "Ready", ""),
+            (
+                "browser.network.list",
+                "filter",
+                "fetch.json",
+                "fetch?query",
+            ),
+            (
+                "browser.network.wait",
+                "filter",
+                "fetch.json",
+                "fetch.json.js",
+            ),
+            ("browser.evaluate", "expression", "document.title", " "),
             ("browser.network.get", "id", "item_1", "other/item"),
             ("browser.click", "ref", "field_1", "#field"),
             ("browser.press", "key", "Enter", "Meta+L"),
@@ -234,6 +271,24 @@ mod tests {
         for method in ["browser.find", "browser.wait"] {
             assert!(valid(method, "text", &"ą".repeat(256)));
             assert!(!valid(method, "text", &"ą".repeat(257)));
+        }
+        assert!(valid("browser.evaluate", "expression", &"ą".repeat(2048)));
+        assert!(!valid("browser.evaluate", "expression", &"ą".repeat(2049)));
+        assert!(!valid("browser.evaluate", "expression", "a\0b"));
+        assert!(
+            Tool::NetworkWait
+                .validate(&named(&[("tab", "tab-1")]))
+                .is_err()
+        );
+        for filter in [
+            "",
+            ".json",
+            "fetch.",
+            "fetch.123456789",
+            "x/y",
+            &"x".repeat(25),
+        ] {
+            assert!(!valid("browser.network.list", "filter", filter));
         }
         let fill = Tool::from_wire("browser.fill").unwrap();
         let write = |text| {

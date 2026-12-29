@@ -12,11 +12,12 @@ type Props = {
   transport: BrowserClient | null;
   visible: boolean;
   running: boolean;
+  executing?: boolean;
   reveal: () => void;
   children: ReactNode;
 };
 
-export function BrowserSession({ transport, running, visible, reveal, children }: Props) {
+export function BrowserSession({ transport, running, executing, visible, reveal, children }: Props) {
   const active = useSessionActive();
   const [tabs] = useState(browserTabs);
   const wake = useRef<() => void>(() => {});
@@ -43,6 +44,10 @@ export function BrowserSession({ transport, running, visible, reveal, children }
     }
   });
 
+  // The model can spend seconds writing a block. Wake once when it begins executing.
+  useEffect(() => {
+    if (executing && enabled && active && !document.hidden) wake.current();
+  }, [executing, enabled, active]);
   useEffect(() => {
     if (!enabled || !running || !active) return;
     function resume() { if (!document.hidden) wake.current(); }

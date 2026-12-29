@@ -23,6 +23,106 @@ function page() {
 
 afterEach(() => window?.close());
 
+function waitResource(filter) {
+  return new Promise(resolve => window.eval(source)({ kind: 'network.wait', filter },
+    (ok, text) => resolve({ ok, text })));
+}
+
+function request(initiatorType, extension, startTime) {
+  return {
+    entryType: 'resource', name: '/private.' + extension + '?key=secret.json', initiatorType,
+    startTime, duration: 10, responseEnd: startTime + 10, transferSize: 400, responseStatus: 200,
+  };
+}
+
+function observeRequests() {
+  const diagnostics = page();
+  const queued = [];
+  let emit;
+  window.performance.now = () => 50;
+  window.performance.getEntriesByType = vi.fn(() => [request('fetch', 'json', 1)]);
+  window.PerformanceObserver = class {
+    static supportedEntryTypes = ['resource'];
+    constructor(callback) { emit = entries => callback({ getEntries: () => entries }); }
+    observe() {}
+    takeRecords() { return queued.splice(0); }
+    disconnect() {}
+  };
+  diagnostics('trace.start');
+  return { diagnostics, emit, queued };
+}
+
+it('distinguishes initiators and suffixes without inferring a request type from the URL', () => {
+  const diagnostics = page();
+  window.performance.getEntriesByType = () => [
+    request('beacon', 'json', 1), request('fetch', 'JSON', 2), request('fetch', 'js', 3),
+    request('other', 'json', 4), request('private-initiator', 'hidden', 5),
+  ];
+  const list = filter => diagnostics('network.list', { filter });
+  const rows = list();
+  expect(rows.map(row => row.type)).toEqual(['beacon', 'fetch', 'fetch', 'other', 'other']);
+  expect(list('fetch')).toEqual([rows[1], rows[2]]);
+  expect(list('json')).toEqual([rows[0], rows[1], rows[3]]);
+  expect(list('fetch.json')).toEqual([rows[1]]);
+  expect(list('beacon')).toEqual([rows[0]]);
+  expect(list('other')).toEqual([rows[3], rows[4]]);
+  expect(list('beacon.js')).toEqual([]);
+  expect(list('js')).toEqual([rows[2]]);
+  expect(list('private')).toEqual([]);
+  const detail = diagnostics('network.get', { id: rows[0].id });
+  expect(detail).toMatchObject({ type: 'beacon', extension: 'json', startMs: 1 });
+  expect(JSON.stringify({ rows, detail })).not.toMatch(/hidden|key|secret|private/);
+});
+
+it('waits for the first matching request started during the active trace without polling', async () => {
+  const { diagnostics, emit, queued } = observeRequests();
+  const waiting = waitResource('fetch.json');
+  emit([request('fetch', 'json', 49), request('beacon', 'json', 51), request('fetch', 'mjs', 52)]);
+  emit([request('fetch', 'JSON', 53), request('fetch', 'json', 54)]);
+  const found = await waiting;
+  expect(found.ok).toBe(true);
+  const row = JSON.parse(found.text);
+  expect(row).toMatchObject({ type: 'fetch', extension: 'json' });
+  expect(diagnostics('network.get', { id: row.id }).startMs).toBe(53);
+  expect(diagnostics('network.list', { filter: 'fetch.json' })).toContainEqual(row);
+  expect(await waitResource('json')).toEqual({
+    ok: true, text: JSON.stringify(diagnostics('network.list', { filter: 'beacon' })[0]),
+  });
+  queued.push(request('xmlhttprequest', 'json', 60));
+  expect((await waitResource('xmlhttprequest')).ok).toBe(true);
+  emit(Array.from({ length: 42 }, (_, i) => request('img', 'png', 70 + i)));
+  expect(await waitResource('fetch.json')).toEqual(found);
+  expect(window.performance.getEntriesByType).toHaveBeenCalledOnce();
+  diagnostics('trace.stop');
+  expect(diagnostics('network.get', { id: row.id }).startMs).toBe(53);
+  expect(diagnostics('trace.analyze')).toMatchObject({
+    resources: 47, countsByType: { beacon: 1, fetch: 3, xmlhttprequest: 1, img: 42 },
+  });
+  expect(JSON.stringify(row)).not.toMatch(/secret|private/);
+});
+
+it('cancels a resource wait on stop and detach and never matches an earlier trace', async () => {
+  const { diagnostics, emit } = observeRequests();
+  emit([request('fetch', 'json', 60)]);
+  const stopped = waitResource('beacon');
+  diagnostics('trace.stop');
+  expect(await stopped).toMatchObject({ ok: false, text: expect.stringMatching(/stop/i) });
+  expect(await waitResource('fetch')).toMatchObject({ ok: false, text: expect.stringMatching(/trace/i) });
+  diagnostics('trace.start');
+  const detached = waitResource('fetch');
+  diagnostics('detach');
+  expect(await detached).toMatchObject({ ok: false, text: expect.stringMatching(/stop/i) });
+});
+
+it('declines live waits when the engine can only read a timing snapshot', async () => {
+  const diagnostics = page();
+  window.performance.getEntriesByType = () => [request('fetch', 'json', 60)];
+  diagnostics('trace.start');
+  expect(await waitResource('fetch')).toMatchObject({ ok: false, text: expect.stringMatching(/unavailable/i) });
+  diagnostics('trace.stop');
+  expect(diagnostics('trace.analyze').countsByType).toEqual({ fetch: 1 });
+});
+
 it('keeps bounded error locations and omits page error text and script URLs', () => {
   const diagnostics = page();
   diagnostics('console');

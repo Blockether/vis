@@ -140,6 +140,7 @@ function SessionPanels({ model }: { model: SessionViewModel }) {
   );
   return (
     <BrowserSession key={JSON.stringify([panelKey, sid])} visible={isPanelOpen} transport={transport} running={model.turnState.running}
+      executing={model.turnState.runningTurn?.progress?.kind === 'code'}
       reveal={() => {
         if (pickedApp?.slot === 'sidebar') setPickedAppId(null);
         setSideTab('browser');

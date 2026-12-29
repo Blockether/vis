@@ -25,12 +25,22 @@ interface Trace {
   longTasks?: number;
   blockingMs?: number;
   longestTaskMs?: number;
-  network?: { resources: number; failedRequests: number; unknownStatuses: number; transferBytes: number; slowestResourceMs: number };
+  network?: {
+    resources: number;
+    failedRequests: number;
+    unknownStatuses: number;
+    transferBytes: number;
+    slowestResourceMs: number;
+    countsByType: Partial<Record<ResourceType, number>>;
+  };
+  waiting: Set<{ filter: string; accept: (row: Resource) => void }>;
 }
+
+type ResourceType = 'img' | 'script' | 'link' | 'fetch' | 'beacon' | 'xmlhttprequest' | 'css' | 'iframe' | 'audio' | 'video' | 'font' | 'other';
 
 interface Resource {
   id: string;
-  type: string;
+  type: ResourceType;
   extension?: string;
   origin: 'same' | 'other';
   status: number | null;
@@ -38,8 +48,20 @@ interface Resource {
   transferBytes: number;
 }
 
+interface Observation {
+  row: Resource;
+  startMs: number;
+  decodedBytes: number;
+  dnsMs: number | null;
+  connectionMs: number | null;
+  waitingMs: number | null;
+  firstByteMs: number | null;
+  downloadMs: number | null;
+}
+
 interface Network {
-  rows: Map<string, { row: Resource; detail: string }>;
+  rows: Map<string, Observation>;
+  first: Map<string, Observation>;
   observer?: PerformanceObserver;
   previous?: Map<string, string[]>;
 }
@@ -511,43 +533,76 @@ export function createBrowserRunner(keys: readonly PageKey[]) {
     return done(true, 'Scrolled.');
   }
 
-  function countResource(trace: Trace, entry: PerformanceResourceTiming) {
+  // WebKit can report sendBeacon as "other". Never infer an initiator from a path.
+  function resourceType(entry: PerformanceResourceTiming): ResourceType {
+    switch (entry.initiatorType) {
+      case 'beacon': case 'fetch': case 'xmlhttprequest':
+      case 'img': case 'script': case 'link': case 'css':
+      case 'iframe': case 'audio': case 'video': case 'font':
+        return entry.initiatorType;
+      default: return 'other';
+    }
+  }
+
+  function countResource(trace: Trace, entry: PerformanceResourceTiming, type: ResourceType) {
     const totals = trace.network;
-    if (!totals || entry.startTime < trace.start) return;
+    if (!totals || entry.startTime < trace.start) return false;
     totals.resources++;
+    totals.countsByType[type] = (totals.countsByType[type] ?? 0) + 1;
     if (!entry.responseStatus) totals.unknownStatuses++;
     else if (entry.responseStatus >= 400) totals.failedRequests++;
     totals.transferBytes += entry.transferSize || 0;
     totals.slowestResourceMs = Math.max(totals.slowestResourceMs, Math.round(entry.duration));
+    return true;
   }
 
-  // Read only coarse categories and timings. Never retain a URL, query, header or payload.
+  // Both key parts come from finite allowlists, so even a long trace has bounded history.
+  function filters(row: Resource) {
+    return row.extension ? [row.type, row.extension, row.type + '.' + row.extension] : [row.type];
+  }
+
+  // Keep only coarse categories and timings. Format details only when requested.
   function remember(network: Network, entry: PerformanceResourceTiming, id: string) {
     const url = new URL(entry.name, location.href);
-    const extension = url.pathname.match(/\.(css|js|mjs|jpg|jpeg|png|gif|webp|svg|json|woff2?)$/i)?.[1];
-    const type = /^(img|script|link|fetch|xmlhttprequest|css|iframe|audio|video|font)$/.test(entry.initiatorType) ? entry.initiatorType : 'other';
+    const extension = url.pathname.match(/\.(css|js|mjs|jpg|jpeg|png|gif|webp|svg|json|woff2?)$/i)?.[1].toLowerCase();
     const row: Resource = {
-      id, type, extension, origin: url.origin === location.origin ? 'same' : 'other',
+      id, type: resourceType(entry), extension, origin: url.origin === location.origin ? 'same' : 'other',
       status: entry.responseStatus || null, durationMs: Math.round(entry.duration), transferBytes: entry.transferSize,
     };
-    const detail = JSON.stringify({
-      ...row, startMs: Math.round(entry.startTime), decodedBytes: entry.decodedBodySize,
+    const observation: Observation = {
+      row, startMs: Math.round(entry.startTime), decodedBytes: entry.decodedBodySize,
       dnsMs: entry.domainLookupStart ? Math.round(entry.domainLookupEnd - entry.domainLookupStart) : null,
       connectionMs: entry.connectStart ? Math.round(entry.connectEnd - entry.connectStart) : null,
       waitingMs: entry.requestStart && entry.responseStart ? Math.round(entry.responseStart - entry.requestStart) : null,
       firstByteMs: entry.responseStart ? Math.round(entry.responseStart - entry.startTime) : null,
       downloadMs: entry.responseStart ? Math.round(entry.responseEnd - entry.responseStart) : null,
-    });
+    };
     if (network.rows.size >= 36) {
       const oldest = network.rows.keys().next();
       if (!oldest.done) network.rows.delete(oldest.value);
     }
-    network.rows.set(id, { row, detail });
+    network.rows.set(id, observation);
+    return observation;
+  }
+
+  function resourceDetail(state: State, id: string) {
+    const network = state.network;
+    if (!network) return;
+    let found = network.rows.get(id);
+    // A trace's first match may have left the 36 most recent entries.
+    if (!found) {
+      for (const observation of network.first.values()) {
+        if (observation.row.id === id) { found = observation; break; }
+      }
+    }
+    if (!found) return;
+    const { row, ...timings } = found;
+    return JSON.stringify({ ...row, ...timings });
   }
 
   function observeResources(state: State) {
     if (state.network) return state.network;
-    const network: Network = { rows: new Map() };
+    const network: Network = { rows: new Map(), first: new Map() };
     state.network = network;
     if (window.PerformanceObserver?.supportedEntryTypes?.includes('resource')) {
       // Seed once, then use only new entries. The page can clear or fill its own timing buffer.
@@ -569,12 +624,20 @@ export function createBrowserRunner(keys: readonly PageKey[]) {
   function consume(state: State, network: Network, entries: PerformanceEntry[]) {
     for (const raw of entries) {
       const entry = raw as PerformanceResourceTiming;
-      if (state.trace) countResource(state.trace, entry);
-      remember(network, entry, nextId(state, 'r'));
+      const observation = remember(network, entry, nextId(state, 'r'));
+      const trace = state.trace;
+      if (!trace || !countResource(trace, entry, observation.row.type)) continue;
+      for (const filter of filters(observation.row)) {
+        if (network.first.has(filter)) continue;
+        network.first.set(filter, observation);
+        for (const pending of trace.waiting) {
+          if (pending.filter === filter) pending.accept(observation.row);
+        }
+      }
     }
   }
 
-  function resources(state: State, done: Done) {
+  function resources(state: State, done: Done, filter?: string) {
     const network = observeResources(state);
     if (network.observer) {
       consume(state, network, network.observer.takeRecords());
@@ -584,7 +647,7 @@ export function createBrowserRunner(keys: readonly PageKey[]) {
       const requests = new Map<string, string[]>();
       network.rows.clear();
       for (const entry of (performance.getEntriesByType('resource') as PerformanceResourceTiming[]).slice(-36)) {
-        const signature = [entry.startTime, entry.responseEnd, entry.initiatorType, entry.transferSize].join('|');
+        const signature = [entry.startTime, entry.responseEnd, resourceType(entry), entry.transferSize].join('|');
         const ids = requests.get(signature) ?? [];
         const id = network.previous?.get(signature)?.[ids.length] ?? nextId(state, 'r');
         ids.push(id);
@@ -593,7 +656,39 @@ export function createBrowserRunner(keys: readonly PageKey[]) {
       }
       network.previous = requests;
     }
-    return done(true, JSON.stringify(Array.from(network.rows.values(), item => item.row)));
+    const rows = [];
+    for (const { row } of network.rows.values()) {
+      if (filter === undefined || filters(row).includes(filter)) rows.push(row);
+    }
+    return done(true, JSON.stringify(rows));
+  }
+
+  function waitResource(state: State, filter: string, done: Done) {
+    const trace = state.trace;
+    if (!trace) return done(false, 'Start a trace in this document first.');
+    const network = state.network;
+    if (!network?.observer) return done(false, 'Live resource timing is unavailable.');
+    consume(state, network, network.observer.takeRecords());
+    const first = network.first.get(filter);
+    if (first) return done(true, JSON.stringify(first.row));
+
+    const cancel = () => finish(false, 'Resource observation stopped.');
+    const pending = { filter, accept: (row: Resource) => {
+      if (document.hidden || state.url !== location.href) return cancel();
+      finish(true, JSON.stringify(row));
+    } };
+    function finish(ok: boolean, text: string) {
+      if (!trace?.waiting.delete(pending)) return;
+      clearTimeout(deadline);
+      trace.events.signal.removeEventListener('abort', cancel);
+      done(ok, text);
+    }
+    const deadline = window.setTimeout(() => {
+      if (network.observer) consume(state, network, network.observer.takeRecords());
+      finish(false, 'No matching resource finished within 3 seconds.');
+    }, 3000);
+    trace.waiting.add(pending);
+    trace.events.signal.addEventListener('abort', cancel, { once: true });
   }
 
   function trace(state: State, kind: Extract<BrowserCommand['kind'], `trace.${string}`>, done: Done) {
@@ -601,9 +696,10 @@ export function createBrowserRunner(keys: readonly PageKey[]) {
       if (state.trace) return done(false, 'A trace is already running.');
       const network = observeResources(state);
       if (network.observer) consume(state, network, network.observer.takeRecords());
-      const trace: Trace = { start: performance.now(), clicks: 0, inputs: 0, events: new AbortController() };
+      network.first.clear();
+      const trace: Trace = { start: performance.now(), clicks: 0, inputs: 0, events: new AbortController(), waiting: new Set() };
       if (network.observer || typeof performance.getEntriesByType === 'function') {
-        trace.network = { resources: 0, failedRequests: 0, unknownStatuses: 0, transferBytes: 0, slowestResourceMs: 0 };
+        trace.network = { resources: 0, failedRequests: 0, unknownStatuses: 0, transferBytes: 0, slowestResourceMs: 0, countsByType: {} };
       }
       const options = { capture: true, signal: trace.events.signal };
       document.addEventListener('click', () => trace.clicks++, options);
@@ -629,16 +725,17 @@ export function createBrowserRunner(keys: readonly PageKey[]) {
     if (kind === 'trace.stop') {
       const trace = state.trace;
       if (!trace) return done(false, 'Start a trace in this document first.');
-      trace.events.abort();
       if (trace.observer) {
         trace.observe?.(trace.observer.takeRecords());
         trace.observer.disconnect();
       }
       const network = state.network;
       if (network?.observer) consume(state, network, network.observer.takeRecords());
-      else for (const entry of performance.getEntriesByType?.('resource') ?? []) {
-        countResource(trace, entry as PerformanceResourceTiming);
+      else for (const raw of performance.getEntriesByType?.('resource') ?? []) {
+        const entry = raw as PerformanceResourceTiming;
+        countResource(trace, entry, resourceType(entry));
       }
+      trace.events.abort();
       state.report = JSON.stringify({
         elapsedMs: Math.round(performance.now() - trace.start), clicks: trace.clicks, inputs: trace.inputs,
         longTasks: trace.longTasks, blockingMs: trace.blockingMs, longestTaskMs: trace.longestTaskMs,
@@ -651,6 +748,61 @@ export function createBrowserRunner(keys: readonly PageKey[]) {
     return done(true, state.report);
   }
 
+  // Compile in the document realm without closing over the runner or its message port.
+  // Choose expression or statement syntax before invoking anything. Never retry a call.
+  function evaluate(state: State, expression: string, done: Done) {
+    if (typeof expression !== 'string' || !expression.trim() || expression.includes('\0') ||
+      expression.length > 4096 || new Blob([expression]).size > 4096) {
+      return done(false, 'Provide JavaScript up to 4096 UTF-8 bytes.');
+    }
+    function compile(body: string): () => Promise<unknown> {
+      return new Function('"use strict"; return (async () => {\n' + body + '\n})();') as () => Promise<unknown>;
+    }
+    let execute: () => Promise<unknown>;
+    try {
+      try {
+        execute = compile('return (\n' + expression + '\n);');
+      } catch (error) {
+        if (!(error instanceof SyntaxError)) throw error;
+        execute = compile(expression);
+      }
+    } catch (error) {
+      return done(false, error instanceof SyntaxError ? 'Invalid JavaScript syntax.' : 'This document does not allow JavaScript evaluation.');
+    }
+
+    let settled = false;
+    const cancel = () => finish(false, 'Document changed during JavaScript evaluation.');
+    function finish(ok: boolean, text: string) {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      state.life.signal.removeEventListener('abort', cancel);
+      if (document.hidden || state.url !== location.href || state.life.signal.aborted) {
+        done(false, 'Document changed during JavaScript evaluation.');
+      } else done(ok, text);
+    }
+    const timer = window.setTimeout(() => finish(false, 'No result in 3 seconds. Code may still run. Check before retrying.'), 3000);
+    state.life.signal.addEventListener('abort', cancel, { once: true });
+    const failed = () => finish(false, 'JavaScript threw or rejected. Check the page before retrying.');
+    try {
+      void execute().then(value => {
+        if (settled) return;
+        try {
+          let budget = 8192;
+          const json = JSON.stringify(value ?? null, function (this: unknown, key, item: unknown) {
+            // Stop large results before allocating the entire encoded string.
+            budget -= 1 + (Array.isArray(this) ? 0 : key.length) + (typeof item === 'string' ? item.length : 0);
+            if (budget < 0 || item instanceof Node || item === window || typeof item === 'function' ||
+              typeof item === 'symbol') throw new TypeError();
+            return item;
+          });
+          if (json && json.length <= 8192) return finish(true, json);
+        } catch { /* Do not reflect exception text from the page. */ }
+        finish(false, 'Return JSON data up to 8192 characters. Select fewer fields or rows.');
+      }, failed);
+    } catch { failed(); }
+  }
+
   function run(command: BrowserCommand, done: Done) {
     try {
       if (command.kind === 'detach') {
@@ -658,6 +810,9 @@ export function createBrowserRunner(keys: readonly PageKey[]) {
         return done(true, 'Detached.');
       }
       if (!document.body || document.hidden) return done(false, 'Wait for the page to become visible.');
+      if (command.kind === 'evaluate' && host[key]?.url !== location.href) {
+        return done(false, 'Take a snapshot of the visible tab first.');
+      }
       const state = current();
       switch (command.kind) {
         case 'snapshot': {
@@ -680,9 +835,11 @@ export function createBrowserRunner(keys: readonly PageKey[]) {
         case 'console':
           listen(state);
           return done(true, JSON.stringify(state.errors));
-        case 'network.list': return resources(state, done);
+        case 'evaluate': return evaluate(state, command.expression, done);
+        case 'network.list': return resources(state, done, command.filter);
+        case 'network.wait': return waitResource(state, command.filter, done);
         case 'network.get': {
-          const resource = state.network?.rows.get(command.id)?.detail;
+          const resource = resourceDetail(state, command.id);
           return resource ? done(true, resource) : done(false, 'List the resources in this document first.');
         }
         case 'trace.start':
@@ -710,15 +867,23 @@ export function createBrowserRunner(keys: readonly PageKey[]) {
   }
 
   const origin = document.currentScript?.dataset.visParent;
+  const allowEvaluation = document.currentScript?.hasAttribute('data-vis-evaluate');
   if (origin && /^https?:\/\//.test(origin) && window.parent !== window) {
     let port: MessagePort | undefined;
     window.addEventListener('message', event => {
       if (event.source !== window.parent || event.origin !== origin || event.data?.kind !== 'vis.browser' || !event.ports[0]) return;
-      port?.close();
+      if (port) {
+        port.close();
+        detach(host[key]);
+      }
       port = event.ports[0];
       const reply = port;
       port.onmessage = ({ data }: MessageEvent<{ id: string; command: BrowserCommand }>) => {
         if (typeof data?.id !== 'string') return;
+        if (data.command?.kind === 'evaluate' && !allowEvaluation) {
+          reply.postMessage({ kind: 'browser', id: data.id, ok: false, text: 'This site did not enable data-vis-evaluate.' });
+          return;
+        }
         run(data.command, (ok, text) => reply.postMessage({ kind: 'browser', id: data.id, ok, text }));
         if (data.command?.kind === 'detach') reply.close();
       };

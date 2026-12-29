@@ -20,7 +20,7 @@ function page(html) {
   }
   const wait = text => new Promise(resolve => run({ kind: 'wait', text }, resolve));
   const snapshot = () => new Promise(resolve => run({ kind: 'snapshot' }, resolve));
-  return { window, call, wait, snapshot, document: window.document };
+  return { window, call, wait, snapshot, document: window.document, evaluate: expression => new Promise(resolve => run({ kind: 'evaluate', expression }, resolve)) };
 }
 
 it('reads controls without field values and sends input to the live document', () => {
@@ -441,6 +441,10 @@ it('accepts a cooperating frame port only from its configured parent', () => {
   expect(port.postMessage).toHaveBeenCalledWith({
     id: 'one', kind: 'browser', ok: true, text: expect.stringContaining('Next'),
   });
+  port.onmessage({ data: { id: 'js', command: { kind: 'evaluate', expression: '1' } } });
+  expect(port.postMessage).toHaveBeenLastCalledWith({
+    id: 'js', kind: 'browser', ok: false, text: expect.stringContaining('data-vis-evaluate'),
+  });
   port.onmessage({ data: { id: 'two', command: { kind: 'detach' } } });
   expect(port.close).toHaveBeenCalledOnce();
   window.close();
@@ -465,5 +469,39 @@ it('edits the selection with Backspace, but honors a cancelled beforeinput', () 
   input.addEventListener('beforeinput', event => event.preventDefault());
   call({ kind: 'press', key: 'Backspace' });
   expect(input.value).toBe('Gdak');
+  window.close();
+});
+
+it('evaluates a DOM expression or an async body exactly once in the attached document', async () => {
+  const { window, document, call, evaluate } = page('<h1>Receipt</h1>');
+  expect(await evaluate('1')).toMatchObject({ ok: false, text: expect.stringMatching(/snapshot/i) });
+  call({ kind: 'snapshot' });
+  expect(await evaluate('({title: document.querySelector("h1").textContent, n: 6 * 7})'))
+    .toEqual({ ok: true, text: '{"title":"Receipt","n":42}' });
+  expect(await evaluate('const x = await Promise.resolve(7); return x * 2')).toEqual({ ok: true, text: '14' });
+  expect(await evaluate('await Promise.resolve("hello")')).toEqual({ ok: true, text: '"hello"' });
+  expect(await evaluate('document.body.dataset.calls = (document.body.dataset.calls || "") + "x"; throw new SyntaxError("private")'))
+    .toEqual({ ok: false, text: expect.not.stringContaining('private') });
+  expect(document.body.dataset.calls).toBe('x');
+  expect(await evaluate('document.title = "Updated";')).toEqual({ ok: true, text: 'null' });
+  expect(document.title).toBe('Updated');
+  window.history.pushState(null, '', '/new');
+  expect((await evaluate('document.title')).ok).toBe(false);
+  window.close();
+});
+
+it('rejects invalid results and abandons pending evaluation on detach', async () => {
+  const { window, evaluate, call } = page('<h1>Page</h1>');
+  call({ kind: 'snapshot' });
+  expect((await evaluate('Array(4095).fill(0)')).text).toHaveLength(8191);
+  expect((await evaluate('"a".repeat(8190)')).text).toHaveLength(8192);
+  for (const expression of ['Array(2048).fill("a".repeat(4096))', '1n', 'document.body', '"a".repeat(9000)', 'let x = {}; x.x = x; return x',
+    'return (', 'Promise.reject(new Error("not for output"))', ' ', 'a'.repeat(4097)]) {
+    expect(await evaluate(expression)).toMatchObject({ ok: false, text: expect.not.stringContaining('not for output') });
+  }
+  const pending = evaluate('new Promise(() => {})');
+  call({ kind: 'detach' });
+  expect((await pending).ok).toBe(false);
+  expect((await evaluate('1')).ok).toBe(false);
   window.close();
 });

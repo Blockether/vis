@@ -3,7 +3,10 @@ export const directions = ['up', 'down', 'left', 'right'] as const;
 
 export type PageCommand =
   | { kind: 'screenshot' }
-  | { kind: 'snapshot' | 'console' | 'network.list' | 'trace.start' | 'trace.stop' | 'trace.analyze' | 'heap.snapshot' | 'detach' }
+  | { kind: 'snapshot' | 'console' | 'trace.start' | 'trace.stop' | 'trace.analyze' | 'heap.snapshot' | 'detach' }
+  | { kind: 'evaluate'; expression: string }
+  | { kind: 'network.list'; filter?: string }
+  | { kind: 'network.wait'; filter: string }
   | { kind: 'network.get'; id: string }
   | { kind: 'wait' | 'find'; text: string }
   | { kind: 'click'; ref: string }

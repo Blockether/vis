@@ -91,6 +91,7 @@ pub enum Page {
         id: String,
         ok: bool,
         text: String,
+        reset: bool,
     },
     Cancel,
 }
@@ -144,9 +145,19 @@ pub enum PageCommand {
     Wait {
         text: String,
     },
+    Evaluate {
+        expression: String,
+    },
     Console {},
     #[serde(rename = "network.list")]
-    NetworkList {},
+    NetworkList {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        filter: Option<String>,
+    },
+    #[serde(rename = "network.wait")]
+    NetworkWait {
+        filter: String,
+    },
     #[serde(rename = "network.get")]
     NetworkGet {
         id: String,
@@ -168,6 +179,19 @@ fn command_id(value: &str) -> bool {
         && value
             .bytes()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+}
+
+fn network_filter(value: &str) -> bool {
+    let part = |text: &str, max| {
+        (1..=max).contains(&text.len())
+            && text
+                .bytes()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+    };
+    match value.split_once('.') {
+        Some((kind, extension)) => part(kind, 24) && part(extension, 8),
+        None => part(value, 24),
+    }
 }
 
 // A paused inspector can leave JS queued past the host timeout. Check in the
@@ -213,12 +237,16 @@ fn browser_script(
         PageCommand::Find { text } | PageCommand::Wait { text } => {
             !text.is_empty() && text.len() <= 512 && !text.contains('\0')
         }
+        PageCommand::Evaluate { expression } => {
+            expression.len() <= 4096 && !expression.trim().is_empty() && !expression.contains('\0')
+        }
+        PageCommand::NetworkList { filter } => filter.as_deref().is_none_or(network_filter),
+        PageCommand::NetworkWait { filter } => network_filter(filter),
         PageCommand::NetworkGet { id } => command_id(id),
         PageCommand::Snapshot {}
         | PageCommand::Press { .. }
         | PageCommand::Scroll { .. }
         | PageCommand::Console {}
-        | PageCommand::NetworkList {}
         | PageCommand::TraceStart {}
         | PageCommand::TraceStop {}
         | PageCommand::TraceAnalyze {}
@@ -227,6 +255,10 @@ fn browser_script(
     };
     if !valid || !command_id(id) {
         return Err("Invalid Browser command.".into());
+    }
+    // Evaluation must never install a new runner on a replacement document.
+    if install && matches!(command, PageCommand::Evaluate { .. }) {
+        return Err("Take a snapshot of the visible tab first.".into());
     }
     let input = serde_json::to_string(command).map_err(|error| error.to_string())?;
     // The isolated WebKit client world lives for one document. Only the first
@@ -298,15 +330,18 @@ fn execute(
                 .filter(|_| error.is_null())
                 .and_then(|object| object.downcast_ref::<NSString>())
                 .filter(|text| text.length() <= 100_000)
-                .and_then(|text| serde_json::from_str::<Answer>(&text.to_string()).ok())
-                .unwrap_or_else(|| Answer {
-                    ok: false,
-                    text: "The page changed. Take a new snapshot.".into(),
-                });
+                .and_then(|text| serde_json::from_str::<Answer>(&text.to_string()).ok());
+            // A rejected promise is still a reply from the installed runner.
+            let reset = result.is_none();
+            let answer = result.unwrap_or_else(|| Answer {
+                ok: false,
+                text: "The page changed. Take a new snapshot.".into(),
+            });
             let _ = reply.send(Page::Browser {
                 id: id.clone(),
-                ok: result.ok,
-                text: result.text,
+                ok: answer.ok,
+                text: answer.text,
+                reset,
             });
         });
         // SAFETY: Tauri provides this tab's WKWebView on the main thread.
@@ -346,6 +381,7 @@ fn browser_reply(url: &Url) -> Option<Page> {
     Some(Page::Browser {
         id: id.into(),
         ok: ok == "1",
+        reset: false,
         text: text.chars().take(8192).collect(),
     })
 }
@@ -735,7 +771,10 @@ mod tests {
             r#"{"kind":"press","key":"Enter"}"#,
             r#"{"kind":"scroll","direction":"down"}"#,
             r#"{"kind":"wait","text":"Done"}"#,
+            r#"{"kind":"evaluate","expression":"document.title"}"#,
             r#"{"kind":"network.list"}"#,
+            r#"{"kind":"network.list","filter":"fetch.json"}"#,
+            r#"{"kind":"network.wait","filter":"script"}"#,
             r#"{"kind":"network.get","id":"n-1"}"#,
             r#"{"kind":"trace.start"}"#,
             r#"{"kind":"trace.stop"}"#,
@@ -753,8 +792,79 @@ mod tests {
             r#"{"kind":"click","target":"a-1"}"#,
             r#"{"kind":"scroll","direction":"any"}"#,
             r#"{"kind":"snapshot","script":"anything"}"#,
+            r#"{"kind":"evaluate","script":"document.title"}"#,
+            r#"{"kind":"evaluate","expression":"document.title","install":true}"#,
+            r#"{"kind":"network.wait"}"#,
         ] {
             assert!(serde_json::from_str::<PageCommand>(input).is_err());
+        }
+    }
+
+    #[test]
+    fn evaluate_is_bounded_data_for_an_attached_document_only() {
+        let input =
+            r##"{"kind":"evaluate","expression":"document.querySelector(\"#title\").innerText"}"##;
+        let command = serde_json::from_str::<PageCommand>(input).unwrap();
+        assert!(browser_script("a", &command, true, 123456789).is_err());
+        let script = browser_script("a", &command, false, 123456789).unwrap();
+        assert!(script.contains(&format!("run({input}, 123456789,")));
+        assert!(!script.contains(r##"document.querySelector("#title").innerText"##));
+        if cfg!(target_os = "macos") {
+            assert!(!script.contains(include_str!("browser_control.js")));
+        }
+        let check = |expression: &str| {
+            let command = PageCommand::Evaluate {
+                expression: expression.into(),
+            };
+            browser_script("b", &command, false, 123456789)
+        };
+        assert!(check(&"ą".repeat(2048)).is_ok());
+        for expression in ["", "\t \n", "a\0b", &"ą".repeat(2049)] {
+            assert!(check(expression).is_err());
+        }
+    }
+
+    #[test]
+    fn network_filters_are_short_normalized_types_and_extensions() {
+        let check = |filter: &str, valid| {
+            for command in [
+                PageCommand::NetworkList {
+                    filter: Some(filter.into()),
+                },
+                PageCommand::NetworkWait {
+                    filter: filter.into(),
+                },
+            ] {
+                assert_eq!(
+                    browser_script("a", &command, true, 123456789).is_ok(),
+                    valid,
+                    "{filter}"
+                );
+            }
+        };
+        for filter in [
+            "fetch",
+            "fetch.json",
+            "font.woff2",
+            "123456789012345678901234.12345678",
+        ] {
+            check(filter, true);
+        }
+        for filter in [
+            "",
+            ".",
+            ".json",
+            "fetch.",
+            "Fetch",
+            "fetch.a.b",
+            "fetch.js?token",
+            "https://example.test/",
+            "xhr.123456789",
+            "1234567890123456789012345",
+            "script ",
+            "ł",
+        ] {
+            check(filter, false);
         }
     }
 
@@ -795,7 +905,7 @@ mod tests {
     fn browser_only_accepts_typed_actions_and_bounded_replies() {
         let reply = Url::parse("vis-browser://reply/abc-2?ok=1&text=Hello+%26+hi").unwrap();
         assert!(!allowed(&reply));
-        let Some(Page::Browser { id, ok, text }) = browser_reply(&reply) else {
+        let Some(Page::Browser { id, ok, text, .. }) = browser_reply(&reply) else {
             panic!("missing reply")
         };
         assert!(ok);
