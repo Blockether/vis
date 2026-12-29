@@ -320,7 +320,7 @@ impl StepWrite {
         user_input: Option<Vec<StepUserInput>>,
     ) -> db::Result<Self> {
         tool_output::save(home, &run.session_id, &run.turn_id, &mut step);
-        let replay = restart::replay_step(run, &step)?;
+        let replay = restart::replay_step(run, &mut step)?;
         let input = db::NewIteration {
             turn_id: run.turn_id.clone(),
             code: step

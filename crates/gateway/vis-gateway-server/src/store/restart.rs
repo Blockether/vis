@@ -97,37 +97,40 @@ pub(crate) struct Replay {
     pub unfinished: Vec<db::ReplayIteration>,
 }
 
-fn replay_body(step: &Step) -> db::Result<Value> {
-    // The routing trace is a log. It goes to the log files, not into the replay row.
-    let mut row = serde_json::to_value(step)?;
-    if let Some(fields) = row.as_object_mut() {
-        fields.remove("routing_trace");
-        // Save marks in replay order, excluding transient facts from this process.
-        let input: Vec<_> = step
-            .input
-            .iter()
-            .filter(|m| m.parts.context_iteration().is_none())
-            .collect();
-        if input.len() != step.input.len() {
-            fields.insert("input".into(), serde_json::to_value(&input)?);
-        }
-        let marks: Vec<_> = input
-            .into_iter()
-            .chain([&step.assistant])
-            .chain(&step.follow_up)
-            .map(|m| m.parts.replay_marks())
-            .collect();
-        fields.insert("replay_marks".into(), serde_json::to_value(marks)?);
-    }
-    Ok(row)
+/// A step as the next process reads it.
+#[derive(Serialize)]
+struct ReplayRow<'a> {
+    #[serde(flatten)]
+    step: &'a Step,
+    replay_marks: Vec<ReplayMarks>,
 }
 
-pub(super) fn replay_step(run: &Run, step: &Step) -> db::Result<db::ReplayStep> {
+/// Write the replay row of `step`. Its messages lose the transient facts of this process.
+fn replay_text(step: &mut Step) -> db::Result<String> {
+    // The routing trace is a log. It goes to the log files, not into the replay row.
+    let routing_trace = std::mem::take(&mut step.routing_trace);
+    step.input
+        .retain(|message| message.parts.context_iteration().is_none());
+    // Save marks in replay order.
+    let messages = step
+        .input
+        .iter()
+        .chain([&step.assistant])
+        .chain(&step.follow_up);
+    let row = vis_codec::json::to_string(&ReplayRow {
+        replay_marks: messages.map(|m| m.parts.replay_marks()).collect(),
+        step,
+    });
+    step.routing_trace = routing_trace;
+    Ok(row?)
+}
+
+pub(super) fn replay_step(run: &Run, step: &mut Step) -> db::Result<db::ReplayStep> {
     Ok(db::ReplayStep {
         session: run.session_id.clone(),
         state: run_state(run),
         position: step.position,
-        content: db::PackedJson::new(&replay_body(step)?)?,
+        content: db::PackedJson::from_text(replay_text(step)?),
     })
 }
 
@@ -820,6 +823,26 @@ mod tests {
     }
 
     #[test]
+    fn a_replay_row_is_written_without_a_tree_of_the_step() {
+        let mut step: Step = serde_json::from_value(json!({
+            "position": 1, "error": null, "follow_up": [],
+            "assistant": Message::new(Role::Assistant, Vec::new()),
+            "input": vec![text_message(Role::User, "Do it."); 40],
+            "forms": vec![json!({
+                "call": {"id": "c", "name": "eval", "input": {"code": "1"}}, "code": "1",
+                "started_at": 1, "finished_at": 2,
+                "result": {"stdout": "x".repeat(500), "error": null, "fatal": false, "attachments": []},
+            }); 40],
+        }))
+        .unwrap();
+        let (row, used) = vis_testkit::heap::used(|| replay_text(&mut step).unwrap());
+        assert_eq!(recover_step(&row).unwrap(), step);
+        // The marks, and a text that doubles until the row fits. A tree needs over 1000 requests.
+        assert!(used.requests < 30, "{used:?}");
+        assert!(used.bytes < 4 * row.len(), "{used:?} for {}", row.len());
+    }
+
+    #[test]
     fn recovery_drops_old_shell_updates_and_starts_with_an_empty_baseline() {
         let normal = text_message(
             Role::User,
@@ -837,8 +860,12 @@ mod tests {
         step.input[0].parts.mark_context(1);
         let normal = normal.with_kind(vis_llm_providers::canonical::MessageKind::UserRequest);
         step.input[1] = normal.clone();
-        let mut row = replay_body(&step).unwrap();
-        let step = recover_step(&row.to_string()).unwrap();
+        step.routing_trace = vec![json!({"event/type":"llm.routing/provider-retry"})];
+        let row = replay_text(&mut step).unwrap();
+        assert_eq!(step.routing_trace.len(), 1);
+        let step = recover_step(&row).unwrap();
+        assert_eq!(step.routing_trace, Vec::<Value>::new());
+        let mut row: Value = serde_json::from_str(&row).unwrap();
         row["replay_marks"] = json!([]);
         assert!(recover_step(&row.to_string()).is_err());
         assert_eq!(step.replay(None, None).first(), Some(&normal));
