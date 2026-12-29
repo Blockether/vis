@@ -1,4 +1,5 @@
 use super::*;
+mod bootstrap;
 mod steering;
 use crate::client_proof::session::{Members, Sessions, provision as pin_owner};
 use crate::client_proof::{
@@ -282,6 +283,16 @@ async fn owner_removal_cuts_off_all_devices_and_outstanding_proofs_across_restar
         &policy,
         &generation,
     )
+    .await;
+    Box::pin(bootstrap::exercise(
+        &sessions,
+        &admin(),
+        &user(),
+        &policy,
+        &alice_id,
+        &dir,
+        std::num::NonZeroU64::new(generation.get()).unwrap(),
+    ))
     .await;
     // The stream interruption case explicitly logged out the second device.
     assert!(auth.dispatch(&second, p, &phone, || Ok(|| Ok(()))).is_err());

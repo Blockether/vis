@@ -1,6 +1,7 @@
 //! One ephemeral HTTP/1 listener inside libtest. No production router or TLS.
 //! As behind TLS termination, Host and the public HTTPS Origin survive the hop.
 use super::{Client, Host, Post, companion, emit};
+use crate::client_proof::portal::steering::MAX_BODY_BYTES;
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::{Request, Response, body::Bytes, service::service_fn};
 use std::{cell::Cell, convert::Infallible, time::Duration};
@@ -47,7 +48,18 @@ impl Wire {
             .await;
         }
     }
-    pub async fn once(&self, path: &str, handle: impl FnOnce(Post<'_>) -> Reply) {
+    pub async fn agent(
+        &self,
+        path: super::Path,
+        handle: impl FnOnce(Post<'_>) -> Response<Vec<u8>>,
+    ) {
+        self.once(path.as_str(), |post| {
+            handle(post).map(|body| Full::new(body.into()))
+        })
+        .await;
+    }
+
+    async fn once(&self, path: &str, handle: impl FnOnce(Post<'_>) -> Reply) {
         let listener = self.0.as_ref().unwrap();
         let origin = format!("https://{}", listener.local_addr().unwrap());
         let handler = Cell::new(Some(handle));
@@ -57,7 +69,7 @@ impl Wire {
             let service = service_fn(|req: Request<hyper::body::Incoming>| async {
                 let (parts, body) = req.into_parts();
                 assert_eq!(parts.uri.path(), path);
-                let data = Limited::new(body, 65536)
+                let data = Limited::new(body, MAX_BODY_BYTES)
                     .collect()
                     .await
                     .unwrap()

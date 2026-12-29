@@ -23,18 +23,26 @@ use vis_llm_providers::{
 };
 // Only the opt-in Companion integration test runs this binary with stdin.
 // Keep libtest output distinct from frames. Only the loopback fixture listens. No real model.
-use crate::client_proof::portal::{hex, steering::Post};
+use crate::client_proof::portal::{
+    hex,
+    steering::{Dispatcher, Path, Post, Scope},
+};
+use hyper::StatusCode;
 const ORIGIN: &str = "https://test.invalid";
-fn authorization(client: &Client<'_, Host>) -> String {
+pub(in super::super) fn authorization(client: &Client<'_, Host>) -> String {
     format!(
         "Vis-Identity {}.{}",
         hex(client.target.client.as_bytes()),
         hex(client.credential.ticket())
     )
 }
-fn packet(header: &str, bytes: Vec<u8>) -> hyper::Request<Vec<u8>> {
+pub(in super::super) fn packet(
+    path: Path,
+    header: &str,
+    bytes: Vec<u8>,
+) -> hyper::Request<Vec<u8>> {
     use hyper::header::{AUTHORIZATION, CONTENT_TYPE, HOST, ORIGIN as SOURCE};
-    hyper::Request::post("/")
+    hyper::Request::post(path.as_str())
         .header(HOST, "test.invalid")
         .header(SOURCE, ORIGIN)
         .header(CONTENT_TYPE, "application/json")
@@ -181,6 +189,34 @@ impl Provider for NoteProvider {
             }))) as Pin<Box<dyn ProviderStream>>)
         })
     }
+}
+pub(in super::super) fn local_model(expected: String) -> (Arc<Gateway>, impl Provider) {
+    let gateway = Arc::new(Gateway::with_services(
+        vis_gateway_core::Config::default(),
+        vis_gateway_core::Ports {
+            clock: Arc::new(ManualClock::default()),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
+        },
+        vis_gateway_core::ports::Readiness::Ready,
+        Services {
+            store: Arc::new(Local),
+
+            ..Services::default()
+        },
+    ));
+    (
+        gateway,
+        Probe {
+            output: r#"{"action":"publish","text":"answer","attachments":[]}"#,
+            expected,
+            polls: Arc::default(),
+            pdf: false,
+            bad: false,
+            silent: false,
+            check_lock: None,
+        },
+    )
 }
 struct Probe {
     polls: Arc<AtomicUsize>,
@@ -828,21 +864,71 @@ pub(super) async fn exercise<'a>(
             let offer = desk.offer(&mut chat, user, &room, message).unwrap();
             let target = offer.target().clone();
             assert!(offer.ask(desk, &chat, phone, &target, text).is_err());
-            let offer = desk.offer(&mut chat, user, &room, message).unwrap();
-            let view = offer.view().unwrap();
+            let login = authorization(user);
+            let offer_request = packet(Path::Offer, &login, b"{}".to_vec());
+            assert!(
+                Dispatcher::<Host>::default()
+                    .dispatch(&offer_request, |_| panic!("uninstalled scope"))
+                    .is_none()
+            );
+            let local = Dispatcher::installed(ORIGIN, user);
+            let mut unknown = packet(Path::Offer, &login, b"{}".to_vec());
+            *unknown.uri_mut() = "/offer/".parse().unwrap();
+            assert!(
+                local
+                    .dispatch(&unknown, |_| panic!("unmatched scope"))
+                    .is_none()
+            );
+            let mut slot = None;
+            let mut dispatch = |post: Post<'_>| {
+                let (desk, chat, slot, space) = (&mut *desk, &mut chat, &mut slot, &room);
+                Dispatcher::installed(post.origin, user)
+                    .dispatch(post.request, move |_| {
+                        Some(Scope::Send {
+                            desk,
+                            chat,
+                            space,
+                            message,
+                            slot,
+                        })
+                    })
+                    .unwrap()
+            };
+            emit("login", &login);
+            let mut view = None;
+            let mut offer = |post: Post<'_>| {
+                let reply = dispatch(post);
+                assert_eq!(reply.response.status(), StatusCode::OK);
+                assert!(reply.mention.is_none());
+                view = Some(
+                    serde_json::from_slice::<vis_contract::space_agent::SpaceAgentOffer>(
+                        reply.response.body(),
+                    )
+                    .unwrap(),
+                );
+                reply.response
+            };
+            if companion() {
+                network
+                    .agent(Path::Offer, |post| {
+                        let reply = Dispatcher::installed(post.origin, user)
+                            .dispatch(post.request, |_| panic!("wrong origin resolved scope"))
+                            .unwrap();
+                        assert_eq!(reply.response.status(), StatusCode::FORBIDDEN);
+                        reply.response
+                    })
+                    .await;
+                network.agent(Path::Offer, offer).await;
+            } else {
+                offer(Post {
+                    origin: ORIGIN,
+                    request: &offer_request,
+                });
+            }
+            let view = view.unwrap();
             assert_eq!(view.space, room.as_str());
             assert_eq!(view.audience.len(), 2);
             assert_eq!(view.message, Some(selected_id.try_into().unwrap()));
-            emit("login", &authorization(user));
-            if companion() {
-                network
-                    .once("/offer", |post| {
-                        assert!(post.verify_view(user).is_err());
-                        http::denied()
-                    })
-                    .await;
-            }
-            network.view("/offer", user, &view).await;
             let ask = vis_contract::space_agent::SpaceAgentAsk {
                 scope: view.scope.clone(),
                 space: view.space.clone(),
@@ -850,53 +936,49 @@ pub(super) async fn exercise<'a>(
                 question: text.into(),
                 message: view.message,
             };
-            let mut slot = Some(offer);
-            let mut duplicate = packet(&authorization(user), vec![]);
+            let mut duplicate = packet(Path::Ask, &login, vec![]);
             duplicate.headers_mut().append(
                 hyper::header::AUTHORIZATION,
                 hyper::header::HeaderValue::from_static("duplicate"),
             );
-            let mut tampered = authorization(user);
+            let mut tampered = login.clone();
             let last = tampered.pop().unwrap();
             tampered.push(if last == '0' { '1' } else { '0' });
             for invalid in [
                 duplicate,
-                packet(&tampered, vec![]),
-                packet(&authorization(phone), vec![]),
-                packet("Bearer invalid", vec![]),
+                packet(Path::Ask, &tampered, vec![]),
+                packet(Path::Ask, &authorization(phone), vec![]),
+                packet(Path::Ask, "Bearer invalid", vec![]),
             ] {
-                assert!(
-                    Post {
-                        origin: ORIGIN,
-                        request: &invalid
-                    }
-                    .send(user, desk, &chat, &mut slot)
-                    .is_err()
-                );
-                assert!(slot.is_some());
+                let reply = local
+                    .dispatch(&invalid, |_| panic!("bad login resolved scope"))
+                    .unwrap();
+                assert_eq!(reply.response.status(), StatusCode::FORBIDDEN);
+                assert!(reply.mention.is_none());
             }
-            let wire = packet(&authorization(user), vis_codec::json::to_vec(&ask).unwrap());
-            assert!(
-                Post {
-                    origin: "https://other.invalid",
-                    request: &wire
-                }
-                .send(user, desk, &chat, &mut slot)
-                .is_err()
-            );
+            let wire = packet(Path::Ask, &login, vis_codec::json::to_vec(&ask).unwrap());
+            let wrong_origin = Dispatcher::installed("https://other.invalid", user)
+                .dispatch(&wire, |_| panic!("wrong origin resolved scope"))
+                .unwrap();
+            assert_eq!(wrong_origin.response.status(), StatusCode::FORBIDDEN);
             let mut accepted = None;
             let mut handle = |post: Post<'_>| {
-                let (mention, ack) = post.send(user, desk, &chat, &mut slot).unwrap();
+                let reply = dispatch(post);
+                assert_eq!(reply.response.status(), StatusCode::OK);
+                let ack: vis_contract::space_agent::SpaceAgentAccepted =
+                    serde_json::from_slice(reply.response.body()).unwrap();
                 assert!(ack.accepted && ack.scope == ask.scope && ack.space == ask.space);
-                accepted = Some(mention);
-                http::json(&ack)
+                accepted = reply.mention;
+                reply.response
             };
             if companion() {
-                network.once("/ask", handle).await;
+                network.agent(Path::Ask, handle).await;
                 network
-                    .once("/ask", |post| {
-                        assert!(post.send(user, desk, &chat, &mut slot).is_err());
-                        http::denied()
+                    .agent(Path::Ask, |post| {
+                        let reply = dispatch(post);
+                        assert_eq!(reply.response.status(), StatusCode::FORBIDDEN);
+                        assert!(reply.mention.is_none());
+                        reply.response
                     })
                     .await;
             } else {
@@ -904,6 +986,12 @@ pub(super) async fn exercise<'a>(
                     origin: ORIGIN,
                     request: &wire,
                 });
+                let duplicate = dispatch(Post {
+                    origin: ORIGIN,
+                    request: &wire,
+                });
+                assert_eq!(duplicate.response.status(), StatusCode::FORBIDDEN);
+                assert!(duplicate.mention.is_none());
             }
             let accepted = accepted.unwrap();
             let mut history = view;
@@ -1487,19 +1575,29 @@ pub(super) async fn exercise<'a>(
                     assert_eq!(item.body, "answer");
                     assert_eq!(item.agent.len(), 64);
                     network.view(&format!("/{kind}"), viewer, &items).await;
+                    let wrong_login = packet(Path::Read, &authorization(phone), b"{}".to_vec());
+                    let reply = Dispatcher::installed(ORIGIN, viewer)
+                        .dispatch(&wrong_login, |_| panic!("wrong reader resolved scope"))
+                        .unwrap();
+                    assert_eq!(reply.response.status(), StatusCode::FORBIDDEN);
                     if companion() {
-                        for expected in [chart.clone(), report.clone()] {
+                        for expected in [&chart, &report] {
                             network
-                                .once("/read", |post| {
-                                    assert!(
-                                        post.read(phone, &mut chat, &room, &agent, |_| panic!())
-                                            .is_err()
+                                .agent(Path::Read, |post| {
+                                    let (chat, space, agent) = (&mut chat, &room, &agent);
+                                    let reply = Dispatcher::installed(post.origin, viewer)
+                                        .dispatch(post.request, move |_| {
+                                            Some(Scope::Read { chat, space, agent })
+                                        })
+                                        .unwrap();
+                                    assert_eq!(reply.response.status(), StatusCode::OK);
+                                    assert!(reply.mention.is_none());
+                                    assert_eq!(
+                                        reply.response.headers()[hyper::header::CONTENT_TYPE],
+                                        expected.media_type.as_str()
                                     );
-                                    post.read(viewer, &mut chat, &room, &agent, |file| {
-                                        assert_eq!(file, expected);
-                                        http::reply(&file.media_type, file.bytes)
-                                    })
-                                    .unwrap()
+                                    assert_eq!(reply.response.body(), &expected.bytes);
+                                    reply.response
                                 })
                                 .await;
                         }

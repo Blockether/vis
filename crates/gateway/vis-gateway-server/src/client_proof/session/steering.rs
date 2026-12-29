@@ -1,6 +1,7 @@
 //! One private, host-owned admission ledger per session. Never replay a send on open.
 //! Disconnected execution and authorized session projections.
 pub(crate) mod attachment;
+pub(crate) mod bootstrap;
 pub(crate) mod delivery;
 pub(crate) mod executor;
 pub(crate) mod invitations;

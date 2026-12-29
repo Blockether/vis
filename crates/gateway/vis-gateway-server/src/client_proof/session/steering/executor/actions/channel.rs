@@ -63,13 +63,7 @@ impl Offer {
             message: t.message.map(number).transpose()?,
         })
     }
-    pub(crate) fn receive<R: Admissions>(
-        self,
-        desk: &mut Desk<'_, R>,
-        chat: &Chat,
-        sender: &Client<'_, R>,
-        bytes: &[u8],
-    ) -> Result<(Mention, Accepted), Invalid> {
+    pub(crate) fn matches_question(&self, bytes: &[u8]) -> Result<Ask, Invalid> {
         let q = ask(bytes)?;
         let view = self.view()?;
         if q.scope != view.scope
@@ -79,6 +73,16 @@ impl Offer {
         {
             return Err(Invalid);
         }
+        Ok(q)
+    }
+    pub(crate) fn receive<R: Admissions>(
+        self,
+        desk: &mut Desk<'_, R>,
+        chat: &Chat,
+        sender: &Client<'_, R>,
+        bytes: &[u8],
+    ) -> Result<(Mention, Accepted), Invalid> {
+        let q = self.matches_question(bytes)?;
         let target = self.target().clone();
         let mention = self.ask(desk, chat, sender, &target, &q.question)?;
         Ok((

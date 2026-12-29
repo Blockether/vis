@@ -435,7 +435,7 @@ fn ordinary_owner(
     );
 }
 
-mod executor;
+pub(super) mod executor;
 mod reading;
 pub(super) async fn exercise<'a>(
     sessions: &'a Sessions<'a, Host>,

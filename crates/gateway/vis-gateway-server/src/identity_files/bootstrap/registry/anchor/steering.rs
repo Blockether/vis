@@ -108,6 +108,21 @@ pub(crate) struct SteeringStorage {
     protected: Option<Protected>,
 }
 impl SteeringStorage {
+    /// Both directory leases stay exclusive until the desk is dropped.
+    pub(crate) fn require_fresh(
+        &mut self,
+        executor: std::num::NonZeroU64,
+    ) -> Result<(), StoreError> {
+        if self.protected.is_none() {
+            return Err(Conflict);
+        }
+        self.ledger
+            .update(
+                || true,
+                |state| state.accepts_fresh_executor(executor).then_some(()),
+            )
+            .map_err(|_| Conflict)
+    }
     pub(crate) fn provision(
         db: &Path,
         anchor: &Path,

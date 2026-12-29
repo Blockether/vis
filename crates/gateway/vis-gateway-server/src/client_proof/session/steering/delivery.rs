@@ -224,6 +224,46 @@ impl Permit<'_> {
     }
 }
 impl Routes<'_> {
+    /// Only a live Space history route can admit a new HTTP job.
+    pub(super) fn ready<R: Admissions>(
+        &self,
+        desk: &mut Desk<'_, R>,
+        sender: &Client<'_, R>,
+        space: &vis_codec::id::SharedSpaceId,
+    ) -> Result<RwLockReadGuard<'_, u64>, Invalid> {
+        let generation = self.issuer.read().map_err(|_| Invalid)?;
+        if *generation != self.generation
+            || !std::ptr::eq(self.issuer, &desk.access.host.generation)
+            || self.scope != desk.ledger.scope()
+            || self.executor != desk.executor
+        {
+            return Err(Invalid);
+        }
+        let origin = Origin::Space(space.clone());
+        let bound = self
+            .bound
+            .iter()
+            .find(|b| {
+                b.route.sender == sender.target.human
+                    && b.route.origin == origin
+                    && matches!(b.route.destination, Destination::History)
+            })
+            .ok_or(Invalid)?;
+        desk.live(sender, |live, state, person| {
+            if !live.gate.current(&live.pin, &self.session) {
+                return Err(Invalid);
+            }
+            bound.route.model.matches(live)?;
+            let (revision, current) =
+                live.require(state, person, &live.id, &origin, super::Right::Send)?;
+            if revision != bound.revision || current.epoch != bound.route.epoch {
+                return Err(Invalid);
+            }
+            Ok(())
+        })?;
+        Ok(generation)
+    }
+
     /// Match an already queued send against standing host routes, not a
     /// per-request owner decision.
     pub(crate) fn authorize<'a, R: Admissions>(
