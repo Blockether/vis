@@ -15,7 +15,7 @@ use vis_gateway_core::{
     views::{WorkerListener, WorkerViews},
 };
 use vis_guest::{
-    CallId,
+    CallId, HostValue,
     runtime::{
         CALL_OWNED_INPUT, Call, CallKind, Capabilities, Fault, INPUT_VALIDATORS, Operation,
         RuntimeFuture, RuntimeWorker, VIEW_EVENTS,
@@ -260,7 +260,7 @@ impl Relay {
         sid: &str,
         owner: &str,
         payload: Value,
-    ) -> Result<Value, ApiError> {
+    ) -> Result<HostValue, ApiError> {
         let stopped = || ApiError::new(410, "view-not-found", "The View worker stopped.");
         let peer = self.peer.lock().upgrade().ok_or_else(stopped)?;
         let worker = self.inline.lock().clone().ok_or_else(stopped)?;
@@ -277,7 +277,7 @@ impl Relay {
                 listener,
             )));
         }
-        Ok(answer.into_json())
+        Ok(HostValue::new(answer))
     }
 }
 

@@ -19,8 +19,8 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use vis_guest::HostResult;
 use vis_guest::native::{CallbackCancel, HostCalls, HostFailure, HostRequest};
+use vis_guest::{HostResult, HostValue};
 use vis_policy::Policy;
 
 const REQUESTS_PER_SECOND: u8 = 64;
@@ -354,7 +354,7 @@ impl HostCalls for Services {
                 } else {
                     self.access
                         .request(&ask.kind, &ask.name)
-                        .map(|is_approved| json!(Approval { is_approved }))
+                        .map(|is_approved| HostValue::new(Approval { is_approved }))
                         .map_err(|error| error.to_string())
                 }
             }
@@ -363,9 +363,9 @@ impl HostCalls for Services {
                 if self.access.declared.contains(name) {
                     self.access
                         .require("env", name)
-                        .map(|()| json!(self.access.environment.get(name)))
+                        .map(|()| HostValue::new(self.access.environment.get(name).cloned()))
                 } else {
-                    Ok(Value::Null)
+                    Ok(HostValue::new(()))
                 }
             }
             "tool-call" if is_shell_tool(payload) => {
@@ -377,12 +377,13 @@ impl HostCalls for Services {
                 let Some(call) = call.filter(GatewayCall::is_shell) else {
                     return self.inner.call(request, cancel);
                 };
-                self.shells.route(&self.access, call, &cancel)
+                let answer = self.shells.route(&self.access, call, &cancel);
+                answer.map(HostValue::new)
             }
             service if shell_service(service) => {
                 let payload = payload.clone();
                 let answer = self.shells.service(&self.access, service, payload, &cancel);
-                answer.map(|answer| json!(answer))
+                answer.map(HostValue::new)
             }
             _ => return self.inner.call(request, cancel),
         };
@@ -391,7 +392,6 @@ impl HostCalls for Services {
             Err(error) => HostResult::Error {
                 error,
                 error_data: None,
-                cancelled: None,
             },
         })
     }
@@ -438,6 +438,7 @@ fn is_shell_tool(payload: &Value) -> bool {
 #[cfg(test)]
 mod build_tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn loose_workers_read_the_host_build() {

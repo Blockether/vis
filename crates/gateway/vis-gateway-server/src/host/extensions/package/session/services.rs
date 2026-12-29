@@ -25,7 +25,7 @@ pub(super) use shells::Shells;
 
 use crate::{host::extensions::package::gateway_call::shaped, store::NativeStore};
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 use std::{
     collections::BTreeMap,
     sync::{
@@ -42,7 +42,6 @@ pub(super) fn refusal(error: &ApiError) -> HostResult {
     HostResult::Error {
         error: error.message().into(),
         error_data: Some(error.fields()),
-        cancelled: None,
     }
 }
 
@@ -51,7 +50,6 @@ fn problem(error: impl Into<String>) -> HostResult {
     HostResult::Error {
         error: error.into(),
         error_data: None,
-        cancelled: None,
     }
 }
 
@@ -354,11 +352,15 @@ impl Services {
         self
     }
 
-    fn state_directory(&self, payload: Value) -> Result<Value, HostFailure> {
+    fn settings(&self) -> Result<&settings::Settings, HostFailure> {
+        self.settings.as_ref().ok_or(HostFailure)
+    }
+
+    fn state_directory(&self, payload: &Value) -> Result<String, HostFailure> {
         if !payload.is_null() {
             return Err(HostFailure);
         }
-        Ok(json!(self.state_directory.as_ref().ok_or(HostFailure)?))
+        self.state_directory.clone().ok_or(HostFailure)
     }
 
     fn state(&self, service: Service, payload: Value) -> Result<Value, HostFailure> {
@@ -479,9 +481,7 @@ impl HostCalls for Services {
         if matches!(service, Service::Interactive(interactive::Door::Activity))
             && self.interactive.is_none()
         {
-            return Ok(HostResult::Value {
-                value: Value::Bool(false),
-            });
+            return Ok(HostResult::value(false));
         }
         if matches!(service, Service::Interactive(_))
             && let Some(asked) = &self.automation_input
@@ -490,7 +490,6 @@ impl HostCalls for Services {
             return Ok(HostResult::Error {
                 error: super::automation::cannot_ask().into(),
                 error_data: None,
-                cancelled: Some(true),
             });
         }
         if let Service::Interactive(door) = service {
@@ -507,9 +506,7 @@ impl HostCalls for Services {
             {
                 return payload
                     .is_null()
-                    .then_some(HostResult::Value {
-                        value: Value::Bool(false),
-                    })
+                    .then(|| HostResult::value(false))
                     .ok_or(HostFailure);
             }
             return self.bus.as_ref().ok_or(HostFailure)?.call(
@@ -529,10 +526,10 @@ impl HostCalls for Services {
         if let Service::HostExec = service {
             return Ok(host_exec::call(self.host_exec.as_ref(), payload, &cancel));
         }
-        let value = match service {
+        Ok(match service {
             Service::Env => {
                 let name = payload.as_str().ok_or(HostFailure)?;
-                json!(self.variables.get(name))
+                HostResult::value(self.variables.get(name).cloned())
             }
             Service::HostEnv => {
                 let name = payload.as_str().ok_or(HostFailure)?;
@@ -541,14 +538,13 @@ impl HostCalls for Services {
                         "Declare the environment name in the extension contract.",
                     ));
                 }
-                json!(std::env::var(name).ok())
+                HostResult::value(std::env::var(name).ok())
             }
-            Service::StateDir => self.state_directory(payload)?,
-            Service::TempDir => self.scratch.as_ref().ok_or(HostFailure)?.open(
-                request.active_block,
-                payload,
-                cancel,
-            )?,
+            Service::StateDir => HostResult::value(self.state_directory(&payload)?),
+            Service::TempDir => {
+                let scratch = self.scratch.as_ref().ok_or(HostFailure)?;
+                HostResult::value(scratch.open(request.active_block, payload, cancel)?)
+            }
             Service::SecretReveal | Service::SecretForget => {
                 let secrets = &self.interactive.as_ref().ok_or(HostFailure)?.secrets;
                 let call = &request.active_block;
@@ -557,9 +553,9 @@ impl HostCalls for Services {
                     .filter(|s| s.starts_with("vis-secret:"))
                     .ok_or(HostFailure)?;
                 if matches!(service, Service::SecretReveal) {
-                    json!(secrets.reveal(call, handle))
+                    HostResult::value(secrets.reveal(call, handle))
                 } else {
-                    json!(secrets.forget(call, handle))
+                    HostResult::value(secrets.forget(call, handle))
                 }
             }
             Service::Log => {
@@ -577,7 +573,7 @@ impl HostCalls for Services {
                     session,
                     format_args!("extension {:?} {level}: {message:?}", self.owner),
                 );
-                Value::Null
+                HostResult::value(())
             }
             Service::UiMedia => {
                 if !self
@@ -592,10 +588,8 @@ impl HostCalls for Services {
                     return Err(HostFailure);
                 };
                 let rule = rule.as_str().ok_or(HostFailure)?;
-                match ui_media::fields(rule, ui_media::Request::read(request)) {
-                    Ok(value) => value,
-                    Err(error) => return Ok(problem(error)),
-                }
+                ui_media::fields(rule, ui_media::Request::read(request))
+                    .map_or_else(problem, HostResult::value)
             }
             Service::ContractProblems => {
                 let [name, definition, value] =
@@ -607,31 +601,24 @@ impl HostCalls for Services {
                     name.as_str().ok_or(HostFailure)?,
                     definition.as_str().ok_or(HostFailure)?,
                 );
-                match contracts::problems(name, definition, value) {
-                    Ok(lines) => json!(lines),
-                    Err(error) => return Ok(problem(error)),
-                }
+                contracts::problems(name, definition, value).map_or_else(problem, HostResult::value)
             }
             Service::Caller if payload.is_null() => {
                 let (sid, active) = self.caller.as_ref().ok_or(HostFailure)?;
                 let run = active.invocation(sid).map(|(run, _)| run.turn_id.clone());
                 let caller = self.store.extension_caller(sid.clone(), run);
-                json!(caller.map_err(|_| HostFailure)?)
+                HostResult::value(caller.map_err(|_| HostFailure)?)
             }
-            Service::Setting => self.settings.as_ref().ok_or(HostFailure)?.read(payload)?,
-            Service::SettingRoot => self.settings.as_ref().ok_or(HostFailure)?.root(&payload)?,
-            Service::SessionRoot => self
-                .settings
-                .as_ref()
-                .ok_or(HostFailure)?
-                .session_root(&payload)?,
-            Service::VcFiles => self.settings.as_ref().ok_or(HostFailure)?.files(&payload)?,
-            Service::HookEnv if payload.is_null() => hook_env(
+            Service::Setting => HostResult::value(self.settings()?.read(payload)?),
+            Service::SettingRoot => HostResult::value(self.settings()?.root(&payload)?),
+            Service::SessionRoot => HostResult::value(self.settings()?.session_root(&payload)?),
+            Service::VcFiles => HostResult::value(self.settings()?.files(&payload)?),
+            Service::HookEnv if payload.is_null() => HostResult::value(hook_env(
                 self.caller.is_some(),
                 self.scratch.as_ref().map(scratch::Directories::root),
-            )?,
+            )?),
             Service::ContextProvider if payload.is_null() => {
-                json!(self.provider.get(Some(&request.active_block)))
+                HostResult::value(self.provider.get(Some(&request.active_block)))
             }
             Service::ProviderAuthPrint => {
                 let print = self
@@ -643,37 +630,38 @@ impl HostCalls for Services {
                     .filter(|text| text.chars().count() <= 16_384)
                     .ok_or(HostFailure)?;
                 print(line);
-                Value::Null
+                HostResult::value(())
             }
-            _ => self.state(service, payload)?,
-        };
-        Ok(HostResult::Value { value })
+            _ => HostResult::value(self.state(service, payload)?),
+        })
     }
 }
 
 // The pinned host has no hook delta here: this gateway runs no package `before` hooks.
 // A session call sees its scratch directory, and a call without a session sees none.
-fn hook_env(session: bool, scratch: Option<&std::path::Path>) -> Result<Value, HostFailure> {
+fn hook_env(session: bool, scratch: Option<&std::path::Path>) -> Result<HookEnv, HostFailure> {
     let dir = scratch.filter(|_| session);
     let dir = dir.map(|dir| dir.to_str().ok_or(HostFailure)).transpose()?;
-    Ok(json!(HookEnv {
-        temp: dir,
+    let dir = dir.map(str::to_owned);
+    Ok(HookEnv {
+        temp: dir.clone(),
         session_temp: dir,
-    }))
+    })
 }
 
 /// The environment variables that a hook gets.
 #[derive(Serialize)]
-struct HookEnv<'a> {
+struct HookEnv {
     #[serde(rename = "TMPDIR", skip_serializing_if = "Option::is_none")]
-    temp: Option<&'a str>,
+    temp: Option<String>,
     #[serde(rename = "VIS_SESSION_TMPDIR", skip_serializing_if = "Option::is_none")]
-    session_temp: Option<&'a str>,
+    session_temp: Option<String>,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     use vis_gateway_core::ports::Random;
     use vis_store::{
         AggregateFilter, AggregateKey, AggregateKind, AggregateStore, NewAggregate, NewSession,
@@ -747,14 +735,14 @@ mod tests {
         }
         let host = host.with_state_directory(Some(path.clone()));
         assert!(host.allows_extension_service("state-dir"));
-        let value = host.state_directory(Value::Null).unwrap();
+        let value = host.state_directory(&Value::Null).unwrap();
         assert_schema(
             "extension-host",
             "state-dir_service",
             &json!({"payload": null, "result": value}),
         );
         assert_eq!(value, path);
-        assert!(host.state_directory(json!({"path":"/outside"})).is_err());
+        assert!(host.state_directory(&json!({"path":"/outside"})).is_err());
         drop(host);
         worker.join().unwrap();
     }
@@ -771,7 +759,7 @@ mod tests {
             (false, Some(dir), json!({})),
             (true, None, json!({})),
         ] {
-            let result = hook_env(session, scratch).unwrap();
+            let result = json!(hook_env(session, scratch).unwrap());
             assert_eq!(result, expected);
             assert_schema(
                 "extension-host",

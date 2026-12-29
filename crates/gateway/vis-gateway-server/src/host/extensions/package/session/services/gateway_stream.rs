@@ -2,7 +2,7 @@
 
 use crate::host::extensions::package::gateway_call::{SdkHeaders, given, shaped};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     future::poll_fn,
     sync::Arc,
@@ -114,16 +114,10 @@ struct Refusal<'a> {
     kind: &'a str,
 }
 
-fn value(answer: impl Serialize) -> HostResult {
-    let value = json!(answer);
-    HostResult::Value { value }
-}
-
 fn fault(code: &str, message: &str) -> HostResult {
     HostResult::Error {
         error: message.into(),
         error_data: Some(fields_of(Refusal { kind: code })),
-        cancelled: None,
     }
 }
 
@@ -306,7 +300,7 @@ impl Streams {
         if table.row(id).is_some_and(|row| row.owner == call) {
             table.remove(id);
         }
-        value(Value::Null)
+        HostResult::value(())
     }
 
     async fn open(
@@ -377,7 +371,7 @@ impl Streams {
             row.idle_timer = Some(tokio::spawn(work).abort_handle());
         }
         reservation.keep = true;
-        value(Opened {
+        HostResult::value(Opened {
             stream: id,
             status,
             headers: SdkHeaders {
@@ -420,16 +414,16 @@ impl Streams {
         let response = match result {
             Ok(Some(Some(Ok(chunk)))) => {
                 row.silent_since = None;
-                return value(chunk);
+                return HostResult::value(chunk);
             }
             Ok(Some(Some(Err(())))) => terminal("stream-io", "The source stream failed."),
             Ok(Some(None)) => Read::End,
             Ok(None) => return unavailable(),
-            Err(_) if Instant::now() < deadline => return value(Read::Pending),
+            Err(_) if Instant::now() < deadline => return HostResult::value(Read::Pending),
             Err(_) => terminal("stream-idle", "The stream stopped sending bytes."),
         };
         table.remove(id);
-        value(response)
+        HostResult::value(response)
     }
 
     pub(super) fn close_call(&self, owner: Option<&CallId>) {
@@ -443,6 +437,7 @@ impl Streams {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     use std::collections::VecDeque;
     use vis_codec::base64::base64_decode;
     use vis_guest::runtime::{Capabilities, GATEWAY_STREAM, Operation, Reply, Request};
@@ -479,7 +474,7 @@ mod tests {
             )
             .await;
         match result {
-            HostResult::Value { value } => json!({"id":id,"value":value}),
+            HostResult::Value { value } => json!({"id":id,"value":value.json()}),
             HostResult::Error {
                 error, error_data, ..
             } => json!({"id":id,"error":{"code":error_data.unwrap()["type"],"message":error}}),
@@ -580,29 +575,38 @@ mod tests {
         let owner = CallId("owner".into());
         let streams = Streams::default();
         let bytes = vec![byte; len];
+        let opened = streams
+            .open(owner.clone(), &|| true, async {
+                let script = [Poll::Ready(Some(Ok(bytes)))].into();
+                (200, "text/event-stream", Source::Script(script))
+            })
+            .await;
+        let HostResult::Value { value } = opened else {
+            panic!("expected an open")
+        };
         assert_eq!(
-            streams
-                .open(owner.clone(), &|| true, async {
-                    (
-                        200,
-                        "text/event-stream",
-                        Source::Script([Poll::Ready(Some(Ok(bytes)))].into()),
-                    )
-                })
-                .await,
-            value(
-                json!({"stream":1,"status":200,"headers":{"content-type":"text/event-stream","cache-control":"no-cache"}})
-            )
+            value.json(),
+            json!({"stream":1,"status":200,"headers":{"content-type":"text/event-stream","cache-control":"no-cache"}})
         );
         for length in [MAX_CHUNK, len - MAX_CHUNK] {
             let HostResult::Value { value } = streams.read(owner.clone(), 1).await else {
                 panic!("expected chunk")
             };
+            let value = value.json();
             assert_eq!(value["kind"], "chunk");
             assert_eq!(self::bytes(&value["data"]), vec![byte; length]);
         }
         streams.close_call(Some(&owner));
-        assert_eq!(streams.read(owner, 1).await, unavailable());
+        let HostResult::Error { error, .. } = streams.read(owner, 1).await else {
+            panic!("expected a refusal")
+        };
+        let HostResult::Error {
+            error: expected, ..
+        } = unavailable()
+        else {
+            unreachable!()
+        };
+        assert_eq!(error, expected);
     }
 
     #[tokio::test]
@@ -647,6 +651,6 @@ mod tests {
         else {
             panic!("expected an open")
         };
-        assert_eq!(value["stream"], MAX_STREAMS + 1);
+        assert_eq!(value.json()["stream"], MAX_STREAMS + 1);
     }
 }

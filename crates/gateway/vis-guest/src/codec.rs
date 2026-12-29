@@ -160,7 +160,7 @@ fn blank(bytes: &[u8]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use crate::{HostResult, codec};
+    use crate::{codec, runtime::Reply};
     use serde::{Serialize, de::DeserializeOwned};
     use serde_json::{Value, json};
 
@@ -211,13 +211,13 @@ mod tests {
     #[test]
     fn host_frames_survive_chunked_reads() {
         for framing in [codec::Framing::Lines, codec::Framing::Length] {
-            replay::<HostResult>(&json!({"value":["ł🚀"]}), framing);
-            replay::<HostResult>(
-                &json!({"error":"stopped","error_data":{"code":3},"cancelled":true}),
+            replay::<Reply>(&json!({"id":1,"value":["ł🚀"]}), framing);
+            replay::<Reply>(
+                &json!({"id":2,"error":{"code":"stopped","message":"stopped","data":{"code":3}}}),
                 framing,
             );
         }
-        assert!(serde_json::from_value::<HostResult>(json!({"value":0,"error":"bad"})).is_err());
+        assert!(serde_json::from_value::<Reply>(json!({"id":1,"value":0,"error":"bad"})).is_err());
     }
 
     #[test]

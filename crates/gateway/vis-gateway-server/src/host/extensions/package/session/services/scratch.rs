@@ -41,7 +41,7 @@ impl Directories {
         call: CallId,
         payload: Value,
         cancel: CallbackCancel,
-    ) -> Result<Value, HostFailure> {
+    ) -> Result<String, HostFailure> {
         let mut live = self.live.lock().map_err(|_| HostFailure)?;
         // Check under the same lock as close. A callback which has not started yet
         // must not create a directory after its call has ended.
@@ -89,6 +89,6 @@ impl Directories {
     }
 }
 
-fn path_result(path: &std::path::Path) -> Result<Value, HostFailure> {
-    Ok(Value::String(path.to_str().ok_or(HostFailure)?.into()))
+fn path_result(path: &std::path::Path) -> Result<String, HostFailure> {
+    Ok(path.to_str().ok_or(HostFailure)?.to_owned())
 }

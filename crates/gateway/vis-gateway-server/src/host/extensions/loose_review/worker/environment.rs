@@ -169,6 +169,7 @@ pub(crate) fn assignment(line: &str) -> Option<(String, String)> {
 mod tests {
     use super::*;
     use crate::host::extensions::loose_review::tests::world;
+    use serde_json::json;
 
     #[test]
     fn approved_environment_matches_config_source_precedence() {

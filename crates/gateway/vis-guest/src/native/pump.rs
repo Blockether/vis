@@ -17,7 +17,7 @@ use crate::native::{
     Launcher, Package, StopScope, package::CommandPaths, process::Process,
 };
 use crate::{
-    CallId, FrameId, HostResult, Namespace,
+    CallId, FrameId, HostResult, HostValue, Namespace,
     codec::{Decoder, Framing, encode},
     native::session_peer::wire::fits,
     runtime::{
@@ -959,15 +959,18 @@ impl Live {
         Ok(())
     }
 
-    fn reply(&self, id: FrameId, answer: Answer) -> Result<(), Fault> {
-        let reply = match answer {
-            Ok(value) => Reply::Value { id, value },
-            Err(error) => Reply::Error { id, error },
+    fn reply(&self, id: FrameId, answer: Result<HostValue, Fault>) -> Result<(), Fault> {
+        let frame = match answer {
+            Ok(value) => value.frame(id).or_else(|_| {
+                let error = Fault::new("tool_failed", "The host answer is not JSON.");
+                encode(&Reply::Error { id, error }, Framing::Lines)
+            }),
+            Err(error) => encode(&Reply::Error { id, error }, Framing::Lines),
         };
         self.writer
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .send(&reply)
+            .line(frame.map_err(|_| protocol())?)
     }
 
     fn reverse(
@@ -977,7 +980,7 @@ impl Live {
         service: String,
         payload: Value,
         cancel: &CallbackCancel,
-    ) -> Answer {
+    ) -> Result<HostValue, Fault> {
         let failure = || Fault::new("tool_failed", "The host tool call failed.");
         let nested_tool = service == "tool-call";
         let gateway_stream = matches!(
@@ -994,9 +997,7 @@ impl Live {
         let result = self.host.call(request, cancel.clone());
         match result.map_err(|_| failure())? {
             HostResult::Value { value } => Ok(value),
-            HostResult::Error {
-                error, error_data, ..
-            } => {
+            HostResult::Error { error, error_data } => {
                 let kind = error_data
                     .as_ref()
                     .and_then(|data| Refusal::deserialize(data).ok())
@@ -1291,7 +1292,7 @@ mod tests {
             assert_eq!(req.active_block.0, "fixture-call");
             assert_eq!(req.payload, Value::Null);
             self.0.send(req.service).unwrap();
-            Ok(HostResult::Value { value: json!(42) })
+            Ok(HostResult::value(42))
         }
     }
 

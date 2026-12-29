@@ -374,9 +374,7 @@ mod tests {
 
         fn call(&self, request: HostRequest, _: CallbackCancel) -> Result<HostResult, HostFailure> {
             assert_eq!(request.caller.0, self.0);
-            Ok(HostResult::Value {
-                value: json!(self.0),
-            })
+            Ok(HostResult::value(self.0))
         }
     }
 

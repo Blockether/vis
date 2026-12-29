@@ -49,6 +49,7 @@ fn runs_an_approved_executable_outside_the_worker() {
     let HostResult::Value { value } = answer else {
         panic!("{answer:?}")
     };
+    let value = value.json();
     // The schema owns the answer. The SDK must read each key of it.
     vis_testkit::assert_schema(
         "extension-host",
@@ -122,13 +123,7 @@ fn times_out_and_cancels_a_running_host_program() {
             json!({"name":"sleep","args":["30"]}),
             &cancel,
         );
-        assert!(matches!(
-            answer,
-            HostResult::Error {
-                cancelled: Some(true),
-                ..
-            }
-        ));
+        assert!(matches!(answer, HostResult::Error { error, .. } if error.contains("cancelled")));
     });
 }
 
@@ -227,6 +222,7 @@ fn host_exec_spawns_with_exact_environment_and_reviewed_home() {
         let HostResult::Value { value } = answer else {
             panic!("{answer:?}")
         };
+        let value = value.json();
         let actual: BTreeMap<_, _> = value["stdout"]
             .as_str()
             .unwrap()
@@ -341,6 +337,7 @@ fn a_background_program_keeps_its_daemon_until_the_session_ends() {
     let HostResult::Value { value } = answer else {
         panic!("{answer:?}")
     };
+    let value = value.json();
     let daemon = pid_of(&value);
     std::thread::sleep(std::time::Duration::from_millis(50));
     assert!(alive(daemon), "the daemon outlives the call");
@@ -353,6 +350,7 @@ fn a_background_program_keeps_its_daemon_until_the_session_ends() {
     let HostResult::Value { value } = answer else {
         panic!("{answer:?}")
     };
+    let value = value.json();
     assert!(
         wait_dead(pid_of(&value)),
         "a call without background stops its group"
@@ -367,6 +365,7 @@ fn a_background_program_keeps_its_daemon_until_the_session_ends() {
     let HostResult::Value { value } = answer else {
         panic!("{answer:?}")
     };
+    let value = value.json();
     let daemon = pid_of(&value);
     let registry = Registry::new();
     registry.register(&approved.live).unwrap();
@@ -512,6 +511,7 @@ fn a_jailed_program_sees_only_its_private_directories() {
     let HostResult::Value { value } = answer else {
         panic!("{answer:?}")
     };
+    let value = value.json();
     let out = value["stdout"].as_str().unwrap();
     assert_eq!(value["jailed"], true);
     assert!(out.contains("HOME_OK") && out.contains("TMP_OK"), "{value}");
@@ -534,6 +534,7 @@ fn linux_jailed_background_runs_under_landlock() {
     let HostResult::Value { value } = answer else {
         panic!("{answer:?}")
     };
+    let value = value.json();
     assert_eq!(value["jailed"], true);
     assert_eq!(value["exit_code"], 7);
     assert_eq!(value["stdout"], "ready");
@@ -564,6 +565,7 @@ fn linux_jailed_background_tracks_session() {
         let HostResult::Value { value } = answer else {
             panic!("{answer:?}")
         };
+        let value = value.json();
         assert_eq!(value["exit_code"], 7);
         assert_eq!(value["stdout"], "ready");
         let count = || std::fs::metadata(&path).unwrap().len();
@@ -642,17 +644,13 @@ fn linux_jailed_background_before_handoff() {
                 cancel.cancel();
             }
             let answer = response.join().unwrap();
-            let HostResult::Error {
-                error, cancelled, ..
-            } = answer
-            else {
+            let HostResult::Error { error, .. } = answer else {
                 panic!("expected error: {case}")
             };
             match case {
                 "timeout" => assert!(error.contains("timed out")),
                 "limit" => assert!(error.contains("512 KiB")),
-                "cancel" => assert_eq!(cancelled, Some(true)),
-                "shutdown" => assert_eq!(error, "The host program was cancelled."),
+                "cancel" | "shutdown" => assert_eq!(error, "The host program was cancelled."),
                 _ => unreachable!(),
             }
         });

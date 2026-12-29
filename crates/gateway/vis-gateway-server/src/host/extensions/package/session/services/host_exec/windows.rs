@@ -62,7 +62,7 @@ fn check_refusal(background: bool) {
         ] {
             let result = call(authority, request.clone(), &cancel);
             assert!(matches!(result, HostResult::Error {
-                error, error_data: None, cancelled: None
+                error, error_data: None
             } if error == expected));
             assert!(root.read_dir().unwrap().next().is_none());
         }

@@ -47,9 +47,7 @@ async fn reset_fences_queued_call_owned_requests() {
         assert!(old.await.is_err());
         assert!(matches!(
             enqueue().await.unwrap(),
-            HostResult::Value {
-                value: Value::Bool(false)
-            }
+            HostResult::Value { value } if value.json() == false
         ));
         crate::server::stop_detached().await;
     }

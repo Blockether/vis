@@ -113,27 +113,26 @@ impl Settings {
         }
     }
 
-    pub(super) fn root(&self, payload: &Value) -> Result<Value, HostFailure> {
+    pub(super) fn root(&self, payload: &Value) -> Result<String, HostFailure> {
         if !payload.is_null() {
             return Err(HostFailure);
         }
-        Ok(Value::String(self.root.clone()))
+        Ok(self.root.clone())
     }
 
-    pub(super) fn session_root(&self, payload: &Value) -> Result<Value, HostFailure> {
+    pub(super) fn session_root(&self, payload: &Value) -> Result<Option<String>, HostFailure> {
         if !payload.is_null() {
             return Err(HostFailure);
         }
-        Ok(self.session_root.clone().map_or(Value::Null, Value::String))
+        Ok(self.session_root.clone())
     }
 
-    pub(super) fn files(&self, payload: &Value) -> Result<Value, HostFailure> {
+    pub(super) fn files(&self, payload: &Value) -> Result<Option<Vec<String>>, HostFailure> {
         if !payload.is_null() {
             return Err(HostFailure);
         }
-        Ok(serde_json::json!(self.session_root.as_deref().and_then(
-            |root| { crate::server::vc_files(Path::new(root)) }
-        )))
+        let root = self.session_root.as_deref();
+        Ok(root.and_then(|root| crate::server::vc_files(Path::new(root))))
     }
 
     pub(super) fn read(&self, payload: Value) -> Result<Value, HostFailure> {
@@ -228,7 +227,7 @@ mod tests {
                 String::new(),
                 ConfigSources::default(),
             );
-            let result = settings.session_root(&Value::Null).unwrap();
+            let result = json!(settings.session_root(&Value::Null).unwrap());
             assert_eq!(result, expected);
             for schema in ["session-root_service", "project-root_service"] {
                 assert_schema(
@@ -240,7 +239,7 @@ mod tests {
             assert!(settings.session_root(&json!("/different")).is_err());
             assert!(settings.files(&json!("/different")).is_err());
             if expected.is_null() {
-                assert_eq!(settings.files(&Value::Null).unwrap(), Value::Null);
+                assert!(settings.files(&Value::Null).unwrap().is_none());
             }
         }
     }

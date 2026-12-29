@@ -1,12 +1,12 @@
 //! Run the installed worker speech workflow through fixed local routes.
 
-use super::{audio, segment};
+use super::{Audio, segment};
 use crate::{
     client::{PROTOCOL, escaped, refusal},
     host::extensions::package::gateway_call::shaped,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{future::pending, time::Duration};
 use tokio::time::{Instant, sleep, timeout, timeout_at};
 use vis_codec::base64::base64_decode;
@@ -19,15 +19,14 @@ use vis_contract::{
     },
 };
 use vis_gateway_core::{Body, Gateway, Request, Response};
-use vis_guest::HostResult;
 use vis_guest::native::CallbackCancel;
+use vis_guest::{HostResult, HostValue};
 
 type Result<T> = std::result::Result<T, Failure>;
 
 struct Failure {
     message: String,
     status: Option<u16>,
-    cancelled: bool,
 }
 
 impl Failure {
@@ -35,7 +34,6 @@ impl Failure {
         Self {
             message: message.into(),
             status: None,
-            cancelled: false,
         }
     }
 
@@ -45,7 +43,6 @@ impl Failure {
             error_data: Some(fields_of(Unavailable {
                 reason: "inference-unavailable",
             })),
-            cancelled: None,
         }
     }
 
@@ -53,7 +50,6 @@ impl Failure {
         HostResult::Error {
             error: self.message,
             error_data: self.status.map(|status| fields_of(Refused { status })),
-            cancelled: self.cancelled.then_some(true),
         }
     }
 }
@@ -186,9 +182,9 @@ impl Reply {
         serde_json::from_value(data).map_err(wrong)
     }
 
-    fn audio(self) -> Result<Value> {
+    fn audio(self) -> Result<HostValue> {
         if self.status == 200 {
-            return Ok(audio(&self.bytes));
+            return Ok(HostValue::new(Audio::new(&self.bytes)));
         }
         self.read::<Value>()?;
         Err(Failure::new("The gateway did not return speech audio."))
@@ -227,9 +223,7 @@ impl Route<'_> {
                     pending::<()>().await;
                 }
             } => {
-                let mut failure = Failure::new("The speech request was cancelled.");
-                failure.cancelled = true;
-                Err(failure)
+                Err(Failure::new("The speech request was cancelled."))
             }
             result = timeout_at(self.deadline, future) => result.map_err(|_| timed()),
         }
@@ -272,7 +266,7 @@ impl Route<'_> {
         }
     }
 
-    async fn poll_job(&self, path: &str, speak: bool) -> Result<Value> {
+    async fn poll_job(&self, path: &str, speak: bool) -> Result<HostValue> {
         loop {
             let job: SpeechJob = self.call("GET", path, None).await?.read()?;
             if let Some(error) = job.error {
@@ -283,7 +277,7 @@ impl Route<'_> {
                 continue;
             }
             if !speak {
-                return Ok(json!(Transcript {
+                return Ok(HostValue::new(Transcript {
                     text: job.text,
                     speech_spans: job.speech_spans,
                 }));
@@ -295,7 +289,7 @@ impl Route<'_> {
         }
     }
 
-    async fn job(&self, path: &str, speak: bool) -> Result<Value> {
+    async fn job(&self, path: &str, speak: bool) -> Result<HostValue> {
         let value = self.poll_job(path, speak).await;
         // Delete only the job created here, even if the worker has cancelled.
         let req = request("DELETE", path, None);
@@ -303,7 +297,7 @@ impl Route<'_> {
         value
     }
 
-    async fn run(&self, op: Operation, opts: Options) -> Result<Value> {
+    async fn run(&self, op: Operation, opts: Options) -> Result<HostValue> {
         let engine = ("engine", opts.engine.as_deref());
         let voices = "/v1/speech/voices";
         let voice = || {
@@ -315,7 +309,7 @@ impl Route<'_> {
             Operation::Transcribe => self.media(false, &opts).await,
             Operation::Voices => {
                 let reply = self.call("GET", &query(voices, &[engine]), None).await?;
-                Ok(json!(reply.read::<SpeechVoices>()?.voices))
+                Ok(HostValue::new(reply.read::<SpeechVoices>()?.voices))
             }
             Operation::AddVoice => {
                 let path = query(
@@ -328,7 +322,7 @@ impl Route<'_> {
                     ],
                 );
                 let reply = self.call("POST", &path, Some(upload(&opts)?)).await?;
-                Ok(json!(reply.read::<ImportedVoice>()?.voice))
+                Ok(HostValue::new(reply.read::<ImportedVoice>()?.voice))
             }
             Operation::UpdateVoice => {
                 let path = voice()?;
@@ -340,19 +334,19 @@ impl Route<'_> {
                 let reply = self
                     .call("PATCH", &path, Some(json_body(&changes)?))
                     .await?;
-                Ok(json!(reply.read::<ImportedVoice>()?.voice))
+                Ok(HostValue::new(reply.read::<ImportedVoice>()?.voice))
             }
             Operation::RemoveVoice => {
                 let reply = self.call("DELETE", &voice()?, None).await?;
-                Ok(json!(
-                    reply.status != 404 && reply.read::<Forgotten>()?.is_forgotten
+                Ok(HostValue::new(
+                    reply.status != 404 && reply.read::<Forgotten>()?.is_forgotten,
                 ))
             }
         }
     }
 
     /// Speak text or transcribe audio: prepare the model, then wait for the job.
-    async fn media(&self, speak: bool, opts: &Options) -> Result<Value> {
+    async fn media(&self, speak: bool, opts: &Options) -> Result<HostValue> {
         let engine = ("engine", opts.engine.as_deref());
         let base = if speak { "/v1/speech" } else { "/v1/voice" };
         let body = if speak {
@@ -420,6 +414,7 @@ pub(in super::super) async fn call(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     use std::sync::Arc;
     use vis_codec::{base64::base64_encode, lock::Lock};
     use vis_contract::voice::SpeechDirection;
@@ -570,11 +565,8 @@ mod tests {
 
     #[tokio::test]
     async fn speech_workflow_returns_a_typed_absence_without_inference() {
-        let HostResult::Error {
-            error,
-            error_data,
-            cancelled,
-        } = call(&gateway(None), json!(["voices", {}]), None).await
+        let HostResult::Error { error, error_data } =
+            call(&gateway(None), json!(["voices", {}]), None).await
         else {
             panic!("expected a refusal")
         };
@@ -583,7 +575,6 @@ mod tests {
             error_data.unwrap().get("reason"),
             Some(&json!("inference-unavailable"))
         );
-        assert_eq!(cancelled, None);
     }
 
     #[tokio::test]
@@ -605,6 +596,7 @@ mod tests {
             let HostResult::Value { value } = result else {
                 panic!("expected speech value: {result:?}")
             };
+            let value = value.json();
             assert_eq!(value, expected);
             assert_schema(
                 "extension-host",

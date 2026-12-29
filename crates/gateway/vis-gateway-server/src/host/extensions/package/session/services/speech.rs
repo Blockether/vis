@@ -6,7 +6,7 @@ use crate::{
     client::{PROTOCOL, escaped, refusal},
     host::extensions::package::gateway_call::{given, shaped},
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use vis_codec::base64::base64_encode;
 use vis_gateway_core::{Body, Gateway, Request, Response};
@@ -121,9 +121,7 @@ impl Door {
             );
         };
         if matches!(self, Self::Sample) && reply.status == 200 {
-            return HostResult::Value {
-                value: audio(&bytes),
-            };
+            return HostResult::value(Audio::new(&bytes));
         }
         let value: Value = match serde_json::from_slice(&bytes) {
             Ok(value) => value,
@@ -135,7 +133,7 @@ impl Door {
             }
         };
         if (200..300).contains(&reply.status) {
-            HostResult::Value { value }
+            HostResult::value(value)
         } else {
             let message =
                 refusal(&value).unwrap_or_else(|| format!("Vis gateway HTTP {}", reply.status));
@@ -152,13 +150,21 @@ fn error(status: u16, error: String) -> HostResult {
                 .into_iter()
                 .collect(),
         ),
-        cancelled: None,
     }
 }
 
-/// The bytes of a recording for a worker. The text moves into the value, without a copy.
-fn audio(bytes: &[u8]) -> Value {
-    Value::from_iter([("base64", base64_encode(bytes))])
+/// The bytes of a recording for a worker.
+#[derive(Serialize)]
+struct Audio {
+    base64: String,
+}
+
+impl Audio {
+    fn new(bytes: &[u8]) -> Self {
+        Self {
+            base64: base64_encode(bytes),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -185,6 +191,7 @@ mod tests {
         else {
             panic!("expected sample bytes");
         };
+        let value = value.json();
         assert_eq!(value, json!({"base64":"AQID"}));
         assert_schema(
             "extension-host",
@@ -218,6 +225,7 @@ mod tests {
         else {
             panic!("expected the model state");
         };
+        let value = value.json();
         assert_schema(
             "extension-host",
             "speech-model_service",

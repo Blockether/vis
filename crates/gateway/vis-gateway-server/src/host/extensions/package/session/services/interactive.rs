@@ -17,7 +17,7 @@ use vis_gateway_core::{
     views::{ExtensionViewBinding, Owner},
 };
 use vis_guest::native::{CallbackCancel, HostFailure};
-use vis_guest::{CallId, HostResult};
+use vis_guest::{CallId, HostResult, HostValue};
 
 /// The answer of `ask_service` in `extension-host.json`.
 #[derive(Serialize)]
@@ -101,7 +101,7 @@ impl Interactive {
                             let result = if matches!(call.door, Door::Activity) {
                                 activity.publish(&call.block, call.payload).await
                             } else if matches!(call.door, Door::Input) {
-                                inputs.service(&gw, (&sid, &owner), &relay, &call.block, call.payload, &call.cancel).await.map(|reply| json!(reply))
+                                inputs.service(&gw, (&sid, &owner), &relay, &call.block, call.payload, &call.cancel).await.map(HostValue::new)
                             } else {
                                 run(&gw, &sid, &owner, &relay, binding, call.door, call.payload, &call.cancel).await
                             };
@@ -279,7 +279,7 @@ async fn run(
     door: Door,
     mut payload: Value,
     cancel: &CallbackCancel,
-) -> Result<Value, ApiError> {
+) -> Result<HostValue, ApiError> {
     let gateway = gw
         .upgrade()
         .ok_or_else(|| ApiError::new(503, "engine-unavailable", "The gateway stopped."))?;
@@ -291,7 +291,7 @@ async fn run(
         let session = (!sid.is_empty()).then_some(sid);
         let views = gateway.views();
         let answer = views.extension_live(&gateway, session, owner, binding, payload);
-        return Ok(answer.await?.into_json());
+        return answer.await.map(HostValue::new);
     }
     if sid.is_empty() {
         return Err(invalid());
@@ -326,14 +326,14 @@ async fn run(
         )
         .await?;
     let Some(question) = question else {
-        return Ok(json!(answer));
+        return Ok(HostValue::new(answer));
     };
     if !answer.is_submitted {
-        return Ok(json!(Asked::new(AskStatus::Cancelled, None)));
+        return Ok(HostValue::new(Asked::new(AskStatus::Cancelled, None)));
     }
     let mut value = answer.values.and_then(|mut values| values.remove(ANSWER));
     if question.confirms() {
         value = Some(Value::Bool(value == Some(Value::Bool(true))));
     }
-    Ok(json!(Asked::new(AskStatus::Answered, value)))
+    Ok(HostValue::new(Asked::new(AskStatus::Answered, value)))
 }

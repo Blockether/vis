@@ -8,7 +8,7 @@ use crate::{
     },
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::sync::{
     Arc, Mutex, PoisonError, Weak,
     atomic::{AtomicBool, Ordering},
@@ -28,7 +28,7 @@ use vis_gateway_core::{
     services::{ExtensionShell, ProviderAnswer, ProviderOp, ProviderTarget, ShellCall, ShellReply},
 };
 use vis_guest::native::{CallbackCancel, HostFailure};
-use vis_guest::{CallId, HostResult};
+use vis_guest::{CallId, HostResult, HostValue};
 
 #[derive(Clone, Copy)]
 pub(super) enum Door {
@@ -92,13 +92,16 @@ impl Binding {
             Door::SpeechWorkflow => return None,
             Door::ContextDetached => {
                 let detached = scope.is_some_and(|sid| gateway.team().is_detached(sid));
-                Ok(Value::Bool(detached))
+                Ok(HostValue::new(detached))
             }
-            Door::SdkRequest => Ok(sdk_response(self.sdk(gateway, request, payload).await)),
+            Door::SdkRequest => {
+                let answer = self.sdk(gateway, request, payload).await;
+                Ok(HostValue::new(sdk_response(answer)))
+            }
             Door::Notify => match Notice::of_extension(&payload) {
                 Ok(notice) => {
                     let sent = gateway.extension_notice(&self.name, scope, notice).await;
-                    sent.map(|()| Value::Null)
+                    sent.map(HostValue::new)
                 }
                 Err(error) => Err(error),
             },
@@ -107,17 +110,17 @@ impl Binding {
             Door::Publish | Door::Subscribe => {
                 let publish = matches!(request.door, Door::Publish);
                 let reply = self.signal(gateway, request, publish, payload).await;
-                reply.map(|reply| json!(reply))
+                reply.map(HostValue::new)
             }
         };
         Some(result.map_or_else(|error| refusal(&error), |value| HostResult::Value { value }))
     }
 
-    async fn upload(&self, gateway: &Gateway, payload: Value) -> Result<Value, ApiError> {
+    async fn upload(&self, gateway: &Gateway, payload: Value) -> Result<HostValue, ApiError> {
         let sid = self.session()?;
         let upload = shaped::<Upload>(payload).ok_or_else(invalid)?.request()?;
         let saved = gateway.stage_session_upload(sid, &upload).await?;
-        Ok(json!(saved))
+        Ok(HostValue::new(saved))
     }
 
     async fn signal(
@@ -448,7 +451,7 @@ impl ModelFilter {
     }
 }
 
-async fn model_list(gateway: &Gateway, payload: Value) -> Result<Value, ApiError> {
+async fn model_list(gateway: &Gateway, payload: Value) -> Result<HostValue, ApiError> {
     let filter: ModelFilter = shaped(payload).ok_or_else(invalid)?;
     let answer = gateway
         .services()
@@ -460,7 +463,7 @@ async fn model_list(gateway: &Gateway, payload: Value) -> Result<Value, ApiError
         return Err(ApiError::new(500, "internal-error", message));
     };
     models.retain(|model| filter.keeps(model));
-    Ok(json!(models))
+    Ok(HostValue::new(models))
 }
 
 /// The payload of `attachment-upload_service`.

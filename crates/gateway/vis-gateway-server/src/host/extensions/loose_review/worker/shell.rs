@@ -2,11 +2,11 @@
 
 use super::{Access, Launch};
 use crate::{
-    host::extensions::package::gateway_call::{GatewayCall, sdk_response, shaped},
+    host::extensions::package::gateway_call::{GatewayCall, SdkResponse, sdk_response, shaped},
     server::{NativeClock, NativeRandom},
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -236,7 +236,6 @@ pub(super) enum Answer {
     Shells(Vec<ShellResult>),
     /// A shell that runs, or null.
     Attached(Option<Box<ShellResult>>),
-    Process(Value),
     /// The text of a stream, or the shell that got input.
     Reply(ShellReply),
     Cancelled(bool),
@@ -537,12 +536,7 @@ impl Shells {
             timeout: Some(seconds(wait)),
             ..ShellStart::new(invocation(path, args, cfg!(windows)))
         };
-        // The worker reads its argument vector in the place of the command text.
-        let mut row = json!(named(self.run(start, wait, cancel)?));
-        if let Some(command) = row.get_mut("command") {
-            *command = vector.into();
-        }
-        Ok(Answer::Process(row))
+        self.run(start, wait, cancel).map(Answer::shell)
     }
 
     /// Run a Shell route of the SDK in the jail of the worker.
@@ -551,7 +545,7 @@ impl Shells {
         access: &Access,
         call: GatewayCall,
         cancel: &CallbackCancel,
-    ) -> Result<Value, String> {
+    ) -> Result<SdkResponse, String> {
         let call = match call.shell(&self.session) {
             Ok(ShellCall::Start(start)) => {
                 let command = self.command(access, &start.command)?;
@@ -756,6 +750,7 @@ fn checked_shell(
 #[cfg(test)]
 mod write_tests {
     use super::*;
+    use serde_json::json;
     use vis_gateway_core::ports::Random;
 
     #[test]

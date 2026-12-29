@@ -360,7 +360,7 @@ fn unknown<'a>(name: &str, names: impl Iterator<Item = &'a String>) -> ApiError 
 
 fn result_to_host(result: Result<Value, ApiError>) -> HostResult {
     match result {
-        Ok(value) => HostResult::Value { value },
+        Ok(value) => HostResult::value(value),
         Err(error) => services::refusal(&error),
     }
 }
@@ -405,12 +405,10 @@ mod tests {
             door.call(CallId("owner".into()), payload, CallbackCancel::default())
         });
         let call = dispatcher.1.blocking_recv().unwrap();
-        call.reply
-            .send(HostResult::Value { value: Value::Null })
-            .unwrap();
+        call.reply.send(HostResult::value(())).unwrap();
         assert!(matches!(
             caller.join().unwrap(),
-            Ok(HostResult::Value { value: Value::Null })
+            Ok(HostResult::Value { value }) if value.json().is_null()
         ));
         let args = call.args;
         let texts = [&args.positional[0], &args.named["key"]];

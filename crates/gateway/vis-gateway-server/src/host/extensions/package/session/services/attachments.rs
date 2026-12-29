@@ -118,11 +118,11 @@ fn target(payload: Value) -> Option<Target> {
 }
 
 /// The answer without the words for a model.
-fn reply(answer: &Answer) -> serde_json::Result<Value> {
+fn reply(answer: Answer) -> HostResult {
     if let Answer::Attached(row) = answer {
-        serde_json::to_value(&row.value)
+        HostResult::value(row.value)
     } else {
-        serde_json::to_value(answer)
+        HostResult::value(answer)
     }
 }
 
@@ -196,12 +196,7 @@ impl AttachmentAccess {
         let result = Tools::new(&native, &authority, &NativeRandom)
             .with_attachments(&self.files)
             .call_with_cancel(&caller, Ok(call), [cancel.signal()]);
-        match result {
-            Ok(answer) => reply(&answer)
-                .map(|value| HostResult::Value { value })
-                .map_err(|_| HostFailure),
-            Err(error) => Ok(problem(error.message)),
-        }
+        Ok(result.map_or_else(|error| problem(error.message), reply))
     }
 }
 

@@ -1,4 +1,4 @@
-use super::{Approved, CallbackCancel, Value};
+use super::{Approved, CallbackCancel, HostValue, Value};
 use crate::host::extensions::approval::{self, Program};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -36,8 +36,8 @@ struct Request {
 /// The answer of `host-exec_service` in `extension-host.json`. The SDK reads it as
 /// `ExecOutput`.
 #[derive(Serialize)]
-struct Answer<'a> {
-    path: &'a Path,
+struct Answer {
+    path: String,
     home_mode: approval::HomeMode,
     jailed: bool,
     exit_code: Option<i32>,
@@ -69,7 +69,7 @@ pub(super) fn run(
     approved: &Approved,
     payload: Value,
     cancel: &CallbackCancel,
-) -> io::Result<Value> {
+) -> io::Result<HostValue> {
     let input: Request = serde_json::from_value(payload)?;
     if !input.bounds() {
         return Err(io::Error::other(
@@ -296,7 +296,7 @@ async fn execute(
     dirs: &Dirs,
     input: Request,
     cancel: &CallbackCancel,
-) -> io::Result<Value> {
+) -> io::Result<HostValue> {
     let begin = Instant::now();
     verify_pin(pin)?;
     if cancel.is_cancelled() {
@@ -374,16 +374,18 @@ fn answer(
     status: ExitStatus,
     [stdout, stderr]: [String; 2],
     begin: Instant,
-) -> io::Result<Value> {
-    Ok(serde_json::to_value(Answer {
-        path: &pin.path,
+) -> io::Result<HostValue> {
+    let path = pin.path.to_str();
+    let path = path.ok_or_else(|| io::Error::other("The path of the host program is not text."))?;
+    Ok(HostValue::new(Answer {
+        path: path.to_owned(),
         home_mode: pin.home,
         jailed,
         exit_code: status.code(),
         stdout,
         stderr,
         duration_ms: u64::try_from(begin.elapsed().as_millis()).unwrap_or(u64::MAX),
-    })?)
+    }))
 }
 
 #[cfg(target_os = "linux")]
@@ -622,7 +624,7 @@ pub(super) mod background {
         network: &jailed::Network,
 
         limits: Limits<'_>,
-    ) -> io::Result<Value> {
+    ) -> io::Result<HostValue> {
         let pool = &approved.live.background;
         let Limits {
             begin,

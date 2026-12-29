@@ -357,16 +357,27 @@ fn declared_picture(rule: &Rule, mut value: Value) -> Result<Value, String> {
     Ok(value)
 }
 
-/// The media type of raw bytes, when the caller asks for nothing else.
+/// The fields of a View node.
 #[derive(Serialize)]
-struct Found<'a> {
-    media_type: &'a str,
+#[serde(untagged)]
+pub(in crate::host) enum Fields {
+    /// A picture as the worker declared it, or one for a canvas.
+    Declared(Value),
+    Picture(Picture),
+    /// The media type of raw bytes, when the caller asks for nothing else.
+    Found(Option<Found>),
+    Media(Media),
+}
+
+#[derive(Serialize)]
+pub(in crate::host) struct Found {
+    media_type: &'static str,
 }
 
 /// The `picture` of `view.json`.
 #[derive(Serialize)]
-struct Picture<'a> {
-    media_type: &'a str,
+pub(in crate::host) struct Picture {
+    media_type: &'static str,
     width: u32,
     height: u32,
     data: String,
@@ -375,23 +386,23 @@ struct Picture<'a> {
 /// The `media` of `view.json`: a link, or the data. The kind of a link can be any text, and the
 /// contract checks it.
 #[derive(Serialize)]
-struct Media<'a> {
+pub(in crate::host) struct Media {
     kind: Value,
     #[serde(skip_serializing_if = "Option::is_none")]
-    url: Option<&'a str>,
+    url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    media_type: Option<&'a str>,
+    media_type: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     data: Option<String>,
 }
 
 /// Tagged bytes: find the type from the magic number and read the dimensions.
-fn raw_picture(rule: &Rule, request: &Request) -> Result<Value, String> {
+fn raw_picture(rule: &'static Rule, request: &Request) -> Result<Fields, String> {
     let (encoded, bytes) = rule.raw(request)?;
     let mut types = rule.types().iter().map(String::as_str);
     let found = types.find(|kind| rule.matches(&bytes, kind));
     if !matches!(request.type_only, None | Some(Value::Bool(false))) {
-        return Ok(found.map_or(Value::Null, |media_type| json!(Found { media_type })));
+        return Ok(Fields::Found(found.map(|media_type| Found { media_type })));
     }
     let requested = rule.requested(request)?;
     let kind = found.ok_or_else(|| rule.unknown())?;
@@ -402,7 +413,7 @@ fn raw_picture(rule: &Rule, request: &Request) -> Result<Value, String> {
         ));
     }
     let (width, height) = checked_dimensions(rule, &bytes, kind)?;
-    Ok(json!(Picture {
+    Ok(Fields::Picture(Picture {
         media_type: kind,
         width,
         height,
@@ -410,13 +421,17 @@ fn raw_picture(rule: &Rule, request: &Request) -> Result<Value, String> {
     }))
 }
 
-fn picture(rule: &Rule, mut request: Request) -> Result<Value, String> {
-    let mut result = match request.picture.take() {
-        Some(value) => declared_picture(rule, value)?,
+fn picture(rule: &'static Rule, mut request: Request) -> Result<Fields, String> {
+    let found = match request.picture.take() {
+        Some(value) => Fields::Declared(declared_picture(rule, value)?),
         None => raw_picture(rule, &request)?,
     };
     let Some(canvas) = &request.canvas else {
-        return Ok(result);
+        return Ok(found);
+    };
+    let mut result = match found {
+        Fields::Declared(value) => value,
+        found => json!(found),
     };
     let fields = result
         .as_object_mut()
@@ -434,7 +449,7 @@ fn picture(rule: &Rule, mut request: Request) -> Result<Value, String> {
             issues.join("; ")
         ));
     }
-    Ok(result)
+    Ok(Fields::Declared(result))
 }
 
 fn checked_dimensions(rule: &Rule, bytes: &[u8], kind: &str) -> Result<(u32, u32), String> {
@@ -466,7 +481,7 @@ fn kind_of(media_type: &str) -> &str {
     media_type.split_once('/').map_or("", |(kind, _)| kind)
 }
 
-fn media(rule: &Rule, request: &Request) -> Result<Value, String> {
+fn media(rule: &'static Rule, request: &Request) -> Result<Fields, String> {
     let errors = &CONTRACT.media_errors;
     let requested = rule.requested(request)?;
     let kind = match &request.kind {
@@ -476,9 +491,9 @@ fn media(rule: &Rule, request: &Request) -> Result<Value, String> {
     let url = request.url.as_deref();
     if let Some(url) = url.filter(|url| url.starts_with("https://") || url.starts_with("http://")) {
         let kind = kind.ok_or_else(|| render(&errors.url_kind, &[]))?;
-        return Ok(json!(Media {
+        return Ok(Fields::Media(Media {
             kind,
-            url: Some(url),
+            url: Some(url.to_owned()),
             media_type: requested,
             data: None,
         }));
@@ -498,7 +513,7 @@ fn media(rule: &Rule, request: &Request) -> Result<Value, String> {
         let kind = ("kind", contracts::text(&kind, ""));
         return Err(render(&errors.kind, &[("media_type", found.into()), kind]));
     }
-    Ok(json!(Media {
+    Ok(Fields::Media(Media {
         kind: found_kind.into(),
         url: None,
         media_type: Some(found),
@@ -541,7 +556,7 @@ impl Request {
 }
 
 /// The fields of the View node with this picture or medium.
-pub(in crate::host) fn fields(rule: &str, request: Request) -> Result<Value, String> {
+pub(in crate::host) fn fields(rule: &str, request: Request) -> Result<Fields, String> {
     match rule {
         "picture" => picture(&CONTRACT.rules.picture, request),
         "media" => media(&CONTRACT.rules.media, &request),
@@ -579,7 +594,7 @@ mod tests {
             if let Some(count) = row.remove("repeat_bytes").and_then(|n| n.as_u64()) {
                 row.insert("data".into(), json!({"__vis_bytes__":base64_encode(&vec![0; usize::try_from(count).unwrap()])}));
             }
-            let result = fields(rule, Request::read(&request));
+            let result = fields(rule, Request::read(&request)).map(|fields| json!(fields));
             let expected = &case["expect"];
             if let Some(value) = expected.get("value") {
                 assert_eq!(result, Ok(value.clone()), "{name}");
@@ -603,11 +618,15 @@ mod tests {
             }
         }
         assert_eq!(
-            fields("picture", Request::read(&json!({"path":"/image.gif"}))).unwrap_err(),
+            fields("picture", Request::read(&json!({"path":"/image.gif"})))
+                .err()
+                .unwrap(),
             "a picture is bytes or a file path"
         );
         assert_eq!(
-            fields("media", Request::read(&json!({"data":"494433"}))).unwrap_err(),
+            fields("media", Request::read(&json!({"data":"494433"})))
+                .err()
+                .unwrap(),
             "media is bytes, a file path or a web address"
         );
     }

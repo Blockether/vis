@@ -2,7 +2,7 @@
 
 use crate::{host::extensions::package::manifest::Tool, store::guest_files::Active};
 use serde::{Deserialize, de::IgnoredAny};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::sync::{Arc, Weak};
 use vis_codec::lock::Lock;
 use vis_contract::{
@@ -11,7 +11,7 @@ use vis_contract::{
 };
 use vis_engine::driver::Run;
 use vis_gateway_core::{ApiError, Gateway, services::BlockActivity};
-use vis_guest::CallId;
+use vis_guest::{CallId, HostValue};
 
 pub(in super::super) struct Activity {
     gateway: Weak<Gateway>,
@@ -267,18 +267,24 @@ impl Activity {
         Some(Scope(self, call))
     }
 
-    pub(super) async fn publish(&self, call: &CallId, payload: Value) -> Result<Value, ApiError> {
+    pub(super) async fn publish(
+        &self,
+        call: &CallId,
+        payload: Value,
+    ) -> Result<HostValue, ApiError> {
         if let Some(card) = read_card(payload) {
             return self
                 .emit(call, State::Running, Some(card))
                 .await
-                .map(Value::Bool);
+                .map(HostValue::new);
         }
-        Ok(json!(self.block.lock().as_ref().is_some_and(|p| {
-            p.rows
-                .iter()
-                .any(|row| row.call == *call && row.state == State::Running)
-        })))
+        Ok(HostValue::new(self.block.lock().as_ref().is_some_and(
+            |p| {
+                p.rows
+                    .iter()
+                    .any(|row| row.call == *call && row.state == State::Running)
+            },
+        )))
     }
 
     async fn emit(
@@ -439,6 +445,7 @@ impl Block {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn tests_tool() -> Tool {
         serde_json::from_value(json!({"id":"run_tests","activity":{"presenter":"tests"}})).unwrap()

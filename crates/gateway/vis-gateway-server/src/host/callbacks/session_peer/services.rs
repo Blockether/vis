@@ -113,7 +113,7 @@ struct MediaSource {
 /// The `view_media_reply`.
 #[derive(Serialize)]
 pub(super) struct MediaReply {
-    pub fields: Value,
+    pub fields: media::Fields,
     /// The file that the medium comes from.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub attachment_id: Option<String>,

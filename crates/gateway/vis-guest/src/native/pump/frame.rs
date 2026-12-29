@@ -170,9 +170,7 @@ mod tests {
         }
 
         fn call(&self, request: HostRequest, _: CallbackCancel) -> Result<HostResult, HostFailure> {
-            Ok(HostResult::Value {
-                value: request.payload,
-            })
+            Ok(HostResult::value(request.payload))
         }
     }
 
@@ -319,7 +317,6 @@ mod tests {
                 Ok(HostResult::Error {
                     error: "no".into(),
                     error_data: self.0.as_object().cloned(),
-                    cancelled: None,
                 })
             }
         }

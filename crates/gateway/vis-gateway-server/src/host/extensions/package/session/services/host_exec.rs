@@ -3,7 +3,7 @@
 
 use serde_json::Value;
 use std::{collections::BTreeMap, io, path::PathBuf};
-use vis_guest::{HostResult, native::CallbackCancel};
+use vis_guest::{HostResult, HostValue, native::CallbackCancel};
 
 use super::super::approval::Program;
 
@@ -146,13 +146,12 @@ pub(super) fn call(
         Err(error) => HostResult::Error {
             error: error.to_string(),
             error_data: None,
-            cancelled: cancel.is_cancelled().then_some(true),
         },
     }
 }
 
 #[cfg(not(unix))]
-fn run(_: &Approved, _: Value, _: &CallbackCancel) -> io::Result<Value> {
+fn run(_: &Approved, _: Value, _: &CallbackCancel) -> io::Result<HostValue> {
     Err(io::Error::other(
         "Approved host programs are not supported on this platform.",
     ))

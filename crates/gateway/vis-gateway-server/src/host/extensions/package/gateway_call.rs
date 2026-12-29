@@ -233,7 +233,7 @@ pub(super) fn session_answer(reply: Response) -> Result<(u16, Value), ApiError> 
 
 /// The answer of `gateway-request_service` in `extension-host.json`.
 #[derive(Serialize)]
-struct SdkResponse {
+pub(in crate::host::extensions) struct SdkResponse {
     status: u16,
     headers: SdkHeaders,
     /// The body in base64.
@@ -252,19 +252,19 @@ pub(super) struct SdkHeaders {
 /// The answer in the form that the SDK reads.
 pub(in crate::host::extensions) fn sdk_response(
     result: Result<(u16, impl Serialize), ApiError>,
-) -> Value {
+) -> SdkResponse {
     let (status, body) = match result {
         Ok((status, body)) => (status, canonical_json_str(&body)),
         Err(error) => (error.status, canonical_json_str(&error.envelope())),
     };
-    json!(SdkResponse {
+    SdkResponse {
         status,
         headers: SdkHeaders {
             content_type: "application/json",
             cache_control: None,
         },
         content: base64_encode(body.as_bytes()),
-    })
+    }
 }
 
 #[cfg(test)]
@@ -476,7 +476,7 @@ mod tests {
             assert_eq!(status(signal(&named, None)), 403);
         }
         let answer = json!({"delivered":1});
-        let response = sdk_response(Ok((200, answer.clone())));
+        let response = json!(sdk_response(Ok((200, answer.clone()))));
         assert_eq!(
             base64_decode(response["content"].as_str().unwrap()).unwrap(),
             answer.to_string().as_bytes()

@@ -17,7 +17,10 @@ impl Writer {
     }
 
     pub(super) fn send(&mut self, frame: &impl Serialize) -> Result<(), Fault> {
-        let bytes = encode(frame, Framing::Lines).map_err(|_| protocol())?;
+        self.line(encode(frame, Framing::Lines).map_err(|_| protocol())?)
+    }
+
+    pub(super) fn line(&mut self, bytes: Vec<u8>) -> Result<(), Fault> {
         if bytes.len() > FRAME_BYTES + 1 {
             return Err(protocol());
         }
