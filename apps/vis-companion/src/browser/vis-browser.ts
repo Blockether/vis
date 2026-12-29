@@ -950,6 +950,12 @@ export function createBrowserRunner(keys: readonly PageKey[]) {
   const origin = document.currentScript?.dataset.visParent;
   const allowEvaluation = document.currentScript?.hasAttribute('data-vis-evaluate');
   if (origin && /^https?:\/\//.test(origin) && window.parent !== window) {
+    const reportHistory = () => {
+      const icon = document.querySelector<HTMLLinkElement>('link[rel~="icon" i]')?.href;
+      window.parent.postMessage({ kind: 'vis.history', url: location.href, title: document.title.slice(0, 256), icon }, origin);
+    };
+    if (document.readyState === 'loading') window.addEventListener('DOMContentLoaded', reportHistory, { once: true });
+    else reportHistory();
     let port: MessagePort | undefined;
     let search: { query: string; current: number; clear: () => void } | undefined;
     function clearSearch() {

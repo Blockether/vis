@@ -11,8 +11,13 @@ function keep(text: unknown): text is string {
   }
 }
 
-export type BrowserVisit = { url: string; visitedAt: number | null; title?: string };
+export type BrowserVisit = { url: string; visitedAt: number | null; title?: string; icon?: string };
 const limit = 100;
+
+function siteIcon(url: string, value: unknown) {
+  if (!keep(value) || new URL(value).origin !== new URL(url).origin) return;
+  return value;
+}
 
 function readVisit(value: unknown): BrowserVisit[] {
   if (keep(value)) return [{ url: value, visitedAt: null }];
@@ -20,7 +25,8 @@ function readVisit(value: unknown): BrowserVisit[] {
   const { url, visitedAt } = value;
   if (visitedAt !== null && (typeof visitedAt !== 'number' || !Number.isFinite(+new Date(visitedAt)))) return [];
   const title = 'title' in value && typeof value.title === 'string' ? value.title.slice(0, 256) : undefined;
-  return [{ url, visitedAt, title }];
+  const icon = 'icon' in value ? siteIcon(url, value.icon) : undefined;
+  return [{ url, visitedAt, title, icon }];
 }
 
 // Only this device stores recent addresses. Spaces on different gateways never share entries.
@@ -48,22 +54,26 @@ export function useBrowserHistory(scope: string) {
   }
   return {
     pages,
-    visit(url: string) {
+    visit(url: string, title?: string) {
       if (!keep(url)) return;
       const visitedAt = Date.now();
       const today = new Date(visitedAt).setHours(0, 0, 0, 0);
       save(previous => {
-        const title = previous.find(page => page.url === url)?.title;
+        const last = previous.find(page => page.url === url);
         const older = previous.filter(page => page.url !== url || (page.visitedAt !== null && page.visitedAt < today));
-        return [{ url, visitedAt, title }, ...older].slice(0, limit);
+        return [{ url, visitedAt, title: title?.trim().slice(0, 256) || last?.title, icon: last?.icon }, ...older].slice(0, limit);
       });
     },
-    setTitle(url: string, text?: string) {
-      const title = text?.trim().slice(0, 256);
-      if (!title || !keep(url)) return;
+    describe(url: string, text: unknown, image?: unknown) {
+      if (!keep(url)) return;
+      const title = typeof text === 'string' ? text.trim().slice(0, 256) : '';
+      const icon = siteIcon(url, image);
+      if (!title && !icon) return;
       save(previous => {
         const latest = previous.find(page => page.url === url);
-        return previous.map(page => page === latest ? { ...page, title } : page);
+        if (!latest) return previous;
+        return previous.map(page => page === latest
+          ? { ...page, title: title || page.title, icon: icon ?? page.icon } : page);
       });
     },
     remove(entries: BrowserVisit[]) {

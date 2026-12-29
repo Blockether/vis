@@ -52,3 +52,26 @@ it('groups visits by host and searches for more visits from one site', () => {
   expect(screen.queryByRole('searchbox')).toBeNull();
   expect(screen.getAllByRole('checkbox')).toHaveLength(3);
 });
+
+it('uses the saved title and icon, then tries the site icon before falling back to the globe', () => {
+  const url = 'https://news.example/world';
+  localStorage.setItem('vis.browserHistory.art', JSON.stringify([{
+    url, visitedAt: 1234, title: 'World news', icon: 'https://news.example/assets/site.png',
+  }]));
+  render(<Panel scope="art" />);
+  const link = screen.getByText('World news').closest('button')!;
+  expect(link.querySelector('img')).toHaveAttribute('src', 'https://news.example/assets/site.png');
+  fireEvent.error(link.querySelector('img')!);
+  expect(link.querySelector('img')).toHaveAttribute('src', 'https://news.example/favicon.ico');
+  fireEvent.error(link.querySelector('img')!);
+  expect(link.querySelector('img')).toBeNull();
+  expect(link.querySelector('svg')).toBeVisible();
+});
+
+it('ignores unsafe stored icons and reads old history without visiting the original page', () => {
+  localStorage.setItem('vis.browserHistory.old', JSON.stringify([
+    'https://one.example/article', { url: 'https://two.example/', visitedAt: null, icon: 'https://third.example/?token=hidden' },
+  ]));
+  render(<Panel scope="old" />);
+  expect([...document.images].map(image => image.src)).toEqual(['https://one.example/favicon.ico', 'https://two.example/favicon.ico']);
+});

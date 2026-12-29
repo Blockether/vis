@@ -422,7 +422,7 @@ it('measures activity within this document and checks heap support', () => {
 function cooperatingPage(html) {
   const instance = page(html);
   const { window, document } = instance;
-  const parent = {};
+  const parent = { postMessage: vi.fn() };
   Object.defineProperty(window, 'parent', { value: parent });
   const tag = document.createElement('script');
   tag.dataset.visParent = 'https://owner.test';
@@ -449,6 +449,16 @@ function cooperatingPage(html) {
   };
   return { ...instance, parent, offer, connect };
 }
+
+it('sends the title and resolved icon only to the configured parent when the document is ready', () => {
+  const { parent, window } = cooperatingPage('<title>News</title><link rel="shortcut icon" href="/news.png">');
+  window.dispatchEvent(new window.Event('DOMContentLoaded'));
+  expect(parent.postMessage).toHaveBeenCalledOnce();
+  expect(parent.postMessage).toHaveBeenCalledWith({
+    kind: 'vis.history', url: 'https://demo.test/', title: 'News', icon: 'https://demo.test/news.png',
+  }, 'https://owner.test');
+  window.close();
+});
 
 it('accepts a cooperating frame port only from its configured parent', () => {
   const { parent, offer, window } = cooperatingPage('<button aria-label="Next"></button>');

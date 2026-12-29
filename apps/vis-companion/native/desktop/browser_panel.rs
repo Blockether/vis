@@ -83,6 +83,10 @@ impl Bounds {
 #[derive(serde::Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Page {
+    Title {
+        url: String,
+        title: String,
+    },
     Load {
         url: String,
         loading: bool,
@@ -538,6 +542,7 @@ pub async fn browser_panel_open(
     let app = webview.app_handle().clone();
     let picks = events.clone();
     let download_events = events.clone();
+    let titles = events.clone();
     let source = app.clone();
     #[cfg(target_os = "macos")]
     let committed = std::sync::Arc::<std::sync::Mutex<Option<Url>>>::default();
@@ -545,6 +550,14 @@ pub async fn browser_panel_open(
     let document = committed.clone();
     let mut builder = WebviewBuilder::new(panel.label(), WebviewUrl::External(page))
         .devtools(true)
+        .on_document_title_changed(move |view, title| {
+            if let Some(url) = view.url().ok().filter(allowed) {
+                let _ = titles.send(Page::Title {
+                    url: url.to_string(),
+                    title: title.chars().take(256).collect(),
+                });
+            }
+        })
         .on_download(move |view, event| downloads::handle(view, event, &download_events))
         .on_navigation(move |url| {
             #[cfg(target_os = "macos")]

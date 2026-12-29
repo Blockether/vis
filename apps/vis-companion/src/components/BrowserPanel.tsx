@@ -151,7 +151,28 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
     url, loading, error, desktop: !!invoke, obstructed: picking || showHistory || comments || !!sheet, go,
   });
 
+  useEffect(() => {
+    if (invoke || !prefs.history || !url || !allowStorage) return;
+    const origin = new URL(url).origin;
+    function metadata(event: MessageEvent) {
+      if (event.origin !== origin || event.source !== frame.current?.contentWindow ||
+          event.data?.kind !== 'vis.history' || event.data.url !== url) return;
+      recent.describe(url, event.data.title, event.data.icon);
+    }
+    window.addEventListener('message', metadata);
+    return () => window.removeEventListener('message', metadata);
+  }, [invoke, prefs.history, url, allowStorage, frame, recent]);
+
+  // Some engines report the title before the navigation finishes.
+  const committedPage = useRef('');
+  const pendingTitle = useRef<{ url: string; title: string } | null>(null);
   function pageChanged(page: PageEvent) {
+    if (page.kind === 'title') {
+      if (!prefs.history) return;
+      if (page.url !== committedPage.current) pendingTitle.current = page;
+      else recent.describe(page.url, page.title);
+      return;
+    }
     if (page.kind === 'download') {
       if (page.ok) {
         refreshDownloads(value => value + 1);
@@ -168,7 +189,10 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
     if (!page.loading) {
       setError('');
       remember(page.url);
-      if (prefs.history) recent.visit(page.url);
+      committedPage.current = page.url;
+      const pending = pendingTitle.current;
+      pendingTitle.current = null;
+      if (prefs.history) recent.visit(page.url, pending?.url === page.url ? pending.title : undefined);
       const replace = requested.current;
       requested.current = false;
       setHistory((previous) => replace
@@ -400,7 +424,8 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
                 setLoading(false);
                 if (!prefs.history || !allowStorage || new URL(event.currentTarget.src).origin !== location.origin) return;
                 try {
-                  recent.setTitle(url, event.currentTarget.contentDocument?.title);
+                  const doc = event.currentTarget.contentDocument;
+                  if (doc) recent.describe(url, doc.title, doc.querySelector<HTMLLinkElement>('link[rel~="icon" i]')?.href);
                 } catch (reason) {
                   // WebKit can deny access to a sandboxed document.
                   if (!(reason instanceof DOMException && reason.name === 'SecurityError')) throw reason;

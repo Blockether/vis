@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { isPrivateLink } from '../lib/private-links';
 import type { BrowserVisit, useBrowserHistory } from '../lib/browser-history';
 import { DropdownChevronIcon, MoreIcon, SearchIcon, WebLinkIcon } from './icons';
 import { Button, ButtonBase, CloseButton } from './ui/button';
@@ -33,6 +34,15 @@ function groups(pages: BrowserVisit[], view: View, query: string) {
     result.set(heading, group);
   }
   return [...result];
+}
+
+function SiteIcon({ page }: { page: BrowserVisit }) {
+  const [failed, setFailed] = useState<string[]>([]);
+  const root = new URL('/favicon.ico', page.url).href;
+  const src = [page.icon, root].find(value => value && !failed.includes(value));
+  if (!src || isPrivateLink(page.url)) return <WebLinkIcon className={iconSize.row + ' shrink-0 text-dialog-hint'} />;
+  return <img key={src} className={iconSize.row + ' shrink-0 object-contain'} src={src} alt="" loading="lazy"
+    referrerPolicy="no-referrer" onError={() => setFailed(previous => [...previous, src])} />;
 }
 
 export function BrowserHistory({ recent, open, close }: {
@@ -106,7 +116,7 @@ export function BrowserHistory({ recent, open, close }: {
                   </span>
                   <ButtonBase type="button" className="flex min-w-0 flex-1 items-center gap-(--layout-sm) self-stretch text-left hover:text-accent-ink"
                     title={page.url} onClick={() => open(page.url)}>
-                    <WebLinkIcon className={iconSize.row + ' shrink-0 text-dialog-hint'} />
+                    <SiteIcon page={page} />
                     <span className="truncate">{page.title || page.url}</span>
                     {page.title && <span className="hidden max-w-[36%] shrink-0 truncate text-dialog-hint @min-[440px]/history:block">{host}</span>}
                   </ButtonBase>

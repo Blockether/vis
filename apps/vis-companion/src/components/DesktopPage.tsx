@@ -7,7 +7,7 @@ import { currentPrivateRoute, proxyOptions, watchPrivateLinks, type HostInvoke }
 
 export type Selection = { label: string; path: string };
 export type BrowserReply = { kind: 'browser'; id: string; ok: boolean; text: string; reset?: boolean };
-export type PageEvent = BrowserReply | { kind: 'download'; ok: boolean } | { kind: 'load'; url: string; loading: boolean } | ({ kind: 'selection'; url: string } & Selection) | { kind: 'cancel' };
+export type PageEvent = BrowserReply | { kind: 'title'; url: string; title: string } | { kind: 'download'; ok: boolean } | { kind: 'load'; url: string; loading: boolean } | ({ kind: 'selection'; url: string } & Selection) | { kind: 'cancel' };
 type Bounds = { x: number; y: number; width: number; height: number };
 type Navigation = { kind: 'browser'; id: string; command: BrowserCommand } | { kind: 'back' | 'forward' | 'reload' } | { kind: 'navigate'; url: string }
   | { kind: 'annotate'; active: boolean } | { kind: 'zoom'; factor: number };

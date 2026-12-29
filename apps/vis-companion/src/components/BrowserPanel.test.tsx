@@ -89,6 +89,11 @@ it('uses the active gateway route in the desktop view and hides it on tab change
   expect(screen.queryByTitle('Browser page')).toBeNull();
   act(() => notify({ kind: 'load', url: 'https://site.test/details', loading: false }));
   expect(address()).toHaveValue('https://site.test/details');
+  act(() => notify({ kind: 'title', url: 'https://site.test/details', title: 'Site details' }));
+  click('Browser options');
+  fireEvent.click(screen.getByRole('menuitem', { name: 'History' }));
+  expect(screen.getByText('Site details')).toBeVisible();
+  click('Close history');
   expect(screen.getByRole('button', { name: 'Back' })).toBeDisabled();
   const pick = { kind: 'selection', url: 'https://site.test/updated?draft=private', label: 'Save', path: 'button#save' } as const;
   act(() => notify(pick));
