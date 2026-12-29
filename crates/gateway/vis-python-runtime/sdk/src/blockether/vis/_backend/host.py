@@ -21,7 +21,7 @@ from collections.abc import (
 from contextlib import aclosing
 from os import PathLike
 from pathlib import PurePosixPath
-from typing import TYPE_CHECKING, Any, TypeVar, cast
+from typing import TYPE_CHECKING, Protocol, TypedDict, TypeVar, cast
 
 from blockether.vis import _attachments, _binding, _records, errors, hooks, secrets
 from blockether.vis._backend._live_view_routes import (
@@ -32,6 +32,7 @@ from blockether.vis._backend._live_view_routes import (
 from blockether.vis._backend._transport import (
     Response,
     SessionOptions,
+    _field,
     snapshot_manifest,
 )
 from blockether.vis._binding import Binding
@@ -39,6 +40,7 @@ from blockether.vis._symbols import _app_hook_ref
 from blockether.vis._wire import JSONValue, apply
 
 if TYPE_CHECKING:
+    from blockether.vis import _types_generated as _types
     from blockether.vis._backend import Args, Target
 
 
@@ -123,18 +125,74 @@ class _AttachmentLimit:
         return self.value
 
 
+class Door(Protocol):
+    """The operations of the engine that `HostBackend` calls by name."""
+
+    def log(self, level: str, message: str, owner: str | None) -> None: ...
+
+    def contract_problems(
+        self, name: str, definition: str | None, value: str
+    ) -> list[str]: ...
+
+    def setting_declarations(
+        self, specs: list[dict[str, object]]
+    ) -> list[_types.Setting]: ...
+
+    def setting_root(self) -> str: ...
+
+    def setting(self, id: str, default: JSONValue) -> JSONValue: ...
+
+    def request(self, frame: str) -> str: ...
+
+    def request_input(
+        self,
+        request_json: str,
+        validator_arities_json: str,
+        run_validator: Callable[[str, int, str, str], str],
+    ) -> str: ...
+
+    def live(self, envelope_json: str, listener: object = None) -> str: ...
+
+    def call_tool(self, tool: str, args: object, kwargs: object) -> object: ...
+
+    def activity(self, presentation: object) -> bool: ...
+
+    def has_attachment_store(self) -> bool: ...
+
+    def async_start(self, member: str, args: tuple[object, ...]) -> str: ...
+
+    def async_poll(self, id: str) -> _DoorReply | None: ...
+
+    def async_cancel(self, id: str) -> None: ...
+
+    def stream_open(
+        self, path: str, path_params: Mapping[str, str], query: Mapping[str, object]
+    ) -> str: ...
+
+    def stream_poll(self, key: str, wait_ms: int) -> list[object] | None: ...
+
+    def stream_close(self, key: str) -> None: ...
+
+
+class _DoorReply(TypedDict):
+    """The end of an async call: an error or its value."""
+
+    error: str
+    value: object
+
+
 class HostBackend(LiveViewRoutes):
     """Use the engine's extension door, not a separate gateway connection."""
 
-    def __init__(self, door: Any) -> None:
-        self.door = door
-        self.registration: dict[str, Any] = {"spec": None}
+    def __init__(self, door: object) -> None:
+        self.door = cast("Door", door)
+        self.registration: dict[str, object] = {"spec": None}
 
     def log(self, level: str, message: str, owner: str | None) -> None:
         self.door.log(level, message, owner)
 
     def contract_problems(
-        self, name: str, definition: str | None, value: Any
+        self, name: str, definition: str | None, value: object
     ) -> list[str]:
         return self.door.contract_problems(
             name, definition, json.dumps(value, allow_nan=False)
@@ -142,7 +200,7 @@ class HostBackend(LiveViewRoutes):
 
     def setting_declarations(
         self, specs: list[dict[str, object]]
-    ) -> list[dict[str, Any]]:
+    ) -> list[_types.Setting]:
         return self.door.setting_declarations(specs)
 
     @staticmethod
@@ -157,7 +215,7 @@ class HostBackend(LiveViewRoutes):
         route: str,
         *,
         path: Mapping[str, object],
-        query: Mapping[str, object],
+        query: Mapping[str, object] | None,
         body: object = None,
         content: bytes | None = None,
         timeout: float | None = None,
@@ -175,7 +233,7 @@ class HostBackend(LiveViewRoutes):
             raise errors.ProtocolError("malformed host reply") from None
         return self._response(raw)
 
-    async def _door(self, member: str, *args: Any) -> Any:
+    async def _door(self, member: str, *args: object) -> object:
         if not hasattr(self.door, "async_start"):
             return await asyncio.to_thread(getattr(self.door, member), *args)
         id = self.door.async_start(member, args)
@@ -194,7 +252,7 @@ class HostBackend(LiveViewRoutes):
         route: str,
         *,
         path: Mapping[str, object],
-        query: Mapping[str, object],
+        query: Mapping[str, object] | None,
         body: object = None,
         content: bytes | None = None,
         timeout: float | None = None,
@@ -203,9 +261,9 @@ class HostBackend(LiveViewRoutes):
             method, route, path, query, body if content is None else content
         )
         raw = await self._door("request", json.dumps(frame, allow_nan=False))
-        return self._door_response(raw)
+        return self._door_response(cast(str, raw))
 
-    def call(self, op: str, args: Args, binding: Binding) -> Any:
+    def call(self, op: str, args: Args, binding: Binding) -> object:
         self._admit(op)
         if op == "Setting.get":
             setting = args["self"]
@@ -218,7 +276,7 @@ class HostBackend(LiveViewRoutes):
         if op == "tools.call":
             _binding.call(binding)
             return self.door.call_tool(
-                args["name"],
+                cast(str, args["name"]),
                 _records.tool_data(args["args"]),
                 _records.tool_data(args["kwargs"]),
             )
@@ -248,12 +306,14 @@ class HostBackend(LiveViewRoutes):
                 return self._callback_attachment_result(op, args, raw)
         return super().call(op, args, binding)
 
-    async def acall(self, op: str, args: Args, binding: Binding) -> Any:
+    async def acall(self, op: str, args: Args, binding: Binding) -> object:
         self._admit(op)
         if op == "Setting.get":
             setting = args["self"]
             default = (
-                self._setting_default(setting, await self._door("setting_root"))
+                self._setting_default(
+                    setting, cast(str, await self._door("setting_root"))
+                )
                 if setting.get("read") is not None
                 else setting["default"]
             )
@@ -267,23 +327,20 @@ class HostBackend(LiveViewRoutes):
                 _records.tool_data(args["kwargs"]),
             )
         if op == "hitl.ask":
-            return json.loads(await self._door("request_input", *self._input(args)))
+            answer = await self._door("request_input", *self._input(args))
+            return json.loads(cast(str, answer))
         if (params := self._view_open_args(op, args)) is not None and (
             opening := self._view_listener(params, binding, _compiled_reload_ref)
         ) is not None:
             request, relay = opening
-            raw = await self._door("live", json.dumps(request), relay)
+            raw = cast(str, await self._door("live", json.dumps(request), relay))
             return self._view_reply(request, json.loads(raw), params, relay)
         if op in _VIEW_WATCH_DOORS and self._owns_view(args, binding):
-            return json.loads(
-                await self._door("live", json.dumps(self._view_watch_payload(op, args)))
-            )
+            watch = json.dumps(self._view_watch_payload(op, args))
+            return json.loads(cast(str, await self._door("live", watch)))
         if op in _VIEW_DOORS and self._owns_view(args, binding):
-            return json.loads(
-                await self._door(
-                    "live", json.dumps(self._view_payload(op, args, binding))
-                )
-            )
+            change = json.dumps(self._view_payload(op, args, binding))
+            return json.loads(cast(str, await self._door("live", change)))
         if (door := self._callback_attachment_door(op, args, binding)) is not None:
             if await self._door("has_attachment_store"):
                 return self._callback_attachment_result(
@@ -293,7 +350,7 @@ class HostBackend(LiveViewRoutes):
 
     def _callback_attachment_door(
         self, op: str, args: Args, binding: Binding
-    ) -> tuple[Any, ...] | None:
+    ) -> tuple[str, *tuple[object, ...]] | None:
         # The calling block can see artifacts that the gateway cannot see yet.
         if binding.call is None or args.get("session") != binding.session_id:
             return None
@@ -310,15 +367,15 @@ class HostBackend(LiveViewRoutes):
             return ("read_attachment", args["self"]["id"], None)
         return None
 
-    def _callback_attachment_result(self, op: str, args: Args, raw: Any) -> Any:
+    def _callback_attachment_result(self, op: str, args: Args, raw: object) -> object:
         if op == "Attachment.read":
-            return base64.b64decode(raw) if raw else b""
+            return base64.b64decode(cast(str, raw)) if raw else b""
         if op == "Attachment.get":
-            row = _attachments._attachment_json(raw, "get_attachment")
+            row = _attachments._attachment_json(cast(str, raw), "get_attachment")
             return {"session_id": args["session"], **_attachments._attachment_row(row)}
         rows = [
             {"session_id": args["session"], **_attachments._attachment_row(row)}
-            for row in _attachments._attachment_json(raw, "list_attachments")
+            for row in _attachments._attachment_json(cast(str, raw), "list_attachments")
         ]
         name = args["name"]
         return (
@@ -327,7 +384,9 @@ class HostBackend(LiveViewRoutes):
             else [row for row in rows if row.get("filename") == name]
         )
 
-    def _input(self, args: Args) -> tuple[Any, ...]:
+    def _input(
+        self, args: Args
+    ) -> tuple[str, str, Callable[[str, int, str, str], str]]:
         from blockether.vis._entities.view import _validator_arity
 
         options = cast("dict[str, JSONValue]", dict(args["options"]))
@@ -344,7 +403,7 @@ class HostBackend(LiveViewRoutes):
                     "timeout must be a finite nonnegative number of seconds"
                 )
             options["timeout_ms"] = math.ceil(seconds * 1000)
-        validators: dict[str, list[Any]] = {}
+        validators: dict[str, list[_Validator]] = {}
         request = _request_spec(
             args["title"],
             cast("Sequence[Mapping[str, object]]", args["nodes"]),
@@ -376,7 +435,7 @@ class HostBackend(LiveViewRoutes):
             raise ValueError("project must be an absolute path on the host machine")
         return {"root": str(path), "channel": "app"}
 
-    def _local(self, op_id: str, args: Args, binding: Binding) -> Any:
+    def _local(self, op_id: str, args: Args, binding: Binding) -> object:
         op = op_id
         if self._dispatch.operation(op)["scope"] == "call":
             _binding.call(binding)
@@ -422,7 +481,7 @@ class HostBackend(LiveViewRoutes):
             return "python_" + name
         return "tool_call_provider" if name == "provider" else name
 
-    async def _alocal(self, op_id: str, args: Args, binding: Binding) -> Any:
+    async def _alocal(self, op_id: str, args: Args, binding: Binding) -> object:
         op = op_id
         mod, name = op.split(".")
         if op == "activity.publish":
@@ -436,9 +495,8 @@ class HostBackend(LiveViewRoutes):
                 "show_attachment", args["self"]["id"], None
             )
             shown = await self._door("show_attachment", *target)
-            return dict(
-                zip(("id", "filename", "media_type", "size"), shown, strict=True)
-            )
+            row = cast("tuple[object, ...]", shown)
+            return dict(zip(("id", "filename", "media_type", "size"), row, strict=True))
         if op == "secrets.write_file":
             return await asyncio.to_thread(apply, secrets._write_private_file, args)
         if mod == "python" or (mod == "context" and name != "env"):
@@ -447,13 +505,13 @@ class HostBackend(LiveViewRoutes):
             return await self._door(self._member(mod, name))
         return self._local(op, args, binding)
 
-    async def _publish_attachment(self, args: Args) -> Any:
+    async def _publish_attachment(self, args: Args) -> object:
         limit = await self._door("attachment_limit")
         data, name, path, _ = await asyncio.to_thread(
             _attachments._attachment_source,
             args["source"],
             args["filename"],
-            _AttachmentLimit(limit),
+            _AttachmentLimit(cast("int | None", limit)),
         )
         options = {
             "filename": name,
@@ -472,20 +530,22 @@ class HostBackend(LiveViewRoutes):
         raw = await self._door(
             member, {key: value for key, value in options.items() if value is not None}
         )
-        row = _attachments._attachment_row(_attachments._attachment_json(raw, "attach"))
+        row = _attachments._attachment_row(
+            _attachments._attachment_json(cast(str, raw), "attach")
+        )
         row.pop("display", None)
         row.pop("is_document", None)
         return row
 
     def stream(
         self, op: str, args: Args, binding: Binding
-    ) -> Generator[Any, None, None]:
+    ) -> Generator[object, None, None]:
         self._admit(op)
         return super().stream(op, args, binding)
 
     async def astream(
         self, op: str, args: Args, binding: Binding
-    ) -> AsyncGenerator[Any, None]:
+    ) -> AsyncGenerator[object, None]:
         self._admit(op)
         async with aclosing(super().astream(op, args, binding)) as events:
             async for event in events:
@@ -495,16 +555,17 @@ class HostBackend(LiveViewRoutes):
         self,
         method: str,
         path: str,
-        path_params: Mapping[str, Any],
+        path_params: Mapping[str, str],
         query: Mapping[str, object],
         body: object,
         timeout: float | None,
-    ) -> Generator[Any, None, None]:
+    ) -> Generator[object, None, None]:
         if path.endswith("/jobs/:job-id/events"):
             target = path.removesuffix("/events")
             previous = None
             while True:
-                job = self._request(method, target, path_params, {}, None, timeout)
+                raw = self._request(method, target, path_params, {}, None, timeout)
+                job = cast("_types.VoiceJob", raw)
                 if job != previous:
                     yield job
                     previous = job
@@ -513,9 +574,10 @@ class HostBackend(LiveViewRoutes):
                 time.sleep(0.15)
         elif path == "/v1/sessions/:sid/events-since":
             while True:
-                page = self._request(method, path, path_params, query, body, timeout)
+                raw = self._request(method, path, path_params, query, body, timeout)
+                page = cast("_types.SessionEvents", raw)
                 yield from page["events"]
-                query = {**query, "cursor": page["cursor"]}
+                query = {**query, "cursor": _field(raw, "cursor", int)}
                 time.sleep(0.15)
         else:
             key = self.door.stream_open(path, path_params, query)
@@ -529,18 +591,19 @@ class HostBackend(LiveViewRoutes):
         self,
         method: str,
         path: str,
-        path_params: Mapping[str, Any],
+        path_params: Mapping[str, str],
         query: Mapping[str, object],
         body: object,
         timeout: float | None,
-    ) -> AsyncIterator[Any]:
+    ) -> AsyncIterator[object]:
         if path.endswith("/jobs/:job-id/events"):
             target = path.removesuffix("/events")
             previous = None
             while True:
-                job = await self._arequest(
+                raw = await self._arequest(
                     method, target, path_params, {}, None, timeout
                 )
+                job = cast("_types.VoiceJob", raw)
                 if job != previous:
                     yield job
                     previous = job
@@ -549,18 +612,19 @@ class HostBackend(LiveViewRoutes):
                 await asyncio.sleep(0.15)
         elif path == "/v1/sessions/:sid/events-since":
             while True:
-                page = await self._arequest(
+                raw = await self._arequest(
                     method, path, path_params, query, body, timeout
                 )
+                page = cast("_types.SessionEvents", raw)
                 for event in page["events"]:
                     yield event
-                query = {**query, "cursor": page["cursor"]}
+                query = {**query, "cursor": _field(raw, "cursor", int)}
                 await asyncio.sleep(0.15)
         else:
             key = self.door.stream_open(path, path_params, query)
             try:
                 while (page := await self._door("stream_poll", key, 150)) is not None:
-                    for event in page:
+                    for event in cast("list[object]", page):
                         yield event
             finally:
                 self.door.stream_close(key)

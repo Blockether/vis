@@ -8,11 +8,15 @@ from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
 from functools import partial
 from pathlib import Path
-from typing import Any, TypeVar, TypeVarTuple
+from typing import TYPE_CHECKING, TypeVar, TypeVarTuple, Unpack, cast
 
 from blockether.vis import _binding, errors
 from blockether.vis._backend._route_methods import AsyncRoutes, Routes
 from blockether.vis._ops import Maker, operation
+
+if TYPE_CHECKING:
+    from blockether.vis._backend._routes import RouteBackend
+    from blockether.vis._backend._transport import CallOptions, Response
 
 __all__ = [
     "routes",
@@ -30,23 +34,29 @@ _R = TypeVar("_R")
 
 
 class _RouteDoor:
-    def __init__(self, backend: Any) -> None:
+    def __init__(self, backend: RouteBackend) -> None:
         self._backend = backend
 
-    def _request(self, *args: Any, **options: Any) -> Any:
-        return self._backend.request(*args, **({"path": {}, "query": {}} | options))
+    def _request(
+        self, method: str, route: str, **options: Unpack[CallOptions]
+    ) -> Response:
+        given: CallOptions = {"path": {}, "query": {}}
+        given.update(options)
+        return self._backend.request(method, route, **given)
 
-    async def _arequest(self, *args: Any, **options: Any) -> Any:
-        return await self._backend.arequest(
-            *args, **({"path": {}, "query": {}} | options)
-        )
+    async def _arequest(
+        self, method: str, route: str, **options: Unpack[CallOptions]
+    ) -> Response:
+        given: CallOptions = {"path": {}, "query": {}}
+        given.update(options)
+        return await self._backend.arequest(method, route, **given)
 
 
 def routes() -> Routes:
     """Return the low-level gateway routes of the current binding."""
     binding = _binding.get("sync")
     if binding.flavor == "host":
-        return Routes(_RouteDoor(binding.backend))
+        return Routes(_RouteDoor(cast("RouteBackend", binding.backend)))
     if (current := getattr(binding.backend, "_sdk_routes", None)) is None:
         raise errors.NotSupported("this backend has no gateway routes")
     return current
@@ -56,7 +66,7 @@ def _async_routes() -> AsyncRoutes:
     """Return the async low-level gateway routes of the current binding."""
     binding = _binding.get("async")
     if binding.flavor == "host":
-        return AsyncRoutes(_RouteDoor(binding.backend))
+        return AsyncRoutes(_RouteDoor(cast("RouteBackend", binding.backend)))
     if (current := getattr(binding.backend, "_sdk_routes", None)) is None:
         raise errors.NotSupported("this backend has no gateway routes")
     return current

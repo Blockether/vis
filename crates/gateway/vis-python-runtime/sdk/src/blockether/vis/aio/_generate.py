@@ -12,10 +12,10 @@ import subprocess
 import sys
 import textwrap
 from argparse import ArgumentParser
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import ModuleType
-from typing import Any, cast, get_overloads
+from typing import cast, get_overloads
 
 from blockether import vis
 from blockether.vis import aio
@@ -65,7 +65,7 @@ class _Annotation(ast.NodeTransformer):
             return ast.Name(id=name)
         if name in _ENTITIES:
             return self._entity(name)
-        if name in {"Any", "Literal", "Self"}:
+        if name in {"Literal", "Self"}:
             self.imports.add(f"from typing import {name}")
         elif name == "builtins":
             self.imports.add("import builtins")
@@ -73,7 +73,7 @@ class _Annotation(ast.NodeTransformer):
             self.imports.add(f"from {self.source} import {name}")
         return node
 
-    def text(self, value: Any, *, stream: bool = False) -> str:
+    def text(self, value: object, *, stream: bool = False) -> str:
         text = value if isinstance(value, str) else inspect.formatannotation(value)
         # A starred variadic parameter is valid in a signature, not an eval.
         if text.startswith("*"):
@@ -101,8 +101,8 @@ class _Annotation(ast.NodeTransformer):
 
 def _function(
     name: str,
-    runtime: Any,
-    original: Any,
+    runtime: Callable[..., object],
+    original: Callable[..., object],
     entity: str | None,
     imports: set[str],
     *,
@@ -235,7 +235,7 @@ def _entity(sync: type, twin: type) -> str:
             annotation = _Annotation(sync.__module__, sync.__name__, imports)
             returns = annotation.text(sync.__annotations__[name])
             body.extend(["    @property", f"    def {name}(self) -> {returns}: ..."])
-        elif isinstance(decl, property):
+        elif isinstance(decl, property) and decl.fget is not None:
             body.extend(
                 "    " + line
                 for line in _function(
@@ -314,7 +314,7 @@ def stubs() -> dict[str, str]:
     return files
 
 
-def _route_annotation(value: Any, routes: ModuleType) -> Any:
+def _route_annotation(value: object, routes: ModuleType) -> object:
     if value is _EMPTY or isinstance(value, str):
         return value
     if value is routes.Query:
@@ -359,7 +359,7 @@ def routes_stub() -> str:
 
     imports = {
         "from collections.abc import AsyncIterator, Iterator, Mapping",
-        "from typing import Any, Literal, Protocol, TypeAlias",
+        "from typing import Literal, Protocol, TypeAlias, Unpack",
         "from blockether.vis import _types_generated as _types",
         "from blockether.vis._backend import _transport as _client",
         "from blockether.vis._types_generated import JSONValue",
@@ -368,11 +368,12 @@ def routes_stub() -> str:
         "Query: TypeAlias = Mapping[str, str | int | float | bool | None]",
         "",
         "class _RouteClient(Protocol):",
-        "    def _request(self, *args: Any, **kwargs: Any) -> _client.Response: ...",
+        "    def _request(self, method: str, route: str,"
+        " **options: Unpack[_client.CallOptions]) -> _client.Response: ...",
         "",
         "class _AsyncRouteClient(Protocol):",
-        "    async def _arequest(self, *args: Any, **kwargs: Any)"
-        " -> _client.Response: ...",
+        "    async def _arequest(self, method: str, route: str,"
+        " **options: Unpack[_client.CallOptions]) -> _client.Response: ...",
         "",
         "class Routes:",
         _docstring(routes.Routes),

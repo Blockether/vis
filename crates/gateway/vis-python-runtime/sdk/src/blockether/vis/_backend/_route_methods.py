@@ -20,13 +20,14 @@ from inspect import Parameter, Signature, isasyncgen, isgenerator, signature, un
 from types import MappingProxyType
 from typing import (
     TYPE_CHECKING,
-    Any,
     Concatenate,
     Literal,
     ParamSpec,
     Protocol,
     TypeAlias,
     TypeVar,
+    Unpack,
+    cast,
     runtime_checkable,
 )
 
@@ -41,19 +42,27 @@ if TYPE_CHECKING:
 
 Query: TypeAlias = Mapping[str, str | int | float | bool | None] | None
 _EMPTY_QUERY: Query = MappingProxyType({})
+_StreamCall = tuple[
+    str, str, Mapping[str, str], Mapping[str, object], None, float | None
+]
 
 
 _P = ParamSpec("_P")
 _T = TypeVar("_T")
-_Exchange = Generator[tuple[tuple[Any, ...], dict[str, Any]], _client.Response, _T]
+_Call = tuple[tuple[str, str], _client.CallOptions]
+_Exchange = Generator[_Call, _client.Response, _T]
 
 
 class _RouteClient(Protocol):
-    def _request(self, *args: Any, **kwargs: Any) -> _client.Response: ...
+    def _request(
+        self, method: str, route: str, **options: Unpack[_client.CallOptions]
+    ) -> _client.Response: ...
 
 
 class _AsyncRouteClient(Protocol):
-    async def _arequest(self, *args: Any, **kwargs: Any) -> _client.Response: ...
+    async def _arequest(
+        self, method: str, route: str, **options: Unpack[_client.CallOptions]
+    ) -> _client.Response: ...
 
 
 @runtime_checkable
@@ -62,18 +71,26 @@ class _StreamRouteClient(Protocol):
     def _backend(self) -> RouteBackend: ...
 
 
-def _request(*args: Any, **kwargs: Any) -> tuple[tuple[Any, ...], dict[str, Any]]:
-    return args, kwargs
+class _Signed(Protocol):
+    __signature__: Signature
 
 
-def _publish_signature(wrapper: Any, source: Any, result: str | None = None) -> None:
+def _request(method: str, route: str, **options: Unpack[_client.CallOptions]) -> _Call:
+    return (method, route), options
+
+
+def _publish_signature(
+    wrapper: Callable[..., object],
+    source: Callable[..., object],
+    result: str | None = None,
+) -> None:
     public = signature(source)
     if result is not None:
         public = public.replace(return_annotation=result)
     elif not hasattr(source, "__signature__"):
         result = public.return_annotation.removeprefix("_Exchange[").removesuffix("]")
         public = public.replace(return_annotation=result)
-    wrapper.__signature__ = public
+    cast("_Signed", wrapper).__signature__ = public
     wrapper.__annotations__ = {
         **source.__annotations__,
         "return": public.return_annotation,
@@ -96,7 +113,7 @@ def _sync_route(
 
 def _async_route(spec: Callable[..., _Exchange[_T]]) -> Callable[..., Awaitable[_T]]:
     @wraps(spec)
-    async def request(self: AsyncRoutes, *args: Any, **kwargs: Any) -> _T:
+    async def request(self: AsyncRoutes, *args: object, **kwargs: object) -> _T:
         with closing(spec(self, *args, **kwargs)) as exchange:
             positional, options = next(exchange)
             response = await self._client._arequest(*positional, **options)
@@ -3107,8 +3124,12 @@ def _add_owner_routes() -> None:
 
 
 def _owner_route(
-    name: str, method: str, path: str, names: dict[str, str], spec: dict[str, Any]
-) -> Callable[..., Any]:
+    name: str,
+    method: str,
+    path: str,
+    names: dict[str, str],
+    spec: _client.RouteOperation,
+) -> Callable[..., _Exchange[object]]:
     parameter = Parameter
     request = spec["request"]
     body = {"json": "body", "binary": "content"}.get(request)
@@ -3147,7 +3168,7 @@ def _owner_route(
         return_annotation=annotation,
     )
 
-    def source(*args: Any, **kwargs: Any) -> _Exchange[Any]:
+    def source(*args: object, **kwargs: object) -> _Exchange[object]:
         bound = public.bind(*args, **kwargs)
         bound.apply_defaults()
         values = bound.arguments
@@ -3183,9 +3204,11 @@ def _owner_route(
 
 
 def _stream_routes(
-    source: Callable[..., Any], path: str, names: dict[str, str]
-) -> tuple[Callable[..., Any], Callable[..., Any]]:
-    def params(self: Any, *args: Any, **kwargs: Any) -> tuple[Any, ...]:
+    source: Callable[..., _Exchange[object]], path: str, names: dict[str, str]
+) -> tuple[Callable[..., object], Callable[..., object]]:
+    def params(
+        self: Routes | AsyncRoutes, *args: object, **kwargs: object
+    ) -> _StreamCall:
         bound = signature(source).bind(self, *args, **kwargs)
         bound.apply_defaults()
         values = bound.arguments
@@ -3193,13 +3216,13 @@ def _stream_routes(
             "GET",
             path,
             {wire: values[key] for wire, key in names.items()},
-            values["query"],
+            values["query"] or {},
             None,
             values["timeout"],
         )
 
     @wraps(source)
-    def stream(self: Routes, *args: Any, **kwargs: Any) -> Iterator[Any]:
+    def stream(self: Routes, *args: object, **kwargs: object) -> Iterator[object]:
         client = self._client
         assert isinstance(client, _StreamRouteClient)
         events = client._backend._stream(*params(self, *args, **kwargs))
@@ -3209,8 +3232,8 @@ def _stream_routes(
 
     @wraps(source)
     async def astream(
-        self: AsyncRoutes, *args: Any, **kwargs: Any
-    ) -> AsyncIterator[Any]:
+        self: AsyncRoutes, *args: object, **kwargs: object
+    ) -> AsyncIterator[object]:
         client = self._client
         assert isinstance(client, _StreamRouteClient)
         events = client._backend._astream(*params(self, *args, **kwargs))

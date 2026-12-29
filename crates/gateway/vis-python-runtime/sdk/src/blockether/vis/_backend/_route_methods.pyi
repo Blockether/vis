@@ -5,15 +5,19 @@ from blockether.vis import _types_generated as _types
 from blockether.vis._backend import _transport as _client
 from blockether.vis._types_generated import JSONValue
 from collections.abc import AsyncIterator, Iterator, Mapping
-from typing import Any, Literal, Protocol, TypeAlias
+from typing import Literal, Protocol, TypeAlias, Unpack
 
 Query: TypeAlias = Mapping[str, str | int | float | bool | None]
 
 class _RouteClient(Protocol):
-    def _request(self, *args: Any, **kwargs: Any) -> _client.Response: ...
+    def _request(
+        self, method: str, route: str, **options: Unpack[_client.CallOptions]
+    ) -> _client.Response: ...
 
 class _AsyncRouteClient(Protocol):
-    async def _arequest(self, *args: Any, **kwargs: Any) -> _client.Response: ...
+    async def _arequest(
+        self, method: str, route: str, **options: Unpack[_client.CallOptions]
+    ) -> _client.Response: ...
 
 class Routes:
     """One method for each gateway route that the SDK can call.
@@ -692,7 +696,7 @@ class Routes:
     ) -> _types.AppDoorAnswer | _types.SdkViewResult: ...
     def post_apps_archive(
         self, view_id: str, *, query: Query = ..., timeout: float | None = ...
-    ) -> _types.AppDoorAnswer: ...
+    ) -> _types.SdkViewArchived: ...
     def post_apps_close(
         self,
         view_id: str,
@@ -708,7 +712,7 @@ class Routes:
         body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-    ) -> _types.AppDoorAnswer: ...
+    ) -> _types.SdkViewReplyAnswer: ...
     def post_apps_submission(
         self,
         view_id: str,
@@ -716,7 +720,7 @@ class Routes:
         body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-    ) -> _types.AppDoorAnswer: ...
+    ) -> _types.SdkViewSubmissionAnswer: ...
     def post_apps_validated(
         self,
         view_id: str,
@@ -724,7 +728,7 @@ class Routes:
         body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-    ) -> _types.AppDoorAnswer: ...
+    ) -> _types.SdkViewValidated: ...
     def post_apps_watch(
         self,
         view_id: str,
@@ -1321,7 +1325,7 @@ class Routes:
         *,
         query: Query = ...,
         timeout: float | None = ...,
-    ) -> _types.AppDoorAnswer: ...
+    ) -> _types.SdkViewArchived: ...
     def post_session_views_live_close(
         self,
         session_id: str,
@@ -1339,7 +1343,7 @@ class Routes:
         body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-    ) -> _types.AppDoorAnswer: ...
+    ) -> _types.SdkViewReplyAnswer: ...
     def post_session_views_live_submission(
         self,
         session_id: str,
@@ -1348,7 +1352,7 @@ class Routes:
         body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-    ) -> _types.AppDoorAnswer: ...
+    ) -> _types.SdkViewSubmissionAnswer: ...
     def post_session_views_live_validated(
         self,
         session_id: str,
@@ -1357,7 +1361,7 @@ class Routes:
         body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-    ) -> _types.AppDoorAnswer: ...
+    ) -> _types.SdkViewValidated: ...
     def post_session_views_live_watch(
         self,
         session_id: str,
@@ -2171,7 +2175,7 @@ class AsyncRoutes:
     ) -> _types.AppDoorAnswer | _types.SdkViewResult: ...
     async def post_apps_archive(
         self, view_id: str, *, query: Query = ..., timeout: float | None = ...
-    ) -> _types.AppDoorAnswer: ...
+    ) -> _types.SdkViewArchived: ...
     async def post_apps_close(
         self,
         view_id: str,
@@ -2187,7 +2191,7 @@ class AsyncRoutes:
         body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-    ) -> _types.AppDoorAnswer: ...
+    ) -> _types.SdkViewReplyAnswer: ...
     async def post_apps_submission(
         self,
         view_id: str,
@@ -2195,7 +2199,7 @@ class AsyncRoutes:
         body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-    ) -> _types.AppDoorAnswer: ...
+    ) -> _types.SdkViewSubmissionAnswer: ...
     async def post_apps_validated(
         self,
         view_id: str,
@@ -2203,7 +2207,7 @@ class AsyncRoutes:
         body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-    ) -> _types.AppDoorAnswer: ...
+    ) -> _types.SdkViewValidated: ...
     async def post_apps_watch(
         self,
         view_id: str,
@@ -2800,7 +2804,7 @@ class AsyncRoutes:
         *,
         query: Query = ...,
         timeout: float | None = ...,
-    ) -> _types.AppDoorAnswer: ...
+    ) -> _types.SdkViewArchived: ...
     async def post_session_views_live_close(
         self,
         session_id: str,
@@ -2818,7 +2822,7 @@ class AsyncRoutes:
         body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-    ) -> _types.AppDoorAnswer: ...
+    ) -> _types.SdkViewReplyAnswer: ...
     async def post_session_views_live_submission(
         self,
         session_id: str,
@@ -2827,7 +2831,7 @@ class AsyncRoutes:
         body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-    ) -> _types.AppDoorAnswer: ...
+    ) -> _types.SdkViewSubmissionAnswer: ...
     async def post_session_views_live_validated(
         self,
         session_id: str,
@@ -2836,7 +2840,7 @@ class AsyncRoutes:
         body: JSONValue = ...,
         query: Query = ...,
         timeout: float | None = ...,
-    ) -> _types.AppDoorAnswer: ...
+    ) -> _types.SdkViewValidated: ...
     async def post_session_views_live_watch(
         self,
         session_id: str,

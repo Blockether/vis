@@ -10,7 +10,7 @@ from collections.abc import AsyncGenerator, Callable, Generator, Iterator, Mappi
 from contextlib import contextmanager
 from pathlib import Path
 from threading import get_ident
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, cast
 
 from blockether.vis import _attachments, _binding, _records, errors
 from blockether.vis._backend._extension_waits import ainput, input_answer
@@ -22,7 +22,9 @@ from blockether.vis._wire import to_wire
 
 if TYPE_CHECKING:
     from blockether.vis._backend import Args
+    from blockether.vis._backend._extension_waits import _Validators
     from blockether.vis._binding import CallRecord
+    from blockether.vis._wire import JSONObject
 
 _CONTEXT = {
     "context.session_root": "session-root",
@@ -41,16 +43,20 @@ class ServiceBackend(PackageViews):
 
     def __init__(self) -> None:
         super().__init__()
-        self._active: (
-            tuple[Callable[[str, Any], Any], Mapping[str, Any], int] | None
-        ) = None
+        self._active: tuple[Callable[[str, object], object], CallRecord, int] | None = (
+            None
+        )
 
     @contextmanager
     def activate(
-        self, owner: str, request: Mapping[str, Any], exchange: Callable[..., Any]
+        self, owner: str, request: Mapping[str, object], exchange: Callable[..., object]
     ) -> Iterator[None]:
         context = cast(
-            "CallRecord", {**request.get("context", {}), "id": request.get("call")}
+            "CallRecord",
+            {
+                **cast("JSONObject", request.get("context", {})),
+                "id": request.get("call"),
+            },
         )
         parent = self._active
         self._active = (
@@ -73,7 +79,7 @@ class ServiceBackend(PackageViews):
         finally:
             self._active = parent
 
-    def _invoke(self, service: str, payload: Any = None) -> Any:
+    def _invoke(self, service: str, payload: object = None) -> object:
         # A nested call can own the connection only while its parent is paused.
         active, binding = self._active, _binding.current.get()
         if (
@@ -91,18 +97,19 @@ class ServiceBackend(PackageViews):
         self._invoke("log", [level, message])
 
     def contract_problems(
-        self, name: str, definition: str | None, value: Any
+        self, name: str, definition: str | None, value: object
     ) -> list[str]:
-        return self._invoke("contract-problems", [name, definition or "#", value])
+        found = self._invoke("contract-problems", [name, definition or "#", value])
+        return cast("list[str]", found)
 
     def request(
         self,
         method: str,
         route: str,
         *,
-        path: Mapping[str, Any],
-        query: Mapping[str, Any],
-        body: Any = None,
+        path: Mapping[str, object],
+        query: Mapping[str, object] | None,
+        body: object = None,
         content: bytes | None = None,
         timeout: float | None = None,
     ) -> Response:
@@ -111,10 +118,28 @@ class ServiceBackend(PackageViews):
         )
         return self._response(self._invoke("gateway-request", frame))
 
-    async def arequest(self, method: str, route: str, **options: Any) -> Response:
-        return self.request(method, route, **options)
+    async def arequest(
+        self,
+        method: str,
+        route: str,
+        *,
+        path: Mapping[str, object],
+        query: Mapping[str, object] | None,
+        body: object = None,
+        content: bytes | None = None,
+        timeout: float | None = None,
+    ) -> Response:
+        return self.request(
+            method,
+            route,
+            path=path,
+            query=query,
+            body=body,
+            content=content,
+            timeout=timeout,
+        )
 
-    def _publish(self, args: Args) -> Any:
+    def _publish(self, args: Args) -> dict[str, object]:
         source = args["source"]
         data, name, path = _attachments._attachment_value(source, args["filename"])
         payload = {
@@ -131,17 +156,15 @@ class ServiceBackend(PackageViews):
             payload["base64"] = base64.b64encode(data).decode("ascii")
         else:
             payload["path"] = path
-        row = self._invoke(
-            "attach",
-            {key: value for key, value in payload.items() if value is not None},
-        )
+        given = {key: value for key, value in payload.items() if value is not None}
+        row = self._invoke("attach", given)
         return {
             key: value
-            for key, value in row.items()
+            for key, value in cast("JSONObject", row).items()
             if key not in {"display", "is_document"}
         }
 
-    def _dispatch_service(self, op: str, args: Args, binding: Binding) -> Any:
+    def _dispatch_service(self, op: str, args: Args, binding: Binding) -> object:
         if op == "python.environment":
             return "project"  # Package dependencies are isolated from host packages.
         if op == "python.dependency_sync":
@@ -169,7 +192,7 @@ class ServiceBackend(PackageViews):
                     "A setting must belong to this extension."
                 )
             if (read := setting.get("read")) is not None:
-                value = read(self._invoke("setting-root"))
+                value = read(cast(str, self._invoke("setting-root")))
                 default = setting["default"] if value is None else value
                 return self._invoke(
                     "setting", {"id": setting["name"], "default": default}
@@ -199,7 +222,11 @@ class ServiceBackend(PackageViews):
             return {
                 "session_id": binding.session_id,
                 **dict(
-                    zip(("id", "filename", "media_type", "size"), value, strict=True)
+                    zip(
+                        ("id", "filename", "media_type", "size"),
+                        cast("list[str | int]", value),
+                        strict=True,
+                    )
                 ),
             }
         if binding.call and binding.call.get("has_attachment_store"):
@@ -207,24 +234,28 @@ class ServiceBackend(PackageViews):
                 op == "Attachment.read"
                 and args["self"].get("session_id") == binding.session_id
             ):
-                return base64.b64decode(
-                    self._invoke("attachment-read", [args["self"]["id"], None]),
-                    validate=True,
-                )
+                text = self._invoke("attachment-read", [args["self"]["id"], None])
+                return base64.b64decode(cast(str, text), validate=True)
             if args.get("session") == binding.session_id:
                 if op == "Attachment.get":
                     target = _attachments._attachment_target(
                         "get_attachment", args["target"], args["version"]
                     )
                     row = self._invoke("attachment-get", list(target))
-                    return {"session_id": binding.session_id, **row}
+                    return {
+                        "session_id": binding.session_id,
+                        **cast("JSONObject", row),
+                    }
                 if op == "Attachment.list" and args["turns"] is None:
                     rows = self._invoke("attachment-list", args["name"])
-                    return [{"session_id": binding.session_id, **row} for row in rows]
+                    return [
+                        {"session_id": binding.session_id, **row}
+                        for row in cast("list[JSONObject]", rows)
+                    ]
         result = self.view_operation(op, args, binding)
         return _UNHANDLED if result is _UNHANDLED_VIEW else result
 
-    def call(self, op: str, args: Args, binding: Binding) -> Any:
+    def call(self, op: str, args: Args, binding: Binding) -> object:
         self._admit(op)
         if op in {"Council.run", "Council.changed"}:
             # The observer must use the active call on this thread. Refuse before
@@ -240,7 +271,7 @@ class ServiceBackend(PackageViews):
         result = self._dispatch_service(op, args, binding)
         return super().call(op, args, binding) if result is _UNHANDLED else result
 
-    async def acall(self, op: str, args: Args, binding: Binding) -> Any:
+    async def acall(self, op: str, args: Args, binding: Binding) -> object:
         self._admit(op)
         if op == "hitl.ask":
             return await ainput(self._invoke, *self._input_request(args, binding))
@@ -249,7 +280,9 @@ class ServiceBackend(PackageViews):
             await super().acall(op, args, binding) if result is _UNHANDLED else result
         )
 
-    def _input_request(self, args: Args, binding: Binding) -> tuple[Any, Any]:
+    def _input_request(
+        self, args: Args, binding: Binding
+    ) -> tuple[object, _Validators]:
         from blockether.vis._entities.view import _strip_validators
 
         nodes, validators = _strip_validators(args["nodes"])
@@ -260,10 +293,10 @@ class ServiceBackend(PackageViews):
 
     def stream(
         self, op: str, args: Args, binding: Binding
-    ) -> Generator[Any, None, None]:
+    ) -> Generator[object, None, None]:
         return bus_signals(self._bus_call(op, binding), args)
 
-    def _bus_call(self, op: str, binding: Binding) -> Callable[[str, Any], Any]:
+    def _bus_call(self, op: str, binding: Binding) -> Callable[[str, object], object]:
         self._admit(op)
         if op != "events.subscribe":
             raise errors.NotSupported(
@@ -271,7 +304,7 @@ class ServiceBackend(PackageViews):
                 "Use events.subscribe for signals on the extension bus."
             )
 
-        def invoke(service: str, payload: Any) -> Any:
+        def invoke(service: str, payload: object) -> object:
             if _binding.current.get() is not binding:
                 raise errors.NoCall("Read the subscription in the call that opened it.")
             return self._invoke(service, payload)
@@ -280,7 +313,7 @@ class ServiceBackend(PackageViews):
 
     def astream(
         self, op: str, args: Args, binding: Binding
-    ) -> AsyncGenerator[Any, None]:
+    ) -> AsyncGenerator[object, None]:
         return abus_signals(self._bus_call(op, binding), args)
 
 

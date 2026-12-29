@@ -28,7 +28,8 @@ from contextlib import (
 from dataclasses import replace
 from os import PathLike
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, ParamSpec, Self, TypeVar
+from types import TracebackType
+from typing import TYPE_CHECKING, Literal, ParamSpec, Self, TypeVar, Unpack, cast
 
 from blockether.vis import _binding, errors
 from blockether.vis._backend import _proxy
@@ -41,6 +42,7 @@ from blockether.vis._binding import Binding
 
 if TYPE_CHECKING:
     from blockether.vis import _types_generated as _types
+    from blockether.vis._backend._transport import CallOptions
     from blockether.vis._entities.view import _EventRelay
 
 _P = ParamSpec("_P")
@@ -154,7 +156,7 @@ class _ViewStop(threading.Event):
 def _watch_view(
     backend: GatewayBackend,
     route: RouteRequest,
-    view: Mapping[str, Any],
+    view: Mapping[str, object],
     callback: _EventRelay,
     binding: Binding,
 ) -> None:
@@ -168,9 +170,9 @@ def _watch_view(
     ) + "/:view-id/events"
     params = {**route.path_params, "view-id": ident}
     declaration = (
-        route.body if route.method == "POST" and route.body.get("key") else None
+        route.fields if route.method == "POST" and route.fields.get("key") else None
     )
-    after = int(view.get("events_cursor") or 0)
+    after = int(cast(int, view.get("events_cursor") or 0))
     stop = _ViewStop()
 
     def read_route() -> RouteRequest:
@@ -193,8 +195,9 @@ def _watch_view(
             body={**declaration, "validators": callback.validator_ids()}
         )
 
-    def reopened(reply: Mapping[str, Any]) -> bool:
+    def reopened(raw: object) -> bool:
         nonlocal after
+        reply = cast("_types.ViewLiveView", raw)
         if (reply.get("view_id") or reply.get("id")) != ident:
             _LOG.warning("View %s: the app key reopened a different view", ident)
             return False
@@ -209,10 +212,10 @@ def _watch_view(
             after = seq
         return True
 
-    def read_page(page: _types.SdkViewEvents) -> bool:
+    def read_page(raw: object) -> bool:
         nonlocal after
-        after = max(after, _field(page, "cursor", int))
-        return bool(page.get("is_open", True))
+        after = max(after, _field(raw, "cursor", int))
+        return bool(cast("_types.SdkViewEvents", raw).get("is_open", True))
 
     def recovery(error: errors.VisError) -> Literal["retry", "reopen", "stop"]:
         if stop.is_set() or backend._closed or getattr(backend, "_lease_error", None):
@@ -251,7 +254,7 @@ def _watch_view(
         except Exception:
             _LOG.exception("View %s: an event callback failed", ident)
 
-    def watch_request(request: RouteRequest) -> Any:
+    def watch_request(request: RouteRequest) -> object:
         token = _task_reader.set(True)
         try:
             return backend._request(*request, None)
@@ -278,7 +281,7 @@ def _watch_view(
                             for event in source:
                                 if stop.is_set():
                                     return
-                                deliver(event)
+                                deliver(cast("_types.SdkViewEvent", event))
                     if stop.is_set():
                         return
                     page = watch_request(read_route())
@@ -327,7 +330,7 @@ def _watch_view(
                             async for event in source:
                                 if stop.is_set():
                                     return
-                                await adeliver(event)
+                                await adeliver(cast("_types.SdkViewEvent", event))
                     if stop.is_set():
                         return
                     page = await backend._arequest(*read_route(), None)
@@ -373,7 +376,7 @@ def _watch_view(
         thread.start()
 
 
-async def _await_callback(awaitable: Awaitable[Any]) -> Any:
+async def _await_callback(awaitable: Awaitable[object]) -> object:
     return await awaitable
 
 
@@ -450,20 +453,20 @@ class _Client:
         backend._local_service = service
         return cls(backend)
 
-    def _narrow(self, session: Any, extension: Any) -> Binding:
+    def _narrow(self, session: object, extension: object) -> Binding:
         active = _binding.current.get()
         current = (
             active
             if active is not None and active.backend is self._backend
             else self._binding
         )
-        changes = {}
+        changes: _binding._Changes = {}
         if session is not _UNSET:
             changes["session_id"] = (
                 None if session is None else _binding.session_id(current, session)
             )
         if extension is not _UNSET:
-            changes["extension"] = extension
+            changes["extension"] = cast("str | None", extension)
         return replace(current, **changes)
 
     def _local_backend(self) -> tuple[GatewayBackend, _LocalService]:
@@ -511,8 +514,10 @@ class Client(_Client):
             self.routes.get_proxy(), origin=backend._url, token=backend._token
         )
 
-    def _request(self, *args: Any, **options: Any) -> Response:
-        return self._backend.request(*args, **options)
+    def _request(
+        self, method: str, route: str, **options: Unpack[CallOptions]
+    ) -> Response:
+        return self._backend.request(method, route, **options)
 
     def connect(self) -> Self:
         """Connect once and return this client."""
@@ -533,7 +538,9 @@ class Client(_Client):
         return backend.shutdown(service)
 
     @contextmanager
-    def bind(self, *, session: Any = _UNSET, extension: Any = _UNSET) -> Iterator[Self]:
+    def bind(
+        self, *, session: object = _UNSET, extension: object = _UNSET
+    ) -> Iterator[Self]:
         """Bind or narrow this client for one block. Reset on exit."""
         with _binding.bind(self._narrow(session, extension)):
             yield self
@@ -549,10 +556,15 @@ class Client(_Client):
         self._context = self.bind()
         return self._context.__enter__()
 
-    def __exit__(self, *exc: Any) -> None:
+    def __exit__(
+        self,
+        kind: type[BaseException] | None,
+        error: BaseException | None,
+        trace: TracebackType | None,
+    ) -> None:
         try:
             assert self._context is not None
-            self._context.__exit__(*exc)
+            self._context.__exit__(kind, error, trace)
         finally:
             self._context = None
             self.close()
@@ -583,8 +595,10 @@ class AsyncClient(_Client):
             await self.routes.get_proxy(), origin=backend._url, token=backend._token
         )
 
-    async def _arequest(self, *args: Any, **options: Any) -> Response:
-        return await self._backend.arequest(*args, **options)
+    async def _arequest(
+        self, method: str, route: str, **options: Unpack[CallOptions]
+    ) -> Response:
+        return await self._backend.arequest(method, route, **options)
 
     async def connect(self) -> Self:
         """Connect once without blocking the event loop and return this client."""
@@ -610,7 +624,7 @@ class AsyncClient(_Client):
 
     @asynccontextmanager
     async def bind(
-        self, *, session: Any = _UNSET, extension: Any = _UNSET
+        self, *, session: object = _UNSET, extension: object = _UNSET
     ) -> AsyncIterator[Self]:
         """Bind or narrow this client for one task. Reset on exit or cancellation."""
         with _binding.bind(self._narrow(session, extension)):
@@ -627,10 +641,15 @@ class AsyncClient(_Client):
         self._context = self.bind()
         return await self._context.__aenter__()
 
-    async def __aexit__(self, *exc: Any) -> None:
+    async def __aexit__(
+        self,
+        kind: type[BaseException] | None,
+        error: BaseException | None,
+        trace: TracebackType | None,
+    ) -> None:
         try:
             assert self._context is not None
-            await self._context.__aexit__(*exc)
+            await self._context.__aexit__(kind, error, trace)
         finally:
             self._context = None
             await self.close()

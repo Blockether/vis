@@ -456,7 +456,10 @@ def test_public_client_methods_return_known_types():
                 and not method.name.startswith("_")
                 and (
                     method.returns is None
-                    or re.search(r"\b(?:JSONValue|AuthorValue|Any)\b", ast.unparse(method.returns))
+                    or re.search(
+                        r"\b(?:JSONValue|AuthorValue|Any)\b",
+                        ast.unparse(method.returns),
+                    )
                 )
             ):
                 untyped.add((node.name, method.name))

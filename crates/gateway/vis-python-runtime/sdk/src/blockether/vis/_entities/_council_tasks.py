@@ -62,7 +62,7 @@ class _TaskSession(Protocol):
         method: str,
         suffix: str,
         *,
-        path: Mapping[str, object],
+        path: Mapping[str, str],
         query: Mapping[str, str] | None = None,
     ) -> object: ...
 
@@ -445,7 +445,7 @@ class _TaskOwner:
         method: str,
         suffix: str,
         *,
-        path: Mapping[str, object],
+        path: Mapping[str, str],
         query: Mapping[str, str] | None = None,
     ) -> object:
         return self.backend._request(
@@ -462,7 +462,7 @@ class _TaskOwner:
         method: str,
         suffix: str,
         *,
-        path: Mapping[str, object],
+        path: Mapping[str, str],
         query: Mapping[str, str] | None = None,
     ) -> object:
         return await self.backend._arequest(
@@ -479,7 +479,7 @@ class _TaskOwner:
 class _TaskRequest:
     method: str
     suffix: str
-    path: Mapping[str, object]
+    path: Mapping[str, str]
     query: Mapping[str, str] | None = None
 
     def call(self, owner: _TaskOwner) -> object:

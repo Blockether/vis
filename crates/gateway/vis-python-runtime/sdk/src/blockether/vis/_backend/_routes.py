@@ -16,6 +16,7 @@ import uuid
 from collections.abc import (
     AsyncGenerator,
     AsyncIterator,
+    Awaitable,
     Generator,
     Iterable,
     Iterator,
@@ -27,12 +28,14 @@ from contextvars import ContextVar
 from functools import cache, partial
 from os import PathLike
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, NamedTuple, cast, overload
+from typing import TYPE_CHECKING, Literal, NamedTuple, TypeVar, cast, overload
 
 from blockether.vis import _binding, _records, errors
 from blockether.vis._backend._streams import _Replay
 from blockether.vis._backend._transport import (
     _OPERATIONS,
+    CallOptions,
+    Event,
     JobEvent,
     Response,
     SessionOptions,
@@ -42,20 +45,25 @@ from blockether.vis._backend._transport import (
 from blockether.vis._binding import Binding
 from blockether.vis._contracts import definition
 from blockether.vis._ops import table
-from blockether.vis._wire import apply, to_wire
+from blockether.vis._wire import JSONObject, apply, to_wire
 
 if TYPE_CHECKING:
+    from blockether.vis import Space
     from blockether.vis import _types_generated as _types
     from blockether.vis._agent import AsyncTurn, Turn
     from blockether.vis._backend import Args
     from blockether.vis._backend._route_methods import AsyncRoutes, Routes
+    from blockether.vis._backend._transport_types import SoundSettings
     from blockether.vis._backend.gateway import GatewayBackend
     from blockether.vis._client import _ViewStop
+    from blockether.vis._entities.view import _EventRelay
     from blockether.vis._types_generated import SdkOperation
     from pydantic import BaseModel
 
 
 _task_reader: ContextVar[bool] = ContextVar("vis_task_reader", default=False)
+_T = TypeVar("_T")
+_Reply = TypeVar("_Reply")
 _TURN_WAIT_MAX_MS = definition("gateway", "owner_turn_wait_ms")["maximum"]
 
 
@@ -68,11 +76,23 @@ def _is_owner_turn_wait(method: str, route: str, query: Mapping[str, object]) ->
 
 
 class RouteRequest(NamedTuple):
+    """One request to a route of the gateway."""
+
     method: str
     path: str
-    path_params: dict[str, Any]
-    query: dict[str, Any]
-    body: Any
+    path_params: Mapping[str, str]
+    query: Mapping[str, object]
+    body: object
+
+    @property
+    def fields(self) -> Mapping[str, object]:
+        """The body of a request that sends an object."""
+        return cast("Mapping[str, object]", self.body)
+
+    @property
+    def audio(self) -> str | Path | bytes:
+        """The body of a request that sends a recording: its bytes or its file."""
+        return cast("str | Path | bytes", self.body)
 
 
 @cache
@@ -157,7 +177,7 @@ class RouteDispatch:
             return RouteRequest(
                 method,
                 path,
-                {key: values[source] for key, source in op["path"].items()},
+                {key: cast(str, values[source]) for key, source in op["path"].items()},
                 {},
                 None,
             )
@@ -165,7 +185,7 @@ class RouteDispatch:
         keep_null = set(op.get("keep_null", ()))
         expand = set(op.get("expand", ()))
 
-        def value(source: str) -> Any:
+        def value(source: str) -> object:
             if source == "owner":
                 return _binding.owner(binding)
             if source in values and not (
@@ -183,9 +203,9 @@ class RouteDispatch:
                     return _binding.session_id(binding)
             raise errors.VisError(f"{op_id}: no value for {source}")
 
-        def fields(sources: list[str]) -> dict[str, Any]:
+        def fields(sources: list[str]) -> dict[str, object]:
             # Explicit fields win over expanded keyword arguments.
-            result: dict[str, Any] = {}
+            result: dict[str, object] = {}
             for source in sources:
                 if source in expand and (items := value(source)) is not None:
                     if not isinstance(items, Mapping):
@@ -286,11 +306,11 @@ class RouteDispatch:
                 if item.startswith(method + " /v1/apps")
             )
         path_params = {
-            key: value(source)
+            key: cast(str, value(source))
             for key, source in op["path"].items()
             if not (global_view and key == "sid")
         }
-        body: Any = None
+        body: object = None
         if "body_value" in op:
             body = value(op["body_value"])
         elif op["body"] is not None:
@@ -302,7 +322,8 @@ class RouteDispatch:
         if op_id == "Voice.update":
             from blockether.vis._entities.voice import _UNSET
 
-            body = {key: item for key, item in body.items() if item is not _UNSET}
+            given = cast("dict[str, object]", body)
+            body = {key: item for key, item in given.items() if item is not _UNSET}
             if not body:
                 raise ValueError("give name, language or transcript")
         if op_id == "brand.set":
@@ -315,36 +336,35 @@ class RouteDispatch:
                     'scope="session" needs a session; use scope="global" outside a session'
                 )
         if op_id.startswith("fs.") and body is not None:
+            file = cast("dict[str, object]", body)
             for key in ("path", "src", "dst"):
-                if key in body:
-                    body[key] = os.fspath(body[key])
-            if op_id == "fs.write" and isinstance(body["data"], bytes):
-                body["data"] = base64.b64encode(body["data"]).decode("ascii")
-                body["encoding"] = "base64"
+                if key in file:
+                    file[key] = os.fspath(cast("str | PathLike[str]", file[key]))
+            if op_id == "fs.write" and isinstance(data := file["data"], bytes):
+                file["data"] = base64.b64encode(data).decode("ascii")
+                file["encoding"] = "base64"
         if op_id in {"Session.send", "Session.run", "Session.goal"}:
-            turn_body = cast(dict[str, Any], body)
-            turn_body["idempotency_key"] = turn_body.get("idempotency_key") or str(
-                uuid.uuid4()
-            )
+            turn = cast("dict[str, object]", body)
+            turn["idempotency_key"] = turn.get("idempotency_key") or str(uuid.uuid4())
         if op_id in {"Council.publish", "Council.wake"}:
             from blockether.vis._contracts import validate
 
             validate("council", op_id.split(".", 1)[1], body)
         if op_id == "hitl.ask":
-            input_body = cast(dict[str, Any], body)
-            if "timeout_ms" in input_body:
+            form = cast("dict[str, object]", body)
+            if "timeout_ms" in form:
                 raise TypeError("hitl.ask takes timeout=<seconds>, not timeout_ms")
-            seconds = input_body.pop("timeout", None)
+            seconds = form.pop("timeout", None)
             if seconds is not None:
                 if (
-                    type(seconds) not in (int, float)
+                    (type(seconds) is not int and type(seconds) is not float)
                     or not math.isfinite(seconds)
                     or seconds < 0
                 ):
                     raise ValueError(
                         "timeout must be a finite nonnegative number of seconds"
                     )
-                input_body["timeout_ms"] = math.ceil(seconds * 1000)
+                form["timeout_ms"] = math.ceil(seconds * 1000)
         if (
             op_id.startswith("View.")
             and "validators" in args
@@ -375,18 +395,19 @@ _SESSION_READ_INCLUDES = {
 }
 
 
-def _response_field(op: str, raw: object, key: str) -> Any:
+def _response_field(op: str, raw: object, key: str) -> object:
     if not isinstance(raw, Mapping) or key not in raw:
         raise errors.ProtocolError(f"{op}: missing response field {key}")
     return raw[key]
 
 
-def _space_id(space: Any, binding: Binding) -> str:
+def _space_id(space: object, binding: Binding) -> str:
     if isinstance(space, str):
         return space
-    if space._backend is not binding.backend:
+    handle = cast("Space", space)
+    if handle._backend is not binding.backend:
         raise errors.WrongClient("this Space belongs to another client")
-    return space.id
+    return handle.id
 
 
 def _find_space(raw: object, name: str | None) -> _types.SpaceRecord | None:
@@ -414,8 +435,11 @@ def _artifact_args(args: Args, turns: list[object], history: object) -> Args:
     return {**args, "turns": ids}
 
 
-def _artifacts(op: str, raw: Any, args: Args, sid: str) -> Any:
-    rows = [{"session_id": sid, **row} for row in _response_field(op, raw, "artifacts")]
+def _artifacts(op: str, raw: object, args: Args, sid: str) -> object:
+    found = cast(
+        "list[_types.SessionArtifactRow]", _response_field(op, raw, "artifacts")
+    )
+    rows = [{"session_id": sid, **row} for row in found]
     if op == "Attachment.list":
         if (name := args["name"]) is not None:
             rows = [row for row in rows if row.get("filename") == name]
@@ -450,7 +474,7 @@ def _artifacts(op: str, raw: Any, args: Args, sid: str) -> Any:
     raise errors.GatewayError(404, "attachment-not-found")
 
 
-def _batch_setting(raw: object, ident: str, token: str | None) -> dict[str, Any]:
+def _batch_setting(raw: object, ident: str, token: str | None) -> _types.Setting:
     from blockether.vis._backend.gateway import check_status
 
     row = _field(_field(raw, "items", dict), ident, dict)
@@ -459,24 +483,24 @@ def _batch_setting(raw: object, ident: str, token: str | None) -> dict[str, Any]
         if not 400 <= status <= 599:
             raise errors.ProtocolError("invalid status for a settings item error")
         check_status(status, json.dumps({"error": row["error"]}).encode(), token)
-    return _field(row, "setting", dict)
+    return cast("_types.Setting", _field(row, "setting", dict))
 
 
 def _result(
-    op: str, raw: Any, args: Args, route: RouteRequest, token: str | None
-) -> Any:
+    op: str, raw: object, args: Args, route: RouteRequest, token: str | None
+) -> object:
     if (include := _SESSION_READ_INCLUDES.get(op)) and "sid" in route.path_params:
         raw = _response_field(
             op, raw, "model_settings" if include == "model" else include
         )
     if op in {"Setting.get", "machine.agent_name", "machine.name"}:
-        ident = route.query.get("ids") or route.query["global_ids"]
+        ident = cast(str, route.query.get("ids") or route.query["global_ids"])
         raw = _batch_setting(raw, ident, token)
     if op == "Council" and isinstance(raw, Mapping):
         session_id = route.path_params["sid"]
         if "_binding_error" in raw:
             return {"session_id": session_id, **raw}
-        spaces = _response_field(op, raw, "space_ids")
+        spaces = cast("list[str]", _response_field(op, raw, "space_ids"))
         named = route.query.get("space_id")
         only = spaces[0] if len(spaces) == 1 else None
         return {
@@ -489,7 +513,10 @@ def _result(
         from blockether.vis._contracts import validate
 
         if op == "Model.list":
-            rows = validate("provider", "models", _response_field(op, raw, "models"))
+            models = _response_field(op, raw, "models")
+            rows = cast(
+                "list[_types.ProviderModel]", validate("provider", "models", models)
+            )
             return [
                 row
                 for row in rows
@@ -503,19 +530,26 @@ def _result(
     if op in {"Attachment.get", "Attachment.list"}:
         return _artifacts(op, raw, args, route.path_params["sid"])
     if op == "Attachment.upload":
-        return {"session_id": route.path_params["sid"], **route.query, **raw}
+        return {
+            "session_id": route.path_params["sid"],
+            **route.query,
+            **cast("_types.Upload", raw),
+        }
     if op == "Voice.get":
-        engine = _response_field(op, raw, "engine")["id"]
-        for row in _response_field(op, raw, "voices"):
+        _response_field(op, raw, "engine")
+        _response_field(op, raw, "voices")
+        listed = cast("_types.SpeechVoices", raw)
+        for row in listed["voices"]:
             if row.get("id") == args["id"]:
-                return {"engine": engine, **row}
+                return {"engine": listed["engine"]["id"], **row}
         raise errors.GatewayError(404, "voice-not-found")
     if op in {"Voice.create", "Voice.update"}:
-        row = _response_field(op, raw, "voice")
-        return {"engine": args["engine"], **row}
+        _response_field(op, raw, "voice")
+        saved = cast("_types.SpeechVoice", raw)["voice"]
+        return {"engine": args["engine"], **saved}
     if op == "Space.get":
         spaces = raw.get("spaces", raw) if isinstance(raw, dict) else raw
-        for space in spaces:
+        for space in cast("list[_types.SpaceRecord]", spaces):
             if space.get("id") == args["id"]:
                 return space
         raise errors.GatewayError(404, "space-not-found")
@@ -533,7 +567,7 @@ def _result(
             for row in _view_rows(op, raw, "requests")
         ]
     if op == "Setting.get":
-        return raw.get("value", args["self"]["default"])
+        return cast("_types.Setting", raw).get("value", args["self"]["default"])
     if op in {"machine.agent_name", "machine.set_agent_name"}:
         name = (
             raw.get("value")
@@ -565,11 +599,11 @@ def _result(
         return raw
     value = _response_field(op, raw, key)
     if op == "fs.read":
-        return base64.b64decode(value, validate=True)
+        return base64.b64decode(cast(str, value), validate=True)
     if op == "state.items":
-        return list(value.items())
+        return list(cast("JSONObject", value).items())
     if op == "state.keys":
-        return list(value)
+        return list(cast("JSONObject", value))
     if op == "state.get" and not _response_field(op, raw, "found"):
         return args.get("default")
     return value
@@ -587,15 +621,17 @@ def _input_route(route: RouteRequest, raw: object) -> RouteRequest:
         route.path + "/:view-id",
         {
             **route.path_params,
-            "view-id": _response_field("hitl.ask", raw, "request_id"),
+            "view-id": cast(str, _response_field("hitl.ask", raw, "request_id")),
         },
         {"wait_ms": _wait_interval(None)},
         None,
     )
 
 
-def _shell_result(raw: _types.SdkShell) -> _types.SdkShell | None:
-    return raw if _response_field("Shell.wait", raw, "status") != "running" else None
+def _shell_result(raw: object) -> _types.SdkShell | None:
+    if _response_field("Shell.wait", raw, "status") == "running":
+        return None
+    return cast("_types.SdkShell", raw)
 
 
 # One answer cannot hold a long text. A stream of more than 16 MB loses its middle,
@@ -605,7 +641,7 @@ _TEXT_HEAD, _TEXT_TAIL = 4_000_000, 12_000_000
 
 
 def _stream_text(
-    path: Mapping[str, object], stream: Literal["stdout", "stderr"]
+    path: Mapping[str, str], stream: Literal["stdout", "stderr"]
 ) -> Generator[RouteRequest, _types.ShellText, str]:
     """Ask for the text of one stream in parts, and return all of it."""
     parts: list[str] = []
@@ -613,7 +649,7 @@ def _stream_text(
     while end is None or offset < end:
         query = {"stream": stream, "offset": offset, "limit": _TEXT_PART}
         part = yield RouteRequest(
-            "GET", "/v1/sessions/:sid/shell/:shell-id/output", dict(path), query, None
+            "GET", "/v1/sessions/:sid/shell/:shell-id/output", path, query, None
         )
         parts.append(part["text"])
         if end is None:
@@ -632,7 +668,7 @@ def _stream_text(
 
 
 def _whole_result(
-    path: Mapping[str, object], raw: _types.SdkShell
+    path: Mapping[str, str], raw: _types.SdkShell
 ) -> Generator[RouteRequest, _types.ShellText, _types.SdkShell]:
     """Return the result of an ended process with the whole text of each stream."""
     result = raw.copy()
@@ -643,7 +679,7 @@ def _whole_result(
     return result
 
 
-def _signal(event: object) -> Mapping[str, Any] | None:
+def _signal(event: object) -> Mapping[str, object] | None:
     if not isinstance(event, Mapping):
         raise errors.ProtocolError("invalid signal")
     event = (
@@ -735,13 +771,13 @@ def _view_record(
     raise errors.ProtocolError(f"invalid {definition.replace('_', ' ')} response")
 
 
-def _view_data(route: RouteRequest, raw: object) -> dict[str, Any]:
+def _view_data(route: RouteRequest, raw: object) -> dict[str, object]:
     if not isinstance(raw, dict):
         raise errors.ProtocolError("malformed view result")
     return {
         "session_id": route.path_params.get("sid"),
         "scope": "session" if "sid" in route.path_params else "global",
-        "placement": (route.body or {}).get(
+        "placement": (route.fields or {}).get(
             "placement", "session" if "sid" in route.path_params else "global"
         ),
         **raw,
@@ -750,7 +786,7 @@ def _view_data(route: RouteRequest, raw: object) -> dict[str, Any]:
 
 def _run_turn(
     route: RouteRequest, args: Args
-) -> Generator[tuple[RouteRequest, float], Any, Any]:
+) -> Generator[tuple[RouteRequest, float], object, object]:
     from blockether.vis._backend._transport import _TURN_SETTLED_STATUSES, _duration
     from blockether.vis._structured import (
         _FIRST_TURN_ONLY,
@@ -772,21 +808,18 @@ def _run_turn(
         if corrections < 0:
             raise ValueError("max_corrections must not be negative")
         route = route._replace(
-            body={**route.body, "request": contract.request(args["request"])}
+            body={**route.fields, "request": contract.request(args["request"])}
         )
     attempts = []
     deadline = time.monotonic() + timeout
     while True:
-        receipt: _types.TurnRecord = yield (
-            route,
-            max(0.001, deadline - time.monotonic()),
-        )
+        receipt = yield route, max(0.001, deadline - time.monotonic())
         read = RouteRequest(
             "GET",
             "/v1/sessions/:sid/turns/:tid",
             {
                 **route.path_params,
-                "tid": _response_field("Session.run", receipt, "turn_id"),
+                "tid": cast(str, _response_field("Session.run", receipt, "turn_id")),
             },
             {},
             None,
@@ -796,15 +829,11 @@ def _run_turn(
             if remaining <= 0:
                 raise errors.VisTimeout("turn wait timed out; turn was not cancelled")
             wait_ms = min(_TURN_WAIT_MAX_MS, int(remaining * 1000))
-            turn: _types.TurnRecord | None = yield (
-                read._replace(query={"wait_ms": wait_ms}),
-                remaining,
-            )
-            if (
-                turn is not None
-                and _response_field("Session.run", turn, "status")
-                in _TURN_SETTLED_STATUSES
-            ):
+            raw = yield read._replace(query={"wait_ms": wait_ms}), remaining
+            if raw is None:
+                continue
+            if _response_field("Session.run", raw, "status") in _TURN_SETTLED_STATUSES:
+                turn = cast("_types.TurnRecord", raw)
                 break
         if contract is None:
             return turn
@@ -832,7 +861,7 @@ def _run_turn(
             )
         followup = {
             key: value
-            for key, value in route.body.items()
+            for key, value in route.fields.items()
             if key not in _FIRST_TURN_ONLY
         }
         route = route._replace(
@@ -844,15 +873,22 @@ def _run_turn(
         )
 
 
-def _raw_options(route: RouteRequest, timeout: float) -> dict[str, Any]:
-    options = {"path": route.path_params, "query": route.query, "timeout": timeout}
-    options["content" if isinstance(route.body, bytes) else "body"] = route.body
+def _raw_options(route: RouteRequest, timeout: float) -> CallOptions:
+    options: CallOptions = {
+        "path": route.path_params,
+        "query": route.query,
+        "timeout": timeout,
+    }
+    if isinstance(route.body, bytes):
+        options["content"] = route.body
+    else:
+        options["body"] = route.body
     return options
 
 
 def _speech_plan(
     op: str, route: RouteRequest, args: Args
-) -> Generator[RouteRequest, Any, Any]:
+) -> Generator[RouteRequest, Response | JobEvent, dict[str, object]]:
     from blockether.vis._backend._transport import _media_type
 
     speak = op == "speech.speak"
@@ -864,7 +900,7 @@ def _speech_plan(
         if seed is not None and not (type(seed) is int and 0 <= seed <= 2147483647):
             raise ValueError("seed must be an integer from 0 to 2147483647")
 
-    def audio(response: Any, engine: str | None) -> dict[str, Any]:
+    def audio(response: Response, engine: str | None) -> dict[str, object]:
         return {
             "content": response.content,
             "media_type": _media_type(response.headers),
@@ -873,7 +909,7 @@ def _speech_plan(
             "seed": args.get("seed"),
         }
 
-    response = yield route
+    response = cast(Response, (yield route))
     if speak and response.status == 200:
         return audio(response, args.get("engine"))
     job: _types.VoiceJob = response.json()
@@ -884,7 +920,7 @@ def _speech_plan(
         "GET", f"/v1/{direction}/jobs/:job-id", {"job-id": ident}, {}, None
     )
     if not _response_field(op, job, "is_done"):
-        event = yield read._replace(path=read.path + "/events")
+        event = cast(JobEvent, (yield read._replace(path=read.path + "/events")))
         job = cast("_types.VoiceJob", {**event.data, "phase": event.phase})
     if job.get("phase") == "failed":
         raise errors.VisError(
@@ -892,7 +928,7 @@ def _speech_plan(
         )
     engine = job.get("engine") or args.get("engine")
     if speak:
-        response = yield read._replace(path=read.path + "/audio")
+        response = cast(Response, (yield read._replace(path=read.path + "/audio")))
         return audio(response, engine)
     return {
         "text": str(job.get("text") or ""),
@@ -921,7 +957,7 @@ def _speech_remaining(deadline: float) -> float:
 
 def _sound_plan(
     op: str, route: RouteRequest, args: Args, token: str | None
-) -> Generator[RouteRequest, Any, Any]:
+) -> Generator[RouteRequest, object, SoundSettings | bool]:
     from blockether.vis._backend._transport_types import (
         _ENABLED,
         _GLOBAL,
@@ -950,7 +986,7 @@ def _sound_plan(
         "GET", "/v1/settings", {}, {"global_ids": f"{_ENABLED},{_PRESETS}"}, None
     )
 
-    def parse_settings(batch: Any) -> Any:
+    def parse_settings(batch: object) -> SoundSettings:
         return _read_sound_settings(
             _batch_setting(batch, _ENABLED, token),
             _batch_setting(batch, _PRESETS, token),
@@ -1026,7 +1062,7 @@ def _sound_plan(
     return current
 
 
-def _callback_tool(args: Args, binding: Binding) -> Any:
+def _callback_tool(args: Args, binding: Binding) -> object:
     call = _binding.call(binding)
     tool = call.get("_tools", {}).get(cast(str, args["name"]))
     if tool is None:
@@ -1034,13 +1070,13 @@ def _callback_tool(args: Args, binding: Binding) -> Any:
     return _records.invoke(tool, args["args"], args["kwargs"])
 
 
-async def _await_tool(value: Any) -> Any:
+async def _await_tool(value: Awaitable[object]) -> object:
     return await value
 
 
 def _attachment_request(
     args: Args, binding: Binding
-) -> tuple[RouteRequest, dict[str, Any], list[str]]:
+) -> tuple[RouteRequest, dict[str, object], list[str]]:
     from blockether.vis import _outside
     from blockether.vis._attachments import (
         _attachment_audience,
@@ -1092,21 +1128,26 @@ def _attachment_request(
 
 
 def _published(
-    route: RouteRequest, raw: Any, metadata: dict[str, Any], attachments: list[str]
-) -> Any:
+    route: RouteRequest,
+    raw: object,
+    metadata: dict[str, object],
+    attachments: list[str],
+) -> object:
     upload_id = _response_field("Attachment.publish", raw, "upload_id")
     if not isinstance(upload_id, str) or not upload_id:
         raise errors.ProtocolError("bad attachment upload id")
     attachments.append(upload_id)
     return {
-        **raw,
+        **cast("_types.Upload", raw),
         **route.query,
         "session_id": route.path_params["sid"],
         **metadata,
     }
 
 
-async def _as_frames(frames: Generator[Any, None, None]) -> AsyncGenerator[Any, None]:
+async def _as_frames(
+    frames: Generator[object, None, None],
+) -> AsyncGenerator[object, None]:
     with closing(frames):
         for frame in frames:
             yield frame
@@ -1170,14 +1211,18 @@ class RouteBackend:
         )
 
     @staticmethod
-    def _view_relay(route: RouteRequest, args: Args) -> tuple[RouteRequest, Any]:
+    def _view_relay(
+        route: RouteRequest, args: Args
+    ) -> tuple[RouteRequest, _EventRelay]:
         from blockether.vis._entities.view import _EventRelay, _strip_validators
 
         validators = {}
         if route.body is not None:
-            body = dict(route.body)
+            body = dict(route.fields)
             body.pop("flush_ms", None)
-            nodes, validators = _strip_validators(body["nodes"])
+            nodes, validators = _strip_validators(
+                cast("Iterable[object]", body["nodes"])
+            )
             route = route._replace(
                 body={**body, "nodes": nodes, "validators": list(validators)}
             )
@@ -1209,8 +1254,8 @@ class RouteBackend:
         )
 
     def _view_opened(
-        self, route: RouteRequest, raw: Any, args: Args, binding: Binding
-    ) -> Any:
+        self, route: RouteRequest, raw: object, args: Args, binding: Binding
+    ) -> dict[str, object]:
         view = _view_data(route, raw)
         if (
             flush_ms := (args.get("options") or args.get("app") or {}).get("flush_ms")
@@ -1219,12 +1264,12 @@ class RouteBackend:
         return view
 
     async def _aview_opened(
-        self, route: RouteRequest, raw: Any, args: Args, binding: Binding
-    ) -> Any:
+        self, route: RouteRequest, raw: object, args: Args, binding: Binding
+    ) -> dict[str, object]:
         return self._view_opened(route, raw, args, binding)
 
     def _callback_sessions(
-        self, method: str, route: str, options: Mapping[str, Any]
+        self, method: str, route: str, options: CallOptions
     ) -> tuple[str, ...]:
         """Find callback owners for this request on the SDK calling thread."""
         if _is_owner_turn_wait(method, route, options.get("query") or {}):
@@ -1257,7 +1302,7 @@ class RouteBackend:
         """Deliver pending asynchronous callbacks."""
 
     @staticmethod
-    def _council_binding_error(op: str, error: errors.VisError) -> dict[str, Any]:
+    def _council_binding_error(op: str, error: errors.VisError) -> dict[str, object]:
         if op != "Council":
             raise error
         status, code = getattr(error, "status", None), getattr(error, "code", None)
@@ -1265,7 +1310,7 @@ class RouteBackend:
             return {"_binding_error": (status, code)}
         raise error
 
-    def _council_result(self, op: str, route: RouteRequest, raw: Any) -> Any:
+    def _council_result(self, op: str, route: RouteRequest, raw: object) -> object:
         from blockether.vis._entities._council_tasks import _run, _TaskOwner, _watch
 
         owner = _TaskOwner(self, route.path_params["sid"])
@@ -1273,15 +1318,17 @@ class RouteBackend:
             return _run(
                 owner,
                 raw,
-                len(route.body["tasks"]),
+                len(cast("list[object]", route.fields["tasks"])),
                 is_async=self._call_owned_task_observer,
             )
         watch = _watch(owner, raw, is_async=self._call_owned_task_observer)
-        if "value" in raw:
+        if "value" in cast("_types.CouncilWatchTask", raw):
             watch._acknowledge()
         return watch
 
-    async def _acouncil_result(self, op: str, route: RouteRequest, raw: Any) -> Any:
+    async def _acouncil_result(
+        self, op: str, route: RouteRequest, raw: object
+    ) -> object:
         from blockether.vis._entities._council_tasks import (
             AsyncCouncilWatch,
             AsyncSubagentTask,
@@ -1297,29 +1344,31 @@ class RouteBackend:
                 for task in _run(
                     owner,
                     raw,
-                    len(route.body["tasks"]),
+                    len(cast("list[object]", route.fields["tasks"])),
                     is_async=True,
                 )
             ]
         watch = _watch(owner, raw, is_async=True)
-        if "value" in raw:
+        if "value" in cast("_types.CouncilWatchTask", raw):
             await watch._aacknowledge(owner)
         return AsyncCouncilWatch(watch, owner)
 
-    def _answer(self, work: Generator[RouteRequest, Any, Any]) -> Any:
+    def _answer(self, work: Generator[RouteRequest, _Reply, _T]) -> _T:
         """Send each request of ``work`` and return its result."""
         try:
             request = next(work)
             while True:
-                request = work.send(self._request(*request, None))
+                raw = self._request(*request, None)
+                request = work.send(cast("_Reply", raw))
         except StopIteration as done:
             return done.value
 
-    async def _aanswer(self, work: Generator[RouteRequest, Any, Any]) -> Any:
+    async def _aanswer(self, work: Generator[RouteRequest, _Reply, _T]) -> _T:
         try:
             request = next(work)
             while True:
-                request = work.send(await self._arequest(*request, None))
+                raw = await self._arequest(*request, None)
+                request = work.send(cast("_Reply", raw))
         except StopIteration as done:
             return done.value
 
@@ -1330,7 +1379,9 @@ class RouteBackend:
         path = {"sid": args["session"], "shell-id": args["self"]["id"]}
         return _stream_text(path, args["stream"])
 
-    def _shell_wait(self, route: RouteRequest, timeout: float | None) -> Any:
+    def _shell_wait(
+        self, route: RouteRequest, timeout: float | None
+    ) -> _types.SdkShell:
         from blockether.vis._entities._council_tasks import _ShellReceipt, _TaskOwner
 
         owner = _TaskOwner(self, route.path_params["sid"])
@@ -1361,7 +1412,9 @@ class RouteBackend:
                 if wait_ms == 0:
                     raise errors.VisTimeout("Shell.wait timed out")
 
-    async def _ashell_wait(self, route: RouteRequest, timeout: float | None) -> Any:
+    async def _ashell_wait(
+        self, route: RouteRequest, timeout: float | None
+    ) -> _types.SdkShell:
         from blockether.vis._entities._council_tasks import _ShellReceipt, _TaskOwner
 
         owner = _TaskOwner(self, route.path_params["sid"])
@@ -1415,7 +1468,7 @@ class RouteBackend:
             query={"owner_wait_ms": min(_TURN_WAIT_MAX_MS, int(timeout * 1000))}
         )
 
-    def _turn_run(self, route: RouteRequest, args: Args) -> Any:
+    def _turn_run(self, route: RouteRequest, args: Args) -> object:
         with closing(_run_turn(route, args)) as plan:
             request, timeout = next(plan)
             while True:
@@ -1426,7 +1479,7 @@ class RouteBackend:
                 except StopIteration as done:
                     return done.value
 
-    async def _aturn_run(self, route: RouteRequest, args: Args) -> Any:
+    async def _aturn_run(self, route: RouteRequest, args: Args) -> object:
         with closing(_run_turn(route, args)) as plan:
             request, timeout = next(plan)
             while True:
@@ -1437,12 +1490,12 @@ class RouteBackend:
                 except StopIteration as done:
                     return done.value
 
-    def _speech(self, op: str, route: RouteRequest, args: Args) -> Any:
+    def _speech(self, op: str, route: RouteRequest, args: Args) -> object:
         from blockether.vis._backend._transport import _audio_bytes, _duration
 
         deadline = time.monotonic() + _duration(args["timeout"])
         if op == "speech.transcribe":
-            route = route._replace(body=_audio_bytes(route.body))
+            route = route._replace(body=_audio_bytes(route.audio))
         with closing(_speech_plan(op, route, args)) as plan:
             request = next(plan)
             while True:
@@ -1450,7 +1503,14 @@ class RouteBackend:
                     with closing(
                         self._replay_stream(request, _speech_replay(op, deadline))
                     ) as events:
-                        raw = next((event for event in events if event.is_done), None)
+                        raw: Response | JobEvent | None = next(
+                            (
+                                event
+                                for event in events
+                                if isinstance(event, JobEvent) and event.is_done
+                            ),
+                            None,
+                        )
                     if raw is None:
                         raise errors.ProtocolError(
                             f"{op}: job stream ended before the job"
@@ -1466,24 +1526,24 @@ class RouteBackend:
                 except StopIteration as done:
                     return done.value
 
-    async def _aspeech(self, op: str, route: RouteRequest, args: Args) -> Any:
+    async def _aspeech(self, op: str, route: RouteRequest, args: Args) -> object:
         from blockether.vis._backend._transport import _audio_bytes, _duration
 
         deadline = time.monotonic() + _duration(args["timeout"])
         if op == "speech.transcribe" and not isinstance(route.body, bytes):
             route = route._replace(
-                body=await asyncio.to_thread(_audio_bytes, route.body)
+                body=await asyncio.to_thread(_audio_bytes, route.audio)
             )
         with closing(_speech_plan(op, route, args)) as plan:
             request = next(plan)
             while True:
                 if request.path.endswith("/events"):
-                    raw = None
+                    raw: Response | JobEvent | None = None
                     async with aclosing(
                         self._areplay_stream(request, _speech_replay(op, deadline))
                     ) as events:
                         async for event in events:
-                            if event.is_done:
+                            if isinstance(event, JobEvent) and event.is_done:
                                 raw = event
                                 break
                     if raw is None:
@@ -1501,7 +1561,7 @@ class RouteBackend:
                 except StopIteration as done:
                     return done.value
 
-    def _sound(self, op: str, route: RouteRequest, args: Args) -> Any:
+    def _sound(self, op: str, route: RouteRequest, args: Args) -> object:
         with closing(
             _sound_plan(op, route, args, getattr(self, "_token", None))
         ) as plan:
@@ -1513,7 +1573,7 @@ class RouteBackend:
                 except StopIteration as done:
                     return done.value
 
-    async def _asound(self, op: str, route: RouteRequest, args: Args) -> Any:
+    async def _asound(self, op: str, route: RouteRequest, args: Args) -> object:
         with closing(
             _sound_plan(op, route, args, getattr(self, "_token", None))
         ) as plan:
@@ -1536,14 +1596,16 @@ class RouteBackend:
         args = cast("Args", {"archived": "include"})
         return self._dispatch.require("Space.list", args, binding)
 
-    def _ensure_space(self, route: RouteRequest, args: Args, binding: Binding) -> Any:
+    def _ensure_space(
+        self, route: RouteRequest, args: Args, binding: Binding
+    ) -> object:
         rows = self._request(*self._space_lookup(binding), None)
         found = _find_space(rows, args["name"])
         return self._request(*route, None) if found is None else found
 
     async def _aensure_space(
         self, route: RouteRequest, args: Args, binding: Binding
-    ) -> Any:
+    ) -> object:
         rows = await self._arequest(*self._space_lookup(binding), None)
         found = _find_space(rows, args["name"])
         return await self._arequest(*route, None) if found is None else found
@@ -1587,7 +1649,7 @@ class RouteBackend:
                 "this gateway does not support session runtime selection"
             )
 
-    def call(self, op: str, args: Args, binding: Binding) -> Any:
+    def call(self, op: str, args: Args, binding: Binding) -> object:
         if op in {"View._watch", "View._watch_result", "View._unwatch"}:
             with self._watch_missing():
                 return self._request(*self._view_watch_route(op, args, binding), None)
@@ -1621,7 +1683,7 @@ class RouteBackend:
         if op == "Voice.create" and not isinstance(route.body, bytes):
             from blockether.vis._backend._transport import _audio_bytes
 
-            route = route._replace(body=_audio_bytes(route.body))
+            route = route._replace(body=_audio_bytes(route.audio))
         if op == "Session.run":
             return self._turn_run(route, args)
         if op in {"Session.send", "Session.goal"}:
@@ -1691,7 +1753,7 @@ class RouteBackend:
             )
         return result
 
-    async def acall(self, op: str, args: Args, binding: Binding) -> Any:
+    async def acall(self, op: str, args: Args, binding: Binding) -> object:
         if op in {"View._watch", "View._watch_result", "View._unwatch"}:
             with self._watch_missing():
                 return await self._arequest(
@@ -1730,7 +1792,7 @@ class RouteBackend:
             from blockether.vis._backend._transport import _audio_bytes
 
             route = route._replace(
-                body=await asyncio.to_thread(_audio_bytes, route.body)
+                body=await asyncio.to_thread(_audio_bytes, route.audio)
             )
         if op == "Session.run":
             return await self._aturn_run(route, args)
@@ -1806,10 +1868,10 @@ class RouteBackend:
     def _poll_routes(
         self,
         path: str,
-        path_params: dict[str, Any],
-        query: dict[str, Any],
+        path_params: Mapping[str, str],
+        query: Mapping[str, object],
         timeout: float | None,
-    ) -> Generator[Any, Any, None]:
+    ) -> Generator[RouteRequest | tuple[list[object], float], object, None]:
         from blockether.vis._backend._transport import _field
 
         request = RouteRequest(
@@ -1831,11 +1893,12 @@ class RouteBackend:
                 previous = raw
             else:
                 events = _field(raw, "events", list)
-                if "cursor" in raw:
+                page = cast("JSONObject", raw)
+                if "cursor" in page:
                     request = request._replace(
-                        query={**request.query, "cursor": raw["cursor"]}
+                        query={**request.query, "cursor": page["cursor"]}
                     )
-                if raw.get("dropped"):
+                if page.get("dropped"):
                     raise errors.TransportError("signal subscription lost events")
             if events:
                 delay = 0.1
@@ -1851,16 +1914,15 @@ class RouteBackend:
     def _poll_stream(
         self,
         path: str,
-        path_params: dict[str, Any],
-        query: dict[str, Any],
+        path_params: Mapping[str, str],
+        query: Mapping[str, object],
         timeout: float | None,
-    ) -> Iterator[Any]:
+    ) -> Iterator[object]:
         with closing(self._poll_routes(path, path_params, query, timeout)) as plan:
             request = next(plan)
             while True:
-                events, delay = plan.send(
-                    self._request(*cast(RouteRequest, request), None)
-                )
+                raw = self._request(*cast(RouteRequest, request), None)
+                events, delay = cast("tuple[list[object], float]", plan.send(raw))
                 yield from events
                 time.sleep(delay)
                 request = next(plan)
@@ -1868,16 +1930,15 @@ class RouteBackend:
     async def _apoll_stream(
         self,
         path: str,
-        path_params: dict[str, Any],
-        query: dict[str, Any],
+        path_params: Mapping[str, str],
+        query: Mapping[str, object],
         timeout: float | None,
-    ) -> AsyncGenerator[Any, None]:
+    ) -> AsyncGenerator[object, None]:
         with closing(self._poll_routes(path, path_params, query, timeout)) as plan:
             request = next(plan)
             while True:
-                events, delay = plan.send(
-                    await self._arequest(*cast(RouteRequest, request), None)
-                )
+                raw = await self._arequest(*cast(RouteRequest, request), None)
+                events, delay = cast("tuple[list[object], float]", plan.send(raw))
                 for event in events:
                     yield event
                 await asyncio.sleep(delay)
@@ -1886,12 +1947,12 @@ class RouteBackend:
     def _stream_settings(self, op: str, route: RouteRequest) -> RouteRequest:
         return route
 
-    def _replay_source(self, route: RouteRequest, replay: _Replay) -> Iterator[Any]:
+    def _replay_source(self, route: RouteRequest, replay: _Replay) -> Iterator[object]:
         return self._stream(*route, replay.timeout())
 
     def _areplay_source(
         self, route: RouteRequest, replay: _Replay
-    ) -> AsyncIterator[Any]:
+    ) -> AsyncIterator[object]:
         return self._astream(*route, replay.timeout())
 
     def _replay_route(self, route: RouteRequest, replay: _Replay) -> RouteRequest:
@@ -1905,7 +1966,7 @@ class RouteBackend:
 
     @staticmethod
     def _job_snapshot(
-        route: RouteRequest, replay: _Replay, raw: Any
+        route: RouteRequest, replay: _Replay, raw: object
     ) -> RouteRequest | None:
         if (
             replay.op == "Session.events"
@@ -1919,8 +1980,8 @@ class RouteBackend:
 
     @staticmethod
     def _stream_item(
-        route: RouteRequest, replay: _Replay, raw: Any, sid: str | None
-    ) -> Any:
+        route: RouteRequest, replay: _Replay, raw: object, sid: str | None
+    ) -> Event | JobEvent | None:
         if replay.op == "Session.events":
             assert sid is not None
             return replay.event(raw, sid)
@@ -1930,7 +1991,7 @@ class RouteBackend:
         self,
         route: RouteRequest,
         replay: _Replay,
-    ) -> Generator[Any, None, None]:
+    ) -> Generator[Event | JobEvent, None, None]:
         sid = route.path_params.get("sid")
         route = self._stream_settings(replay.op, route)
         polling = route.path == "/v1/sessions/:sid/events-since"
@@ -1943,7 +2004,8 @@ class RouteBackend:
                     frames = replay.page(page, sid, replay.cursor)
                 else:
                     frames = cast(
-                        Generator[Any, None, None], self._replay_source(request, replay)
+                        Generator[object, None, None],
+                        self._replay_source(request, replay),
                     )
                 with closing(frames):
                     for raw in frames:
@@ -1987,7 +2049,7 @@ class RouteBackend:
         self,
         route: RouteRequest,
         replay: _Replay,
-    ) -> AsyncGenerator[Any, None]:
+    ) -> AsyncGenerator[Event | JobEvent, None]:
         sid = route.path_params.get("sid")
         route = self._stream_settings(replay.op, route)
         polling = route.path == "/v1/sessions/:sid/events-since"
@@ -2000,7 +2062,8 @@ class RouteBackend:
                     frames = _as_frames(replay.page(page, sid, replay.cursor))
                 else:
                     frames = cast(
-                        AsyncGenerator[Any, None], self._areplay_source(request, replay)
+                        AsyncGenerator[object, None],
+                        self._areplay_source(request, replay),
                     )
                 async with aclosing(frames):
                     async for raw in frames:
@@ -2042,31 +2105,32 @@ class RouteBackend:
 
     def stream(
         self, op: str, args: Args, binding: Binding
-    ) -> Generator[Any, None, None]:
+    ) -> Generator[object, None, None]:
         route = self._dispatch.resolve(op, args, binding)
         if route is None:
-            yield from self._local(op, args, binding)
+            yield from cast("Iterable[object]", self._local(op, args, binding))
         elif (replay := args.get("_replay")) is not None:
             yield from self._replay_stream(route, replay)
         else:
-            source = cast(Generator[Any, None, None], self._stream(*route, None))
+            source = cast(Generator[object, None, None], self._stream(*route, None))
             with closing(source):
                 for event in source:
                     yield _signal(event) if op == "events.subscribe" else event
 
     async def astream(
         self, op: str, args: Args, binding: Binding
-    ) -> AsyncGenerator[Any, None]:
+    ) -> AsyncGenerator[object, None]:
         route = self._dispatch.resolve(op, args, binding)
         if route is None:
-            for event in await self._alocal(op, args, binding):
+            local = await self._alocal(op, args, binding)
+            for event in cast("Iterable[object]", local):
                 yield event
             return
         replay = args.get("_replay")
         source = (
             self._areplay_stream(route, replay)
             if replay is not None
-            else cast(AsyncGenerator[Any, None], self._astream(*route, None))
+            else cast(AsyncGenerator[object, None], self._astream(*route, None))
         )
         async with aclosing(source):
             async for event in source:
@@ -2082,15 +2146,21 @@ class RouteBackend:
         self,
         method: str,
         path: str,
-        path_params: dict[str, Any],
-        query: dict[str, Any],
-        body: Any,
+        path_params: Mapping[str, str],
+        query: Mapping[str, object],
+        body: object,
         timeout: float | None,
-    ) -> Any:
+    ) -> object:
         operation = _OPERATIONS[(method, path)]
-        wire = {"content" if operation["request"] == "binary" else "body": body}
+        is_binary = operation["request"] == "binary"
         reply = self.request(
-            method, path, path=path_params, query=query, timeout=timeout, **wire
+            method,
+            path,
+            path=path_params,
+            query=query,
+            body=None if is_binary else body,
+            content=cast(bytes, body) if is_binary else None,
+            timeout=timeout,
         )
         if reply.status == 202 and _is_owner_turn_wait(method, path, query):
             self._pump(path_params["sid"], reply)
@@ -2101,15 +2171,21 @@ class RouteBackend:
         self,
         method: str,
         path: str,
-        path_params: dict[str, Any],
-        query: dict[str, Any],
-        body: Any,
+        path_params: Mapping[str, str],
+        query: Mapping[str, object],
+        body: object,
         timeout: float | None,
-    ) -> Any:
+    ) -> object:
         operation = _OPERATIONS[(method, path)]
-        wire = {"content" if operation["request"] == "binary" else "body": body}
+        is_binary = operation["request"] == "binary"
         reply = await self.arequest(
-            method, path, path=path_params, query=query, timeout=timeout, **wire
+            method,
+            path,
+            path=path_params,
+            query=query,
+            body=None if is_binary else body,
+            content=cast(bytes, body) if is_binary else None,
+            timeout=timeout,
         )
         if reply.status == 202 and _is_owner_turn_wait(method, path, query):
             await self._apump(path_params["sid"], reply)
@@ -2120,22 +2196,22 @@ class RouteBackend:
         self,
         method: str,
         path: str,
-        path_params: dict[str, Any],
-        query: dict[str, Any],
+        path_params: Mapping[str, str],
+        query: Mapping[str, object],
         body: object,
         timeout: float | None,
-    ) -> Iterator[Any]:
+    ) -> Iterator[object]:
         raise NotImplementedError
 
     def _astream(
         self,
         method: str,
         path: str,
-        path_params: dict[str, Any],
-        query: dict[str, Any],
+        path_params: Mapping[str, str],
+        query: Mapping[str, object],
         body: object,
         timeout: float | None,
-    ) -> AsyncIterator[Any]:
+    ) -> AsyncIterator[object]:
         raise NotImplementedError
 
     def request(
@@ -2144,7 +2220,7 @@ class RouteBackend:
         route: str,
         *,
         path: Mapping[str, object],
-        query: Mapping[str, object],
+        query: Mapping[str, object] | None,
         body: object = None,
         content: bytes | None = None,
         timeout: float | None = None,
@@ -2157,7 +2233,7 @@ class RouteBackend:
         route: str,
         *,
         path: Mapping[str, object],
-        query: Mapping[str, object],
+        query: Mapping[str, object] | None,
         body: object = None,
         content: bytes | None = None,
         timeout: float | None = None,
@@ -2167,7 +2243,7 @@ class RouteBackend:
     def session_options(self, project: str | PathLike[str]) -> SessionOptions:
         raise NotImplementedError
 
-    def _local(self, op_id: str, args: Args, binding: Binding) -> Any:
+    def _local(self, op_id: str, args: Args, binding: Binding) -> object:
         if op_id == "tools.call":
             value = _callback_tool(args, binding)
             if inspect.isawaitable(value):
@@ -2197,7 +2273,7 @@ class RouteBackend:
             )
         return self._pure(op_id, args, binding)
 
-    async def _alocal(self, op_id: str, args: Args, binding: Binding) -> Any:
+    async def _alocal(self, op_id: str, args: Args, binding: Binding) -> object:
         if op_id == "tools.call":
             value = _callback_tool(args, binding)
             return _records.callback_result(
@@ -2239,7 +2315,7 @@ class RouteBackend:
     def is_local(self) -> bool:
         return False
 
-    def _pure(self, op_id: str, args: Args, binding: Binding) -> Any:
+    def _pure(self, op_id: str, args: Args, binding: Binding) -> object:
         if RouteDispatch.operation(op_id)["scope"] == "call":
             call = _binding.call(binding)
             if op_id == "context.call_env":

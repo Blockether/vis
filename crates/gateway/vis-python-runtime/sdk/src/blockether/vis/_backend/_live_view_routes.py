@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, cast
 
 from blockether.vis import errors
 from blockether.vis._backend._host_routes import HostRoutes
@@ -13,6 +13,8 @@ from blockether.vis._wire import to_wire
 if TYPE_CHECKING:
     from blockether.vis._backend import Args
     from blockether.vis._entities.view import _EventRelay
+
+_Reload = Callable[..., object]
 
 _VIEW_WATCH_DOORS = {
     "View._watch": "watch",
@@ -72,15 +74,18 @@ class LiveViewRoutes(HostRoutes):
             envelope["timeout_ms"] = args["wait_ms"]
         return envelope
 
-    def _view_payload(self, op: str, args: Args, binding: Binding) -> dict[str, Any]:
+    def _view_payload(self, op: str, args: Args, binding: Binding) -> dict[str, object]:
         route = (
             self._view_verdict_route(args)
             if op == "View._validated"
             else self._dispatch.require(op, args, binding)
         )
         verb = _VIEW_DOORS[op]
-        body = dict(route.body or {})
-        envelope = {"op": verb, "view_id": route.path_params["view-id"]}
+        body = dict(route.fields or {})
+        envelope: dict[str, object] = {
+            "op": verb,
+            "view_id": route.path_params["view-id"],
+        }
         if verb == "patch":
             if "validators" in body:
                 envelope["validators"] = body.pop("validators")
@@ -129,15 +134,15 @@ class LiveViewRoutes(HostRoutes):
         return cast("Args", given)
 
     def _view_listener(
-        self, args: Args, binding: Binding, reload_ref: Callable[[str, Any], str]
-    ) -> tuple[dict[str, Any], _EventRelay] | None:
+        self, args: Args, binding: Binding, reload_ref: Callable[[str, _Reload], str]
+    ) -> tuple[dict[str, object], _EventRelay] | None:
         route, relay = self._view_relay(
             self._dispatch.require("View.open", args, binding), args
         )
         placement = args["placement"]
         sid = route.path_params.get("sid")
         on_reload = args.get("on_reload")
-        hooks = {}
+        hooks: dict[str, str] = {}
         if on_reload is not None:
             if not str(args.get("key") or "").strip():
                 raise ValueError("on_reload needs an app with a key")
@@ -154,7 +159,7 @@ class LiveViewRoutes(HostRoutes):
             wire_placement = "inline"
         elif placement == "session":
             wire_placement = "panel"
-        view = {**route.body, "placement": wire_placement}
+        view = {**route.fields, "placement": wire_placement}
         if placement == "global":
             view["scope"] = "global"
         if sid is not None:
@@ -164,16 +169,23 @@ class LiveViewRoutes(HostRoutes):
 
             view["key"] = str(uuid4())
         validators = view.pop("validators")
-        envelope = {"op": "open", "view": to_wire(view), "validators": validators}
+        envelope: dict[str, object] = {
+            "op": "open",
+            "view": to_wire(view),
+            "validators": validators,
+        }
         if hooks:
             envelope["hooks"] = hooks
         return envelope, relay
 
     @staticmethod
     def _view_reply(
-        request: dict[str, Any], reply: dict[str, Any], args: Args, relay: _EventRelay
-    ) -> Any:
-        view = request["view"]
+        request: Mapping[str, object],
+        reply: Mapping[str, object],
+        args: Args,
+        relay: _EventRelay,
+    ) -> dict[str, object]:
+        view = cast("Mapping[str, object]", request["view"])
         placement = "session" if view["placement"] == "panel" else view["placement"]
         if view.get("scope") == "global":
             placement = "global"

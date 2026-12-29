@@ -8,7 +8,7 @@ from collections.abc import Awaitable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import replace
 from os import PathLike
-from typing import TYPE_CHECKING, Any, Generic, Self, TypeVar, cast, overload
+from typing import TYPE_CHECKING, Generic, Self, TypeVar, cast, overload
 
 from blockether.vis import Session, _binding, aio, errors
 from blockether.vis._backend._callbacks import ClientExtensions
@@ -39,7 +39,7 @@ if TYPE_CHECKING:
     from blockether.vis._backend import Args
     from blockether.vis._binding import CallRecord
     from blockether.vis._structured import ResponseModel
-    from blockether.vis.types import ClientCallsCallsItem
+    from blockether.vis.types import ClientCallsCallsItem, SessionRecord
 else:
     ResponseModel = TypeVar("ResponseModel")
 
@@ -212,15 +212,17 @@ class Turn(_Turn):
 
     def read(self, *, timeout: float | None = None) -> TurnRecord:
         """Read the current result and service pending callbacks."""
-        return self._backend._request(
+        raw = self._backend._request(
             "GET", "/v1/sessions/:sid/turns/:tid", self._path, {}, None, timeout
         )
+        return cast(TurnRecord, raw)
 
     def cancel(self) -> TurnCancel:
         """Request cancellation of this turn."""
-        return self._backend._request(
+        raw = self._backend._request(
             "POST", "/v1/sessions/:sid/turns/:tid/cancel", self._path, {}, None, None
         )
+        return cast(TurnCancel, raw)
 
     def wait(self, *, timeout: float = 300) -> TurnRecord:
         """Wait for settlement. A timeout does not cancel this turn."""
@@ -256,15 +258,17 @@ class AsyncTurn(_Turn):
 
     async def read(self, *, timeout: float | None = None) -> TurnRecord:
         """Read the current result and service pending callbacks."""
-        return await self._backend._arequest(
+        raw = await self._backend._arequest(
             "GET", "/v1/sessions/:sid/turns/:tid", self._path, {}, None, timeout
         )
+        return cast(TurnRecord, raw)
 
     async def cancel(self) -> TurnCancel:
         """Request cancellation of this turn."""
-        return await self._backend._arequest(
+        raw = await self._backend._arequest(
             "POST", "/v1/sessions/:sid/turns/:tid/cancel", self._path, {}, None, None
         )
+        return cast(TurnCancel, raw)
 
     async def wait(self, *, timeout: float = 300) -> TurnRecord:
         """Wait for settlement without blocking the event loop."""
@@ -367,7 +371,7 @@ class _Agent(Generic[_Client, _Session]):
                 "this gateway does not support client extensions on session creation"
             )
 
-    def _record(self, cls: type[_Session], raw: Any) -> _Session:
+    def _record(self, cls: type[_Session], raw: SessionRecord) -> _Session:
         ident = _field(raw, "id", str)
         binding = replace(self.client._binding, session_id=ident)
         return cls._from_wire({**raw, "session_id": ident}, binding)
@@ -421,9 +425,11 @@ class Agent(_Agent[Client, Session]):
                 raise
         return self._session
 
-    def send(self, request: str, **options: Any) -> Turn:
+    def send(
+        self, request: str, *, idempotency_key: str | None = None, **options: object
+    ) -> Turn:
         """Submit a turn without waiting for its answer."""
-        return self.session.send(request, **options)
+        return self.session.send(request, idempotency_key=idempotency_key, **options)
 
     @overload
     def run(
@@ -433,7 +439,7 @@ class Agent(_Agent[Client, Session]):
         timeout: float = 300,
         response_model: None = None,
         max_corrections: int = 2,
-        **options: Any,
+        **options: object,
     ) -> TurnRecord: ...
 
     @overload
@@ -444,7 +450,7 @@ class Agent(_Agent[Client, Session]):
         timeout: float = 300,
         response_model: type[ResponseModel],
         max_corrections: int = 2,
-        **options: Any,
+        **options: object,
     ) -> ResponseModel: ...
 
     @overload
@@ -455,7 +461,7 @@ class Agent(_Agent[Client, Session]):
         timeout: float = 300,
         response_model: type[ResponseModel] | None,
         max_corrections: int = 2,
-        **options: Any,
+        **options: object,
     ) -> TurnRecord | ResponseModel: ...
 
     def run(
@@ -465,7 +471,7 @@ class Agent(_Agent[Client, Session]):
         timeout: float = 300,
         response_model: type[ResponseModel] | None = None,
         max_corrections: int = 2,
-        **options: Any,
+        **options: object,
     ) -> TurnRecord | ResponseModel:
         """Submit a turn and wait for its answer."""
         return self.session.run(
@@ -533,9 +539,7 @@ class AsyncAgent(_Agent[AsyncClient, aio.Session]):
                 raise errors.TransportError("agent is closed")
             if self._session is None:
                 try:
-                    routes: Any = (
-                        self.client.routes
-                    )  # Async methods are generated from Routes.
+                    routes = self.client.routes
                     if self._extensions.manifest:
                         features = (
                             await self.client.connect()
@@ -563,9 +567,13 @@ class AsyncAgent(_Agent[AsyncClient, aio.Session]):
                     raise
             return self._session
 
-    async def send(self, request: str, **options: Any) -> AsyncTurn:
+    async def send(
+        self, request: str, *, idempotency_key: str | None = None, **options: object
+    ) -> AsyncTurn:
         """Submit a turn without waiting for its answer."""
-        return await (await self.session).send(request, **options)
+        return await (await self.session).send(
+            request, idempotency_key=idempotency_key, **options
+        )
 
     @overload
     async def run(
@@ -575,7 +583,7 @@ class AsyncAgent(_Agent[AsyncClient, aio.Session]):
         timeout: float = 300,
         response_model: None = None,
         max_corrections: int = 2,
-        **options: Any,
+        **options: object,
     ) -> TurnRecord: ...
 
     @overload
@@ -586,7 +594,7 @@ class AsyncAgent(_Agent[AsyncClient, aio.Session]):
         timeout: float = 300,
         response_model: type[ResponseModel],
         max_corrections: int = 2,
-        **options: Any,
+        **options: object,
     ) -> ResponseModel: ...
 
     @overload
@@ -597,7 +605,7 @@ class AsyncAgent(_Agent[AsyncClient, aio.Session]):
         timeout: float = 300,
         response_model: type[ResponseModel] | None,
         max_corrections: int = 2,
-        **options: Any,
+        **options: object,
     ) -> TurnRecord | ResponseModel: ...
 
     async def run(
@@ -607,7 +615,7 @@ class AsyncAgent(_Agent[AsyncClient, aio.Session]):
         timeout: float = 300,
         response_model: type[ResponseModel] | None = None,
         max_corrections: int = 2,
-        **options: Any,
+        **options: object,
     ) -> TurnRecord | ResponseModel:
         """Submit a turn and wait for its answer without blocking the event loop."""
         return await (await self.session).run(
@@ -633,8 +641,9 @@ class AsyncAgent(_Agent[AsyncClient, aio.Session]):
                 and self._extensions.manifest
                 and not self.client._backend._closed
             ):
-                routes: Any = self.client.routes
-                await routes.delete_session_client_extensions(self._session.id)
+                await self.client.routes.delete_session_client_extensions(
+                    self._session.id
+                )
         finally:
             try:
                 streams = cast(

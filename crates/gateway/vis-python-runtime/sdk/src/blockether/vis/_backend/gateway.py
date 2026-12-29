@@ -22,7 +22,7 @@ from collections.abc import (
 from contextlib import aclosing, contextmanager, suppress
 from os import PathLike
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, Any, Self, cast
+from typing import TYPE_CHECKING, Self, TypedDict, Unpack, cast
 from urllib.parse import urlencode, urlsplit
 
 from blockether.vis import errors
@@ -50,7 +50,11 @@ from blockether.vis._wire import _LazyModule, compact_json_bytes, to_wire
 if TYPE_CHECKING:
     import httpx
     from blockether.vis._backend import Args
-    from blockether.vis._backend._transport import SessionOptions
+    from blockether.vis._backend._transport import (
+        CallOptions,
+        RouteOperation,
+        SessionOptions,
+    )
     from blockether.vis._client import _LocalService
     from blockether.vis._entities.view import _EventRelay
 else:
@@ -70,7 +74,7 @@ def resolve(
     content: bytes | None = None,
     *,
     stream: bool = False,
-) -> tuple[str, Mapping[str, Any]]:
+) -> tuple[str, RouteOperation]:
     """Check a route against the contract and resolve its path and query."""
     if (operation := _OPERATIONS.get((method, route))) is None:
         raise ValueError("not a canonical SDK operation")
@@ -112,12 +116,15 @@ def resolve(
 
 
 def _resolve_options(
-    method: str, route: str, options: Mapping[str, Any]
-) -> tuple[str, Mapping[str, Any]]:
+    method: str, route: str, options: CallOptions
+) -> tuple[str, RouteOperation]:
     return resolve(
         method,
         route,
-        *(options.get(key) for key in ("path", "query", "body", "content")),
+        options.get("path"),
+        options.get("query"),
+        options.get("body"),
+        options.get("content"),
     )
 
 
@@ -131,9 +138,10 @@ def _is_remote(origin: str) -> bool:
         return True
 
 
-def protocol(caps: Any) -> frozenset[str]:
+def protocol(answer: object) -> frozenset[str]:
     """Check that both peers support one protocol version."""
-    peer = caps.get("protocol") if isinstance(caps, dict) else None
+    caps: dict[str, object] = answer if isinstance(answer, dict) else {}
+    peer = caps.get("protocol")
     if not isinstance(peer, dict):
         raise errors.ProtocolError("malformed gateway handshake")
     version, minimum = peer.get("protocol"), peer.get("min_client")
@@ -203,7 +211,7 @@ class _Frames:
         self._name: str | None = None
         self._cr = False
 
-    def feed(self, chunk: bytes) -> Iterator[tuple[str | None, Any]]:
+    def feed(self, chunk: bytes) -> Iterator[tuple[str | None, object]]:
         """Yield the name and JSON value of each complete SSE frame."""
         start = 0
         for match in self._break.finditer(chunk):
@@ -251,6 +259,14 @@ def _event_media(response: httpx.Response) -> None:
         != "text/event-stream"
     ):
         raise errors.ProtocolError("expected event stream")
+
+
+class _HttpOptions(TypedDict):
+    """What the HTTP client takes with a method and a URL."""
+
+    headers: dict[str, str]
+    timeout: float
+    content: bytes | None
 
 
 class _RuntimeCache:
@@ -340,7 +356,7 @@ class GatewayBackend(RouteBackend):
         stream: bool,
         *,
         compact: bool = False,
-    ) -> tuple[str | None, dict[str, Any]]:
+    ) -> tuple[str | None, _HttpOptions]:
         if self._closed:
             raise errors.TransportError("client is closed")
         lease = self._lease
@@ -405,14 +421,14 @@ class GatewayBackend(RouteBackend):
 
     def _prepare_exchange(
         self,
-        resolved: tuple[str, Mapping[str, Any]],
+        resolved: tuple[str, RouteOperation],
         *,
         body: object = None,
         content: bytes | None = None,
         timeout: float | None = None,
         path: Mapping[str, object] | None = None,
         query: Mapping[str, object] | None = None,
-    ) -> tuple[str, str | None, dict[str, Any]]:
+    ) -> tuple[str, str | None, _HttpOptions]:
         target, operation = resolved
         lease, options = self._options(
             body,
@@ -429,7 +445,7 @@ class GatewayBackend(RouteBackend):
         return None
 
     def _send(
-        self, method: str, target: str, lease: str | None, options: dict[str, Any]
+        self, method: str, target: str, lease: str | None, options: _HttpOptions
     ) -> Response:
         cache = self._cache_for(method, target)
         if cache and (hit := cache.prepare(options["headers"])):
@@ -441,7 +457,7 @@ class GatewayBackend(RouteBackend):
         return self._reply(lease, response, cache)
 
     async def _asend(
-        self, method: str, target: str, lease: str | None, options: dict[str, Any]
+        self, method: str, target: str, lease: str | None, options: _HttpOptions
     ) -> Response:
         cache = self._cache_for(method, target)
         if cache and (hit := cache.prepare(options["headers"])):
@@ -452,15 +468,21 @@ class GatewayBackend(RouteBackend):
             response = await pool.request(method, self._url + target, **options)
         return self._reply(lease, response, cache)
 
-    def _exchange(self, method: str, route: str, **options: Any) -> Response:
+    def _exchange(
+        self, method: str, route: str, **options: Unpack[CallOptions]
+    ) -> Response:
         resolved = _resolve_options(method, route, options)
         return self._send(method, *self._prepare_exchange(resolved, **options))
 
-    async def _aexchange(self, method: str, route: str, **options: Any) -> Response:
+    async def _aexchange(
+        self, method: str, route: str, **options: Unpack[CallOptions]
+    ) -> Response:
         resolved = _resolve_options(method, route, options)
         return await self._asend(method, *self._prepare_exchange(resolved, **options))
 
-    def request(self, method: str, route: str, **options: Any) -> Response:
+    def request(
+        self, method: str, route: str, **options: Unpack[CallOptions]
+    ) -> Response:
         """Send one low-level request from Routes."""
         resolved = _resolve_options(method, route, options)
         self.connect()
@@ -468,7 +490,9 @@ class GatewayBackend(RouteBackend):
             self._pump(sid)
         return self._send(method, *self._prepare_exchange(resolved, **options))
 
-    async def arequest(self, method: str, route: str, **options: Any) -> Response:
+    async def arequest(
+        self, method: str, route: str, **options: Unpack[CallOptions]
+    ) -> Response:
         """Send one low-level request from AsyncRoutes."""
         resolved = _resolve_options(method, route, options)
         await self.aconnect()
@@ -480,14 +504,14 @@ class GatewayBackend(RouteBackend):
         self,
         method: str,
         path: str,
-        path_params: dict[str, Any],
-        query: dict[str, Any],
+        path_params: Mapping[str, str],
+        query: Mapping[str, object],
         body: object,
         timeout: float | None,
         *,
         own: Callable[[Callable[[], None] | None], None] | None = None,
         replay: _Replay | None = None,
-    ) -> Generator[Any, None, None]:
+    ) -> Generator[object, None, None]:
         if path == "/v1/sessions/:sid/events-since":
             yield from self._poll_stream(path, path_params, query, timeout)
             return
@@ -539,13 +563,13 @@ class GatewayBackend(RouteBackend):
         self,
         method: str,
         path: str,
-        path_params: dict[str, Any],
-        query: dict[str, Any],
+        path_params: Mapping[str, str],
+        query: Mapping[str, object],
         body: object,
         timeout: float | None,
         *,
         replay: _Replay | None = None,
-    ) -> AsyncGenerator[Any, None]:
+    ) -> AsyncGenerator[object, None]:
         if path == "/v1/sessions/:sid/events-since":
             async with aclosing(
                 self._apoll_stream(path, path_params, query, timeout)
@@ -603,17 +627,17 @@ class GatewayBackend(RouteBackend):
 
     def _replay_source(
         self, route: RouteRequest, replay: _Replay
-    ) -> Generator[Any, None, None]:
+    ) -> Generator[object, None, None]:
         return self._stream(*route, replay.timeout(), replay=replay)
 
     def _areplay_source(
         self, route: RouteRequest, replay: _Replay
-    ) -> AsyncGenerator[Any, None]:
+    ) -> AsyncGenerator[object, None]:
         return self._astream(*route, replay.timeout(), replay=replay)
 
     def _view_opened(
-        self, route: RouteRequest, raw: Any, args: Args, binding: Binding
-    ) -> Any:
+        self, route: RouteRequest, raw: object, args: Args, binding: Binding
+    ) -> dict[str, object]:
         from blockether.vis._client import _watch_view
 
         view = super()._view_opened(route, raw, args, binding)
@@ -623,8 +647,8 @@ class GatewayBackend(RouteBackend):
         return view
 
     async def _aview_opened(
-        self, route: RouteRequest, raw: Any, args: Args, binding: Binding
-    ) -> Any:
+        self, route: RouteRequest, raw: object, args: Args, binding: Binding
+    ) -> dict[str, object]:
         return self._view_opened(route, raw, args, binding)
 
     def _check(self) -> None:

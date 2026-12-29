@@ -22,8 +22,31 @@ if TYPE_CHECKING:
 _DECISION_INPUT_LIMIT_CODE = definition("gateway", "decision_input_limit_code")["const"]
 _PROTOCOL = definition("gateway", "handshake")["properties"]["protocol"]["const"]
 _MIN_GATEWAY = definition("gateway", "handshake")["properties"]["min_gateway"]["const"]
-_ROUTES = schema("gateway")["x-vis-routes"]
-_OPERATIONS = {
+
+
+class RouteStatus(TypedDict):
+    """What a route answers with one status."""
+
+    media: NotRequired[list[str]]
+
+
+class RouteOperation(TypedDict):
+    """One method of a route, as `x-vis-routes` of the gateway contract describes it."""
+
+    request: str
+    response: str
+    request_schema: NotRequired[str]
+    statuses: NotRequired[dict[str, RouteStatus]]
+
+
+class _RouteEntry(TypedDict):
+    path: str
+    audience: str
+    operations: dict[str, RouteOperation]
+
+
+_ROUTES: list[_RouteEntry] = schema("gateway")["x-vis-routes"]
+_OPERATIONS: dict[tuple[str, str], RouteOperation] = {
     (method.upper(), entry["path"]): spec
     for entry in _ROUTES
     if entry["audience"] == "sdk"
@@ -60,6 +83,16 @@ class SessionStreamOptions(StreamOptions, total=False):
     """The options of a session event stream, with the cursor to start after."""
 
     cursor: int
+
+
+class CallOptions(TypedDict, total=False):
+    """What a caller gives with the method and the route of one request."""
+
+    path: Mapping[str, object]
+    query: Mapping[str, object] | None
+    body: object
+    content: bytes | None
+    timeout: float | None
 
 
 class SessionOptions(TypedDict):
@@ -171,9 +204,7 @@ class Response:
             raise ProtocolError("invalid JSON response") from None
 
 
-def _decode_route(
-    path: str, response: Response, operation: Mapping[str, object]
-) -> object:
+def _decode_route(path: str, response: Response, operation: RouteOperation) -> object:
     """Keep transcript bytes and headers; decode other replies by media type."""
     if path in {
         "/v1/sessions/:sid/transcript",

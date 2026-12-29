@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from typing import Any, Protocol, TypeVar, runtime_checkable
+from typing import Protocol, TypeVar, runtime_checkable
 
 _SettingValue = TypeVar("_SettingValue", bool, str)
 
@@ -34,7 +34,7 @@ class Host(Protocol):
         """Read the project's `python.dependency_sync`: `auto` or `never`."""
         ...
 
-    def python_runtime(self) -> Mapping[str, Any]:
+    def python_runtime(self) -> Mapping[str, object]:
         """Read where this Vis keeps its Python: launcher, executables and shared packages."""
         ...
 
@@ -43,8 +43,8 @@ class Host(Protocol):
         ...
 
     def setting_declarations(
-        self, specs: Sequence[Mapping[str, Any]]
-    ) -> list[dict[str, Any]]:
+        self, specs: Sequence[Mapping[str, object]]
+    ) -> list[dict[str, object]]:
         """Validate the declarations and fill defaults from the contract schema."""
         ...
 
@@ -56,11 +56,11 @@ class Host(Protocol):
         """The project directory that `read` and `write` of a setting receive."""
         ...
 
-    def state_get(self, key: str) -> Any:
+    def state_get(self, key: str) -> object:
         """Read one value out of the extension's durable state."""
         ...
 
-    def state_put(self, key: str, value: Any) -> None:
+    def state_put(self, key: str, value: object) -> None:
         """Write one JSON value into the extension's durable state."""
         ...
 
@@ -93,7 +93,7 @@ class Host(Protocol):
         ...
 
     def bus_subscribe(
-        self, pattern: str, listener: Callable[[Any], Any], scope: str | None
+        self, pattern: str, listener: Callable[[object], object], scope: str | None
     ) -> str:
         """Call `listener` with each later signal of `pattern`. Return the subscription ID.
 
@@ -135,7 +135,7 @@ class Host(Protocol):
         """Ask the human, and block until the answer settles or is cancelled."""
         ...
 
-    def live(self, envelope_json: str, listener: Any = None) -> str:
+    def live(self, envelope_json: str, listener: object = None) -> str:
         """Open, patch, read or close a live view.
 
         On `open`, `listener(event)` gets each human event of a panel view.
@@ -147,7 +147,7 @@ class Host(Protocol):
         """
         ...
 
-    def activity(self, presentation: dict[str, Any]) -> bool:
+    def activity(self, presentation: dict[str, object]) -> bool:
         """Replace the running symbol's headline, summary, content and sections."""
         ...
 
@@ -164,16 +164,16 @@ class Host(Protocol):
         ...
 
     def call_tool(
-        self, tool: str, args: Sequence[Any], kwargs: Mapping[str, Any]
-    ) -> Any:
+        self, tool: str, args: Sequence[object], kwargs: Mapping[str, object]
+    ) -> object:
         """Run one active session tool by the name `py3` calls."""
         ...
 
-    def attach(self, options: Mapping[str, Any]) -> str:
+    def attach(self, options: Mapping[str, object]) -> str:
         """Store one artifact of the running block. Return its descriptor as JSON."""
         ...
 
-    def attach_reference(self, options: Mapping[str, Any]) -> str:
+    def attach_reference(self, options: Mapping[str, object]) -> str:
         """Keep a reference to a file above the limit. Return its descriptor as JSON."""
         ...
 
