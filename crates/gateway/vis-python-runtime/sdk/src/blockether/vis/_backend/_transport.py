@@ -128,7 +128,7 @@ def _segment(value: Any) -> str:
     return quote(value, safe="")
 
 
-def _field(data: Any, name: str, kind: type) -> Any:
+def _field(data: object, name: str, kind: type) -> Any:
     """Validate a consumed field without reflecting a potentially sensitive body."""
     value = data.get(name) if isinstance(data, dict) else None
     if type(value) is not kind or (kind is str and not value):

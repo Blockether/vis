@@ -59,7 +59,7 @@ def _callback(
         yield
 
 
-def _calls(wire: Any) -> list[ClientCallsCallsItem]:
+def _calls(wire: object) -> list[ClientCallsCallsItem]:
     if (
         not isinstance(wire, dict)
         or set(wire) != {"calls"}
@@ -195,7 +195,7 @@ class _Turn:
         )
 
     @staticmethod
-    def _head_cursor(reply: Any) -> int:
+    def _head_cursor(reply: object) -> int:
         return _field(_field(reply, "attach", dict), "cursor", int)
 
     def _events(self, cursor: int, wait: _TurnWait) -> dict[str, Any]:
@@ -298,7 +298,7 @@ class AsyncTurn(_Turn):
 def _turn_handle(
     backend: RouteBackend,
     session_id: str,
-    result: Any,
+    result: object,
     cursor: int | None,
     binding: Binding,
 ) -> Turn | AsyncTurn:

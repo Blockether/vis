@@ -27,7 +27,7 @@ from contextvars import ContextVar
 from functools import cache
 from os import PathLike
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, NamedTuple, cast
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple, cast, overload
 
 from blockether.vis import _binding, _records, errors
 from blockether.vis._backend import Args
@@ -46,6 +46,8 @@ from blockether.vis._ops import table
 from blockether.vis._wire import to_wire
 
 if TYPE_CHECKING:
+    from blockether.vis import _types_generated as _types
+    from blockether.vis._agent import AsyncTurn, Turn
     from blockether.vis._backend._route_methods import AsyncRoutes, Routes
     from blockether.vis._backend.gateway import GatewayBackend
     from blockether.vis._client import _ViewStop
@@ -371,7 +373,7 @@ _SESSION_READ_INCLUDES = {
 }
 
 
-def _response_field(op: str, raw: Any, key: str) -> Any:
+def _response_field(op: str, raw: object, key: str) -> Any:
     if not isinstance(raw, Mapping) or key not in raw:
         raise errors.ProtocolError(f"{op}: missing response field {key}")
     return raw[key]
@@ -385,18 +387,18 @@ def _space_id(space: Any, binding: Binding) -> str:
     return space.id
 
 
-def _find_space(raw: Any, name: str) -> Any:
-    rows = _field(raw, "spaces", list)
+def _find_space(raw: object, name: str) -> _types.SpaceRecord | None:
+    rows: list[_types.SpaceRecord] = _field(raw, "spaces", list)
     return next((row for row in rows if row.get("name") == name), None)
 
 
-def _turn_selectors(turns: Any) -> list[Any]:
+def _turn_selectors(turns: object) -> list[object]:
     if isinstance(turns, str) or not isinstance(turns, Iterable):
         turns = [turns]
     return [getattr(turn, "id", turn) for turn in turns]
 
 
-def _artifact_args(args: Args, turns: list[Any], history: Any) -> Args:
+def _artifact_args(args: Args, turns: list[object], history: object) -> Args:
     from blockether.vis._backend._transport import _field
 
     ids = set()
@@ -444,7 +446,7 @@ def _artifacts(op: str, raw: Any, args: Args, sid: str) -> Any:
     raise errors.GatewayError(404, "attachment-not-found")
 
 
-def _batch_setting(raw: Any, ident: str, token: str | None) -> dict[str, Any]:
+def _batch_setting(raw: object, ident: str, token: str | None) -> dict[str, Any]:
     from blockether.vis._backend.gateway import check_status
 
     row = _field(_field(raw, "items", dict), ident, dict)
@@ -575,7 +577,7 @@ def _wait_interval(deadline: float | None) -> int:
     return max(0, min(1000, int((deadline - time.monotonic()) * 1000)))
 
 
-def _input_route(route: RouteRequest, raw: Any) -> RouteRequest:
+def _input_route(route: RouteRequest, raw: object) -> RouteRequest:
     return RouteRequest(
         "GET",
         route.path + "/:view-id",
@@ -588,7 +590,7 @@ def _input_route(route: RouteRequest, raw: Any) -> RouteRequest:
     )
 
 
-def _shell_result(raw: Any) -> Any:
+def _shell_result(raw: _types.SdkShell) -> _types.SdkShell | None:
     return raw if _response_field("Shell.wait", raw, "status") != "running" else None
 
 
@@ -599,8 +601,8 @@ _TEXT_HEAD, _TEXT_TAIL = 4_000_000, 12_000_000
 
 
 def _stream_text(
-    path: Mapping[str, Any], stream: str
-) -> Generator[RouteRequest, Any, str]:
+    path: Mapping[str, Any], stream: Literal["stdout", "stderr"]
+) -> Generator[RouteRequest, _types.ShellText, str]:
     """Ask for the text of one stream in parts, and return all of it."""
     parts: list[str] = []
     offset, end = 0, None
@@ -626,17 +628,18 @@ def _stream_text(
 
 
 def _whole_result(
-    path: Mapping[str, Any], raw: Mapping[str, Any]
-) -> Generator[RouteRequest, Any, dict[str, Any]]:
+    path: Mapping[str, Any], raw: _types.SdkShell
+) -> Generator[RouteRequest, _types.ShellText, _types.SdkShell]:
     """Return the result of an ended process with the whole text of each stream."""
-    result = dict(raw)
-    for stream in ("stdout", "stderr"):
-        if result.pop(f"{stream}_omitted_chars", 0):
-            result[stream] = yield from _stream_text(path, stream)
+    result = raw.copy()
+    if result.pop("stdout_omitted_chars", 0):
+        result["stdout"] = yield from _stream_text(path, "stdout")
+    if result.pop("stderr_omitted_chars", 0):
+        result["stderr"] = yield from _stream_text(path, "stderr")
     return result
 
 
-def _signal(event: Any) -> Any:
+def _signal(event: object) -> Mapping[str, Any] | None:
     if not isinstance(event, Mapping):
         raise errors.ProtocolError("invalid signal")
     event = (
@@ -662,7 +665,7 @@ _ROOT_OPS = {
 _ACTIVITY_ROUTE = "/v1/sessions/:sid/client-calls/:call_id/activity"
 
 
-def _session_root(op_id: str, root: str, local: bool) -> Any:
+def _session_root(op_id: str, root: str, local: bool) -> str | list[Path] | None:
     if op_id != "context.vc_files":
         return root
     if not local:
@@ -687,7 +690,7 @@ def _session_root(op_id: str, root: str, local: bool) -> Any:
     return [Path(os.fsdecode(item)) for item in files.split(b"\0") if item]
 
 
-def _root_field(op: str, raw: Any) -> str:
+def _root_field(op: str, raw: object) -> str:
     root = _response_field(op, raw, "root")
     if not isinstance(root, str):
         raise errors.ProtocolError(f"{op}: invalid response field root")
@@ -701,18 +704,34 @@ def _view_rows(op: str, raw: object, key: str) -> list[object]:
     return rows
 
 
-def _view_record(raw: object, definition: str) -> dict[str, Any]:
+@overload
+def _view_record(
+    raw: object, definition: Literal["live_view"]
+) -> _types.ViewLiveView: ...
+
+
+@overload
+def _view_record(
+    raw: object, definition: Literal["input_view"]
+) -> _types.ViewInputView: ...
+
+
+def _view_record(
+    raw: object, definition: Literal["live_view", "input_view"]
+) -> _types.ViewLiveView | _types.ViewInputView:
     from blockether.vis._contracts import validate
 
     if isinstance(raw, dict):
         try:
-            return validate("view", definition, raw)
+            validate("view", definition, raw)
         except ValueError:
             pass
+        else:
+            return cast("_types.ViewLiveView | _types.ViewInputView", raw)
     raise errors.ProtocolError(f"invalid {definition.replace('_', ' ')} response")
 
 
-def _view_data(route: RouteRequest, raw: Any) -> dict[str, Any]:
+def _view_data(route: RouteRequest, raw: object) -> dict[str, Any]:
     if not isinstance(raw, dict):
         raise errors.ProtocolError("malformed view result")
     return {
@@ -752,7 +771,10 @@ def _run_turn(
     attempts = []
     deadline = time.monotonic() + timeout
     while True:
-        receipt = yield route, max(0.001, deadline - time.monotonic())
+        receipt: _types.TurnRecord = yield (
+            route,
+            max(0.001, deadline - time.monotonic()),
+        )
         read = RouteRequest(
             "GET",
             "/v1/sessions/:sid/turns/:tid",
@@ -768,7 +790,10 @@ def _run_turn(
             if remaining <= 0:
                 raise errors.VisTimeout("turn wait timed out; turn was not cancelled")
             wait_ms = min(_TURN_WAIT_MAX_MS, int(remaining * 1000))
-            turn = yield read._replace(query={"wait_ms": wait_ms}), remaining
+            turn: _types.TurnRecord | None = yield (
+                read._replace(query={"wait_ms": wait_ms}),
+                remaining,
+            )
             if (
                 turn is not None
                 and _response_field("Session.run", turn, "status")
@@ -845,7 +870,7 @@ def _speech_plan(
     response = yield route
     if speak and response.status == 200:
         return audio(response, args.get("engine"))
-    job = response.json()
+    job: _types.VoiceJob = response.json()
     ident = _response_field(op, job, "id")
     if not isinstance(ident, str):
         raise errors.ProtocolError(f"{op}: invalid job id")
@@ -854,7 +879,7 @@ def _speech_plan(
     )
     if not _response_field(op, job, "is_done"):
         event = yield read._replace(path=read.path + "/events")
-        job = {**event.data, "phase": event.phase}
+        job = cast("_types.VoiceJob", {**event.data, "phase": event.phase})
     if job.get("phase") == "failed":
         raise errors.VisError(
             str(job.get("error") or f"{direction} job {ident} failed")
@@ -1291,7 +1316,9 @@ class RouteBackend:
             return done.value
 
     @staticmethod
-    def _shell_text_work(args: Args) -> Generator[RouteRequest, Any, str]:
+    def _shell_text_work(
+        args: Args,
+    ) -> Generator[RouteRequest, _types.ShellText, str]:
         path = {"sid": args["session"], "shell-id": args["self"]["id"]}
         return _stream_text(path, args["stream"])
 
@@ -1358,8 +1385,8 @@ class RouteBackend:
                     raise errors.VisTimeout("Shell.wait timed out")
 
     def _turn_handle(
-        self, session_id: str, result: Any, cursor: int, binding: Binding
-    ) -> Any:
+        self, session_id: str, result: object, cursor: int, binding: Binding
+    ) -> Turn | AsyncTurn:
         from blockether.vis._agent import _turn_handle
 
         return _turn_handle(self, session_id, result, cursor, binding)
@@ -1491,9 +1518,10 @@ class RouteBackend:
                     return done.value
 
     @staticmethod
-    def _session_spaces(session: Any, raw: Any) -> list[Any]:
-        rows = {row["id"]: row for row in _field(raw, "spaces", list)}
-        ids = _field(session, "space_ids", list)
+    def _session_spaces(session: object, raw: object) -> list[_types.SpaceRecord]:
+        spaces: list[_types.SpaceRecord] = _field(raw, "spaces", list)
+        rows = {row["id"]: row for row in spaces}
+        ids: list[str] = _field(session, "space_ids", list)
         return [rows[space_id] for space_id in ids if space_id in rows]
 
     def _space_lookup(self, binding: Binding) -> RouteRequest:
@@ -1541,7 +1569,7 @@ class RouteBackend:
             raise
 
     @staticmethod
-    def _require_runtime_selection(capabilities: Any) -> None:
+    def _require_runtime_selection(capabilities: object) -> None:
         if (
             not isinstance(capabilities, Mapping)
             or capabilities.get("session_runtime_selection") is not True
