@@ -11,9 +11,8 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use serde_json::{Value, json};
-
-use super::http::{at, read_body, read_head};
+use super::chat::{self, Delta, Finish, Request, Role, Usage};
+use super::http::Opening;
 
 pub(crate) const MODEL: &str = "bench-local";
 pub(crate) const ANSWER: &str = "Benchmark complete.";
@@ -66,55 +65,56 @@ fn serve(stream: TcpStream, gate: &Gate) -> io::Result<()> {
     let mut writer = stream.try_clone()?;
     let mut reader = BufReader::new(stream);
     loop {
-        let (_, mut headers) = read_head(&mut reader)?;
-        headers.push(("x-bench-request".into(), String::new()));
-        let body = read_body(&mut reader, &headers)?;
-        let (status, kind, data) = answer(&body, gate);
-        let head = format!(
-            "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\n\r\n",
+        let body = Opening::read(&mut reader)?.body(&mut reader)?;
+        let (kind, data) = answer(&body, gate)?;
+        write!(
+            writer,
+            "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {}\r\n\r\n{data}",
             data.len()
-        );
-        writer.write_all(head.as_bytes())?;
-        writer.write_all(&data)?;
+        )?;
         writer.flush()?;
     }
 }
 
-fn answer(body: &[u8], gate: &Gate) -> (&'static str, &'static str, Vec<u8>) {
-    let Ok(request) = serde_json::from_slice::<Value>(body) else {
-        let models = json!({"object":"list","data":[{"id":MODEL,"object":"model"}]});
-        return (
-            "200 OK",
-            "application/json",
-            models.to_string().into_bytes(),
-        );
+/// The content type and the text of the answer.
+fn answer(body: &[u8], gate: &Gate) -> io::Result<(&'static str, String)> {
+    let Ok(Request { messages, .. }) = serde_json::from_slice(body) else {
+        return Ok(("application/json", chat::MODELS.into()));
     };
-    let messages = at(&request, "messages")
-        .as_array()
-        .map_or(&[][..], Vec::as_slice);
     // The gateway can add context after the prompt, so read the whole current turn.
     let start = messages
         .iter()
-        .rposition(|row| at(row, "role") == "assistant" && at(row, "tool_calls").is_null())
+        .rposition(|row| row.role == Role::Assistant && row.tool_calls.is_none())
         .map_or(0, |index| index.saturating_add(1));
     let current = messages.get(start..).unwrap_or_default();
-    let has_result = current.iter().any(|row| at(row, "role") == "tool");
+    let has_result = current.iter().any(|row| row.role == Role::Tool);
     let says = |marker: &str| {
-        let mut prompts = current.iter().filter(|row| at(row, "role") == "user");
-        prompts.any(|row| at(row, "content").to_string().contains(marker))
+        let mut prompts = current.iter().filter(|row| row.role == Role::User);
+        prompts.any(|row| row.text().contains(marker))
     };
-    let call = if has_result {
-        None
+    let (delta, finish) = if has_result {
+        (Delta::text(TOOL_ANSWER), Finish::Stop)
     } else if says(TOOL) {
-        Some(("call_bench", TOOL_NAME, r#"{"code":"print(6 * 7)"}"#))
+        let call = Delta::call("call_bench", TOOL_NAME, r#"{"code":"print(6 * 7)"}"#);
+        (call, Finish::ToolCalls)
     } else {
         if says(HOLD) {
             hold(gate);
         }
-        None
+        (Delta::text(ANSWER), Finish::Stop)
     };
-    let reply = if has_result { TOOL_ANSWER } else { ANSWER };
-    ("200 OK", "text/event-stream", chat(call, reply))
+    let text = [
+        chat::part(Delta::assistant())?,
+        chat::part(delta)?,
+        chat::finish(finish)?,
+        chat::usage(Usage {
+            prompt_tokens: 30,
+            completion_tokens: 6,
+            total_tokens: 36,
+        })?,
+        chat::DONE.into(),
+    ];
+    Ok(("text/event-stream", text.concat()))
 }
 
 fn hold(gate: &Gate) {
@@ -125,32 +125,4 @@ fn hold(gate: &Gate) {
     let _ = gate
         .changed
         .wait_timeout_while(start, Duration::from_secs(120), |now| *now == first);
-}
-
-fn chat(call: Option<(&str, &str, &str)>, text: &str) -> Vec<u8> {
-    let header =
-        json!({"id":"chatcmpl_bench","model":MODEL,"created":0,"object":"chat.completion.chunk"});
-    let delta = match call {
-        Some((id, name, args)) => json!({"tool_calls":[{"index":0,"id":id,"type":"function",
-            "function":{"name":name,"arguments":args}}]}),
-        None => json!({"content": text}),
-    };
-    let finish = if call.is_some() { "tool_calls" } else { "stop" };
-    let rows = [
-        json!({"choices":[{"index":0,"delta":{"role":"assistant"},"finish_reason":null}]}),
-        json!({"choices":[{"index":0,"delta":delta,"finish_reason":null}]}),
-        json!({"choices":[{"index":0,"delta":{},"finish_reason":finish}]}),
-        json!({"choices":[],"usage":{"prompt_tokens":30,"completion_tokens":6,"total_tokens":36}}),
-    ];
-    let mut out = String::new();
-    for mut row in rows {
-        if let (Some(row), Some(header)) = (row.as_object_mut(), header.as_object()) {
-            for (key, value) in header {
-                row.insert(key.clone(), value.clone());
-            }
-        }
-        out.push_str(&format!("data: {row}\n\n"));
-    }
-    out.push_str("data: [DONE]\n\n");
-    out.into_bytes()
 }

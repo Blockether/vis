@@ -11,10 +11,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use serde_json::{Value, json};
-
-use crate::bench::http::{at, read_body, read_head};
-use crate::bench::provider::{MODEL, TOOL_NAME};
+use crate::bench::chat::{self, Delta, Finish, Request, Role};
+use crate::bench::http::Opening;
+use crate::bench::provider::TOOL_NAME;
 
 /// What the model does in one turn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -157,14 +156,12 @@ fn serve(stream: TcpStream, epoch: Instant, shared: &Shared) -> io::Result<()> {
     let mut writer = stream.try_clone()?;
     let mut reader = BufReader::with_capacity(1 << 16, stream);
     loop {
-        let (_, mut headers) = read_head(&mut reader)?;
+        let opening = Opening::read(&mut reader)?;
         let begin = Instant::now();
-        headers.push(("x-bench-request".into(), String::new()));
-        let body = read_body(&mut reader, &headers)?;
+        let body = opening.body(&mut reader)?;
         shared.requests.fetch_add(1, Ordering::Relaxed);
-        let Ok(request) = serde_json::from_slice::<Value>(&body) else {
-            let models = json!({"object":"list","data":[{"id":MODEL,"object":"model"}]});
-            let text = models.to_string();
+        let Ok(request) = serde_json::from_slice(&body) else {
+            let text = chat::MODELS;
             write!(
                 writer,
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{text}",
@@ -195,27 +192,27 @@ fn serve(stream: TcpStream, epoch: Instant, shared: &Shared) -> io::Result<()> {
 
 /// The turn, its plan and the number of tool results that it already has. A background
 /// request, such as a title, has no tools and gets a short answer.
-fn plan(request: &Value) -> Option<(u64, Plan, u64)> {
-    at(request, "tools").as_array().filter(|t| !t.is_empty())?;
+fn plan(request: &Request) -> Option<(u64, Plan, u64)> {
+    if request.tools.is_empty() {
+        return None;
+    }
     let mut results = 0_u64;
-    for row in at(request, "messages").as_array()?.iter().rev() {
-        match at(row, "role").as_str() {
-            Some("tool") => results = results.saturating_add(1),
-            Some("user") => {
-                if let Some((turn, plan)) = Plan::parse(&at(row, "content").to_string()) {
+    for row in request.messages.iter().rev() {
+        match row.role {
+            Role::Tool => results = results.saturating_add(1),
+            Role::User => {
+                if let Some((turn, plan)) = Plan::parse(&row.text()) {
                     return Some((turn, plan, results));
                 }
             }
-            _ => {}
+            Role::Assistant | Role::Other => {}
         }
     }
     None
 }
 
-fn event(out: &mut impl Write, choice: &Value) -> io::Result<()> {
-    let row = json!({"id":"chatcmpl_load","model":MODEL,"created":0,
-        "object":"chat.completion.chunk","choices":[choice]});
-    let text = format!("data: {row}\n\n");
+/// Send one event as a chunk of the body.
+fn send(out: &mut impl Write, text: &str) -> io::Result<()> {
     write!(out, "{:x}\r\n{text}\r\n", text.len())?;
     out.flush()
 }
@@ -228,12 +225,11 @@ fn reply(
     plan: Option<(Plan, u64)>,
     keep: impl FnOnce(),
 ) -> io::Result<()> {
-    let delta = |delta: Value| json!({"index":0,"delta":delta,"finish_reason":null});
-    event(out, &delta(json!({"role":"assistant"})))?;
+    send(out, &chat::part(Delta::assistant())?)?;
     let Some((plan, results)) = plan else {
-        event(out, &delta(json!({"content":"Load."})))?;
-        event(out, &json!({"index":0,"delta":{},"finish_reason":"stop"}))?;
-        return done(out);
+        send(out, &chat::part(Delta::text("Load."))?)?;
+        send(out, &chat::finish(Finish::Stop)?)?;
+        return send(out, chat::DONE);
     };
     for piece in 0..plan.pieces {
         // Fixed times, so a slow write does not slow the model.
@@ -242,33 +238,29 @@ fn reply(
             .saturating_add(plan.first_us);
         thread::sleep(Duration::from_micros(after).saturating_sub(begin.elapsed()));
         let text = format!(" word t{};", micros(epoch));
-        event(out, &delta(json!({"content": text})))?;
+        send(out, &chat::part(Delta::text(&text))?)?;
     }
     let last = results.saturating_add(1) >= plan.steps;
     if !last {
-        let code = json!({"code": format!("print('0123456 ' * {})", plan.output / 8)});
-        event(
-            out,
-            &delta(
-                json!({"tool_calls":[{"index":0,"id":format!("call_{}", micros(epoch)),
-                "type":"function","function":{"name":TOOL_NAME,"arguments":code.to_string()}}]}),
-            ),
-        )?;
+        let id = format!("call_{}", micros(epoch));
+        let code = format!(r#"{{"code":"print('0123456 ' * {})"}}"#, plan.output / 8);
+        send(out, &chat::part(Delta::call(&id, TOOL_NAME, &code))?)?;
     }
-    let finish = if last { "stop" } else { "tool_calls" };
+    let finish = if last {
+        Finish::Stop
+    } else {
+        Finish::ToolCalls
+    };
     keep();
-    event(out, &json!({"index":0,"delta":{},"finish_reason":finish}))?;
-    done(out)
-}
-
-fn done(out: &mut impl Write) -> io::Result<()> {
-    let text = "data: [DONE]\n\n";
-    write!(out, "{:x}\r\n{text}\r\n", text.len())
+    send(out, &chat::finish(finish)?)?;
+    send(out, chat::DONE)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde::Deserialize;
+    use serde_json::json;
     use std::cell::Cell;
 
     const PLAN: Plan = Plan {
@@ -287,6 +279,7 @@ mod tests {
             {"role":"user","content":[{"type":"text","text":PLAN.prompt(2)}]},
             {"role":"assistant","content":""}, {"role":"tool","content":"x"},
             {"role":"user","content":"A note of the gateway."}]});
+        let plan = |request: &serde_json::Value| plan(&Request::deserialize(request).unwrap());
         assert_eq!(plan(&request), Some((2, PLAN, 1)));
         request["tools"] = json!([]);
         assert_eq!(plan(&request), None);

@@ -3,10 +3,11 @@
 
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpStream};
+use std::path::Path;
 use std::time::Duration;
 
-use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::borrow::Cow;
 
@@ -86,10 +87,10 @@ impl Client {
         &mut self,
         method: &str,
         path: &str,
-        body: Option<&Value>,
+        body: Option<&Sent<'_>>,
     ) -> io::Result<Reply> {
         let body = match body {
-            Some(value) => serde_json::to_vec(value).map_err(io::Error::other)?,
+            Some(body) => serde_json::to_vec(body).map_err(io::Error::other)?,
             None => Vec::new(),
         };
         let request = self.head(method, path, &body, "");
@@ -116,11 +117,12 @@ impl Client {
             None => self.connect()?,
         };
         conn.get_mut().write_all(request)?;
-        let (status, headers) = read_head(&mut conn)?;
-        let body = read_body(&mut conn, &headers)?;
-        if !header_has(&headers, "connection", "close") {
+        let opening = Opening::read(&mut conn)?;
+        let body = opening.body(&mut conn)?;
+        if !opening.closes {
             self.conn = Some(conn);
         }
+        let status = opening.status.unwrap_or_default();
         Ok(Reply { status, body })
     }
 
@@ -129,90 +131,78 @@ impl Client {
         let mut conn = self.connect()?;
         let request = self.head("GET", path, &[], "Accept: text/event-stream\r\n");
         conn.get_mut().write_all(&request)?;
-        let (status, headers) = read_head(&mut conn)?;
+        let opening = Opening::read(&mut conn)?;
+        let status = opening.status.unwrap_or_default();
         if status != 200 {
-            let body = read_body(&mut conn, &headers).unwrap_or_default();
+            let body = opening.body(&mut conn).unwrap_or_default();
             return Err(io::Error::other(format!(
                 "stream {path}: HTTP {status}: {}",
                 String::from_utf8_lossy(&body)
             )));
         }
-        let chunked = header_has(&headers, "transfer-encoding", "chunked");
         Ok(Events {
-            reader: BufReader::new(Body {
-                inner: conn,
-                chunked,
-                left: 0,
-                done: false,
-            }),
+            reader: BufReader::new(Body::new(conn, opening.is_chunked)),
         })
     }
 }
 
-type Headers = Vec<(String, String)>;
-
-fn header_has(headers: &Headers, name: &str, value: &str) -> bool {
-    headers
-        .iter()
-        .any(|(key, v)| key == name && v.to_ascii_lowercase().contains(value))
+/// The first line and the headers of a message, as far as the benchmarks need them. This crate
+/// generates `vis-contract`, so it cannot use the header names of that crate.
+#[derive(Debug, Default)]
+pub(crate) struct Opening {
+    /// Absent for a request.
+    status: Option<u16>,
+    length: Option<u64>,
+    is_chunked: bool,
+    closes: bool,
 }
 
-pub(crate) fn read_head(conn: &mut impl BufRead) -> io::Result<(u16, Headers)> {
-    let mut line = String::new();
-    if conn.read_line(&mut line)? == 0 {
-        return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "closed"));
-    }
-    // A request line has no status code; its status is 0.
-    let status = line
-        .split_whitespace()
-        .nth(1)
-        .and_then(|code| code.parse().ok())
-        .unwrap_or(0);
-    let mut headers = Vec::new();
-    loop {
-        line.clear();
-        conn.read_line(&mut line)?;
-        let text = line.trim_end();
-        if text.is_empty() {
-            return Ok((status, headers));
+impl Opening {
+    pub(crate) fn read(conn: &mut impl BufRead) -> io::Result<Self> {
+        let mut line = String::new();
+        if conn.read_line(&mut line)? == 0 {
+            return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "closed"));
         }
-        if let Some((key, value)) = text.split_once(':') {
-            headers.push((key.trim().to_ascii_lowercase(), value.trim().to_owned()));
+        let status = line
+            .strip_prefix("HTTP/")
+            .and_then(|rest| rest.split_whitespace().nth(1)?.parse().ok());
+        let mut opening = Self {
+            status,
+            ..Self::default()
+        };
+        loop {
+            line.clear();
+            conn.read_line(&mut line)?;
+            let text = line.trim_end();
+            if text.is_empty() {
+                return Ok(opening);
+            }
+            let Some((name, value)) = text.split_once(':') else {
+                continue;
+            };
+            let is = |known: &str| name.trim().eq_ignore_ascii_case(known);
+            if is("content-length") {
+                opening.length = value.trim().parse().ok();
+            } else if is("transfer-encoding") {
+                opening.is_chunked = value.to_ascii_lowercase().contains("chunked");
+            } else if is("connection") {
+                opening.closes = value.to_ascii_lowercase().contains("close");
+            }
         }
     }
-}
 
-pub(crate) fn read_body(conn: &mut impl BufRead, headers: &Headers) -> io::Result<Vec<u8>> {
-    let mut body = Vec::new();
-    if header_has(headers, "transfer-encoding", "chunked") {
-        Body {
-            inner: conn,
-            chunked: true,
-            left: 0,
-            done: false,
-        }
-        .read_to_end(&mut body)?;
-        return Ok(body);
-    }
-    let length = headers
-        .iter()
-        .find(|(key, _)| key == "content-length")
-        .and_then(|(_, value)| value.parse::<u64>().ok());
-    match length {
-        Some(length) => {
+    pub(crate) fn body(&self, conn: &mut impl BufRead) -> io::Result<Vec<u8>> {
+        let mut body = Vec::new();
+        if self.is_chunked {
+            Body::new(conn, true).read_to_end(&mut body)?;
+        } else if let Some(length) = self.length {
             conn.take(length).read_to_end(&mut body)?;
-        }
-        None if chunk_free_request(headers) => {}
-        None => {
+        } else if self.status.is_some() {
             conn.read_to_end(&mut body)?;
         }
+        // A request without a length or chunks has no body.
+        Ok(body)
     }
-    Ok(body)
-}
-
-/// A request without a length or chunks has no body.
-fn chunk_free_request(headers: &Headers) -> bool {
-    headers.iter().any(|(key, _)| key == "x-bench-request")
 }
 
 /// A response body that removes the chunked framing.
@@ -222,6 +212,17 @@ struct Body<R> {
     chunked: bool,
     left: usize,
     done: bool,
+}
+
+impl<R> Body<R> {
+    fn new(inner: R, chunked: bool) -> Self {
+        Self {
+            inner,
+            chunked,
+            left: 0,
+            done: false,
+        }
+    }
 }
 
 impl<R: BufRead> Read for Body<R> {
@@ -259,21 +260,41 @@ impl<R: BufRead> Read for Body<R> {
     }
 }
 
+/// The body of a request of a measurement.
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+pub(crate) enum Sent<'a> {
+    Session {
+        channel: &'a str,
+        root: &'a Path,
+        runtime_id: &'a str,
+    },
+    Turn {
+        request: &'a str,
+    },
+    Attach {
+        attach: [Attached<'a>; 1],
+    },
+}
+
+/// A session that a stream shall send.
+#[derive(Debug, Serialize)]
+pub(crate) struct Attached<'a> {
+    pub(crate) session_id: &'a str,
+    pub(crate) attach_id: u64,
+}
+
 /// The answer to a new turn.
 #[derive(Debug, Deserialize)]
 pub(crate) struct Submitted {
     pub(crate) turn_id: String,
 }
 
-/// The `key` field of a JSON object, or null.
-pub(crate) fn at<'a>(value: &'a Value, key: &str) -> &'a Value {
-    value.get(key).unwrap_or(&Value::Null)
-}
-
 /// One server-sent event: the `event:` name (empty if none) and the parsed `data:`.
 #[derive(Debug)]
 pub(crate) struct Event {
     name: String,
+    /// Each event has its own fields: [`Event::view`] reads those that a measurement needs.
     pub(crate) data: Value,
 }
 

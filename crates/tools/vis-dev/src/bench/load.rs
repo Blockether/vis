@@ -13,10 +13,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
-use serde_json::json;
 
 use super::gateway::{self, Gateway, Setup};
-use super::http::{Client, Events, StepText, Submitted};
+use super::http::{Client, Events, Sent, StepText, Submitted};
 use super::{Options, build_id, create_session, read_file, say, session_events, temp_home};
 use machine::Reading;
 use model::{Counts, Model, Plan, Requests, micros, stamps};
@@ -395,7 +394,9 @@ impl Bench<'_> {
             .call(
                 "POST",
                 &format!("/v1/sessions/{}/turns", session.id),
-                Some(&json!({"request": plan.prompt(number)})),
+                Some(&Sent::Turn {
+                    request: &plan.prompt(number),
+                }),
             )?
             .ok("submit turn")?;
         let id = reply.read::<Submitted>()?.turn_id;

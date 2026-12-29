@@ -20,6 +20,7 @@
 //! and fails when a metric of `--check` is much slower in two comparisons.
 //! `bench store` makes a large store once; `bench run` uses a copy of it.
 
+mod chat;
 mod compare;
 mod gateway;
 mod http;
@@ -37,7 +38,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use gateway::{Gateway, Setup};
-use http::{Client, Events, StepText, Submitted};
+use http::{Attached, Client, Events, Sent, StepText, Submitted};
 use provider::{ANSWER, HOLD, Provider, TOOL, TOOL_ANSWER};
 
 /// The default runtime of the distribution, read once at start.
@@ -422,7 +423,11 @@ struct Completed {
 }
 
 fn create_session(client: &mut Client, root: &Path) -> io::Result<String> {
-    let body = json!({"channel": "web", "root": root, "runtime_id": runtime_id()});
+    let body = Sent::Session {
+        channel: "web",
+        root,
+        runtime_id: runtime_id(),
+    };
     let reply = client
         .call("POST", "/v1/sessions", Some(&body))?
         .ok("create session")?;
@@ -457,7 +462,7 @@ fn turn(
         .call(
             "POST",
             &format!("/v1/sessions/{sid}/turns"),
-            Some(&json!({"request": prompt})),
+            Some(&Sent::Turn { request: prompt }),
         )?
         .ok("submit turn")?;
     let id = reply.read::<Submitted>()?.turn_id;
@@ -605,7 +610,9 @@ fn queue(
         .call(
             "POST",
             &path,
-            Some(&json!({"request": format!("{HOLD} Wait.")})),
+            Some(&Sent::Turn {
+                request: &format!("{HOLD} Wait."),
+            }),
         )?
         .ok("held turn")?;
     events.until(|event| event.kind() == "turn.progress")?;
@@ -613,7 +620,8 @@ fn queue(
         (Samples::default(), Samples::default(), Samples::default());
     let mut queued = Vec::new();
     for index in 0..reps {
-        let body = json!({"request": format!("Queued {index}.")});
+        let request = format!("Queued {index}.");
+        let body = Sent::Turn { request: &request };
         let reply = add.time(|| client.call("POST", &path, Some(&body))?.ok("queue turn"))?;
         queued.push(reply.read::<Submitted>()?.turn_id);
     }
@@ -749,7 +757,12 @@ fn attach(
             .stream("/v1/attach?fleet=true&app_patches=elided&app_opens=summary")?;
         let ready = stream.until(|event| event.kind() == "stream.ready")?;
         let control = format!("/v1/attach/{}", ready.head().stream_id.unwrap_or_default());
-        let body = json!({"attach": [{"session_id": sid, "attach_id": 1}]});
+        let body = Sent::Attach {
+            attach: [Attached {
+                session_id: &sid,
+                attach_id: 1,
+            }],
+        };
         let began = Instant::now();
         client.call("POST", &control, Some(&body))?.ok("attach")?;
         stream.until(|event| event.kind() == "session.attached")?;
