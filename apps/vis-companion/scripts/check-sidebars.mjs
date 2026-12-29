@@ -1,3 +1,4 @@
+import { checkTabClose } from './check-tab-close.mjs';
 import assert from 'node:assert/strict';
 import { expectedScale } from './check-icons.mjs';
 
@@ -99,6 +100,7 @@ export async function checkSidebars(browser, base) {
       await tab('Live').waitFor();
       await tab('Files').click();
       await panel.getByTitle('src/').waitFor();
+      await checkTabClose(page, panel.getByRole('tablist', { name: 'Session sidebar' }), touch);
       for (const width of widths) {
         await resize(width);
         const { header, row, action, mark } = expectedScale(width, !touch && width >= 640);

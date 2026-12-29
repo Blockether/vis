@@ -561,7 +561,7 @@
 
 /* The cross stands in the middle of its field. It is 2 of 24 units emptier at its side than a
    file icon. The field gives it back, so with a mouse both stand equally far from the tab edges. */
-@utility px-tab-cross { padding-inline: calc(var(--layout-sm) - var(--vis-icon-chip) * 2 / 24); }
+@utility px-tab-cross { padding-inline: calc(var(--layout-sm) + var(--vis-icon-chip) * 4 / 24 - var(--vis-icon-action) * 6 / 24); }
 
 /* Separators split the crop toolbar gap. The hit areas follow the icons. */
 @utility crop-tools {
@@ -769,6 +769,18 @@
 .sidebar-header {
   --layout-compact-height: var(--layout-header);
   min-height: var(--layout-header);
+}
+
+.sidebar-header [role='tab'][aria-selected='false'] + span {
+  @apply text-dialog-hint;
+}
+
+/* Keep the close target in the tab order without shifting neighbouring tabs. */
+@media (hover: hover) and (pointer: fine) {
+  :is(.sidebar-header, [data-slot='closable']) [role='tab'][aria-selected='false']:not(:hover, :focus-visible)
+    + :not(:hover, :focus-within) svg {
+    opacity: 0;
+  }
 }
 
 /* Compact labels depend on the space left by the split and menu controls. */

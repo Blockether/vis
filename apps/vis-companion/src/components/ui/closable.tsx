@@ -49,7 +49,7 @@ const cross = cva('group/close shrink-0 items-center justify-center', {
 
 /** A file tab keeps one background across its name and close action. */
 function CloseMark({ face }: { face: Face }) {
-  return <CloseIcon className={cn(iconSize.chip,
+  return <CloseIcon className={cn(face === 'tab' ? iconSize.action : iconSize.chip,
     face === 'chip' && 'group-hover/close:bg-accent group-hover/close:text-accent-foreground')} />;
 }
 

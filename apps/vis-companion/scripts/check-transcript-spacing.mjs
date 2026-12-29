@@ -1,3 +1,4 @@
+import { checkTabClose } from './check-tab-close.mjs';
 // Measure real transcript gaps and file tabs on a phone, tablet and desktop.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -12,6 +13,7 @@ const notes = [...cases.settled, ...cases.live].map((step) => step.assistant_pro
 async function checkFileTabs(page, device) {
   await page.goto(`${server.resolvedUrls.local[0]}look.html?scene=FilePanel&state=code&theme=blockether-light`);
   await page.waitForSelector('body[data-look-ready="code"]');
+  await checkTabClose(page, page.getByRole('tablist', { name: 'Open files' }), !device.endsWith('desktop'));
   await page.evaluate(() => document.fonts.ready);
   for (const tokens of ['', '--vis-space-sm: 12px;', '--vis-file-tab-icon-chip: 15px;']) {
     const style = await page.addStyleTag({ content: `:root { ${tokens} }` });
