@@ -92,7 +92,7 @@ pub(crate) fn specs(key: &str, view: &LiveView) -> [SettingSpec; 2] {
             scopes: vec![SettingScope::Global],
             owner: "vis".into(),
             inheritance: SettingInheritance::Override,
-            group: Some("apps".into()),
+            group: Some(vis_config::SettingGroup::Apps),
             parent: None,
             choices: (kind == SettingType::Enum).then(|| surfaces.clone()),
             channels: None,

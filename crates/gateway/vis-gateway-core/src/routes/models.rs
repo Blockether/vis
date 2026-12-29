@@ -6,7 +6,7 @@ use crate::{
     ApiError, Gateway, Method, Param, Params, Request, Response, services::ApiFuture,
     store::ModelPin, views::nonblank,
 };
-use serde_json::Value;
+use vis_config::BuiltIn;
 use vis_contract::{
     provider::{RouterFleet, RouterModel},
     sessions::{ModelPref, ResponseControls, SessionModel, SessionModelWrite},
@@ -105,9 +105,9 @@ async fn preview_default(
     }
     let configured = g.services().providers.session_default(facts).await?;
     if let Some(next) = g.services().routing.preview_fallback(configured.as_ref())
-        && super::settings::effective_setting(g, Some(&facts.session.id), "provider_fallback")
+        && super::settings::effective_setting(g, Some(&facts.session.id), BuiltIn::ProviderFallback)
             .await?
-            != Some(Value::Bool(false))
+            != false
     {
         return Ok(Some(route(next)));
     }

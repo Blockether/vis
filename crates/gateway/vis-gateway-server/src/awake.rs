@@ -3,6 +3,7 @@ use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
+use vis_config::BuiltIn;
 use vis_contract::gateway::KeepAwake;
 use vis_gateway_core::Gateway;
 
@@ -26,7 +27,7 @@ pub(crate) async fn monitor(gateway: Arc<Gateway>, automation: Arc<AtomicBool>) 
             generation = Some(current);
             refresh = 30;
             if let Some(serde_json::Value::String(value)) =
-                service.machine_setting("keep_awake").await
+                service.machine_setting(BuiltIn::KeepAwake).await
             {
                 mode = value;
             }

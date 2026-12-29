@@ -16,6 +16,7 @@ use std::{
 
 mod provider;
 pub use provider::{ProviderAnswer, ProviderOp, ProviderTarget, SignInStep};
+use vis_config::BuiltIn;
 pub use vis_contract::shell::{ShellInput, ShellRange, ShellStart, ShellStream};
 use vis_contract::shell::{ShellResult, ShellText};
 use vis_contract::{
@@ -1120,13 +1121,16 @@ pub struct Configuration {
 impl Configuration {
     /// The value of a built-in machine setting, or its default. `None` when the
     /// configuration cannot be read. The store does not have these settings.
-    pub async fn machine_setting(&self, id: &str) -> Option<Value> {
+    pub async fn machine_setting(&self, setting: BuiltIn) -> Option<Value> {
         let paths = vis_config::ConfigPaths {
             home: self.paths.home.clone(),
             root: None,
         };
         let config = vis_config::Config::read(self.files.clone(), paths, Default::default());
-        vis_config::settings::global_value(&config.await.ok()?, id)
+        Some(vis_config::settings::global_value(
+            &config.await.ok()?,
+            setting,
+        ))
     }
 }
 

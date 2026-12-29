@@ -32,7 +32,7 @@ fn setup(entries: &[(&str, &str)]) -> (Arc<MemoryConfigFiles>, ConfigPaths) {
 
 #[test]
 fn model_idle_reads_the_saved_toggle_before_the_global_default() {
-    use vis_config::settings::global_value;
+    use vis_config::{BuiltIn, settings::global_value};
     let (host, paths) = setup(&[
         (
             "/home/.vis/config.yml",
@@ -44,10 +44,7 @@ fn model_idle_reads_the_saved_toggle_before_the_global_default() {
         ),
     ]);
     let config = now(Config::read(host, paths, ConfigSources::default())).unwrap();
-    assert_eq!(
-        global_value(&config, "engine_idle_d3_edge"),
-        Some(json!("1 minute"))
-    );
+    assert_eq!(global_value(&config, BuiltIn::EngineIdleD3Edge), "1 minute");
 }
 
 #[test]
@@ -382,8 +379,8 @@ fn a_timeout_of_a_removed_model_blocks_no_edit() {
     let config = now(Config::read(host, paths, ConfigSources::default())).unwrap();
     validate(&config.raw()).unwrap();
     assert_eq!(
-        vis_config::settings::global_value(&config, "engine_idle_pokka_q8"),
-        Some(json!("never"))
+        vis_config::settings::global_value(&config, vis_config::BuiltIn::EngineIdlePokkaQ8),
+        "never"
     );
     now(config.update(Tier::State, |value| value["grep"] = json!({}))).unwrap();
 }

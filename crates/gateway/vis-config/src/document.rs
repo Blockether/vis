@@ -9,6 +9,7 @@ vis_contract::vocabulary! {
         AccessKeyId => "access_key_id",
         AccessKeySecret => "access_key_secret",
         AgentName => "agent_name",
+        AgentNameLocked => "agent_name_locked",
         Allow => "allow",
         ApiKey => "api_key",
         // `.mcp.json` of Claude Code.

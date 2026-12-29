@@ -3,6 +3,7 @@ use crate::{
     ApiError, Gateway, Header, Param, Params, QueryKey, Request, Response,
     services::{ApiFuture, SnapshotImport},
 };
+use vis_config::BuiltIn;
 
 fn unavailable() -> ApiError {
     ApiError::new(
@@ -15,7 +16,7 @@ fn unavailable() -> ApiError {
 pub(in crate::routes) async fn size_limit(g: &Gateway) -> usize {
     let configuration = &g.services().configuration;
     let limit = configuration
-        .machine_setting("session_snapshot_limit")
+        .machine_setting(BuiltIn::SessionSnapshotLimit)
         .await;
     match limit.as_ref().and_then(serde_json::Value::as_str) {
         Some("256_mib") => 256 << 20,

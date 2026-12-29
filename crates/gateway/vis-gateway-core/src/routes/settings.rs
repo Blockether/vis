@@ -11,7 +11,8 @@ use std::{
     collections::{BTreeMap, BTreeSet},
 };
 use vis_config::{
-    Config, ConfigError, ConfigSources, Tier,
+    BuiltIn, Config, ConfigError, ConfigSources, SettingGroup, Tier,
+    document::{self, Key, Step},
     settings::{
         self, ACCESS, AccessField, AccessRow, Layer, RevisionInput, RevisionTarget, ToggleRow,
         Values,
@@ -269,11 +270,8 @@ pub(super) fn request_target<'a>(
 pub(crate) async fn effective_setting(
     gateway: &Gateway,
     sid: Option<&str>,
-    key: &str,
-) -> Result<Option<Value>, ApiError> {
-    let Some(spec) = settings::builtins().iter().find(|spec| spec.id == key) else {
-        return Ok(None);
-    };
+    setting: BuiltIn,
+) -> Result<Value, ApiError> {
     let scope = if sid.is_some() {
         SettingScope::Session
     } else {
@@ -281,7 +279,7 @@ pub(crate) async fn effective_setting(
     };
     let target = target(gateway, scope, sid).await?;
     let inputs = SettingInputs::read(gateway, &target).await?;
-    Ok(Some(inputs.builtin(&target, spec)))
+    Ok(inputs.builtin(&target, setting.spec()))
 }
 
 /// What a session asks of the model calls of its turns. A value that nobody chose is absent, so
@@ -321,41 +319,35 @@ pub async fn response_settings(g: &Gateway, sid: &str) -> Result<ResponseSetting
     let inputs = SettingInputs::read(g, &target).await?;
     let project = inputs.config.project_raw();
     let layers = inputs.layers(&target, &project);
-    let mut found = ResponseSettings::default();
-    let mut effort = None;
-    let mut is_simplified = true;
-    for spec in settings::builtins() {
-        let row = || {
-            let spec = inputs.with_default(&target, Cow::Borrowed(spec));
-            ToggleRow::resolve(spec, &layers, usize::MAX)
-        };
-        let features = &mut found.features;
-        match spec.id.as_str() {
-            "reasoning_level" => found.reasoning_level = chosen(row()),
-            // With exact levels a session always shows one, so the turn asks for it.
-            "reasoning_effort" => effort = serde_json::from_value(row().into_value()).ok(),
-            "simplified_thinking_modes" => {
-                let modes = simplified_modes(g, &inputs, spec, &layers).await?;
-                is_simplified = modes.into_value() != false;
-            }
-            "codex_fast_mode" => features.codex_fast_mode = chosen(row()),
-            "refusal_fallback" => features.refusal_fallback = off(row()),
-            "provider_fallback" => features.provider_fallback = off(row()),
-            "vision_fallback_describe" => features.vision_fallback_describe = off(row()),
-            _ => {}
-        }
-    }
-    found.features.reasoning_effort = effort.filter(|_| !is_simplified);
-    Ok(found)
+    let row = |setting: BuiltIn| {
+        let spec = inputs.with_default(&target, Cow::Borrowed(setting.spec()));
+        ToggleRow::resolve(spec, &layers, usize::MAX)
+    };
+    let modes = simplified_modes(g, &inputs, &layers).await?;
+    let is_simplified = modes.into_value() != false;
+    // With exact levels a session always shows one, so the turn asks for it.
+    let effort = row(BuiltIn::ReasoningEffort).into_value();
+    let effort = serde_json::from_value(effort).ok();
+    Ok(ResponseSettings {
+        reasoning_level: chosen(row(BuiltIn::ReasoningLevel)),
+        features: TurnFeatures {
+            reasoning_effort: effort.filter(|_| !is_simplified),
+            codex_fast_mode: chosen(row(BuiltIn::CodexFastMode)),
+            refusal_fallback: off(row(BuiltIn::RefusalFallback)),
+            provider_fallback: off(row(BuiltIn::ProviderFallback)),
+            vision_fallback_describe: off(row(BuiltIn::VisionFallbackDescribe)),
+            ..TurnFeatures::default()
+        },
+    })
 }
 
 /// Only the machine sets this, also for a session that does not take the other machine settings.
 async fn simplified_modes(
     g: &Gateway,
     inputs: &SettingInputs,
-    spec: &'static vis_config::SettingSpec,
     layers: &[Layer<'_>],
 ) -> Result<ToggleRow, ApiError> {
+    let spec = BuiltIn::SimplifiedThinkingModes.spec();
     if inputs.sources.global {
         return Ok(ToggleRow::resolve(Cow::Borrowed(spec), layers, usize::MAX));
     }
@@ -389,39 +381,35 @@ pub(super) async fn creation_settings(
     let inputs = SettingInputs::read(g, &scope).await?;
     let project = inputs.config.project_raw();
     let layers = inputs.layers(&scope, &project);
-    let mut result = CreationSettings {
-        routing: Value::Null,
-        fallback: true,
-        controls: BTreeMap::new(),
+    let effective = |setting: BuiltIn| {
+        ToggleRow::resolve(Cow::Borrowed(setting.spec()), &layers, usize::MAX).into_value()
     };
-    for spec in settings::builtins() {
-        let id = spec.id.as_str();
-        let row = match id {
-            "simplified_thinking_modes" => {
-                let modes = simplified_modes(g, &inputs, spec, &layers).await?;
-                modes.wire(SettingScope::Global)
-            }
-            "model_routing" | "provider_fallback" => {
-                let resolved = ToggleRow::resolve(Cow::Borrowed(spec), &layers, usize::MAX);
-                let value = resolved.into_value();
-                if id == "model_routing" {
-                    result.routing = value;
-                } else {
-                    result.fallback = value != false;
-                }
-                continue;
-            }
-            "reasoning_level" | "reasoning_effort" | "codex_fast_mode" => ToggleRow::resolve(
-                inputs.with_default(&scope, Cow::Borrowed(spec)),
-                &layers,
-                layers.len().saturating_sub(1),
-            )
-            .wire(SettingScope::Session),
-            _ => continue,
-        };
-        result.controls.insert(id.into(), row);
-    }
-    Ok(result)
+    let modes = simplified_modes(g, &inputs, &layers).await?;
+    let control = |setting: BuiltIn| {
+        let spec = inputs.with_default(&scope, Cow::Borrowed(setting.spec()));
+        let row = ToggleRow::resolve(spec, &layers, layers.len().saturating_sub(1));
+        (setting, row.wire(SettingScope::Session))
+    };
+    let mut controls = vec![(
+        BuiltIn::SimplifiedThinkingModes,
+        modes.wire(SettingScope::Global),
+    )];
+    controls.extend(
+        [
+            BuiltIn::ReasoningLevel,
+            BuiltIn::ReasoningEffort,
+            BuiltIn::CodexFastMode,
+        ]
+        .map(control),
+    );
+    let controls = controls.into_iter();
+    Ok(CreationSettings {
+        routing: effective(BuiltIn::ModelRouting),
+        fallback: effective(BuiltIn::ProviderFallback) != false,
+        controls: controls
+            .map(|(setting, row)| (setting.wire().to_owned(), row))
+            .collect(),
+    })
 }
 
 /// Read the session values of the settings with these specs. Unlike the
@@ -559,9 +547,9 @@ impl SettingInputs {
         target: &Target,
         mut spec: Cow<'static, vis_config::SettingSpec>,
     ) -> Cow<'static, vis_config::SettingSpec> {
-        let request_level = match spec.id.as_str() {
-            "reasoning_level" => true,
-            "reasoning_effort" => false,
+        let request_level = match spec.built_in() {
+            Some(BuiltIn::ReasoningLevel) => true,
+            Some(BuiltIn::ReasoningEffort) => false,
             _ => return spec,
         };
         let [level, effort] = self.config.reasoning_defaults(target.provider.as_deref());
@@ -803,24 +791,22 @@ impl Resolved {
         let lineage = self.target.lineage();
         let mut sections: Vec<_> = self.extension_sections.iter().collect();
         let is_extension = |row: &ToggleRow| sections.iter().any(|s| s.name == row.spec.owner);
+        let is = |row: &ToggleRow, setting| row.spec.built_in() == Some(setting);
         let simplified = !self
             .toggles
             .iter()
-            .any(|r| r.spec.id == "simplified_thinking_modes" && r.current().value == false);
+            .any(|r| is(r, BuiltIn::SimplifiedThinkingModes) && r.current().value == false);
         let other = if simplified {
-            "reasoning_effort"
+            BuiltIn::ReasoningEffort
         } else {
-            "reasoning_level"
+            BuiltIn::ReasoningLevel
         };
-        let mut by_group: BTreeMap<String, Vec<Setting>> = BTreeMap::new();
+        let mut by_group: Vec<(Option<SettingGroup>, Setting)> = Vec::new();
         let mut by_source: BTreeMap<&str, Vec<Setting>> = BTreeMap::new();
         let mut by_extension: BTreeMap<String, Vec<Setting>> = BTreeMap::new();
         for row in &self.toggles {
             let spec = &row.spec;
-            if spec.id == other
-                || spec.group.as_deref() == Some("mcp")
-                || (!spec.is_settings && scope != SettingScope::Project)
-            {
+            if is(row, other) || (!spec.is_settings && scope != SettingScope::Project) {
                 continue;
             }
             if let Some(channel) = channel.filter(|c| !["all", "*"].contains(c))
@@ -849,42 +835,50 @@ impl Resolved {
                 by_source.entry(source).or_default().push(wire);
                 continue;
             }
-            let target = if extension {
-                by_extension.entry(spec.owner.clone())
+            if extension {
+                let rows = by_extension.entry(spec.owner.clone());
+                rows.or_default().push(wire);
             } else {
-                by_group.entry(spec.group.as_deref().unwrap_or("other").into())
-            };
-            target.or_default().push(wire);
+                by_group.push((spec.group, wire));
+            }
         }
+        let mut take = |group| {
+            let rows = by_group.extract_if(.., |(of, _)| *of == group);
+            rows.map(|(_, row)| row).collect::<Vec<_>>()
+        };
         let mut groups = Vec::new();
         let mut general = Vec::new();
-        for key in ["session", "apps", "sounds", "voice", "experimental"] {
-            general.extend(by_group.remove(key).unwrap_or_default());
+        for group in [
+            SettingGroup::Session,
+            SettingGroup::Apps,
+            SettingGroup::Sounds,
+            SettingGroup::Voice,
+        ] {
+            general.extend(take(Some(group)));
         }
         section(&mut groups, "general", "General", general);
         section(
             &mut groups,
             "providers",
             "Providers",
-            by_group.remove("provider").unwrap_or_default(),
+            take(Some(SettingGroup::Provider)),
         );
         let mut access: Vec<_> = self
             .access
             .iter()
             .map(|r| r.wire(self.target.scope))
             .collect();
-        access.extend(by_group.remove("sandbox").unwrap_or_default());
+        access.extend(take(Some(SettingGroup::Sandbox)));
         section(&mut groups, "permissions", "Permissions", access);
         for (source, rows) in by_source {
             section(&mut groups, &format!("skills:{source}"), source, rows);
         }
-        for (key, rows) in by_group {
-            let title = key.replace(['-', '_'], " ");
-            let title = title
-                .get(..1)
-                .map(|p| p.to_ascii_uppercase() + title.get(1..).unwrap_or_default())
-                .unwrap_or(title);
-            section(&mut groups, &key, &title, rows);
+        for (group, key, title) in [
+            (Some(SettingGroup::Engines), "engines", "Engines"),
+            (None, "other", "Other"),
+            (Some(SettingGroup::Skills), "skills", "Skills"),
+        ] {
+            section(&mut groups, key, title, take(group));
         }
         sections.sort_by_key(|section| &section.name);
         for extension in sections {
@@ -1098,48 +1092,48 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
     })
 }
 
+/// Where a change goes in a configuration file.
+#[derive(Debug)]
+enum Place {
+    Name(Key),
+    Access(AccessField),
+    Toggle,
+}
+
 #[derive(Debug)]
 struct Change {
     id: String,
-    section: Option<&'static str>,
-    key: String,
+    place: Place,
     value: Option<Value>,
     external: bool,
 }
 impl Change {
-    fn setting(id: &str, section: Option<&'static str>, key: &str, value: Option<Value>) -> Self {
+    fn setting(id: &str, place: Place, value: Option<Value>) -> Self {
         Self {
             id: id.into(),
-            section,
-            key: key.into(),
+            place,
             value,
             external: false,
         }
     }
+    /// Change `raw`, the configuration of the person.
     fn apply(&self, raw: &mut Value) {
-        let owner = if let Some(section) = self.section {
-            if self.value.is_none() && !raw[section].is_object() {
-                return;
-            }
-            if !raw[section].is_object() {
-                raw[section] = json!({});
-            }
-            &mut raw[section]
-        } else {
-            raw
+        let path: &[Step<'_>] = match self.place {
+            Place::Name(key) => &[key.into()],
+            Place::Access(field) => &[field.section.into(), field.key.into()],
+            Place::Toggle => &[Key::Toggles.into(), self.id.as_str().into()],
         };
-        if let Some(owner) = owner.as_object_mut() {
-            if let Some(value) = &self.value {
-                owner.insert(self.key.clone(), value.clone());
-            } else {
-                owner.shift_remove(&self.key);
-            }
+        if let Some(value) = &self.value {
+            document::put(raw, path, value.clone());
+        } else {
+            document::remove(raw, path);
         }
     }
     fn store_key(&self) -> String {
-        match self.section {
-            None | Some("toggles") => self.key.clone(),
-            Some(section) => format!("config:{section}:{}", self.key),
+        match self.place {
+            Place::Name(key) => key.wire().into(),
+            Place::Access(field) => field.store_key(),
+            Place::Toggle => self.id.clone(),
         }
     }
 }
@@ -1179,11 +1173,15 @@ impl<'a> From<&'a SettingChange> for Edit<'a> {
     }
 }
 
-fn explicit_name(r: &Resolved, edit: Edit<'_>, batch: bool) -> Result<Vec<Change>, ApiError> {
-    let Edit {
-        id, action, value, ..
-    } = edit;
-    let agent = id == "agent_name";
+fn explicit_name(
+    r: &Resolved,
+    key: Key,
+    edit: Edit<'_>,
+    batch: bool,
+) -> Result<Vec<Change>, ApiError> {
+    let Edit { action, value, .. } = edit;
+    let id = key.wire();
+    let agent = key == Key::AgentName;
     let label = if agent { "Agent name" } else { "Machine name" };
     let bound = if agent { 80 } else { 64 };
     if r.target.scope != SettingScope::Global {
@@ -1219,8 +1217,11 @@ fn explicit_name(r: &Resolved, edit: Edit<'_>, batch: bool) -> Result<Vec<Change
                 || value.as_str().is_some_and(|s| s.trim().is_empty())));
     let selected = if empty {
         None
-    } else if let Some(name) = settings::checked_name(id, value) {
-        Some(json!(name))
+    } else if let Some(name) = value
+        .as_str()
+        .and_then(|name| settings::valid_name(key, name))
+    {
+        Some(name.into())
     } else {
         let message = if batch {
             format!("Enter a name of 1–{bound} characters without control characters")
@@ -1235,9 +1236,11 @@ fn explicit_name(r: &Resolved, edit: Edit<'_>, batch: bool) -> Result<Vec<Change
             ApiError::new(400, "invalid-setting-value", message).extra("id", id)
         });
     };
-    let name = Change::setting(id, None, id, selected);
-    let lock =
-        locked.map(|locked| Change::setting(id, None, "agent_name_locked", Some(json!(locked))));
+    let name = Change::setting(id, Place::Name(key), selected);
+    let lock = locked.map(|locked| {
+        let place = Place::Name(Key::AgentNameLocked);
+        Change::setting(id, place, Some(locked.into()))
+    });
     Ok([name].into_iter().chain(lock).collect())
 }
 
@@ -1251,8 +1254,8 @@ fn prepare<'a>(
         let Edit {
             id, action, value, ..
         } = edit;
-        if matches!(id, "agent_name" | "machine_name") {
-            return explicit_name(r, edit, batch);
+        if let Some(key @ (Key::AgentName | Key::MachineName)) = Key::from_wire(id) {
+            return explicit_name(r, key, edit, batch);
         }
         let host = &g.services().configuration.settings;
         let selected;
@@ -1272,7 +1275,7 @@ fn prepare<'a>(
                     return Err(failure(400, "Access settings take value or inherit", None));
                 }
             };
-            change = Change::setting(id, Some(field.section), field.key, selected);
+            change = Change::setting(id, Place::Access(*field), selected);
         } else {
             let get = || r.toggles.iter().find(|r| r.spec.id == id);
             let row = if batch {
@@ -1343,7 +1346,7 @@ fn prepare<'a>(
                     Some(id),
                 ));
             }
-            change = Change::setting(id, Some("toggles"), id, selected);
+            change = Change::setting(id, Place::Toggle, selected);
             change.external = row.spec.is_external && r.target.scope == SettingScope::Project;
         }
         Ok(vec![change])
@@ -1353,13 +1356,7 @@ fn prepare<'a>(
 /// A config file can hold a section that is not a map, such as `jail: true`. Then
 /// replace it, as `Change::apply` does: validation sees the result.
 fn set_access(desired: &mut Value, field: AccessField, value: Value) {
-    if !desired.is_object() {
-        *desired = json!({});
-    }
-    if !desired[field.section].is_object() {
-        desired[field.section] = json!({});
-    }
-    desired[field.section][field.key] = value;
+    document::put(desired, &[field.section.into(), field.key.into()], value);
 }
 
 fn validate_access<'a>(
@@ -1564,7 +1561,7 @@ fn preview<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a,
     Box::pin(async move {
         let SettingPreview { slot, value } = req.body().await?;
         let id = path_id(p, Param::Id);
-        if id == "sound_presets" && !settings::SOUND_SLOTS.contains(&slot.as_str()) {
+        if id == BuiltIn::SoundPresets.wire() && !settings::SOUND_SLOTS.contains(&slot.as_str()) {
             return Err(
                 ApiError::new(400, "invalid-preview", format!("Unknown sound: {slot}"))
                     .extra("id", id),
@@ -1613,7 +1610,8 @@ mod tests {
             Readiness::Ready,
             services,
         );
-        let effective = ready(effective_setting(&gateway, None, "provider_fallback")).unwrap();
+        let effective =
+            ready(effective_setting(&gateway, None, BuiltIn::ProviderFallback)).unwrap();
         assert_eq!(reads.0.load(Ordering::SeqCst), 0);
         let scope = ready(target(&gateway, SettingScope::Global, None)).unwrap();
         let full = ready(Resolved::read(&gateway, scope)).unwrap();
@@ -1622,7 +1620,7 @@ mod tests {
             .iter()
             .find(|row| row.spec.id == "provider_fallback")
             .unwrap();
-        assert_eq!(effective.as_ref(), Some(&fallback.current().value));
+        assert_eq!(effective, fallback.current().value);
         assert_eq!(reads.0.load(Ordering::SeqCst), 1);
     }
 
@@ -1674,12 +1672,12 @@ mod tests {
     fn access_over_a_section_that_is_not_a_map_does_not_panic() {
         let field = ACCESS[0];
         for mut desired in [
-            json!({field.section: true}),
-            json!({field.section: []}),
+            json!({"filesystem": true}),
+            json!({"filesystem": []}),
             json!(1),
         ] {
             set_access(&mut desired, field, json!(false));
-            assert_eq!(desired[field.section][field.key], json!(false));
+            assert_eq!(desired, json!({"filesystem": {"roots": false}}));
         }
     }
 

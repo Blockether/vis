@@ -22,6 +22,7 @@ use std::{
     borrow::Cow,
     collections::{BTreeMap, BTreeSet},
 };
+use vis_config::BuiltIn;
 use vis_contract::{
     event::NoticeLevel,
     projects::ProjectOverview,
@@ -661,7 +662,7 @@ type Rank<'a> = (i64, i64, String, &'a str);
 /// How lists sort. Only `Recent` moves rows when work happens.
 async fn order(g: &Gateway) -> SessionOrder {
     let configuration = &g.services().configuration;
-    let order = configuration.machine_setting("session_order").await;
+    let order = configuration.machine_setting(BuiltIn::SessionOrder).await;
     let order = order.as_ref().and_then(Value::as_str);
     order
         .and_then(SessionOrder::from_wire)

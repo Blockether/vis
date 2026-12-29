@@ -14,7 +14,6 @@ use hyper::{
     service::service_fn,
 };
 use hyper_util::rt::TokioIo;
-use serde_json::Value;
 use std::{
     borrow::Cow,
     collections::HashMap,
@@ -34,7 +33,7 @@ use tokio::{
     task::JoinSet,
 };
 use vis_codec::lock::Lock;
-use vis_contract::runtime::RuntimeDescriptor;
+use vis_contract::{foreign, runtime::RuntimeDescriptor};
 use vis_gateway_core::{
     Body, BuildKind, Config, DEFAULT_HOST, Gateway, Header, Peer, Ports, Request, Response,
     ports::{BoxFuture, Clock, Random, Readiness, Spawner},
@@ -699,7 +698,7 @@ async fn model_settings(
     files: Arc<dyn vis_config::ConfigFiles>,
     paths: vis_config::ConfigPaths,
 ) {
-    use vis_config::settings::{builtins, global_value};
+    use vis_config::{BuiltIn, settings::global_value};
     let mut preload_enabled = false;
     loop {
         let Some(live) = port.upgrade() else {
@@ -707,17 +706,17 @@ async fn model_settings(
         };
         let read = vis_config::Config::read(files.clone(), paths.clone(), Default::default()).await;
         if let Ok(config) = read {
-            let text = |id| global_value(&config, id).and_then(|v| v.as_str().map(str::to_owned));
+            let text = |setting| foreign::view::<Option<String>>(global_value(&config, setting));
             let idle = vis_inference::ModelIdle::from_settings(
-                builtins()
+                BuiltIn::ALL
                     .iter()
-                    .map(|spec| spec.id.as_str())
-                    .filter(|id| id.starts_with("engine_idle_"))
-                    .filter_map(|id| text(id).map(|value| (id, value))),
+                    .filter(|setting| setting.wire().starts_with("engine_idle_"))
+                    .filter_map(|&setting| Some((setting.wire(), text(setting)?))),
             );
-            let limits =
-                vis_inference::SpeechLimits::from_settings(text("speech_model_memory").as_deref());
-            let preload = global_value(&config, "speech_preload_model") == Some(Value::Bool(true));
+            let limits = vis_inference::SpeechLimits::from_settings(
+                text(BuiltIn::SpeechModelMemory).as_deref(),
+            );
+            let preload = global_value(&config, BuiltIn::SpeechPreloadModel) == true;
             // Preload once on start or enable. Polling must not keep an idle model alive.
             live.set_model_limits(idle, limits, preload && !preload_enabled);
             preload_enabled = preload;

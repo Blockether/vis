@@ -18,7 +18,6 @@ pub const SETTING_PREFIX: &str = "skills_";
 /// The slash prefix of a skill request.
 pub const SLASH: &str = "/skill:";
 /// The setting group of the skill switches.
-pub const GROUP: &str = "skills";
 
 /// Where the host found a skill.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -85,7 +84,7 @@ pub fn setting_spec(skill: &Skill) -> Option<vis_config::SettingSpec> {
         scopes: vis_config::settings::SCOPES.into(),
         owner: skill.package.clone().unwrap_or_else(|| "vis".into()),
         inheritance: SettingInheritance::Override,
-        group: Some(GROUP.into()),
+        group: Some(vis_config::SettingGroup::Skills),
         parent: None,
         choices: None,
         channels: None,

@@ -65,7 +65,7 @@ pub struct SettingSpec {
     pub owner: String,
     #[serde(default = "overridable")]
     pub inheritance: SettingInheritance,
-    pub group: Option<String>,
+    pub group: Option<SettingGroup>,
     pub parent: Option<String>,
     pub choices: Option<Vec<String>>,
     pub channels: Option<Vec<String>>,
@@ -83,6 +83,20 @@ pub struct SettingSpec {
 }
 
 include!("builtins_gen.rs");
+
+vis_contract::vocabulary! {
+    /// The place of a setting of Vis on the settings page.
+    SettingGroup {
+        Apps => "apps",
+        Engines => "engines",
+        Provider => "provider",
+        Sandbox => "sandbox",
+        Session => "session",
+        Skills => "skills",
+        Sounds => "sounds",
+        Voice => "voice",
+    }
+}
 
 impl BuiltIn {
     pub fn spec(self) -> &'static SettingSpec {
@@ -244,8 +258,8 @@ fn presets_problem(v: &Value) -> Option<String> {
 #[derive(Clone, Copy, Debug)]
 pub struct AccessField {
     pub id: &'static str,
-    pub section: &'static str,
-    pub key: &'static str,
+    pub section: Key,
+    pub key: Key,
     label: &'static str,
     kind: SettingType,
     editor: SettingEditor,
@@ -256,8 +270,8 @@ macro_rules! access {
     ($id:literal, $sec:ident, $key:ident, $label:literal, $kind:ident, $editor:ident, $desc:expr, $parent:literal) => {
         AccessField {
             id: $id,
-            section: Key::$sec.wire(),
-            key: Key::$key.wire(),
+            section: Key::$sec,
+            key: Key::$key,
             label: $label,
             kind: SettingType::$kind,
             editor: SettingEditor::$editor,
@@ -330,7 +344,7 @@ pub const ACCESS: [AccessField; 6] = [
 ];
 impl AccessField {
     pub fn store_key(self) -> String {
-        format!("config:{}:{}", self.section, self.key)
+        format!("config:{}:{}", self.section.wire(), self.key.wire())
     }
     fn default(self) -> Value {
         match self.kind {
@@ -559,9 +573,9 @@ impl ToggleRow {
         row.description.clone_from(&spec.description);
         row.scopes = Some(spec.scopes.clone());
         row.is_experimental = Some(spec.is_experimental);
-        row.applies = Some(match spec.group.as_deref() {
-            Some("skills" | "mcp" | "engines") => SettingApplies::NextCall,
-            Some("sounds") => SettingApplies::Immediate,
+        row.applies = Some(match spec.group {
+            Some(SettingGroup::Skills | SettingGroup::Engines) => SettingApplies::NextCall,
+            Some(SettingGroup::Sounds) => SettingApplies::Immediate,
             _ => SettingApplies::NextTurn,
         });
         row.editor = Some(match spec.kind {
@@ -607,7 +621,7 @@ impl ToggleRow {
             description: s.description.as_deref(),
             editor: s.editor,
             editor_options: s.editor_options.as_ref().map(sorted),
-            group: s.group.as_deref(),
+            group: s.group,
             id: &s.id,
             inheritance: s.inheritance,
             inherited_source: v.inherited_source,
@@ -668,7 +682,8 @@ impl AccessRow {
         row.editor = Some(field.editor);
         let schema = format!(
             "config.json#/$defs/{}/properties/{}",
-            field.section, field.key
+            field.section.wire(),
+            field.key.wire()
         );
         row.schema = Some(schema);
         row.applies = Some(SettingApplies::NextTurn);
@@ -736,7 +751,7 @@ struct HashedToggle<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     editor_options: Option<Ordered<Value>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    group: Option<&'a str>,
+    group: Option<SettingGroup>,
     id: &'a str,
     inheritance: SettingInheritance,
     inherited_source: SettingSource,
@@ -800,12 +815,6 @@ pub fn revision(input: RevisionInput<'_>, key: &[u8; 32]) -> String {
     vis_codec::etag::sha256_hex(canonical_json_str(&input.hashed(key)).as_bytes())
 }
 
-pub fn checked_name(id: &str, value: &Value) -> Option<String> {
-    let value = value.as_str()?;
-    validate_at(&[id], value).ok()?;
-    Some(value.trim().to_owned())
-}
-
 pub const AGENT_ENV_LOCK: &str =
     "The environment variable VIS_AGENT_NAME sets the agent name. You cannot change it here.";
 pub const AGENT_CONFIG_LOCK: &str =
@@ -824,7 +833,8 @@ struct Names<'a> {
 }
 
 /// The name in `text` when the schema accepts it for `key`.
-fn valid_name(key: Key, text: &str) -> Option<String> {
+/// The agent name or the machine name, when the schema accepts it.
+pub fn valid_name(key: Key, text: &str) -> Option<String> {
     validate_at(&[key.wire()], text).ok()?;
     Some(text.trim().to_owned())
 }
@@ -876,16 +886,16 @@ pub fn agent_name(config: &Config) -> Setting {
 
 /// The global value of a built-in setting: `state.yml`, then `config.yml`,
 /// then the default. A value that the setting does not accept is skipped.
-pub fn global_value(config: &Config, id: &str) -> Option<Value> {
-    let spec = builtins().iter().find(|spec| spec.id == id)?;
+pub fn global_value(config: &Config, setting: BuiltIn) -> Value {
+    let spec = setting.spec();
     [Tier::State, Tier::GlobalYaml]
         .into_iter()
         .find_map(|tier| {
-            let value = super::files::toggles(config.layer(tier))?.get(id)?;
+            let value = super::files::toggles(config.layer(tier))?.get(&spec.id)?;
             spec.coerce(value)
         })
-        .or(Some(Cow::Borrowed(&spec.default)))
-        .map(Cow::into_owned)
+        .unwrap_or(Cow::Borrowed(&spec.default))
+        .into_owned()
 }
 
 pub fn effective_machine_name(config: &Config) -> Option<String> {
@@ -1006,7 +1016,7 @@ mod tests {
             )
         );
         let secret = json!({"id":"b","label":"B","type":"string","default":"x","is_secret":true,
-            "description":"D","parent":"a","group":"g","editor":"presets",
+            "description":"D","parent":"a","group":"skills","editor":"presets",
             "choices":["x","y"],"channels":["stable","beta"],"editor_options":
             {"slots":[{"id":"finish","label":"Finish"}],"builtin":[]}});
         assert_eq!(
@@ -1014,7 +1024,7 @@ mod tests {
             concat!(
                 r#"{"channels":["beta","stable"],"choices":["x","y"],"default":"x","#,
                 r#""description":"D","editor":"presets","editor_options":{"builtin":[],"#,
-                r#""slots":[{"id":"finish","label":"Finish"}]},"group":"g","id":"b","#,
+                r#""slots":[{"id":"finish","label":"Finish"}]},"group":"skills","id":"b","#,
                 r#""inheritance":"override","inherited_source":"default","inherited_value":"#,
                 r#""5b29e7ebdee0465c31c16b2fca787e1588ec74bd4c3e9f479103b2392c677d06","#,
                 r#""is_experimental":false,"is_override":true,"is_persist":true,"#,
