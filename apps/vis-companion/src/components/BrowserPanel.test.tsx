@@ -142,10 +142,13 @@ it('shares recent pages within the same Space and supports removing one or clear
   expect(screen.queryByText('https://example.org/two')).toBeNull();
   panel.rerender(<Sidebar sid="history-third" space="alpha" />);
   expect(screen.getByText('https://example.org/two')).toBeVisible();
-  click('Remove https://example.org/two');
+  click('More actions for https://example.org/two');
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Remove from history' }));
   expect(screen.queryByText('https://example.org/two')).toBeNull();
   expect(screen.getByText('https://example.org/one')).toBeVisible();
-  click('Clear history');
+  click('History menu');
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Clear history' }));
+  click('Delete');
   panel.rerender(<Sidebar sid="history-fourth" space="alpha" />);
   expect(screen.queryByText('https://example.org/one')).toBeNull();
 });

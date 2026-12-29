@@ -1,37 +1,127 @@
 import { useState } from 'react';
-import type { useBrowserHistory } from '../lib/browser-history';
-import { TrashIcon, WebLinkIcon } from './icons';
+import type { BrowserVisit, useBrowserHistory } from '../lib/browser-history';
+import { DropdownChevronIcon, MoreIcon, SearchIcon, WebLinkIcon } from './icons';
 import { Button, ButtonBase, CloseButton } from './ui/button';
-import { Input } from './ui/input';
+import { Checkbox } from './ui/checkbox';
 import { iconSize } from './ui/classes';
+import { DropdownMenu } from './ui/dropdown-menu';
+import { SearchInput } from './ui/search-input';
+
+const date = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+const time = new Intl.DateTimeFormat('en-GB', { timeStyle: 'short' });
+const views = ['By date', 'By site'] as const;
+type View = typeof views[number];
+
+function groups(pages: BrowserVisit[], view: View, query: string) {
+  const result = new Map<string, BrowserVisit[]>();
+  const today = date.format(new Date());
+  const yesterday = new Date();
+  yesterday.setDate(yesterday.getDate() - 1);
+  const filter = query.trim().toLowerCase();
+  for (const page of pages) {
+    const host = new URL(page.url).host;
+    if (filter.startsWith('site:') ? host !== filter.slice(5) :
+      ![page.url, page.title].some(value => value?.toLowerCase().includes(filter))) continue;
+    let heading = host;
+    if (view === 'By date') {
+      heading = page.visitedAt === null ? 'Earlier' : date.format(page.visitedAt);
+      if (heading === today) heading = 'Today · ' + heading;
+      else if (heading === date.format(yesterday)) heading = 'Yesterday · ' + heading;
+    }
+    const group = result.get(heading) ?? [];
+    group.push(page);
+    result.set(heading, group);
+  }
+  return [...result];
+}
 
 export function BrowserHistory({ recent, open, close }: {
   recent: ReturnType<typeof useBrowserHistory>;
   open: (url: string) => void;
   close?: () => void;
 }) {
-  const [filter, setFilter] = useState('');
-  const matches = recent.pages.filter(page => page.toLowerCase().includes(filter.toLowerCase()));
+  const [view, setView] = useState<View>('By date');
+  const [search, setSearch] = useState<string | null>(null);
+  const [selection, select] = useState<BrowserVisit[]>([]);
+  const [confirm, setConfirm] = useState(false);
+  const matches = groups(recent.pages, view, search ?? '');
+  const selected = selection.filter(page => recent.pages.includes(page));
+  function cancel() {
+    select([]);
+    setConfirm(false);
+  }
   return (
-    <div className="flex min-h-0 flex-col gap-(--layout-sm) overflow-auto edge-start edge-end py-(--layout-md) type-control-detail">
-      <div className="flex items-center gap-(--layout-icon-gap)">
-        <span className="flex-1 emphasis-heading">{close ? 'History' : 'Recent pages'}</span>
-        {!!recent.pages.length && <Button variant="ghost" size="inline" onClick={() => recent.remove()}>Clear history</Button>}
-        {close && <CloseButton aria-label="Close history" onClick={close} />}
+    <section aria-label="Browser history" className="@container/history flex min-h-0 flex-1 flex-col bg-panel type-control-detail text-fg"
+      onKeyDown={event => {
+        if (event.key !== 'Escape') return;
+        event.stopPropagation();
+        if (selected.length) cancel();
+        else if (search !== null) setSearch(null);
+        else close?.();
+      }}>
+      <header className="flex min-h-(--layout-action-row) shrink-0 items-center gap-(--layout-icon-gap) border-b border-edge edge-start edge-end py-(--layout-xs)">
+        {selected.length ? <>
+          <span className="min-w-0 flex-1 emphasis-heading" role="status">{confirm ? 'Delete ' + selected.length + ' from history?' : selected.length + ' selected'}</span>
+          <Button size="inline" variant="ghost" onClick={cancel}>Cancel</Button>
+          <Button size="inline" variant="ghost" onClick={() => {
+            if (!confirm) return setConfirm(true);
+            recent.remove(selected);
+            cancel();
+          }}>Delete</Button>
+        </> : search !== null ? (
+          <SearchInput autoFocus className="m-0 flex-1" aria-label="Search history" placeholder="Search history"
+            value={search} onChange={event => setSearch(event.target.value)} onClear={() => setSearch('')} onCloseSearch={() => setSearch(null)} />
+        ) : <>
+          <h1 className="min-w-0 flex-1 truncate emphasis-heading">History</h1>
+          <DropdownMenu label={view} className="w-auto! [&>span]:w-auto!" variant="band" align="end"
+            icon={<span className="flex items-center gap-(--layout-xs)">{view}<DropdownChevronIcon className={iconSize.mark} /></span>}
+            items={views.map(label => ({ id: label, label, checked: label === view, indicator: 'radio' }))}
+            onSelect={id => setView(id === 'By site' ? 'By site' : 'By date')} />
+          <Button variant="ghost" size="icon" aria-label="Search history" title="Search history" onClick={() => setSearch('')}><SearchIcon /></Button>
+          <DropdownMenu label="History menu" icon={<MoreIcon />} align="end" items={[
+            { id: 'clear', label: 'Clear history', disabled: !recent.pages.length },
+          ]} onSelect={() => { select(recent.pages); setConfirm(true); }} />
+          {close && <CloseButton aria-label="Close history" onClick={close} />}
+        </>}
+      </header>
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        {!matches.length && <p className="edge-start edge-end py-(--layout-md) text-dialog-hint">{search ? 'No search results' : 'No history yet'}</p>}
+        {matches.map(([heading, pages]) => (
+          <section key={heading}>
+            <h2 aria-label={heading} className="flex items-center gap-(--layout-sm) bg-panel-2 edge-start edge-end py-(--layout-compact) type-control-caption text-dialog-hint">
+              <span className="truncate emphasis-heading">{heading}</span>
+              <span>({pages.length})</span>
+            </h2>
+            {pages.map(page => {
+              const host = new URL(page.url).host;
+              const checked = selected.includes(page);
+              return (
+                <div key={page.visitedAt + ':' + page.url} data-selected={checked}
+                  className="flex min-h-(--layout-action-row) items-center gap-(--layout-icon-gap) edge-start edge-end hover:bg-hover data-[selected=true]:bg-hover">
+                  <Checkbox variant="icon" aria-label={'Select ' + page.url} checked={checked}
+                    onCheckedChange={on => { setConfirm(false); select(on ? [...selected, page] : selected.filter(item => item !== page)); }} />
+                  <span className="shrink-0 type-control-caption text-dialog-hint tabular-nums"
+                    title={page.visitedAt === null ? undefined : date.format(page.visitedAt)}>
+                    {page.visitedAt === null ? '—' : time.format(page.visitedAt)}
+                  </span>
+                  <ButtonBase type="button" className="flex min-w-0 flex-1 items-center gap-(--layout-sm) self-stretch text-left hover:text-accent-ink"
+                    title={page.url} onClick={() => open(page.url)}>
+                    <WebLinkIcon className={iconSize.row + ' shrink-0 text-dialog-hint'} />
+                    <span className="truncate">{page.title || page.url}</span>
+                    {page.title && <span className="hidden max-w-[36%] shrink-0 truncate text-dialog-hint @min-[440px]/history:block">{host}</span>}
+                  </ButtonBase>
+                  <DropdownMenu label={'More actions for ' + page.url} hint="More actions" icon={<MoreIcon />} align="end"
+                    items={[{ id: 'site', label: 'More from this site' }, { id: 'remove', label: 'Remove from history' }]}
+                    onSelect={id => {
+                      if (id === 'remove') recent.remove([page]);
+                      else { cancel(); setSearch('site:' + host); }
+                    }} />
+                </div>
+              );
+            })}
+          </section>
+        ))}
       </div>
-      {close && <Input aria-label="Search history" value={filter} onChange={event => setFilter(event.target.value)} placeholder="Search history" />}
-      {!matches.length && <span className="text-dialog-hint">No recent pages</span>}
-      {matches.map(page => (
-        <div key={page} className="flex items-center gap-(--layout-icon-gap)">
-          <ButtonBase type="button" className="flex min-w-0 flex-1 items-center gap-(--layout-sm) py-(--layout-sm) hover:text-accent-ink"
-            title={page} onClick={() => open(page)}>
-            <WebLinkIcon className={iconSize.row} />
-            <span className="truncate">{page}</span>
-          </ButtonBase>
-          <Button variant="ghost" size="icon" aria-label={'Remove ' + page} title="Remove from history"
-            onClick={() => recent.remove(page)}><TrashIcon /></Button>
-        </div>
-      ))}
-    </div>
+    </section>
   );
 }

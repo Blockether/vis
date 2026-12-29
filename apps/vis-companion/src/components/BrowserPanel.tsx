@@ -291,6 +291,7 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
         onChange={setNotes} onClose={() => { setEdit(null); setComments(false); }} />}
       {error && <div role="alert" className="edge-start edge-end py-(--layout-sm) type-control-detail text-fg">{error}</div>}
       {showHistory && <BrowserHistory recent={recent} open={go} close={() => setShowHistory(false)} />}
+      <div className={showHistory ? 'hidden' : 'contents'}>
       <PageSurface enabled={devices} device={device} choose={chooseDevice} native={!!invoke}>{fit =>
         !url || privateLink ? !showHistory && (
           <div className="flex h-full w-full flex-col">
@@ -312,11 +313,16 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
               hidden={showHistory} className="absolute left-0 top-0 h-full w-full max-w-none origin-top-left border-0"
               style={fit ? { width: Math.round(fit.width / fit.scale), height: Math.round(fit.height / fit.scale),
                 transform: 'scale(' + fit.scale + ')' } : undefined}
-              onLoad={() => { disconnect(); setLoading(false); }} />
+              onLoad={event => {
+                disconnect();
+                setLoading(false);
+                recent.setTitle(url, event.currentTarget.contentDocument?.title);
+              }} />
             {picking && <BrowserRegion scale={fit?.scale ?? 1} select={selected} />}
           </>
         )}
       </PageSurface>
+      </div>
       {tools && url && active && focused && !showHistory && !comments && !picking && !loading &&
         <BrowserTools key={url} inspect={inspect} onClose={() => showTools(false)} />}
     </section>
