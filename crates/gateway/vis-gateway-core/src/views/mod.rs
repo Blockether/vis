@@ -114,7 +114,8 @@ impl Owner {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ViewRecord {
     pub owner: Owner,
-    pub view: LiveView,
+    /// The memory and a waiting save share one picture. A change makes a new one.
+    pub view: Arc<LiveView>,
     pub result: Option<ViewEnding>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reload: Option<String>,
@@ -263,7 +264,7 @@ impl ViewRecord {
     /// The picture that a reader gets. `is_owner_gone` is true when the worker
     /// of the owner stopped after the picture was stored.
     fn picture(&self, is_owner_gone: bool) -> LiveView {
-        let mut view = self.view.clone();
+        let mut view = LiveView::clone(&self.view);
         if self.result.is_none()
             && matches!(self.owner, Owner::Extension(_))
             && (is_owner_gone || view.is_stale == Some(true))
@@ -405,7 +406,7 @@ impl Entry {
         } else {
             let seq = next_seq(view.seq)?;
             let (view, ops) = materialize::apply(view, ops, seq, now)?;
-            row.view = view;
+            row.view = Arc::new(view);
             logs::capture(&mut row, &ops);
             self.keep_writes(&row.view, &ops, seq);
             let view_id = self.id.clone();
@@ -430,7 +431,7 @@ impl Entry {
         self.id.clone_from(&old.id);
         let row = self.record.get_mut();
         let mut view = old_row.view.clone();
-        let is_changed = adopt(&mut view, &row.view)?;
+        let is_changed = adopt(Arc::make_mut(&mut view), &row.view)?;
         row.view = view;
         row.logs.clone_from(&old_row.logs);
         self.feed = old.feed.clone();
@@ -500,7 +501,7 @@ impl Entry {
         if view.is_app() {
             view.is_closed = Some(true);
         }
-        row.view = view;
+        row.view = Arc::new(view);
         row.result = Some(ViewEnding::Object(Box::new(result.clone())));
         Some((result, save(&*gw.services().store, &row)))
     }
@@ -572,9 +573,9 @@ impl Entry {
             return Listed { view, drafts: None };
         }
         let drafts = Some(row.view.drafts());
-        let nodes = std::mem::take(&mut row.view.nodes);
+        let nodes = std::mem::take(&mut Arc::make_mut(&mut row.view).nodes);
         let view = row.picture(is_owner_gone);
-        row.view.nodes = nodes;
+        Arc::make_mut(&mut row.view).nodes = nodes;
         Listed { view, drafts }
     }
 }
@@ -712,7 +713,7 @@ impl ViewRegistry {
             return None;
         }
         if row.result.is_none() {
-            row.view.is_stale = Some(true);
+            Arc::make_mut(&mut row.view).is_stale = Some(true);
         }
         let mut entries = self.entries.lock();
         let entry = entries.entry(row.view.id.clone());
@@ -924,7 +925,7 @@ impl ViewRegistry {
             let is_inline = view.placement == Some(Placement::Inline);
             let mut row = ViewRecord {
                 owner,
-                view,
+                view: Arc::new(view),
                 result: None,
                 reload: generation.as_ref().and_then(|owner| owner.reload.clone()),
                 logs: BTreeMap::new(),
@@ -1125,7 +1126,7 @@ impl ViewRegistry {
             self.close(gw, entry, ending, false).await?;
             let saved = {
                 let mut row = entry.record.lock();
-                row.view.is_archived = Some(true);
+                Arc::make_mut(&mut row.view).is_archived = Some(true);
                 save(&*gw.services().store, &row)
             };
             saved.await?;

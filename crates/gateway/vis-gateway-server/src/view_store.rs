@@ -217,11 +217,12 @@ impl ViewStore {
             row.result.is_none() && row.view.is_app() && row.view.is_archived != Some(true)
         });
         let apps = apps.filter_map(|row| {
-            let note = row.view.agent_note?;
+            let view = Arc::unwrap_or_clone(row.view);
+            let note = view.agent_note?;
             Some(AppNote {
                 kind: AppNoteKind::App,
-                id: row.view.id,
-                title: Some(row.view.title),
+                id: view.id,
+                title: Some(view.title),
                 agent_note: note,
             })
         });
@@ -316,7 +317,7 @@ pub(crate) fn noted_app(id: &str, sid: &str, note: &str) -> ViewRecord {
     view.agent_note = Some(note.into());
     ViewRecord {
         owner: vis_gateway_core::views::Owner::Extension("build".into()),
-        view,
+        view: Arc::new(view),
         result: None,
         reload: None,
         logs: Default::default(),
@@ -387,7 +388,7 @@ fn cached_notes_follow_external_writes_and_deletion() {
     let mut row = noted_app(id, sid, "app");
     writer.put(&row).unwrap();
     assert_eq!(reader.app_notes(sid).unwrap().1[0].agent_note, "app");
-    row.view.agent_note = Some("web".into());
+    Arc::make_mut(&mut row.view).agent_note = Some("web".into());
     writer.put(&row).unwrap();
     assert_eq!(reader.app_notes(sid).unwrap().1[0].agent_note, "web");
     fs::remove_dir_all(home).unwrap();

@@ -190,7 +190,7 @@ impl ViewRegistry {
                 continue;
             }
             if entry.is_app() {
-                entry.record.lock().view.is_stale = Some(true);
+                Arc::make_mut(&mut entry.record.lock().view).is_stale = Some(true);
                 entry.feed.clear_validations(u64::MAX);
                 self.notify_watches(&entry);
                 let _ = publish_opened(gw, &entry, entry.picture()).await;

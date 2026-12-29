@@ -1,7 +1,7 @@
 //! The whole text of the log nodes. A picture has only the last lines of each.
 
 use super::{Entry, ViewRecord, items};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 use vis_contract::view::{ClientOp, Component, LiveOp, Tone, ViewLog};
 
 pub(super) type Logs = BTreeMap<String, Vec<(String, Option<Tone>)>>;
@@ -26,7 +26,7 @@ pub(super) fn capture(row: &mut ViewRecord, ops: &[ClientOp]) {
             logs.entry(op.node_id.clone()).or_default().extend(new);
         }
     }
-    cut(&mut view.nodes, logs);
+    cut(&mut Arc::make_mut(view).nodes, logs);
 }
 
 fn cut(nodes: &mut [Component], logs: &mut Logs) {
