@@ -11,6 +11,7 @@ from blockether.vis._entities.view import Sequence
 from blockether.vis._entities.view import TracebackType
 from blockether.vis._entities.view import Unpack
 from blockether.vis._entities.view import _Callback
+from blockether.vis._entities.view import _types
 from blockether.vis._entities.view import types
 from blockether.vis._entities.view import ui
 from blockether.vis._ops import Entity
@@ -136,7 +137,7 @@ class View(Entity):
         body: str,
         *,
         thread_id: object = ...,
-        anchor: Mapping[str, JSONValue] | None = ...,
+        anchor: _types.ViewAnchor | Mapping[str, JSONValue] | None = ...,
         item_id: object = ...,
         submission_id: object = ...,
     ) -> dict[str, Any]: ...
@@ -154,7 +155,7 @@ class View(Entity):
     def scope(self) -> Literal["session", "global"]: ...
     async def set_agent_note(self, text: str) -> dict[str, Any]: ...
     async def set_shortcuts(
-        self, shortcuts: Sequence[Mapping[str, JSONValue]]
+        self, shortcuts: Sequence[_types.ViewShortcut | Mapping[str, JSONValue]]
     ) -> dict[str, Any]: ...
     async def set_status(
         self, submission_id: object, status: str, *, note: str | None = ...

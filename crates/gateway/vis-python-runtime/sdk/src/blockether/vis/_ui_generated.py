@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 from types import EllipsisType
-from typing import Any, Literal, Unpack
+from typing import TYPE_CHECKING, Any, Literal, Unpack
 
 import blockether.vis as _vis
 from blockether.vis import _ui_runtime as _ops
@@ -16,7 +16,12 @@ from blockether.vis._ui_types import (
     _EachSort,
     _MediaInput,
 )
-from blockether.vis._wire import JSONInput, JSONValue
+from blockether.vis._wire import JSONInput, JSONValue, _LazyModule
+
+if TYPE_CHECKING:
+    from blockether.vis import _types_generated as _types
+else:
+    _types = _LazyModule("blockether.vis._types_generated")
 
 
 def _ui_app(
@@ -24,10 +29,10 @@ def _ui_app(
     *nodes: Mapping[str, object],
     description: object = None,
     key: object = None,
-    shortcuts: Sequence[Mapping[str, JSONValue]] | None = None,
-    header: Iterable[dict[str, object]] | None = None,
+    shortcuts: Sequence[_types.ViewShortcut | Mapping[str, JSONValue]] | None = None,
+    header: Iterable[Mapping[str, object]] | None = None,
     icon: str | None = None,
-    surfaces: dict[str, str | bool] | None = None,
+    surfaces: _types.ViewAppSurfaces | Mapping[str, str | bool] | None = None,
     settings_name: object = None,
     scope: str | None = None,
     is_persistent: bool | None = None,
@@ -147,7 +152,7 @@ def _ui_avatar(
 
 def _ui_badge(
     node_id: object,
-    badges: Sequence[Mapping[str, JSONValue]] | None = None,
+    badges: Sequence[_types.ViewBadgeItem | Mapping[str, JSONValue]] | None = None,
     *,
     when: JSONInput | EllipsisType = ...,
     bind: Mapping[str, JSONInput] | None = None,
@@ -182,7 +187,7 @@ def _ui_button(
     when: JSONInput | EllipsisType = ...,
     bind: Mapping[str, JSONInput] | None = None,
     hint: str | None = None,
-    on: Sequence[Mapping[str, JSONInput]] | None = None,
+    on: Sequence[_types.ViewAction | Mapping[str, JSONInput]] | None = None,
     is_local: bool | None = None,
     **spec: JSONInput,
 ) -> dict[str, Any]:
@@ -216,9 +221,9 @@ def _ui_button(
 
 def _ui_canvas(
     node_id: object,
-    cards: Iterable[Mapping[str, JSONValue]] | None = None,
+    cards: Iterable[_types.ViewCanvasCard | Mapping[str, JSONInput]] | None = None,
     *,
-    threads: Iterable[Mapping[str, JSONValue]] | None = None,
+    threads: Iterable[_types.ViewThread | Mapping[str, JSONValue]] | None = None,
     when: JSONInput | EllipsisType = ...,
     bind: Mapping[str, JSONInput] | None = None,
     hint: str | None = None,
@@ -375,7 +380,7 @@ def _ui_card(
 
 def _ui_chart(
     node_id: object,
-    series: Sequence[Mapping[str, JSONValue]] | None = None,
+    series: Sequence[_types.ViewChartSeries | Mapping[str, JSONValue]] | None = None,
     *,
     kind: str | None = None,
     categories: Iterable[str] | None = None,
@@ -492,7 +497,7 @@ def _ui_collapsible(
 
 def _ui_compare(
     node_id: object,
-    rows: Sequence[Mapping[str, JSONValue]] | None = None,
+    rows: Sequence[_types.ViewCompareRow | Mapping[str, JSONValue]] | None = None,
     *,
     when: JSONInput | EllipsisType = ...,
     bind: Mapping[str, JSONInput] | None = None,
@@ -582,7 +587,7 @@ def _ui_diff(
     old_revision: str | None = None,
     new_revision: str | None = None,
     children: Iterable[Mapping[str, object]] | None = None,
-    previews: Iterable[Mapping[str, JSONValue]] | None = None,
+    previews: Iterable[_types.ViewDiffPreview | Mapping[str, JSONValue]] | None = None,
     when: JSONInput | EllipsisType = ...,
     bind: Mapping[str, JSONInput] | None = None,
     hint: str | None = None,
@@ -614,7 +619,7 @@ def _ui_diff(
     )
 
 
-def _ui_diff_preview(path: object, node: Mapping[str, JSONValue]) -> dict[str, Any]:
+def _ui_diff_preview(path: object, node: Mapping[str, object]) -> dict[str, Any]:
     """Build a picture, sound, or video preview for the changed file at `path`. Build
     `node` with `vis.ui.image` or `vis.ui.media`. Use `before` to include the old
     version.
@@ -678,7 +683,7 @@ def _ui_flex(
     id: str | None = None,
     direction: Literal["row", "column"] = "column",
     is_wrapping: bool | None = None,
-    gap: int | None = None,
+    gap: _types.ViewGap | None = None,
     align: str | None = None,
     justify: str | None = None,
     is_growing: bool | None = None,
@@ -714,8 +719,8 @@ def _ui_grid(
     *children: str | Mapping[str, object],
     id: str | None = None,
     columns: int | None = None,
-    min_width: int | None = None,
-    gap: int | None = None,
+    min_width: _types.ViewSize | None = None,
+    gap: _types.ViewGap | None = None,
     is_growing: bool | None = None,
     when: JSONInput | EllipsisType = ...,
     bind: Mapping[str, JSONInput] | None = None,
@@ -775,7 +780,7 @@ def _ui_image(
     *,
     alt: str,
     label: str | None = None,
-    before: _MediaInput | Mapping[str, JSONValue] | None = None,
+    before: _MediaInput | _types.ViewPicture | Mapping[str, JSONValue] | None = None,
     media_type: str | None = None,
     is_growing: bool | None = None,
     when: JSONInput | EllipsisType = ...,
@@ -810,7 +815,7 @@ def _ui_image(
 
 def _ui_link(
     node_id: object,
-    links: Sequence[Mapping[str, JSONValue]] | None = None,
+    links: Sequence[_types.ViewLink | Mapping[str, JSONValue]] | None = None,
     *,
     when: JSONInput | EllipsisType = ...,
     bind: Mapping[str, JSONInput] | None = None,
@@ -836,7 +841,7 @@ def _ui_link(
 
 def _ui_listing(
     node_id: object,
-    items: Sequence[Mapping[str, JSONValue]] | None = None,
+    items: Sequence[_types.ViewListItem | Mapping[str, JSONValue]] | None = None,
     *,
     is_ordered: bool = False,
     when: JSONInput | EllipsisType = ...,
@@ -1126,8 +1131,8 @@ def _ui_scene(
     width: float,
     height: float,
     *,
-    objects: Iterable[Mapping[str, JSONValue]] | None = None,
-    meshes: Iterable[Mapping[str, JSONValue]] | None = None,
+    objects: Iterable[_types.ViewSceneObject | Mapping[str, JSONValue]] | None = None,
+    meshes: Iterable[_types.ViewSceneMesh | Mapping[str, JSONValue]] | None = None,
     when: JSONInput | EllipsisType = ...,
     bind: Mapping[str, JSONInput] | None = None,
     hint: str | None = None,
@@ -1220,7 +1225,9 @@ def _ui_section(
 
 def _ui_select(
     name: str,
-    options: Iterable[str | Mapping[str, JSONValue]],
+    options: Iterable[
+        str | _types.ViewComponentVariant40OptionsItem | Mapping[str, JSONValue]
+    ],
     *,
     is_multiple: bool = False,
     when: JSONInput | EllipsisType = ...,
@@ -1343,7 +1350,7 @@ def _ui_status(
 
 def _ui_steps(
     node_id: object,
-    steps: Sequence[Mapping[str, JSONValue]] | None = None,
+    steps: Sequence[_types.ViewStep | Mapping[str, JSONValue]] | None = None,
     *,
     when: JSONInput | EllipsisType = ...,
     bind: Mapping[str, JSONInput] | None = None,
@@ -1370,7 +1377,7 @@ def _ui_steps(
 
 def _ui_table(
     node_id: object,
-    columns: Sequence[dict[str, JSONValue]] | None = None,
+    columns: Sequence[_types.ViewTableColumn | dict[str, JSONValue]] | None = None,
     *,
     is_sortable: bool | None = None,
     is_reorderable: bool | None = None,
@@ -1476,7 +1483,7 @@ def _ui_tabs(
 
 def _ui_tally(
     node_id: object,
-    segments: Sequence[Mapping[str, JSONValue]] | None = None,
+    segments: Sequence[_types.ViewTallySegment | Mapping[str, JSONValue]] | None = None,
     *,
     when: JSONInput | EllipsisType = ...,
     bind: Mapping[str, JSONInput] | None = None,
@@ -1505,7 +1512,7 @@ def _ui_tally(
 def _ui_thread(
     node_id: object,
     *,
-    messages: Iterable[Mapping[str, JSONValue]] | None = None,
+    messages: Iterable[_types.ViewMessage | Mapping[str, JSONValue]] | None = None,
     when: JSONInput | EllipsisType = ...,
     bind: Mapping[str, JSONInput] | None = None,
     hint: str | None = None,
@@ -1527,7 +1534,7 @@ def _ui_thread(
 
 def _ui_timeline(
     node_id: object,
-    lanes: Sequence[Mapping[str, JSONValue]] | None = None,
+    lanes: Sequence[_types.ViewLane | Mapping[str, JSONValue]] | None = None,
     *,
     when: JSONInput | EllipsisType = ...,
     bind: Mapping[str, JSONInput] | None = None,
@@ -1558,7 +1565,9 @@ def _ui_timeline(
 
 def _ui_toggle(
     name: str,
-    options: Iterable[str | Mapping[str, JSONValue]],
+    options: Iterable[
+        str | _types.ViewComponentVariant18OptionsItem | Mapping[str, JSONValue]
+    ],
     *,
     is_multiple: bool = False,
     when: JSONInput | EllipsisType = ...,

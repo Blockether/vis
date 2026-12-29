@@ -43,10 +43,13 @@ import blockether.vis as _vis
 from blockether.vis import _binding, errors, types, ui
 from blockether.vis._entities._data import field
 from blockether.vis._ops import Entity, Maker, operation
-from blockether.vis._wire import JSONValue
+from blockether.vis._wire import JSONValue, _LazyModule
 
 if TYPE_CHECKING:
+    from blockether.vis import _types_generated as _types
     from blockether.vis._binding import Binding
+else:
+    _types = _LazyModule("blockether.vis._types_generated")
 
 _Callback = TypeVar("_Callback", bound=Callable[[ui.ViewEvent], object])
 _Params = ParamSpec("_Params")
@@ -1342,7 +1345,7 @@ class View(Entity):
         body: str,
         *,
         thread_id: object = None,
-        anchor: Mapping[str, JSONValue] | None = None,
+        anchor: _types.ViewAnchor | Mapping[str, JSONValue] | None = None,
         item_id: object = None,
         submission_id: object = None,
     ) -> _Work[dict[str, Any]]:
@@ -1424,7 +1427,7 @@ class View(Entity):
 
     @_io
     def set_shortcuts(
-        self, shortcuts: Sequence[Mapping[str, JSONValue]]
+        self, shortcuts: Sequence[_types.ViewShortcut | Mapping[str, JSONValue]]
     ) -> _Work[dict[str, Any]]:
         """Replace the shortcuts of this app."""
         return (

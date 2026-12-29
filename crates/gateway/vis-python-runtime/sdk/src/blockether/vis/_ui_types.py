@@ -5,9 +5,14 @@ from __future__ import annotations
 import json
 from collections.abc import Iterable, Mapping, Sequence
 from os import PathLike
-from typing import Literal, NotRequired, TypeAlias, TypedDict
+from typing import TYPE_CHECKING, Literal, NotRequired, TypeAlias, TypedDict
 
-from blockether.vis._wire import JSONInput, JSONValue
+from blockether.vis._wire import JSONInput, JSONValue, _LazyModule
+
+if TYPE_CHECKING:
+    from blockether.vis import _types_generated as _types
+else:
+    _types = _LazyModule("blockether.vis._types_generated")
 
 _MediaInput: TypeAlias = bytes | bytearray | memoryview | str | PathLike[str]
 
@@ -52,13 +57,13 @@ class CanvasItemFields(TypedDict, total=False):
     border: str | None
     size: str | None
     icon: str | None
-    picture: Mapping[str, JSONValue] | None
-    media: Mapping[str, JSONValue] | None
+    picture: _types.ViewCanvasPicture | Mapping[str, JSONValue] | None
+    media: _types.ViewCanvasMedia | Mapping[str, JSONValue] | None
     caption: str | None
     progress: float | None
     animation: str | None
     parent: str | None
-    edges: Sequence[Mapping[str, JSONValue]] | None
+    edges: Sequence[_types.ViewCanvasEdge | Mapping[str, JSONValue]] | None
 
 
 class CanvasCardFields(CanvasItemFields, total=False):

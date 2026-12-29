@@ -234,6 +234,42 @@ async def async_routes(client: AsyncClient) -> None:
 """
 
 
+_VIEW_INPUT_FIXTURE = """from collections.abc import Sequence
+from typing import Any
+
+from blockether.vis import View, types, ui
+
+
+def table(columns: Sequence[types.ViewTableColumn]) -> dict[str, Any]:
+    return ui.table("builds", columns=columns)
+
+
+def fill(view: View, rows: list[types.ViewRow]) -> None:
+    view["builds"].replace(rows)
+    ui.Table(view, "builds", "table").replace(rows)
+
+
+def nodes(
+    badge: types.ViewBadgeItem,
+    card: types.ViewCanvasCard,
+    lane: types.ViewLane,
+    message: types.ViewMessage,
+    step: types.ViewStep,
+    thread: types.ViewThread,
+) -> list[dict[str, Any]]:
+    result = [ui.badge("badges", badges=[badge])]
+    result.append(ui.canvas("map", cards=[card, ui.canvas.card("a", "A")], threads=[thread]))
+    result.append(ui.timeline("lanes", lanes=[lane]))
+    result.append(ui.thread("talk", messages=[message]))
+    result.append(ui.steps("steps", steps=[step, {"id": "b", "label": "B", "tone": "ok"}]))
+    result.append(ui.flex("row", ui.grid("grid", *result, min_width="sm"), gap="lg"))
+    return result
+
+
+ui.flex("wide", gap="wide")
+"""
+
+
 # A `pyright: strict` comment sets the mode of one file. It goes last: line numbers stay.
 _STRICT = "\n# pyright: strict\n"
 _EXAMPLES = {
@@ -244,6 +280,7 @@ _EXAMPLES = {
     "event_streams.py": _EVENTS_FIXTURE + _STRICT,
     "polymorphic_calls.py": _POLYMORPHIC_FIXTURE + _STRICT,
     "routes.py": _ROUTES_FIXTURE + _STRICT,
+    "view_inputs.py": _VIEW_INPUT_FIXTURE,
 }
 
 
@@ -337,6 +374,14 @@ def test_symbol_tag_types_tags_in_variables(pyright):
 def test_setting_value_has_the_type_of_its_default(pyright):
     # A boolean setting reads a bool and a choice setting reads a str (#314).
     assert pyright.found("setting_value.py") == []
+
+
+def test_ui_builders_take_the_wire_types(pyright):
+    # A value typed with the wire type of an item goes into its builder. Only the
+    # unknown gap of the last line is a finding.
+    found = pyright.found("view_inputs.py")
+    wrong = _VIEW_INPUT_FIXTURE.splitlines().index('ui.flex("wide", gap="wide")')
+    assert _places(found) == [(wrong, "reportArgumentType")], found
 
 
 def test_every_low_level_route_has_a_known_type_under_pyright_strict(pyright):

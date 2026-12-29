@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from os import PathLike
 from types import EllipsisType
 from typing import (
+    TYPE_CHECKING,
     Any,
     Final,
     Literal,
@@ -94,7 +95,12 @@ from blockether.vis._ui_types import (
     CanvasValue,
     _EachCopy,
 )
-from blockether.vis._wire import JSONInput, JSONValue
+from blockether.vis._wire import JSONInput, JSONValue, _LazyModule
+
+if TYPE_CHECKING:
+    from blockether.vis import _types_generated as _types
+else:
+    _types = _LazyModule("blockether.vis._types_generated")
 
 __all__ = [
     "Badge",
@@ -276,7 +282,9 @@ def _canvas_list(
     raise TypeError(message)
 
 
-def _app_surfaces(surfaces: Mapping[str, str | bool]) -> dict[str, str | bool]:
+def _app_surfaces(
+    surfaces: _types.ViewAppSurfaces | Mapping[str, str | bool],
+) -> dict[str, object]:
     """Copy the surfaces used by SDK builders and attachments."""
     if not isinstance(surfaces, Mapping):
         raise TypeError("surfaces must be a mapping")
@@ -332,13 +340,16 @@ def _canvas_edge(source_id: object, spec: Mapping[str, JSONInput]) -> CanvasValu
 
 
 def _toggle_options(
-    options: Iterable[str | Mapping[str, JSONValue]],
-) -> list[Mapping[str, JSONValue]]:
+    options: Iterable[
+        str | _types.ViewComponentVariant18OptionsItem | Mapping[str, JSONValue]
+    ],
+) -> list[_types.ViewComponentVariant18OptionsItem | Mapping[str, JSONValue]]:
     return [_toggle_option(one) if isinstance(one, str) else one for one in options]
 
 
 def _check_table_columns(
-    node_id: object, columns: Sequence[dict[str, JSONValue]] | None
+    node_id: object,
+    columns: Sequence[_types.ViewTableColumn | dict[str, JSONValue]] | None,
 ) -> None:
     for index, column in enumerate(columns or []):
         if not isinstance(column, dict):
@@ -705,7 +716,8 @@ class Tally(Node):
 
     def set(
         self,
-        segments: Sequence[Mapping[str, JSONValue]] | None = None,
+        segments: Sequence[_types.ViewTallySegment | Mapping[str, JSONValue]]
+        | None = None,
         *,
         total: int | None = None,
         label: str | None = None,
@@ -724,7 +736,7 @@ class Compare(Node):
 
     def set(
         self,
-        rows: Sequence[Mapping[str, JSONValue]] | None = None,
+        rows: Sequence[_types.ViewCompareRow | Mapping[str, JSONValue]] | None = None,
         *,
         label: str | None = None,
     ) -> _vis.View:
@@ -967,7 +979,9 @@ class Table(_KeyedNode):
         """
         return self._op("set", selected_ids=[str(item_id) for item_id in item_ids])
 
-    def replace(self, rows: Iterable[Mapping[str, JSONValue]]) -> _vis.View:
+    def replace(
+        self, rows: Iterable[_types.ViewRow | Mapping[str, JSONValue]]
+    ) -> _vis.View:
         """Make ``rows`` the whole table, in their order, in one step.
 
         Each row is a ``vis.ui.table.row(row_id, cells, tone=, parent=)``. Rows not
@@ -1020,7 +1034,7 @@ class Link(_KeyedNode):
 
 class _ReplyLocation(TypedDict, total=False):
     thread_id: object
-    anchor: Mapping[str, JSONValue] | None
+    anchor: _types.ViewAnchor | Mapping[str, JSONValue] | None
     item_id: object
     submission_id: object
 
@@ -1034,7 +1048,8 @@ class Diff(Node):
         *,
         old_revision: str | None = None,
         new_revision: str | None = None,
-        previews: Iterable[Mapping[str, JSONValue]] | None = None,
+        previews: Iterable[_types.ViewDiffPreview | Mapping[str, JSONValue]]
+        | None = None,
     ) -> _vis.View:
         """Replace the patch, its revisions or its previews. Drafts of an older
         revision go stale."""
@@ -1155,7 +1170,7 @@ class Canvas(_KeyedNode):
             label=label,
         )
 
-    def put(self, *cards: Mapping[str, JSONInput]) -> _vis.View:
+    def put(self, *cards: _types.ViewCanvasCard | Mapping[str, JSONInput]) -> _vis.View:
         """Add items, or replace each item that has the same ID.
 
         Build the items with `vis.ui.canvas.card`, `.shape`, `.note`, `.frame`,
@@ -1362,7 +1377,7 @@ class ViewOptions(TypedDict, total=False):
     shortcuts: Sequence[Mapping[str, object]] | None
     timeout: float | None
     settings_name: str | None
-    surfaces: Mapping[str, str | bool] | None
+    surfaces: _types.ViewAppSurfaces | Mapping[str, str | bool] | None
     icon: str | None
     scope: str | None
     is_persistent: bool | None
