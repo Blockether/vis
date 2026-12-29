@@ -30,11 +30,12 @@ from blockether.vis.types import (
     AgentsRecord,
     AgentsRecordError,
     AgentsRecordMessagesItem,
+    AgentsRecordStatus,
+    AgentsStatus,
     AgentsSubagentTask,
     CouncilReadiness,
     CouncilWatchTask,
     Task,
-    TaskCancel,
     TaskKind,
     TaskStatus,
 )
@@ -102,7 +103,7 @@ class _SessionTask(HostFuture[_T], Generic[_T]):
         )
 
     def _checked_status(self, raw: object) -> TaskStatus:
-        answer = cast(TaskStatus, validate("gateway", "task_status", raw))
+        answer = validate("gateway", "task_status", raw)
         task = answer["task"]
         if (task["kind"], task["id"], task["session_id"]) != (
             self._kind,
@@ -137,7 +138,7 @@ class _SessionTask(HostFuture[_T], Generic[_T]):
 
     @staticmethod
     def _cancel_requested(raw: object) -> bool:
-        return cast(TaskCancel, validate("gateway", "task_cancel", raw))["requested"]
+        return validate("gateway", "task_cancel", raw)["requested"]
 
     def _settle_cancelled(self) -> None:
         super().cancel()
@@ -170,10 +171,7 @@ class CouncilWatch(_SessionTask[CouncilReadiness]):
     """A wait for the next change of a Council, as a future that the host settles."""
 
     def _result_from(self, answer: TaskStatus | CouncilWatchTask) -> CouncilReadiness:
-        return cast(
-            CouncilReadiness,
-            validate("gateway", "council_readiness", answer.get("value")),
-        )
+        return validate("gateway", "council_readiness", answer.get("value"))
 
     def _acknowledge(self) -> None:
         try:
@@ -204,7 +202,7 @@ class Subagent:
     team_id: str
     task: str
     title: str
-    status: str
+    status: AgentsStatus
     iterations_used: int
     role: str | None = None
     provider: str | None = None
@@ -247,7 +245,7 @@ class SubagentRecord:
     """
 
     session_id: str
-    status: str
+    status: AgentsRecordStatus
     answer: str | None = None
     question: str | None = None
     question_entry_id: int | None = None
@@ -819,7 +817,7 @@ class _ShellReceipt:
 def _run(
     owner: _TaskOwner, raw: object, count: int, *, is_async: bool = False
 ) -> list[SubagentTask]:
-    rows = cast(list[AgentsSubagentTask], validate("agents", "subagent_tasks", raw))
+    rows = validate("agents", "subagent_tasks", raw)
     if len(rows) != count or len({row["id"] for row in rows}) != count:
         raise ProtocolError("Council.run did not return one Task for each input")
     handles = [SubagentTask(owner, row) for row in rows]
@@ -828,7 +826,7 @@ def _run(
 
 
 def _watch(owner: _TaskOwner, raw: object, *, is_async: bool = False) -> CouncilWatch:
-    row = cast(CouncilWatchTask, validate("gateway", "council_watch_task", raw))
+    row = validate("gateway", "council_watch_task", raw)
     watch = CouncilWatch(owner, row["id"], row["kind"])
     if "value" in row:
         watch.set_result(watch._result_from(row))

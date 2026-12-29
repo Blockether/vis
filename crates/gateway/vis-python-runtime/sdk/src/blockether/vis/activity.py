@@ -310,9 +310,7 @@ class ActivityProjection:
             ValueError: The schema, identity uniqueness or presentation bounds
                 are invalid.
         """
-        projection = cast(
-            "_types.ActivityProjection", validate("activity", "projection", value)
-        )
+        projection = validate("activity", "projection", value)
         ids: list[str] = []
 
         def visit(
@@ -741,9 +739,14 @@ def _tone(value: object, name: str) -> None:
         raise ValueError(f"{name} tone must be {_one_of(tones)}")
 
 
+def _wire_tone(tone: str) -> _types.ViewTone:
+    """The word of a record that `_tone` checked."""
+    return cast("_types.ViewTone", tone)
+
+
 def _label(value: object, rule: SchemaNode, name: str) -> None:
     _bounded_text(value, rule["maxLength"], name)
-    if not cast(str, value).strip():
+    if not str(value).strip():
         raise ValueError(f"{name} must not be blank")
 
 
@@ -770,7 +773,7 @@ class ActivityTallySegment:
         return {
             "label": self.label,
             "count": self.count,
-            "tone": cast("_types.ViewTone", self.tone),
+            "tone": _wire_tone(self.tone),
         }
 
 
@@ -845,7 +848,7 @@ class ActivityCompareRow:
         """Return a fresh comparison row in contract form."""
         value: _types.ViewCompareRow = {"label": self.label, "text": self.text}
         if self.tone is not None:
-            value["tone"] = cast("_types.ViewTone", self.tone)
+            value["tone"] = _wire_tone(self.tone)
         if self.language is not None:
             value["language"] = self.language
         return value
@@ -912,7 +915,7 @@ class ActivityStep:
         value: _types.ViewStep = {
             "id": self.id,
             "label": self.label,
-            "tone": cast("_types.ViewTone", self.tone),
+            "tone": _wire_tone(self.tone),
         }
         if self.detail is not None:
             value["detail"] = self.detail
@@ -969,7 +972,7 @@ class ActivityBadgeItem:
         """Return a fresh badge in contract form."""
         value: _types.ViewBadgeItem = {"id": self.id, "label": self.label}
         if self.tone is not None:
-            value["tone"] = cast("_types.ViewTone", self.tone)
+            value["tone"] = _wire_tone(self.tone)
         return value
 
 

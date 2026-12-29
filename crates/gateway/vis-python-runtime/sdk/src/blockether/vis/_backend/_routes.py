@@ -319,11 +319,12 @@ class RouteDispatch:
             for key, source in op["path"].items()
             if not (global_view and key == "sid")
         }
+        named: dict[str, object] = {}
         body: object = None
         if "body_value" in op:
             body = value(op["body_value"])
         elif op["body"] is not None:
-            body = fields(op["body"])
+            body = named = fields(op["body"])
         if op_id == "Voice.create" and (
             not isinstance(args["name"], str) or not args["name"].strip()
         ):
@@ -331,8 +332,7 @@ class RouteDispatch:
         if op_id == "Voice.update":
             from blockether.vis._entities.voice import _UNSET
 
-            given = cast("dict[str, object]", body)
-            body = {key: item for key, item in given.items() if item is not _UNSET}
+            body = {key: item for key, item in named.items() if item is not _UNSET}
             if not body:
                 raise ValueError("give name, language or transcript")
         if op_id == "brand.set":
@@ -344,26 +344,24 @@ class RouteDispatch:
                 raise ValueError(
                     'scope="session" needs a session; use scope="global" outside a session'
                 )
-        if op_id.startswith("fs.") and body is not None:
-            file = cast("dict[str, object]", body)
+        if op_id.startswith("fs."):
             for key in ("path", "src", "dst"):
-                if key in file:
-                    file[key] = os.fspath(cast("str | PathLike[str]", file[key]))
-            if op_id == "fs.write" and isinstance(data := file["data"], bytes):
-                file["data"] = base64.b64encode(data).decode("ascii")
-                file["encoding"] = "base64"
+                if key in named:
+                    named[key] = os.fspath(cast("str | PathLike[str]", named[key]))
+            if op_id == "fs.write" and isinstance(data := named["data"], bytes):
+                named["data"] = base64.b64encode(data).decode("ascii")
+                named["encoding"] = "base64"
         if op_id in {"Session.send", "Session.run", "Session.goal"}:
-            turn = cast("dict[str, object]", body)
-            turn["idempotency_key"] = turn.get("idempotency_key") or str(uuid.uuid4())
+            key = named.get("idempotency_key") or str(uuid.uuid4())
+            named["idempotency_key"] = key
         if op_id in {"Council.publish", "Council.wake"}:
             from blockether.vis._contracts import validate
 
             validate("council", op_id.split(".", 1)[1], body)
         if op_id == "hitl.ask":
-            form = cast("dict[str, object]", body)
-            if "timeout_ms" in form:
+            if "timeout_ms" in named:
                 raise TypeError("hitl.ask takes timeout=<seconds>, not timeout_ms")
-            seconds = form.pop("timeout", None)
+            seconds = named.pop("timeout", None)
             if seconds is not None:
                 if (
                     (type(seconds) is not int and type(seconds) is not float)
@@ -373,7 +371,7 @@ class RouteDispatch:
                     raise ValueError(
                         "timeout must be a finite nonnegative number of seconds"
                     )
-                form["timeout_ms"] = math.ceil(seconds * 1000)
+                named["timeout_ms"] = math.ceil(seconds * 1000)
         if (
             op_id.startswith("View.")
             and "validators" in args
@@ -404,10 +402,22 @@ _SESSION_READ_INCLUDES = {
 }
 
 
-def _response_field(op: str, raw: object, key: str) -> object:
+@overload
+def _response_field(op: str, raw: object, key: str) -> object: ...
+
+
+@overload
+def _response_field(op: str, raw: object, key: str, kind: type[_T]) -> _T: ...
+
+
+def _response_field(op: str, raw: object, key: str, kind: type = object) -> object:
+    """A field of an answer, of the type `kind`. Raise `ProtocolError` for another one."""
     if not isinstance(raw, Mapping) or key not in raw:
         raise errors.ProtocolError(f"{op}: missing response field {key}")
-    return raw[key]
+    value = raw[key]
+    if not isinstance(value, kind):
+        raise errors.ProtocolError(f"{op}: invalid response field {key}")
+    return value
 
 
 def _space_id(space: object, binding: Binding) -> str:
@@ -457,9 +467,7 @@ def _uploaded(op: str, route: RouteRequest, raw: object) -> UploadRow:
 def _artifacts(
     op: str, raw: object, args: Args, sid: str
 ) -> ArtifactRow | list[ArtifactRow]:
-    found = cast(
-        "list[_types.SessionArtifactRow]", _response_field(op, raw, "artifacts")
-    )
+    found: list[_types.SessionArtifactRow] = _response_field(op, raw, "artifacts", list)
     rows: list[ArtifactRow] = [{"session_id": sid, **row} for row in found]
     if op == "Attachment.list":
         if (name := args["name"]) is not None:
@@ -497,7 +505,7 @@ def _artifacts(
 
 def _voices(op: str, raw: object) -> list[VoiceRow]:
     engine = _field(_response_field(op, raw, "engine"), "id", str)
-    voices = cast("list[_types.CapabilitySpeechVoice]", _field(raw, "voices", list))
+    voices: list[_types.CapabilitySpeechVoice] = _field(raw, "voices", list)
     return [{"engine": engine, **voice} for voice in voices]
 
 
@@ -533,7 +541,7 @@ def _result(
         session_id = route.path_params["sid"]
         if "_binding_error" in raw:
             return {"session_id": session_id, **raw}
-        spaces = cast("list[str]", _response_field(op, raw, "space_ids"))
+        spaces: list[str] = _response_field(op, raw, "space_ids", list)
         named = route.query.get("space_id")
         only = spaces[0] if len(spaces) == 1 else None
         return {
@@ -547,12 +555,9 @@ def _result(
 
         if op == "Model.list":
             models = _response_field(op, raw, "models")
-            rows = cast(
-                "list[_types.ProviderModel]", validate("provider", "models", models)
-            )
             return [
                 row
-                for row in rows
+                for row in validate("provider", "models", models)
                 if (args["provider"] is None or row["provider"] == args["provider"])
                 and (
                     args["is_available"] is None
@@ -575,15 +580,15 @@ def _result(
     if op in {"Voice.create", "Voice.update"}:
         return _saved_voice(op, raw)
     if op == "Space.get":
-        spaces = raw.get("spaces", raw) if isinstance(raw, dict) else raw
-        for space in cast("list[_types.SpaceRecord]", spaces):
+        known: list[_types.SpaceRecord] = _response_field(op, raw, "spaces", list)
+        for space in known:
             if space.get("id") == args["id"]:
                 return space
         raise errors.GatewayError(404, "space-not-found")
     if op == "View.list":
         return [
             _view_data(route, _view_record(view, "live_view"))
-            for view in _view_rows(op, raw, "views")
+            for view in _response_field(op, raw, "views", list)
         ]
     if op == "View.get":
         view = _response_field(op, raw, "view")
@@ -591,7 +596,7 @@ def _result(
     if op == "hitl.pending":
         return [
             {**_view_record(row, "input_view"), "session_id": route.path_params["sid"]}
-            for row in _view_rows(op, raw, "requests")
+            for row in _response_field(op, raw, "requests", list)
         ]
     if op == "Setting.get":
         return cast("_types.Setting", raw).get("value", args["self"]["default"])
@@ -624,13 +629,13 @@ def _result(
         key = "value"
     if key is None:
         return raw
-    value = _response_field(op, raw, key)
     if op == "fs.read":
-        return base64.b64decode(cast(str, value), validate=True)
+        return base64.b64decode(_response_field(op, raw, key, str), validate=True)
     if op == "state.items":
-        return list(cast("JSONObject", value).items())
+        return list(_response_field(op, raw, key, dict).items())
     if op == "state.keys":
-        return list(cast("JSONObject", value))
+        return list(_response_field(op, raw, key, dict))
+    value = _response_field(op, raw, key)
     if op == "state.get" and not _response_field(op, raw, "found"):
         return args.get("default")
     return value
@@ -648,7 +653,7 @@ def _input_route(route: RouteRequest, raw: object) -> RouteRequest:
         route.path + "/:view-id",
         {
             **route.path_params,
-            "view-id": cast(str, _response_field("hitl.ask", raw, "request_id")),
+            "view-id": _response_field("hitl.ask", raw, "request_id", str),
         },
         {"wait_ms": _wait_interval(None)},
         None,
@@ -757,20 +762,6 @@ def _session_root(op_id: str, root: str, local: bool) -> str | list[Path] | None
     return [Path(os.fsdecode(item)) for item in files.split(b"\0") if item]
 
 
-def _root_field(op: str, raw: object) -> str:
-    root = _response_field(op, raw, "root")
-    if not isinstance(root, str):
-        raise errors.ProtocolError(f"{op}: invalid response field root")
-    return root
-
-
-def _view_rows(op: str, raw: object, key: str) -> list[object]:
-    rows = _response_field(op, raw, key)
-    if not isinstance(rows, list):
-        raise errors.ProtocolError(f"{op}: invalid response field {key}")
-    return rows
-
-
 @overload
 def _view_record(
     raw: object, definition: Literal["live_view"]
@@ -790,11 +781,11 @@ def _view_record(
 
     if isinstance(raw, dict):
         try:
-            validate("view", definition, raw)
+            if definition == "live_view":
+                return validate("view", "live_view", raw)
+            return validate("view", "input_view", raw)
         except ValueError:
             pass
-        else:
-            return cast("_types.ViewLiveView | _types.ViewInputView", raw)
     raise errors.ProtocolError(f"invalid {definition.replace('_', ' ')} response")
 
 
@@ -846,7 +837,7 @@ def _run_turn(
             "/v1/sessions/:sid/turns/:tid",
             {
                 **route.path_params,
-                "tid": cast(str, _response_field("Session.run", receipt, "turn_id")),
+                "tid": _response_field("Session.run", receipt, "turn_id", str),
             },
             {},
             None,
@@ -2279,7 +2270,9 @@ class RouteBackend:
             row = self._request(
                 "GET", "/v1/sessions/:sid", {"sid": sid}, {}, None, None
             )
-            return _session_root(op_id, _root_field(op_id, row), self.is_local)
+            return _session_root(
+                op_id, _response_field(op_id, row, "root", str), self.is_local
+            )
         if op_id == "activity.publish":
             call = _binding.call(binding)
             return (
@@ -2314,7 +2307,10 @@ class RouteBackend:
                 "GET", "/v1/sessions/:sid", {"sid": sid}, {}, None, None
             )
             return await asyncio.to_thread(
-                _session_root, op_id, _root_field(op_id, row), self.is_local
+                _session_root,
+                op_id,
+                _response_field(op_id, row, "root", str),
+                self.is_local,
             )
         if op_id == "activity.publish":
             call = _binding.call(binding)
