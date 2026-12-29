@@ -63,9 +63,9 @@ _GZIP_MIN_BYTES = 1024
 def resolve(
     method: str,
     route: str,
-    path: Mapping[str, Any] | None = None,
-    query: Mapping[str, Any] | None = None,
-    body: Any = None,
+    path: Mapping[str, object] | None = None,
+    query: Mapping[str, object] | None = None,
+    body: object = None,
     content: bytes | None = None,
     *,
     stream: bool = False,
@@ -333,7 +333,7 @@ class GatewayBackend(RouteBackend):
 
     def _options(
         self,
-        body: Any,
+        body: object,
         content: bytes | None,
         timeout: float | None,
         stream: bool,
@@ -406,11 +406,11 @@ class GatewayBackend(RouteBackend):
         self,
         resolved: tuple[str, Mapping[str, Any]],
         *,
-        body: Any = None,
+        body: object = None,
         content: bytes | None = None,
         timeout: float | None = None,
-        path: Mapping[str, Any] | None = None,
-        query: Mapping[str, Any] | None = None,
+        path: Mapping[str, object] | None = None,
+        query: Mapping[str, object] | None = None,
     ) -> tuple[str, str | None, dict[str, Any]]:
         target, operation = resolved
         lease, options = self._options(
@@ -481,7 +481,7 @@ class GatewayBackend(RouteBackend):
         path: str,
         path_params: dict[str, Any],
         query: dict[str, Any],
-        body: Any,
+        body: object,
         timeout: float | None,
         *,
         own: Callable[[Callable[[], None] | None], None] | None = None,
@@ -540,7 +540,7 @@ class GatewayBackend(RouteBackend):
         path: str,
         path_params: dict[str, Any],
         query: dict[str, Any],
-        body: Any,
+        body: object,
         timeout: float | None,
         *,
         replay: _Replay | None = None,

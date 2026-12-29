@@ -14,6 +14,7 @@ from collections.abc import (
     Callable,
     Generator,
     Iterator,
+    Mapping,
     Sequence,
 )
 from contextlib import (
@@ -39,6 +40,7 @@ from blockether.vis._backend.gateway import GatewayBackend
 from blockether.vis._binding import Binding
 
 if TYPE_CHECKING:
+    from blockether.vis import _types_generated as _types
     from blockether.vis._entities.view import _EventRelay
 
 _P = ParamSpec("_P")
@@ -152,7 +154,7 @@ class _ViewStop(threading.Event):
 def _watch_view(
     backend: GatewayBackend,
     route: RouteRequest,
-    view: dict[str, Any],
+    view: Mapping[str, Any],
     callback: _EventRelay,
     binding: Binding,
 ) -> None:
@@ -191,7 +193,7 @@ def _watch_view(
             body={**declaration, "validators": callback.validator_ids()}
         )
 
-    def reopened(reply: Any) -> bool:
+    def reopened(reply: Mapping[str, Any]) -> bool:
         nonlocal after
         if (reply.get("view_id") or reply.get("id")) != ident:
             _LOG.warning("View %s: the app key reopened a different view", ident)
@@ -199,7 +201,7 @@ def _watch_view(
         after = int(reply.get("events_cursor") or 0)
         return True
 
-    def event_is_new(event: Any) -> bool:
+    def event_is_new(event: _types.SdkViewEvent) -> bool:
         nonlocal after
         if event.get("type") != "validate" and type(seq := event.get("seq")) is int:
             if seq <= after:
@@ -207,7 +209,7 @@ def _watch_view(
             after = seq
         return True
 
-    def read_page(page: Any) -> bool:
+    def read_page(page: _types.SdkViewEvents) -> bool:
         nonlocal after
         after = max(after, _field(page, "cursor", int))
         return bool(page.get("is_open", True))
@@ -229,7 +231,7 @@ def _watch_view(
             _LOG.warning("View %s: the gateway is not reachable; retrying", ident)
         return min(5.0, 0.1 * failures)
 
-    def deliver(event: Any) -> None:
+    def deliver(event: _types.SdkViewEvent) -> None:
         if stop.is_set() or not event_is_new(event):
             return
         try:
@@ -239,7 +241,7 @@ def _watch_view(
         except Exception:
             _LOG.exception("View %s: an event callback failed", ident)
 
-    async def adeliver(event: Any) -> None:
+    async def adeliver(event: _types.SdkViewEvent) -> None:
         if stop.is_set() or not event_is_new(event):
             return
         try:

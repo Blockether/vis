@@ -39,7 +39,11 @@ from blockether.vis._wire import _SignalWire
 
 if TYPE_CHECKING:
     from blockether.vis._host_protocol import Host
-    from blockether.vis._types_generated import JSONValue
+    from blockether.vis._types_generated import (
+        JSONValue,
+        SdkViewEvents,
+        SdkViewStatus,
+    )
     from blockether.vis.testing import _LocalLiveWatches, _ViewReadiness
 
 _T = TypeVar("_T")
@@ -1245,16 +1249,14 @@ def _live_handle(
         return json.dumps({"view_id": view_id, "is_open": True, "view": held["view"]})
     if op == "events":
         # Outside Vis nobody can act on the view, so no event ever arrives.
-        after = envelope.get("after", 0)
-        return json.dumps(
-            {
-                "view_id": view_id,
-                "is_open": True,
-                "cursor": after,
-                "seq": held["seq"],
-                "events": [],
-            }
-        )
+        page: SdkViewEvents = {
+            "view_id": view_id,
+            "is_open": True,
+            "cursor": envelope.get("after", 0),
+            "seq": held["seq"],
+            "events": [],
+        }
+        return json.dumps(page)
     if op == "patch":
         refusal = _contracts.live_patch_refusal(
             envelope.get("patch"), view_id, held["seq"]
@@ -1279,7 +1281,12 @@ def _live_handle(
         )
         held["seq"] += 1
         held["view"]["seq"] = held["seq"]
-        return json.dumps({"view_id": view_id, "is_open": True, "seq": held["seq"]})
+        status: SdkViewStatus = {
+            "view_id": view_id,
+            "is_open": True,
+            "seq": held["seq"],
+        }
+        return json.dumps(status)
     ending_spec = envelope.get("ending") or {}
     verdict = _live_verdict(held, ending_spec)
     model_result = ending_spec.get("model_result", verdict)

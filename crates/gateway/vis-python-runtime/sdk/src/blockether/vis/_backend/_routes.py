@@ -57,7 +57,7 @@ _task_reader: ContextVar[bool] = ContextVar("vis_task_reader", default=False)
 _TURN_WAIT_MAX_MS = definition("gateway", "owner_turn_wait_ms")["maximum"]
 
 
-def _is_owner_turn_wait(method: str, route: str, query: Mapping[str, Any]) -> bool:
+def _is_owner_turn_wait(method: str, route: str, query: Mapping[str, object]) -> bool:
     return (
         method == "GET"
         and route == "/v1/sessions/:sid/turns/:tid"
@@ -601,7 +601,7 @@ _TEXT_HEAD, _TEXT_TAIL = 4_000_000, 12_000_000
 
 
 def _stream_text(
-    path: Mapping[str, Any], stream: Literal["stdout", "stderr"]
+    path: Mapping[str, object], stream: Literal["stdout", "stderr"]
 ) -> Generator[RouteRequest, _types.ShellText, str]:
     """Ask for the text of one stream in parts, and return all of it."""
     parts: list[str] = []
@@ -628,7 +628,7 @@ def _stream_text(
 
 
 def _whole_result(
-    path: Mapping[str, Any], raw: _types.SdkShell
+    path: Mapping[str, object], raw: _types.SdkShell
 ) -> Generator[RouteRequest, _types.ShellText, _types.SdkShell]:
     """Return the result of an ended process with the whole text of each stream."""
     result = raw.copy()
@@ -2113,7 +2113,7 @@ class RouteBackend:
         path: str,
         path_params: dict[str, Any],
         query: dict[str, Any],
-        body: Any,
+        body: object,
         timeout: float | None,
     ) -> Iterator[Any]:
         raise NotImplementedError
@@ -2124,7 +2124,7 @@ class RouteBackend:
         path: str,
         path_params: dict[str, Any],
         query: dict[str, Any],
-        body: Any,
+        body: object,
         timeout: float | None,
     ) -> AsyncIterator[Any]:
         raise NotImplementedError
@@ -2134,9 +2134,9 @@ class RouteBackend:
         method: str,
         route: str,
         *,
-        path: Mapping[str, Any],
-        query: Mapping[str, Any],
-        body: Any = None,
+        path: Mapping[str, object],
+        query: Mapping[str, object],
+        body: object = None,
         content: bytes | None = None,
         timeout: float | None = None,
     ) -> Response:
@@ -2147,9 +2147,9 @@ class RouteBackend:
         method: str,
         route: str,
         *,
-        path: Mapping[str, Any],
-        query: Mapping[str, Any],
-        body: Any = None,
+        path: Mapping[str, object],
+        query: Mapping[str, object],
+        body: object = None,
         content: bytes | None = None,
         timeout: float | None = None,
     ) -> Response:

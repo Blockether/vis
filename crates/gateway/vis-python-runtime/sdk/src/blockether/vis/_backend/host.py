@@ -154,9 +154,9 @@ class HostBackend(LiveViewRoutes):
         method: str,
         route: str,
         *,
-        path: Mapping[str, Any],
-        query: Mapping[str, Any],
-        body: Any = None,
+        path: Mapping[str, object],
+        query: Mapping[str, object],
+        body: object = None,
         content: bytes | None = None,
         timeout: float | None = None,
     ) -> Response:
@@ -191,9 +191,9 @@ class HostBackend(LiveViewRoutes):
         method: str,
         route: str,
         *,
-        path: Mapping[str, Any],
-        query: Mapping[str, Any],
-        body: Any = None,
+        path: Mapping[str, object],
+        query: Mapping[str, object],
+        body: object = None,
         content: bytes | None = None,
         timeout: float | None = None,
     ) -> Response:
@@ -499,8 +499,8 @@ class HostBackend(LiveViewRoutes):
         method: str,
         path: str,
         path_params: Mapping[str, Any],
-        query: Mapping[str, Any],
-        body: Any,
+        query: Mapping[str, object],
+        body: object,
         timeout: float | None,
     ) -> Generator[Any, None, None]:
         if path.endswith("/jobs/:job-id/events"):
@@ -533,8 +533,8 @@ class HostBackend(LiveViewRoutes):
         method: str,
         path: str,
         path_params: Mapping[str, Any],
-        query: Mapping[str, Any],
-        body: Any,
+        query: Mapping[str, object],
+        body: object,
         timeout: float | None,
     ) -> AsyncIterator[Any]:
         if path.endswith("/jobs/:job-id/events"):
