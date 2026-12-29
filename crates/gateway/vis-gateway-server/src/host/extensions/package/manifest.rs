@@ -4,7 +4,7 @@ use super::{approval::Programs, bad, session::grants::Grant};
 use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned, de::Error as _};
 use serde_json::Value;
 use std::{collections::BTreeMap, io, ops::Deref};
-use vis_contract::{foreign, open::or_default, view::AppSurfaces};
+use vis_contract::{foreign, view::AppSurfaces};
 
 /// Top-level keys that moved into `permissions`.
 pub(in crate::host::extensions) const MOVED: [&str; 4] =
@@ -74,7 +74,6 @@ pub(in crate::host) struct Manifest {
     #[serde(deserialize_with = "foreign::given")]
     pub runtime: Option<Value>,
     pub prompt: Option<String>,
-    #[serde(deserialize_with = "or_default")]
     pub prompt_audience: Option<Audience>,
     pub activation: Option<Callback>,
     pub context: Option<Callback>,
@@ -216,11 +215,9 @@ pub(in crate::host) struct Tool {
     pub doc: String,
     #[serde(default)]
     pub parameters: Vec<Parameter>,
-    #[serde(default, deserialize_with = "or_default")]
     pub contract: Option<Callable>,
     #[serde(default)]
     pub hidden: bool,
-    #[serde(default, deserialize_with = "or_default")]
     pub activity: Option<Activity>,
 }
 
@@ -383,7 +380,8 @@ impl Setting {
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub(in crate::host) struct Hook {
     pub id: String,
-    #[serde(default, deserialize_with = "or_default")]
+    /// `None` for a hook that the session runs.
+    #[serde(default, deserialize_with = "operation_phase")]
     pub phase: Option<Phase>,
     #[serde(default)]
     pub ops: Vec<String>,
@@ -391,9 +389,27 @@ pub(in crate::host) struct Hook {
     pub is_async: bool,
 }
 
+fn operation_phase<'de, D: Deserializer<'de>>(source: D) -> Result<Option<Phase>, D::Error> {
+    #[derive(Deserialize)]
+    enum Declared {
+        #[serde(rename = "before")]
+        Before,
+        #[serde(rename = "after")]
+        After,
+        #[serde(rename = "turn.answer/validate")]
+        Answer,
+        #[serde(rename = "session_provider_kickoff")]
+        Kickoff,
+    }
+    Ok(match Declared::deserialize(source)? {
+        Declared::Before => Some(Phase::Before),
+        Declared::After => Some(Phase::After),
+        Declared::Answer | Declared::Kickoff => None,
+    })
+}
+
 /// The phases that an operation runs. The session runs the others.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::host) enum Phase {
     Before,
     After,

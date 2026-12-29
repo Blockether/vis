@@ -58,17 +58,15 @@ pub(super) fn shortest(ttls: impl Iterator<Item = CacheTtl>) -> Option<CacheTtl>
 
 /// The shortest lifetime of the marks that the user set in the field `name`.
 fn given_ttl(name: Name<'_>, value: &Value) -> Option<CacheTtl> {
-    let Name::Known(key) = name else {
+    let blocks: Vec<Marked> = if name.is(Key::CacheControl) {
+        return view::<Marker>(value).ttl();
+    } else if name.is_one_of(&[Key::System, Key::Tools]) {
+        rows(value).ok()?
+    } else if name.is(Key::Messages) {
+        let messages: Vec<MarkedMessage> = rows(value).ok()?;
+        messages.into_iter().flat_map(|m| m.content).collect()
+    } else {
         return None;
-    };
-    let blocks: Vec<Marked> = match key {
-        Key::CacheControl => return view::<Marker>(value).ttl(),
-        Key::System | Key::Tools => rows(value).ok()?,
-        Key::Messages => {
-            let messages: Vec<MarkedMessage> = rows(value).ok()?;
-            messages.into_iter().flat_map(|m| m.content).collect()
-        }
-        _ => return None,
     };
     let marks = blocks
         .iter()

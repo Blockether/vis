@@ -4,7 +4,6 @@ use super::*;
 use crate::server::Canonical;
 use serde::Deserialize;
 use std::process::{Command, Stdio};
-use vis_contract::open::or_default;
 use vis_guest::native::exit;
 use vis_llm_providers::ports::HttpPort;
 
@@ -18,7 +17,6 @@ pub(super) struct Release {
     pub subdirectory: Option<String>,
     pub prerelease: bool,
     /// Only a native package needs it.
-    #[serde(default, deserialize_with = "or_default")]
     pub release_tag: Option<String>,
 }
 

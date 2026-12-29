@@ -15,10 +15,14 @@ use std::{
 use tokio::sync::Mutex;
 use vis_contract::{
     config::configured_rates,
-    foreign::{count, fields, filled, flag, words},
+    foreign::{count, fields, filled, flag},
     provider::{Pricing, PricingSource},
 };
-use vis_llm_providers::{codec::ProviderFacts, presets::CatalogSource};
+use vis_llm_providers::{
+    catalog::{Modality, modalities},
+    codec::ProviderFacts,
+    presets::CatalogSource,
+};
 
 pub(super) fn stock(def: &Definition) -> bool {
     def.id == "openrouter"
@@ -54,10 +58,10 @@ struct Row {
         skip_serializing_if = "Option::is_none"
     )]
     pricing: Option<Pricing>,
-    #[serde(deserialize_with = "words")]
-    input_modalities: Vec<String>,
-    #[serde(deserialize_with = "words")]
-    output_modalities: Vec<String>,
+    #[serde(deserialize_with = "modalities")]
+    input_modalities: BTreeSet<Modality>,
+    #[serde(deserialize_with = "modalities")]
+    output_modalities: BTreeSet<Modality>,
 }
 
 impl Row {
@@ -69,8 +73,8 @@ impl Row {
             is_reasoning_supported: model.reasoning,
             label: model.label.clone(),
             pricing: model.pricing.clone(),
-            input_modalities: model.input_modalities.iter().cloned().collect(),
-            output_modalities: model.output_modalities.iter().cloned().collect(),
+            input_modalities: model.input_modalities.clone(),
+            output_modalities: model.output_modalities.clone(),
         }
     }
 
@@ -82,8 +86,8 @@ impl Row {
             output_limit: self.output_limit.filter(|n| *n > 0),
             tool_call: self.is_tools_supported,
             reasoning: self.is_reasoning_supported,
-            input_modalities: self.input_modalities.into_iter().collect(),
-            output_modalities: self.output_modalities.into_iter().collect(),
+            input_modalities: self.input_modalities,
+            output_modalities: self.output_modalities,
             pricing_source: self.pricing.as_ref().map(|_| PricingSource::Provider),
             pricing: self.pricing,
             ..Model::default()

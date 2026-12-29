@@ -441,7 +441,7 @@ fn request_parts<'a>(
     if codex && let Some(key) = &key {
         defaults.insert(Header::SessionId, key.clone());
     }
-    body.set_some(Key::PromptCacheKey, key);
+    body.set_some(Key::PromptCache, key);
     body.merge(
         &facts.extra_body,
         &[

@@ -210,7 +210,7 @@ impl ModelDriver {
         let model = find_model(fleet, &primary)?;
         if model
             .vision
-            .unwrap_or_else(|| model.input_modalities.contains("image"))
+            .unwrap_or_else(|| model.input_modalities.contains(&Modality::Image))
         {
             return self.caption_eviction(call, config, fleet, &primary).await;
         }

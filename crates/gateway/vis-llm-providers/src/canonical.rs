@@ -1,6 +1,6 @@
 //! Provider-neutral transcript, options, events, and results.
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     ops::{Deref, DerefMut},
     sync::{Arc, OnceLock},
@@ -497,19 +497,6 @@ pub struct ToolDefinition {
     pub schema: Value,
 }
 
-impl ToolDefinition {
-    pub fn py3() -> Self {
-        Self {
-            name: "py3".into(),
-            description: Some(concat!("Run Python in the session sandbox. The block runs as a script. Each Vis capability is a plain Python name.",
-                "
-
-Raw result: Only the `print(...)` output; an unprinted value does not come back. An error always shows, as a failed tool result.").into()),
-            schema: json!({"type":"object","properties":{"code":{"type":"string","description":"Python source."}},"required":["code"],"additionalProperties":false}),
-        }
-    }
-}
-
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ToolChoice {
@@ -862,6 +849,7 @@ pub fn place_cache_breakpoints(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     use std::sync::atomic::Ordering;
 
     #[test]

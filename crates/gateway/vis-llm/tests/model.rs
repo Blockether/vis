@@ -30,7 +30,9 @@ use vis_gateway_core::{
         SignInStep, ThinkingEdit, ThinkingSetting,
     },
 };
-use vis_llm::native::{ConfigChange, HostHooks, NativeOptions, ProviderConfig, native_providers};
+use vis_llm::native::{
+    ConfigChange, HostHooks, NativeOptions, ProviderConfig, SecretField, native_providers,
+};
 use vis_llm_providers::{
     canonical::{CanonicalRequest, FinalResponse, Message, Role, ToolDefinition},
     error::Category,
@@ -1038,18 +1040,18 @@ async fn alibaba_config_access_key_reads_the_plan_quota_and_the_prompt_asks_only
         .lock()
         .iter()
         .filter_map(|change| match change {
-            ConfigChange::Key(_, key) => Some(("api_key", key.is_some())),
-            ConfigChange::Secret(_, field, value) => Some((*field, value.is_some())),
+            ConfigChange::Key(_, key) => Some((None, key.is_some())),
+            ConfigChange::Secret(_, field, value) => Some((Some(*field), value.is_some())),
             _ => None,
         })
         .collect();
     assert_eq!(
         saved,
         [
-            ("api_key", true),
-            ("api_key", false),
-            ("access_key_id", false),
-            ("access_key_secret", false),
+            (None, true),
+            (None, false),
+            (Some(SecretField::AccessKeyId), false),
+            (Some(SecretField::AccessKeySecret), false),
         ]
     );
 }

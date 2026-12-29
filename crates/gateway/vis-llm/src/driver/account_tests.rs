@@ -457,7 +457,12 @@ fn chosen(provider: &str, model: &str) -> CallRequest {
         turn_features: serde_json::from_value(serde_json::json!({"is_model_chosen": true})).ok(),
         ..call()
     };
-    call.request_mut().tools = vec![ToolDefinition::py3()].into();
+    call.request_mut().tools = vec![ToolDefinition {
+        name: "py3".into(),
+        description: None,
+        schema: serde_json::json!({"type":"object"}),
+    }]
+    .into();
     call
 }
 

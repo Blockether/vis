@@ -51,13 +51,19 @@ impl std::fmt::Debug for OAuthClient {
     }
 }
 
+/// One more secret of a provider entry: a half of an Alibaba AccessKey.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SecretField {
+    AccessKeyId,
+    AccessKeySecret,
+}
+
 #[derive(Clone)]
 pub enum ConfigChange {
     Add(Box<ConfiguredProvider>),
     Remove(String),
     Key(String, Option<String>),
-    /// One more secret of a provider entry, such as an Alibaba AccessKey half.
-    Secret(String, &'static str, Option<String>),
+    Secret(String, SecretField, Option<String>),
     Thinking(ThinkingEdit),
     /// The account rows of one provider kind, in order. Empty removes them.
     Accounts(String, Vec<crate::native::accounts::AccountEntry>),

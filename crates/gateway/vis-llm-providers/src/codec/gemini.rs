@@ -350,7 +350,7 @@ pub(super) fn request_body<'a>(
             Key::Reasoning,
             Key::ResponseFormat,
             Key::StreamOptions,
-            Key::PromptCacheKey,
+            Key::PromptCache,
         ],
     );
     body

@@ -45,7 +45,7 @@ use vis_llm_providers::{
         CacheTtl, CanonicalRequest, Content, ExactInputCount, FinalResponse, FinishReason, Route,
         RoutingEvent, RoutingKind, RoutingReason, StreamEvent, StreamFailure, TerminalKind,
     },
-    catalog::{self, Catalog, Model},
+    catalog::{self, Catalog, Modality, Model},
     codec::{ProviderFacts, StreamCodec, chat, cloud_code, gemini, messages, responses},
     context::{self, ContextOverflow},
     error::{Category, Classification, Evidence, FailureKind, Repair, classify, request_repair},
@@ -668,7 +668,7 @@ impl ModelDriver {
             return false;
         };
         let is_accepted = self.listed(route, |model| {
-            model.input_modalities.contains("audio")
+            model.input_modalities.contains(&Modality::Audio)
                 && vis_llm_providers::codec::accepts_recording(def.style_for(model), &def.id, mime)
         });
         is_accepted.unwrap_or_default()
@@ -1603,9 +1603,9 @@ impl ModelDriver {
             .iter()
             .flat_map(|m| {
                 m.parts.iter().filter_map(|p| match p.content {
-                    Content::Audio { .. } => Some((m.role, "audio", &p.content)),
-                    Content::Video { .. } => Some((m.role, "video", &p.content)),
-                    Content::Document { .. } => Some((m.role, "pdf", &p.content)),
+                    Content::Audio { .. } => Some((m.role, Modality::Audio, &p.content)),
+                    Content::Video { .. } => Some((m.role, Modality::Video, &p.content)),
+                    Content::Document { .. } => Some((m.role, Modality::Pdf, &p.content)),
                     _ => None,
                 })
             })
@@ -1619,8 +1619,9 @@ impl ModelDriver {
                 for model in provider.models.iter() {
                     let style = def.style_for(model);
                     if parts.iter().any(|(role, kind, content)| {
-                        !(model.input_modalities.contains(*kind)
-                            || *kind == "pdf" && model.input_modalities.contains("file"))
+                        let inputs = &model.input_modalities;
+                        !(inputs.contains(kind)
+                            || *kind == Modality::Pdf && inputs.contains(&Modality::File))
                             || !vis_llm_providers::codec::accepts_provider_input(
                                 style, &def.id, *role, content,
                             )

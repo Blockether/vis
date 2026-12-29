@@ -6,6 +6,14 @@ use vis_llm_providers::{
     sse::{Event, Reader},
 };
 
+fn py3() -> ToolDefinition {
+    ToolDefinition {
+        name: "py3".into(),
+        description: Some("Run code.".into()),
+        schema: json!({"type":"object","properties":{"code":{"type":"string"}},"required":["code"]}),
+    }
+}
+
 fn decode(stream: &mut impl StreamCodec, wire: &[u8], chunk: usize) -> Vec<StreamEvent> {
     let mut reader = Reader::default();
     let mut events = Vec::new();
@@ -97,14 +105,14 @@ fn chat_preserves_content_and_emits_verbatim_fragments() {
         model: "model".into(),
         messages: vec![Message::new(Role::User, vec![text("  code\n\n")])],
         stream: true,
-        tools: vec![ToolDefinition::py3()].into(),
+        tools: vec![py3()].into(),
         ..CanonicalRequest::default()
     };
     let facts = ProviderFacts::default();
     let actual = body(chat::build_request(&request, &facts));
     assert_eq!(
         actual,
-        json!({"model":"model","messages":[{"role":"user","content":"  code\n\n"}],"stream":true,"stream_options":{"include_usage":true},"tool_choice":"auto","tools":[{"type":"function","function":{"name":"py3","description":request.tools[0].description,"parameters":{"type":"object","properties":{"code":{"type":"string","description":"Python source."}},"required":["code"],"additionalProperties":false}}}]})
+        json!({"model":"model","messages":[{"role":"user","content":"  code\n\n"}],"stream":true,"stream_options":{"include_usage":true},"tool_choice":"auto","tools":[{"type":"function","function":{"name":"py3","description":request.tools[0].description,"parameters":request.tools[0].schema}}]})
     );
     let mut stream = chat::Stream::new(&request, &facts);
     let events = decode(&mut stream, include_bytes!("fixtures/chat.sse"), 1);
@@ -926,7 +934,7 @@ fn oversized_tool_arguments_are_reported_not_dropped() {
     let limit = vis_llm_providers::sse::MAX_EVENT_BYTES;
     let request = CanonicalRequest {
         model: "model".into(),
-        tools: vec![ToolDefinition::py3()].into(),
+        tools: vec![py3()].into(),
         ..CanonicalRequest::default()
     };
     let mut stream = chat::Stream::new(&request, &ProviderFacts::default());

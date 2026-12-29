@@ -1,7 +1,7 @@
 //! Convert approved declarations into scoped fleet rows and inference leases.
 use super::*;
 use crate::host::runtime::provider_scope::Lease;
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 use serde_json::Map;
 use vis_contract::{
     config::{ConfiguredModel, ConfiguredProvider, ModelOptions},
@@ -48,13 +48,13 @@ impl Enriched {
         #[derive(Default, Deserialize)]
         #[serde(default)]
         struct Extra {
-            api_style: Option<Value>,
+            api_style: Option<Stated>,
         }
         let extra: Extra = self.extra.as_ref().map(foreign::view).unwrap_or_default();
-        let Some(given) = extra.api_style else {
+        let Some(Stated(given)) = extra.api_style else {
             return Ok(None);
         };
-        let name = given.as_str().map(str::trim).ok_or(())?;
+        let name = given.trim();
         style(name).map(|_| Some(name.to_owned())).ok_or(())
     }
 
@@ -74,13 +74,24 @@ impl Enriched {
     }
 }
 
+/// A text that an answer must get right when it has it. JSON of another type is an empty text,
+/// so the check of the text refuses the answer.
+#[derive(Default)]
+struct Stated(String);
+
+impl<'de> Deserialize<'de> for Stated {
+    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        foreign::text(from).map(|text| Self(text.into_owned()))
+    }
+}
+
 /// The answer of a token callback. The token is secret, so it has no `Debug`.
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct Token {
     #[serde(deserialize_with = "trimmed")]
     token: Option<String>,
-    api_url: Option<Value>,
+    api_url: Option<Stated>,
     #[serde(deserialize_with = "trimmed")]
     api_style: Option<String>,
     #[serde(deserialize_with = "trimmed")]
@@ -300,7 +311,7 @@ pub(in crate::host) fn credential(value: &Value) -> Option<Resolved> {
         return None;
     }
     let token_base = match &answer.api_url {
-        Some(url) => Some(endpoint(url.as_str()?.trim())?.to_owned()),
+        Some(Stated(url)) => Some(endpoint(url.trim())?.to_owned()),
         None => None,
     };
     Some(Resolved {

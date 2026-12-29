@@ -12,12 +12,15 @@ use std::{
     sync::LazyLock,
 };
 use vis_contract::{
-    foreign::{count, fields, filled, flag, given, object, read, view, word, words},
+    foreign::{count, fields, filled, flag, object, read, view, word, words},
     provider::{
         CatalogModel, LimitsReport, Modalities, Pricing, PricingSource, PricingTier,
         RecordingInput, RouterModel, ThinkingDisplayStyle, VerbosityStyle,
     },
 };
+
+mod modality;
+pub use modality::{Modality, modalities};
 
 pub const LIVE_FRESH_MS: u64 = 60_000;
 pub const OPENROUTER_FRESH_MS: u64 = 3_600_000;
@@ -82,8 +85,8 @@ pub struct Model {
     pub effort_configurable: Option<bool>,
     pub effort_options: Vec<String>,
     pub budget_tokens: bool,
-    pub input_modalities: BTreeSet<String>,
-    pub output_modalities: BTreeSet<String>,
+    pub input_modalities: BTreeSet<Modality>,
+    pub output_modalities: BTreeSet<Modality>,
     pub vision: Option<bool>,
     pub loaded: Option<bool>,
     pub tokenizer: Option<String>,
@@ -188,7 +191,7 @@ impl Model {
     }
 
     pub fn chat_capable(&self) -> bool {
-        if !self.output_modalities.is_empty() && !self.output_modalities.contains("text") {
+        if !self.output_modalities.is_empty() && !self.output_modalities.contains(&Modality::Text) {
             return false;
         }
         let lower = lower(&self.name);
@@ -273,32 +276,33 @@ impl Model {
         detail.verbosity_style =
             (style == ApiStyle::Responses).then_some(VerbosityStyle::OpenaiText);
         let recordings = [
-            (RecordingInput::Audio, "audio/wav"),
-            (RecordingInput::Video, "video/mp4"),
+            (RecordingInput::Audio, Modality::Audio, "audio/wav"),
+            (RecordingInput::Video, Modality::Video, "video/mp4"),
         ];
-        let recordings = recordings.into_iter().filter(|(kind, mime)| {
-            self.input_modalities.contains(kind.wire())
+        let recordings = recordings.into_iter().filter(|(_, input, mime)| {
+            self.input_modalities.contains(input)
                 && crate::codec::accepts_recording(style, preset.id, mime)
         });
-        detail.recording_inputs = Some(recordings.map(|(kind, _)| kind).collect());
+        detail.recording_inputs = Some(recordings.map(|(kind, ..)| kind).collect());
         detail
     }
 
     fn modalities(&self) -> Modalities {
+        let words = |set: &BTreeSet<Modality>| set.iter().map(|row| row.word().into()).collect();
         Modalities {
-            input: self.inputs().into_iter().collect(),
-            output: self.output_modalities.iter().cloned().collect(),
+            input: words(&self.inputs()),
+            output: words(&self.output_modalities),
         }
     }
 
     /// The inputs the model reads. A known `vision` settles the image input.
-    pub fn inputs(&self) -> BTreeSet<String> {
+    pub fn inputs(&self) -> BTreeSet<Modality> {
         let mut input = self.input_modalities.clone();
         if self.vision == Some(true) {
-            input.insert("image".into());
+            input.insert(Modality::Image);
         }
         if self.vision == Some(false) {
-            input.remove("image");
+            input.remove(&Modality::Image);
         }
         input
     }
@@ -425,7 +429,7 @@ pub fn parse_models(
         let rows = rows.iter().filter_map(|(id, row)| {
             let live: LiveModel<'_> = view(row);
             let is_enabled = cloud_model_enabled(id, live.disabled);
-            is_enabled.then(|| live.model(source, id.clone(), &view(row)))
+            is_enabled.then(|| live.model(source, id.clone(), view(row)))
         });
         return Ok(rows.collect());
     }
@@ -440,7 +444,7 @@ pub fn parse_models(
         .filter_map(|row| {
             let live: LiveModel<'_> = view(row);
             let id = live.id(source).or_else(|| nonblank(row.as_str()?))?;
-            Some(live.model(source, id, &view(row)))
+            Some(live.model(source, id, view(row)))
         })
         .collect())
 }
@@ -479,14 +483,14 @@ struct LiveModel<'a> {
     name: Option<String>,
     #[serde(deserialize_with = "object")]
     model_info: Facts,
-    /// Copilot writes an object here, LM Studio a list of words.
-    capabilities: Value,
+    #[serde(deserialize_with = "object")]
+    capabilities: Capabilities,
     #[serde(deserialize_with = "names")]
     supported_endpoints: Vec<String>,
     #[serde(deserialize_with = "names")]
     supported_parameters: Vec<String>,
-    #[serde(deserialize_with = "names")]
-    input_modalities: Vec<String>,
+    #[serde(deserialize_with = "modalities")]
+    input_modalities: BTreeSet<Modality>,
     #[serde(deserialize_with = "object")]
     architecture: Architecture,
     #[serde(deserialize_with = "object")]
@@ -515,33 +519,36 @@ struct LiveModel<'a> {
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct Facts {
-    #[serde(deserialize_with = "given")]
-    context_window: Option<Value>,
-    #[serde(deserialize_with = "given")]
-    context_length: Option<Value>,
-    #[serde(deserialize_with = "given")]
-    max_input_tokens: Option<Value>,
-    #[serde(rename = "inputTokenLimit", deserialize_with = "given")]
-    input_token_limit: Option<Value>,
-    #[serde(deserialize_with = "given")]
-    max_output_tokens: Option<Value>,
-    #[serde(rename = "outputTokenLimit", deserialize_with = "given")]
-    output_token_limit: Option<Value>,
-    #[serde(deserialize_with = "given")]
-    max_tokens: Option<Value>,
-    #[serde(deserialize_with = "given")]
-    supports_function_calling: Option<Value>,
-    #[serde(deserialize_with = "given")]
-    supports_parallel_function_calling: Option<Value>,
-    #[serde(deserialize_with = "given")]
-    supports_vision: Option<Value>,
-    #[serde(deserialize_with = "given")]
-    supports_reasoning: Option<Value>,
-    #[serde(deserialize_with = "given")]
-    tokenizer: Option<Value>,
+    #[serde(deserialize_with = "positive")]
+    context_window: Option<u64>,
+    #[serde(deserialize_with = "positive")]
+    context_length: Option<u64>,
+    #[serde(deserialize_with = "positive")]
+    max_input_tokens: Option<u64>,
+    #[serde(rename = "inputTokenLimit", deserialize_with = "positive")]
+    input_token_limit: Option<u64>,
+    #[serde(deserialize_with = "positive")]
+    max_output_tokens: Option<u64>,
+    #[serde(rename = "outputTokenLimit", deserialize_with = "positive")]
+    output_token_limit: Option<u64>,
+    #[serde(deserialize_with = "positive")]
+    max_tokens: Option<u64>,
+    #[serde(deserialize_with = "flag")]
+    supports_function_calling: Option<bool>,
+    #[serde(deserialize_with = "flag")]
+    supports_parallel_function_calling: Option<bool>,
+    #[serde(deserialize_with = "flag")]
+    supports_vision: Option<bool>,
+    #[serde(deserialize_with = "flag")]
+    supports_reasoning: Option<bool>,
+    #[serde(deserialize_with = "filled")]
+    tokenizer: Option<String>,
+    /// The words of LM Studio.
+    #[serde(rename = "capabilities", deserialize_with = "names")]
+    abilities: Vec<String>,
 }
 
-/// The `capabilities` of Copilot.
+/// The `capabilities` of Copilot. LM Studio writes a list of words there: `Facts::abilities`.
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct Capabilities {
@@ -580,10 +587,10 @@ struct Supports {
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct Architecture {
-    #[serde(deserialize_with = "names")]
-    input_modalities: Vec<String>,
-    #[serde(deserialize_with = "names")]
-    output_modalities: Vec<String>,
+    #[serde(deserialize_with = "modalities")]
+    input_modalities: BTreeSet<Modality>,
+    #[serde(deserialize_with = "modalities")]
+    output_modalities: BTreeSet<Modality>,
 }
 
 #[derive(Default, Deserialize)]
@@ -635,55 +642,51 @@ impl LiveModel<'_> {
     }
 
     /// `row` has the facts that the row itself gives. A fact in `model_info` comes first.
-    fn model(self, source: CatalogSource, name: String, row: &Facts) -> Model {
-        let info = |fact: fn(&Facts) -> &Option<Value>| {
-            let found = fact(&self.model_info).as_ref();
-            found.or_else(|| fact(row).as_ref())
-        };
-        let size = |fact| info(fact).and_then(Value::as_u64).filter(|n| *n > 0);
-        let is_so = |fact| info(fact).and_then(Value::as_bool);
+    fn model(self, source: CatalogSource, name: String, row: Facts) -> Model {
+        let abilities = row.abilities;
+        let info = self.model_info;
         let Capabilities {
             limits,
             supports,
             tokenizer,
-        } = view(&self.capabilities);
+        } = self.capabilities;
         let mut model = Model {
             name,
             label: self.display_name.or(self.camel_display_name).or(self.name),
-            context: size(|f| &f.context_window)
-                .or_else(|| size(|f| &f.context_length))
+            context: (info.context_window.or(row.context_window))
+                .or(info.context_length.or(row.context_length))
                 .or(limits.max_context_window_tokens),
-            input_limit: size(|f| &f.max_input_tokens)
-                .or_else(|| size(|f| &f.input_token_limit))
+            input_limit: (info.max_input_tokens.or(row.max_input_tokens))
+                .or(info.input_token_limit.or(row.input_token_limit))
                 .or(limits.max_prompt_tokens),
-            output_limit: size(|f| &f.max_output_tokens)
-                .or_else(|| size(|f| &f.output_token_limit))
+            output_limit: (info.max_output_tokens.or(row.max_output_tokens))
+                .or(info.output_token_limit.or(row.output_token_limit))
                 .or(limits.max_output_tokens)
                 .or(self.top_provider.max_completion_tokens)
-                .or_else(|| size(|f| &f.max_tokens)),
-            tool_call: supports
-                .tool_calls
-                .or_else(|| is_so(|f| &f.supports_function_calling)),
-            parallel_tools: supports
-                .parallel_tool_calls
-                .or_else(|| is_so(|f| &f.supports_parallel_function_calling)),
-            vision: supports.vision.or_else(|| is_so(|f| &f.supports_vision)),
-            reasoning: supports
-                .reasoning
-                .or_else(|| is_so(|f| &f.supports_reasoning)),
+                .or(info.max_tokens.or(row.max_tokens)),
+            tool_call: (supports.tool_calls)
+                .or(info.supports_function_calling)
+                .or(row.supports_function_calling),
+            parallel_tools: (supports.parallel_tool_calls)
+                .or(info.supports_parallel_function_calling)
+                .or(row.supports_parallel_function_calling),
+            vision: (supports.vision)
+                .or(info.supports_vision)
+                .or(row.supports_vision),
+            reasoning: (supports.reasoning)
+                .or(info.supports_reasoning)
+                .or(row.supports_reasoning),
             endpoints: self.supported_endpoints,
-            tokenizer: tokenizer
-                .or_else(|| nonblank(info(|f| &f.tokenizer).and_then(Value::as_str)?)),
+            tokenizer: tokenizer.or(info.tokenizer).or(row.tokenizer),
             ..Model::default()
         };
         match source {
             CatalogSource::Codex => {
-                model.input_modalities = self.input_modalities.into_iter().collect();
+                model.input_modalities = self.input_modalities;
             }
             CatalogSource::LmStudio => {
                 let has = |word: &str| {
-                    let words = self.capabilities.as_array();
-                    let is_there = words.is_some_and(|words| words.iter().any(|w| w == word));
+                    let is_there = abilities.iter().any(|ability| ability == word);
                     is_there.then_some(true)
                 };
                 model.context = self
@@ -701,8 +704,8 @@ impl LiveModel<'_> {
                 model.reasoning = self.supports_thinking.or(model.reasoning);
             }
             CatalogSource::OpenRouter => {
-                model.input_modalities = self.architecture.input_modalities.into_iter().collect();
-                model.output_modalities = self.architecture.output_modalities.into_iter().collect();
+                model.input_modalities = self.architecture.input_modalities;
+                model.output_modalities = self.architecture.output_modalities;
                 let has = |word: &str| self.supported_parameters.iter().any(|w| w == word);
                 if !self.supported_parameters.is_empty() {
                     model.tool_call = Some(has("tools"));
@@ -736,7 +739,7 @@ struct KnownModel {
     modalities: KnownModalities,
     knowledge: Option<String>,
     release_date: Option<String>,
-    status: Option<String>,
+    status: Option<Status>,
     cost: Option<Cost>,
 }
 
@@ -751,13 +754,31 @@ struct KnownLimit {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 struct KnownModalities {
-    input: Vec<String>,
-    output: Vec<String>,
+    input: BTreeSet<Modality>,
+    output: BTreeSet<Modality>,
+}
+
+#[derive(Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+enum Status {
+    Deprecated,
+    #[serde(other)]
+    Other,
+}
+
+/// How a model lets the caller set its reasoning.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+enum ReasoningControl {
+    Effort,
+    BudgetTokens,
+    #[serde(other)]
+    Other,
 }
 
 #[derive(Debug, Deserialize)]
 struct ReasoningOption {
-    r#type: String,
+    r#type: ReasoningControl,
     #[serde(default)]
     values: Vec<String>,
 }
@@ -784,13 +805,21 @@ struct CostTier {
 
 #[derive(Debug, Deserialize)]
 struct TierStart {
-    r#type: String,
+    r#type: TierKind,
     size: u64,
+}
+
+#[derive(Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+enum TierKind {
+    Context,
+    #[serde(other)]
+    Other,
 }
 
 impl KnownModel {
     fn model(&self, id: &str) -> Model {
-        let options = |kind: &'static str| {
+        let options = |kind| {
             let options = self.reasoning_options.iter();
             options.filter(move |option| option.r#type == kind)
         };
@@ -804,14 +833,16 @@ impl KnownModel {
             output_limit: known(self.limit.output),
             tool_call: self.tool_call,
             reasoning: self.reasoning,
-            effort_options: options("effort").flat_map(|o| o.values.clone()).collect(),
-            budget_tokens: options("budget_tokens").next().is_some(),
-            input_modalities: self.modalities.input.iter().cloned().collect(),
-            output_modalities: self.modalities.output.iter().cloned().collect(),
+            effort_options: options(ReasoningControl::Effort)
+                .flat_map(|o| o.values.clone())
+                .collect(),
+            budget_tokens: options(ReasoningControl::BudgetTokens).next().is_some(),
+            input_modalities: self.modalities.input.clone(),
+            output_modalities: self.modalities.output.clone(),
             pricing: self.cost.as_ref().map(|cost| cost.pricing(id)),
             knowledge_cutoff: self.knowledge.clone(),
             release_date: self.release_date.clone(),
-            deprecated: self.status.as_deref() == Some("deprecated"),
+            deprecated: self.status == Some(Status::Deprecated),
             ..Model::default()
         }
     }
@@ -821,7 +852,7 @@ impl Cost {
     /// Only a Claude model gets the tiers.
     fn pricing(&self, id: &str) -> Pricing {
         let tiers = self.tiers.iter().filter(|cost| {
-            id.starts_with("claude-") && cost.tier.r#type == "context" && cost.tier.size > 0
+            id.starts_with("claude-") && cost.tier.r#type == TierKind::Context && cost.tier.size > 0
         });
         let tiers = tiers.map(|cost| PricingTier {
             input: Some(cost.input),
@@ -939,11 +970,11 @@ fn seed(p: Preset, m: &mut Model) {
         m.tool_call = Some(true);
         m.reasoning = Some(true);
         m.style = Some(ApiStyle::Responses);
-        m.input_modalities = ["text".into(), "image".into()].into();
+        m.input_modalities = [Modality::Text, Modality::Image].into();
         if p.id == "openai-codex" && m.name == "gpt-6.3-astra" {
-            m.input_modalities.insert("audio".into());
+            m.input_modalities.insert(Modality::Audio);
         }
-        m.output_modalities = ["text".into()].into();
+        m.output_modalities = [Modality::Text].into();
         m.effort_options = ["low", "medium", "high", "xhigh", "max"]
             .into_iter()
             .map(str::to_owned)

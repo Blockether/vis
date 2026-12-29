@@ -589,6 +589,7 @@ fn a_refused_usage_check_backs_off_behind_the_last_good_report() {
 
 #[test]
 fn router_options_set_the_circuit_breaker_as_in_vis() {
+    use vis_contract::foreign;
     use vis_llm_providers::router::Breaker;
     let breaker = Breaker::default().overlay(&foreign::view(json!({
         "failure_threshold": 2, "recovery_ms": 1000, "cooldown_ms": 5000,

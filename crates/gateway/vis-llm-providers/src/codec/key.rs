@@ -56,7 +56,7 @@ keys! {
     Model => "model",
     OutputConfig => "output_config",
     PreviousResponseId => "previous_response_id",
-    PromptCacheKey => "prompt_cache_key",
+    PromptCache => "prompt_cache_key",
     ProviderState => "provider-state",
     Reasoning => "reasoning",
     ReasoningEffort => "reasoning_effort",

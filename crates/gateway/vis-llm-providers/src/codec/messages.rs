@@ -488,7 +488,7 @@ fn shape<'a>(request: &'a CanonicalRequest, facts: &'a ProviderFacts) -> Fields<
             Key::Tools,
             Key::ToolChoice,
             Key::StreamOptions,
-            Key::PromptCacheKey,
+            Key::PromptCache,
             Key::Text,
             Key::ReasoningEffort,
         ],

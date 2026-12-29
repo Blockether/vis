@@ -22,6 +22,8 @@ macro_rules! keys {
 }
 
 keys! {
+    AccessKeyId => "access_key_id",
+    AccessKeySecret => "access_key_secret",
     AgentName => "agent_name",
     Allow => "allow",
     ApiKey => "api_key",

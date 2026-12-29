@@ -298,7 +298,7 @@ fn parts_with<'a>(
         Key::MaxTokens
     };
     body.set_some(limit, request.max_tokens);
-    body.set_some(Key::PromptCacheKey, cache_key::cache_key(request));
+    body.set_some(Key::PromptCache, cache_key::cache_key(request));
     let is_stream = stream_requested(request, facts);
     body.set_some(Key::Stream, is_stream.then_some(true));
     if is_stream && !facts.disable_stream_usage {

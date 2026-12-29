@@ -1,5 +1,5 @@
 //! Pure fleet selection, probe decisions and request health.
-use crate::catalog::{Model, offered, offered_models};
+use crate::catalog::{Modality, Model, offered, offered_models};
 use crate::presets::{ApiStyle, preset};
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
@@ -243,7 +243,7 @@ pub fn candidates<'f>(
                     || policy.needs_vision
                         && !m
                             .vision
-                            .unwrap_or_else(|| m.input_modalities.contains("image")))
+                            .unwrap_or_else(|| m.input_modalities.contains(&Modality::Image)))
             {
                 continue;
             }

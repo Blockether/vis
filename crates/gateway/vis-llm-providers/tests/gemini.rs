@@ -5,6 +5,14 @@ use vis_llm_providers::{
     sse::Reader,
 };
 
+fn py3() -> ToolDefinition {
+    ToolDefinition {
+        name: "py3".into(),
+        description: Some("Run code.".into()),
+        schema: json!({"type":"object","properties":{"code":{"type":"string"}},"required":["code"]}),
+    }
+}
+
 #[test]
 fn multimodal_request_and_signed_tool_replay() {
     let facts = ProviderFacts {
@@ -14,7 +22,7 @@ fn multimodal_request_and_signed_tool_replay() {
     let mut request = CanonicalRequest {
         model: "gemini-3".into(),
         stream: true,
-        tools: vec![ToolDefinition::py3()].into(),
+        tools: vec![py3()].into(),
         messages: vec![Message::new(
             Role::User,
             vec![

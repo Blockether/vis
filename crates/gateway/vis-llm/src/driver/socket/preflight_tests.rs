@@ -142,7 +142,12 @@ fn sends_count_for_prepared_oauth_request_and_uses_it() {
         true,
         None,
     );
-    input.request_mut().tools = vec![ToolDefinition::py3()].into();
+    input.request_mut().tools = vec![ToolDefinition {
+        name: "py3".into(),
+        description: None,
+        schema: serde_json::json!({"type":"object"}),
+    }]
+    .into();
     let reply = scripted_reply(&driver, input);
     assert_eq!(
         reply.continuation.exact_input_count,

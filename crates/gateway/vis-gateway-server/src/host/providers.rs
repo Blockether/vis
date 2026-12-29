@@ -1,11 +1,11 @@
 use crate::store::NativeStore;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{borrow::Cow, io, path::PathBuf, sync::Arc};
 
 use vis_config::{
     Config, ConfigError, ConfigSources, Tier,
-    document::{self, Key, Step},
+    document::{self, Key},
 };
 use vis_contract::{
     config::DefaultModels,
@@ -22,7 +22,7 @@ use vis_gateway_core::{
 use vis_llm::native::accounts::{self, AccountEntry, AccountOrder};
 use vis_llm::native::{
     ConfigChange, HostHooks, NativeOptions, NativeProviders, OAuthClient, ProviderConfig,
-    native_providers_with_http,
+    SecretField, native_providers_with_http,
 };
 use vis_llm::{Measurement, Observer};
 use vis_llm_providers::{ports::HttpPort, router::RouterOptions};
@@ -169,6 +169,7 @@ fn owned_loopback(raw: &Value) -> Option<vis_config::ProviderConfig> {
 #[cfg(test)]
 #[test]
 fn owned_overlay_admits_only_anonymous_custom_loopback_providers() {
+    use serde_json::json;
     let raw = json!({"providers":[
         {"id":"local", "base_url":"http://127.0.0.1:321/v1", "models":["test-model"]},
         {"id":"outside", "base_url":"https://example.invalid/v1"},
@@ -482,17 +483,21 @@ fn update(state: &mut Value, raw: &Value, change: ConfigChange) {
             }
         }
         ConfigChange::Key(id, key) => {
-            set_provider(&mut providers, &id, Key::ApiKey.into(), key);
+            set_provider(&mut providers, &id, Key::ApiKey, key);
         }
         ConfigChange::Secret(id, field, value) => {
-            set_provider(&mut providers, &id, field.into(), value);
+            let key = match field {
+                SecretField::AccessKeyId => Key::AccessKeyId,
+                SecretField::AccessKeySecret => Key::AccessKeySecret,
+            };
+            set_provider(&mut providers, &id, key, value);
         }
         ConfigChange::Thinking(edit) => {
             let field = match edit.setting {
                 ThinkingSetting::Level => Key::ReasoningLevel,
                 ThinkingSetting::Effort => Key::ReasoningEffort,
             };
-            set_provider(&mut providers, &edit.provider, field.into(), edit.value);
+            set_provider(&mut providers, &edit.provider, field, edit.value);
         } // The default models returned above.
         ConfigChange::Accounts(..) => {}
     }
@@ -566,17 +571,17 @@ fn set_accounts(state: &mut Value, provider: &str, rows: &[AccountEntry]) {
 }
 
 /// Set one key of a provider in `state.yml`, or remove it. The entry keeps its other keys.
-fn set_provider(providers: &mut Vec<Value>, id: &str, key: Step<'_>, value: Option<String>) {
+fn set_provider(providers: &mut Vec<Value>, id: &str, key: Key, value: Option<String>) {
     let known = providers.iter_mut().find(|entry| is_provider(entry, id));
     match (known, value) {
-        (Some(entry), Some(value)) => document::put(entry, &[key], value.into()),
+        (Some(entry), Some(value)) => document::put(entry, &[key.into()], value.into()),
         (Some(entry), None) => {
-            document::remove(entry, &[key]);
+            document::remove(entry, &[key.into()]);
         }
         (None, Some(value)) => {
             let mut entry = Value::Null;
             document::set(&mut entry, &[Key::Id.into()], id);
-            document::put(&mut entry, &[key], value.into());
+            document::put(&mut entry, &[key.into()], value.into());
             providers.push(entry);
         }
         (None, None) => {}
@@ -617,6 +622,7 @@ impl Observer for Journal {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     use vis_contract::config::ConfiguredProvider;
     use vis_gateway_core::services::ThinkingEdit;
 
@@ -707,7 +713,7 @@ mod tests {
         );
         let raw = state.clone();
         update(&mut state, &raw, ConfigChange::Remove("openai".into()));
-        assert_eq!(state[REMOVED], json!(["openai"]));
+        assert_eq!(state["removed_providers"], json!(["openai"]));
         assert!(state.get("providers").is_none());
         assert!(vis_config::validate(&state).is_ok());
         let raw = state.clone();
@@ -719,7 +725,7 @@ mod tests {
                 ..ConfiguredProvider::default()
             })),
         );
-        assert_eq!(state[REMOVED], json!([]));
+        assert_eq!(state["removed_providers"], json!([]));
     }
 
     #[test]
@@ -750,7 +756,8 @@ mod tests {
         );
         assert_eq!(account_order(&state)["openai-codex"], rows);
         let mut bad = state.clone();
-        bad[ACCOUNTS]["zai"] = json!([{"account":"../x","label":"a"},{"account":a,"label":" "}]);
+        bad["provider_accounts"]["zai"] =
+            json!([{"account":"../x","label":"a"},{"account":a,"label":" "}]);
         assert!(account_order(&bad)["zai"].is_empty());
         let raw = state.clone();
         update(
@@ -767,8 +774,16 @@ mod tests {
         let mut state = json!({});
         for change in [
             ConfigChange::Key(id.into(), Some("sk-test".into())),
-            ConfigChange::Secret(id.into(), "access_key_id", Some("LTAI-test".into())),
-            ConfigChange::Secret(id.into(), "access_key_secret", Some("secret".into())),
+            ConfigChange::Secret(
+                id.into(),
+                SecretField::AccessKeyId,
+                Some("LTAI-test".into()),
+            ),
+            ConfigChange::Secret(
+                id.into(),
+                SecretField::AccessKeySecret,
+                Some("secret".into()),
+            ),
         ] {
             let raw = state.clone();
             update(&mut state, &raw, change);
@@ -781,7 +796,7 @@ mod tests {
         let read = vis_config::ProviderConfig::read(&state);
         let secret = read.providers[0].options.access_key_secret.as_deref();
         assert_eq!(secret, Some("secret"));
-        for field in ["access_key_id", "access_key_secret"] {
+        for field in [SecretField::AccessKeyId, SecretField::AccessKeySecret] {
             let raw = state.clone();
             update(
                 &mut state,
@@ -808,6 +823,6 @@ mod tests {
         state["fallback_provider"] = json!("manual");
         state["fallback_model"] = json!("ollama/model");
         update(&mut state, &global, ConfigChange::Remove("ollama".into()));
-        assert_eq!(state, json!({REMOVED:["ollama"]}));
+        assert_eq!(state, json!({"removed_providers":["ollama"]}));
     }
 }

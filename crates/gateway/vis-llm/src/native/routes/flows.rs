@@ -64,7 +64,7 @@ fn flow_error() -> ApiError {
     )
 }
 /// The AccessKey pair that a provider entry may hold to read an Alibaba plan quota.
-const ACCESS_KEY: [&str; 2] = ["access_key_id", "access_key_secret"];
+const ACCESS_KEY: [SecretField; 2] = [SecretField::AccessKeyId, SecretField::AccessKeySecret];
 
 const fn signed_out(was_signed_in: bool) -> SignInAnswer {
     SignInAnswer::new(if was_signed_in {

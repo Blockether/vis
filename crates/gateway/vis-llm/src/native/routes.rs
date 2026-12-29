@@ -3,7 +3,7 @@ use crate::native::{
     credentials::{NativeCredentials, adapter, random_tag},
     host::{
         BindCallback, ConfigChange, HostHooks, NativeTime, ProjectProviderRow, ProviderConfig,
-        sdk_error,
+        SecretField, sdk_error,
     },
 };
 use crate::{Credentials, Definition, ModelDriver, Resolved, json_request};

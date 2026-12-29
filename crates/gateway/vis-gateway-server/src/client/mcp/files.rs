@@ -4,15 +4,23 @@
 use super::{Auth, Scope, Server};
 use crate::argument;
 use crate::config::NativeConfigFiles;
-use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
+use serde::Serialize;
+use serde_json::{Map, Value};
 use std::{
     fs, io,
     path::{Path, PathBuf},
     sync::Arc,
 };
-use vis_config::{Config, ConfigPaths, ConfigSources, Tier};
-use vis_contract::{mcp::McpTransportKind, open::or_default};
+use vis_config::{
+    Config, ConfigPaths, ConfigSources, Tier,
+    document::{self, Key, Step},
+};
+use vis_contract::mcp::McpTransportKind;
+
+/// The servers of a Vis config.
+const SERVERS: [Step<'static>; 2] = [Step::Key(Key::Mcp), Step::Key(Key::Servers)];
+/// The servers of `.mcp.json`.
+const CLAUDE_SERVERS: [Step<'static>; 1] = [Step::Key(Key::ClaudeServers)];
 
 pub(super) struct Files {
     root: PathBuf,
@@ -32,15 +40,6 @@ fn has(servers: &Map<String, Value>, name: &str) -> bool {
 fn without(servers: &mut Map<String, Value>, name: &str) {
     let wanted = canonical(name);
     servers.retain(|key, _| canonical(key) != wanted);
-}
-
-/// The object at `key`, made empty when it is absent or not an object.
-fn object<'a>(map: &'a mut Map<String, Value>, key: &str) -> Option<&'a mut Map<String, Value>> {
-    let entry = map.entry(key).or_insert_with(|| json!({}));
-    if !entry.is_object() {
-        *entry = json!({});
-    }
-    entry.as_object_mut()
 }
 
 /// The Claude Code entry of a Vis server, in the shape that `claude mcp add` writes.
@@ -102,40 +101,20 @@ impl<'a> From<&'a Server> for Entry<'a> {
 
 /// Put `spec` under `mcp.servers.<name>` of a config, or remove `name` with no `spec`.
 /// An empty server map and an empty `mcp` map are removed.
-fn save_server(raw: &mut Value, name: &str, spec: Option<&Value>) -> Option<()> {
-    let top = raw.as_object_mut()?;
-    let servers = object(object(top, "mcp")?, "servers")?;
+fn save_server(raw: &mut Value, name: &str, spec: Option<&Value>) {
+    let servers = document::fields_mut(raw, &SERVERS);
     without(servers, name);
     if let Some(spec) = spec {
         servers.insert(name.to_owned(), spec.clone());
     }
-    if !servers.is_empty() {
-        return Some(());
+    if servers.is_empty() {
+        document::remove(raw, &SERVERS);
     }
-    let mcp = object(top, "mcp")?;
-    mcp.remove("servers");
-    if mcp.is_empty() {
-        top.remove("mcp");
-    }
-    Some(())
 }
 
-/// The parts of a config layer that name servers. Another shape names none.
-#[derive(Default, Deserialize)]
-struct Layer {
-    #[serde(default, deserialize_with = "or_default")]
-    mcp: Declared,
-}
-
-#[derive(Default, Deserialize)]
-struct Declared {
-    #[serde(default, deserialize_with = "or_default")]
-    servers: Map<String, Value>,
-}
-
-/// Does this config layer define `name`?
+/// Does this config layer define `name`? Another shape names no server.
 fn declares(layer: &Value, name: &str) -> bool {
-    Layer::deserialize(layer).is_ok_and(|layer| has(&layer.mcp.servers, name))
+    document::fields(layer, &SERVERS).is_some_and(|servers| has(servers, name))
 }
 
 fn config_error(error: &vis_config::ConfigError) -> io::Error {
@@ -186,12 +165,13 @@ impl Files {
         self.root.join(".mcp.json")
     }
 
-    fn mcp_json(&self) -> io::Result<Map<String, Value>> {
+    fn mcp_json(&self) -> io::Result<Value> {
         let path = self.mcp_json_path();
         if !path.is_file() {
-            return Ok(Map::new());
+            return Ok(Map::new().into());
         }
-        serde_json::from_str(&fs::read_to_string(&path)?).map_err(|error| {
+        let document = serde_json::from_str::<Map<_, _>>(&fs::read_to_string(&path)?);
+        document.map(Value::Object).map_err(|error| {
             let problem = if error.is_data() {
                 "is not a JSON object".into()
             } else {
@@ -201,7 +181,7 @@ impl Files {
         })
     }
 
-    fn write_mcp_json(&self, value: &Map<String, Value>) -> io::Result<PathBuf> {
+    fn write_mcp_json(&self, value: &Value) -> io::Result<PathBuf> {
         let path = self.mcp_json_path();
         let text = serde_json::to_string_pretty(value).map_err(io::Error::other)?;
         let temp = PathBuf::from(format!("{}.tmp", path.display()));
@@ -221,8 +201,9 @@ impl Files {
                     || declares(config.layer(Tier::State), name)
             }
             Scope::Project | Scope::Session => {
-                let servers = self.mcp_json()?.remove("mcpServers");
-                servers.is_some_and(|servers| servers.as_object().is_some_and(|m| has(m, name)))
+                let document = self.mcp_json()?;
+                let servers = document::fields(&document, &CLAUDE_SERVERS);
+                servers.is_some_and(|servers| has(servers, name))
             }
         })
     }
@@ -240,7 +221,8 @@ impl Files {
         spec: Option<&Value>,
     ) -> io::Result<PathBuf> {
         if let Some(spec) = spec
-            && vis_config::validate_at(&["mcp", "servers", name], spec.clone()).is_err()
+            && vis_config::validate_at(&[Key::Mcp.wire(), Key::Servers.wire(), name], spec.clone())
+                .is_err()
         {
             return Err(argument(&format!(
                 "Invalid MCP server configuration for {name}."
@@ -248,22 +230,15 @@ impl Files {
         }
         if scope == Scope::Local {
             let config = self.config()?;
-            Self::block_on(config.update(Tier::Overlay, |raw| {
-                if !raw.is_object() {
-                    *raw = json!({});
-                }
-                let _ = save_server(raw, name, spec);
-            }))?
-            .map_err(|error| config_error(&error))?;
+            Self::block_on(config.update(Tier::Overlay, |raw| save_server(raw, name, spec)))?
+                .map_err(|error| config_error(&error))?;
             return Ok(self.overlay_path());
         }
         let mut raw = self.mcp_json()?;
-        if let Some(servers) = object(&mut raw, "mcpServers") {
-            without(servers, name);
-            if let Some(spec) = spec {
-                let entry = json!(Entry::from(&Server::read(spec)?));
-                servers.insert(name.to_owned(), entry);
-            }
+        without(document::fields_mut(&mut raw, &CLAUDE_SERVERS), name);
+        if let Some(spec) = spec {
+            let place = [Key::ClaudeServers.into(), name.into()];
+            document::set(&mut raw, &place, Entry::from(&Server::read(spec)?));
         }
         self.write_mcp_json(&raw)
     }
@@ -272,6 +247,7 @@ impl Files {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn claude_entries_keep_the_claude_mcp_shape() {

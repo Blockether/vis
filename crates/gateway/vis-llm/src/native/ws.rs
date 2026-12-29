@@ -179,7 +179,7 @@ fn poll_write(
 }
 
 /// The upgrade request with the caller's headers, without the ones the handshake owns.
-fn upgrade_request(url: String, headers: Headers) -> Result<http::Request<()>, PortError> {
+fn upgrade_request(url: String, headers: &Headers) -> Result<http::Request<()>, PortError> {
     let mut request = url
         .into_client_request()
         .map_err(|_| PortError::Unavailable)?;
@@ -229,7 +229,7 @@ impl WebSocketPort for NativeWebSocket {
         headers: Headers,
     ) -> BoxFuture<'_, Result<SocketLease, PortError>> {
         Box::pin(async move {
-            let request = upgrade_request(url, headers)?;
+            let request = upgrade_request(url, &headers)?;
             let config = WebSocketConfig::default()
                 .max_message_size(Some(MAX_EVENT_BYTES))
                 .max_frame_size(Some(MAX_EVENT_BYTES));

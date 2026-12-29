@@ -4,13 +4,16 @@ use super::{bad, expand, record::Declared};
 use crate::discovery;
 use crate::server::Canonical;
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     collections::BTreeMap,
     io,
     path::{Path, PathBuf},
 };
-use vis_config::yaml;
+use vis_config::{
+    document::{self, Key},
+    yaml,
+};
 
 pub(super) struct Save {
     project: bool,
@@ -50,7 +53,7 @@ impl Save {
             .unwrap_or("");
         let raw = document(original)?;
         if project {
-            location(original, raw.get("extensions").is_some())?;
+            location(original, has_extensions(&raw))?;
         }
         Ok(Self {
             project,
@@ -106,15 +109,12 @@ impl Save {
             return Ok(());
         }
         let mut next = self.raw.clone();
-        let fields = next.as_object_mut().ok_or_else(invalid)?;
-        let extensions = fields.entry("extensions").or_insert_with(|| json!({}));
-        let extensions = extensions.as_object_mut().ok_or_else(invalid)?;
-        extensions.insert(name.into(), json!(row));
+        document::set(&mut next, &[Key::Extensions.into(), name.into()], &row);
         vis_config::validate(&next).map_err(|_| invalid())?;
         let text = if self.project {
             project_text(
                 before.as_deref().unwrap_or(""),
-                self.raw.get("extensions").is_some(),
+                has_extensions(&self.raw),
                 name,
                 &row,
             )?
@@ -128,6 +128,10 @@ impl Save {
         }
         discovery::write_atomic(path, text.as_bytes())
     }
+}
+
+fn has_extensions(document: &Value) -> bool {
+    document::get(document, &[Key::Extensions.into()]).is_some()
 }
 
 fn document(text: &str) -> io::Result<Value> {
@@ -224,6 +228,13 @@ fn relative(base: &Path, source: &Path) -> io::Result<String> {
     Err(invalid())
 }
 
+/// A YAML key without its quotes.
+fn unquoted(key: &str) -> &str {
+    let mut quotes = ['\'', '"'].into_iter();
+    let inner = quotes.find_map(|quote| key.strip_prefix(quote)?.strip_suffix(quote));
+    inner.unwrap_or(key)
+}
+
 fn location(text: &str, has_field: bool) -> io::Result<Option<(usize, usize, Option<usize>)>> {
     let mut found = None;
     let mut start = 0;
@@ -234,7 +245,7 @@ fn location(text: &str, has_field: bool) -> io::Result<Option<(usize, usize, Opt
             return Err(layout());
         }
         if let Some((head, tail)) = form.split_once(':')
-            && matches!(head, "extensions" | "'extensions'" | "\"extensions\"")
+            && Key::Extensions.is(unquoted(head))
         {
             let value = tail.split_once('#').map_or(tail, |(value, _)| value).trim();
             let empty = (value == "{}").then(|| line.find("{}")).flatten();
@@ -259,7 +270,8 @@ fn location(text: &str, has_field: bool) -> io::Result<Option<(usize, usize, Opt
 fn project_text(text: &str, has_field: bool, name: &str, entry: &Declared) -> io::Result<String> {
     let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
     let mut result = String::new();
-    let (offset, pad, content) = if let Some((start, end, empty)) = location(text, has_field)? {
+    let mut content = Value::Null;
+    let (offset, pad) = if let Some((start, end, empty)) = location(text, has_field)? {
         let mut indent = "  ";
         if empty.is_none() {
             for line in text[end..].lines() {
@@ -281,7 +293,8 @@ fn project_text(text: &str, has_field: bool, name: &str, entry: &Declared) -> io
         } else {
             result.push_str(&text[..end]);
         }
-        (end, indent, json!({name: entry}))
+        document::set(&mut content, &[name.into()], entry);
+        (end, indent)
     } else {
         let end = text
             .match_indices("...")
@@ -293,7 +306,8 @@ fn project_text(text: &str, has_field: bool, name: &str, entry: &Declared) -> io
             })
             .unwrap_or(text.len());
         result.push_str(&text[..end]);
-        (end, "", json!({"extensions": {name: entry}}))
+        document::set(&mut content, &[Key::Extensions.into(), name.into()], entry);
+        (end, "")
     };
     if !result.is_empty() && !result.ends_with('\n') {
         result.push_str(newline);
@@ -312,6 +326,7 @@ fn project_text(text: &str, has_field: bool, name: &str, entry: &Declared) -> io
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn save_preserves_comments_newlines_and_project_fields() {
@@ -329,5 +344,13 @@ mod tests {
         assert!(saved.ends_with("runtime: fixture\r\n...\r\n"));
         assert!(location("extensions: {other: {}}\n", true).is_err());
         assert!(location("extensions: {}\nextensions: {}\n", true).is_err());
+    }
+
+    /// `commit` puts a row into the map, so another value there must stop before it.
+    #[test]
+    fn extensions_that_are_no_map_are_refused_and_not_replaced() {
+        for other in ["[]", "null", "text", "1"] {
+            assert!(document(&format!("extensions: {other}\n")).is_err());
+        }
     }
 }
