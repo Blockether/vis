@@ -6,6 +6,7 @@ from blockether.vis._entities.view import AuthorValue
 from blockether.vis._entities.view import BuiltNode
 from blockether.vis._entities.view import Callable
 from blockether.vis._entities.view import Iterable
+from blockether.vis._entities.view import Iterator
 from blockether.vis._entities.view import JSONObject
 from blockether.vis._entities.view import JSONValue
 from blockether.vis._entities.view import Mapping
@@ -31,6 +32,7 @@ class View(Entity[dict[str, object]]):
         error: BaseException | None,
         traceback: TracebackType | None,
     ) -> Literal[False]: ...
+    def __contains__(self, node_id: object) -> bool: ...
     def __enter__(self) -> Self: ...
     def __exit__(
         self,
@@ -38,6 +40,8 @@ class View(Entity[dict[str, object]]):
         error: BaseException | None,
         traceback: TracebackType | None,
     ) -> Literal[False]: ...
+    def __getitem__(self, node_id: object) -> AuthorValue: ...
+    def __iter__(self) -> Iterator[str]: ...
     async def action(
         self, action: str | Mapping[str, JSONValue]
     ) -> types.ViewOutcome: ...

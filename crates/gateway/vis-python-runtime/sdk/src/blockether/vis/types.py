@@ -757,6 +757,7 @@ if TYPE_CHECKING:
         SubagentRecord,
         SubagentTask,
     )
+    from blockether.vis._entities._events import read_event
     from blockether.vis._entities.shell import ShellStatus
     from blockether.vis._models import SessionModel
     from blockether.vis._shell_result import ShellResult
@@ -783,6 +784,7 @@ def __getattr__(name: str) -> object:
     modules = {
         "ShellResult": "_shell_result",
         "ShellStatus": "_entities.shell",
+        "read_event": "_entities._events",
         "ViewJournalEvent": "_backend._transport_types",
         "CouncilWatch": "_entities._council_tasks",
         "InputResult": "_backend._transport_types",
@@ -1223,6 +1225,7 @@ __all__ = [
     "WebLaunch",
     "WebLaunchGrant",
     "final_answer",
+    "read_event",
     "ActivityResource",
     "ActivityBlockAudio",
     "ActivityFallback",

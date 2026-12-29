@@ -405,13 +405,13 @@ async def follow(session, turn, seconds=60):
 |---|---|
 | `event.activity` | Full receipt with immutable rows, outcome counts, and evidence. `groups` groups by operation and `argument_groups` by identical arguments. Both leave `rows` and serialization intact. |
 | Row with persistent `handle_id` | The head gives the latest outcome. Expand `children` for states and evidence per call. The ID is scoped to the extension and Python form. [Link receipts](extension-api.md#link-receipts-for-one-operation) |
-| `event.view` | Decoded form, live view, patch, or close event. Read offline with `types.Event.from_wire`. On close, `event.view.result` gives the receipt and `result.to_wire()` gives JSON data. |
+| `event.view` | Decoded form, live view, patch, or close event. `types.read_event` reads a saved event offline and returns a `types.Event`. On close, `event.view.result` gives the receipt and `result.to_wire()` gives JSON data. |
 
 ```python
 # view_receipt.py
-from blockether.vis.types import Event
+from blockether.vis.types import read_event
 
-event = Event.from_wire(
+event = read_event(
     {
         "type": "view.close",
         "session_id": "build-session",

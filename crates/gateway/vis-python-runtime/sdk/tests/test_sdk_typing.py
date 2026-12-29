@@ -102,8 +102,8 @@ WRONG = Session.create(timeout="text")
 _EVENTS_FIXTURE = """from typing import Literal, assert_type
 
 from collections.abc import Iterator
-from blockether.vis import Session, aio
-from blockether.vis.types import Event, TurnSettledStatus
+from blockether.vis import Session, aio, ui
+from blockether.vis.types import Event, TurnSettledStatus, read_event
 
 
 def follow(session: Session) -> list[str]:
@@ -138,6 +138,18 @@ def answers(session: Session) -> list[str]:
             assert_type(event.data["field"], Literal["thinking", "assistant_prose"])
             found.append(event.data["state"])
     return found
+
+
+def saved(line: dict[str, object]) -> int | None:
+    event = read_event(line)
+    return event.data["held"] if event.type == "queue.paused" else None
+
+
+async def read_nodes() -> list[str]:
+    async with await aio.View.open("Deploy", ui.status("state", "Ready")) as view:
+        assert "state" in view
+        view["state"].set("Deployed")
+        return list(view)
 
 
 def wrong(session: Session) -> None:

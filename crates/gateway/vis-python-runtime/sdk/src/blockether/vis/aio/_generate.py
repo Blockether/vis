@@ -224,6 +224,10 @@ def _entity(sync: type, twin: type) -> str:
         "__exit__",
         "__aenter__",
         "__aexit__",
+        "__contains__",
+        "__getitem__",
+        "__iter__",
+        "__len__",
     }
     for name in sorted(set(vars(sync)) | set(vars(twin))):
         if name.startswith("_") and name not in magic:
