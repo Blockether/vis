@@ -495,15 +495,24 @@ fn a_submission_without_its_untouched_secret_is_accepted() {
         ]),
         &[],
     );
+    let act = |action: Value| call(&g, "POST", &format!("{route}/actions"), "", action, 200);
     let send = |values: Value, key: &str| {
-        let action =
-            json!({"action":"submit","node_id":"send","values":values,"idempotency_key":key});
-        call(&g, "POST", &format!("{route}/actions"), "", action, 200)
+        act(json!({"action":"submit","node_id":"send","values":values,"idempotency_key":key}))
     };
-    let refused = send(json!({"name":"Ada","token":""}), "submission-one");
-    assert_eq!(refused["is_accepted"], false);
-    assert_eq!(refused["reason"], "unsupported");
-    let accepted = send(json!({"name":"Ada"}), "submission-two");
+    let typed = "fixture-live-secret";
+    for refused in [
+        send(json!({"name":"Ada","token":""}), "submission-one"),
+        send(json!({"name":"Ada","token":typed}), "submission-two"),
+        act(json!({"action":"change","node_id":"token","value":typed})),
+    ] {
+        assert_eq!(refused["is_accepted"], false);
+        assert_eq!(refused["reason"], "invalid");
+        assert_eq!(
+            refused["errors"],
+            json!({"token":"A live view cannot take the secret of the field \"Token\". The extension must ask for it with hitl.ask."})
+        );
+    }
+    let accepted = send(json!({"name":"Ada"}), "submission-three");
     assert_eq!(accepted["is_accepted"], true);
 }
 

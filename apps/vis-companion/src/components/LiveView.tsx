@@ -2392,11 +2392,12 @@ export function RunDialog({
   );
 }
 
-/** Open views as one-line runs, or in the session's dialog when `onClose` is given. */
-function submitFailure(outcome: Pick<ViewOutcome, 'errors' | 'reason'>) {
-  return Object.values(outcome.errors ?? {})[0] ?? outcome.reason ?? 'The view did not accept these values.';
+/** What is wrong with the first refused input, in the words of the gateway or of the extension. */
+function inputFault({ errors }: Pick<ViewOutcome, 'errors'>): string | undefined {
+  return Object.values(errors ?? {})[0];
 }
 
+/** Open views as one-line runs, or in the session's dialog when `onClose` is given. */
 export function LiveView({
   views,
   client,
@@ -2468,7 +2469,7 @@ export function LiveView({
   const change = async (viewId: string, nodeId: string, value: HumanInputValue) => {
     try {
       const outcome = await send(viewId, { action: 'change', node_id: nodeId, value });
-      if (!outcome.is_accepted) setError('That value was refused, or the view has ended.');
+      if (!outcome.is_accepted) setError(inputFault(outcome) ?? 'That value was refused, or the view has ended.');
     } catch {
       setError('That value could not be sent. Check the connection and try again.');
     }
@@ -2479,7 +2480,7 @@ export function LiveView({
     try {
       const outcome = await send(viewId, { action: 'submit', node_id: nodeId, values });
       if (!outcome.is_accepted) {
-        setError(submitFailure(outcome));
+        setError(inputFault(outcome) ?? outcome.reason ?? 'The view did not accept these values.');
       }
     } catch {
       setError('These values could not be sent. Check the connection and try again.');

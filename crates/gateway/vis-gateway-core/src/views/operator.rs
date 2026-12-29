@@ -31,7 +31,7 @@ const VALIDATE_MS: u64 = 5_000;
 /// Why an action did not happen. A refusal is an answer, not an error.
 pub(super) enum Stop {
     Refused(ViewRefusal),
-    /// The app found faults: a message for each input.
+    /// Faults of the values: a message for each input.
     Invalid(BTreeMap<String, String>),
     Failed(ApiError),
 }
@@ -175,6 +175,26 @@ pub(super) fn is_missing(inputs: &[&Component], values: &Values) -> bool {
     required.any(|node| is_empty(values.get(node.id())))
 }
 
+/// Refuse a value for a secret field: the message tells the author of the view what to do.
+/// A secret handle needs the host. Never copy a secret into a View event or row.
+fn refuse_secrets<'a>(fields: impl IntoIterator<Item = &'a Component>) -> Step<()> {
+    let secrets = fields.into_iter().filter(|field| field.is_private());
+    let faults = secrets.map(|field| {
+        let name = field.label().unwrap_or_else(|| field.id());
+        let why = format!(
+            "A live view cannot take the secret of the field \"{name}\". \
+             The extension must ask for it with hitl.ask."
+        );
+        (field.id().to_owned(), why)
+    });
+    let faults: BTreeMap<_, _> = faults.collect();
+    if faults.is_empty() {
+        Ok(())
+    } else {
+        Err(Stop::Invalid(faults))
+    }
+}
+
 pub(super) fn find_receipt<'a>(view: &'a LiveView, key: &str) -> Option<&'a Submission> {
     let mut rows = view.submissions.iter().flatten();
     rows.find(|row| row.idempotency_key == key)
@@ -316,9 +336,7 @@ impl<'a> Act<'a> {
         if !target.word().is_field() {
             return Err(ViewRefusal::UnknownNode.into());
         }
-        if target.is_private() {
-            return Err(ViewRefusal::Unsupported.into());
-        }
+        refuse_secrets([target])?;
         let mut event = ViewEvent::of(ViewEventKind::Change);
         event.node_id = Some(id.clone());
         event.value = request.value.clone().into();
@@ -503,10 +521,7 @@ impl<'a> Act<'a> {
             return Err(ViewRefusal::MissingValues.into());
         }
         let is_sent = |node: &Component| values.get(node.id()).is_some();
-        if inputs.iter().any(|node| node.is_private() && is_sent(node)) {
-            // A secret handle needs the host. Never copy a secret into a View event or row.
-            return Err(ViewRefusal::Unsupported.into());
-        }
+        refuse_secrets(inputs.iter().copied().filter(|node| is_sent(node)))?;
         let checked = self.checked_inputs(&inputs);
         // The owner of an app gets the submission later, but only a running owner checks it.
         if self.entry.is_stale() && (!is_app || !checked.is_empty()) {

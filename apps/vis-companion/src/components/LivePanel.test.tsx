@@ -6,6 +6,7 @@ import { LiveView as LiveViews, LiveViewPanel } from './LiveView';
 import { LivePanel, ResizablePanel } from './LivePanel';
 import { initialPanelWidth } from './panel-width';
 import type { GatewayClient } from '../lib/gateway';
+import type { ViewOperatorAction, ViewOutcome } from '../lib/wire.generated';
 import { LIVE_CHANGE_DEBOUNCE_MS, liveInputNodes, liveViewFromWire, livePlacement, type LiveView } from '../lib/live-view';
 
 afterEach(() => {
@@ -104,6 +105,24 @@ describe('live inputs and cards', () => {
     fireEvent.change(token, { target: { value: '' } });
     await send();
     expect(onSubmit).toHaveBeenLastCalledWith('go', { name: 'Ada' });
+  });
+
+  // The person saw only `unsupported`, or that a value was refused.
+  it.each(['change', 'submit'])('says why the gateway refused a secret at %s', async (refusedAt) => {
+    vi.useFakeTimers();
+    const why = 'A live view cannot take the secret of the field "Token". The extension must ask for it with hitl.ask.';
+    const viewAction = vi.fn(async (_sid: string, _view: string, { action }: ViewOperatorAction): Promise<ViewOutcome> =>
+      action === refusedAt ? { is_accepted: false, reason: 'invalid', errors: { token: why } } : { is_accepted: true });
+    render(<LiveViews views={[form()]} client={{ viewAction } as Partial<GatewayClient> as GatewayClient} sid="s1" inPanel />);
+    fireEvent.change(screen.getByLabelText('Token'), { target: { value: 'typed' } });
+    await act(async () => vi.advanceTimersByTime(LIVE_CHANGE_DEBOUNCE_MS));
+    if (refusedAt === 'submit') {
+      expect(screen.queryByText(why)).toBeNull();
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Start' }));
+      });
+    }
+    expect(screen.getByText(why)).toBeInTheDocument();
   });
 
   // User report 2026-11-14: a row of buttons that are tabs did not show the open tab.
