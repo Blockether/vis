@@ -9,7 +9,7 @@ use vis_contract::{runtime::FileErrorEnvelope, turns::AttachmentAudience};
 use vis_gateway_core::{
     agents::{GuestOutcome, GuestState},
     services::WorkCall,
-    views::Owner,
+    views::{Owner, ViewAnswer},
 };
 use vis_guest::runtime::services::{
     self as native, Lane, Refused, Service, SessionCall,
@@ -132,13 +132,6 @@ struct AppCall<'a> {
 #[serde(default)]
 struct AppOpen {
     view: Value,
-}
-
-/// Which reply an app call gives.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct AppReply {
-    events: Option<serde::de::IgnoredAny>,
 }
 
 impl Services {
@@ -639,9 +632,8 @@ impl Services {
         let sid = &self.dispatch.sid;
         if tool == "session.app_open" {
             let AppOpen { view } = foreign::view(args);
-            return views
-                .guest_app_open(request.gw, sid, &self.view_owner, view)
-                .await;
+            let opened = views.guest_app_open(request.gw, sid, &self.view_owner, view);
+            return Ok(ViewAnswer::from(opened.await?).into_json());
         }
         let body = Value::Object(args);
         require_shape("app_operation_request", &body)?;
@@ -660,13 +652,12 @@ impl Services {
                 },
             )
             .await?;
-        let AppReply { events } = foreign::view(&result);
-        let definition = if events.is_some() {
+        let definition = if matches!(result, ViewAnswer::Events(_)) {
             "app_events_reply"
         } else {
             "app_write_reply"
         };
-        response_shape(definition, result)
+        response_shape(definition, result.into_json())
     }
 }
 

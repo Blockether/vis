@@ -3,7 +3,7 @@
 use super::{
     Command, Ending, Entry, EntryRef, Envelope, Exact, Opening, Owner, ViewRegistry, fields,
 };
-use super::{Delivery, Desk, Sent, Shown, invalid_patch, owner_event};
+use super::{Delivery, Desk, Sent, Shown, ViewAnswer, invalid_patch, owner_event};
 use crate::{ApiError, Gateway, ports::Clock};
 use serde_json::Value;
 use std::sync::{Arc, Weak};
@@ -52,7 +52,7 @@ impl WorkerViews {
         sid: &str,
         owner: &str,
         payload: Value,
-    ) -> Result<(Value, Option<WorkerListener>), ApiError> {
+    ) -> Result<(ViewAnswer, Option<WorkerListener>), ApiError> {
         if self.identity.strong_count() == 0 {
             return Err(ApiError::new(
                 410,
@@ -112,7 +112,7 @@ impl WorkerViews {
         owner: Owner,
         mut opening: Opening,
         is_listener: bool,
-    ) -> Result<(Value, Option<WorkerListener>), ApiError> {
+    ) -> Result<(ViewAnswer, Option<WorkerListener>), ApiError> {
         if !opening.is_for(Some(sid)) || opening.is_global() {
             return Err(invalid());
         }
@@ -127,7 +127,7 @@ impl WorkerViews {
         let opened = views.open_entry(gateway, Some(sid), owner, opening, Some(self), None);
         let shown = opened.await?;
         let listener = is_listener.then(|| WorkerListener::new(&shown, self));
-        Ok((shown.answer, listener))
+        Ok((shown.answer.into(), listener))
     }
 
     /// The view `id` of this worker, or the global app of its extension.

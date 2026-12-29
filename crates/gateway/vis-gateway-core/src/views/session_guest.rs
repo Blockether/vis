@@ -29,7 +29,7 @@ impl ViewRegistry {
         sid: &str,
         generation_owner: &str,
         view: Value,
-    ) -> Result<Value, ApiError> {
+    ) -> Result<ViewOpened, ApiError> {
         let opening = Opening::read(view).filter(|opening| {
             opening.is_app() && !opening.is_global() && opening.is_for(Some(sid))
         });
@@ -48,7 +48,7 @@ impl ViewRegistry {
         args: Value,
         waiting: &(dyn Fn(bool) + Sync),
         recheck: &(dyn Fn() -> Result<(), ApiError> + Sync),
-    ) -> Result<Value, ApiError> {
+    ) -> Result<ViewAnswer, ApiError> {
         let invalid = || invalid_patch("Invalid session app operation.");
         let args: Operation = fields(args);
         let id = args.view_id.text().ok_or_else(invalid)?;
@@ -61,7 +61,7 @@ impl ViewRegistry {
             Some("events") if options.public_only.value().copied().unwrap_or(true) => {
                 let mut page = Desk::of(gw).read(&entry, after, 0, true).await;
                 page.view_id = Some(id.to_owned());
-                return Ok(json!(page));
+                return Ok(ViewAnswer::Events(page.into()));
             }
             Some("watch") => {
                 let after_seq = options.after_seq.into_value().unwrap_or_default();
@@ -83,15 +83,15 @@ impl ViewRegistry {
             Some("close") => {
                 let ending = Ending::read(options.ending)?;
                 let closed = self.close(gw, &entry, ending, false).await?;
-                let mut state = entry.state();
-                if let Some(result) = state.get_mut("result") {
-                    *result = json!(closed.result);
-                }
-                return Ok(state);
+                let state = ViewState {
+                    result: closed.result,
+                    ..entry.state()
+                };
+                return Ok(ViewAnswer::State(state.into()));
             }
             _ => return Err(invalid()),
         }
-        Ok(entry.state())
+        Ok(ViewAnswer::State(entry.state().into()))
     }
 
     async fn load_guest_app(

@@ -223,13 +223,16 @@ impl Question {
             title: self.title.as_deref().unwrap_or("Input needed"),
             nodes: [Field {
                 kind,
-                id: "value",
+                id: ANSWER,
                 label: &self.prompt,
             }],
             timeout_ms: self.timeout_ms,
         })
     }
 }
+
+/// The id of the one field of a question.
+const ANSWER: &str = "value";
 
 /// The View of a question.
 #[derive(Serialize)]
@@ -286,10 +289,9 @@ async fn run(
             return relay.live(&gateway, sid, owner, payload).await;
         }
         let session = (!sid.is_empty()).then_some(sid);
-        return gateway
-            .views()
-            .extension_live(&gateway, session, owner, binding, payload)
-            .await;
+        let views = gateway.views();
+        let answer = views.extension_live(&gateway, session, owner, binding, payload);
+        return Ok(answer.await?.into_json());
     }
     if sid.is_empty() {
         return Err(invalid());
@@ -330,7 +332,7 @@ async fn run(
     let Some(answer) = answer.filter(|answer| answer.is_submitted) else {
         return Ok(json!(Asked::new(AskStatus::Cancelled, None)));
     };
-    let mut value = answer.values.and_then(|mut values| values.remove("value"));
+    let mut value = answer.values.and_then(|mut values| values.remove(ANSWER));
     if question.confirms() {
         value = Some(Value::Bool(value == Some(Value::Bool(true))));
     }

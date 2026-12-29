@@ -103,7 +103,7 @@ impl ViewRegistry {
         extension: &str,
         binding: Arc<dyn ExtensionViewBinding>,
         envelope: Value,
-    ) -> Result<Value, ApiError> {
+    ) -> Result<ViewAnswer, ApiError> {
         if !binding.is_active() {
             return Err(stale_owner());
         }
@@ -114,7 +114,7 @@ impl ViewRegistry {
         if verb == "open" {
             let (opening, generation) = generation(sid, binding, envelope)?;
             let opened = self.open_entry(gw, sid, owner, opening, None, Some(generation));
-            return Ok(opened.await?.answer);
+            return Ok(opened.await?.answer.into());
         }
         if !envelope.on_event.is_empty() || !envelope.hooks.is_empty() {
             return Err(invalid());

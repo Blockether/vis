@@ -172,7 +172,7 @@ struct Sections {
     #[serde(skip_serializing_if = "Option::is_none")]
     transcript: Option<transcripts::TranscriptPage>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    live_views: Option<Value>,
+    live_views: Option<views::LiveViews>,
     #[serde(skip_serializing_if = "Option::is_none")]
     input_views: Option<InputViews>,
     #[serde(skip_serializing_if = "Option::is_none")]

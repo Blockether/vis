@@ -7,13 +7,13 @@ fn app_settings_decide_the_surfaces_that_a_reader_gets() {
     let nodes = load_fixture("view")["live"]["nodes"].clone();
     let view = json!({"title":"Board","key":"board","placement":"attachment","nodes":nodes,
                       "surfaces":{"inline":true,"session":"chat"}});
-    let opened = ready(gw.views().extension_live(
+    let opened = extension_live(
         &gw,
         Some(sid),
         "sample",
         binding,
         json!({"op":"open","view":view}),
-    ))
+    )
     .unwrap();
     let id = opened["view_id"].as_str().unwrap();
     let list = format!("/v1/sessions/{sid}?include=live_views");
@@ -88,15 +88,44 @@ use std::{
 };
 use vis_contract::agents::Agent;
 use vis_gateway_core::{
-    Body, Config, Gateway, Ports, Request, Response,
+    ApiError, Body, Config, Gateway, Ports, Request, Response,
     ports::Readiness,
     services::{ApiFuture, Services},
     store::{SessionFacts, SessionRecord, Store, StoreFuture},
     testing::{CountedIds, InlineSpawner, ManualClock, race, ready},
     turns::{Call, Operation, Submission, Turns},
-    views::{Delivery, Owner, ViewRecord, WorkerViews},
+    views::{
+        Delivery, ExtensionViewBinding, Owner, ViewAnswer, ViewRecord, WorkerListener, WorkerViews,
+    },
 };
-use vis_testkit::{assert_schema, load_fixture};
+use vis_testkit::{assert_schema, heap, load_fixture};
+
+/// The JSON that an extension gets.
+fn extension_live(
+    gw: &Gateway,
+    sid: Option<&str>,
+    extension: &str,
+    binding: Arc<dyn ExtensionViewBinding>,
+    envelope: Value,
+) -> Result<Value, ApiError> {
+    let views = gw.views();
+    let answer = ready(views.extension_live(gw, sid, extension, binding, envelope))?;
+    let text = json!(answer);
+    assert_eq!(answer.into_json(), text);
+    Ok(text)
+}
+
+/// The JSON that a worker of an extension gets.
+fn worker_live(
+    worker: &WorkerViews,
+    gw: &Gateway,
+    sid: &str,
+    owner: &str,
+    payload: Value,
+) -> Result<(Value, Option<WorkerListener>), ApiError> {
+    let (answer, listener) = ready(worker.live(gw, sid, owner, payload))?;
+    Ok((ViewAnswer::into_json(answer), listener))
+}
 
 fn setup() -> Gateway {
     setup_clock(Arc::new(ManualClock::new(10_000)))
@@ -649,12 +678,7 @@ fn extension_producer_checks_both_session_and_package_owner() {
     let nodes = load_fixture("view")["live"]["nodes"].clone();
     let binding = Arc::new(ExtensionGeneration::default());
     binding.active.store(true, Ordering::SeqCst);
-    let open = |body: Value| {
-        ready(
-            gw.views()
-                .extension_live(&gw, Some(sid), "sample", binding.clone(), body),
-        )
-    };
+    let open = |body: Value| extension_live(&gw, Some(sid), "sample", binding.clone(), body);
     assert!(
         open(json!({"op":"open","view":{"session_id":"other","title":"Denied","nodes":nodes}}))
             .is_err()
@@ -668,22 +692,19 @@ fn extension_producer_checks_both_session_and_package_owner() {
     assert_schema("gateway", "sdk_view_result", &opened);
     let request = json!({"op":"patch","view_id":opened["view_id"],"nodes":nodes});
     assert_eq!(
-        ready(
-            gw.views()
-                .extension_live(&gw, Some(sid), "other", binding.clone(), request.clone())
-        )
-        .unwrap_err()
-        .status,
+        extension_live(&gw, Some(sid), "other", binding.clone(), request.clone())
+            .unwrap_err()
+            .status,
         404
     );
     assert!(
-        ready(gw.views().extension_live(
+        extension_live(
             &gw,
             Some("other"),
             "sample",
             binding.clone(),
             request.clone()
-        ))
+        )
         .is_err()
     );
     assert_schema("gateway", "sdk_view_status", &open(request).unwrap());
@@ -708,32 +729,33 @@ fn a_worker_owns_its_inline_handle_and_events_stay_in_order_until_replaced() {
     let inline = json!({"op":"open","view":{"title":"Inline","placement":"inline","nodes":nodes}});
     let mut invalid = inline.clone();
     invalid["is_worker_listener"] = true.into();
-    assert!(ready(worker.live(&g, sid, "sample", invalid)).is_err());
-    let (opened, listener) = ready(worker.live(&g, sid, "sample", inline)).unwrap();
+    assert!(worker_live(&worker, &g, sid, "sample", invalid).is_err());
+    let (opened, listener) = worker_live(&worker, &g, sid, "sample", inline).unwrap();
     assert!(listener.is_none());
     let state = json!({"op":"state","view_id":opened["view_id"]});
     assert_eq!(
-        ready(other.live(&g, sid, "sample", state.clone()))
+        worker_live(&other, &g, sid, "sample", state.clone())
             .unwrap_err()
             .status,
         404
     );
     assert_eq!(
-        ready(worker.live(&g, "wrong-session", "sample", state.clone()))
+        worker_live(&worker, &g, "wrong-session", "sample", state.clone())
             .unwrap_err()
             .status,
         404
     );
-    ready(worker.live(
+    worker_live(
+        &worker,
         &g,
         sid,
         "sample",
         json!({"op":"close","view_id":opened["view_id"]}),
-    ))
+    )
     .unwrap();
-    assert!(ready(worker.live(&g, sid, "sample", state.clone())).is_ok());
+    assert!(worker_live(&worker, &g, sid, "sample", state.clone()).is_ok());
     assert_eq!(
-        ready(other.live(&g, sid, "sample", state))
+        worker_live(&other, &g, sid, "sample", state)
             .unwrap_err()
             .status,
         404
@@ -741,11 +763,11 @@ fn a_worker_owns_its_inline_handle_and_events_stay_in_order_until_replaced() {
 
     let panel = json!({"op":"open","is_worker_listener":true,
         "view":{"title":"Panel","key":"tools","placement":"attachment","nodes":nodes}});
-    assert!(ready(legacy.live(&g, sid, "sample", panel.clone())).is_err());
+    assert!(worker_live(&legacy, &g, sid, "sample", panel.clone()).is_err());
     let mut mixed = panel.clone();
     mixed["on_event"] = "local-callback".into();
-    assert!(ready(worker.live(&g, sid, "sample", mixed)).is_err());
-    let (opened, listener) = ready(worker.live(&g, sid, "sample", panel.clone())).unwrap();
+    assert!(worker_live(&worker, &g, sid, "sample", mixed).is_err());
+    let (opened, listener) = worker_live(&worker, &g, sid, "sample", panel.clone()).unwrap();
     let listener = listener.unwrap();
     let id = opened["view_id"].as_str().unwrap();
     for node in ["second", "first"] {
@@ -773,7 +795,7 @@ fn a_worker_owns_its_inline_handle_and_events_stay_in_order_until_replaced() {
         (&json!(id), &json!("second"))
     );
     assert!(listener.is_current(g.views()));
-    let (_, replacement) = ready(other.live(&g, sid, "sample", panel)).unwrap();
+    let (_, replacement) = worker_live(&other, &g, sid, "sample", panel).unwrap();
     assert!(!listener.is_current(g.views()));
     assert!(replacement.unwrap().is_current(g.views()));
 }
@@ -794,9 +816,9 @@ fn a_retired_worker_closes_only_its_inline_views() {
         }
         open
     };
-    let (owned, _) = ready(worker.live(&g, sid, "sample", view("inline"))).unwrap();
-    let (different, _) = ready(other.live(&g, sid, "sample", view("inline"))).unwrap();
-    let (panel, _) = ready(worker.live(&g, sid, "sample", view("panel"))).unwrap();
+    let (owned, _) = worker_live(&worker, &g, sid, "sample", view("inline")).unwrap();
+    let (different, _) = worker_live(&other, &g, sid, "sample", view("inline")).unwrap();
+    let (panel, _) = worker_live(&worker, &g, sid, "sample", view("panel")).unwrap();
     let cursor = g.services().events.cursor(sid);
     drop(first);
     ready(worker.close_inline(&g, sid)).unwrap();
@@ -811,8 +833,14 @@ fn a_retired_worker_closes_only_its_inline_views() {
     assert_eq!(closes[0]["view_id"], owned["view_id"]);
     assert_eq!(closes[0]["result"]["reason"], "interrupted");
     for id in [&different["view_id"], &panel["view_id"]] {
-        let (state, _) =
-            ready(other.live(&g, sid, "sample", json!({"op":"state","view_id":id}))).unwrap();
+        let (state, _) = worker_live(
+            &other,
+            &g,
+            sid,
+            "sample",
+            json!({"op":"state","view_id":id}),
+        )
+        .unwrap();
         assert_eq!(state["is_open"], true);
     }
 }
@@ -824,7 +852,7 @@ fn a_close_gives_the_owner_its_text_for_the_model() {
     let sid = "00000000-0000-4000-8000-000000000001";
     let host = Arc::new(());
     let worker = WorkerViews::new(&host, true);
-    let live = |payload| ready(worker.live(&g, sid, "sample", payload)).unwrap().0;
+    let live = |payload| worker_live(&worker, &g, sid, "sample", payload).unwrap().0;
     let open = || {
         let node = json!({"id":"title","type":"heading","text":"Test"});
         live(json!({"op":"open","view":{"title":"View","placement":"inline","nodes":[node]}}))
@@ -1006,7 +1034,7 @@ fn a_view_validates_only_with_its_own_extension_generation() {
     first.active.store(true, Ordering::SeqCst);
     second.active.store(true, Ordering::SeqCst);
     let open = |generation: Arc<ExtensionGeneration>, action: &str| {
-        ready(g.views().extension_live(
+        extension_live(
             &g,
             None,
             "build",
@@ -1019,7 +1047,7 @@ fn a_view_validates_only_with_its_own_extension_generation() {
                     {"id":"send","type":"button","label":"Send","action":"submit"}
                 ]}
             }),
-        ))
+        )
     };
     assert_eq!(
         open(first.clone(), "undeclared").unwrap_err().envelope()["error"]["message"],
@@ -1044,10 +1072,7 @@ fn a_view_validates_only_with_its_own_extension_generation() {
     assert_eq!(event["type"], "validate");
     let validation = json!({"op":"validated","view_id":view,"request_id":event["request_id"],"errors":{"port":"Use port 443."}});
     let send = |generation: Arc<ExtensionGeneration>, envelope| {
-        ready(
-            g.views()
-                .extension_live(&g, None, "build", generation, envelope),
-        )
+        extension_live(&g, None, "build", generation, envelope)
     };
     let stale = "The extension view owner is no longer active.";
     assert_eq!(
@@ -1307,10 +1332,7 @@ fn a_new_generation_opens_the_same_app_and_keeps_each_event() {
         let view = json!({"title":"Board","key":"board","placement":"attachment",
             "nodes":[{"id":"go","type":"button","label":"Go","action":"activate","is_disabled":false}]});
         let envelope = json!({"op":"open","view":view});
-        let opened = gw
-            .views()
-            .extension_live(gw, Some(SID), "sample", binding, envelope);
-        ready(opened).unwrap()
+        extension_live(gw, Some(SID), "sample", binding, envelope).unwrap()
     };
     let setup = || setup_store(Arc::new(ManualClock::new(10_000)), Arc::new(ViewSession));
     let reopen = |gw: &Gateway| drop(open(gw));
@@ -1402,10 +1424,45 @@ fn open_board(gw: &Gateway) -> (Value, Arc<ExtensionGeneration>) {
     let view = json!({"title":"Board","key":"board","placement":"attachment",
         "nodes":[{"id":"go","type":"button","label":"Go","action":"activate","is_disabled":false}]});
     let envelope = json!({"op":"open","view":view});
-    let opened = gw
-        .views()
-        .extension_live(gw, Some(SID), "sample", binding.clone(), envelope);
-    (ready(opened).unwrap(), binding)
+    let opened = extension_live(gw, Some(SID), "sample", binding.clone(), envelope);
+    (opened.unwrap(), binding)
+}
+
+#[global_allocator]
+static HEAP: heap::Counting = heap::Counting;
+
+/// An app with `rows` texts, and the cost of one read of `path`.
+fn cost_of_a_read(rows: usize, path: &str) -> heap::Used {
+    let gw = setup_store(Arc::new(ManualClock::new(10_000)), Arc::new(ViewSession));
+    let binding = Arc::new(ExtensionGeneration::default());
+    binding.active.store(true, Ordering::SeqCst);
+    let row = |i| json!({"id":format!("r{i}"),"type":"paragraph","text":format!("Row {i}")});
+    let nodes: Vec<_> = (0..rows).map(row).collect();
+    let view = json!({"title":"Board","key":"board","placement":"attachment","nodes":nodes});
+    let envelope = json!({"op":"open","view":view});
+    extension_live(&gw, Some(SID), "sample", binding, envelope).unwrap();
+    let read = || ready(gw.handle(request("GET", path, "", Value::Null)));
+    // The first read fills the caches.
+    assert_eq!(read().status, 200);
+    let (answer, used) = heap::used(read);
+    assert_eq!(answer.status, 200);
+    used
+}
+
+#[test]
+fn a_summary_of_an_app_does_not_copy_its_body() {
+    let path = format!("/v1/sessions/{SID}?include=live_views&summary=true");
+    let (small, big) = (cost_of_a_read(2, &path), cost_of_a_read(400, &path));
+    assert_eq!(small.requests, big.requests);
+}
+
+#[test]
+fn a_list_of_apps_copies_each_body_once() {
+    let path = format!("/v1/sessions/{SID}?include=live_views");
+    let (small, big) = (cost_of_a_read(2, &path), cost_of_a_read(400, &path));
+    let each = (big.requests - small.requests) as f64 / 398.0;
+    // One copy of a node is the two blocks of its map, its three keys and its three texts.
+    assert!(each < 9.0, "{each} requests for a node");
 }
 
 // The worker reads events after `events_cursor`. A press before the answer was below the cursor.
@@ -1764,7 +1821,7 @@ impl Turns for Desk {
         self.messages.lock().push(*message);
         Box::pin(async move {
             if is_refused {
-                return Err(vis_gateway_core::ApiError::new(429, "busy", "Busy."));
+                return Err(ApiError::new(429, "busy", "Busy."));
             }
             Ok(Response::json(202, &json!({"turn_id":"turn-1"})))
         })
@@ -1805,9 +1862,8 @@ fn open_review(gw: &Gateway) -> (Value, Arc<ExtensionGeneration>) {
         {"id":"general","type":"thread","messages":[]}
     ]});
     let envelope = json!({"op":"open","on_event":"act","view":view});
-    let views = gw.views();
-    let opened = views.extension_live(gw, Some(SID), "sample", binding.clone(), envelope);
-    (ready(opened).unwrap(), binding)
+    let opened = extension_live(gw, Some(SID), "sample", binding.clone(), envelope);
+    (opened.unwrap(), binding)
 }
 
 fn in_session(gw: &Gateway, id: &Value, action: Value) -> Value {
@@ -1996,7 +2052,7 @@ fn a_send_of_an_app_of_the_agent_becomes_a_message() {
     ]);
     let view = json!({"title":"Review","placement":"attachment","nodes":nodes});
     let opened = ready(gw.views().guest_app_open(&gw, SID, "peer-1", view)).unwrap();
-    let id = &opened["view_id"];
+    let id = &json!(opened.view_id);
     let send = |note: &str| {
         let draft =
             json!({"action":"draft","node_id":"change","anchor":line(),"body":"Rename it."});

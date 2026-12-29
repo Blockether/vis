@@ -66,8 +66,15 @@ unsafe impl GlobalAlloc for Counting {
 /// Run `work` and count what this thread asked the heap for. Work on other threads is not in it.
 ///
 /// The first call of some code also fills its caches. Run it once before when that is not the subject.
+///
+/// # Panics
+///
+/// When the test binary does not use [`Counting`]. Each limit would hold there.
 pub fn used<T>(work: impl FnOnce() -> T) -> (T, Used) {
+    let idle = USED.get();
+    drop(std::hint::black_box(Box::new(0_u8)));
     let before = USED.get();
+    assert_ne!(idle, before, "`Counting` is not the allocator of this test");
     let out = work();
     let after = USED.get();
     let used = Used {

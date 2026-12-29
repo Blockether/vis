@@ -1,5 +1,6 @@
 //! Session Views and global Apps. The host supplies storage and guest calls.
 
+mod answer;
 mod comments;
 #[cfg(test)]
 mod cost_tests;
@@ -25,6 +26,7 @@ mod worker_input;
 pub use worker::{WorkerListener, WorkerViews};
 pub use worker_input::{InputDelivery, WorkerReceipt};
 
+pub use answer::ViewAnswer;
 pub use delivery::Delivery;
 pub use extension::{ExtensionViewBinding, ViewReload};
 pub use rules::json_type;
@@ -41,6 +43,8 @@ use crate::{
     ApiError, Gateway, events::ViewReader, ports::Clock, services::ApiFuture, signal::Signal,
     store::Store,
 };
+use answer::Archived;
+pub(crate) use answer::Listed;
 use delivery::{Desk, Reader};
 use ops::Op;
 use serde::{Deserialize, Deserializer, Serialize, de::Error};
@@ -56,12 +60,12 @@ use std::{
 };
 use vis_codec::lock::Lock;
 use vis_contract::{
-    event::{Payload, ViewClosed, ViewClosedLive, ViewOpened, ViewPatched, ViewPatchedKind},
+    event::{self, Payload, ViewClosed, ViewClosedLive, ViewPatched, ViewPatchedKind},
     nullable::Nullable,
     open::or_default,
     view::{
-        LivePatch, LiveResult, LiveView, LiveViewSummary, Placement, Submission, ViewEnding,
-        ViewEvent, ViewEventKind, ViewEvents, ViewPicture, ViewReadiness, ViewState, ViewStatus,
+        LivePatch, LiveResult, LiveView, Placement, Submission, ViewEnding, ViewEvent,
+        ViewEventKind, ViewEvents, ViewOpened, ViewPicture, ViewReadiness, ViewState, ViewStatus,
         ViewWatch, ViewWatchReply,
     },
 };
@@ -205,11 +209,9 @@ pub(crate) struct Delta {
     patch: LivePatch,
 }
 
-pub(crate) fn patches_json(patches: &[Arc<Delta>]) -> Value {
-    patches.iter().map(|delta| json!(**delta)).collect()
-}
-
 /// What a client gets that reads a view again.
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum Answer {
     Patches(Vec<Arc<Delta>>),
     View(Box<LiveView>),
@@ -245,8 +247,8 @@ struct Opened<'a> {
 
 /// A new view that the clients see.
 struct Shown {
-    /// The JSON of a `ViewOpened` for the owner.
-    answer: Value,
+    /// The answer to the owner.
+    answer: ViewOpened,
     entry: EntryRef,
     events_cursor: u64,
 }
@@ -566,21 +568,31 @@ impl Entry {
         }
     }
 
-    /// The JSON of a [`ViewState`]. Only an app keeps its picture after its end.
-    pub(crate) fn state(&self) -> Value {
+    /// Only an app keeps its picture after its end.
+    pub(crate) fn state(&self) -> ViewState {
         let is_owner_gone = self.is_owner_gone();
         let row = self.record.lock();
-        let mut state = ViewState::new(self.id.clone(), row.result.is_none());
-        state.result.clone_from(&row.result);
-        let view = row.picture(is_owner_gone);
-        let mut state = json!(state);
-        // The nodes move. `json!` would copy them.
-        if (row.result.is_none() || view.is_app())
-            && let Some(state) = state.as_object_mut()
-        {
-            state.insert("view".into(), view.into_json());
+        let is_shown = row.result.is_none() || row.view.is_app();
+        ViewState {
+            view: is_shown.then(|| row.picture(is_owner_gone)),
+            result: row.result.clone(),
+            ..ViewState::new(self.id.clone(), row.result.is_none())
         }
-        state
+    }
+
+    /// The row of this view in a list. The summary of an app does not copy its body.
+    fn listed(&self, is_summary: bool) -> Listed {
+        let is_owner_gone = self.is_owner_gone();
+        let mut row = self.record.lock();
+        if !is_summary || !row.view.is_app() {
+            let view = row.picture(is_owner_gone);
+            return Listed { view, drafts: None };
+        }
+        let drafts = Some(row.view.drafts());
+        let nodes = std::mem::take(&mut row.view.nodes);
+        let view = row.picture(is_owner_gone);
+        row.view.nodes = nodes;
+        Listed { view, drafts }
     }
 }
 
@@ -651,7 +663,7 @@ impl ViewRegistry {
     /// `views` as a reader gets them. A session app gains its effective `surfaces`
     /// and, when it has a key, its `settings_key`; its own settings exist from then
     /// on. A global app and any other view pass through.
-    pub(crate) async fn shown(&self, gw: &Gateway, mut views: Vec<LiveView>) -> Vec<LiveView> {
+    pub(crate) async fn show(&self, gw: &Gateway, views: &mut [&mut LiveView]) {
         let mut specs = Vec::new();
         for view in views.iter().filter(|v| surfaces::applies(v)) {
             if let Some(key) = surfaces::settings_key(view) {
@@ -666,7 +678,6 @@ impl ViewRegistry {
         for view in views.iter_mut().filter(|v| surfaces::applies(v)) {
             surfaces::decorate(view, &values);
         }
-        views
     }
 
     /// Registering again replaces the label and the default; a stored value stays.
@@ -681,10 +692,6 @@ impl ViewRegistry {
     }
 
     /// One view as a reader gets it. See [`Self::shown`].
-    pub(crate) async fn shown_one(&self, gw: &Gateway, view: LiveView) -> Option<LiveView> {
-        self.shown(gw, vec![view]).await.pop()
-    }
-
     fn stash_secrets(&self, values: Vec<(String, String)>) {
         let mut vault = self.secrets.lock();
         vault.0.extend(values);
@@ -790,8 +797,8 @@ impl ViewRegistry {
         sid: Option<&str>,
         placement: Option<Placement>,
         archived: bool,
-        summary: bool,
-    ) -> Result<Vec<Value>, ApiError> {
+        is_summary: bool,
+    ) -> Result<Vec<Listed>, ApiError> {
         let rows = gw
             .services()
             .store
@@ -814,18 +821,12 @@ impl ViewRegistry {
             .filter(is_listed)
             .cloned()
             .collect();
-        let mut views: Vec<_> = listed.iter().map(|entry| entry.picture()).collect();
-        views.sort_by_key(|view| view.created_at);
-        let views = self.shown(gw, views).await.into_iter();
-        Ok(views
-            .map(|view| {
-                if summary {
-                    summarize(view)
-                } else {
-                    view.into_json()
-                }
-            })
-            .collect())
+        let rows = listed.iter().map(|entry| entry.listed(is_summary));
+        let mut rows: Vec<_> = rows.collect();
+        rows.sort_by_key(|row| row.view.created_at);
+        let mut views: Vec<_> = rows.iter_mut().map(|row| &mut row.view).collect();
+        self.show(gw, &mut views).await;
+        Ok(rows)
     }
 
     /// Release private input receipts, watches, and producer readers.
@@ -839,18 +840,6 @@ impl ViewRegistry {
         }
         self.release_forms(gw, is_ended).await;
     }
-}
-
-/// An app without its body: view.json `live_view_summary`.
-fn summarize(mut view: LiveView) -> Value {
-    if !view.is_app() {
-        return view.into_json();
-    }
-    let drafts = view.drafts();
-    // The summary has no body, so do not copy it.
-    view.nodes.clear();
-    let view = &view;
-    json!(LiveViewSummary { view, drafts })
 }
 
 pub(crate) fn id(gw: &Gateway) -> Result<String, ApiError> {
@@ -870,11 +859,10 @@ async fn publish_opened(
 ) -> Result<(), ApiError> {
     let mut entry = entry.clone();
     loop {
-        if let Some(view) = gw.views().shown_one(gw, view).await {
-            let view_id = entry.id().to_owned();
-            let opened = ViewOpened::Live { view_id, view };
-            publish(&Desk::of(gw), &entry, Payload::ViewOpen(opened.into())).await?;
-        }
+        gw.views().show(gw, &mut [&mut view]).await;
+        let view_id = entry.id().to_owned();
+        let opened = event::ViewOpened::Live { view_id, view };
+        publish(&Desk::of(gw), &entry, Payload::ViewOpen(opened.into())).await?;
         match entry.result() {
             None => return Ok(()),
             Some(ViewEnding::Object(result)) => {
@@ -921,19 +909,6 @@ fn save<'a>(store: &'a dyn Store, row: &ViewRecord) -> ApiFuture<'a, ()> {
     Box::pin(async move { Ok(saved.await?) })
 }
 
-/// An app that its owner archived.
-#[derive(Serialize)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "each flag is a field of the answer"
-)]
-struct Archived<'a> {
-    view_id: &'a str,
-    is_open: bool,
-    is_closed: bool,
-    is_archived: bool,
-}
-
 fn status(entry: &Entry) -> ViewStatus {
     let result = entry.result();
     let mut status = ViewStatus::new(entry.id.clone(), result.is_none());
@@ -948,7 +923,7 @@ impl ViewRegistry {
         sid: Option<&str>,
         owner: Owner,
         opening: Opening,
-    ) -> Result<Value, ApiError> {
+    ) -> Result<ViewOpened, ApiError> {
         let opened = self.open_entry(gw, sid, owner, opening, None, None).await?;
         Ok(opened.answer)
     }
@@ -1020,14 +995,12 @@ impl ViewRegistry {
         if is_new_picture {
             publish_opened(gw, &entry, view.clone()).await?;
         }
-        let answer = [
-            ("view_id", json!(entry.id())),
-            ("is_open", true.into()),
-            ("events_cursor", json!(events_cursor)),
-            ("view", view.into_json()),
-        ];
-        let answer = answer.map(|(key, value)| (key.to_owned(), value));
-        let answer = Value::Object(answer.into_iter().collect());
+        let answer = ViewOpened {
+            view_id: entry.id.clone(),
+            is_open: true,
+            events_cursor,
+            view,
+        };
         Ok(Shown {
             answer,
             entry,
@@ -1176,7 +1149,7 @@ impl ViewRegistry {
         })
     }
 
-    fn archive<'a>(&'a self, gw: &'a Gateway, entry: &'a Entry) -> ApiFuture<'a, Archived<'a>> {
+    fn archive<'a>(&'a self, gw: &'a Gateway, entry: &'a Entry) -> ApiFuture<'a, Archived> {
         Box::pin(async move {
             if !entry.is_app() {
                 return Err(invalid_patch("archive is only for an app"));
@@ -1190,7 +1163,7 @@ impl ViewRegistry {
             };
             saved.await?;
             Ok(Archived {
-                view_id: entry.id(),
+                view_id: entry.id.clone(),
                 is_open: false,
                 is_closed: true,
                 is_archived: true,

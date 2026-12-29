@@ -264,7 +264,7 @@ impl Relay {
         let stopped = || ApiError::new(410, "view-not-found", "The View worker stopped.");
         let peer = self.peer.lock().upgrade().ok_or_else(stopped)?;
         let worker = self.inline.lock().clone().ok_or_else(stopped)?;
-        let (value, listener) = worker.live(gw, sid, owner, payload).await?;
+        let (answer, listener) = worker.live(gw, sid, owner, payload).await?;
         if peer.identity.lock().is_none() {
             self.close_inline(gw, sid).await;
             return Err(stopped());
@@ -277,7 +277,7 @@ impl Relay {
                 listener,
             )));
         }
-        Ok(value)
+        Ok(answer.into_json())
     }
 }
 
@@ -557,6 +557,7 @@ mod tests {
             }),
         ))
         .unwrap();
+        let live = live.into_json();
         let inputs = Inputs::new(Secrets::default());
         let input = open_input(&gw, sid);
         let cancel = vis_guest::native::CallbackCancel::default();

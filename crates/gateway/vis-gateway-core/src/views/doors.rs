@@ -1,7 +1,7 @@
 //! What an owner of a view sends. Each door reads it once and passes a [`Command`] on.
 
 use super::{
-    EntryRef, ViewRegistry,
+    EntryRef, ViewAnswer, ViewRegistry,
     comments::Place,
     invalid_patch, invalid_view, logic, materialize, nonblank,
     ops::{Patch, PatchBody},
@@ -9,7 +9,7 @@ use super::{
 };
 use crate::{ApiError, Gateway};
 use serde::{Deserialize, de::IgnoredAny};
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 use vis_contract::view::{
     Anchor, AppIcon, AppScope, AppSurfaces, LiveView, Placement, SettlementReason, Shortcut,
     SubmissionStatus, SubmissionStep, ViewClose, ViewReply, ViewValidation, ViewWatch,
@@ -420,24 +420,24 @@ impl ViewRegistry {
         gw: &Gateway,
         entry: EntryRef,
         command: Command,
-    ) -> Result<Value, ApiError> {
-        match command {
-            Command::State => Ok(entry.state()),
-            Command::Patch(patch) => Ok(json!(self.patch(gw, &entry, patch).await?)),
-            Command::Close(ending) => Ok(json!(self.close(gw, &entry, ending, false).await?)),
-            Command::Archive => Ok(json!(self.archive(gw, &entry).await?)),
-            Command::Validated(verdict) => Ok(json!(self.validate(gw, &entry, verdict))),
-            Command::Submission(step) => self.submission(gw, &entry, step).await,
-            Command::Reply(reply) => self.reply(gw, &entry, reply).await,
-            Command::Watch(watch) => Ok(json!(self.watch(gw, entry, watch)?)),
+    ) -> Result<ViewAnswer, ApiError> {
+        Ok(match command {
+            Command::State => ViewAnswer::State(entry.state().into()),
+            Command::Patch(patch) => self.patch(gw, &entry, patch).await?.into(),
+            Command::Close(ending) => self.close(gw, &entry, ending, false).await?.into(),
+            Command::Archive => ViewAnswer::Archived(self.archive(gw, &entry).await?),
+            Command::Validated(verdict) => ViewAnswer::Verdict(self.validate(gw, &entry, verdict)),
+            Command::Submission(step) => self.submission(gw, &entry, step).await?,
+            Command::Reply(reply) => self.reply(gw, &entry, reply).await?,
+            Command::Watch(watch) => ViewAnswer::Watch(self.watch(gw, entry, watch)?.into()),
             Command::WatchResult {
                 id,
                 wait_ms,
                 is_cancelled,
             } => {
                 let reply = self.watch_result(gw, &entry, &id, wait_ms, is_cancelled);
-                Ok(json!(reply.await))
+                ViewAnswer::Watch(reply.await.into())
             }
-        }
+        })
     }
 }

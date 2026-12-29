@@ -9,16 +9,16 @@ use crate::{
     events::ViewReader,
     services::ApiFuture,
     views::{
-        Answer, Command, Ending, EntryRef, Envelope, Exact, Form, FormOpening, Opening, Owner,
-        Patch, PatchBody, Reply, Sent, Shape, ViewRegistry, empty_page, fields, invalid_patch,
-        invalid_view, log_page_size, patches_json,
+        Answer, Command, Ending, EntryRef, Envelope, Exact, Form, FormOpening, Listed, Opening,
+        Owner, Patch, PatchBody, Reply, Sent, Shape, ViewAnswer, ViewRegistry, empty_page, fields,
+        invalid_patch, invalid_view, log_page_size,
     },
 };
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::sync::Arc;
 use vis_contract::view::{
-    AppScope, InputCreated, LiveView, Placement, SubmissionStep, ViewClose, ViewReply,
+    AppScope, InputCreated, Placement, SubmissionStep, ViewClose, ViewOpened, ViewReply,
     ViewValidation, ViewWatch,
 };
 
@@ -189,24 +189,25 @@ pub(super) fn list<'a>(
 ) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let sid = scope(p)?;
-        Ok(Response::json(
-            200,
-            &live_list(gw, req, sid.as_deref()).await?,
-        ))
+        answer(200, live_list(gw, req, sid.as_deref()).await?)
     })
+}
+
+/// The open views of a session, or the global apps.
+#[derive(Debug, Serialize)]
+pub(super) struct LiveViews {
+    views: Vec<Listed>,
 }
 
 pub(super) async fn live_list(
     gw: &Gateway,
     req: &Request,
     sid: Option<&str>,
-) -> Result<Value, ApiError> {
+) -> Result<LiveViews, ApiError> {
     let (placement, archived, summary) = live_filters(req, sid.is_some())?;
     let views = gw.views().list(gw, sid, placement, archived, summary);
-    let views = Value::Array(views.await?);
-    Ok(Value::Object(
-        [("views".to_owned(), views)].into_iter().collect(),
-    ))
+    let views = views.await?;
+    Ok(LiveViews { views })
 }
 
 pub(super) fn live_filters(
@@ -255,15 +256,11 @@ pub(super) fn read<'a>(
             }
             _ => return Err(bad("since must be a whole number from 0")),
         };
-        let (key, value) = match entry.answer(since) {
-            Answer::Patches(patches) => ("patches", patches_json(&patches)),
-            Answer::View(view) => {
-                let view = gw.views().shown_one(gw, *view).await;
-                ("view", json!(view.map(LiveView::into_json)))
-            }
-        };
-        let body = [(key.to_owned(), value)].into_iter().collect();
-        Ok(Response::json(200, &Value::Object(body)))
+        let mut read = entry.answer(since);
+        if let Answer::View(view) = &mut read {
+            gw.views().show(gw, &mut [view]).await;
+        }
+        answer(200, read)
     })
 }
 
@@ -604,12 +601,11 @@ pub(super) fn app_door<'a>(
         let owner = Owner::AppDoor(owner);
         let envelope: Envelope = fields(envelope);
         let verb = envelope.op.text().unwrap_or("open").to_owned();
-        let answer = if verb == "open" {
-            open_app(gw, sid.as_deref(), owner, envelope).await?
-        } else {
-            run_app(gw, sid.as_deref(), &owner, &verb, envelope).await?
-        };
-        Ok(Response::json(200, &answer))
+        if verb == "open" {
+            return answer(200, open_app(gw, sid.as_deref(), owner, envelope).await?);
+        }
+        let done = run_app(gw, sid.as_deref(), &owner, &verb, envelope).await?;
+        answer(200, done)
     })
 }
 
@@ -618,7 +614,7 @@ async fn open_app(
     sid: Option<&str>,
     owner: Owner,
     envelope: Envelope,
-) -> Result<Value, ApiError> {
+) -> Result<ViewOpened, ApiError> {
     let opening = Opening::read(envelope.view).filter(Opening::is_app);
     let mut opening = opening.ok_or_else(|| {
         invalid_view("the gateway app door opens only apps: placement \"attachment\"")
@@ -643,7 +639,7 @@ async fn run_app(
     owner: &Owner,
     verb: &str,
     envelope: Envelope,
-) -> Result<Value, ApiError> {
+) -> Result<ViewAnswer, ApiError> {
     let id = envelope.view_id.text().map(str::to_owned).ok_or_else(|| {
         invalid_patch(format!(
             "a live {verb} names no view_id — pass the id `open` answered"
@@ -690,7 +686,7 @@ async fn run_app(
             let reader = ViewRegistry::reader(gw, entry);
             let mut page = reader.read(after, wait_ms, is_public).await?;
             page.view_id = Some(id);
-            return Ok(json!(page));
+            return Ok(ViewAnswer::Events(page.into()));
         }
         _ => envelope.command(verb)?,
     };

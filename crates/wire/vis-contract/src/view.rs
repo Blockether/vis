@@ -20,17 +20,6 @@ impl LiveView {
         })
     }
 
-    /// The JSON of the view. The nodes move, so no tree is copied.
-    #[must_use]
-    pub fn into_json(mut self) -> serde_json::Value {
-        let nodes = std::mem::take(&mut self.nodes);
-        let mut row = serde_json::json!(self);
-        if let Some(fields) = row.as_object_mut() {
-            fields.insert("nodes".into(), nodes.into());
-        }
-        row
-    }
-
     /// An app keeps its state after its owner stops.
     #[must_use]
     pub fn is_app(&self) -> bool {

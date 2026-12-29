@@ -845,7 +845,7 @@ async fn a_revoked_callback_cannot_close_a_view_after_loading_it() {
         let opened = original.views().guest_app_open(&original, "session", "gen", json!({
             "title":"App", "placement":"attachment", "nodes":[{"id":"label","type":"heading","text":"Hello"}]
         })).await.unwrap();
-        let id = opened["view_id"].as_str().unwrap();
+        let id = opened.view_id.as_str();
         let (gw, _, views) = gateway_with_store(store.clone());
         let active = Arc::new(AtomicBool::new(true));
         let (_, held) = std::sync::mpsc::channel();
@@ -863,6 +863,7 @@ async fn a_revoked_callback_cannot_close_a_view_after_loading_it() {
         assert!(views.1.lock().is_empty());
         assert!(store.row.lock().as_ref().unwrap().result.is_none());
         let closed = gw.views().guest_app_operation(&gw, ("session", "activation"), "gen", close, &|_| {}, &|| Ok(())).await.unwrap();
+        let closed = closed.into_json();
         assert_eq!((&closed["is_open"], &closed["result"]), (&json!(false), &json!("Done.")));
     }.await;
 }

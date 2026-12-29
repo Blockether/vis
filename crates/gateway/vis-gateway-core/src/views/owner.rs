@@ -1,12 +1,16 @@
 //! What an app tells a person about a submission: its check, its progress and a reply.
 
 use super::{
-    Entry, Reply, ViewRegistry, comments::answer, id, invalid_patch, node::find, nonblank, ops::Op,
+    Entry, Reply, ViewRegistry,
+    answer::{Moved, Replied, Verdict, ViewAnswer},
+    comments::answer,
+    id, invalid_patch,
+    node::find,
+    nonblank,
+    ops::Op,
     status,
 };
 use crate::{ApiError, Gateway};
-use serde::Serialize;
-use serde_json::{Value, json};
 use vis_contract::view::{
     LiveView, Submission, SubmissionStatus, SubmissionStep, ThreadAuthor, ThreadAuthorKind,
     ThreadMessage, ViewValidation,
@@ -15,45 +19,9 @@ use vis_contract::view::{
 /// The longest message of a validator.
 const MESSAGE_CHARS: usize = 500;
 
-/// Whether the app still waits for the answer to its `validate` event.
-#[derive(Serialize)]
-pub(super) struct Verdict<'a> {
-    view_id: &'a str,
-    is_open: bool,
-    is_accepted: bool,
-}
-
-/// A submission after its step.
-#[derive(Serialize)]
-struct Moved<'a> {
-    view_id: &'a str,
-    is_open: bool,
-    submission: Submission,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    seq: Option<u64>,
-}
-
-/// A new message of a thread.
-#[derive(Serialize)]
-struct Replied<'a> {
-    view_id: &'a str,
-    is_open: bool,
-    node_id: &'a str,
-    thread_id: &'a str,
-    message_id: &'a str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    submission: Option<Submission>,
-    seq: u64,
-}
-
 impl ViewRegistry {
     /// The answer of the app to a `validate` event.
-    pub(super) fn validate<'a>(
-        &self,
-        gw: &Gateway,
-        entry: &'a Entry,
-        verdict: ViewValidation,
-    ) -> Verdict<'a> {
+    pub(super) fn validate(&self, gw: &Gateway, entry: &Entry, verdict: ViewValidation) -> Verdict {
         let is_open = self.current(entry) && entry.is_open();
         let (is_stale, seq) = (entry.is_stale(), entry.sequence());
         let now = gw.ports().clock.monotonic_ms();
@@ -79,7 +47,7 @@ impl ViewRegistry {
             entry.feed.signal.notify();
         }
         Verdict {
-            view_id: entry.id(),
+            view_id: entry.id.clone(),
             is_open,
             is_accepted,
         }
@@ -90,7 +58,7 @@ impl ViewRegistry {
         gw: &Gateway,
         entry: &Entry,
         step: SubmissionStep,
-    ) -> Result<Value, ApiError> {
+    ) -> Result<ViewAnswer, ApiError> {
         if !entry.is_app() {
             return Err(invalid_patch("submission is only for an app"));
         }
@@ -104,14 +72,15 @@ impl ViewRegistry {
         };
         let seq = self.edit(gw, entry, make).await?;
         let Some(submission) = moved else {
-            return Ok(json!(status(entry)));
+            return Ok(status(entry).into());
         };
-        Ok(json!(Moved {
-            view_id: entry.id(),
+        let moved = Moved {
+            view_id: entry.id.clone(),
             is_open: true,
             submission,
             seq,
-        }))
+        };
+        Ok(ViewAnswer::Moved(moved.into()))
     }
 
     pub(super) async fn reply(
@@ -119,12 +88,12 @@ impl ViewRegistry {
         gw: &Gateway,
         entry: &Entry,
         reply: Reply,
-    ) -> Result<Value, ApiError> {
+    ) -> Result<ViewAnswer, ApiError> {
         if !entry.is_app() {
             return Err(invalid_patch("reply is only for an app"));
         }
         if !entry.is_open() {
-            return Ok(json!(status(entry)));
+            return Ok(status(entry).into());
         }
         let message_id = id(gw)?;
         let now = gw.ports().clock.wall_ms();
@@ -143,17 +112,18 @@ impl ViewRegistry {
             Ok(Some(ops.into()))
         };
         let Some(seq) = self.edit(gw, entry, make).await? else {
-            return Ok(json!(status(entry)));
+            return Ok(status(entry).into());
         };
-        Ok(json!(Replied {
-            view_id: entry.id(),
+        let replied = Replied {
+            view_id: entry.id.clone(),
             is_open: true,
-            node_id: &reply.node_id,
-            thread_id: &thread_id,
-            message_id: &message_id,
+            node_id: reply.node_id,
+            thread_id,
+            message_id,
             submission,
             seq,
-        }))
+        };
+        Ok(ViewAnswer::Replied(replied.into()))
     }
 }
 
