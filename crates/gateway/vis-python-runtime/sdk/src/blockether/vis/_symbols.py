@@ -1682,7 +1682,8 @@ class Automation:
 def _keybinding_rules() -> _KeybindingRules:
     from blockether.vis import _contracts
 
-    return _contracts.definition("gateway", "keybinding")["properties"]
+    rules = _contracts.definition("gateway", "keybinding")["properties"]
+    return cast("_KeybindingRules", rules)
 
 
 @dataclass(frozen=True, slots=True)

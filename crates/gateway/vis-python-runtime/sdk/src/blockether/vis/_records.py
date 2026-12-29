@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import fields, is_dataclass
 from types import SimpleNamespace
-from typing import Any
+from typing import TypeAlias, TypeVar
 
 from ._record_wire import _derived_names, _derived_text, add_properties, record_value
 from ._vis_records import check_sequence, materialize
+from ._wire import AuthorValue, BuiltNode
 
 # Declarations carry complete type schemas. Each record adds several JSON levels.
 _HOST_DEPTH = 256
@@ -19,34 +20,36 @@ _RESULT_DEPTH = 64
 # Share class metadata only inside one encoding. Retain the class for the
 # lifetime of its identity key, including classes with unhashable metaclasses.
 _Plans = dict[int, tuple[type, str | None, tuple[str, ...]]]
+_Seal: TypeAlias = "Callable[[object], object]"
+_Result = TypeVar("_Result")
 
 
-def encode(value: Any, *, seal: Any = None) -> Any:
+def encode(value: object, *, seal: _Seal | None = None) -> AuthorValue:
     """Encode callback data and records. The host can also seal callable references."""
     return _encode(
         value, seal, (), {}, limit=_HOST_DEPTH if seal is not None else _RESULT_DEPTH
     )
 
 
-def encode_declaration(value: Any) -> Any:
+def encode_declaration(value: object) -> AuthorValue:
     """Encode a host declaration with callback IDs and complete type schemas."""
     return _encode(value, None, (), {}, limit=_HOST_DEPTH)
 
 
-def encode_plain(value: Any) -> Any:
+def encode_plain(value: object) -> AuthorValue:
     """Encode a callback result for a gateway peer, with records as JSON objects."""
     return _encode(value, None, (), {}, limit=_RESULT_DEPTH, plain=True)
 
 
 def _encode(
-    value: Any,
-    seal: Any,
+    value: object,
+    seal: _Seal | None,
     path: tuple[int, ...],
     plans: _Plans,
     *,
     limit: int,
     plain: bool = False,
-) -> Any:
+) -> AuthorValue:
     if id(value) in path:
         raise ValueError("Circular reference detected")
     if len(path) > limit:
@@ -135,14 +138,14 @@ def _encode(
 
 def _encoded_record(
     name: str,
-    attrs: dict,
+    attrs: BuiltNode,
     sequence: str | None,
     text: str | None,
-    seal: Any,
+    seal: _Seal | None,
     path: tuple[int, ...],
     plans: _Plans,
     limit: int,
-) -> dict[str, Any]:
+) -> BuiltNode:
     return record_value(
         name,
         {
@@ -154,7 +157,7 @@ def _encoded_record(
     )
 
 
-def invoke(fn: Any, args: Any, kwargs: Any) -> Any:
+def invoke(fn: Callable[..., _Result], args: object, kwargs: object) -> _Result:
     """Invoke a callback with the same record argument rules as the host."""
     from blockether.vis._symbols import _call_arguments
 
@@ -162,7 +165,7 @@ def invoke(fn: Any, args: Any, kwargs: Any) -> Any:
     return fn(*positional, **named)
 
 
-def callback_result(value: Any, *, fixture: bool = False) -> Any:
+def callback_result(value: object, *, fixture: bool = False) -> AuthorValue:
     """Round-trip a tool result as data and return the public record values."""
     if (
         fixture
@@ -174,7 +177,7 @@ def callback_result(value: Any, *, fixture: bool = False) -> Any:
     return materialize(encode(value))
 
 
-def tool_data(value: object, path: tuple[object, ...] = ()) -> Any:
+def tool_data(value: object, path: tuple[object, ...] = ()) -> AuthorValue:
     """One argument as JSON data.
 
     A dataclass instance travels as its class name and public fields, as from the

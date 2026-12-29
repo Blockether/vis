@@ -7,20 +7,29 @@ state. Events, attach and reads use one step shape, `types.Step`.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, cast
 
 from blockether.vis._backend._streams import _TURN_TERMINAL_EVENTS
 from blockether.vis._backend._transport import Event
+from blockether.vis._wire import _LazyModule
 
 if TYPE_CHECKING:
-    pass
+    from typing import TypedDict
+
+    from blockether.vis import _types_generated as _types
+
+    class _Run(TypedDict, total=False):
+        run: _types.TraceRun
+
+else:
+    _types = _LazyModule("blockether.vis._types_generated")
 
 __all__ = ["TurnTranscript"]
 
 
-def _run(data: Mapping[str, Any]) -> dict[str, Any]:
+def _run(data: _types.BlockUpdatedData | _types.StepTextData) -> _Run:
     """Return the run of the step when the event names one."""
-    return {"run": data["run"]} if data.get("run") else {}
+    return {"run": run} if (run := data.get("run")) else {}
 
 
 class TurnTranscript:
@@ -49,13 +58,13 @@ class TurnTranscript:
 
     def __init__(self, turn_id: str) -> None:
         self.turn_id = turn_id
-        self._steps: dict[int, dict[str, Any]] = {}
+        self._steps: dict[int, _types.Step] = {}
         self._stale: set[int] = set()
-        self._start: Mapping[str, Any] | None = None
+        self._start: _types.TurnStartedPayload | None = None
         self._is_start_truncated = False
 
     @property
-    def start(self) -> Mapping[str, Any] | None:
+    def start(self) -> _types.TurnStartedPayload | None:
         """The held start of the turn, or `None` before one arrives."""
         return self._start
 
@@ -65,7 +74,7 @@ class TurnTranscript:
         return self._is_start_truncated
 
     @property
-    def steps(self) -> tuple[Mapping[str, Any], ...]:
+    def steps(self) -> tuple[_types.Step, ...]:
         """The held steps in position order. Do not change them."""
         return tuple(self._steps[position] for position in sorted(self._steps))
 
@@ -74,7 +83,7 @@ class TurnTranscript:
         """The positions to read."""
         return tuple(sorted(self._stale))
 
-    def apply(self, event: Event | Mapping[str, Any]) -> tuple[int, ...]:
+    def apply(self, event: Event | Mapping[str, object]) -> tuple[int, ...]:
         """Apply one event and return the positions to read.
 
         Events of other turns and events without transcript data change nothing.
@@ -86,30 +95,37 @@ class TurnTranscript:
         if turn_id != self.turn_id:
             return self.stale
         if kind == "turn.started":
-            self._start, self._is_start_truncated = data, False
+            self._start = cast("_types.TurnStartedPayload", data)
+            self._is_start_truncated = False
         elif kind == "step.updated":
-            if previous := data.get("previous"):
+            updated = cast("_types.StepUpdatedData", data)
+            if previous := updated.get("previous"):
                 self._compare(previous)
-            step = data["step"]
+            step = updated["step"]
             held = self._steps.get(step["position"])
             if held is None or step["revision"] > held["revision"]:
                 self._replace(step)
         elif kind == "block.updated":
-            if held := self._base(data):
-                self._block(held, data)
+            block = cast("_types.BlockUpdatedData", data)
+            if held := self._base(block):
+                self._block(held, block)
         elif kind == "step.text":
-            if held := self._base(data):
-                self._text(held, data)
+            text = cast("_types.StepTextData", data)
+            if held := self._base(text):
+                self._text(held, text)
         elif kind == "event.elided":
             # The event did not fit the stream: read the step that it names.
-            if step_id := data.get("step_id"):
+            if step_id := cast("_types.EventElidedData", data).get("step_id"):
                 self._stale.add(int(step_id.rpartition(":")[2]))
         elif kind in _TURN_TERMINAL_EVENTS:
-            for revision in data.get("steps") or ():
+            settled = cast("_types.TurnCompletedData", data)
+            for revision in settled.get("steps") or ():
                 self._compare(revision)
         return self.stale
 
-    def attach(self, turn: Mapping[str, Any] | None) -> tuple[int, ...] | None:
+    def attach(
+        self, turn: _types.AttachTranscript | Mapping[str, object] | None
+    ) -> tuple[int, ...] | None:
         """Apply the `turn` of `session.attached` and return the positions to read.
 
         Return `None` when `turn` is null or another turn: read the whole turn,
@@ -118,6 +134,7 @@ class TurnTranscript:
         if turn is None or turn["turn_id"] != self.turn_id:
             self._stale.update(self._steps)
             return None
+        turn = cast("_types.AttachTranscript", turn)
         is_cut = turn.get("is_start_truncated", False)
         if not is_cut or self._start is None:
             self._start, self._is_start_truncated = turn["start"], is_cut
@@ -131,11 +148,12 @@ class TurnTranscript:
             self._compare(revision)
         return self.stale
 
-    def read(self, reply: Mapping[str, Any]) -> tuple[int, ...]:
+    def read(self, reply: _types.TurnSteps | Mapping[str, object]) -> tuple[int, ...]:
         """Apply a `turn_steps` reply and return the positions still to read.
 
         A read step replaces the held one unless a newer event arrived first.
         """
+        reply = cast("_types.TurnSteps", reply)
         if reply["turn_id"] != self.turn_id:
             return self.stale
         for step in reply["steps"]:
@@ -153,11 +171,11 @@ class TurnTranscript:
             self._stale.discard(position)
         return self.stale
 
-    def _replace(self, step: Mapping[str, Any]) -> None:
-        self._steps[step["position"]] = dict(step)
+    def _replace(self, step: _types.Step) -> None:
+        self._steps[step["position"]] = {**step}
         self._stale.discard(step["position"])
 
-    def _compare(self, revision: Mapping[str, Any]) -> None:
+    def _compare(self, revision: _types.StepRevision) -> None:
         held = self._steps.get(revision["position"])
         if held is None or (held["revision"], held["status"]) != (
             revision["revision"],
@@ -167,7 +185,7 @@ class TurnTranscript:
             if held is not None and revision["status"] != "running":
                 self._close(held, revision["status"])
 
-    def _close(self, held: Mapping[str, Any], status: str) -> None:
+    def _close(self, held: _types.Step, status: _types.StepStatus) -> None:
         """Show the state that the gateway named until the read brings the step."""
         self._steps[held["position"]] = {
             **held,
@@ -178,7 +196,9 @@ class TurnTranscript:
             ],
         }
 
-    def _base(self, data: Mapping[str, Any]) -> dict[str, Any] | None:
+    def _base(
+        self, data: _types.BlockUpdatedData | _types.StepTextData
+    ) -> _types.Step | None:
         """Return the held step that `data` changes, or mark it to read."""
         position = int(data["step_id"].rpartition(":")[2])
         held = self._steps.get(position)
@@ -189,19 +209,21 @@ class TurnTranscript:
             return None
         return held
 
-    def _block(self, held: Mapping[str, Any], data: Mapping[str, Any]) -> None:
+    def _block(self, held: _types.Step, data: _types.BlockUpdatedData) -> None:
         blocks = {block["index"]: block for block in held["blocks"]}
-        block = dict(data["block"])
+        block: _types.StepBlock = {**data["block"]}
         if (row_ids := data.get("row_ids")) is not None:
             # The event has only the changed Activity rows.
-            base = blocks.get(block["index"], {}).get("activity") or {}
-            rows = {row["id"]: row for row in base.get("rows", ())}
-            rows.update({row["id"]: row for row in block["activity"]["rows"]})
+            previous = blocks.get(block["index"])
+            base = previous.get("activity") if previous else None
+            rows = {row["id"]: row for row in base["rows"]} if base else {}
+            activity = cast("_types.ActivityProjection", block.get("activity"))
+            rows.update({row["id"]: row for row in activity["rows"]})
             if not all(row_id in rows for row_id in row_ids):
                 self._stale.add(held["position"])
                 return
             block["activity"] = {
-                **block["activity"],
+                **activity,
                 "rows": [rows[row_id] for row_id in row_ids],
             }
         blocks[block["index"]] = block
@@ -214,7 +236,7 @@ class TurnTranscript:
             }
         )
 
-    def _text(self, held: Mapping[str, Any], data: Mapping[str, Any]) -> None:
+    def _text(self, held: _types.Step, data: _types.StepTextData) -> None:
         field = data["field"]
         units = held.get(field, "").encode("utf-16-le", "surrogatepass")
         offset = 2 * data["offset"]
@@ -222,11 +244,6 @@ class TurnTranscript:
             self._stale.add(held["position"])
             return
         head = units[:offset].decode("utf-16-le", "surrogatepass")
-        self._replace(
-            {
-                **held,
-                **_run(data),
-                "revision": data["revision"],
-                field: head + data["text"],
-            }
-        )
+        step: _types.Step = {**held, **_run(data), "revision": data["revision"]}
+        step[field] = head + data["text"]
+        self._replace(step)

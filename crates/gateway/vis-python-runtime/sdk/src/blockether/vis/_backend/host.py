@@ -37,7 +37,7 @@ from blockether.vis._backend._transport import (
 )
 from blockether.vis._binding import Binding
 from blockether.vis._symbols import _app_hook_ref
-from blockether.vis._wire import JSONValue, apply
+from blockether.vis._wire import JSONObject, JSONValue, apply
 
 if TYPE_CHECKING:
     from blockether.vis import _types_generated as _types
@@ -158,6 +158,12 @@ class Door(Protocol):
     def activity(self, presentation: object) -> bool: ...
 
     def has_attachment_store(self) -> bool: ...
+
+    def attachment_limit(self) -> int | None: ...
+
+    def show_attachment(
+        self, target: str, version: int | None
+    ) -> Sequence[str | int]: ...
 
     def async_start(self, member: str, args: tuple[object, ...]) -> str: ...
 
@@ -453,11 +459,16 @@ class HostBackend(LiveViewRoutes):
         if op == "Space.council":
             return {"space_id": args["self"]["id"], "session_id": binding.session_id}
         if op == "Attachment.publish":
-            attach, *_ = _attachments._attachment_verbs(lambda: self.door)
-            return apply(attach, args)
+            member, options = self._publication(
+                args,
+                _attachments._attachment_source(
+                    args["source"], args["filename"], self.door
+                ),
+            )
+            return self._descriptor(getattr(self.door, member)(options))
         if op == "Attachment.show":
-            *_, show = _attachments._attachment_verbs(lambda: self.door)
-            return show(args["self"]["id"])
+            shown = self.door.show_attachment(args["self"]["id"], None)
+            return self._shown(shown)
         if op == "activity.publish":
             return self.door.activity(args["activity"].to_wire())
         if op == "context.env":
@@ -491,12 +502,9 @@ class HostBackend(LiveViewRoutes):
             _binding.call(binding)
             return await self._publish_attachment(args)
         if op == "Attachment.show":
-            target = _attachments._attachment_target(
-                "show_attachment", args["self"]["id"], None
+            return self._shown(
+                await self._door("show_attachment", args["self"]["id"], None)
             )
-            shown = await self._door("show_attachment", *target)
-            row = cast("tuple[object, ...]", shown)
-            return dict(zip(("id", "filename", "media_type", "size"), row, strict=True))
         if op == "secrets.write_file":
             return await asyncio.to_thread(apply, secrets._write_private_file, args)
         if mod == "python" or (mod == "context" and name != "env"):
@@ -507,13 +515,28 @@ class HostBackend(LiveViewRoutes):
 
     async def _publish_attachment(self, args: Args) -> object:
         limit = await self._door("attachment_limit")
-        data, name, path, _ = await asyncio.to_thread(
+        source = await asyncio.to_thread(
             _attachments._attachment_source,
             args["source"],
             args["filename"],
             _AttachmentLimit(cast("int | None", limit)),
         )
-        options = {
+        member, options = self._publication(args, source)
+        return self._descriptor(await self._door(member, options))
+
+    @staticmethod
+    def _shown(row: object) -> JSONObject:
+        """The queued image: its id, filename, media type and size."""
+        names = ("id", "filename", "media_type", "size")
+        return dict(zip(names, cast("Sequence[str | int]", row), strict=True))
+
+    @staticmethod
+    def _publication(
+        args: Args, source: tuple[bytes | None, str, str | None, int]
+    ) -> tuple[str, dict[str, object]]:
+        """The door member that stores a file, and its options."""
+        data, name, path, _ = source
+        options: dict[str, object] = {
             "filename": name,
             "media_type": args["media_type"],
             "media_type_hint": mimetypes.guess_type(name)[0],
@@ -527,9 +550,11 @@ class HostBackend(LiveViewRoutes):
         else:
             options["base64"] = base64.b64encode(data).decode("ascii")
             member = "attach"
-        raw = await self._door(
-            member, {key: value for key, value in options.items() if value is not None}
-        )
+        return member, {k: v for k, v in options.items() if v is not None}
+
+    @staticmethod
+    def _descriptor(raw: object) -> JSONObject:
+        """The descriptor of a stored file."""
         row = _attachments._attachment_row(
             _attachments._attachment_json(cast(str, raw), "attach")
         )

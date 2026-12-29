@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import json
 from collections.abc import Awaitable, Callable, Mapping
-from typing import TYPE_CHECKING, Any, TypeAlias, cast
+from typing import TYPE_CHECKING, TypeAlias, cast
+
+from blockether.vis._wire import AuthorValue
 
 if TYPE_CHECKING:
     from blockether.vis import _types_generated as _types
@@ -37,7 +39,7 @@ class Text(Node):
     _read: _Reader | None = None
 
     # A sync client gives text here, and an async client an awaitable of it.
-    def read(self) -> Any:  # noqa: ANN401
+    def read(self) -> AuthorValue:
         """The whole text; awaitable in the async client."""
         if self._read is None:
             raise RuntimeError("This text has no client to read it with.")

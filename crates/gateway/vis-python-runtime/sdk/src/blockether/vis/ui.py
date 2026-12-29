@@ -9,7 +9,6 @@ from os import PathLike
 from types import EllipsisType
 from typing import (
     TYPE_CHECKING,
-    Any,
     Final,
     Literal,
     Self,
@@ -95,7 +94,14 @@ from blockether.vis._ui_types import (
     CanvasValue,
     _EachCopy,
 )
-from blockether.vis._wire import JSONInput, JSONObject, JSONValue, _LazyModule
+from blockether.vis._wire import (
+    AuthorValue,
+    BuiltNode,
+    JSONInput,
+    JSONObject,
+    JSONValue,
+    _LazyModule,
+)
 
 if TYPE_CHECKING:
     from blockether.vis import _types_generated as _types
@@ -193,8 +199,8 @@ def _cell(value: object) -> str:
     return "" if value is None else str(value)
 
 
-def _live_item(item_id: object, spec: Mapping[str, object]) -> dict[str, Any]:
-    item: dict[str, object] = {"id": str(item_id)}
+def _live_item(item_id: object, spec: Mapping[str, object]) -> BuiltNode:
+    item: BuiltNode = {"id": str(item_id)}
     item.update({k: v for k, v in spec.items() if v is not None})
     return item
 
@@ -215,7 +221,7 @@ def _node_options(
     return fields
 
 
-def _node(type_name: str, name: str, spec: Mapping[str, object]) -> dict[str, Any]:
+def _node(type_name: str, name: str, spec: Mapping[str, object]) -> BuiltNode:
     node = {str(k): v for k, v in spec.items()}
     node["type"] = type_name
     node["name"] = str(name)
@@ -228,7 +234,7 @@ def _container(
     *,
     id: object = None,
     **spec: object,
-) -> dict[str, Any]:
+) -> BuiltNode:
     if children and isinstance(children[0], str):
         if id is not None:
             raise TypeError(f"vis.ui.{kind}() takes an id once")
@@ -248,7 +254,7 @@ def _container(
     return node
 
 
-def _live_fields(spec: Mapping[str, object]) -> dict[str, Any]:
+def _live_fields(spec: Mapping[str, object]) -> BuiltNode:
     """Keep null expressions but omit absent options."""
     return {
         str(k): v
@@ -259,7 +265,7 @@ def _live_fields(spec: Mapping[str, object]) -> dict[str, Any]:
 
 def _live_node(
     type_name: str, node_id: object, spec: Mapping[str, object]
-) -> dict[str, Any]:
+) -> BuiltNode:
     node = _live_fields(spec)
     node["type"] = type_name
     node["id"] = str(node_id)
@@ -516,11 +522,11 @@ class ViewEvent:
     type: str
     node_id: str
     seq: int
-    value: Any = None
-    values: Mapping[str, Any] | None = None
+    value: AuthorValue = None
+    values: Mapping[str, AuthorValue] | None = None
     is_set: bool | None = None
     submission_id: str | None = None
-    comments: list[Mapping[str, Any]] | None = None
+    comments: list[_types.ViewSubmissionComment] | None = None
     action: str | None = None
     key: str | None = None
     item_ids: list[str] | None = None
@@ -530,7 +536,8 @@ class ViewEvent:
     copy: _EachCopy | None = None
 
     @classmethod
-    def _from_wire(cls, raw: Mapping[str, Any]) -> Self:
+    def _from_wire(cls, event: Mapping[str, object]) -> Self:
+        raw = cast("_types.SdkViewEvent", event)
         comments = raw.get("comments")
         item_ids = raw.get("item_ids")
         return cls(
@@ -594,9 +601,10 @@ class _KeyedNode(Node):
 class Text(Node):
     """A paragraph, heading or code block, replaced in place."""
 
-    def set(self, text: object, **spec: Any) -> _vis.View:
+    def set(self, text: object, **spec: object) -> _vis.View:
         """Replace the text. Use keyword arguments to change other fields that this node supports."""
-        return self._op("set", text=str(text), **spec)
+        fields: BuiltNode = {**spec}
+        return self._op("set", text=str(text), **fields)
 
 
 class Spinner(Node):
@@ -672,7 +680,7 @@ class Input(Node):
         return self.set(None)
 
     @property
-    def value(self) -> Any:
+    def value(self) -> AuthorValue:
         """The current value, as the human or the extension last set it."""
         return self._view._node_state(self.node_id).get("value")
 
@@ -1349,7 +1357,7 @@ def _input_types() -> set[str]:
     return _contracts.input_types()
 
 
-def _seconds_options(options: dict[str, Any]) -> None:
+def _seconds_options(options: dict[str, object]) -> None:
     """Turn `flush` and `timeout` in seconds into the `*_ms` keys of the wire."""
     for name in ("flush", "timeout"):
         if f"{name}_ms" in options:
@@ -1358,7 +1366,7 @@ def _seconds_options(options: dict[str, Any]) -> None:
         if seconds is None:
             continue
         if (
-            type(seconds) not in (int, float)
+            (type(seconds) is not int and type(seconds) is not float)
             or not math.isfinite(seconds)
             or seconds < 0
         ):

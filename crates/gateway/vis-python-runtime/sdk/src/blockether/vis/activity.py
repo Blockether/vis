@@ -11,8 +11,8 @@ from __future__ import annotations
 import inspect
 import math
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, field, fields
-from typing import TYPE_CHECKING, Any, ClassVar, Literal, Self, TypeAlias, cast
+from dataclasses import Field, dataclass, field, fields
+from typing import TYPE_CHECKING, ClassVar, Literal, Self, TypeAlias, cast
 
 from blockether.vis._contracts import (
     activity_text_bytes,
@@ -22,11 +22,20 @@ from blockether.vis._contracts import (
 )
 
 from ._ops import operation
-from ._wire import _LazyModule, freeze, to_wire
+from ._wire import (
+    AuthorValue,
+    BuiltNode,
+    FrozenObject,
+    _LazyModule,
+    apply,
+    freeze,
+    to_wire,
+)
 
 if TYPE_CHECKING:
     from . import _types_generated as _types
     from ._backend import Args
+    from ._contracts import SchemaNode
 else:
     _types = _LazyModule("blockether.vis._types_generated")
 
@@ -139,7 +148,7 @@ class ActivityRow:
     result_format: _types.ActivityTextFormat | None = None
     is_truncated: bool | None = None
     children: tuple[ActivityRow, ...] | None = None
-    presentation: Mapping[str, Any] | None = None
+    presentation: FrozenObject | None = None
     fallback: Mapping[str, str] | None = None
 
     @classmethod
@@ -147,19 +156,14 @@ class ActivityRow:
         cls, value: _types.ActivityRow | _types.ActivityRow1 | _types.ActivityRow2
     ) -> Self:
         evidence = tuple(
-            ActivityEvidence(
-                **{
+            apply(
+                ActivityEvidence,
+                {
                     **item,
-                    **(
-                        {
-                            "lines": tuple(
-                                ActivityDiffLine(**line) for line in item["lines"]
-                            )
-                        }
-                        if "lines" in item
-                        else {}
-                    ),
+                    "lines": tuple(ActivityDiffLine(**line) for line in item["lines"]),
                 }
+                if "lines" in item
+                else item,
             )
             for item in value["evidence"]
         )
@@ -172,13 +176,14 @@ class ActivityRow:
             if "children" in value
             else {}
         )
-        return cls(
-            **{
-                **cast(Mapping[str, Any], freeze(value)),
+        return apply(
+            cls,
+            {
+                **cast("Mapping[str, object]", freeze(value)),
                 "resources": tuple(ActivityResource(**r) for r in value["resources"]),
                 "evidence": evidence,
                 **children,
-            }
+            },
         )
 
 
@@ -297,17 +302,23 @@ class ActivityProjection:
         return _argument_groups(self.rows)
 
     @classmethod
-    def from_wire(cls, value: Any) -> ActivityProjection:
+    def from_wire(cls, value: object) -> ActivityProjection:
         """Validate a receipt and construct immutable rows and nested records.
 
         Raises:
             ValueError: The schema, identity uniqueness or presentation bounds
                 are invalid.
         """
-        validate("activity", "projection", value)
-        ids = []
+        projection = cast(
+            "_types.ActivityProjection", validate("activity", "projection", value)
+        )
+        ids: list[str] = []
 
-        def visit(rows: Iterable[Mapping[str, Any]]) -> None:
+        def visit(
+            rows: Iterable[
+                _types.ActivityRow | _types.ActivityRow1 | _types.ActivityRow2
+            ],
+        ) -> None:
             for row in rows:
                 presentation = row.get("presentation")
                 for carrier in (row, presentation):
@@ -330,15 +341,17 @@ class ActivityProjection:
                 ):
                     raise ValueError("activity headline or summary exceeds bound")
                 if presentation is not None and any(
-                    len(presentation[key].encode("utf-8")) > byte_limit
+                    len(presentation.get(key, "").encode("utf-8")) > byte_limit
                     for key in ("outcome", "aside")
-                    if key in presentation
                 ):
                     raise ValueError("activity outcome or aside exceeds bound")
                 for block in content:
-                    if block["type"] == "progress" and "value" in block:
-                        if not (0 <= block["value"] <= block["total"]):
-                            raise ValueError("invalid activity progress")
+                    if (
+                        block["type"] == "progress"
+                        and "value" in block
+                        and not 0 <= block["value"] <= cast(float, block.get("total"))
+                    ):
+                        raise ValueError("invalid activity progress")
                     if block["type"] == "table" and any(
                         len(cells) != len(block["columns"]) for cells in block["rows"]
                     ):
@@ -346,13 +359,13 @@ class ActivityProjection:
                 ids.append(row["id"])
                 visit(row.get("children", []))
 
-        visit(value["rows"])
+        visit(projection["rows"])
         if len(set(ids)) != len(ids):
             raise ValueError("invalid activity projection identity")
         return cls(
-            value["state"],
-            ActivityCounts(**value["counts"]),
-            tuple(ActivityRow._from_validated(row) for row in value["rows"]),
+            projection["state"],
+            ActivityCounts(**projection["counts"]),
+            tuple(ActivityRow._from_validated(row) for row in projection["rows"]),
         )
 
     def to_wire(self) -> dict[str, object]:
@@ -371,7 +384,7 @@ def _one_of(names: Iterable[object]) -> str:
     return " or ".join(filter(None, [", ".join(names[:-1]), names[-1]]))
 
 
-def _activity_rule(*path: str) -> Any:
+def _activity_rule(*path: str) -> SchemaNode:
     """One rule of the activity schema. It owns each Activity vocabulary and bound."""
     from blockether.vis import _contracts
 
@@ -385,14 +398,14 @@ def _activity_text_bytes() -> int:
     return _contracts.activity_text_bytes()
 
 
-def _activity_block(kind: str) -> dict[str, Any]:
+def _activity_block(kind: str) -> dict[str, SchemaNode]:
     """The rule of each field of one Activity content block, from the activity schema."""
     from blockether.vis import _contracts
 
     return _contracts.activity_block(kind)
 
 
-def _wire_value(value: object) -> Any:
+def _wire_value(value: object) -> AuthorValue:
     if isinstance(value, Mapping):
         return {key: _wire_value(item) for key, item in value.items()}
     if isinstance(value, (tuple, list)):
@@ -402,10 +415,12 @@ def _wire_value(value: object) -> Any:
 
 class _ActivityBlock:
     __slots__ = ()
-    __dataclass_fields__: ClassVar[dict[str, Any]]  # Each subclass is a dataclass.
+    __dataclass_fields__: ClassVar[
+        dict[str, Field[object]]
+    ]  # Each subclass is a dataclass.
     type: ClassVar[str]
 
-    def to_wire(self) -> dict[str, Any]:
+    def to_wire(self) -> BuiltNode:
         """Return a fresh Activity content block in contract form.
 
         Host lifecycle fields are not included.
@@ -690,7 +705,7 @@ class ActivityShell(_ActivityBlock):
         if self.exit is not None and type(self.exit) is not int:
             raise ValueError("Activity shell exit must be an integer")
 
-    def to_wire(self) -> dict[str, Any]:
+    def to_wire(self) -> BuiltNode:
         """Return the wire dict of this shell activity. Each part has the lines of one stream."""
         # Some runtimes have no `itertools`, and an extension of theirs loads this module too.
         parts: list[tuple[str, list[str]]] = []
@@ -698,7 +713,7 @@ class ActivityShell(_ActivityBlock):
             if not parts or parts[-1][0] != line.stream:
                 parts.append((line.stream, []))
             parts[-1][1].append(line.text)
-        value: dict[str, Any] = {
+        value: BuiltNode = {
             "type": self.type,
             "command": list(self.command),
             "output": [
@@ -712,7 +727,7 @@ class ActivityShell(_ActivityBlock):
         return value
 
 
-def _view_rule(*path: str) -> Any:
+def _view_rule(*path: str) -> SchemaNode:
     """One rule of the view schema. It owns the shared component vocabulary."""
     from blockether.vis import _contracts
 
@@ -725,7 +740,7 @@ def _tone(value: object, name: str) -> None:
         raise ValueError(f"{name} tone must be {_one_of(tones)}")
 
 
-def _label(value: object, rule: Mapping[str, Any], name: str) -> None:
+def _label(value: object, rule: SchemaNode, name: str) -> None:
     _bounded_text(value, rule["maxLength"], name)
     if not cast(str, value).strip():
         raise ValueError(f"{name} must not be blank")
@@ -743,15 +758,19 @@ class ActivityTallySegment:
     tone: str
 
     def __post_init__(self) -> None:
-        rules = _view_rule("tally_segment", "properties")
+        rules = _view_rule("tally_segment")["properties"]
         _label(self.label, rules["label"], "Activity tally label")
         if type(self.count) is not int or self.count < 0:
             raise ValueError("Activity tally count must be a count")
         _tone(self.tone, "Activity tally")
 
-    def to_wire(self) -> dict[str, Any]:
+    def to_wire(self) -> _types.ViewTallySegment:
         """Return a fresh tally segment in contract form."""
-        return {"label": self.label, "count": self.count, "tone": self.tone}
+        return {
+            "label": self.label,
+            "count": self.count,
+            "tone": cast("_types.ViewTone", self.tone),
+        }
 
 
 @dataclass(frozen=True, slots=True)
@@ -788,9 +807,9 @@ class ActivityTally(_ActivityBlock):
                 "Activity tally total must be at least the sum of its counts"
             )
 
-    def to_wire(self) -> dict[str, Any]:
+    def to_wire(self) -> BuiltNode:
         """Return the wire dict of this tally."""
-        value: dict[str, Any] = {
+        value: BuiltNode = {
             "type": self.type,
             "segments": [one.to_wire() for one in self.segments],
         }
@@ -813,7 +832,7 @@ class ActivityCompareRow:
     language: str | None = None
 
     def __post_init__(self) -> None:
-        rules = _view_rule("compare_row", "properties")
+        rules = _view_rule("compare_row")["properties"]
         _label(self.label, rules["label"], "Activity compare label")
         _bounded_text(self.text, rules["text"]["maxLength"], "Activity compare text")
         if self.tone is not None:
@@ -821,11 +840,11 @@ class ActivityCompareRow:
         if self.language is not None:
             _label(self.language, rules["language"], "Activity compare language")
 
-    def to_wire(self) -> dict[str, Any]:
+    def to_wire(self) -> _types.ViewCompareRow:
         """Return a fresh comparison row in contract form."""
-        value = {"label": self.label, "text": self.text}
+        value: _types.ViewCompareRow = {"label": self.label, "text": self.text}
         if self.tone is not None:
-            value["tone"] = self.tone
+            value["tone"] = cast("_types.ViewTone", self.tone)
         if self.language is not None:
             value["language"] = self.language
         return value
@@ -851,7 +870,7 @@ class ActivityCompare(_ActivityBlock):
             )
         object.__setattr__(self, "rows", tuple(self.rows))
 
-    def to_wire(self) -> dict[str, Any]:
+    def to_wire(self) -> BuiltNode:
         """Return the wire dict of this comparison."""
         return {"type": self.type, "rows": [one.to_wire() for one in self.rows]}
 
@@ -882,13 +901,18 @@ class ActivityStep:
         ):
             raise ValueError("Activity step detail must not be blank")
         if self.value is not None and (
-            type(self.value) not in (int, float) or not 0 <= self.value <= 1
+            (type(self.value) is not int and type(self.value) is not float)
+            or not 0 <= self.value <= 1
         ):
             raise ValueError("Activity step value must be from 0 to 1")
 
-    def to_wire(self) -> dict[str, Any]:
+    def to_wire(self) -> _types.ViewStep:
         """Return a fresh step in contract form."""
-        value: dict[str, Any] = {"id": self.id, "label": self.label, "tone": self.tone}
+        value: _types.ViewStep = {
+            "id": self.id,
+            "label": self.label,
+            "tone": cast("_types.ViewTone", self.tone),
+        }
         if self.detail is not None:
             value["detail"] = self.detail
         if self.value is not None:
@@ -916,7 +940,7 @@ class ActivitySteps(_ActivityBlock):
             )
         object.__setattr__(self, "steps", tuple(self.steps))
 
-    def to_wire(self) -> dict[str, Any]:
+    def to_wire(self) -> BuiltNode:
         """Return the wire dict of these steps."""
         return {"type": self.type, "steps": [one.to_wire() for one in self.steps]}
 
@@ -940,11 +964,11 @@ class ActivityBadgeItem:
         if self.tone is not None:
             _tone(self.tone, "Activity badge")
 
-    def to_wire(self) -> dict[str, Any]:
+    def to_wire(self) -> _types.ViewBadgeItem:
         """Return a fresh badge in contract form."""
-        value = {"id": self.id, "label": self.label}
+        value: _types.ViewBadgeItem = {"id": self.id, "label": self.label}
         if self.tone is not None:
-            value["tone"] = self.tone
+            value["tone"] = cast("_types.ViewTone", self.tone)
         return value
 
 
@@ -968,7 +992,7 @@ class ActivityBadge(_ActivityBlock):
             )
         object.__setattr__(self, "badges", tuple(self.badges))
 
-    def to_wire(self) -> dict[str, Any]:
+    def to_wire(self) -> BuiltNode:
         """Return the wire dict of these badges."""
         return {"type": self.type, "badges": [one.to_wire() for one in self.badges]}
 
@@ -1056,12 +1080,14 @@ class ActivitySection:
         ):
             raise ValueError("Invalid Activity summary_format")
 
-    def to_wire(self) -> dict[str, Any]:
+    def to_wire(self) -> _types.ActivitySection:
         """Return fresh portable data, without engine-owned lifecycle fields."""
-        value = {
+        value: _types.ActivitySection = {
             "headline": self.headline,
             "summary": self.summary,
-            "content": [block.to_wire() for block in self.content],
+            "content": cast(
+                "_types.ActivityContent", [block.to_wire() for block in self.content]
+            ),
         }
         if self.summary_format is not None:
             value["summary_format"] = self.summary_format
@@ -1119,7 +1145,7 @@ class ActivityPresentation(ActivitySection):
         verdicts = _activity_rule("verdict")["enum"]
         if self.verdict is not None and self.verdict not in verdicts:
             raise ValueError(f"Activity verdict must be {_one_of(verdicts)}")
-        rules = _activity_rule("presentation", "properties")
+        rules = _activity_rule("presentation")["properties"]
         byte_limit = _activity_text_bytes()
         if self.outcome is not None:
             limit = _activity_rule("presentation", "properties", "outcome")["maxLength"]
@@ -1136,9 +1162,9 @@ class ActivityPresentation(ActivitySection):
                     "UTF-8 bytes"
                 )
 
-    def to_wire(self) -> dict[str, Any]:
+    def to_wire(self) -> _types.ActivityPresentation:
         """Return the wire dict of this presentation, with its sections."""
-        value = ActivitySection.to_wire(self)
+        value: _types.ActivityPresentation = {**ActivitySection.to_wire(self)}
         if self.sections:
             value["sections"] = [section.to_wire() for section in self.sections]
         if self.handle_id is not None:

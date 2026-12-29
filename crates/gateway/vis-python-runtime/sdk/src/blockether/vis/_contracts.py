@@ -7,16 +7,126 @@ import math
 import os
 import re
 import uuid
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextvars import ContextVar
 from functools import cache, lru_cache
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, NamedTuple, TypeGuard, TypeVar, cast
+from typing import TYPE_CHECKING, NamedTuple, TypedDict, TypeGuard, TypeVar, cast
 
 if TYPE_CHECKING:
+    from typing import NotRequired
+
+    from blockether.vis._backend._transport import RouteEntry
     from blockether.vis._backend.host import HostBackend
+    from blockether.vis._types_generated import SdkTable
+    from blockether.vis._wire import AuthorValue, BuiltNode, JSONObject, JSONValue
     from jsonschema import Draft202012Validator
     from jsonschema.exceptions import ValidationError
+
+    class LeasePolicy(TypedDict):
+        """How often a client renews its lease."""
+
+        ttl_ms: int
+        touch_ms: int
+        keepalive_ms: int
+        keepalive_timeout_ms: int
+        keepalive_route: str
+        unknown_header: str
+
+    class _MagicPart(TypedDict):
+        offset: int
+        hex: str
+
+    class SourceRule(TypedDict):
+        """How a builder reads a picture or a media source, and the text of each refusal."""
+
+        normalize_path: NotRequired[bool]
+        read_size: NotRequired[bool]
+        probe_bytes: int
+        url_pattern: str
+        error_name: str
+        file_limit: str
+        bytes_limit: str
+        input_type: str
+        error_subjects: dict[str, str]
+
+    class _Messages(TypedDict):
+        """The texts of the faults of a live view: `x-vis-error-messages`."""
+
+        line: str
+        blank: str
+        blank_pattern: str
+        default: str
+        more: str
+        node: str
+        view: str
+        most_shown: int
+        most_name_chars: int
+        rules: dict[str, tuple[str, str]]
+        keywords: dict[str, str]
+
+    # A rule of a shipped schema: the keywords that the SDK reads. A rule has only some of
+    # them. The schemas ship with the package, so a reader knows which: a missing keyword
+    # is an error of the package, and it raises `KeyError`.
+    SchemaNode = TypedDict(
+        "SchemaNode",
+        {
+            "$id": str,
+            "$schema": str,
+            "$ref": str,
+            "$defs": dict[str, "SchemaNode"],
+            "properties": dict[str, "SchemaNode"],
+            "patternProperties": dict[str, "SchemaNode"],
+            "items": "SchemaNode",
+            "not": "SchemaNode",
+            "oneOf": list["SchemaNode"],
+            "allOf": list["SchemaNode"],
+            "const": str,
+            "enum": list[str],
+            "default": JSONValue,
+            "required": list[str],
+            "readOnly": bool,
+            "pattern": str,
+            "contentMediaType": str,
+            "minimum": int,
+            "maximum": int,
+            "minItems": int,
+            "maxItems": int,
+            "minLength": int,
+            "maxLength": int,
+            "x-vis-max-bytes": int,
+            "x-vis-max-line-length": int,
+            "x-vis-max-lines": int,
+            "x-vis-max-nodes": int,
+            "x-vis-max-pixels": int,
+            "x-vis-max-picture-bytes": int,
+            "x-vis-max-media-bytes": int,
+            "x-vis-limits": dict[str, int],
+            "x-vis-sse-frame-max-bytes": int,
+            "x-vis-client-lease": LeasePolicy,
+            "x-vis-routes": list[RouteEntry],
+            "x-vis-sdk": SdkTable,
+            "x-vis-payload": str,
+            "x-vis-direction": str,
+            "x-vis-turn-terminal": bool,
+            "x-vis-turn-wait-end": str,
+            "x-vis-group-labels": dict[str, str],
+            "x-vis-header-kinds": list[str],
+            "x-vis-patch-targets": dict[str, dict[str, list[str]]],
+            "x-vis-magic": dict[str, list[list[_MagicPart]]],
+            "x-vis-source": SourceRule,
+            "x-vis-fill": bool | str,
+            "x-vis-pattern": str,
+            "x-vis-form": str,
+            "x-vis-vertices": list[list[float]],
+            "x-vis-faces": list[list[int]],
+            "x-vis-picture-errors": dict[str, str],
+            "x-vis-media-errors": dict[str, str],
+            "x-vis-declaration-errors": dict[str, dict[str, str]],
+            "x-vis-error-messages": _Messages,
+            "x-vis-result-schema-children": dict[str, list[str]],
+        },
+    )
 
 
 def _data_folder() -> Path:
@@ -49,40 +159,47 @@ _SCHEMA_NAMES = tuple(
 
 
 @cache
-def schema(name: str) -> dict[str, Any]:
+def schema(name: str) -> SchemaNode:
     """Read a shipped JSON Schema. Never fetch schemas from the network."""
     if name not in _SCHEMA_NAMES:
         raise ValueError("unknown contract schema")
     return json.loads((_DATA / "schema" / f"{name}.json").read_text(encoding="utf-8"))
 
 
-def definition(name: str, key: str) -> dict[str, Any]:
+def definition(name: str, key: str) -> SchemaNode:
     """Read one named definition directly from its JSON Schema."""
     return schema(name)["$defs"][key]
 
 
-def rule(name: str, *path: str | int) -> Any:
+def _child(node: object, key: str | int) -> object:
+    """The part `key` of an object or a list of a schema."""
+    if isinstance(node, list):
+        return node[int(key)]
+    return cast("dict[str | int, object]", node)[key]
+
+
+def rule(name: str, *path: str | int) -> SchemaNode:
     """Read the rule at `path` below the `$defs` of a schema.
 
     A `$ref` to the same schema gives the rule that it names.
     """
     root = schema(name)
-    node: Any = root["$defs"]
+    node: object = root["$defs"]
     for key in path:
-        node = node[key]
+        node = _child(node, key)
         while isinstance(node, dict) and str(node.get("$ref")).startswith("#/"):
-            target: Any = root
+            target: object = root
             for part in node["$ref"][2:].split("/"):
-                target = target[int(part) if isinstance(target, list) else part]
+                target = _child(target, part)
             node = target
-    return node
+    return cast("SchemaNode", node)
 
 
-def activity_block(kind: str) -> dict[str, Any]:
+def activity_block(kind: str) -> dict[str, SchemaNode]:
     """The rule of each field of one Activity content block, by block type."""
     return next(
         branch["properties"]
-        for branch in rule("activity", "content", "items", "oneOf")
+        for branch in rule("activity", "content", "items")["oneOf"]
         if branch["properties"]["type"]["const"] == kind
     )
 
@@ -92,7 +209,7 @@ def activity_text_bytes() -> int:
     return rule("activity", "section", "properties", "summary")["x-vis-max-bytes"]
 
 
-def valid_handle_id(value: Any) -> bool:
+def valid_handle_id(value: object) -> bool:
     """Whether `value` is the handle id of an Activity presentation."""
     limits = definition("activity", "handle_id")
     return (
@@ -113,7 +230,7 @@ def api_styles() -> list[str]:
     ]
 
 
-def _button_branch() -> dict[str, Any]:
+def _button_branch() -> SchemaNode:
     return next(
         branch
         for branch in definition("view", "component")["oneOf"]
@@ -121,7 +238,7 @@ def _button_branch() -> dict[str, Any]:
     )
 
 
-def button_variant_error(variant: Any) -> str | None:
+def button_variant_error(variant: object) -> str | None:
     """Answer why a declared button variant is invalid, or None when it is valid."""
     allowed = _button_branch()["properties"]["variant"]["enum"]
     if variant is None or variant in allowed:
@@ -129,7 +246,7 @@ def button_variant_error(variant: Any) -> str | None:
     return f"button variant must be one of {', '.join(allowed)}, not {variant!r}"
 
 
-def lanes_error(lanes: Any) -> str | None:
+def lanes_error(lanes: object) -> str | None:
     """Answer what makes the lanes of a timeline invalid, or None when they are valid.
 
     The lines are the shared node check of a timeline that holds `lanes`, as every
@@ -141,7 +258,7 @@ def lanes_error(lanes: Any) -> str | None:
     return joined_lines(lines) if lines else None
 
 
-def checked_lanes(lanes: Any) -> list[dict[str, Any]]:
+def checked_lanes(lanes: object) -> list[BuiltNode]:
     """Return timeline lanes with their defaults filled; refuse invalid lanes.
 
     Used by the test recorder when it materializes a timeline.
@@ -156,14 +273,19 @@ def checked_lanes(lanes: Any) -> list[dict[str, Any]]:
     return filled
 
 
-def _defaults(key: str) -> dict[str, Any]:
+class _SceneMesh(TypedDict):
+    vertices: list[list[float]]
+    faces: list[list[int]]
+
+
+def _defaults(key: str) -> JSONObject:
     properties = definition("view", key)["properties"]
     return {
         name: one["default"] for name, one in properties.items() if "default" in one
     }
 
 
-def scene_meshes() -> dict[str, dict[str, Any]]:
+def scene_meshes() -> dict[str, _SceneMesh]:
     """Return the builtin scene meshes by name, as the schema ships them."""
     return {
         branch["const"]: {
@@ -174,7 +296,7 @@ def scene_meshes() -> dict[str, dict[str, Any]]:
     }
 
 
-def _scene_branch() -> dict[str, Any]:
+def _scene_branch() -> SchemaNode:
     return next(
         branch
         for branch in definition("view", "component")["oneOf"]
@@ -182,9 +304,7 @@ def _scene_branch() -> dict[str, Any]:
     )
 
 
-def scene_objects(
-    held: list[dict[str, Any]], changes: list[dict[str, Any]]
-) -> list[dict[str, Any]]:
+def scene_objects(held: list[BuiltNode], changes: list[BuiltNode]) -> list[BuiltNode]:
     """Merge scene object changes by id, as the host does.
 
     A known object keeps every key that the change leaves out. A new object
@@ -205,7 +325,7 @@ def scene_objects(
     return merged
 
 
-def scene_node(node: dict[str, Any]) -> str | None:
+def scene_node(node: BuiltNode) -> str | None:
     """Fill a scene node's defaults in place; answer what makes it invalid."""
     properties = _scene_branch()["properties"]
     for name in ("background", "fov", "is_wrapping", "tick_ms"):
@@ -222,7 +342,7 @@ def scene_node(node: dict[str, Any]) -> str | None:
     return scene_error(node)
 
 
-def scene_error(node: dict[str, Any]) -> str | None:
+def scene_error(node: BuiltNode) -> str | None:
     """Answer what makes a scene's meshes or objects invalid, or None."""
     builtin = scene_meshes()
     meshes = node.get("meshes") or []
@@ -272,7 +392,7 @@ def _validator(name: str, definition: str | None) -> Draft202012Validator:
     )
 
 
-def _json_value(item: object) -> bool:
+def _json_value(item: object) -> TypeGuard[JSONValue]:
     import math
 
     if item is None or type(item) in (str, bool, int):
@@ -291,8 +411,8 @@ def _problem(error: ValidationError) -> str:
     field = ".".join(str(part) for part in error.absolute_path) or "declaration"
     rule, limit = error.validator, error.validator_value
     # The keyword determines the schema and instance shapes.
-    limit = cast(Any, limit)
-    instance = cast(Any, error.instance)
+    limit = cast("AuthorValue", limit)
+    instance = cast("AuthorValue", error.instance)
     if rule in ("maxLength", "minLength"):
         bound = "maximum" if rule == "maxLength" else "minimum"
         fix = f" Shorten the {field}." if rule == "maxLength" else ""
@@ -316,7 +436,7 @@ def _problem(error: ValidationError) -> str:
     return f"{field} breaks the {rule} rule."
 
 
-def problems(name: str, definition: str | None, value: Any) -> list[str]:
+def problems(name: str, definition: str | None, value: object) -> list[str]:
     """Readable rule failures of `value`, one line for each. Empty when it is valid.
 
     Each line names the field, the rule and its limit. It never echoes the value.
@@ -341,7 +461,7 @@ host_checks: ContextVar[bool] = ContextVar("blockether.vis.host_checks", default
 """True while the host discovers a source file. It then checks the whole declaration."""
 
 
-def declaration_problems(name: str, definition: str | None, value: Any) -> list[str]:
+def declaration_problems(name: str, definition: str | None, value: object) -> list[str]:
     """Check one part of a declaration, unless the host checks the whole.
 
     The host has its own validator. An extension worker may not have `jsonschema`.
@@ -351,8 +471,8 @@ def declaration_problems(name: str, definition: str | None, value: Any) -> list[
     return problems(name, definition, value)
 
 
-def _local_problems(name: str, definition: str | None, value: Any) -> list[str]:
-    errors = _validator(name, definition).iter_errors(value)
+def _local_problems(name: str, definition: str | None, value: object) -> list[str]:
+    errors = _validator(name, definition).iter_errors(cast("JSONValue", value))
     messages = [
         _problem(error)
         for error in sorted(errors, key=lambda e: list(map(str, e.absolute_path)))
@@ -360,7 +480,9 @@ def _local_problems(name: str, definition: str | None, value: Any) -> list[str]:
     if not messages and name == "extension" and definition is None:
         from ._extension_refs import problem
 
-        if issue := problem(value, schema(name)["x-vis-result-schema-children"]):
+        if issue := problem(
+            cast("BuiltNode", value), schema(name)["x-vis-result-schema-children"]
+        ):
             messages.append(issue)
     return messages
 
@@ -408,7 +530,7 @@ def clip(text: str, limit: int, *, is_detail: bool = False) -> str:
     return text[:start] + "\n\u2026\n" + text[len(text) - (limit - 3 - start) :]
 
 
-def log_entry_error(view: dict[str, Any], entry: dict[str, Any]) -> str | None:
+def log_entry_error(view: BuiltNode, entry: BuiltNode) -> str | None:
     """Answer why `entry` cannot go into the log of `view`, or None.
 
     Only an app takes a log entry, and an entry needs a known level and a message.
@@ -427,7 +549,7 @@ def log_entry_error(view: dict[str, Any], entry: dict[str, Any]) -> str | None:
     return None
 
 
-def cut_log_texts(op: Any) -> Any:
+def cut_log_texts(op: object) -> AuthorValue:
     """Log op `op` with its texts inside the entry bounds, as the engine cuts them
     before it checks a patch: the message is trimmed and cut, a blank detail is
     dropped and a long detail loses its middle. Another value stays as it is."""
@@ -444,9 +566,7 @@ def cut_log_texts(op: Any) -> Any:
     return op
 
 
-def append_log(
-    view: dict[str, Any], entry: dict[str, Any], *, at: int, source: str
-) -> dict[str, Any]:
+def append_log(view: BuiltNode, entry: BuiltNode, *, at: int, source: str) -> BuiltNode:
     """Put `entry` at the end of the log of app `view` and answer the new entry.
 
     The entry takes the next `seq`. A long message or detail is cut, so an entry
@@ -477,7 +597,7 @@ def append_log(
     return added
 
 
-def _log_rule(key: str) -> dict[str, Any]:
+def _log_rule(key: str) -> SchemaNode:
     return definition("view", "log_entry")["properties"][key]
 
 
@@ -574,7 +694,7 @@ def _picture_fault(code: str, **fields: object) -> ValueError:
     return ValueError(schema("view")["x-vis-picture-errors"][code].format(**fields))
 
 
-def read_picture(picture: Any) -> dict[str, Any]:
+def read_picture(picture: object) -> BuiltNode:
     """`picture` with `width` and `height` from its header; ValueError when Vis refuses it.
 
     The bytes must start like the media type, the header must give a size within
@@ -625,7 +745,7 @@ def media_type(data: bytes, kind: str) -> str | None:
     return None
 
 
-def _base64_bytes(data: Any) -> bytes | None:
+def _base64_bytes(data: object) -> bytes | None:
     """The bytes of base64 text `data` as Java's decoder reads them, or None."""
     import base64
     import binascii
@@ -643,7 +763,7 @@ def _base64_bytes(data: Any) -> bytes | None:
         return None
 
 
-def read_media(media: Any) -> None:
+def read_media(media: object) -> None:
     """Raise ValueError when Vis refuses the data of media source `media`.
 
     The bytes must start like the media type. Data over the length bound is
@@ -664,7 +784,7 @@ def read_media(media: Any) -> None:
         raise ValueError(f"media data is not {found} data")
 
 
-def _preview_nodes(node: dict[str, Any]) -> list[dict[str, Any]]:
+def _preview_nodes(node: BuiltNode) -> list[BuiltNode]:
     """The image and media nodes of the previews of diff `node`, else none."""
     previews = node.get("previews") if node.get("type") == "diff" else None
     return [
@@ -674,7 +794,7 @@ def _preview_nodes(node: dict[str, Any]) -> list[dict[str, Any]]:
     ]
 
 
-def node_media_bytes(node: dict[str, Any]) -> int:
+def node_media_bytes(node: BuiltNode) -> int:
     """The media bytes of one live node, including the previews of a diff."""
     if node.get("type") == "diff":
         return sum(node_media_bytes(one) for one in _preview_nodes(node))
@@ -686,7 +806,7 @@ def node_media_bytes(node: dict[str, Any]) -> int:
     )
 
 
-def media_budget_error(nodes: list[dict[str, Any]]) -> str | None:
+def media_budget_error(nodes: list[BuiltNode]) -> str | None:
     """None when the media of live `nodes` (a tree) fit the view bound, else why."""
     total = sum(node_media_bytes(node) for node in _wire_tree(nodes or []))
     most = definition("view", "live_view")["x-vis-max-media-bytes"]
@@ -695,14 +815,14 @@ def media_budget_error(nodes: list[dict[str, Any]]) -> str | None:
     return None
 
 
-def picture_byte_count(data: Any) -> int:
+def picture_byte_count(data: object) -> int:
     """How many bytes the base64 `data` of a picture holds."""
     if not isinstance(data, str):
         return 0
     return len(data) * 3 // 4 - (len(data[-2:]) - len(data[-2:].rstrip("=")))
 
 
-def node_picture_bytes(node: dict[str, Any]) -> int:
+def node_picture_bytes(node: BuiltNode) -> int:
     """The picture bytes of one live node, including pictures in its items."""
     kind = node.get("type")
     if kind == "diff":
@@ -723,10 +843,10 @@ def node_picture_bytes(node: dict[str, Any]) -> int:
     return 0
 
 
-def picture_budget_error(nodes: list[dict[str, Any]]) -> str | None:
+def picture_budget_error(nodes: list[BuiltNode]) -> str | None:
     """None when the pictures of live `nodes` (a tree) fit the view bound, else why."""
 
-    def tree(items: Iterable[dict[str, Any]] | None) -> Iterator[dict[str, Any]]:
+    def tree(items: Iterable[BuiltNode] | None) -> Iterator[BuiltNode]:
         for node in items or []:
             yield node
             yield from tree(node.get("children"))
@@ -749,21 +869,21 @@ def picture_budget_error(nodes: list[dict[str, Any]]) -> str | None:
 
 
 @cache
-def _messages() -> dict[str, Any]:
+def _messages() -> _Messages:
     return schema("common")["x-vis-error-messages"]
 
 
-def _clip_name(text: Any) -> str:
+def _clip_name(text: object) -> str:
     return str(text)[: _messages()["most_name_chars"]]
 
 
-def _number_text(n: Any) -> str:
+def _number_text(n: object) -> str:
     if isinstance(n, float) and n.is_integer() and abs(n) < 1e15:
         return str(int(n))
     return str(n)
 
 
-def _value_text(value: Any) -> str:
+def _value_text(value: object) -> str:
     if value is None:
         return "null"
     if isinstance(value, bool):
@@ -775,7 +895,7 @@ def _value_text(value: Any) -> str:
     return str(value)
 
 
-def _json_type(value: Any) -> str:
+def _json_type(value: object) -> str:
     if value is None:
         return "null"
     if isinstance(value, bool):
@@ -789,7 +909,7 @@ def _json_type(value: Any) -> str:
     return "array" if isinstance(value, list) else "object"
 
 
-def _render(template: str, values: dict[str, Any]) -> str:
+def _render(template: str, values: Mapping[str, object]) -> str:
     def value(match: re.Match[str]) -> str:
         found = values.get(match.group(1))
         return "" if found is None else str(found)
@@ -804,7 +924,9 @@ def rule_line(path: str, message: str, rule: str) -> str:
     )
 
 
-def named_line(path: str, rule_name: str, values: dict[str, Any] | None = None) -> str:
+def named_line(
+    path: str, rule_name: str, values: Mapping[str, object] | None = None
+) -> str:
     """The line of hand rule `rule_name` of the message table at `path`."""
     template, rule = _messages()["rules"][rule_name]
     shown = {
@@ -814,7 +936,7 @@ def named_line(path: str, rule_name: str, values: dict[str, Any] | None = None) 
     return rule_line(path, _render(template, shown), rule)
 
 
-def rule_text(rule_name: str, values: dict[str, Any]) -> str:
+def rule_text(rule_name: str, values: Mapping[str, object]) -> str:
     """The message of hand rule `rule_name` of the message table, without a path: the
     reason of a patch refusal that names its node itself."""
     template, _ = _messages()["rules"][rule_name]
@@ -837,8 +959,8 @@ def _error_lines(error: ValidationError, prefix: str = "") -> list[str]:
     )
     # These errors come from a named keyword in a schema object.
     keyword = cast(str, keyword)
-    limit = cast(Any, limit)
-    instance = cast(Any, error.instance)
+    limit = cast("AuthorValue", limit)
+    instance = cast("AuthorValue", error.instance)
 
     def line(message: str) -> str:
         return rule_line(where, message, keyword)
@@ -861,7 +983,7 @@ def _error_lines(error: ValidationError, prefix: str = "") -> list[str]:
         ]
     if keyword == "oneOf":
         # The branch whose discriminator `const` holds is the form the value chose.
-        by_branch: dict[Any, list] = {}
+        by_branch: dict[object, list] = {}
         for sub in error.context or []:
             by_branch.setdefault(sub.relative_schema_path[0], []).append(sub)
         chosen = [
@@ -921,7 +1043,7 @@ _NODE_SHAPE = {
 
 
 def _explain_lines(
-    name: str, target: str, value: Any, *, prefix: str = "", skip: str | None = None
+    name: str, target: str, value: object, *, prefix: str = "", skip: str | None = None
 ) -> list[str]:
     """The sorted, distinct fault lines of `value` against `target`. A failed
     `oneOf` gives the faults of the one branch whose discriminator `const` holds.
@@ -934,13 +1056,13 @@ def _explain_lines(
     )
     lines = {
         line
-        for error in _validator(name, target).iter_errors(check)
+        for error in _validator(name, target).iter_errors(cast("JSONValue", check))
         for line in _error_lines(error, prefix)
     }
     return sorted(lines)
 
 
-def form_kind_error(kind: Any, path: str) -> str | None:
+def form_kind_error(kind: object, path: str) -> str | None:
     """The schema fault when `kind` is not allowed in an Ask form."""
     excluded = definition("view", "form_component")["properties"]["type"]["not"]["enum"]
     if kind not in excluded:
@@ -956,7 +1078,7 @@ def _live_op_index() -> dict[str, int]:
     }
 
 
-def _live_op_lines(path: str, op: Any) -> list[str]:
+def _live_op_lines(path: str, op: object) -> list[str]:
     """The fault lines of wire patch op `op` at `path`. An op is checked against the
     one `live_op` variant that its `op` names, as the engine does: its validator
     reports at most ten errors, so a check against the whole union can stop before
@@ -968,7 +1090,8 @@ def _live_op_lines(path: str, op: Any) -> list[str]:
         lines = _explain_lines(
             "view", f"live_op/oneOf/{index}", op, prefix=path, skip="node_spec"
         )
-        return lines or _canvas_picture_lines(op.get("cards"), f"{path}/cards", True)
+        cards = op.get("cards") if isinstance(op, dict) else None
+        return lines or _canvas_picture_lines(cards, f"{path}/cards", True)
     table = _messages()["keywords"]
     if isinstance(op, dict):
         allowed = ", ".join(_live_op_index())
@@ -986,21 +1109,21 @@ def _live_op_lines(path: str, op: Any) -> list[str]:
     ]
 
 
-def live_patch_lines(patch: Any) -> list[str]:
+def live_patch_lines(patch: object) -> list[str]:
     """The sorted fault lines of wire live patch `patch`, which every host gives
     before it applies an op. The patch keys and the op list are checked with a
     stand-in op, and each op on its own."""
     ops = patch.get("ops") if isinstance(patch, dict) else None
-    shell = dict(patch) if isinstance(patch, dict) else patch
-    if isinstance(ops, list) and ops:
-        shell["ops"] = [{"op": "clear", "node_id": "p"}]
+    shell = patch
+    if isinstance(patch, dict) and isinstance(ops, list) and ops:
+        shell = {**patch, "ops": [{"op": "clear", "node_id": "p"}]}
     lines = set(_explain_lines("view", "live_patch", shell))
     for index, op in enumerate(ops if isinstance(ops, list) else []):
         lines.update(_live_op_lines(f"/ops/{index}", _filled_op(op)))
     return sorted(lines)
 
 
-def _filled_op(op: Any) -> Any:
+def _filled_op(op: object) -> AuthorValue:
     """Wire op `op` with each item filled as the host keeps it: see `_filled_item`. A
     lane without a `tone` is an `idle` lane, and a link with a scheme is a `url` link."""
     if not isinstance(op, dict):
@@ -1018,7 +1141,7 @@ def joined_lines(lines: list[str]) -> str:
     return text
 
 
-def fault_text(node_id: Any, lines: list[str]) -> str:
+def fault_text(node_id: object, lines: list[str]) -> str:
     """`node <id> <lines>` of node `node_id`, at most five lines."""
     return _render(
         _messages()["node"],
@@ -1034,7 +1157,7 @@ def view_fault_text(lines: list[str]) -> str:
     return _render(_messages()["view"], {"lines": joined_lines(lines)})
 
 
-def component_variant(node_type: Any) -> tuple[int, dict[str, Any]] | None:
+def component_variant(node_type: object) -> tuple[int, SchemaNode] | None:
     """The index and schema of the `component` variant of `node_type`, or None."""
     if not isinstance(node_type, str):
         return None
@@ -1044,7 +1167,14 @@ def component_variant(node_type: Any) -> tuple[int, dict[str, Any]] | None:
     return None
 
 
-def is_layout(node_type: Any) -> bool:
+def _component(node_type: object) -> SchemaNode:
+    """The schema of the `component` variant of the known type `node_type`."""
+    found = component_variant(node_type)
+    assert found is not None
+    return found[1]
+
+
+def is_layout(node_type: object) -> bool:
     """True when a node arranges children and sets the scope of a submit button."""
     found = component_variant(node_type)
     return (
@@ -1078,17 +1208,17 @@ def bounds(node_type: str) -> list[Bound]:
     ]
 
 
-def deepcopy_json(value: Any) -> Any:
+def deepcopy_json(value: object) -> AuthorValue:
     """A deep copy of JSON data. A tuple becomes a list, as on the wire."""
     return json.loads(json.dumps(value))
 
 
-def _ref_definition(rule: dict[str, Any]) -> dict[str, Any] | None:
+def _ref_definition(rule: SchemaNode) -> SchemaNode | None:
     found = re.fullmatch(r"#/\$defs/(.+)", str((rule.get("items") or {}).get("$ref")))
     return definition("view", found.group(1)) if found else None
 
 
-def _filled_defaults(item: dict[str, Any], shape: dict[str, Any]) -> dict[str, Any]:
+def _filled_defaults(item: BuiltNode, shape: SchemaNode) -> BuiltNode:
     """`item` with the schema default of each required key of `shape` that it leaves
     out, then with each key that `x-vis-fill` fills: `true` takes the schema default,
     a property name takes the value of that property."""
@@ -1112,7 +1242,7 @@ def _filled_defaults(item: dict[str, Any], shape: dict[str, Any]) -> dict[str, A
 _SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 
 
-def _filled_item(shape: dict[str, Any], key: str, item: Any) -> Any:
+def _filled_item(shape: SchemaNode, key: str, item: object) -> AuthorValue:
     if not isinstance(item, dict):
         return item
     item = _filled_defaults(item, shape)
@@ -1126,7 +1256,7 @@ def _filled_item(shape: dict[str, Any], key: str, item: Any) -> Any:
     return item
 
 
-def ordered_choice(options: Any, value: Any) -> Any:
+def ordered_choice(options: object, value: object) -> AuthorValue:
     """Keep a valid list in option order; leave invalid data for the node check."""
     if not isinstance(options, list) or not isinstance(value, list):
         return value
@@ -1137,14 +1267,14 @@ def ordered_choice(options: Any, value: Any) -> Any:
     return ordered if len(ordered) == len(picked) == len(value) else value
 
 
-def _wire_option_values(node: dict[str, Any]) -> list[Any]:
+def _wire_option_values(node: BuiltNode) -> list[JSONValue]:
     options = node.get("options")
     if not isinstance(options, list):
         return []
     return [option.get("value") for option in options if isinstance(option, dict)]
 
 
-def fill_live_node(node: Any) -> Any:
+def fill_live_node(node: object) -> AuthorValue:
     """A filled copy of live wire node `node`, as every host fills it: a null key is
     an absent key except for the value and default of a multiple select.
     A node without a type is a `plaintext` input, an input takes its
@@ -1153,36 +1283,36 @@ def fill_live_node(node: Any) -> Any:
     if not isinstance(node, dict):
         return node
     many = node.get("type") == "select" and node.get("is_multiple") is True
-    node = {
+    filled: BuiltNode = {
         key: value
         for key, value in node.items()
         if value is not None or (many and key in ("default", "value"))
     }
-    node.setdefault("type", "plaintext")
-    found = component_variant(node["type"])
-    shape = found[1] if found else {}
-    properties = shape.get("properties", {})
+    filled.setdefault("type", "plaintext")
+    found = component_variant(filled["type"])
+    shape = found[1] if found else None
+    properties = shape["properties"] if shape else {}
     if "is_secret" in properties:
-        node.pop("is_secret", None)
-        if "id" not in node and "name" in node:
-            node["id"] = node["name"]
-        if "id" in node:
-            node.setdefault("name", node["id"])
-            node.setdefault("label", node["id"])
+        filled.pop("is_secret", None)
+        if "id" not in filled and "name" in filled:
+            filled["id"] = filled["name"]
+        if "id" in filled:
+            filled.setdefault("name", filled["id"])
+            filled.setdefault("label", filled["id"])
     if shape:
-        node = _filled_defaults(node, shape)
+        filled = _filled_defaults(filled, shape)
     for key, rule in properties.items():
         item_shape = _ref_definition(rule)
-        if item_shape and isinstance(node.get(key), list):
-            node[key] = [_filled_item(item_shape, key, one) for one in node[key]]
-    if node["type"] == "select" and node.get("is_multiple") is True:
-        options = _wire_option_values(node)
+        if item_shape and isinstance(filled.get(key), list):
+            filled[key] = [_filled_item(item_shape, key, one) for one in filled[key]]
+    if filled["type"] == "select" and filled.get("is_multiple") is True:
+        options = _wire_option_values(filled)
         for key in ("default", "value"):
-            if key in node:
-                node[key] = ordered_choice(options, node[key])
-    if isinstance(node.get("children"), list):
-        node["children"] = [fill_live_node(child) for child in node["children"]]
-    return node
+            if key in filled:
+                filled[key] = ordered_choice(options, filled[key])
+    if isinstance(filled.get("children"), list):
+        filled["children"] = [fill_live_node(child) for child in filled["children"]]
+    return filled
 
 
 _LIVE_ITEMS = {
@@ -1193,7 +1323,7 @@ _LIVE_ITEMS = {
 }
 
 
-def live_items(key: str, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def live_items(key: str, items: list[BuiltNode]) -> list[BuiltNode]:
     """Return appended live items as the host keeps them; refuse a missing key."""
     shape = definition("view", _LIVE_ITEMS[key])
     result = []
@@ -1208,7 +1338,7 @@ def live_items(key: str, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return result
 
 
-def _non_finite_paths(value: Any, path: str = "") -> list[str]:
+def _non_finite_paths(value: object, path: str = "") -> list[str]:
     if isinstance(value, dict):
         return [
             p for k, v in value.items() for p in _non_finite_paths(v, f"{path}/{k}")
@@ -1230,7 +1360,7 @@ def _repeated(ids: Iterable[object]) -> str | None:
     return min((one for one, n in counts.items() if n > 1), default=None)
 
 
-def _is_number(value: Any) -> TypeGuard[int | float]:
+def _is_number(value: object) -> TypeGuard[int | float]:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
@@ -1239,7 +1369,7 @@ def _char_count(text: str) -> int:
     return len(text.encode("utf-16-le")) // 2
 
 
-def input_branches() -> dict[str, dict[str, Any]]:
+def input_branches() -> dict[str, SchemaNode]:
     """The schema of each input component of a view, by type.
 
     An input component holds one answer, so its schema has `is_required`.
@@ -1284,12 +1414,19 @@ def _input_kinds() -> tuple[set[str], set[str]]:
     return secret_input_types(), text
 
 
-def _range_defaults() -> dict[str, Any]:
-    properties = component_variant("range")[1]["properties"]  # type: ignore[index]
+class _TextForm(TypedDict):
+    """The `pattern` of a text and the `form` that a person reads."""
+
+    pattern: str
+    form: str
+
+
+def _range_defaults() -> JSONObject:
+    properties = _component("range")["properties"]
     return {key: properties[key]["default"] for key in ("min", "max", "step")}
 
 
-def datetime_modes() -> dict[str, dict[str, str]]:
+def datetime_modes() -> dict[str, _TextForm]:
     """Each datetime mode with the `pattern` of its text and the `form` a person reads."""
     return {
         branch["const"]: {
@@ -1302,13 +1439,12 @@ def datetime_modes() -> dict[str, dict[str, str]]:
 
 def datetime_default_mode() -> str:
     """The mode of a datetime input that declares none."""
-    properties = component_variant("datetime")[1]["properties"]  # type: ignore[index]
-    return properties["mode"]["default"]
+    return str(_component("datetime")["properties"]["mode"]["default"])
 
 
-def is_datetime_text(mode: Any, value: Any) -> bool:
+def is_datetime_text(mode: object, value: object) -> bool:
     """True when `value` is text in the form of datetime `mode`."""
-    rule = datetime_modes().get(mode or datetime_default_mode())
+    rule = datetime_modes().get(str(mode or datetime_default_mode()))
     return (
         rule is not None
         and isinstance(value, str)
@@ -1316,7 +1452,7 @@ def is_datetime_text(mode: Any, value: Any) -> bool:
     )
 
 
-def datetime_complaint(node: dict[str, Any], value: str) -> str | None:
+def datetime_complaint(node: BuiltNode, value: str) -> str | None:
     """What makes text `value` no answer of datetime input `node`, or None. Text of one
     mode sorts in time order."""
     mode = node.get("mode") or datetime_default_mode()
@@ -1330,7 +1466,7 @@ def datetime_complaint(node: dict[str, Any], value: str) -> str | None:
     return None
 
 
-def _in_domain(node: dict[str, Any], value: Any, *, is_default: bool) -> bool:
+def _in_domain(node: BuiltNode, value: object, *, is_default: bool) -> bool:
     kind = node.get("type")
     if kind == "datetime":
         if value is None:
@@ -1390,12 +1526,12 @@ def _in_domain(node: dict[str, Any], value: Any, *, is_default: bool) -> bool:
     return False
 
 
-def input_accepts(node: dict[str, Any], value: Any) -> bool:
+def input_accepts(node: BuiltNode, value: object) -> bool:
     """True when an input can hold a value in its declared domain."""
     return _in_domain(node, value, is_default=False)
 
 
-def _input_lines(node: dict[str, Any]) -> list[str]:
+def _input_lines(node: BuiltNode) -> list[str]:
     secret_kinds, _ = _input_kinds()
     kind = node.get("type")
     lines = []
@@ -1447,7 +1583,7 @@ def _input_lines(node: dict[str, Any]) -> list[str]:
     return lines
 
 
-def _picture_reason(raw: dict[str, Any]) -> str | None:
+def _picture_reason(raw: BuiltNode) -> str | None:
     try:
         read_picture(raw)
     except ValueError as error:
@@ -1456,7 +1592,7 @@ def _picture_reason(raw: dict[str, Any]) -> str | None:
     return None
 
 
-def _media_reason(raw: dict[str, Any]) -> str | None:
+def _media_reason(raw: BuiltNode) -> str | None:
     try:
         read_media(raw)
     except ValueError as error:
@@ -1465,7 +1601,7 @@ def _media_reason(raw: dict[str, Any]) -> str | None:
     return None
 
 
-def _ids(items: Any) -> list[Any]:
+def _ids(items: Iterable[object] | None) -> list[AuthorValue]:
     return [one.get("id") if isinstance(one, dict) else None for one in items or []]
 
 
@@ -1481,12 +1617,12 @@ def blank_live_text(value: str) -> bool:
     return not value.strip(_LIVE_WHITESPACE)
 
 
-def trim_live_id(value: Any) -> Any:
+def trim_live_id(value: object) -> AuthorValue:
     """Trim a live id as the engine does, leaving a blank or invalid value as given."""
     return (value.strip(_LIVE_WHITESPACE) or value) if isinstance(value, str) else value
 
 
-def _canvas_card_ids(card: dict[str, Any]) -> dict[str, Any]:
+def _canvas_card_ids(card: BuiltNode) -> BuiltNode:
     card = dict(card, id=trim_live_id(card["id"]))
     if "parent" in card:
         card["parent"] = trim_live_id(card["parent"])
@@ -1497,7 +1633,7 @@ def _canvas_card_ids(card: dict[str, Any]) -> dict[str, Any]:
     return card
 
 
-def normalize_canvas_ids(node: dict[str, Any]) -> None:
+def normalize_canvas_ids(node: BuiltNode) -> None:
     """Normalize the item ids and references of a validated canvas in place."""
     if node.get("type") != "canvas":
         return
@@ -1508,7 +1644,7 @@ def normalize_canvas_ids(node: dict[str, Any]) -> None:
         node["selected_ids"] = [trim_live_id(one) for one in node["selected_ids"]]
 
 
-def _canvas_picture_lines(cards: Any, path: str, is_declaration: bool) -> list[str]:
+def _canvas_picture_lines(cards: object, path: str, is_declaration: bool) -> list[str]:
     """Faults in the pictures of the cards at `path`."""
     lines = []
     for i, card in enumerate(cards if isinstance(cards, list) else []):
@@ -1530,11 +1666,11 @@ def _canvas_picture_lines(cards: Any, path: str, is_declaration: bool) -> list[s
     return lines
 
 
-def _hand_lines(node: dict[str, Any], *, is_declaration: bool) -> list[str]:
+def _hand_lines(node: BuiltNode, *, is_declaration: bool) -> list[str]:
     """The rules of filled node `node` that JSON Schema cannot say. Each one is a
     case of `live-view-checks.json`."""
     kind = node.get("type")
-    properties = component_variant(kind)[1]["properties"]  # type: ignore[index]
+    properties = _component(kind)["properties"]
     lines = []
     if is_declaration:
         lines += [
@@ -1673,7 +1809,7 @@ def _hand_lines(node: dict[str, Any], *, is_declaration: bool) -> list[str]:
         if (one := _repeated(_ids(objects))) is not None:
             lines.append(named_line("/objects", "repeated_item_id", {"id": one}))
 
-        def flat(items: Iterable[int | list[Any]] | None) -> Iterator[int]:
+        def flat(items: Iterable[AuthorValue] | None) -> Iterator[AuthorValue]:
             for item in items or []:
                 yield from flat(item) if isinstance(item, list) else [item]
 
@@ -1701,7 +1837,7 @@ def _hand_lines(node: dict[str, Any], *, is_declaration: bool) -> list[str]:
     return lines
 
 
-def live_node_lines(node: Any, *, is_declaration: bool = True) -> list[str]:
+def live_node_lines(node: object, *, is_declaration: bool = True) -> list[str]:
     """The sorted fault lines of wire node `node` after `fill_live_node`. A line
     names the path in the node, the broken rule and its keyword, never a value.
     With `is_declaration`, a key that only the host writes is a fault. The faults
@@ -1754,13 +1890,13 @@ def live_node_lines(node: Any, *, is_declaration: bool = True) -> list[str]:
     return sorted(set(lines))
 
 
-def error_card(node_id: str, text: str) -> dict[str, Any]:
+def error_card(node_id: str, text: str) -> BuiltNode:
     """The node that a host shows in place of node `node_id` with fault `text`. The
     text is not cut, because the schema gives a status text no length bound."""
     return {"id": node_id, "type": "status", "tone": "error", "text": text}
 
 
-def live_node_fault(node: Any, *, is_declaration: bool = True) -> str | None:
+def live_node_fault(node: object, *, is_declaration: bool = True) -> str | None:
     """The fault text of one wire node, or None when it is valid."""
     lines = live_node_lines(node, is_declaration=is_declaration)
     if not lines:
@@ -1771,8 +1907,8 @@ def live_node_fault(node: Any, *, is_declaration: bool = True) -> str | None:
 class Dropped(NamedTuple):
     """A shortcut that a host drops, because it names a node with a fault."""
 
-    key: Any
-    node_id: Any
+    key: object
+    node_id: object
     note: str
 
 
@@ -1807,7 +1943,7 @@ _VIEW_STAMPS = {
 }
 
 
-def _wire_tree(nodes: Any, *, commands: bool = True) -> Iterator[dict[str, Any]]:
+def _wire_tree(nodes: object, *, commands: bool = True) -> Iterator[BuiltNode]:
     for node in nodes if isinstance(nodes, list) else []:
         if isinstance(node, dict):
             yield node
@@ -1815,7 +1951,7 @@ def _wire_tree(nodes: Any, *, commands: bool = True) -> Iterator[dict[str, Any]]
                 yield from _wire_tree(node.get("children"), commands=commands)
 
 
-def _shortcut_lines(view: dict[str, Any], nodes: Any) -> list[str]:
+def _shortcut_lines(view: BuiltNode, nodes: object) -> list[str]:
     """The view faults of the shortcuts: only an app takes shortcuts, a key is bound
     once, and a `node_id` names a button or a selectable card of the view. The
     schema holds the shape of each shortcut."""
@@ -1852,7 +1988,7 @@ def _shortcut_lines(view: dict[str, Any], nodes: Any) -> list[str]:
     return lines
 
 
-def _header_lines(view: dict[str, Any], nodes: Any) -> list[str]:
+def _header_lines(view: BuiltNode, nodes: object) -> list[str]:
     """The view faults of the header: only an app takes a header, and each id names
     a top node of a header kind. The schema holds the shape of the list."""
     header = view.get("header")
@@ -1885,17 +2021,19 @@ def _header_lines(view: dict[str, Any], nodes: Any) -> list[str]:
     return lines
 
 
-def live_op_target_lines(node_type: Any, node_id: Any, op: dict[str, Any]) -> list[str]:
+def live_op_target_lines(
+    node_type: object, node_id: object, op: BuiltNode
+) -> list[str]:
     """The sorted fault lines of wire op `op` on a node of wire type `node_type`, from
     `x-vis-patch-targets`: the op does not apply to that type, or a key of the op that
     the type does not take. An op without a target table has no lines. A thread op on
     a thread node must name the id `node_id` of that node."""
-    name = op.get("op")
+    name = str(op.get("op"))
     table = definition("view", "live_op")["x-vis-patch-targets"].get(name)
     values = {"op": name, "type": node_type}
     if name == "description" or not isinstance(table, dict):
         return []
-    if node_type not in table:
+    if not isinstance(node_type, str) or node_type not in table:
         return [named_line("/op", "op_target", values)]
     taken = set(table[node_type]) | {"op", "node_id"}
     lines = [
@@ -1917,7 +2055,9 @@ def _fault_key(line: str) -> tuple[str, str | None]:
     return line.split(" - ", 1)[0], rule.group(1) if rule else None
 
 
-def live_patched_lines(lines_of: Any, before: Any, after: Any) -> list[str]:
+def live_patched_lines(
+    lines_of: Callable[[object], list[str]], before: object, after: object
+) -> list[str]:
     """The fault lines of `after` whose path and rule `before` did not have: a patch
     is refused only for a fault that it adds, not for one that it makes smaller or
     larger."""
@@ -1925,7 +2065,7 @@ def live_patched_lines(lines_of: Any, before: Any, after: Any) -> list[str]:
     return [line for line in lines_of(after) if _fault_key(line) not in had]
 
 
-def live_patch_refusal(patch: Any, view_id: str, seq: int) -> str | None:
+def live_patch_refusal(patch: object, view_id: str, seq: int) -> str | None:
     """The refusal text of wire live patch `patch` for the view `view_id` at `seq`,
     before any op applies, or None. A patch that names its own `view_id` or `seq`
     is refused: the host stamps them."""
@@ -1945,7 +2085,7 @@ def live_patch_refusal(patch: Any, view_id: str, seq: int) -> str | None:
     return None
 
 
-def missing_node_text(node_id: Any, ids: list[Any]) -> str:
+def missing_node_text(node_id: object, ids: Iterable[object]) -> str:
     """The refusal of a node op that names node `node_id`, which the view with node
     ids `ids` does not hold, as the engine gives it."""
     ids_text = ", ".join(str(one) for one in ids)
@@ -1954,14 +2094,21 @@ def missing_node_text(node_id: Any, ids: list[Any]) -> str:
     )
 
 
-def live_collection(node_type: Any) -> str | None:
+def live_collection(node_type: object) -> str | None:
     """The key of the items that a node of wire type `node_type` holds, or None: the
     first key that an append takes in `x-vis-patch-targets`."""
+    if not isinstance(node_type, str):
+        return None
     keys = definition("view", "live_op")["x-vis-patch-targets"]["append"].get(node_type)
     return keys[0] if keys else None
 
 
-def _upserted(held: Any, incoming: Any, *, is_merged: bool = False) -> list[Any]:
+def _upserted(
+    held: Iterable[AuthorValue] | None,
+    incoming: Iterable[AuthorValue] | None,
+    *,
+    is_merged: bool = False,
+) -> list[AuthorValue]:
     """`incoming` merged into `held` by id: an item keeps the position that it was
     first given. Only a table group declaration merges onto the one before it."""
     merged = list(held or [])
@@ -1977,7 +2124,7 @@ def _upserted(held: Any, incoming: Any, *, is_merged: bool = False) -> list[Any]
     return merged
 
 
-def _filled_items(key: str, items: Any) -> Any:
+def _filled_items(key: str, items: object) -> AuthorValue:
     """`items` of collection `key` with the schema defaults of each item."""
     if key not in _LIVE_ITEMS or not isinstance(items, list):
         return items
@@ -1985,7 +2132,7 @@ def _filled_items(key: str, items: Any) -> Any:
     return [_filled_item(shape, key, one) for one in items]
 
 
-def _pruned_selection(node: dict[str, Any]) -> None:
+def _pruned_selection(node: BuiltNode) -> None:
     """A selection names only rows or cards that still exist."""
     if node.get("type") in ("table", "canvas") and "selected_ids" in node:
         held = node.get(live_collection(node["type"]) or "") or []
@@ -1993,7 +2140,7 @@ def _pruned_selection(node: dict[str, Any]) -> None:
         node["selected_ids"] = [one for one in node["selected_ids"] if one in kept]
 
 
-def log_text(text: Any) -> str:
+def log_text(text: object) -> str:
     """Make terminal controls visible without interpreting or deleting log text."""
     return "".join(
         f"\\u{ord(char):04x}"
@@ -2003,12 +2150,12 @@ def log_text(text: Any) -> str:
     )
 
 
-def _trimmed(value: Any) -> str | None:
+def _trimmed(value: object) -> str | None:
     """Text `value` without the spaces at its ends, or None for blank text or no text."""
     return value.strip() or None if isinstance(value, str) else None
 
 
-def _live_message(message: Any, author: dict[str, Any], at: int) -> Any:
+def _live_message(message: object, author: JSONObject, at: int) -> AuthorValue:
     """Message `message` of a thread op as the host keeps it: a trimmed id or a new
     one, the owner `author` and the time `at` when it gives none."""
     if not isinstance(message, dict):
@@ -2024,7 +2171,7 @@ def _live_message(message: Any, author: dict[str, Any], at: int) -> Any:
     return kept
 
 
-def _live_thread(thread: Any, author: dict[str, Any], at: int) -> Any:
+def _live_thread(thread: object, author: JSONObject, at: int) -> AuthorValue:
     """Thread `thread` of a thread op as the host keeps it. A blank draft of a
     thread with messages is an empty draft: the human adds the messages without a
     note. Another blank draft is no draft. A value that does not fit stays, so the
@@ -2057,7 +2204,7 @@ PATCH_REFUSAL = "Invalid live-view patch: "
 
 
 def check_canvas_reply(
-    body: Any, thread_id: Any, item_id: Any, submission_id: Any
+    body: object, thread_id: object, item_id: object, submission_id: object
 ) -> None:
     """Refuse reply text that does not fit the canvas thread rules."""
     canvas = component_variant("canvas")
@@ -2076,14 +2223,14 @@ def check_canvas_reply(
             )
 
 
-def owner_author(extension: Any = None) -> dict[str, Any]:
+def owner_author(extension: object = None) -> JSONObject:
     """The author that the host writes on a message of the owner: extension
     `extension` by name, or, without a name, the agent of the sandbox."""
     name = _trimmed(extension)
     return {"kind": "extension", "name": name} if name else {"kind": "agent"}
 
 
-def stamp_live_threads(node: Any, at: int, author: Any = None) -> None:
+def stamp_live_threads(node: object, at: int, author: JSONObject | None = None) -> None:
     """Write each thread of node `node` in place as the host keeps it when a view opens
     or an op adds the node: the owner `author` (by default the agent) on each message,
     an id, and the time `at` when a message gives none."""
@@ -2100,7 +2247,7 @@ def stamp_live_threads(node: Any, at: int, author: Any = None) -> None:
         node["threads"] = [_live_thread(one, author, at) for one in node["threads"]]
 
 
-def owner_live_thread(node: dict[str, Any], thread: Any) -> Any:
+def owner_live_thread(node: BuiltNode, thread: object) -> AuthorValue:
     """Thread `thread` of an owner's thread op on node `node` as it lands: a message
     that the host stored keeps the stored copy, found by id, and the saved draft of
     the human stays. An owner never writes a draft."""
@@ -2138,12 +2285,12 @@ def owner_live_thread(node: dict[str, Any], thread: Any) -> Any:
 
 
 def apply_live_node_op(
-    node: dict[str, Any],
-    op: dict[str, Any],
+    node: BuiltNode,
+    op: BuiltNode,
     *,
-    author: dict[str, Any] | None = None,
+    author: JSONObject | None = None,
     at: int = 0,
-) -> dict[str, Any]:
+) -> BuiltNode:
     """Node `node` after node op `op`, as every host applies it, on a copy. A
     ValueError carries the fault text when the shared target table refuses the op.
     `apply_live_ops` checks the node after the op. A message of a
@@ -2268,7 +2415,7 @@ def apply_live_node_op(
     return node
 
 
-def _live_tree(nodes: Any) -> Iterator[dict[str, Any]]:
+def _live_tree(nodes: Iterable[BuiltNode] | None) -> Iterator[BuiltNode]:
     """Each node of `nodes` and of their children, at any depth."""
     for node in nodes or []:
         yield node
@@ -2276,12 +2423,13 @@ def _live_tree(nodes: Any) -> Iterator[dict[str, Any]]:
 
 
 def _live_place(
-    nodes: Any, node_id: Any, parent: Any = None
-) -> tuple[list[Any], int, Any] | None:
+    nodes: list[BuiltNode] | None, node_id: object, parent: BuiltNode | None = None
+) -> tuple[list[BuiltNode], int, BuiltNode | None] | None:
     """The list that holds the node `node_id` at any depth, its index there and the
     parent that holds the list, or None at the top."""
     for index, node in enumerate(nodes or []):
         if node.get("id") == node_id:
+            assert nodes is not None  # The loop found the node in it.
             return nodes, index, parent
         if isinstance(node.get("children"), list):
             if (found := _live_place(node["children"], node_id, node)) is not None:
@@ -2289,20 +2437,20 @@ def _live_place(
     return None
 
 
-def _checked_live_node(node: Any) -> None:
+def _checked_live_node(node: object) -> None:
     """Refuse the patch when node `node` breaks its own rules after an op."""
     if node is not None and (fault := live_node_fault(node, is_declaration=False)):
         raise ValueError(PATCH_REFUSAL + fault)
 
 
 def apply_live_ops(
-    view: dict[str, Any],
-    ops: list[dict[str, Any]],
+    view: BuiltNode,
+    ops: list[BuiltNode],
     *,
-    kept: Any,
+    kept: Callable[[BuiltNode], BuiltNode],
     at: int,
-    author: dict[str, Any] | None = None,
-) -> list[Any]:
+    author: JSONObject | None = None,
+) -> list[BuiltNode | None]:
     """Apply the ops of a live patch that `live_patch_refusal` accepted to `view` in
     place, as every host applies them, then check the patched view. `kept` gives an
     added node as the host keeps it; `at` is the time of a log entry or a message.
@@ -2316,7 +2464,7 @@ def apply_live_ops(
     The check order is the same in every host: after each op, the node that it
     changed, and for `add-node` or `remove-node` also the parent that holds the node;
     the first fault refuses. After the last op, the view faults."""
-    written: list[Any] = []
+    written: list[BuiltNode | None] = []
     for op in ops:
         name = op.get("op")
         if name == "add-node":
@@ -2379,7 +2527,7 @@ def apply_live_ops(
     return written
 
 
-def live_view_faults(view: Any, *, is_declaration: bool = True) -> ViewFaults:
+def live_view_faults(view: object, *, is_declaration: bool = True) -> ViewFaults:
     """Check live wire view `view` as every host does, on a copy.
 
     A view line refuses the whole view: not a map, a view key that the schema
@@ -2392,17 +2540,17 @@ def live_view_faults(view: Any, *, is_declaration: bool = True) -> ViewFaults:
         return ViewFaults([named_line("/", "view_not_map")], {})
     try:
         # The check reads what crosses the wire: a tuple is sent as a list.
-        view = deepcopy_json(view)
+        sent: BuiltNode = deepcopy_json(view)
     except (TypeError, ValueError):
         return ViewFaults([named_line("/", "view_not_json")], {})
     if "channel_id" in view and "channel_ids" not in view:
-        view["channel_ids"] = [view.pop("channel_id")]
-    nodes = view.get("nodes")
+        sent["channel_ids"] = [sent.pop("channel_id")]
+    nodes = sent.get("nodes")
     if isinstance(nodes, list):
         nodes = [fill_live_node(node) for node in nodes]
     stamped = {
         **_VIEW_STAMPS,
-        **{k: v for k, v in view.items() if k != "nodes"},
+        **{k: v for k, v in sent.items() if k != "nodes"},
         # Each node is checked on its own; here the view only counts them.
         "nodes": [{"id": "node", "type": "divider"} for _ in nodes]
         if isinstance(nodes, list)
@@ -2427,9 +2575,9 @@ def live_view_faults(view: Any, *, is_declaration: bool = True) -> ViewFaults:
         lines += [
             named_line(f"/{key}", "read_only")
             for key, rule in sorted(properties.items())
-            if rule.get("readOnly") and key in view
+            if rule.get("readOnly") and key in sent
         ]
-    shortcuts = _shortcut_lines(view, nodes) + _header_lines(view, nodes)
+    shortcuts = _shortcut_lines(sent, nodes) + _header_lines(sent, nodes)
     # A shortcut rule names the problem of its path; the oneOf line says less.
     covered = {line.split(" - ", 1)[0] for line in shortcuts}
     lines = [
@@ -2461,9 +2609,9 @@ def live_view_faults(view: Any, *, is_declaration: bool = True) -> ViewFaults:
     if lines:
         return ViewFaults(sorted(set(lines)), {})
     found: dict[str, str] = {}
-    broken: set[Any] = set()
+    broken: set[object] = set()
 
-    def walk(node: dict[str, Any]) -> None:
+    def walk(node: BuiltNode) -> None:
         node_lines = live_node_lines(node, is_declaration=is_declaration)
         if node_lines:
             found[node["id"]] = fault_text(node["id"], node_lines)
@@ -2473,7 +2621,7 @@ def live_view_faults(view: Any, *, is_declaration: bool = True) -> ViewFaults:
                 if isinstance(child, dict):
                     walk(child)
 
-    for node in nodes:
+    for node in nodes or []:
         walk(node)
     dropped = tuple(
         Dropped(
@@ -2485,7 +2633,7 @@ def live_view_faults(view: Any, *, is_declaration: bool = True) -> ViewFaults:
                 {"id": _value_text(shortcut.get("node_id"))},
             ),
         )
-        for index, shortcut in enumerate(view.get("shortcuts") or [])
+        for index, shortcut in enumerate(sent.get("shortcuts") or [])
         if isinstance(shortcut, dict) and shortcut.get("node_id") in broken
     )
     return ViewFaults([], found, dropped)

@@ -5,7 +5,7 @@ from __future__ import annotations
 import inspect
 from collections.abc import Callable
 from functools import wraps
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, cast
 
 from . import _binding
 from ._wire import JSONValue
@@ -28,8 +28,8 @@ def activity_spec(activity: Activity | None) -> dict[str, JSONValue] | None:
 
 
 def activity_call(
-    fn: Callable[..., Any], activity: Activity | None
-) -> Callable[..., Any]:
+    fn: Callable[..., object], activity: Activity | None
+) -> Callable[..., object]:
     activity_spec(activity)
     if activity is None or activity.render is None:
         return fn
@@ -37,11 +37,10 @@ def activity_call(
 
     def render(
         phase: str,
-        args: tuple[Any, ...],
-        kwargs: dict[str, Any],
-        *,
-        result: object = None,
-        error: BaseException | None = None,
+        args: tuple[object, ...],
+        kwargs: dict[str, object],
+        result: object,
+        error: BaseException | None,
     ) -> ActivityPresentation | None:
         presentation = renderer(
             phase=phase, args=args, kwargs=kwargs, result=result, error=error
@@ -49,11 +48,15 @@ def activity_call(
         return presentation if isinstance(presentation, ActivityPresentation) else None
 
     def publish(
-        phase: str, args: tuple[Any, ...], kwargs: dict[str, Any], **outcome: Any
+        phase: str,
+        args: tuple[object, ...],
+        kwargs: dict[str, object],
+        result: object = None,
+        error: BaseException | None = None,
     ) -> None:
         try:
             binding = _binding.current.get()
-            presentation = render(phase, args, kwargs, **outcome)
+            presentation = render(phase, args, kwargs, result, error)
             if (
                 presentation is not None
                 and binding is not None
@@ -68,11 +71,15 @@ def activity_call(
             pass  # Presentation must not change the tool result.
 
     async def apublish(
-        phase: str, args: tuple[Any, ...], kwargs: dict[str, Any], **outcome: Any
+        phase: str,
+        args: tuple[object, ...],
+        kwargs: dict[str, object],
+        result: object = None,
+        error: BaseException | None = None,
     ) -> None:
         try:
             binding = _binding.current.get()
-            presentation = render(phase, args, kwargs, **outcome)
+            presentation = render(phase, args, kwargs, result, error)
             if (
                 presentation is not None
                 and binding is not None
@@ -87,7 +94,7 @@ def activity_call(
             pass  # Presentation must not change the tool result.
 
     @wraps(fn)
-    async def ainvoke(*args: Any, **kwargs: Any) -> Any:
+    async def ainvoke(*args: object, **kwargs: object) -> object:
         if activity.show_start:
             await apublish("start", args, kwargs)
         try:
@@ -104,7 +111,7 @@ def activity_call(
         return ainvoke
 
     @wraps(fn)
-    def invoke(*args: Any, **kwargs: Any) -> Any:
+    def invoke(*args: object, **kwargs: object) -> object:
         if activity.show_start:
             publish("start", args, kwargs)
         try:

@@ -26,7 +26,6 @@ from copy import deepcopy
 from pathlib import Path
 from typing import (
     TYPE_CHECKING,
-    Any,
     Never,
     NotRequired,
     TypedDict,
@@ -40,11 +39,11 @@ from blockether.vis._wire import _SignalWire
 if TYPE_CHECKING:
     from blockether.vis._host_protocol import Host
     from blockether.vis._types_generated import (
-        JSONValue,
         SdkViewEvents,
         SdkViewStatus,
         ViewEnding,
     )
+    from blockether.vis._wire import BuiltNode, JSONObject, JSONValue
     from blockether.vis.testing import _LocalLiveWatches, _ViewReadiness
 
 _T = TypeVar("_T")
@@ -608,7 +607,7 @@ def _option_pair(option: JSONValue) -> tuple[JSONValue, str]:
     return option, str(option)
 
 
-def _field_nodes(nodes: Iterable[object] | None) -> Iterator[dict[str, Any]]:
+def _field_nodes(nodes: Iterable[object] | None) -> Iterator[BuiltNode]:
     # Flatten visual layouts in reading order.
     for node in nodes or []:
         if not isinstance(node, dict):
@@ -629,7 +628,7 @@ def _print_decor(node: Mapping[str, object]) -> None:
         print(textwrap.fill(text, 78), file=sys.stderr)
 
 
-def _prompt(node: Mapping[str, Any], kind: str) -> JSONValue:
+def _prompt(node: BuiltNode, kind: str) -> JSONValue:
     label = str(node.get("label") or node.get("name"))
     description = node.get("description")
     if description:
@@ -691,7 +690,7 @@ def _prompt(node: Mapping[str, Any], kind: str) -> JSONValue:
 
 
 def _validate(
-    node: dict[str, Any],
+    node: BuiltNode,
     value: JSONValue,
     values: Mapping[str, JSONValue],
     counts: Mapping[str, int],
@@ -875,8 +874,12 @@ def _check_node(node: object, seen: set[str]) -> str | None:
         if "maxItems" in rule and len(options) > rule["maxItems"]:
             return f"{name!r} is a {kind} and takes at most {rule['maxItems']} options"
     if kind == "otp":
-        boxes = node.get("max_length") or node.get("min_length") or _OTP["default"]
-        if int(boxes) > int(_OTP["maximum"]):
+        boxes = (
+            node.get("max_length")
+            or node.get("min_length")
+            or int(str(_OTP["default"]))
+        )
+        if int(boxes) > _OTP["maximum"]:
             return "{!r} asks for {} boxes, more than the {} a dialog fits".format(
                 name,
                 boxes,
@@ -950,7 +953,7 @@ _LIVE_HANDLE_OPS = (
 
 class _HeldLive(TypedDict):
     view_id: str
-    view: dict[str, Any]
+    view: BuiltNode
     seq: int
     condition: threading.Condition
     watches: _LocalLiveWatches
@@ -960,13 +963,13 @@ class _HeldLive(TypedDict):
 _LIVE_VIEWS: dict[str, _HeldLive] = {}
 
 
-def _live_author() -> dict[str, JSONValue]:
+def _live_author() -> JSONObject:
     """The author that Vis writes on a message of the owner. `VIS_OUTSIDE_EXTENSION`
     names the extension that owns the views; without it the owner is the agent."""
     return _contracts.owner_author(os.environ.get("VIS_OUTSIDE_EXTENSION"))
 
 
-def _live_node_kept(node: dict[str, Any]) -> dict[str, Any]:
+def _live_node_kept(node: BuiltNode) -> BuiltNode:
     """`node` as this host keeps it: the schema defaults, the keys that the host
     writes, and log text made visible."""
     node = _contracts.fill_live_node(node)
@@ -994,12 +997,12 @@ def _live_node_kept(node: dict[str, Any]) -> dict[str, Any]:
     return node
 
 
-def _live_cards(view: dict[str, Any], faults: Mapping[str, str]) -> None:
+def _live_cards(view: BuiltNode, faults: Mapping[str, str]) -> None:
     """Show each node of `faults` as an error card, as the engine does, and log it."""
     if not faults:
         return
 
-    def swap(nodes: list[dict[str, Any]]) -> None:
+    def swap(nodes: list[BuiltNode]) -> None:
         for index, node in enumerate(nodes):
             node_id = node.get("id")
             if isinstance(node_id, str) and node_id in faults:
@@ -1012,7 +1015,7 @@ def _live_cards(view: dict[str, Any], faults: Mapping[str, str]) -> None:
         _live_fault(view, node_id, text)
 
 
-def _live_fault(view: dict[str, Any], node_id: str, text: str) -> dict[str, Any]:
+def _live_fault(view: BuiltNode, node_id: str, text: str) -> BuiltNode:
     """Tell the fault of one node on stderr and in the app log; answer its error card."""
     print(f"! {text}", file=sys.stderr)
     if view.get("placement") == "attachment":
@@ -1021,7 +1024,7 @@ def _live_fault(view: dict[str, Any], node_id: str, text: str) -> dict[str, Any]
     return _contracts.error_card(node_id, text)
 
 
-def _live_checked(view: object) -> dict[str, Any]:
+def _live_checked(view: object) -> BuiltNode:
     """The opened view as this host keeps it; Refused for a fault of the whole view.
 
     As the engine: an opened view shows a node with a fault as an error card and
@@ -1030,7 +1033,7 @@ def _live_checked(view: object) -> dict[str, Any]:
     faults = _contracts.live_view_faults(view)
     if faults.view:
         raise Refused(_contracts.VIEW_REFUSAL + "; ".join(faults.lines()))
-    kept: dict[str, Any] = json.loads(json.dumps(view))
+    kept: BuiltNode = json.loads(json.dumps(view))
     kept["nodes"] = [_live_node_kept(node) for node in kept["nodes"]]
     if faults.dropped:
         names = {one.node_id for one in faults.dropped}
@@ -1051,7 +1054,7 @@ def _live_checked(view: object) -> dict[str, Any]:
     return kept
 
 
-def _live_leaves(nodes: Iterable[dict[str, Any]] | None) -> list[dict[str, Any]]:
+def _live_leaves(nodes: Iterable[BuiltNode] | None) -> list[BuiltNode]:
     # A terminal transcript reads the content without visual layout.
     leaves = []
     for node in nodes or []:
@@ -1062,9 +1065,7 @@ def _live_leaves(nodes: Iterable[dict[str, Any]] | None) -> list[dict[str, Any]]
     return leaves
 
 
-def _live_said(
-    op: Mapping[str, Any], written: Mapping[str, JSONValue] | None
-) -> str | None:
+def _live_said(op: BuiltNode, written: BuiltNode | None) -> str | None:
     """The line that the transcript owes op `op`, which wrote `written`."""
     name = op.get("op")
     if name == "shortcuts":
@@ -1087,7 +1088,7 @@ def _live_said(
     return _live_line(name, op, written)
 
 
-def _live_line(name: str | None, op: Mapping[str, Any], node: Mapping[str, Any]) -> str:
+def _live_line(name: str | None, op: BuiltNode, node: BuiltNode) -> str:
     label = node.get("label") or node.get("id")
     kind = node.get("type")
     if name == "clear":
@@ -1133,7 +1134,7 @@ def _live_say(lines: Iterable[str | None]) -> None:
             print(f"  {line}", file=sys.stderr)
 
 
-def _live_verdict(held: _HeldLive, ending: Mapping[str, object]) -> dict[str, Any]:
+def _live_verdict(held: _HeldLive, ending: Mapping[str, object]) -> BuiltNode:
     reason = str(ending.get("reason") or "completed")
     if reason not in _LIVE_REASONS:
         reasons = ", ".join(_LIVE_REASONS)
@@ -1227,9 +1228,7 @@ def live(
         return answer
 
 
-def _live_handle(
-    held: _HeldLive, envelope: Mapping[str, Any], op: str, view_id: str
-) -> str:
+def _live_handle(held: _HeldLive, envelope: BuiltNode, op: str, view_id: str) -> str:
     if op == "validations":
         # The transcript has no input surface that could submit a form.
         return json.dumps({"validations": []})

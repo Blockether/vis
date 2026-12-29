@@ -68,7 +68,7 @@ def table() -> SdkTable:
 def _table() -> SdkTable:
     from blockether.vis import _contracts
 
-    return session_operations(cast("SdkTable", _contracts.schema("sdk")["x-vis-sdk"]))
+    return session_operations(_contracts.schema("sdk")["x-vis-sdk"])
 
 
 def session_operations(table: SdkTable) -> SdkTable:

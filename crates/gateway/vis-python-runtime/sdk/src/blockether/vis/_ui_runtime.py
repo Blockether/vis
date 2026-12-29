@@ -5,32 +5,61 @@ from __future__ import annotations
 import base64
 import json
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from functools import cache
 from os import PathLike
 from pathlib import Path
-from typing import Any, Never
+from typing import TYPE_CHECKING, Never, TypedDict, TypeVar
 
 import blockether.vis as _vis
 from blockether.vis import _binding, _contracts
 from blockether.vis._ui_types import CanvasValue
 
+if TYPE_CHECKING:
+    from typing import Protocol
+
+    from blockether.vis._contracts import SourceRule
+    from blockether.vis._wire import AuthorValue, BuiltNode, JSONObject, JSONValue
+
+    class _MediaDoor(Protocol):
+        """The check of a picture or a media source by the engine."""
+
+        def __call__(
+            self,
+            rule: str,
+            source: object,
+            kind: str | None = None,
+            media_type: str | None = None,
+            *,
+            type_only: bool = False,
+        ) -> BuiltNode: ...
+
+
+_Item = TypeVar("_Item")
+
+
+class _Builders(TypedDict):
+    """`_builders.json`: a row for each builder, and the steps of each source plan."""
+
+    builders: list[JSONObject]
+    source_plans: dict[str, list[tuple[str, JSONValue]]]
+
 
 @cache
-def builder_data() -> dict[str, Any]:
+def builder_data() -> _Builders:
     """Read the SDK's builder rows and source plans."""
     return json.loads(
         Path(__file__).with_name("_builders.json").read_text(encoding="utf-8")
     )
 
 
-def _source_rule(rule: str) -> dict[str, Any]:
+def _source_rule(rule: str) -> SourceRule:
     return _contracts.definition("view", rule)["x-vis-source"]
 
 
 def _source_bytes(rule: str, source: object) -> bytes:
     options = _source_rule(rule)
-    limit = _contracts.rule("view", rule, "properties", "data", "maxLength") // 4 * 3
+    limit = _contracts.rule("view", rule, "properties", "data")["maxLength"] // 4 * 3
     if isinstance(source, (bytes, bytearray, memoryview)):
         data = bytes(source)
     elif isinstance(source, (str, PathLike)):
@@ -55,12 +84,14 @@ def _media_fault(code: str, **fields: object) -> ValueError:
     )
 
 
-def _media_door() -> Callable[..., Any] | None:
+def _media_door() -> _MediaDoor | None:
     binding = _binding.current.get()
     return getattr(binding.backend, "media_fields", None) if binding else None
 
 
-def probe_media(rule: str, data: Any) -> str | None:
+def probe_media(
+    rule: str, data: bytes | bytearray | memoryview | Sequence[int]
+) -> str | None:
     """Find a media type from no more than the probe length."""
     if door := _media_door():
         fields = door(rule, data, type_only=True)
@@ -70,11 +101,11 @@ def probe_media(rule: str, data: Any) -> str | None:
 
 
 def _source_plan(
-    name: str, inputs: dict[str, Any], operations: dict[str, Callable[..., Any]]
-) -> Any:
+    name: str, inputs: BuiltNode, operations: Mapping[str, Callable[..., object]]
+) -> AuthorValue:
     """Run an ordered SDK source plan."""
 
-    def value(term: Any, fields: dict[str, Any]) -> Any:
+    def value(term: AuthorValue, fields: BuiltNode) -> AuthorValue:
         if isinstance(term, str) and term.startswith("$"):
             return fields[term[1:]]
         if isinstance(term, dict):
@@ -94,7 +125,7 @@ def _source_plan(
             return operations[op](*(value(arg, fields) for arg in args))
         return term
 
-    def run(rows: list[Any], fields: dict[str, Any]) -> Any:
+    def run(rows: list[tuple[str, JSONValue]], fields: BuiltNode) -> AuthorValue:
         result = None
         for key, expression in rows:
             result = value(expression, fields)
@@ -130,14 +161,14 @@ def _matches(rule: str, types: list[str], data: bytes, kind: str | None) -> list
 
 def source_fields(
     rule: str, source: object, kind: str | None = None, media_type: str | None = None
-) -> dict[str, Any]:
+) -> BuiltNode:
     """Resolve one source to wire fields, with the checks of its media rule."""
     if door := _media_door():
         return door(rule, source, kind, media_type)
     options = _source_rule(rule)
-    types = _contracts.rule("view", rule, "properties", "media_type", "enum")
+    types = _contracts.rule("view", rule, "properties", "media_type")["enum"]
 
-    def fault(code: str, fields: dict[str, Any] | None = None) -> Never:
+    def fault(code: str, fields: Mapping[str, object] | None = None) -> Never:
         raise _media_fault(
             code, rule=options["error_name"], types=", ".join(types), **(fields or {})
         )
@@ -174,7 +205,7 @@ def _base64(data: bytes) -> str:
 
 
 def add_comparison(
-    fields: dict[str, Any],
+    fields: BuiltNode,
     rule: str,
     field: str,
     source: object,
@@ -192,7 +223,7 @@ def add_comparison(
             fields[field] = comparison
 
 
-def canvas_value(kind: str, fields: dict[str, Any], optional: list[str]) -> CanvasValue:
+def canvas_value(kind: str, fields: BuiltNode, optional: list[str]) -> CanvasValue:
     """Mark the builder result so callers can distinguish it from a raw mapping."""
     wire = {
         key: value
@@ -209,9 +240,9 @@ def _field_fault(shape: str, code: str, **fields: object) -> str:
 
 
 def _arrow_items(
-    sources: list[Any], key: str, invalid: Callable[[int], Never]
-) -> list[dict[str, Any]]:
-    items = []
+    sources: Iterable[object], key: str, invalid: Callable[[int], Never]
+) -> list[BuiltNode]:
+    items: list[BuiltNode] = []
     for index, source in enumerate(sources):
         if isinstance(source, str):
             items.append({key: source})
@@ -222,7 +253,7 @@ def _arrow_items(
     return items
 
 
-def _last_by_text_key(items: list[dict[str, Any]], key: str) -> list[dict[str, Any]]:
+def _last_by_text_key(items: list[BuiltNode], key: str) -> list[BuiltNode]:
     if all(isinstance(item.get(key), str) for item in items):
         return list(
             {_contracts.trim_live_id(item[key]): item for item in items}.values()
@@ -231,19 +262,19 @@ def _last_by_text_key(items: list[dict[str, Any]], key: str) -> list[dict[str, A
 
 
 def expand_edges(
-    spec: Mapping[str, Any],
-    sources: Any,
+    spec: Mapping[str, object],
+    sources: object,
     argument: str,
     edges: str,
     source_key: str,
     shape: str,
-) -> dict[str, Any]:
+) -> BuiltNode:
     """Allow one source or many; keep the last arrow for each source ID."""
     fields = dict(spec)
     if sources is None:
         return fields
 
-    def fault(code: str, values: dict[str, Any]) -> Never:
+    def fault(code: str, values: Mapping[str, object]) -> Never:
         raise ValueError(_field_fault(shape, code, **values))
 
     def invalid(index: int) -> Never:
@@ -278,14 +309,16 @@ def expand_edges(
     return fields
 
 
-def canvas_item(item_id: object, fields: dict[str, Any], title: object) -> CanvasValue:
+def canvas_item(item_id: object, fields: BuiltNode, title: object) -> CanvasValue:
     """Build a card declaration without checking the view it may belong to."""
     return CanvasValue(
         "card", _vis.ui._live_item(item_id, dict(fields, title=str(title)))
     )
 
 
-def prepend_header(request: dict[str, Any], values: Any) -> None:
+def prepend_header(
+    request: BuiltNode, values: Iterable[Mapping[str, object]] | None
+) -> None:
     """Put header controls in the node list and record their IDs in order."""
     if values is None:
         return
@@ -310,8 +343,8 @@ def field_bound(node_type: str, field: str) -> int:
 
 
 def fit_items(
-    items: Sequence[Any], node_type: str, field: str
-) -> tuple[list[Any], int]:
+    items: Sequence[_Item], node_type: str, field: str
+) -> tuple[list[_Item], int]:
     """`(kept, left)`: the first `vis.ui.limit.bound(node_type, field)` items, and how many stay out.
 
     Tell the person what stays out, for example in a label: `f"{left} more not shown"`.

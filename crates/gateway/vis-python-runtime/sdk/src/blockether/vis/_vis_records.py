@@ -1,14 +1,26 @@
-"""Records: the public fields of one object that a tool answered.
-
-This file is the one source. The Vis SDK ships a byte-identical copy as
-`blockether/vis/_vis_records.py`, and a Vis test compares the two. Change only
-this file, and copy it to Vis when you move the Vis pin.
-"""
+"""Records: the public fields of one object that a tool answered."""
 
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator, Mapping
-from typing import Any, Never, cast
+from typing import TYPE_CHECKING, Never, cast
+
+from blockether.vis._wire import AuthorValue, BuiltNode
+
+if TYPE_CHECKING:
+    from typing import Protocol
+
+    class _Printer(Protocol):
+        def _pprint_dict(
+            self,
+            object: Mapping[str, object],
+            stream: object,
+            indent: int,
+            allowance: int,
+            context: dict[int, int],
+            level: int,
+        ) -> None: ...
+
 
 _SHAPE_KEYS = 40
 _NESTED_KEYS = 8
@@ -31,7 +43,7 @@ def type_name(value: object) -> str:
     return type(value).__name__
 
 
-def shape_text(mapping: Mapping[Any, Any]) -> str:
+def shape_text(mapping: Mapping[str, object]) -> str:
     """`Shape: {key: type, ...}` for at most 40 keys."""
     items = (
         list(dict.items(mapping)) if type(mapping) is dict else list(mapping.items())
@@ -42,7 +54,7 @@ def shape_text(mapping: Mapping[Any, Any]) -> str:
     return "Shape: {" + ", ".join(parts) + "}"
 
 
-class _Record(dict[str, Any]):
+class _Record(dict[str, AuthorValue]):
     # ONE record: the typed public fields of one object that a tool answered. It
     # IS a dict, so `json.dumps(r)`, `dict(r)`, `{**r}` and `isinstance(r, Mapping)`
     # work with no hook (Blockether/vis#462), and each field also answers by
@@ -58,7 +70,7 @@ class _Record(dict[str, Any]):
     __vis_sequence_field__: str | None = None
     __vis_text__: str | None
 
-    def __init__(self, *__vis_args__: Any, **__vis_kwargs__: Any) -> None:
+    def __init__(self, *__vis_args__: object, **__vis_kwargs__: object) -> None:
         # A record takes its fields once. The text slot is unset only before
         # that, so a second `__init__` is a write and gets the read-only refusal.
         if hasattr(self, "__vis_text__"):
@@ -78,12 +90,12 @@ class _Record(dict[str, Any]):
     def __missing__(self, __vis_key__: str) -> Never:
         raise KeyError(self.__vis_missing_field__(__vis_key__))
 
-    def __getitem__(self, __vis_key__: object, /) -> Any:
+    def __getitem__(self, __vis_key__: object, /) -> AuthorValue:
         if not isinstance(__vis_key__, str):
             raise TypeError(f"{type(self).__name__} field name must be a string")
         return super().__getitem__(__vis_key__)
 
-    def __getattr__(self, __vis_name__: str) -> Any:
+    def __getattr__(self, __vis_name__: str) -> AuthorValue:
         # Reached only after normal lookup fails: answer the field, or name the
         # real fields, so a guessed attribute corrects itself.
         if __vis_name__ == "__vis_text__":
@@ -92,7 +104,9 @@ class _Record(dict[str, Any]):
             return self[__vis_name__]
         raise AttributeError(self.__vis_missing_field__(__vis_name__))
 
-    def __vis_read_only__(self, *__vis_args__: Any, **__vis_kwargs__: Any) -> Never:
+    def __vis_read_only__(
+        self, *__vis_args__: object, **__vis_kwargs__: object
+    ) -> Never:
         raise TypeError(
             f"{type(self).__name__} is read-only; copy it with dict(r) to change it"
         )
@@ -100,10 +114,10 @@ class _Record(dict[str, Any]):
     __setitem__ = __delitem__ = __ior__ = __vis_read_only__
     pop = popitem = clear = __vis_read_only__
 
-    def update(self, /, *args: Any, **kwargs: Any) -> Never:
+    def update(self, /, *args: object, **kwargs: object) -> Never:
         return self.__vis_read_only__()
 
-    def setdefault(self, /, *args: Any, **kwargs: Any) -> Never:
+    def setdefault(self, /, *args: object, **kwargs: object) -> Never:
         return self.__vis_read_only__()
 
     def __setattr__(self, __vis_name__: str, __vis_value__: object) -> Never:
@@ -114,7 +128,7 @@ class _Record(dict[str, Any]):
     def __delattr__(self, __vis_name__: str) -> None:
         self.__setattr__(__vis_name__, None)
 
-    def __vis_shown__(self) -> dict[str, Any]:
+    def __vis_shown__(self) -> BuiltNode:
         # The fields that print: a record omits its empty ones (Blockether/vis#520).
         return {__k__: __v__ for __k__, __v__ in self.items() if __v__ is not None}
 
@@ -147,20 +161,20 @@ class _SequenceRecord(_Record):
     # and the dict methods still read the fields.
     __slots__ = ()
 
-    def __vis_rows__(self) -> list[Any] | tuple[Any, ...]:
+    def __vis_rows__(self) -> list[AuthorValue] | tuple[AuthorValue, ...]:
         key = type(self).__vis_sequence_field__
         assert key is not None
         return super().__getitem__(key)
 
-    def __getitem__(self, __vis_key__: Any, /) -> Any:
+    def __getitem__(self, __vis_key__: object, /) -> AuthorValue:
         if not isinstance(__vis_key__, str):
-            return self.__vis_rows__()[__vis_key__]
+            return self.__vis_rows__()[cast("int", __vis_key__)]
         return super().__getitem__(__vis_key__)
 
-    def __iter__(self) -> Iterator[Any]:
+    def __iter__(self) -> Iterator[AuthorValue]:
         return iter(self.__vis_rows__())
 
-    def __reversed__(self) -> Iterator[Any]:
+    def __reversed__(self) -> Iterator[AuthorValue]:
         return reversed(self.__vis_rows__())
 
     def __len__(self) -> int:
@@ -171,9 +185,9 @@ class _SequenceRecord(_Record):
 
 
 def _pprint_record(
-    printer: Any,
+    printer: _Printer,
     record: _Record,
-    stream: Any,
+    stream: object,
     indent: int,
     allowance: int,
     context: dict[int, int],
@@ -203,7 +217,7 @@ _record_classes: dict[tuple[str, str | None], type[_Record]] = {}
 
 def make_record(
     __vis_name__: str,
-    __vis_attrs__: Mapping[str, Any],
+    __vis_attrs__: Mapping[str, object],
     __vis_sequence_field__: str | None = None,
     __vis_text__: str | None = None,
 ) -> _Record:
@@ -235,7 +249,9 @@ def is_record(value: object) -> bool:
     return isinstance(value, _Record)
 
 
-def materialize(value: Any, convert: Any = None) -> Any:
+def materialize(
+    value: object, convert: Callable[[object], object] | None = None
+) -> AuthorValue:
     """Rebuild a callback's data and records, without importing any record class."""
     convert = materialize if convert is None else convert
     if is_record(value):
@@ -255,7 +271,7 @@ def materialize(value: Any, convert: Any = None) -> Any:
     return make_record(name, attrs, sequence, text if isinstance(text, str) else None)
 
 
-def check_sequence(field: Any, attrs: dict[str, Any]) -> None:
+def check_sequence(field: object, attrs: BuiltNode) -> None:
     """Check that `field` names a public field that holds a built-in list or tuple."""
     if (
         not isinstance(field, str)

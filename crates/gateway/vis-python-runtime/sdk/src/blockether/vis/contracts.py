@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
-from typing import TypeVar
+from typing import TypeVar, cast
 
 from blockether.vis import _contracts
 from blockether.vis._contracts import media_type, node_media_bytes, node_picture_bytes
@@ -22,7 +22,7 @@ _T = TypeVar("_T")
 
 def schema(name: str) -> dict[str, AuthorValue]:
     """Return a copy of a shipped JSON Schema."""
-    return deepcopy(_contracts.schema(name))
+    return cast("dict[str, AuthorValue]", deepcopy(_contracts.schema(name)))
 
 
 def definition(name: str, *path: str | int) -> AuthorValue:

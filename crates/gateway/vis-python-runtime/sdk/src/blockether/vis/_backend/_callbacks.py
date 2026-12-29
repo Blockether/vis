@@ -54,7 +54,7 @@ async def _awaited_gate(answer: Awaitable[object]) -> object:
 
 def _gate_answer(answer: object) -> object:
     # `vis.hook.block(reason)` is the refusal of a host gate; text is the short form.
-    block = _contracts.rule("gateway", "hook_block", "properties", "marker", "const")
+    block = _contracts.rule("gateway", "hook_block", "properties", "marker")["const"]
     if isinstance(answer, Mapping) and answer.get("marker") == block:
         return str(answer.get("reason") or "Refused by an application gate.")
     return answer

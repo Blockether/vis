@@ -36,7 +36,7 @@ def _block(reason: object, hint: object = None) -> JSONObject:
     without one, the failure advises asking the user before a retry.
     """
     refusal: JSONObject = {
-        "marker": rule("gateway", "hook_block", "properties", "marker", "const"),
+        "marker": rule("gateway", "hook_block", "properties", "marker")["const"],
         "reason": str(reason),
     }
     if hint is not None:
@@ -61,7 +61,7 @@ def _repair(source: str, *, notes: Sequence[str]) -> JSONObject:
     ):
         raise ValueError("Repair notes must be a non-empty sequence of strings")
     return {
-        "marker": rule("gateway", "hook_repair", "properties", "marker", "const"),
+        "marker": rule("gateway", "hook_repair", "properties", "marker")["const"],
         "source": source,
         "notes": list(notes),
     }
@@ -82,6 +82,6 @@ def _env(variables: Mapping[str, str | None]) -> JSONObject:
         if value is not None and not isinstance(value, str):
             raise ValueError(f"hooks.env value of {name} must be text or None")
     return {
-        "marker": rule("gateway", "hook_env", "properties", "marker", "const"),
+        "marker": rule("gateway", "hook_env", "properties", "marker")["const"],
         "env": dict(variables),
     }

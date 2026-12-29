@@ -20,8 +20,9 @@ if TYPE_CHECKING:
     from blockether.vis import _types_generated as _types
 
 _DECISION_INPUT_LIMIT_CODE = definition("gateway", "decision_input_limit_code")["const"]
-_PROTOCOL = definition("gateway", "handshake")["properties"]["protocol"]["const"]
-_MIN_GATEWAY = definition("gateway", "handshake")["properties"]["min_gateway"]["const"]
+_HANDSHAKE = definition("gateway", "handshake")["properties"]
+_PROTOCOL = int(_HANDSHAKE["protocol"]["const"])
+_MIN_GATEWAY = int(_HANDSHAKE["min_gateway"]["const"])
 
 
 class RouteStatus(TypedDict):
@@ -39,13 +40,15 @@ class RouteOperation(TypedDict):
     statuses: NotRequired[dict[str, RouteStatus]]
 
 
-class _RouteEntry(TypedDict):
+class RouteEntry(TypedDict):
+    """One route of the gateway: an entry of `x-vis-routes`."""
+
     path: str
     audience: str
     operations: dict[str, RouteOperation]
 
 
-_ROUTES: list[_RouteEntry] = schema("gateway")["x-vis-routes"]
+_ROUTES = schema("gateway")["x-vis-routes"]
 _OPERATIONS: dict[tuple[str, str], RouteOperation] = {
     (method.upper(), entry["path"]): spec
     for entry in _ROUTES

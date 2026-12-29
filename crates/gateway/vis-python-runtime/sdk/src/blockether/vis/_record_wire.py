@@ -5,6 +5,10 @@ from __future__ import annotations
 from dataclasses import fields, is_dataclass
 from functools import cached_property
 from inspect import getmro
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from ._wire import BuiltNode
 
 
 def _is_derived_source(cls: object) -> bool:
@@ -39,7 +43,7 @@ def _derived_names(cls: type) -> tuple[str, ...]:
     )
 
 
-def add_properties(value: object, attrs: dict, names: tuple[str, ...]) -> None:
+def add_properties(value: object, attrs: BuiltNode, names: tuple[str, ...]) -> None:
     for name in names:
         try:
             attrs[name] = getattr(value, name)
@@ -64,9 +68,12 @@ def _derived_text(value: object) -> str | None:
 
 
 def record_value(
-    name: str, attrs: dict, sequence: str | None = None, text: str | None = None
-) -> dict:
-    record = {"__vis_object__": name, "__vis_attrs__": attrs}
+    name: str,
+    attrs: BuiltNode,
+    sequence: str | None = None,
+    text: str | None = None,
+) -> BuiltNode:
+    record: BuiltNode = {"__vis_object__": name, "__vis_attrs__": attrs}
     if sequence is not None:
         record["__vis_sequence_field__"] = sequence
     if text is not None:
