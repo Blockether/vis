@@ -58,8 +58,8 @@ Keep component defaults at `initial` when they inherit a shared value. Resolve f
 - `--vis-space-*` sets the shared scale. Use `--vis-edge`, `--vis-row-gap` and `--vis-section-gap`
   for pane insets and gaps. Override one component with names such as `--vis-search-margin`,
   `--vis-transcript-inset` or `--vis-composer-inset`. The queue and draft share the composer inset.
-- `--vis-control-height` sizes buttons and selects. `--vis-compact-height` sizes search,
-  single-line inputs and the theme and mode pickers. Override inputs with `--vis-field-height`
+- `--vis-control-height` sizes buttons. `--vis-compact-height` sizes search,
+  single-line inputs and standard selects. Override inputs with `--vis-field-height`
   or search with `--vis-search-height`. Use `--vis-choice-height` for checkboxes, segments and ranges.
   Settings, projects, sessions and files share `--vis-navigation-row-height`.
   The default is 44px on touch and 32px with a fine pointer. Use
@@ -101,8 +101,11 @@ touch conversation also uses the phone step.
 | 640px and up, mouse | 40 | 28 | 16 | 14 | 12 |
 
 These are CSS pixels at the default root size. Keep 44px of vertical reach for touch.
-Reserve space between rows for the invisible part. Align Theme and Mode
-on the same column. A diagnostics row has no hit target.
+Reserve space between rows for the invisible part. In Application, Theme, Mode and
+Diagnostics share `--vis-application-row-height` (28px) at every viewport size.
+An explicit `--vis-picker-height` overrides this height. Use `--vis-diagnostics-row-height`
+to override only the table. Align Theme and Mode on the same column on phones.
+A diagnostics row has no hit target.
 
 The composer actions and status line use the conversation's compact height.
 Override them separately with `--vis-composer-action-height` and `--vis-footer-height`.

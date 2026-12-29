@@ -160,7 +160,7 @@ async function checkControls(page, width, touch, modern) {
   const inset = width < 640 ? 10 : 12;
   assert.deepEqual(initial, {
     search: [compact, 12, radius], trigger: [compact, 12, radius],
-    theme: [compact, 8, radius], mode: [compact, 0, radius],
+    theme: [28, 8, radius], mode: [28, 0, radius],
     select: [compact, 8, radius], field: [compact, 12, radius], button: [control, inset, radius],
     track: [20, 2, radius], thumb: [16, 0, radius], icon: [mark, 0, 0],
   });
@@ -168,8 +168,8 @@ async function checkControls(page, width, touch, modern) {
   assert.equal(await inline.evaluate((el) => el.offsetHeight), mouse ? 20 : 24);
   await override(page, '--vis-space-sm: 10px; --vis-control-height: 38px; --vis-inline-button-height: 30px;', async () => {
     const shared = await read();
-    assert.deepEqual(shared.theme, [compact, 10, radius]);
-    assert.deepEqual(shared.select, shared.theme);
+    assert.deepEqual(shared.theme, [28, 10, radius]);
+    assert.deepEqual(shared.select, [compact, 10, radius]);
     assert.deepEqual(shared.button, [38, inset, radius]);
     assert.deepEqual(shared.field, initial.field);
     assert.equal(await inline.evaluate((el) => el.offsetHeight), 30);
@@ -191,7 +191,9 @@ async function checkControls(page, width, touch, modern) {
     await override(page, '--vis-control-height: 18px; --vis-field-height: 16px; --vis-compact-height: 20px;', async () => {
       const adjusted = await read();
       const floor = width < 640 ? 32 : 44;
-      for (const name of ['search', 'trigger', 'theme', 'mode', 'field', 'select']) assert.equal(adjusted[name][0], floor);
+      for (const name of ['search', 'trigger', 'field', 'select']) assert.equal(adjusted[name][0], floor);
+      assert.deepEqual(adjusted.theme, initial.theme);
+      assert.deepEqual(adjusted.mode, initial.mode);
       assert.deepEqual(adjusted.button, initial.button);
     });
   }
@@ -201,7 +203,7 @@ async function checkControls(page, width, touch, modern) {
   await override(page, '--vis-control-radius: 6px; --vis-surface-radius: 15px; --vis-compact-height: 48px; --vis-edge: 16px;', async () => {
     const edited = await read();
     assert.deepEqual(edited.search, [48, 16, 6]);
-    assert.deepEqual(edited.mode, [48, 0, 6]);
+    assert.deepEqual(edited.mode, [28, 0, 6]);
     assert.deepEqual(edited.field, [48, 16, 6]);
     assert.deepEqual(edited.icon, initial.icon);
     assert.equal(await corner(preview), '15px');

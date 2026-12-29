@@ -55,11 +55,16 @@ export async function checkPhones(browser, base) {
     const theme = page.getByRole('combobox', { name: 'Theme' });
     await theme.waitFor();
     await page.evaluate(() => document.fonts.ready);
-    for (const width of [320, 359, 360, 390, 430, 639, 640, 320]) {
-      await page.setViewportSize({ width, height: 640 });
-      const { action, row, header, compact } = expectedScale(width, false);
-      await checkApplicationRows(page, compact);
-      if (width === 640) continue;
+    for (const [width, height] of [[320, 640], [359, 640], [360, 640], [390, 844], [430, 932],
+      [568, 320], [639, 640], [640, 640], [740, 716], [844, 390], [768, 1024], [320, 640]]) {
+      await page.setViewportSize({ width, height });
+      await checkApplicationRows(page, 28);
+      await hitArea(theme);
+      const buttons = await page.getByRole('radio').all();
+      assert.equal(buttons.length, 3);
+      for (const button of buttons) await hitArea(button);
+      if (width >= 640) continue;
+      const { action, row, header } = expectedScale(width, false);
       const result = await page.evaluate(() => {
         const rect = (selector) => document.querySelector(selector).getBoundingClientRect();
         const trigger = rect('[aria-label=Theme]');
@@ -79,10 +84,6 @@ export async function checkPhones(browser, base) {
           return [1, 43].every((y) => node.contains(document.elementFromPoint(box.x + box.width / 2, y)));
         }), selector + ' lost part of its touch target at ' + width);
       }
-      await hitArea(theme);
-      const buttons = await page.getByRole('radio').all();
-      assert.equal(buttons.length, 3);
-      for (const button of buttons) await hitArea(button);
     }
     await theme.click();
     const menu = page.getByRole('listbox');
@@ -94,6 +95,11 @@ export async function checkPhones(browser, base) {
     await page.getByRole('option', { name: 'Tokyo', exact: true }).click();
     await page.getByRole('radio', { name: 'Dark', exact: true }).click();
     await page.locator('html[data-theme=tokyonight-moon]').waitFor({ state: 'attached' });
+    // At the two-column breakpoint the commit suffix must fit in the value cell.
+    await page.setViewportSize({ width: 640, height: 480 });
+    await page.evaluate(() => document.fonts.ready);
+    await checkApplicationRows(page, 28);
+    await page.setViewportSize({ width: 320, height: 640 });
     assert.equal(await page.getByRole('radiogroup', { name: 'Dark variant' }).count(), 0);
     const mode = page.getByRole('radiogroup', { name: 'Mode' });
     assert.ok(await mode.evaluate((node) => node.scrollWidth <= node.clientWidth));
@@ -117,9 +123,14 @@ export async function checkPhones(browser, base) {
     await checkApplicationRows(desktop, 38, 28);
     await table.evaluate((el) => el.remove());
     await override.evaluate((el) => el.remove());
+    for (const [width, height] of [[740, 716], [740, 360], [639, 360], [390, 844], [320, 800], [1280, 900]]) {
+      await desktop.setViewportSize({ width, height });
+      await checkApplicationRows(desktop, 28);
+    }
+    const shared = await desktop.addStyleTag({ content: ':root { --vis-application-row-height: 34px; }' });
+    await checkApplicationRows(desktop, 34);
+    await shared.evaluate((el) => el.remove());
     await checkApplicationRows(desktop, 28);
-    await desktop.setViewportSize({ width: 320, height: 800 });
-    await checkApplicationRows(desktop, 32);
   } finally {
     await desktop.close();
   }

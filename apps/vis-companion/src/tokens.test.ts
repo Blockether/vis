@@ -194,7 +194,7 @@ it('accounts for every component size at both phone widths', () => {
   const small = sizes(narrow);
   const fixed = new Set([
     // Touch rows, fields and targets keep their pointer rules.
-    'row-height', 'control-height', 'inline-button-height', 'item-height', 'item-small-height',
+    'row-height', 'application-row-height', 'control-height', 'inline-button-height', 'item-height', 'item-small-height',
     'disclosure-height', 'action-row-height', 'radio-row-height', 'menu-row-height',
     'model-picker-row-height', 'slider-height', 'composer-min-height',
     'textarea-height', 'small-action-size', 'touch-target',

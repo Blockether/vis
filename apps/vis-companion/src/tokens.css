@@ -125,6 +125,7 @@
     --vis-project-item-height: initial;
     --vis-session-row-height: initial;
     --vis-settings-row-height: initial;
+    --vis-application-row-height: --spacing(7);
     --vis-diagnostics-row-height: initial;
     --vis-settings-header-height: initial;
     --vis-session-header-height: initial;

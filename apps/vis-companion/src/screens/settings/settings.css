@@ -68,19 +68,28 @@
   margin-block: 0;
 }
 
+/* Reserve space for each touch target outside its visible frame. */
+@media (pointer: coarse) {
+  .appearance-choice {
+    min-height: var(--vis-touch-target);
+  }
+  .appearance-choices {
+    row-gap: 0;
+    padding-block-end: var(--layout-hairline);
+  }
+}
+
 /* Both pickers share a column. */
 @media (width < 40rem) {
   .appearance-choices {
     display: grid;
     grid-template-columns: minmax(max-content, 1fr) minmax(0, var(--layout-settings-picker-width));
-    gap: 0 var(--layout-sm);
-    padding-block-end: var(--layout-hairline);
+    column-gap: var(--layout-sm);
   }
   .appearance-choice {
     grid-column: 1 / -1;
     display: grid;
     grid-template-columns: subgrid;
-    min-height: var(--vis-touch-target);
   }
   .appearance-choice > .picker-height {
     width: 100%;
@@ -88,5 +97,10 @@
   }
   .settings-view .settings-content {
     padding-block-start: var(--layout-hairline);
+  }
+  @media (pointer: fine) {
+    .appearance-choices {
+      padding-block-start: var(--layout-compact);
+    }
   }
 }

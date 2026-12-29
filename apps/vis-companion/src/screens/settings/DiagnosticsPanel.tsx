@@ -15,7 +15,7 @@ function DiagnosticFact({ label, value }: { label: string; value: string }) {
       <th scope="row" className="border-r border-edge bg-panel-2 px-(--layout-picker-inset) text-left align-middle emphasis-strong text-dialog-hint">
         {label}
       </th>
-      <td className="px-(--layout-picker-inset) text-right align-middle emphasis-regular text-setting-value [overflow-wrap:anywhere]">
+      <td className="pl-(--layout-xs) pr-(--layout-picker-inset) text-right align-middle emphasis-regular text-setting-value [overflow-wrap:anywhere]">
         {value}
       </td>
     </tr>

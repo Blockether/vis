@@ -101,7 +101,7 @@
     --layout-model-height: max(var(--layout-stacked-min), var(--vis-model-picker-row-height));
     --layout-slider-height: max(var(--layout-stacked-min), var(--vis-slider-height));
 
-    /* A text control has an invisible extension. A compact picker has none. */
+    /* A compact field can extend its touch target beyond the visible frame. */
     --layout-control-min: calc(var(--vis-touch-target) - --spacing(3));
     --layout-compact-min: var(--vis-touch-target);
     @variant mouse {
@@ -607,6 +607,11 @@
 
 @utility settings-view {
   --layout-project-row: var(--vis-settings-row-height, var(--layout-navigation-row));
+  --layout-application-row: var(--vis-picker-height, var(--vis-application-row-height));
+
+  & .appearance-choices {
+    --layout-picker-height: var(--layout-application-row);
+  }
 
   & > [data-slot="dialog-header"] {
     --layout-header: var(--vis-settings-header-height, var(--vis-header-height));
@@ -623,7 +628,7 @@
 }
 
 @utility settings-content {
-  --layout-diagnostics-row: var(--vis-diagnostics-row-height, var(--layout-picker-height));
+  --layout-diagnostics-row: var(--vis-diagnostics-row-height, var(--layout-application-row));
   --layout-row: var(--layout-project-row);
   --layout-section: var(--vis-settings-gap, var(--layout-sm));
 }
@@ -714,10 +719,15 @@
   .search-band input {
     height: max(100%, var(--vis-touch-target));
   }
+}
+@media (width < 40rem), (pointer: coarse) {
+  button.search-band {
+    position: relative;
+    --layout-hit-height: var(--vis-touch-target);
+  }
   .picker-height[data-slot='toggle-group'] {
     overflow: visible;
   }
-  button.search-band,
   .picker-height [data-slot='toggle-group-item'] {
     position: relative;
   }
@@ -727,7 +737,7 @@
     content: '';
     position: absolute;
     inset-inline: 0;
-    inset-block: min(0px, calc((100% - var(--vis-touch-target)) / 2));
+    inset-block: min(0px, calc((100% - var(--layout-hit-height, var(--layout-stacked-min))) / 2));
   }
 }
 
