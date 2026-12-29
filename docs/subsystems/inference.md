@@ -75,7 +75,7 @@ The pinned speech manifest lists exact revisions, checksums, licenses and voice 
 | Pack | Transfer bytes | License and implementation |
 | --- | ---: | --- |
 | GigaAM Multilingual v2 INT8 | 822,842,509 | MIT; Vis C engine, file and live ASR |
-| Pokka 1.0 Q8 | 455 MB | Apache-2.0 weights as a `.tstt` file for the C engine in `vis-inference-c`; `tools/convert_pokka.py` makes it. `pokka-core` (Rust) only turns text into tokens. 24 languages, 38 voices (CC0, CC-BY-4.0, Apache-2.0). Vis removed the Mimi voice encoder, so the pack cannot clone a voice. Japanese is off: it needs a reader that Vis does not ship. |
+| Pokka 1.0 Q8 | 455 MB | Apache-2.0 weights as a `.tstt` file for the C engine in `vis-inference-c`; `crates/gateway/vis-inference-c/tools/convert_pokka.py` makes it. `pokka-core` (Rust) only turns text into tokens. 24 languages, 38 voices (CC0, CC-BY-4.0, Apache-2.0). Vis removed the Mimi voice encoder, so the pack cannot clone a voice. Japanese is off: it needs a reader that Vis does not ship. |
 
 Status endpoints report readiness. Curl file sampling and tar buffering can make progress jump.
 

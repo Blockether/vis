@@ -19,7 +19,7 @@ The pinned Windows sidecar fixture checks staging, ACLs, streams, ConPTY and Job
 
 ## Linux jail
 
-`vis-policy::Profile` feeds Seatbelt and the Linux jail. Linux uses Landlock signal scope on ABI 6 or later. `Jail::signal_scope_gap()` reports when it is missing. WSL1 is unsupported. Load or launch failure blocks the child. Host file doors still check live rules after launch. [Linux jail rules](subsystems/guest.md#linux-namespaces-and-landlock)
+`vis-policy::Profile` feeds Seatbelt and the Linux jail. Linux uses Landlock signal scope on ABI 6 or later. WSL1 is unsupported. Load or launch failure blocks the child. Host file doors still check live rules after launch. [Linux jail rules](subsystems/guest.md#linux-namespaces-and-landlock)
 
 Linux prefers the namespace jail. On a host that blocks unprivileged user or mount
 namespaces, it uses Landlock (ABI 3 or later) and seccomp. The latter uses host paths
