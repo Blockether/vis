@@ -2,12 +2,14 @@
 use super::too_large;
 use crate::{ApiError, http::unwritten, views::Sent};
 use serde::{Deserialize, Deserializer, Serialize, de::IgnoredAny};
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use vis_contract::{
     calls::StoredCall,
     content::Block,
     foreign::{self, filled, given, object},
+    open::fields_of,
+    snapshot::{Session, Tree, Turn},
 };
 
 /// A list of objects. Nothing when the JSON has another shape.
@@ -164,27 +166,10 @@ struct ObservedExtra {
     error: Option<Value>,
 }
 
-/// The rows of a snapshot that make a session. The store reads them by the names of its columns.
+/// The cells that a trajectory gives to the row of a session.
 #[derive(Serialize)]
-struct Snapshot {
-    #[serde(rename = "root-id")]
-    root_id: String,
-    blobs: Map<String, Value>,
-    sessions: [Session; 1],
-}
-
-#[derive(Serialize)]
-struct Session {
-    soul: SessionSoul,
-    state: SessionState,
-    turns: Vec<Turn>,
-    #[serde(rename = "atif-model-name")]
-    model_name: Option<String>,
-}
-
-#[derive(Serialize)]
-struct SessionSoul {
-    id: String,
+struct SessionSoul<'a> {
+    id: &'a str,
     channel: &'static str,
     created_at: i64,
 }
@@ -193,14 +178,6 @@ struct SessionSoul {
 struct SessionState {
     title: String,
     created_at: i64,
-}
-
-#[derive(Serialize)]
-struct Turn {
-    soul: TurnSoul,
-    state: TurnState,
-    attachments: [Value; 0],
-    iterations: Vec<Iteration>,
 }
 
 #[derive(Serialize)]
@@ -540,11 +517,11 @@ fn turn(user: Option<&Step>, steps: Vec<Step>, now: i64, pos: usize) -> Result<T
         vec![Block::Prose { id, markdown }]
     };
     Ok(Turn {
-        soul: TurnSoul {
+        soul: fields_of(TurnSoul {
             created_at,
             user_request: user.map(|user| text(&user.message)).unwrap_or_default(),
-        },
-        state: TurnState {
+        }),
+        state: Some(fields_of(TurnState {
             created_at,
             status: "done",
             prior_outcome: "complete",
@@ -553,9 +530,9 @@ fn turn(user: Option<&Step>, steps: Vec<Step>, now: i64, pos: usize) -> Result<T
             duration_ms: finished.saturating_sub(created_at),
             total_cost_usd: billed,
             tokens,
-        },
-        iterations,
-        attachments: [],
+        })),
+        iterations: iterations.into_iter().map(fields_of).collect(),
+        ..Turn::default()
     })
 }
 
@@ -588,7 +565,7 @@ fn turns(steps: Vec<Step>, created: i64) -> Result<Vec<Turn>, ApiError> {
 
 /// Decode a bounded ATIF JSON document into a snapshot tree for history-only restore.
 /// `now` is the fallback Unix timestamp in milliseconds, supplied by the host.
-pub fn decode_atif(bytes: &[u8], now: i64, limit: usize) -> Result<Value, ApiError> {
+pub fn decode_atif(bytes: &[u8], now: i64, limit: usize) -> Result<Tree, ApiError> {
     if bytes.len() > limit {
         return Err(too_large("The session snapshot exceeds the size limit"));
     }
@@ -616,21 +593,22 @@ pub fn decode_atif(bytes: &[u8], now: i64, limit: usize) -> Result<Value, ApiErr
     let id = document.session_id.into_value();
     let id = id.unwrap_or_else(|| "atif".into());
     let session = Session {
-        soul: SessionSoul {
-            id: id.clone(),
+        soul: fields_of(SessionSoul {
+            id: &id,
             channel: "tui",
             created_at,
-        },
-        state: SessionState {
+        }),
+        state: fields_of(SessionState {
             title: extra.title.unwrap_or_else(|| format!("ATIF: {name}")),
             created_at,
-        },
+        }),
         turns: turns(steps, created_at)?,
-        model_name: document.agent.model_name.into_value(),
+        atif_model_name: document.agent.model_name.into_value(),
+        ..Session::default()
     };
-    Ok(json!(Snapshot {
+    Ok(Tree {
         root_id: id,
-        blobs: Map::new(),
-        sessions: [session],
-    }))
+        sessions: vec![session],
+        ..Tree::default()
+    })
 }

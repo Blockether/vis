@@ -12,6 +12,7 @@ use vis_contract::{
     context::Utilization,
     council::{CouncilEntry, CouncilOrigin, CouncilThread},
     sessions::SessionGoal,
+    snapshot::Tree,
     steps::StepRead,
     usage::StoredHealth,
     voice::SpeechSegment,
@@ -122,8 +123,8 @@ pub trait SessionStore {
         sent: &str,
         expires_at: i64,
     ) -> Result<()>;
-    fn snapshot_tree(&self, sid: &str, limit: usize) -> Result<Option<Value>>;
-    fn restore_snapshot(&self, tree: &Value, input: &RestoreSnapshot) -> Result<(String, bool)>;
+    fn snapshot_tree(&self, sid: &str, limit: usize) -> Result<Option<Tree>>;
+    fn restore_snapshot(&self, tree: Tree, input: &RestoreSnapshot) -> Result<(String, bool)>;
     fn next_task_number(&self, sid: &str) -> Result<i64>;
 }
 

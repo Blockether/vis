@@ -549,13 +549,14 @@ fn snapshot_cannot_export_or_import_checkpoint_state() {
     };
     assert!(db.session_commit_checkpoint(None, &row).unwrap().is_some());
     let mut tree = db.snapshot_tree(&key.session, 1024).unwrap().unwrap();
-    assert!(!tree.to_string().contains(&row.artifact));
-    tree["sessions"][0]["soul"]["runtime_artifact_digest"] = serde_json::json!("must-not-import");
-    tree["sessions"][0]["soul"]["checkpoint"] =
-        serde_json::json!({"artifact":row.artifact,"source":"not executed"});
+    assert!(!format!("{tree:?}").contains(&row.artifact));
+    let soul = &mut tree.sessions[0].soul;
+    soul.insert("runtime_artifact_digest".into(), "must-not-import".into());
+    let source = serde_json::json!({"artifact":row.artifact,"source":"not executed"});
+    soul.insert("checkpoint".into(), source);
     let (session, _) = db
         .restore_snapshot(
-            &tree,
+            tree,
             &RestoreSnapshot {
                 root: "/new".into(),
                 sha256: "b".repeat(64),

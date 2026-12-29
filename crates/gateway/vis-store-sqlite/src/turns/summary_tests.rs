@@ -114,10 +114,10 @@ fn step(store: &SqliteStore, dice: &mut Dice, sessions: &mut Vec<String>, entry:
         (18, _) => {
             // A turn of an imported file can be without a state.
             if let Ok(Some(mut tree)) = store.snapshot_tree(&session, 1 << 20) {
-                for turn in tree["sessions"][0]["turns"].as_array_mut().unwrap() {
+                for turn in &mut tree.sessions[0].turns {
                     if dice.below(3) == 0 {
-                        turn["state"] = Value::Null;
-                        turn["steps"] = Value::Null;
+                        turn.state = None;
+                        turn.steps = None;
                     }
                 }
                 let input = RestoreSnapshot {
@@ -127,7 +127,7 @@ fn step(store: &SqliteStore, dice: &mut Dice, sessions: &mut Vec<String>, entry:
                     sha256: "fixture".into(),
                     is_atif: false,
                 };
-                sessions.push(store.restore_snapshot(&tree, &input).unwrap().0);
+                sessions.push(store.restore_snapshot(tree, &input).unwrap().0);
             }
         }
         (19, _) if dice.below(4) == 0 => {

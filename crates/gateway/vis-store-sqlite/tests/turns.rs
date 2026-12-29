@@ -1126,7 +1126,7 @@ fn council_turn_names_the_author_session_title() {
     let tree = db.snapshot_tree(&sid, 1024 * 1024).unwrap().unwrap();
     let (restored, _) = db
         .restore_snapshot(
-            &tree,
+            tree,
             &RestoreSnapshot {
                 root: "/restored".into(),
                 space_id: None,

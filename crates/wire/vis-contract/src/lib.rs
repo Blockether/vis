@@ -57,6 +57,7 @@ pub mod secrets;
 pub mod sessions;
 pub mod settings;
 pub mod shell;
+pub mod snapshot;
 pub mod steps;
 pub mod task;
 pub mod turns;

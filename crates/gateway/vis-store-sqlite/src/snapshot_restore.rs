@@ -10,83 +10,57 @@ use rusqlite::{
     Connection, ToSql, params, params_from_iter,
     types::{Null, ToSqlOutput, ValueRef},
 };
-use serde::{Deserialize, Deserializer, Serialize, de::IgnoredAny};
-use serde_json::{Map, Value};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::{borrow::Cow, collections::BTreeMap};
 use vis_contract::{
     foreign,
+    snapshot::{self, Attachment, Row, Tree},
     steps::{StepRecord, StepStatus},
 };
 
-const INVALID: Error = Error::Invalid("The session snapshot tree is damaged");
-const INCOMPLETE: Error = Error::Invalid("An attachment payload is not readable");
+pub(crate) const INVALID: Error = Error::Invalid("The session snapshot tree is damaged");
+pub(crate) const INCOMPLETE: Error = Error::Invalid("An attachment payload is not readable");
 
-/// The cells of a row by the names of their columns.
-type Row = Map<String, Value>;
 /// The value that the restore gives to a column in place of the one in the file.
 type Own<'a> = (&'a str, &'a dyn ToSql);
 
-/// The payload of a snapshot file.
-#[derive(Deserialize)]
-struct Tree {
-    #[serde(rename = "root-id")]
-    root_id: String,
-    sessions: Vec<Session>,
-    council: Option<Council>,
-    /// The bytes of each file in base64, by their SHA-256.
-    blobs: BTreeMap<String, String>,
-}
-
-#[derive(Deserialize)]
-struct Council {
-    entries: Vec<IgnoredAny>,
-}
-
-#[derive(Deserialize)]
-struct Session {
-    soul: Row,
-    state: Row,
-    /// Only a member of a team has one.
-    #[serde(rename = "parent-id")]
-    parent: Option<IgnoredAny>,
-    /// The model that an ATIF file names.
-    #[serde(rename = "atif-model-name")]
-    model_name: Option<String>,
-    #[serde(default, deserialize_with = "foreign::fields")]
-    histories: Option<Row>,
-    turns: Vec<Turn>,
-}
-
-#[derive(Deserialize)]
+/// A turn of the file whose steps are read.
 struct Turn {
-    soul: Row,
-    state: Option<Row>,
-    /// A turn without a state has none.
-    iterations: Option<Vec<Row>>,
-    steps: Option<Vec<Step>>,
-    attachments: Vec<Row>,
+    rows: snapshot::Turn,
+    steps: Vec<Step>,
 }
 
-#[derive(Deserialize)]
 struct Step {
-    #[serde(deserialize_with = "record")]
-    step: StepRecord,
+    /// The model call that made the step, by its ID in the file.
     iteration_id: Option<String>,
+    record: StepRecord,
 }
 
-fn record<'de, D: Deserializer<'de>>(from: D) -> std::result::Result<StepRecord, D::Error> {
-    let record = StepRecord::read(Value::deserialize(from)?);
-    record.ok_or_else(|| serde::de::Error::custom("not a step"))
+impl Turn {
+    fn read(mut rows: snapshot::Turn) -> Result<Self> {
+        let steps = rows.steps.take().unwrap_or_default().into_iter();
+        let steps = steps.map(|row| {
+            let record = StepRecord::read(Value::Object(row.step)).ok_or(INVALID)?;
+            let iteration_id = row.iteration_id;
+            Ok(Step {
+                iteration_id,
+                record,
+            })
+        });
+        let steps = steps.collect::<Result<_>>()?;
+        Ok(Self { rows, steps })
+    }
 }
 
 /// The cells of a row that the restore reads itself.
-fn cells<'a, T: Deserialize<'a>>(row: &'a Row) -> Result<T> {
+pub(crate) fn cells<'a, T: Deserialize<'a>>(row: &'a Row) -> Result<T> {
     T::deserialize(row).map_err(|_| INVALID)
 }
 
 #[derive(Deserialize)]
-struct SoulCells<'a> {
-    request_kind: Option<&'a str>,
+pub(crate) struct SoulCells<'a> {
+    pub(crate) request_kind: Option<&'a str>,
     user_request: Option<&'a str>,
     display_request: Option<&'a str>,
     created_at: Option<i64>,
@@ -187,15 +161,18 @@ fn imported_as(db: &Connection, key: &str) -> Result<Option<String>> {
 pub(crate) struct Plan {
     /// The ID that the session has in the file.
     original: String,
-    session: Session,
+    soul: Row,
+    state: Row,
+    turns: Vec<Turn>,
+    /// The model that an ATIF file names.
+    model_name: Option<String>,
     files: BTreeMap<String, Vec<u8>>,
 }
 
 impl Plan {
-    pub(crate) fn read(tree: &Value) -> Result<Self> {
-        let tree = Tree::deserialize(tree).map_err(|_| INVALID)?;
+    pub(crate) fn read(tree: Tree) -> Result<Self> {
         let mut sessions = tree.sessions.into_iter();
-        let Some(mut session) = sessions.next() else {
+        let Some(session) = sessions.next() else {
             return Err(Error::Invalid("The session snapshot has no sessions"));
         };
         if sessions.next().is_some() {
@@ -204,20 +181,18 @@ impl Plan {
             ));
         }
         let id = session.soul.get("id").and_then(Value::as_str);
-        if session.parent.is_some() || id != Some(&tree.root_id) {
+        if session.parent_id.is_some() || id != Some(&tree.root_id) {
             return Err(INVALID);
         }
+        let turns = session.turns.into_iter().map(Turn::read);
+        let turns = turns.collect::<Result<_>>()?;
         let mut files = BTreeMap::new();
         for (sha, data) in tree.blobs {
             let bytes = vis_codec::base64::base64_decode(&data);
             let bytes = bytes.filter(|bytes| vis_codec::etag::sha256_hex(bytes) == sha);
             files.insert(sha, bytes.ok_or(INVALID)?);
         }
-        if session
-            .histories
-            .take()
-            .is_some_and(|rows| !rows.is_empty())
-        {
+        if !session.histories.is_empty() {
             return Err(Error::Invalid(
                 "Activity history is not supported in snapshot import.",
             ));
@@ -232,14 +207,17 @@ impl Plan {
         }
         Ok(Self {
             original: tree.root_id,
-            session,
+            soul: session.soul,
+            state: session.state,
+            turns,
+            model_name: session.atif_model_name,
             files,
         })
     }
 
     fn origin<'a>(&'a self, input: &'a RestoreSnapshot) -> Imported<'a> {
         let digest = Some(input.sha256.as_str());
-        let model_name = self.session.model_name.as_deref();
+        let model_name = self.model_name.as_deref();
         Imported {
             session_id: &self.original,
             atif_sha256: digest.filter(|_| input.is_atif),
@@ -266,7 +244,7 @@ impl Plan {
         insert(
             db,
             "session_soul",
-            &self.session.soul,
+            &self.soul,
             Some(&[
                 "channel",
                 "runtime_id",
@@ -290,17 +268,17 @@ impl Plan {
             ("root_id", &root_id),
             ("version", &0),
         ];
-        if input.is_atif && !self.session.state.contains_key("llm_root_model") {
+        if input.is_atif && !self.state.contains_key("llm_root_model") {
             own.push(("llm_root_model", &""));
         }
         insert(
             db,
             "session_state",
-            &self.session.state,
+            &self.state,
             Some(&["title", "llm_root_model", "llm_root_provider", "created_at"]),
             &own,
         )?;
-        for (position, turn) in (1..).zip(&self.session.turns) {
+        for (position, turn) in (1..).zip(&self.turns) {
             Restored::new(db, turn)?.add(&state_id, position, &self.files)?;
         }
         if let Some(group) = &input.space_id {
@@ -338,7 +316,7 @@ impl<'a> Restored<'a> {
         position: i64,
         files: &BTreeMap<String, Vec<u8>>,
     ) -> Result<()> {
-        let soul: SoulCells<'_> = cells(&self.turn.soul)?;
+        let soul: SoulCells<'_> = cells(&self.turn.rows.soul)?;
         if soul.request_kind == Some("council") {
             return Err(Error::Invalid(
                 "Council history is not supported in snapshot import.",
@@ -349,17 +327,23 @@ impl<'a> Restored<'a> {
             ("session_state_id", &session_state),
             ("position", &position),
         ];
-        insert(self.db, "session_turn_soul", &self.turn.soul, None, own)?;
+        insert(
+            self.db,
+            "session_turn_soul",
+            &self.turn.rows.soul,
+            None,
+            own,
+        )?;
         let first = Message {
             request: soul.user_request.map(Cow::Borrowed),
             display_request: soul.display_request.map(Cow::Borrowed),
             ..Message::default()
         };
         self.message(None, &first, soul.created_at)?;
-        if let Some(state) = &self.turn.state {
+        if let Some(state) = &self.turn.rows.state {
             self.run(state)?;
         }
-        for file in &self.turn.attachments {
+        for Attachment(file) in &self.turn.rows.attachments {
             self.file(file, files)?;
         }
         Ok(())
@@ -402,11 +386,10 @@ impl<'a> Restored<'a> {
             own.push(("status", status));
         }
         insert(self.db, "session_turn_state", state, None, &own)?;
-        let iterations = self.turn.iterations.as_ref().ok_or(INVALID)?;
-        for (position, row) in (1..).zip(iterations) {
+        for (position, row) in (1..).zip(&self.turn.rows.iterations) {
             self.iteration(&id, position, row)?;
         }
-        for step in self.turn.steps.iter().flatten() {
+        for step in &self.turn.steps {
             self.step(&id, step)?;
         }
         Ok(())
@@ -438,7 +421,7 @@ impl<'a> Restored<'a> {
     }
 
     fn step(&self, state: &str, source: &Step) -> Result<()> {
-        let mut record = source.step.clone();
+        let mut record = source.record.clone();
         crate::steps::closed(&mut record, StepStatus::Interrupted);
         record.step.move_to(&self.id);
         execute_cached(

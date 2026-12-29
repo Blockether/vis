@@ -190,3 +190,32 @@ fn the_last_request_moves_as_text() {
         sent.len()
     );
 }
+
+/// The bytes of a file go from its row into one base64 text.
+#[test]
+fn an_export_writes_the_bytes_of_a_file_once() {
+    const FILE: usize = 3 << 20;
+    let db = SqliteStore::memory().unwrap();
+    let sid = db
+        .session_create(&NewSession {
+            root: "/work".into(),
+            ..Default::default()
+        })
+        .unwrap();
+    let image = NewAttachment {
+        media_type: "image/png".into(),
+        base64: Some("iVBO".repeat(FILE / 3)),
+        ..Default::default()
+    };
+    db.turn_create(&NewTurn {
+        session_id: sid.clone(),
+        user_request: Some("Look.".into()),
+        attachments: vec![image],
+        ..Default::default()
+    })
+    .unwrap();
+    let (tree, export) = second(|| db.snapshot_tree(&sid, 2 * FILE).unwrap().unwrap());
+    let text: usize = tree.blobs.values().map(String::len).sum();
+    assert_eq!(text, FILE / 3 * 4);
+    assert!(export.bytes < text + 64 * 1024, "{export:?}");
+}

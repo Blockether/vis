@@ -252,7 +252,7 @@ fn messages_survive_a_fork_and_a_snapshot() {
     let tree = db.snapshot_tree(&sid, 1024).unwrap().unwrap();
     let (restored, _) = db
         .restore_snapshot(
-            &tree,
+            tree,
             &RestoreSnapshot {
                 root: "/restored".into(),
                 space_id: None,

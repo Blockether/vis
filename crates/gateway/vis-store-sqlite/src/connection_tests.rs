@@ -1000,7 +1000,7 @@ fn upgrades_large_steps_and_attachments_without_a_rewrite() {
     let tree = store.snapshot_tree(&session, 8 * ROW).unwrap().unwrap();
     let (restored, _) = store
         .restore_snapshot(
-            &tree,
+            tree,
             &vis_store::RestoreSnapshot {
                 root: "/restored".into(),
                 space_id: None,
@@ -2016,14 +2016,14 @@ fn large_iteration_forms_are_packed_but_export_as_plain_json() {
         })
         .unwrap();
     let tree = store.snapshot_tree(&sid, 1024).unwrap().unwrap();
-    let exported = tree["sessions"][0]["turns"][0]["iterations"][0]["tool_calls"]
+    let exported = tree.sessions[0].turns[0].iterations[0]["tool_calls"]
         .as_str()
         .unwrap();
     let stored: serde_json::Value = serde_json::from_str(exported).unwrap();
     assert_eq!(stored[0]["stdout"].as_str(), body.stdout.as_deref());
     let (restored, _) = store
         .restore_snapshot(
-            &tree,
+            tree,
             &vis_store::RestoreSnapshot {
                 root: "/restored".into(),
                 space_id: None,
@@ -3586,10 +3586,10 @@ fn generation_48_preserves_attachment_fields_in_metadata() {
         )
         .unwrap();
     let tree = store.snapshot_tree(&sid, 1024).unwrap().unwrap();
-    assert!(!tree.to_string().contains("private-note"));
+    assert!(!format!("{tree:?}").contains("private-note"));
     let (restored, _) = store
         .restore_snapshot(
-            &tree,
+            tree,
             &vis_store::RestoreSnapshot {
                 root: "/restored".into(),
                 space_id: None,

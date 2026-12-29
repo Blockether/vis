@@ -4,12 +4,12 @@ use crate::sql::{self, CREATE_SOUL, CREATE_STATE, SPACE_IDS};
 use crate::types::*;
 use crate::{Error, Result, SqliteStore, new_id, now_ms, one, rows};
 use rusqlite::{Connection, Params, params};
-use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use vis_codec::id::is_uuid;
 use vis_contract::{
     agents::TeamCounts,
     sessions::{SessionGoal, SessionOrigin},
+    snapshot::Tree,
 };
 
 pub(crate) fn latest_state(db: &Connection, sid: &str) -> Result<Option<SessionStateId>> {
@@ -217,13 +217,13 @@ impl SessionStore for SqliteStore {
 
     fn restore_snapshot(
         &self,
-        tree: &Value,
+        tree: Tree,
         input: &RestoreSnapshot,
     ) -> vis_store::Result<(String, bool)> {
         SqliteStore::restore_snapshot(self, tree, input)
     }
 
-    fn snapshot_tree(&self, sid: &str, limit: usize) -> vis_store::Result<Option<Value>> {
+    fn snapshot_tree(&self, sid: &str, limit: usize) -> vis_store::Result<Option<Tree>> {
         SqliteStore::snapshot_tree(self, sid, limit)
     }
 

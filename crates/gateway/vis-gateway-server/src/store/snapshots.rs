@@ -72,7 +72,7 @@ impl Snapshots for NativeStore {
                         .and_then(|row| row.root.as_deref())
                         .map(Path::new);
                     let scrub = redact::new(r.home, root, token);
-                    scrub.tree(&mut tree, limit)?;
+                    scrub.tree(&mut tree)?;
                     let now = crate::server::wall_ms();
                     encode(&tree, &version, now, limit).map(Some)
                 })();
@@ -112,7 +112,7 @@ impl Snapshots for NativeStore {
                         .map_err(|e| mapped(e, invalid))?;
                     let (id, created) =
                         w.db.restore_snapshot(
-                            &tree,
+                            tree,
                             &db::RestoreSnapshot {
                                 root,
                                 space_id: options.space_id,
@@ -244,10 +244,7 @@ mod tests {
             .unwrap()
             .unwrap();
         let tree = decode(&encoded, limit).unwrap();
-        assert_eq!(
-            tree["sessions"][0]["state"]["title"],
-            "For the [REDACTED] owner"
-        );
+        assert_eq!(tree.sessions[0].state["title"], "For the [REDACTED] owner");
         let opts = || SnapshotImport {
             root: Some(root.clone()),
             space_id: None,

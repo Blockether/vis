@@ -1,14 +1,18 @@
 //! Framing and credential removal for session snapshot trees.
 use crate::ApiError;
-use serde::{Deserialize, Serialize, de::IgnoredAny};
-use serde_json::{Map, Value, json};
-use std::borrow::Cow;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, error::Category};
+use std::collections::{BTreeMap, BTreeSet};
 use vis_codec::{
     base64::{base64_decode, base64_encode},
     compression,
     etag::sha256_hex,
 };
-use vis_contract::foreign;
+use vis_contract::{
+    foreign,
+    open::Object,
+    snapshot::{Attachment, Row, Session, Tree, Turn},
+};
 
 mod atif;
 pub mod trajectory;
@@ -28,72 +32,25 @@ fn too_large(text: &'static str) -> ApiError {
     ApiError::new(413, "session/snapshot-too-large", text).public(text)
 }
 
-/// The parts of a snapshot tree that the manifest counts.
+/// The cells of a session row that the manifest names.
 #[derive(Default, Deserialize)]
 #[serde(default)]
-struct Tree<'a> {
-    #[serde(borrow, rename = "root-id", deserialize_with = "foreign::word")]
-    root_id: Option<Cow<'a, str>>,
-    #[serde(borrow, deserialize_with = "foreign::rows")]
-    sessions: Vec<SessionTree<'a>>,
-    #[serde(deserialize_with = "foreign::object")]
-    council: CouncilTree,
+struct SoulCells<'a> {
+    id: Option<&'a str>,
+    runtime_id: Option<&'a str>,
 }
 
 #[derive(Default, Deserialize)]
 #[serde(default)]
-struct SessionTree<'a> {
-    #[serde(borrow, rename = "parent-id", deserialize_with = "foreign::word")]
-    parent_id: Option<Cow<'a, str>>,
-    #[serde(borrow, deserialize_with = "foreign::object")]
-    soul: SoulRow<'a>,
-    #[serde(borrow, deserialize_with = "foreign::object")]
-    state: StateRow<'a>,
-    #[serde(deserialize_with = "foreign::rows")]
-    turns: Vec<TurnTree>,
-    #[serde(borrow, deserialize_with = "foreign::rows")]
-    settings: Vec<SettingRow<'a>>,
+struct StateCells<'a> {
+    title: Option<&'a str>,
 }
 
 #[derive(Default, Deserialize)]
 #[serde(default)]
-struct SoulRow<'a> {
-    #[serde(borrow, deserialize_with = "foreign::word")]
-    id: Option<Cow<'a, str>>,
-    #[serde(borrow, deserialize_with = "foreign::word")]
-    runtime_id: Option<Cow<'a, str>>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct StateRow<'a> {
-    #[serde(borrow, deserialize_with = "foreign::word")]
-    title: Option<Cow<'a, str>>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct TurnTree {
-    #[serde(deserialize_with = "foreign::rows")]
-    iterations: Vec<IgnoredAny>,
-    #[serde(deserialize_with = "foreign::rows")]
-    attachments: Vec<IgnoredAny>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct CouncilTree {
-    #[serde(deserialize_with = "foreign::rows")]
-    entries: Vec<IgnoredAny>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct SettingRow<'a> {
-    #[serde(borrow, deserialize_with = "foreign::text")]
-    setting_id: Cow<'a, str>,
-    #[serde(borrow, deserialize_with = "foreign::word")]
-    value: Option<Cow<'a, str>>,
+struct AttachmentCells<'a> {
+    bytes_sha256: Option<&'a str>,
+    media_type: Option<&'a str>,
 }
 
 /// The first JSON of a snapshot file. It tells what the payload holds.
@@ -140,44 +97,49 @@ struct ManifestDigest {
     payload_sha256: Option<String>,
 }
 
+fn manifest_session(session: &Session) -> ManifestSession<'_> {
+    let soul: SoulCells<'_> = foreign::view(&session.soul);
+    let state: StateCells<'_> = foreign::view(&session.state);
+    ManifestSession {
+        id: soul.id,
+        parent_id: session.parent_id.as_deref(),
+        title: state.title,
+        runtime_id: soul.runtime_id,
+    }
+}
+
+/// The count of the bytes that `text` holds in base64.
+fn decoded_len(text: &str) -> usize {
+    text.len() / 4 * 3 - text.bytes().rev().take_while(|c| *c == b'=').count()
+}
+
 /// Encode the VISSNAP v4 manifest and its zstd JSON payload.
-pub fn encode(tree: &Value, version: &str, now: u64, limit: usize) -> Result<Vec<u8>, ApiError> {
+pub fn encode(tree: &Tree, version: &str, now: u64, limit: usize) -> Result<Vec<u8>, ApiError> {
     let doc = vis_codec::json::to_vec(tree).map_err(|_| unreadable())?;
     if doc.len() > limit {
         return Err(too_large("The expanded snapshot exceeds the size limit"));
     }
     let payload = compression::compress(&doc).map_err(|_| unreadable())?;
-    let blobs = tree.get("blobs").and_then(Value::as_object);
-    let attachment_bytes = blobs
-        .into_iter()
-        .flat_map(|blobs| blobs.values())
-        .filter_map(Value::as_str)
-        .map(|b| b.len() / 4 * 3 - b.bytes().rev().take_while(|c| *c == b'=').count())
-        .sum();
-    let tree: Tree<'_> = foreign::view(tree);
     let turns = || tree.sessions.iter().flat_map(|session| &session.turns);
-    let sessions = tree.sessions.iter().map(|session| ManifestSession {
-        id: session.soul.id.as_deref(),
-        parent_id: session.parent_id.as_deref(),
-        title: session.state.title.as_deref(),
-        runtime_id: session.soul.runtime_id.as_deref(),
-    });
     let head = vis_codec::json::to_vec(&Manifest {
         format_version: VERSION,
         vis_version: version,
         created_at: now,
-        root_session_id: tree.root_id.as_deref(),
-        sessions: sessions.collect(),
+        root_session_id: Some(&tree.root_id),
+        sessions: tree.sessions.iter().map(manifest_session).collect(),
         counts: Counts {
             sessions: tree.sessions.len(),
             turns: turns().count(),
             iterations: turns().map(|turn| turn.iterations.len()).sum(),
             attachments: turns().map(|turn| turn.attachments.len()).sum(),
-            council_entries: tree.council.entries.len(),
+            council_entries: tree
+                .council
+                .as_ref()
+                .map_or(0, |council| council.entries.len()),
         },
         sizes: Sizes {
             payload_bytes: payload.len(),
-            attachment_bytes,
+            attachment_bytes: tree.blobs.values().map(|data| decoded_len(data)).sum(),
         },
         payload_sha256: sha256_hex(&payload),
     })
@@ -200,7 +162,7 @@ fn invalid(text: &'static str) -> ApiError {
 }
 
 /// Verify the VISSNAP v4 frame, digest and expansion limit before restoring rows.
-pub fn decode(data: &[u8], limit: usize) -> Result<Value, ApiError> {
+pub fn decode(data: &[u8], limit: usize) -> Result<Tree, ApiError> {
     if data.len() > limit {
         return Err(too_large("The session snapshot exceeds the size limit"));
     }
@@ -234,25 +196,13 @@ pub fn decode(data: &[u8], limit: usize) -> Result<Value, ApiError> {
     }
     let damaged = || invalid("The session snapshot payload is damaged or has an unknown value");
     let doc = compression::decompress(payload, limit).map_err(|_| damaged())?;
-    serde_json::from_slice(&doc).map_err(|_| damaged())
+    serde_json::from_slice(&doc).map_err(|error| match error.classify() {
+        Category::Data => invalid("The session snapshot tree is damaged"),
+        Category::Io | Category::Syntax | Category::Eof => damaged(),
+    })
 }
 
 const REDACTED: &str = "[REDACTED]";
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct AttachmentRow<'a> {
-    #[serde(borrow, deserialize_with = "foreign::word")]
-    bytes_sha256: Option<Cow<'a, str>>,
-    #[serde(borrow, deserialize_with = "foreign::text")]
-    media_type: Cow<'a, str>,
-}
-
-/// The rows of a table in a snapshot tree, to rewrite in place.
-fn rows_mut<'a>(row: &'a mut Value, table: &str) -> Result<&'a mut Vec<Value>, ApiError> {
-    let rows = row.get_mut(table).and_then(Value::as_array_mut);
-    rows.ok_or_else(unreadable)
-}
 
 /// Text forms of credentials to remove from an exported snapshot.
 #[derive(Default)]
@@ -357,63 +307,85 @@ impl Redact {
                 self.clean(s);
             }
             Value::Array(values) => values.iter_mut().for_each(|v| self.json(v)),
-            Value::Object(object) => {
-                for (mut key, mut val) in std::mem::take(object) {
-                    self.clean(&mut key);
-                    self.json(&mut val);
-                    object.insert(key, val);
-                }
-            }
+            Value::Object(object) => self.object(object),
             _ => {}
+        }
+    }
+
+    fn object(&self, object: &mut Object) {
+        for (mut key, mut val) in std::mem::take(object) {
+            self.clean(&mut key);
+            self.json(&mut val);
+            object.insert(key, val);
         }
     }
 
     /// Remove credentials from one text attachment. The answer is the digest of its bytes.
     fn attachment(
         &self,
-        row: &mut Value,
-        blobs: &Map<String, Value>,
-        rewritten: &mut Vec<(String, Value)>,
+        file: &mut Attachment,
+        blobs: &BTreeMap<String, String>,
+        rewritten: &mut BTreeMap<String, String>,
     ) -> Result<String, ApiError> {
-        let info: AttachmentRow<'_> = foreign::view(&*row);
-        let sha = info.bytes_sha256.ok_or_else(unreadable)?.into_owned();
-        let mime = info.media_type.to_ascii_lowercase();
+        let cells: AttachmentCells<'_> = foreign::view(&file.0);
+        let sha = cells.bytes_sha256.ok_or_else(unreadable)?;
+        let mime = cells.media_type.unwrap_or_default().to_ascii_lowercase();
         let is_binary = !mime.contains("svg")
             && ["image/", "audio/", "video/", "font/"]
                 .iter()
                 .any(|p| mime.starts_with(p));
-        let bytes = blobs.get(&sha).filter(|_| !is_binary);
-        let bytes = bytes.and_then(Value::as_str).and_then(base64_decode);
+        let bytes = blobs.get(sha).filter(|_| !is_binary);
+        let bytes = bytes.and_then(|data| base64_decode(data));
         let text = bytes.filter(|bytes| !bytes.contains(&0));
         let Some(mut text) = text.and_then(|bytes| String::from_utf8(bytes).ok()) else {
-            return Ok(sha);
+            return Ok(sha.into());
         };
         if !self.clean(&mut text) {
-            return Ok(sha);
+            return Ok(sha.into());
         }
         let sha = sha256_hex(text.as_bytes());
-        if let Some(row) = row.as_object_mut() {
-            row.insert("bytes_sha256".into(), json!(sha));
-            row.insert("size_bytes".into(), json!(text.len()));
-        }
-        rewritten.push((sha.clone(), json!(base64_encode(text.as_bytes()))));
+        file.set_bytes(&sha, text.len());
+        rewritten.insert(sha.clone(), base64_encode(text.as_bytes()));
         Ok(sha)
     }
 
+    fn rows<'a>(&self, rows: impl IntoIterator<Item = &'a mut Row>) {
+        rows.into_iter().for_each(|row| self.object(row));
+    }
+
+    fn turn(&self, turn: &mut Turn) {
+        self.object(&mut turn.soul);
+        self.rows(&mut turn.state);
+        self.rows(&mut turn.iterations);
+        for step in turn.steps.iter_mut().flatten() {
+            if let Some(id) = &mut step.iteration_id {
+                self.clean(id);
+            }
+            self.object(&mut step.step);
+        }
+        self.rows(turn.attachments.iter_mut().map(|file| &mut file.0));
+    }
+
+    fn session(&self, session: &mut Session) {
+        self.object(&mut session.soul);
+        self.object(&mut session.state);
+        for setting in &mut session.settings {
+            self.clean(&mut setting.setting_id);
+            self.clean(&mut setting.value);
+        }
+        session.turns.iter_mut().for_each(|turn| self.turn(turn));
+    }
+
     /// Remove credentials from the snapshot tree, including text attachments.
-    pub fn tree(self, tree: &mut Value, _limit: usize) -> Result<(), ApiError> {
-        let first = rows_mut(tree, "sessions")?.first().ok_or_else(unreadable)?;
-        let SessionTree { settings, .. } = foreign::view(first);
+    pub fn tree(self, tree: &mut Tree) -> Result<(), ApiError> {
+        let settings = &tree.sessions.first().ok_or_else(unreadable)?.settings;
         let mut values = Vec::new();
         for row in settings {
             let is_secret = secret_name(&row.setting_id);
-            let Some(text) = row.value else {
-                continue;
-            };
-            if let Ok(value) = serde_json::from_str::<Value>(&text) {
+            if let Ok(value) = serde_json::from_str::<Value>(&row.value) {
                 gather_json(&value, is_secret, &mut values);
             } else if is_secret {
-                values.push(text.into_owned());
+                values.push(row.value.clone());
             }
         }
         let mut redact = Self::forms(values);
@@ -421,26 +393,83 @@ impl Redact {
         redact
             .0
             .sort_unstable_by_key(|s| std::cmp::Reverse(s.len()));
-        let fields = tree.as_object_mut().ok_or_else(unreadable)?;
         // Rewrite text payloads and their lookup keys, never image, audio, video or font bytes.
-        let Some(Value::Object(mut blobs)) = fields.remove("blobs") else {
-            return Err(unreadable());
-        };
-        let mut rewritten = Vec::new();
-        let mut used = std::collections::BTreeSet::new();
-        let sessions = fields.get_mut("sessions").ok_or_else(unreadable)?;
-        for session in sessions.as_array_mut().ok_or_else(unreadable)? {
-            for turn in rows_mut(session, "turns")? {
-                for row in rows_mut(turn, "attachments")? {
-                    let sha = redact.attachment(row, &blobs, &mut rewritten)?;
-                    used.insert(sha);
-                }
+        let mut rewritten = BTreeMap::new();
+        let mut used = BTreeSet::new();
+        for session in &mut tree.sessions {
+            for file in session
+                .turns
+                .iter_mut()
+                .flat_map(|turn| &mut turn.attachments)
+            {
+                used.insert(redact.attachment(file, &tree.blobs, &mut rewritten)?);
             }
+            redact.session(session);
         }
-        redact.json(sessions);
-        blobs.retain(|k, _| used.contains(k));
-        blobs.extend(rewritten);
-        fields.insert("blobs".into(), Value::Object(blobs));
+        tree.blobs.retain(|sha, _| used.contains(sha));
+        tree.blobs.append(&mut rewritten);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    const LIMIT: usize = 1 << 20;
+
+    fn file(media_type: &str, bytes: &[u8]) -> (Attachment, (String, String)) {
+        let sha = sha256_hex(bytes);
+        let row = json!({"media_type": media_type, "bytes_sha256": sha, "size_bytes": bytes.len()});
+        let Value::Object(row) = row else { panic!() };
+        (Attachment(row), (sha, base64_encode(bytes)))
+    }
+
+    #[test]
+    fn a_text_file_loses_its_credentials_and_an_image_keeps_its_bytes() {
+        let secret = b"the fixture-test-token";
+        let (text, image) = (file("text/plain", secret), file("image/png", secret));
+        let other = file("text/plain", b"no credential");
+        let mut tree = Tree {
+            sessions: vec![Session {
+                turns: vec![Turn {
+                    attachments: vec![text.0, other.0],
+                    ..Turn::default()
+                }],
+                ..Session::default()
+            }],
+            blobs: BTreeMap::from([text.1, other.1.clone()]),
+            ..Tree::default()
+        };
+        let redact = || Redact::forms(vec!["fixture-test-token".into()]);
+        redact().tree(&mut tree).unwrap();
+        let clean = file("text/plain", b"the [REDACTED]");
+        let files = &tree.sessions[0].turns[0].attachments;
+        assert_eq!(files[0].0, clean.0.0);
+        assert_eq!(tree.blobs, BTreeMap::from([clean.1, other.1]));
+
+        tree.sessions[0].turns[0].attachments = vec![image.0];
+        tree.blobs = BTreeMap::from([image.1.clone()]);
+        redact().tree(&mut tree).unwrap();
+        assert_eq!(tree.blobs, BTreeMap::from([image.1]));
+    }
+
+    #[test]
+    fn a_payload_of_another_shape_is_a_damaged_tree() {
+        let file = encode(&Tree::default(), "dev", 0, LIMIT).unwrap();
+        assert!(decode(&file, LIMIT).unwrap().sessions.is_empty());
+        let payload = compression::compress(br#"{"root-id":7}"#).unwrap();
+        let head = json!({"payload_sha256": sha256_hex(&payload)}).to_string();
+        let mut file = file[..12].to_vec();
+        file.extend(u32::try_from(head.len()).unwrap().to_be_bytes());
+        file.extend(head.into_bytes());
+        file.extend(payload);
+        let error = decode(&file, LIMIT).unwrap_err();
+        assert_eq!(error.status, 400);
+        assert_eq!(
+            error.envelope()["error"]["message"],
+            "The session snapshot tree is damaged"
+        );
     }
 }
