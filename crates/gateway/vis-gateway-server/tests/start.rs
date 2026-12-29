@@ -1210,22 +1210,6 @@ fn a_session_refusal_names_the_missing_jail_resources() {
     let mut command = cli(&test.root);
     command.env("VIS_GATEWAY_RESOURCES", &missing);
     let port = test.start_command(command, &test.root.clone());
-    let project_config = test.root.join("vis.yml");
-    let runtime = vis_config::distribution_runtime();
-    fs::write(
-        &project_config,
-        format!("{runtime}: {{environment: shared}}"),
-    )
-    .unwrap();
-    let refused = send_json(port, "POST", "/v1/sessions", json!({"root":test.root}), 400);
-    assert_eq!(refused["error"]["type"], "invalid-config");
-    let message = refused["error"]["message"].as_str().unwrap();
-    assert!(
-        message.contains("environment: shared was removed"),
-        "{message}"
-    );
-    assert!(message.contains("the project .venv"), "{message}");
-    fs::remove_file(project_config).unwrap();
     let refused = send_json(
         port,
         "POST",

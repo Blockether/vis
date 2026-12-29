@@ -1,12 +1,3 @@
 {
-  "runtime": "python",
-  "legacy_runtime_settings": {
-    "group": "python",
-    "removed_setting": {
-      "key": "environment",
-      "value": "shared",
-      "hint": "Remove this setting; Vis uses the project .venv."
-    },
-    "root_alias_key": "python_name"
-  }
+  "runtime": "python"
 }

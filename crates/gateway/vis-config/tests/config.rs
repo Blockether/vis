@@ -216,145 +216,6 @@ fn validates_runtime_ids_from_the_runtime_package_contract() {
 }
 
 #[test]
-fn migrates_legacy_runtime_settings_before_merging_and_writing() {
-    let (host, paths) = setup(&[(
-        "/repo/.vis/config.yml",
-        r#"
-python: {tls_strict: false, dependency_sync: never}
-runtime: local-runtime
-runtime_settings:
-  python: {dependency_sync: auto}
-  local-runtime: {cache: false}
-workspace:
-  filesystem:
-    - id: notes
-      path: /example/notes
-      python_name: legacy_path
-      runtime_settings: {python: {root_alias: notes_path}, local-runtime: {root_alias: notes}}
-    - id: library
-      path: /example/library
-      python_name: library_path
-"#,
-    )]);
-    let config = now(Config::read(host.clone(), paths, ConfigSources::default())).unwrap();
-    let raw = config.raw();
-    assert_eq!(config.runtime().unwrap(), "local-runtime");
-    let runtime = vis_config::distribution_runtime();
-    assert!(raw.get(runtime).is_none());
-    assert_eq!(
-        raw["runtime_settings"][runtime],
-        json!({"tls_strict": false, "dependency_sync":"auto"})
-    );
-    assert_eq!(
-        raw.pointer("/filesystem/roots/0/runtime_settings/local-runtime/root_alias"),
-        Some(&json!("notes"))
-    );
-    assert_eq!(
-        raw.pointer(&format!(
-            "/filesystem/roots/0/runtime_settings/{runtime}/root_alias"
-        )),
-        Some(&json!("notes_path"))
-    );
-    assert_eq!(
-        raw.pointer(&format!(
-            "/filesystem/roots/1/runtime_settings/{runtime}/root_alias"
-        )),
-        Some(&json!("library_path"))
-    );
-    now(config.update(Tier::Overlay, |v| {
-        v["runtime_settings"]["local-runtime"]["cache"] = json!(true)
-    }))
-    .unwrap();
-    let written = &host.values.lock().text["/repo/.vis/config.yml"];
-    assert!(!written.contains("python_name"));
-    assert!(written.contains("runtime_settings"));
-    assert!(!written.contains("workspace"), "{written}");
-    assert!(written.contains("roots"), "{written}");
-}
-
-#[test]
-fn rejects_shared_python_with_migration_help() {
-    let runtime = vis_config::distribution_runtime();
-    let legacy = format!("{runtime}: {{environment: shared}}");
-    let current = format!("runtime_settings: {{{legacy}}}");
-    for settings in [&legacy, &current] {
-        let (host, paths) = setup(&[("/repo/vis.yml", settings)]);
-        let err = now(Config::read(host, paths, ConfigSources::default())).unwrap_err();
-        let message = err.to_string();
-        assert!(message.contains("/repo/vis.yml"), "{message}");
-        assert!(
-            message.contains(&format!("{runtime}.environment: shared was removed")),
-            "{message}"
-        );
-        assert!(message.contains("the project .venv"), "{message}");
-    }
-    let errors =
-        validate(&json!({"runtime_settings": {runtime: {"environment": "shared"}}})).unwrap_err();
-    assert_eq!(
-        errors[0].path,
-        format!("runtime_settings.{runtime}.environment")
-    );
-}
-
-#[test]
-fn reads_the_old_root_key_and_asks_for_the_new_name() {
-    let (host, paths) = setup(&[
-        (
-            "/home/.vis/config.yml",
-            "workspace:\n  filesystem:\n    - {id: notes, path: /example/notes}\n",
-        ),
-        (
-            "/repo/.vis/config.yml",
-            concat!(
-                "workspace:\n  filesystem:\n    - {id: old, path: /example/old}\n",
-                "filesystem:\n  roots:\n    - {id: new, path: /example/new}\n",
-            ),
-        ),
-    ]);
-    let config = now(Config::read(
-        host.clone(),
-        paths.clone(),
-        ConfigSources::default(),
-    ))
-    .unwrap();
-    assert_eq!(
-        config.raw()["filesystem"]["roots"],
-        json!([{"id":"new","path":"/example/new"}])
-    );
-    assert!(config.raw().get("workspace").is_none());
-    let notices = config.notices();
-    let rename = |file: &str, part: &str| {
-        notices.iter().any(|n| {
-            n.severity == vis_config::Severity::Warning
-                && n.file == file
-                && n.key == "workspace.filesystem"
-                && n.message.contains(part)
-        })
-    };
-    assert!(
-        rename("/home/.vis/config.yml", "Rename it to filesystem.roots"),
-        "{notices:#?}"
-    );
-    assert!(
-        rename("/repo/.vis/config.yml", "filesystem.roots is set"),
-        "{notices:#?}"
-    );
-    let global = now(Config::read(
-        host,
-        paths,
-        ConfigSources {
-            project: false,
-            ..ConfigSources::default()
-        },
-    ))
-    .unwrap();
-    assert_eq!(
-        global.raw()["filesystem"]["roots"],
-        json!([{"id":"notes","path":"/example/notes"}])
-    );
-}
-
-#[test]
 fn validates_open_runtime_settings_and_uses_the_distribution_default() {
     let fixture = vis_testkit::load_fixture("runtime-config");
     vis_testkit::validate_root_schema("config", &fixture).unwrap();
@@ -440,55 +301,6 @@ fn notices_name_the_file_and_key_of_each_rejected_or_ignored_value() {
     let text = vis_config::report(&notices);
     assert!(text.starts_with("Invalid Vis configuration in /home/.vis/config.yml:\n\n  - "));
     assert!(text.contains("Ignored Vis configuration in /home/.vis/vis.yml:"));
-    let (host, paths) = setup(&[(
-        "/repo/.vis/config.yml",
-        "filesystem:\n  roots:\n    - {id: d, path: /d, draft: true}\n",
-    )]);
-    let config = now(Config::read(host, paths, ConfigSources::default())).unwrap();
-    assert_eq!(
-        config.notices(),
-        [vis_config::Notice {
-            severity: Warning,
-            file: "/repo/.vis/config.yml".into(),
-            key: "filesystem.roots[0].draft".into(),
-            message: "Retired key. Vis ignores it.".into(),
-        }]
-    );
-}
-
-#[test]
-fn a_retired_key_is_a_warning_and_blocks_no_edit() {
-    let text = "turn_limits:\n  max_tokens: 1000\n  max_repeated_failures: 4\ntools:\n  deny: [py.check]\n";
-    let files = [
-        "/home/.vis/config.yml",
-        "/home/.vis/state.yml",
-        "/repo/vis.yml",
-        "/repo/.vis/config.yml",
-    ];
-    let (host, paths) = setup(&files.map(|file| (file, text)));
-    let read = || {
-        now(Config::read(
-            host.clone(),
-            paths.clone(),
-            ConfigSources::default(),
-        ))
-        .unwrap()
-    };
-    let expected = files.map(|file| {
-        ["turn_limits", "tools"].map(|key| vis_config::Notice {
-            severity: vis_config::Severity::Warning,
-            file: file.into(),
-            key: key.into(),
-            message: "Retired key. Vis ignores it.".into(),
-        })
-    });
-    assert_eq!(read().notices(), expected.concat());
-    validate(&read().raw()).unwrap();
-    for tier in [Tier::State, Tier::Overlay] {
-        now(read().update(tier, |value| value["grep"] = json!({}))).unwrap();
-        assert!(read().layer(tier).get("turn_limits").is_none());
-        assert!(read().layer(tier).get("tools").is_none());
-    }
 }
 
 #[test]
@@ -515,53 +327,31 @@ fn model_notices(text: &str) -> (serde_json::Value, Vec<vis_config::Notice>) {
 }
 
 #[test]
-fn each_older_model_key_becomes_the_new_key_with_a_warning_that_names_the_file() {
-    let renames = [
-        ("tool_call", "is_tools_supported"),
-        ("is_tool_call", "is_tools_supported"),
-        ("is_tool_calls_supported", "is_tools_supported"),
-        ("reasoning", "is_reasoning_supported"),
-        ("is_reasoning", "is_reasoning_supported"),
-        ("vision", "is_vision_supported"),
-        ("is_image_input", "is_vision_supported"),
-        ("parallel_tools", "is_parallel_tool_calls_supported"),
-        ("is_parallel_tool_calls", "is_parallel_tool_calls_supported"),
-    ];
-    for (old, new) in renames {
-        let text =
-            format!("providers:\n  - id: p\n    models:\n      - name: m\n        {old}: true\n");
-        let (raw, notices) = model_notices(&text);
-        assert_eq!(
-            raw["providers"][0]["models"][0],
-            json!({"name":"m", new: true}),
-            "{old}"
-        );
-        assert_eq!(notices.len(), 1, "{old}: {notices:?}");
-        let n = &notices[0];
-        assert_eq!(n.severity, vis_config::Severity::Warning);
-        assert_eq!(n.file, "/home/.vis/config.yml");
-        assert_eq!(n.key, format!("providers[0].models[0].{old}"));
-        assert!(n.message.contains(new), "{n:?}");
-        assert_eq!(vis_config::model_key(old), Some(new));
-    }
-    let (raw, notices) =
-        model_notices("providers:\n  - id: p\n    is_image_input: false\n    models: []\n");
-    assert_eq!(raw["providers"][0]["is_vision_supported"], false);
-    assert_eq!(notices[0].key, "providers[0].is_image_input");
-}
-
-#[test]
-fn the_new_model_key_wins_over_an_older_key_and_a_notice_names_the_conflict() {
+fn an_unknown_provider_or_model_key_is_an_error_that_names_the_file() {
     let (raw, notices) = model_notices(concat!(
-        "providers:\n  - id: p\n    models:\n      - name: m\n",
-        "        tool_call: false\n        is_tools_supported: true\n",
+        "providers:
+  - id: p
+    is_image_input: false
+    models:
+",
+        "      - {name: m, tool_call: true}
+",
     ));
-    assert_eq!(raw["providers"][0]["models"][0]["is_tools_supported"], true);
-    assert_eq!(notices.len(), 1, "{notices:?}");
-    assert_eq!(notices[0].key, "providers[0].models[0].tool_call");
-    assert!(
-        notices[0].message.contains("also sets is_tools_supported"),
-        "{notices:?}"
+    assert_eq!(
+        raw["providers"][0]["models"][0],
+        json!({"name":"m","tool_call":true})
+    );
+    let found: Vec<_> = notices
+        .iter()
+        .map(|n| (n.severity, n.file.as_str(), n.key.as_str()))
+        .collect();
+    let error = |key| (vis_config::Severity::Error, "/home/.vis/config.yml", key);
+    assert_eq!(
+        found,
+        [
+            error("providers[0].is_image_input"),
+            error("providers[0].models[0].tool_call"),
+        ]
     );
 }
 
@@ -582,32 +372,6 @@ fn supported_provider_and_model_keys_have_no_notices() {
         let (_, notices) = model_notices(text);
         assert_eq!(notices, [], "{text}");
     }
-}
-
-#[test]
-fn state_file_gets_the_new_names_of_older_keys() {
-    let (host, paths) = setup(&[(
-        "/home/.vis/state.yml",
-        "providers:\n  - id: local\n    api_key: ${TEST_KEY}\n    models:\n      - {name: m, is_tool_calls_supported: true}\n",
-    )]);
-    let config = now(Config::read(
-        host.clone(),
-        paths.clone(),
-        ConfigSources::default(),
-    ))
-    .unwrap();
-    assert_eq!(now(config.migrate_state()), Ok(true));
-    let text = host.values.lock().text["/home/.vis/state.yml"].clone();
-    assert!(text.contains("is_tools_supported"), "{text}");
-    assert!(!text.contains("is_tool_calls_supported"), "{text}");
-    assert!(text.contains("${TEST_KEY}"), "{text}");
-    let next = now(Config::read(host, paths, ConfigSources::default())).unwrap();
-    assert!(
-        next.notices()
-            .iter()
-            .all(|n| !n.key.contains("is_tool_calls_supported"))
-    );
-    assert_eq!(now(next.migrate_state()), Ok(false));
 }
 
 #[test]

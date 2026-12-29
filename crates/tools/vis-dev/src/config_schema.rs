@@ -17,8 +17,6 @@ const GATEWAY: &[&str] = &[
 struct Distribution {
     /// The default runtime.
     runtime: Option<String>,
-    /// The old places of the settings of a runtime.
-    legacy_runtime_settings: Value,
 }
 
 pub(crate) fn project(root: &Path) -> Vec<u8> {

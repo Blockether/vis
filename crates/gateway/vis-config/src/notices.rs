@@ -3,10 +3,7 @@
 
 use crate::{
     Config, Tier,
-    files::{
-        DEAD_KEYS, Folder, GLOBAL_FILES, OVERLAY_FILES, PROJECT_FILES, ROUTER_KEYS, STATE_FILE,
-        drop_dead_keys, drop_retired, read_map,
-    },
+    files::{Folder, GLOBAL_FILES, OVERLAY_FILES, PROJECT_FILES, ROUTER_KEYS, STATE_FILE},
     validate,
 };
 use serde_json::Value;
@@ -126,7 +123,7 @@ impl Config {
             .names
             .iter()
             .filter_map(|name| self.files.file(group.folder, name))
-            .find(|(_, text)| read_map(self.host.as_ref(), text).is_some())
+            .find(|(_, text)| self.host.parse(text).is_some())
             .map(|(path, _)| path.to_owned())
     }
 
@@ -148,7 +145,7 @@ impl Config {
             .iter()
             .filter_map(|name| self.files.file(group.folder, name));
         for (path, text) in present {
-            let Some(value) = read_map(self.host.as_ref(), text) else {
+            let Some(value) = self.host.parse(text) else {
                 out.push(notice(
                     Severity::Error,
                     path,
@@ -162,9 +159,6 @@ impl Config {
                     format!("Vis reads {first} and ignores this file. Keep one of the two.");
                 out.push(notice(Severity::Warning, path, "", &message));
                 continue;
-            }
-            if let Some(written) = self.host.parse(text) {
-                renamed_notices(&written, path, out);
             }
             file_notices(group.tier, path, value, out);
             used = Some(path);
@@ -233,28 +227,6 @@ impl Config {
     }
 }
 
-/// A key that moved. Vis still reads it from the old place.
-fn renamed_notices(written: &Value, path: &str, out: &mut Vec<Notice>) {
-    for renamed in crate::legacy::migrate_models(&mut written.clone()) {
-        let message = renamed.message();
-        out.push(notice(Severity::Warning, path, &renamed.path, &message));
-    }
-    if written.pointer(crate::legacy::OLD_ROOTS).is_none() {
-        return;
-    }
-    let message = if written.pointer("/filesystem/roots").is_some() {
-        "Renamed key. Vis ignores it because filesystem.roots is set. Remove it."
-    } else {
-        "Renamed key. Vis reads it as filesystem.roots. Rename it to filesystem.roots."
-    };
-    out.push(notice(
-        Severity::Warning,
-        path,
-        "workspace.filesystem",
-        message,
-    ));
-}
-
 /// Why a `root_alias` value cannot name a root, if it cannot.
 fn alias_problem(
     alias: &Value,
@@ -288,8 +260,6 @@ fn list<'a>(value: &'a Value, pointer: &str) -> impl Iterator<Item = &'a Value> 
         .flatten()
 }
 
-const RETIRED: &str = "Retired key. Vis ignores it.";
-
 /// The notices of the file that supplies one tier.
 fn file_notices(tier: Tier, path: &str, mut value: Value, out: &mut Vec<Notice>) {
     if tier == Tier::State && value.get("environment").is_some() {
@@ -309,22 +279,6 @@ fn file_notices(tier: Tier, path: &str, mut value: Value, out: &mut Vec<Notice>)
                 "Vis ignores this key in a committed project file. Put it in .vis/config.yml or the global config.yml.",
             ));
         }
-    }
-    for key in DEAD_KEYS {
-        if value.get(key).is_some() {
-            out.push(notice(Severity::Warning, path, key, RETIRED));
-        }
-    }
-    drop_dead_keys(&mut value);
-    if matches!(tier, Tier::State | Tier::Overlay) {
-        for (i, _) in list(&value, "/filesystem/roots")
-            .enumerate()
-            .filter(|(_, entry)| entry.get("draft").is_some())
-        {
-            let key = format!("filesystem.roots[{i}].draft");
-            out.push(notice(Severity::Warning, path, &key, RETIRED));
-        }
-        drop_retired(&mut value);
     }
     if tier == Tier::State {
         crate::files::prune_machine(&mut value);

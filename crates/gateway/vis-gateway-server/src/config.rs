@@ -156,7 +156,7 @@ pub(crate) async fn read_notices(
     }
 }
 
-/// The merged configuration after moving old keys in state.yml.
+/// The merged configuration of the user and the project.
 pub(crate) async fn read_config(
     home: &Path,
     root: Option<&Path>,
@@ -166,19 +166,7 @@ pub(crate) async fn read_config(
         home: home.to_string_lossy().into_owned(),
         root: root.map(|root| root.to_string_lossy().into_owned()),
     };
-    let read = || {
-        vis_config::Config::read(
-            Arc::new(NativeConfigFiles::default()),
-            paths.clone(),
-            sources,
-        )
-    };
-    let config = read().await?;
-    // Vis owns state.yml, so it renames older keys there instead of warning.
-    if sources.global && config.migrate_state().await == Ok(true) {
-        return read().await;
-    }
-    Ok(config)
+    vis_config::Config::read(Arc::new(NativeConfigFiles::default()), paths, sources).await
 }
 
 /// Keys that a Windows gateway reads but does not apply to session commands.

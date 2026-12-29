@@ -23,22 +23,6 @@ struct Schemas {
 #[derive(Deserialize)]
 struct Distribution {
     runtime: Option<String>,
-    legacy_runtime_settings: LegacySettings,
-}
-
-/// The old places of the settings of a runtime.
-#[derive(Deserialize)]
-pub(crate) struct LegacySettings {
-    pub(crate) group: String,
-    pub(crate) root_alias_key: Option<String>,
-    removed_setting: RemovedSetting,
-}
-
-#[derive(Deserialize)]
-struct RemovedSetting {
-    key: String,
-    value: String,
-    hint: String,
 }
 
 impl Schemas {
@@ -63,10 +47,6 @@ pub fn distribution_runtime() -> &'static str {
     runtime.expect("Default runtime in Vis distribution")
 }
 
-pub(crate) fn legacy_runtime_settings() -> &'static LegacySettings {
-    &SCHEMAS.distribution.legacy_runtime_settings
-}
-
 /// A config violation. It names the field, never its value.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Problem {
@@ -74,30 +54,11 @@ pub struct Problem {
     pub message: String,
 }
 
-pub(crate) fn removed_runtime_setting(
-    config: &Value,
-    expand: impl FnOnce(&str) -> String,
-) -> Option<Problem> {
-    let spec = legacy_runtime_settings();
-    let runtime = &spec.group;
-    let RemovedSetting { key, value, hint } = &spec.removed_setting;
-    let configured = config
-        .get("runtime_settings")?
-        .get(runtime)?
-        .get(key)?
-        .as_str()?;
-    (expand(configured) == *value).then(|| Problem {
-        path: format!("runtime_settings.{runtime}.{key}"),
-        message: format!("{runtime}.{key}: {value} was removed. {hint}"),
-    })
-}
-
 /// Validate a raw YAML map before it is written. Reads can keep some invalid maps.
 pub fn validate(config: &Value) -> Result<(), Vec<Problem>> {
     let mut errors = Vec::new();
     let schema = &SCHEMAS.config;
     check(schema, schema, config, "", &mut errors);
-    errors.extend(removed_runtime_setting(config, str::to_owned));
     if errors.is_empty() {
         Ok(())
     } else {

@@ -12,7 +12,6 @@
 )]
 
 mod files;
-mod legacy;
 mod notices;
 mod patterns;
 mod providers;
@@ -25,7 +24,6 @@ pub use files::{
     Config, ConfigError, ConfigFiles, ConfigFuture, ConfigPaths, ConfigSources, FileEdit, FileSet,
     MemoryConfigFiles, SESSION_SOURCES, Tier, mcp_json_spec,
 };
-pub use legacy::model_key;
 pub use notices::{Notice, Severity, report, root_alias_valid};
 pub use providers::ProviderConfig;
 pub use sandbox::Sandboxes;

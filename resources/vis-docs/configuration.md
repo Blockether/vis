@@ -200,16 +200,6 @@ For Gemini Code Assist, `cloud_project` defaults to the account's project from G
 With both set, Vis reads the plan quota from the Model Studio console. See [Alibaba plan quota](#alibaba-plan-quota).
 Omit `api_key` for managed sign-in. Set model limits for context checks and output caps.
 
-| Older key | New key |
-| --- | --- |
-| `tool_call`, `is_tool_call`, `is_tool_calls_supported` | `is_tools_supported` |
-| `reasoning`, `is_reasoning` | `is_reasoning_supported` |
-| `vision`, `is_image_input` | `is_vision_supported` |
-| `parallel_tools`, `is_parallel_tool_calls` | `is_parallel_tool_calls_supported` |
-
-Vis reads aliases and warns with the file name. If both keys appear, the new one wins.
-Remove the alias. Vis writes only new keys.
-
 The picker lists configured models in order, then discovered models. It skips image,
 video, speech, and embedding models when listing or saving.
 [Provider extensions](provider-extensions.md).
@@ -520,9 +510,8 @@ The jail is off by default. Bash and language processes use your permissions. En
 `jail.enabled: true` before running untrusted code. It uses Seatbelt on macOS, namespaces or Landlock
 on Linux, and the gateway egress proxy. Unsupported hosts return an error.
 
-Declare `filesystem.roots` and allow IDs in `jail.filesystem.allow`. Vis still reads
-`workspace.filesystem` with a rename notice. The jail exposes allowed roots, runtime
-grants, tool caches, and the Vis state directory.
+Declare `filesystem.roots` and allow IDs in `jail.filesystem.allow`. The jail exposes allowed
+roots, runtime grants, tool caches, and the Vis state directory.
 [Grants](jail.md#runtime-grants) and [caches](jail.md#tool-caches).
 
 `jail.filesystem.deny_read` and `jail.filesystem.deny_write` override every grant.
@@ -731,8 +720,6 @@ names the Python that ran, for example `Python 3.14 from .venv` or
 `PATH`, pyenv, mise and asdf. It keeps a virtualenv whose Python does not fit `requires-python`,
 installs nothing into it, and says so.
 
-`runtime_settings.python.environment: shared` was removed. Remove it from your config and
-install dependencies in the project `.venv` instead. For example, run `uv sync` in a uv project.
 Run `python` from your environment or use `uv run`.
 
 ### Project dependencies

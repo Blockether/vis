@@ -24,7 +24,7 @@ another version.
 
 ## Launch
 
-The `vis-agent` launcher selects the release track and finds the engine in the bundle. Older layouts try the state bundle, then `PATH`. The launcher owns update, upgrade, switch, uninstall and desktop. The selected engine manages runtime packages. It forwards properties such as `-Duser.home=HOME`.
+The `vis-agent` launcher selects the release track and finds the engine in the bundle. The launcher owns update, upgrade, switch, uninstall and desktop. The selected engine manages runtime packages. It forwards properties such as `-Duser.home=HOME`.
 
 | Launch path | Behavior |
 | --- | --- |
@@ -112,7 +112,6 @@ These offline cases use the core runtime staged by `tools/test-env stage`.
 
 | Check | Detail |
 | --- | --- |
-| Sync preview | `Legacy extension inventory. A candidate is not an approval.`, then scope (`global` or `project`), two spaces and the JSON-quoted global extensions or project path. Next line is `  No old entries.`. `<elapsed>` is measured. |
 | Greeter receipt | `name`, `version`, `source`, `repository_url`, `revision` and `subdirectory`. Empty preparation gives no review line or `prepared_artifact`. Nonempty preparation goes in the approval. The Center test checks both shapes and recomputes stored-layout digests. |
 | `fixture` runtime | Trusted sync restores a removed approval with the same snapshot. Changed source cannot reapprove that version. The installer installs and removes `guest/entry.ext#fixture.core`. Preparation stages files without running that entry. |
 | Limits | The reviewed declaration has no CLI callback, so extensions cannot add commands. Tests skip live approved releases and cover only some prompt and model inventories. |

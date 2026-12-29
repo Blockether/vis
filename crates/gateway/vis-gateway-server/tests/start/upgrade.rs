@@ -246,7 +246,6 @@ fn rehearse(prior: Option<&Path>) {
         settings::invalid(&project, || super::cli(&root));
     }
     settings::install(&project);
-    settings::alias(&project, original());
     let (daemon, port) = super::start_command(original(), &test.root, &project);
     test.daemon = Some(daemon);
     let pid = ensure(port)["id"].as_str().unwrap().to_owned();
@@ -383,7 +382,6 @@ fn rehearse(prior: Option<&Path>) {
     stop(&mut test);
     let token_digest = legacy_access(&mut test, &project, sid, original());
     settings::unchanged(&project);
-    settings::alias(&project, super::cli(&root));
     // These slots cannot be opened as files. Local navigation must still work.
     let unavailable = concurrent::slots(&home);
     for path in &unavailable {
@@ -422,7 +420,6 @@ fn rehearse(prior: Option<&Path>) {
     }
     assert!(fs::read_dir(&owner).unwrap().next().is_none());
     if prior.is_some() {
-        settings::alias(&project, original());
         let version = original()
             .current_dir(&project)
             .arg("--version")

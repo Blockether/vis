@@ -1,4 +1,4 @@
-use crate::{Problem, ProviderConfig, schema::removed_runtime_setting, validate, validate_at};
+use crate::{Problem, ProviderConfig, validate, validate_at};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value, json};
 use std::{
@@ -317,63 +317,15 @@ impl fmt::Debug for Config {
 fn object() -> Value {
     Value::Object(Map::new())
 }
-/// The map of one file, with the legacy keys at their new places.
-pub(crate) fn read_map(host: &dyn ConfigFiles, text: &str) -> Option<Value> {
-    let mut value = host.parse(text)?;
-    crate::legacy::migrate(&mut value);
-    Some(value)
-}
-fn first_map(
-    host: &dyn ConfigFiles,
-    files: &FileSet,
-    folder: Folder<'_>,
-    names: &[&str],
-    active: bool,
-) -> Result<Value, ConfigError> {
-    for name in names {
-        if let Some((path, text)) = files.file(folder, name)
-            && let Some(mut map) = read_map(host, text)
-        {
-            drop_dead_keys(&mut map);
-            if active
-                && let Some(problem) =
-                    removed_runtime_setting(&map, |value| expand_text(value, host, false))
-            {
-                return Err(ConfigError::Invalid {
-                    path: path.to_owned(),
-                    problems: vec![problem],
-                });
-            }
-            return Ok(map);
-        }
-    }
-    Ok(object())
+fn first_map(host: &dyn ConfigFiles, files: &FileSet, folder: Folder<'_>, names: &[&str]) -> Value {
+    names
+        .iter()
+        .filter_map(|name| files.file(folder, name))
+        .find_map(|(_, text)| host.parse(text))
+        .unwrap_or_else(object)
 }
 
-pub(crate) fn drop_retired(raw: &mut Value) {
-    if let Some(entries) = raw
-        .pointer_mut("/filesystem/roots")
-        .and_then(|v| v.as_array_mut())
-    {
-        for entry in entries.iter_mut().filter_map(Value::as_object_mut) {
-            entry.shift_remove("draft");
-        }
-    }
-    drop_dead_keys(raw);
-}
-
-/// The keys that no file can have any more.
-pub(crate) const DEAD_KEYS: [&str; 2] = ["turn_limits", "tools"];
-
-pub(crate) fn drop_dead_keys(raw: &mut Value) {
-    if let Some(keys) = raw.as_object_mut() {
-        for key in DEAD_KEYS {
-            keys.shift_remove(key);
-        }
-    }
-}
 pub(crate) fn prune_machine(raw: &mut Value) {
-    drop_retired(raw);
     let Some(state) = raw.as_object_mut() else {
         return;
     };
@@ -419,8 +371,8 @@ impl Config {
     ) -> Result<Self, ConfigError> {
         let files = host.read(paths.clone()).await?;
         let home = Folder::new(&paths.home);
-        let mut global = first_map(host.as_ref(), &files, home, &GLOBAL_FILES, sources.global)?;
-        let mut state = first_map(host.as_ref(), &files, home, &STATE_FILE, sources.global)?;
+        let mut global = first_map(host.as_ref(), &files, home, &GLOBAL_FILES);
+        let mut state = first_map(host.as_ref(), &files, home, &STATE_FILE);
         prune_machine(&mut state);
         if !sources.global {
             for v in [&mut global, &mut state]
@@ -438,7 +390,7 @@ impl Config {
             && let Some(root) = &paths.root
         {
             let folder = Folder::new(root);
-            project = first_map(host.as_ref(), &files, folder, &PROJECT_FILES, true)?;
+            project = first_map(host.as_ref(), &files, folder, &PROJECT_FILES);
             if let Some(project) = project.as_object_mut() {
                 for key in ROUTER_KEYS {
                     project.shift_remove(key);
@@ -449,8 +401,7 @@ impl Config {
             }
             if !files.overlay_alias {
                 let folder = Folder::overlay(root);
-                overlay = first_map(host.as_ref(), &files, folder, &OVERLAY_FILES, true)?;
-                drop_retired(&mut overlay);
+                overlay = first_map(host.as_ref(), &files, folder, &OVERLAY_FILES);
             }
         }
         Ok(Self {
@@ -593,12 +544,11 @@ impl Config {
             let path = self.written_file(tier)?;
             let text = self.files.text.get(&path);
             let mut before = text
-                .and_then(|text| read_map(self.host.as_ref(), text))
+                .and_then(|text| self.host.parse(text))
                 .unwrap_or_else(object);
             if tier == Tier::State {
                 prune_machine(&mut before);
             } else {
-                drop_retired(&mut before);
                 validate(&before).map_err(|problems| ConfigError::Invalid {
                     path: path.clone(),
                     problems,
@@ -634,30 +584,6 @@ impl Config {
                 )
                 .await
         })
-    }
-
-    /// Rename the older keys in `state.yml`. Vis writes that file, so it moves
-    /// them itself. Other keys stay as written. Returns whether it wrote.
-    pub async fn migrate_state(&self) -> Result<bool, ConfigError> {
-        let path = self.paths.state_file();
-        let text = self.files.text.get(&path);
-        let Some(written) = text.and_then(|text| self.host.parse(text)) else {
-            return Ok(false);
-        };
-        let mut moved = written.clone();
-        crate::legacy::migrate(&mut moved);
-        if moved == written {
-            return Ok(false);
-        }
-        let text = Some(self.host.format(&moved));
-        self.host
-            .write(
-                self.paths.clone(),
-                self.files.clone(),
-                FileEdit { path, text },
-            )
-            .await?;
-        Ok(true)
     }
 }
 

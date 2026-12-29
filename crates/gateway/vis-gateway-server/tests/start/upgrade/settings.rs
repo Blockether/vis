@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const SHARED: &str = "# Shared by both versions. Keep this comment and the alias.
+const SHARED: &str = "# Shared by both versions. Keep this comment.
 toggles: {provider_fallback: true}
 providers:
   - id: owned-test
@@ -15,7 +15,7 @@ providers:
     api_style: openai
     models:
       - name: test-model
-        tool_call: false
+        is_tools_supported: false
 ";
 
 pub(super) fn invalid(project: &Path, cli: impl Fn() -> Command) {
@@ -38,16 +38,6 @@ pub(super) fn invalid(project: &Path, cli: impl Fn() -> Command) {
 
 pub(super) fn install(project: &Path) {
     fs::write(project.join("vis.yml"), SHARED).unwrap();
-}
-
-pub(super) fn alias(project: &Path, mut cli: Command) {
-    let output = cli.current_dir(project).arg("doctor").output().unwrap();
-    let message = String::from_utf8_lossy(&output.stdout);
-    assert!(
-        message.contains("tool_call: Older key") && message.contains("is_tools_supported"),
-        "{message}"
-    );
-    unchanged(project);
 }
 
 pub(super) fn unchanged(project: &Path) {
