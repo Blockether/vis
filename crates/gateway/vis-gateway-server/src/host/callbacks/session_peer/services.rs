@@ -6,7 +6,7 @@ use vis_gateway_core::{
     services::WorkCall,
     views::Owner,
 };
-use vis_guest::native::{session_arguments, session_result};
+use vis_guest::native::session_arguments;
 
 const WAIT_MAX: Duration = Duration::from_secs(1_800);
 /// The end of a process wakes its wait. This is for a host that cannot tell.
@@ -434,7 +434,7 @@ impl Services {
         let cancel = request.cancel.clone();
         tokio::task::spawn_blocking(move || {
             let result = native.call(req, cancel).map_err(|_| failed())?;
-            finish(native_answer(name, result)?)
+            finish(native_answer(result)?)
         })
         .await
         .map_err(|_| failed())?
@@ -675,9 +675,9 @@ fn is_gateway(tool: &str, bindings: &Bindings) -> bool {
             .is_some_and(|ext| ext.contains(tool))
 }
 
-fn native_answer(name: Option<&str>, result: HostResult) -> Answer {
+fn native_answer(result: HostResult) -> Answer {
     match result {
-        HostResult::Value { value } => session_result(name, value).ok_or_else(failed),
+        HostResult::Value { value } => Ok(value),
         HostResult::Error {
             error, error_data, ..
         } => {

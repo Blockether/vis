@@ -32,7 +32,10 @@ pub mod native;
 pub use home::tilde;
 pub use library::{Guide, Library, skill_meta, valid_skill_name};
 
-pub use attachments::{ATTACHMENT_LIMIT, AttachmentData, AttachmentDraft, Attachments, MediaInfo};
+pub use attachments::{
+    ATTACHMENT_LIMIT, AttachmentData, AttachmentDraft, Attachments, FileRow, MadeBy, MediaInfo,
+    PendingFile, Reference, SessionFile, StoredFile,
+};
 pub use file::{MAX_TEXT_BYTES, spelling};
 pub use glob::Pattern as PathGlob;
 pub use listing::{Entry, Listing, Search, WalkOptions};

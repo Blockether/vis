@@ -2,11 +2,10 @@
 
 use crate::runtime::{
     Object,
-    services::{FILES, RefusedAttachment, RefusedVersion, SESSION_GREP},
+    services::{FILES, SESSION_GREP},
 };
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::{Value, json};
-use vis_contract::runtime::FileErrorEnvelope;
 
 pub use crate::runtime::services::{SESSION_ASK_FORM, file_bindings};
 
@@ -117,41 +116,12 @@ pub fn arguments(
         }
         "list_attachments" => (vec![take(&mut payload, "filename")], None),
         "__vis_get_attachment__" | "__vis_read_attachment__" | "__vis_reinspect_attachment__" => (
-            vec![
-                take(&mut payload, "target"),
-                take(&mut payload, "version"),
-                json!(true),
-            ],
+            vec![take(&mut payload, "target"), take(&mut payload, "version")],
             None,
         ),
         _ => (vec![take(&mut payload, "request")], None),
     };
     Some((Some(*name), args, kwargs))
-}
-
-pub fn result(name: Option<&str>, value: Value) -> Option<Value> {
-    match name {
-        Some("__vis_attach_page__") => {
-            let decoded: Value = serde_json::from_str(value.as_str()?).ok()?;
-            Some(match RefusedAttachment::deserialize(&decoded) {
-                Ok(RefusedAttachment { error }) => json!(FileErrorEnvelope {
-                    vis_file_error__: error,
-                }),
-                Err(_) => decoded,
-            })
-        }
-        Some(
-            "__vis_get_attachment__" | "__vis_read_attachment__" | "__vis_reinspect_attachment__",
-        ) if value.is_object() => {
-            let refused = RefusedVersion::deserialize(value).ok()?;
-            Some(json!(FileErrorEnvelope::new(
-                refused.version_error,
-                refused.message
-            )))
-        }
-        Some("__vis_get_attachment__") => serde_json::from_str(value.as_str()?).ok(),
-        _ => Some(value),
-    }
 }
 
 #[cfg(test)]
@@ -205,23 +175,11 @@ mod tests {
             args,
             vec![json!({"base64":"eA==","filename":"a","options":{}})]
         );
-        assert_eq!(
-            result(door, json!(r#"{"id":"test"}"#)),
-            Some(json!({"id":"test"}))
-        );
-        assert_eq!(
-            result(
-                door,
-                json!(r#"{"error":{"kind":"TypeError","message":"bad"}}"#)
-            ),
-            Some(json!({"__vis_file_error__":{"kind":"TypeError","message":"bad"}}))
-        );
         let options =
             Object::from_iter([("target".into(), json!("a")), ("version".into(), json!(-1))]);
         let (door, args, _) = arguments("session.read_attachment", options).unwrap();
         assert_eq!(door, Some("__vis_read_attachment__"));
-        assert_eq!(args, vec![json!("a"), json!(-1), json!(true)]);
-        assert_eq!(result(door, json!("eA==")), Some(json!("eA==")));
+        assert_eq!(args, vec![json!("a"), json!(-1)]);
     }
 
     #[test]
@@ -249,12 +207,6 @@ mod tests {
         let options = Object::from_iter([("target".into(), json!("a.png"))]);
         let (door, args, _) = arguments("session.show_attachment", options).unwrap();
         assert_eq!(door, Some("__vis_reinspect_attachment__"));
-        assert_eq!(args, vec![json!("a.png"), Value::Null, json!(true)]);
-        assert_eq!(
-            result(door, json!({"version_error":"ValueError","message":"bad"})),
-            Some(json!({"__vis_file_error__":{"kind":"ValueError","message":"bad"}}))
-        );
-        let row = json!(["id", "a.png", "image/png", 3]);
-        assert_eq!(result(door, row.clone()), Some(row));
+        assert_eq!(args, vec![json!("a.png"), Value::Null]);
     }
 }

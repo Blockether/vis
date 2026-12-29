@@ -1,11 +1,11 @@
 use crate::native::{FileAuthority, Scope};
 use crate::{
     Activity, AttachmentDraft, Attachments, Caller, Clock, Error, Listing, MediaInfo, Random,
-    TaskNumber, Tools,
+    SessionFile, TaskNumber, Tools,
     native::{Launcher, NativeFiles, NativeProcesses, NativeSearch, ProcessLog},
 };
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{
     fmt,
     future::Future,
@@ -389,7 +389,7 @@ impl Attachments for AttachmentOutput<'_> {
         &self,
         caller: &Caller,
         draft: AttachmentDraft,
-    ) -> Result<(Value, Option<String>), Error> {
+    ) -> Result<(SessionFile, Option<String>), Error> {
         let model = draft.audience != "user";
         let result = self.0.record(caller, draft)?;
         if model && let Some(lease) = self.1.0.lock().as_ref().filter(|x| !x.revoked()) {
@@ -397,18 +397,18 @@ impl Attachments for AttachmentOutput<'_> {
                 .attachments
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .push(result.0.clone());
+                .push(json!(result.0));
         }
         Ok(result)
     }
-    fn rows(&self, caller: &Caller, outside: bool) -> Result<Vec<Value>, Error> {
+    fn rows(&self, caller: &Caller, outside: bool) -> Result<Vec<SessionFile>, Error> {
         self.0.rows(caller, outside)
     }
-    fn bytes(&self, caller: &Caller, row: &Value) -> Result<Option<Vec<u8>>, Error> {
-        self.0.bytes(caller, row)
+    fn bytes(&self, caller: &Caller, id: &str) -> Result<Option<Vec<u8>>, Error> {
+        self.0.bytes(caller, id)
     }
-    fn reinspect(&self, caller: &Caller, row: &Value) -> Result<bool, Error> {
-        self.0.reinspect(caller, row)
+    fn reinspect(&self, caller: &Caller, id: &str) -> Result<bool, Error> {
+        self.0.reinspect(caller, id)
     }
     fn app(&self, caller: &Caller, value: &Value) -> Result<Value, Error> {
         self.0.app(caller, value)

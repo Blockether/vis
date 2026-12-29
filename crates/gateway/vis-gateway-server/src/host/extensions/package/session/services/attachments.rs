@@ -105,6 +105,7 @@ impl Door {
 /// The answer of `__vis_attach_page__`: a refusal, or a value that can be null.
 #[derive(Deserialize)]
 struct AttachReply {
+    #[serde(rename = "__vis_file_error__")]
     error: Option<Refusal>,
     #[serde(default, deserialize_with = "given")]
     value: Option<Value>,
@@ -116,8 +117,8 @@ struct Refusal {
 }
 
 impl AttachReply {
-    fn read(reply: &Value) -> Option<HostResult> {
-        let Self { error, value } = serde_json::from_str(reply.as_str()?).ok()?;
+    fn read(reply: Value) -> Option<HostResult> {
+        let Self { error, value } = serde_json::from_value(reply).ok()?;
         match error {
             Some(refusal) => Some(problem(refusal.message)),
             None => value.map(|value| HostResult::Value { value }),
@@ -191,14 +192,14 @@ impl AttachmentAccess {
         let native = NativeFiles::new(&authority, &NativeRandom);
         let result = Tools::new(&native, &authority, &NativeRandom)
             .with_attachments(&self.files)
-            .call_with_cancel(&caller, tool, args, [cancel.signal()])
-            .ok_or(HostFailure)?;
-        if let HostResult::Value { value } = &result
-            && matches!(door, Door::Attach)
-        {
-            return AttachReply::read(value).ok_or(HostFailure);
+            .call_with_cancel(&caller, tool, args, [cancel.signal()]);
+        match result {
+            Some(HostResult::Value { value }) if matches!(door, Door::Attach) => {
+                AttachReply::read(value)
+            }
+            result => result,
         }
-        Ok(result)
+        .ok_or(HostFailure)
     }
 }
 
@@ -208,12 +209,13 @@ mod tests {
 
     #[test]
     fn an_attach_answer_can_have_a_text_for_the_runtime_beside_its_value() {
-        let read = |reply: Value| AttachReply::read(&json!(reply.to_string()));
+        let read = AttachReply::read;
         for value in [json!({"id":"one"}), Value::Null] {
             let reply = read(json!({"__vis_print__":"Attached.","value":value}));
             assert!(matches!(reply, Some(HostResult::Value { value: read }) if read == value));
         }
-        let refused = read(json!({"error":{"type":"ValueError","message":"No file."}}));
+        let refused =
+            read(json!({"__vis_file_error__":{"kind":"ValueError","message":"No file."}}));
         assert!(matches!(refused, Some(HostResult::Error { error, .. }) if error == "No file."));
         assert!(read(json!({"__vis_print__":null})).is_none());
     }

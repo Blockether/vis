@@ -4,11 +4,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use vis_contract::{
     foreign,
-    runtime::{BytesEnvelope, FileError, FileErrorKind, PrintEnvelope},
+    runtime::{BytesEnvelope, FileErrorEnvelope, FileErrorKind, PrintEnvelope},
     steps::IterationAttachmentStorage,
-    turns::AttachmentAudience,
+    turns::{AttachmentAudience, TurnAttachmentSource},
 };
-use vis_guest::runtime::services::{RefusedAttachment, RefusedVersion};
 
 pub const ATTACHMENT_LIMIT: usize = 32 * 1024 * 1024;
 const KEYS: [&str; 6] = [
@@ -43,6 +42,98 @@ pub struct MediaInfo {
     pub human_only: bool,
 }
 
+/// What a guest reads about each file of the session.
+#[derive(Clone, Debug, Serialize)]
+pub struct FileRow {
+    pub id: String,
+    pub source: TurnAttachmentSource,
+    pub filename: Option<String>,
+    pub version: i64,
+    pub media_type: String,
+    pub kind: String,
+    pub size: i64,
+    pub position: i64,
+    pub turn_id: String,
+}
+
+/// A file of a stored turn or step.
+#[derive(Clone, Debug, Serialize)]
+pub struct StoredFile {
+    #[serde(flatten)]
+    pub file: FileRow,
+    pub is_pending: bool,
+    pub audience: String,
+    #[serde(flatten)]
+    pub call: Option<MadeBy>,
+    #[serde(flatten)]
+    pub reference: Option<Reference>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub view_id: Option<String>,
+}
+
+/// The call that made the file.
+#[derive(Clone, Debug, Serialize)]
+pub struct MadeBy {
+    pub iteration_id: String,
+    pub tool_call_id: Option<String>,
+}
+
+/// A file that the running step added.
+#[derive(Clone, Debug, Serialize)]
+pub struct PendingFile {
+    #[serde(flatten)]
+    pub file: FileRow,
+    pub tool_call_id: String,
+    pub is_pending: bool,
+    pub audience: String,
+    #[serde(flatten)]
+    pub reference: Option<Reference>,
+}
+
+/// The file stays where it is on the gateway machine.
+#[derive(Clone, Debug, Serialize)]
+pub struct Reference {
+    pub storage: IterationAttachmentStorage,
+    pub path: String,
+}
+
+impl Reference {
+    pub const fn to(path: String) -> Self {
+        Self {
+            storage: IterationAttachmentStorage::Reference,
+            path,
+        }
+    }
+}
+
+/// One file of the session, as a guest reads it.
+#[derive(Clone, Debug, Serialize)]
+#[serde(untagged)]
+pub enum SessionFile {
+    Stored(StoredFile),
+    Pending(PendingFile),
+}
+
+impl SessionFile {
+    pub const fn file(&self) -> &FileRow {
+        match self {
+            Self::Stored(row) => &row.file,
+            Self::Pending(row) => &row.file,
+        }
+    }
+
+    const fn reference(&self) -> Option<&Reference> {
+        match self {
+            Self::Stored(row) => row.reference.as_ref(),
+            Self::Pending(row) => row.reference.as_ref(),
+        }
+    }
+
+    fn is_named(&self, name: &str) -> bool {
+        self.file().filename.as_deref() == Some(name)
+    }
+}
+
 /// The host joins the active block's pending sink, the session store and the
 /// media renderer here. All three are looked up using the admitted caller.
 pub trait Attachments {
@@ -57,15 +148,15 @@ pub trait Attachments {
         self.classify(filename, data, explicit.or(hint))
     }
     /// Assign id and next version atomically across stored and pending rows.
-    /// Return the tool descriptor without its position, and optional print text.
+    /// Return the new file, and optional print text.
     fn record(
         &self,
         caller: &Caller,
         draft: AttachmentDraft,
-    ) -> Result<(Value, Option<String>), Error>;
-    fn rows(&self, caller: &Caller, outside: bool) -> Result<Vec<Value>, Error>;
-    fn bytes(&self, caller: &Caller, row: &Value) -> Result<Option<Vec<u8>>, Error>;
-    fn reinspect(&self, caller: &Caller, row: &Value) -> Result<bool, Error>;
+    ) -> Result<(SessionFile, Option<String>), Error>;
+    fn rows(&self, caller: &Caller, outside: bool) -> Result<Vec<SessionFile>, Error>;
+    fn bytes(&self, caller: &Caller, id: &str) -> Result<Option<Vec<u8>>, Error>;
+    fn reinspect(&self, caller: &Caller, id: &str) -> Result<bool, Error>;
     fn app(&self, _caller: &Caller, _request: &Value) -> Result<Value, Error> {
         Err(Error::tool("Apps are not available on this host."))
     }
@@ -383,7 +474,7 @@ fn capture(
     )?;
     Ok(json!(PrintEnvelope {
         vis_print__: print.filter(|_| !is_private),
-        value: Some(row),
+        value: Some(json!(row)),
     }))
 }
 
@@ -539,59 +630,16 @@ fn version(caller: &str, value: &Value, bridge: bool) -> Result<Option<i64>, Err
     })
 }
 
-/// The facts of a stored file that the verbs read.
-#[derive(Clone, Deserialize)]
-struct Facts {
-    id: Option<String>,
-    filename: Option<String>,
-    version: Option<i64>,
-    media_type: Option<String>,
-    size: Option<u64>,
-    storage: Option<IterationAttachmentStorage>,
-    path: Option<String>,
-}
-
-/// One stored file. The caller gets the row as the host gives it.
-#[derive(Clone)]
-struct Stored {
-    row: Value,
-    facts: Facts,
-}
-
-impl Stored {
-    fn read(row: Value) -> Result<Self, Error> {
-        let facts = Facts::deserialize(&row)
-            .map_err(|_| Error::tool("The host gave an attachment that Vis cannot read."))?;
-        Ok(Self { row, facts })
-    }
-
-    fn all(store: &dyn Attachments, owner: &Caller, outside: bool) -> Result<Vec<Self>, Error> {
-        let rows = store.rows(owner, outside)?;
-        rows.into_iter().map(Self::read).collect()
-    }
-
-    fn version(&self) -> i64 {
-        self.facts.version.unwrap_or(1)
-    }
-
-    fn has_id(&self, id: &str) -> bool {
-        self.facts.id.as_deref() == Some(id)
-    }
-
-    fn is_named(&self, name: &str) -> bool {
-        self.facts.filename.as_deref() == Some(name)
-    }
-}
-
-fn exact(caller: &str, stored: Stored, version: Option<i64>) -> Result<Stored, Error> {
-    if let Some(v) = version.filter(|v| *v != stored.version()) {
+fn exact(caller: &str, found: SessionFile, version: Option<i64>) -> Result<SessionFile, Error> {
+    let file = found.file();
+    if let Some(v) = version.filter(|v| *v != file.version) {
         return Err(Error::tool(format!(
             "{caller}: attachment {} is version {}, not {v}. Use the filename to select another version.",
-            json!(stored.facts.id),
-            stored.version()
+            json!(file.id),
+            file.version
         )));
     }
-    Ok(stored)
+    Ok(found)
 }
 
 fn locate(
@@ -600,20 +648,20 @@ fn locate(
     caller: &str,
     wanted: &str,
     version: Option<i64>,
-) -> Result<Stored, Error> {
-    let mut owned = Stored::all(store, owner, false)?;
-    if let Some(at) = owned.iter().position(|stored| stored.has_id(wanted)) {
-        return exact(caller, owned.swap_remove(at), version);
+) -> Result<SessionFile, Error> {
+    let mut names = store.rows(owner, false)?;
+    if let Some(at) = names.iter().position(|row| row.file().id == wanted) {
+        return exact(caller, names.swap_remove(at), version);
     }
-    owned.retain(|stored| stored.is_named(wanted));
-    let mut names = owned;
-    names.sort_by_key(Stored::version);
+    names.retain(|row| row.is_named(wanted));
+    names.sort_by_key(|row| row.file().version);
     if names.is_empty() {
-        if let Some(stored) = Stored::all(store, owner, true)?
+        if let Some(row) = store
+            .rows(owner, true)?
             .into_iter()
-            .find(|stored| stored.has_id(wanted) || stored.is_named(wanted))
+            .find(|row| row.file().id == wanted || row.is_named(wanted))
         {
-            return exact(caller, stored, version);
+            return exact(caller, row, version);
         }
         let suffix = if caller == "show_attachment" {
             "; local image: show_attachment(attach(path))."
@@ -631,7 +679,7 @@ fn locate(
             .len()
             .checked_sub(v.unsigned_abs() as usize)
             .and_then(|i| names.get(i)),
-        Some(v) => names.iter().find(|stored| stored.version() == v),
+        Some(v) => names.iter().find(|row| row.file().version == v),
     };
     found.cloned().ok_or_else(|| {
         Error::tool(format!(
@@ -640,7 +688,7 @@ fn locate(
             version.unwrap_or_default(),
             names
                 .iter()
-                .map(|stored| stored.version().to_string())
+                .map(|row| row.file().version.to_string())
                 .collect::<Vec<_>>()
                 .join(", ")
         ))
@@ -662,6 +710,17 @@ fn target(value: &Value) -> String {
     target.id.or(target.filename).unwrap_or_default()
 }
 
+/// The answer of a session door to a wrong call. It names a path as the call does, without `~`.
+fn refused(error: Error) -> Result<Window, Error> {
+    match error.kind {
+        Some(kind) => Ok(Window::Value(json!(FileErrorEnvelope::new(
+            kind,
+            error.message
+        )))),
+        None => Err(error),
+    }
+}
+
 pub(crate) fn invoke(
     tools: &crate::Tools<'_>,
     owner: &Caller,
@@ -669,21 +728,8 @@ pub(crate) fn invoke(
 ) -> Result<Window, Error> {
     let name = request.tool.as_str();
     let wrap = |value| Ok(Window::Value(value));
-    if name == "__vis_attachment_limit__" {
-        return wrap(json!(ATTACHMENT_LIMIT));
-    }
     if name == "__vis_attach_page__" {
-        return match attach_page(tools, owner, request.arg(0)) {
-            Ok(value) => wrap(json!(value.to_string())),
-            Err(Error {
-                kind: Some(kind),
-                message,
-            }) => {
-                let error = FileError { kind, message };
-                wrap(json!(json!(RefusedAttachment { error }).to_string()))
-            }
-            Err(error) => Err(error),
-        };
+        return attach_page(tools, owner, request.arg(0)).map_or_else(refused, wrap);
     }
     if name == "attach" {
         let mut opts = request.options_after(1);
@@ -703,22 +749,14 @@ pub(crate) fn invoke(
     let store = tools
         .attachments
         .ok_or_else(|| Error::tool("Attachments are not available on this host."))?;
-    if matches!(
-        name,
-        "attachments" | "list_attachments" | "__vis_list_attachments__"
-    ) {
-        let mut stored = Stored::all(store, owner, false)?;
-        stored.extend(Stored::all(store, owner, true)?);
+    if matches!(name, "attachments" | "list_attachments") {
+        let mut rows = store.rows(owner, false)?;
+        rows.extend(store.rows(owner, true)?);
         if let Some(filename) = request.arg(0).as_str() {
-            stored.retain(|stored| stored.is_named(filename));
-            stored.sort_by_key(Stored::version);
+            rows.retain(|row| row.is_named(filename));
+            rows.sort_by_key(|row| row.file().version);
         }
-        let rows: Vec<_> = stored.into_iter().map(|stored| stored.row).collect();
-        return if bridge {
-            wrap(json!(json!(rows).to_string()))
-        } else {
-            wrap(json!(rows))
-        };
+        return wrap(json!(rows));
     }
     let verb = match name {
         "attachment" | "get_attachment" | "__vis_get_attachment__" => "get_attachment",
@@ -727,61 +765,46 @@ pub(crate) fn invoke(
     };
     let target = target(request.arg(0));
     let version = match version(verb, request.arg(1), bridge) {
-        Ok(v) => v,
-        Err(Error {
-            kind: Some(version_error),
-            message,
-        }) if bridge && request.arg(2) == &json!(true) => {
-            return wrap(json!(RefusedVersion {
-                version_error,
-                message,
-            }));
-        }
-        Err(error) => return Err(error),
+        Err(error) if bridge => return refused(error),
+        version => version?,
     };
-    let Stored { row, facts } = locate(store, owner, verb, &target, version)?;
+    let row = locate(store, owner, verb, &target, version)?;
     if verb == "get_attachment" {
-        return if bridge {
-            wrap(json!(row.to_string()))
-        } else {
-            wrap(row)
-        };
+        return wrap(json!(row));
     }
-    if facts.storage.is_some() {
+    let FileRow {
+        id,
+        filename,
+        media_type,
+        size,
+        ..
+    } = row.file();
+    if let Some(Reference { path, .. }) = row.reference() {
         return Err(Error::tool(format!(
-            "{verb}: {} is a reference to {} ({} bytes). The file is larger than the attachment limit, so Vis kept no copy of its bytes. Open the path itself.",
-            json!(facts.filename),
-            facts.path.unwrap_or_default(),
-            json!(facts.size)
+            "{verb}: {} is a reference to {path} ({size} bytes). The file is larger than the attachment limit, so Vis kept no copy of its bytes. Open the path itself.",
+            json!(filename)
         )));
     }
     if verb == "read_attachment" {
-        let data = store.bytes(owner, &row)?.ok_or_else(|| {
+        let data = store.bytes(owner, id)?.ok_or_else(|| {
             Error::tool(format!(
                 "read_attachment: bytes unavailable for {}.",
                 json!(target)
             ))
         })?;
         let data = STANDARD.encode(data);
-        return if bridge {
-            wrap(json!(data))
+        return wrap(if bridge {
+            data.into()
         } else {
-            wrap(json!(BytesEnvelope { vis_bytes__: data }))
-        };
+            json!(BytesEnvelope { vis_bytes__: data })
+        });
     }
-    if !store.reinspect(owner, &row)? {
+    if !store.reinspect(owner, id)? {
         return Err(Error::tool(format!(
             "show_attachment: {} is not an image.",
-            json!(facts.filename)
+            json!(filename)
         )));
     }
-    let Facts {
-        id,
-        filename,
-        media_type,
-        size,
-        ..
-    } = facts;
     wrap(if bridge {
         json!((id, filename, media_type, size))
     } else {
@@ -789,18 +812,18 @@ pub(crate) fn invoke(
             id,
             filename,
             media_type,
-            size,
+            size: *size,
         })
     })
 }
 
 /// The picture that `show_attachment` puts before the model.
 #[derive(Serialize)]
-struct ShownImage {
-    id: Option<String>,
-    filename: Option<String>,
-    media_type: Option<String>,
-    size: Option<u64>,
+struct ShownImage<'a> {
+    id: &'a str,
+    filename: &'a Option<String>,
+    media_type: &'a str,
+    size: i64,
 }
 
 pub(crate) fn default_file_snapshot(
@@ -828,10 +851,8 @@ pub(crate) fn owns(name: &str) -> bool {
             | "read_attachment"
             | "show_attachment"
             | "__vis_attach_page__"
-            | "__vis_attachment_limit__"
             | "__vis_get_attachment__"
             | "__vis_read_attachment__"
             | "__vis_reinspect_attachment__"
-            | "__vis_list_attachments__"
     )
 }

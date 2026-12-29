@@ -1,13 +1,14 @@
 //! The confined host stages tool artifacts until the corresponding iteration commits.
 use super::{NativeStore, Worker, db, run_state};
 use crate::server::NativeRandom;
-use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
 use std::sync::{Arc, Mutex, PoisonError};
-use vis_contract::{foreign, steps::IterationAttachmentStorage, turns::TurnAttachmentSource};
+use vis_contract::turns::TurnAttachmentSource;
 use vis_engine::driver::{Invocation, Run};
 use vis_gateway_core::ports::Random;
-use vis_tools::{AttachmentData, AttachmentDraft, Attachments, Caller, Error, MediaInfo};
+use vis_tools::{
+    AttachmentData, AttachmentDraft, Attachments, Caller, Error, FileRow, MadeBy, MediaInfo,
+    PendingFile, Reference, SessionFile, StoredFile,
+};
 
 #[derive(Clone)]
 struct InvocationOwner {
@@ -129,14 +130,6 @@ fn failed<T>(_: T) -> Error {
     Error::tool("Cannot access session attachments.")
 }
 
-/// A file row that came back from a tool.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Named {
-    #[serde(deserialize_with = "foreign::filled")]
-    id: Option<String>,
-}
-
 /// The limit of all pending files, in base64.
 const MAX_PENDING_BASE64: usize = 96 * 1024 * 1024;
 
@@ -208,75 +201,11 @@ impl Worker {
     }
 }
 
-/// What a guest reads about each file of the session.
-#[derive(Clone, Serialize)]
-struct FileRow {
-    id: String,
-    source: TurnAttachmentSource,
-    filename: Option<String>,
-    version: i64,
-    media_type: String,
-    kind: String,
-    size: i64,
-    position: i64,
-    turn_id: String,
-}
-
-/// A file of a stored turn or step.
-#[derive(Serialize)]
-struct StoredFile {
-    #[serde(flatten)]
-    file: FileRow,
-    is_pending: bool,
-    audience: String,
-    #[serde(flatten)]
-    call: Option<MadeBy>,
-    #[serde(flatten)]
-    reference: Option<Reference>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    view_id: Option<String>,
-}
-
-/// The call that made the file.
-#[derive(Serialize)]
-struct MadeBy {
-    iteration_id: String,
-    tool_call_id: Option<String>,
-}
-
-/// A file that the running step added.
-#[derive(Clone, Serialize)]
-struct PendingFile {
-    #[serde(flatten)]
-    file: FileRow,
-    tool_call_id: String,
-    is_pending: bool,
-    audience: String,
-    #[serde(flatten)]
-    reference: Option<Reference>,
-}
-
-/// The file stays where it is on the gateway machine.
-#[derive(Clone, Serialize)]
-struct Reference {
-    storage: IterationAttachmentStorage,
-    path: String,
-}
-
-impl Reference {
-    const fn to(path: String) -> Self {
-        Self {
-            storage: IterationAttachmentStorage::Reference,
-            path,
-        }
-    }
-}
-
-fn descriptor(row: db::SessionAttachment<db::AttachmentMeta>) -> Value {
+fn descriptor(row: db::SessionAttachment<db::AttachmentMeta>) -> SessionFile {
     let info = row.attachment.info;
     let path = info.storage_uri.as_deref();
     let path = path.and_then(|uri| uri.strip_prefix("vis-ref://"));
-    json!(StoredFile {
+    SessionFile::Stored(StoredFile {
         reference: path.map(|path| Reference::to(path.to_owned())),
         file: FileRow {
             id: info.id,
@@ -396,7 +325,7 @@ impl Attachments for GuestFiles {
         &self,
         caller: &Caller,
         draft: AttachmentDraft,
-    ) -> Result<(Value, Option<String>), Error> {
+    ) -> Result<(SessionFile, Option<String>), Error> {
         let owner = self.active.owner(caller)?;
         self.store
             .call_blocking(move |w| {
@@ -433,7 +362,7 @@ impl Attachments for GuestFiles {
                     audience: draft.audience.clone(),
                     reference: path.map(Reference::to),
                 };
-                let shown = json!(row);
+                let shown = SessionFile::Pending(row.clone());
                 let print = Some(format!(
                     "Attached {}.",
                     draft.label.as_deref().unwrap_or(&draft.filename)
@@ -457,7 +386,7 @@ impl Attachments for GuestFiles {
             .map_err(failed)
     }
 
-    fn rows(&self, caller: &Caller, outside: bool) -> Result<Vec<Value>, Error> {
+    fn rows(&self, caller: &Caller, outside: bool) -> Result<Vec<SessionFile>, Error> {
         let owner = self.active.owner(caller)?;
         if outside {
             return Ok(vec![]);
@@ -473,18 +402,16 @@ impl Attachments for GuestFiles {
                     w.guest_attachments
                         .iter()
                         .filter(|p| p.owner.run == owner.run)
-                        .map(|p| json!(p.row)),
+                        .map(|p| SessionFile::Pending(p.row.clone())),
                 );
                 Ok(rows)
             })
             .map_err(failed)
     }
 
-    fn bytes(&self, caller: &Caller, row: &Value) -> Result<Option<Vec<u8>>, Error> {
+    fn bytes(&self, caller: &Caller, id: &str) -> Result<Option<Vec<u8>>, Error> {
         let owner = self.active.owner(caller)?;
-        let Some(id) = foreign::view::<Named>(row).id else {
-            return Ok(None);
-        };
+        let id = id.to_owned();
         self.store
             .call_blocking(move |w| {
                 if let Some(p) = w
@@ -510,17 +437,15 @@ impl Attachments for GuestFiles {
             .map_err(failed)
     }
 
-    fn reinspect(&self, caller: &Caller, row: &Value) -> Result<bool, Error> {
+    fn reinspect(&self, caller: &Caller, id: &str) -> Result<bool, Error> {
         if !self
-            .bytes(caller, row)?
+            .bytes(caller, id)?
             .is_some_and(|bytes| vis_tools::native::file_image(&bytes).is_some())
         {
             return Ok(false);
         }
         let owner = self.active.owner(caller)?;
-        let Some(id) = foreign::view::<Named>(row).id else {
-            return Ok(false);
-        };
+        let id = id.to_owned();
         self.store
             .call_blocking(move |w| {
                 w.db.save_reinspection(

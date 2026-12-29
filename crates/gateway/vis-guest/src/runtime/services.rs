@@ -1,9 +1,9 @@
 //! Declarations of the services of a session runtime.
 
 use super::ToolBinding;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::Value;
-use vis_contract::runtime::{FileError, FileErrorKind, ToolParameter, ToolParameterKind};
+use vis_contract::runtime::{ToolParameter, ToolParameterKind};
 
 pub const SESSION_ASK_FORM: &str = "session.ask_form";
 pub type FileService = (
@@ -181,19 +181,6 @@ pub fn activity_presentation(value: &Value) -> bool {
         })
     }) && ActivityText::deserialize(value)
         .is_ok_and(|card| text(card.headline) && text(card.summary) && card.content.is_array())
-}
-
-/// The answer of the attachment door when it refuses a file.
-#[derive(Debug, Deserialize, Serialize)]
-pub struct RefusedAttachment {
-    pub error: FileError,
-}
-
-/// The answer of an attachment read for a version that is no number.
-#[derive(Debug, Deserialize, Serialize)]
-pub struct RefusedVersion {
-    pub version_error: FileErrorKind,
-    pub message: String,
 }
 
 pub const ACTIVITY_PUBLISH: &str = "activity-publish";

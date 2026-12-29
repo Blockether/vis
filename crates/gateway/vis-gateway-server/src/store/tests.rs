@@ -4038,14 +4038,10 @@ async fn show_attachment_reinspection_survives_store_restart() {
     );
     tokio::task::spawn_blocking(move || {
         let _activation = active.begin(&call);
-        let row = files
-            .rows(&caller, false)
-            .unwrap()
-            .into_iter()
-            .find(|r| r["id"] == id)
-            .unwrap();
-        assert!(files.reinspect(&caller, &row).unwrap());
-        assert!(files.reinspect(&caller, &row).unwrap());
+        let rows = files.rows(&caller, false).unwrap();
+        assert!(rows.iter().any(|row| row.file().id == id));
+        assert!(files.reinspect(&caller, &id).unwrap());
+        assert!(files.reinspect(&caller, &id).unwrap());
     })
     .await
     .unwrap();

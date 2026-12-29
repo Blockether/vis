@@ -1010,9 +1010,7 @@ impl Live {
         };
         let result = self.host.call(request, cancel.clone());
         match result.map_err(|_| failure())? {
-            HostResult::Value { value } => {
-                super::package_calls::result(name, value).ok_or_else(failure)
-            }
+            HostResult::Value { value } => Ok(value),
             HostResult::Error {
                 error, error_data, ..
             } => {

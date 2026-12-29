@@ -2,10 +2,11 @@ use super::tests::{Ids, TestFile, TestPolicy, args, call, caller};
 use super::*;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use vis_codec::lock::Lock;
+use vis_contract::turns::TurnAttachmentSource;
 use vis_testkit::{assert_schema, load_fixture};
 
 #[derive(Default)]
-struct Store(Lock<Vec<(String, Value, Vec<u8>)>>);
+struct Store(Lock<Vec<(String, PendingFile, Vec<u8>)>>);
 impl Attachments for Store {
     fn classify(&self, name: &str, _: &[u8], explicit: Option<&str>) -> MediaInfo {
         let csv = name.ends_with(".csv");
@@ -21,46 +22,55 @@ impl Attachments for Store {
         &self,
         caller: &Caller,
         draft: AttachmentDraft,
-    ) -> Result<(Value, Option<String>), Error> {
+    ) -> Result<(SessionFile, Option<String>), Error> {
         let mut rows = self.0.lock();
-        let position = rows
-            .iter()
-            .filter(|(owner, _, _)| owner == &caller.session)
-            .count();
-        let version = rows
-            .iter()
-            .filter(|(owner, row, _)| owner == &caller.session && row["filename"] == draft.filename)
-            .count()
-            + 1;
+        let filename = Some(draft.filename);
+        let owned = rows.iter().filter(|(owner, _, _)| owner == &caller.session);
+        let same = owned
+            .clone()
+            .filter(|(_, row, _)| row.file.filename == filename);
+        let (position, version) = (owned.count() as i64, same.count() as i64 + 1);
         let AttachmentData::Bytes(bytes) = draft.data else {
             unreachable!()
         };
-        let row = json!({"id":format!("a{position}"), "filename":draft.filename, "kind":draft.kind,
-            "media_type":draft.media_type,"size":bytes.len(),"audience":draft.audience,
-            "is_pending":true,"version":version,"source":"tool"});
-        let mut stored = row.clone();
-        stored["position"] = json!(position);
-        rows.push((caller.session.clone(), stored, bytes));
-        Ok((row, Some("Attachment".into())))
+        let row = PendingFile {
+            file: FileRow {
+                id: format!("a{position}"),
+                source: TurnAttachmentSource::Tool,
+                filename,
+                version,
+                media_type: draft.media_type,
+                kind: draft.kind,
+                size: bytes.len() as i64,
+                position,
+                turn_id: "turn".into(),
+            },
+            tool_call_id: "call".into(),
+            is_pending: true,
+            audience: draft.audience,
+            reference: None,
+        };
+        rows.push((caller.session.clone(), row.clone(), bytes));
+        Ok((SessionFile::Pending(row), Some("Attachment".into())))
     }
-    fn rows(&self, caller: &Caller, outside: bool) -> Result<Vec<Value>, Error> {
+    fn rows(&self, caller: &Caller, outside: bool) -> Result<Vec<SessionFile>, Error> {
         Ok(self
             .0
             .lock()
             .iter()
             .filter(|(owner, _, _)| !outside && owner == &caller.session)
-            .map(|(_, row, _)| row.clone())
+            .map(|(_, row, _)| SessionFile::Pending(row.clone()))
             .collect())
     }
-    fn bytes(&self, caller: &Caller, row: &Value) -> Result<Option<Vec<u8>>, Error> {
+    fn bytes(&self, caller: &Caller, id: &str) -> Result<Option<Vec<u8>>, Error> {
         Ok(self
             .0
             .lock()
             .iter()
-            .find(|(owner, data, _)| owner == &caller.session && data["id"] == row["id"])
+            .find(|(owner, row, _)| owner == &caller.session && row.file.id == id)
             .map(|(_, _, b)| b.clone()))
     }
-    fn reinspect(&self, _: &Caller, _: &Value) -> Result<bool, Error> {
+    fn reinspect(&self, _: &Caller, _: &str) -> Result<bool, Error> {
         Ok(false)
     }
     fn app(&self, _: &Caller, request: &Value) -> Result<Value, Error> {
@@ -71,6 +81,45 @@ impl Attachments for Store {
 
 fn held(bytes: &[u8]) -> Value {
     json!({"__vis_bytes__":STANDARD.encode(bytes)})
+}
+
+/// The fixture names the keys that every host gives. It writes each id as `<id>`.
+fn assert_file(row: &Value, expected: &Value) {
+    for (key, wanted) in expected.as_object().unwrap() {
+        if key == "id" {
+            assert!(row[key].is_string());
+        } else {
+            assert_eq!(&row[key], wanted, "{key}");
+        }
+    }
+}
+
+/// A wrong call has one answer at each door: the kind and the text of the error.
+#[test]
+fn a_session_door_answers_a_wrong_call_with_its_error() {
+    let ids = Ids::default();
+    let store = Store::default();
+    let file = TestFile(Lock::new(Vec::new()), None);
+    let mut tools = Tools::new(&file, &TestPolicy, &ids).with_attachments(&store);
+    let session = caller("doors");
+    let mut error = |door, args| {
+        let mut reply = call(&mut tools, &session, door, args, Value::Null);
+        reply["__vis_file_error__"].take()
+    };
+    assert_eq!(
+        error("__vis_attach_page__", json!([{"base64":"!"}])),
+        json!({"kind":"ValueError","message":"attach: invalid base64."})
+    );
+    for (door, verb) in [
+        ("__vis_get_attachment__", "get_attachment"),
+        ("__vis_read_attachment__", "read_attachment"),
+        ("__vis_reinspect_attachment__", "show_attachment"),
+    ] {
+        assert_eq!(
+            error(door, json!(["a", [1]])),
+            json!({"kind":"TypeError","message":format!("{verb}: version must be an integer, got [1]")})
+        );
+    }
 }
 
 #[test]
@@ -89,9 +138,7 @@ fn attachment_fixture_validates_normalization_and_readers() {
         json!([held(b"a,b\n1,2\n"), "totals.csv"]),
         json!({"label":"Totals"}),
     );
-    let mut row = result["value"].clone();
-    row["id"] = json!("<id>");
-    assert_eq!(row, expected(0)["value"]);
+    assert_file(&result["value"], &expected(0)["value"]);
     for (i, request) in [
         (
             3,
@@ -121,15 +168,14 @@ fn attachment_fixture_validates_normalization_and_readers() {
         );
     }
     for (i, v) in [(10, 1), (11, -2)] {
-        let mut row = call(
+        let row = call(
             &mut tools,
             &fresh,
             "get_attachment",
             json!(["n.txt", v]),
             Value::Null,
         );
-        row["id"] = json!("<id>");
-        assert_eq!(row, expected(i)["value"]);
+        assert_file(&row, &expected(i)["value"]);
     }
     let read = call(
         &mut tools,
@@ -216,14 +262,13 @@ fn a_model_only_table_stays_private_and_can_be_read() {
     );
     assert!(captured["__vis_print__"].is_null());
     assert_eq!(captured["value"]["audience"], "model");
-    let result = call(
+    let row = call(
         &mut tools,
         &session,
         "__vis_get_attachment__",
         json!(["private.csv"]),
         Value::Null,
     );
-    let row: Value = serde_json::from_str(result.as_str().unwrap()).unwrap();
     assert_eq!(row["media_type"], "Text/CSV; charset=utf-8");
     assert_eq!(row["is_pending"], true);
     assert_eq!(row["audience"], "model");
@@ -253,14 +298,13 @@ fn app_bridge_preserves_live_view_contract() {
         json!([{"app":{"op":"open","view":view}}]),
         Value::Null,
     );
-    let v: Value = serde_json::from_str(reply.as_str().unwrap()).unwrap();
-    assert_eq!(&v["value"], view);
+    assert_eq!(&reply["value"], view);
 }
 
 #[cfg(all(feature = "native", any(unix, windows)))]
 #[test]
 fn visualize_stores_user_only_versions_through_the_attachment_door() {
-    use vis_guest::native::{session_arguments, session_result};
+    use vis_guest::native::session_arguments;
 
     let ids = Ids::default();
     let file = TestFile(Lock::new(Vec::new()), None);
@@ -279,12 +323,12 @@ fn visualize_stores_user_only_versions_through_the_attachment_door() {
             Value::Array(args),
             Value::Null,
         );
-        let result = session_result(door, reply).unwrap();
-        let row = &result["value"];
+        let row = &reply["value"];
         assert_eq!(row["filename"], "preview.visualize.html");
         assert_eq!(row["audience"], "user");
         assert_eq!(row["media_type"], "text/html");
         assert_eq!(row["version"], version);
-        assert_eq!(store.bytes(&owner, row).unwrap().unwrap(), html.as_bytes());
+        let id = row["id"].as_str().unwrap();
+        assert_eq!(store.bytes(&owner, id).unwrap().unwrap(), html.as_bytes());
     }
 }
