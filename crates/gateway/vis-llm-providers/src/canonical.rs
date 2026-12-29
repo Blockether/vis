@@ -277,7 +277,8 @@ pub struct Parts(Arc<Vec<Part>>, #[serde(skip)] Arc<Known>);
 
 impl PartialEq for Parts {
     fn eq(&self, other: &Self) -> bool {
-        self.1.marks == other.1.marks && self.0 == other.0
+        // Each model call compares its history with the one before. They share the settled parts.
+        self.1.marks == other.1.marks && (Arc::ptr_eq(&self.0, &other.0) || self.0 == other.0)
     }
 }
 

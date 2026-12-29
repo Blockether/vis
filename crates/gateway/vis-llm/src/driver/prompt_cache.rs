@@ -161,24 +161,34 @@ fn place(messages: &mut [Message], mut starts: Vec<usize>) -> Vec<usize> {
     starts
 }
 
-/// The end of a message that is farthest from each saved start, in tokens.
+/// The end of a message that is farthest from each saved start, in tokens. A long turn has a
+/// saved start for each of its steps, so one pass reads both lists.
 fn middle(messages: &[Message], starts: &[usize]) -> Option<usize> {
-    let mut total = 0_u64;
-    let mut saved = vec![0];
-    let mut ends = Vec::new();
+    let mut starts = starts.to_vec();
+    starts.sort_unstable();
+    let mut starts = starts.into_iter().peekable();
+    let (mut total, mut saved) = (0_u64, 0_u64);
+    // The ends after the last saved start. The next one can be nearer.
+    let mut open = Vec::new();
+    let mut far = None;
     for (count, message) in (1..).zip(messages).filter(|(_, m)| m.role != Role::System) {
         total = total.saturating_add(size(message).tokens);
-        if starts.contains(&count) {
-            saved.push(total);
+        while starts.next_if(|start| *start < count).is_some() {}
+        if starts.peek() == Some(&count) {
+            let near = |(end, count): (u64, usize)| {
+                let gap = end.saturating_sub(saved).min(total.saturating_sub(end));
+                (gap, count)
+            };
+            far = far.max(open.drain(..).map(near).max());
+            saved = total;
         } else if can_end(message) {
-            ends.push((total, count));
+            open.push((total, count));
         }
     }
-    let far = ends.into_iter().map(|(total, count)| {
-        let gap = saved.iter().map(|start| start.abs_diff(total)).min();
-        (gap.unwrap_or_default(), count)
-    });
-    far.max()
+    let last = open
+        .into_iter()
+        .map(|(end, count)| (end.saturating_sub(saved), count));
+    far.max(last.max())
         .filter(|(gap, _)| *gap > 0)
         .map(|(_, count)| count)
 }
