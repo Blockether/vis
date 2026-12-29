@@ -1,6 +1,6 @@
 //! A TEXT JSON value or a BLOB containing one content-sized Zstandard frame.
 
-use rusqlite::types::{ToSqlOutput, Value as Sql, ValueRef};
+use rusqlite::types::{ToSqlOutput, ValueRef};
 use vis_codec::compression;
 use vis_store::PackedJson;
 
@@ -9,13 +9,6 @@ pub(crate) fn column(json: &PackedJson) -> ToSqlOutput<'_> {
     match json {
         PackedJson::Text(text) => ToSqlOutput::from(text.as_str()),
         PackedJson::Zstd(frame) => ToSqlOutput::from(frame.as_slice()),
-    }
-}
-
-pub(crate) fn from_text(text: String) -> Sql {
-    match PackedJson::from_text(text) {
-        PackedJson::Text(text) => Sql::Text(text),
-        PackedJson::Zstd(frame) => Sql::Blob(frame),
     }
 }
 

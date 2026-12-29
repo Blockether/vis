@@ -1,4 +1,3 @@
-use crate::prelude::*;
 use vis_contract::activity::{HistoryRecord, RowRecord, State};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -14,12 +13,6 @@ pub struct ActivityPage {
     pub after: i64,
     pub next_after: Option<i64>,
     pub records: Vec<RowRecord>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ActivitySelection {
-    pub only: Option<BTreeSet<String>>,
-    pub except: BTreeSet<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -4,7 +4,7 @@ use vis_contract::{
     steps::{Step, StepRead, StepStatus},
 };
 use vis_store::{
-    AttachmentStore as _, Reinspection, SessionStore as _, Store as _, TurnStore as _,
+    AttachmentStore as _, PackedJson, Reinspection, SessionStore as _, Store as _, TurnStore as _,
 };
 
 #[path = "persistence_faults.rs"]
@@ -2774,8 +2774,8 @@ fn fold_upgrade_diffs_each_retry_against_its_own_chain() {
     let db = fold_snapshot_store(&temp);
     let extra = serde_json::json!({"gist":"long ".repeat(100_000)});
     let intents = serde_json::json!([{"gist":"a"},extra]);
-    let packed = crate::packed_json::from_text(intents.to_string());
-    assert!(matches!(packed, rusqlite::types::Value::Blob(_)));
+    let packed = PackedJson::frame(intents.to_string().as_bytes());
+    assert!(packed.is_some());
     db.execute(
         "UPDATE session_turn_state SET fold_intents=?1 WHERE id='retry'",
         [packed],
@@ -3009,12 +3009,13 @@ fn upgrade_keeps_turn_facts_on_their_branches_across_reopen() {
     utilization["projected_input_tokens"] = json!(777);
     utilization["hint"] = json!("Fold t1 now");
     utilization["policy"] = json!({"fold":"t1"});
-    let packed = crate::packed_json::from_text(json!({
+    let packed = json!({
         "session_summaries":intents, "session_summaries_revision":3,
         "session_utilization":utilization, "pressure_stale":true, "projected_input_tokens":777,
         "image_reinspections":{"photo":{"turn_id":"a","iteration":1}}, "session_public":{"discard":true}
-    }).to_string());
-    assert!(matches!(packed, rusqlite::types::Value::Blob(_)));
+    });
+    let packed = PackedJson::frame(packed.to_string().as_bytes());
+    assert!(packed.is_some());
     db.execute(
         "UPDATE session_turn_state SET ctx=?1 WHERE id='parent'",
         [packed],

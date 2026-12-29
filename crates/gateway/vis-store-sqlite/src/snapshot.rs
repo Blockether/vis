@@ -1,41 +1,26 @@
 //! Raw store rows as a JSON snapshot tree. Remap local keys on restore.
-use crate::types::*;
 use crate::{
     Error, Result, SqliteStore,
     columns::{Cells, text as sql_text},
     messages::STEP_INPUT,
-    new_id, now_ms, one, packed_json, rows,
+    one, packed_json, rows,
     sessions::latest_state,
+    snapshot_restore::Plan,
     turns::latest_turn,
+    types::RestoreSnapshot,
 };
-use rusqlite::{Connection, params_from_iter, types::Value as Sql};
-use serde::Serialize;
+use rusqlite::{Connection, types::Value as Sql};
 use serde_json::{Map, Value as S, json};
 use std::collections::BTreeMap;
 
 const INVALID: Error = Error::Invalid("The session snapshot tree is damaged");
 const INCOMPLETE: Error = Error::Invalid("An attachment payload is not readable");
 
-use crate::snapshot_plan::{Fields, Invalid, Plan, s, set, text};
+/// The cells of a row by the names of their columns, in the order of the names.
+type Fields = BTreeMap<String, S>;
 
-/// Where an imported session comes from: a snapshot or an ATIF file.
-#[derive(Serialize)]
-struct Imported<'a> {
-    session_id: &'a str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    atif_sha256: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    atif_model_name: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    snapshot_sha256: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    key: Option<&'a str>,
-}
-
-impl From<Invalid> for Error {
-    fn from(Invalid(reason): Invalid) -> Self {
-        Self::Invalid(reason)
-    }
+fn text<'a>(row: &'a Fields, key: &str) -> Option<&'a str> {
+    row.get(key).and_then(S::as_str)
 }
 
 fn map(entries: impl IntoIterator<Item = (impl Into<String>, S)>) -> S {
@@ -96,78 +81,6 @@ fn raw_attachment(mut row: Fields, blobs: &mut BTreeMap<String, S>, limit: usize
     Ok(map(row))
 }
 
-fn sql_value(value: S) -> Result<Sql> {
-    Ok(match value {
-        S::Null => Sql::Null,
-        S::Bool(v) => Sql::Integer(i64::from(v)),
-        S::String(v) => Sql::Text(v),
-        S::Number(n) => match n.as_i64() {
-            Some(v) => Sql::Integer(v),
-            None => Sql::Real(n.as_f64().ok_or(INVALID)?),
-        },
-        S::Array(_) | S::Object(_) => return Err(INVALID),
-    })
-}
-
-fn insert(
-    db: &Connection,
-    table: &'static str,
-    mut row: Fields,
-    bytes: Option<Vec<u8>>,
-) -> Result<()> {
-    let attachment = if table == "session_attachment" {
-        let input = NewAttachment {
-            media_type: text(&row, "media_type").ok_or(INVALID)?.into(),
-            view_id: text(&row, "view_id").map(str::to_owned),
-            owner: text(&row, "live_invocation_id").map(|id| LiveOwner {
-                invocation_id: id.into(),
-                activity_id: text(&row, "live_activity_id").map(str::to_owned),
-            }),
-            transcription: text(&row, "transcription").map(str::to_owned),
-            transcription_segments: text(&row, "transcription_segments")
-                .map(serde_json::from_str::<S>)
-                .transpose()?
-                .and_then(|rows| serde_json::from_value(rows).ok()),
-            transcription_status: text(&row, "transcription_status").map(str::to_owned),
-            ..Default::default()
-        };
-        Some((text(&row, "id").ok_or(INVALID)?.to_owned(), input))
-    } else {
-        None
-    };
-    // SQL identifiers come only from the actual schema, never from the file.
-    let statement = db.prepare_cached(&format!("SELECT * FROM {table} LIMIT 0"))?;
-    let mut columns = Vec::new();
-    let mut values = Vec::new();
-    if let Some(bytes) = bytes {
-        columns.push("bytes");
-        values.push(Sql::Blob(bytes));
-        row.remove("bytes");
-    }
-    for key in statement.column_names() {
-        if let Some(val) = row.remove(key) {
-            columns.push(key);
-            values.push(match val {
-                S::String(text) if table == "session_turn_iteration" && key == "tool_calls" => {
-                    packed_json::from_text(text)
-                }
-                value => sql_value(value)?,
-            });
-        }
-    }
-    let names = columns.join(",");
-    let binds = vec!["?"; columns.len()].join(",");
-    drop(statement);
-    db.execute(
-        &format!("INSERT INTO {table} ({names}) VALUES ({binds})"),
-        params_from_iter(values),
-    )?;
-    if let Some((id, input)) = attachment {
-        crate::attachments::insert_metadata(db, &id, &input)?;
-    }
-    Ok(())
-}
-
 impl SqliteStore {
     pub(crate) fn snapshot_tree(&self, sid: &str, limit: usize) -> vis_store::Result<Option<S>> {
         self.read(|db| {
@@ -189,7 +102,8 @@ impl SqliteStore {
                 // The file keeps the text of a turn and of a step in these fields. It names no author.
                 let (request, display) = one(db,"SELECT content,display_content FROM session_message WHERE turn_id=?1 AND position=1",[&id],
                     |r| Ok((r.get::<_,Option<String>>(0)?, r.get::<_,Option<String>>(1)?)))?.unwrap_or_default();
-                set(&mut soul, &[("user_request", json!(request)), ("display_request", json!(display)), ("council_entry_id", S::Null)]);
+                soul.extend([("user_request", json!(request)), ("display_request", json!(display)), ("council_entry_id", S::Null)]
+                    .map(|(name, value)| (name.to_owned(), value)));
                 if text(&soul,"request_kind") == Some("council") {
                     // Keep the messages, not live links into the source Council.
                     let first = crate::turns::read_council(db, &id)?.ok_or(INVALID)?;
@@ -199,7 +113,8 @@ impl SqliteStore {
                     );
                     let request = contents.iter().map(|content| format!("[Council] {content}"))
                         .collect::<Vec<_>>().join("\n\n");
-                    set(&mut soul, &[("request_kind", s("user")), ("user_request", S::String(request))]);
+                    soul.insert("request_kind".into(), S::String("user".into()));
+                    soul.insert("user_request".into(), S::String(request));
                 }
                 let steps = match latest_turn(db,&id)? {
                     Some(state_id) => crate::steps::state_steps(db,&state_id)?
@@ -240,36 +155,7 @@ impl SqliteStore {
         tree: &S,
         input: &RestoreSnapshot,
     ) -> vis_store::Result<(String, bool)> {
-        let plan = Plan::read(tree).map_err(Error::from)?;
-        self.write(|db| {
-            if let Some(key) = &input.key
-                && let Some(id) = one(db,"SELECT id FROM session_soul WHERE owner_id='local' AND json_extract(imported_from,'$.key')=?1",[key],|r| r.get(0))? {
-                return Ok((id,false));
-            }
-            let now = now_ms();
-            let (sid, state_id) = (new_id(db)?,new_id(db)?);
-            let digest = Some(input.sha256.as_str());
-            let imported = vis_codec::json::to_string(&Imported {
-                session_id: &plan.original,
-                atif_sha256: digest.filter(|_| input.is_atif),
-                atif_model_name: plan.atif_model_name().filter(|_| input.is_atif),
-                snapshot_sha256: digest.filter(|_| !input.is_atif),
-                key: input.key.as_deref(),
-            })?;
-            let mut target_soul = plan.soul();
-            set(&mut target_soul,&[("id",s(&sid)),("claimed_at",json!(now)),("owner_id",s("local")),("imported_from",s(&imported))]);
-            insert(db,"session_soul",target_soul,None)?;
-            let root_id = crate::roots::insert_root(db, &input.root)?;
-            let mut target_state = plan.state();
-            if input.is_atif {
-                target_state.entry("llm_root_model".into()).or_insert_with(|| s(""));
-            }
-            set(&mut target_state,&[("id",s(&state_id)),("session_soul_id",s(&sid)),("root_id",s(&root_id)),("version",json!(0))]);
-            insert(db,"session_state",target_state,None)?;
-            plan.turns(&state_id, || new_id(db), &mut |table, row, bytes| insert(db, table, row, bytes))?;
-            if let Some(group) = &input.space_id { crate::navigation::add_to_group(db, group, &sid)?; }
-            // Restored history does not set permissions or imported executable settings.
-            Ok((sid,true))
-        })
+        let plan = Plan::read(tree)?;
+        self.write(|db| plan.restore(db, input))
     }
 }

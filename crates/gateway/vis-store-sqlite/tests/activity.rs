@@ -1,6 +1,4 @@
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
-use vis_contract::activity::State;
 use vis_store::*;
 use vis_store_sqlite::SqliteStore;
 
@@ -13,7 +11,7 @@ fn session(db: &SqliteStore) -> String {
 }
 
 #[test]
-fn page_is_owner_scoped_and_settlement_preserves_hidden_receipts() {
+fn page_is_owner_scoped_and_hides_receipts() {
     let db = SqliteStore::memory().unwrap();
     let sid = session(&db);
     let other = session(&db);
@@ -51,47 +49,9 @@ fn page_is_owner_scoped_and_settlement_preserves_hidden_receipts() {
         .unwrap();
     assert_eq!(page.records[0].id, "b");
     assert_eq!(page.next_after, Some(2));
-    assert_eq!(
-        db.activity_running_owners().unwrap(),
-        [("history".into(), owner)]
-    );
     assert!(
         db.activity_records(&other, "history", 0, 1, &mut |_| true)
             .unwrap()
             .is_none()
     );
-    let only = ActivitySelection {
-        only: Some(BTreeSet::from(["a".into()])),
-        ..Default::default()
-    };
-    let counts = db
-        .activity_settle("history", State::Failed, "owner stopped", &only)
-        .unwrap()
-        .unwrap();
-    assert_eq!(counts.counts.running, 2);
-    assert_eq!(counts.counts.failed, 1);
-    assert_eq!(counts.revision, 4);
-    let page = db
-        .activity_records(&sid, "history", 0, 4, &mut |_| true)
-        .unwrap()
-        .unwrap();
-    assert_eq!(page.records[0].id, "a");
-    assert_eq!(page.records[0].state, State::Failed);
-    assert_eq!(
-        db.activity_settle("history", State::Failed, "repeat", &only)
-            .unwrap(),
-        Some(counts)
-    );
-    let end = db
-        .activity_settle(
-            "history",
-            State::Cancelled,
-            "owner stopped",
-            &ActivitySelection::default(),
-        )
-        .unwrap()
-        .unwrap();
-    assert_eq!(end.state, State::Failed);
-    assert_eq!(end.counts.cancelled, 2);
-    assert!(db.activity_running_owners().unwrap().is_empty());
 }

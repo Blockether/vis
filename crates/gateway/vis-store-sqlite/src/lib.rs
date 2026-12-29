@@ -54,7 +54,7 @@ mod transcript_search;
 mod sessions;
 mod settings;
 mod snapshot;
-mod snapshot_plan;
+mod snapshot_restore;
 pub mod spaces;
 #[cfg(feature = "authority")]
 pub mod steering;

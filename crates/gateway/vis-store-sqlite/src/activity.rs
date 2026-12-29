@@ -114,39 +114,6 @@ fn save_metadata(
         revision,
     })
 }
-impl SqliteStore {
-    pub fn activity_settle(
-        &self,
-        aid: &str,
-        outcome: State,
-        summary: &str,
-        selection: &ActivitySelection,
-    ) -> vis_store::Result<Option<HistoryRecord>> {
-        terminal(outcome)?;
-        self.write(|db|{
-            let Some((_,mut m))=history(db,aid)? else{return Ok(None)};
-            let mut after=0;let mut settled=0;
-            if m.counts.running==0 {return Ok(Some(m))}
-            loop {
-                let batch=rows(db,"SELECT id,sequence,state,payload FROM activity_invocation WHERE history_id=?1 AND state='running' AND sequence>?2 ORDER BY sequence LIMIT 32",params![aid,after],record)?;
-                if batch.is_empty(){break}
-                for item in batch {
-                    after=item.1;
-                    if selection.only.as_ref().is_some_and(|ids|!ids.contains(&item.0))||selection.except.contains(&item.0){continue}
-                    let mut r=decode_record(item)?;
-                    set(&mut r.value,"state",json!(outcome))?;set(&mut r.value,"summary",json!(summary))?;
-                    db.execute("UPDATE activity_invocation SET state=?3,visible=1,payload=?4 WHERE history_id=?1 AND id=?2",params![aid,r.id,outcome.wire(),payload::pack(&r.value)?])?;settled+=1;
-                }
-            }
-            if settled>0{m.counts.amount(State::Running,-settled);m.counts.amount(outcome,settled);m=save_metadata(db,aid,m.counts,m.revision+1)?;}
-            Ok(Some(m))
-        })
-    }
-    pub fn activity_running_owners(&self) -> vis_store::Result<Vec<(String, ActivityOwner)>> {
-        self.read(|db|rows(db,"SELECT h.id,h.owner_pid,h.owner_started_at FROM activity_history h WHERE h.owner_pid IS NOT NULL AND EXISTS(SELECT 1 FROM activity_invocation i WHERE i.history_id=h.id AND i.state='running')",[],|r|Ok((r.get(0)?,ActivityOwner{pid:r.get(1)?,started_at:r.get(2)?}))))
-    }
-}
-
 impl ActivityStore for SqliteStore {
     /// `reduce` receives the prior durable row. It supplies the complete next row
     /// without external effects. Identity and lifecycle state come from the store.

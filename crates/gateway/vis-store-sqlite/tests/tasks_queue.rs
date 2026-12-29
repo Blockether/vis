@@ -1,4 +1,3 @@
-use serde_json::json;
 use vis_contract::turns::{QueueHold, QueuePauseReason};
 use vis_store::*;
 use vis_store_sqlite::SqliteStore;
@@ -66,26 +65,12 @@ fn queue_replace_keeps_parked_rows_and_does_not_restore_claimed_turn() {
 }
 
 #[test]
-fn task_number_rolls_back_with_intent_and_intent_lives_until_end_publication() {
+fn each_session_counts_its_own_tasks() {
     let db = SqliteStore::memory().unwrap();
-    let sid = session(&db);
-    let row = |number| Ok(json!({"id":"first","number":number}));
-    assert_eq!(
-        db.task_reserve(&sid, 21, Some(22), 8, row).unwrap(),
-        Some(8)
-    );
-    assert!(db.task_reserve(&sid, 21, None, 0, row).is_err());
-    db.task_published(&sid, "first", false).unwrap();
-    db.task_stage_end(&sid, &json!({"id":"first","answer":"done"}))
-        .unwrap();
-    let intents = db.task_intents().unwrap();
-    assert_eq!(intents.len(), 1);
-    assert!(intents[0].started && intents[0].ended);
-    assert_eq!(intents[0].owner_started_at, Some(22));
-    assert_eq!(intents[0].payload["answer"], "done");
-    db.task_published(&sid, "first", true).unwrap();
-    assert!(db.task_intents().unwrap().is_empty());
-    assert_eq!(db.task_reserve(&sid, 21, None, 0, row).unwrap(), Some(9));
+    let (sid, other) = (session(&db), session(&db));
+    let numbers = [&sid, &sid, &other].map(|id| db.next_task_number(id).unwrap());
+    assert_eq!(numbers, [1, 2, 1]);
+    assert!(db.next_task_number("gone").is_err());
 }
 
 #[test]
