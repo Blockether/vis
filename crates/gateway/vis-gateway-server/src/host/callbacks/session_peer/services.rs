@@ -217,8 +217,13 @@ impl Services {
                 let client = bindings.client.as_ref();
                 let args = args.into();
                 let work = extensions::call_observed(gw, client, tool, args, &waiting);
-                // The client registry cancels a dropped call.
-                interruptible(cancel, async { work.await.map(Output::Value) }).await
+                // Cancelling the wait drops the client call. Native attach keeps
+                // its admission until the blocking work returns.
+                let answer = interruptible(cancel, work).await?;
+                if let Some([upload]) = answer.attachments.as_deref() {
+                    Box::pin(self.attach_screenshot(&request, upload)).await?;
+                }
+                Ok(Output::Value(answer.result.unwrap_or_default()))
             }
             _ => {
                 // The catalog has only tools that a service here answers.
@@ -435,6 +440,42 @@ impl Services {
             frame: Frame::of(request.reply),
         };
         routed.answer(route, tool, args).await
+    }
+
+    /// The registry admits one upload only for browser.screenshot. Resolve it
+    /// in this session and check the owner again after decoding off the executor.
+    async fn attach_screenshot(&self, request: &Request<'_>, upload: &str) -> Result<(), ApiError> {
+        let Dispatch {
+            sid,
+            activation,
+            bindings,
+            ..
+        } = &self.dispatch;
+        let gw = request.gw;
+        let bytes = gw.browser_screenshot(sid, upload)?;
+        let bytes = tokio::task::spawn_blocking(move || checked_png(bytes))
+            .await
+            .map_err(|_| failed())??;
+        if request.cancel.is_cancelled()
+            || !request.reply.live()
+            || !gw.services().turns.active_activation(sid, activation)
+            || !bindings
+                .client
+                .as_ref()
+                .is_some_and(|binding| gw.services().client_extensions.is_current(binding))
+        {
+            return Err(stale());
+        }
+        let attach = Attach {
+            filename: Some("screenshot.png".into()),
+            media_type: Some("image/png".into()),
+            ..Attach::of(Source::Bytes(bytes))
+        };
+        let attached = self.native(request, SessionCall::Attach(attach)).await?;
+        let native::Answer::Attached(_) = attached.map_err(tool_failed)? else {
+            return Err(failed());
+        };
+        Ok(())
     }
 
     async fn native(&self, request: &Request<'_>, call: SessionCall) -> Result<Native, ApiError> {
@@ -656,10 +697,29 @@ impl Services {
     }
 }
 
-fn interruptible<'a>(
+/// A small compressed upload can still describe a huge bitmap.
+fn checked_png(bytes: Vec<u8>) -> Result<Vec<u8>, ApiError> {
+    let mut reader =
+        image::ImageReader::with_format(std::io::Cursor::new(&bytes), image::ImageFormat::Png);
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(8192);
+    limits.max_image_height = Some(8192);
+    limits.max_alloc = Some(64 * 1024 * 1024);
+    reader.limits(limits);
+    reader.decode().map_err(|_| {
+        ApiError::new(
+            400,
+            "invalid-upload",
+            "Invalid or oversized screenshot PNG.",
+        )
+    })?;
+    Ok(bytes)
+}
+
+fn interruptible<'a, T>(
     cancel: &'a CallbackCancel,
-    pending: impl Future<Output = Result<Output, ApiError>> + Send + 'a,
-) -> vis_gateway_core::ports::BoxFuture<'a, Result<Output, ApiError>> {
+    pending: impl Future<Output = Result<T, ApiError>> + Send + 'a,
+) -> vis_gateway_core::ports::BoxFuture<'a, Result<T, ApiError>> {
     Box::pin(async move {
         tokio::select! {
             biased;

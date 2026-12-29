@@ -153,27 +153,29 @@ function panelMaxWidth(rowWidth: number): number {
  * to resize it. It takes no width from its row, so opening it never reflows the transcript.
  * It stays in its row, so it never hides the session list. The chosen width stays.
  */
-export function ResizablePanel({ children, panelKey }: { children: ReactNode; panelKey?: string }) {
+export function ResizablePanel({ children, panelKey, docked = true, hidden = false }: {
+  children: ReactNode; panelKey?: string; docked?: boolean; hidden?: boolean;
+}) {
   const box = useRef<HTMLDivElement>(null);
   const [rowWidth, setRowWidth] = useState(0);
   useLayoutEffect(() => {
     const row = box.current?.parentElement;
-    if (!row) return;
+    if (!row || !docked) return;
     const measure = () => setRowWidth(row.clientWidth);
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(row);
     return () => observer.disconnect();
-  }, []);
+  }, [docked]);
   const bounds = { ...LIVE_PANEL_WIDTH, max: panelMaxWidth(rowWidth) };
   const [chosen, choose] = useChosenWidth(panelKey ? `${WIDTH_KEY}:${panelKey}` : WIDTH_KEY, bounds);
   const [initial] = useState(() => initialPanelWidth(window.innerWidth));
   const width = Math.min(clampWidth(chosen ?? initial, bounds), rowWidth > 0 ? rowWidth : Infinity);
   return (
-    <div ref={box} style={{ width }}
-      className="absolute inset-y-0 right-0 z-30 flex min-h-0 border-l border-edge-strong bg-panel shadow-float">
-      <ResizeEdge label="Resize live views" side="start" bounds={bounds} width={width} onWidth={choose} />
-      <div className="min-h-0 min-w-0 flex-1">{children}</div>
+    <div ref={box} style={docked ? { width } : undefined} hidden={hidden}
+      className={docked ? 'absolute inset-y-0 right-0 z-30 flex min-h-0 border-l border-edge-strong bg-panel shadow-float hidden:hidden' : 'contents hidden:hidden'}>
+      {docked && <ResizeEdge label="Resize live views" side="start" bounds={bounds} width={width} onWidth={choose} />}
+      <div className={docked ? 'min-h-0 min-w-0 flex-1' : 'contents'}>{children}</div>
     </div>
   );
 }

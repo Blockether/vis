@@ -1,0 +1,379 @@
+import { browserScript } from './browser-script.ts';
+import { JSDOM } from 'jsdom';
+import { expect, it, vi } from 'vitest';
+
+const script = browserScript();
+
+function page(html) {
+  const { window } = new JSDOM(html, { runScripts: 'outside-only', pretendToBeVisual: true, url: 'https://demo.test' });
+  window.HTMLElement.prototype.getClientRects = () => [{}];
+  window.HTMLElement.prototype.getBoundingClientRect = () => new window.DOMRect(0, 0, 50, 25);
+  window.HTMLElement.prototype.scrollIntoView = () => {};
+  // Desktop evaluates the script again for each command in the same child view.
+  function run(command, done) {
+    window.eval(`(() => { const run = ${script}; return run; })()`)(command, (ok, text) => done({ ok, text }));
+  }
+  function call(command) {
+    let result;
+    run(command, reply => { result = reply; });
+    return result;
+  }
+  const wait = text => new Promise(resolve => run({ kind: 'wait', text }, resolve));
+  return { window, call, wait, document: window.document };
+}
+
+it('reads controls without field values and sends input to the live document', () => {
+  const { window, call, document } = page(`
+    <input placeholder="City" value="earlier">
+    <input type="password" placeholder="Password" value="private">
+    <input autocomplete="one-time-code" placeholder="Code">
+    <button aria-label="Send"></button>
+    <button hidden aria-label="Unseen"></button>
+  `);
+  const snapshot = call({ kind: 'snapshot' });
+  expect(snapshot.text).toContain('City');
+  expect(snapshot.text).not.toMatch(/earlier|private|Password|Code|Unseen/);
+  const [field, button] = [...snapshot.text.matchAll(/\[([a-z0-9-]+)\]/g)].map(match => match[1]);
+  const input = document.querySelector('input');
+  let value;
+  input.addEventListener('input', () => { value = input.value; });
+  expect(call({ kind: 'fill', ref: field, text: 'Poznań' }).ok).toBe(true);
+  expect(value).toBe('Poznań');
+  input.type = 'password';
+  expect(call({ kind: 'fill', ref: field, text: 'other' }).ok).toBe(false);
+  const send = document.querySelector('button');
+  let clicks = 0;
+  send.onclick = () => clicks++;
+  expect(call({ kind: 'click', ref: button }).ok).toBe(true);
+  send.replaceWith(send.cloneNode(true));
+  expect(call({ kind: 'click', ref: button }).ok).toBe(false);
+  expect(clicks).toBe(1);
+  window.close();
+});
+
+it('keeps references across reads and rejects them after label, document or route changes', () => {
+  const { window, call, document } = page('<button aria-label="Next"></button>');
+  const read = () => call({ kind: 'snapshot' }).text.match(/\[([a-z0-9-]+)\]/)[1];
+  const click = ref => call({ kind: 'click', ref }).ok;
+  const first = read();
+  const second = read();
+  expect(second).toBe(first);
+  expect(click(first)).toBe(true);
+  const other = page('<button aria-label="Next"></button>');
+  other.call({ kind: 'snapshot' });
+  expect(other.call({ kind: 'click', ref: first }).ok).toBe(false);
+  other.window.close();
+  document.querySelector('button').setAttribute('aria-label', 'Remove');
+  expect(click(second)).toBe(false);
+  const third = read();
+  window.history.pushState(null, '', '/changed');
+  expect(click(third)).toBe(false);
+  window.close();
+});
+
+it('searches beyond the bounded snapshot, including labels, without exposing field values', () => {
+  const { call, window } = page(`
+    <button>First</button>
+    ${Array.from({ length: 220 }, (_, n) => `<p>Long content here ${n}</p>`).join('')}
+    <input type="text" aria-label="Miasto" value="Łódź">
+    <button hidden>Save order</button>
+    <button>Save order</button>
+    <button>Send</button>
+  `);
+  const first = call({ kind: 'snapshot' });
+  expect(first.text.length).toBeLessThanOrEqual(8192);
+  expect(first.text).toContain('truncated');
+  expect(first.text).toContain('Save order');
+  expect(first.text).not.toContain('Long content here 219');
+  expect(call({ kind: 'find', text: 'here 219' }).text).toContain('Long content here 219');
+  const found = call({ kind: 'find', text: 'save ORDER' });
+  expect(found.ok).toBe(true);
+  expect(found.text.split('\n')).toHaveLength(1);
+  expect(found.text).toMatch(/\[.+\] button Save order/);
+  expect(call({ kind: 'find', text: 'Miasto' }).text).toContain('Miasto');
+  expect(call({ kind: 'find', text: 'Łódź' }).text).not.toContain('Łódź');
+  expect(call({ kind: 'click', ref: first.text.match(/\[([^\]]+)\]/)[1] }).ok).toBe(true);
+  expect(call({ kind: 'find', text: '  ' }).ok).toBe(false);
+  window.close();
+});
+
+it('retains task instructions and resolves clickable leaves without duplicating parent controls', () => {
+  const { window, call, document } = page(`
+    <div>Enter "<span>City</span>" into the field.</div>
+    <p>Click <span style="cursor:pointer">Map</span> to continue</p>
+    <span id="event">Clear</span><h3 role="tab" aria-selected="true" aria-label="Details">A</h3>
+    <button><span style="cursor:pointer">Save</span></button>
+    <li role="tab"><a href="#details" role="presentation">Tab #1</a></li>
+    <h3 role="tab"><button>Submit</button></h3>
+  `);
+  const click = vi.fn();
+  document.querySelector('#event').onclick = click;
+  document.querySelector('p span').addEventListener('click', click);
+  const snapshot = call({ kind: 'snapshot' }).text;
+  expect(snapshot).toContain('Enter "City" into the field.');
+  expect(snapshot).toContain('tab Details selected');
+  expect(snapshot.match(/Save/g)).toHaveLength(1);
+  expect(snapshot.match(/Tab #1/g)).toHaveLength(1);
+  expect(snapshot).toContain('link Tab #1');
+  expect(snapshot.match(/Submit/g)).toHaveLength(1);
+  expect(snapshot).toContain('button Submit');
+  for (const name of ['Map', 'Clear']) {
+    const ref = snapshot.split('\n').find(row => row.includes('button ' + name)).match(/\[([^\]]+)\]/)[1];
+    expect(call({ kind: 'click', ref }).ok).toBe(true);
+  }
+  expect(click).toHaveBeenCalledTimes(2);
+  window.close();
+});
+
+it('keeps distinct controls, collapses duplicate text and names fields from their accessible labels', () => {
+  const { call, window, document } = page(`
+    <h1>Delivery</h1><p>Choose city</p><p>Choose city</p>
+    <span id="label">City</span><span id="hint">name</span>
+    <input aria-labelledby="label hint" placeholder="Type here" value="Gdańsk">
+    <label>Postcode <input placeholder="00-000" readonly></label>
+    <input type="submit" value="Order"><button>Order</button>
+    <a href="/info">More</a><button aria-pressed="true" aria-expanded="false">Details</button>
+    <span id="private">One time code</span><input aria-labelledby="private" placeholder="Unsafe">
+  `);
+  const snapshot = () => call({ kind: 'snapshot' }).text;
+  const first = snapshot();
+  expect(first.match(/Choose city/g)).toHaveLength(1);
+  expect(first.match(/\[e[a-z0-9]{1,12}\] button Order/g)).toHaveLength(2);
+  expect(first).toContain('textbox City name filled');
+  expect(first).toContain('textbox Postcode readonly');
+  expect(first).toContain('link More');
+  expect(first).toMatch(/button Details.*pressed.*collapsed/);
+  expect(first).not.toMatch(/Gdańsk|Unsafe/);
+  const input = document.querySelector('input');
+  input.value = '';
+  expect(snapshot()).not.toContain('filled');
+  expect(call({ kind: 'find', text: 'City name' }).text).toContain('textbox City name');
+  document.querySelector('#hint').textContent = 'code';
+  expect(call({ kind: 'find', text: 'City name' }).text).toBe('No visible matches.');
+  expect(call({ kind: 'find', text: 'City code' }).text).toContain('textbox City code');
+  window.close();
+});
+
+it('tracks native and ARIA checkboxes, manual edits and virtualized controls without leaking values', () => {
+  const { call, window, document } = page(`
+    <label><input type="checkbox" value="internal">Ship now</label>
+    <div role="switch" aria-checked="true" tabindex="0">Lights</div>
+    <div role="radio" aria-checked="false" tabindex="0">Train</div>
+  `);
+  const snapshot = () => call({ kind: 'snapshot' }).text;
+  const first = snapshot();
+  expect(first).toContain('checkbox Ship now unchecked');
+  expect(first).toContain('switch Lights checked');
+  expect(first).toContain('radio Train unchecked');
+  expect(first).not.toContain('internal');
+  const ref = first.match(/\[([^\]]+)\] checkbox/)[1];
+  const input = document.querySelector('input');
+  expect(call({ kind: 'click', ref }).ok).toBe(true);
+  expect(input.checked).toBe(true);
+  expect(snapshot()).toContain(`[${ref}] checkbox Ship now checked`);
+  expect(call({ kind: 'press', key: 'Space' }).ok).toBe(true);
+  expect(input.checked).toBe(false);
+  input.indeterminate = true;
+  expect(snapshot()).toContain('Ship now mixed');
+  input.name = 'different';
+  expect(call({ kind: 'click', ref }).ok).toBe(false);
+  window.close();
+});
+
+it('reads fresh geometry and visibility across cached reads, style changes and synchronous DOM replacement', () => {
+  const { window, call, document } = page('<div><button>Choose</button></div>');
+  const snapshot = () => call({ kind: 'snapshot' }).text;
+  const find = () => call({ kind: 'find', text: 'choose' }).text;
+  const button = document.querySelector('button');
+  const original = find();
+  const ref = original.match(/\[([^\]]+)\]/)[1];
+  expect(find()).toBe(original);
+  let y = 0;
+  button.getBoundingClientRect = () => new window.DOMRect(0, y, 80, 20);
+  expect(snapshot()).toBe(original);
+  y = 3000;
+  expect(snapshot()).not.toContain('Choose');
+  expect(find()).toBe(original);
+  y = 0;
+  button.parentElement.style.opacity = '0';
+  expect(find()).not.toContain('Choose');
+  expect(call({ kind: 'click', ref }).ok).toBe(false);
+  button.parentElement.style.opacity = '1';
+  button.replaceWith(button.cloneNode(true));
+  expect(find()).toContain('Choose');
+  expect(find()).not.toContain(ref);
+  expect(call({ kind: 'click', ref }).ok).toBe(false);
+  document.body.innerHTML = '<div role="button">Choose new</div>';
+  expect(find()).toContain('button Choose new');
+  window.close();
+});
+
+it('respects cancelled field edits and refuses controls hidden by a focus handler', () => {
+  const { window, call, document } = page('<input placeholder="Name"><button>Save</button>');
+  const [field, save] = [...call({ kind: 'snapshot' }).text.matchAll(/\[([^\]]+)\]/g)].map(match => match[1]);
+  const input = document.querySelector('input');
+  input.onbeforeinput = event => event.preventDefault();
+  expect(call({ kind: 'fill', ref: field, text: 'Jan' }).ok).toBe(false);
+  expect(input.value).toBe('');
+  const button = document.querySelector('button');
+  button.onfocus = () => { button.hidden = true; };
+  button.onclick = vi.fn();
+  expect(call({ kind: 'click', ref: save }).ok).toBe(false);
+  expect(button.onclick).not.toHaveBeenCalled();
+  window.close();
+});
+
+it('invalidates a repeated action in a reused row without exposing user input', () => {
+  const { window, call, document } = page(`
+    <table><tr><td>First</td><td><button>Delete</button></td></tr></table>
+    <li data-id="one"><input placeholder="City"><button>Edit</button></li>
+  `);
+  const ref = text => call({ kind: 'find', text }).text.match(/\[([^\]]+)\]/)[1];
+  const remove = ref('Delete');
+  const edit = ref('Edit');
+  document.querySelector('input').value = 'Manual entry';
+  expect(ref('Edit')).toBe(edit);
+  document.querySelector('li').dataset.id = 'two';
+  document.querySelector('td').textContent = 'Second';
+  expect(call({ kind: 'click', ref: remove }).ok).toBe(false);
+  expect(call({ kind: 'click', ref: edit }).ok).toBe(false);
+  expect(ref('Delete')).not.toBe(remove);
+  window.close();
+});
+
+it('reports disabled and selected states without exporting form values or disabled refs', () => {
+  const { window, call, document } = page(`
+    <label>Country <select><option>Secret A</option><option>Secret B</option></select></label>
+    <button disabled>Proceed</button>
+    <textarea id="private" hidden>Secret C</textarea><button aria-labelledby="private">Send</button>
+  `);
+  const snapshot = () => call({ kind: 'snapshot' }).text;
+  const first = snapshot();
+  expect(first).toContain('combobox Country selected 1/2');
+  expect(first).toMatch(/^button Proceed disabled$/m);
+  expect(first).not.toContain('Secret');
+  document.querySelector('select').selectedIndex = 1;
+  expect(snapshot()).toContain('combobox Country selected 2/2');
+  window.close();
+});
+
+it('presses only supported keys on the page and respects preventDefault', () => {
+  const { call, window, document } = page('<input placeholder="City"><button>Go</button><input type="password">');
+  const [field] = call({ kind: 'snapshot' }).text.match(/\[([a-z0-9-]+)\]/).slice(1);
+  call({ kind: 'fill', ref: field, text: 'Gdańsk' });
+  const button = document.querySelector('button');
+  const clicks = vi.fn();
+  button.onclick = clicks;
+  expect(call({ kind: 'press', key: 'Tab' }).ok).toBe(true);
+  expect(document.activeElement).toBe(button);
+  button.onkeydown = event => event.preventDefault();
+  call({ kind: 'press', key: 'Enter' });
+  expect(clicks).not.toHaveBeenCalled();
+  button.onkeydown = null;
+  call({ kind: 'press', key: 'Enter' });
+  expect(clicks).toHaveBeenCalledTimes(1);
+  expect(call({ kind: 'press', key: 'Meta+V' }).ok).toBe(false);
+  document.querySelector('input[type="password"]').focus();
+  expect(call({ kind: 'press', key: 'Enter' }).ok).toBe(false);
+  window.close();
+});
+
+it('scrolls in a validated direction and waits for visible content', async () => {
+  const { call, wait, window, document } = page('<div hidden>Done</div>');
+  window.scrollBy = vi.fn();
+  expect(call({ kind: 'scroll', direction: 'down' }).ok).toBe(true);
+  expect(window.scrollBy).toHaveBeenCalledWith(0, expect.any(Number));
+  expect(window.scrollBy.mock.calls[0][1]).toBeGreaterThan(0);
+  expect(call({ kind: 'scroll', direction: 'other' }).ok).toBe(false);
+  const pending = wait('done');
+  document.querySelector('div').hidden = false;
+  expect((await pending).ok).toBe(true);
+  const cancelled = wait('delayed');
+  call({ kind: 'detach' });
+  expect((await cancelled).ok).toBe(false);
+  window.close();
+});
+
+it('reports counts and resource timings without URLs, response data or JS errors', () => {
+  const { window, call } = page('<p>Hello</p>');
+  window.performance.getEntriesByType = () => [{
+    name: 'https://example.test/secret.jpg?auth=hidden', initiatorType: 'img', duration: 9,
+    responseStatus: 200, transferSize: 345, responseStart: 2, responseEnd: 10, startTime: 1,
+  }];
+  call({ kind: 'snapshot' });
+  window.dispatchEvent(new window.ErrorEvent('error', { message: 'private' }));
+  window.dispatchEvent(new window.Event('unhandledrejection'));
+  const errors = call({ kind: 'console' });
+  expect(errors.ok).toBe(true);
+  expect(JSON.parse(errors.text)).toMatchObject({ errors: 1, unhandledRejections: 1 });
+  const resources = call({ kind: 'network.list' });
+  const [entry] = JSON.parse(resources.text);
+  const detail = call({ kind: 'network.get', id: entry.id });
+  expect(JSON.parse(detail.text)).toMatchObject({ id: entry.id, durationMs: 9, status: 200 });
+  expect([errors, resources, detail].map(r => r.text).join('')).not.toMatch(/secret|hidden|private/);
+  call({ kind: 'detach' });
+  expect(call({ kind: 'network.get', id: entry.id }).ok).toBe(false);
+  window.close();
+});
+
+it('measures activity within this document and checks heap support', () => {
+  const { window, call, document } = page('<button>Start</button>');
+  expect(call({ kind: 'trace.analyze' }).ok).toBe(false);
+  expect(call({ kind: 'trace.start' }).ok).toBe(true);
+  document.querySelector('button').click();
+  expect(call({ kind: 'trace.stop' }).ok).toBe(true);
+  expect(JSON.parse(call({ kind: 'trace.analyze' }).text)).toMatchObject({ clicks: 1 });
+  expect(JSON.parse(call({ kind: 'heap.snapshot' }).text)).toMatchObject({ jsHeapAvailable: false });
+  window.performance.memory = { usedJSHeapSize: 150, totalJSHeapSize: 250, jsHeapSizeLimit: 300 };
+  expect(JSON.parse(call({ kind: 'heap.snapshot' }).text)).toMatchObject({ usedJSHeapSize: 150 });
+  window.close();
+});
+
+it('accepts a cooperating frame port only from its configured parent', () => {
+  const { window, document } = page('<button aria-label="Next"></button>');
+  const parent = {};
+  Object.defineProperty(window, 'parent', { value: parent });
+  const tag = document.createElement('script');
+  tag.dataset.visParent = 'https://owner.test';
+  Object.defineProperty(document, 'currentScript', { value: tag });
+  window.eval(script);
+  function offer(source, origin) {
+    const port = { postMessage: vi.fn(), close: vi.fn() };
+    window.dispatchEvent(Object.assign(new window.Event('message'), {
+      source, origin, data: { kind: 'vis.browser' }, ports: [port],
+    }));
+    return port;
+  }
+  expect(offer(parent, 'https://other.test').onmessage).toBeUndefined();
+  expect(offer({}, 'https://owner.test').onmessage).toBeUndefined();
+  const port = offer(parent, 'https://owner.test');
+  port.onmessage({ data: { id: 'one', command: { kind: 'snapshot' } } });
+  expect(port.postMessage).toHaveBeenCalledWith({
+    id: 'one', kind: 'browser', ok: true, text: expect.stringContaining('Next'),
+  });
+  port.onmessage({ data: { id: 'two', command: { kind: 'detach' } } });
+  expect(port.close).toHaveBeenCalledOnce();
+  window.close();
+});
+
+it('limits the snapshot to the viewport while find can reach a control below the fold', () => {
+  const { window, call, document } = page('<button>Start</button><button>Finish</button>');
+  document.querySelectorAll('button')[1].getBoundingClientRect = () => new window.DOMRect(0, 4000, 50, 25);
+  expect(call({ kind: 'snapshot' }).text).not.toContain('Finish');
+  expect(call({ kind: 'find', text: 'finish' }).text).toContain('Finish');
+  window.close();
+});
+
+it('edits the selection with Backspace, but honors a cancelled beforeinput', () => {
+  const { window, call, document } = page('<input type="text" placeholder="City">');
+  const input = document.querySelector('input');
+  const ref = call({ kind: 'snapshot' }).text.match(/\[([a-z0-9-]+)\]/)[1];
+  call({ kind: 'fill', ref, text: 'Gdańsk' });
+  input.setSelectionRange(3, 5);
+  call({ kind: 'press', key: 'Backspace' });
+  expect(input.value).toBe('Gdak');
+  input.addEventListener('beforeinput', event => event.preventDefault());
+  call({ kind: 'press', key: 'Backspace' });
+  expect(input.value).toBe('Gdak');
+  window.close();
+});

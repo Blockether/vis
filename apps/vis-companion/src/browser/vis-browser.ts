@@ -1,0 +1,598 @@
+import type { BrowserCommand } from '../lib/browser-command';
+
+type PageKey = Extract<BrowserCommand, { kind: 'press' }>['key'];
+type Direction = Extract<BrowserCommand, { kind: 'scroll' }>['direction'];
+type Done = (ok: boolean, text: string) => void;
+type Field = HTMLInputElement | HTMLTextAreaElement;
+type Control = HTMLElement & { href?: string; name?: string; type?: string };
+interface Reference {
+  element: Control;
+  label: string;
+  href?: string;
+  id: string;
+  name?: string;
+  type?: string;
+  context: string | null;
+}
+
+interface Trace {
+  start: number;
+  clicks: number;
+  inputs: number;
+  events: AbortController;
+  observer?: PerformanceObserver;
+  observe?: (entries: PerformanceEntry[]) => void;
+  longTasks?: number;
+  blockingMs?: number;
+  longestTaskMs?: number;
+}
+
+interface PageError { kind: string; atMs: number; line?: number; column?: number }
+interface State {
+  url: string;
+  prefix: string;
+  serial: number;
+  refs: Map<string, Reference>;
+  ids: WeakMap<Control, string>;
+  life: AbortController;
+  expiry?: number;
+  dom?: MutationObserver;
+  nodes?: NodeListOf<Control>;
+  search?: string[];
+  field?: string;
+  errors?: { errors: number; unhandledRejections: number; entries: PageError[] };
+  trace?: Trace;
+  report?: string;
+  requests?: Map<string, string[]>;
+  resources?: Map<string, string>;
+}
+
+// A cooperating website loads this script with data-vis-parent set to its exact Vis origin.
+// The desktop host invokes the returned function on the same child webview for each operation.
+export function createBrowserRunner(keys: readonly PageKey[]) {
+  const key = Symbol.for('vis.browser.document');
+  const host: Window & { [key]?: State } = window;
+  const isField = (element: Element): element is Field => element.matches('input,textarea');
+  const native = 'a[href],button,input,textarea,select,summary';
+  const roles = ['button', 'link', 'checkbox', 'switch', 'radio', 'tab', 'menuitem', 'option', 'combobox'];
+  const controls = native + ',[onclick],' + roles.map(role => '[role="' + role + '" i]').join(',');
+  const content = 'h1,h2,h3,h4,h5,h6,p,li,td,th,pre,blockquote,[role="heading"],[role="status"],[role="alert"]';
+  const candidates = native + ',[role],[onclick],[tabindex],' + content + ',div,span';
+  const editable = ['text', 'search', 'url', 'email', 'tel', 'number', 'textarea'];
+  const compact = (value: string) => (value || '').replace(/\s+/g, ' ').trim();
+  const text = (node: Element) => (node instanceof HTMLElement ? node.innerText : undefined) ?? node.textContent ?? '';
+
+  // A fixed-width document nonce prevents an old ref becoming e1 again after navigation.
+  function nonce() {
+    return Array.from(crypto.getRandomValues(new Uint32Array(2)), n => (n % 36 ** 4).toString(36).padStart(4, '0')).join('');
+  }
+
+  function detach(state?: State) {
+    if (!state) return;
+    clearTimeout(state.expiry);
+    state.dom?.disconnect();
+    state.trace?.events.abort();
+    state.trace?.observer?.disconnect();
+    state.life.abort();
+    delete host[key];
+  }
+
+  function current() {
+    if (host[key]?.url !== location.href) detach(host[key]);
+    const state: State = host[key] ??= {
+      url: location.href, prefix: nonce(), serial: 0,
+      refs: new Map(), ids: new WeakMap(), life: new AbortController(),
+    };
+    if (!state.expiry) window.addEventListener('pagehide', () => detach(state), { signal: state.life.signal });
+    clearTimeout(state.expiry);
+    state.expiry = window.setTimeout(() => detach(state), 300000);
+    return state;
+  }
+
+  function listen(state: State) {
+    if (state.errors) return;
+    const entries: PageError[] = [];
+    const counters = state.errors = { errors: 0, unhandledRejections: 0, entries };
+    const options = { signal: state.life.signal };
+    // Report locations and standard exception classes only. Messages, stacks and URLs
+    // can contain form data. The local inspector has the full console.
+    function record(kind: string, line?: number, column?: number) {
+      if (entries.length === 24) entries.shift();
+      entries.push({ kind, atMs: Math.round(performance.now()), line, column });
+    }
+    window.addEventListener('error', event => {
+      counters.errors++;
+      const kind = [TypeError, RangeError, ReferenceError, SyntaxError, URIError]
+        .find(type => event.error instanceof type)?.name ?? 'Error';
+      record(kind, event.lineno, event.colno);
+    }, options);
+    window.addEventListener('unhandledrejection', () => {
+      counters.unhandledRejections++;
+      record('Unhandled rejection');
+    }, options);
+  }
+
+  // Labels can wrap a select or point to a textarea. Never use a field as label text.
+  function labelText(node?: Element | null): string {
+    if (!node || node.matches('input,textarea,select,[contenteditable]')) return '';
+    if (!node.childElementCount || !node.querySelector('input,textarea,select,[contenteditable]')) return text(node);
+    return Array.from(node.childNodes, child => child instanceof Element ? labelText(child) :
+      child.nodeType === 3 ? child.textContent : '').join(' ');
+  }
+
+  function ariaName(element: Element) {
+    const ids = element.getAttribute('aria-labelledby');
+    return (ids && ids.trim().split(/\s+/).map(id => labelText(document.getElementById(id))).join(' ').trim()) ||
+      element.getAttribute('aria-label');
+  }
+
+  const disabled = (element: Element) => element.matches(':disabled') || element.closest('[aria-disabled=true i]');
+
+  function visible(element: Control, rect = element.getBoundingClientRect(), reading = false) {
+    if (!element.isConnected || element.ownerDocument !== document || !rect.width || !rect.height ||
+      element.closest('[hidden],[inert],[aria-hidden=true i],[contenteditable]') || (!reading && disabled(element))) return false;
+    if (element.checkVisibility) {
+      if (!element.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true, opacityProperty: true, visibilityProperty: true })) return false;
+    } else {
+      for (let node: HTMLElement | null = element; node; node = node.parentElement) {
+        const style = getComputedStyle(node);
+        if (style.visibility !== 'visible' || style.display === 'none' || style.opacity === '0') return false;
+      }
+    }
+    if (isField(element) || element instanceof HTMLSelectElement) {
+      if (element.localName !== 'select' && !editable.includes(element.type) && !['checkbox', 'radio', 'button', 'submit'].includes(element.type)) return false;
+      const hint = [element.autocomplete, element.name, element.id, ('placeholder' in element ? element.placeholder : ''), element.getAttribute('aria-label'),
+        ariaName(element), labelText(element.labels?.[0])].join(' ');
+      if (/password|passwd|secret|one.time|\botp\b|\bpin\b|cc-|credit.card|card.number|cvv|cvc|token/i.test(hint)) return false;
+    }
+    return true;
+  }
+
+  function controlRole(element: Control) {
+    const explicit = element.getAttribute('role')?.trim().toLowerCase();
+    if (explicit && roles.includes(explicit)) return explicit;
+    switch (element.localName) {
+      case 'a': return element.hasAttribute('href') ? 'link' : '';
+      case 'button': case 'summary': return 'button';
+      case 'textarea': return 'textbox';
+      case 'select': return element instanceof HTMLSelectElement && element.multiple ? 'listbox' : 'combobox';
+      case 'input':
+        switch (element.type) {
+          case 'radio': case 'checkbox': return element.type;
+          case 'submit': case 'button': return 'button';
+          case 'search': return 'searchbox';
+          case 'number': return 'spinbutton';
+          default: return 'textbox';
+        }
+    }
+    if (!element.childElementCount && (typeof element.onclick === 'function' || getComputedStyle(element).cursor === 'pointer') &&
+      !element.parentElement?.closest(controls)) return 'button';
+    return '';
+  }
+
+  function describe(element: Control, role: string) {
+    const name = ariaName(element);
+    if (isField(element) || element instanceof HTMLSelectElement) {
+      const button = element.type === 'button' || element.type === 'submit';
+      return compact(role + ' ' + (name || labelText(element.labels?.[0]) || ('placeholder' in element ? element.placeholder : '') ||
+        element.title || (button && element.getAttribute('value')) || ''));
+    }
+    const kind = role || (element.matches('h1,h2,h3,h4,h5,h6') ? 'heading' : element.getAttribute('role'));
+    return compact((kind ? kind + ' ' : '') + (name || text(element) || element.title || ''));
+  }
+
+  function flags(element: Control) {
+    let extra = '';
+    if (element instanceof HTMLInputElement && (element.type === 'checkbox' || element.type === 'radio')) {
+      extra += element.indeterminate ? ' mixed' : element.checked ? ' checked' : ' unchecked';
+    } else if (element instanceof HTMLSelectElement) {
+      const selected = element.multiple ? element.selectedOptions.length : element.selectedIndex + 1;
+      extra += ' selected ' + selected + '/' + element.options.length;
+    } else if (isField(element) && editable.includes(element.type)) {
+      if (element.value) extra += ' filled';
+      if (element.readOnly) extra += ' readonly';
+    }
+    for (const [attribute, yes, no] of [
+      ['aria-checked', 'checked', 'unchecked'], ['aria-selected', 'selected', ''],
+      ['aria-pressed', 'pressed', ''], ['aria-expanded', 'expanded', 'collapsed'],
+    ]) {
+      const value = element.getAttribute(attribute);
+      if (value === 'true') extra += ' ' + yes;
+      else if (value === 'false' && no) extra += ' ' + no;
+      else if (value === 'mixed') extra += ' mixed';
+    }
+    if ('required' in element && element.required) extra += ' required';
+    if (element === document.activeElement) extra += ' focused';
+    return extra;
+  }
+
+  // A virtual list can reuse the same Delete button for a different record.
+  function context(element: Control) {
+    const row = element.closest('li,tr,[role=row],[role=listitem]');
+    return row && JSON.stringify([row.id, row.getAttribute('data-id'), row.getAttribute('data-key'),
+      row.getAttribute('aria-rowindex'), ariaName(row), compact(labelText(row))]);
+  }
+
+  function same(held: Reference | undefined, element: Control, label: string) {
+    return held && held.label === label && held.href === element.href &&
+      held.id === element.id && held.name === element.name && held.type === element.type && held.context === context(element);
+  }
+
+  function reference(state: State, element: Control, label: string) {
+    const previous = state.ids.get(element);
+    if (previous && same(state.refs.get(previous), element, label)) return previous;
+    if (previous) state.refs.delete(previous);
+    if (state.refs.size >= 512) {
+      const oldest = state.refs.keys().next();
+      if (!oldest.done) state.refs.delete(oldest.value);
+    }
+    const ref = 'e' + state.prefix + (++state.serial).toString(36);
+    state.ids.set(element, ref);
+    state.refs.set(ref, { element, label, href: element.href, id: element.id, name: element.name, type: element.type, context: context(element) });
+    return ref;
+  }
+
+  // Cache candidate nodes, never visibility, geometry, form state or action eligibility.
+  // takeRecords also covers a control edited synchronously between two calls.
+  function nodes(state: State) {
+    const reset = () => { state.nodes = undefined; state.search = undefined; };
+    if (!state.dom) {
+      state.dom = new MutationObserver(reset);
+      state.dom.observe(document, { subtree: true, childList: true, characterData: true, attributes: true });
+    } else if (state.dom.takeRecords().length) reset();
+    return state.nodes ??= document.querySelectorAll<Control>(candidates);
+  }
+
+  function read(state: State, query: string, first: true): boolean;
+  function read(state: State, query?: string): string;
+  function read(state: State, query?: string, first = false) {
+    const elements = nodes(state);
+    const lines = [];
+    const seen = new Set();
+    const search = query ? (state.search ??= []) : [];
+    const width = innerWidth;
+    const height = innerHeight;
+    let length = 0, prose = 0, truncated = false;
+    for (let i = 0; i < elements.length; i++) {
+      const element = elements[i];
+      let rect;
+      if (!query) {
+        rect = element.getBoundingClientRect();
+        if (rect.top >= height || rect.bottom <= 0 || rect.left >= width || rect.right <= 0 || !rect.width || !rect.height) continue;
+      } else if (search[i] !== undefined && !search[i].includes(query)) continue;
+
+      const role = controlRole(element);
+      if (element.childElementCount && element.querySelector(native + ',[contenteditable]')) continue;
+      if (!role && !element.matches(content)) {
+        if (element.parentElement?.closest(controls + ',' + content)) continue;
+        if (element.childElementCount && !Array.from(element.childNodes).some(child => child.nodeType === 3 && child.textContent?.trim())) continue;
+      }
+      const label = describe(element, role);
+      const lower = query ? label.toLowerCase() : '';
+      if (query && i < 16000 && label.length <= 512 && !element.hasAttribute('aria-labelledby') &&
+        !element.matches('input,textarea,select') && !element.childElementCount) search[i] = lower;
+      const index = query ? lower.indexOf(query) : 0;
+      if (index < 0 || !label || !visible(element, rect, true)) continue;
+      if (first) return true;
+      if (!role && seen.has(label)) continue;
+      const start = Math.max(0, index - 60);
+      let line = (start ? '…' : '') + label.slice(start, start + 180) + (label.length > start + 180 ? '…' : '');
+      if (role) {
+        line = disabled(element) ? line + ' disabled' : '[' + reference(state, element, label) + '] ' + line + flags(element);
+      } else {
+        // Leave space for controls in a long article or table.
+        if (seen.size >= 50 || prose + line.length > 3600) { truncated = true; continue; }
+        seen.add(label);
+        prose += line.length + 1;
+      }
+      if (length + line.length > 8000 || lines.length >= 100) {
+        truncated = true;
+        break;
+      }
+      lines.push(line);
+      length += line.length + 1;
+    }
+    if (truncated) lines.push('… truncated (' + lines.length + ' shown). Use find for more.');
+    return first ? false : lines.join('\n') || (query ? 'No visible matches.' : 'No readable elements on the page yet.');
+  }
+
+  function wait(state: State, query: string, done: Done) {
+    if (read(state, query, true)) return done(true, 'Found.');
+    let pending: number | undefined;
+    const cancel = () => finish(false, 'Browser control stopped.');
+    const observer = new MutationObserver(() => {
+      if (!pending) pending = window.setTimeout(check, 50);
+    });
+    function finish(ok: boolean, text: string) {
+      observer.disconnect();
+      clearTimeout(pending);
+      clearTimeout(deadline);
+      state.life.signal.removeEventListener('abort', cancel);
+      done(ok, text);
+    }
+    function check() {
+      pending = undefined;
+      if (document.hidden || state.url !== location.href) return cancel();
+      if (read(state, query, true)) finish(true, 'Found.');
+    }
+    const deadline = window.setTimeout(() => finish(false, 'Text did not appear within 3 seconds.'), 3000);
+    state.life.signal.addEventListener('abort', cancel, { once: true });
+    observer.observe(document.body, { childList: true, subtree: true, attributes: true, characterData: true });
+  }
+
+  function target(state: State, ref: string) {
+    const held = state.refs.get(ref);
+    const element = held?.element;
+    const role = element && controlRole(element);
+    if (!element || !role || state.url !== location.href || !visible(element) || !same(held, element, describe(element, role)) ||
+      (element.childElementCount && element.querySelector(native + ',[contenteditable]'))) throw new Error('Page changed.');
+    return element;
+  }
+
+  function interact(state: State, command: Extract<BrowserCommand, { kind: 'click' | 'fill' }>, done: Done) {
+    const element = target(state, command.ref);
+    if (command.kind === 'click') {
+      state.field = undefined;
+      element.scrollIntoView({ block: 'nearest' });
+      if (window === window.top) element.focus({ preventScroll: true });
+      target(state, command.ref).click();
+      return done(true, 'Clicked.');
+    }
+    if (!isField(element) || element.readOnly || !editable.includes(element.type) ||
+      typeof command.text !== 'string' || command.text.length > 8192) return done(false, 'Choose an editable text field.');
+    if (window === window.top) element.focus();
+    if (target(state, command.ref) !== element || element.readOnly) return done(false, 'Field changed. Take a new snapshot.');
+    const options = { inputType: 'insertReplacementText', data: command.text, bubbles: true };
+    if (!element.dispatchEvent(new InputEvent('beforeinput', { ...options, cancelable: true }))) return done(false, 'Field edit cancelled.');
+    if (target(state, command.ref) !== element || element.readOnly) return done(false, 'Field changed. Take a new snapshot.');
+    // Use the prototype setter so controlled inputs receive the same input notification.
+    const prototype = element.localName === 'input' ? HTMLInputElement.prototype : HTMLTextAreaElement.prototype;
+    const setter = Object.getOwnPropertyDescriptor(prototype, 'value')?.set;
+    if (!setter) return done(false, 'Field changed. Take a new snapshot.');
+    setter.call(element, command.text);
+    element.dispatchEvent(new InputEvent('input', options));
+    element.dispatchEvent(new Event('change', { bubbles: true }));
+    // Embedded documents can be denied programmatic focus. Remember only the most recent field.
+    state.field = document.activeElement === document.body ? command.ref : undefined;
+    return done(true, 'Filled.');
+  }
+
+  function editKey(element: Field, key: PageKey) {
+    if (element.readOnly) return;
+    if (key === 'Enter' && element.localName === 'input') {
+      element.form?.requestSubmit();
+      return;
+    }
+    const start = element.selectionStart;
+    const end = element.selectionEnd;
+    if (start === null || end === null) return;
+    const previous = Math.max(0, start - ((element.value.codePointAt(start - 2) ?? 0) > 65535 ? 2 : 1));
+    const next = end + ((element.value.codePointAt(end) ?? 0) > 65535 ? 2 : 1);
+    let at;
+    switch (key) {
+      case 'Home': at = 0; break;
+      case 'End': at = element.value.length; break;
+      case 'ArrowLeft': at = start === end ? previous : start; break;
+      case 'ArrowRight': at = start === end ? next : end; break;
+      case 'Backspace':
+      case 'Space':
+      case 'Enter': {
+        const inputType = key === 'Backspace' ? 'deleteContentBackward' : key === 'Space' ? 'insertText' : 'insertLineBreak';
+        const data = key === 'Backspace' ? '' : key === 'Space' ? ' ' : '\n';
+        const options = { inputType, data, bubbles: true };
+        if (!element.dispatchEvent(new InputEvent('beforeinput', { ...options, cancelable: true }))) return;
+        if (!visible(element) || element.readOnly) return;
+        element.setRangeText(data, key === 'Backspace' && start === end ? previous : start, end, 'end');
+        element.dispatchEvent(new InputEvent('input', options));
+        return;
+      }
+      default: return;
+    }
+    element.setSelectionRange(at, at);
+  }
+
+  function press(state: State, key: PageKey, done: Done) {
+    if (!keys.includes(key)) return done(false, 'Unsupported page key.');
+    const focus = document.activeElement;
+    const element = focus === document.body && state.field ? target(state, state.field) : focus;
+    if (!(element instanceof HTMLElement) || !visible(element)) return done(false, 'Choose a visible, non-sensitive control.');
+    const options = { key: key === 'Space' ? ' ' : key, code: key, bubbles: true, cancelable: true };
+    // Synthetic events do not run the browser's default action. Keep page handlers in control.
+    if (element.dispatchEvent(new KeyboardEvent('keydown', options)) && visible(element)) {
+      if (key === 'Tab') {
+        const items = nodes(state);
+        const start = Array.prototype.indexOf.call(items, element) + 1;
+        for (let i = 0; i < items.length; i++) {
+          const item = items[(start + i) % items.length];
+          if (item.tabIndex >= 0 && controlRole(item) && visible(item)) {
+            item.focus();
+            break;
+          }
+        }
+        state.field = undefined;
+      } else if (isField(element) && editable.includes(element.type)) {
+        editKey(element, key);
+      } else if ((key === 'Enter' || key === 'Space') && element.matches('a,button,summary,input[type=checkbox],input[type=radio],input[type=submit]')) {
+        element.click();
+      } else {
+        switch (key) {
+          case 'ArrowUp': window.scrollBy(0, -40); break;
+          case 'ArrowDown': window.scrollBy(0, 40); break;
+          case 'ArrowLeft': window.scrollBy(-40, 0); break;
+          case 'ArrowRight': window.scrollBy(40, 0); break;
+          case 'PageUp': window.scrollBy(0, -window.innerHeight); break;
+          case 'PageDown': case 'Space': window.scrollBy(0, window.innerHeight); break;
+          case 'Home': window.scrollTo(0, 0); break;
+          case 'End': window.scrollTo(0, document.documentElement.scrollHeight); break;
+        }
+      }
+    }
+    element.dispatchEvent(new KeyboardEvent('keyup', options));
+    return done(true, 'Dispatched page key.');
+  }
+
+  function scroll(direction: Direction, done: Done) {
+    const x = Math.round(window.innerWidth * 0.8);
+    const y = Math.round(window.innerHeight * 0.8);
+    switch (direction) {
+      case 'up': window.scrollBy(0, -y); break;
+      case 'down': window.scrollBy(0, y); break;
+      case 'left': window.scrollBy(-x, 0); break;
+      case 'right': window.scrollBy(x, 0); break;
+      default: return done(false, 'Choose up, down, left or right.');
+    }
+    return done(true, 'Scrolled.');
+  }
+
+  // Keep only numeric timing data and coarse resource categories. URLs can contain private values.
+  function resources(state: State, done: Done) {
+    if (!performance.getEntriesByType) return done(false, 'Resource timing is unavailable.');
+    const previous = state.requests;
+    const requests = state.requests = new Map<string, string[]>();
+    const details = state.resources = new Map<string, string>();
+    const rows = (performance.getEntriesByType('resource') as PerformanceResourceTiming[]).slice(-36).map(entry => {
+      const url = new URL(entry.name, location.href);
+      const signature = [entry.startTime, entry.responseEnd, entry.initiatorType, entry.name].join('|');
+      const ids = requests.get(signature) ?? [];
+      const id = previous?.get(signature)?.[ids.length] ?? 'r' + state.prefix + (++state.serial).toString(36);
+      ids.push(id);
+      requests.set(signature, ids);
+      const extension = url.pathname.match(/\.(css|js|mjs|jpg|jpeg|png|gif|webp|svg|json|woff2?)$/i)?.[1];
+      const type = /^(img|script|link|fetch|xmlhttprequest|css|iframe|audio|video|font)$/.test(entry.initiatorType) ? entry.initiatorType : 'other';
+      const row = {
+        id, type, extension, origin: url.origin === location.origin ? 'same' : 'other',
+        status: entry.responseStatus || null, durationMs: Math.round(entry.duration), transferBytes: entry.transferSize,
+      };
+      details.set(id, JSON.stringify({
+        ...row, startMs: Math.round(entry.startTime), decodedBytes: entry.decodedBodySize,
+        dnsMs: entry.domainLookupStart ? Math.round(entry.domainLookupEnd - entry.domainLookupStart) : null,
+        connectionMs: entry.connectStart ? Math.round(entry.connectEnd - entry.connectStart) : null,
+        waitingMs: entry.requestStart && entry.responseStart ? Math.round(entry.responseStart - entry.requestStart) : null,
+        firstByteMs: entry.responseStart ? Math.round(entry.responseStart - entry.startTime) : null,
+        downloadMs: entry.responseStart ? Math.round(entry.responseEnd - entry.responseStart) : null,
+      }));
+      return row;
+    });
+    return done(true, JSON.stringify(rows));
+  }
+
+  function trace(state: State, kind: Extract<BrowserCommand['kind'], `trace.${string}`>, done: Done) {
+    if (kind === 'trace.start') {
+      if (state.trace) return done(false, 'A trace is already running.');
+      const trace: Trace = { start: performance.now(), clicks: 0, inputs: 0, events: new AbortController() };
+      const options = { capture: true, signal: trace.events.signal };
+      document.addEventListener('click', () => trace.clicks++, options);
+      document.addEventListener('input', () => trace.inputs++, options);
+      if (window.PerformanceObserver?.supportedEntryTypes?.includes('longtask')) {
+        trace.longTasks = 0;
+        trace.blockingMs = 0;
+        trace.longestTaskMs = 0;
+        trace.observe = entries => {
+          for (const entry of entries) {
+            trace.longTasks = (trace.longTasks ?? 0) + 1;
+            trace.blockingMs = (trace.blockingMs ?? 0) + Math.max(0, Math.round(entry.duration) - 50);
+            trace.longestTaskMs = Math.max(trace.longestTaskMs ?? 0, Math.round(entry.duration));
+          }
+        };
+        trace.observer = new PerformanceObserver(entries => trace.observe?.(entries.getEntries()));
+        trace.observer.observe({ type: 'longtask' });
+      }
+      state.trace = trace;
+      state.report = undefined;
+      return done(true, 'Started a trace of this document.');
+    }
+    if (kind === 'trace.stop') {
+      const trace = state.trace;
+      if (!trace) return done(false, 'Start a trace in this document first.');
+      trace.events.abort();
+      if (trace.observer) {
+        trace.observe?.(trace.observer.takeRecords());
+        trace.observer.disconnect();
+      }
+      const entries = (performance.getEntriesByType?.('resource') as PerformanceResourceTiming[] | undefined)?.filter(entry => entry.startTime >= trace.start);
+      state.report = JSON.stringify({
+        elapsedMs: Math.round(performance.now() - trace.start), clicks: trace.clicks, inputs: trace.inputs,
+        longTasks: trace.longTasks, blockingMs: trace.blockingMs, longestTaskMs: trace.longestTaskMs,
+        resources: entries?.length, failedRequests: entries?.filter(entry => entry.responseStatus >= 400).length,
+        transferBytes: entries?.reduce((sum, entry) => sum + entry.transferSize, 0),
+        slowestResourceMs: entries?.reduce((max, entry) => Math.round(Math.max(max, entry.duration)), 0),
+      });
+      state.trace = undefined;
+      return done(true, 'Trace stopped.');
+    }
+    if (!state.report) return done(false, 'Start and stop a trace in this document first.');
+    return done(true, state.report);
+  }
+
+  function run(command: BrowserCommand, done: Done) {
+    try {
+      if (command.kind === 'detach') {
+        detach(host[key]);
+        return done(true, 'Detached.');
+      }
+      if (!document.body || document.hidden) return done(false, 'Wait for the page to become visible.');
+      const state = current();
+      switch (command.kind) {
+        case 'snapshot':
+          listen(state);
+          return done(true, read(state));
+        case 'find':
+        case 'wait': {
+          const query = typeof command.text === 'string' && compact(command.text).toLowerCase();
+          if (!query || query.length > 512) return done(false, 'Provide a short text to match.');
+          if (command.kind === 'wait') return wait(state, query, done);
+          return done(true, read(state, query));
+        }
+        case 'click':
+        case 'fill': return interact(state, command, done);
+        case 'press': return press(state, command.key, done);
+        case 'scroll': return scroll(command.direction, done);
+        case 'console':
+          listen(state);
+          return done(true, JSON.stringify(state.errors));
+        case 'network.list': return resources(state, done);
+        case 'network.get': {
+          const resource = state.resources?.get(command.id);
+          return resource ? done(true, resource) : done(false, 'List the resources in this document first.');
+        }
+        case 'trace.start':
+        case 'trace.stop':
+        case 'trace.analyze': return trace(state, command.kind, done);
+        case 'heap.snapshot': {
+          const { memory } = performance as Performance & {
+            memory?: { usedJSHeapSize: number; totalJSHeapSize: number; jsHeapSizeLimit: number };
+          };
+          const report = {
+            jsHeapAvailable: Number.isFinite(memory?.usedJSHeapSize),
+            elements: document.getElementsByTagName('*').length, frames: window.frames.length,
+          };
+          if (memory && report.jsHeapAvailable) {
+            const { usedJSHeapSize, totalJSHeapSize, jsHeapSizeLimit } = memory;
+            Object.assign(report, { usedJSHeapSize, totalJSHeapSize, jsHeapSizeLimit });
+          }
+          return done(true, JSON.stringify(report));
+        }
+        default: return done(false, 'Unsupported Browser command.');
+      }
+    } catch {
+      return done(false, 'Page changed. Take a new snapshot.');
+    }
+  }
+
+  const origin = document.currentScript?.dataset.visParent;
+  if (origin && /^https?:\/\//.test(origin) && window.parent !== window) {
+    let port: MessagePort | undefined;
+    window.addEventListener('message', event => {
+      if (event.source !== window.parent || event.origin !== origin || event.data?.kind !== 'vis.browser' || !event.ports[0]) return;
+      port?.close();
+      port = event.ports[0];
+      const reply = port;
+      port.onmessage = ({ data }: MessageEvent<{ id: string; command: BrowserCommand }>) => {
+        if (typeof data?.id !== 'string') return;
+        run(data.command, (ok, text) => reply.postMessage({ kind: 'browser', id: data.id, ok, text }));
+        if (data.command?.kind === 'detach') reply.close();
+      };
+    });
+  }
+  return run;
+}

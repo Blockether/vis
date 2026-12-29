@@ -40,6 +40,7 @@ import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { browserScript } from './browser-script.ts';
 import { checkDesktopDist, checkDesktopPake, runAuditedPake } from './desktop-license.mjs';
 import { appDir, syncPackageVersion } from './version.mjs';
 
@@ -159,6 +160,14 @@ const HOST_MODULES = [
 
 /** The start of the Tauri feature list in Pake's Cargo.toml, and the list itself. */
 const TAURI_FEATURES = /^(tauri = \{[^}\n]*features = \[)([^\]]*)\]/m;
+
+// Tauri's devtools feature opts every webview in by default. Keep the shell and
+// private-link windows out. Only Browser's child WebviewBuilder opts in.
+function disableWindowDevtools(source) {
+  const constructor = /(WebviewWindowBuilder::new\([^\n]*\))(?:\n        \.devtools\(false\))?/g;
+  if (!source.match(constructor)) throw new Error('Desktop window builder changed');
+  return source.replace(constructor, '$1\n        .devtools(false)');
+}
 
 /** The Pake line that creates the main window. */
 export const WINDOW_SETUP =
@@ -282,7 +291,7 @@ export function prepareDesktopHost({ npmCli, toolsDir, env, windowsSigning = fal
   windowSource = windowSource
     .replace(new RegExp(`\\n *if window_config\\.hide_title_bar \\{\\n[^}]*\\.traffic_light_position\\([^}]*\\}`), '')
     .replace(TITLE_BAR_STYLE, `${TITLE_BAR_STYLE}\n        ${TRAFFIC_LIGHTS}`);
-  writeFileSync(windowPath, windowSource);
+  writeFileSync(windowPath, disableWindowDevtools(windowSource));
   const stylePath = join(sourceDir, 'inject', 'style.js');
   const style = readFileSync(stylePath, 'utf8');
   if (style.includes(SITE_PADDING)) {
@@ -297,12 +306,21 @@ export function prepareDesktopHost({ npmCli, toolsDir, env, windowsSigning = fal
     if (!cargo.includes('\n[dependencies]\n')) throw new Error('Pake Cargo.toml changed');
     patchedCargo = cargo.replace('\n[dependencies]\n', `\n[dependencies]\n${RFD_DEPENDENCY}\n`);
   }
-  // `Window::add_child`, which makes the browser panel, is behind this feature.
+  // Direct desktop installers only. Tauri's WebKit inspector uses a private
+  // macOS API and must not be enabled for a Mac App Store build.
   const tauriFeatures = TAURI_FEATURES.exec(cargo);
   if (!tauriFeatures) throw new Error('Pake Cargo.toml changed');
-  if (!tauriFeatures[2].includes('"unstable"')) {
-    patchedCargo = patchedCargo.replace(TAURI_FEATURES, '$1\n  "unstable",$2]');
-  }
+  const missing = ['unstable', 'devtools'].filter(flag => !tauriFeatures[2].includes('"' + flag + '"'));
+  patchedCargo = patchedCargo.replace(TAURI_FEATURES, '$1' + missing.map(flag => `\n  "${flag}",`).join('') + '$2]');
+  // Use native WebKit callbacks and snapshots. Reuse Pake's existing macOS bindings.
+  patchedCargo = patchedCargo.replace(
+    /^(objc2-web-kit = \{[^}\n]*features = \[)([^\]]*)\]/m,
+    (_, prefix, features) => {
+      const flags = ['WKWebView', 'WKSnapshotConfiguration', 'WKContentWorld', 'WKFrameInfo', 'block2', 'objc2-app-kit'];
+      const missing = flags.filter(flag => !features.includes('"' + flag + '"'));
+      return prefix + missing.map(flag => `\n  "${flag}",`).join('') + features + ']';
+    },
+  );
   // The shared browser relay uses the host's runtime for all active connections.
   patchedCargo = patchedCargo.replace(
     /^(tokio = \{[^}\n]*features = )\["time"\]/m,
@@ -329,12 +347,11 @@ export function prepareDesktopHost({ npmCli, toolsDir, env, windowsSigning = fal
   ];
   if (!capability.permissions.includes(ZOOM_PERMISSION)) capability.permissions.push(ZOOM_PERMISSION);
   writeFileSync(capabilityPath, `${JSON.stringify(capability, null, 2)}\n`);
-  for (const name of [...HOST_MODULES.map(([host]) => `${host}.rs`), 'browser_selection.js', 'web_content.rs']) {
-    writeFileSync(
-      join(sourceDir, name),
-      readFileSync(new URL(`../native/desktop/${name}`, import.meta.url), 'utf8'),
-    );
+  for (const name of [...HOST_MODULES.map(([host]) => `${host}.rs`), 'browser_selection.js', 'browser_capture.rs', 'web_content.rs']) {
+    const source = readFileSync(new URL(`../native/desktop/${name}`, import.meta.url), 'utf8');
+    writeFileSync(join(sourceDir, name), name === 'proxy_browser.rs' ? disableWindowDevtools(source) : source);
   }
+  writeFileSync(join(sourceDir, 'browser_control.js'), browserScript());
   const configPath = join(pakeDir, 'src-tauri', 'tauri.windows.conf.json');
   const config = JSON.parse(readFileSync(configPath, 'utf8'));
   if (windowsSigning) {

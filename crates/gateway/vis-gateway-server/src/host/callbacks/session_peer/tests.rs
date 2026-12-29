@@ -648,6 +648,302 @@ async fn replacing_eval_scope_does_not_adopt_an_in_flight_result() {
     .await;
 }
 
+// The store maps the upload route's UUID to this worker's canonical test session.
+struct BrowserStore;
+impl Store for BrowserStore {
+    fn session_get(&self, _: String) -> StoreFuture<'_, Option<SessionFacts>> {
+        use vis_gateway_core::store::SessionRecord;
+        Box::pin(async {
+            Ok(Some(SessionFacts {
+                session: SessionRecord {
+                    id: "session".into(),
+                    kind: "main".into(),
+                    channel: "tui".into(),
+                    runtime_id: "fixture".into(),
+                    external_id: None,
+                    title: None,
+                    goal: None,
+                    model: None,
+                    version: 1,
+                    created_at: 0,
+                    owner_id: None,
+                    project_id: None,
+                    project_position: 0,
+                    space_ids: vec!["space".into()],
+                    favorite_rank: None,
+                    archived_at: None,
+                    origin: None,
+                    imported_from: None,
+                    provider: None,
+                    project_name: None,
+                    model_pref: None,
+                    forked_from: None,
+                },
+                root: None,
+                last_activity_ms: 0,
+                answer_count: 0,
+                turn_count: 0,
+                is_claimed: false,
+                was_failed: false,
+                was_interrupted: false,
+                project_epoch: 0,
+                team: vis_contract::agents::TeamCounts::default(),
+            }))
+        })
+    }
+}
+
+struct CaptureScreenshot(Vec<u8>, AtomicBool);
+impl SessionCalls for CaptureScreenshot {
+    fn call(
+        &self,
+        request: SessionRequest,
+        _: CallbackCancel,
+    ) -> Result<Result<Said, Error>, HostFailure> {
+        use vis_contract::{
+            services::{
+                Printed,
+                attachments::{FileRow, PendingFile, SessionFile, Source},
+            },
+            turns::{AttachmentAudience, TurnAttachmentSource},
+        };
+        let Ok(SessionCall::Attach(attach)) = request.call else {
+            panic!("expected screenshot upload")
+        };
+        assert_eq!(attach.source, Source::Bytes(self.0.clone()));
+        assert_eq!(attach.media_type.as_deref(), Some("image/png"));
+        assert_eq!(attach.audience, AttachmentAudience::Both);
+        assert!(!self.1.swap(true, Ordering::AcqRel));
+        Ok(Ok(Said::Attached(Printed::silent(SessionFile::Pending(
+            PendingFile {
+                file: FileRow {
+                    id: "image".into(),
+                    source: TurnAttachmentSource::Tool,
+                    filename: attach.filename,
+                    version: 1,
+                    media_type: "image/png".into(),
+                    kind: "image".into(),
+                    size: i64::try_from(self.0.len()).unwrap(),
+                    position: 0,
+                    turn_id: "turn".into(),
+                },
+                tool_call_id: request.id.to_string(),
+                is_pending: true,
+                audience: attach.audience,
+                reference: None,
+            },
+        )))))
+    }
+}
+
+fn register_browser(gw: &Gateway) {
+    use vis_contract::{
+        extensions::{
+            Callable, CallableParameter, ClientExtension, ClientExtensions, ClientTool, ToolTag,
+        },
+        open::Object,
+        runtime::ParameterKind,
+    };
+    // The Companion declares ordinary client symbols. The catalog binds positional values.
+    use vis_tools::browser::Tool;
+    let symbol = |tool: &Tool| {
+        let name = tool.wire();
+        let fields = tool
+            .fields()
+            .iter()
+            .map(|field| field.wire())
+            .collect::<Vec<_>>();
+        let scalar = Object::from_iter([
+            ("kind".into(), "scalar".into()),
+            ("name".into(), "str".into()),
+        ]);
+        let parameters = fields
+            .iter()
+            .map(|&field| CallableParameter {
+                name: field.into(),
+                r#type: scalar.clone(),
+                required: true,
+                has_default: false,
+                default_is_none: false,
+                default_source: None,
+                kind: ParameterKind::PositionalOrKeyword,
+            })
+            .collect();
+        let contract = Callable {
+            version: 1,
+            name: name.into(),
+            tag: ToolTag::Mutation,
+            description: name.into(),
+            signature: format!("({})", fields.join(", ")),
+            parameters,
+            returns: scalar,
+        };
+        ClientTool::new(
+            name.into(),
+            contract.tag,
+            false,
+            name.into(),
+            contract,
+            fields.iter().map(|&field| field.into()).collect(),
+            false,
+        )
+    };
+    let manifest = ClientExtensions {
+        extensions: vec![ClientExtension::new(
+            "browser".into(),
+            "Browser".into(),
+            "browser".into(),
+            Tool::ALL.iter().map(symbol).collect(),
+        )],
+    };
+    gw.services()
+        .client_extensions
+        .register(
+            "session".into(),
+            "companion".into(),
+            serde_json::to_value(manifest).unwrap(),
+            &vis_gateway_core::extensions::Names::default(),
+        )
+        .unwrap();
+}
+
+#[tokio::test]
+async fn browser_nested_calls_stay_on_the_requested_tab() {
+    use vis_contract::extensions::ClientCallResultSuccess;
+    let (gw, _, _) = gateway_with_store(Arc::new(BrowserStore));
+    register_browser(&gw);
+    let registry = &gw.services().client_extensions;
+    let attached = Arc::new(CaptureScreenshot(Vec::new(), AtomicBool::new(false)));
+    let bridge = worker(&gw, attached, Arc::new(AtomicBool::new(true)));
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    send(
+        &bridge,
+        &tx,
+        1,
+        "browser.fill",
+        vec!["tab-a", "#selector", "Gdańsk"].into(),
+    );
+    assert_eq!(finish(&mut rx).await.1.unwrap_err().status, 400);
+    assert!(
+        registry
+            .pending("session", "companion")
+            .unwrap()
+            .calls
+            .is_empty()
+    );
+    let url = "https://example.test/";
+    for (id, name, args, expected) in [
+        (2, "browser.tabs.open", vec![url], "tab-a"),
+        (
+            3,
+            "browser.fill",
+            vec!["tab-a", "input_1", "Gdańsk"],
+            "Filled.",
+        ),
+    ] {
+        send(&bridge, &tx, id, name, args.into());
+        let step = event(&mut rx).await;
+        assert!(
+            matches!(step, Event::Park(call, true) if call == id),
+            "{step:?}"
+        );
+        let pending = registry.pending("session", "companion").unwrap();
+        let [call] = &pending.calls[..] else {
+            panic!("expected one browser call")
+        };
+        assert_eq!(call.name, name);
+        assert!(call.args.is_empty());
+        if id == 2 {
+            assert_eq!(call.kwargs.get("url").unwrap(), url);
+        } else {
+            assert_eq!(call.kwargs.get("tab").unwrap(), "tab-a");
+            assert_eq!(call.kwargs.get("ref").unwrap(), "input_1");
+            assert_eq!(call.kwargs.get("text").unwrap(), "Gdańsk");
+        }
+        let mut answer = ClientCallResultSuccess::new(Some(expected.into()));
+        answer.attachments = Some(vec!["unexpected".into()]);
+        assert_eq!(
+            registry
+                .result("session", "companion", &call.id, answer.clone().into())
+                .unwrap_err()
+                .status,
+            400
+        );
+        answer.attachments = None;
+        registry
+            .result("session", "companion", &call.id, answer.into())
+            .unwrap();
+        assert_eq!(finish(&mut rx).await.1.unwrap(), expected);
+    }
+}
+
+#[tokio::test]
+async fn browser_screenshot_attaches_one_valid_png_once() {
+    use vis_contract::extensions::ClientCallResultSuccess;
+    use vis_tools::browser::Tool;
+    let (gw, _, _) = gateway_with_store(Arc::new(BrowserStore));
+    register_browser(&gw);
+    let registry = &gw.services().client_extensions;
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgba8(2, 1)
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    let png = png.into_inner();
+    let request =
+        vis_gateway_core::Request::new("POST", "/?filename=browser.png&media_type=image%2Fpng")
+            .with_body(png.clone());
+    let upload = gw
+        .stage_session_upload("00000000-0000-4000-8000-000000000033", &request)
+        .await
+        .unwrap();
+    let invalid =
+        vis_gateway_core::Request::new("POST", "/?filename=bad.png&media_type=image%2Fpng")
+            .with_body(vec![1, 2, 3]);
+    let invalid = gw
+        .stage_session_upload("00000000-0000-4000-8000-000000000033", &invalid)
+        .await
+        .unwrap();
+    let attached = Arc::new(CaptureScreenshot(png, AtomicBool::new(false)));
+    let bridge = worker(&gw, attached.clone(), Arc::new(AtomicBool::new(true)));
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    for (id, upload_id) in [
+        (4, "missing"),
+        (5, invalid.upload_id.as_str()),
+        (6, upload.upload_id.as_str()),
+    ] {
+        send(
+            &bridge,
+            &tx,
+            id,
+            Tool::Screenshot.wire(),
+            vec!["tab-a"].into(),
+        );
+        assert!(matches!(event(&mut rx).await,Event::Park(call,true) if call==id));
+        let pending = registry.pending("session", "companion").unwrap();
+        let [call] = pending.calls.as_slice() else {
+            panic!("expected screenshot call")
+        };
+        let mut answer = ClientCallResultSuccess::new(Some("Captured".into()));
+        let report = |answer: ClientCallResultSuccess| {
+            registry.result("session", "companion", &call.id, answer.into())
+        };
+        assert_eq!(report(answer.clone()).unwrap_err().status, 400);
+        answer.attachments = Some(vec![upload_id.into(), "other".into()]);
+        assert_eq!(report(answer.clone()).unwrap_err().status, 400);
+        answer.attachments = Some(vec![upload_id.into()]);
+        report(answer.clone()).unwrap();
+        report(answer).unwrap();
+        let (_, result) = finish(&mut rx).await;
+        if id == 6 {
+            assert_eq!(result.unwrap(), "Captured");
+            assert!(attached.1.load(Ordering::Acquire));
+        } else {
+            assert_eq!(result.unwrap_err().status, 400);
+            assert!(!attached.1.load(Ordering::Acquire));
+        }
+    }
+}
+
 #[tokio::test]
 async fn client_grant_revocation_rejects_later_calls_in_the_same_eval() {
     async {

@@ -1,6 +1,7 @@
 import { TeamView } from '../../components/team-view';
 import { ExportChoices } from '../../components/SessionExportMenu';
-import { useState, type ReactNode } from 'react';
+import { BrowserSession, BrowserDock } from '../../components/BrowserSession';
+import { useMemo, useState, type ReactNode } from 'react';
 import { AppRevealContext, SessionAppViewsContext, SessionAppsReadContext } from '../../components/app-view';
 import { BackgroundTasks } from '../../components/BackgroundTasks';
 import { ProviderSettingsContext } from '../../components/chat-content';
@@ -9,7 +10,7 @@ import { useVisitState } from '../../lib/review-memory';
 import { nextActiveFile, withOpenFile, type OpenFile } from '../../lib/open-files';
 import { FilePanel } from '../../components/FilePanel';
 import { HumanInputPrompt } from '../../components/HumanInputPrompt';
-import { LivePanel, ResizablePanel } from '../../components/LivePanel';
+import { LivePanel } from '../../components/LivePanel';
 import { PasteEditor } from '../../components/PasteEditor';
 import { PromptAudit } from '../../components/PromptAudit';
 import { SessionAppSlot } from '../../components/SessionAppSlot';
@@ -83,6 +84,8 @@ function SessionPanels({ model }: { model: SessionViewModel }) {
   const { isSubagent } = model.headerModel;
   const { closeApp } = model.sessionShortcuts;
 
+  const transport = useMemo(() => !client.isMember && !isSubagent && client.browser ? client.browser(sid) : null,
+    [client, isSubagent, sid]);
   const [taskPane, setTaskPane] = useState<HTMLDivElement | null>(null);
   const rightPanel = (processes: ReactNode) => (
     <SessionSidebar
@@ -136,7 +139,12 @@ function SessionPanels({ model }: { model: SessionViewModel }) {
     />
   );
   return (
-    <>
+    <BrowserSession key={JSON.stringify([panelKey, sid])} visible={isPanelOpen} transport={transport} running={model.turnState.running}
+      reveal={() => {
+        if (pickedApp?.slot === 'sidebar') setPickedAppId(null);
+        setSideTab('browser');
+        setPanelChoice(true);
+      }}>
       {pickedApp?.slot === 'sidebar' && (
         <SessionAppSlot client={client} sid={sid} view={pickedApp.view} slot="sidebar" onClose={closeApp} />
       )}
@@ -169,16 +177,11 @@ function SessionPanels({ model }: { model: SessionViewModel }) {
           }
         }}
       >
-        {(processes) =>
-          isPanelOpen &&
-          (docksPanel ? (
-            <ResizablePanel panelKey={panelKey}>{rightPanel(processes)}</ResizablePanel>
-          ) : (
-            rightPanel(processes)
-          ))
-        }
+        {(processes) => <BrowserDock visible={isPanelOpen} panelKey={panelKey} docked={docksPanel}>
+          {rightPanel(processes)}
+        </BrowserDock>}
       </BackgroundTasks>
-    </>
+    </BrowserSession>
   );
 }
 

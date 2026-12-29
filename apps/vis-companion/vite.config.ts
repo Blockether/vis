@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { constants, deflateRawSync } from 'node:zlib';
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
-import { defineConfig, type Plugin, type PreviewServer } from 'vite';
+import { defineConfig, type Plugin, type PreviewServer, type ViteDevServer } from 'vite';
 import pkg from './package.json' with { type: 'json' };
 import {
   devConnectionStorageScript,
@@ -12,6 +12,7 @@ import {
   sameOriginConnectionStorageScript,
   scriptLiteral,
 } from './scripts/dev-gateway.ts';
+import { browserScript, browserSource } from './scripts/browser-script.ts';
 import { companionBuildInfo } from './scripts/build-info.ts';
 import { REACT_COMPILER } from './scripts/react-compiler.ts';
 import { brandFault } from './src/lib/brand-record.ts';
@@ -154,6 +155,22 @@ export default defineConfig(async ({ command, mode }) => {
     // The preview page carries the same bearer tokens as the dev page: loopback only.
     preview: { host: '127.0.0.1', port: 5274 },
     plugins: [
+      mode !== 'export' && {
+        name: 'vis-browser-script',
+        buildStart() {
+          if (command !== 'build') return;
+          this.addWatchFile(browserSource);
+          this.emitFile({
+            type: 'asset', fileName: 'vis-browser.js', originalFileName: browserSource, source: browserScript(),
+          });
+        },
+        configureServer(server: ViteDevServer) {
+          server.middlewares.use('/vis-browser.js', (_request, response) => {
+            response.setHeader('Content-Type', 'text/javascript; charset=utf-8');
+            response.end(browserScript());
+          });
+        },
+      },
       {
         // Every edit to a module without a hot boundary reloads the dev page. A reload
         // that lands mid-edit (a syntax error, an import of an export that is not

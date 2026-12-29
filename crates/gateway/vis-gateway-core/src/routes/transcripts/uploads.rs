@@ -115,6 +115,29 @@ impl Uploads {
         Ok(())
     }
 
+    /// Return the staged bytes without a base64 round trip. The host checks the PNG.
+    fn screenshot(&self, sid: &str, id: &str, now: u64) -> Result<Vec<u8>, ApiError> {
+        self.0
+            .lock()
+            .iter()
+            .find(|row| {
+                row.sid == sid
+                    && row.id == id
+                    && row.owner.is_none()
+                    && now.saturating_sub(row.at) <= TTL_MS
+                    && row.media == "image/png"
+                    && row.bytes.len() <= 2 * 1024 * 1024
+            })
+            .map(|row| row.bytes.clone())
+            .ok_or_else(|| {
+                ApiError::new(
+                    400,
+                    "invalid-upload",
+                    "A screenshot needs a PNG upload from this session, up to 2 MiB.",
+                )
+            })
+    }
+
     /// Put the uploaded bytes into each file that names an upload of the session.
     pub(crate) fn resolve(
         &self,
@@ -210,6 +233,12 @@ impl Gateway {
         }
     }
 
+    /// Read one screenshot for an active owner callback in the caller's session.
+    pub fn browser_screenshot(&self, sid: &str, upload: &str) -> Result<Vec<u8>, ApiError> {
+        self.uploads
+            .screenshot(sid, upload, self.ports().clock.monotonic_ms())
+    }
+
     /// Stage bytes for one session. The caller must authorize the session first.
     /// Only the query and body are used. This does not dispatch a new route.
     pub async fn stage_session_upload(
@@ -283,6 +312,39 @@ impl Gateway {
 mod tests {
     use super::*;
     use serde_json::{Value, json};
+
+    #[test]
+    fn screenshot_upload_is_scoped_to_type_size_owner_session_and_lifetime() {
+        let uploads = Uploads::default();
+        for (id, media, owner, bytes) in [
+            ("valid", "image/png", None, vec![1]),
+            ("member", "image/png", Some("other".to_owned()), vec![1]),
+            ("wrong", "text/plain", None, vec![1]),
+            ("large", "image/png", None, vec![0; 2 * 1024 * 1024 + 1]),
+        ] {
+            uploads
+                .store(Upload {
+                    owner,
+                    sid: "one".into(),
+                    id: id.into(),
+                    filename: "photo.png".into(),
+                    media: media.into(),
+                    at: 5,
+                    bytes,
+                })
+                .unwrap();
+        }
+        for (sid, id, now) in [
+            ("two", "valid", 5),
+            ("one", "valid", TTL_MS + 6),
+            ("one", "member", 5),
+            ("one", "wrong", 5),
+            ("one", "large", 5),
+        ] {
+            assert_eq!(uploads.screenshot(sid, id, now).unwrap_err().status, 400);
+        }
+        assert_eq!(uploads.screenshot("one", "valid", 5).unwrap(), vec![1]);
+    }
 
     #[test]
     fn member_upload_gzip_takes_the_file_limit() {

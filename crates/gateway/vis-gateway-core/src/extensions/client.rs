@@ -17,7 +17,7 @@ use vis_codec::{etag::json_sha256, lock::Lock};
 use vis_contract::{
     activity::Presentation,
     extensions::{ClientCall, ClientCallResult, ClientCalls, ClientExtension},
-    open::Object,
+    services::Arguments,
 };
 
 pub const RESULT_LIMIT: usize = 1_048_576;
@@ -32,8 +32,16 @@ struct Registration {
     era: Arc<()>,
 }
 
+/// Only the host of a call may opt into receiving a staged screenshot.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Expected {
+    Value,
+    Screenshot,
+}
+
 struct Call {
     wire: ClientCall,
+    expected: Expected,
     cell: Arc<Lock<State>>,
     /// The SHA-256 of the result, to know the same result again.
     result: Option<[u8; 32]>,
@@ -349,8 +357,8 @@ impl Registry {
         binding: &Binding,
         id: String,
         name: &str,
-        args: Vec<Value>,
-        kwargs: Object,
+        args: Arguments,
+        expected: Expected,
     ) -> Result<Pending, ApiError> {
         let sid = &binding.sid;
         let mut all = self.0.lock();
@@ -375,9 +383,10 @@ impl Registry {
                 wire: ClientCall {
                     id: id.clone(),
                     name: name.to_owned(),
-                    args,
-                    kwargs,
+                    args: args.positional,
+                    kwargs: args.named,
                 },
+                expected,
                 cell: cell.clone(),
                 result: None,
             },
@@ -423,12 +432,12 @@ impl Registry {
         id: &str,
         result: ClientCallResult,
     ) -> Result<(), ApiError> {
-        validate::result(&result)?;
         let digest = json_sha256(&result);
         let wake = {
             let mut all = self.0.lock();
             let r = owned(all.get_mut(sid), owner)?;
             let call = r.calls.get_mut(id).ok_or_else(gone)?;
+            validate::result(call.expected, &result)?;
             match call.result {
                 Some(before) if before == digest => return Ok(()),
                 Some(_) => {
@@ -523,7 +532,13 @@ mod tests {
                 register(&registry, "a");
                 let binding = registry.binding("s").unwrap();
                 let call = registry
-                    .invoke(&binding, "1".into(), "fixture.echo", vec![], Object::new())
+                    .invoke(
+                        &binding,
+                        "1".into(),
+                        "fixture.echo",
+                        Arguments::default(),
+                        Expected::Value,
+                    )
                     .unwrap();
                 (registry, Lock::new(Some(call)), AtomicU8::new(0))
             },

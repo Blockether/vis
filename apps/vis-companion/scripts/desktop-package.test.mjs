@@ -43,10 +43,10 @@ vi.mock('node:fs', async (importOriginal) => {
         return `  if (immersive) {\n    topPaddingStyleElement.textContent = isMac\n      ? topPaddingCSS\n      : \`#pake-top-dom {}\`;\n  }\n`;
       }
       if (String(args[0]).endsWith('window.rs')) {
-        return `    {\n        window_builder = window_builder.title_bar_style(title_bar_style);\n    }\n`;
+        return `let mut window_builder = WebviewWindowBuilder::new(app, label, url)\n        .title(effective_title);\n    {\n        window_builder = window_builder.title_bar_style(title_bar_style);\n    }\n`;
       }
       if (String(args[0]).endsWith('Cargo.toml')) {
-        return '[package]\n\n[dependencies]\nserde = "1"\ntauri = { version = "2", features = [\n  "tray-icon",\n] }\n';
+        return '[package]\n\n[dependencies]\nserde = "1"\ntauri = { version = "2", features = [\n  "tray-icon",\n] }\nobjc2-web-kit = { version = "0.3", features = [\n  "std",\n  "WKWebViewConfiguration",\n] }\n';
       }
       if (String(args[0]).endsWith('tauri.windows.conf.json')) {
         return JSON.stringify({
@@ -176,7 +176,7 @@ describe('desktop package', () => {
         return 'mod util;\nmod web_content;\nmod artifact;\nuse artifact::{open_xlsx, reveal_artifact};\nmod artifact;\nuse artifact::open_xlsx;\nfn run() { builder.invoke_handler(tauri::generate_handler![\n            open_xlsx,\n            reveal_artifact,download_file,]); }\nfn setup() {\n            let window = set_window(app.app_handle(), &pake_config, &tauri_config)?;\n            web_content::reload_after_web_content_exit(&window);\n}\n';
       }
       if (String(path).endsWith('Cargo.toml')) {
-        return `[package]\n\n[dependencies]\n${RFD_DEPENDENCY}\nserde = "1"\ntauri = { version = "2", features = [\n  "unstable",\n] }\n`;
+        return `[package]\n\n[dependencies]\n${RFD_DEPENDENCY}\nserde = "1"\ntauri = { version = "2", features = [\n  "unstable",\n  "devtools",\n] }\n`;
       }
       return fresh(path, ...rest);
     });
@@ -229,7 +229,17 @@ describe('desktop package', () => {
         /\.invoke_handler\(browser_panel::protect\(tauri::generate_handler!\[[^\]]*\n {12}browser_panel_open,\n {12}browser_panel_update,download_file,\]\)\);/,
       );
       expect(file('browser_panel.rs')).toContain('fn protect');
-      expect(file('Cargo.toml')).toContain('features = [\n  "unstable",\n  "tray-icon",\n] }');
+      expect(file('browser_panel.rs')).toContain('include_str!("browser_control.js")');
+      expect(file('browser_panel.rs')).toContain('callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler');
+      expect(file('browser_capture.rs')).toContain('takeSnapshotWithConfiguration_completionHandler');
+      expect(String(file('browser_control.js'))).toContain('vis.browser');
+      expect(file('Cargo.toml').match(/"WKSnapshotConfiguration"/g)).toHaveLength(1);
+      expect(file('Cargo.toml').match(/"WKContentWorld"/g)).toHaveLength(1);
+      expect(file('Cargo.toml')).toContain('features = [\n  "unstable",\n  "devtools",\n  "tray-icon",\n] }');
+      expect(file('window.rs').match(/\.devtools\(false\)/g)).toHaveLength(1);
+      expect(file('proxy_browser.rs').match(/\.devtools\(false\)/g)).toHaveLength(1);
+      expect(file('browser_panel.rs')).toContain('.devtools(true)');
+      expect(file('browser_panel.rs')).toContain('view.open_devtools()');
       const capability = JSON.parse(file('default.json'));
       expect(capability.webviews).toEqual(['pake']);
       expect(capability.windows).toBeUndefined();
@@ -271,7 +281,7 @@ describe('desktop package', () => {
     readFileSync.mockImplementation((path, ...rest) => {
       if (String(path).endsWith('window.rs')) {
         const earlier = TRAFFIC_LIGHTS.replace('26.0', '9.0');
-        return `    {\n        ${TITLE_BAR_STYLE}\n        ${earlier}\n    }\n`;
+        return `let mut window_builder = WebviewWindowBuilder::new(app, label, url)\n        .title(effective_title);\n    {\n        ${TITLE_BAR_STYLE}\n        ${earlier}\n    }\n`;
       }
       return fresh(path, ...rest);
     });
@@ -279,7 +289,8 @@ describe('desktop package', () => {
       vi.clearAllMocks();
       prepareDesktopHost({ npmCli: '/npm-cli.js', toolsDir: '/tools', env: process.env });
       const [, source] = writeFileSync.mock.calls.find(([path]) => String(path).endsWith('window.rs'));
-      expect(source).toBe(`    {\n        ${TITLE_BAR_STYLE}\n        ${TRAFFIC_LIGHTS}\n    }\n`);
+      expect(source).toContain(`    {\n        ${TITLE_BAR_STYLE}\n        ${TRAFFIC_LIGHTS}\n    }\n`);
+      expect(source.match(/traffic_light_position/g)).toHaveLength(1);
       const [, capability] = writeFileSync.mock.calls.find(([path]) =>
         String(path).endsWith('default.json'),
       );

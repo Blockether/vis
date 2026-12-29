@@ -1,13 +1,17 @@
 //! Each browser tab owns a child webview under its address bar.
 //! Only the owner receives page events. The page has no Vis command access.
 
+#[cfg(target_os = "macos")]
+#[path = "browser_capture.rs"]
+mod browser_capture;
+
 use crate::proxy_browser::{
     PanelId, ProxyRouteOptions, close_panel_proxy, panel_proxy, proxy_browser_available,
     set_panel_route,
 };
 use tauri::{
     Manager, PhysicalPosition, PhysicalSize, Url, Webview, WebviewUrl, Wry,
-    ipc::{Channel, Invoke},
+    ipc::{Channel, Invoke, JavaScriptChannelId},
     webview::{NewWindowResponse, PageLoadEvent, WebviewBuilder},
 };
 
@@ -35,6 +39,22 @@ fn address(text: &str) -> Result<Url, String> {
         .ok()
         .filter(allowed)
         .ok_or_else(|| "Enter an HTTP or HTTPS address.".into())
+}
+
+// WebKit skips the document load callbacks for fragments, even on back and forward.
+// The event is only a wake-up. Read the actual address from the native view.
+#[cfg(target_os = "macos")]
+fn fragment_load(current: &mut Option<Url>, seen: Url) -> Option<Page> {
+    let previous = current.as_ref()?;
+    if previous == &seen || previous.as_str().split('#').next() != seen.as_str().split('#').next() {
+        return None;
+    }
+    let url = seen.to_string();
+    *current = Some(seen);
+    Some(Page::Load {
+        url,
+        loading: false,
+    })
 }
 
 #[derive(serde::Deserialize)]
@@ -67,7 +87,267 @@ pub enum Page {
         path: String,
         url: String,
     },
+    Browser {
+        id: String,
+        ok: bool,
+        text: String,
+    },
     Cancel,
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+pub enum Key {
+    Enter,
+    Escape,
+    Tab,
+    Space,
+    ArrowUp,
+    ArrowDown,
+    ArrowLeft,
+    ArrowRight,
+    Backspace,
+    Home,
+    End,
+    PageUp,
+    PageDown,
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Direction {
+    Up,
+    Down,
+    Left,
+    Right,
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum PageCommand {
+    Snapshot {},
+    Find {
+        text: String,
+    },
+    Click {
+        r#ref: String,
+    },
+    Fill {
+        r#ref: String,
+        text: String,
+    },
+    Press {
+        key: Key,
+    },
+    Scroll {
+        direction: Direction,
+    },
+    Wait {
+        text: String,
+    },
+    Console {},
+    #[serde(rename = "network.list")]
+    NetworkList {},
+    #[serde(rename = "network.get")]
+    NetworkGet {
+        id: String,
+    },
+    #[serde(rename = "trace.start")]
+    TraceStart {},
+    #[serde(rename = "trace.stop")]
+    TraceStop {},
+    #[serde(rename = "trace.analyze")]
+    TraceAnalyze {},
+    #[serde(rename = "heap.snapshot")]
+    HeapSnapshot {},
+    Detach {},
+}
+
+fn command_id(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 100
+        && value
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+}
+
+// A paused inspector can leave JS queued past the host timeout. Check in the
+// document itself immediately before performing the action, even after a DOM wait.
+const RUNNER: &str = concat!(
+    "(() => { const run = ",
+    include_str!("browser_control.js"),
+    r#";
+    return (command, deadline, done) => {
+        if (command.kind === 'detach') return run(command, done);
+        const perform = () => {
+            if (Date.now() >= deadline) return done(false, 'Command expired. Check the page and try again.');
+            run(command, done);
+        };
+        if ((command.kind === 'snapshot' || command.kind === 'find') &&
+            document.readyState === 'loading' && Date.now() < deadline) {
+            const ready = () => {
+                clearTimeout(timer);
+                document.removeEventListener('DOMContentLoaded', ready);
+                perform();
+            };
+            const timer = setTimeout(() => {
+                document.removeEventListener('DOMContentLoaded', ready);
+                done(false, 'The page is loading. Try another snapshot.');
+            }, deadline - Date.now());
+            document.addEventListener('DOMContentLoaded', ready);
+        } else perform();
+    };
+})()"#
+);
+
+fn browser_script(
+    id: &str,
+    command: &PageCommand,
+    install: bool,
+    deadline_ms: u64,
+) -> Result<String, String> {
+    let valid = match command {
+        PageCommand::Click { r#ref } => command_id(r#ref),
+        PageCommand::Fill { r#ref, text } => {
+            command_id(r#ref) && text.len() <= 8192 && !text.contains('\0')
+        }
+        PageCommand::Find { text } | PageCommand::Wait { text } => {
+            !text.is_empty() && text.len() <= 512 && !text.contains('\0')
+        }
+        PageCommand::NetworkGet { id } => command_id(id),
+        PageCommand::Snapshot {}
+        | PageCommand::Press { .. }
+        | PageCommand::Scroll { .. }
+        | PageCommand::Console {}
+        | PageCommand::NetworkList {}
+        | PageCommand::TraceStart {}
+        | PageCommand::TraceStop {}
+        | PageCommand::TraceAnalyze {}
+        | PageCommand::HeapSnapshot {}
+        | PageCommand::Detach {} => true,
+    };
+    if !valid || !command_id(id) {
+        return Err("Invalid Browser command.".into());
+    }
+    let input = serde_json::to_string(command).map_err(|error| error.to_string())?;
+    // The isolated WebKit client world lives for one document. Only the first
+    // operation sends the full runner. Never reuse a function from page JS.
+    if cfg!(target_os = "macos") {
+        let runner = "globalThis[Symbol.for('vis.browser.run')]";
+        if matches!(command, PageCommand::Detach {}) {
+            return Ok(format!(
+                "{runner}?.({input}, 0, () => {{}}); delete {runner};"
+            ));
+        }
+        let install = if install {
+            format!("{runner} ??= {RUNNER};")
+        } else {
+            String::new()
+        };
+        return Ok(format!(
+            r#"{install}const run = {runner};
+            return new Promise(resolve => run({input}, {deadline_ms}, (ok, text) =>
+              resolve(JSON.stringify({{ ok, text: text.slice(0, 8192) }}))
+            ));"#
+        ));
+    }
+    if matches!(command, PageCommand::Detach {}) {
+        return Ok(format!(
+            "(() => {{ const run = {RUNNER}; run({input}, 0, () => {{}}); }})()"
+        ));
+    }
+    Ok(format!(
+        r#"(() => {{
+        const run = {RUNNER};
+        run({input}, {deadline_ms}, (ok, text) => {{
+            location.href = 'vis-browser://reply/{id}?' + new URLSearchParams({{ ok: ok ? '1' : '0', text }});
+        }});
+    }})()"#
+    ))
+}
+
+// Do not acknowledge a click by navigating the main frame. That cancels real link loads
+// in WebKit. Keep refs and instrumentation in WebKit's isolated client world.
+#[cfg(target_os = "macos")]
+fn execute(
+    view: &Webview,
+    script: String,
+    id: String,
+    reply: Channel<Page>,
+    detach: bool,
+) -> tauri::Result<()> {
+    use block2::RcBlock;
+    use objc2::{MainThreadMarker, runtime::AnyObject};
+    use objc2_foundation::{NSError, NSString};
+    use objc2_web_kit::{WKContentWorld, WKWebView};
+
+    #[derive(serde::Deserialize)]
+    struct Answer {
+        ok: bool,
+        text: String,
+    }
+    view.with_webview(move |platform| {
+        let Some(main) = MainThreadMarker::new() else {
+            return;
+        };
+        let complete = RcBlock::new(move |value: *mut AnyObject, error: *mut NSError| {
+            if detach {
+                return;
+            }
+            // SAFETY: WebKit keeps the return value alive for this callback.
+            let result = unsafe { value.as_ref() }
+                .filter(|_| error.is_null())
+                .and_then(|object| object.downcast_ref::<NSString>())
+                .filter(|text| text.length() <= 100_000)
+                .and_then(|text| serde_json::from_str::<Answer>(&text.to_string()).ok())
+                .unwrap_or_else(|| Answer {
+                    ok: false,
+                    text: "The page changed. Take a new snapshot.".into(),
+                });
+            let _ = reply.send(Page::Browser {
+                id: id.clone(),
+                ok: result.ok,
+                text: result.text,
+            });
+        });
+        // SAFETY: Tauri provides this tab's WKWebView on the main thread.
+        // The script receives no argument dictionary. WebKit copies the completion block.
+        unsafe {
+            let native = &*platform.inner().cast::<WKWebView>();
+            native.callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler(
+                &NSString::from_str(&script),
+                None,
+                None,
+                &WKContentWorld::defaultClientWorld(main),
+                Some(&complete),
+            );
+        }
+    })
+}
+
+// The panel only accepts a reply to its own outstanding random request ID.
+fn browser_reply(url: &Url) -> Option<Page> {
+    if url.scheme() != "vis-browser" || url.host_str()? != "reply" || url.as_str().len() > 100_000 {
+        return None;
+    }
+    let id = url.path().strip_prefix('/')?;
+    if !command_id(id) {
+        return None;
+    }
+    let mut fields = url.query_pairs();
+    let (key, ok) = fields.next()?;
+    let (field, text) = fields.next()?;
+    if key != "ok"
+        || field != "text"
+        || fields.next().is_some()
+        || !matches!(ok.as_ref(), "1" | "0")
+    {
+        return None;
+    }
+    Some(Page::Browser {
+        id: id.into(),
+        ok: ok == "1",
+        text: text.chars().take(8192).collect(),
+    })
 }
 
 // Intercept the picker locally. Treat every value from the page as untrusted text.
@@ -101,16 +381,76 @@ fn selection(url: &Url, page: &Url) -> Option<Page> {
 #[derive(serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Action {
-    Navigate { url: String },
+    Navigate {
+        url: String,
+    },
     Back,
     Forward,
     Reload,
-    Annotate { active: bool },
-    Route { route: Option<ProxyRouteOptions> },
-    Zoom { factor: f64 },
-    Place { bounds: Bounds },
+    Browser {
+        id: String,
+        command: PageCommand,
+        install: bool,
+        #[serde(rename = "deadlineMs")]
+        deadline_ms: u64,
+        reply: JavaScriptChannelId,
+    },
+    Screenshot,
+    Devtools,
+    Annotate {
+        active: bool,
+    },
+    Route {
+        route: Option<ProxyRouteOptions>,
+    },
+    Zoom {
+        factor: f64,
+    },
+    Place {
+        bounds: Bounds,
+    },
     Hide,
     Close,
+}
+
+// Only the owner can request the inspector. Use the tab's Webview, never the shell window.
+async fn open_devtools(view: &Webview) -> Result<(), String> {
+    const FAILED: &str = "Could not open DevTools. Focus this tab and try again.";
+    view.set_focus().map_err(|_| FAILED)?;
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    {
+        view.open_devtools();
+        // Opening is asynchronous, especially on the first launch.
+        for delay in [20, 50, 100, 200, 400, 800] {
+            tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+            if view.is_devtools_open() {
+                return Ok(());
+            }
+        }
+        Err(FAILED.into())
+    }
+    #[cfg(target_os = "windows")]
+    {
+        // Wry cannot report whether the WebView2 inspector is open. Use its result directly.
+        let (send, receive) = tokio::sync::oneshot::channel();
+        view.with_webview(move |platform| {
+            // SAFETY: Use the live WebView2 controller only on its UI thread.
+            let result = unsafe {
+                platform
+                    .controller()
+                    .CoreWebView2()
+                    .and_then(|core| core.OpenDevToolsWindow())
+            };
+            let _ = send.send(result.is_ok());
+        })
+        .map_err(|_| FAILED)?;
+        match tokio::time::timeout(std::time::Duration::from_secs(2), receive).await {
+            Ok(Ok(true)) => Ok(()),
+            _ => Err(FAILED.into()),
+        }
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+    Err("DevTools are unavailable on this platform.".into())
 }
 
 fn close(owner: &Webview, panel: PanelId) -> Result<(), String> {
@@ -139,8 +479,34 @@ pub async fn browser_panel_open(
     let app = webview.app_handle().clone();
     let picks = events.clone();
     let source = app.clone();
+    #[cfg(target_os = "macos")]
+    let committed = std::sync::Arc::<std::sync::Mutex<Option<Url>>>::default();
+    #[cfg(target_os = "macos")]
+    let document = committed.clone();
     let mut builder = WebviewBuilder::new(panel.label(), WebviewUrl::External(page))
+        .devtools(true)
         .on_navigation(move |url| {
+            #[cfg(target_os = "macos")]
+            if url.scheme() == "vis-browser" && url.host_str() == Some("fragment") {
+                let change = source
+                    .get_webview(&panel.label())
+                    .and_then(|view| view.url().ok())
+                    .filter(allowed)
+                    .and_then(|seen| {
+                        let mut current = document.lock().ok()?;
+                        fragment_load(&mut current, seen)
+                    });
+                if let Some(change) = change {
+                    let _ = picks.send(change);
+                }
+                return false;
+            }
+            if !cfg!(target_os = "macos") && url.scheme() == "vis-browser" {
+                if let Some(reply) = browser_reply(url) {
+                    let _ = picks.send(reply);
+                }
+                return false;
+            }
             if url.scheme() != "vis-pick" {
                 return allowed(url);
             }
@@ -168,6 +534,10 @@ pub async fn browser_panel_open(
             if !allowed(payload.url()) || (cfg!(target_os = "macos") && !started) {
                 return;
             }
+            #[cfg(target_os = "macos")]
+            if let Ok(mut current) = committed.lock() {
+                *current = Some(payload.url().clone());
+            }
             let _ = events.send(Page::Load {
                 url: payload.url().to_string(),
                 loading: !cfg!(target_os = "macos") && started,
@@ -180,7 +550,11 @@ pub async fn browser_panel_open(
         if !objc2::available!(macos = 14.0) {
             return Err("The browser panel requires macOS 14 or later.".into());
         }
-        builder = builder.data_store_identifier(panel.0);
+        builder = builder.data_store_identifier(panel.0).initialization_script(
+            r#"window.addEventListener('hashchange', event => {
+                if (event.isTrusted && event.newURL === location.href) location.href = 'vis-browser://fragment';
+            }, true);"#,
+        );
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -216,9 +590,9 @@ pub async fn browser_panel_update(
     webview: Webview,
     panel: PanelId,
     action: Action,
-) -> Result<(), String> {
+) -> Result<Option<String>, String> {
     if matches!(action, Action::Close) {
-        return close(&webview, panel);
+        return close(&webview, panel).map(|()| None);
     }
     let view = webview
         .get_webview(&panel.label())
@@ -228,11 +602,43 @@ pub async fn browser_panel_update(
         Action::Back => view.eval("history.back()"),
         Action::Forward => view.eval("history.forward()"),
         Action::Reload => view.reload(),
+        Action::Devtools => return open_devtools(&view).await.map(|()| None),
+        Action::Browser {
+            id,
+            command,
+            reply,
+            install,
+            deadline_ms,
+        } => {
+            let reply: Channel<Page> = reply.channel_on(webview);
+            let script = browser_script(&id, &command, install, deadline_ms)?;
+            #[cfg(target_os = "macos")]
+            {
+                execute(
+                    &view,
+                    script,
+                    id,
+                    reply,
+                    matches!(command, PageCommand::Detach {}),
+                )
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                drop(reply);
+                view.eval(script)
+            }
+        }
+        Action::Screenshot => {
+            #[cfg(target_os = "macos")]
+            return browser_capture::screenshot(&view).await.map(Some);
+            #[cfg(not(target_os = "macos"))]
+            return Err("Browser screenshots require macOS.".into());
+        }
         Action::Annotate { active: true } => view
             .set_focus()
             .and_then(|_| view.eval(include_str!("browser_selection.js"))),
         Action::Annotate { active: false } => view.eval("window.__visCancelPick?.()"),
-        Action::Route { route } => return set_panel_route(panel, route),
+        Action::Route { route } => return set_panel_route(panel, route).map(|()| None),
         Action::Zoom { factor } => view.set_zoom(factor.clamp(0.025, 3.0)),
         Action::Place { bounds } => view
             .set_bounds(tauri::Rect {
@@ -243,12 +649,172 @@ pub async fn browser_panel_update(
         Action::Hide => view.hide(),
         Action::Close => unreachable!(),
     }
+    .map(|()| None)
     .map_err(|error| error.to_string())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn packaged_runner_is_an_expression_even_after_typescript_erasure() {
+        let script = include_str!("browser_control.js").trim_start();
+        // The script is the right hand side of `const run =` in the native client.
+        assert!(!script.is_empty() && !script.starts_with(';'));
+    }
+
+    #[test]
+    fn only_a_manual_panel_action_can_open_the_inspector() {
+        let action = r#"{"kind":"devtools"}"#;
+        assert!(serde_json::from_str::<Action>(action).is_ok());
+        assert!(serde_json::from_str::<PageCommand>(action).is_err());
+    }
+
+    #[test]
+    fn native_commands_expire_in_the_document_and_wait_for_its_first_body() {
+        let cold = browser_script("a", &PageCommand::Snapshot {}, true, 123456789).unwrap();
+        assert!(cold.contains("123456789"));
+        assert!(cold.contains("Date.now() >= deadline"));
+        assert!(cold.contains("document.addEventListener('DOMContentLoaded', ready)"));
+        assert!(cold.contains("document.removeEventListener('DOMContentLoaded', ready)"));
+        assert!(cold.contains("command.kind === 'find'"));
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn warm_commands_do_not_copy_the_browser_script() {
+        let command = PageCommand::Snapshot {};
+        let code = browser_script("a", &command, false, 123456789).unwrap();
+        assert!(code.len() < 512);
+        assert!(code.contains("vis.browser.run"));
+        assert!(!code.contains(include_str!("browser_control.js")));
+        let first = browser_script("b", &command, true, 123456789).unwrap();
+        assert!(first.contains(include_str!("browser_control.js")));
+        let detach = browser_script("c", &PageCommand::Detach {}, true, 0).unwrap();
+        assert!(detach.contains("delete globalThis"));
+        assert!(detach.len() < 512);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn hashchanges_complete_only_for_the_current_document() {
+        let start = address("https://site.test/a?q=1").unwrap();
+        let one = address("https://site.test/a?q=1#one").unwrap();
+        let two = address("https://site.test/a?q=1#two").unwrap();
+        let mut current = None;
+        assert!(fragment_load(&mut current, one.clone()).is_none());
+        current = Some(start.clone());
+        for seen in [one.clone(), two, one.clone(), start] {
+            let Some(Page::Load {
+                url,
+                loading: false,
+            }) = fragment_load(&mut current, seen.clone())
+            else {
+                panic!("missing fragment navigation")
+            };
+            assert_eq!(url, seen.as_str());
+            assert!(fragment_load(&mut current, seen).is_none());
+        }
+        for unrelated in [
+            "https://other.test/a?q=1#one",
+            "https://site.test/b?q=1#one",
+            "https://site.test/a?q=2#one",
+        ] {
+            assert!(fragment_load(&mut current, address(unrelated).unwrap()).is_none());
+        }
+    }
+
+    #[test]
+    fn accepts_the_web_commands_but_never_captures_with_page_script() {
+        for input in [
+            r#"{"kind":"snapshot"}"#,
+            r#"{"kind":"find","text":"City"}"#,
+            r#"{"kind":"click","ref":"a-2"}"#,
+            r#"{"kind":"fill","ref":"a-2","text":"Łódź"}"#,
+            r#"{"kind":"press","key":"Enter"}"#,
+            r#"{"kind":"scroll","direction":"down"}"#,
+            r#"{"kind":"wait","text":"Done"}"#,
+            r#"{"kind":"network.list"}"#,
+            r#"{"kind":"network.get","id":"n-1"}"#,
+            r#"{"kind":"trace.start"}"#,
+            r#"{"kind":"trace.stop"}"#,
+            r#"{"kind":"trace.analyze"}"#,
+            r#"{"kind":"console"}"#,
+            r#"{"kind":"heap.snapshot"}"#,
+            r#"{"kind":"detach"}"#,
+        ] {
+            let command: PageCommand = serde_json::from_str(input).unwrap();
+            assert_eq!(serde_json::to_string(&command).unwrap(), input);
+        }
+        for input in [
+            r#"{"kind":"screenshot"}"#,
+            r#"{"kind":"press","key":"Cmd+Q"}"#,
+            r#"{"kind":"click","target":"a-1"}"#,
+            r#"{"kind":"scroll","direction":"any"}"#,
+            r#"{"kind":"snapshot","script":"anything"}"#,
+        ] {
+            assert!(serde_json::from_str::<PageCommand>(input).is_err());
+        }
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn link_click_acknowledgement_cannot_replace_the_destination() {
+        let code = browser_script(
+            "a",
+            &PageCommand::Click {
+                r#ref: "t-1".into(),
+            },
+            false,
+            999,
+        )
+        .unwrap();
+        assert!(code.contains("return new Promise"));
+        assert!(!code.contains("vis-browser://reply"));
+    }
+
+    #[test]
+    fn detach_releases_page_listeners_without_an_extra_reply() {
+        let code = browser_script("a", &PageCommand::Detach {}, false, 0).unwrap();
+        assert!(!code.contains("vis-browser://reply"));
+        assert!(
+            browser_script(
+                "a",
+                &PageCommand::Find {
+                    text: "x".repeat(513)
+                },
+                false,
+                999,
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn browser_only_accepts_typed_actions_and_bounded_replies() {
+        let reply = Url::parse("vis-browser://reply/abc-2?ok=1&text=Hello+%26+hi").unwrap();
+        assert!(!allowed(&reply));
+        let Some(Page::Browser { id, ok, text }) = browser_reply(&reply) else {
+            panic!("missing reply")
+        };
+        assert!(ok);
+        assert_eq!((id.as_str(), text.as_str()), ("abc-2", "Hello & hi"));
+        assert!(
+            browser_reply(&Url::parse("https://reply/abc-2?ok=1&text=test").unwrap()).is_none()
+        );
+        assert!(browser_script("bad'id", &PageCommand::Snapshot {}, false, 0).is_err());
+        assert!(serde_json::from_str::<PageCommand>(r#"{"kind":"eval"}"#).is_err());
+        let command = PageCommand::Fill {
+            r#ref: "t-1".into(),
+            text: "a \"quote\"".into(),
+        };
+        assert!(
+            browser_script("id", &command, false, 999)
+                .unwrap()
+                .contains(&serde_json::to_string(&command).unwrap())
+        );
+    }
 
     #[test]
     fn selections_are_local_bounded_data() {

@@ -5,6 +5,8 @@
 // we send it on every request. A 401 surfaces as GatewayError so the UI can
 // prompt a re-pair.
 
+import { browserExtensions, type BrowserClient } from './browser-control';
+import type { ClientCalls, ClientLease } from './wire.generated';
 import { ObjectUrl } from './object-url';
 import { hasPasteFence } from './paste';
 import { getSpeechPrefs } from './storage';
@@ -2340,6 +2342,46 @@ export class GatewayClient {
     urgent = false,
   ): Promise<T> {
     return (await this.requestFull<T>(method, path, body, signal, undefined, urgent)).data as T;
+  }
+
+  browser(sid: string): BrowserClient {
+    const path = '/v1/sessions/' + encodeURIComponent(sid);
+    const headers = (id: string) => ({ 'X-Vis-Client-Id': id });
+    const release = async (id: string) => {
+      await this.request('DELETE', '/v1/clients/' + encodeURIComponent(id));
+    };
+    return {
+      connect: async () => {
+        const { client_id: id } = await this.request<ClientLease>('POST', '/v1/clients', {
+          name: 'vis-browser-' + randomUuid(), kind: 'companion',
+        });
+        try {
+          await this.requestFull('PUT', path + '/client-extensions', browserExtensions, undefined, headers(id));
+          return id;
+        } catch (error) {
+          await release(id).catch(() => {});
+          throw error;
+        }
+      },
+      publish: async (png, signal) => {
+        const prefix = 'data:image/png;base64,';
+        const limit = 4 * Math.ceil(2 * 1024 * 1024 / 3);
+        if (!png.startsWith(prefix) || png.length > prefix.length + limit) {
+          throw new Error('Expected a browser PNG up to 2 MiB.');
+        }
+        const file = { base64: png, filename: 'browser.png', media_type: 'image/png' };
+        const uploaded = await this.uploadTurnAttachment(sid, file, undefined, signal);
+        return uploaded.upload_id;
+      },
+      pending: async id => (await this.requestFull<ClientCalls>(
+        'GET', path + '/client-calls', undefined, undefined, headers(id),
+      )).data!,
+      reply: async (id, call, result) => {
+        await this.requestFull('POST', path + '/client-calls/' + encodeURIComponent(call) + '/result',
+          result, undefined, headers(id));
+      },
+      release,
+    };
   }
 
   modelsCatalog(signal?: AbortSignal): Promise<ModelsCatalog> {

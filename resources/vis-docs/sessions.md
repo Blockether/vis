@@ -147,6 +147,53 @@ Move files you want to keep into the project. Run `git worktree remove` on a tem
 
 Vis clears scratch after session deletion and managed processes stop, or after 7 days without a turn if nothing claims it. Open environments, managed Bash processes, and managed REPLs hold claims. Untracked detached processes hold none.
 
+## Share a Browser tab with the agent
+
+**Browser** lets you and the agent use the same page in the right sidebar.
+For example, ask the agent to fill a form, edit a field yourself, then ask it to click **Preview**.
+
+1. As the gateway owner, open **Browser** in an idle session. Only one client can supply tools to the session.
+2. Open **Browser options** and choose **Allow agent control**. Wait for **Agent control on**.
+3. Ask the agent to open a page or use the current tab. Keep the session in front.
+4. Choose **Stop agent control** to disconnect. Closing the sidebar keeps control on. The agent can reopen it.
+
+Control covers the Browser tabs in this session. The agent can read visible text, fill fields and click controls.
+A click can submit a form. On macOS the agent can also capture the visible page as a PNG up to 2 MiB.
+Stop control before showing sensitive information.
+
+The desktop app runs page commands in its webview. In the web app, the site must allow embedding and opt in
+to page commands. On a site you maintain, serve a copy of `vis-browser.js` from Companion.
+Load it with `<script src="/vis-browser.js" data-vis-parent="https://vis.example.org"></script>`.
+Use the exact origin of your Vis app, including the port if needed.
+
+### Inspect the page
+
+Open **Browser options** and choose **Page diagnostics**. You can inspect the page without giving the agent control.
+In the web app, diagnostics need the same site script as page commands.
+
+- **Snapshot** shows visible text and the references the agent can use.
+- **Console** counts runtime errors and unhandled promises after the page connects. It shows line numbers when available.
+- **Network** shows resource timings and transfer sizes. Some sites hide these details.
+- In **Trace**, choose **Record trace**, use the page, then choose **Stop recording** to see a summary.
+- **Memory** counts DOM elements and frames. Some engines also report JavaScript heap size.
+
+Choose **Refresh** to read the current values. On desktop, **Browser options** → **Open DevTools**
+opens the native inspector for the same tab. Use it to inspect markup or debug JavaScript.
+
+### Browser tools
+
+- `browser.tabs.open(url)` returns a tab with an `id`. Use that ID as `tab`. Use `browser.tabs.list()`,
+  `browser.tabs.focus(tab)` and `browser.tabs.close(tab)` to manage tabs.
+- `browser.snapshot(tab)` and `browser.find(tab, text)` show visible content and control references.
+  Pass a reference to `browser.fill(tab, ref, text)` or `browser.click(tab, ref)`. Read the page again after navigation.
+- Page commands require the focused tab. If you switch tabs, the agent must focus the intended tab again.
+  Use `browser.navigate(tab, url)`, `browser.back(tab)`, `browser.forward(tab)` or `browser.reload(tab)` to move around.
+- `browser.press(tab, key)`, `browser.scroll(tab, direction)` and `browser.wait(tab, text)` work on the page.
+  `browser.screenshot(tab)` captures it on macOS.
+- `browser.console(tab)` counts page errors. `browser.network.list(tab)` and `browser.network.get(tab, id)`
+  report resource timings. Use `browser.trace.start(tab)`, `browser.trace.stop(tab)` and `browser.trace.analyze(tab)`
+  to measure page activity. `browser.heap.snapshot(tab)` reports memory totals when the engine provides them.
+
 ## Control a running session
 
 ### Follow progress

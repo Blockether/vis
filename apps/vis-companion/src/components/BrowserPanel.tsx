@@ -1,3 +1,5 @@
+import { BrowserTools } from './BrowserTools';
+import { useBrowserPage } from './useBrowserPage';
 import { useEffect, useRef, useState } from 'react';
 import { desktopInvoke, openExternalUrl } from '../lib/desktop';
 import { randomUuid } from '../lib/uuid';
@@ -41,10 +43,12 @@ function visit(history: History, url: string): History {
   return { pages, index: pages.length - 1 };
 }
 
-export function BrowserPanel({ active, session, scope, focused = true }: { focused?: boolean; active: boolean; session: string; scope: string }) {
+export function BrowserPanel({ slot, active, session, scope, focused = true }: { slot: string; focused?: boolean; active: boolean; session: string; scope: string }) {
   const invoke = desktopInvoke();
   const recent = useBrowserHistory(scope);
   const [showHistory, setShowHistory] = useState(false);
+  const [tools, showTools] = useState(false);
+  const [inspectorError, reportInspector] = useState('');
   const field = useRef<HTMLInputElement>(null);
   const native = useRef<PageHandle>(null);
   const [last, remember] = useVisitState(session, '');
@@ -103,7 +107,14 @@ export function BrowserPanel({ active, session, scope, focused = true }: { focus
     setComments(true);
   }
 
+  const { control, frame, inspect, disconnect, reply } = useBrowserPage(slot, native, {
+    inspecting: tools,
+    focused: active && focused, back: history.pages[history.index - 1], forward: history.pages[history.index + 1],
+    url, loading, error, desktop: !!invoke, obstructed: picking || showHistory || comments, go,
+  });
+
   function pageChanged(page: PageEvent) {
+    if (page.kind === 'browser') return reply(page);
     if (page.kind === 'selection') return selected(page);
     if (page.kind === 'cancel') return setPicking(false);
     setPicking(false);
@@ -120,7 +131,7 @@ export function BrowserPanel({ active, session, scope, focused = true }: { focus
     }
   }
 
-  function go(destination: string, delta = 0) {
+  function go(destination: string, delta = 0, navigate = false) {
     if (picking) annotate(false);
     setDraft(null);
     setError('');
@@ -139,8 +150,10 @@ export function BrowserPanel({ active, session, scope, focused = true }: { focus
       setHistory({ ...history, index: history.index + delta });
       native.current?.send({ kind: delta < 0 ? 'back' : 'forward' });
     } else if (url === destination) {
-      if (invoke && !error) native.current?.send({ kind: 'reload' });
-      else setReload((value) => value + 1);
+      if (invoke && !error) {
+        // pushState may have moved the native view since the last load event.
+        native.current?.send(navigate ? { kind: 'navigate', url: destination } : { kind: 'reload' });
+      } else setReload((value) => value + 1);
     } else {
       setHistory(visit(history, destination));
       native.current?.send({ kind: 'navigate', url: destination });
@@ -160,6 +173,19 @@ export function BrowserPanel({ active, session, scope, focused = true }: { focus
   }
 
   function menu(id: string) {
+    reportInspector('');
+    if (id === 'diagnostics') {
+      if (picking) annotate(false);
+      setComments(false);
+      setShowHistory(false);
+      showTools(!tools);
+    }
+    if (id === 'devtools') {
+      void native.current?.openDevtools().catch(reason => {
+        reportInspector(reason instanceof Error ? reason.message : 'Could not open DevTools for this page.');
+      });
+    }
+    if (id === 'agent-control') control?.toggle();
     if (id === 'history') {
       if (picking) annotate(false);
       setComments(false);
@@ -172,6 +198,7 @@ export function BrowserPanel({ active, session, scope, focused = true }: { focus
       else failed();
     }
     if (id === 'new') {
+      showTools(false);
       setShowHistory(false);
       remember('');
       setHistory({ pages: [], index: -1 });
@@ -201,7 +228,7 @@ export function BrowserPanel({ active, session, scope, focused = true }: { focus
             return;
           }
           field.current?.blur();
-          go(destination);
+          go(destination, 0, true);
         }}>
         <Button size="icon" variant="ghost" aria-label="Back" title="Back" disabled={history.index <= 0}
           onClick={() => go(history.pages[history.index - 1], -1)}><KeyArrowIcon direction="left" /></Button>
@@ -242,6 +269,9 @@ export function BrowserPanel({ active, session, scope, focused = true }: { focus
         <DropdownMenu label="Browser options" icon={<MoreIcon />} align="end" onSelect={menu} items={[
           { id: 'new', label: 'New page' },
           { id: 'history', label: 'History' },
+          ...(invoke ? [{ id: 'devtools', label: 'Open DevTools', disabled: !url || !focused || showHistory }] : []),
+          { id: 'diagnostics', label: tools ? 'Close page diagnostics' : 'Page diagnostics', disabled: !url },
+          ...(control ? [{ id: 'agent-control', label: control.enabled ? 'Stop agent control' : 'Allow agent control' }] : []),
           { id: 'open', label: 'Open in browser', icon: <ArrowOutIcon />, disabled: !url },
           { id: 'copy', label: 'Copy URL', icon: <CopyIcon />, disabled: !url },
           ...(invoke ? [
@@ -251,6 +281,12 @@ export function BrowserPanel({ active, session, scope, focused = true }: { focus
           ] : []),
         ]} />
       </form>
+      {control?.enabled && focused && <div className="flex items-center justify-between edge-start edge-end type-control-detail text-fg">
+        <span role="status">{control.status}</span>
+        <Button variant="ghost" onClick={control.toggle}>Stop agent control</Button>
+      </div>}
+      {inspectorError && <div role="alert" className="edge-start edge-end type-control-detail text-fg">{inspectorError}</div>}
+      {control?.error && focused && <div role="alert" className="edge-start edge-end type-control-detail text-fg">{control.error}</div>}
       {comments && <BrowserComments key={edit ? 'edit' : 'list'} notes={notes} edit={edit} onEdit={setEdit}
         onChange={setNotes} onClose={() => { setEdit(null); setComments(false); }} />}
       {error && <div role="alert" className="edge-start edge-end py-(--layout-sm) type-control-detail text-fg">{error}</div>}
@@ -271,16 +307,18 @@ export function BrowserPanel({ active, session, scope, focused = true }: { focus
             onError={() => { setLoading(false); setError('Could not open this page. Try opening it in your browser.'); }} />
         ) : (
           <>
-            <iframe key={String(allowStorage) + reload} title="Browser page" src={url} referrerPolicy="no-referrer"
+            <iframe ref={frame} key={String(allowStorage) + reload} title="Browser page" src={url} referrerPolicy="no-referrer"
               sandbox={allowStorage ? 'allow-forms allow-scripts allow-same-origin' : 'allow-forms allow-scripts'}
               hidden={showHistory} className="absolute left-0 top-0 h-full w-full max-w-none origin-top-left border-0"
               style={fit ? { width: Math.round(fit.width / fit.scale), height: Math.round(fit.height / fit.scale),
                 transform: 'scale(' + fit.scale + ')' } : undefined}
-              onLoad={() => setLoading(false)} />
+              onLoad={() => { disconnect(); setLoading(false); }} />
             {picking && <BrowserRegion scale={fit?.scale ?? 1} select={selected} />}
           </>
         )}
       </PageSurface>
+      {tools && url && active && focused && !showHistory && !comments && !picking && !loading &&
+        <BrowserTools key={url} inspect={inspect} onClose={() => showTools(false)} />}
     </section>
   );
 }

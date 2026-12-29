@@ -1,0 +1,297 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { useContext, useState } from 'react';
+import { afterEach, expect, it, vi } from 'vitest';
+import { SessionSidebar } from './SessionSidebar';
+import { BrowserSession, BrowserDock } from './BrowserSession';
+import type { ClientCalls, ClientCallResult } from '../lib/wire.generated';
+import { GatewayClient } from '../lib/gateway';
+import { BrowserContext } from '../lib/browser-control';
+import { mockGateway, reply } from '../test-gateway';
+import type { PageEvent } from './DesktopPage';
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+function harness(retryClick = false) {
+  let retries = 0;
+  let calls: ClientCalls['calls'] = [];
+  const replies: ClientCallResult[] = [];
+  const gateway = mockGateway({
+    clientLease: { client_id: 'owner' }, clientRelease: { released: true }, clientExtensions: {},
+    clientCalls: () => ({ calls }),
+    clientResult: ({ body, params }) => {
+      if (retryClick && params.call_id === '4' && retries++ === 0) return reply(503);
+      replies.push(body as ClientCallResult);
+      calls = calls.filter(c => c.id !== params.call_id);
+      return {};
+    },
+  });
+  const sid = retryClick ? 'native-control' : 'control';
+  const client = new GatewayClient({ url: 'https://gateway.test', token: 'test-token' }).browser(sid);
+  let index = 0;
+  async function send(name: string, kwargs: ClientCalls['calls'][number]['kwargs']) {
+    const id = String(++index);
+    calls.push({ name, kwargs, args: [], id });
+    await waitFor(() => expect(replies.length).toBe(Number(id)), { timeout: 3500 });
+    return replies[Number(id) - 1];
+  }
+  function Screen({ docked = false }: { docked?: boolean }) {
+    const [open, show] = useState(true);
+    const [selected, select] = useState('browser');
+    return <BrowserSession transport={client} visible={open} running reveal={() => { select('browser'); show(true); }}>
+      <BrowserDock docked={docked}><SessionSidebar client={{ suggestFiles: async () => [] }} sid={sid} selected={selected}
+        onSelect={id => { select(id); show(true); }} onOpen={vi.fn()} onClose={() => show(false)} files={null} review={null} processes={null} live={null} /></BrowserDock>
+    </BrowserSession>;
+  }
+  const view = render(<Screen />);
+  return { gateway, send, view, resize: (docked: boolean) => view.rerender(<Screen docked={docked} />) };
+}
+
+function tabId(reply: ClientCallResult) {
+  if (reply.status === 'success' && reply.result && typeof reply.result === 'object'
+    && 'id' in reply.result && typeof reply.result.id === 'string') return reply.result.id;
+  throw new Error('Expected a tab ID. Received ' + JSON.stringify(reply));
+}
+
+function toggle() {
+  fireEvent.click(screen.getByRole('button', { name: 'Browser options' }));
+  fireEvent.click(screen.getByText('Allow agent control'));
+}
+
+it('reopens the session Browser from a callback and leaves the same page in the panel', async () => {
+  const { gateway, send, view } = harness();
+  expect(gateway.calls).toHaveLength(0);
+  toggle();
+  await screen.findByText('Agent control on');
+  const registration = gateway.to('clientExtensions')[0];
+  expect(registration.headers.get('X-Vis-Client-Id')).toBe('owner');
+  expect(registration.params.sid).toBe('control');
+  expect(registration.body).toMatchObject({ extensions: [{ name: 'browser', symbols:
+    expect.arrayContaining(['tabs.open', 'tabs.close', 'tabs.focus', 'tabs.list', 'navigate', 'snapshot', 'find', 'click', 'fill', 'press', 'wait', 'scroll']
+      .map(method => expect.objectContaining({ name: 'browser.' + method }))) }] });
+  fireEvent.click(screen.getByRole('button', { name: 'Close right sidebar' }));
+  const pending = send('browser.tabs.open', { url: 'https://example.com/' });
+  const page = await screen.findByTitle('Browser page');
+  expect(page).toHaveAttribute('src', 'https://example.com/');
+  fireEvent.load(page);
+  expect(await pending).toMatchObject({ status: 'success' });
+  expect(screen.getByTitle('Browser page')).toBe(page);
+  expect(await send('browser.tabs.open', { url: 'javascript:alert(1)' })).toMatchObject({ status: 'failure' });
+  expect(screen.getByTitle('Browser page')).toBe(page);
+  view.unmount();
+  await waitFor(() => expect(gateway.to('clientRelease')[0]?.params.cid).toBe('owner'));
+});
+
+it('releases a refused lease without stealing the current owner', async () => {
+  const { gateway } = harness();
+  gateway.answer({ clientExtensions: reply(409) });
+  toggle();
+  expect(await screen.findByRole('alert')).toHaveTextContent('idle');
+  expect(gateway.to('clientRelease')).toHaveLength(1);
+  expect(gateway.to('clientCalls')).toHaveLength(0);
+});
+
+it('addresses one visible native panel and never replays a click on a lost acknowledgment', async () => {
+  let notify!: (event: PageEvent) => void;
+  class Channel {
+    constructor(handler: typeof notify) { notify = handler; }
+  }
+  const commands: string[] = [];
+  let panel: unknown;
+  const invoke = vi.fn(async (name: string, payload) => {
+    if (name === 'browser_panel_open') {
+      panel = payload.panel;
+      notify({ kind: 'load', url: payload.url, loading: false });
+    }
+    const action = payload.action;
+    if (action?.kind === 'navigate') notify({ kind: 'load', url: action.url, loading: false });
+    if (action?.kind === 'screenshot') return 'data:image/png;base64,iVBORw0KGgo=';
+    if (action?.kind !== 'browser') return;
+    expect(payload.panel).toEqual(panel);
+    commands.push(action.command.kind);
+    notify({ kind: 'browser', id: 'wrong', ok: true, text: 'not the reply' });
+    notify({ kind: 'browser', id: action.id, ok: true, text: action.command.kind });
+  });
+  vi.stubGlobal('__TAURI__', { core: { Channel, invoke } });
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 50, 400, 300));
+  const { gateway, send } = harness(true);
+  toggle();
+  await screen.findByText('Agent control on');
+  const tab = tabId(await send('browser.tabs.open', { url: 'https://demo.test' }));
+  expect(await send('browser.snapshot', { tab })).toMatchObject({ result: 'snapshot' });
+  expect(await send('browser.fill', { tab, ref: 't-1', text: 'name' })).toMatchObject({ result: 'fill' });
+  expect(await send('browser.click', { tab, ref: 't-2' })).toMatchObject({ result: 'click' });
+  expect(commands).toEqual(['snapshot', 'fill', 'click']);
+  // A page may update its path via pushState without a native load event.
+  expect(await send('browser.navigate', { tab, url: 'https://demo.test/' })).toMatchObject({ status: 'success' });
+  expect(invoke).toHaveBeenCalledWith('browser_panel_update', expect.objectContaining({
+    action: { kind: 'navigate', url: 'https://demo.test/' },
+  }));
+  gateway.answer({ uploadAttachment: { upload_id: 'image', size: 8 } });
+  expect(await send('browser.screenshot', { tab })).toMatchObject({ status: 'success', attachments: ['image'] });
+  expect(gateway.to('uploadAttachment')[0].query.media_type).toBe('image/png');
+  expect(JSON.stringify(gateway.to('clientResult').at(-1)?.body)).not.toContain('base64');
+  const dialog = document.createElement('div');
+  dialog.setAttribute('role', 'dialog');
+  document.body.appendChild(dialog);
+  try {
+    expect(await send('browser.click', { tab, ref: 't-2' })).toMatchObject({ status: 'failure' });
+    expect(commands).toEqual(['snapshot', 'fill', 'click']);
+  } finally { dialog.remove(); }
+  fireEvent.click(screen.getByRole('button', { name: 'Stop agent control' }));
+  await waitFor(() => expect(gateway.to('clientRelease')).toHaveLength(1));
+  act(() => notify({ kind: 'browser', id: 'late', ok: true, text: 'late reply' }));
+  expect(gateway.to('clientResult')).toHaveLength(8);
+});
+
+it('keeps tab identities through manual focus, sidebar hiding, navigation and close', async () => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  const { send, resize } = harness();
+  toggle();
+  await screen.findByText('Agent control on');
+  async function visit(name: string, url: string, tab?: string) {
+    const reply = send(name, tab ? { tab, url } : { url });
+    const frame = await waitFor(() => {
+      const match = screen.getAllByTitle('Browser page').find(e => e.getAttribute('src') === url);
+      if (!match) throw new Error('Waiting for ' + url);
+      return match;
+    });
+    fireEvent.load(frame);
+    return { frame, reply: await reply };
+  }
+  const first = await visit('browser.tabs.open', 'https://a.test/');
+  const a = tabId(first.reply);
+  resize(true);
+  expect(first.frame).toBeVisible();
+  resize(false);
+  expect(first.frame).toBeVisible();
+  const second = await visit('browser.tabs.open', 'https://b.test/');
+  const b = tabId(second.reply);
+  expect(a).not.toEqual(b);
+  expect(first.frame).not.toBeVisible();
+  expect(await send('browser.tabs.list', {})).toMatchObject({ result: expect.arrayContaining([
+    expect.objectContaining({ id: a, focused: false }), expect.objectContaining({ id: b, focused: true }),
+  ]) });
+  expect(await send('browser.click', { tab: a, ref: 'ref' })).toMatchObject({ status: 'failure' });
+  expect(second.frame).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Close right sidebar' }));
+  expect(first.frame).toBeInTheDocument();
+  expect(await send('browser.tabs.focus', { tab: a })).toMatchObject({ result: { id: a } });
+  expect(first.frame).toBeVisible();
+  expect(second.frame).not.toBeVisible();
+  const next = await visit('browser.navigate', 'https://c.test/', a);
+  expect(next.frame).toBe(first.frame);
+  fireEvent.click(screen.getByRole('button', { name: 'Close right sidebar' }));
+  expect(await send('browser.tabs.close', { tab: a })).toMatchObject({ status: 'success' });
+  expect(first.frame).not.toBeInTheDocument();
+  expect(second.frame).not.toBeVisible();
+  expect(await send('browser.tabs.focus', { tab: b })).toMatchObject({ result: { id: b } });
+  expect(await send('browser.tabs.focus', { tab: a })).toMatchObject({ status: 'failure' });
+  expect(second.frame).toBeVisible();
+});
+
+function Control() {
+  const control = useContext(BrowserContext);
+  return <button onClick={control?.toggle}>Control</button>;
+}
+
+// Model two milliseconds per GET or POST. Take the snapshot when the request starts.
+function timedSession() {
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+  const wait = () => new Promise(resolve => setTimeout(resolve, 2));
+  let commands: ClientCalls['calls'] = [];
+  const completed: number[] = [];
+  let serial = 0;
+  let reading = 0;
+  let peak = 0;
+  function enqueue(count: number) {
+    for (let i = 0; i < count; i++) commands.push({ id: String(++serial), name: 'browser.tabs.list', args: [], kwargs: {} });
+  }
+  const gateway = mockGateway({
+    clientLease: { client_id: 'owner' }, clientRelease: { released: true }, clientExtensions: {},
+    clientCalls: async () => {
+      const calls = [...commands];
+      peak = Math.max(++reading, peak);
+      await wait();
+      reading--;
+      return { calls };
+    },
+    clientResult: async ({ params }) => {
+      await wait();
+      completed.push(Date.now());
+      commands = commands.filter(command => command.id !== params.call_id);
+      // The next command arrives just after the first empty read of the burst.
+      if (completed.length === 8) setTimeout(() => enqueue(1), 5);
+      return {};
+    },
+  });
+  const client = new GatewayClient({ url: 'https://gateway.test', token: 'test-token' });
+  const first = client.browser('first');
+  const second = client.browser('second');
+  const session = (running: boolean, transport = first) => (
+    <BrowserSession visible running={running} transport={transport} reveal={vi.fn()}><Control /></BrowserSession>
+  );
+  const view = render(session(false));
+  fireEvent.click(screen.getByText('Control'));
+  return {
+    gateway, completed, enqueue, peak: () => peak,
+    turn: () => view.rerender(session(true)),
+    switchSession: () => view.rerender(session(true, second)),
+    advance: (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); }),
+  };
+}
+
+it('drains ready browser calls without timer gaps and backs off on an empty queue', async () => {
+  const { gateway, completed, enqueue, turn, advance, peak } = timedSession();
+  await advance(60_000);
+  const idle = gateway.to('clientCalls').length;
+  expect(idle).toBe(4);
+  const start = Date.now();
+  enqueue(8);
+  turn();
+  await advance(250);
+  const polls = gateway.to('clientCalls').length - idle;
+  expect(completed).toHaveLength(9);
+  expect(completed[7] - start).toBe(32);
+  expect(completed[8] - completed[7]).toBeLessThanOrEqual(20);
+  expect(polls).toBeLessThanOrEqual(16);
+  expect(peak()).toBe(1);
+});
+
+it('remembers a turn starting during an idle poll without opening a second request', async () => {
+  const { completed, enqueue, turn, advance, peak } = timedSession();
+  await advance(1);
+  const start = Date.now();
+  enqueue(1);
+  turn();
+  await advance(160);
+  expect(completed).toEqual([start + 5]);
+  expect(peak()).toBe(1);
+});
+
+it('does not send a second result for a stale snapshot after a successful acknowledgment', async () => {
+  const { gateway, turn, advance } = timedSession();
+  const calls: ClientCalls['calls'] = [{ id: 'one', name: 'browser.tabs.list', args: [], kwargs: {} }];
+  gateway.answer({ clientCalls: { calls } });
+  turn();
+  await advance(150);
+  expect(gateway.to('clientResult')).toHaveLength(1);
+  expect(gateway.to('clientCalls').length).toBeLessThanOrEqual(7);
+});
+
+it('drops a late poll from the previous lease and starts the next session independently', async () => {
+  const { gateway, enqueue, switchSession, advance } = timedSession();
+  enqueue(1);
+  await advance(1);
+  switchSession();
+  await advance(100);
+  expect(gateway.to('clientRelease')).toHaveLength(1);
+  expect(gateway.to('clientResult').map(row => row.params.sid)).toEqual(['second']);
+  expect(gateway.to('clientCalls').filter(row => row.params.sid === 'first')).toHaveLength(1);
+});

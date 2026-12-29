@@ -1,14 +1,21 @@
+import type { BrowserCommand } from '../lib/browser-command';
+import { browserCovered } from '../lib/browser-control';
 import { useEffectEvent, useImperativeHandle, useLayoutEffect, useRef, useSyncExternalStore, type Ref } from 'react';
 import { useVisitState } from '../lib/review-memory';
 import { currentPrivateRoute, proxyOptions, watchPrivateLinks, type HostInvoke } from '../lib/private-links';
 
 export type Selection = { label: string; path: string };
-export type PageEvent = { kind: 'load'; url: string; loading: boolean } | ({ kind: 'selection'; url: string } & Selection) | { kind: 'cancel' };
+export type BrowserReply = { kind: 'browser'; id: string; ok: boolean; text: string };
+export type PageEvent = BrowserReply | { kind: 'load'; url: string; loading: boolean } | ({ kind: 'selection'; url: string } & Selection) | { kind: 'cancel' };
 type Bounds = { x: number; y: number; width: number; height: number };
-type Navigation = { kind: 'back' | 'forward' | 'reload' } | { kind: 'navigate'; url: string }
+type Navigation = { kind: 'browser'; id: string; command: BrowserCommand } | { kind: 'back' | 'forward' | 'reload' } | { kind: 'navigate'; url: string }
   | { kind: 'annotate'; active: boolean } | { kind: 'zoom'; factor: number };
 type Action = Navigation | { kind: 'route'; route: ReturnType<typeof proxyOptions> | null } | { kind: 'hide' | 'close' } | { kind: 'place'; bounds: Bounds };
-export type PageHandle = { send: (action: Navigation) => void };
+export type PageHandle = {
+  send(action: Navigation): void;
+  capture(): Promise<string>;
+  openDevtools(): Promise<void>;
+};
 
 type Props = {
   ref: Ref<PageHandle>;
@@ -29,7 +36,7 @@ function nativeTab() {
   panel[6] = (panel[6] & 15) | 64;
   panel[8] = (panel[8] & 63) | 128;
   let pending = Promise.resolve();
-  function enqueue(task: () => Promise<unknown>, failed: () => void) {
+  function enqueue(task: () => Promise<unknown>, failed: (error: unknown) => void) {
     pending = pending.then(task).then(() => {}, failed);
   }
   return { panel, enqueue };
@@ -42,6 +49,13 @@ function measure(node: HTMLElement): Bounds | null {
   return { x: pixels(box.left), y: pixels(box.top), width: pixels(box.width), height: pixels(box.height) };
 }
 
+function pageChannel(handler: (page: PageEvent) => void) {
+  type Host = Window & { __TAURI__?: { core: { Channel: new(handler: (page: PageEvent) => void) => unknown } } };
+  const Channel = (window as Host).__TAURI__?.core.Channel;
+  if (!Channel) throw new Error('Desktop channel unavailable.');
+  return new Channel(handler);
+}
+
 export function DesktopPage({ ref, session, invoke, active, url, userAgent, scale, onPage, onError }: Props) {
   const [{ panel, enqueue }] = useVisitState(session + ':native', nativeTab);
   const slot = useRef<HTMLDivElement>(null);
@@ -49,25 +63,83 @@ export function DesktopPage({ ref, session, invoke, active, url, userAgent, scal
   const route = useSyncExternalStore(watchPrivateLinks, currentPrivateRoute);
   const current = useEffectEvent(() => ({ active, url, route, scale, onPage, onError }));
   const attached = useRef(false);
+  const visible = useRef(false);
+  const installed = useRef(false);
   const connected = useRef(route);
   useImperativeHandle(ref, () => ({
     send(action) {
-      enqueue(() => invoke('browser_panel_update', { panel, action }), onError);
+      // The reply timeout is five seconds. Leave time to report an expired command.
+      const deadlineMs = Date.now() + 4000;
+      enqueue(() => {
+        if (action.kind !== 'browser') return invoke('browser_panel_update', { panel, action });
+        if (action.command.kind !== 'detach' &&
+          (Date.now() >= deadlineMs || !visible.current || document.hidden || browserCovered())) {
+          onPage({ kind: 'browser', id: action.id, ok: false, text: 'Command expired or tab is hidden. Check the page and try again.' });
+          return Promise.resolve();
+        }
+        const install = !installed.current;
+        installed.current = action.command.kind !== 'detach';
+        const reply = pageChannel(page => {
+          if (page.kind === 'browser' && !page.ok) installed.current = false;
+          onPage(page);
+        });
+        return invoke('browser_panel_update', { panel, action: { ...action, install, deadlineMs, reply } });
+      }, () => {
+        installed.current = false;
+        onError();
+      });
     },
-  }), [invoke, onError, panel, enqueue]);
+    async openDevtools() {
+      const node = slot.current;
+      // The menu hides the native child. Place it again once the menu has closed.
+      await new Promise(resolve => setTimeout(resolve, 0));
+      position.current();
+      return new Promise<void>((resolve, reject) => {
+        enqueue(async () => {
+          if (!node || slot.current !== node || !visible.current || document.hidden || browserCovered()) {
+            throw new Error('Focus this Browser tab before opening DevTools.');
+          }
+          await invoke('browser_panel_update', { panel, action: { kind: 'devtools' } });
+          resolve();
+        }, error => reject(error instanceof Error ? error : new Error('Could not open DevTools. Focus this tab and try again.')));
+      });
+    },
+    capture() {
+      // Only a native response to this owner's request can contain pixels.
+      return new Promise<string>((resolve, reject) => {
+        const node = slot.current;
+        function checkVisible() {
+          if (!node || slot.current !== node || !visible.current || document.hidden) {
+            throw new Error('The Browser tab is not visible.');
+          }
+        }
+        enqueue(async () => {
+          checkVisible();
+          const result = await invoke('browser_panel_update', { panel, action: { kind: 'screenshot' } });
+          checkVisible();
+          if (typeof result !== 'string' || !result.startsWith('data:image/png;base64,')) {
+            throw new Error('Browser screenshot unavailable.');
+          }
+          resolve(result);
+        }, error => reject(typeof error === 'string' ? new Error(error) : error));
+      });
+    },
+  }), [invoke, onError, onPage, panel, enqueue]);
 
   useLayoutEffect(() => {
     const node = slot.current!;
     let disposed = false;
     attached.current = false;
+    installed.current = false;
     let previous: Bounds | null = null;
     let lastScale = 1;
     const failed = () => { if (!disposed) current().onError(); };
     const update = (action: Action) => enqueue(() => invoke('browser_panel_update', { panel, action }), failed);
     const place = () => {
       // A native child sits above the HTML layer, including menus and dialogs.
-      const covered = document.querySelector('[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"],[data-slot="popover-content"]');
+      const covered = browserCovered();
       const bounds = current().active && !covered ? measure(node) : null;
+      visible.current = !!bounds;
       if (!bounds) {
         if (previous) update({ kind: 'hide' });
       } else if (!attached.current) {
@@ -75,11 +147,10 @@ export function DesktopPage({ ref, session, invoke, active, url, userAgent, scal
         connected.current = current().route;
         enqueue(async () => {
           if (disposed) return;
-          type Host = Window & { __TAURI__?: { core: { Channel: new(handler: (page: PageEvent) => void) => unknown } } };
-          const Channel = (window as Host).__TAURI__?.core.Channel;
-          if (!Channel) throw new Error('Desktop channel unavailable.');
-          const events = new Channel((page) => {
-            if (!disposed) current().onPage(page);
+          const events = pageChannel((page) => {
+            if (disposed) return;
+            if (page.kind === 'load') installed.current = false;
+            current().onPage(page);
           });
           const route = current().route;
           return invoke('browser_panel_open', { panel, url: current().url, bounds, events, userAgent, route: route && proxyOptions(route) });
@@ -105,6 +176,7 @@ export function DesktopPage({ ref, session, invoke, active, url, userAgent, scal
     place();
     return () => {
       disposed = true;
+      visible.current = false;
       resize.disconnect();
       overlays.disconnect();
       window.removeEventListener('resize', place);

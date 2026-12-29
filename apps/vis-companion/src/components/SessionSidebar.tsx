@@ -4,7 +4,8 @@ import { change, dock, full, initial, position, groups, layout, remove, restore,
 import { DropdownMenu } from './ui/dropdown-menu';
 import { WorkspaceDivider } from './WorkspaceDivider';
 
-import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { BrowserContext } from '../lib/browser-control';
+import { useContext, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { EDGE_EASING, EDGE_PARALLAX, EDGE_SETTLE_MS } from '../lib/edge-back';
 import type { GatewayClient } from '../lib/gateway';
 import { cn } from '../lib/utils';
@@ -148,6 +149,28 @@ function Workspace({ fileGroup, storage, scope, sid, kinds, selected, onSelect, 
     activate(dock(tree, tab, group, edge, before), tab.id);
   }
 
+  const control = useContext(BrowserContext);
+  useLayoutEffect(() => {
+    if (!control?.enabled) return;
+    return control.tabs.bind({
+      open: slot => place({ id: slot, kind: 'browser' }, focused),
+      focus: slot => activate(tree, slot),
+      close: slot => {
+        const owner = list.find(group => group.tabs.some(tab => tab.id === slot && tab.kind === 'browser'));
+        if (!owner) throw new Error('Browser tab closed.');
+        if (owner !== focused || owner.active !== slot) {
+          const next = remove(tree, slot);
+          if (next) {
+            setTree(next);
+            return;
+          }
+        }
+        close(owner, slot);
+        if (!control.visible) onClose();
+      },
+    });
+  });
+
   const root = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const pane = Array.from(root.current?.querySelectorAll<HTMLElement>('[data-workspace-group]') ?? [])
@@ -262,14 +285,14 @@ function Workspace({ fileGroup, storage, scope, sid, kinds, selected, onSelect, 
       </div>;
     })}
     {browsers.map(({ tab, group, box }) => {
-      const active = group.active === tab.id && (!zoom || focused === group);
+      const active = (control?.visible ?? true) && group.active === tab.id && (!zoom || focused === group);
       return <div key={tab.id} style={position(zoom ? full : box)}
         className={cn('pointer-events-none absolute flex flex-col', !active && 'hidden')}
         onFocusCapture={() => { if (focused !== group) activate(tree, tab.id); }}
         onPointerDownCapture={() => { if (focused !== group) activate(tree, tab.id); }}>
         <div className="h-[var(--vis-session-header-height,var(--vis-header-height))] shrink-0" />
         <div className={cn('flex min-h-0 flex-1 flex-col overflow-auto', !moving && 'pointer-events-auto')}>
-          <BrowserPanel session={JSON.stringify(['browser', scope, sid, tab.id])} scope={scope}
+          <BrowserPanel slot={tab.id} session={JSON.stringify(['browser', scope, sid, tab.id])} scope={scope}
             active={active} focused={focused === group} />
         </div>
       </div>;

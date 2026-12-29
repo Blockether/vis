@@ -1,0 +1,14 @@
+export const keys = ['Enter', 'Escape', 'Tab', 'Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Backspace', 'Home', 'End', 'PageUp', 'PageDown'] as const;
+export const directions = ['up', 'down', 'left', 'right'] as const;
+
+export type PageCommand =
+  | { kind: 'screenshot' }
+  | { kind: 'snapshot' | 'console' | 'network.list' | 'trace.start' | 'trace.stop' | 'trace.analyze' | 'heap.snapshot' | 'detach' }
+  | { kind: 'network.get'; id: string }
+  | { kind: 'wait' | 'find'; text: string }
+  | { kind: 'click'; ref: string }
+  | { kind: 'fill'; ref: string; text: string }
+  | { kind: 'press'; key: typeof keys[number] }
+  | { kind: 'scroll'; direction: typeof directions[number] };
+
+export type BrowserCommand = Exclude<PageCommand, { kind: 'screenshot' }>;

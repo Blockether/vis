@@ -1,6 +1,6 @@
 //! The checks of a client extension and of the result of its call against the contract.
 
-use super::{invalid_manifest, names_overlap, public};
+use super::{Expected, invalid_manifest, names_overlap, public};
 use crate::{
     ApiError,
     rules::{Fault, Shape},
@@ -121,14 +121,25 @@ pub(super) fn duration_warnings(specs: &[ClientExtension]) -> Vec<(String, Strin
     warnings
 }
 
-/// The gateway has no host that can take attachments with a result.
-pub(super) fn result(end: &ClientCallResult) -> Result<(), ApiError> {
-    let attachments = match end {
-        ClientCallResult::Success(end) => &end.attachments,
-        ClientCallResult::Failure(end) => &end.attachments,
+/// A screenshot is exactly one upload ID on success. Other calls cannot publish files.
+pub(super) fn result(expected: Expected, end: &ClientCallResult) -> Result<(), ApiError> {
+    let valid = match end {
+        ClientCallResult::Success(answer) if expected == Expected::Screenshot => {
+            matches!(answer.attachments.as_deref(), Some([id]) if !id.trim().is_empty() && id.len() <= 100)
+        }
+        ClientCallResult::Success(answer) => {
+            answer.attachments.as_deref().is_none_or(<[_]>::is_empty)
+        }
+        ClientCallResult::Failure(answer) => {
+            answer.attachments.as_deref().is_none_or(<[_]>::is_empty)
+        }
     };
-    if attachments.iter().flatten().next().is_some() {
-        return Err(invalid_manifest(Refused::Unknown));
+    if !valid {
+        return Err(public(
+            400,
+            "invalid_client_result",
+            "Only a successful screenshot may supply a single upload ID.",
+        ));
     }
     Ok(())
 }

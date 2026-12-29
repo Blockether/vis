@@ -218,9 +218,11 @@ pub(super) async fn call_observed(
     name: &str,
     args: vis_contract::services::Arguments,
     waiting: &(dyn Fn(bool) + Sync),
-) -> Result<serde_json::Value, vis_gateway_core::ApiError> {
+) -> Result<vis_contract::extensions::ClientCallResultSuccess, vis_gateway_core::ApiError> {
+    use extensions::client::Expected;
     use vis_contract::extensions::ClientCallResult;
     use vis_gateway_core::ApiError;
+    use vis_tools::browser::Tool;
     let binding = binding.ok_or_else(|| {
         extensions::client::owner_error("No client extension owns this callback.")
     })?;
@@ -228,10 +230,21 @@ pub(super) async fn call_observed(
         gw.ports().random.uuid().ok_or_else(|| {
             ApiError::new(500, "internal-error", "Cannot generate a client call ID.")
         })?;
-    let pending =
-        gw.services()
-            .client_extensions
-            .invoke(binding, id, name, args.positional, args.named)?;
+    let browser = Tool::from_wire(name);
+    if let Some(action) = browser {
+        action
+            .validate(&args)
+            .map_err(|why| ApiError::new(400, "invalid-arguments", why))?;
+    }
+    let expected = if browser == Some(Tool::Screenshot) {
+        Expected::Screenshot
+    } else {
+        Expected::Value
+    };
+    let pending = gw
+        .services()
+        .client_extensions
+        .invoke(binding, id, name, args, expected)?;
     let mut pending = std::pin::pin!(pending);
     let observed = std::future::poll_fn(|cx| {
         let step = pending.as_mut().poll(cx);
@@ -248,7 +261,7 @@ pub(super) async fn call_observed(
             )
         })??;
     match reply {
-        ClientCallResult::Success(answer) => Ok(answer.result.unwrap_or_default()),
+        ClientCallResult::Success(answer) => Ok(answer),
         ClientCallResult::Failure(answer) => Err(ApiError::new(
             400,
             "client_call_failed",
