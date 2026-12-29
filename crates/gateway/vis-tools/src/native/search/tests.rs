@@ -95,6 +95,20 @@ fn a_match_in_a_line_of_megabytes_is_shown_and_the_line_is_cut() {
     }
 }
 
+// Bug: a file with two matches after a full page was not counted, a file with one match was.
+#[test]
+fn a_full_page_counts_each_later_file_with_a_match() {
+    let project = Project::new("later");
+    project.write("a.txt", "needle\n");
+    project.write("b.txt", "needle\nneedle\n");
+    project.write("c.txt", "needle\n");
+    let text = project.grep(json!({"query": "needle", "limit": 1}));
+    assert_eq!(
+        text.lines().next().unwrap(),
+        "grep 'needle'  1 hit · 1 of 3 files  capped by limit, next \"offset\": 1; 2 more files match — add \"is_files_only\": True for every file with its hit count"
+    );
+}
+
 #[test]
 fn a_file_that_is_not_searched_is_named() {
     let project = Project::new("skipped");

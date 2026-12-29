@@ -396,11 +396,10 @@ impl Scan<'_> {
             if !self.tests.matches(row) {
                 continue;
             }
-            if self.cap.is_some() && (self.spec.files_only || !hits.is_empty()) {
+            // One match is enough to count a file after the page.
+            if self.cap.is_some() {
                 self.more = true;
-                if hits.is_empty() {
-                    self.total_files += 1;
-                }
+                self.total_files += 1;
                 return true;
             }
             exact_hit_count += 1;
@@ -412,10 +411,6 @@ impl Scan<'_> {
             return false;
         }
         self.total_files += 1;
-        if self.cap.is_some() {
-            self.more = true;
-            return true;
-        }
         if self.spec.files_only {
             if self.total_files <= self.spec.offset {
                 return true;
