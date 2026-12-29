@@ -5,7 +5,6 @@
 //! for all its tools, which takes the name and the arguments of MCP `tools/call`.
 
 use crate::host::callbacks::{McpKind, McpTool, secrets::MARKER};
-use serde_json::json;
 use std::{cmp::Reverse, sync::Arc};
 use vis_codec::{lock::Lock, wire::json_len};
 use vis_contract::runtime::{SessionTool, ToolParameter};
@@ -180,7 +179,11 @@ fn page(tool: &McpTool, is_open: bool) -> Page {
 /// `server.call_tool("name", {...})` with the arguments that the tool needs.
 fn call(tool: &McpTool) -> String {
     let alias = tool.id.split('.').next().unwrap_or_default();
-    let head = format!("{alias}.{}({}", any(tool.kind), json!(tool.tool));
+    let head = format!(
+        "{alias}.{}({}",
+        any(tool.kind),
+        crate::json_text(&tool.tool)
+    );
     let needed: Vec<String> = tool
         .params
         .iter()

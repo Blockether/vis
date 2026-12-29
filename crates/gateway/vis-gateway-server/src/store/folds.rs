@@ -58,7 +58,7 @@ fn with_authors(mut message: Message, labels: Option<&Vec<&MessageAuthor>>) -> M
             summarized_authors: labels,
             grants_authority: false,
         };
-        let text = serde_json::json!(authors).to_string();
+        let text = crate::json_text(&authors);
         message
             .parts
             .push(vis_llm_providers::canonical::Content::Text { text }.into());

@@ -257,7 +257,7 @@ impl Launch {
             command.envs(&access.environment);
         }
         if access.is_some() || !programs.is_empty() {
-            command.env("VIS_EXTENSION_EXECUTABLES", json!(programs).to_string());
+            command.env("VIS_EXTENSION_EXECUTABLES", crate::json_text(programs));
         }
         if let Some(proxy) = proxy {
             command.envs(proxy.environment());

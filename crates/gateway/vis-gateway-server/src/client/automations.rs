@@ -219,7 +219,7 @@ pub(super) fn call(endpoint: &Endpoint, command: &str, args: &Arguments) -> io::
     let name = label(row);
     let path = format!("{PATH}/{}", row.id);
     let out = match command {
-        RowCommand::Show if is_json => format!("{}\n", json!(row)),
+        RowCommand::Show if is_json => format!("{}\n", crate::json_text(row)),
         RowCommand::Show => show(row),
         RowCommand::Run => {
             let run: Run = endpoint.request(Method::POST, &format!("{path}/run"), None)?;

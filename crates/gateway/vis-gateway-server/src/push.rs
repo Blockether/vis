@@ -1,6 +1,5 @@
 //! Native delivery over the provider HTTP port. No credential is logged.
 use serde::Deserialize;
-use serde_json::json;
 use std::{
     borrow::Cow,
     path::PathBuf,
@@ -100,7 +99,7 @@ impl NativePush {
             method: Method::Post,
             url: format!("{url}{}", vis_gateway_core::relay::PUSH),
             headers,
-            body: json!(push).to_string().into_bytes(),
+            body: crate::json_text(&push).into_bytes(),
         };
         let first = self.post(request.clone(), grant).await;
         if matches!(first.status, 0 | 502 | 503 | 504) {
@@ -266,6 +265,7 @@ mod tests {
     };
     use hyper_util::rt::TokioIo;
     use serde_json::Value;
+    use serde_json::json;
     use std::{
         convert::Infallible,
         sync::{

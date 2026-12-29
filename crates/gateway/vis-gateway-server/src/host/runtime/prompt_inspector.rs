@@ -2,7 +2,7 @@
 
 use super::{Installed, can_run, package_tool, prompt_cache};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     collections::BTreeSet,
     fs::File,
@@ -250,7 +250,7 @@ impl Installed {
             })?;
             let (value, whole) = shown.map_err(api_error)?;
             let shown = prompt_cache::Shown {
-                bytes: vis_codec::wire::canonical_json_str(&json!(value))
+                bytes: vis_codec::wire::canonical_json_str(&value)
                     .into_bytes()
                     .into(),
                 whole: whole.into(),
@@ -266,7 +266,7 @@ impl Installed {
         })?;
         prompt::apply_count(&mut document, tokens);
         Ok(Some(
-            vis_codec::wire::canonical_json_str(&json!(document))
+            vis_codec::wire::canonical_json_str(&document)
                 .into_bytes()
                 .into(),
         ))

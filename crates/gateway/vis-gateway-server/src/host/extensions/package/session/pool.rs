@@ -121,7 +121,7 @@ mod unix {
             if !prepared.programs.is_empty() {
                 environment.insert(
                     "VIS_EXTENSION_EXECUTABLES".into(),
-                    json!(prepared.programs).to_string(),
+                    crate::json_text(&prepared.programs),
                 );
             }
             let lane = InstalledLane {

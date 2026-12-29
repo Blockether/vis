@@ -2,7 +2,6 @@
 use super::{failed, mobile};
 use ring::{rand, signature::EcdsaKeyPair};
 use serde::{Deserialize, Serialize};
-use serde_json::json;
 use std::{
     borrow::Cow,
     fs,
@@ -242,7 +241,7 @@ pub(super) fn send<'a>(
             let collapse = collapse.get(..end).unwrap_or_default();
             headers.insert("apns-collapse-id".into(), collapse.into());
         }
-        let body = json!(Push::new(alert)).to_string().into_bytes();
+        let body = crate::json_text(&Push::new(alert)).into_bytes();
         let mut environment = if device.environment.is_empty() {
             config.environment
         } else {

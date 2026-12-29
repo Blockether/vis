@@ -2,7 +2,6 @@
 
 use crate::server::{NativeRandom, host_name};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use serde_json::json;
 use std::{
     fs::{self, File, OpenOptions},
     io::{self, Write},
@@ -365,10 +364,7 @@ impl Registry {
     }
 
     fn write_entry(&self) -> io::Result<()> {
-        write_atomic(
-            &self.path,
-            canonical_json_str(&json!(self.entry)).as_bytes(),
-        )
+        write_atomic(&self.path, canonical_json_str(&self.entry).as_bytes())
     }
 
     /// The file has this entry, or the one of another live gateway.

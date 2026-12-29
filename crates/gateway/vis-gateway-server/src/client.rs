@@ -638,7 +638,7 @@ impl<'a> Target<'a> {
             pid: child.id().into(),
             started_at: Some(started_at),
         };
-        if let Err(err) = discovery::write_atomic(boot, json!(record).to_string().as_bytes()) {
+        if let Err(err) = discovery::write_atomic(boot, crate::json_text(&record).as_bytes()) {
             let _ = child.kill();
             let _ = child.wait();
             return Err(err);

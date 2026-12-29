@@ -8,7 +8,6 @@ use ring::{
     },
 };
 use serde::Serialize;
-use serde_json::json;
 use vis_codec::base64::{base64_decode, base64_encode};
 use vis_gateway_core::mcp::oauth::base64url;
 
@@ -200,7 +199,7 @@ impl Key {
         nonce: Option<&str>,
         now_ms: u64,
     ) -> Option<String> {
-        let header = json!(ProofHeader {
+        let header = crate::json_text(&ProofHeader {
             typ: "dpop+jwt",
             alg: "ES256",
             jwk: &self.jwk,
@@ -216,8 +215,8 @@ impl Key {
         };
         let input = format!(
             "{}.{}",
-            base64url(header.to_string().as_bytes()),
-            base64url(json!(claims).to_string().as_bytes())
+            base64url(header.as_bytes()),
+            base64url(crate::json_text(&claims).as_bytes())
         );
         let signature = self
             .pair
@@ -293,8 +292,8 @@ pub(super) fn client_assertion(
         });
     }
     let now = now_ms / 1000;
-    let header = json!(AssertionHeader { alg, typ: "JWT" });
-    let claims = json!(Assertion {
+    let header = crate::json_text(&AssertionHeader { alg, typ: "JWT" });
+    let claims = crate::json_text(&Assertion {
         iss: client,
         sub: client,
         aud: issuer,
@@ -304,8 +303,8 @@ pub(super) fn client_assertion(
     });
     let input = format!(
         "{}.{}",
-        base64url(header.to_string().as_bytes()),
-        base64url(claims.to_string().as_bytes())
+        base64url(header.as_bytes()),
+        base64url(claims.as_bytes())
     );
     let signature = match (ec, rsa) {
         (Some(pair), _) => pair
@@ -329,6 +328,7 @@ pub(super) mod tests {
     use super::*;
     use ring::signature::{ECDSA_P256_SHA256_FIXED, UnparsedPublicKey};
     use serde_json::Value;
+    use serde_json::json;
 
     pub(crate) fn verify(jws: &str, jwk: &Jwk) -> Value {
         let mut parts = jws.split('.');

@@ -280,8 +280,8 @@ pub(super) fn send<'a>(
         };
         let endpoint = crate::nonblank("VIS_FCM_ENDPOINT");
         let base = endpoint.as_deref().and_then(usable_relay).unwrap_or(FCM);
-        let body = json!(Envelope {
-            message: Message::new(token, alert)
+        let body = crate::json_text(&Envelope {
+            message: Message::new(token, alert),
         });
         let Some((status, answer)) = mobile::request(
             http,
@@ -292,7 +292,7 @@ pub(super) fn send<'a>(
                     ("authorization".into(), format!("Bearer {access}")),
                     ("content-type".into(), "application/json".into()),
                 ]),
-                body: body.to_string().into_bytes(),
+                body: body.into_bytes(),
             },
         )
         .await

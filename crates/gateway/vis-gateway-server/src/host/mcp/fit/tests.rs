@@ -3,6 +3,7 @@ use crate::host::{
     callbacks::Bindings,
     runtime::{bindings, catalog},
 };
+use serde_json::json;
 use vis_contract::runtime::ToolParameterKind;
 use vis_guest::{
     CallId, Namespace,

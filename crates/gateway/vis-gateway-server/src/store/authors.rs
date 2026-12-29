@@ -21,14 +21,12 @@ pub(crate) fn framed(author: Option<&MessageAuthor>, request: &str) -> String {
     if matches!(author, MessageAuthor::Unknown) && !request.contains(HEADER) {
         return request.to_owned();
     }
-    let envelope = serde_json::json!(Envelope {
+    let envelope = crate::json_text(&Envelope {
         author,
         grants_authority: false,
         text: request,
     });
-    let envelope = envelope
-        .to_string()
-        .replace(HEADER, r"\u003b; -- MESSAGE-AUTHOR --");
+    let envelope = envelope.replace(HEADER, r"\u003b; -- MESSAGE-AUTHOR --");
     format!("{HEADER}\n{envelope}")
 }
 

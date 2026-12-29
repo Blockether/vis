@@ -3,7 +3,6 @@ use super::mobile::{self, ES256};
 use hyper::Uri;
 use ring::{aead, agreement, hmac, rand, signature};
 use serde::{Deserialize, Serialize};
-use serde_json::json;
 use std::{
     fs,
     io::{self, Read},
@@ -308,13 +307,12 @@ fn request(home: &Path, token: &str, alert: &Alert) -> Result<HttpRequest, Verdi
     } else {
         None
     };
-    let payload = json!(Notice {
+    let payload = crate::json_text(&Notice {
         title: &alert.title,
         body: &alert.body,
         data: &alert.data,
         tag,
     });
-    let payload = payload.to_string();
     if payload.len() > MAX_PAYLOAD {
         return Err(result(413, "payload-too-large"));
     }
@@ -356,6 +354,7 @@ pub(super) async fn send(http: &NativeHttp, home: &Path, token: &str, alert: &Al
 mod tests {
     use super::*;
     use ring::hkdf;
+    use serde_json::json;
     use signature::KeyPair as _;
 
     #[test]

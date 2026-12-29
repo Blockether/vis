@@ -259,7 +259,7 @@ impl WorkerLaunch {
         environment.insert("VIS_HOME".into(), run);
         environment.insert(
             "VIS_EXTENSION_EXECUTABLES".into(),
-            json!(access.approved_programs()).to_string(),
+            crate::json_text(access.approved_programs()),
         );
         if let Some(proxy) = proxy {
             environment.extend(proxy.environment());

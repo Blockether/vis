@@ -2,7 +2,7 @@
 
 use hyper::Uri;
 use serde::{Deserialize as _, Serialize, de::DeserializeOwned};
-use serde_json::{Value, json};
+use serde_json::Value;
 use shapes::{
     Client, ClientAuth, Earlier, Registration, ResourceMeta, ServerMeta, SignIn, TokenAnswer,
 };
@@ -624,7 +624,7 @@ impl Login {
                 has_origin(url) && found.server.token_endpoint.as_ref().is_some_and(has_origin)
             })
             .ok_or_else(|| refuse("set auth.client_id or publish a registration endpoint"))?;
-        let body = json!(Registration {
+        let body = crate::json_text(&Registration {
             client_name: target.auth.client_name.as_deref().unwrap_or("Claude Code"),
             application_type: "native",
             redirect_uris: [redirect],
@@ -634,7 +634,7 @@ impl Login {
             scope,
         });
         let json = Headers::from([("content-type".into(), "application/json".into())]);
-        self.request::<Client>(Method::Post, endpoint, json, body.to_string().into_bytes())
+        self.request::<Client>(Method::Post, endpoint, json, body.into_bytes())
             .await?
             .ok_or_else(|| refuse("no registration endpoint"))?
             .client_id
@@ -1398,6 +1398,7 @@ async fn callback(login: Weak<Login>, id: String, redirect: String, listener: Tc
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     use vis_contract::config::McpServer;
 
     struct NoHttp;

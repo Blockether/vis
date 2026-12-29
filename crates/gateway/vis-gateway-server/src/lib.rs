@@ -29,6 +29,11 @@ macro_rules! glog {
     };
 }
 
+/// The JSON text of a type of this crate.
+pub(crate) fn json_text(value: &(impl serde::Serialize + ?Sized)) -> String {
+    vis_codec::json::to_string(value).unwrap_or_default()
+}
+
 mod awake;
 mod client;
 #[cfg(feature = "identity-bootstrap")]
@@ -253,7 +258,7 @@ pub(crate) fn host_build() -> String {
         revision,
         sdk_version: sdk,
     };
-    serde_json::json!(build).to_string()
+    json_text(&build)
 }
 
 fn build_id() -> Option<String> {
