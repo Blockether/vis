@@ -2,7 +2,7 @@
 
 use super::{
     Cause, Info, Rpc,
-    features::{self, Extensions, Features, Given},
+    features::{self, Capabilities, ClientInfo, Extensions, Features, Given},
     invalid, limit,
 };
 use serde::{Deserialize, Serialize};
@@ -36,26 +36,47 @@ fn parameters(params: Value) -> Result<Map<String, Value>, ApiError> {
     Ok(fields)
 }
 
+/// The parameters of a request, with what a stateless server has to know about the client.
+#[derive(Serialize)]
+struct Annotated {
+    #[serde(flatten)]
+    params: Map<String, Value>,
+    #[serde(rename = "_meta")]
+    meta: Meta,
+}
+
+#[derive(Serialize)]
+struct Meta {
+    #[serde(rename = "io.modelcontextprotocol/protocolVersion")]
+    protocol_version: &'static str,
+    #[serde(rename = "io.modelcontextprotocol/clientCapabilities")]
+    capabilities: Capabilities,
+    #[serde(rename = "io.modelcontextprotocol/clientInfo")]
+    client: ClientInfo,
+}
+
 pub(super) fn annotate(params: Value, features: &Features) -> Result<Value, ApiError> {
-    let mut params = parameters(params)?;
-    let meta = params.get("_meta").and_then(Value::as_object);
-    let mut meta = meta.cloned().unwrap_or_default();
-    meta.insert(
-        "io.modelcontextprotocol/protocolVersion".into(),
-        VERSION.into(),
-    );
     let mut capabilities = features.capabilities();
     capabilities.extensions = Some(Extensions { tasks: Empty {} });
-    meta.insert(
-        "io.modelcontextprotocol/clientCapabilities".into(),
-        json!(capabilities),
-    );
-    meta.insert(
-        "io.modelcontextprotocol/clientInfo".into(),
-        json!(features::CLIENT),
-    );
-    params.insert("_meta".into(), Value::Object(meta));
-    Ok(Value::Object(params))
+    Ok(json!(Annotated {
+        params: parameters(params)?,
+        meta: Meta {
+            protocol_version: VERSION,
+            capabilities,
+            client: features::CLIENT,
+        },
+    }))
+}
+
+/// The parameters of a call that goes on with the answers of the person.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Resumed {
+    #[serde(flatten)]
+    params: Map<String, Value>,
+    input_responses: Responses,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    request_state: Option<Value>,
 }
 
 /// The parts of a result that say how the call goes on.
@@ -170,12 +191,11 @@ impl Client {
             if responses.is_empty() {
                 return Err(invalid());
             }
-            let mut fields = parameters(params.clone())?;
-            fields.insert("inputResponses".into(), json!(responses));
-            if let Some(state) = step.request_state {
-                fields.insert("requestState".into(), state);
-            }
-            sent = Value::Object(fields);
+            sent = json!(Resumed {
+                params: parameters(params.clone())?,
+                input_responses: responses,
+                request_state: step.request_state,
+            });
         };
         let mut cancel = Cancel {
             rpc,

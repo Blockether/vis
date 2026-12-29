@@ -19,8 +19,8 @@ pub use http::{HttpMcp, Prover};
 pub mod stdio;
 
 use features::{Capabilities, ClientInfo, Features, Given};
-use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
+use serde::{Deserialize, Serialize, de::IgnoredAny};
+use serde_json::{Value, json};
 use std::{
     future::poll_fn,
     sync::{
@@ -29,7 +29,7 @@ use std::{
     },
     task::Poll,
 };
-use vis_contract::foreign::{self, count, fields, filled, integer, words};
+use vis_contract::foreign::{self, count, filled, given, integer, object, words};
 use vis_gateway_core::mcp::rpc::{
     Answer, Empty, Fault, Message, Page, invalid_response as invalid,
 };
@@ -217,8 +217,20 @@ struct Info {
     protocol_version: Option<String>,
     #[serde(deserialize_with = "words")]
     supported_versions: Vec<String>,
-    #[serde(deserialize_with = "fields")]
-    capabilities: Option<Map<String, Value>>,
+    #[serde(deserialize_with = "object")]
+    capabilities: Offered,
+}
+
+/// The lists that a server has. It gives an object, often an empty one, for each.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Offered {
+    #[serde(deserialize_with = "given")]
+    tools: Option<IgnoredAny>,
+    #[serde(deserialize_with = "given")]
+    resources: Option<IgnoredAny>,
+    #[serde(deserialize_with = "given")]
+    prompts: Option<IgnoredAny>,
 }
 
 /// Why a request to a server failed.
@@ -308,43 +320,49 @@ async fn handshake(rpc: &dyn Rpc, info: Result<Info, ApiError>) -> Result<Catalo
 
 async fn read_catalog(rpc: &dyn Rpc, info: &Info) -> Result<Catalog, ApiError> {
     let mut catalog = Catalog::default();
-    for (capability, target) in [
-        ("tools", &mut catalog.tools),
-        ("resources", &mut catalog.resources),
-        ("prompts", &mut catalog.prompts),
-    ] {
-        let mut offered = info.capabilities.iter();
-        if offered.any(|names| names.contains_key(capability)) {
-            *target = read_pages(rpc, capability).await?;
-        }
+    let offered = &info.capabilities;
+    if offered.tools.is_some() {
+        catalog.tools = read_pages(rpc, "tools/list", |page| page.tools).await?;
+    }
+    if offered.resources.is_some() {
+        catalog.resources = read_pages(rpc, "resources/list", |page| page.resources).await?;
+    }
+    if offered.prompts.is_some() {
+        catalog.prompts = read_pages(rpc, "prompts/list", |page| page.prompts).await?;
     }
     Ok(catalog)
 }
 
+/// One page of a list. It has only the rows of the method that asked.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Listed {
+    tools: Option<Vec<Value>>,
+    resources: Option<Vec<Value>>,
+    prompts: Option<Vec<Value>>,
+    #[serde(rename = "nextCursor", deserialize_with = "filled")]
+    next: Option<String>,
+}
+
 /// All rows of one list of the server.
-async fn read_pages(rpc: &dyn Rpc, capability: &str) -> Result<Vec<Value>, ApiError> {
-    #[derive(Default, Deserialize)]
-    #[serde(default)]
-    struct Next {
-        #[serde(rename = "nextCursor", deserialize_with = "filled")]
-        cursor: Option<String>,
-    }
-    let method = format!("{capability}/list");
+async fn read_pages(
+    rpc: &dyn Rpc,
+    method: &str,
+    of: fn(Listed) -> Option<Vec<Value>>,
+) -> Result<Vec<Value>, ApiError> {
     let mut rows = Vec::new();
     let mut cursor: Option<String> = None;
     for _ in 0..64 {
         let ask = Page {
             cursor: cursor.as_deref(),
         };
-        let mut page = rpc.send(&method, json!(ask), true).await?;
-        let Some(Value::Array(more)) = page.get_mut(capability).map(Value::take) else {
-            return Err(invalid());
-        };
+        let mut page: Listed = foreign::view(rpc.send(method, json!(ask), true).await?);
+        let next = page.next.take();
+        let more = of(page).ok_or_else(invalid)?;
         if rows.len() + more.len() > 4096 {
             return Err(limit());
         }
         rows.extend(more);
-        let next = foreign::view::<Next>(&page).cursor;
         if next.is_none() {
             return Ok(rows);
         }
