@@ -103,7 +103,7 @@ class FoldReplayTest(unittest.TestCase):
             f'async def save():\n    return await fold_session("t1/i1", "{gist}")\n'
             'class Client:\n    async def fold_session(self, key, text):\n'
             '        return len(text)\nsession = Client()',
-            f'print(await save())\nprint(await fold_session("t1/i1", "{gist}"))',
+            f'print(await save())\nprint(await session.fold_session("t1/i1", "{gist}"))',
         ]
         with gateway(scripted=False, chat=script(requests, blocks)) as client:
             sid = client.prompt("Keep the method intact.")["session_id"]
@@ -156,29 +156,27 @@ class FoldReplayTest(unittest.TestCase):
             cut = {1: '(println "sibling output")\n(println (+ 19 23))'}
         else:
             self.assertEqual(tool, "py3")
-            example = package["session"].get("presentation", {}).get("fold_call", "")
-            fold = "fold_session" if "await fold_session(" in example else "fold_session"
-            duplicate = f'print(await {fold}("t1/i11", "{repeat}"))'
+            duplicate = f'print(await fold_session("t1/i11", "{repeat}"))'
             detail = "Gdańsk; 'ok'\n# line two"
             note = 'second "check"'
             literals.update({5: detail, 7: note})
             blocks = [
                 'print("old value")',
-                f'print("sibling output")\nprint(await {fold}("t1/i1", "{gist}"))\n'
+                f'print("sibling output")\nprint(await fold_session("t1/i1", "{gist}"))\n'
                 'print(19 + 23)',
                 'print("more work")',
-                f'note = "variable value"\nprint(await {fold}("t1/i3", note))',
+                f'note = "variable value"\nprint(await fold_session("t1/i3", note))',
                 'print("old detail")',
-                f'print("before; fold"); print(await {fold}("t1/i5", """{detail}""")); '
+                f'print("before; fold"); print(await fold_session("t1/i5", """{detail}""")); '
                 'print("after fold")',
                 'print("old note")',
-                f"print(17); await {fold}('t1/i7', '''{note}'''); print(29)",
-                f'async def save():\n    return await {fold}("t1/i9", "saved fact")',
-                f'print(await save()) # ignored; await {fold}("t1/i9", "saved fact")',
+                f"print(17); await fold_session('t1/i7', '''{note}'''); print(29)",
+                f'async def save():\n    return await fold_session("t1/i9", "saved fact")',
+                f'print(await save()) # ignored; await fold_session("t1/i9", "saved fact")',
                 'print("previous")',
                 f'print("{repeat}"); {duplicate}; {duplicate}',
                 'print("old error")',
-                f'print("before error"); await {fold}("t1/i13", """keep this"""); '
+                f'print("before error"); await fold_session("t1/i13", """keep this"""); '
                 'raise RuntimeError("after fold")',
             ]
             cut = {
