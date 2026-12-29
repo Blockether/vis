@@ -462,10 +462,6 @@ impl Hub {
         self.state.lock().sessions.keys().cloned().collect()
     }
 
-    pub fn has_fleet_subscriber(&self) -> bool {
-        Self::has_attach_fleet(&self.state.lock())
-    }
-
     fn offer(&self, state: &mut State, event: &Arc<Event>) -> Vec<Waker> {
         let mut wakes = Vec::new();
         let sid = event.sid();

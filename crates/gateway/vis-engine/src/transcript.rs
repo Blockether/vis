@@ -472,16 +472,6 @@ fn sendable(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
 }
 
-/// The supplied history must be a settled store snapshot. The current turn is not replayed.
-pub fn prior_turn(
-    turn: &Turn,
-    steps: &[Step],
-    current_position: u64,
-    target: Option<&Route>,
-) -> Vec<Message> {
-    project_history(&[(turn, steps)], &[], current_position, target, &[])
-}
-
 /// Rebuild prior boundaries and current steps in send order. A newer gist that
 /// covers an older one takes its place. A fold never changes saved history.
 pub fn project_history(

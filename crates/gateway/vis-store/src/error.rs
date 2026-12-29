@@ -48,11 +48,6 @@ impl Error {
     pub fn backend(error: impl std::error::Error + Send + Sync + 'static) -> Self {
         Self::Backend(Box::new(error))
     }
-
-    /// Whether another write won. The caller can read again and retry.
-    pub fn is_conflict(&self) -> bool {
-        matches!(self, Self::Conflict(_))
-    }
 }
 
 impl fmt::Display for Error {

@@ -588,9 +588,6 @@ impl SessionQueue {
     pub fn is_paused(&self) -> bool {
         self.paused.is_some()
     }
-    pub fn hold_reason(&self) -> Option<QueuePauseReason> {
-        self.paused.map(|hold| hold.reason)
-    }
     pub fn hold(&self) -> Option<QueueHold> {
         self.paused
     }

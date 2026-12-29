@@ -570,13 +570,6 @@ impl Hub {
         wakes
     }
 
-    pub(super) fn has_attach_fleet(state: &State) -> bool {
-        state.attach.values().filter_map(Weak::upgrade).any(|q| {
-            let q = q.lock();
-            !q.closed && q.fleet
-        })
-    }
-
     pub(super) fn has_attach_watcher(state: &State, sid: &str) -> bool {
         state.attach.values().filter_map(Weak::upgrade).any(|q| {
             let q = q.lock();
