@@ -2,6 +2,7 @@ import { SaveIndicator } from '@/components/ui/save-status';
 import { type SaveStatus } from '@/components/ui/use-save-status';
 import type { ReactNode } from 'react';
 import { SettingInfo } from '@/components/ui/setting-info';
+import { pickerFrame } from '@/components/ui/classes';
 import { Select } from '@/components/ui/select';
 import { FontPreview } from './FontPreview';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
@@ -31,7 +32,7 @@ export function AppearanceRows({ theme, status, onTheme }: {
     <div>
       <div className="appearance-choices flex flex-wrap items-center justify-between gap-x-(--layout-xxl) gap-y-(--layout-xs) px-(--layout-gutter) pb-(--layout-sm)">
         <GeneralRow compact label="Theme" status={status}>
-          <Select aria-label="Theme" className="picker-height type-appearance min-w-32 ring-1 ring-inset ring-field-edge"
+          <Select aria-label="Theme" className={`${pickerFrame} type-appearance min-w-32`}
             options={families.map((item) => ({
               value: item[mode],
               label: item.label,

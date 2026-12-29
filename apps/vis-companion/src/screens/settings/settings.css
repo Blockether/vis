@@ -1,5 +1,5 @@
 /* Shared controls keep their normal style outside the settings dialogs. */
-.settings-view :is([data-slot="input"], [data-slot="select-trigger"], [data-slot="alert"], [data-slot="item-choice"], button, textarea):not([data-transcript-preview] *),
+.settings-view :is([data-slot="input"], [data-slot="select-trigger"], [data-slot="alert"], [data-slot="item-choice"], button, textarea):not(.picker-height, [data-transcript-preview] *),
 .settings-view .divide-y > :not(.settings-expanded, [data-transcript-preview] *) {
   border-width: 0;
 }
@@ -68,7 +68,7 @@
   margin-block: 0;
 }
 
-/* Both pickers share a column, including the optional Tokyo variant. */
+/* Both pickers share a column. */
 @media (width < 40rem) {
   .appearance-choices {
     display: grid;

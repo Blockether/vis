@@ -603,7 +603,6 @@
       --vis-settings-close-icon: --spacing(4);
       --vis-settings-picker-width: --spacing(44);
       --vis-picker-inset: var(--vis-space-sm);
-      --vis-diagnostics-row-height: var(--vis-compact-height);
       --vis-settings-gap: --spacing(1.5);
     }
   }

@@ -11,12 +11,12 @@ import { SettingsPanel } from './SettingsLayout';
 
 function DiagnosticFact({ label, value }: { label: string; value: string }) {
   return (
-    <tr className="border-b border-edge last:border-b-0">
-      <th scope="row" className="h-(--layout-diagnostics-row) border-r border-edge bg-panel-2 px-(--layout-gutter) text-left type-description emphasis-strong text-dialog-hint">
+    <tr className="h-(--layout-diagnostics-row) border-b border-edge last:border-b-0 type-control-copy">
+      <th scope="row" className="border-r border-edge bg-panel-2 px-(--layout-picker-inset) text-left align-middle emphasis-strong text-dialog-hint">
         {label}
       </th>
-      <td className="px-(--layout-gutter) text-right text-white [overflow-wrap:anywhere]">
-        <Text variant="setting-value" ink="inherit">{value}</Text>
+      <td className="px-(--layout-picker-inset) text-right align-middle emphasis-regular text-setting-value [overflow-wrap:anywhere]">
+        {value}
       </td>
     </tr>
   );

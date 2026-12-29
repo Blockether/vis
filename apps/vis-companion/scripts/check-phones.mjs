@@ -1,6 +1,28 @@
 import assert from 'node:assert/strict';
 import { expectedScale } from './check-icons.mjs';
 
+async function checkApplicationRows(page, height, diagnostics = height) {
+  const { frames, rows, type } = await page.evaluate(() => {
+    const table = document.querySelector('[aria-label="Application diagnostics"]');
+    const frames = ['Theme', 'Mode'].map((name) => {
+      const el = document.querySelector('[aria-label="' + name + '"]');
+      return [el.offsetHeight, el.clientHeight, getComputedStyle(el).borderTopWidth];
+    });
+    const rows = Array.from(table.rows, (row) => row.getBoundingClientRect().height);
+    const text = [...document.querySelectorAll('.appearance-choices .type-picker-value'),
+      ...Array.from(table.querySelectorAll('th, td'), (cell) => cell.firstElementChild ?? cell)];
+    const type = Array.from(new Set(text.map((node) => {
+      const css = getComputedStyle(node);
+      return css.fontSize + '/' + css.lineHeight;
+    })));
+    return { frames, rows, type };
+  });
+  const frame = [height, height - 2, '1px'];
+  assert.deepEqual(frames, [frame, frame], 'Theme and Mode share a frame');
+  assert.deepEqual(rows, Array(6).fill(diagnostics), 'All diagnostic rows follow the same height');
+  assert.deepEqual(type, ['12px/18px'], 'Picker values and both diagnostic columns share a line height');
+}
+
 // Probe the target itself, including its invisible extension. Adjacent controls
 // must not intercept taps at either edge.
 async function hitArea(control) {
@@ -31,10 +53,8 @@ export async function checkPhones(browser, base) {
     for (const width of [320, 359, 360, 390, 430, 639, 640, 320]) {
       await page.setViewportSize({ width, height: 640 });
       const { action, row, header, compact } = expectedScale(width, false);
-      if (width === 640) {
-        assert.equal(await theme.evaluate((node) => node.offsetHeight), compact);
-        continue;
-      }
+      await checkApplicationRows(page, compact);
+      if (width === 640) continue;
       const result = await page.evaluate(() => {
         const rect = (selector) => document.querySelector(selector).getBoundingClientRect();
         const trigger = rect('[aria-label=Theme]');
@@ -42,12 +62,12 @@ export async function checkPhones(browser, base) {
         const content = document.querySelector('.settings-content');
         return {
           sizes: [rect('[data-slot=dialog-header]').height, rect('[aria-label="All settings"] svg').height,
-            trigger.height, rect('[aria-label=Theme] svg').height, mode.height, rect('th[scope=row]').height],
+            rect('[aria-label=Theme] svg').height],
           aligned: trigger.left === mode.left && trigger.right === mode.right,
           overflow: content.scrollWidth - content.clientWidth,
         };
       });
-      assert.deepEqual(result, { sizes: [header, action, compact, row, compact, compact], aligned: true, overflow: 0 }, 'Settings at ' + width);
+      assert.deepEqual(result, { sizes: [header, action, row], aligned: true, overflow: 0 }, 'Settings at ' + width);
       for (const selector of ['[aria-label="All settings"]', '[data-slot="close-button"]']) {
         assert.ok(await page.locator(selector).first().evaluate((node) => {
           const box = node.getBoundingClientRect();
@@ -77,5 +97,25 @@ export async function checkPhones(browser, base) {
     await search.waitFor();
   } finally {
     await page.close();
+  }
+
+  const desktop = await browser.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
+  try {
+    await desktop.goto(base + 'look.html?scene=Settings&state=navigation&theme=blockether-light');
+    await desktop.getByRole('button', { name: 'Application', exact: true }).click();
+    await desktop.locator('th[scope=row]').first().waitFor();
+    await desktop.evaluate(() => document.fonts.ready);
+    await checkApplicationRows(desktop, 24);
+    const override = await desktop.addStyleTag({ content: ':root { --vis-picker-height: 38px; }' });
+    await checkApplicationRows(desktop, 38);
+    const table = await desktop.addStyleTag({ content: ':root { --vis-diagnostics-row-height: 28px; }' });
+    await checkApplicationRows(desktop, 38, 28);
+    await table.evaluate((el) => el.remove());
+    await override.evaluate((el) => el.remove());
+    await checkApplicationRows(desktop, 24);
+    await desktop.setViewportSize({ width: 320, height: 800 });
+    await checkApplicationRows(desktop, 32);
+  } finally {
+    await desktop.close();
   }
 }

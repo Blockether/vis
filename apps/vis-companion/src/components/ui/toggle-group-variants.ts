@@ -1,9 +1,10 @@
 import { cva } from 'class-variance-authority';
+import { pickerFrame } from './classes';
 
 export const toggleGroupVariants = cva('flex max-w-full', {
   variants: {
     variant: {
-      picker: 'picker-height gap-(--layout-pixel) overflow-hidden border border-field-edge bg-field-edge',
+      picker: [pickerFrame, 'gap-(--layout-pixel) overflow-hidden bg-field-edge'],
       default: 'flex-wrap pl-(--layout-pixel) min-w-0 [&>*]:max-w-full',
       segments: 'flex-wrap pl-(--layout-pixel) pt-(--layout-pixel)',
     },
