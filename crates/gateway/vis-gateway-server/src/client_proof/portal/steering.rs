@@ -27,6 +27,10 @@ impl Post<'_> {
         }
         value.to_str().map_err(|_| Invalid)
     }
+    #[cfg(test)]
+    pub(crate) fn verify_view<R: Admissions>(&self, client: &Client<'_, R>) -> Result<(), Invalid> {
+        self.verify(client)
+    }
     fn verify<R: Admissions>(&self, client: &Client<'_, R>) -> Result<(), Invalid> {
         let host = self.origin.strip_prefix("https://").ok_or(Invalid)?;
         if host.is_empty()

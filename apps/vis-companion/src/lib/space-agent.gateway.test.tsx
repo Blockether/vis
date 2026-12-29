@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 // Opt in with VIS_SPACE_AGENT_TEST_BIN pointing to the libtest executable from
 // cargo test -p vis-gateway-server --features identity-bootstrap --lib --no-run.
-// This is neither a gateway executable nor an HTTP endpoint.
+// HTTP/1 over a private loopback port. Stdio carries test setup and fault controls only.
+import { request } from 'node:http';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { act, render, within } from '@testing-library/react';
@@ -16,7 +17,7 @@ const scenario = 'client_proof::tests::enrollment::credentials::removal::owner_r
 
 function gateway(executable: string) {
   const child = spawn(executable, ['--exact', scenario, '--nocapture'], {
-    env: { ...process.env, VIS_TEST_STEERING_GATEWAY: '1', VIS_TEST_SPACE_AGENT: 'stdio' },
+    env: { ...process.env, VIS_TEST_STEERING_GATEWAY: '1', VIS_TEST_SPACE_AGENT: 'http' },
     timeout: 45_000,
   });
   const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
@@ -41,7 +42,42 @@ function gateway(executable: string) {
     child.stdin.write(`${JSON.stringify(packet)}\n`);
     return next(ack);
   }
-  return { next, send, disconnect() { child.stdin.end(); }, async finish() {
+  let port = 0;
+  async function connect() {
+    const value = await next('port');
+    if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > 65535) throw new Error('Invalid test port');
+    port = value;
+  }
+  type Action = 'offer' | 'ask' | 'read' | 'owner-view' | 'member-history' | 'owner-history';
+  function post(action: Action, init: RequestInit, wrongOrigin = false): Promise<Response> {
+    const headers = new Headers(init.headers);
+    headers.set('Origin', wrongOrigin ? 'https://other.invalid' : `https://127.0.0.1:${port}`);
+    const body = init.body;
+    if (!port || init.method !== 'POST' || typeof body !== 'string') throw new Error('Invalid test request');
+    return new Promise((resolve, reject) => {
+      const req = request({ host: '127.0.0.1', port, path: `/${action}`, method: init.method,
+        headers: Object.fromEntries(headers.entries()), agent: false, signal: init.signal ?? undefined }, res => {
+        const chunks: Buffer[] = [];
+        res.on('data', chunk => chunks.push(chunk));
+        res.on('error', reject);
+        res.on('end', () => resolve(new Response(new Uint8Array(Buffer.concat(chunks)), {
+          status: res.statusCode, headers: { 'Content-Type': res.headers['content-type'] ?? '' },
+        })));
+      });
+      req.on('error', reject);
+      req.setTimeout(8000, () => req.destroy(new Error('HTTP fixture timed out')));
+      req.end(body);
+    });
+  }
+  async function view(kind: Exclude<Action, 'ask' | 'read'>, login: unknown) {
+    if (typeof login !== 'string') throw new Error('Missing fixture login');
+    const init = { method: 'POST', headers: { Authorization: login, 'Content-Type': 'application/json' }, body: '{}' };
+    if (kind === 'offer') expect((await post(kind, init, true)).status).toBe(403);
+    const response = await post(kind, init);
+    expect(response.status).toBe(200);
+    return JSON.parse(await response.text()) as unknown;
+  }
+  return { next, send, post, connect, view, disconnect() { child.stdin.end(); }, async finish() {
     if (!child.stdin.writableEnded) child.stdin.end();
     expect(await closed, errors).toBe(0);
   }, async stop() {
@@ -61,21 +97,22 @@ function panel(io: ReturnType<typeof gateway>, login: unknown, initial: SpaceAge
     login: () => connected ? login : null,
     current: () => connected ? current : null,
     subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
-    async exchange(action, request) {
-      const authorization = new Headers(request.headers).get('Authorization');
-      const body = request.body;
-      if (!authorization || typeof body !== 'string') throw new Error('Missing envelope');
-      const packet = { authorization, body };
-      if (action === 'ask') return Response.json(await io.send(packet, 'asked'));
-      const file = await io.send(packet, 'file');
-      const { index } = JSON.parse(body) as { index: number };
-      if (!Array.isArray(file) || typeof file[0] !== 'string' || !Array.isArray(file[1])) throw new Error('Invalid copy');
-      if (index === 0) {
-        expect(new TextDecoder().decode(Uint8Array.from(file[1]))).toMatch(/^%PDF-1\.7[\s\S]+%%EOF\n$/);
+    async exchange(action, init) {
+      const response = await io.post(action, init);
+      expect(response.status).toBe(200);
+      if (action === 'ask') {
+        // A deliberate replay by the test, not a transport retry.
+        expect((await io.post(action, init)).status).toBe(403);
       } else {
-        expect(file[1]).toEqual(Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgDT0BAAGFASOgl7CaAAAAAElFTkSuQmCC'), char => char.charCodeAt(0)));
+        const bytes = new Uint8Array(await response.clone().arrayBuffer());
+        const { index } = JSON.parse(String(init.body)) as { index: number };
+        if (index === 0) {
+          expect(new TextDecoder().decode(bytes)).toMatch(/^%PDF-1\.7[\s\S]+%%EOF\n$/);
+        } else {
+          expect(Array.from(bytes)).toEqual(Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgDT0BAAGFASOgl7CaAAAAAElFTkSuQmCC'), char => char.charCodeAt(0)));
+        }
       }
-      return new Response(Uint8Array.from(file[1]), { headers: { 'Content-Type': file[0] } });
+      return response;
     },
   });
   const { space, scope } = initial.binding;
@@ -89,7 +126,7 @@ function panel(io: ReturnType<typeof gateway>, login: unknown, initial: SpaceAge
     });
     expect(view.container).toBeEmptyDOMElement();
   }, async history(published: boolean) {
-    const entries = await io.next(`${initial.role}-history`);
+    const entries = await io.view(`${initial.role}-history`, login);
     if (!Array.isArray(entries) || !entries.every(spaceAgentWire.entry)) throw new Error('Invalid history');
     expect(entries).toHaveLength(published ? 1 : 0);
     act(() => {
@@ -128,17 +165,18 @@ function panel(io: ReturnType<typeof gateway>, login: unknown, initial: SpaceAge
   } };
 }
 
-it.skipIf(!binary)('exchanges agent-published Space replies with the isolated Rust gateway and local provider', async () => {
+it.skipIf(!binary)('exchanges agent-published Space replies over isolated loopback HTTP with two logins', async () => {
   if (!binary) throw new Error('Missing test binary');
   const io = gateway(binary);
   const user = userEvent.setup();
   try {
+    await io.connect();
     // EOF must come last. The read side remains available for the test assertions.
     for (const question of ['chat file', 'withhold reply', 'withdraw send', 'restart', 'logout', 'disconnect'] as const) {
       const selected = await io.next('selected');
       if (typeof selected !== 'number' || !Number.isSafeInteger(selected) || selected < 1) throw new Error('Invalid selection');
       const login = await io.next('login');
-      const frame = await io.next('offer');
+      const frame = await io.view('offer', login);
       if (!spaceAgentWire.offer(frame) || !frame.message) throw new Error('Expected file offer');
       const { message, ...binding } = frame;
       expect(message).toBe(selected);
@@ -154,18 +192,20 @@ it.skipIf(!binary)('exchanges agent-published Space replies with the isolated Ru
       if (question !== 'chat file' && question !== 'withhold reply') {
         expect(await io.next('streaming')).toBe(question);
         member.retire();
-        if (question === 'disconnect') {
-          io.disconnect();
-          expect(await io.next('member-history')).toEqual([]);
-        } else {
-          expect(await io.send(question, 'member-history')).toEqual([]);
-        }
-        expect(await io.next('owner-history')).toEqual([]);
+        if (question === 'disconnect') io.disconnect();
+        const reader = await (question === 'disconnect' ? io.next('member-history') : io.send(question, 'member-history'));
+        expect(await io.view('member-history', reader)).toEqual([]);
+        expect(await io.view('owner-history', await io.next('owner-history'))).toEqual([]);
         member.close();
         continue;
       }
       const ownerLogin = await io.next('owner-login');
-      const ownerView = await io.next('owner-view');
+      if (typeof login !== 'string') throw new Error('Missing member login');
+      const denied = await io.post('owner-view', { method: 'POST', body: '{}',
+        headers: { Authorization: login, 'Content-Type': 'application/json' } });
+      expect(denied.status).toBe(403);
+      expect(await denied.text()).toBe('');
+      const ownerView = await io.view('owner-view', ownerLogin);
       if (!spaceAgentWire.ownerView(ownerView)) throw new Error('Expected owner history view');
       expect(ownerView.scope).not.toBe(frame.scope);
       expect(ownerView).toEqual({ ...binding, scope: ownerView.scope });

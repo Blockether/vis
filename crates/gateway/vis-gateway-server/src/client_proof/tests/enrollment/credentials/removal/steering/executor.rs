@@ -22,7 +22,7 @@ use vis_llm_providers::{
     ports::BoxFuture,
 };
 // Only the opt-in Companion integration test runs this binary with stdin.
-// Keep libtest output distinct from frames. No gateway listener or real model.
+// Keep libtest output distinct from frames. Only the loopback fixture listens. No real model.
 use crate::client_proof::portal::{hex, steering::Post};
 const ORIGIN: &str = "https://test.invalid";
 fn authorization(client: &Client<'_, Host>) -> String {
@@ -42,27 +42,9 @@ fn packet(header: &str, bytes: Vec<u8>) -> hyper::Request<Vec<u8>> {
         .body(bytes)
         .unwrap()
 }
-fn incoming<T: serde::Serialize>(
-    client: &Client<'_, Host>,
-    fallback: &T,
-) -> hyper::Request<Vec<u8>> {
-    if !companion() {
-        return packet(
-            &authorization(client),
-            vis_codec::json::to_vec(fallback).unwrap(),
-        );
-    }
-    #[derive(serde::Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Envelope {
-        authorization: String,
-        body: String,
-    }
-    let envelope: Envelope = serde_json::from_slice(&input(&())).unwrap();
-    packet(&envelope.authorization, envelope.body.into_bytes())
-}
+mod http;
 fn companion() -> bool {
-    std::env::var_os("VIS_TEST_SPACE_AGENT").as_deref() == Some(std::ffi::OsStr::new("stdio"))
+    std::env::var_os("VIS_TEST_SPACE_AGENT").as_deref() == Some(std::ffi::OsStr::new("http"))
 }
 fn emit<T: serde::Serialize>(kind: &str, value: &T) {
     use std::io::Write;
@@ -347,6 +329,7 @@ pub(super) async fn exercise<'a>(
     row: &str,
     fail: &std::path::Path,
 ) {
+    let network = http::Wire::new().await;
     use vis_store::SessionStore;
     store
         .session_set_model_pref(base.session, Some("local"), Some("local"), None)
@@ -421,6 +404,7 @@ pub(super) async fn exercise<'a>(
             .is_err()
     );
     share(desk, owner, user, chat_origin.clone(), &[Right::Send]);
+    desk.attach(owner, &mut chat, &room).unwrap();
     let author = vis_store::MessageAuthors::member(base.session, row);
     // A Space grant does not authorize direct steering, nor does either
     // grant confer any right to read, observe, interrupt or approve.
@@ -850,7 +834,15 @@ pub(super) async fn exercise<'a>(
             assert_eq!(view.audience.len(), 2);
             assert_eq!(view.message, Some(selected_id.try_into().unwrap()));
             emit("login", &authorization(user));
-            emit("offer", &view);
+            if companion() {
+                network
+                    .once("/offer", |post| {
+                        assert!(post.verify_view(user).is_err());
+                        http::denied()
+                    })
+                    .await;
+            }
+            network.view("/offer", user, &view).await;
             let ask = vis_contract::space_agent::SpaceAgentAsk {
                 scope: view.scope.clone(),
                 space: view.space.clone(),
@@ -883,7 +875,7 @@ pub(super) async fn exercise<'a>(
                 );
                 assert!(slot.is_some());
             }
-            let wire = incoming(user, &ask);
+            let wire = packet(&authorization(user), vis_codec::json::to_vec(&ask).unwrap());
             assert!(
                 Post {
                     origin: "https://other.invalid",
@@ -892,14 +884,28 @@ pub(super) async fn exercise<'a>(
                 .send(user, desk, &chat, &mut slot)
                 .is_err()
             );
-            let post = Post {
-                origin: ORIGIN,
-                request: &wire,
+            let mut accepted = None;
+            let mut handle = |post: Post<'_>| {
+                let (mention, ack) = post.send(user, desk, &chat, &mut slot).unwrap();
+                assert!(ack.accepted && ack.scope == ask.scope && ack.space == ask.space);
+                accepted = Some(mention);
+                http::json(&ack)
             };
-            let (accepted, ack) = post.send(user, desk, &chat, &mut slot).unwrap();
-            assert!(post.send(user, desk, &chat, &mut slot).is_err());
-            assert!(ack.accepted && ack.scope == ask.scope && ack.space == ask.space);
-            emit("asked", &ack);
+            if companion() {
+                network.once("/ask", handle).await;
+                network
+                    .once("/ask", |post| {
+                        assert!(post.send(user, desk, &chat, &mut slot).is_err());
+                        http::denied()
+                    })
+                    .await;
+            } else {
+                handle(Post {
+                    origin: ORIGIN,
+                    request: &wire,
+                });
+            }
+            let accepted = accepted.unwrap();
             let mut history = view;
             history.message = None;
             history.scope = crate::client_proof::portal::hex(&[44; 32]);
@@ -1308,7 +1314,8 @@ pub(super) async fn exercise<'a>(
                     .into_iter()
                     .map(|row| channel::entry(row).unwrap().unwrap())
                     .collect();
-                emit(kind, &entries);
+                emit(kind, &authorization(reader));
+                network.view(&format!("/{kind}"), reader, &entries).await;
             }
             continue;
         }
@@ -1382,7 +1389,10 @@ pub(super) async fn exercise<'a>(
             assert_eq!(host.pending_count(), 0);
             if let Some(view) = owner_view {
                 emit("owner-login", &authorization(owner));
-                emit("owner-view", &view);
+                if companion() {
+                    network.view("/owner-view", owner, &view).await;
+                }
+                network.view("/owner-view", owner, &view).await;
             }
             if text == "withhold reply" {
                 assert!(outcome.is_none());
@@ -1394,10 +1404,13 @@ pub(super) async fn exercise<'a>(
                 for (kind, viewer) in [("member-history", user), ("owner-history", owner)] {
                     let rows = chat.steering_history(viewer, &room, after).unwrap();
                     assert!(rows.is_empty());
-                    emit(
-                        kind,
-                        &Vec::<vis_contract::space_agent::SpaceAgentEntry>::new(),
-                    );
+                    network
+                        .view(
+                            &format!("/{kind}"),
+                            viewer,
+                            &Vec::<vis_contract::space_agent::SpaceAgentEntry>::new(),
+                        )
+                        .await;
                 }
                 continue;
             }
@@ -1473,23 +1486,22 @@ pub(super) async fn exercise<'a>(
                     let item = items.first().unwrap();
                     assert_eq!(item.body, "answer");
                     assert_eq!(item.agent.len(), 64);
-                    emit(kind, &items);
+                    network.view(&format!("/{kind}"), viewer, &items).await;
                     if companion() {
                         for expected in [chart.clone(), report.clone()] {
-                            let wire = incoming(viewer, &());
-                            let post = Post {
-                                origin: ORIGIN,
-                                request: &wire,
-                            };
-                            assert!(
-                                post.read(phone, &mut chat, &room, &agent, |_| panic!())
-                                    .is_err()
-                            );
-                            post.read(viewer, &mut chat, &room, &agent, |file| {
-                                assert_eq!(file, expected);
-                                emit("file", &(file.media_type, file.bytes));
-                            })
-                            .unwrap();
+                            network
+                                .once("/read", |post| {
+                                    assert!(
+                                        post.read(phone, &mut chat, &room, &agent, |_| panic!())
+                                            .is_err()
+                                    );
+                                    post.read(viewer, &mut chat, &room, &agent, |file| {
+                                        assert_eq!(file, expected);
+                                        http::reply(&file.media_type, file.bytes)
+                                    })
+                                    .unwrap()
+                                })
+                                .await;
                         }
                     }
                 }
