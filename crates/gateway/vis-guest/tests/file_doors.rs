@@ -198,6 +198,8 @@ fn a_path_check_costs_the_same_with_many_rules() {
         })
         .1
     };
+    // The first check also asks the system once what it can do.
+    check();
     let few = check();
     let rule = |i| Rule::literal(tmp.0.join(format!("private-{i}"))).unwrap();
     Arc::make_mut(&mut host.policy.borrow_mut()).deny_read = (0..100).map(rule).collect();
