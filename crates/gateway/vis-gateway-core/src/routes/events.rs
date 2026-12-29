@@ -31,7 +31,7 @@ mod attach;
 mod signals;
 
 pub(crate) use signals::Subscriptions;
-pub use signals::{ExtensionSignalOwner, Notice};
+pub use signals::{ExtensionSignalOwner, Notice, SignalReply};
 
 pub(crate) const ROUTES: &[(Method, &str, Handler)] = &[
     (Method::Get, "/v1/attach", attach::open),

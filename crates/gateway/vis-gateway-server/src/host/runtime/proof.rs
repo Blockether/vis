@@ -953,7 +953,12 @@ def token():
             assert_eq!(ready.owner, owner);
             assert!(ready.model.is_none());
             let extended = NewSession {
-                client_extensions: Some(json!({})),
+                client_extensions: Some(
+                    vis_gateway_core::extensions::client::Manifest::check(
+                        json!({"extensions": []}),
+                    )
+                    .unwrap(),
+                ),
                 ..new(owner)
             };
             let error = host.prepare_session(extended).await.unwrap_err();

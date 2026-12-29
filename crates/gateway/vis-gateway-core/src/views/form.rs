@@ -188,7 +188,7 @@ impl ViewRegistry {
         sid: &str,
         owner: Owner,
         opening: FormOpening,
-        validators: Option<&Value>,
+        validators: Option<&Object>,
     ) -> Result<Arc<Form>, ApiError> {
         let nodes = opening.nodes.into_value().unwrap_or_default();
         let mut nodes = materialize::normalize_nodes(nodes, false)?;
@@ -280,7 +280,7 @@ impl ViewRegistry {
         owner: Owner,
         body: Value,
         interrupted: BoxFuture<'a, ()>,
-    ) -> ApiFuture<'a, Value> {
+    ) -> ApiFuture<'a, InputAnswer> {
         self.ask_input_observed(gw, sid, owner, body, interrupted, Box::new(|_| {}))
     }
 
@@ -293,7 +293,7 @@ impl ViewRegistry {
         body: Value,
         interrupted: BoxFuture<'a, ()>,
         waiting: Box<dyn Fn(bool) + Send + Sync + 'a>,
-    ) -> ApiFuture<'a, Value> {
+    ) -> ApiFuture<'a, InputAnswer> {
         Box::pin(async move {
             let (form, clock) = {
                 let gateway = gw.upgrade().ok_or_else(gateway_stopped)?;
@@ -301,17 +301,16 @@ impl ViewRegistry {
                 (form.await?, gateway.ports().clock.clone())
             };
             if let Some(answer) = form.wait(&*clock, interrupted, &*waiting).await {
-                return Ok(json!(answer));
+                return Ok(answer);
             }
             if let Some(gw) = gw.upgrade() {
                 self.interrupt_form(&gw, &form).await?;
             } else {
                 form.finish(InputReason::Interrupted, Object::new());
             }
-            let answer = form.answer().ok_or_else(|| {
+            form.answer().ok_or_else(|| {
                 ApiError::new(500, "internal-error", "The input View has no result.")
-            })?;
-            Ok(json!(answer))
+            })
         })
     }
 

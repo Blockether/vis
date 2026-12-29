@@ -450,7 +450,7 @@ mod tests {
             sid,
             Owner::Extension("test".into()),
             json!({"title":"Input", "timeout_ms":0, "nodes":[{"id":"value","type":"plaintext","label":"Value"}]}),
-            &Value::Null,
+            None,
         ))
         .unwrap()
     }

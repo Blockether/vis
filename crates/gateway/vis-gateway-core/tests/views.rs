@@ -893,7 +893,7 @@ fn a_worker_input_delivers_each_verdict_once_and_leaves_no_public_secret() {
     let open = |spec: Value| {
         ready(
             g.views()
-                .open_worker_input(&g, sid, owner.clone(), form.clone(), &spec),
+                .open_worker_input(&g, sid, owner.clone(), form.clone(), spec.as_object()),
         )
     };
     for spec in [
@@ -918,33 +918,32 @@ fn a_worker_input_delivers_each_verdict_once_and_leaves_no_public_secret() {
             }),
         ))
     };
-    let receive =
-        |receipt: &vis_gateway_core::views::WorkerReceipt| ready(receipt.poll(&*clock, 0));
+    let receive = |receipt: &vis_gateway_core::views::WorkerReceipt| {
+        let delivery = ready(receipt.poll(&*clock, 0));
+        (json!(delivery.news), delivery.masked, delivery.handles)
+    };
     let mut rejected = Box::pin(submit());
     let mut cx = Context::from_waker(Waker::noop());
     assert!(rejected.as_mut().poll(&mut cx).is_pending());
-    let validation = receive(&receipt);
-    let id = validation.value["validation"]["id"].as_str().unwrap();
+    let (asked, masked, _) = receive(&receipt);
+    let id = asked["validation"]["id"].as_str().unwrap();
     assert_eq!(
-        validation.value["validation"]["values"],
+        asked["validation"]["values"],
         json!({"code":"123456","check":true})
     );
-    assert_eq!(validation.masked, ["123456"]);
-    assert!(receive(&receipt).value.is_null());
+    assert_eq!(masked, ["123456"]);
+    assert!(receive(&receipt).0.is_null());
     assert!(wrong.validate(&*clock, id, &json!(true)).is_err());
     assert!(
         receipt
             .validate(&*clock, id, &json!("x".repeat(4097)))
             .is_err()
     );
-    assert_eq!(
-        receipt.validate(&*clock, id, &json!("not 123456")).unwrap(),
-        json!({"is_validated":true})
-    );
+    receipt.validate(&*clock, id, &json!("not 123456")).unwrap();
     assert!(receipt.validate(&*clock, id, &json!(true)).is_err());
     // The checkbox has a validator even when the code does not pass.
     assert!(rejected.as_mut().poll(&mut cx).is_pending());
-    let pending = receive(&receipt).value;
+    let pending = receive(&receipt).0;
     assert_eq!(pending["validation"]["field"], "check");
     receipt
         .validate(
@@ -960,7 +959,7 @@ fn a_worker_input_delivers_each_verdict_once_and_leaves_no_public_secret() {
 
     let mut expired = Box::pin(submit());
     assert!(expired.as_mut().poll(&mut cx).is_pending());
-    let first = receive(&receipt).value;
+    let first = receive(&receipt).0;
     clock.advance(10_000);
     assert!(
         receipt
@@ -974,13 +973,13 @@ fn a_worker_input_delivers_each_verdict_once_and_leaves_no_public_secret() {
     let result = body(ready(expired), 200);
     assert_eq!(result["is_accepted"], false);
     assert!(result["errors"]["code"].as_str().unwrap().contains("time"));
-    assert!(receive(&receipt).value.is_null());
+    assert!(receive(&receipt).0.is_null());
 
     let mut accepted = Box::pin(submit());
     for (field, index) in [("code", 0), ("code", 1), ("check", 0)] {
         assert!(accepted.as_mut().poll(&mut cx).is_pending());
-        let answer = receive(&receipt);
-        let v = answer.value["validation"].as_object().unwrap();
+        let (answer, ..) = receive(&receipt);
+        let v = answer["validation"].as_object().unwrap();
         assert_eq!(v["field"], field);
         assert_eq!(v["index"], index);
         receipt
@@ -988,13 +987,13 @@ fn a_worker_input_delivers_each_verdict_once_and_leaves_no_public_secret() {
             .unwrap();
     }
     assert_eq!(body(ready(accepted), 200)["is_accepted"], true);
-    let answer = receive(&receipt);
-    assert!(!answer.value.to_string().contains("123456"));
-    assert_eq!(answer.handles.len(), 1);
-    assert_eq!(answer.handles[0].1, "123456");
-    assert!(receive(&receipt).handles.is_empty());
+    let (answer, _, handles) = receive(&receipt);
+    assert!(!answer.to_string().contains("123456"));
+    assert_eq!(handles.len(), 1);
+    assert_eq!(handles[0].1, "123456");
+    assert!(receive(&receipt).2.is_empty());
     ready(wrong.close(&g, true)).unwrap();
-    assert_eq!(receive(&wrong).value["reason"], "interrupted");
+    assert_eq!(receive(&wrong).0["reason"], "interrupted");
 }
 
 #[derive(Debug, Default)]

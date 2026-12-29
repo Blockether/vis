@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::sync::{Arc, Weak};
 use tokio::sync::{mpsc, oneshot};
-use vis_contract::{open::or_default, view::InputAnswer};
+use vis_contract::open::or_default;
 use vis_gateway_core::{
     ApiError, Gateway,
     views::{ExtensionViewBinding, Owner},
@@ -101,7 +101,7 @@ impl Interactive {
                             let result = if matches!(call.door, Door::Activity) {
                                 activity.publish(&call.block, call.payload).await
                             } else if matches!(call.door, Door::Input) {
-                                inputs.service(&gw, (&sid, &owner), &relay, &call.block, call.payload, &call.cancel).await
+                                inputs.service(&gw, (&sid, &owner), &relay, &call.block, call.payload, &call.cancel).await.map(|reply| json!(reply))
                             } else {
                                 run(&gw, &sid, &owner, &relay, binding, call.door, call.payload, &call.cancel).await
                             };
@@ -326,12 +326,11 @@ async fn run(
         )
         .await?;
     let Some(question) = question else {
-        return Ok(answer);
+        return Ok(json!(answer));
     };
-    let answer = InputAnswer::deserialize(answer).ok();
-    let Some(answer) = answer.filter(|answer| answer.is_submitted) else {
+    if !answer.is_submitted {
         return Ok(json!(Asked::new(AskStatus::Cancelled, None)));
-    };
+    }
     let mut value = answer.values.and_then(|mut values| values.remove(ANSWER));
     if question.confirms() {
         value = Some(Value::Bool(value == Some(Value::Bool(true))));

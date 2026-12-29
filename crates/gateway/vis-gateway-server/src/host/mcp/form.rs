@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::{fmt::Write as _, path::Path, sync::Weak};
 use tokio::sync::oneshot;
+use vis_contract::view::{InputAnswer, InputReason};
 use vis_gateway_core::{
     Gateway,
     mcp::{CallInput, FormAnswer, Root, Sampled},
@@ -38,7 +39,7 @@ impl<'a> Form<'a> {
 impl Form<'_> {
     /// Show the View `body` to the person of the calling turn. `None` when the
     /// turn ends or the View closes without an answer.
-    async fn ask(&self, body: Value) -> Option<Answered> {
+    async fn ask(&self, body: Value) -> Option<InputAnswer> {
         let gateway = self.context.gateway.clone();
         let sid = self.context.sid.to_owned();
         let activation = self.context.activation.to_owned();
@@ -47,21 +48,11 @@ impl Form<'_> {
         // A dropped request closes this View even if the caller is no
         // longer polling the MCP future.
         crate::server::spawn(Box::pin(show(gateway, sid, activation, cancel, body, send)));
-        serde_json::from_value(answer.await.ok()?.ok()?).ok()
+        answer.await.ok()?.ok()
     }
 }
 
-/// The answer of the person to a View.
-#[derive(Deserialize)]
-struct Answered {
-    #[serde(default)]
-    is_submitted: bool,
-    reason: Option<String>,
-    #[serde(default, deserialize_with = "loose")]
-    values: Map<String, Value>,
-}
-
-type Answer = Result<Value, vis_gateway_core::ApiError>;
+type Answer = Result<InputAnswer, vis_gateway_core::ApiError>;
 
 /// Show `body` while the turn `activation` of `sid` is active and send the
 /// answer. A closed `send` closes the View.
@@ -113,11 +104,11 @@ impl CallInput for Form<'_> {
                 return Ok(FormAnswer::Cancel);
             };
             Ok(match self.ask(body).await {
-                Some(answer) if answer.is_submitted => content(&fields, &answer.values)
-                    .map_or(FormAnswer::Cancel, |content| FormAnswer::Accept { content }),
-                Some(answer) if answer.reason.as_deref() == Some("cancelled") => {
-                    FormAnswer::Decline
+                Some(answer) if answer.is_submitted => {
+                    content(&fields, &answer.values.unwrap_or_default())
+                        .map_or(FormAnswer::Cancel, |content| FormAnswer::Accept { content })
                 }
+                Some(answer) if answer.reason == InputReason::Cancelled => FormAnswer::Decline,
                 Some(_) | None => FormAnswer::Cancel,
             })
         })

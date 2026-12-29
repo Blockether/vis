@@ -24,7 +24,7 @@ use vis_contract::{
 };
 use vis_gateway_core::{
     ApiError, Gateway,
-    events::{ExtensionSignalOwner, Notice},
+    events::{ExtensionSignalOwner, Notice, SignalReply},
     services::{ExtensionShell, ProviderAnswer, ProviderOp, ProviderTarget, ShellCall, ShellReply},
 };
 use vis_guest::native::{CallbackCancel, HostFailure};
@@ -58,7 +58,8 @@ struct Binding {
 enum SdkAnswer {
     Shell(ShellReply),
     Upload(Staged),
-    /// The JSON of a gateway route or of a signal.
+    Signal(SignalReply),
+    /// The JSON of a gateway route.
     Json(Value),
 }
 
@@ -103,8 +104,11 @@ impl Binding {
             },
             Door::ModelList => model_list(gateway, payload).await,
             Door::AttachmentUpload => self.upload(gateway, payload).await,
-            Door::Publish => self.signal(gateway, request, true, payload).await,
-            Door::Subscribe => self.signal(gateway, request, false, payload).await,
+            Door::Publish | Door::Subscribe => {
+                let publish = matches!(request.door, Door::Publish);
+                let reply = self.signal(gateway, request, publish, payload).await;
+                reply.map(|reply| json!(reply))
+            }
         };
         Some(result.map_or_else(|error| refusal(&error), |value| HostResult::Value { value }))
     }
@@ -122,7 +126,7 @@ impl Binding {
         request: &Request,
         publish: bool,
         payload: Value,
-    ) -> Result<Value, ApiError> {
+    ) -> Result<SignalReply, ApiError> {
         let owner = ExtensionSignalOwner {
             name: &self.name,
             peer: &self.peer,
@@ -130,8 +134,7 @@ impl Binding {
             call: request.call.as_ref().map(|id| id.0.as_str()),
             closed: Some(request.closed.clone()),
         };
-        let reply = gateway.extension_signal(owner, publish, payload).await?;
-        Ok(json!(reply))
+        gateway.extension_signal(owner, publish, payload).await
     }
 
     /// Run a gateway request of the SDK, if a worker can send it.
@@ -146,7 +149,7 @@ impl Binding {
         if call.is_signal() {
             let payload = call.into_signal(self.session.as_deref())?;
             let reply = self.signal(gateway, request, true, payload).await?;
-            return Ok((200, SdkAnswer::Json(reply)));
+            return Ok((200, SdkAnswer::Signal(reply)));
         }
         let sid = self.session()?;
         if call.is_shell() {

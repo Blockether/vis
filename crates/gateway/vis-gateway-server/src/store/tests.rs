@@ -1441,7 +1441,7 @@ async fn session_create_rejects_bad_manifests_before_writing_and_attaches_valid_
     let body: Value = serde_json::from_slice(&bytes).unwrap();
     let sid = body["id"].as_str().unwrap();
     let attached = g.services().client_extensions.declarations(sid);
-    assert_eq!(attached, valid["extensions"].as_array().unwrap().clone());
+    assert_eq!(attached[..], valid["extensions"].as_array().unwrap()[..]);
     assert_eq!(events.calls.load(Ordering::SeqCst), 1);
     drop(g);
     drop(store);

@@ -1,6 +1,6 @@
 //! Lease-owned and extension-owned signals. A full queue drops the next signal, not the oldest signal.
 mod extension;
-pub use extension::ExtensionSignalOwner;
+pub use extension::{ExtensionSignalOwner, SignalReply};
 
 use super::{
     super::common::{Empty, answer},

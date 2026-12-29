@@ -318,7 +318,7 @@ impl Bindings {
     pub fn from_client(gw: &Gateway, sid: &str) -> Self {
         let registry = &gw.services().client_extensions;
         let mut tools = Vec::new();
-        for declaration in registry.declarations(sid) {
+        for declaration in registry.declarations(sid).iter() {
             for symbol in foreign::view::<Declared>(declaration).symbols {
                 let Some(tool) = symbol.name else {
                     continue;

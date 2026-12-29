@@ -592,8 +592,8 @@ impl Installed {
                 input.model = default_model(&installed, &config.providers());
             }
         }
-        if let Some(wire) = input.client_extensions.as_ref() {
-            vis_gateway_core::extensions::client::Manifest::check(wire.clone(), &names)?;
+        if let Some(manifest) = &input.client_extensions {
+            manifest.fits(&names)?;
         }
         input.runtime_id = Some(id);
         Ok(input)

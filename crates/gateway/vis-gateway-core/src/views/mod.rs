@@ -24,7 +24,7 @@ mod table;
 mod worker;
 mod worker_input;
 pub use worker::{WorkerListener, WorkerViews};
-pub use worker_input::{InputDelivery, WorkerReceipt};
+pub use worker_input::{InputDelivery, InputNews, WorkerReceipt};
 
 pub use crate::rules::json_type;
 pub use answer::ViewAnswer;

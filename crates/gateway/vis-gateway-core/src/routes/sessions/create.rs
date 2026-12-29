@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     ApiError, Gateway, Params, Request, Response,
-    extensions::{Names, client},
+    extensions::client,
     services::ApiFuture,
     store::{ArchiveFilter, ModelPin, NewSession, SessionCreation, StoreError},
 };
@@ -238,6 +238,7 @@ impl CreateRequest {
         self,
         g: &Gateway,
         stored_root: Option<String>,
+        client_extensions: Option<client::Manifest>,
     ) -> Result<NewSession, ApiError> {
         let root = match (&stored_root, self.root) {
             (Some(root), _) => Some(root.clone()),
@@ -258,7 +259,7 @@ impl CreateRequest {
             idempotency_key: self.key,
             sources: self.sources,
             extensions: self.extensions,
-            client_extensions: self.client_extensions,
+            client_extensions,
             ..NewSession::default()
         };
         let is_member = new.is_member();
@@ -389,7 +390,7 @@ fn lease_error() -> ApiError {
 fn registration(
     g: &Gateway,
     req: &Request,
-    wire: Option<&Value>,
+    wire: Option<Value>,
 ) -> Result<Option<(String, client::Manifest)>, ApiError> {
     let Some(wire) = wire else {
         return Ok(None);
@@ -398,7 +399,7 @@ fn registration(
     let owner = owner
         .filter(|_| g.has_named_lease(req))
         .ok_or_else(lease_error)?;
-    let manifest = client::Manifest::check(wire.clone(), &Names::default())?;
+    let manifest = client::Manifest::check(wire)?;
     Ok(Some((owner.to_owned(), manifest)))
 }
 
@@ -446,14 +447,15 @@ pub(super) fn create<'a>(
             None
         };
         let model = input.model(g).await?;
-        let registration = registration(g, req, input.client_extensions.as_ref())?;
+        let registration = registration(g, req, input.client_extensions.take())?;
         let created = if let Some(facts) = replay {
             SessionCreation {
                 facts,
                 is_new: false,
             }
         } else {
-            let new = input.session(g, stored_root).await?;
+            let manifest = registration.as_ref().map(|(_, manifest)| manifest.clone());
+            let new = input.session(g, stored_root, manifest).await?;
             if registration.is_some() && !g.has_named_lease(req) {
                 return Err(lease_error());
             }

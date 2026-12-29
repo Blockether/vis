@@ -3,16 +3,15 @@
 use super::Relay;
 use crate::host::extensions::package::gateway_call::{given, shaped};
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{Arc, Mutex, Weak},
 };
 use vis_codec::lock::Lock;
-use vis_contract::view::InputAnswer;
 use vis_gateway_core::{
     ApiError, Gateway,
-    views::{InputDelivery, Owner, WorkerReceipt},
+    views::{InputDelivery, InputNews, Owner, WorkerReceipt},
 };
 use vis_guest::CallId;
 use vis_guest::native::CallbackCancel;
@@ -64,12 +63,14 @@ struct Opening {
     validators: Option<Map<String, Value>>,
 }
 
-/// The answer of `input-cancel_service` to a new form and to a cancel.
+/// The answer of `input-cancel_service`.
 #[derive(Serialize)]
 #[serde(untagged)]
-enum InputReply {
+pub(super) enum InputReply {
     Opened { id: String },
+    News(InputNews),
     Cancelled { is_cancelled: bool },
+    Validated { is_validated: bool },
 }
 
 /// Whether a payload answers a validation. Such an answer can hold a masked text.
@@ -176,7 +177,7 @@ impl Inputs {
         call: &CallId,
         payload: Value,
         cancel: &CallbackCancel,
-    ) -> Result<Value, ApiError> {
+    ) -> Result<InputReply, ApiError> {
         let gw = gateway.upgrade().ok_or_else(stopped)?;
         if self.receipts.lock().is_closed || cancel.is_cancelled() {
             return Err(stopped());
@@ -191,7 +192,7 @@ impl Inputs {
                     _ = cancel.cancelled() => return Err(stopped()),
                     delivery = receipt.input.poll(clock, wait_ms) => delivery,
                 };
-                if InputAnswer::deserialize(&delivery.value).is_ok() {
+                if delivery.news.is_answer() {
                     self.settle(&id, &receipt)?;
                 }
                 self.secrets.deliver(call, cancel, delivery)
@@ -199,7 +200,7 @@ impl Inputs {
             InputCall::Cancel { id } => {
                 let receipt = self.owned(&id, call)?;
                 let is_cancelled = receipt.input.close(&gw, false).await?;
-                Ok(json!(InputReply::Cancelled { is_cancelled }))
+                Ok(InputReply::Cancelled { is_cancelled })
             }
             InputCall::Validate {
                 id,
@@ -217,7 +218,8 @@ impl Inputs {
                     verdict
                 };
                 let clock = &*gw.ports().clock;
-                receipt.input.validate(clock, &validation_id, &verdict)
+                receipt.input.validate(clock, &validation_id, &verdict)?;
+                Ok(InputReply::Validated { is_validated: true })
             }
             InputCall::Poll { .. } | InputCall::Validate { .. } => Err(invalid()),
         }
@@ -231,7 +233,7 @@ impl Inputs {
         call: &CallId,
         opening: Opening,
         cancel: &CallbackCancel,
-    ) -> Result<Value, ApiError> {
+    ) -> Result<InputReply, ApiError> {
         let Opening {
             request,
             validators,
@@ -246,10 +248,10 @@ impl Inputs {
         let owner = Owner::Extension(owner.into());
         let receipt = gw
             .views()
-            .open_worker_input(gw, sid, owner, request, &json!(validators))
+            .open_worker_input(gw, sid, owner, request, validators.as_ref())
             .await?;
         match self.register(is_owned.then(|| call.clone()), receipt, cancel) {
-            Ok(id) => Ok(json!(InputReply::Opened { id })),
+            Ok(id) => Ok(InputReply::Opened { id }),
             Err(receipt) => {
                 relay.after_turn(gw, sid).await;
                 drop(receipt.close(gw, true).await);
@@ -294,14 +296,14 @@ impl Secrets {
         call: &CallId,
         cancel: &CallbackCancel,
         delivery: InputDelivery,
-    ) -> Result<Value, ApiError> {
+    ) -> Result<InputReply, ApiError> {
         let InputDelivery {
-            value,
+            news,
             masked,
             handles,
         } = delivery;
         if masked.is_empty() && handles.is_empty() {
-            return Ok(value);
+            return Ok(InputReply::News(news));
         }
         let mut calls = self.0.lock().map_err(|_| stopped())?;
         if cancel.is_cancelled() {
@@ -317,7 +319,7 @@ impl Secrets {
         }
         row.masked.extend(masked);
         row.handles.extend(handles);
-        Ok(value)
+        Ok(InputReply::News(news))
     }
 
     pub(super) fn is_masked(&self, call: &CallId, value: &Value) -> bool {

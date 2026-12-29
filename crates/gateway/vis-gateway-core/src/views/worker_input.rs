@@ -12,12 +12,12 @@ use super::{
 use crate::{ApiError, Gateway, ports::Clock};
 use coerce::Field;
 use serde::Serialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{collections::BTreeMap, sync::Arc};
 use vis_codec::lock::Lock;
 use vis_contract::{
     open::Object,
-    view::{InputReason, ViewRefusal},
+    view::{InputAnswer, InputReason, ViewRefusal},
 };
 
 const VALIDATE_MS: u64 = 10_000;
@@ -25,7 +25,7 @@ const REQUEST_BYTES: usize = 256 * 1024;
 const NOT_VALID: &str = "The answer is not valid.";
 
 /// What a worker gets to check one value.
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 struct Question {
     id: String,
     field: String,
@@ -34,16 +34,32 @@ struct Question {
     values: Object,
 }
 
-/// The delivery of an open question to the worker.
+/// What a poll of the worker finds.
 #[derive(Serialize)]
-struct Asked<'a> {
-    validation: &'a Question,
+#[serde(untagged)]
+enum News {
+    Answer(InputAnswer),
+    Asked { validation: Question },
+    Nothing,
 }
 
-/// The receipt for the answer of the worker.
+/// The JSON for the worker. It is `null` when nothing happened.
 #[derive(Serialize)]
-struct Validated {
-    is_validated: bool,
+#[serde(transparent)]
+pub struct InputNews(News);
+
+impl InputNews {
+    /// The form closed and gives no more news.
+    #[must_use]
+    pub const fn is_answer(&self) -> bool {
+        matches!(self.0, News::Answer(_))
+    }
+}
+
+impl std::fmt::Debug for InputNews {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("InputNews { .. }")
+    }
 }
 
 struct Pending {
@@ -89,7 +105,7 @@ impl Drop for WorkerReceipt {
 
 /// Delivery to that owner only. Do not copy secret values into public events or errors.
 pub struct InputDelivery {
-    pub value: Value,
+    pub news: InputNews,
     pub masked: Vec<String>,
     pub handles: Vec<(String, String)>,
 }
@@ -107,10 +123,14 @@ impl ViewRegistry {
         sid: &str,
         owner: Owner,
         body: Value,
-        validators: &Value,
+        validators: Option<&Object>,
     ) -> Result<WorkerReceipt, ApiError> {
+        if validators.is_some_and(Object::is_empty) {
+            return Err(invalid_validators());
+        }
+        let none = Object::new();
         let opening: FormOpening = fields(body);
-        let form = self.open_form(gw, sid, owner, opening, Some(validators));
+        let form = self.open_form(gw, sid, owner, opening, Some(validators.unwrap_or(&none)));
         form.await.map(WorkerReceipt)
     }
 }
@@ -138,7 +158,7 @@ impl WorkerReceipt {
                 // A form that closed under a submission gives no secret away.
                 let handles = answer.is_submitted.then(|| input.handles.take());
                 return InputDelivery {
-                    value: json!(answer),
+                    news: InputNews(News::Answer(answer)),
                     masked: vec![],
                     handles: handles.unwrap_or_default(),
                 };
@@ -150,7 +170,7 @@ impl WorkerReceipt {
             let remaining = deadline.saturating_sub(now);
             if remaining == 0 {
                 return InputDelivery {
-                    value: Value::Null,
+                    news: InputNews(News::Nothing),
                     masked: vec![],
                     handles: vec![],
                 };
@@ -159,12 +179,7 @@ impl WorkerReceipt {
         }
     }
 
-    pub fn validate(
-        &self,
-        clock: &dyn Clock,
-        id: &str,
-        verdict: &Value,
-    ) -> Result<Value, ApiError> {
+    pub fn validate(&self, clock: &dyn Clock, id: &str, verdict: &Value) -> Result<(), ApiError> {
         let inactive = || invalid_patch("The input validation is no longer pending.");
         if !self.0.is_open() {
             return Err(inactive());
@@ -195,7 +210,7 @@ impl WorkerReceipt {
         };
         pending.verdict = Some(message);
         self.0.signal.notify();
-        Ok(json!(Validated { is_validated: true }))
+        Ok(())
     }
 
     pub async fn close(&self, gw: &Gateway, force: bool) -> Result<bool, ApiError> {
@@ -238,20 +253,22 @@ impl Submission<'_> {
     }
 }
 
+fn invalid_validators() -> ApiError {
+    invalid_patch("Name 1 to 64 input fields with 1 to 8 validators each.")
+}
+
 /// The number of validators of each input that has some.
-fn counts(spec: &Value, fields: &[Field]) -> Result<BTreeMap<String, u8>, ApiError> {
-    let invalid = || invalid_patch("Name 1 to 64 input fields with 1 to 8 validators each.");
-    if spec.is_null() {
-        return Ok(BTreeMap::new());
+fn counts(spec: &Object, fields: &[Field]) -> Result<BTreeMap<String, u8>, ApiError> {
+    if spec.len() > 64 {
+        return Err(invalid_validators());
     }
-    let spec = spec.as_object().filter(|s| (1..=64).contains(&s.len()));
-    let counts = spec.ok_or_else(invalid)?.iter().map(|(name, count)| {
+    let counts = spec.iter().map(|(name, count)| {
         let count = count.as_u64().filter(|count| (1..=8).contains(count));
         let count = count.and_then(|count| u8::try_from(count).ok());
         let is_named = !name.trim().is_empty()
             && name.chars().count() <= 256
             && fields.iter().any(|field| field.id == *name);
-        let count = count.filter(|_| is_named).ok_or_else(invalid)?;
+        let count = count.filter(|_| is_named).ok_or_else(invalid_validators)?;
         Ok((name.clone(), count))
     });
     counts.collect()
@@ -275,7 +292,7 @@ fn mask(nodes: &mut [Value]) {
 }
 
 impl Input {
-    pub(super) fn new(spec: &Value, nodes: &mut [Value]) -> Result<Self, ApiError> {
+    pub(super) fn new(spec: &Object, nodes: &mut [Value]) -> Result<Self, ApiError> {
         let fields: Vec<_> = flatten(nodes).into_iter().filter_map(Field::read).collect();
         let counts = counts(spec, &fields)?;
         mask(nodes);
@@ -306,8 +323,8 @@ impl Input {
         let pending = round.pending.as_mut().filter(|pending| !pending.issued)?;
         pending.issued = true;
         Some(InputDelivery {
-            value: json!(Asked {
-                validation: &pending.question,
+            news: InputNews(News::Asked {
+                validation: pending.question.clone(),
             }),
             masked: self.masked(&pending.question.values),
             handles: vec![],

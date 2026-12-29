@@ -28,7 +28,7 @@ const RETAINED_LIMIT: usize = 256;
 
 struct Registration {
     owner: String,
-    specs: Vec<Value>,
+    specs: Arc<[Value]>,
     calls: BTreeMap<String, Call>,
     finished: VecDeque<String>,
     era: Arc<()>,
@@ -180,7 +180,8 @@ fn names_overlap(a: &str, b: &str) -> bool {
 }
 
 /// A validated set of callbacks without any session or lease side effects.
-pub struct Manifest(Vec<Value>);
+#[derive(Clone)]
+pub struct Manifest(Arc<[Value]>);
 
 impl std::fmt::Debug for Manifest {
     fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -189,7 +190,7 @@ impl std::fmt::Debug for Manifest {
 }
 
 impl Manifest {
-    pub fn check(wire: Value, existing: &Names) -> Result<Self, ApiError> {
+    pub fn check(wire: Value) -> Result<Self, ApiError> {
         let specs = validate::manifest(wire)?;
         let by_name = by_name(&specs);
         if by_name.len() != specs.len() {
@@ -197,8 +198,13 @@ impl Manifest {
                 "Existing declarations can change only their prompt",
             ));
         }
-        check_names(&specs, &by_name, existing)?;
-        Ok(Self(specs))
+        check_names(&specs, &by_name, &Names::default())?;
+        Ok(Self(specs.into()))
+    }
+
+    /// Refuse a name that `existing` has.
+    pub fn fits(&self, existing: &Names) -> Result<(), ApiError> {
+        check_names(&self.0, &by_name(&self.0), existing)
     }
 
     /// Load warnings as `(extension name, text)`: parameter names with a time unit.
@@ -357,13 +363,13 @@ impl Registry {
         check_names(&specs, &by_name, existing)?;
         let warnings = validate::duration_warnings(&specs);
         if let Some(r) = prior {
-            r.specs = specs;
+            r.specs = specs.into();
         } else {
             all.insert(
                 sid,
                 Registration {
                     owner,
-                    specs,
+                    specs: specs.into(),
                     calls: BTreeMap::new(),
                     finished: VecDeque::new(),
                     era: Arc::new(()),
@@ -373,11 +379,9 @@ impl Registry {
         Ok(warnings)
     }
 
-    pub fn declarations(&self, sid: &str) -> Vec<Value> {
-        self.0
-            .lock()
-            .get(sid)
-            .map_or_else(Vec::new, |r| r.specs.clone())
+    pub fn declarations(&self, sid: &str) -> Arc<[Value]> {
+        let all = self.0.lock();
+        all.get(sid).map(|r| r.specs.clone()).unwrap_or_default()
     }
 
     pub fn binding(&self, sid: &str) -> Option<Binding> {
@@ -650,7 +654,7 @@ mod tests {
     #[test]
     fn a_released_client_never_takes_the_extensions_of_the_next_one() {
         let attach = |registry: &Registry, sid: String, owner: &str| {
-            registry.attach_new(sid, owner.into(), Manifest(Vec::new()));
+            registry.attach_new(sid, owner.into(), Manifest(Arc::default()));
         };
         race(
             || {

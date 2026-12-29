@@ -1,6 +1,6 @@
 //! Local storage port. Each method completes one store operation.
 
-use crate::{ApiError, ports::BoxFuture};
+use crate::{ApiError, extensions::client::Manifest, ports::BoxFuture};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -205,7 +205,7 @@ pub struct NewSession {
     pub idempotency_key: Option<String>,
     pub sources: Option<Vec<String>>,
     pub extensions: Option<Vec<String>>,
-    pub client_extensions: Option<Value>,
+    pub client_extensions: Option<Manifest>,
 }
 
 impl NewSession {

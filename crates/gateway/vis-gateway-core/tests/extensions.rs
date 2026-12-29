@@ -423,7 +423,7 @@ fn a_time_unit_in_a_parameter_name_loads_with_a_warning() {
     let a = lease(&g, "a");
     let mut d = declaration();
     d["extensions"][0]["symbols"][0]["params"] = json!(["text", "timeout_ms", "wait_secs"]);
-    let manifest = client::Manifest::check(d.clone(), &Default::default()).unwrap();
+    let manifest = client::Manifest::check(d.clone()).unwrap();
     let warnings = manifest.warnings();
     assert_eq!(warnings.len(), 2, "{warnings:?}");
     let (extension, text) = &warnings[0];
@@ -433,7 +433,7 @@ fn a_time_unit_in_a_parameter_name_loads_with_a_warning() {
         "{text}"
     );
     assert!(
-        client::Manifest::check(declaration(), &Default::default())
+        client::Manifest::check(declaration())
             .unwrap()
             .warnings()
             .is_empty()

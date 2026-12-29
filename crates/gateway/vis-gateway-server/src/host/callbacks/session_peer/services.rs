@@ -157,7 +157,8 @@ impl Services {
         }
         if crate::host::input::claims(tool) {
             let body = crate::host::input::package_request(args)?;
-            return gw
+            let frame = Frame::of(reply);
+            let answer = gw
                 .views()
                 .ask_input_observed(
                     self.dispatch.gw.clone(),
@@ -167,8 +168,8 @@ impl Services {
                     Box::pin(cancel.cancelled()),
                     Box::new(|waiting| reply.waiting(waiting)),
                 )
-                .await
-                .map(Output::Value);
+                .await?;
+            return frame.write(&answer);
         }
         let request = Request {
             scope,
