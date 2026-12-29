@@ -40,7 +40,7 @@ pub(super) struct Row<'a> {
     /// The word of the event on the wire.
     pub wire: &'a str,
     pub payload: At,
-    schema: &'a Map<String, Value>,
+    pub schema: &'a Map<String, Value>,
 }
 
 pub(super) fn rows(documents: &Documents) -> Result<Vec<Row<'_>>> {

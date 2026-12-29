@@ -2967,7 +2967,7 @@ export interface Upload {
 }
 
 /** An empty acknowledgement. */
-export interface EmptyObject { [key: string]: never }
+export type EmptyObject = object;
 
 export interface Project {
   id: string;
@@ -4009,7 +4009,7 @@ export interface PromptAuditAcceptRequest {
   note?: string;
 }
 
-export interface PromptAuditAuditorRequest { [key: string]: never }
+export type PromptAuditAuditorRequest = object;
 
 export interface PromptAuditSendRequest {
   /** The decisions to send. */
@@ -4446,7 +4446,7 @@ export interface SessionCreatedPayload {
 }
 
 /** The payload of session.deleted. */
-export interface SessionDeletedPayload { [key: string]: never }
+export type SessionDeletedPayload = object;
 
 /** The payload of session.goal_updated. */
 export interface SessionGoalUpdatedPayload {
@@ -4629,7 +4629,7 @@ export interface TurnStartedPayload {
   resumed?: boolean;
   /** A stored turn with a key above this limit omits the key from the start event only. */
   idempotency_key?: string;
-  attachments?: ({
+  attachments?: {
     filename?: string;
     media_type?: string;
     reference?: string;
@@ -4638,7 +4638,7 @@ export interface TurnStartedPayload {
     /** The model gets the recording itself. */
     native_input?: boolean;
     origin?: AttachmentOrigin;
-  } & TurnStartData)[];
+  }[];
 }
 
 /** Bound nested metadata and allow inline bytes in the turn request. */
@@ -9589,4 +9589,61 @@ export interface VoiceEventTaskCancellation {
   status: 'requested';
   message: string;
   turn_id?: string;
+}
+
+/** The payload of each session event. */
+export interface EventPayloads {
+  'block.updated': BlockUpdatedPayload;
+  'event.elided': EventElidedPayload;
+  'extensions.reloaded': ExtensionsReloadedPayload;
+  notification: NotificationPayload;
+  'provider.limits_changed': ProviderLimitsChangedPayload;
+  'queue.paused': QueuePausedPayload;
+  'queue.resumed': QueueResumedPayload;
+  'secrets.stored': SecretsStoredPayload;
+  'session.agent_name_updated': SessionAgentNameUpdatedPayload;
+  'session.attached': SessionAttachedPayload;
+  'session.created': SessionCreatedPayload;
+  'session.deleted': SessionDeletedPayload;
+  'session.detail': SessionDetailPayload;
+  'session.goal_updated': SessionGoalUpdatedPayload;
+  'session.model_updated': SessionModelUpdatedPayload;
+  /** Live only. */
+  'session.prompt_suggested': SessionPromptSuggestedPayload;
+  'session.status': SessionStatusPayload;
+  /** Live only. */
+  'session.team_updated': TeamUpdate;
+  'session.title_updated': SessionTitleUpdatedPayload;
+  /** Live only, on the fleet feed. */
+  'settings.changed': SettingsChangedPayload;
+  'speech.committed': SpeechCommittedPayload;
+  'speech.invalidated': SpeechInvalidatedPayload;
+  'step.text': StepTextPayload;
+  'step.updated': StepUpdatedPayload;
+  'stream.ready': StreamReadyPayload;
+  'subscription.ready': SubscriptionReadyPayload;
+  'task.ended': TaskEventPayload;
+  'task.started': TaskEventPayload;
+  'task.updated': TaskEventPayload;
+  'turn.attachment_updated': TurnAttachmentUpdatedPayload;
+  'turn.cancelled': TurnTerminalPayload;
+  'turn.completed': TurnTerminalPayload;
+  'turn.failed': TurnTerminalPayload;
+  'turn.interrupted': TurnTerminalPayload;
+  'turn.progress': TurnProgressPayload;
+  'turn.queued': TurnQueuedPayload;
+  'turn.queued.deleted': TurnQueuedDeletedPayload;
+  'turn.queued.drained': TurnQueuedDrainedPayload;
+  'turn.queued.moved': TurnQueuedMovedPayload;
+  'turn.queued.sent': TurnQueuedSentPayload;
+  'turn.queued.updated': TurnQueuedUpdatedPayload;
+  'turn.started': TurnStartedPayload;
+  'view.close': ViewCloseEvent;
+  'view.open': ViewOpenEvent;
+  'view.patch': ViewPatchEvent;
+  'voice.admission': VoiceAdmissionPayload;
+  'voice.input_overflow': VoiceInputOverflowPayload;
+  'voice.playback': VoicePlaybackPayload;
+  'voice.speech': VoiceSpeechPayload;
+  'voice.utterance': VoiceUtterancePayload;
 }

@@ -2,61 +2,22 @@
 // companion reads are typed; unknown fields are preserved but ignored.
 
 import type {
-  BlockUpdatedPayload,
-  EventElidedPayload,
-  ExtensionsReloadedPayload,
-  NotificationPayload,
+  EventPayloads,
   ProviderAuth,
-  ProviderLimitsChangedPayload,
-  QueuePausedPayload,
-  QueueResumedPayload,
-  SecretsStoredPayload,
-  SessionAgentNameUpdatedPayload,
   SessionAttachedPayload,
-  SessionCreatedPayload,
   SessionDetailPayload,
-  SessionGoalUpdatedPayload,
-  SessionModelUpdatedPayload,
-  SessionPromptSuggestedPayload,
   SessionSlashes,
-  SessionStatusPayload,
-  SessionTitleUpdatedPayload,
   Settings,
-  SettingsChangedPayload,
-  SpeechCommittedPayload,
-  SpeechInvalidatedPayload,
   Step,
   StepBlock,
   StepRevision,
   StepStatus,
-  StepTextPayload,
-  StepUpdatedPayload,
   StreamReadyPayload,
-  SubscriptionReadyPayload,
-  TaskEventPayload,
-  TeamUpdate,
   TranscriptTurn,
   Turn,
   TurnAttachment,
-  TurnAttachmentUpdatedPayload,
-  TurnProgressPayload,
-  TurnQueuedDeletedPayload,
-  TurnQueuedDrainedPayload,
-  TurnQueuedMovedPayload,
   TurnQueuedPayload,
-  TurnQueuedSentPayload,
-  TurnQueuedUpdatedPayload,
-  TurnStartedPayload,
-  TurnTerminalPayload,
-  ViewClosePayload,
-  ViewOpenPayload,
-  ViewPatchPayload,
-  VoiceAdmissionPayload,
-  VoiceInputOverflowPayload,
   VoiceJob,
-  VoicePlaybackPayload,
-  VoiceSpeechPayload,
-  VoiceUtterancePayload,
 } from './wire.generated';
 
 export interface GatewayConn {
@@ -283,64 +244,6 @@ export interface QueuedTurn {
   boundId?: string;
 }
 
-/**
- * The payload of each event: `x-vis-payload` of the same event in `gateway.json`. The gateway
- * writes a frame from these types, and a frame that is too large comes as `event.elided`.
- */
-export interface EventPayloads {
-  'block.updated': BlockUpdatedPayload;
-  'event.elided': EventElidedPayload;
-  'extensions.reloaded': ExtensionsReloadedPayload;
-  notification: NotificationPayload;
-  'provider.limits_changed': ProviderLimitsChangedPayload;
-  'queue.paused': QueuePausedPayload;
-  'queue.resumed': QueueResumedPayload;
-  'secrets.stored': SecretsStoredPayload;
-  'session.agent_name_updated': SessionAgentNameUpdatedPayload;
-  'session.attached': Attached;
-  'session.created': SessionCreatedPayload;
-  /** `SessionDeletedPayload` has no fields. */
-  'session.deleted': unknown;
-  'session.detail': Detail;
-  'session.goal_updated': SessionGoalUpdatedPayload;
-  'session.model_updated': SessionModelUpdatedPayload;
-  'session.prompt_suggested': SessionPromptSuggestedPayload;
-  'session.status': SessionStatusPayload;
-  'session.team_updated': TeamUpdate;
-  'session.title_updated': SessionTitleUpdatedPayload;
-  'settings.changed': SettingsChangedPayload;
-  'speech.committed': SpeechCommittedPayload;
-  'speech.invalidated': SpeechInvalidatedPayload;
-  'step.text': StepTextPayload;
-  'step.updated': StepUpdatedPayload;
-  'stream.ready': Ready;
-  'subscription.ready': SubscriptionReadyPayload;
-  'task.ended': TaskEventPayload;
-  'task.started': TaskEventPayload;
-  'task.updated': TaskEventPayload;
-  'turn.attachment_updated': TurnAttachmentUpdatedPayload;
-  'turn.cancelled': TurnTerminalPayload;
-  'turn.completed': TurnTerminalPayload;
-  'turn.failed': TurnTerminalPayload;
-  'turn.interrupted': TurnTerminalPayload;
-  'turn.progress': TurnProgressPayload;
-  'turn.queued': TurnQueuedPayload;
-  'turn.queued.deleted': TurnQueuedDeletedPayload;
-  'turn.queued.drained': TurnQueuedDrainedPayload;
-  'turn.queued.moved': TurnQueuedMovedPayload;
-  'turn.queued.sent': TurnQueuedSentPayload;
-  'turn.queued.updated': TurnQueuedUpdatedPayload;
-  'turn.started': TurnStartedPayload;
-  'view.close': ViewClosePayload;
-  'view.open': ViewOpenPayload;
-  'view.patch': ViewPatchPayload;
-  'voice.admission': VoiceAdmissionPayload;
-  'voice.input_overflow': VoiceInputOverflowPayload;
-  'voice.playback': VoicePlaybackPayload;
-  'voice.speech': VoiceSpeechPayload;
-  'voice.utterance': VoiceUtterancePayload;
-}
-
 /** The hub follows the limit that the gateway names. */
 interface Ready extends Omit<StreamReadyPayload, 'max_sessions'> {
   max_sessions: number;
@@ -356,6 +259,15 @@ interface Attached extends Omit<SessionAttachedPayload, 'missed'> {
   missed?: SseEvent[];
 }
 
+/** The payloads that the hub changes before it gives an event to the screens. */
+interface Corrected {
+  'session.attached': Attached;
+  'session.detail': Detail;
+  'stream.ready': Ready;
+}
+
+type Payloads = Omit<EventPayloads, keyof Corrected> & Corrected;
+
 /** The keys that a frame can have beside its payload. */
 interface EventEnvelope {
   /** Absent for a frame of the whole gateway and for a frame of the stream itself. */
@@ -368,10 +280,10 @@ interface EventEnvelope {
   scope?: 'fleet';
 }
 
-export type SseEventType = keyof EventPayloads;
+export type SseEventType = keyof Payloads;
 
 /** The event with the type `T`. */
-export type EventOf<T extends SseEventType> = { [K in T]: { type: K } & Omit<EventEnvelope, keyof EventPayloads[K]> & EventPayloads[K] }[T];
+export type EventOf<T extends SseEventType> = { [K in T]: { type: K } & Omit<EventEnvelope, keyof Payloads[K]> & Payloads[K] }[T];
 
 /** The hub makes this one: a read changed a task. */
 interface TaskRefreshed {

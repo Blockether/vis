@@ -623,6 +623,15 @@ fn typescript_types_follow_the_schema() {
             json!({"type":"array","prefixItems":[{"type":"string"},{"type":"integer"}],"minItems":1,"items":false}),
             "export type Probe = [string, number?];",
         ),
+        (
+            json!({"type":"object","additionalProperties":false}),
+            "export type Probe = object;",
+        ),
+        // Any JSON beside the fields says nothing new.
+        (
+            json!({"type":"object","$ref":"#/$defs/turn_start_data","properties":{"id":{"type":"string"}}}),
+            "export interface Probe {\n  id?: string;\n}",
+        ),
     ];
     for (schema, expected) in cases {
         assert_eq!(
@@ -630,6 +639,24 @@ fn typescript_types_follow_the_schema() {
             (expected.to_owned(), false)
         );
     }
+}
+
+#[test]
+fn typescript_gives_each_event_its_payload() {
+    let documents = contract();
+    let source = typescript::print(&documents).unwrap();
+    let map = source.split("export interface EventPayloads {").nth(1);
+    let map = map.unwrap().split("\n}").next().unwrap();
+    for (event, payload) in [
+        ("notification", "NotificationPayload"),
+        ("'session.deleted'", "SessionDeletedPayload"),
+        ("'turn.completed'", "TurnTerminalPayload"),
+        ("'view.patch'", "ViewPatchEvent"),
+    ] {
+        assert!(map.contains(&format!("\n  {event}: {payload};")), "{map}");
+    }
+    let rows = map.lines().filter(|line| line.ends_with(';')).count();
+    assert_eq!(rows, events::rows(&documents).unwrap().len());
 }
 
 #[test]

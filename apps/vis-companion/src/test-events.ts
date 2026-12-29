@@ -1,4 +1,5 @@
-import type { EventOf, EventPayloads, SseEventType } from './lib/types';
+import type { EventOf, SseEventType } from './lib/types';
+import type { EventPayloads } from './lib/wire.generated';
 import type { InputViewEvent, LiveViewEvent } from './lib/view';
 import type { ViewInputView, ViewLiveView } from './lib/wire.generated';
 
