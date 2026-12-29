@@ -105,7 +105,7 @@ describe('a queued message delivered into the turn', () => {
     // The space above the header and below the text is the same.
     expect(bands(container)[0]).toHaveClass('bg-queued-surface', 'queued-gaps', 'py-(--layout-sm)');
     expect(bands(container)[0].className).not.toMatch(/(^| )(striped-ends|bg-code|m[tby]-)/);
-    expect(bands(container)[0].firstElementChild).toHaveClass('h-[1lh]');
+    expect(bands(container)[0].firstElementChild).toHaveClass('transcript-row-height');
     expect(bands(container)[0]).not.toHaveTextContent(/sent now|iter/);
     // A step from an old store can lack its time.
     rerender(<StepTrace steps={storySteps([iterations[1]])} whole />);
@@ -127,7 +127,7 @@ describe('a queued message delivered into the turn', () => {
       const sent = container.querySelector('[data-transcript-message]')!.firstElementChild!;
       const queued = bands(container)[0].firstElementChild!;
       expect(queued.className).toBe(sent.className);
-      expect(sent).toHaveClass('h-[1lh]', 'mb-(--layout-sm)');
+      expect(sent).toHaveClass('transcript-row-height', 'mb-(--layout-sm)');
       const copies = [sent, queued].map((header) => header.querySelector('[data-slot="copy-button"]')!);
       for (const copy of copies) expect(copy).toHaveClass('[&_svg]:size-(--vis-icon-mark)');
       await act(async () => { fireEvent.click(copies[1]); });

@@ -157,6 +157,7 @@
     --layout-navigation-row: var(--vis-navigation-row-height, var(--layout-row));
     --layout-project-row: var(--vis-project-row-height, var(--layout-navigation-row));
     --layout-session-row: var(--vis-session-row-height, var(--layout-navigation-row));
+    --layout-queue-row: var(--vis-queue-row-height, var(--layout-navigation-row));
 
     @variant pointer-fine {
       --layout-navigation-row: var(--vis-navigation-row-height, --spacing(8));
@@ -171,6 +172,33 @@
       --layout-composer-gap: var(--vis-composer-gap, var(--layout-gap));
     }
   }
+}
+
+/* Use the pane scale for the conversation and the viewport scale for its header. */
+:root, .transcript-column, .composer-insets {
+  --layout-conversation-height: var(--panel-compact-height, var(--layout-compact-height));
+  /* The hit area also includes the two gaps around a message heading. */
+  --layout-transcript-row: var(--vis-transcript-row-height, max(
+    calc(var(--vis-touch-target) - 2 * var(--layout-sm)),
+    calc(var(--layout-conversation-height) - var(--layout-sm))
+  ));
+}
+
+@utility transcript-row-height {
+  min-height: max(1lh, var(--layout-transcript-row));
+}
+
+/* Align both the rail and the leading icon with the first operation. */
+[data-activity-axis] {
+  --layout-activity-row: var(--vis-activity-row-height, var(--layout-transcript-row));
+  --layout-activity-centre: calc(var(--layout-hairline) + var(--layout-activity-row) / 2);
+}
+[data-activity-chronology]::before {
+  inset-block: var(--layout-activity-centre);
+  left: calc((var(--vis-icon-row) - var(--layout-pixel)) / 2);
+}
+@utility activity-icon {
+  top: calc(var(--layout-activity-centre) - var(--vis-icon-row) / 2);
 }
 
 /* Move the transcript and its full-width bands together. */
@@ -191,6 +219,12 @@
    What stands in a box is one gutter further in; the box's border counts as part of it. */
 @utility edge-start { padding-left: max(var(--layout-edge), env(safe-area-inset-left)); }
 @utility edge-end { padding-right: max(var(--layout-edge), env(safe-area-inset-right)); }
+/* Shift a trailing action's target inside the gutter without moving the glyph. */
+@utility edge-end-action {
+  &.icon-control::after {
+    left: min(50%, calc(100% + var(--layout-gutter) - var(--vis-touch-target) / 2));
+  }
+}
 /* A band in the column paints to the edges of the column, and its text keeps the line of the column.
    A box that skips its paint clips what leaves it, so each such box around a band bleeds too. */
 @utility bleed-area {
@@ -215,6 +249,34 @@
 /* On a phone a band of the footer reaches both edges, and its text keeps the line of the transcript. */
 @utility composer-insets {
   --layout-inner-inset: var(--vis-composer-inset);
+  --layout-footer-height: var(--vis-footer-height, var(--layout-conversation-height));
+  --layout-composer-action-height: var(--vis-composer-action-height, var(--layout-conversation-height));
+  --layout-composer-model-inset: var(--vis-composer-model-inset, var(--layout-md));
+  @variant max-sm {
+    --layout-composer-model-inset: var(--vis-composer-model-inset, var(--layout-compact));
+  }
+  @container session (width < 40rem) {
+    --layout-composer-model-inset: var(--vis-composer-model-inset, var(--layout-compact));
+  }
+}
+
+@utility composer-actions {
+  min-height: var(--layout-composer-action-height);
+  & .icon-control, & [data-composer-controls] {
+    min-height: var(--layout-composer-action-height);
+  }
+}
+
+/* Keep the active strip centred on a compact control. */
+@utility vertical-target {
+  &::after {
+    content: '';
+    position: absolute;
+    inset-inline: 0;
+    top: 50%;
+    translate: 0 -50%;
+    height: var(--vis-touch-target);
+  }
 }
 @utility edge-inner {
   padding-left: max(var(--layout-inner-inset, var(--layout-edge)), env(safe-area-inset-left));

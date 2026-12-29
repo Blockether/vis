@@ -117,7 +117,7 @@ export const DiffBlock = memo(function DiffBlock({
   const rows = unifiedDiff(value);
   return (
     <div
-      className={`${compact ? 'my-(--layout-sm)' : 'my-(--layout-md)'} relative overflow-hidden bg-code ${frameless ? '' : 'border border-edge-strong'}`}
+      className={`${compact ? 'my-(--layout-sm)' : 'my-(--layout-md)'} relative overflow-x-clip bg-code ${frameless ? '' : 'border border-edge-strong'}`}
       data-code-block=""
       aria-label="Unified diff"
     >
@@ -280,7 +280,7 @@ export const SyntaxCodeBlock = memo(function SyntaxCodeBlock({
     <div
       data-code-block={bare ? undefined : ''}
       data-view-code={hasLineDetail || undefined}
-      className={`relative overflow-hidden ${bare ? '' : `${compact ? 'my-(--layout-sm)' : 'my-(--layout-md)'} ${frameless ? '' : 'border border-edge-strong bg-code'}`}`}
+      className={`relative overflow-x-clip ${bare ? '' : `${compact ? 'my-(--layout-sm)' : 'my-(--layout-md)'} ${frameless ? '' : 'border border-edge-strong bg-code'}`}`}
     >
       {/* An enclosing card (a tool result) owns ONE copy control for the whole
           body, so a frameless block does not add a second, third, … chip. */}

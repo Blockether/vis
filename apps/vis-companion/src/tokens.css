@@ -114,6 +114,8 @@
     --vis-section-gap: initial;
     --vis-row-gap: initial;
     --vis-transcript-inset: initial;
+    --vis-transcript-row-height: initial;
+    --vis-activity-row-height: initial;
     --vis-visualization-inset: 8px;
 
     /* === Rows and controls === */
@@ -129,6 +131,7 @@
     --vis-settings-gap: initial;
     --vis-settings-picker-width: initial;
     --vis-footer-height: initial;
+    --vis-queue-row-height: initial;
     --vis-control-height: --spacing(8);
     --vis-compact-height: --spacing(11);
     --vis-choice-height: initial;
@@ -189,6 +192,8 @@
 
     /* === Composer === */
     --vis-composer-gap: initial;
+    --vis-composer-action-height: initial;
+    --vis-composer-model-inset: initial;
     --vis-composer-padding: initial;
     --vis-composer-inset: initial;
     --vis-composer-line-padding: initial;
@@ -552,11 +557,13 @@
 
     /* Phone defaults also apply to a narrow conversation on a tablet. */
     --phone-header-height: --spacing(10);
+    --phone-compact-height: --spacing(9);
     --phone-icon-action: --spacing(4.5);
     --phone-icon-row: --spacing(3.75);
     --phone-icon-mark: --spacing(3.25);
     --phone-icon-chip: --spacing(3);
     --narrow-header-height: --spacing(9);
+    --narrow-compact-height: --spacing(8);
     --narrow-icon-action: --spacing(4);
     --narrow-icon-row: --spacing(3.5);
     --narrow-icon-mark: --spacing(3);
@@ -596,7 +603,7 @@
     :root {
       --vis-header-height: var(--phone-header-height);
       --vis-pane-header-height: --spacing(11);
-      --vis-compact-height: --spacing(9);
+      --vis-compact-height: var(--phone-compact-height);
       --vis-icon-action: var(--phone-icon-action);
       --vis-icon-row: var(--phone-icon-row);
       --vis-icon-mark: var(--phone-icon-mark);
@@ -611,7 +618,7 @@
     :root {
       --vis-header-height: var(--narrow-header-height);
       --vis-pane-header-height: --spacing(10);
-      --vis-compact-height: --spacing(8);
+      --vis-compact-height: var(--narrow-compact-height);
       --vis-icon-action: var(--narrow-icon-action);
       --vis-icon-row: var(--narrow-icon-row);
       --vis-icon-mark: var(--narrow-icon-mark);
@@ -639,6 +646,7 @@
 
     @container session (width < 40rem) or (height < 30rem) {
       [data-session-surface] > :not([data-session-header]) {
+        --panel-compact-height: var(--phone-compact-height);
         --panel-icon-action: var(--phone-icon-action);
         --panel-icon-row: var(--phone-icon-row);
         --panel-icon-mark: var(--phone-icon-mark);
@@ -647,6 +655,7 @@
     }
     @container session (width < 22.5rem) {
       [data-session-surface] > :not([data-session-header]) {
+        --panel-compact-height: var(--narrow-compact-height);
         --panel-icon-action: var(--narrow-icon-action);
         --panel-icon-row: var(--narrow-icon-row);
         --panel-icon-mark: var(--narrow-icon-mark);
@@ -693,6 +702,13 @@
     --vis-icon-action: var(--vis-session-icon-action, inherit);
     --vis-icon-row: var(--vis-session-icon-row, inherit);
     --vis-icon-mark: var(--vis-session-icon-mark, inherit);
+  }
+
+  .composer-insets {
+    --vis-icon-action: var(--panel-icon-action, inherit);
+    --vis-icon-row: var(--panel-icon-row, inherit);
+    --vis-icon-mark: var(--panel-icon-mark, inherit);
+    --vis-icon-chip: var(--panel-icon-chip, inherit);
   }
 
   [data-composer-card] {

@@ -626,7 +626,7 @@ function SettingsNavigation({ model, showPage }: { model: SettingsDialogModel; s
           <div role="group" aria-label="Machines" className="pb-(--layout-xs)">
             <div className="flex project-row-height items-center justify-between px-(--layout-gutter)">
               <h3 className="type-navigation-section emphasis-heading">Machines</h3>
-              <Button size="icon" variant={isAdding ? 'cancel' : 'ghost'} aria-label={addLabel} title={addLabel} aria-expanded={isAdding}
+              <Button size="icon" className="edge-end-action" variant={isAdding ? 'cancel' : 'ghost'} aria-label={addLabel} title={addLabel} aria-expanded={isAdding}
                 onClick={() => {
                   setIsAdding((open) => !open);
                   clearSearchText();

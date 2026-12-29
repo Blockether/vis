@@ -20,7 +20,7 @@ watchThemePref(paintThemePref);
 const noop = () => {};
 function PreviewComposer({ live }: { live: boolean }) {
   const ref = useRef<ComposerEditorElement>(null);
-  return <div data-composer-card className="relative border border-edge bg-input">
+  return <div data-composer-card className="composer-insets relative border border-edge bg-input">
     <div className="flex flex-col gap-(--layout-compact) px-(--layout-control) py-(--layout-compact) sm:gap-(--layout-gap) sm:px-(--layout-md) sm:py-(--layout-sm)">
       <div className="grid min-w-0">
         <ComposerEditor editorRef={ref} marks={[]} disabled={false}
@@ -29,8 +29,8 @@ function PreviewComposer({ live }: { live: boolean }) {
           className="col-start-1 row-start-1 block max-h-[calc(4lh+1rem)] mouse:max-h-[calc(4lh+0.75rem)] min-h-8 w-full cursor-text overflow-y-auto overscroll-y-contain whitespace-pre-wrap break-words border-0 bg-transparent pr-(--layout-xs) pl-0 py-(--layout-sm) type-composer text-dialog-foreground outline-none empty:before:pointer-events-none empty:before:relative empty:before:-top-px mouse:empty:before:-top-[0.5px] empty:before:whitespace-nowrap empty:before:text-dialog-hint empty:before:content-[attr(data-placeholder)] aria-disabled:text-cancelled-foreground mouse:min-h-7 mouse:py-(--layout-compact)"
           onEdit={noop} onCaret={noop} onKeyDown={noop} onPaste={noop} onCopy={noop} onFocus={noop}/>
       </div>
-      <div inert className="flex items-center gap-(--layout-lg) text-dialog-hint">
-        <Plus className="size-4"/><MicIcon/><LiveVoiceIcon/>
+      <div inert className="composer-actions flex items-center icon-row text-dialog-hint">
+        <Plus className="size-(--vis-icon-action)"/><MicIcon/><LiveVoiceIcon/>
         <div className="min-w-0 flex-1"/>
         <ComposerResponseControls controls={{model: {value:'claude-opus-5-5', title:'Claude Opus 5.5', choose: noop}}}/>
         {live && <Button variant="composer-stop" aria-label="Stop response"><StopIcon className="text-err"/></Button>}

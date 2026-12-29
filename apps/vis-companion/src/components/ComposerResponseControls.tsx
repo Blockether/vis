@@ -77,13 +77,13 @@ export function ComposerResponseControls({
       onClick={(event) => model.choose(event.currentTarget)}
       aria-label="Change provider and model"
       title={model.title}
-      className="app-focus-ring inline-flex h-8 min-w-0 shrink items-center justify-center gap-(--layout-compact) rounded-none bg-transparent px-(--layout-md) type-composer-copy max-sm:px-(--layout-compact) text-dialog-foreground transition-colors hover:bg-hover hover:text-white mouse:h-7"
+      className="app-focus-ring relative vertical-target inline-flex min-w-0 shrink items-center justify-center gap-(--layout-compact) rounded-none bg-transparent px-(--layout-composer-model-inset) type-composer-copy text-dialog-foreground transition-colors hover:bg-hover hover:text-white"
     >
       {model.mark}
       <span className="truncate emphasis-label">{name}</span>
       {level && <>
-        <span data-model-rule aria-hidden="true" className="h-3 w-px shrink-0 bg-edge max-sm:hidden" />
-        <span className="shrink-0 text-dialog-hint max-sm:hidden">{level}</span>
+        <span data-model-rule aria-hidden="true" className="h-(--vis-icon-mark) w-px shrink-0 bg-edge max-sm:hidden @max-[40rem]/session:hidden" />
+        <span className="shrink-0 text-dialog-hint max-sm:hidden @max-[40rem]/session:hidden">{level}</span>
       </>}
     </ButtonBase>
   );

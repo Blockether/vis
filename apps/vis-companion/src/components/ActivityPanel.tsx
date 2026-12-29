@@ -830,7 +830,7 @@ function ActivitySectionHeading({ section, isRich, open, onToggle }: {
           {label}
         </CollapsibleTrigger>
       ) : (
-        <div className="col-start-1 row-start-1 flex min-h-6 min-w-0 flex-auto items-start gap-x-(--layout-gap)">
+        <div className="col-start-1 row-start-1 flex min-h-(--layout-activity-row) min-w-0 flex-auto items-start gap-x-(--layout-gap)">
           {label}
           {!separateSummary && summary}
         </div>
@@ -1079,7 +1079,7 @@ function StepCaption({ row, step }: StepProps) {
         data-activity-summary
         data-activity-outcome={captionIsOutcome || undefined}
         className={`min-w-0 truncate emphasis-regular text-dialog-hint ${
-          captionIsOutcome ? 'max-w-[16ch] flex-auto sm:max-w-[24ch]' : 'flex-1'
+          captionIsOutcome ? 'max-w-[16ch] flex-auto @min-[40rem]/activity:max-w-[24ch]' : 'flex-1'
         }`}
         title={caption}
       >
@@ -1110,7 +1110,7 @@ function StepMetadata({ step }: { step: StepDetails }) {
       {aside && (
         <span
           data-activity-aside
-          className={`ml-auto hidden min-w-0 max-w-[24ch] shrink truncate face-app emphasis-regular text-dialog-hint [direction:rtl] sm:block ${rich ? 'border border-edge px-(--layout-compact)' : ''}`}
+          className={`ml-auto hidden min-w-0 max-w-[24ch] shrink truncate face-app emphasis-regular text-dialog-hint [direction:rtl] @min-[40rem]/activity:block ${rich ? 'border border-edge px-(--layout-compact)' : ''}`}
           title={aside}
         >
           {/* Cut the front, so the end state at the end stays. */}
@@ -1118,12 +1118,12 @@ function StepMetadata({ step }: { step: StepDetails }) {
         </span>
       )}
       {duration && (
-        <ActivityDuration duration={duration} className={cn('ml-auto', aside && 'sm:ml-0')} />
+        <ActivityDuration duration={duration} className={cn('ml-auto', aside && '@min-[40rem]/activity:ml-0')} />
       )}
       {running && (
         <span
           aria-label="Running"
-          className={`ml-auto shrink-0 emphasis-regular text-code-duration ${aside ? 'sm:ml-0' : ''}`}
+          className={`ml-auto shrink-0 emphasis-regular text-code-duration ${aside ? '@min-[40rem]/activity:ml-0' : ''}`}
         >
           <LoadingIcon className="inline-block size-(--vis-icon-row) align-middle" />
         </span>
@@ -1275,7 +1275,7 @@ function StepHeading({ row, step, open, onToggle }: StepProps & { open: boolean;
           variant="execution"
           size="sm"
           inlineChevron
-          className={`rhythm-trace after:inset-y-0 ${layout}`}
+          className={`min-h-(--layout-activity-row) rhythm-trace after:inset-y-0 ${layout}`}
           tally={detail}
           onClick={onToggle}
         >
@@ -1283,7 +1283,7 @@ function StepHeading({ row, step, open, onToggle }: StepProps & { open: boolean;
         </CollapsibleTrigger>
       ) : (
         <div
-          className={`min-h-6 items-center ${layout} ${separateSummary ? 'min-w-0 max-w-[45%]' : ''}`}
+          className={`min-h-(--layout-activity-row) items-center ${layout} ${separateSummary ? 'min-w-0 max-w-[45%]' : ''}`}
         >
           {label}
           {detail}
@@ -1303,8 +1303,8 @@ function RichStepSummary({ step }: { step: StepDetails }) {
   const { caption, aside, captionIsOutcome, linkedSummary } = step;
   if (!caption && !aside) return null;
   return (
-    <div className={`flex min-w-0 flex-wrap items-baseline gap-x-(--layout-gap) pb-(--layout-sm) face-app type-trace-caption text-dialog-hint ${caption ? '' : 'sm:hidden'}`}>
-      {aside && <span className="sm:hidden">{aside}</span>}
+    <div className={`flex min-w-0 flex-wrap items-baseline gap-x-(--layout-gap) pb-(--layout-sm) face-app type-trace-caption text-dialog-hint ${caption ? '' : '@min-[40rem]/activity:hidden'}`}>
+      {aside && <span className="min-w-0 [overflow-wrap:anywhere] @min-[40rem]/activity:hidden">{aside}</span>}
       {caption && (
         <span data-activity-summary data-activity-outcome={captionIsOutcome || undefined}
           className="min-w-0 [overflow-wrap:anywhere]">
@@ -1325,7 +1325,7 @@ function StepBody({ row, step, depth }: StepProps & { depth: number }) {
       {!rich && aside && (
         <p
           data-activity-aside-body
-          className="truncate px-(--layout-md) pb-(--layout-xs) face-app type-trace-caption text-dialog-hint sm:hidden"
+          className="px-(--layout-md) pb-(--layout-xs) face-app type-trace-caption text-dialog-hint [overflow-wrap:anywhere] @min-[40rem]/activity:hidden"
         >
           {aside}
         </p>
@@ -1653,7 +1653,7 @@ function ActivityGroup({
       data-activity-arguments={argumentsId}
     >
       {!repeated && (
-        <span aria-hidden="true" className="pointer-events-none absolute top-[7px] left-0 flex size-(--vis-icon-row) items-center bg-ink">
+        <span aria-hidden="true" className="activity-icon pointer-events-none absolute left-0 flex size-(--vis-icon-row) items-center bg-ink">
           <OperationIcon row={group.rows[0]} />
         </span>
       )}
@@ -1663,7 +1663,7 @@ function ActivityGroup({
           size="sm"
           inlineChevron
           open={open}
-          className="rhythm-trace after:inset-y-0"
+          className="min-h-(--layout-activity-row) rhythm-trace after:inset-y-0"
           tally={<GroupTally group={group} lone={lone} />}
           onClick={() => setOpen((value) => !value)}
         >
@@ -1713,7 +1713,7 @@ function OperationIcon({ row }: { row: ActivityRow }) {
 function ActivityThread({ activity }: { activity: ActivityProjection }) {
   const groups = operationGroups(activity.rows, 'adjacent');
   return (
-    <ol aria-label="Operation groups" data-activity-chronology className="relative min-w-0 before:absolute before:inset-y-3.5 before:left-[7px] before:border-l before:border-edge-strong">
+    <ol aria-label="Operation groups" data-activity-chronology className="relative min-w-0 before:absolute before:border-l before:border-edge-strong">
       {groups.map((group) => (
         <ActivityGroup key={group.id} group={group} />
       ))}
@@ -1755,7 +1755,7 @@ export function ActivityPanel({
   if (!activities.some(operationCount)) return null;
   const activity = mergeActivity(activities);
   return (
-    <section className="isolate min-w-0" aria-live="off" data-activity-axis>
+    <section className="@container/activity isolate min-w-0" aria-live="off" data-activity-axis>
       {!inline && (
         <div className="flex min-w-0 items-center gap-(--layout-gap)">
           <CollapsibleTrigger

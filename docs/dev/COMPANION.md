@@ -104,6 +104,15 @@ These are CSS pixels at the default root size. Keep 44px of vertical reach for t
 Reserve space between rows for the invisible part. Align Theme and Mode
 on the same column. A diagnostics row has no hit target.
 
+The composer actions and status line use the conversation's compact height.
+Override them separately with `--vis-composer-action-height` and `--vis-footer-height`.
+`--vis-composer-model-inset` moves the model label and its divider together.
+Expanded queue rows use the navigation height unless `--vis-queue-row-height` is set.
+Message headings, answer actions and tool rows share `--vis-transcript-row-height`.
+Their default leaves room for the gaps on both sides of the touch target.
+Use `--vis-activity-row-height` for tool rows alone. Their icons follow the row centre.
+The available width of the activity list determines where step details appear.
+
 - Give each new shared UI file a named slot and a public variable for its role.
   Bind the slot in `component-colors.css`. A wrapper can use its own marker on the
   shared control. Register that marker in `tokens.test.ts`.

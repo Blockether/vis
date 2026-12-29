@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import runCases from './run-cases.json';
 import { AssistantMessage, StepTrace, UserMessage } from '../components/ChatContent';
+import { transcriptColumnClass } from '../components/transcript-column';
 import type { GatewayClient } from '../lib/gateway';
 import { storySteps, storyTrace } from '../dev/story-steps';
 import type { Step } from '../lib/wire.generated';
@@ -62,7 +63,7 @@ export function RunCasesScene({ state, ready }: { state: string; ready: () => vo
   }, [ready, state]);
   if (state === 'messages') {
     return (
-      <div className="transcript-column mx-auto max-w-3xl p-(--layout-lg)">
+      <div className={transcriptColumnClass({ empty: false })}>
         <UserMessage>{'How do I filter files?\n```js\nfiles.filter(test)\n```'}</UserMessage>
         <AssistantMessage turn={{ turn_id: 'filter', ...storyTrace(), content: [
           { id: 'example', type: 'prose', markdown: 'Use `filter` with a predicate.\n\n```js\nfiles.filter(test)\n```\n\n- Matches\n\n| File |\n| --- |\n| main.js |\n\n- Done\n  - Nested\n    1. Check\n       - File\n         - Name\n\n       | File |\n       | --- |\n       | main.js |' },

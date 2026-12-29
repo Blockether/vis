@@ -1,14 +1,132 @@
 import assert from 'node:assert/strict';
 import { expectedScale } from './check-icons.mjs';
 
+async function checkComposer(page, scale, mouse, size) {
+  const actual = await page.evaluate((mouse) => {
+    const surface = document.querySelector('[data-session-surface]');
+    const card = surface.querySelector('[data-composer-card]');
+    const picker = card.querySelector('[data-composer-controls]');
+    const row = picker.parentElement;
+    const draft = card.querySelector('[role=textbox]');
+    const phase = surface.querySelector('[data-live-phase]');
+    const controls = [...row.querySelectorAll('button:enabled'), ...phase.querySelectorAll('button:enabled')]
+      .filter((node) => node.offsetWidth);
+    const missed = controls.filter((node) => {
+      const rect = node.getBoundingClientRect();
+      const x = rect.x + rect.width / 2;
+      const y = rect.y + rect.height / 2;
+      return !(mouse ? [0] : [-21, 0, 21]).every((dy) => node.contains(document.elementFromPoint(x, y + dy)));
+    }).map((node) => node.ariaLabel);
+    const box = (node) => node.getBoundingClientRect();
+    const icons = Array.from(row.querySelectorAll('button.icon-control svg'), (icon) => parseFloat(getComputedStyle(icon).width));
+    const line = surface.querySelector('.transcript-column');
+    const copy = line.querySelector('[data-message-actions] svg');
+    return {
+      heights: [...new Set([row, picker, phase, ...row.querySelectorAll('button.icon-control')].map((node) => node.offsetHeight))],
+      icons: [...new Set(icons)], mark: box(copy).width, queue: box(phase.querySelector('.lucide-list-plus')).width,
+      model: [getComputedStyle(picker).paddingRight, picker.querySelector('.truncate').clientWidth > 0],
+      header: copy.closest('[data-message-actions]').parentElement.offsetHeight,
+      // The end buttons share half a gap with the card padding.
+      overflow: [surface, card, phase, draft, line].some((el) => el.scrollWidth > el.clientWidth)
+        || controls.some((el) => box(el).left < box(card).left || box(el).right > box(card).right),
+      inset: [box(draft).left - box(card).left, box(card).right - box(draft).right, box(row).left - box(card).left],
+      missed,
+    };
+  }, mouse);
+  assert.deepEqual(actual, {
+    heights: [scale.compact], icons: [scale.action], mark: scale.mark,
+    model: [size.width < 640 || (size.touch && size.pane < 640) ? '6px' : '12px', true],
+    header: Math.max(mouse ? 20 : 28, scale.compact - 8),
+    queue: scale.row, overflow: false, inset: [12, 12, 12], missed: [],
+  }, JSON.stringify({ ...size, actual }));
+}
+
+async function checkMessages(page, base, touch) {
+  await page.goto(base + 'look.html?scene=RunCases&state=messages&theme=blockether-light');
+  await page.waitForSelector('body[data-look-ready=messages]');
+  await page.evaluate(() => document.fonts.ready);
+  for (const width of [320, 360, 390, 639, 640, 768, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    const mouse = !touch && width >= 640;
+    const { mark, compact } = expectedScale(width, mouse);
+    const measured = await page.evaluate((mouse) => {
+      const buttons = [...document.querySelectorAll('[data-message-actions] button, [data-code-copy] button')];
+      const headings = [...document.querySelectorAll('article[data-transcript-message] > :first-child, [data-assistant-footer]')];
+      const left = document.querySelector('.transcript-column').getBoundingClientRect().left;
+      return {
+        rows: headings.map((el) => el.offsetHeight),
+        insets: headings.map((el) => el.getBoundingClientRect().left - left),
+        marks: buttons.map((el) => el.querySelector('svg').getBoundingClientRect().width),
+        missed: buttons.filter((el) => {
+          const b = el.getBoundingClientRect();
+          return !(mouse ? [0] : [-21, 0, 21]).every((dy) => el.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2 + dy)));
+        }).map((el) => el.ariaLabel),
+      };
+    }, mouse);
+    const row = Math.max(mouse ? 20 : 28, compact - 8);
+    assert.deepEqual(measured, { rows: [row, row, row], insets: [12, 12, 12], marks: Array(4).fill(mark), missed: [] }, 'Messages at ' + width);
+  }
+}
+
+async function checkActivity(page, base, touch) {
+  await page.goto(base + 'look.html?scene=RunCases&state=open&theme=modern-light');
+  await page.waitForSelector('body[data-look-ready=open]');
+  await page.evaluate(() => document.fonts.ready);
+  for (const width of [320, 390, 768, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    const mouse = !touch && width >= 640;
+    const { compact, row } = expectedScale(width, mouse);
+    const measured = await page.locator('[data-activity-chronology]').evaluateAll((lists) => {
+      const groups = lists.flatMap((list) => [...list.children]);
+      return groups.map((group) => {
+        const icon = group.querySelector(':scope > [aria-hidden=true]').getBoundingClientRect();
+        const heading = group.querySelector(':scope > button, [data-activity-row] :is(h4, p) > :first-child').getBoundingClientRect();
+        const drift = icon.top + icon.height / 2 - heading.top - heading.height / 2;
+        return [heading.height, icon.width, Math.abs(drift), group.scrollWidth - group.clientWidth];
+      });
+    });
+    assert.ok(measured.length);
+    for (const group of measured) assert.deepEqual(group, [Math.max(mouse ? 20 : 28, compact - 8), row, 0, 0], 'Activity at ' + width);
+  }
+  const override = await page.addStyleTag({ content: ':root { --vis-activity-row-height: 48px; --vis-transcript-icon-row: 18px; }' });
+  const group = page.locator('[data-activity-group]').first();
+  assert.deepEqual(await group.evaluate((node) => [node.querySelector('button').offsetHeight, node.firstElementChild.offsetWidth]), [48, 18]);
+  await override.evaluate((node) => node.remove());
+}
+
+async function checkQueue(page, touch) {
+  const toggle = page.getByRole('button', { name: 'Queued, 3' });
+  await toggle.click();
+  const tray = page.getByRole('region', { name: 'Queued messages' });
+  await tray.waitFor();
+  for (const [width, height] of [[320, 640], [390, 844], [844, 390], [1024, 768]]) {
+    await page.setViewportSize({ width, height });
+    const measured = await tray.evaluate((node) => {
+      const buttons = [...node.querySelectorAll('button:enabled')];
+      return {
+        heights: [...new Set(buttons.map((el) => el.offsetHeight))],
+        overflow: node.scrollWidth - node.clientWidth,
+        capped: node.offsetHeight <= Math.ceil(innerHeight * 0.3),
+        fits: node.getBoundingClientRect().top > 0 && document.querySelector('[data-composer-card]').getBoundingClientRect().bottom <= innerHeight,
+      };
+    });
+    const row = touch ? 44 : 32;
+    assert.deepEqual(measured, { heights: [row], overflow: 0, capped: true, fits: true }, 'Open queue at ' + width);
+  }
+  await toggle.click();
+}
+
 // A narrow pane on a tablet and a narrow desktop window are different cases.
 // Resize the same conversation so stale measurements also fail.
 export async function checkSessionSizes(browser, base) {
   for (const touch of [true, false]) {
     const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: touch, hasTouch: touch, reducedMotion: 'reduce' });
     try {
-      await page.goto(base + 'look.html?scene=SessionFooter&state=running&theme=modern-light');
-      await page.waitForSelector('body[data-look-ready=running]');
+      await checkMessages(page, base, touch);
+      await checkActivity(page, base, touch);
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto(base + 'look.html?scene=SessionFooter&state=queued&theme=modern-light');
+      await page.waitForSelector('body[data-look-ready=queued]');
       await page.locator('[data-session-header]').waitFor();
       await page.evaluate(() => document.fonts.ready);
       const sizes = touch
@@ -48,8 +166,26 @@ export async function checkSessionSizes(browser, base) {
         }, mouse);
         assert.deepEqual(metrics, { header: scale.header, title: '14px', action: scale.action, row: scale.row, send: conversation.action,
           contained: true, missed: [] }, JSON.stringify({ width, height, pane, touch, metrics }));
+        await checkComposer(page, conversation, mouse, { width, height, pane, touch });
         if (style) await style.evaluate((node) => node.remove());
       }
+      await page.setViewportSize({ width: 320, height: 640 });
+      const override = await page.addStyleTag({ content: `:root {
+        --vis-transcript-row-height: 34px; --vis-composer-action-height: 48px;
+        --vis-composer-model-inset: 10px; --vis-footer-height: 46px;
+      }` });
+      assert.deepEqual(await page.evaluate(() => {
+        const model = document.querySelector('[data-composer-controls]');
+        return [document.querySelector('[data-message-actions]').parentElement.offsetHeight,
+          model.offsetHeight, getComputedStyle(model).paddingLeft, document.querySelector('[data-live-phase]').offsetHeight];
+      }), [34, 48, '10px', 46]);
+      await override.evaluate((node) => node.remove());
+      await checkComposer(page, expectedScale(320, false), false, { width: 320, touch });
+      await checkQueue(page, touch);
+      await page.setViewportSize({ width: 320, height: 640 });
+      const draft = page.locator('[data-composer-card] [role=textbox]');
+      await draft.fill('LongPathWithoutBreaks'.repeat(12));
+      assert.equal(await draft.evaluate((el) => el.scrollWidth - el.clientWidth), 0, 'Draft must wrap');
     } finally {
       await page.close();
     }

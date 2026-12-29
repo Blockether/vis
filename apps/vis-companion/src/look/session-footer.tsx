@@ -21,6 +21,7 @@ function mountFooter(state: string) {
     running_position: 1, running_request: 'Separate the vote tables and check the migration.',
   });
   const events = subscriptionHub();
+  const model = { provider: 'openai-codex', model: 'gpt-6-astra' };
   const tasks: BackgroundTask[] = [{ ...task, session_id: session.id, kind: 'tool', state: 'running', started_at: started }];
   let seq = 0;
   const messages = ['Check the mobile layout too.', 'Test the migration rollback.', 'Summarize the changes.'];
@@ -43,6 +44,8 @@ function mountFooter(state: string) {
       },
     },
     client: {
+      cachedSessionModel: () => model,
+      sessionModel: async () => model,
       liveViews: async () => sidebar ? [{ ...STORY_LIVE_VIEW, placement: 'panel' }] : [],
       suggestFiles: async () => [
         { name: 'src/', size: '', status: 'clean', age: '1d' },

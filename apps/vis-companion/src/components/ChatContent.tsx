@@ -1134,7 +1134,7 @@ const ThinkingBand = memo(function ThinkingBand({
           open={expanded}
           variant="thinking"
           inlineChevron
-          className="min-h-6 mouse:min-h-5"
+          className="min-h-(--layout-transcript-row)"
           tally={!expanded ? <Text variant="tally"> +{hiddenRows} more</Text> : undefined}
           data-search-toggle
           onClick={() => setExpandRequested((value) => !value)}
@@ -1142,7 +1142,7 @@ const ThinkingBand = memo(function ThinkingBand({
           <span className="min-w-0 truncate">THINKING</span>
         </CollapsibleTrigger>
       ) : (
-        <div className={`flex min-h-6 items-center mouse:min-h-5 ${THINKING_LABEL}`}>THINKING</div>
+        <div className={`flex min-h-(--layout-transcript-row) items-center ${THINKING_LABEL}`}>THINKING</div>
       )}
       {/* Sentences that normalization makes into paragraphs keep a 4px gap, not a blank line;
           consecutive authored lines in a paragraph keep zero gap. The collapsed
@@ -2417,8 +2417,7 @@ function DeliveredMessage({
 
 const requestBand = 'min-w-0 rounded-none bleed-band py-(--layout-sm) text-you-message-foreground';
 const requestArticle = `${requestBand} bg-you-message mt-(--layout-lg)`;
-// One line high, also with the taller time button of a phone, so the text of each message begins at the same place.
-const requestHeader = 'mb-(--layout-sm) flex h-[1lh] items-center justify-start gap-(--layout-gap) face-app type-turn-meta emphasis-strong text-code-syntax-number';
+const requestHeader = 'mb-(--layout-sm) flex transcript-row-height items-center justify-start gap-(--layout-gap) face-app type-turn-meta emphasis-strong text-code-syntax-number';
 const requestText = `block break-words type-request ${PROSE}`;
 
 /**
@@ -4218,7 +4217,7 @@ function TapTime({ date }: { date: Date }) {
     <>
       <Button variant="plain" nativeClick
         type="button"
-        className="relative min-h-6 after:absolute after:inset-x-0 after:-inset-y-2.5 after:content-['']"
+        className="relative vertical-target"
         aria-haspopup="dialog"
         aria-expanded={!!at}
         onClick={(event) => setAt(menuPosition(event.currentTarget.getBoundingClientRect(), MENU_WIDTH))}
@@ -4236,10 +4235,9 @@ function TapTime({ date }: { date: Date }) {
   );
 }
 
-// No box: the button is its icon and the row gap spaces them. The invisible reach
-// stays inside half the 16px gap, so a tap never lands on the neighbour.
+// The icon row splits each gap between the neighbouring actions.
 const messageAction =
-  'relative size-auto min-h-0 min-w-0 rounded-none p-0 text-dialog-hint after:h-(--vis-touch-target) after:w-8 hover:bg-transparent hover:text-accent-ink mouse:size-auto [&_svg]:size-(--vis-icon-mark) [&_.fork-mark]:size-(--vis-icon-mark)';
+  'relative size-auto min-h-0 min-w-0 rounded-none p-0 text-dialog-hint hover:bg-transparent hover:text-accent-ink mouse:size-auto [&_svg]:size-(--vis-icon-mark) [&_.fork-mark]:size-(--vis-icon-mark)';
 
 /** Copy and fork as small icons right under a message; the header keeps only who and when. */
 function MessageActions({ text, base, onFork, isForking = false }: {
@@ -4527,7 +4525,7 @@ function AssistantHeading({ turn, startedAt, agentName = 'Vis', client, cancelle
   const compact = useMediaMatch(NARROW_SCREEN);
   return (
     <div
-      className={`mb-(--layout-sm) ${turn.request_kind === 'council' ? 'max-sm:mb-0' : ''} flex min-h-6 sm:flex-wrap items-center justify-start gap-(--layout-gap) face-app type-turn-meta emphasis-strong ${cancelled ? 'text-dialog-hint' : 'text-vis-role'}`}
+      className={`mb-(--layout-sm) ${turn.request_kind === 'council' ? 'max-sm:mb-0' : ''} flex transcript-row-height sm:flex-wrap items-center justify-start gap-(--layout-gap) face-app type-turn-meta emphasis-strong ${cancelled ? 'text-dialog-hint' : 'text-vis-role'}`}
     >
       <span className="min-w-0 truncate">{agentName}</span>
       {turn.request_kind === 'council' && (
@@ -4613,7 +4611,7 @@ function AssistantFooter({ metadata, copyText, base, onFork, isForking = false, 
   const { inFlight, meta, fallbackNote } = metadata;
   if (!meta && (inFlight || (!copyText && !onFork && !awaitingFooter))) return null;
   return (
-    <div data-assistant-footer className="mt-(--layout-sm) flex min-h-5 min-w-0 items-center gap-(--layout-md)">
+    <div data-assistant-footer className="mt-(--layout-sm) flex transcript-row-height min-w-0 items-center gap-(--layout-md)">
       {!inFlight && <MessageActions text={copyText} base={base} onFork={onFork} isForking={isForking} />}
       {meta && (
         <footer className="ml-auto min-w-0 flex-1 text-right face-app type-turn-meta text-footer-muted">

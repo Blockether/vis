@@ -51,8 +51,8 @@ type QueuedTurnsTrayProps = {
 const PRESS_THROUGH = 'disabled:pointer-events-none';
 
 // The icon of a row action. The invisible reach fills the row and meets the next icon halfway.
-const ROW_ICON_CLASS = 'relative shrink-0 focus-visible:outline-(length:--vis-focus-width) focus-visible:outline-accent-edge disabled:opacity-(--vis-disabled-item-opacity) '
-  + `after:absolute after:-inset-2 after:content-[""] ${PRESS_THROUGH}`;
+const ROW_ICON_CLASS = 'relative flex min-h-(--layout-queue-row) shrink-0 items-center focus-visible:outline-(length:--vis-focus-width) focus-visible:outline-accent-edge disabled:opacity-(--vis-disabled-item-opacity) '
+  + `after:absolute after:inset-y-0 after:-inset-x-(--layout-sm) after:content-[""] ${PRESS_THROUGH}`;
 
 /** Only plain messages can join another turn; a slash or bang command runs as its own turn. */
 function canSteer(item: QueuedTurn): boolean {
@@ -150,7 +150,7 @@ export function QueueToggle({ count, open, onOpenChange, listId }: {
     // The control keeps the height of the line and reaches past it for a finger.
     <CollapsibleTrigger variant="chronology" size="lg" hidesChevron open={open} onOpenChange={onOpenChange}
       aria-label={`Queued, ${count}`} aria-controls={listId} title={`Queued messages: ${count}`}
-      className="relative w-auto min-h-0 mouse:min-h-0 shrink-0 text-accent-ink rhythm-trace after:absolute after:-inset-x-2 after:-inset-y-3 after:content-[''] mouse:after:-inset-y-1.5">
+      className="relative z-10 vertical-target w-auto min-h-0 mouse:min-h-0 shrink-0 text-accent-ink rhythm-trace after:-inset-x-(--layout-sm)">
       <ListPlus aria-hidden="true" className="size-(--vis-icon-row)" />
     </CollapsibleTrigger>
   );
@@ -265,7 +265,7 @@ export function QueuedTurnsTray({
         <div data-chip-frame className="@container overflow-clip border-b border-edge bg-panel sm:border sm:border-b-0 sm:border-field-edge">
           {!inPhaseLine && <div data-digest-row className={`relative flex footer-row-height items-center gap-(--layout-gap) edge-inner face-app type-team ${open ? 'border-b border-edge' : ''}`}>
             <CollapsibleTrigger variant="chronology" size="lg" inlineChevron open={open} onOpenChange={setOpen}
-              aria-label="Queued" title="Queued messages" aria-controls={listId} data-step-digest className="w-auto min-h-6 rhythm-trace after:absolute after:inset-0">
+              aria-label="Queued" title="Queued messages" aria-controls={listId} data-step-digest className="w-auto min-h-0 rhythm-trace after:absolute after:inset-0">
               <ListPlus aria-hidden="true" className="size-(--vis-icon-row) text-white" />
             </CollapsibleTrigger>
             {paused && !isReadOnly && (
@@ -284,7 +284,7 @@ export function QueuedTurnsTray({
               </Button>
             )}
           </div>}
-          {/* Limit the tray to four messages and the gather line, and keep it from scrolling sideways. */}
+          {/* Leave room for the draft in landscape. Only the list scrolls. */}
           <CollapsibleContent open={open || inPhaseLine} isKept growsUp hidden={false}>
           <div
             ref={list}
@@ -292,7 +292,7 @@ export function QueuedTurnsTray({
             role="region"
             aria-label="Queued messages"
             tabIndex={0}
-            className="select-none touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain focus-visible:outline-(length:--vis-focus-width) focus-visible:outline-accent-edge focus-visible:outline-offset-[-2px] max-h-[calc(5*var(--layout-footer-height))]"
+            className="select-none touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain focus-visible:outline-(length:--vis-focus-width) focus-visible:outline-accent-edge focus-visible:outline-offset-[-2px] max-h-[min(30dvh,calc(5*var(--layout-queue-row)))]"
           >
             <ul role="list" className="m-0 list-none">
               {entries.map((item, place) => {
@@ -323,7 +323,7 @@ export function QueuedTurnsTray({
                     key={item.turnId}
                     {...{ [MOTION_KEY]: item.turnId }}
                     {...row(place)}
-                    className={`${reorderRowClass} flex min-h-[calc(var(--layout-footer-height)-var(--layout-pixel))] items-center gap-(--layout-gap) edge-inner hover:bg-hover/60 transition-[opacity,background-color] motion-reduce:transition-none${canMove ? ' cursor-grab data-dragging:cursor-grabbing' : ''}${ahead === 1 && entries.length > 1 ? ' bg-input' : ''}${above && !isRepeat ? ' border-t border-edge' : ''}${isBusy ? ' opacity-(--vis-disabled-item-opacity)' : ''}`}
+                    className={`${reorderRowClass} flex min-h-(--layout-queue-row) items-center gap-(--layout-gap) edge-inner hover:bg-hover/60 transition-[opacity,background-color] motion-reduce:transition-none${canMove ? ' cursor-grab data-dragging:cursor-grabbing' : ''}${ahead === 1 && entries.length > 1 ? ' bg-input' : ''}${above && !isRepeat ? ' border-t border-edge' : ''}${isBusy ? ' opacity-(--vis-disabled-item-opacity)' : ''}`}
                   >
                     {lastTurn !== undefined && (
                       <span data-turn-label className={cn('shrink-0 whitespace-pre face-app type-trace-copy', ahead < 2 ? 'text-accent-ink' : 'text-dialog-hint', isRepeat && 'opacity-0')}>
@@ -337,7 +337,7 @@ export function QueuedTurnsTray({
                         aria-label={`Edit queued message ${index + 1}`}
                         title={canMove ? 'Edit queued message. Drag, or use the up and down arrow keys, to reorder' : 'Edit queued message'}
                         variant="plain"
-                        className={cn(PRESS_THROUGH, rich ? 'sr-only' : 'block w-full truncate text-left text-white enabled:hover:underline focus-visible:outline-none')}
+                        className={cn(PRESS_THROUGH, rich ? 'sr-only' : 'block min-h-(--layout-queue-row) w-full truncate text-left text-white enabled:hover:underline focus-visible:outline-none')}
                         disabled={actionsDisabled}
                         onClick={() => {
                           markBusy(item.turnId, true);
@@ -359,12 +359,12 @@ export function QueuedTurnsTray({
                       </Button>}
                       {/* Preview chips keep their own buttons outside the edit button. */}
                       {rich && (
-                        <label htmlFor={isReadOnly ? undefined : editId} className="block cursor-pointer truncate text-white [&_*]:select-none">
+                        <label htmlFor={isReadOnly ? undefined : editId} className="block min-h-(--layout-queue-row) cursor-pointer content-center truncate text-white [&_*]:select-none">
                           <QueuedPreview item={item} client={client} sid={sid} />
                         </label>
                       )}
                     </div>
-                    {/* User decision: rows as low as the running line, with its icon size. */}
+                    {/* Each action owns one row. The glyph follows the running line. */}
                     {!isReadOnly && <div data-reorder-ignore className="relative z-20 flex shrink-0 items-center gap-(--layout-gap)">
                       {(isSteered || isAlone) && (<>
                         <Button

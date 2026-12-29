@@ -40,7 +40,7 @@ function ComposerNotice({ model }: { model: SessionViewModel }) {
               <CloseButton
                 type="button"
                 size="sm"
-                className="pointer-events-auto size-5 mouse:size-5"
+                className="pointer-events-auto"
                 aria-label="Dismiss notice"
                 onMouseDown={keepKeyboard}
                 onClick={() => setComposerNotice(null)}
@@ -110,7 +110,7 @@ function ComposerActions({ model }: { model: SessionViewModel }) {
   return (
     <>
       {/* No control carries a box of its own: one gap spaces both groups. */}
-      <div className="flex items-center icon-row">
+      <div className="composer-actions flex items-center icon-row">
         {/* +, microphone and live voice carry no box of their own: the gap spaces them. */}
         <div className="flex items-center icon-row">
           <ComposerAttachmentPicker
@@ -137,7 +137,7 @@ function ComposerActions({ model }: { model: SessionViewModel }) {
         <ComposerResponseControls controls={responseControls} />
         {/* The same thin rule as in the model button parts the model from stop and send. Its
             margin takes back the padding of that button, so both sides have one gap. */}
-        <span data-composer-rule aria-hidden="true" className="-ml-(--layout-md) h-3 w-px shrink-0 bg-edge max-sm:-ml-(--layout-compact)" />
+        <span data-composer-rule aria-hidden="true" className="-ml-(--layout-composer-model-inset) h-(--vis-icon-mark) w-px shrink-0 bg-edge" />
         </>}
         {/* The stop affordance retires the moment the cancel is
         accepted: the running-turn bubble then carries the single "Vis is

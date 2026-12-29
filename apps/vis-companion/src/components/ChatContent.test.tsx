@@ -188,8 +188,9 @@ it('puts copy in the request header and copy and fork icons under the answer', a
     expect(request).toHaveClass('mt-(--layout-lg)');
     expect(request).not.toHaveClass('mouse:mt-(--layout-double-line)');
     // User request: text, thinking and an error card start at the same distance from the header, 8px.
-    expect(requestHeader).toHaveClass('h-[1lh]', 'mb-(--layout-sm)');
-    expect(answerHeader).toHaveClass('min-h-6', 'mb-(--layout-sm)');
+    expect(requestHeader).toHaveClass('transcript-row-height', 'mb-(--layout-sm)');
+    expect(answerHeader).toHaveClass('transcript-row-height', 'mb-(--layout-sm)');
+    expect(actions.parentElement).toHaveClass('transcript-row-height');
     expect(requestHeader).not.toHaveClass('mouse:min-h-7');
     expect(request.querySelector('[data-search-text]')).toHaveClass('type-request');
     expect(answer.querySelector('.bg-answer')).toHaveClass('type-answer');

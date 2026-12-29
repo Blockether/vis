@@ -235,10 +235,11 @@ it('gives every named component a public theme control', () => {
   }
 });
 
-it('gives shared controls and navigation rows a minimum height by role', () => {
+it('gives shared controls, navigation, composer and activity rows a minimum height by role', () => {
   const local = /\bmin-h-(?:[1-9]\d*(?:\.\d+)?|\[\d+(?:px|rem)\])/g;
   const panels = /\/(?:SessionSidebar|SessionNavigator|SessionList|SessionSearchDialog|SearchResultRows|SessionsScreen|ProjectBands|SessionProjectGroups|FileFinder|FilePanel|BackgroundTasks|LivePanel)\.tsx$/;
-  const ui = sources.filter(({ file }) => file.startsWith('src/components/ui/') || panels.test(file));
+  const conversation = /\/(?:ActivityPanel|CodeBlock|ComposerCard|ComposerResponseControls|DraftEditor|QueuedTurnsTray|SessionFooter)\.tsx$/;
+  const ui = sources.filter(({ file }) => file.startsWith('src/components/ui/') || panels.test(file) || conversation.test(file));
   expect(ui.flatMap(({ file, source }) => [...source.matchAll(local)].map(([value]) => ({ file, value })))).toEqual([]);
 });
 
