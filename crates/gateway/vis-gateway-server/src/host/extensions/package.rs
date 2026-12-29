@@ -669,7 +669,7 @@ fn remove(store: &Path, catalog: &Path, id: &str, name: &str) -> io::Result<Stri
     unlink_current(&container, catalog, id, &version)?;
     Ok(format!(
         "Removed {name}@{version} ({}). The active link was removed. Its source is unchanged.\n",
-        data.kind().name()
+        data.kind().wire()
     ))
 }
 
