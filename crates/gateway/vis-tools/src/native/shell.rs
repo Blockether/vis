@@ -44,7 +44,8 @@ fn program(
         // A single empty PATH component resolves relative to the child directory.
         ""
     } else {
-        env.get("PATH").map_or("/bin:/usr/bin", String::as_str)
+        env.get(vis_guest::Var::Path.name())
+            .map_or("/bin:/usr/bin", String::as_str)
     };
     let mut denied = false;
     for dir in std::env::split_paths(path) {

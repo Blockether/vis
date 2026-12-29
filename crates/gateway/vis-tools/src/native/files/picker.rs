@@ -13,8 +13,7 @@ impl FileGrant {
         let (_file, expected) = self.read(&path)?;
         index::accessed(&path);
         let failure = || {
-            ApiError::new(400, "open-failed", "that file could not be opened")
-                .extra("path", json!(path))
+            ApiError::new(400, "open-failed", "that file could not be opened").extra("path", &path)
         };
         // Do not invoke a shell or run a program supplied by a caller.
         let mut command = match editor {

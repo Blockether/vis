@@ -27,7 +27,7 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, mpsc},
     time::{Duration, Instant, SystemTime},
 };
-use vis_contract::{foreign, open};
+use vis_contract::foreign;
 
 /// The largest file that a search of a folder reads. Each search thread holds one whole file.
 pub const MAX_FILE_BYTES: u64 = 10 * 1024 * 1024;
@@ -88,7 +88,6 @@ impl Default for Settings {
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct Config {
-    #[serde(deserialize_with = "open::or_default")]
     grep: Keys,
 }
 

@@ -11,7 +11,6 @@ use posix::{
 };
 #[cfg(unix)]
 use rustix as posix;
-use serde_json::json;
 #[cfg(unix)]
 use std::os::unix::ffi::OsStrExt;
 use std::{
@@ -532,7 +531,7 @@ impl FileGrant {
         let failure = || {
             ApiError::new(400, "mkdir-failed", "could not create that folder")
                 .public("could not create that folder")
-                .extra("path", json!(spelling))
+                .extra("path", &spelling)
         };
         match fs::mkdirat(&dir, name, Mode::from_bits_truncate(0o777)) {
             Ok(()) | Err(Errno::EXIST) => {
@@ -639,7 +638,7 @@ impl FileGrant {
                     "image-too-large",
                     "that picture is too large to preview",
                 )
-                .extra("path", json!(path)));
+                .extra("path", &path));
             }
             // Reopen with the same authority and descriptor checks.
             let (file, next) = self.read(&path)?;
@@ -1097,7 +1096,7 @@ fn browse_error(path: &Path, error: Errno) -> ApiError {
         ),
         other => return sys(other),
     }
-    .extra("path", json!(path))
+    .extra("path", path)
 }
 
 fn sys(error: Errno) -> ApiError {
@@ -1127,6 +1126,7 @@ fn invalid() -> ApiError {
 #[cfg(all(test, unix))]
 mod preview_tests {
     use super::*;
+    use serde_json::json;
     use vis_policy::Policy;
 
     struct Open;

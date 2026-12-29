@@ -15,7 +15,9 @@ use vis_gateway_core::{
 
 pub(crate) fn task_label(request: &crate::ShellRequest, max: usize) -> String {
     if matches!(request.command.trim(), "exec" | "&")
-        && request.env.contains_key("VIS_LANG_RENDEZVOUS")
+        && request
+            .env
+            .contains_key(vis_guest::Var::LangRendezvous.name())
     {
         // The driver path and arguments are private to the extension.
         return match request
@@ -29,8 +31,8 @@ pub(crate) fn task_label(request: &crate::ShellRequest, max: usize) -> String {
         }
         .into();
     }
-    if request.env.contains_key("VIS_LANG_OUT")
-        && request.env.contains_key("VIS_LANG_ERR")
+    if request.env.contains_key(vis_guest::Var::LangOut.name())
+        && request.env.contains_key(vis_guest::Var::LangErr.name())
         && let Some(program) = request
             .args
             .first()
