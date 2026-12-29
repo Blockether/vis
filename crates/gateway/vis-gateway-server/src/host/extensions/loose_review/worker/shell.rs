@@ -263,11 +263,11 @@ fn seconds(ms: u64) -> f64 {
 
 struct Limits;
 impl Authority for Limits {
-    fn policy(&self) -> Policy {
-        Policy {
+    fn policy(&self) -> Arc<Policy> {
+        Arc::new(Policy {
             enabled: true,
             ..Policy::default()
-        }
+        })
     }
     fn held(&self, _: &Path, _: Option<Identity>) -> bool {
         false

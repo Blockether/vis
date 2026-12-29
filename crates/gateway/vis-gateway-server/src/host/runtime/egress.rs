@@ -30,9 +30,10 @@ impl Gate for Session {
         method: Option<&'a str>,
         path: Option<&'a str>,
     ) -> Verdict<'a> {
-        let network = self.authority.policy().network;
+        let policy = self.authority.policy();
         Box::pin(async move {
-            network
+            policy
+                .network
                 .decide(host, method, path, Some(port))
                 .err()
                 .map(|refusal| {
@@ -42,7 +43,10 @@ impl Gate for Session {
     }
 
     fn floor(&self) -> (Network, Vec<u16>) {
-        (self.authority.policy().network, gateway_ports(&self.home))
+        (
+            self.authority.policy().network.clone(),
+            gateway_ports(&self.home),
+        )
     }
 }
 
@@ -98,8 +102,8 @@ mod tests {
 
     struct Live(RwLock<Policy>);
     impl Authority for Live {
-        fn policy(&self) -> Policy {
-            self.0.read().unwrap().clone()
+        fn policy(&self) -> Arc<Policy> {
+            Arc::new(self.0.read().unwrap().clone())
         }
         fn held(&self, _: &Path, _: Option<Identity>) -> bool {
             false

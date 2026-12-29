@@ -7,7 +7,10 @@ use std::{
     os::windows::process::CommandExt,
     path::{Path, PathBuf},
     process::Command,
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{SystemTime, UNIX_EPOCH},
 };
 use vis_policy::{Access, Policy, Rule, Scope};
@@ -49,8 +52,8 @@ struct Host {
     policy: RefCell<Policy>,
 }
 impl Authority for Host {
-    fn policy(&self) -> Policy {
-        self.policy.borrow().clone()
+    fn policy(&self) -> Arc<Policy> {
+        Arc::new(self.policy.borrow().clone())
     }
     fn held(&self, _: &Path, identity: Option<Identity>) -> bool {
         self.locked.is_some() && self.locked == identity

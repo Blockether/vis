@@ -3254,7 +3254,7 @@ pub(crate) trait FileGate: Send + Sync {
 }
 
 pub(crate) struct WorkerAuthority {
-    policy: Policy,
+    policy: Arc<Policy>,
     gate: Option<Arc<dyn FileGate>>,
     // The launcher and the tool dispatcher both hold this authority.
     _scratch: Option<ScratchDir>,
@@ -3269,9 +3269,9 @@ impl Drop for ScratchDir {
 }
 
 impl WorkerAuthority {
-    pub(crate) fn new(policy: Policy, gate: Option<Arc<dyn FileGate>>) -> Self {
+    pub(crate) fn new(policy: impl Into<Arc<Policy>>, gate: Option<Arc<dyn FileGate>>) -> Self {
         Self {
-            policy,
+            policy: policy.into(),
             gate,
             _scratch: None,
         }
@@ -3279,8 +3279,8 @@ impl WorkerAuthority {
 }
 
 impl Authority for WorkerAuthority {
-    fn policy(&self) -> Policy {
-        self.policy.clone()
+    fn policy(&self) -> Arc<Policy> {
+        Arc::clone(&self.policy)
     }
     fn held(&self, _: &Path, _: Option<Identity>) -> bool {
         false

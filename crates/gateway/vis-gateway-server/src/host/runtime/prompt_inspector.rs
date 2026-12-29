@@ -368,7 +368,7 @@ impl Installed {
 }
 
 /// The file scope and policy of a session.
-pub(super) type FileView = (vis_tools::native::Scope, vis_policy::Policy);
+pub(super) type FileView = (vis_tools::native::Scope, Arc<vis_policy::Policy>);
 
 fn api_error(error: prompt::PromptError) -> ApiError {
     ApiError::new(400, error.code, &error.message).public(error.message)

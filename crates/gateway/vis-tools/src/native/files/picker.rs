@@ -193,8 +193,8 @@ mod tests {
 
     struct Open;
     impl vis_guest::jail::files::Authority for Open {
-        fn policy(&self) -> Policy {
-            Policy::default()
+        fn policy(&self) -> std::sync::Arc<Policy> {
+            std::sync::Arc::default()
         }
         fn held(&self, _: &Path, _: Option<Identity>) -> bool {
             false

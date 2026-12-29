@@ -2,6 +2,7 @@ use crate::{Access, Caller, Error, PathGrant, Policy, spelling};
 use std::{
     io,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 use vis_contract::runtime::FileErrorKind;
 use vis_guest::Namespace;
@@ -43,7 +44,7 @@ pub struct FileAuthority<'a> {
 
 struct Live<'a>(&'a dyn files::Authority);
 impl files::Authority for Live<'_> {
-    fn policy(&self) -> vis_policy::Policy {
+    fn policy(&self) -> Arc<vis_policy::Policy> {
         self.0.policy()
     }
     fn held(&self, path: &Path, identity: Option<files::Identity>) -> bool {

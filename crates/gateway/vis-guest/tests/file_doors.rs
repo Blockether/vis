@@ -8,11 +8,18 @@ use std::{
         net::UnixListener,
     },
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{SystemTime, UNIX_EPOCH},
 };
 use vis_guest::jail::files::{Authority, Error, FileDoor, Identity, resolve_rule};
 use vis_policy::{Access, Policy, Rule, Scope};
+use vis_testkit::heap::{Counting, used};
+
+#[global_allocator]
+static HEAP: Counting = Counting;
 
 struct Temp(PathBuf);
 impl Temp {
@@ -36,25 +43,25 @@ impl Drop for Temp {
 }
 
 struct Host {
-    policy: RefCell<Policy>,
+    policy: RefCell<Arc<Policy>>,
     locked: Option<Identity>,
     reject: RefCell<Option<String>>,
 }
 impl Default for Host {
     fn default() -> Self {
         Self {
-            policy: RefCell::new(Policy {
+            policy: RefCell::new(Arc::new(Policy {
                 enabled: true,
                 ..Policy::default()
-            }),
+            })),
             locked: None,
             reject: RefCell::new(None),
         }
     }
 }
 impl Authority for Host {
-    fn policy(&self) -> Policy {
-        self.policy.borrow().clone()
+    fn policy(&self) -> Arc<Policy> {
+        Arc::clone(&self.policy.borrow())
     }
     fn held(&self, _: &Path, identity: Option<Identity>) -> bool {
         self.locked.is_some() && self.locked == identity
@@ -158,8 +165,7 @@ fn held_hard_links_and_policy_changes_refuse_a_write() {
         Err(Error::Permission { .. })
     ));
     *host.reject.borrow_mut() = None;
-    host.policy
-        .borrow_mut()
+    Arc::make_mut(&mut host.policy.borrow_mut())
         .deny_read
         .push(Rule::literal(path.clone()).unwrap());
     assert!(matches!(
@@ -167,7 +173,33 @@ fn held_hard_links_and_policy_changes_refuse_a_write() {
         Err(Error::Permission { .. })
     ));
     assert_eq!(fs::read_to_string(&path).unwrap(), "contents");
-    host.policy.borrow_mut().deny_read.clear();
+    Arc::make_mut(&mut host.policy.borrow_mut())
+        .deny_read
+        .clear();
     opened.rewrite(b"ok").unwrap();
     assert_eq!(fs::read_to_string(&path).unwrap(), "ok");
+}
+
+#[test]
+fn a_path_check_costs_the_same_with_many_rules() {
+    let tmp = Temp::new();
+    let host = Host::default();
+    let door = FileDoor {
+        scope: Scope {
+            root: &tmp.0,
+            scratch: None,
+        },
+        home: &tmp.0,
+    };
+    let check = || {
+        used(|| {
+            door.resolve(&host, Path::new("missing"), Access::Read)
+                .unwrap()
+        })
+        .1
+    };
+    let few = check();
+    let rule = |i| Rule::literal(tmp.0.join(format!("private-{i}"))).unwrap();
+    Arc::make_mut(&mut host.policy.borrow_mut()).deny_read = (0..100).map(rule).collect();
+    assert_eq!(check().requests, few.requests);
 }

@@ -248,11 +248,14 @@ mod native {
         read_write: Vec<PathBuf>,
     }
     impl Authority for Granted {
-        fn policy(&self) -> Policy {
-            let mut policy = self.inner.policy();
-            policy.read_only.extend(self.read.iter().cloned());
-            policy.read_write.extend(self.read_write.iter().cloned());
-            policy
+        fn policy(&self) -> Arc<Policy> {
+            let mut shared = self.inner.policy();
+            if !self.read.is_empty() || !self.read_write.is_empty() {
+                let policy = Arc::make_mut(&mut shared);
+                policy.read_only.extend(self.read.iter().cloned());
+                policy.read_write.extend(self.read_write.iter().cloned());
+            }
+            shared
         }
         fn held(&self, path: &Path, identity: Option<Identity>) -> bool {
             self.inner.held(path, identity)
@@ -270,7 +273,7 @@ mod native {
     type Source = Arc<dyn Authority + Send + Sync>;
     struct LivePolicy(RwLock<Source>);
     impl Authority for LivePolicy {
-        fn policy(&self) -> Policy {
+        fn policy(&self) -> Arc<Policy> {
             self.0
                 .read()
                 .unwrap_or_else(PoisonError::into_inner)

@@ -17,6 +17,7 @@ use std::{
     fs::File,
     io::{self, Read, Seek, Write},
     path::{Component, Path, PathBuf},
+    sync::Arc,
 };
 use vis_policy::{Access, Policy, Rule, Scope, split_glob};
 
@@ -43,7 +44,8 @@ impl From<&Metadata> for Identity {
 /// Keep a held-file lease in the authority for the full operation when the lock
 /// registry and file doors can run at the same time.
 pub trait Authority {
-    fn policy(&self) -> Policy;
+    /// The policy as it stands. Each path check asks for it, so it is shared, not copied.
+    fn policy(&self) -> Arc<Policy>;
     fn held(&self, path: &Path, identity: Option<Identity>) -> bool;
     fn gate(&self, access: Access, path: &Path) -> Result<(), String>;
 }

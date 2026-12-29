@@ -1369,8 +1369,8 @@ mod tests {
 
     struct Slow;
     impl Authority for Slow {
-        fn policy(&self) -> vis_policy::Policy {
-            vis_policy::Policy::default()
+        fn policy(&self) -> Arc<vis_policy::Policy> {
+            Arc::default()
         }
         fn held(&self, _: &Path, _: Option<Identity>) -> bool {
             false

@@ -1129,8 +1129,8 @@ mod preview_tests {
 
     struct Open;
     impl Authority for Open {
-        fn policy(&self) -> Policy {
-            Policy::default()
+        fn policy(&self) -> Arc<Policy> {
+            Arc::default()
         }
         fn held(&self, _: &Path, _: Option<Identity>) -> bool {
             false
@@ -1164,8 +1164,8 @@ mod preview_tests {
     /// Allow only paths under one real folder, as a session rule for `/private/tmp` does.
     struct Only(PathBuf);
     impl Authority for Only {
-        fn policy(&self) -> Policy {
-            Policy::default()
+        fn policy(&self) -> Arc<Policy> {
+            Arc::default()
         }
         fn held(&self, _: &Path, _: Option<Identity>) -> bool {
             false

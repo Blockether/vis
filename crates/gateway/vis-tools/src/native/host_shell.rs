@@ -477,8 +477,8 @@ mod tests {
 
     struct Live(vis_policy::Policy);
     impl Authority for Live {
-        fn policy(&self) -> vis_policy::Policy {
-            self.0.clone()
+        fn policy(&self) -> Arc<vis_policy::Policy> {
+            Arc::new(self.0.clone())
         }
         fn held(&self, _: &Path, _: Option<Identity>) -> bool {
             false

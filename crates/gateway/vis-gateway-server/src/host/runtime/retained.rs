@@ -222,7 +222,7 @@ pub(super) struct Key {
     /// The stored session root. A root change makes a new key.
     pub session_root: Option<String>,
     pub root_inode: Option<(u64, u64)>,
-    pub policy: Policy,
+    pub policy: Arc<Policy>,
     pub runtime_id: String,
     pub interpreter: Option<super::interpreter::WorkerIdentity>,
     pub tool: String,
@@ -238,7 +238,7 @@ pub(super) fn inode(path: &Path) -> io::Result<(u64, u64)> {
 
 impl Key {
     pub fn permits(&self, home: &Path, root: &Path, policy: &Policy) -> bool {
-        self.home == home && self.root == root && self.policy == *policy
+        self.home == home && self.root == root && *self.policy == *policy
             // A literal and a glob can have the same canonical spelling.
             && [&policy.deny_read, &policy.deny_write, &policy.deny_exec]
                 .into_iter()
@@ -463,7 +463,7 @@ mod tests {
                     root,
                     session_root: None,
                     root_inode: None,
-                    policy: Policy::default(),
+                    policy: Arc::default(),
                     runtime_id: "runtime".into(),
                     interpreter: None,
                     tool: "eval".into(),
@@ -567,7 +567,7 @@ mod tests {
             root: root_dir.clone(),
             session_root: None,
             root_inode: None,
-            policy: policy.clone(),
+            policy: policy.clone().into(),
             runtime_id: String::new(),
             interpreter: None,
             tool: String::new(),

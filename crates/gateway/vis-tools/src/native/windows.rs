@@ -1670,11 +1670,11 @@ mod tests {
 
     struct TestPolicy(bool);
     impl Authority for TestPolicy {
-        fn policy(&self) -> vis_policy::Policy {
-            vis_policy::Policy {
+        fn policy(&self) -> Arc<vis_policy::Policy> {
+            Arc::new(vis_policy::Policy {
                 enabled: self.0,
                 ..Default::default()
-            }
+            })
         }
         fn held(&self, _: &Path, _: Option<vis_guest::jail::files::Identity>) -> bool {
             false

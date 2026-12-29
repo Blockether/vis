@@ -96,11 +96,11 @@ pub(super) struct Door {
 }
 
 /// The policy as it stands. A built-in holds no file lock and has no extra gate.
-struct Fixed<'a>(&'a Policy);
+struct Fixed<'a>(&'a Arc<Policy>);
 
 impl Authority for Fixed<'_> {
-    fn policy(&self) -> Policy {
-        self.0.clone()
+    fn policy(&self) -> Arc<Policy> {
+        Arc::clone(self.0)
     }
     fn held(&self, _: &Path, _: Option<Identity>) -> bool {
         false
