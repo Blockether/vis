@@ -1017,15 +1017,14 @@ impl<'a> Load<'a> {
                 .get(spec.id.as_str())
                 .is_some_and(|count| *count > 1)
         });
-        let is_free = match shared {
-            Some(spec) => Err(format!(
+        let is_free = if let Some(spec) = shared {
+            Err(format!(
                 "Another extension also declares the setting {}.",
                 spec.id
-            )),
-            None => {
-                let tools = named_tools(&snapshot.declaration, snapshot.source_dir.is_some());
-                names.take(snapshot.name(), tools.map(|tool| tool.public))
-            }
+            ))
+        } else {
+            let tools = named_tools(&snapshot.declaration, snapshot.source_dir.is_some());
+            names.take(snapshot.name(), tools.map(|tool| tool.public))
         };
         if let Err(why) = is_free {
             return Row::Failed(LoadFailure::new(

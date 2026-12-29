@@ -287,7 +287,7 @@ impl ViewStore {
         Self::write_snapshot(&dir, id, row)
     }
 
-    fn write_snapshot(dir: &Path, id: &str, row: &impl serde::Serialize) -> db::Result<()> {
+    fn write_snapshot(dir: &Path, id: &str, row: &impl Serialize) -> db::Result<()> {
         fs::create_dir_all(dir)?;
         let id = id.to_ascii_lowercase();
         let target = dir.join(format!("{id}.json"));

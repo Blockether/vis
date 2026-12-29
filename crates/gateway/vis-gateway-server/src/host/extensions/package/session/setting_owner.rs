@@ -249,7 +249,7 @@ async fn skill_specs(
     user: &Path,
     target: SettingTarget<'_>,
     packages: Vec<vis_gateway_core::skills::PackageDir>,
-) -> (Vec<SettingSpec>, std::collections::BTreeMap<String, String>) {
+) -> (Vec<SettingSpec>, BTreeMap<String, String>) {
     let root = target
         .root
         .filter(|_| target.scope != SettingScope::Global)
@@ -264,7 +264,7 @@ async fn skill_specs(
     let user = user.to_owned();
     crate::host::spawn_blocking(move || {
         use vis_gateway_core::skills::{Source, setting_spec};
-        let mut sources = std::collections::BTreeMap::new();
+        let mut sources = BTreeMap::new();
         let mut specs = Vec::new();
         for skill in vis_tools::native::discover_skills(root.as_deref(), &user, &view) {
             let Some(spec) = setting_spec(&skill) else {
