@@ -18,7 +18,7 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::Value;
 use tokio::sync::Mutex;
 use vis_extension::{CallContext, Error, Result, services::ShellHandle};
@@ -393,15 +393,8 @@ fn take(process: &mut Process) -> Result<ShellHandle> {
 
 /// The session this worker is bound to, as the library names its REPLs.
 async fn session(cx: &CallContext) -> Result<String> {
-    #[derive(Deserialize)]
-    struct Caller {
-        session_id: Option<String>,
-    }
-    let caller: Caller = cx.host_call("caller", ()).await?;
-    caller
-        .session_id
-        .map(|id| format!("vis-lang-clojure-{id}"))
-        .ok_or_else(|| Error::fault("clojure-session", "The worker has no session.", None))
+    let caller = cx.caller().await?;
+    Ok(format!("vis-lang-clojure-{}", caller.session_id))
 }
 
 #[cfg(test)]

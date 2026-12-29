@@ -10,7 +10,7 @@ use std::{
     hash::{BuildHasher, RandomState},
     path::{Path, PathBuf},
 };
-use vis_extension::{CallContext, Error};
+use vis_extension::{CallContext, Error, services::SessionId};
 use vis_lang::{coverage::source_line, fs::PathExt as _};
 
 use serde::Deserialize;
@@ -22,7 +22,7 @@ use vis_lang::{CoverageGap, CoverageResult, FileCoverage, GapKind};
 // never accept a path from another tool or expose one to the session.
 const LIMIT: usize = 32 * 1024 * 1024;
 struct Report {
-    owner: String,
+    owner: SessionId,
     handle: String,
     json: String,
 }
@@ -31,23 +31,11 @@ thread_local! {
     static REPORTS: RefCell<VecDeque<Report>> = const { RefCell::new(VecDeque::new()) };
 }
 
-async fn owner(cx: &CallContext) -> Result<String, Error> {
-    #[derive(Deserialize)]
-    struct Caller {
-        session_id: Option<String>,
-    }
-    let caller: Caller = cx.host_call("caller", ()).await?;
-    caller
-        .session_id
-        .filter(|id| !id.is_empty())
-        .ok_or_else(|| crate::errors::failed("No coverage session"))
-}
-
 pub(crate) async fn save(cx: &CallContext, json: String) -> Result<String, Error> {
     if json.len() > LIMIT {
         return Ok(String::new());
     }
-    let owner = owner(cx).await?;
+    let owner = cx.caller().await?.session_id;
     let handle = format!("{:016x}", RandomState::new().hash_one(&owner));
     REPORTS.with_borrow_mut(|reports| {
         let mut size = json.len() + reports.iter().map(|r| r.json.len()).sum::<usize>();
@@ -67,7 +55,7 @@ pub(crate) async fn save(cx: &CallContext, json: String) -> Result<String, Error
 }
 
 pub(crate) async fn read(cx: &CallContext, handle: &str) -> Result<Value, Error> {
-    let owner = owner(cx).await?;
+    let owner = cx.caller().await?.session_id;
     REPORTS.with_borrow(|reports| {
         reports
             .iter()

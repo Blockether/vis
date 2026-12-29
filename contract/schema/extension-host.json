@@ -709,11 +709,12 @@
       "properties": {
         "payload": {"type": "null"},
         "result": {
+          "description": "The session and the turn that run an operation of an extension.",
           "type": "object",
           "properties": {
             "session_id": {"$ref": "common.json#/$defs/non_blank_string"},
-            "turn": {"type": "integer"},
-            "is_child": {"type": "boolean"}
+            "turn": {"type": "integer", "description": "The position of the turn in the session."},
+            "is_child": {"type": "boolean", "description": "The session belongs to a subagent."}
           },
           "additionalProperties": false,
           "required": ["session_id", "turn", "is_child"]

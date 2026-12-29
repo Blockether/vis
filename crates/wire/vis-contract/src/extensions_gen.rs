@@ -92,6 +92,18 @@ pub struct CallableParameter {
     pub kind: crate::runtime::ParameterKind,
 }
 
+/// The session and the turn that run an operation of an extension.
+/// `extension-host.json` `/$defs/caller_service/properties/result`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Caller {
+    /// Bounds: `minLength` 1, `pattern` `\S`.
+    pub session_id: crate::ids::SessionId,
+    /// The position of the turn in the session.
+    pub turn: i64,
+    /// The session belongs to a subagent.
+    pub is_child: bool,
+}
+
 /// `gateway.json` `/$defs/client_calls/properties/calls/items`.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ClientCall {

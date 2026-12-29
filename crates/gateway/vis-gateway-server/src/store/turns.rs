@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use vis_contract::{
     calls::StoredCall,
     content::Block,
-    extensions::StateEntry,
+    extensions::{Caller, StateEntry},
     ids::{BlockId, StepId},
     sessions::SessionGoal,
     steps::{
@@ -100,15 +100,6 @@ struct QueuedTurn<'a> {
 struct StoredTurn {
     turn: Turn,
     input: vis_gateway_core::turns::Submission,
-}
-
-/// Who runs an operation of an extension (`caller_service` in `extension-host.json`).
-#[derive(Serialize)]
-pub(crate) struct ExtensionCaller {
-    session_id: String,
-    /// The position of the turn in the session.
-    turn: i64,
-    is_child: bool,
 }
 
 /// Name this process as the owner of the turn in a receipt.
@@ -1292,11 +1283,7 @@ impl NativeStore {
         ),
         all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
     ))]
-    pub(crate) fn extension_caller(
-        &self,
-        sid: String,
-        run: Option<String>,
-    ) -> StoreResult<ExtensionCaller> {
+    pub(crate) fn extension_caller(&self, sid: String, run: Option<String>) -> StoreResult<Caller> {
         self.call_blocking(move |w| {
             let turn = match run {
                 Some(turn) => {
@@ -1306,8 +1293,8 @@ impl NativeStore {
                 None => 1,
             };
             let is_child = w.db.agent_info(&sid)?.is_some();
-            Ok(ExtensionCaller {
-                session_id: sid,
+            Ok(Caller {
+                session_id: sid.into(),
                 turn,
                 is_child,
             })

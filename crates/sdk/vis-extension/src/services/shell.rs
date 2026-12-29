@@ -140,8 +140,11 @@ impl<'a> Shell<'a> {
         if !self.start.is_valid() {
             return Err(Error::BadArguments);
         }
-        let caller: Caller = self.cx.host_call("caller", ()).await?;
-        let route = format!("/v1/sessions/{}/shell", segment(&caller.session_id)?);
+        let caller = self.cx.caller().await?;
+        let route = format!(
+            "/v1/sessions/{}/shell",
+            segment(caller.session_id.as_str())?
+        );
         let started: Started = post(self.cx, &route, Some(&self.start)).await?;
         let route = format!("{route}/{}", segment(&started.id)?);
         let mut task = ShellTask {
@@ -386,11 +389,6 @@ pub async fn wait_tasks<'a>(
         pending = running;
     }
     Ok((done, pending))
-}
-
-#[derive(Deserialize)]
-struct Caller {
-    session_id: String,
 }
 
 /// The next server-side wait, or `None` when the deadline has passed.

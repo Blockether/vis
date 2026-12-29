@@ -346,7 +346,7 @@ impl Endpoint {
                 } else {
                     response
                         .headers()
-                        .get("content-type")
+                        .get(Header::ContentType.name())
                         .and_then(|value| value.to_str().ok())
                         .map(str::to_owned)
                 };

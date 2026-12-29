@@ -19,6 +19,8 @@ pub use speech::*;
 
 use std::path::PathBuf;
 
+pub use vis_contract::{extensions::Caller, ids::SessionId};
+
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
 
@@ -47,6 +49,12 @@ struct SettingDefault<'a, T> {
 }
 
 impl CallContext {
+    /// The session and the turn that run this call. A call outside a session has none, and the
+    /// host refuses.
+    pub async fn caller(&self) -> Result<Caller> {
+        self.host_call("caller", ()).await
+    }
+
     pub async fn state_get<T: DeserializeOwned>(&self, key: &str) -> Result<Option<T>> {
         self.host_call("state-get", Key { key }).await
     }

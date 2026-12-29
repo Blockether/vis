@@ -185,7 +185,7 @@ fn has_web(endpoint: &Endpoint) -> io::Result<bool> {
             Ok(response.status().is_success()
                 && response
                     .headers()
-                    .get("content-type")
+                    .get(Header::ContentType.name())
                     .and_then(|v| v.to_str().ok())
                     .is_some_and(|v| v.starts_with("text/html")))
         })

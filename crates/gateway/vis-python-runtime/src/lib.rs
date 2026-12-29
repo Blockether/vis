@@ -15,7 +15,7 @@ pub mod virtualenv;
 #[cfg(any(windows, test))]
 pub mod windows;
 
-use serde_json::Value;
+use serde::Deserialize;
 use std::{io, path::PathBuf};
 
 pub const PROBE: &str = r#"import sys, json
@@ -28,8 +28,10 @@ print(json.dumps({
     'gil': getattr(sys, '_is_gil_enabled', lambda: True)(),
 }))"#;
 
-#[derive(Debug)]
+/// The answer of [`PROBE`].
+#[derive(Debug, Deserialize)]
 pub struct Metadata {
+    implementation: String,
     pub version: [u32; 3],
     pub executable: PathBuf,
     pub prefix: PathBuf,
@@ -38,49 +40,24 @@ pub struct Metadata {
 }
 
 pub fn decode(output: &str, expected: &str) -> io::Result<Metadata> {
-    let mut info: Value = serde_json::from_str(output).map_err(io::Error::other)?;
-    let implementation = info
-        .get("implementation")
-        .and_then(Value::as_str)
-        .ok_or_else(|| io::Error::other("missing probe field implementation"))?;
-    if implementation != expected {
+    let info: Metadata = serde_json::from_str(output).map_err(io::Error::other)?;
+    let named = &info.implementation;
+    if named != expected {
         return Err(io::Error::other(format!(
-            "expected {expected}, found {implementation:?}"
+            "expected {expected}, found {named:?}"
         )));
     }
-    let version = serde_json::from_value(
-        info.get_mut("version")
-            .ok_or_else(|| io::Error::other("missing probe field version"))?
-            .take(),
-    )
-    .map_err(io::Error::other)?;
-    let path = |key: &str| {
-        let path = info
-            .get(key)
-            .and_then(Value::as_str)
-            .map(PathBuf::from)
-            .ok_or_else(|| io::Error::other(format!("missing probe field {key}")))?;
-        if !path.is_absolute() {
-            return Err(io::Error::other("probe returned a relative path"));
-        }
-        Ok(path)
-    };
-    Ok(Metadata {
-        version,
-        executable: path("executable")?,
-        prefix: path("prefix")?,
-        base_prefix: path("base_prefix")?,
-        gil: info
-            .get("gil")
-            .and_then(Value::as_bool)
-            .ok_or_else(|| io::Error::other("missing probe field gil"))?,
-    })
+    let paths = [&info.executable, &info.prefix, &info.base_prefix];
+    if !paths.iter().all(|path| path.is_absolute()) {
+        return Err(io::Error::other("probe returned a relative path"));
+    }
+    Ok(info)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     fn probe() -> Value {
         let root = std::env::temp_dir();

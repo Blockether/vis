@@ -11,7 +11,6 @@ use std::{
 };
 
 use serde::Serialize;
-use serde_json::Value;
 use vis_extension::{CallContext, Error, services::ShellHandle};
 use vis_lang::{ReplResult, ReplSession, Var, abbreviate_home, tail_lines};
 
@@ -90,20 +89,6 @@ fn take_live(id: &Key, cx: &CallContext) -> Option<Session> {
     existing
 }
 
-/// The Vis session that calls, which scopes every REPL.
-///
-/// # Errors
-/// The host names no calling session.
-async fn owner_of(cx: &CallContext) -> Result<String, Error> {
-    let caller: Value = cx.host_call("caller", ()).await?;
-    caller
-        .get("session_id")
-        .and_then(Value::as_str)
-        .filter(|id| !id.is_empty())
-        .map(str::to_owned)
-        .ok_or_else(|| errors::failed("the host gave no calling session"))
-}
-
 /// The nearest project above `dir`.
 fn project_dir(dir: &Path) -> PathBuf {
     let mut at = Some(dir);
@@ -132,8 +117,9 @@ async fn directories(cx: &CallContext, cwd: &str) -> Result<(String, PathBuf), E
         root.join(named)
     };
     let dir = vis_lang::fs::canonicalize(&dir)?;
-    let owner = owner_of(cx).await?;
-    Ok((owner, project_dir(&dir)))
+    // The Vis session that calls scopes each REPL.
+    let owner = cx.caller().await?.session_id;
+    Ok((owner.to_string(), project_dir(&dir)))
 }
 
 /// The id of the REPL of `dir` in the session `owner`.
