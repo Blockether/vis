@@ -19,6 +19,16 @@ use vis_store_sqlite::credentials::Credentials;
 #[path = "picker.rs"]
 pub(crate) mod picker;
 
+// Counts refusals that came from a busy lock, not from a decision. A read may
+// then start again from its first check. A change is never repeated. A process
+// serves one authority. Growth from elsewhere costs a read one more full check.
+static BUSY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// A refusal is final when this number did not grow during the attempt.
+pub(crate) fn busy_refusals() -> u64 {
+    BUSY.load(std::sync::atomic::Ordering::SeqCst)
+}
+
 struct State<R> {
     db: Credentials,
     registry: R,
@@ -154,7 +164,12 @@ impl Interactive<'_> {
     }
 }
 
-pub struct Authority<R>(Mutex<State<R>>);
+pub struct Authority<R>(
+    Mutex<State<R>>,
+    /// Which coming use of the lock finds it busy. Below zero means none.
+    #[cfg(test)]
+    std::sync::atomic::AtomicI64,
+);
 
 impl<R> std::fmt::Debug for Authority<R> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -164,17 +179,31 @@ impl<R> std::fmt::Debug for Authority<R> {
 
 impl<R: Approved> Authority<R> {
     pub fn new(db: Credentials, registry: R) -> Self {
-        Self(Mutex::new(State {
-            db,
-            registry,
-            clocks: Default::default(),
-            streams: Default::default(),
-        }))
+        Self {
+            0: Mutex::new(State {
+                db,
+                registry,
+                clocks: Default::default(),
+                streams: Default::default(),
+            }),
+            #[cfg(test)]
+            1: std::sync::atomic::AtomicI64::new(-1),
+        }
     }
 
     // Contention, re-entry and poison deny rather than bypass serialization.
     fn lock(&self) -> Result<MutexGuard<'_, State<R>>, Invalid> {
-        self.0.try_lock().map_err(|_| Invalid)
+        #[cfg(test)]
+        if self.1.fetch_sub(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+            BUSY.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            return Err(Invalid);
+        }
+        self.0.try_lock().map_err(|error| {
+            if matches!(error, std::sync::TryLockError::WouldBlock) {
+                BUSY.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+            Invalid
+        })
     }
 
     /// The approved binding of one device. Not a login.
@@ -366,6 +395,13 @@ impl<R: Approved> Authority<R> {
         operation: impl FnOnce(&R) -> Result<T, Invalid>,
     ) -> Result<T, Invalid> {
         operation(&self.lock()?.registry)
+    }
+
+    /// Let one coming use of the lock find it busy. Returns whether the last
+    /// planned one happened.
+    #[cfg(test)]
+    pub(crate) fn test_busy_at(&self, uses: i64) -> bool {
+        self.1.swap(uses, std::sync::atomic::Ordering::SeqCst) < 0
     }
 
     #[cfg(test)]

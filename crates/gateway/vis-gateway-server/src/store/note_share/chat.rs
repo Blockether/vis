@@ -3,7 +3,11 @@ use super::{
     Desk,
     chat_answer::{self as answer, Answer},
 };
-use crate::client_proof::{authority::Client, credentials::Login, roster::Roster};
+use crate::client_proof::{
+    authority::{Client, busy_refusals},
+    credentials::Login,
+    roster::Roster,
+};
 use crate::host::project_work;
 use serde::Deserialize;
 use std::{
@@ -250,6 +254,10 @@ impl Desk {
             Action::History(id, _) | Action::Withdraw(id, _) | Action::Open(id, _) => Some(id),
         };
         let wanted = wanted.cloned();
+        let reads = matches!(
+            action,
+            Action::List | Action::Access(_) | Action::History(..)
+        );
         let keys: Vec<_> = self
             .links()
             .filter(|(_, person)| me == self.owner.id() || me == person.id())
@@ -261,8 +269,13 @@ impl Desk {
             .map(|(sid, _)| sid.to_owned())
             .collect();
         for key in keys {
-            if let Ok(room) = self.room(client, &key) {
-                links.push(room);
+            let seen = busy_refusals();
+            match self.room(client, &key) {
+                Ok(room) => links.push(room),
+                // A busy login lock says nothing about the room. An answer
+                // without the room would look like a chat that ended.
+                Err(_) if reads && busy_refusals() != seen => return Err(Error::Closed),
+                Err(_) => {}
             }
         }
         let work = |roster: &Roster| {

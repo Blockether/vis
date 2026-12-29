@@ -1,6 +1,7 @@
 //! HTTP entry of an activated gateway. An ordinary installation never installs
 //! a portal, so these paths stay unknown there.
 use super::{Body, HttpRequest, HttpResponse, WireBody};
+use crate::client_proof::authority::busy_refusals;
 use crate::client_proof::portal::{Bearer, Entrant, Portal, Reply};
 use crate::{
     client_proof::site::{council::Places, projects::Projects},
@@ -247,6 +248,8 @@ const CHECK: std::time::Duration = std::time::Duration::from_secs(if cfg!(test) 
 
 /// How long one check of a login may take.
 const ANSWER: std::time::Duration = std::time::Duration::from_secs(5);
+/// The pause before a read asks a busy login lock again.
+const AGAIN: std::time::Duration = std::time::Duration::from_millis(2);
 
 use crate::client_proof::authority::picker::Access;
 use std::sync::Arc;
@@ -402,10 +405,15 @@ impl Login {
 
     /// Who signed in. The check reads files, so it leaves the server thread.
     pub(crate) async fn entrant(&self) -> Option<Entrant> {
-        let bearer = self.0.clone();
-        crate::host::spawn_blocking(move || PORTAL.lock().as_ref()?.enter(&bearer).ok())
-            .await
-            .ok()?
+        read_again(|| {
+            let bearer = self.0.clone();
+            async move {
+                crate::host::spawn_blocking(move || PORTAL.lock().as_ref()?.enter(&bearer).ok())
+                    .await
+                    .ok()?
+            }
+        })
+        .await
     }
 
     /// No answer in time counts as a login that ended.
@@ -420,12 +428,17 @@ impl Login {
 
     /// The row of a member in the main store.
     pub(crate) async fn seat(&self) -> Option<String> {
-        let bearer = self.0.clone();
-        let work = async {
-            let taking =
-                crate::host::spawn_blocking(move || PORTAL.lock().as_ref()?.seat(&bearer).ok());
-            taking.await.ok()??.await.ok()
+        let check = || {
+            let bearer = self.0.clone();
+            async move {
+                crate::host::spawn_blocking(move || PORTAL.lock().as_ref()?.seat(&bearer).ok())
+                    .await
+                    .ok()?
+            }
         };
+        // Only the login check starts again. The first seat of a member writes
+        // its row, and that work runs once.
+        let work = async { read_again(check).await?.await.ok() };
         tokio::time::timeout(ANSWER, work).await.ok()?
     }
 
@@ -439,6 +452,54 @@ impl Login {
         let next = move |cx: &mut Context<'_>| stream.as_mut().poll_next(cx);
         watched(next, since, CHECK, CHECK + ANSWER, check)
     }
+}
+
+/// Try a read again when the login lock was busy during a refusal. Each attempt
+/// starts at the first check, so it never reuses an older approval. The wait
+/// holds no lock and no thread. A chat read may drop links that are stale, and
+/// a second pass finds nothing left to drop. No attempt starts after `ANSWER`.
+async fn read_again<T, F: Future<Output = Option<T>>>(attempt: impl Fn() -> F) -> Option<T> {
+    let end = tokio::time::Instant::now() + ANSWER;
+    loop {
+        let seen = busy_refusals();
+        if let Some(value) = attempt().await {
+            return Some(value);
+        }
+        if busy_refusals() == seen {
+            return None;
+        }
+        tokio::time::sleep(AGAIN).await;
+        if tokio::time::Instant::now() >= end {
+            return None;
+        }
+    }
+}
+
+/// Give the bytes away only at a poll whose own check passes. A busy login lock
+/// delays that poll. A paused reader reserves nothing. It may return after any
+/// time, because only a check at that moment releases the bytes.
+fn released(bytes: Vec<u8>, check: impl Fn() -> bool + Send + Unpin + 'static) -> Body {
+    // Starts at the first busy check, so a slow reader keeps its full time.
+    let mut end = None;
+    let mut pending = Some(bytes);
+    let mut wait = None::<std::pin::Pin<Box<tokio::time::Sleep>>>;
+    Body::from_poll(move |cx| {
+        while pending.is_some() {
+            if let Some(timer) = &mut wait {
+                std::task::ready!(timer.as_mut().poll(cx));
+            }
+            let seen = busy_refusals();
+            if check() {
+                return Poll::Ready(pending.take());
+            }
+            let now = tokio::time::Instant::now();
+            if busy_refusals() == seen || now + AGAIN >= *end.get_or_insert(now + ANSWER) {
+                pending = None;
+            }
+            wait = Some(Box::pin(tokio::time::sleep(AGAIN)));
+        }
+        Poll::Ready(None)
+    })
 }
 
 /// Ask `check` again after each `every`. Nothing leaves when the last good
@@ -508,65 +569,59 @@ where
     {
         return denied();
     }
-    let bearer = match parts.headers.get("authorization") {
-        None => None,
-        Some(value) => match value.to_str().ok().and_then(Bearer::parse) {
-            Some(bearer) => Some(bearer),
-            None => return denied(),
-        },
-    };
+    let given = parts.headers.get("authorization");
+    let login = || given.and_then(|value| Bearer::parse(value.to_str().ok()?));
+    if given.is_some() && login().is_none() {
+        return denied();
+    }
     let Ok(body) = Limited::new(body, LIMIT).collect().await else {
         return denied();
     };
     let body = body.to_bytes();
     let operation = parts.uri.path().strip_prefix(PREFIX).unwrap_or_default();
     let started = std::time::Instant::now();
-    let result = PORTAL
-        .lock()
-        .as_mut()
-        .map(|portal| portal.call(operation, bearer, &body));
-    // The portal is released here. Later work never holds it.
-    let mut chat = None;
-    let mut permit = None;
+    // These only read, so they may start again. A change runs at most once.
+    let reads = matches!(
+        operation,
+        "session" | "chat/list" | "chat/history" | "chat/access"
+    );
     let text = |value: serde_json::Value| value.to_string().into_bytes();
-    let answer = match result {
-        Some(Ok(Reply::Chat(work))) => work.await.map(|(answer, approval)| {
-            chat = Some(approval);
-            answer
-        }),
-        Some(Ok(Reply::Ready(value))) => Ok(text(value)),
-        Some(Ok(Reply::File(work))) => work.await.map(|(value, approval)| {
-            permit = Some(approval);
-            text(value)
-        }),
-        // A closed connection must not stop a change halfway.
-        Some(Ok(Reply::Later(work))) => {
-            let (done, finished) = tokio::sync::oneshot::channel();
-            super::spawn(Box::pin(async move {
-                let _ = done.send(work.await);
-            }));
-            let value = finished.await.unwrap_or(Err(vis_crypto::jws::Invalid));
-            value.map(text)
+    let attempt = || {
+        let bearer = login();
+        let result = PORTAL
+            .lock()
+            .as_mut()
+            .map(|portal| portal.call(operation, bearer, &body));
+        // The portal is released here. Later work never holds it.
+        async move {
+            Some(match result?.ok()? {
+                Reply::Ready(value) => Body::Bytes(text(value)),
+                Reply::Chat(work) => {
+                    let (bytes, approval) = work.await.ok()?;
+                    released(bytes, move || approval.deliver(()).is_some())
+                }
+                Reply::File(work) => {
+                    let (value, approval) = work.await.ok()?;
+                    released(text(value), move || approval.deliver(()).is_some())
+                }
+                // A closed connection must not stop a change halfway.
+                Reply::Later(work) => {
+                    let (done, finished) = tokio::sync::oneshot::channel();
+                    super::spawn(Box::pin(async move {
+                        let _ = done.send(work.await);
+                    }));
+                    Body::Bytes(text(finished.await.ok()?.ok()?))
+                }
+            })
         }
-        _ => return denied(),
     };
-    let Ok(bytes) = answer else {
+    let answer = if reads {
+        read_again(attempt).await
+    } else {
+        attempt().await
+    };
+    let Some(body) = answer else {
         return denied();
-    };
-    let body = match permit {
-        None if chat.is_some() => {
-            let mut pending = Some(bytes);
-            Body::from_poll(move |_| {
-                std::task::Poll::Ready(pending.take().and_then(|b| chat.as_ref()?.deliver(b)))
-            })
-        }
-        None => Body::Bytes(bytes),
-        Some(approval) => {
-            let mut pending = Some(bytes);
-            Body::from_poll(move |_| {
-                std::task::Poll::Ready(pending.take().and_then(|bytes| approval.deliver(bytes)))
-            })
-        }
     };
     let work_ms = started.elapsed().as_millis();
     HttpResponse::builder()

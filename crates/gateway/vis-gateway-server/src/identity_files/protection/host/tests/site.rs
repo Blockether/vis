@@ -521,6 +521,15 @@ fn serve(host: &Host, projects: crate::client_proof::site::projects::Projects) {
 /// The rows whose work the host was told to stop.
 static ENDED_WORK: vis_codec::lock::Lock<Vec<String>> = vis_codec::lock::Lock::new(Vec::new());
 
+/// The login lock of the served site. A test that serves holds `alone`.
+static SERVED: vis_codec::lock::Lock<
+    Option<
+        std::sync::Weak<
+            crate::client_proof::authority::Authority<crate::client_proof::roster::Roster>,
+        >,
+    >,
+> = vis_codec::lock::Lock::new(None);
+
 fn try_serve(host: &Host, projects: crate::client_proof::site::projects::Projects) -> bool {
     use crate::client_proof::{portal::Portal, site::council::Places};
     crate::server::identity::close();
@@ -536,6 +545,11 @@ fn try_serve(host: &Host, projects: crate::client_proof::site::projects::Project
     if site.attach(projects, places).is_err() {
         return false;
     }
+    SERVED.set(
+        site.state()
+            .ok()
+            .map(|state| std::sync::Arc::downgrade(&state.authority)),
+    );
     site.on_removal(std::sync::Arc::new(|row, stopped| {
         stopped();
         ENDED_WORK.lock().push(row);
@@ -2804,6 +2818,116 @@ async fn a_member_sends_one_file_that_only_the_owner_links_and_opens() {
         post("chat/write", &bob_auth, send.clone()).await.unwrap(),
         id
     );
+    // Companion refreshes the session and both chat views together. Include
+    // the same login check used by GET /v1/sessions, not just the private probe.
+    let headers = hyper::Request::get("/v1/sessions?order=recent&limit=20")
+        .header("host", "gateway")
+        .header("authorization", &owner)
+        .body(())
+        .unwrap();
+    let login_check = crate::server::identity::Login::read(headers.headers()).unwrap();
+    for _ in 0..12 {
+        let (list, messages, live, ordinary, row, access) = tokio::join!(
+            post("chat/list", &auth, json!({})),
+            post("chat/history", &auth, history.clone()),
+            post("session", &auth, json!({})),
+            login_check.checked(),
+            seat(&member),
+            post("chat/access", &auth, target.clone()),
+        );
+        assert!(access.is_some(), "chat access");
+        assert!(row.is_some(), "member seat");
+        assert!(ordinary.is_some(), "ordinary login");
+        assert!(list.is_some(), "chat list");
+        assert!(messages.is_some(), "chat history");
+        assert!(live.is_some(), "login");
+    }
+    // This covers production code. Please keep it. Another thread holds the real
+    // login lock until the test lets go. Reads must outlast it. A change must
+    // refuse at once and must not run later.
+    let served = SERVED.lock().clone().unwrap();
+    let hold = || {
+        let authority = served.upgrade().unwrap();
+        let (held, ready) = std::sync::mpsc::channel();
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let holder = std::thread::spawn(move || {
+            authority.test_registry(|_| {
+                held.send(()).unwrap();
+                let _ = released.recv();
+            });
+        });
+        ready.recv().unwrap();
+        move || {
+            drop(release);
+            holder.join().unwrap();
+        }
+    };
+    let short = std::time::Duration::from_millis(100);
+    let change = grant().await;
+    // The lock is busy once. A second attempt would succeed and end the share.
+    served.upgrade().unwrap().test_busy_at(0);
+    assert!(post("chat/unshare", &auth, change.clone()).await.is_none());
+    assert!(served.upgrade().unwrap().test_busy_at(-1));
+    assert!(
+        post("chat/history", &bob_auth, history.clone())
+            .await
+            .is_some(),
+        "a refused change ran again"
+    );
+    let release = hold();
+    assert!(post("chat/unshare", &auth, change).await.is_none());
+    {
+        let mut reads = std::pin::pin!(async {
+            tokio::join!(
+                post("chat/list", &auth, json!({})),
+                post("chat/history", &auth, history.clone()),
+                post("chat/access", &auth, target.clone()),
+                post("session", &auth, json!({})),
+                login_check.checked(),
+                seat(&member),
+            )
+        });
+        // None gave up. The test of each single use below proves the retries.
+        assert!(tokio::time::timeout(short, reads.as_mut()).await.is_err());
+        release();
+        let (list, messages, access, live, ordinary, row) = reads.await;
+        assert!(list.is_some() && messages.is_some() && access.is_some());
+        assert!(live.is_some() && ordinary.is_some() && row.is_some());
+    }
+    // The refused change did not run later.
+    assert!(
+        post("chat/history", &bob_auth, history.clone())
+            .await
+            .is_some()
+    );
+    // An answer that is ready but not yet read waits for the lock too, and a
+    // reader that pauses does not stop the next request.
+    let ready = async || {
+        crate::server::identity::prepared_body(
+            hyper::Request::post("/v1/identity/chat/list")
+                .header("host", "vis.test")
+                .header("content-type", "application/json")
+                .header("authorization", owner.as_str())
+                .body(http_body_util::Full::new(hyper::body::Bytes::from_static(
+                    b"{}",
+                )))
+                .unwrap(),
+        )
+        .await
+    };
+    let (body, paused) = (ready().await, ready().await);
+    let (mut body, mut paused) = (std::pin::pin!(body), std::pin::pin!(paused));
+    let release = hold();
+    assert!(tokio::time::timeout(short, body.as_mut()).await.is_err());
+    assert!(
+        tokio::time::timeout(std::time::Duration::ZERO, paused.as_mut())
+            .await
+            .is_err()
+    );
+    release();
+    assert!(!body.await.is_empty(), "a busy lock emptied an answer");
+    assert!(post("session", &auth, json!({})).await.is_some());
+    assert!(!paused.await.is_empty());
     let page = post("chat/history", &auth, history.clone()).await.unwrap();
     assert_eq!(page["messages"].as_array().unwrap().len(), 1);
     let message = &page["messages"][0];
@@ -2823,7 +2947,9 @@ async fn a_member_sends_one_file_that_only_the_owner_links_and_opens() {
     post("chat/share", &auth, grant().await).await.unwrap();
     assert!(post("chat/write", &bob_auth, send).await.is_none());
     assert_eq!(
-        post("chat/history", &bob_auth, history).await.unwrap()["messages"],
+        post("chat/history", &bob_auth, history.clone())
+            .await
+            .unwrap()["messages"],
         json!([])
     );
     post("chat/unshare", &auth, grant().await).await.unwrap();
@@ -2875,6 +3001,45 @@ async fn a_member_sends_one_file_that_only_the_owner_links_and_opens() {
         .unwrap();
     assert_eq!(state, json!({"state": "joined"}));
 
+    // This covers production code. Please keep it. The lock is busy at each of
+    // its uses in turn. Every read must give its whole answer, also with a
+    // linked room.
+    let shown = post("chat/list", &auth, json!({})).await.unwrap();
+    let linked = json!({"space": shown["spaces"][0]["id"]});
+    let read = async |kind: usize| match kind {
+        0 => post("chat/list", &auth, json!({})).await,
+        1 => post("chat/list", &bob_auth, json!({})).await,
+        2 => post("chat/history", &auth, linked.clone())
+            .await
+            .map(|page| page["messages"].clone()),
+        3 => post("chat/access", &auth, target.clone()).await,
+        4 => post("session", &auth, json!({})).await,
+        5 => login_check
+            .checked()
+            .await
+            .map(|entrant| json!(format!("{entrant:?}"))),
+        _ => seat(&member).await.map(|row| json!(row)),
+    };
+    for kind in 0..7 {
+        let whole = read(kind).await.unwrap();
+        let mut uses = 0;
+        loop {
+            let authority = served.upgrade().unwrap();
+            authority.test_busy_at(uses);
+            let answer = read(kind).await;
+            let happened = authority.test_busy_at(-1);
+            assert_eq!(
+                answer.as_ref(),
+                Some(&whole),
+                "read {kind}, busy at use {uses}"
+            );
+            if !happened {
+                break;
+            }
+            uses += 1;
+        }
+        assert!(uses > 0, "read {kind} uses the lock");
+    }
     let room = post("chat/list", &bob_auth, json!({})).await.unwrap()["spaces"][0]["id"]
         .as_str()
         .unwrap()
