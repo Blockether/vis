@@ -208,9 +208,7 @@ impl TryFrom<crate::open::Any> for CodexFastMode {
             crate::open::Any::Null
             | crate::open::Any::Number(_)
             | crate::open::Any::Array(_)
-            | crate::open::Any::Object(_) => {
-                Err("The value is not one of: flag, text.".to_owned())
-            }
+            | crate::open::Any::Object(_) => Err("The value is not one of: flag, text.".to_owned()),
         }
     }
 }
