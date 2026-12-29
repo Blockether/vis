@@ -190,6 +190,15 @@ mod tests {
         assert_eq!(lacks("/v1/mcp/servers", more), ["/more"]);
         assert!(names::check_answer("GET", "/v1/mcp/servers", 200, b"{}").is_err());
         assert!(names::check_answer("GET", "/v1/no-route", 200, b"{}").is_err());
+        let refused = |error: Value| {
+            let answer = json!({"error":error}).to_string();
+            names::check_answer("GET", "/v1/mcp/servers", 418, answer.as_bytes())
+        };
+        let known = json!({"type":"not-found", "message":"Gone.", "tool":"grep"});
+        assert_eq!(refused(known), Ok(Vec::new()));
+        let more = json!({"type":"not-found", "message":"Gone.", "why":1});
+        assert_eq!(refused(more), Ok(vec!["/error/why".to_owned()]));
+        assert!(refused(json!({"message":"Gone."})).is_err());
     }
 
     #[test]

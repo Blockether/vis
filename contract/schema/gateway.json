@@ -14781,6 +14781,190 @@
         "max_input_tokens"
       ]
     },
+    "error_details": {
+      "description": "What a program can read about an error besides its type and its message. Each error has only the names that fit it.",
+      "type": "object",
+      "properties": {
+        "is_public": {
+          "const": true,
+          "description": "The gateway sets this only when message contains no private inputs or diagnostics. If it is absent, clients can show the status and type instead."
+        },
+        "id": {
+          "type": "string",
+          "description": "The setting, the job or the host resource that the error is about."
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "turn_id": {
+          "type": "string"
+        },
+        "project_id": {
+          "type": "string"
+        },
+        "space_id": {
+          "type": "string"
+        },
+        "view_id": {
+          "type": "string"
+        },
+        "job_id": {
+          "type": "string"
+        },
+        "runtime_id": {
+          "type": "string"
+        },
+        "iteration_id": {
+          "type": "string"
+        },
+        "index": {
+          "type": "integer",
+          "description": "The position of the attachment in its iteration."
+        },
+        "attachment_id": {
+          "type": "string"
+        },
+        "decision_id": {
+          "type": "string"
+        },
+        "provider_id": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string",
+          "description": "The model of the provider that the error is about."
+        },
+        "extension": {
+          "type": "string"
+        },
+        "tool": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string",
+          "description": "The name of a secret."
+        },
+        "key": {
+          "type": "string",
+          "description": "The key of an app, a keybinding or an entry of the prompt audit."
+        },
+        "variant": {
+          "type": "string",
+          "description": "The variant of the prompt audit."
+        },
+        "path": {
+          "type": "string"
+        },
+        "turn_status": {
+          "$ref": "#/$defs/turn_status",
+          "description": "The status of the turn, which does not allow the request."
+        },
+        "suggested_key": {
+          "type": "string",
+          "description": "A free key for the fold."
+        },
+        "reason": {
+          "type": "string",
+          "description": "The cause in one word. The same word as `type` for an error that has its own type."
+        },
+        "field_errors": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "The message for each refused setting of a batch, by the ID of the setting."
+        },
+        "upload_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Requested attachment upload IDs that are not available for this turn."
+        },
+        "manifest_field": {
+          "$ref": "#/$defs/manifest_field"
+        },
+        "upstream_status": {
+          "type": "integer",
+          "description": "The HTTP status that the MCP server answered."
+        },
+        "rpc_code": {
+          "type": "integer",
+          "description": "The JSON-RPC code of the MCP server that refused the request."
+        },
+        "input_tokens": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Token count of the rejected per-question decision sequence, including state and question structure."
+        },
+        "max_input_tokens": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Configured encoder token limit for one decision question."
+        },
+        "engine": {
+          "type": "string",
+          "description": "The speech engine that the error is about."
+        },
+        "engines": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/capability_voice_engine"
+          },
+          "description": "The speech engines that the request can name."
+        },
+        "speech_model": {
+          "$ref": "#/$defs/capability_speech_model",
+          "description": "The state of the speech model that is not ready."
+        },
+        "job": {
+          "$ref": "#/$defs/voice_job",
+          "description": "The speech job that has no audio yet."
+        },
+        "push": {
+          "$ref": "#/$defs/capability_push",
+          "description": "Why the gateway cannot send push messages."
+        }
+      }
+    },
+    "manifest_field": {
+      "description": "A known client extension declaration field that failed validation. Unknown field names and values are not included.",
+      "enum": [
+        "activation",
+        "activity",
+        "alias",
+        "automations",
+        "contract",
+        "ctx",
+        "description",
+        "detachable",
+        "doc",
+        "env",
+        "extensions",
+        "gates",
+        "global_app",
+        "grants",
+        "hidden",
+        "keybindings",
+        "kind",
+        "name",
+        "network_filters",
+        "op",
+        "op_hooks",
+        "params",
+        "prompt",
+        "prompt_audience",
+        "providers",
+        "session_app",
+        "settings",
+        "slash_commands",
+        "symbol",
+        "symbols",
+        "tag",
+        "varargs",
+        "version"
+      ]
+    },
     "error_response": {
       "type": "object",
       "properties": {
@@ -14792,78 +14976,6 @@
             },
             "message": {
               "type": "string"
-            },
-            "is_public": {
-              "const": true,
-              "description": "The gateway sets this only when message contains no private inputs or diagnostics. If it is absent, clients can show the status and type instead."
-            },
-            "manifest_field": {
-              "description": "A known client extension declaration field that failed validation. Unknown field names and values are not included.",
-              "enum": [
-                "activation",
-                "activity",
-                "alias",
-                "automations",
-                "contract",
-                "ctx",
-                "description",
-                "detachable",
-                "doc",
-                "env",
-                "extensions",
-                "gates",
-                "global_app",
-                "grants",
-                "hidden",
-                "keybindings",
-                "kind",
-                "name",
-                "network_filters",
-                "op",
-                "op_hooks",
-                "params",
-                "prompt",
-                "prompt_audience",
-                "providers",
-                "session_app",
-                "settings",
-                "slash_commands",
-                "symbol",
-                "symbols",
-                "tag",
-                "varargs",
-                "version"
-              ]
-            },
-            "step": {
-              "enum": [
-                "discovery",
-                "registration",
-                "authorize"
-              ],
-              "description": "MCP sign-in step that failed."
-            },
-            "upstream_status": {
-              "type": "integer",
-              "description": "HTTP status that the MCP authorization server answered at the failed step."
-            },
-            "upstream_url": {
-              "type": "string",
-              "description": "Authorization server URL that the failed step called."
-            },
-            "upload_ids": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              },
-              "description": "Requested attachment upload IDs that are not available for this turn."
-            },
-            "id": {
-              "type": [
-                "string",
-                "null"
-              ],
-              "description": "The setting or the record that the error is about."
             }
           },
           "required": [
@@ -14883,6 +14995,11 @@
                   }
                 }
               }
+            }
+          ],
+          "allOf": [
+            {
+              "$ref": "#/$defs/error_details"
             }
           ]
         }

@@ -92,7 +92,7 @@ type FolderClient = Pick<GatewayClient, 'browse'> & Partial<Pick<GatewayClient, 
 
 function foldersClosed(cause: unknown): boolean {
   return cause instanceof GatewayError && cause.status === 403 &&
-    (cause.body as { error?: { type?: string } } | undefined)?.error?.type === 'host/folders-closed';
+    cause.refusal?.type === 'host/folders-closed';
 }
 
 const FOLDERS_CLOSED = 'Folder access is closed for this device or path. Ask the host operator to grant access, then try again.';

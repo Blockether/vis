@@ -19,6 +19,44 @@ crate::vocab::vocabulary! {
         Inactive => "inactive",
         Unavailable => "unavailable",
     }
+    /// A known client extension declaration field that failed validation. Unknown field names and
+    /// values are not included.
+    /// `gateway.json` `/$defs/manifest_field`.
+    ManifestField {
+        Activation => "activation",
+        Activity => "activity",
+        Alias => "alias",
+        Automations => "automations",
+        Contract => "contract",
+        Ctx => "ctx",
+        Description => "description",
+        Detachable => "detachable",
+        Doc => "doc",
+        Env => "env",
+        Extensions => "extensions",
+        Gates => "gates",
+        GlobalApp => "global_app",
+        Grants => "grants",
+        Hidden => "hidden",
+        Keybindings => "keybindings",
+        Kind => "kind",
+        Name => "name",
+        NetworkFilters => "network_filters",
+        Op => "op",
+        OpHooks => "op_hooks",
+        Params => "params",
+        Prompt => "prompt",
+        PromptAudience => "prompt_audience",
+        Providers => "providers",
+        SessionApp => "session_app",
+        Settings => "settings",
+        SlashCommands => "slash_commands",
+        Symbol => "symbol",
+        Symbols => "symbols",
+        Tag => "tag",
+        Varargs => "varargs",
+        Version => "version",
+    }
     /// `gateway.json` `/$defs/incompatible_protocol/properties/error/properties/type`.
     ProtocolMismatchType {
         IncompatibleProtocol => "incompatible_protocol",
@@ -140,6 +178,112 @@ pub struct DrainRequest {
     reason = "Its JSON is an empty object"
 )]
 pub struct Empty {}
+
+/// What a program can read about an error besides its type and its message. Each error has only the
+/// names that fit it.
+/// `gateway.json` `/$defs/error_details`.
+/// Other keys are allowed. This type drops them.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ErrorDetails {
+    /// The gateway sets this only when message contains no private inputs or diagnostics. If it is
+    /// absent, clients can show the status and type instead.
+    /// Bounds: only `true`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub is_public: Option<bool>,
+    /// The setting, the job or the host resource that the error is about.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<crate::ids::SessionId>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub turn_id: Option<crate::ids::TurnId>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub space_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub view_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub job_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub runtime_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub iteration_id: Option<String>,
+    /// The position of the attachment in its iteration.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub index: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attachment_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub decision_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider_id: Option<String>,
+    /// The model of the provider that the error is about.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub extension: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool: Option<String>,
+    /// The name of a secret.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// The key of an app, a keybinding or an entry of the prompt audit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    /// The variant of the prompt audit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub variant: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// The status of the turn, which does not allow the request.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub turn_status: Option<crate::turns::TurnStatus>,
+    /// A free key for the fold.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub suggested_key: Option<String>,
+    /// The cause in one word. The same word as `type` for an error that has its own type.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// The message for each refused setting of a batch, by the ID of the setting.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub field_errors: Option<std::collections::BTreeMap<String, String>>,
+    /// Requested attachment upload IDs that are not available for this turn.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub upload_ids: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub manifest_field: Option<ManifestField>,
+    /// The HTTP status that the MCP server answered.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub upstream_status: Option<i64>,
+    /// The JSON-RPC code of the MCP server that refused the request.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rpc_code: Option<i64>,
+    /// Token count of the rejected per-question decision sequence, including state and question
+    /// structure.
+    /// Bounds: `minimum` 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input_tokens: Option<u64>,
+    /// Configured encoder token limit for one decision question.
+    /// Bounds: `minimum` 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_input_tokens: Option<u64>,
+    /// The speech engine that the error is about.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub engine: Option<String>,
+    /// The speech engines that the request can name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub engines: Option<Vec<crate::voice::VoiceEngine>>,
+    /// The state of the speech model that is not ready.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub speech_model: Option<crate::voice::SpeechModelState>,
+    /// The speech job that has no audio yet.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub job: Option<crate::voice::SpeechJob>,
+    /// Why the gateway cannot send push messages.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub push: Option<crate::push::PushStatus>,
+}
 
 /// `gateway.json` `/$defs/gateway_metrics`.
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]

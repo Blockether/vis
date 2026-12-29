@@ -9,7 +9,7 @@ export function archiveRefusal(cause: unknown, wasAway: boolean): string {
   const busy =
     cause instanceof GatewayError &&
     cause.status === 409 &&
-    (cause.body as { error?: { type?: string } } | null)?.error?.type === 'session-busy';
+    cause.refusal?.type === 'session-busy';
   if (busy) return STILL_WORKING;
   if (cause instanceof Error && cause.message) return cause.message;
   return wasAway ? 'Session could not be unarchived.' : 'Session could not be archived.';

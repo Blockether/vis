@@ -229,7 +229,8 @@ async fn block_session(g: &Gateway, id: &str, verified: bool) -> Result<SessionF
     }
     if is_shelved(g, &facts).await? {
         return Err(
-            ApiError::new(409, "session-archived", "session is archived").extra("session_id", id),
+            ApiError::new(409, "session-archived", "session is archived")
+                .detail(|error| error.session_id = Some(id.into())),
         );
     }
     Ok(facts)

@@ -53,7 +53,7 @@ it('reads the limits of one account without touching the provider row', async ()
 });
 
 it('reports a 501 once, as a GatewayError, and asks no other account', async () => {
-  const refused = reply(501, { error: { message: 'Not Implemented' } });
+  const refused = reply(501, { error: { type: 'not-implemented', message: 'Not Implemented' } });
   const gateway = mockGateway({ addProviderAccount: refused, providerAccountLimits: refused });
   const client = new GatewayClient(CONN);
   await expect(client.addProviderAccount('openai-codex', 'private')).rejects.toBeInstanceOf(GatewayError);

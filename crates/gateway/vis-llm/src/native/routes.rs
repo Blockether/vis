@@ -1178,7 +1178,7 @@ impl Routing for Routes {
                 let message = "Select a provider configured on this gateway.";
                 return Err(sdk_error("unknown-provider", message)
                     .public(message)
-                    .extra("provider_id", pin.provider));
+                    .detail(|error| error.provider_id = Some(pin.provider)));
             };
             // A client can name a provider without a model.
             if pin.model.is_empty() {
@@ -1195,8 +1195,8 @@ impl Routing for Routes {
                 None => Ok(pin),
                 Some(message) => Err(sdk_error("unknown-model", &message)
                     .public(message)
-                    .extra("provider_id", pin.provider)
-                    .extra("model", pin.model)),
+                    .detail(|error| error.provider_id = Some(pin.provider))
+                    .detail(|error| error.model = Some(pin.model))),
             }
         })
     }

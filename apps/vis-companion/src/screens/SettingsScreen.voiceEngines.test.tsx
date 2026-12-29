@@ -33,10 +33,8 @@ const initialPrefs: SpeechPrefs = {
 };
 
 const ready = (engine: string): VoiceModel => ({ status: 'ready', engine });
-const absent = (message: string, reasons?: string[]) =>
-  new GatewayError(501, message, {
-    error: { type: 'engine-unavailable', message, ...(reasons ? { reasons } : {}) },
-  });
+const absent = (message: string) =>
+  new GatewayError(501, message, { error: { type: 'engine-unavailable', message } });
 
 function machine(
   listen: VoiceModel | Error = ready('gigaam-local'),
@@ -393,16 +391,14 @@ describe('the speech-engines band', () => {
 
   it("keeps both disclosures useful when the machine's voice runtime is unavailable", async () => {
     const { client } = machine(
-      absent('no speech transcription engine is available', [
-        'the built-in speech runtime could not load its native library',
-      ]),
-      absent('no speech synthesis engine is registered'),
+      absent('no speech transcription engine is available'),
+      absent('no speech synthesis engine is available'),
       { hasAsr: false, hasTts: false },
     );
     renderOpenBands(<Harness client={client} />);
 
     fireEvent.click(await screen.findByRole('button', { name: /Speech to text/ }));
-    expect(await screen.findByText(/could not load its native library/)).toBeVisible();
+    expect(await screen.findByText(/no engine for this direction/)).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: /Text to speech/ }));
     await waitFor(() => expect(choice(/This device/)).toBeVisible());
   });

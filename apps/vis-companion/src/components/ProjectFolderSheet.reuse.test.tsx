@@ -279,7 +279,7 @@ describe('creating a folder', () => {
 
   it('opens the granted home when the suggested parent is closed and creates a child there', async () => {
     const client = machine();
-    const closed = new GatewayError(403, 'Closed', { error: { type: 'host/folders-closed' } });
+    const closed = new GatewayError(403, 'Closed', { error: { type: 'host/folders-closed', message: 'Closed' } });
     client.browse.mockImplementation(async (path) => {
       if (path !== '~') throw closed;
       return { ...listing(VIS), home: VIS, parent: null };
@@ -298,7 +298,7 @@ describe('creating a folder', () => {
   it('keeps a denial for a typed path instead of silently switching folders', async () => {
     const { client } = sheet();
     await screen.findByRole('button', { name: /tools/ });
-    client.browse.mockRejectedValue(new GatewayError(403, 'Closed', { error: { type: 'host/folders-closed' } }));
+    client.browse.mockRejectedValue(new GatewayError(403, 'Closed', { error: { type: 'host/folders-closed', message: 'Closed' } }));
     await userEvent.type(field(), '/private/');
     await screen.findByText(/Folder access is closed/);
     expect(client.browse.mock.calls.map(([path]) => path)).not.toContain('~');

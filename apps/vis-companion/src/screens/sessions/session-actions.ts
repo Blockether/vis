@@ -122,8 +122,8 @@ export function useProjectUpdates(
         if (session.id) await onOpen(on, session.id, true);
         void load();
       } catch (cause) {
-        const body = cause instanceof GatewayError ? cause.body as { error?: { type?: string } } | null : null;
-        setCreateError(body?.error?.type === 'not-a-directory' && root
+        const refusal = cause instanceof GatewayError ? cause.refusal : undefined;
+        setCreateError(refusal?.type === 'not-a-directory' && root
           ? { key: machineKey(on), message: `Folder unavailable: ${root}`, missingRoot: root }
           : { key: machineKey(on), message: (cause as Error).message });
       }

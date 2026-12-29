@@ -574,7 +574,7 @@ fn job<'a>(
             };
             return Err(ApiError::new(404, "job-not-found", text)
                 .public(text)
-                .extra("job_id", id));
+                .detail(|error| error.job_id = Some(id.into())));
         };
         let frames = JobFrames {
             watch,
@@ -605,7 +605,7 @@ fn parse_path_sid(raw: Option<&str>) -> Result<String, ApiError> {
 fn unknown_session(raw: Option<&str>) -> ApiError {
     ApiError::new(404, "session-not-found", "unknown session")
         .public("unknown session")
-        .extra("session_id", raw.unwrap_or_default())
+        .detail(|error| error.session_id = Some(raw.unwrap_or_default().into()))
 }
 
 fn accepts_gzip(request: &Request) -> bool {

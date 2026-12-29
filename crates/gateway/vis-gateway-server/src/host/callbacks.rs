@@ -257,11 +257,8 @@ fn fold_failed() -> ApiError {
 }
 
 fn fold_refusal(error: vis_engine::fold::FoldError) -> ApiError {
-    let mut reply = ApiError::new(409, error.code, error.message);
-    if let Some(key) = error.suggested_key {
-        reply = reply.extra("suggested_key", key);
-    }
-    reply
+    ApiError::new(409, error.code, error.message)
+        .detail(|details| details.suggested_key = error.suggested_key)
 }
 
 struct Dispatch {

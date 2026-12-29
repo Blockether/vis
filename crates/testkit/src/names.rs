@@ -138,7 +138,12 @@ pub(crate) fn check_answer(
     });
     let route = route.ok_or("the contract has no such route")?;
     let own = route.pointer(&format!("/statuses/{status}/schema"));
-    let name = own.or_else(|| route.get("response_schema"));
+    // A route can refuse with a status that the contract does not list for it.
+    let refusal = Value::from("error_response");
+    let name = own.or_else(|| match status {
+        400.. => Some(&refusal),
+        _ => route.get("response_schema"),
+    });
     let name = name
         .and_then(Value::as_str)
         .ok_or("the route has no JSON answer")?;

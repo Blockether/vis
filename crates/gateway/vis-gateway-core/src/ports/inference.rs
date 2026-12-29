@@ -212,7 +212,8 @@ impl From<DecisionRefusal> for ApiError {
                 "Decision capacity is exhausted. Try again later.",
             ),
             Unavailable(diagnostic) => {
-                return Self::new(503, "error", diagnostic).extra("reason", "unavailable");
+                return Self::new(503, "error", diagnostic)
+                    .detail(|error| error.reason = Some("unavailable".into()));
             }
             InputTooLong {
                 input_tokens,
@@ -223,13 +224,13 @@ impl From<DecisionRefusal> for ApiError {
                 );
                 return Self::new(400, "input-too-long", &message)
                     .public(message)
-                    .extra("input_tokens", input_tokens)
-                    .extra("max_input_tokens", max_input_tokens);
+                    .detail(|error| error.input_tokens = Some(input_tokens))
+                    .detail(|error| error.max_input_tokens = Some(max_input_tokens));
             }
         };
         Self::new(status, "error", message)
             .public(message)
-            .extra("reason", reason)
+            .detail(|error| error.reason = Some(reason.into()))
     }
 }
 

@@ -2024,8 +2024,7 @@ export function McpServersPanel(props: McpServersPanelProps) {
 /** The gateway's canonical `error.message`, which it writes to be shown; none for a transport failure. */
 function gatewayErrorMessage(error: unknown): string | null {
   if (!(error instanceof GatewayError)) return null;
-  const message = (error.body as { error?: { message?: unknown } } | undefined)?.error?.message;
-  return typeof message === 'string' && message ? message : null;
+  return error.refusal?.message || null;
 }
 
 /** Whether `server` sends its own `Authorization` header, so OAuth does not apply. */

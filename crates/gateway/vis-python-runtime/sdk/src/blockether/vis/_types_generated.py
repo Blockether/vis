@@ -6502,102 +6502,131 @@ class SettingsItemsItemsValueSetting(TypedDict):
     setting: Setting
 
 
+ManifestField: TypeAlias = Literal[
+    "activation",
+    "activity",
+    "alias",
+    "automations",
+    "contract",
+    "ctx",
+    "description",
+    "detachable",
+    "doc",
+    "env",
+    "extensions",
+    "gates",
+    "global_app",
+    "grants",
+    "hidden",
+    "keybindings",
+    "kind",
+    "name",
+    "network_filters",
+    "op",
+    "op_hooks",
+    "params",
+    "prompt",
+    "prompt_audience",
+    "providers",
+    "session_app",
+    "settings",
+    "slash_commands",
+    "symbol",
+    "symbols",
+    "tag",
+    "varargs",
+    "version",
+]
+
+
 class ErrorResponseErrorInputTooLong(TypedDict):
+    """What a program can read about an error besides its type and its message. Each
+    error has only the names that fit it.
+    """
+
     type: Literal["input-too-long"]
     message: str
     input_tokens: int
     max_input_tokens: int
     is_public: NotRequired[Literal[True]]
-    manifest_field: NotRequired[
-        Literal[
-            "activation",
-            "activity",
-            "alias",
-            "automations",
-            "contract",
-            "ctx",
-            "description",
-            "detachable",
-            "doc",
-            "env",
-            "extensions",
-            "gates",
-            "global_app",
-            "grants",
-            "hidden",
-            "keybindings",
-            "kind",
-            "name",
-            "network_filters",
-            "op",
-            "op_hooks",
-            "params",
-            "prompt",
-            "prompt_audience",
-            "providers",
-            "session_app",
-            "settings",
-            "slash_commands",
-            "symbol",
-            "symbols",
-            "tag",
-            "varargs",
-            "version",
-        ]
-    ]
-    step: NotRequired[Literal["discovery", "registration", "authorize"]]
-    upstream_status: NotRequired[int]
-    upstream_url: NotRequired[str]
+    id: NotRequired[str]
+    session_id: NotRequired[str]
+    turn_id: NotRequired[str]
+    project_id: NotRequired[str]
+    space_id: NotRequired[str]
+    view_id: NotRequired[str]
+    job_id: NotRequired[str]
+    runtime_id: NotRequired[str]
+    iteration_id: NotRequired[str]
+    index: NotRequired[int]
+    attachment_id: NotRequired[str]
+    decision_id: NotRequired[str]
+    provider_id: NotRequired[str]
+    model: NotRequired[str]
+    extension: NotRequired[str]
+    tool: NotRequired[str]
+    name: NotRequired[str]
+    key: NotRequired[str]
+    variant: NotRequired[str]
+    path: NotRequired[str]
+    turn_status: NotRequired[TurnStatus]
+    suggested_key: NotRequired[str]
+    reason: NotRequired[str]
+    field_errors: NotRequired[dict[str, str]]
     upload_ids: NotRequired[list[str]]
-    id: NotRequired[str | None]
+    manifest_field: NotRequired[ManifestField]
+    upstream_status: NotRequired[int]
+    rpc_code: NotRequired[int]
+    engine: NotRequired[str]
+    engines: NotRequired[list[CapabilityVoiceEngine]]
+    speech_model: NotRequired[CapabilitySpeechModel]
+    job: NotRequired[VoiceJob]
+    push: NotRequired[CapabilityPush]
 
 
 class ErrorResponseErrorOther(TypedDict):
+    """What a program can read about an error besides its type and its message. Each
+    error has only the names that fit it.
+    """
+
     type: str
     message: str
     is_public: NotRequired[Literal[True]]
-    manifest_field: NotRequired[
-        Literal[
-            "activation",
-            "activity",
-            "alias",
-            "automations",
-            "contract",
-            "ctx",
-            "description",
-            "detachable",
-            "doc",
-            "env",
-            "extensions",
-            "gates",
-            "global_app",
-            "grants",
-            "hidden",
-            "keybindings",
-            "kind",
-            "name",
-            "network_filters",
-            "op",
-            "op_hooks",
-            "params",
-            "prompt",
-            "prompt_audience",
-            "providers",
-            "session_app",
-            "settings",
-            "slash_commands",
-            "symbol",
-            "symbols",
-            "tag",
-            "varargs",
-            "version",
-        ]
-    ]
-    step: NotRequired[Literal["discovery", "registration", "authorize"]]
-    upstream_status: NotRequired[int]
-    upstream_url: NotRequired[str]
+    id: NotRequired[str]
+    session_id: NotRequired[str]
+    turn_id: NotRequired[str]
+    project_id: NotRequired[str]
+    space_id: NotRequired[str]
+    view_id: NotRequired[str]
+    job_id: NotRequired[str]
+    runtime_id: NotRequired[str]
+    iteration_id: NotRequired[str]
+    index: NotRequired[int]
+    attachment_id: NotRequired[str]
+    decision_id: NotRequired[str]
+    provider_id: NotRequired[str]
+    model: NotRequired[str]
+    extension: NotRequired[str]
+    tool: NotRequired[str]
+    name: NotRequired[str]
+    key: NotRequired[str]
+    variant: NotRequired[str]
+    path: NotRequired[str]
+    turn_status: NotRequired[TurnStatus]
+    suggested_key: NotRequired[str]
+    reason: NotRequired[str]
+    field_errors: NotRequired[dict[str, str]]
     upload_ids: NotRequired[list[str]]
-    id: NotRequired[str | None]
+    manifest_field: NotRequired[ManifestField]
+    upstream_status: NotRequired[int]
+    rpc_code: NotRequired[int]
+    input_tokens: NotRequired[int]
+    max_input_tokens: NotRequired[int]
+    engine: NotRequired[str]
+    engines: NotRequired[list[CapabilityVoiceEngine]]
+    speech_model: NotRequired[CapabilitySpeechModel]
+    job: NotRequired[VoiceJob]
+    push: NotRequired[CapabilityPush]
 
 
 class SettingsItemsItemsValueError(TypedDict):

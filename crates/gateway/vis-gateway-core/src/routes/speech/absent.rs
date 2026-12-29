@@ -32,14 +32,15 @@ pub(super) fn engine(req: &Request, dir: SpeechDirection) -> Result<SpeechEngine
                 "unknown-engine",
                 format!("unknown {} engine: {}", noun(dir), name(id)),
             )
-            .extra(
-                "engines",
-                entries
-                    .iter()
-                    .map(descriptor)
-                    .map(|row| public_engine(&row))
-                    .collect::<Vec<_>>(),
-            )
+            .detail(|error| {
+                error.engines = Some(
+                    entries
+                        .iter()
+                        .map(descriptor)
+                        .map(|row| public_engine(&row))
+                        .collect(),
+                )
+            })
         })
 }
 

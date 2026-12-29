@@ -23,7 +23,7 @@ function isArchivedRefusal(cause: unknown): boolean {
   return (
     cause instanceof GatewayError &&
     cause.status === 409 &&
-    (cause.body as { error?: { type?: string } } | null)?.error?.type === 'session-archived'
+    cause.refusal?.type === 'session-archived'
   );
 }
 

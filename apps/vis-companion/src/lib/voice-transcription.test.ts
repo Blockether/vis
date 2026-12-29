@@ -302,7 +302,7 @@ describe('submitTurn with an attached recording', () => {
 
   it('tells the list when the upload failed, and sends no turn', async () => {
     upload.status = 500;
-    upload.body = { error: { message: 'disk full' } };
+    upload.body = { error: { type: 'internal', message: 'disk full' } };
     const gateway = turnsEndpoint();
     const heard: boolean[] = [];
     const stop = onTurnSending((_sid, _gateway, isSending) => heard.push(isSending));

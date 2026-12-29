@@ -1661,58 +1661,108 @@ export interface DecisionInputLimitError {
   max_input_tokens: number;
 }
 
+/** What a program can read about an error besides its type and its message. */
+export interface ErrorDetails {
+  /** The gateway sets this only when message contains no private inputs or diagnostics. */
+  is_public?: true;
+  /** The setting, the job or the host resource that the error is about. */
+  id?: string;
+  session_id?: string;
+  turn_id?: string;
+  project_id?: string;
+  space_id?: string;
+  view_id?: string;
+  job_id?: string;
+  runtime_id?: string;
+  iteration_id?: string;
+  /** The position of the attachment in its iteration. */
+  index?: number;
+  attachment_id?: string;
+  decision_id?: string;
+  provider_id?: string;
+  /** The model of the provider that the error is about. */
+  model?: string;
+  extension?: string;
+  tool?: string;
+  /** The name of a secret. */
+  name?: string;
+  /** The key of an app, a keybinding or an entry of the prompt audit. */
+  key?: string;
+  /** The variant of the prompt audit. */
+  variant?: string;
+  path?: string;
+  /** The status of the turn, which does not allow the request. */
+  turn_status?: TurnStatus;
+  /** A free key for the fold. */
+  suggested_key?: string;
+  /** The cause in one word. */
+  reason?: string;
+  /** The message for each refused setting of a batch, by the ID of the setting. */
+  field_errors?: { [key: string]: string };
+  /** Requested attachment upload IDs that are not available for this turn. */
+  upload_ids?: string[];
+  manifest_field?: ManifestField;
+  /** The HTTP status that the MCP server answered. */
+  upstream_status?: number;
+  /** The JSON-RPC code of the MCP server that refused the request. */
+  rpc_code?: number;
+  /** Token count of the rejected per-question decision sequence, including state and question structure. */
+  input_tokens?: number;
+  /** Configured encoder token limit for one decision question. */
+  max_input_tokens?: number;
+  /** The speech engine that the error is about. */
+  engine?: string;
+  /** The speech engines that the request can name. */
+  engines?: CapabilityVoiceEngine[];
+  /** The state of the speech model that is not ready. */
+  speech_model?: CapabilitySpeechModel;
+  /** The speech job that has no audio yet. */
+  job?: VoiceJob;
+  /** Why the gateway cannot send push messages. */
+  push?: CapabilityPush;
+}
+
+/** A known client extension declaration field that failed validation. */
+export type ManifestField =
+  | 'activation'
+  | 'activity'
+  | 'alias'
+  | 'automations'
+  | 'contract'
+  | 'ctx'
+  | 'description'
+  | 'detachable'
+  | 'doc'
+  | 'env'
+  | 'extensions'
+  | 'gates'
+  | 'global_app'
+  | 'grants'
+  | 'hidden'
+  | 'keybindings'
+  | 'kind'
+  | 'name'
+  | 'network_filters'
+  | 'op'
+  | 'op_hooks'
+  | 'params'
+  | 'prompt'
+  | 'prompt_audience'
+  | 'providers'
+  | 'session_app'
+  | 'settings'
+  | 'slash_commands'
+  | 'symbol'
+  | 'symbols'
+  | 'tag'
+  | 'varargs'
+  | 'version';
+
 export interface ErrorResponse {
   error: {
     type: string;
     message: string;
-    /** The gateway sets this only when message contains no private inputs or diagnostics. */
-    is_public?: true;
-    /** A known client extension declaration field that failed validation. */
-    manifest_field?:
-      | 'activation'
-      | 'activity'
-      | 'alias'
-      | 'automations'
-      | 'contract'
-      | 'ctx'
-      | 'description'
-      | 'detachable'
-      | 'doc'
-      | 'env'
-      | 'extensions'
-      | 'gates'
-      | 'global_app'
-      | 'grants'
-      | 'hidden'
-      | 'keybindings'
-      | 'kind'
-      | 'name'
-      | 'network_filters'
-      | 'op'
-      | 'op_hooks'
-      | 'params'
-      | 'prompt'
-      | 'prompt_audience'
-      | 'providers'
-      | 'session_app'
-      | 'settings'
-      | 'slash_commands'
-      | 'symbol'
-      | 'symbols'
-      | 'tag'
-      | 'varargs'
-      | 'version';
-    /** MCP sign-in step that failed. */
-    step?: 'discovery' | 'registration' | 'authorize';
-    /** HTTP status that the MCP authorization server answered at the failed step. */
-    upstream_status?: number;
-    /** Authorization server URL that the failed step called. */
-    upstream_url?: string;
-    /** Requested attachment upload IDs that are not available for this turn. */
-    upload_ids?: string[];
-    /** The setting or the record that the error is about. */
-    id?: string | null;
-  };
+  } & ErrorDetails;
 }
 
 export interface HttpHeaders {
@@ -5527,54 +5577,7 @@ export type SettingsItem =
       error: {
         type: string;
         message: string;
-        /** The gateway sets this only when message contains no private inputs or diagnostics. */
-        is_public?: true;
-        /** A known client extension declaration field that failed validation. */
-        manifest_field?:
-          | 'activation'
-          | 'activity'
-          | 'alias'
-          | 'automations'
-          | 'contract'
-          | 'ctx'
-          | 'description'
-          | 'detachable'
-          | 'doc'
-          | 'env'
-          | 'extensions'
-          | 'gates'
-          | 'global_app'
-          | 'grants'
-          | 'hidden'
-          | 'keybindings'
-          | 'kind'
-          | 'name'
-          | 'network_filters'
-          | 'op'
-          | 'op_hooks'
-          | 'params'
-          | 'prompt'
-          | 'prompt_audience'
-          | 'providers'
-          | 'session_app'
-          | 'settings'
-          | 'slash_commands'
-          | 'symbol'
-          | 'symbols'
-          | 'tag'
-          | 'varargs'
-          | 'version';
-        /** MCP sign-in step that failed. */
-        step?: 'discovery' | 'registration' | 'authorize';
-        /** HTTP status that the MCP authorization server answered at the failed step. */
-        upstream_status?: number;
-        /** Authorization server URL that the failed step called. */
-        upstream_url?: string;
-        /** Requested attachment upload IDs that are not available for this turn. */
-        upload_ids?: string[];
-        /** The setting or the record that the error is about. */
-        id?: string | null;
-      };
+      } & ErrorDetails;
     };
 
 export interface SettingsItems {

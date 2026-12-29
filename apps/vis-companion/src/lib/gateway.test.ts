@@ -1571,7 +1571,7 @@ describe('GatewayClient turn cancellation', () => {
       const { request } = JSON.parse(String(init.body));
       posts.push(request);
       if (request === 'listen' && uploads === 1) {
-        return Response.json({ error: { type: 'invalid-upload', upload_ids: ['1'] } }, { status: 400 });
+        return Response.json({ error: { type: 'invalid-upload', message: 'Upload again', upload_ids: ['1'] } }, { status: 400 });
       }
       return Response.json({ turn_id: request });
     });
@@ -1772,7 +1772,7 @@ describe('GatewayClient turn cancellation', () => {
     expect(link.expires_at).toBeGreaterThanOrEqual(schema.expires_at.minimum);
     const gateway = mockGateway({
       turnAttachmentLink: inOrder(
-        link, reply(404, { error: { type: 'not-found' } }), reply(403, { error: { type: 'forbidden' } }),
+        link, reply(404, { error: { type: 'not-found', message: 'Gone' } }), reply(403, { error: { type: 'forbidden', message: 'No' } }),
       ),
     });
     const { GatewayClient } = await import('./gateway');
@@ -2299,29 +2299,24 @@ describe('GatewayClient speech engines', () => {
     ]);
   });
 
-  it('carries the refusal the gateway wrote, and what failed to load with it', async () => {
-    const reasons = ['speech: the inference library did not load'];
+  it('carries the refusal the gateway wrote', async () => {
+    const refusal = {
+      type: 'engine-unavailable',
+      message: 'no speech transcription engine is available',
+      is_public: true,
+    };
     vi.stubGlobal(
       'fetch',
       vi.fn().mockResolvedValue(
-        new Response(
-          JSON.stringify({
-            error: {
-              type: 'engine-unavailable',
-              message: 'no speech transcription engine is registered - ' + reasons[0],
-              reasons,
-            },
-          }),
-          { status: 501 },
-        ),
+        new Response(JSON.stringify({ error: refusal }), { status: 501 }),
       ),
     );
     const mod = await import('./gateway');
 
     await expect(new mod.GatewayClient(conn).voiceModel()).rejects.toMatchObject({
       status: 501,
-      message: 'no speech transcription engine is registered - ' + reasons[0],
-      body: { error: { reasons } },
+      message: refusal.message,
+      refusal,
     });
   });
 });
@@ -2714,7 +2709,7 @@ it('keeps a missing turn as a 404 without a history fallback', async () => {
 it('reads one setting through the batch route and keeps its row status', async () => {
   const row = { id: 'simplified_thinking_modes', type: 'boolean', enabled: false };
   const gateway = mockGateway({
-    settings: { items: { [row.id]: { setting: row }, missing: { status: 404, error: { message: 'Unknown setting' } } } },
+    settings: { items: { [row.id]: { setting: row }, missing: { status: 404, error: { type: 'unknown-setting', message: 'Unknown setting' } } } },
   });
   const { GatewayClient } = await import('./gateway');
   const client = new GatewayClient(conn);

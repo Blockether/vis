@@ -208,7 +208,7 @@ fn submit<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Re
         let session = session(g, &sid, || not_found("session", &sid)).await?;
         if session.session.archived_at.is_some() {
             let error = ApiError::new(409, "session-archived", "session is archived");
-            return Err(error.extra("session_id", sid));
+            return Err(error.detail(|error| error.session_id = Some(sid.into())));
         }
         let key = body.idempotency_key.as_deref();
         if !key.is_none_or(vis_events::is_start_key) {
@@ -249,8 +249,8 @@ fn edit<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Resp
         let body: TurnQueueEdit = r.body().await?;
         check_cd(r, &body.request)?;
         let session = session(g, &sid, || ApiError::turn_not_found(&tid)).await?;
-        let mut edit =
-            QueueEdit::try_from(body).map_err(|error| error.extra("turn_id", tid.as_str()))?;
+        let mut edit = QueueEdit::try_from(body)
+            .map_err(|error| error.detail(|error| error.turn_id = Some(tid.as_str().into())))?;
         if let Some(files) = &mut edit.attachments {
             let now = g.ports().clock.monotonic_ms();
             g.uploads.resolve(&session.session.id, now, files)?;

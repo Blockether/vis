@@ -100,7 +100,7 @@ impl Asked {
 }
 
 fn invalid_action(view_id: &str, why: &str) -> ApiError {
-    invalid("vis/view-invalid-action", why).extra("view_id", view_id)
+    invalid("vis/view-invalid-action", why).detail(|error| error.view_id = Some(view_id.into()))
 }
 
 /// The action in the body of a request. A wrong body gets the reason that helps most.

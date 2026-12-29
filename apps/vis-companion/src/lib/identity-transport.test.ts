@@ -24,7 +24,7 @@ const gateway = vi.fn(async (input: string, init: RequestInit = {}) => {
   }
   const sent = new Headers(init.headers).get('authorization');
   if (path === '/healthz') return json({ sent });
-  return sent?.endsWith(`.${tickets.at(-1)}`) ? json({ sent }) : json({ error: { message: 'no' } }, 401);
+  return sent?.endsWith(`.${tickets.at(-1)}`) ? json({ sent }) : json({ error: { type: 'unauthorized', message: 'no' } }, 401);
 });
 const calls = (path: string) => gateway.mock.calls.filter(([url]) => url.endsWith(path));
 const sent = (path: string) => calls(path).map(([, init]) => new Headers(init?.headers).get('authorization'));
@@ -252,7 +252,7 @@ it('refreshes the entire member batch when one upload expires', async () => {
     const { route } = gatewayCall(new URL(input, location.origin), init);
     if (route === 'uploadAttachment') return Response.json({ upload_id: `file${++uploads}`, size: 3 }, { status: 201 });
     if (route === 'submitTurn') {
-      if (++turns === 1) return Response.json({ error: { type: 'invalid-upload', upload_ids: ['file1'] } }, { status: 400 });
+      if (++turns === 1) return Response.json({ error: { type: 'invalid-upload', message: 'Upload again', upload_ids: ['file1'] } }, { status: 400 });
       return Response.json({ turn_id: 't' }, { status: 202 });
     }
     return fallback(input, init);
@@ -300,7 +300,7 @@ it('reads a stored member preview through the signed session attachment route', 
   gateway.mockImplementation(async (input, init) => {
     const call = gatewayCall(new URL(input, location.origin), init);
     if (call.route === 'turnAttachment' && call.headers.get('authorization')?.startsWith('Vis-Identity ')) {
-      if (call.params.aid === 'missing') return Response.json({ error: { type: 'not-found' } }, { status: 404 });
+      if (call.params.aid === 'missing') return Response.json({ error: { type: 'not-found', message: 'Gone' } }, { status: 404 });
       return new Response('Device notes', { headers: { 'Content-Type': 'text/plain' } });
     }
     return fallback(input, init);

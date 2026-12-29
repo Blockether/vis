@@ -5,7 +5,7 @@ pub(crate) use body::arguments;
 
 use crate::{QueryKey, coding, ports::BoxFuture, rules::Shape};
 use futures_core::Stream;
-use serde::{Serialize, Serializer, de::DeserializeOwned, ser::SerializeMap};
+use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
 use std::{
     borrow::Cow,
@@ -19,7 +19,7 @@ use std::{
 use vis_codec::lock::Lock;
 use vis_codec::wire::parse_json;
 pub use vis_contract::header::{Header, Headers, Text as HeaderText};
-use vis_contract::vocab::Vocabulary;
+use vis_contract::{gateway::ErrorDetails, vocab::Vocabulary};
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Peer {
@@ -702,7 +702,7 @@ pub struct ApiError {
     pub status: u16,
     kind: &'static str,
     message: String,
-    extras: Vec<(&'static str, Value)>,
+    details: Option<Box<ErrorDetails>>,
     close: bool,
 }
 
@@ -722,14 +722,15 @@ impl ApiError {
             status,
             kind,
             message,
-            extras: Vec::new(),
+            details: None,
             close: false,
         }
     }
 
     /// 404 `turn-not-found` for the turn `tid`.
     pub fn turn_not_found(tid: &str) -> Self {
-        Self::new(404, "turn-not-found", "unknown turn").extra("turn_id", tid)
+        Self::new(404, "turn-not-found", "unknown turn")
+            .detail(|error| error.turn_id = Some(tid.into()))
     }
 
     pub fn message(&self) -> &str {
@@ -741,7 +742,7 @@ impl ApiError {
         self.kind == "no-provider"
     }
 
-    /// Use a safe message instead of the original diagnostic. Extras must also be safe.
+    /// Use a safe message instead of the original diagnostic. Details must also be safe.
     /// As the SDK routes do: a View refusal keeps its reason as `invalid-request`.
     pub(crate) fn sdk_view_refusal(mut self) -> Self {
         if matches!(
@@ -768,27 +769,22 @@ impl ApiError {
 
     pub fn public(mut self, safe_message: impl Into<String>) -> Self {
         self.message = safe_message.into();
-        self.extra("is_public", Value::Bool(true))
+        self.detail(|error| error.is_public = Some(true))
     }
 
-    pub fn extra(mut self, key: &'static str, value: impl Serialize) -> Self {
-        let value = serde_json::to_value(value).unwrap_or_default();
-        match self.extras.iter_mut().find(|(held, _)| *held == key) {
-            Some((_, held)) => *held = value,
-            None => self.extras.push((key, value)),
-        }
+    /// Add what a program needs to know about the error.
+    pub fn detail(mut self, set: impl FnOnce(&mut ErrorDetails)) -> Self {
+        set(self.details.get_or_insert_default());
         self
     }
 
-    fn extra_value(&self, key: &str) -> Option<&Value> {
-        self.extras
-            .iter()
-            .find_map(|(held, value)| (*held == key).then_some(value))
+    pub fn details(&self) -> Option<&ErrorDetails> {
+        self.details.as_deref()
     }
 
     /// The code of a JSON-RPC peer that refused the request.
-    pub(crate) fn rpc_code(&self) -> Option<i64> {
-        self.extra_value("rpc_code").and_then(Value::as_i64)
+    pub fn rpc_code(&self) -> Option<i64> {
+        self.details()?.rpc_code
     }
 
     pub fn closing(mut self) -> Self {
@@ -796,29 +792,33 @@ impl ApiError {
         self
     }
 
-    /// The type, the message and the other data, as the envelope has them.
-    pub fn fields(&self) -> Map<String, Value> {
-        match serde_json::to_value(Fields(self)) {
-            Ok(Value::Object(fields)) => fields,
-            _ => Map::new(),
+    /// The type, the message and the details: the `error` of the answer.
+    pub fn body(&self) -> ErrorBody<'_> {
+        ErrorBody {
+            kind: self.kind,
+            message: &self.message,
+            details: self.details(),
         }
     }
 
+    /// The body as an object, for a frame that takes any data.
+    pub fn fields(&self) -> Map<String, Value> {
+        object(&self.body())
+    }
+
+    /// The details as an object, for a frame that has its own type and message.
+    pub fn data(&self) -> Option<Map<String, Value>> {
+        let data = object(self.details()?);
+        (!data.is_empty()).then_some(data)
+    }
+
     pub fn envelope(&self) -> Value {
-        Value::Object(Map::from_iter([(
-            "error".to_owned(),
-            Value::Object(self.fields()),
-        )]))
+        Value::Object(object(&Envelope { error: self.body() }))
     }
 
     #[inline(never)]
     pub fn response(&self) -> Response {
-        let mut response = Response::json(
-            self.status,
-            &Envelope {
-                error: Fields(self),
-            },
-        );
+        let mut response = Response::json(self.status, &Envelope { error: self.body() });
         if self.close {
             response.headers.insert(Header::Connection, "close");
         }
@@ -826,31 +826,25 @@ impl ApiError {
     }
 }
 
-/// The body of an answer that refuses a request.
+/// The body of an answer that refuses a request: `gateway.json` `error_response`.
 #[derive(Serialize)]
 struct Envelope<'a> {
-    error: Fields<'a>,
+    error: ErrorBody<'a>,
 }
 
-/// The type, the message and the extras of an error. An extra with one of the first two names
-/// takes its place.
-struct Fields<'a>(&'a ApiError);
+/// The type, the message and the details of an error.
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct ErrorBody<'a> {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    message: &'a str,
+    #[serde(flatten)]
+    details: Option<&'a ErrorDetails>,
+}
 
-impl Serialize for Fields<'_> {
-    fn serialize<S: Serializer>(&self, out: S) -> Result<S::Ok, S::Error> {
-        let error = self.0;
-        let mut map = out.serialize_map(Some(error.extras.len().saturating_add(2)))?;
-        for (name, text) in [("type", error.kind), ("message", error.message.as_str())] {
-            match error.extra_value(name) {
-                Some(value) => map.serialize_entry(name, value)?,
-                None => map.serialize_entry(name, text)?,
-            }
-        }
-        for (name, value) in &error.extras {
-            if !matches!(*name, "type" | "message") {
-                map.serialize_entry(name, value)?;
-            }
-        }
-        map.end()
+fn object(value: &impl Serialize) -> Map<String, Value> {
+    match serde_json::to_value(value) {
+        Ok(Value::Object(fields)) => fields,
+        _ => Map::new(),
     }
 }

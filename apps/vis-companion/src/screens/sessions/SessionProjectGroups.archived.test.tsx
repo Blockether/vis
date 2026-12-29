@@ -496,7 +496,9 @@ describe('a project shows the sessions it archived', () => {
   it('keeps a busy group visible and explains why archiving was refused', async () => {
     const client = archivableMachine();
     client.updateSpace.mockRejectedValueOnce(
-      new GatewayError(409, 'session-busy', { error: { type: 'session-busy', session_id: ACTIVE.id } }),
+      new GatewayError(409, 'session-busy', {
+        error: { type: 'session-busy', message: 'session is busy', session_id: ACTIVE.id },
+      }),
     );
     const { user } = mount(client);
     const wallet = await band('Wallet work');

@@ -1496,7 +1496,7 @@ async fn a_member_creates_a_session_only_in_an_own_project() {
                 Err(
                     vis_gateway_core::ApiError::new(400, "invalid-config", "Bad file")
                         .public(secret)
-                        .extra("path", secret),
+                        .detail(|error| error.path = Some(secret.into())),
                 )
             })
         }

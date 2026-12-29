@@ -108,7 +108,7 @@ fn generate<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a
             let message = "Generation request exceeds 8 MiB";
             return Err(ApiError::new(413, "invalid-request", message)
                 .public(message)
-                .extra("reason", "request-too-large"));
+                .detail(|error| error.reason = Some("request-too-large".into())));
         }
         let request = input(&bytes).ok_or_else(|| {
             let message = "Check the generation request fields and limits.";

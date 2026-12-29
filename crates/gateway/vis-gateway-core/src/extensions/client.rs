@@ -124,18 +124,24 @@ pub(crate) fn public(status: u16, code: &'static str, message: &'static str) -> 
     ApiError::new(status, code, message).public(message)
 }
 
-fn invalid_manifest(refused: Refused<'_>) -> ApiError {
+fn invalid_manifest(refused: Refused) -> ApiError {
     let code = "invalid_client_extension";
     let (name, message) = match refused {
-        Refused::Forbidden(name) => (name, format!("A client extension cannot declare {name}.")),
-        Refused::Wrong(name) => (name, format!("Invalid client extension field: {name}.")),
+        Refused::Forbidden(name) => {
+            let word = name.wire();
+            (name, format!("A client extension cannot declare {word}."))
+        }
+        Refused::Wrong(name) => {
+            let word = name.wire();
+            (name, format!("Invalid client extension field: {word}."))
+        }
         Refused::Unknown => {
             return public(400, code, "Check the client extension declaration.");
         }
     };
     ApiError::new(400, code, &message)
         .public(&message)
-        .extra("manifest_field", name)
+        .detail(|error| error.manifest_field = Some(name))
 }
 
 fn gone() -> ApiError {

@@ -1,7 +1,7 @@
 //! MCP newline frames over an admitted, confined child pipe.
 
 use super::{
-    Cause, Features, Info, Rpc, WIRE_LIMIT, connect_initialized, connected, deadline,
+    Features, Info, Rpc, WIRE_LIMIT, connect_initialized, connected, deadline,
     initialize_parameters, invalid, limit, read_catalog, stateless, unsolicited,
 };
 use serde_json::Value;
@@ -272,7 +272,7 @@ impl Wire {
                 }
                 false
             }
-            Err(e) if Cause::of(&e).kind.as_deref() == Some("timeout") => true,
+            Err(e) if e.kind() == "timeout" => true,
             Err(e) => return Err(e),
             Ok(_) => return Err(invalid()),
         };
@@ -488,9 +488,7 @@ impl StdioRpc {
             .await;
             lease.reusable = lease.wire.is_none()
                 || result.is_ok()
-                || result
-                    .as_ref()
-                    .is_err_and(|e| Cause::of(e).rpc_code.is_some());
+                || result.as_ref().is_err_and(|e| e.rpc_code().is_some());
             result
         })
     }

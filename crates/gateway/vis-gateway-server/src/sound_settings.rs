@@ -43,7 +43,7 @@ pub(crate) fn check_files(value: &Value) -> Result<(), ApiError> {
                     "invalid-setting",
                     format!("Preset {}: no sound file at {path}.", preset.name),
                 )
-                .extra("id", "sound_presets"));
+                .detail(|error| error.id = Some("sound_presets".into())));
             }
         }
     }
@@ -141,11 +141,13 @@ impl PreviewPlayer {
             if id != "sound_presets" {
                 return Err(
                     ApiError::new(404, "unknown-setting", "This setting has no preview")
-                        .extra("id", id),
+                        .detail(|error| error.id = Some(id)),
                 );
             }
-            let invalid =
-                |message| ApiError::new(400, "invalid-preview", message).extra("id", id.as_str());
+            let invalid = |message| {
+                ApiError::new(400, "invalid-preview", message)
+                    .detail(|error| error.id = Some(id.as_str().into()))
+            };
             let value = value.trim();
             if value.is_empty() {
                 return Ok(false);

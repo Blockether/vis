@@ -4,8 +4,8 @@ use crate::{
     services::{ApiFuture, HostSettings, SettingTarget},
     store::{SettingChanges, SettingOwner, StoreError},
 };
-use serde::{Serialize, de::DeserializeOwned};
-use serde_json::{Map, Value, json};
+use serde::{Serialize, Serializer, de::DeserializeOwned};
+use serde_json::{Value, json};
 use std::{
     borrow::Cow,
     collections::{BTreeMap, BTreeSet},
@@ -112,15 +112,14 @@ fn setting_error(
     message: impl Into<String>,
     id: Option<&str>,
 ) -> ApiError {
-    ApiError::new(status, kind, message)
-        .extra("id", id)
-        .extra("field_errors", Value::Null)
+    ApiError::new(status, kind, message).detail(|error| error.id = id.map(Into::into))
 }
 fn failure(status: u16, message: impl Into<String>, id: Option<&str>) -> ApiError {
     setting_error(status, "invalid-setting", message, id)
 }
 fn unknown(id: &str) -> ApiError {
-    ApiError::new(404, "unknown-setting", "No setting in this scope").extra("id", id)
+    ApiError::new(404, "unknown-setting", "No setting in this scope")
+        .detail(|error| error.id = Some(id.into()))
 }
 fn stale() -> ApiError {
     setting_error(
@@ -1046,7 +1045,7 @@ async fn read_items(
                 },
                 Err(error) => SettingItem::Refused {
                     status: error.status,
-                    error: error.fields(),
+                    error,
                 },
             };
             (id.to_owned(), row)
@@ -1069,8 +1068,13 @@ enum SettingItem {
     },
     Refused {
         status: u16,
-        error: Map<String, Value>,
+        #[serde(serialize_with = "error_body")]
+        error: ApiError,
     },
+}
+
+fn error_body<S: Serializer>(error: &ApiError, out: S) -> Result<S::Ok, S::Error> {
+    error.body().serialize(out)
 }
 
 fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {
@@ -1214,7 +1218,7 @@ fn explicit_name(
         return Err(if batch {
             setting_error(409, "setting-locked", reason, Some(id))
         } else {
-            ApiError::new(409, "setting-locked", reason).extra("id", id)
+            ApiError::new(409, "setting-locked", reason).detail(|error| error.id = Some(id.into()))
         });
     }
     let empty = inherits
@@ -1239,7 +1243,8 @@ fn explicit_name(
         return Err(if batch {
             failure(400, message, Some(id))
         } else {
-            ApiError::new(400, "invalid-setting-value", message).extra("id", id)
+            ApiError::new(400, "invalid-setting-value", message)
+                .detail(|error| error.id = Some(id.into()))
         });
     };
     let name = Change::setting(id, Place::Name(key), selected);
@@ -1398,9 +1403,9 @@ fn validate_access<'a>(
         }
         checked_access(g, r, &desired).await.map_err(|mut error| {
             if batch {
-                let fields = access.iter().map(|(c, _)| (&c.id, error.message()));
-                let fields = json!(fields.collect::<BTreeMap<_, _>>());
-                error = error.extra("field_errors", fields);
+                let ids = access.iter().map(|(change, _)| change.id.clone());
+                let fields = ids.map(|id| (id, error.message().to_owned())).collect();
+                error = error.detail(|error| error.field_errors = Some(fields));
             }
             error
         })
@@ -1570,7 +1575,7 @@ fn preview<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a,
         if id == BuiltIn::SoundPresets.wire() && !settings::SOUND_SLOTS.contains(&slot.as_str()) {
             return Err(
                 ApiError::new(400, "invalid-preview", format!("Unknown sound: {slot}"))
-                    .extra("id", id),
+                    .detail(|error| error.id = Some(id)),
             );
         }
         let sessions = &g.services().sessions;

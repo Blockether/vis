@@ -354,7 +354,7 @@ fn unknown<'a>(name: &str, names: impl Iterator<Item = &'a String>) -> ApiError 
         "unknown-tool",
         format!("vis.tools: no active tool is named `{name}` in this session{suffix}"),
     )
-    .extra("tool", name)
+    .detail(|error| error.tool = Some(name.into()))
 }
 
 fn result_to_host(result: Result<Value, ApiError>) -> HostResult {

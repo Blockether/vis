@@ -86,7 +86,7 @@ describe('a project band holds only its own menu', () => {
           project_id: 'p-busy', root: '/Users/dev/project', name: 'project',
           session_count: 1, live_count: 1, awaiting_count: 0, last_activity_ms: 0,
         })],
-        routes: { deleteProject: reply(409, { error: { type: 'session-busy' } }) },
+        routes: { deleteProject: reply(409, { error: { type: 'session-busy', message: 'session is busy' } }) },
       }],
     });
     restore = view.restore;
@@ -346,7 +346,7 @@ describe('deleting a Shift-selected batch of sessions', () => {
       if (gatewayCall(input, init).route === 'deleteSession') {
         await pending;
         if (gatewayCall(input, init).params.sid === 'b2') {
-          return reply(409, { error: { type: 'session-busy' } });
+          return reply(409, { error: { type: 'session-busy', message: 'session is busy' } });
         }
       }
       return gateway(input, init);

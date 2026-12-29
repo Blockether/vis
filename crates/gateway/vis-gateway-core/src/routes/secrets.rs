@@ -43,7 +43,7 @@ fn refused(error: SecretError) -> ApiError {
             "secret-in-config",
             "A secret from vis.yml holds this name; change it there.",
         )
-        .extra("name", name),
+        .detail(|error| error.name = Some(name)),
         SecretError::Invalid(why) => ApiError::new(400, "invalid-secret", why.to_string()),
         other @ (SecretError::Host { .. } | SecretError::Tainted(_) | SecretError::Unjailed(_)) => {
             ApiError::new(400, "invalid-secret", other.to_string())

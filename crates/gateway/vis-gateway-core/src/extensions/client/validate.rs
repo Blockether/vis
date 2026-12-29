@@ -6,40 +6,44 @@ use crate::{
     rules::{Fault, Shape},
 };
 use serde_json::Value;
-use vis_contract::extensions::{ClientCallResult, ClientExtension, ClientExtensions, ClientTool};
+use vis_contract::{
+    extensions::{ClientCallResult, ClientExtension, ClientExtensions, ClientTool},
+    gateway::ManifestField,
+};
 
 /// What only an installed extension can declare.
-const FORBIDDEN: &[&str] = &[
-    "activation",
-    "automations",
-    "ctx",
-    "detachable",
-    "env",
-    "global_app",
-    "grants",
-    "keybindings",
-    "network_filters",
-    "op_hooks",
-    "providers",
-    "session_app",
-    "settings",
-    "slash_commands",
+const FORBIDDEN: &[ManifestField] = &[
+    ManifestField::Activation,
+    ManifestField::Automations,
+    ManifestField::Ctx,
+    ManifestField::Detachable,
+    ManifestField::Env,
+    ManifestField::GlobalApp,
+    ManifestField::Grants,
+    ManifestField::Keybindings,
+    ManifestField::NetworkFilters,
+    ManifestField::OpHooks,
+    ManifestField::Providers,
+    ManifestField::SessionApp,
+    ManifestField::Settings,
+    ManifestField::SlashCommands,
 ];
 
 /// The field of a declaration that the gateway refuses.
 #[derive(Clone, Copy)]
-pub(super) enum Refused<'a> {
+pub(super) enum Refused {
     /// A client extension cannot have it.
-    Forbidden(&'a str),
-    Wrong(&'a str),
+    Forbidden(ManifestField),
+    Wrong(ManifestField),
     /// A field that the contract does not name. Its name stays out of the answer.
     Unknown,
 }
 
-impl<'a> Refused<'a> {
-    fn of(fault: &'a Fault) -> Self {
+impl Refused {
+    fn of(fault: &Fault) -> Self {
         let named = fault.values.first().map(|(_, name)| name.as_str());
         if fault.keyword == "additionalProperties" {
+            let named = named.and_then(ManifestField::from_wire);
             let named = named.filter(|name| FORBIDDEN.contains(name));
             return named.map_or(Self::Unknown, Self::Forbidden);
         }
@@ -49,12 +53,9 @@ impl<'a> Refused<'a> {
         // The keys below these two are not fields of a declaration.
         let whole = |key: &&str| matches!(*key, "contract" | "activity");
         let whole = place.clone().find(whole);
-        Self::Wrong(
-            whole
-                .or(missing)
-                .or(place.next_back())
-                .unwrap_or("extensions"),
-        )
+        let name = whole.or(missing).or(place.next_back());
+        name.map_or(Some(ManifestField::Extensions), ManifestField::from_wire)
+            .map_or(Self::Unknown, Self::Wrong)
     }
 }
 
@@ -88,7 +89,7 @@ pub(super) fn manifest(wire: Value) -> Result<Vec<ClientExtension>, ApiError> {
         contract.name == tool.name && contract.tag == tool.tag
     };
     if !tools.clone().all(is_own) {
-        return Err(invalid_manifest(Refused::Wrong("contract")));
+        return Err(invalid_manifest(Refused::Wrong(ManifestField::Contract)));
     }
     if gates.any(|gate| {
         let mut tools = tools.clone();

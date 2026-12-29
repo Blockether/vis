@@ -256,7 +256,7 @@ it('shows the reason the gateway gives when it refuses to start sign-in', async 
   const gateway = client();
   gateway.mcpAuthStart.mockRejectedValue(
     new GatewayError(400, message, {
-      error: { type: 'oauth-registration', message, step: 'registration', upstream_status: 403 },
+      error: { type: 'oauth-registration', message, upstream_status: 403 },
     }),
   );
   renderOpenBands(<McpServersPanel client={gateway as unknown as GatewayClient} />);

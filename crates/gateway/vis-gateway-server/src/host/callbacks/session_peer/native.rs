@@ -57,30 +57,14 @@ impl Reply for CallReply {
 
 /// The error as the code of a block reads it: its name, its message, and the rest as data.
 fn peer_error(error: &ApiError) -> Fault {
-    #[derive(Default, Deserialize)]
-    #[serde(default)]
-    struct Fields {
-        #[serde(rename = "type", deserialize_with = "foreign::filled")]
-        code: Option<String>,
-        #[serde(deserialize_with = "foreign::filled")]
-        message: Option<String>,
-        #[serde(flatten)]
-        rest: Object,
-    }
-    let Fields {
-        code,
-        message,
-        rest,
-    } = foreign::view(error.fields());
-    let short = |text: Option<String>, limit: usize, fallback: &str| {
-        let mut text = text.unwrap_or_else(|| fallback.into());
-        text.truncate(text.floor_char_boundary(limit));
-        text
+    let short = |text: &str, limit: usize| {
+        let end = text.floor_char_boundary(limit);
+        text.get(..end).unwrap_or_default().to_owned()
     };
     Fault {
-        code: short(code, 128, "tool-failed"),
-        message: short(message, 65_536, "Host call failed."),
-        data: (!rest.is_empty()).then_some(Value::Object(rest)),
+        code: short(error.kind(), 128),
+        message: short(error.message(), 65_536),
+        data: error.data().map(Value::Object),
     }
 }
 

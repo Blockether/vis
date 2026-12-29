@@ -1,9 +1,9 @@
 //! Request facts shared by stateless transports.
 
 use super::{
-    Cause, Info, Rpc,
+    Info, Rpc,
     features::{self, Capabilities, ClientInfo, Extensions, Features, Given},
-    invalid, limit,
+    invalid, limit, upstream_status,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value, json};
@@ -248,10 +248,7 @@ impl Client {
                 }
                 Some("failed") => {
                     let error = fault(400, "mcp/rpc-error", "MCP server refused the request");
-                    return Err(match task.error.code {
-                        Some(code) => error.extra("rpc_code", code),
-                        None => error,
-                    });
+                    return Err(error.detail(|error| error.rpc_code = task.error.code));
                 }
                 Some("cancelled") => {
                     return Err(fault(400, "mcp/task-cancelled", "MCP task was cancelled."));
@@ -385,18 +382,14 @@ impl Drop for Cancel<'_> {
 }
 
 pub(super) fn probe_fallback(error: &ApiError) -> bool {
-    let cause = Cause::of(error);
-    match cause.upstream_status {
+    match upstream_status(error) {
         Some(401 | 403 | 407 | 429) => return false,
         Some(400..=499) => return true,
         _ => (),
     }
-    match cause.rpc_code {
+    match error.rpc_code() {
         Some(-32022..=-32020) => false,
         Some(_) => true,
-        None => matches!(
-            cause.kind.as_deref(),
-            Some("timeout" | "rpc-invalid-response")
-        ),
+        None => matches!(error.kind(), "timeout" | "rpc-invalid-response"),
     }
 }

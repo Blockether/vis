@@ -500,7 +500,9 @@ it('names the unavailable folder and offers a way to change it', async () => {
     }],
   }).restore;
   const create = vi.spyOn(GatewayClient.prototype, 'createSession').mockRejectedValueOnce(
-    new GatewayError(400, 'root must be an existing directory', { error: { type: 'not-a-directory' } }),
+    new GatewayError(400, 'root must be an existing directory', {
+      error: { type: 'not-a-directory', message: 'root must be an existing directory' },
+    }),
   );
   try {
     await startSession();

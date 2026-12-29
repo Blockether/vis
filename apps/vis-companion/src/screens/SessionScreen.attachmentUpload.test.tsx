@@ -48,7 +48,7 @@ function gateway({ connected = true, expired = 0, queued = false, unavailable = 
     progress() { this.upload.onprogress?.({ lengthComputable: true, loaded: this.size / 2 }); }
     finish(id?: string) {
       this.status = id ? 201 : 503;
-      this.responseText = JSON.stringify(id ? { upload_id: id, size: this.size } : { error: { message: 'Unavailable' } });
+      this.responseText = JSON.stringify(id ? { upload_id: id, size: this.size } : { error: { type: 'unavailable', message: 'Unavailable' } });
       this.onload?.();
     }
   }
@@ -58,7 +58,7 @@ function gateway({ connected = true, expired = 0, queued = false, unavailable = 
     capabilities: capabilityRefused ? reply(403) : attachmentCapabilities,
     submitTurn: ({ body }) => {
       turns.push(body as (typeof turns)[number]);
-      if (turns.length === unavailable) return reply(503, { error: { message: 'Try again' } });
+      if (turns.length === unavailable) return reply(503, { error: { type: 'unavailable', message: 'Try again' } });
       return turns.length <= expired
         ? reply(400, { error: { type: 'invalid-upload', message: 'attachment upload is missing or expired', upload_ids: missingIds } })
         : reply(202, { turn_id: 't1', status: queued ? 'queued' : 'running' });

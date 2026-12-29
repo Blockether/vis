@@ -532,7 +532,7 @@ impl FileGrant {
         let failure = || {
             ApiError::new(400, "mkdir-failed", "could not create that folder")
                 .public("could not create that folder")
-                .extra("path", &spelling)
+                .detail(|error| error.path = Some(spelling.display().to_string()))
         };
         match fs::mkdirat(&dir, name, Mode::from_bits_truncate(0o777)) {
             Ok(()) | Err(Errno::EXIST) => {
@@ -638,7 +638,7 @@ impl FileGrant {
                     "image-too-large",
                     "that picture is too large to preview",
                 )
-                .extra("path", &path));
+                .detail(|error| error.path = Some(path.display().to_string())));
             }
             // Reopen with the same authority and descriptor checks.
             let (file, next) = self.read(&path)?;
@@ -1096,7 +1096,7 @@ fn browse_error(path: &Path, error: Errno) -> ApiError {
         ),
         other => return sys(other),
     }
-    .extra("path", path)
+    .detail(|error| error.path = Some(path.display().to_string()))
 }
 
 fn sys(error: Errno) -> ApiError {

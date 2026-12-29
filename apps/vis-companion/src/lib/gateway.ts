@@ -54,6 +54,7 @@ import type {
   DeviceRegistration,
   Devices,
   DictationStart,
+  ErrorResponse,
   ExtensionReload,
   FileOpeners,
   FilePreview,
@@ -223,6 +224,21 @@ export class GatewayError extends Error {
     this.status = status;
     this.body = body;
   }
+
+  /** What the gateway wrote about the error. None for a transport failure or a foreign answer. */
+  get refusal(): ErrorResponse['error'] | undefined {
+    return isErrorResponse(this.body) ? this.body.error : undefined;
+  }
+}
+
+function isErrorResponse(body: unknown): body is ErrorResponse {
+  if (typeof body !== 'object' || body === null || !('error' in body)) return false;
+  const { error } = body;
+  return (
+    typeof error === 'object' && error !== null &&
+    'type' in error && typeof error.type === 'string' &&
+    'message' in error && typeof error.message === 'string'
+  );
 }
 
 /**
@@ -938,8 +954,7 @@ function trackSseActivity() {
 
 /** The gateway's canonical `error.message`, or the bare status when it sent none. */
 function errorText(parsed: unknown, status: number): string {
-  const message = (parsed as { error?: { message?: unknown } } | undefined)?.error?.message;
-  return typeof message === 'string' && message ? message : `HTTP ${status}`;
+  return (isErrorResponse(parsed) && parsed.error.message) || `HTTP ${status}`;
 }
 
 /** Add the engine selector every voice/speech endpoint shares. */
@@ -6846,13 +6861,13 @@ export class GatewayClient {
           return submitted;
         } catch (cause) {
           const error = cause instanceof GatewayError && cause.status === 400
-            ? (cause.body as { error?: { type?: string; upload_ids?: string[] } } | null)?.error
+            ? cause.refusal
             : undefined;
           if (error?.type !== 'invalid-upload') {
             // A retry can still use the uploads that the gateway accepted.
             throw cause;
           }
-          const ids = Array.isArray(error.upload_ids) ? new Set(error.upload_ids) : undefined;
+          const ids = error.upload_ids && new Set(error.upload_ids);
           const missing = ids ? batch.filter(({ row }) => ids.has(row.upload_id)) : [];
           // A member's next upload can evict another file from the same batch.
           const refresh = this.isMember || !missing.length ? batch : missing;

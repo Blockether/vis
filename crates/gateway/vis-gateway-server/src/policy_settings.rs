@@ -131,7 +131,7 @@ impl SettingHost for NativeSettingHost {
                         "setting-not-saved",
                         format!("{} was not saved: {}", spec.label, error.message()),
                     )
-                    .extra("id", spec.id.as_str())
+                    .detail(|error| error.id = Some(spec.id.as_str().into()))
                 })
         })
     }

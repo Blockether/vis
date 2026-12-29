@@ -107,7 +107,7 @@ describe('a windowed turn trace', () => {
   it('keeps visible steps and offers a retry when the gateway cannot read the steps', async () => {
     const near = stubNearness();
     const fetchSteps = vi.fn()
-      .mockImplementationOnce(async () => Response.json({ error: { message: 'No steps' } }, { status: 400 }))
+      .mockImplementationOnce(async () => Response.json({ error: { type: 'invalid-request', message: 'No steps' } }, { status: 400 }))
       .mockImplementationOnce(async () => stepsAnswer([earliest, newest]));
     vi.stubGlobal('fetch', fetchSteps);
     const client = new GatewayClient({ url: 'http://trace-failure.example.com' });

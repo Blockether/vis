@@ -203,7 +203,7 @@ it('shows the edited preset before the gateway confirms it', async () => {
 it('shows the gateway refusal at the presets editor and keeps the form open', async () => {
   const actor = user();
   const refusal = `Not saved: ${fixture.invalid_values[4].reason}.`;
-  machine.answer({ setSetting: reply(400, { error: { message: refusal } }) });
+  machine.answer({ setSetting: reply(400, { error: { type: 'invalid-setting', message: refusal } }) });
   await open();
   await actor.click(screen.getByRole('button', { name: /New preset/ }));
   const form = screen.getByRole('form', { name: 'New preset' });

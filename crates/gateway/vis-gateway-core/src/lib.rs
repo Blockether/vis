@@ -277,7 +277,6 @@ fn check_answer(route: &Route, response: &Response) {
         && response.headers.get(Header::ContentEncoding).is_none();
     if let Body::Bytes(answer) = &response.body
         && is_json
-        && response.status < 300
     {
         vis_testkit::assert_answer(route.method.as_str(), route.path, response.status, answer);
     }
@@ -668,8 +667,9 @@ impl Gateway {
                 .ok_or_else(|| ApiError::new(501, "not-implemented", "route is not implemented"))?;
             let answer = handler(self, request, params).await;
             #[cfg(feature = "check-answers")]
-            if let Ok(response) = &answer {
-                check_answer(route, response);
+            match &answer {
+                Ok(response) => check_answer(route, response),
+                Err(error) => check_answer(route, &error.response()),
             }
             answer
         } else {

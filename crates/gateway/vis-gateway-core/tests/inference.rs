@@ -1033,7 +1033,7 @@ fn installed_batch_uses_readiness_prepare_job_and_voice_ports() {
         panic!("not ready");
     }));
     assert_eq!(
-        refusal(&g, expect_audio, 425, "engine-not-ready")["model"],
+        refusal(&g, expect_audio, 425, "engine-not-ready")["speech_model"],
         json!({"status":"absent"})
     );
     let post = |text: &str, seed| {

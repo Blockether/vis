@@ -369,7 +369,7 @@ fn decide<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
             let message = "Decision request exceeds 8 MiB";
             return Err(ApiError::new(413, "invalid-request", message)
                 .public(message)
-                .extra("reason", "request-too-large"));
+                .detail(|error| error.reason = Some("request-too-large".into())));
         }
         let body: Body = serde_json::from_slice(&bytes).map_err(|_| Refusal::InvalidRequest)?;
         let precision = body.precision;

@@ -6,7 +6,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { GatewayClient, GatewayError } from '../../lib/gateway';
 import type {
   SpeechPrefs,
-  VoiceEngineAbsence,
 } from '../../lib/types';
 import type { Capabilities, CapabilitySpeechVoice, CapabilityVoiceEngine, SpeechVoices, VoiceModel } from '../../lib/wire.generated';
 import {
@@ -734,8 +733,8 @@ const DEVICE_VOICE_SAMPLE = 'This is what this voice sounds like.';
 
 type EngineReading = {
   state: VoiceModel | null;
-  /** Set when the direction has NO engine at all — 501, with whatever failed to load. */
-  absence: VoiceEngineAbsence | null;
+  /** The machine has no engine for the direction: the gateway answered 501. */
+  isAbsent: boolean;
   error: string | null;
 };
 
@@ -772,7 +771,7 @@ function gatewayEngineLabel(engine: EngineChoice): string {
 }
 function engineWord(reading: EngineReading | null): string {
   if (reading === null) return 'checking…';
-  if (reading.absence) return 'not installed';
+  if (reading.isAbsent) return 'not installed';
   if (reading.error) return 'cannot be read';
   switch (reading.state?.status) {
     case 'ready':
@@ -802,7 +801,7 @@ function preparationState(reading: EngineReading | null) {
     .join(', ');
   const canPrepare =
     reading !== null &&
-    !reading.absence &&
+    !reading.isAbsent &&
     (state?.status === 'absent' || state?.status === 'failed' || !!reading.error);
   return { state, licenses, licenseNames, canPrepare };
 }
@@ -811,11 +810,9 @@ function EngineErrors({ reading }: { reading: EngineReading | null }) {
   const state = reading?.state;
   return (
     <>
-      {reading?.absence && (
+      {reading?.isAbsent && (
         <Text as="p" variant="description">
-          {reading.absence.reasons?.length
-            ? reading.absence.reasons.join(' · ')
-            : 'This machine has no engine for this direction installed.'}
+          This machine has no engine for this direction installed.
         </Text>
       )}
       {state?.status === 'failed' && state.error && <Alert variant="destructive">{state.error}</Alert>}
@@ -839,7 +836,7 @@ function EngineProblem({
   // the state it answers, so the row can show them before the first byte downloads.
   const [isConfirming, setConfirming] = useState(false);
   const { state, licenses, licenseNames, canPrepare } = preparationState(reading);
-  if (!reading?.absence && !reading?.error && state?.status !== 'failed' && !canPrepare) {
+  if (!reading?.isAbsent && !reading?.error && state?.status !== 'failed' && !canPrepare) {
     return null;
   }
   const isDownload = state?.status === 'absent';
@@ -967,20 +964,12 @@ function useSpeechEngines({
   const readOne = useCallback(
     async (ask: () => Promise<VoiceModel>): Promise<EngineReading> => {
       try {
-        return { state: await ask(), absence: null, error: null };
+        return { state: await ask(), isAbsent: false, error: null };
       } catch (cause) {
         if (cause instanceof GatewayError && cause.status === 501) {
-          return {
-            state: null,
-            absence: {
-              error: cause.message,
-              reasons: (cause.body as { error?: { reasons?: string[] } } | undefined)?.error
-                ?.reasons,
-            },
-            error: null,
-          };
+          return { state: null, isAbsent: true, error: null };
         }
-        return { state: null, absence: null, error: (cause as Error).message };
+        return { state: null, isAbsent: false, error: (cause as Error).message };
       }
     },
     [],
@@ -1034,7 +1023,7 @@ function useSpeechEngines({
         ));
         if (controller.signal.aborted) return;
         // A transient read error is not proof that the download stopped.
-        const answered = rows.filter(([, row]) => row.state || row.absence);
+        const answered = rows.filter(([, row]) => row.state || row.isAbsent);
         for (const [id, row] of answered) {
           if (row.state?.status !== 'downloading') engines.delete(id);
         }
@@ -1106,7 +1095,7 @@ function useSpeechEngines({
       let state: VoiceModel;
       if (direction === 'asr') state = await client.voiceModel({ start: true, engine });
       else state = await client.speechModel({ start: true, engine, isLicenseAccepted });
-      const reading: EngineReading = { state, absence: null, error: null };
+      const reading: EngineReading = { state, isAbsent: false, error: null };
       if (direction === 'asr') {
         setListening((current) => ({ ...current, [engine]: reading }));
       } else {
@@ -1115,7 +1104,7 @@ function useSpeechEngines({
     } catch (cause) {
       const failed: EngineReading = {
         state: null,
-        absence: null,
+        isAbsent: false,
         error: (cause as Error).message,
       };
       if (direction === 'asr') {

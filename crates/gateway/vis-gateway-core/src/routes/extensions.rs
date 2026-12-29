@@ -9,7 +9,6 @@ use crate::{
     ApiError, Gateway, Header, Method, Param, Params, QueryKey, Request, Response,
     extensions::client, rules::Shape, services::ApiFuture, store::SessionFacts,
 };
-use serde_json::Value;
 use vis_contract::{
     extensions::{AppLaunch, ExtensionReload, KeybindingRun, SlashChannel},
     sessions::{AppLaunched, AppLauncher, AppLaunchers},
@@ -224,8 +223,8 @@ fn keybindings<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'
             .map(|result| Response::json(200, &result))
             .ok_or_else(|| {
                 ApiError::new(404, "keybinding-not-found", "no such run key binding")
-                    .extra("extension", binding.extension.as_str())
-                    .extra("key", binding.key.as_str())
+                    .detail(|error| error.extension = Some(binding.extension.as_str().into()))
+                    .detail(|error| error.key = Some(binding.key.as_str().into()))
             })
     })
 }
@@ -233,11 +232,7 @@ fn keybindings<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'
 fn reload<'a>(g: &'a Gateway, r: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let SettingsTarget { scope, target_id } = r.body().await?;
-        let invalid = || {
-            ApiError::new(400, "invalid-setting", "Supply a valid settings target")
-                .extra("id", Value::Null)
-                .extra("field_errors", Value::Null)
-        };
+        let invalid = || ApiError::new(400, "invalid-setting", "Supply a valid settings target");
         let target_id = target_id.as_deref();
         let is_valid = match scope {
             SettingScope::Global => target_id.is_none(),

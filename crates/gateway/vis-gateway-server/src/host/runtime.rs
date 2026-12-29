@@ -470,7 +470,7 @@ impl Installed {
                         crate::json_text(&id)
                     ),
                 )
-                .extra("runtime_id", id.as_str()));
+                .detail(|error| error.runtime_id = Some(id.as_str().into())));
             }
             package
         } else {
@@ -479,13 +479,13 @@ impl Installed {
                 "unknown-runtime",
                 format!("Unknown session runtime: {}", crate::json_text(&id)),
             )
-            .extra("runtime_id", id));
+            .detail(|error| error.runtime_id = Some(id)));
         };
         interpreter::bind_session(package, &self.home, portable)
             .await
             .map_err(|error| {
                 ApiError::new(400, "runtime-unavailable", error.to_string())
-                    .extra("runtime_id", id.as_str())
+                    .detail(|error| error.runtime_id = Some(id.as_str().into()))
             })
     }
 
@@ -940,7 +940,7 @@ fn runtime_unavailable(id: &str) -> ApiError {
             crate::json_text(&id)
         ),
     )
-    .extra("runtime_id", id)
+    .detail(|error| error.runtime_id = Some(id.into()))
 }
 
 const fn persistence(state: &package::State) -> RuntimeDescriptorPersistence {

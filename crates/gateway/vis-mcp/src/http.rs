@@ -3,11 +3,12 @@
 mod input;
 
 use super::{
-    Cause, Features, Rpc, WIRE_LIMIT, connect_initialized, connected, deadline, initial_request,
+    Features, Rpc, WIRE_LIMIT, connect_initialized, connected, deadline, initial_request,
     initialize, invalid, limit,
     params::{Parameters, header_value},
     read_catalog,
     stateless::{self, VERSION as STATELESS, probe_fallback},
+    upstream_status,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -186,7 +187,7 @@ impl HttpMcp {
                 rpc.version.lock().take();
                 let info = initial_request(&rpc).await;
                 if let Err(first) = &info
-                    && matches!(Cause::of(first).upstream_status, Some(400 | 404 | 405))
+                    && matches!(upstream_status(first), Some(400 | 404 | 405))
                 {
                     return rpc.connect_legacy().await.map_err(|_| first.clone());
                 }
@@ -537,14 +538,14 @@ impl HttpRpc {
                     "mcp/http-error",
                     format!("MCP server refused the call: the sign-in does not grant {grant}. Sign in again."),
                 )
-                .extra("upstream_status", status))
+                .detail(|error| error.upstream_status = Some(status.into())))
             } else {
                 Err(fault(
                     400,
                     "mcp/http-error",
                     format!("MCP server returned HTTP {status}"),
                 )
-                .extra("upstream_status", status))
+                .detail(|error| error.upstream_status = Some(status.into())))
             }
         })
     }
@@ -665,7 +666,7 @@ impl HttpRpc {
                     self.host.clock.sleep(cursor.delay()).await;
                 }
                 Err(error)
-                    if Cause::of(&error).upstream_status.is_some_and(|status| {
+                    if upstream_status(&error).is_some_and(|status| {
                         matches!(status, 400..=499) && !matches!(status, 401 | 408 | 429)
                     }) =>
                 {
@@ -770,10 +771,8 @@ impl HttpRpc {
             } else {
                 Ok(Value::Null)
             };
-            lease.is_reusable = result.is_ok()
-                || result
-                    .as_ref()
-                    .is_err_and(|e| Cause::of(e).rpc_code.is_some());
+            lease.is_reusable =
+                result.is_ok() || result.as_ref().is_err_and(|e| e.rpc_code().is_some());
             return result;
         }
         let mut response = self
@@ -990,11 +989,10 @@ fn missing_scope(status: u16, headers: &Headers) -> Option<String> {
 
 /// The same request can work later: the connection failed, or the server is busy.
 fn can_pass(error: &ApiError) -> bool {
-    let cause = Cause::of(error);
-    match cause.upstream_status {
-        Some(status) => matches!(status, 408 | 429 | 500..=599),
-        None => cause.kind.as_deref() == Some("http-error"),
-    }
+    upstream_status(error).map_or_else(
+        || error.kind() == "http-error",
+        |status| matches!(status, 408 | 429 | 500..=599),
+    )
 }
 
 fn auth() -> ApiError {

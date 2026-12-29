@@ -172,7 +172,7 @@ pub trait Routing: Send + Sync {
                 "unknown-provider",
                 "Select a provider configured on this gateway.",
             )
-            .extra("provider_id", pin.provider))
+            .detail(|error| error.provider_id = Some(pin.provider)))
         })
     }
 
@@ -473,7 +473,7 @@ pub trait SessionHost: Send + Sync {
         Box::pin(async move {
             Err(
                 ApiError::new(404, "unknown-setting", "This setting has no preview")
-                    .extra("id", id),
+                    .detail(|error| error.id = Some(id)),
             )
         })
     }

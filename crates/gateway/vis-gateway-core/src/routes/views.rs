@@ -123,7 +123,8 @@ fn unknown_owner() -> ApiError {
     public(404, "view-not-found", "No such view for this caller.")
 }
 fn unknown_view(id: &str) -> ApiError {
-    public(404, "view-not-found", "no such open View").extra("view_id", id)
+    public(404, "view-not-found", "no such open View")
+        .detail(|error| error.view_id = Some(id.into()))
 }
 fn sdk_session_not_found() -> ApiError {
     public(404, "session-not-found", "No such session.")

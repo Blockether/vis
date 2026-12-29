@@ -94,7 +94,7 @@ impl FileGrant {
                         "unsupported-media-type",
                         "that file is not audio or video",
                     )
-                    .extra("path", path)
+                    .detail(|error| error.path = Some(path))
                 })?;
                 (file, stat, media.into(), "private", None)
             }

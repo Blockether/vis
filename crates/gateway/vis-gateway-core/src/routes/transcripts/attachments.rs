@@ -33,14 +33,14 @@ fn iteration_error(
     message: &'static str,
 ) -> ApiError {
     ApiError::new(status, code, message)
-        .extra("iteration_id", iid)
-        .extra("index", idx)
+        .detail(|error| error.iteration_id = Some(iid.into()))
+        .detail(|error| error.index = idx)
 }
 
 fn turn_error(tid: &str, aid: &str) -> ApiError {
     ApiError::new(404, "attachment-not-found", "unknown attachment")
-        .extra("turn_id", tid)
-        .extra("attachment_id", aid)
+        .detail(|error| error.turn_id = Some(tid.into()))
+        .detail(|error| error.attachment_id = Some(aid.into()))
 }
 
 pub(super) fn iteration_link<'a>(
@@ -89,7 +89,7 @@ fn missing_reference(error: ApiError, path: &str) -> ApiError {
             "attachment-file-missing",
             "the referenced file is no longer on the gateway machine",
         )
-        .extra("path", path)
+        .detail(|error| error.path = Some(path.into()))
     } else {
         error
     }

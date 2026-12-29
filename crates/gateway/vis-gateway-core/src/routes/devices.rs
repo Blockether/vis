@@ -68,7 +68,7 @@ fn test<'a>(g: &'a Gateway, _: &'a Request, _: Params<'a>) -> ApiFuture<'a, Resp
     Box::pin(async move {
         let push = status(g).await?;
         let Some(host) = host(g).ok().filter(|_| push.is_available) else {
-            return Err(unavailable().extra("push", push));
+            return Err(unavailable().detail(|error| error.push = Some(push)));
         };
         let alert = Alert {
             title: "Vis".into(),

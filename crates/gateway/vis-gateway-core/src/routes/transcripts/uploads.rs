@@ -154,14 +154,15 @@ impl Uploads {
                 .find(|row| row.id == id && row.sid == sid && now.saturating_sub(row.at) <= TTL_MS)
         };
         let named = files.iter().filter_map(|file| file.upload_id.as_deref());
-        let missing: Vec<_> = named.filter(|id| upload(id).is_none()).collect();
+        let missing = named.filter(|id| upload(id).is_none());
+        let missing: Vec<_> = missing.map(str::to_owned).collect();
         if !missing.is_empty() {
             return Err(ApiError::new(
                 400,
                 "invalid-upload",
                 "attachment upload is missing or expired",
             )
-            .extra("upload_ids", missing));
+            .detail(|error| error.upload_ids = Some(missing)));
         }
         if self.1
             && files

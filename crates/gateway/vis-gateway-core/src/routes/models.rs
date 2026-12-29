@@ -124,7 +124,7 @@ fn patch<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
                     "session-archived",
                     "this session is archived and read-only - unarchive it to keep working",
                 )
-                .extra("session_id", id));
+                .detail(|error| error.session_id = Some(id.into())));
             }
             let provider = body.provider.value().and_then(|text| nonblank(text));
             let model = body.model.value().and_then(|text| nonblank(text));
@@ -309,6 +309,6 @@ pub(super) async fn pin_account(
             "unknown-account",
             "The provider has no account with this id.",
         )
-        .extra("provider_id", provider))
+        .detail(|error| error.provider_id = Some(provider.into())))
     }
 }

@@ -30,7 +30,7 @@ use std::{
     task::Poll,
 };
 use vis_contract::{
-    foreign::{self, count, filled, given, integer, object, words},
+    foreign::{self, filled, given, object, words},
     mcp::McpMethod,
 };
 use vis_gateway_core::mcp::rpc::{
@@ -236,24 +236,9 @@ struct Offered {
     prompts: Option<IgnoredAny>,
 }
 
-/// Why a request to a server failed.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Cause {
-    #[serde(rename = "type", deserialize_with = "filled")]
-    kind: Option<String>,
-    /// The HTTP status of the server.
-    #[serde(deserialize_with = "count")]
-    upstream_status: Option<u64>,
-    /// The JSON-RPC error of the server.
-    #[serde(deserialize_with = "integer")]
-    rpc_code: Option<i64>,
-}
-
-impl Cause {
-    fn of(error: &ApiError) -> Self {
-        foreign::view(error.fields())
-    }
+/// The HTTP status with which the server refused a request.
+fn upstream_status(error: &ApiError) -> Option<i64> {
+    error.details()?.upstream_status
 }
 
 /// An unsolicited request has no person who can answer it. The roots of the

@@ -42,7 +42,7 @@ function gateway({
     const call = gatewayCall(input, init);
     calls.push(call);
     if (call.route !== 'redeemWebLaunch' || (call.body as { code?: string }).code !== code || used)
-      return new Response(JSON.stringify({ error: { type: 'launch_not_found' } }), { status: 404 });
+      return new Response(JSON.stringify({ error: { type: 'launch_not_found', message: 'Gone' } }), { status: 404 });
     used = true;
     return new Response(
       JSON.stringify({

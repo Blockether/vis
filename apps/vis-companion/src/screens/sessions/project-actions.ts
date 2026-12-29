@@ -110,10 +110,7 @@ export function useSpaceActionsMenu(
       if (next === 'close') setMenu(null);
       else goTo(next);
     } catch (failed) {
-      const errorType =
-        failed instanceof GatewayError
-          ? (failed.body as { error?: { type?: string } } | null)?.error?.type
-          : null;
+      const errorType = failed instanceof GatewayError ? failed.refusal?.type : null;
       setFailure(
         errorType === 'session-busy'
           ? 'A session in this Space is still active. Archive it once its turn is done.'

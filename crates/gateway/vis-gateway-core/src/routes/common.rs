@@ -60,16 +60,14 @@ pub(super) fn invalid(message: &'static str) -> ApiError {
     ApiError::new(400, "invalid-request", message)
 }
 pub(super) fn not_found(what: &'static str, id: &str) -> ApiError {
-    let (kind, message, key) = match what {
-        "session" => ("session-not-found", "unknown session", "session_id"),
-        "project" => ("project-not-found", "unknown project", "project_id"),
-        _ => ("space-not-found", "unknown Space", "space_id"),
-    };
-    let error = ApiError::new(404, kind, message).extra(key, id);
-    if what == "project" {
-        error
-    } else {
-        error.public(message)
+    let public = |kind, message| ApiError::new(404, kind, message).public(message);
+    match what {
+        "session" => public("session-not-found", "unknown session")
+            .detail(|error| error.session_id = Some(id.into())),
+        "project" => ApiError::new(404, "project-not-found", "unknown project")
+            .detail(|error| error.project_id = Some(id.into())),
+        _ => public("space-not-found", "unknown Space")
+            .detail(|error| error.space_id = Some(id.into())),
     }
 }
 pub(super) fn busy(id: &str) -> ApiError {
@@ -78,5 +76,5 @@ pub(super) fn busy(id: &str) -> ApiError {
         "session-busy",
         "this session is still working - archive it once its turn is done",
     )
-    .extra("session_id", id)
+    .detail(|error| error.session_id = Some(id.into()))
 }

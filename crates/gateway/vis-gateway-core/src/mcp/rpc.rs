@@ -164,7 +164,7 @@ impl Message {
                 }),
             ) => Err(
                 fault(400, "mcp/rpc-error", "MCP server refused the request")
-                    .extra("rpc_code", code),
+                    .detail(|error| error.rpc_code = Some(code)),
             ),
             _ => Err(invalid_response()),
         }

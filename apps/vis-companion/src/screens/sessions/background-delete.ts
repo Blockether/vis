@@ -73,8 +73,7 @@ export function removeInBackground<T extends string | Project>(
   const noun = job.projects.length ? 'project' : 'session';
   const target = items.length > 1 ? `${items.length} ${noun}s` : title ? `${noun} “${title}”` : noun;
   void deleteInOrder(items, remove).then(({ kept, firstError }) => {
-    const busy = firstError instanceof GatewayError &&
-      (firstError.body as { error?: { type?: string } } | null)?.error?.type === 'session-busy';
+    const busy = firstError instanceof GatewayError && firstError.refusal?.type === 'session-busy';
     const failure = items.length === 1
       ? `Could not delete ${target}.`
       : `${kept.length} of ${target} could not be deleted.`;

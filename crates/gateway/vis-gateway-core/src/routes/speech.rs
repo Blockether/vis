@@ -12,7 +12,6 @@ use crate::{
     services::ApiFuture,
 };
 use serde::Serialize;
-use serde_json::json;
 use std::task::Poll;
 use vis_codec::sse;
 use vis_contract::{
@@ -218,10 +217,7 @@ async fn engine<'a>(
             "unknown-engine",
             format!("unknown {} engine: {}", noun(dir), name(id)),
         )
-        .extra(
-            "engines",
-            json!(cat.engines.iter().map(public_engine).collect::<Vec<_>>()),
-        )),
+        .detail(|error| error.engines = Some(cat.engines.iter().map(public_engine).collect()))),
         _ => {
             let message = format!("no {} engine is available", noun(dir));
             Err(ApiError::new(501, "engine-unavailable", &message).public(message))
@@ -254,7 +250,7 @@ pub(super) async fn check_session(
         let msg = "this session is archived and read-only - unarchive it to keep working";
         return Err(ApiError::new(409, "session-archived", msg)
             .public(msg)
-            .extra("session_id", facts.session.id));
+            .detail(|error| error.session_id = Some(facts.session.id.into())));
     }
     Ok(SpeechSession {
         id: facts.session.id,
@@ -346,7 +342,8 @@ async fn check_model(port: &dyn Inference, query: SpeechModel) -> Result<(), Api
             model.status.wire()
         )
     });
-    Err(ApiError::new(425, "engine-not-ready", msg).extra("model", json!(model)))
+    Err(ApiError::new(425, "engine-not-ready", msg)
+        .detail(|error| error.speech_model = Some(model)))
 }
 
 fn wav(bytes: &[u8]) -> bool {
@@ -448,7 +445,8 @@ pub(super) fn submit<'a>(
 }
 
 fn missing_job(dir: SpeechDirection, id: &str) -> ApiError {
-    ApiError::new(404, "job-not-found", format!("unknown {} job", noun(dir))).extra("job_id", id)
+    ApiError::new(404, "job-not-found", format!("unknown {} job", noun(dir)))
+        .detail(|error| error.job_id = Some(id.into()))
 }
 
 async fn job_row(g: &Gateway, id: &str) -> Result<Option<SpeechJob>, ApiError> {
@@ -501,7 +499,9 @@ fn audio<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, Res
         } else {
             let error = row.error.as_deref();
             let msg = error.unwrap_or("the speech synthesis job has no audio yet");
-            return Err(ApiError::new(425, "audio-not-ready", msg).extra("job", json!(row)));
+            return Err(
+                ApiError::new(425, "audio-not-ready", msg).detail(|error| error.job = Some(row))
+            );
         };
         Ok(audio_response(audio))
     })
@@ -586,7 +586,7 @@ fn cannot_import(engine: &SpeechEngine, msg: &str) -> ApiError {
         "voice-import-unsupported",
         format!("{} {msg}", engine.label),
     )
-    .extra("engine", engine.id.clone())
+    .detail(|error| error.engine = Some(engine.id.clone()))
 }
 
 fn voices<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {

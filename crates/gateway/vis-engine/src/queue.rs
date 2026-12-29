@@ -332,15 +332,7 @@ impl QueueError {
         match self {
             Self::Missing => ApiError::turn_not_found(tid),
             Self::NotQueued(status) => ApiError::new(409, "not-queued", "turn is not queued")
-                .extra("turn_id", tid)
-                .extra(
-                    "turn_status",
-                    if status == Status::Streaming {
-                        "running"
-                    } else {
-                        status.wire()
-                    },
-                ),
+                .detail(|error| error.turn_status = Some(status)),
             Self::NotOwner => ApiError::new(
                 409,
                 "not-owner",
@@ -352,24 +344,24 @@ impl QueueError {
                 "not-steerable",
                 "a slash or bang command runs only as its own turn",
             )
-            .extra("turn_status", "queued"),
+            .detail(|error| error.turn_status = Some(Status::Queued)),
             // The turn stays queued and the other client keeps the row.
             Self::EditHeld => ApiError::new(
                 409,
                 "edit-held",
                 "another client is editing this queued turn",
             )
-            .extra("turn_status", "queued"),
+            .detail(|error| error.turn_status = Some(Status::Queued)),
             // The editor stayed open past its hold and the row moved on.
             Self::EditExpired => ApiError::new(
                 409,
                 "edit-expired",
                 "the edit hold on this queued turn ran out",
             )
-            .extra("turn_status", "queued"),
+            .detail(|error| error.turn_status = Some(Status::Queued)),
             Self::InvalidEdit => ApiError::new(400, "invalid-request", "invalid queued turn edit"),
         }
-        .extra("turn_id", tid)
+        .detail(|error| error.turn_id = Some(tid.into()))
     }
 }
 
@@ -1258,7 +1250,7 @@ mod staged_tests {
                 .collect::<Vec<_>>(),
             ["type", "message", "turn_id", "turn_status"]
         );
-        assert_eq!(not_queued["error"]["turn_status"], "running");
+        assert_eq!(not_queued["error"]["turn_status"], "streaming");
         assert_eq!(
             envelope(QueueError::NotSteerable),
             json!({"error":{"type":"not-steerable",
