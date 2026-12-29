@@ -101,7 +101,8 @@ export function restore(key: string, kinds: Kind[], selected: string): Saved {
     const saved: Saved = JSON.parse(localStorage.getItem(key) ?? 'null');
     if (saved && typeof saved.available === 'string' && valid(saved.tree)) return saved;
   } catch { /* Storage may be unavailable. */ }
-  return { tree: initial(kinds, selected), focus: 'main', available: kinds.join(',') };
+  const defaults = kinds.filter(kind => kind !== 'browser' || selected === kind);
+  return { tree: initial(defaults, selected), focus: 'main', available: kinds.join(',') };
 }
 
 export function position({ x, y, w, h }: Box) {

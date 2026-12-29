@@ -39,3 +39,28 @@ it('keeps the dock position of a temporarily unavailable Live tab', () => {
   view.rerender(sidebar(true));
   expect(screen.getAllByRole('tablist')[1]).toHaveTextContent('Live');
 });
+
+it('starts without a browser, adds browsers with plus and closes any tab independently', () => {
+  const close = vi.fn();
+  const select = vi.fn();
+  const sidebar = <SessionSidebar client={{ suggestFiles: async () => [] }}
+    sid="optional-browser" selected="files" onSelect={select} onOpen={vi.fn()} onClose={close}
+    files={null} review={<div>Changes</div>} processes={null} live={null} />;
+  const view = render(sidebar);
+  const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+  expect(screen.queryByRole('tab', { name: 'Browser' })).toBeNull();
+  click('Close Review tab');
+  expect(screen.getByRole('tab', { name: 'Files' })).toHaveAttribute('aria-selected', 'true');
+  click('New browser');
+  click('New browser');
+  expect(screen.getAllByRole('button', { name: 'Close Browser tab' })).toHaveLength(2);
+  fireEvent.click(screen.getAllByRole('button', { name: 'Close Browser tab' })[0]);
+  expect(screen.getByRole('tab', { name: 'Browser' })).toHaveAttribute('aria-selected', 'true');
+  click('Close Files tab');
+  click('Close Browser tab');
+  expect(close).toHaveBeenCalledOnce();
+  expect(select).toHaveBeenLastCalledWith('files');
+  view.unmount();
+  render(sidebar);
+  expect(screen.queryByRole('tab', { name: 'Browser' })).toBeNull();
+});

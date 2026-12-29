@@ -8,10 +8,10 @@ import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } fro
 import { EDGE_EASING, EDGE_PARALLAX, EDGE_SETTLE_MS } from '../lib/edge-back';
 import type { GatewayClient } from '../lib/gateway';
 import { cn } from '../lib/utils';
-import { MoreIcon, SidebarTabIcon } from './icons';
+import { MoreIcon, PlusIcon, SidebarTabIcon } from './icons';
 import { BrowserPanel } from './BrowserPanel';
 import { FileFinder } from './FileFinder';
-import { CloseButton } from './ui/button';
+import { Button, CloseButton } from './ui/button';
 import { sessionBarClass } from './session-bar';
 import { BandActionsContext } from './ui/band-slot';
 import { Tabs } from './ui/tabs';
@@ -58,7 +58,7 @@ export function SessionSidebar({ under, client, sid, spaceIds, selected, onSelec
       'session-sidebar flex h-full min-h-0 min-w-0 flex-col bg-panel text-fg',
       under ? 'absolute inset-0 z-30' : 'relative',
     )}>
-      <Workspace key={storage} {...{ compact: !!under, fileGroup, storage, kinds, scope, selected, onSelect, onClose, sid }}
+      <Workspace key={storage} {...{ fileGroup, storage, kinds, scope, selected, onSelect, onClose, sid }}
         panels={{ processes, review, live, files: <>
           <FileFinder key={sid} client={client} sid={sid} onOpen={onOpen} hasFiles={!!files} />
           {files && <div className="min-h-0 flex-1">{files}</div>}
@@ -68,14 +68,13 @@ export function SessionSidebar({ under, client, sid, spaceIds, selected, onSelec
 }
 
 type WorkspaceProps = Pick<Props, 'selected' | 'onSelect' | 'onClose' | 'sid' | 'fileGroup'> & {
-  compact: boolean;
   storage: string;
   scope: string;
   kinds: Kind[];
   panels: Record<Exclude<Kind, 'browser'>, ReactNode>;
 };
 
-function Workspace({ compact, fileGroup, storage, scope, sid, kinds, selected, onSelect, onClose, panels }: WorkspaceProps) {
+function Workspace({ fileGroup, storage, scope, sid, kinds, selected, onSelect, onClose, panels }: WorkspaceProps) {
   const [saved] = useState(() => restore(storage, kinds, selected));
   const [tree, setTree] = useState(saved.tree);
   const [focus, setFocus] = useState(saved.focus);
@@ -96,7 +95,7 @@ function Workspace({ compact, fileGroup, storage, scope, sid, kinds, selected, o
     let next = tree;
     const requested = kinds.find(kind => kind === selected) ?? 'files';
     for (const kind of kinds) {
-      if (previous.current.split(',').includes(kind)) continue;
+      if (kind === 'browser' || previous.current.split(',').includes(kind)) continue;
       if (!groups(next).some(group => group.tabs.some(tab => tab.kind === kind))) {
         const first = groups(next)[0];
         next = change(next, first.id, () => ({ ...first, tabs: [...first.tabs, { id: kind, kind }] }));
@@ -132,7 +131,10 @@ function Workspace({ compact, fileGroup, storage, scope, sid, kinds, selected, o
     const next = remove(tree, id);
     const rendered = next && visible(next, kinds);
     if (!next || !rendered) {
-      setTree(initial(kinds, 'files'));
+      // Closing the sidebar can unmount us before the persistence effect runs.
+      try { localStorage.removeItem(storage); } catch { /* In-memory only. */ }
+      setTree(initial(kinds.filter(kind => kind !== 'browser'), 'files'));
+      onSelect('files');
       onClose();
       return;
     }
@@ -155,8 +157,9 @@ function Workspace({ compact, fileGroup, storage, scope, sid, kinds, selected, o
     if (!strip || !selectedTab) return;
     const rect = selectedTab.getBoundingClientRect();
     const bounds = strip.getBoundingClientRect();
+    const end = selectedTab.nextElementSibling?.getBoundingClientRect().right ?? rect.right;
     if (rect.left < bounds.left) strip.scrollLeft += rect.left - bounds.left;
-    else if (rect.right > bounds.right) strip.scrollLeft += rect.right - bounds.right;
+    else if (end > bounds.right) strip.scrollLeft += end - bounds.right;
   }, [focused.id, focused.active]);
 
   const { moving, preview, handlers } = useWorkspaceDrag(list, place);
@@ -182,13 +185,14 @@ function Workspace({ compact, fileGroup, storage, scope, sid, kinds, selected, o
         if (edge && current.kind === 'files' && fileGroup) {
           return place({ id: randomUuid(), kind: 'files' }, group, edge);
         }
-        const id = browsers.some(b => b.tab.id === 'browser') ? randomUuid() : 'browser';
+        const id = randomUuid();
         place({ id, kind: 'browser' }, group, edge);
       }
       const choices = group.tabs.map(tab => ({
         id: tab.id, label: titles[tab.kind], icon: <SidebarTabIcon tab={tab.kind} />,
-        after: !compact && (list.length > 1 || browsers.length > 1) && tab === current &&
-          <CloseButton aria-label={'Close ' + titles[tab.kind] + ' tab'} onClick={() => close(group, tab.id)} />,
+        after: <span className={cn('flex shrink-0 items-center', tab === current && 'bg-accent text-accent-foreground')}>
+          <CloseButton aria-label={'Close ' + titles[tab.kind] + ' tab'} onClick={() => close(group, tab.id)} />
+        </span>,
         events: {
           ...handlers(tab),
           onAuxClick(event: React.MouseEvent) {
@@ -216,6 +220,9 @@ function Workspace({ compact, fileGroup, storage, scope, sid, kinds, selected, o
             tabClassName: 'touch-pan-x select-none picker-height px-(--layout-tab) first:pl-(--layout-edge) gap-(--layout-xs) rhythm-tab',
             actions: <div className="flex shrink-0 items-center gap-(--layout-icon-gap) edge-end">
               {current.kind === 'review' && <div className="contents" ref={setActions} />}
+              <Button size="icon" variant="ghost" aria-label="New browser" title="New browser" onClick={() => split()}>
+                <PlusIcon />
+              </Button>
               <DropdownMenu label="Group actions" icon={<MoreIcon />} align="end" items={[
                 ...kinds.map(kind => ({ id: kind, label: kind === 'browser' ? 'New browser' : kind === 'files' && fileGroup ? 'New files view' : titles[kind], icon: <SidebarTabIcon tab={kind} /> })),
                 { id: 'right', label: 'Split right' },
