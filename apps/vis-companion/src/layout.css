@@ -628,17 +628,38 @@
     inset-inline: 0;
     inset-block: min(0px, calc((100% - var(--vis-touch-target)) / 2));
   }
+}
+
+/* The session title must not size the bar to the height of its hit area. */
+[data-session-header] {
+  --layout-header: var(--vis-session-header-height, var(--vis-header-height));
+}
+
+@media (width < 40rem), (pointer: coarse) {
   /* Reserve the rest of the header's target before the first field. Grow
      downwards from the safe area, never into the notch or the first row. */
-  [data-slot='dialog-header'] {
+  [data-session-header], [data-slot='dialog-header'] {
     --layout-header-reach: max(0px, calc(var(--vis-touch-target) - var(--layout-header)));
     position: relative;
     z-index: 1;
     overflow: visible;
     margin-block-end: var(--layout-header-reach);
   }
+  [data-session-header] [data-slot='button'].icon-control::after,
+  [data-session-title] h1 button::after,
   [data-slot='dialog-header'] [data-slot='button'].icon-control::after {
     top: calc(50% + (var(--layout-header-reach) + var(--layout-pixel)) / 2);
+  }
+  [data-session-title] h1 button::after {
+    content: '';
+    position: absolute;
+    inset-inline: 0;
+    height: var(--vis-touch-target);
+    translate: 0 -50%;
+  }
+  /* Split the gap evenly between neighbouring buttons. */
+  [data-session-header] .icon-control::after {
+    width: calc(100% + var(--layout-icon-gap));
   }
   [data-slot='dialog-header'] [data-slot='close-button']::after {
     content: '';

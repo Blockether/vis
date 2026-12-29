@@ -1,4 +1,5 @@
 // Check real controls, including portalled menus, at both density breakpoints.
+import { checkSessionSizes } from './check-session-sizes.mjs';
 import assert from 'node:assert/strict';
 import { checkPhones } from './check-phones.mjs';
 import { resolve } from 'node:path';
@@ -293,15 +294,7 @@ async function checkPalettes(page) {
     await mode('Dark');
     await confirm(label, palette);
     if (label === 'Tokyo') {
-      const seen = new Set();
-      for (const choice of ['Moon', 'Night', 'Storm']) {
-        await mode(choice);
-        await confirm('Tokyo', 'tokyonight-' + choice.toLowerCase());
-        const variant = page.getByRole('radiogroup', { name: 'Dark variant' });
-        assert.ok(await variant.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
-        seen.add(await page.locator('[data-transcript-preview]').evaluate(el => getComputedStyle(el).backgroundColor));
-      }
-      assert.equal(seen.size, 3);
+      assert.equal(await page.getByRole('radiogroup', { name: 'Dark variant' }).count(), 0);
     }
   }
 }
@@ -432,6 +425,7 @@ try {
   for (const engine of [chromium, webkit]) {
     const browser = await engine.launch();
     try {
+      await checkSessionSizes(browser, server.resolvedUrls.local[0]);
       await checkPhones(browser, server.resolvedUrls.local[0]);
       for (const [width, touch] of [[320, true], [390, true], [768, true], [520, false], [1280, false]]) {
         const page = await browser.newPage({ viewport: { width, height: 1250 }, hasTouch: touch, isMobile: touch, reducedMotion: 'reduce' });

@@ -81,7 +81,10 @@ Run `npm run test:layout` for the defaults, component overrides and reset in Chr
 
 Set the default scale and both phone widths in `src/tokens.css`. The breakpoint is the
 viewport width. A narrow desktop window gets the same visible controls as a phone.
-The list density still follows the pointer.
+List density follows the pointer. A wide desktop keeps its compact controls even
+when the conversation is narrow. On touch tablets, the conversation uses its own
+width and the same two phone steps. Below 480px of height a wide touch conversation
+also uses the phone step. Set `--vis-session-header-height` to override the header.
 
 | Width | Settings header | Search and picker | Action icon | Row icon | Small mark |
 |---|---:|---:|---:|---:|---:|
@@ -91,7 +94,7 @@ The list density still follows the pointer.
 | 640px and up, mouse | 40 | 24 | 16 | 14 | 12 |
 
 These are CSS pixels at the default root size. Keep 44px of vertical reach for touch.
-Reserve space between rows for the invisible part. Align Theme, Mode and Dark variant
+Reserve space between rows for the invisible part. Align Theme and Mode
 on the same column. A diagnostics row has no hit target.
 
 - Give each new shared UI file a named slot and a public variable for its role.
@@ -101,7 +104,9 @@ on the same column. A diagnostics row has no hit target.
   fixed size in the size test with its group. `npm run lint` runs the token checks.
 - Run `npm run test:layout` for Chromium and WebKit. It checks the Settings dialog,
   touch reach, menu bounds and both sides of each breakpoint. Include new phone
-  controls in `scripts/check-phones.mjs`.
+  controls in `scripts/check-phones.mjs`. Cover the session header, composer and
+  transcript in `scripts/check-session-sizes.mjs`. Resize the same session through
+  portrait, landscape, split panes and desktop sizes.
 
 ## Shared dimensions and effects
 

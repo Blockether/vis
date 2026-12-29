@@ -124,6 +124,7 @@
     --vis-settings-row-height: initial;
     --vis-diagnostics-row-height: initial;
     --vis-settings-header-height: initial;
+    --vis-session-header-height: initial;
     --vis-settings-gap: initial;
     --vis-settings-picker-width: initial;
     --vis-footer-height: initial;
@@ -548,6 +549,18 @@
     /* The space between two icon controls of a bar. */
     --vis-action-gap: --spacing(3);
 
+    /* Phone defaults also apply to a narrow conversation on a tablet. */
+    --phone-header-height: --spacing(10);
+    --phone-icon-action: --spacing(4.5);
+    --phone-icon-row: --spacing(3.75);
+    --phone-icon-mark: --spacing(3.25);
+    --phone-icon-chip: --spacing(3);
+    --narrow-header-height: --spacing(9);
+    --narrow-icon-action: --spacing(4);
+    --narrow-icon-row: --spacing(3.5);
+    --narrow-icon-mark: --spacing(3);
+    --narrow-icon-chip: --spacing(2.75);
+
     /* === Bars === */
     --vis-header-height: --spacing(11);
 
@@ -580,13 +593,13 @@
      Small windows get the same scale on a phone and on a desktop. */
   @media (width < 40rem) {
     :root {
-      --vis-header-height: --spacing(10);
+      --vis-header-height: var(--phone-header-height);
       --vis-pane-header-height: --spacing(11);
       --vis-compact-height: --spacing(9);
-      --vis-icon-action: --spacing(4.5);
-      --vis-icon-row: --spacing(3.75);
-      --vis-icon-mark: --spacing(3.25);
-      --vis-icon-chip: --spacing(3);
+      --vis-icon-action: var(--phone-icon-action);
+      --vis-icon-row: var(--phone-icon-row);
+      --vis-icon-mark: var(--phone-icon-mark);
+      --vis-icon-chip: var(--phone-icon-chip);
       --vis-settings-close-icon: --spacing(4);
       --vis-settings-picker-width: --spacing(44);
       --vis-picker-inset: var(--vis-space-sm);
@@ -597,13 +610,13 @@
 
   @media (width < 22.5rem) {
     :root {
-      --vis-header-height: --spacing(9);
+      --vis-header-height: var(--narrow-header-height);
       --vis-pane-header-height: --spacing(10);
       --vis-compact-height: --spacing(8);
-      --vis-icon-action: --spacing(4);
-      --vis-icon-row: --spacing(3.5);
-      --vis-icon-mark: --spacing(3);
-      --vis-icon-chip: --spacing(2.75);
+      --vis-icon-action: var(--narrow-icon-action);
+      --vis-icon-row: var(--narrow-icon-row);
+      --vis-icon-mark: var(--narrow-icon-mark);
+      --vis-icon-chip: var(--narrow-icon-chip);
       --vis-settings-close-icon: --spacing(3.5);
       --vis-settings-picker-width: --spacing(40);
       --vis-settings-gap: --spacing(1);
@@ -619,26 +632,53 @@
     --vis-font-code: 'JetBrains Mono Variable', monospace;
   }
 
+  /* A tablet can show the session list and another panel beside a conversation.
+     Scope its scale to the surface. Keep compact desktop controls on a mouse. */
+  @media (width >= 40rem) and (pointer: coarse) {
+    [data-session-surface] {
+      container: session / size;
+    }
+
+    @container session (width < 40rem) or (height < 30rem) {
+      [data-session-surface] > * {
+        --vis-header-height: var(--phone-header-height);
+        --panel-icon-action: var(--phone-icon-action);
+        --panel-icon-row: var(--phone-icon-row);
+        --panel-icon-mark: var(--phone-icon-mark);
+        --panel-icon-chip: var(--phone-icon-chip);
+      }
+    }
+    @container session (width < 22.5rem) {
+      [data-session-surface] > * {
+        --vis-header-height: var(--narrow-header-height);
+        --panel-icon-action: var(--narrow-icon-action);
+        --panel-icon-row: var(--narrow-icon-row);
+        --panel-icon-mark: var(--narrow-icon-mark);
+        --panel-icon-chip: var(--narrow-icon-chip);
+      }
+    }
+  }
+
   /* A nested control inherits the responsive size once. A transcript override
      follows it into a portal. */
   .transcript-column, [data-live-phase] {
-    --vis-icon-action: var(--vis-transcript-icon-action, inherit);
-    --vis-icon-row: var(--vis-transcript-icon-row, inherit);
-    --vis-icon-mark: var(--vis-transcript-icon-mark, inherit);
-    --vis-icon-chip: var(--vis-transcript-icon-chip, inherit);
+    --vis-icon-action: var(--vis-transcript-icon-action, var(--panel-icon-action, inherit));
+    --vis-icon-row: var(--vis-transcript-icon-row, var(--panel-icon-row, inherit));
+    --vis-icon-mark: var(--vis-transcript-icon-mark, var(--panel-icon-mark, inherit));
+    --vis-icon-chip: var(--vis-transcript-icon-chip, var(--panel-icon-chip, inherit));
     --vis-icon-text: var(--vis-transcript-icon-text, inherit);
   }
 
   [data-live-phase] {
-    --vis-icon-action: var(--vis-status-icon-action, var(--vis-transcript-icon-action, inherit));
-    --vis-icon-row: var(--vis-status-icon-row, var(--vis-transcript-icon-row, inherit));
-    --vis-icon-mark: var(--vis-status-icon-mark, var(--vis-transcript-icon-mark, inherit));
+    --vis-icon-action: var(--vis-status-icon-action, var(--vis-transcript-icon-action, var(--panel-icon-action, inherit)));
+    --vis-icon-row: var(--vis-status-icon-row, var(--vis-transcript-icon-row, var(--panel-icon-row, inherit)));
+    --vis-icon-mark: var(--vis-status-icon-mark, var(--vis-transcript-icon-mark, var(--panel-icon-mark, inherit)));
   }
 
   [data-session-header], [data-slot="dialog-header"], [data-slot="dialog-pane-header"] {
-    --vis-icon-action: var(--vis-header-icon-action, inherit);
-    --vis-icon-row: var(--vis-header-icon-row, inherit);
-    --vis-icon-mark: var(--vis-header-icon-mark, inherit);
+    --vis-icon-action: var(--vis-header-icon-action, var(--panel-icon-action, inherit));
+    --vis-icon-row: var(--vis-header-icon-row, var(--panel-icon-row, inherit));
+    --vis-icon-mark: var(--vis-header-icon-mark, var(--panel-icon-mark, inherit));
   }
 
   .settings-view {
@@ -660,10 +700,10 @@
   }
 
   [data-composer-card] {
-    --vis-icon-action: var(--vis-composer-icon-action, inherit);
-    --vis-icon-row: var(--vis-composer-icon-row, inherit);
-    --vis-icon-mark: var(--vis-composer-icon-mark, inherit);
-    --vis-icon-chip: var(--vis-composer-icon-chip, inherit);
+    --vis-icon-action: var(--vis-composer-icon-action, var(--panel-icon-action, inherit));
+    --vis-icon-row: var(--vis-composer-icon-row, var(--panel-icon-row, inherit));
+    --vis-icon-mark: var(--vis-composer-icon-mark, var(--panel-icon-mark, inherit));
+    --vis-icon-chip: var(--vis-composer-icon-chip, var(--panel-icon-chip, inherit));
     --vis-icon-text: var(--vis-composer-icon-text, inherit);
   }
 

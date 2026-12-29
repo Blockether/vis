@@ -47,11 +47,11 @@ export function resolveTheme(pref: string): ThemeChoice {
   const selection = themeSelection(pref);
   let id = brand?.base ?? DEFAULT_THEME.id;
   if (!brand && selection) {
-    const { family, mode, variant } = selection;
+    const { family, mode } = selection;
     const shade = mode === 'Auto'
       ? (globalThis.matchMedia?.(DARK_SCHEME).matches ? 'Dark' : 'Light')
       : mode;
-    id = shade === 'Dark' ? variant.Dark : family.Light;
+    id = family[shade];
   }
   const theme = THEMES.find((choice) => choice.id === id) ?? DEFAULT_THEME;
   return brand?.label ? { ...theme, label: brand.label } : theme;

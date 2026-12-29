@@ -217,6 +217,10 @@ export async function getPrimaryConnection(): Promise<GatewayConn | null> {
 /** The stored id. An id that the theme picker does not offer is no choice: the default applies. */
 function normalizeThemePref(raw: string | null): ThemePref {
   const id = raw?.trim();
+  // Preserve the saved mode when collapsing the old Tokyo choices.
+  if (id === 'tokyo-night' || id === 'tokyo-storm') return 'tokyo';
+  if (id === 'tokyo-night-light' || id === 'tokyo-storm-light') return 'tokyonight-day';
+  if (id === 'tokyonight-night' || id === 'tokyonight-storm') return 'tokyonight-moon';
   return id && themeSelection(id) ? id : DEFAULT_THEME_PREF;
 }
 

@@ -25,7 +25,7 @@ export function AppearanceRows({ theme, status, onTheme }: {
   status: SaveStatus;
   onTheme: (theme: string) => void;
 }) {
-  const { family, mode, variant } = themeSelection(theme) ?? { family: defaultFamily, mode: 'Auto', variant: defaultFamily };
+  const { family, mode } = themeSelection(theme) ?? { family: defaultFamily, mode: 'Auto' };
   const saving = status === 'saving';
   return (
     <div>
@@ -33,7 +33,7 @@ export function AppearanceRows({ theme, status, onTheme }: {
         <GeneralRow compact label="Theme" status={status}>
           <Select aria-label="Theme" className="picker-height type-appearance min-w-32 ring-1 ring-inset ring-field-edge"
             options={families.map((item) => ({
-              value: (item === family ? variant : item)[mode],
+              value: item[mode],
               label: item.label,
               content: <span className="type-picker-value emphasis-strong">{item.label}</span>,
               menuContent: <span className="type-appearance">{item.label}</span>,
@@ -44,22 +44,11 @@ export function AppearanceRows({ theme, status, onTheme }: {
           <ToggleGroup variant="picker" type="single" aria-label="Mode" value={mode} disabled={saving}
             onValueChange={(next) => {
               const selected = modes.find((item) => item === next);
-              if (selected && selected !== mode) onTheme(variant[selected]);
+              if (selected && selected !== mode) onTheme(family[selected]);
             }}>
             {modes.map((item) => <ToggleGroupItem key={item} value={item}>{item}</ToggleGroupItem>)}
           </ToggleGroup>
         </GeneralRow>
-        {family.variants && mode !== 'Light' && (
-          <GeneralRow compact label="Dark variant">
-            <ToggleGroup variant="picker" type="single" aria-label="Dark variant" value={variant.label} disabled={saving}
-              onValueChange={(next) => {
-                const selected = family.variants?.find((item) => item.label === next);
-                if (selected && selected !== variant) onTheme(selected[mode]);
-              }}>
-              {family.variants.map(({ label }) => <ToggleGroupItem key={label} value={label}>{label}</ToggleGroupItem>)}
-            </ToggleGroup>
-          </GeneralRow>
-        )}
       </div>
       <FontPreview />
     </div>

@@ -68,11 +68,11 @@ export async function checkPhones(browser, base) {
     }));
     await page.getByRole('option', { name: 'Tokyo', exact: true }).click();
     await page.getByRole('radio', { name: 'Dark', exact: true }).click();
-    // Five-letter choices in the monospace face used to push Storm through the frame.
-    const variant = page.getByRole('radiogroup', { name: 'Dark variant' });
-    await variant.waitFor();
-    assert.ok(await variant.evaluate((node) => node.scrollWidth <= node.clientWidth));
-    for (const button of await variant.getByRole('radio').all()) await hitArea(button);
+    await page.locator('html[data-theme=tokyonight-moon]').waitFor({ state: 'attached' });
+    assert.equal(await page.getByRole('radiogroup', { name: 'Dark variant' }).count(), 0);
+    const mode = page.getByRole('radiogroup', { name: 'Mode' });
+    assert.ok(await mode.evaluate((node) => node.scrollWidth <= node.clientWidth));
+    for (const button of await mode.getByRole('radio').all()) await hitArea(button);
     await page.getByRole('button', { name: 'All settings' }).click();
     await search.waitFor();
   } finally {

@@ -52,7 +52,7 @@ it('restores Modern from the single theme picker', async () => {
   expect(paintStoredTheme().id).toBe('paper-dark');
 });
 
-it('keeps the selected Tokyo night palette through Day, Auto and reload', async () => {
+it('uses only Day and Moon for Tokyo in all three modes', async () => {
   const user = userEvent.setup();
   render(<SettingsDialog gateways={[]} onAddMachine={async () => {}} onClose={() => {}} />);
   const picker = screen.getByRole('combobox', { name: 'Theme' });
@@ -62,19 +62,18 @@ it('keeps the selected Tokyo night palette through Day, Auto and reload', async 
   };
   const mode = async (name: string) => user.click(screen.getByRole('radio', { name }));
   await choose('Tokyo');
-  for (const variant of ['Night', 'Storm', 'Moon']) {
-    await mode('Auto');
-    await user.click(screen.getByRole('radio', { name: variant }));
-    await mode('Light');
-    expect(paintStoredTheme().id).toBe('tokyonight-day');
+  for (const choice of ['Auto', 'Light', 'Dark']) {
+    await mode(choice);
     expect(screen.queryByRole('radiogroup', { name: 'Dark variant' })).toBeNull();
-    await user.click(picker);
-    expect(screen.getAllByRole('option').map((item) => item.textContent)).toEqual(choices);
-    await user.keyboard('{Escape}');
-    await mode('Dark');
-    expect(paintStoredTheme().id).toBe('tokyonight-' + variant.toLowerCase());
-    expect(screen.getByRole('radio', { name: variant })).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getAllByRole('radio').map((item) => item.textContent)).toEqual(['Auto', 'Light', 'Dark']);
     expect(picker).toHaveTextContent('Tokyo');
+    if (choice !== 'Auto') expect(paintStoredTheme().id).toBe(choice === 'Light' ? 'tokyonight-day' : 'tokyonight-moon');
+  }
+  await user.click(picker);
+  expect(screen.getAllByRole('option').map((item) => item.textContent)).toEqual(choices);
+  await user.keyboard('{Escape}');
+  for (const label of ['tokyo storm', 'tokyo night', 'dark variant']) {
+    expect(appearanceMatches(label, false), label).toBe(false);
   }
   await choose('Solarized');
   expect(paintStoredTheme().id).toBe('solarized-dark');
@@ -92,7 +91,7 @@ it('keeps the selected Tokyo night palette through Day, Auto and reload', async 
     expect(paintStoredTheme().id).toBe(dark);
     await mode('Light');
   }
-  for (const label of ['tokyo day', 'tokyo moon', 'tokyo storm', 'tokyo night', 'solarized', 'high contrast', 'paper']) {
+  for (const label of ['tokyo day', 'tokyo moon', 'solarized', 'high contrast', 'paper']) {
     expect(appearanceMatches(label, false), label).toBe(true);
   }
 });
