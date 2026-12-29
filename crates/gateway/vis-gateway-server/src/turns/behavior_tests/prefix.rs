@@ -944,9 +944,15 @@ impl World {
         self.plan([Next::Call("work ping".into()), Next::Text("Done.")]);
         let key = format!("ping-{}", self.turns);
         let args = json!({"content":format!("Check {}.", self.turns),"ping":[self.sid],"idempotency_key":key});
-        agents::host_call(&self.h().gateway, &leader, &lead, "council.publish", args)
-            .await
-            .unwrap();
+        vis_gateway_core::testing::host_call(
+            &self.h().gateway,
+            &leader,
+            &lead,
+            "council.publish",
+            args,
+        )
+        .await
+        .unwrap();
         self.until_sent().await;
         self.idle(&self.sid).await;
     }

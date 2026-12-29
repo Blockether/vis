@@ -1892,7 +1892,7 @@ fn send_now_wakes_a_task_wait_without_stopping_the_child() {
             Box::pin(async move {
                 let gw = self.gateway.lock().upgrade().unwrap();
                 let (sid, turn) = (&call.run.session_id, &call.run.turn_id);
-                let batch = agents::host_call(
+                let batch = vis_gateway_core::testing::host_call(
                     &gw,
                     sid,
                     turn,

@@ -4,9 +4,10 @@ use crate::{
     ports::Readiness,
     services::{Routing, Services},
     store::{SessionRecord, SettingOwner, Settings, Space, Store, StoreFuture},
-    testing::{CountedIds, InlineSpawner, ManualClock, ready},
+    testing::{CountedIds, InlineSpawner, ManualClock, object, ready},
     turns::Turns,
 };
+use serde_json::json;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use vis_contract::{
     council::{CouncilMemberState, CouncilReplay, NewCouncilEntry},
@@ -16,9 +17,9 @@ use vis_contract::{
 const LEADER: &str = "00000000-0000-4000-8000-000000000001";
 
 /// The arguments of a run: each task text with a title.
-fn titled<T: AsRef<str>>(tasks: impl IntoIterator<Item = T>) -> Value {
+fn titled<T: AsRef<str>>(tasks: impl IntoIterator<Item = T>) -> Map<String, Value> {
     let task = |task: T| json!({"title":"Check", "task":task.as_ref()});
-    json!({"tasks":tasks.into_iter().map(task).collect::<Vec<_>>()})
+    Map::from_iter([("tasks".into(), tasks.into_iter().map(task).collect())])
 }
 
 fn facts(id: String) -> SessionFacts {
@@ -593,7 +594,7 @@ fn asking() -> (Gateway, Arc<TeamEvents>, Arc<ManualClock>) {
 #[test]
 fn the_team_sees_a_question_while_it_is_open() {
     let (gw, events, clock) = asking();
-    let args = json!({"question":"Which port?","reply_timeout":1});
+    let args = object(json!({"question":"Which port?","reply_timeout":1}));
     let mut question = Box::pin(ask(&gw, "child", "active", args, &|_| ()));
     let mut context = std::task::Context::from_waker(std::task::Waker::noop());
     let early = question.as_mut().poll(&mut context);
@@ -612,7 +613,7 @@ fn the_team_sees_a_question_while_it_is_open() {
 #[test]
 fn a_dropped_question_leaves_the_team_row() {
     let (gw, _, _) = asking();
-    let args = json!({"question":"Which port?"});
+    let args = object(json!({"question":"Which port?"}));
     let mut question = Box::pin(ask(&gw, "child", "active", args, &|_| ()));
     let mut context = std::task::Context::from_waker(std::task::Waker::noop());
     assert!(question.as_mut().poll(&mut context).is_pending());

@@ -6,7 +6,9 @@ use crate::{
     agents::{self, Command},
     council::{self, Message, Purpose, ReadKind, ReadRequest},
     services::ApiFuture,
+    views::Sent,
 };
+use serde::Deserialize;
 use serde_json::Value;
 use std::borrow::Cow;
 use vis_contract::council::CouncilSource;
@@ -154,6 +156,11 @@ fn changed<'a>(
     request: &'a Request,
     params: Params<'a>,
 ) -> ApiFuture<'a, Response> {
+    #[derive(Default, Deserialize)]
+    #[serde(default, deny_unknown_fields)]
+    struct Cursor {
+        after: Sent<String>,
+    }
     Box::pin(async move {
         let sid = path_id(params, "sid");
         if !valid_uuid(&sid)
@@ -166,13 +173,12 @@ fn changed<'a>(
         {
             return Err(not_found("session", &sid));
         }
-        let Value::Object(opts) = request.body_json().await? else {
-            return Err(council::invalid("Expected a Council cursor object"));
-        };
-        if opts.keys().any(|key| key != "after") {
-            return Err(council::invalid("Expected a Council cursor object"));
-        }
-        answer(200, gw.team().changed(gw, &sid, opts.get("after")).await?)
+        let body = request.body_json().await?;
+        let cursor = Some(body).filter(Value::is_object);
+        let cursor = cursor.and_then(|body| Cursor::deserialize(body).ok());
+        let Cursor { after } =
+            cursor.ok_or_else(|| council::invalid("Expected a Council cursor object"))?;
+        answer(200, gw.team().changed(gw, &sid, after).await?)
     })
 }
 
@@ -190,10 +196,9 @@ fn subagents<'a>(
             "run" => Command::Run,
             _ => Command::Spawn,
         };
-        let args = request.body_json().await?;
-        if !args.is_object() {
+        let Value::Object(args) = request.body_json().await? else {
             return Err(council::invalid("Expected an agents JSON object"));
-        }
+        };
         answer(200, agents::operation(gw, &sid, command, args).await?)
     })
 }

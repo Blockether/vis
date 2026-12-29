@@ -171,7 +171,7 @@ impl Tools for FixtureTools {
                         await_task(&gw, sid, activation, id).await
                     }
                     name => {
-                        vis_gateway_core::agents::host_call(
+                        vis_gateway_core::testing::host_call(
                             &gw,
                             sid,
                             activation,

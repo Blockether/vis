@@ -1,6 +1,10 @@
 //! Fakes for deterministic gateway tests.
 
-use crate::ports::{BoxFuture, Clock, Random, Spawner};
+use crate::{
+    ApiError, Gateway, agents,
+    ports::{BoxFuture, Clock, Random, Spawner},
+};
+use serde_json::{Map, Value, json};
 use std::{
     future::{Future, poll_fn},
     sync::{
@@ -20,6 +24,27 @@ use vis_contract::{
         ReportStatus, RouterAuthKind, RouterFleet, RouterProvider,
     },
 };
+
+/// The fields of an object, for example the arguments of a call.
+#[expect(clippy::panic, reason = "a test gives an object")]
+pub fn object(value: Value) -> Map<String, Value> {
+    let Value::Object(fields) = value else {
+        panic!("{value} has no fields");
+    };
+    fields
+}
+
+/// A Council call of the guest of `sid`, with its arguments and its answer as JSON.
+pub async fn host_call(
+    gw: &Gateway,
+    sid: &str,
+    activation: &str,
+    name: &str,
+    args: Value,
+) -> Result<Value, ApiError> {
+    let answer = agents::host_call(gw, sid, activation, name, object(args), &|_| {}).await?;
+    Ok(json!(answer))
+}
 
 #[derive(Debug, Default)]
 pub struct ManualClock {

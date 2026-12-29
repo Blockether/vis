@@ -203,9 +203,9 @@ pub(crate) enum ReadKind {
 }
 
 /// The answer to a read of a Council log.
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 #[serde(untagged)]
-pub(crate) enum ReadAnswer {
+pub enum ReadAnswer {
     Entry(Box<CouncilEntry>),
     Entries(CouncilEntryPage),
     Members(Vec<CouncilMember>),
@@ -239,11 +239,12 @@ pub(crate) async fn read(
     })
 }
 
-pub fn position(epoch: &str, session: &str, after: Option<&Value>) -> Result<i64, ApiError> {
-    let Some(after) = after.filter(|v| !v.is_null()) else {
+/// The place of the cursor `after` in the requests of `session`. A cursor of an earlier gateway starts again.
+pub(crate) fn position(epoch: &str, session: &str, after: &Sent<String>) -> Result<i64, ApiError> {
+    if after.is_empty() {
         return Ok(0);
-    };
-    if let Some(text) = after.as_str() {
+    }
+    if let Some(text) = after.value() {
         let mut fields = text.split(':');
         if let (Some(key), Some(owner), Some(at), None) =
             (fields.next(), fields.next(), fields.next(), fields.next())

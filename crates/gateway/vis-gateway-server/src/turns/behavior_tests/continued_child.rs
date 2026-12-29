@@ -43,7 +43,7 @@ impl Team {
     }
 
     async fn council(&self, name: &str, args: Value) -> Value {
-        agents::host_call(&self.h.gateway, &self.leader, &self.turn, name, args)
+        vis_gateway_core::testing::host_call(&self.h.gateway, &self.leader, &self.turn, name, args)
             .await
             .unwrap()
     }

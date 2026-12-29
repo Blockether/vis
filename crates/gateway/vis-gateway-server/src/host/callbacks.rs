@@ -19,14 +19,18 @@ use tokio::{
     task::JoinSet,
 };
 use vis_contract::{
-    agents::SubagentTask,
-    council::{CouncilTask, CouncilWatchTask},
+    council::CouncilTask,
     foreign,
     ids::{AgentRef, SessionId},
     runtime::ToolParameter,
 };
 use vis_gateway_core::{
-    ApiError, Gateway, agents, council, extensions::client::Binding, refs::Ref, store::SettingOwner,
+    ApiError, Gateway,
+    agents::{self, Done, GuestAnswer},
+    council,
+    extensions::client::Binding,
+    refs::Ref,
+    store::SettingOwner,
 };
 #[cfg(test)]
 use vis_guest::native::HostFailure;
@@ -698,24 +702,22 @@ async fn dispatch(
         }
         return Ok(json!(entry));
     }
-    let args = Value::Object(args);
-    let response =
-        agents::host_call_observed(gw, sid, activation, name, args, control.waiting).await?;
-    match name {
-        "council.run" => read_reply::<Vec<SubagentTask>>(response)?
-            .into_iter()
-            .map(|task| owned(gw, bindings, task.id, Some(task.session_id)))
-            .collect::<Result<Vec<_>, _>>()
-            .map(|tasks| json!(tasks)),
-        "council.changed" => {
-            let watch = read_reply::<CouncilWatchTask>(response)?;
+    match agents::host_call(gw, sid, activation, name, args, control.waiting).await? {
+        GuestAnswer::Team(Done::Started(tasks)) => {
+            let tasks = tasks.into_iter();
+            let tasks = tasks.map(|task| owned(gw, bindings, task.id, Some(task.session_id)));
+            tasks
+                .collect::<Result<Vec<_>, _>>()
+                .map(|tasks| json!(tasks))
+        }
+        GuestAnswer::Watch(watch) => {
             let token = issue(gw, bindings, &watch.id, None)?;
             Ok(json!(WatchHandle {
                 id: watch.id,
                 token
             }))
         }
-        _ => Ok(response),
+        answer => Ok(json!(answer)),
     }
 }
 
@@ -742,11 +744,6 @@ async fn on_own_time<T>(
         Some(reply) => reply,
         None => call.await,
     }
-}
-
-fn read_reply<T: serde::de::DeserializeOwned>(reply: Value) -> Result<T, ApiError> {
-    serde_json::from_value(reply)
-        .map_err(|_| ApiError::new(500, "tool-failed", "A Council result has no task id."))
 }
 
 /// The handle of a watch of the Council.

@@ -1624,7 +1624,8 @@ async fn leader_cancels_children_without_handles() {
 async fn cancel_child_case(by_id: bool) {
     use vis_contract::agents::{AgentCreate, AgentRole, AgentStatus};
     use vis_gateway_core::{
-        agents::{GuestState, GuestTask, ParentContext, guest_task, host_call, stop_children},
+        agents::{GuestState, GuestTask, ParentContext, guest_task, stop_children},
+        testing::host_call,
         turns::{Call, Operation, Turns},
     };
 

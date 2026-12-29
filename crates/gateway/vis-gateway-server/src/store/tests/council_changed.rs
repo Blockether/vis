@@ -2,8 +2,11 @@
 
 use super::*;
 use vis_contract::council::{CouncilMemberState, CouncilReplyState};
-use vis_gateway_core::agents::{GuestState, GuestTask, ParentContext, guest_task, host_call};
 use vis_gateway_core::council::Member;
+use vis_gateway_core::{
+    agents::{GuestState, GuestTask, ParentContext, guest_task},
+    testing::host_call,
+};
 
 #[derive(Default)]
 struct Active(vis_codec::lock::Lock<Vec<Member>>);
