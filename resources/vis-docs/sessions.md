@@ -191,7 +191,7 @@ To turn a heading, list item or quote back into plain text, press **Backspace** 
 
 Press **Enter** to start a turn or add the message to the bottom of the queue under progress. The oldest runs next. Resume the queue after a failed turn. Edits keep their place, and the order is shared across clients and saved across gateway restarts.
 
-While a turn runs, **Queued** in the running line opens the queue.
+While a turn runs, the queue icon in the running line opens the queue.
 
 | Action | Desktop or phone |
 |---|---|

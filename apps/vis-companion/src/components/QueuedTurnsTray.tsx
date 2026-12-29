@@ -16,7 +16,6 @@ import { QueuedPreview } from './ChatContent';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
-import { FOOTER_TITLE } from './ui/classes';
 
 type QueuedTurnsTrayProps = {
   client: GatewayClient;
@@ -90,7 +89,7 @@ function SteerLine({ count, total, ...keys }: { count: number; total: number } &
   );
 }
 
-/** The queue in the running line: its icon and name. The label has the count. It opens the list under the line. */
+/** The queue in the running line. User decision: its icon only. The label has the name and the count. It opens the list under the line. */
 export function QueueToggle({ count, open, onOpenChange, listId }: {
   count: number;
   open: boolean;
@@ -103,7 +102,6 @@ export function QueueToggle({ count, open, onOpenChange, listId }: {
       aria-label={`Queued, ${count}`} aria-controls={listId} title={`Queued messages: ${count}`}
       className="relative w-auto min-h-0 mouse:min-h-0 shrink-0 text-accent-ink rhythm-trace after:absolute after:-inset-x-2 after:-inset-y-3 after:content-[''] mouse:after:-inset-y-1.5">
       <ListPlus aria-hidden="true" className="size-(--vis-icon-row)" />
-      <span className={FOOTER_TITLE}>Queued</span>
     </CollapsibleTrigger>
   );
 }
@@ -200,9 +198,8 @@ export function QueuedTurnsTray({
         <div data-chip-frame className="@container overflow-clip border-b border-edge bg-panel sm:border sm:border-b-0 sm:border-field-edge">
           {!inPhaseLine && <div data-digest-row className={`relative flex footer-row-height items-center gap-(--layout-gap) edge-inner face-app type-team ${open ? 'border-b border-edge' : ''}`}>
             <CollapsibleTrigger variant="chronology" size="lg" inlineChevron open={open} onOpenChange={setOpen}
-              aria-label="Queued" aria-controls={listId} data-step-digest className="w-auto min-h-6 rhythm-trace after:absolute after:inset-0">
+              aria-label="Queued" title="Queued messages" aria-controls={listId} data-step-digest className="w-auto min-h-6 rhythm-trace after:absolute after:inset-0">
               <ListPlus aria-hidden="true" className="size-(--vis-icon-row) text-white" />
-              <span className={`${FOOTER_TITLE} text-code-duration`}>Queued</span>
             </CollapsibleTrigger>
             {paused && !isReadOnly && (
               <Button
@@ -291,8 +288,8 @@ export function QueuedTurnsTray({
                       )}
                     </div>
                     {/* User decision: rows as low as the running line, with its icon size. */}
-                    {!isReadOnly && <div data-reorder-ignore className="flex shrink-0 items-center gap-(--layout-lg)">
-                      {entries.length === 1 && steerable.includes(item) && (
+                    {!isReadOnly && <div data-reorder-ignore className="flex shrink-0 items-center gap-(--layout-gap)">
+                      {entries.length === 1 && steerable.includes(item) && (<>
                         <Button
                           variant="plain"
                           aria-label={`${isSteered ? 'Next step' : 'Steer'}, queued message ${index + 1}`}
@@ -303,7 +300,8 @@ export function QueuedTurnsTray({
                         >
                           {isSteered ? 'Next step' : 'Steer'}
                         </Button>
-                      )}
+                        <span aria-hidden="true" data-action-divider className="h-3.5 border-l border-code-duration/40" />
+                      </>)}
                       <Button
                         aria-label={`Delete queued message ${index + 1}`}
                         title="Delete queued message"

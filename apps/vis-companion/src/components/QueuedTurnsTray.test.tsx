@@ -64,19 +64,14 @@ describe('queued turns tray', () => {
     expect(screen.queryByRole('region', { name: 'Queued messages' })).toBeNull();
   });
 
-  // User request: "Vis is working", "Queued" and "Team" share one font.
-  it('types its label like the phase line', () => {
-    render(<Tray client={gateway()} sid="s" queued={queued}
-      running paused={null} onMove={vi.fn()} onEdit={noEdit} onError={vi.fn()} />);
-    expect(screen.getByText('Queued')).toHaveClass('face-app', 'type-turn-meta', 'emphasis-regular', 'slant-aside');
-  });
-
+  // User decision: the icon alone names the queue.
   it('folds the queue under a header without a visible count and keeps its rows in order', () => {
     render(<Tray client={gateway()} sid="s" queued={[queued[0], second]}
       running paused={null} onMove={vi.fn()} onEdit={noEdit} onError={vi.fn()} />);
     expect(screen.getByRole('region', { name: 'Queued messages' })).toHaveClass('select-none');
     const toggle = screen.getByRole('button', { name: 'Queued', expanded: true });
-    expect(toggle).toHaveTextContent(/^Queued$/);
+    expect(toggle).toHaveTextContent(/^$/);
+    expect(toggle).toHaveAttribute('title', 'Queued messages');
     fireEvent.click(toggle);
     expect(screen.queryByRole('region', { name: 'Queued messages' })).toBeNull();
     fireEvent.click(toggle);
@@ -529,6 +524,9 @@ describe('the steer line', () => {
     expect(screen.queryByRole('slider')).toBeNull();
     const steer = screen.getByRole('button', { name: 'Steer, queued message 1' });
     expect(steer).toHaveTextContent(/^Steer$/);
+    // User request: a line between Steer and the bin.
+    expect(steer.nextElementSibling).toHaveAttribute('data-action-divider');
+    expect(steer.nextElementSibling!.nextElementSibling).toHaveAccessibleName('Delete queued message 1');
     fireEvent.click(steer);
     expect(onSteer).toHaveBeenLastCalledWith(['turn-2']);
     cleanup();
