@@ -4283,15 +4283,14 @@ export class GatewayClient {
     }
     const attempt = (async () => {
       try {
-        const result = await this.request<Partial<ProviderResetOutcome>>(
+        const result = await this.request<ProviderResetOutcome>(
           'POST',
           `/v1/providers/${encodeURIComponent(providerId)}/reset-credits/consume`,
           { account_id: accountId, idempotency_key: idempotencyKey },
         );
-        if (
-          !result.outcome ||
-          !['reset', 'nothing_to_reset', 'no_credit', 'already_redeemed'].includes(result.outcome)
-        ) {
+        // A proxy can answer 200 with a page of its own. Then keep the key: a new one could
+        // use a second credit.
+        if (!['reset', 'nothing_to_reset', 'no_credit', 'already_redeemed'].includes(result.outcome)) {
           throw new Error(
             'Reset could not be confirmed. Retry the same request to check its result.',
           );
@@ -4700,14 +4699,14 @@ export class GatewayClient {
     return sharedRead(this.attachmentFetches, key, async () => {
       const path = `/v1/sessions/${encodeURIComponent(sid)}/turns/${encodeURIComponent(tid)}/attachments`;
       const read = async (url: string) =>
-        (await this.request<Partial<TurnAttachments>>('GET', url)).attachments ?? [];
+        (await this.request<TurnAttachments>('GET', url)).attachments;
       const received = await read(metadataOnly ? `${path}?transcription_only=true` : path);
       const latest = this.cachedSentAttachments(sid, tid) ?? [];
       const sameSlot = (row: HeldAttachment, at: HeldAttachment | undefined) =>
         at && (!row.id || !at.id) && at.filename === row.filename && at.media_type === row.media_type;
       let rows: HeldAttachment[];
       if (!metadataOnly) {
-        rows = received.filter((row) => !!row?.base64);
+        rows = received.filter((row) => !!row.base64);
       } else {
         const localById = new Map(latest.flatMap((row) => (row.id ? [[row.id, row] as const] : [])));
         rows = received.length
@@ -4723,7 +4722,7 @@ export class GatewayClient {
         // A row without an id has no byte route. Read unstored clips and
         // recordings once to restore a cut start, not on each metadata poll.
         const needsBytes = (row: HeldAttachment) =>
-          !row.id && !row.base64 && (includeUnstoredMedia || !/^(audio|video)\//.test(row.media_type ?? ''));
+          !row.id && !row.base64 && (includeUnstoredMedia || !/^(audio|video)\//.test(row.media_type));
         if (rows.some(needsBytes)) {
           const inline = await read(path);
           rows = rows.map((row, index) => {
@@ -5294,7 +5293,7 @@ export class GatewayClient {
     if (scope.spaceIds !== undefined) filters.set('space_ids', scope.spaceIds.join(','));
     if (scope.limit !== undefined) filters.set('limit', String(scope.limit));
     if (scope.after) filters.set('after', scope.after);
-    const res = await this.request<Partial<WireSessionSearch>>(
+    const res = await this.request<WireSessionSearch>(
       'GET',
       `/v1/sessions/actions/search?q=${encodeURIComponent(query.trim())}${
         overlay ? `&dirty=${encodeURIComponent(overlay)}` : ''
@@ -5302,7 +5301,7 @@ export class GatewayClient {
       undefined,
       signal,
     );
-    const rows = (res.sessions ?? []).filter((row) => !this.isSessionDeleted(row.id));
+    const rows = res.sessions.filter((row) => !this.isSessionDeleted(row.id));
     // Every row names the model it runs on, exactly as a list row does.
     this.seedSessionModels(rows);
     return {
@@ -5310,7 +5309,7 @@ export class GatewayClient {
       matches: rows.flatMap((row) => (row.match ? [sessionMatch(row.id, row.match)] : [])),
       total: res.total ?? rows.length,
       nextCursor: res.next_cursor ?? null,
-      hasMore: res.has_more === true,
+      hasMore: res.has_more,
     };
   }
 
@@ -5326,10 +5325,10 @@ export class GatewayClient {
     projects: Project[];
     spaces: Space[] | null;
   }> {
-    const answer = await this.request<Partial<ProjectList>>(
+    const answer = await this.request<ProjectList>(
       'GET', '/v1/projects?archived=include&include=spaces', undefined, signal,
     );
-    return { projects: answer.projects ?? [], spaces: answer.spaces ?? null };
+    return { projects: answer.projects, spaces: answer.spaces ?? null };
   }
 
   /**
@@ -5437,13 +5436,13 @@ export class GatewayClient {
    * whole transcript.
    */
   async forkPoints(sid: string, signal?: AbortSignal): Promise<SessionForkTurns['turns']> {
-    const res = await this.request<Partial<SessionForkTurns>>(
+    const res = await this.request<SessionForkTurns>(
       'GET',
       `/v1/sessions/${encodeURIComponent(sid)}/forks`,
       undefined,
       signal,
     );
-    return res.turns ?? [];
+    return res.turns;
   }
 
   /** The last team that this device knew for `sid`, or null when it knows none. */
@@ -5741,7 +5740,7 @@ export class GatewayClient {
    * can be pruned here instead of racing a re-read.
    */
   async deleteProject(pid: string): Promise<string[]> {
-    const res = await this.request<Partial<ProjectDeleteResult>>(
+    const res = await this.request<ProjectDeleteResult>(
       'DELETE',
       `/v1/projects/${encodeURIComponent(pid)}?is_recursive=true`,
     );
@@ -5749,7 +5748,7 @@ export class GatewayClient {
     this.overview = this.withoutDeletedProjects(this.overview);
     const saved = this.cachedProjectsOverview();
     if (saved) writeSnapshot(this.snapshotKey('projects-overview'), this.withoutDeletedProjects(saved));
-    const ids = res?.deleted_session_ids ?? [];
+    const ids = res.deleted_session_ids;
     for (const sid of ids) this.forgetDeletedSession(sid);
     return ids;
   }
@@ -5874,12 +5873,12 @@ export class GatewayClient {
     scope: { root?: string; ids?: readonly string[]; loose?: boolean },
     dryRun = false,
   ): Promise<{ archived: string[]; working: string[] }> {
-    const answer = await this.request<Partial<SessionArchive>>(
+    const answer = await this.request<SessionArchive>(
       'POST',
       '/v1/sessions/actions/archive',
       { ...scope, dry_run: dryRun },
     );
-    return { archived: answer.archived ?? [], working: answer.working ?? [] };
+    return { archived: answer.archived, working: answer.working };
   }
   /**
    * The Spaces of this machine, by name. They belong to no project.
@@ -6017,15 +6016,15 @@ export class GatewayClient {
     gid: string,
     sessions: 'detach' | 'with-sessions' = 'detach',
   ): Promise<{ detached: string[]; deleted: string[] }> {
-    const res = await this.request<Partial<SpaceDeleted>>(
+    const res = await this.request<SpaceDeleted>(
       'DELETE',
       `/v1/spaces/${encodeURIComponent(gid)}${
         sessions === 'with-sessions' ? '?sessions=delete' : ''
       }`,
     );
     this.forgetSpaceWalls();
-    const detached = res?.scattered_session_ids ?? [];
-    const deleted = res?.deleted_session_ids ?? [];
+    const detached = res.scattered_session_ids;
+    const deleted = res.deleted_session_ids;
     for (const sid of detached) {
       const row = this.cachedSession(sid);
       if (row) this.absorbSessionRow(sid, { ...row, space_ids: row.space_ids.filter((id) => id !== gid) });
@@ -6058,7 +6057,7 @@ export class GatewayClient {
    */
   async markSessionRead(sid: string, seenAnswers?: number): Promise<void> {
     try {
-      const mark = await this.request<Partial<SessionRead>>(
+      const mark = await this.request<SessionRead>(
         'PUT',
         `/v1/sessions/${encodeURIComponent(sid)}/read`,
         seenAnswers === undefined ? {} : { seen_answers: seenAnswers },
@@ -6067,8 +6066,8 @@ export class GatewayClient {
       if (!previous) return;
       // Paint the answer straight into the cached row, so a cold start from the
       // snapshot does not show a badge the gateway has already retired.
-      const isUnread = mark?.is_unread === true;
-      const behind = Number(previous.answer_count ?? 0) - Number(mark?.seen_answers ?? 0);
+      const isUnread = mark.is_unread;
+      const behind = previous.answer_count - mark.seen_answers;
       this.absorbSessionRow(sid, {
         ...previous,
         is_unread: isUnread,
@@ -6416,13 +6415,13 @@ export class GatewayClient {
 
   async sessionArtifacts(sid: string, signal?: AbortSignal): Promise<SessionArtifactRow[]> {
     if (this.isMember) return [];
-    const response = await this.request<Partial<SessionArtifacts>>(
+    const response = await this.request<SessionArtifacts>(
       'GET',
       `/v1/sessions/${encodeURIComponent(sid)}/artifacts`,
       undefined,
       signal,
     );
-    return response.artifacts ?? [];
+    return response.artifacts;
   }
 
   /**
@@ -6671,16 +6670,12 @@ export class GatewayClient {
     index: number,
     signal?: AbortSignal,
   ): Promise<AttachmentLink> {
-    const link = await this.request<Partial<AttachmentLink>>(
+    return this.request<AttachmentLink>(
       'GET',
       `/v1/sessions/${encodeURIComponent(sid)}/iterations/${encodeURIComponent(iterationId)}/attachments/${index}/link`,
       undefined,
       signal,
     );
-    if (typeof link?.content_url !== 'string' || typeof link.expires_at !== 'number') {
-      throw new GatewayError(0, 'attachment link: the gateway sent no address');
-    }
-    return { content_url: link.content_url, expires_at: link.expires_at };
   }
 
   /** Where ONE artifact is served from — its identity in every tier of cache. */
@@ -7435,14 +7430,14 @@ export class GatewayClient {
     signal?: AbortSignal,
   ): Promise<Pick<HeldTurn, 'status' | 'content' | 'request' | 'request_kind' | 'council'> | null> {
     try {
-      const row = await this.request<Partial<Turn>>(
+      const row = await this.request<Turn>(
         'GET',
         `/v1/sessions/${encodeURIComponent(sid)}/turns/${encodeURIComponent(tid)}`,
         undefined,
         signal,
       );
       const status = row.status;
-      if (!status || (typeof row.turn_id === 'string' && row.turn_id !== tid)) return null;
+      if (row.turn_id !== tid) return null;
       if (isTerminalTurnStatus(status) && !this.isSessionDeleted(sid)) {
         // This read can finish after its screen unmounts. Keep the verdict here,
         // and retire only the bubble that belongs to the same turn.
@@ -7456,11 +7451,10 @@ export class GatewayClient {
       }
       return {
         status,
-        request: typeof row.display_request === 'string' ? row.display_request
-          : typeof row.request === 'string' ? row.request : undefined,
-        ...(row.request_kind === 'user' || row.request_kind === 'council' ? { request_kind: row.request_kind } : {}),
-        ...(row.council && typeof row.council === 'object' ? { council: row.council } : {}),
-        content: Array.isArray(row.content) ? row.content : undefined,
+        request: row.display_request ?? row.request ?? undefined,
+        request_kind: row.request_kind,
+        ...(row.council ? { council: row.council } : {}),
+        content: row.content,
       };
     } catch (error) {
       if (error instanceof GatewayError && error.status === 404) return null;

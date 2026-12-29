@@ -4,7 +4,7 @@ import { mergeQueueBacklog } from './gateway';
 import { STORY_GOAL } from '../dev/story-data';
 import gatewaySchema from '../../../../contract/schema/gateway.json';
 import councilWake from '../../../../contract/fixtures/council-wake.json';
-import type { Session, SessionCreateRequest, SessionGoal } from './wire.generated';
+import type { Session, SessionCreateRequest, SessionGoal, Turn } from './wire.generated';
 import { gatewayCall, inOrder, mockGateway, reply, sessionMatch, type GatewayCall } from '../test-gateway';
 import { sessionRow } from '../test-wire';
 import { sseEvent } from '../test-events';
@@ -1473,7 +1473,10 @@ describe('GatewayClient session file opening', () => {
 // mobile app and the web answered 409 :not-owner and the turn kept running.
 it('reads the full display request from the named turn row', async () => {
   const gateway = mockGateway({
-    turnStatus: { status: 'streaming', request: 'Expanded engine request', display_request: 'Full visible request' },
+    turnStatus: {
+      turn_id: 'turn-1', session_id: 'session-1', created_at: 1, request_kind: 'user', status: 'streaming',
+      request: 'Expanded engine request', display_request: 'Full visible request',
+    } satisfies Turn,
   });
   const { GatewayClient } = await import('./gateway');
   const client = new GatewayClient(conn);

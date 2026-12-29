@@ -44,13 +44,6 @@ describe('GatewayClient.attachmentLink', () => {
     expect(client.gatewayUrl(answer.content_url)).toBe(`http://gateway.test:7890${TICKET}`);
   });
 
-  it('refuses an answer without an address', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ expires_at: NOW }))));
-    const { GatewayClient } = await import('./gateway');
-    await expect(new GatewayClient({ url: 'http://gateway.test' }).attachmentLink('s1', 'it-1', 2)).rejects.toThrow(
-      /no address/,
-    );
-  });
 });
 
 describe('referencePlan', () => {
