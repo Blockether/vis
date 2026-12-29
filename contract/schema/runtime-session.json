@@ -152,8 +152,8 @@
         }}
       },
       "oneOf": [
-        {"required": ["session", "filesystem", "access", "shells", "apps", "extensions"], "not": {"required": ["cwd"]}},
-        {"required": ["cwd"], "maxProperties": 1}
+        {"title": "whole", "required": ["session", "filesystem", "access", "shells", "apps", "extensions"], "not": {"required": ["cwd"]}},
+        {"title": "folder", "required": ["cwd"], "maxProperties": 1}
       ]
     },
     "id": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
@@ -266,7 +266,7 @@
       "properties": {
         "code": {"type": "string", "minLength": 1, "maxLength": 128, "x-vis-max-bytes": 128},
         "message": {"type": "string", "minLength": 1, "maxLength": 65536, "x-vis-max-bytes": 65536},
-        "data": true
+        "data": {"description": "The caller defines this value: it is the data of the error that its code raised."}
       },
       "required": ["code", "message"]
     },
@@ -279,7 +279,7 @@
     "success_reply": {
       "type": "object",
       "additionalProperties": false,
-      "properties": {"id": {"$ref": "#/$defs/id"}, "value": true},
+      "properties": {"id": {"$ref": "#/$defs/id"}, "value": {"description": "The operation defines its answer."}},
       "required": ["id", "value"]
     },
     "ack": {
@@ -423,7 +423,7 @@
             "reusable": {"type": "boolean"},
             "last_seq": {"type": "integer", "minimum": 0, "maximum": 2048},
             "truncated": {"type": "boolean"},
-            "value": true,
+            "value": {"description": "The caller chooses the code, and this is what it gives."},
             "display": {"type": "string", "minLength": 0, "maxLength": 65536, "x-vis-max-bytes": 65536},
             "fault": {"$ref": "#/$defs/fault"},
             "repair": {"$ref": "#/$defs/repair"}

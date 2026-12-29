@@ -84,6 +84,8 @@ fn generate(root: &Path, check: bool) -> std::io::Result<()> {
     open_objects::check(root)?;
     let schema = openapi::read_schema(root, "gateway");
     let attach_limits = attach::limits(&schema)?;
+    let council = openapi::read_schema(root, "council");
+    let runtime_package = openapi::read_schema(root, "runtime-package");
     let session_peer = openapi::read_schema(root, "runtime-session");
     let Some(session_peer_limits) = session_peer_limits(&session_peer) else {
         return Err(std::io::Error::other(
@@ -111,6 +113,54 @@ fn generate(root: &Path, check: bool) -> std::io::Result<()> {
         (
             root.join("crates/wire/vis-contract/src/limits_gen.rs"),
             limits(&[
+                (
+                    &openapi::read_schema(root, "activity"),
+                    "/$defs/projection/x-vis-max-event-bytes",
+                    "The most bytes of the Activity of one block in an event.",
+                    "ACTIVITY_EVENT_BYTES: usize",
+                ),
+                (
+                    &council,
+                    "/$defs/publish/properties/content/x-vis-max-bytes",
+                    "The most bytes of a Council message.",
+                    "COUNCIL_CONTENT_BYTES: usize",
+                ),
+                (
+                    &council,
+                    "/$defs/publish/properties/title/x-vis-max-bytes",
+                    "The most bytes of the title of a Council thread.",
+                    "COUNCIL_TITLE_BYTES: usize",
+                ),
+                (
+                    &council,
+                    "/$defs/publish/properties/idempotency_key/x-vis-max-bytes",
+                    "The most bytes of the idempotency key of a Council message.",
+                    "COUNCIL_KEY_BYTES: usize",
+                ),
+                (
+                    &council,
+                    "/$defs/entry_page/x-vis-max-bytes",
+                    "The most bytes of one page of Council messages.",
+                    "COUNCIL_PAGE_BYTES: usize",
+                ),
+                (
+                    &runtime_package,
+                    "/x-vis-max-descriptor-bytes/1",
+                    "The most bytes of a runtime descriptor of version 1.",
+                    "FIRST_DESCRIPTOR_BYTES: usize",
+                ),
+                (
+                    &runtime_package,
+                    "/x-vis-max-descriptor-bytes/3",
+                    "The most bytes of a runtime descriptor.",
+                    "DESCRIPTOR_BYTES: usize",
+                ),
+                (
+                    &openapi::read_schema(root, "view"),
+                    "/$defs/patch_event/x-vis-elide-above-chars",
+                    "A stream leaves out a view or a patch of an app with more characters.",
+                    "ELIDE_ABOVE_CHARS: usize",
+                ),
                 (
                     &openapi::read_schema(root, "agents"),
                     "/x-vis-max-active-children",

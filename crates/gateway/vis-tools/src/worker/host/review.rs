@@ -1,7 +1,7 @@
 //! Verify a complete package, not only its executable or descriptor.
 
 use crate::worker::host::{Package, package::NAME};
-use vis_contract::package::{InstallRecord, MAX_DESCRIPTOR_BYTES};
+use vis_contract::{DESCRIPTOR_BYTES, package::InstallRecord};
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod cache;
@@ -350,9 +350,9 @@ fn tree_bytes(
 fn manifest_bytes(path: &Path) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
     input(path)?
-        .take(MAX_DESCRIPTOR_BYTES as u64 + 1)
+        .take(DESCRIPTOR_BYTES as u64 + 1)
         .read_to_end(&mut bytes)?;
-    if bytes.len() > MAX_DESCRIPTOR_BYTES {
+    if bytes.len() > DESCRIPTOR_BYTES {
         return Err(changed_manifest());
     }
     Ok(bytes)

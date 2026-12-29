@@ -6,6 +6,7 @@ use serde_json::Value;
 use std::sync::{Arc, Weak};
 use vis_codec::lock::Lock;
 use vis_contract::{
+    ACTIVITY_EVENT_BYTES,
     activity::{self, Presentation, Presenter, Projection, Signal, State},
     foreign,
     worker::CallId,
@@ -25,7 +26,6 @@ pub(in super::super) struct Activity {
 
 type Form = (Arc<Run>, u64, u64);
 const MAX_ROWS: usize = 64;
-const MAX_PRESENTATION: usize = 256 * 1024;
 
 /// The calls of the block that runs.
 struct Block {
@@ -142,7 +142,7 @@ impl Row {
         }
         let grouped: Grouped<'_> = fields(value)?;
         let rows = [&grouped.failures, &grouped.diagnostics];
-        let mut budget = MAX_PRESENTATION;
+        let mut budget = ACTIVITY_EVENT_BYTES;
         for row in rows.into_iter().flatten().flatten() {
             budget = budget.checked_sub(row.expanded()?)?;
         }
@@ -165,7 +165,7 @@ impl Row {
             | Presenter::List => return None,
         };
         let bytes = vis_codec::wire::json_len(&card);
-        (bytes <= MAX_PRESENTATION).then_some((card, bytes))
+        (bytes <= ACTIVITY_EVENT_BYTES).then_some((card, bytes))
     }
 }
 
@@ -319,7 +319,7 @@ impl Activity {
             let changed = new.is_some() || row.shown().is_some();
             if let Some((new, bytes)) = new {
                 let size = p.bytes - row.bytes + bytes;
-                if bytes > MAX_PRESENTATION || size > 2 * MAX_PRESENTATION {
+                if bytes > ACTIVITY_EVENT_BYTES || size > 2 * ACTIVITY_EVENT_BYTES {
                     return Ok(true);
                 }
                 row.presentation = Some(new);

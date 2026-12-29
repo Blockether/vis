@@ -1,8 +1,7 @@
 {
   "valid_frames": [
-    {"definition": "hook_payload", "value": {"op": "evaluate", "args": ["code"], "result": 2}},
+    {"definition": "hook_payload", "value": {"op": "evaluate", "args": ["code"], "result": {"output": "2", "error": null}}},
     {"definition": "slash_payload", "value": {"args": ["Ada"], "raw": "/greet Ada", "channel": "web", "session_id": "example", "session_root": "/project", "project_root": "/project"}},
-    {"definition": "callback_environment", "value": {"cwd": "/project", "session_root": "/project", "project_root": null, "session_id": "example", "channel": "web"}},
     {
       "definition": "state-set_service",
       "value": {"payload": {"key": "visits", "value": 2}, "result": null}
@@ -68,7 +67,7 @@
   ],
   "invalid_frames": [
     {"definition": "hook_payload", "value": {"op": "evaluate"}},
-    {"definition": "hook_payload", "value": {"phase": "other", "environment": {}, "provider": {}}},
+    {"definition": "hook_payload", "value": {"op": "evaluate", "args": ["code"], "result": 2}},
     {"definition": "slash_payload", "value": {"args": "Ada", "raw": "/greet Ada", "channel": "web", "session_id": "example", "session_root": "/project", "project_root": "/project"}},
     {
       "definition": "state-set_service",

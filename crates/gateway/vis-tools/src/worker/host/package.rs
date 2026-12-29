@@ -9,9 +9,12 @@ use std::{
     process::Command,
     sync::Arc,
 };
-use vis_contract::package::{
-    Commands, Descriptor, DescriptorError, InstallRecord, MAX_DESCRIPTOR_BYTES, PackageOperation,
-    Target, parse_descriptor, segment, valid_id,
+use vis_contract::{
+    DESCRIPTOR_BYTES,
+    package::{
+        Commands, Descriptor, DescriptorError, InstallRecord, PackageOperation, Target,
+        parse_descriptor, segment, valid_id,
+    },
 };
 
 pub(crate) const NAME: &str = "vis-runtime.json";
@@ -516,7 +519,7 @@ fn read_descriptor(root: &Path) -> io::Result<(Descriptor, String)> {
     let path = root.join(NAME);
     let mut bytes = Vec::new();
     open_descriptor(&path)?
-        .take(MAX_DESCRIPTOR_BYTES as u64 + 1)
+        .take(DESCRIPTOR_BYTES as u64 + 1)
         .read_to_end(&mut bytes)?;
     let descriptor = parse_descriptor(&bytes).map_err(|error| match error {
         DescriptorError::TooLarge => bad("Reduce vis-runtime.json to its version byte limit"),

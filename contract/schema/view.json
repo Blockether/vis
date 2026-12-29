@@ -535,7 +535,7 @@
       "x-vis-elide-above-chars": 16384
     },
     "view_delta": {
-      "description": "One published frame of an app, as a read with `since` gives it. The gateway keeps the newest frames of an app while their strings hold at most `x-vis-chars-kept` characters. It answers the whole view when the frames hold more characters than the view.",
+      "description": "One published frame of an app, as a read with `since` gives it. The gateway keeps the last 32 frames of an app. It answers the whole view when a frame after `since` is gone, or when the frames hold as many characters as the view.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -550,8 +550,7 @@
       "required": [
         "first_seq",
         "patch"
-      ],
-      "x-vis-chars-kept": 262144
+      ]
     },
     "option": {
       "type": "object",
@@ -2338,10 +2337,10 @@
               "const": false,
               "readOnly": true
             },
-            "default": {},
+            "default": {"description": "The extension chooses the answer that the field starts with."},
             "validate": {
               "type": "array",
-              "items": {},
+              "items": {"description": "The extension keeps this function and runs it. A field that Vis gets has none."},
               "minItems": 1
             },
             "options": {
@@ -2812,7 +2811,6 @@
               "$ref": "common.json#/$defs/non_blank_string"
             },
             "alt": {
-              "x-vis-source-text": "an image needs alt text of {min} to {max} characters",
               "description": "What the picture shows, for a person who cannot see it.",
               "type": "string",
               "minLength": 1,
@@ -2875,7 +2873,6 @@
               "$ref": "#/$defs/canvas_media/properties/kind"
             },
             "alt": {
-              "x-vis-source-text": "a media node needs alt text of {min} to {max} characters",
               "description": "What the sound or the video holds, for a person who cannot play it.",
               "type": "string",
               "minLength": 1,
@@ -3239,13 +3236,10 @@
               "const": false,
               "readOnly": true
             },
-            "default": {
-              "default": false,
-              "x-vis-fill": true
-            },
+            "default": {"description": "The extension chooses the answer that the field starts with.", "default": false, "x-vis-fill": true},
             "validate": {
               "type": "array",
-              "items": {},
+              "items": {"description": "The extension keeps this function and runs it. A field that Vis gets has none."},
               "minItems": 1
             },
             "value": {
@@ -3307,7 +3301,7 @@
             },
             "validate": {
               "type": "array",
-              "items": {},
+              "items": {"description": "The extension keeps this function and runs it. A field that Vis gets has none."},
               "minItems": 1
             },
             "mode": {
@@ -3375,10 +3369,10 @@
               "const": false,
               "readOnly": true
             },
-            "default": {},
+            "default": {"description": "The extension chooses the answer that the field starts with."},
             "validate": {
               "type": "array",
-              "items": {},
+              "items": {"description": "The extension keeps this function and runs it. A field that Vis gets has none."},
               "minItems": 1
             },
             "min_length": {
@@ -3443,10 +3437,10 @@
               "const": true,
               "readOnly": true
             },
-            "default": {},
+            "default": {"description": "The extension chooses the answer that the field starts with."},
             "validate": {
               "type": "array",
-              "items": {},
+              "items": {"description": "The extension keeps this function and runs it. A field that Vis gets has none."},
               "minItems": 1
             },
             "min_length": {
@@ -3517,10 +3511,10 @@
               "const": true,
               "readOnly": true
             },
-            "default": {},
+            "default": {"description": "The extension chooses the answer that the field starts with."},
             "validate": {
               "type": "array",
-              "items": {},
+              "items": {"description": "The extension keeps this function and runs it. A field that Vis gets has none."},
               "minItems": 1
             },
             "min_length": {
@@ -3585,10 +3579,10 @@
               "const": false,
               "readOnly": true
             },
-            "default": {},
+            "default": {"description": "The extension chooses the answer that the field starts with."},
             "validate": {
               "type": "array",
-              "items": {},
+              "items": {"description": "The extension keeps this function and runs it. A field that Vis gets has none."},
               "minItems": 1
             },
             "min_length": {
@@ -3656,12 +3650,10 @@
               "const": false,
               "readOnly": true
             },
-            "default": {
-              "x-vis-fill": "min"
-            },
+            "default": {"description": "The extension chooses the answer that the field starts with.", "x-vis-fill": "min"},
             "validate": {
               "type": "array",
-              "items": {},
+              "items": {"description": "The extension keeps this function and runs it. A field that Vis gets has none."},
               "minItems": 1
             },
             "min": {
@@ -3733,10 +3725,10 @@
               "const": false,
               "readOnly": true
             },
-            "default": {},
+            "default": {"description": "The extension chooses the answer that the field starts with."},
             "validate": {
               "type": "array",
-              "items": {},
+              "items": {"description": "The extension keeps this function and runs it. A field that Vis gets has none."},
               "minItems": 1
             },
             "options": {
@@ -4006,9 +3998,7 @@
         }
       ]
     },
-    "expr": {
-      "description": "A client expression: a JSON literal, or a map with one operator such as `$state`, `$item`, `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the operators and their results. The gateway compiles it and refuses an unknown operator, a deep or large expression, or a state path that the view state does not declare."
-    },
+    "expr": {"description": "A client expression. The extension chooses a JSON literal, or a map with one operator such as `$state`, `$item`, `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the operators and their results. The gateway compiles it and refuses an unknown operator, a deep or large expression, or a state path that the view state does not declare."},
     "bind": {
       "type": "object",
       "minProperties": 1,
@@ -4405,42 +4395,7 @@
         "lightning",
         "board"
       ],
-      "default": "app",
-      "x-vis-terminal": {
-        "app": "[]",
-        "review": "+-",
-        "code": "<>",
-        "terminal": ">_",
-        "files": "/=",
-        "search": "/?",
-        "git": "o-",
-        "branch": "|/",
-        "checklist": "[x]",
-        "chart": "_|",
-        "dashboard": "::",
-        "activity": "~^",
-        "calendar": "#D",
-        "clock": "@t",
-        "mail": "@",
-        "chat": "\"\"",
-        "users": "oo",
-        "globe": "(o)",
-        "database": "(=)",
-        "cloud": "~~",
-        "server": "[=]",
-        "shield": "<+>",
-        "lock": "[#]",
-        "key": "o=",
-        "settings": "(*)",
-        "tools": "/T",
-        "rocket": "/^",
-        "flask": "/\\",
-        "music": "~M",
-        "image": "[^]",
-        "book": "|=",
-        "lightning": "/Z",
-        "board": "|||"
-      }
+      "default": "app"
     },
     "app_scope": {
       "description": "Who an app belongs to. A `session` app belongs to the session that opened it. A `global` app belongs to no session: only an SDK program opens it, through `POST /v1/apps`.",

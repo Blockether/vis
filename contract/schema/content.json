@@ -158,9 +158,9 @@
                 "running"
               ]
             },
-            "input": {},
-            "output": {},
-            "error": {}
+            "input": {"description": "The model chooses the arguments of the tool."},
+            "output": {"description": "The tool defines its result."},
+            "error": {"description": "The tool defines its error."}
           },
           "required": [
             "id",

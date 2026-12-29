@@ -45,7 +45,7 @@
           "maxLength": 300,
           "pattern": "^[^\\r\\n]+$"
         },
-        "default": {},
+        "default": {"description": "The extension chooses the value of a scope without one. It has the form of `type`."},
         "owner": {
           "anyOf": [
             {
@@ -88,7 +88,7 @@
         },
         "choices": {
           "type": "array",
-          "items": {},
+          "items": {"description": "The extension chooses these values."},
           "minItems": 1
         },
         "channels": {
@@ -98,10 +98,8 @@
           },
           "minItems": 1
         },
-        "visible_fn": {},
-        "on_change_fn": {
-          "description": "Local callback that receives the id, old value, new value and scope once after a write changes the effective value."
-        },
+        "visible_fn": {"description": "The extension defines this function. Settings show the row while it returns true."},
+        "on_change_fn": {"description": "The extension defines this function. It receives the id, old value, new value and scope once after a write changes the effective value."},
         "scopes": {
           "type": "array",
           "items": {
@@ -131,15 +129,9 @@
           "$ref": "gateway.json#/$defs/presets_options",
           "description": "Static data that the editor of an object setting needs. Only a presets editor has it."
         },
-        "validate_fn": {
-          "description": "Local callback that receives a candidate object value and returns nil when it is valid, else a message for the person."
-        },
-        "preview_fn": {
-          "description": "Local callback that receives a slot id and a slot value and previews them, for an editor with is_previewable."
-        },
-        "check_fn": {
-          "description": "Optional local callback that also checks an object value that a person writes. It can read the machine, so reading saved settings never calls it. It returns nil or a message."
-        }
+        "validate_fn": {"description": "The extension defines this function. It receives a candidate object value and returns nil when it is valid, else a message for the person."},
+        "preview_fn": {"description": "The extension defines this function. It receives a slot id and a slot value and previews them, for an editor with is_previewable."},
+        "check_fn": {"description": "The extension defines this function. It also checks an object value that a person writes. It can read the machine, so reading saved settings never calls it. It returns nil or a message."}
       },
       "required": [
         "id",

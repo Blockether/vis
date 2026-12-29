@@ -999,10 +999,10 @@ pub struct ComponentStatus {
     /// Bounds: `default` false.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_growing: Option<bool>,
-    /// A client expression: a JSON literal, or a map with one operator such as `$state`, `$item`,
-    /// `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the operators and their
-    /// results. The gateway compiles it and refuses an unknown operator, a deep or large
-    /// expression, or a state path that the view state does not declare.
+    /// A client expression. The extension chooses a JSON literal, or a map with one operator such
+    /// as `$state`, `$item`, `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the
+    /// operators and their results. The gateway compiles it and refuses an unknown operator, a deep
+    /// or large expression, or a state path that the view state does not declare.
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub when: crate::nullable::Nullable<crate::open::Any>,
     /// Node fields that the client computes from the view state. Each key names a field of this
@@ -1055,10 +1055,10 @@ pub struct ComponentProgress {
     /// Bounds: `default` false.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_growing: Option<bool>,
-    /// A client expression: a JSON literal, or a map with one operator such as `$state`, `$item`,
-    /// `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the operators and their
-    /// results. The gateway compiles it and refuses an unknown operator, a deep or large
-    /// expression, or a state path that the view state does not declare.
+    /// A client expression. The extension chooses a JSON literal, or a map with one operator such
+    /// as `$state`, `$item`, `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the
+    /// operators and their results. The gateway compiles it and refuses an unknown operator, a deep
+    /// or large expression, or a state path that the view state does not declare.
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub when: crate::nullable::Nullable<crate::open::Any>,
     /// Node fields that the client computes from the view state. Each key names a field of this
@@ -1112,10 +1112,10 @@ pub struct ComponentSteps {
     /// Bounds: `default` false.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_growing: Option<bool>,
-    /// A client expression: a JSON literal, or a map with one operator such as `$state`, `$item`,
-    /// `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the operators and their
-    /// results. The gateway compiles it and refuses an unknown operator, a deep or large
-    /// expression, or a state path that the view state does not declare.
+    /// A client expression. The extension chooses a JSON literal, or a map with one operator such
+    /// as `$state`, `$item`, `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the
+    /// operators and their results. The gateway compiles it and refuses an unknown operator, a deep
+    /// or large expression, or a state path that the view state does not declare.
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub when: crate::nullable::Nullable<crate::open::Any>,
     /// Node fields that the client computes from the view state. Each key names a field of this
@@ -1161,10 +1161,10 @@ pub struct ComponentTimeline {
     /// Bounds: `default` false.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_growing: Option<bool>,
-    /// A client expression: a JSON literal, or a map with one operator such as `$state`, `$item`,
-    /// `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the operators and their
-    /// results. The gateway compiles it and refuses an unknown operator, a deep or large
-    /// expression, or a state path that the view state does not declare.
+    /// A client expression. The extension chooses a JSON literal, or a map with one operator such
+    /// as `$state`, `$item`, `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the
+    /// operators and their results. The gateway compiles it and refuses an unknown operator, a deep
+    /// or large expression, or a state path that the view state does not declare.
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub when: crate::nullable::Nullable<crate::open::Any>,
     /// Node fields that the client computes from the view state. Each key names a field of this
@@ -1210,10 +1210,10 @@ pub struct ComponentBadge {
     /// Bounds: `default` false.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_growing: Option<bool>,
-    /// A client expression: a JSON literal, or a map with one operator such as `$state`, `$item`,
-    /// `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the operators and their
-    /// results. The gateway compiles it and refuses an unknown operator, a deep or large
-    /// expression, or a state path that the view state does not declare.
+    /// A client expression. The extension chooses a JSON literal, or a map with one operator such
+    /// as `$state`, `$item`, `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the
+    /// operators and their results. The gateway compiles it and refuses an unknown operator, a deep
+    /// or large expression, or a state path that the view state does not declare.
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub when: crate::nullable::Nullable<crate::open::Any>,
     /// Node fields that the client computes from the view state. Each key names a field of this
@@ -1259,10 +1259,10 @@ pub struct ComponentList {
     /// Bounds: `default` false.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_growing: Option<bool>,
-    /// A client expression: a JSON literal, or a map with one operator such as `$state`, `$item`,
-    /// `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the operators and their
-    /// results. The gateway compiles it and refuses an unknown operator, a deep or large
-    /// expression, or a state path that the view state does not declare.
+    /// A client expression. The extension chooses a JSON literal, or a map with one operator such
+    /// as `$state`, `$item`, `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the
+    /// operators and their results. The gateway compiles it and refuses an unknown operator, a deep
+    /// or large expression, or a state path that the view state does not declare.
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub when: crate::nullable::Nullable<crate::open::Any>,
     /// Node fields that the client computes from the view state. Each key names a field of this
@@ -1311,10 +1311,10 @@ pub struct ComponentChart {
     /// Bounds: `default` false.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_growing: Option<bool>,
-    /// A client expression: a JSON literal, or a map with one operator such as `$state`, `$item`,
-    /// `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the operators and their
-    /// results. The gateway compiles it and refuses an unknown operator, a deep or large
-    /// expression, or a state path that the view state does not declare.
+    /// A client expression. The extension chooses a JSON literal, or a map with one operator such
+    /// as `$state`, `$item`, `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the
+    /// operators and their results. The gateway compiles it and refuses an unknown operator, a deep
+    /// or large expression, or a state path that the view state does not declare.
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub when: crate::nullable::Nullable<crate::open::Any>,
     /// Node fields that the client computes from the view state. Each key names a field of this
@@ -1368,10 +1368,10 @@ pub struct ComponentLog {
     /// Bounds: `default` false.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_growing: Option<bool>,
-    /// A client expression: a JSON literal, or a map with one operator such as `$state`, `$item`,
-    /// `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the operators and their
-    /// results. The gateway compiles it and refuses an unknown operator, a deep or large
-    /// expression, or a state path that the view state does not declare.
+    /// A client expression. The extension chooses a JSON literal, or a map with one operator such
+    /// as `$state`, `$item`, `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the
+    /// operators and their results. The gateway compiles it and refuses an unknown operator, a deep
+    /// or large expression, or a state path that the view state does not declare.
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub when: crate::nullable::Nullable<crate::open::Any>,
     /// Node fields that the client computes from the view state. Each key names a field of this
@@ -1431,10 +1431,10 @@ pub struct ComponentTable {
     /// Bounds: `default` false.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_growing: Option<bool>,
-    /// A client expression: a JSON literal, or a map with one operator such as `$state`, `$item`,
-    /// `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the operators and their
-    /// results. The gateway compiles it and refuses an unknown operator, a deep or large
-    /// expression, or a state path that the view state does not declare.
+    /// A client expression. The extension chooses a JSON literal, or a map with one operator such
+    /// as `$state`, `$item`, `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the
+    /// operators and their results. The gateway compiles it and refuses an unknown operator, a deep
+    /// or large expression, or a state path that the view state does not declare.
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub when: crate::nullable::Nullable<crate::open::Any>,
     /// Node fields that the client computes from the view state. Each key names a field of this
@@ -1517,10 +1517,10 @@ pub struct ComponentLink {
     /// Bounds: `default` false.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_growing: Option<bool>,
-    /// A client expression: a JSON literal, or a map with one operator such as `$state`, `$item`,
-    /// `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the operators and their
-    /// results. The gateway compiles it and refuses an unknown operator, a deep or large
-    /// expression, or a state path that the view state does not declare.
+    /// A client expression. The extension chooses a JSON literal, or a map with one operator such
+    /// as `$state`, `$item`, `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the
+    /// operators and their results. The gateway compiles it and refuses an unknown operator, a deep
+    /// or large expression, or a state path that the view state does not declare.
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub when: crate::nullable::Nullable<crate::open::Any>,
     /// Node fields that the client computes from the view state. Each key names a field of this
@@ -1563,10 +1563,10 @@ pub struct ComponentCard {
     /// Bounds: `default` false.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_growing: Option<bool>,
-    /// A client expression: a JSON literal, or a map with one operator such as `$state`, `$item`,
-    /// `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the operators and their
-    /// results. The gateway compiles it and refuses an unknown operator, a deep or large
-    /// expression, or a state path that the view state does not declare.
+    /// A client expression. The extension chooses a JSON literal, or a map with one operator such
+    /// as `$state`, `$item`, `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the
+    /// operators and their results. The gateway compiles it and refuses an unknown operator, a deep
+    /// or large expression, or a state path that the view state does not declare.
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub when: crate::nullable::Nullable<crate::open::Any>,
     /// Node fields that the client computes from the view state. Each key names a field of this
@@ -1634,10 +1634,10 @@ pub struct ComponentFlex {
     /// Bounds: `default` false.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_growing: Option<bool>,
-    /// A client expression: a JSON literal, or a map with one operator such as `$state`, `$item`,
-    /// `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the operators and their
-    /// results. The gateway compiles it and refuses an unknown operator, a deep or large
-    /// expression, or a state path that the view state does not declare.
+    /// A client expression. The extension chooses a JSON literal, or a map with one operator such
+    /// as `$state`, `$item`, `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the
+    /// operators and their results. The gateway compiles it and refuses an unknown operator, a deep
+    /// or large expression, or a state path that the view state does not declare.
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub when: crate::nullable::Nullable<crate::open::Any>,
     /// Node fields that the client computes from the view state. Each key names a field of this
@@ -1697,10 +1697,10 @@ pub struct ComponentGrid {
     /// Bounds: `default` false.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_growing: Option<bool>,
-    /// A client expression: a JSON literal, or a map with one operator such as `$state`, `$item`,
-    /// `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the operators and their
-    /// results. The gateway compiles it and refuses an unknown operator, a deep or large
-    /// expression, or a state path that the view state does not declare.
+    /// A client expression. The extension chooses a JSON literal, or a map with one operator such
+    /// as `$state`, `$item`, `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the
+    /// operators and their results. The gateway compiles it and refuses an unknown operator, a deep
+    /// or large expression, or a state path that the view state does not declare.
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub when: crate::nullable::Nullable<crate::open::Any>,
     /// Node fields that the client computes from the view state. Each key names a field of this
@@ -1754,10 +1754,10 @@ pub struct ComponentSection {
     /// Bounds: `default` false.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_growing: Option<bool>,
-    /// A client expression: a JSON literal, or a map with one operator such as `$state`, `$item`,
-    /// `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the operators and their
-    /// results. The gateway compiles it and refuses an unknown operator, a deep or large
-    /// expression, or a state path that the view state does not declare.
+    /// A client expression. The extension chooses a JSON literal, or a map with one operator such
+    /// as `$state`, `$item`, `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the
+    /// operators and their results. The gateway compiles it and refuses an unknown operator, a deep
+    /// or large expression, or a state path that the view state does not declare.
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub when: crate::nullable::Nullable<crate::open::Any>,
     /// Node fields that the client computes from the view state. Each key names a field of this
@@ -1810,10 +1810,10 @@ pub struct ComponentCollapsible {
     /// Bounds: `default` false.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_growing: Option<bool>,
-    /// A client expression: a JSON literal, or a map with one operator such as `$state`, `$item`,
-    /// `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the operators and their
-    /// results. The gateway compiles it and refuses an unknown operator, a deep or large
-    /// expression, or a state path that the view state does not declare.
+    /// A client expression. The extension chooses a JSON literal, or a map with one operator such
+    /// as `$state`, `$item`, `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the
+    /// operators and their results. The gateway compiles it and refuses an unknown operator, a deep
+    /// or large expression, or a state path that the view state does not declare.
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub when: crate::nullable::Nullable<crate::open::Any>,
     /// Node fields that the client computes from the view state. Each key names a field of this
@@ -1869,10 +1869,10 @@ pub struct ComponentDialog {
     /// Bounds: `default` false.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_growing: Option<bool>,
-    /// A client expression: a JSON literal, or a map with one operator such as `$state`, `$item`,
-    /// `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the operators and their
-    /// results. The gateway compiles it and refuses an unknown operator, a deep or large
-    /// expression, or a state path that the view state does not declare.
+    /// A client expression. The extension chooses a JSON literal, or a map with one operator such
+    /// as `$state`, `$item`, `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the
+    /// operators and their results. The gateway compiles it and refuses an unknown operator, a deep
+    /// or large expression, or a state path that the view state does not declare.
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub when: crate::nullable::Nullable<crate::open::Any>,
     /// Node fields that the client computes from the view state. Each key names a field of this
@@ -1927,10 +1927,10 @@ pub struct ComponentMenu {
     /// Bounds: `default` false.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_growing: Option<bool>,
-    /// A client expression: a JSON literal, or a map with one operator such as `$state`, `$item`,
-    /// `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the operators and their
-    /// results. The gateway compiles it and refuses an unknown operator, a deep or large
-    /// expression, or a state path that the view state does not declare.
+    /// A client expression. The extension chooses a JSON literal, or a map with one operator such
+    /// as `$state`, `$item`, `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the
+    /// operators and their results. The gateway compiles it and refuses an unknown operator, a deep
+    /// or large expression, or a state path that the view state does not declare.
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub when: crate::nullable::Nullable<crate::open::Any>,
     /// Node fields that the client computes from the view state. Each key names a field of this
@@ -1986,6 +1986,7 @@ pub struct ComponentToggle {
     /// Bounds: only `false`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_secret: Option<bool>,
+    /// The extension chooses the answer that the field starts with.
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub default: crate::nullable::Nullable<crate::open::Any>,
     /// Bounds: `minItems` 1.
@@ -1999,10 +2000,10 @@ pub struct ComponentToggle {
     /// Bounds: `default` false.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_growing: Option<bool>,
-    /// A client expression: a JSON literal, or a map with one operator such as `$state`, `$item`,
-    /// `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the operators and their
-    /// results. The gateway compiles it and refuses an unknown operator, a deep or large
-    /// expression, or a state path that the view state does not declare.
+    /// A client expression. The extension chooses a JSON literal, or a map with one operator such
+    /// as `$state`, `$item`, `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the
+    /// operators and their results. The gateway compiles it and refuses an unknown operator, a deep
+    /// or large expression, or a state path that the view state does not declare.
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub when: crate::nullable::Nullable<crate::open::Any>,
     /// Node fields that the client computes from the view state. Each key names a field of this
@@ -2060,10 +2061,10 @@ pub struct ComponentParagraph {
     /// Bounds: `default` false.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_growing: Option<bool>,
-    /// A client expression: a JSON literal, or a map with one operator such as `$state`, `$item`,
-    /// `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the operators and their
-    /// results. The gateway compiles it and refuses an unknown operator, a deep or large
-    /// expression, or a state path that the view state does not declare.
+    /// A client expression. The extension chooses a JSON literal, or a map with one operator such
+    /// as `$state`, `$item`, `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the
+    /// operators and their results. The gateway compiles it and refuses an unknown operator, a deep
+    /// or large expression, or a state path that the view state does not declare.
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub when: crate::nullable::Nullable<crate::open::Any>,
     /// Node fields that the client computes from the view state. Each key names a field of this
@@ -2109,10 +2110,10 @@ pub struct ComponentHeading {
     /// Bounds: `default` false.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_growing: Option<bool>,
-    /// A client expression: a JSON literal, or a map with one operator such as `$state`, `$item`,
-    /// `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the operators and their
-    /// results. The gateway compiles it and refuses an unknown operator, a deep or large
-    /// expression, or a state path that the view state does not declare.
+    /// A client expression. The extension chooses a JSON literal, or a map with one operator such
+    /// as `$state`, `$item`, `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the
+    /// operators and their results. The gateway compiles it and refuses an unknown operator, a deep
+    /// or large expression, or a state path that the view state does not declare.
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub when: crate::nullable::Nullable<crate::open::Any>,
     /// Node fields that the client computes from the view state. Each key names a field of this
@@ -2161,10 +2162,10 @@ pub struct ComponentCode {
     /// Bounds: `default` false.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_growing: Option<bool>,
-    /// A client expression: a JSON literal, or a map with one operator such as `$state`, `$item`,
-    /// `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the operators and their
-    /// results. The gateway compiles it and refuses an unknown operator, a deep or large
-    /// expression, or a state path that the view state does not declare.
+    /// A client expression. The extension chooses a JSON literal, or a map with one operator such
+    /// as `$state`, `$item`, `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the
+    /// operators and their results. The gateway compiles it and refuses an unknown operator, a deep
+    /// or large expression, or a state path that the view state does not declare.
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub when: crate::nullable::Nullable<crate::open::Any>,
     /// Node fields that the client computes from the view state. Each key names a field of this
@@ -2224,10 +2225,10 @@ pub struct ComponentTally {
     /// Bounds: `default` false.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_growing: Option<bool>,
-    /// A client expression: a JSON literal, or a map with one operator such as `$state`, `$item`,
-    /// `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the operators and their
-    /// results. The gateway compiles it and refuses an unknown operator, a deep or large
-    /// expression, or a state path that the view state does not declare.
+    /// A client expression. The extension chooses a JSON literal, or a map with one operator such
+    /// as `$state`, `$item`, `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the
+    /// operators and their results. The gateway compiles it and refuses an unknown operator, a deep
+    /// or large expression, or a state path that the view state does not declare.
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub when: crate::nullable::Nullable<crate::open::Any>,
     /// Node fields that the client computes from the view state. Each key names a field of this
@@ -2280,10 +2281,10 @@ pub struct ComponentCompare {
     /// Bounds: `default` false.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_growing: Option<bool>,
-    /// A client expression: a JSON literal, or a map with one operator such as `$state`, `$item`,
-    /// `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the operators and their
-    /// results. The gateway compiles it and refuses an unknown operator, a deep or large
-    /// expression, or a state path that the view state does not declare.
+    /// A client expression. The extension chooses a JSON literal, or a map with one operator such
+    /// as `$state`, `$item`, `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the
+    /// operators and their results. The gateway compiles it and refuses an unknown operator, a deep
+    /// or large expression, or a state path that the view state does not declare.
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub when: crate::nullable::Nullable<crate::open::Any>,
     /// Node fields that the client computes from the view state. Each key names a field of this
@@ -2330,10 +2331,10 @@ pub struct ComponentSpinner {
     /// Bounds: `default` false.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_growing: Option<bool>,
-    /// A client expression: a JSON literal, or a map with one operator such as `$state`, `$item`,
-    /// `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the operators and their
-    /// results. The gateway compiles it and refuses an unknown operator, a deep or large
-    /// expression, or a state path that the view state does not declare.
+    /// A client expression. The extension chooses a JSON literal, or a map with one operator such
+    /// as `$state`, `$item`, `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the
+    /// operators and their results. The gateway compiles it and refuses an unknown operator, a deep
+    /// or large expression, or a state path that the view state does not declare.
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub when: crate::nullable::Nullable<crate::open::Any>,
     /// Node fields that the client computes from the view state. Each key names a field of this
@@ -2385,10 +2386,10 @@ pub struct ComponentButton {
     /// Bounds: `default` false.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_growing: Option<bool>,
-    /// A client expression: a JSON literal, or a map with one operator such as `$state`, `$item`,
-    /// `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the operators and their
-    /// results. The gateway compiles it and refuses an unknown operator, a deep or large
-    /// expression, or a state path that the view state does not declare.
+    /// A client expression. The extension chooses a JSON literal, or a map with one operator such
+    /// as `$state`, `$item`, `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the
+    /// operators and their results. The gateway compiles it and refuses an unknown operator, a deep
+    /// or large expression, or a state path that the view state does not declare.
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub when: crate::nullable::Nullable<crate::open::Any>,
     /// Node fields that the client computes from the view state. Each key names a field of this
@@ -2468,10 +2469,10 @@ pub struct ComponentDivider {
     /// Bounds: `default` false.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_growing: Option<bool>,
-    /// A client expression: a JSON literal, or a map with one operator such as `$state`, `$item`,
-    /// `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the operators and their
-    /// results. The gateway compiles it and refuses an unknown operator, a deep or large
-    /// expression, or a state path that the view state does not declare.
+    /// A client expression. The extension chooses a JSON literal, or a map with one operator such
+    /// as `$state`, `$item`, `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the
+    /// operators and their results. The gateway compiles it and refuses an unknown operator, a deep
+    /// or large expression, or a state path that the view state does not declare.
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub when: crate::nullable::Nullable<crate::open::Any>,
     /// Node fields that the client computes from the view state. Each key names a field of this
@@ -2510,10 +2511,10 @@ pub struct ComponentDiff {
     /// Bounds: `default` false.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_growing: Option<bool>,
-    /// A client expression: a JSON literal, or a map with one operator such as `$state`, `$item`,
-    /// `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the operators and their
-    /// results. The gateway compiles it and refuses an unknown operator, a deep or large
-    /// expression, or a state path that the view state does not declare.
+    /// A client expression. The extension chooses a JSON literal, or a map with one operator such
+    /// as `$state`, `$item`, `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the
+    /// operators and their results. The gateway compiles it and refuses an unknown operator, a deep
+    /// or large expression, or a state path that the view state does not declare.
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub when: crate::nullable::Nullable<crate::open::Any>,
     /// Node fields that the client computes from the view state. Each key names a field of this
@@ -2582,10 +2583,10 @@ pub struct ComponentImage {
     /// Bounds: `default` false.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_growing: Option<bool>,
-    /// A client expression: a JSON literal, or a map with one operator such as `$state`, `$item`,
-    /// `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the operators and their
-    /// results. The gateway compiles it and refuses an unknown operator, a deep or large
-    /// expression, or a state path that the view state does not declare.
+    /// A client expression. The extension chooses a JSON literal, or a map with one operator such
+    /// as `$state`, `$item`, `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the
+    /// operators and their results. The gateway compiles it and refuses an unknown operator, a deep
+    /// or large expression, or a state path that the view state does not declare.
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub when: crate::nullable::Nullable<crate::open::Any>,
     /// Node fields that the client computes from the view state. Each key names a field of this
@@ -2659,10 +2660,10 @@ pub struct ComponentMedia {
     /// Bounds: `default` false.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_growing: Option<bool>,
-    /// A client expression: a JSON literal, or a map with one operator such as `$state`, `$item`,
-    /// `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the operators and their
-    /// results. The gateway compiles it and refuses an unknown operator, a deep or large
-    /// expression, or a state path that the view state does not declare.
+    /// A client expression. The extension chooses a JSON literal, or a map with one operator such
+    /// as `$state`, `$item`, `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the
+    /// operators and their results. The gateway compiles it and refuses an unknown operator, a deep
+    /// or large expression, or a state path that the view state does not declare.
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub when: crate::nullable::Nullable<crate::open::Any>,
     /// Node fields that the client computes from the view state. Each key names a field of this
@@ -2734,10 +2735,10 @@ pub struct ComponentScene {
     /// Bounds: `default` false.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_growing: Option<bool>,
-    /// A client expression: a JSON literal, or a map with one operator such as `$state`, `$item`,
-    /// `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the operators and their
-    /// results. The gateway compiles it and refuses an unknown operator, a deep or large
-    /// expression, or a state path that the view state does not declare.
+    /// A client expression. The extension chooses a JSON literal, or a map with one operator such
+    /// as `$state`, `$item`, `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the
+    /// operators and their results. The gateway compiles it and refuses an unknown operator, a deep
+    /// or large expression, or a state path that the view state does not declare.
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub when: crate::nullable::Nullable<crate::open::Any>,
     /// Node fields that the client computes from the view state. Each key names a field of this
@@ -2786,10 +2787,10 @@ pub struct ComponentCanvas {
     /// Bounds: `default` false.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_growing: Option<bool>,
-    /// A client expression: a JSON literal, or a map with one operator such as `$state`, `$item`,
-    /// `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the operators and their
-    /// results. The gateway compiles it and refuses an unknown operator, a deep or large
-    /// expression, or a state path that the view state does not declare.
+    /// A client expression. The extension chooses a JSON literal, or a map with one operator such
+    /// as `$state`, `$item`, `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the
+    /// operators and their results. The gateway compiles it and refuses an unknown operator, a deep
+    /// or large expression, or a state path that the view state does not declare.
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub when: crate::nullable::Nullable<crate::open::Any>,
     /// Node fields that the client computes from the view state. Each key names a field of this
@@ -2870,10 +2871,10 @@ pub struct ComponentThread {
     /// Bounds: `default` false.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_growing: Option<bool>,
-    /// A client expression: a JSON literal, or a map with one operator such as `$state`, `$item`,
-    /// `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the operators and their
-    /// results. The gateway compiles it and refuses an unknown operator, a deep or large
-    /// expression, or a state path that the view state does not declare.
+    /// A client expression. The extension chooses a JSON literal, or a map with one operator such
+    /// as `$state`, `$item`, `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the
+    /// operators and their results. The gateway compiles it and refuses an unknown operator, a deep
+    /// or large expression, or a state path that the view state does not declare.
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub when: crate::nullable::Nullable<crate::open::Any>,
     /// Node fields that the client computes from the view state. Each key names a field of this
@@ -2940,6 +2941,7 @@ pub struct ComponentCheckbox {
     /// Bounds: only `false`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_secret: Option<bool>,
+    /// The extension chooses the answer that the field starts with.
     /// Bounds: `default` false.
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub default: crate::nullable::Nullable<crate::open::Any>,
@@ -2952,10 +2954,10 @@ pub struct ComponentCheckbox {
     /// Bounds: `default` false.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_growing: Option<bool>,
-    /// A client expression: a JSON literal, or a map with one operator such as `$state`, `$item`,
-    /// `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the operators and their
-    /// results. The gateway compiles it and refuses an unknown operator, a deep or large
-    /// expression, or a state path that the view state does not declare.
+    /// A client expression. The extension chooses a JSON literal, or a map with one operator such
+    /// as `$state`, `$item`, `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the
+    /// operators and their results. The gateway compiles it and refuses an unknown operator, a deep
+    /// or large expression, or a state path that the view state does not declare.
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub when: crate::nullable::Nullable<crate::open::Any>,
     /// Node fields that the client computes from the view state. Each key names a field of this
@@ -3040,10 +3042,10 @@ pub struct ComponentDatetime {
     /// Bounds: `default` false.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_growing: Option<bool>,
-    /// A client expression: a JSON literal, or a map with one operator such as `$state`, `$item`,
-    /// `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the operators and their
-    /// results. The gateway compiles it and refuses an unknown operator, a deep or large
-    /// expression, or a state path that the view state does not declare.
+    /// A client expression. The extension chooses a JSON literal, or a map with one operator such
+    /// as `$state`, `$item`, `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the
+    /// operators and their results. The gateway compiles it and refuses an unknown operator, a deep
+    /// or large expression, or a state path that the view state does not declare.
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub when: crate::nullable::Nullable<crate::open::Any>,
     /// Node fields that the client computes from the view state. Each key names a field of this
@@ -3111,6 +3113,7 @@ pub struct ComponentMultiline {
     /// Bounds: only `false`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_secret: Option<bool>,
+    /// The extension chooses the answer that the field starts with.
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub default: crate::nullable::Nullable<crate::open::Any>,
     /// Bounds: `minItems` 1.
@@ -3128,10 +3131,10 @@ pub struct ComponentMultiline {
     /// Bounds: `default` false.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_growing: Option<bool>,
-    /// A client expression: a JSON literal, or a map with one operator such as `$state`, `$item`,
-    /// `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the operators and their
-    /// results. The gateway compiles it and refuses an unknown operator, a deep or large
-    /// expression, or a state path that the view state does not declare.
+    /// A client expression. The extension chooses a JSON literal, or a map with one operator such
+    /// as `$state`, `$item`, `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the
+    /// operators and their results. The gateway compiles it and refuses an unknown operator, a deep
+    /// or large expression, or a state path that the view state does not declare.
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub when: crate::nullable::Nullable<crate::open::Any>,
     /// Node fields that the client computes from the view state. Each key names a field of this
@@ -3192,6 +3195,7 @@ pub struct ComponentOtp {
     /// Bounds: only `true`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_secret: Option<bool>,
+    /// The extension chooses the answer that the field starts with.
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub default: crate::nullable::Nullable<crate::open::Any>,
     /// Bounds: `minItems` 1.
@@ -3207,10 +3211,10 @@ pub struct ComponentOtp {
     /// Bounds: `default` false.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_growing: Option<bool>,
-    /// A client expression: a JSON literal, or a map with one operator such as `$state`, `$item`,
-    /// `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the operators and their
-    /// results. The gateway compiles it and refuses an unknown operator, a deep or large
-    /// expression, or a state path that the view state does not declare.
+    /// A client expression. The extension chooses a JSON literal, or a map with one operator such
+    /// as `$state`, `$item`, `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the
+    /// operators and their results. The gateway compiles it and refuses an unknown operator, a deep
+    /// or large expression, or a state path that the view state does not declare.
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub when: crate::nullable::Nullable<crate::open::Any>,
     /// Node fields that the client computes from the view state. Each key names a field of this
@@ -3278,6 +3282,7 @@ pub struct ComponentPassword {
     /// Bounds: only `true`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_secret: Option<bool>,
+    /// The extension chooses the answer that the field starts with.
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub default: crate::nullable::Nullable<crate::open::Any>,
     /// Bounds: `minItems` 1.
@@ -3295,10 +3300,10 @@ pub struct ComponentPassword {
     /// Bounds: `default` false.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_growing: Option<bool>,
-    /// A client expression: a JSON literal, or a map with one operator such as `$state`, `$item`,
-    /// `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the operators and their
-    /// results. The gateway compiles it and refuses an unknown operator, a deep or large
-    /// expression, or a state path that the view state does not declare.
+    /// A client expression. The extension chooses a JSON literal, or a map with one operator such
+    /// as `$state`, `$item`, `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the
+    /// operators and their results. The gateway compiles it and refuses an unknown operator, a deep
+    /// or large expression, or a state path that the view state does not declare.
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub when: crate::nullable::Nullable<crate::open::Any>,
     /// Node fields that the client computes from the view state. Each key names a field of this
@@ -3359,6 +3364,7 @@ pub struct ComponentPlaintext {
     /// Bounds: only `false`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_secret: Option<bool>,
+    /// The extension chooses the answer that the field starts with.
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub default: crate::nullable::Nullable<crate::open::Any>,
     /// Bounds: `minItems` 1.
@@ -3378,10 +3384,10 @@ pub struct ComponentPlaintext {
     /// Bounds: `default` false.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_growing: Option<bool>,
-    /// A client expression: a JSON literal, or a map with one operator such as `$state`, `$item`,
-    /// `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the operators and their
-    /// results. The gateway compiles it and refuses an unknown operator, a deep or large
-    /// expression, or a state path that the view state does not declare.
+    /// A client expression. The extension chooses a JSON literal, or a map with one operator such
+    /// as `$state`, `$item`, `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the
+    /// operators and their results. The gateway compiles it and refuses an unknown operator, a deep
+    /// or large expression, or a state path that the view state does not declare.
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub when: crate::nullable::Nullable<crate::open::Any>,
     /// Node fields that the client computes from the view state. Each key names a field of this
@@ -3443,6 +3449,7 @@ pub struct ComponentRange {
     /// Bounds: only `false`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_secret: Option<bool>,
+    /// The extension chooses the answer that the field starts with.
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub default: crate::nullable::Nullable<crate::open::Any>,
     /// Bounds: `minItems` 1.
@@ -3460,10 +3467,10 @@ pub struct ComponentRange {
     /// Bounds: `default` false.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_growing: Option<bool>,
-    /// A client expression: a JSON literal, or a map with one operator such as `$state`, `$item`,
-    /// `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the operators and their
-    /// results. The gateway compiles it and refuses an unknown operator, a deep or large
-    /// expression, or a state path that the view state does not declare.
+    /// A client expression. The extension chooses a JSON literal, or a map with one operator such
+    /// as `$state`, `$item`, `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the
+    /// operators and their results. The gateway compiles it and refuses an unknown operator, a deep
+    /// or large expression, or a state path that the view state does not declare.
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub when: crate::nullable::Nullable<crate::open::Any>,
     /// Node fields that the client computes from the view state. Each key names a field of this
@@ -3533,6 +3540,7 @@ pub struct ComponentSelect {
     /// Bounds: only `false`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_secret: Option<bool>,
+    /// The extension chooses the answer that the field starts with.
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub default: crate::nullable::Nullable<crate::open::Any>,
     /// Bounds: `minItems` 1.
@@ -3546,10 +3554,10 @@ pub struct ComponentSelect {
     /// Bounds: `default` false.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_growing: Option<bool>,
-    /// A client expression: a JSON literal, or a map with one operator such as `$state`, `$item`,
-    /// `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the operators and their
-    /// results. The gateway compiles it and refuses an unknown operator, a deep or large
-    /// expression, or a state path that the view state does not declare.
+    /// A client expression. The extension chooses a JSON literal, or a map with one operator such
+    /// as `$state`, `$item`, `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the
+    /// operators and their results. The gateway compiles it and refuses an unknown operator, a deep
+    /// or large expression, or a state path that the view state does not declare.
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub when: crate::nullable::Nullable<crate::open::Any>,
     /// Node fields that the client computes from the view state. Each key names a field of this
@@ -3614,10 +3622,10 @@ pub struct ComponentEach {
     /// Bounds: `minLength` 1, `pattern` `\S`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
-    /// A client expression: a JSON literal, or a map with one operator such as `$state`, `$item`,
-    /// `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the operators and their
-    /// results. The gateway compiles it and refuses an unknown operator, a deep or large
-    /// expression, or a state path that the view state does not declare.
+    /// A client expression. The extension chooses a JSON literal, or a map with one operator such
+    /// as `$state`, `$item`, `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the
+    /// operators and their results. The gateway compiles it and refuses an unknown operator, a deep
+    /// or large expression, or a state path that the view state does not declare.
     pub items: Option<crate::open::Any>,
     /// A JSON pointer into the view state, like `/filter`.
     /// Bounds: `minLength` 2, `maxLength` 200.
@@ -3634,10 +3642,10 @@ pub struct ComponentEach {
     pub is_reorderable: Option<bool>,
     /// Bounds: `minItems` 1.
     pub children: Vec<Component>,
-    /// A client expression: a JSON literal, or a map with one operator such as `$state`, `$item`,
-    /// `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the operators and their
-    /// results. The gateway compiles it and refuses an unknown operator, a deep or large
-    /// expression, or a state path that the view state does not declare.
+    /// A client expression. The extension chooses a JSON literal, or a map with one operator such
+    /// as `$state`, `$item`, `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the
+    /// operators and their results. The gateway compiles it and refuses an unknown operator, a deep
+    /// or large expression, or a state path that the view state does not declare.
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub when: crate::nullable::Nullable<crate::open::Any>,
     /// Node fields that the client computes from the view state. Each key names a field of this
@@ -3700,10 +3708,10 @@ pub struct ComponentTabs {
     pub default: Option<String>,
     /// Bounds: `minItems` 1.
     pub children: Vec<Component>,
-    /// A client expression: a JSON literal, or a map with one operator such as `$state`, `$item`,
-    /// `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the operators and their
-    /// results. The gateway compiles it and refuses an unknown operator, a deep or large
-    /// expression, or a state path that the view state does not declare.
+    /// A client expression. The extension chooses a JSON literal, or a map with one operator such
+    /// as `$state`, `$item`, `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the
+    /// operators and their results. The gateway compiles it and refuses an unknown operator, a deep
+    /// or large expression, or a state path that the view state does not declare.
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub when: crate::nullable::Nullable<crate::open::Any>,
     /// Node fields that the client computes from the view state. Each key names a field of this
@@ -3752,10 +3760,10 @@ pub struct ComponentAvatar {
     pub tone: Option<Tone>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub size: Option<CanvasSize>,
-    /// A client expression: a JSON literal, or a map with one operator such as `$state`, `$item`,
-    /// `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the operators and their
-    /// results. The gateway compiles it and refuses an unknown operator, a deep or large
-    /// expression, or a state path that the view state does not declare.
+    /// A client expression. The extension chooses a JSON literal, or a map with one operator such
+    /// as `$state`, `$item`, `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the
+    /// operators and their results. The gateway compiles it and refuses an unknown operator, a deep
+    /// or large expression, or a state path that the view state does not declare.
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub when: crate::nullable::Nullable<crate::open::Any>,
     /// Node fields that the client computes from the view state. Each key names a field of this
@@ -3802,10 +3810,10 @@ pub struct ComponentSkeleton {
     pub lines: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub variant: Option<ComponentSkeletonVariant>,
-    /// A client expression: a JSON literal, or a map with one operator such as `$state`, `$item`,
-    /// `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the operators and their
-    /// results. The gateway compiles it and refuses an unknown operator, a deep or large
-    /// expression, or a state path that the view state does not declare.
+    /// A client expression. The extension chooses a JSON literal, or a map with one operator such
+    /// as `$state`, `$item`, `$if`, `$eq` or `$text`. contract/fixtures/expr-cases.json lists the
+    /// operators and their results. The gateway compiles it and refuses an unknown operator, a deep
+    /// or large expression, or a state path that the view state does not declare.
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub when: crate::nullable::Nullable<crate::open::Any>,
     /// Node fields that the client computes from the view state. Each key names a field of this

@@ -144,6 +144,82 @@
         "next": {"type": "integer", "minimum": 0, "description": "The offset after this part."},
         "size": {"type": "integer", "minimum": 0, "description": "The bytes of the whole stream so far."}
       }
+    },
+    "lost_shell": {
+      "type": "object",
+      "description": "The facts of a finished shell whose process the host no longer holds, usually after a restart.",
+      "required": ["stage", "shell", "id", "cwd", "command", "status", "pid", "exit", "duration_ms", "uptime_ms", "started_at", "finished_at", "already_running", "note"],
+      "additionalProperties": false,
+      "properties": {
+        "stage": {"const": "get"},
+        "shell": {"$ref": "#/$defs/shell_result/properties/shell"},
+        "id": {"type": "string"},
+        "cwd": {"type": "string"},
+        "command": {"type": "string"},
+        "status": {"const": "unavailable"},
+        "pid": {"type": "integer", "minimum": 0},
+        "exit": {"type": ["integer", "null"]},
+        "duration_ms": {"type": ["integer", "null"], "minimum": 0},
+        "uptime_ms": {"type": "integer", "minimum": 0},
+        "started_at": {"type": "integer", "minimum": 0},
+        "finished_at": {"type": ["integer", "null"], "minimum": 0},
+        "already_running": {"type": "boolean"},
+        "note": {"type": "string"}
+      }
+    },
+    "shell_task": {
+      "type": "object",
+      "description": "A shell with the handle for more calls.",
+      "required": ["snapshot", "id", "name", "token"],
+      "additionalProperties": false,
+      "properties": {
+        "snapshot": {"anyOf": [{"$ref": "#/$defs/shell_result"}, {"$ref": "#/$defs/lost_shell"}]},
+        "id": {"type": "string"},
+        "name": {"type": "string", "description": "The call that started it, for display."},
+        "token": {"type": "string"}
+      }
+    },
+    "shell_state": {
+      "type": "object",
+      "description": "The state of a shell now.",
+      "required": ["snapshot"],
+      "additionalProperties": false,
+      "properties": {"snapshot": {"$ref": "#/$defs/shell_result"}}
+    },
+    "settled_shells": {
+      "type": "object",
+      "description": "Which shells of a wait ended.",
+      "required": ["done", "pending", "finished"],
+      "additionalProperties": false,
+      "properties": {
+        "done": {"type": "array", "items": {"type": "integer", "minimum": 0}, "description": "Positions in the list of handles."},
+        "pending": {"type": "array", "items": {"type": "integer", "minimum": 0}},
+        "finished": {"type": "array", "items": {"$ref": "#/$defs/shell_state"}, "description": "The state of each one that ended."},
+        "steered": {"const": true, "description": "A message of the user ended the wait."}
+      }
+    },
+    "listed_shell": {
+      "type": "object",
+      "description": "One row of the list of shells.",
+      "required": ["id", "status", "started_at", "exit"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"type": "string"},
+        "status": {"enum": ["running", "finished"]},
+        "started_at": {"type": "integer", "minimum": 0},
+        "exit": {"type": ["integer", "null"]}
+      }
+    },
+    "stream_bytes": {
+      "type": "object",
+      "description": "One part of the raw bytes of a stream.",
+      "required": ["base64", "next", "eof"],
+      "additionalProperties": false,
+      "properties": {
+        "base64": {"type": "string"},
+        "next": {"type": "integer", "minimum": 0, "description": "The offset after this part."},
+        "eof": {"type": "boolean", "description": "The process ended, and this part has its last byte."}
+      }
     }
   }
 }

@@ -104,8 +104,7 @@
           ]
         },
         "text": {
-          "type": "string",
-          "x-vis-truncate-bytes": 512
+          "type": "string"
         },
         "is_redacted": {
           "const": true
@@ -131,8 +130,7 @@
               ]
             },
             "text": {
-              "type": "string",
-              "x-vis-truncate-bytes": 2048
+              "type": "string"
             }
           },
           "required": [

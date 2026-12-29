@@ -768,6 +768,17 @@ fn sdk_types_follow_the_schema() {
                 "additionalProperties": {"type": ["string", "null"]}}),
             r#"dict[Literal["a", "b"], str | None]"#,
         ),
+        // No class has open keys with a type.
+        (
+            json!({"type": "object", "properties": {"count": {"type": "integer"}},
+                "additionalProperties": text}),
+            "dict[str, int | str]",
+        ),
+        (
+            json!({"type": "object", "patternProperties": {"^p": text},
+                "additionalProperties": false}),
+            "dict[str, str]",
+        ),
         (json!({"enum": [1, 2]}), "Literal[1, 2]"),
         (json!({"const": 4}), "Literal[4]"),
         (json!({"const": true}), "Literal[True]"),
@@ -860,10 +871,11 @@ fn sdk_objects_have_the_fields_of_each_part() {
                     "next": {"$ref": "#/$defs/shape/properties/row"}}}}}),
             "class CaseShapeRow(TypedDict):\n    next: NotRequired[CaseShapeRow]\n",
         ),
-        // `in` is a keyword.
+        // `in` is a keyword. A type with quotes in it stands in the other quotes, as Ruff asks.
         (
-            json!({"type": "object", "properties": {"in": text}}),
-            "CaseShape = TypedDict(\n    \"CaseShape\",\n    {\n        \"in\": \"NotRequired[str]\",\n    },\n)\n",
+            json!({"type": "object", "properties": {"in": text, "of": {"enum": ["a"]}}}),
+            "CaseShape = TypedDict(\n    \"CaseShape\",\n    {\n        \"in\": \"NotRequired[str]\",\n        \
+             \"of\": 'NotRequired[Literal[\"a\"]]',\n    },\n)\n",
         ),
     ];
     for (shape, part) in cases {
@@ -888,7 +900,7 @@ fn sdk_refuses_a_form_without_a_true_type() {
         ),
         (
             json!({"type": "object", "patternProperties": {"a": text}}),
-            "this keyword is not",
+            "give one pattern",
         ),
         (
             json!({"type": "text"}),
@@ -980,7 +992,9 @@ const OPEN: &[(&str, &[&str])] = &[
             "content.json/$defs/block/oneOf/6/properties/error",
             "content.json/$defs/block/oneOf/6/properties/input",
             "content.json/$defs/block/oneOf/6/properties/output",
+            "extension-host.json/$defs/gateway-request_service/properties/payload/properties/body",
             "extension.json/$defs/parameter/properties/default",
+            "gateway.json/$defs/bus_signal/properties/data",
             "gateway.json/$defs/client_call_result/oneOf/0/properties/result",
             "gateway.json/$defs/client_calls/properties/calls/items/properties/args/items",
             "gateway.json/$defs/client_calls/properties/calls/items/properties/kwargs",
@@ -991,11 +1005,15 @@ const OPEN: &[(&str, &[&str])] = &[
             "gateway.json/$defs/sdk_state_entries/properties/value",
             "gateway.json/$defs/sdk_state_entry/properties/value",
             "gateway.json/$defs/sdk_value/properties/value",
+            "gateway.json/$defs/sdk_view_close/properties/selection_snapshots",
             "gateway.json/$defs/setting/properties/own_value",
             "gateway.json/$defs/setting_value",
             "gateway.json/$defs/turn_start_data",
             "sdk.json/$defs/operation/properties/defaults",
             "provider.json/$defs/limit_row/properties/subject",
+            "runtime-session.json/$defs/error/properties/data",
+            "runtime-session.json/$defs/eval_reply/properties/value/properties/value",
+            "runtime-session.json/$defs/session_context/properties/extensions/additionalProperties",
             "toggle.json/$defs/contribution/properties/choices/items",
             "toggle.json/$defs/contribution/properties/default",
             "view.json/$defs/view_state",
@@ -1006,9 +1024,24 @@ const OPEN: &[(&str, &[&str])] = &[
         &[
             "extension.json/$defs/provider_preset/properties/extra_body",
             "extension.json/$defs/tool/properties/result",
+            "extension.json/properties/$defs/additionalProperties",
             "gateway.json/$defs/mcp_app_rpc_answer/oneOf/0/properties/result",
             "gateway.json/$defs/openapi_document/properties/info",
             "gateway.json/$defs/openapi_document/properties/paths",
+        ],
+    ),
+    (
+        "The operation defines its answer, and each operation has its own type.",
+        &["runtime-session.json/$defs/success_reply/properties/value"],
+    ),
+    (
+        "`view.json` describes this node, and the gateway checks it there.",
+        &[
+            "gateway.json/$defs/app_envelope/properties/nodes/items",
+            "gateway.json/$defs/app_envelope/properties/view",
+            "gateway.json/$defs/sdk_input_request/properties/nodes/items",
+            "gateway.json/$defs/sdk_view_update/oneOf/0/properties/nodes/items",
+            "gateway.json/$defs/sdk_view_update/oneOf/1/properties/ops/items/anyOf/1/properties/node_spec",
         ],
     ),
     (
@@ -1062,13 +1095,16 @@ const LOOSE: &[(&str, &[&str])] = &[
         &["minProperties", "maxProperties"],
     ),
     ("extension.json/$defs/app", &["if", "then"]),
-    ("extension.json/$defs/hook", &["else", "if", "then"]),
     ("extension.json/$defs/parameter/allOf/0", &["if", "then"]),
     (
         "extension.json/$defs/setting",
         &["dependentRequired", "if", "then"],
     ),
     ("extension.json/$defs/setting/allOf/0", &["if", "then"]),
+    ("extension.json/allOf/0", &["if", "then"]),
+    ("extension.json/allOf/1", &["else", "if", "then"]),
+    ("extension.json/allOf/2", &["if", "then"]),
+    ("extension.json/allOf/3", &["if", "then"]),
     (
         "gateway.json/$defs/decision_request",
         &["if", "not", "then"],
@@ -1099,6 +1135,11 @@ const LOOSE: &[(&str, &[&str])] = &[
         &["dependentRequired"],
     ),
     ("provider.json/$defs/reset_credits", &["else", "if", "then"]),
+    (
+        "runtime-protocol.json/$defs/bind_request",
+        &["dependentRequired"],
+    ),
+    ("shell-result.json/$defs/shell_result", &["else", "if"]),
     ("symbol.json/$defs/parameter/allOf/0", &["if", "then"]),
     ("symbol.json/$defs/parameter/allOf/1", &["if", "then"]),
     ("symbol.json/$defs/type", &["if", "then"]),

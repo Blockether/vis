@@ -29,16 +29,6 @@
     "retention_ms": 300000,
     "max_pending_inputs": 32
   },
-  "x-vis-voice-frame": {
-    "byte_order": "little_endian",
-    "encoding": "pcm_s16le",
-    "channels": 1,
-    "fields": [
-      "generation",
-      "stream_id",
-      "sample_offset"
-    ]
-  },
   "$defs": {
     "uint32": {
       "type": "integer",
@@ -123,7 +113,7 @@
         "sample_offset"
       ],
       "additionalProperties": false,
-      "description": "Input frames carry the microphone without pauses: `generation` is the capture generation, `stream_id` is 0 and `sample_offset` counts samples from the start of that generation. The gateway finds speech in them. Output frames carry speech: `generation` is the output epoch and `stream_id` the segment."
+      "description": "The start of a binary frame: these three numbers in this order, each an unsigned 32-bit integer in little endian. The samples follow as 16-bit PCM in little endian, one channel. Input frames carry the microphone without pauses: `generation` is the capture generation, `stream_id` is 0 and `sample_offset` counts samples from the start of that generation. The gateway finds speech in them. Output frames carry speech: `generation` is the output epoch and `stream_id` the segment."
     },
     "output.interrupt": {
       "type": "object",

@@ -52,6 +52,8 @@ pub(super) struct Union<'a> {
     pub branches: Vec<Shared<'a>>,
 }
 
+const PATTERNS: &str = "patternProperties";
+
 /// The keys of an object beside its fields.
 #[derive(Clone)]
 pub(super) enum Extra<'a> {
@@ -123,15 +125,10 @@ impl<'a> Schema<'a> {
             | Value::String(_)
             | Value::Array(_) => return at.refuse("this is not a schema with a type"),
         };
-        check_keys(at, source, SHAPE)?;
+        check_keys(at, source, &[SHAPE, &[PATTERNS]].concat())?;
         let inner = |key: &str| {
             let value = source.get(key);
             value.map(|value| Self::read(&at.child(key), value))
-        };
-        let extra = match source.get("additionalProperties") {
-            None | Some(Value::Bool(true)) => Extra::Open,
-            Some(Value::Bool(false)) => Extra::Closed,
-            Some(value) => Extra::Typed(Self::read(&at.child("additionalProperties"), value)?),
         };
         let values = match (source.get("const"), source.get("enum")) {
             (Some(value), _) => Some(vec![value]),
@@ -152,7 +149,7 @@ impl<'a> Schema<'a> {
             items: inner("items").transpose()?,
             fields: Self::read_fields(at, source)?,
             required: required(at, source)?.into_iter().collect(),
-            extra,
+            extra: Self::read_extra(at, source)?,
             names: inner("propertyNames").transpose()?,
             doc: source.get("description").and_then(Value::as_str),
             title: source.get("title").and_then(Value::as_str),
@@ -160,6 +157,26 @@ impl<'a> Schema<'a> {
             least: number("minProperties"),
             most: number("maxProperties"),
         }))
+    }
+
+    /// The keys beside the fields. A type says nothing about the form of a key.
+    fn read_extra(at: &At, source: &'a Map<String, Value>) -> Result<Extra<'a>> {
+        let extra = source.get("additionalProperties");
+        if let Some(patterns) = source.get(PATTERNS) {
+            let at = at.child(PATTERNS);
+            let mut rows = patterns.as_object().into_iter().flatten();
+            return match (extra, rows.next(), rows.next()) {
+                (Some(Value::Bool(false)), Some((name, value)), None) => {
+                    Self::read(&at.child(name), value).map(Extra::Typed)
+                }
+                _ => at.refuse("give one pattern and `\"additionalProperties\": false`"),
+            };
+        }
+        Ok(match extra {
+            None | Some(Value::Bool(true)) => Extra::Open,
+            Some(Value::Bool(false)) => Extra::Closed,
+            Some(value) => Extra::Typed(Self::read(&at.child("additionalProperties"), value)?),
+        })
     }
 
     fn rows(at: &At, source: &'a Map<String, Value>, key: &str) -> Result<Option<Vec<Shared<'a>>>> {

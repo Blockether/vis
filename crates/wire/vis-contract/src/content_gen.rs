@@ -140,10 +140,13 @@ pub struct BlockTool {
     /// Bounds: `minLength` 1, `pattern` `\S`.
     pub tool: String,
     pub status: BlockToolStatus,
+    /// The model chooses the arguments of the tool.
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub input: crate::nullable::Nullable<crate::open::Any>,
+    /// The tool defines its result.
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub output: crate::nullable::Nullable<crate::open::Any>,
+    /// The tool defines its error.
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub error: crate::nullable::Nullable<crate::open::Any>,
 }

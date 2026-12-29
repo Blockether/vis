@@ -6844,8 +6844,11 @@ export type ContentBlock =
       type: 'tool';
       tool: CommonNonBlankString;
       status: 'cancelled' | 'completed' | 'failed' | 'pending' | 'running';
+      /** The model chooses the arguments of the tool. */
       input?: JsonValue;
+      /** The tool defines its result. */
       output?: JsonValue;
+      /** The tool defines its error. */
       error?: JsonValue;
     }
   | {
@@ -6896,7 +6899,7 @@ export interface ContentMessage {
   completed_at?: number | null;
 }
 
-/** The Council runtime enforces UTF-8 byte budgets and lookup deadlines; JSON Schema validates portable payload shapes. */
+/** The Council runtime also counts the UTF-8 bytes of each text. */
 export type Council = CouncilEntry;
 
 export interface CouncilSpaceRequest {
@@ -7536,6 +7539,66 @@ export interface ShellResultShellText {
   size: number;
 }
 
+/** The facts of a finished shell whose process the host no longer holds, usually after a restart. */
+export interface ShellResultLostShell {
+  stage: 'get';
+  shell: 'bash' | 'pwsh';
+  id: string;
+  cwd: string;
+  command: string;
+  status: 'unavailable';
+  pid: number;
+  exit: number | null;
+  duration_ms: number | null;
+  uptime_ms: number;
+  started_at: number;
+  finished_at: number | null;
+  already_running: boolean;
+  note: string;
+}
+
+/** A shell with the handle for more calls. */
+export interface ShellResultShellTask {
+  snapshot: ShellResultShellResult | ShellResultLostShell;
+  id: string;
+  /** The call that started it, for display. */
+  name: string;
+  token: string;
+}
+
+/** The state of a shell now. */
+export interface ShellResultShellState {
+  snapshot: ShellResultShellResult;
+}
+
+/** Which shells of a wait ended. */
+export interface ShellResultSettledShells {
+  /** Positions in the list of handles. */
+  done: number[];
+  pending: number[];
+  /** The state of each one that ended. */
+  finished: ShellResultShellState[];
+  /** A message of the user ended the wait. */
+  steered?: true;
+}
+
+/** One row of the list of shells. */
+export interface ShellResultListedShell {
+  id: string;
+  status: 'running' | 'finished';
+  started_at: number;
+  exit: number | null;
+}
+
+/** One part of the raw bytes of a stream. */
+export interface ShellResultStreamBytes {
+  base64: string;
+  /** The offset after this part. */
+  next: number;
+  /** The process ended, and this part has its last byte. */
+  eof: boolean;
+}
+
 export type Symbol = SymbolDeclaration;
 
 export interface SymbolType {
@@ -7626,6 +7689,7 @@ export interface Task {
 export interface TaskStatusRecord {
   task: Task;
   record?: AgentsRecord;
+  /** The operation defines the result of a finished task. */
   value?: JsonValue;
 }
 
@@ -7669,6 +7733,7 @@ export interface ToggleContribution {
   id: string;
   label: CommonNonBlankString;
   description?: string;
+  /** The extension chooses the value of a scope without one. */
   default: JsonValue;
   owner?: 'vis' | string;
   since?: string;
@@ -7683,8 +7748,9 @@ export interface ToggleContribution {
   is_secret?: boolean;
   choices?: JsonValue[];
   channels?: CommonNonBlankString[];
+  /** The extension defines this function. */
   visible_fn?: JsonValue;
-  /** Local callback that receives the id, old value, new value and scope once after a write changes the effective value. */
+  /** The extension defines this function. */
   on_change_fn?: JsonValue;
   /** Scopes where this setting may be overridden. */
   scopes?: ToggleScope[];
@@ -7694,11 +7760,11 @@ export interface ToggleContribution {
   editor?: string;
   /** Static data that the editor of an object setting needs. */
   editor_options?: PresetsOptions;
-  /** Local callback that receives a candidate object value and returns nil when it is valid, else a message for the person. */
+  /** The extension defines this function. */
   validate_fn?: JsonValue;
-  /** Local callback that receives a slot id and a slot value and previews them, for an editor with is_previewable. */
+  /** The extension defines this function. */
   preview_fn?: JsonValue;
-  /** Optional local callback that also checks an object value that a person writes. */
+  /** The extension defines this function. */
   check_fn?: JsonValue;
 }
 
@@ -8376,6 +8442,7 @@ export type ViewComponent =
       description?: CommonNonBlankString;
       is_required: boolean;
       is_secret?: false;
+      /** The extension chooses the answer that the field starts with. */
       default?: JsonValue;
       validate?: JsonValue[];
       options: {
@@ -8617,6 +8684,7 @@ export type ViewComponent =
       placeholder?: CommonNonBlankString;
       is_required: boolean;
       is_secret?: false;
+      /** The extension chooses the answer that the field starts with. */
       default?: JsonValue;
       validate?: JsonValue[];
       value?: ViewInputValue;
@@ -8654,6 +8722,7 @@ export type ViewComponent =
       placeholder?: CommonNonBlankString;
       is_required: boolean;
       is_secret?: false;
+      /** The extension chooses the answer that the field starts with. */
       default?: JsonValue;
       validate?: JsonValue[];
       min_length?: number;
@@ -8673,6 +8742,7 @@ export type ViewComponent =
       placeholder?: CommonNonBlankString;
       is_required: boolean;
       is_secret?: true;
+      /** The extension chooses the answer that the field starts with. */
       default?: JsonValue;
       validate?: JsonValue[];
       min_length: number;
@@ -8692,6 +8762,7 @@ export type ViewComponent =
       placeholder?: CommonNonBlankString;
       is_required: boolean;
       is_secret?: true;
+      /** The extension chooses the answer that the field starts with. */
       default?: JsonValue;
       validate?: JsonValue[];
       min_length?: number;
@@ -8711,6 +8782,7 @@ export type ViewComponent =
       placeholder?: CommonNonBlankString;
       is_required: boolean;
       is_secret?: false;
+      /** The extension chooses the answer that the field starts with. */
       default?: JsonValue;
       validate?: JsonValue[];
       min_length?: number;
@@ -8731,6 +8803,7 @@ export type ViewComponent =
       placeholder?: CommonNonBlankString;
       is_required: boolean;
       is_secret?: false;
+      /** The extension chooses the answer that the field starts with. */
       default?: JsonValue;
       validate?: JsonValue[];
       min: number;
@@ -8751,6 +8824,7 @@ export type ViewComponent =
       placeholder?: CommonNonBlankString;
       is_required: boolean;
       is_secret?: false;
+      /** The extension chooses the answer that the field starts with. */
       default?: JsonValue;
       validate?: JsonValue[];
       options: {
@@ -8817,7 +8891,7 @@ export type ViewComponent =
       hint?: ViewHint;
     };
 
-/** A client expression: a JSON literal, or a map with one operator such as `$state`, `$item`, `$if`, `$eq` or `$text`. */
+/** A client expression. */
 export type ViewExpr = JsonValue;
 
 /** Node fields that the client computes from the view state. */
@@ -9523,7 +9597,7 @@ export interface VoiceStart {
   muted: boolean;
 }
 
-/** Input frames carry the microphone without pauses: `generation` is the capture generation, `stream_id` is 0 and `sample_offset` counts samples from the start of that generation. */
+/** The start of a binary frame: these three numbers in this order, each an unsigned 32-bit integer in little endian. */
 export interface VoiceFrameHeader {
   generation: number;
   stream_id: number;

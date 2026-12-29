@@ -181,12 +181,12 @@
     "hook": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "phase", "handler"],
+      "required": ["id", "phase", "handler", "ops"],
       "properties": {
         "id": {"$ref": "#/$defs/identifier"},
         "handler": {"$ref": "#/$defs/handler"},
         "doc": {"$ref": "#/$defs/tool/properties/doc"},
-        "phase": {"enum": ["before", "after", "turn.answer/validate", "session_provider_kickoff"]},
+        "phase": {"enum": ["before", "after"]},
         "ops": {
           "type": "array",
           "minItems": 1,
@@ -200,12 +200,6 @@
           }
         },
         "is_async": {"type": "boolean"}
-      },
-      "if": {"properties": {"phase": {"enum": ["before", "after"]}}},
-      "then": {"required": ["ops"]},
-      "else": {
-        "required": ["doc"],
-        "not": {"anyOf": [{"required": ["ops"]}, {"required": ["is_async"]}]}
       }
     },
     "slash_command": {
@@ -252,6 +246,7 @@
       "oneOf": [
         {"$ref": "#/$defs/relative_path"},
         {
+          "title": "folder",
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -317,7 +312,7 @@
           ]
         },
         "required": {"type": "boolean"},
-        "default": {},
+        "default": {"description": "The author chooses the value for a call without this argument."},
         "aliases": {
           "type": "array",
           "maxItems": 16,

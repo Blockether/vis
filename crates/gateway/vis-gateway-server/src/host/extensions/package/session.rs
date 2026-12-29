@@ -264,7 +264,7 @@ fn declared_hooks(decl: &Manifest, bound: &Bound, worker: usize) -> Vec<OpHook> 
         let hook = OpHook {
             worker,
             target: format!("hooks/{}", row.id),
-            is_before: row.phase? == Phase::Before,
+            is_before: row.phase == Phase::Before,
             ops: row.ops.clone(),
             is_async: row.is_async,
         };
@@ -3226,7 +3226,7 @@ mod tests {
     #[test]
     fn bind_checks_tools_and_only_admits_known_callbacks() {
         let decl = declared(
-            json!({"tools":[{"id":"plain"}], "groups":[{"namespace":"g","methods":[{"id":"call"}]}], "hooks":[{"id":"before"}]}),
+            json!({"tools":[{"id":"plain"}], "groups":[{"namespace":"g","methods":[{"id":"call"}]}], "hooks":[{"id":"before","phase":"before","ops":["bash"]}]}),
         );
         let result = |names: &[&str]| Bound {
             bound: names.iter().map(|s| (*s).into()).collect(),

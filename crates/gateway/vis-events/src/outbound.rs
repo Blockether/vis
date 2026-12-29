@@ -14,7 +14,6 @@ use vis_contract::{
     view::LiveView,
 };
 
-const APP_ELIDE_CHARS: usize = 16_384;
 const STEP_LIMIT: usize = 64;
 
 /// A session, when the event names one.
@@ -38,7 +37,7 @@ pub(crate) struct Outbound {
 
 /// True when `value` has more text than a client wants at once.
 fn is_much(value: &impl serde::Serialize) -> bool {
-    vis_codec::json::text_units(value, APP_ELIDE_CHARS).is_none()
+    vis_codec::json::text_units(value, vis_contract::ELIDE_ABOVE_CHARS).is_none()
 }
 
 /// The body of an app is long. The client reads it when it shows the app.

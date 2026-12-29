@@ -9,6 +9,7 @@ use crate::{
 use serde::Serialize;
 use vis_codec::{etag::sha256_hex, wire::canonical_json_str};
 use vis_contract::{
+    COUNCIL_CONTENT_BYTES, COUNCIL_KEY_BYTES, COUNCIL_PAGE_BYTES, COUNCIL_TITLE_BYTES,
     agents::{Agent, AgentStatus},
     council::{
         CouncilBinding, CouncilEntry, CouncilEntryPage, CouncilGetRequest, CouncilMember,
@@ -488,7 +489,6 @@ fn bounded<T: Serialize>(
     limit: u64,
     cursor: impl Fn(&T) -> u64,
 ) -> (Vec<T>, u64, bool) {
-    const MAX_BYTES: usize = 262_144;
     const FRAME: usize = r#"{"entries":[],"after":,"has_more":false}"#.len();
     let limit = usize::try_from(limit).unwrap_or(usize::MAX);
     let mut entries = Vec::new();
@@ -496,12 +496,12 @@ fn bounded<T: Serialize>(
     let total = rows.len();
     for row in rows.into_iter().take(limit) {
         let next = cursor(&row);
-        let text = vis_codec::json::to_string(&row).map_or(MAX_BYTES, |text| text.len());
+        let text = vis_codec::json::to_string(&row).map_or(COUNCIL_PAGE_BYTES, |text| text.len());
         let size = used
             .saturating_add(usize::from(!entries.is_empty()))
             .saturating_add(text);
         let frame = FRAME.saturating_add(next.to_string().len());
-        if size.saturating_add(frame) > MAX_BYTES {
+        if size.saturating_add(frame) > COUNCIL_PAGE_BYTES {
             break;
         }
         entries.push(row);
@@ -798,7 +798,10 @@ async fn check_recipient(
 /// The title of a new thread without one: the first line of its text.
 fn first_title(content: &str) -> &str {
     let mut lines = content.lines().map(str::trim);
-    clip(lines.find(|line| !line.is_empty()).unwrap_or(content), 256)
+    clip(
+        lines.find(|line| !line.is_empty()).unwrap_or(content),
+        COUNCIL_TITLE_BYTES,
+    )
 }
 
 /// The pinged sessions in the fingerprint of a message.
@@ -843,7 +846,7 @@ async fn publish_inner(
     let gid = publish_space(gw, sid, message.space_id.as_deref(), named, &targets).await?;
     // Mask with the author's vault before anything is stored or shown to a recipient.
     let content = gw.secrets_mask(sid, &message.content, Origin::Tool).await?;
-    let content = safe_text(&content, 65_536)?;
+    let content = safe_text(&content, COUNCIL_CONTENT_BYTES)?;
     let mut thread = message.thread_id;
     if let Some((id, author)) = answered(gw, sid, &gid, &message, &targets).await? {
         thread = Some(id);
@@ -853,14 +856,17 @@ async fn publish_inner(
         Some(text) => Some(gw.secrets_mask(sid, text.trim(), Origin::Tool).await?),
         None => None,
     };
-    let title = title.as_deref().map(|t| safe_text(t, 256)).transpose()?;
+    let title = title
+        .as_deref()
+        .map(|t| safe_text(t, COUNCIL_TITLE_BYTES))
+        .transpose()?;
     if title.is_some_and(|text| text.contains(['\r', '\n', '\t'])) {
         return Err(invalid("title must be a single line without tabs"));
     }
     targets.sort_unstable();
     targets.dedup();
     let key = match message.idempotency_key.take() {
-        Some(key) => safe_text(&key, 256)?.to_owned(),
+        Some(key) => safe_text(&key, COUNCIL_KEY_BYTES)?.to_owned(),
         None => call_id(gw)?,
     };
     let activation = message.activation_id.as_deref();

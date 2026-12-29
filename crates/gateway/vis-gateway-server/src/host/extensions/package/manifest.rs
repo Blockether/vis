@@ -381,36 +381,15 @@ impl Setting {
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub(in crate::host) struct Hook {
     pub id: String,
-    /// `None` for a hook that the session runs.
-    #[serde(default, deserialize_with = "operation_phase")]
-    pub phase: Option<Phase>,
-    #[serde(default)]
+    pub phase: Phase,
     pub ops: Vec<String>,
     #[serde(default)]
     pub is_async: bool,
 }
 
-fn operation_phase<'de, D: Deserializer<'de>>(source: D) -> Result<Option<Phase>, D::Error> {
-    #[derive(Deserialize)]
-    enum Declared {
-        #[serde(rename = "before")]
-        Before,
-        #[serde(rename = "after")]
-        After,
-        #[serde(rename = "turn.answer/validate")]
-        Answer,
-        #[serde(rename = "session_provider_kickoff")]
-        Kickoff,
-    }
-    Ok(match Declared::deserialize(source)? {
-        Declared::Before => Some(Phase::Before),
-        Declared::After => Some(Phase::After),
-        Declared::Answer | Declared::Kickoff => None,
-    })
-}
-
-/// The phases that an operation runs. The session runs the others.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// When a hook runs: before or after its operation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub(in crate::host) enum Phase {
     Before,
     After,

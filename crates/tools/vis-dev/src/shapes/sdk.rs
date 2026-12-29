@@ -36,13 +36,18 @@ from typing import (
 from blockether.vis._wire import JSONValue as JSONValue
 "#;
 
-/// The definitions that the SDK names, beside the answers of the routes and the events.
+/// The places that the code of the SDK and of the workers names, beside the answers of the routes
+/// and the events.
 const NAMED: &[(&str, &str)] = &[
+    (GATEWAY, "/$defs/app_envelope"),
+    (GATEWAY, "/$defs/bus_signal"),
     (GATEWAY, "/$defs/decision_request"),
     (GATEWAY, "/$defs/client_call_result"),
     (GATEWAY, "/$defs/hook_block"),
     (GATEWAY, "/$defs/hook_env"),
     (GATEWAY, "/$defs/hook_repair"),
+    (GATEWAY, "/$defs/presets_value"),
+    (GATEWAY, "/$defs/sdk_shell_request"),
     (GATEWAY, "/$defs/subscription_ready"),
     ("extension", "/$defs/app"),
     ("extension", "/$defs/app_action"),
@@ -60,7 +65,61 @@ const NAMED: &[(&str, &str)] = &[
     ("extension", "/$defs/tool"),
     ("extension", "/$defs/tool_group"),
     ("extension-host", "/$defs/attachment_descriptor"),
+    (
+        "extension-host",
+        "/$defs/bus-subscribe_service/properties/payload",
+    ),
+    (
+        "extension-host",
+        "/$defs/bus-subscribe_service/properties/result",
+    ),
+    (
+        "extension-host",
+        "/$defs/gateway-request_service/properties/payload",
+    ),
+    (
+        "extension-host",
+        "/$defs/gateway-request_service/properties/result",
+    ),
+    (
+        "extension-host",
+        "/$defs/input-cancel_service/properties/payload",
+    ),
+    (
+        "extension-host",
+        "/$defs/input-cancel_service/properties/result",
+    ),
+    ("runtime-protocol", "/$defs/bind_result"),
+    ("runtime-protocol", "/$defs/discover_result"),
+    ("runtime-protocol", "/$defs/error"),
+    ("runtime-protocol", "/$defs/files_reply"),
+    ("runtime-protocol", "/$defs/files_request"),
+    ("runtime-protocol", "/$defs/hello_result"),
+    ("runtime-protocol", "/$defs/inspect_reply"),
+    ("runtime-protocol", "/$defs/inspect_request"),
+    ("runtime-protocol", "/$defs/prepare_reply"),
+    ("runtime-protocol", "/$defs/prepare_request"),
+    ("runtime-protocol", "/$defs/reply"),
+    ("runtime-protocol", "/$defs/request"),
+    ("runtime-session", "/$defs/capture"),
+    ("runtime-session", "/$defs/capture_reply"),
+    ("runtime-session", "/$defs/configure"),
+    ("runtime-session", "/$defs/error_reply"),
+    ("runtime-session", "/$defs/eval"),
+    ("runtime-session", "/$defs/eval_reply"),
+    ("runtime-session", "/$defs/hello"),
+    ("runtime-session", "/$defs/hello_reply"),
+    ("runtime-session", "/$defs/interrupt"),
+    ("runtime-session", "/$defs/invoke_blob_reply"),
+    ("runtime-session", "/$defs/output"),
+    ("runtime-session", "/$defs/restore"),
+    ("runtime-session", "/$defs/shutdown"),
+    ("runtime-session", "/$defs/success_reply"),
     (SDK, "/$defs/table"),
+    ("shell-result", "/$defs/listed_shell"),
+    ("shell-result", "/$defs/settled_shells"),
+    ("shell-result", "/$defs/shell_task"),
+    ("shell-result", "/$defs/stream_bytes"),
     ("view", "/$defs/operator_action"),
 ];
 
@@ -95,6 +154,9 @@ const READING: &[(&str, &str, &str)] = &[
 /// The definitions of `view` that take fewer components than `component`. No class can say "this
 /// component without one of its keys", so both have the type of each component.
 const BOUNDED_COMPONENTS: &[&str] = &["/$defs/form_component", "/$defs/public_component"];
+
+/// The definitions that spell out any JSON.
+const ANY_JSON: &[(&str, &str)] = &[("runtime-protocol", "/$defs/json_value")];
 
 /// The names of the handles and the result records of the SDK. A wire type gets `Record`.
 const RECORDS: &[&str] = &[
@@ -245,7 +307,7 @@ impl<'a> Printer<'a> {
         Ok(types)
     }
 
-    /// The type name of the definition at `at`. The first use writes the type.
+    /// The type name of the place at `at`. The first use writes the type.
     pub(super) fn named(&mut self, at: &At) -> Result<String> {
         if let Some(name) = self.names.get(at) {
             return Ok(name.clone());
@@ -254,7 +316,10 @@ impl<'a> Printer<'a> {
         if at.file == "view" && BOUNDED_COMPONENTS.contains(&at.pointer.as_str()) {
             return self.named(&At::new("view", "/$defs/component"));
         }
-        let title = type_name(at);
+        if ANY_JSON.contains(&(at.file.as_str(), at.pointer.as_str())) {
+            return Ok("JSONValue".to_owned());
+        }
+        let title = self.hint(at)?;
         // A wrapper of a definition with the same name is that definition.
         if let Some(target) = wrapped(self.reader.documents, at)?
             && target.is_definition()
@@ -400,7 +465,10 @@ impl<'a> Printer<'a> {
     }
 
     fn object(&mut self, node: &Rc<Schema<'a>>, hint: &str) -> Result<Type> {
-        if node.is_record() {
+        let value = format!("{hint}Value");
+        // No class has open keys with a type. Without a required key, a table says the same.
+        let is_table = node.required.is_empty() && self.has_typed_extra(node, &value)?;
+        if node.is_record() && !is_table {
             return self.record(hint, node).map(Type::Word);
         }
         if let Some(name) = node.required.first() {
@@ -414,10 +482,15 @@ impl<'a> Printer<'a> {
             _ => word("str"),
         };
         let extra = match &node.extra {
-            Extra::Typed(extra) => self.value(extra, &format!("{hint}Value"))?,
+            Extra::Typed(extra) => self.value(extra, &value)?,
             Extra::Open | Extra::Closed => self.any(node, word("JSONValue")),
         };
-        Ok(Type::Of("dict", vec![key, extra]))
+        let mut kinds = Vec::new();
+        for (key, field) in node.fields() {
+            kinds.push(self.value(field, &format!("{hint}{}", title(key)))?);
+        }
+        kinds.push(extra);
+        Ok(Type::Of("dict", vec![key, one_of(kinds)]))
     }
 
     /// Extra keys with any JSON say no more than an open object.

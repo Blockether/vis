@@ -87,7 +87,7 @@
         "record": {
           "$ref": "agents.json#/$defs/record"
         },
-        "value": {}
+        "value": {"description": "The operation defines the result of a finished task."}
       },
       "if": {
         "properties": {

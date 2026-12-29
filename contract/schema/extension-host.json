@@ -477,15 +477,6 @@
         }
       }
     },
-    "callback_environment": {
-      "type": "object", "additionalProperties": false,
-      "required": ["cwd", "session_root", "project_root", "session_id", "channel"],
-      "properties": {
-        "cwd": {"type": "string"}, "session_root": {"type": "string"},
-        "project_root": {"type": ["string", "null"]},
-        "session_id": {"type": ["string", "null"]}, "channel": {"type": ["string", "null"]}
-      }
-    },
     "slash_payload": {
       "type": "object", "additionalProperties": false,
       "required": ["args", "raw", "channel", "session_id", "session_root", "project_root"],
@@ -496,31 +487,21 @@
       }
     },
     "hook_payload": {
-      "type": "object",
-      "oneOf": [
-        {"required": ["op", "args"], "additionalProperties": false,
-          "properties": {
-            "op": {"type": "string"}, "args": {"type": "array"}, "result": {},
-            "session_id": {"type": "string"}, "turn": {"type": "integer"}, "iteration": {"type": "integer"},
-            "call_id": {"type": "string"}, "started_at": {"type": "integer", "minimum": 0}, "ended_at": {"type": "integer", "minimum": 0},
-            "preview": {"description": "The tool chooses what it shows of the call.", "type": "object"}, "operation": {"type": "string"}, "path": {"type": "string"}
-          }},
-        {
-          "required": ["phase", "environment", "answer", "iteration", "blocks"], "additionalProperties": false,
-          "properties": {
-            "phase": {"const": "turn.answer/validate"}, "environment": {"$ref": "#/$defs/callback_environment"},
-            "answer": {}, "iteration": {"type": ["integer", "null"]}, "blocks": {},
-            "user_request": {}, "previous_blocks": {}, "code_entries": {}
-          }
+      "description": "One operation, before it runs or after it ended.",
+      "type": "object", "additionalProperties": false,
+      "required": ["op", "args"],
+      "properties": {
+        "op": {"type": "string"}, "args": {"type": "array", "items": {"type": "string"}},
+        "result": {
+          "description": "What the operation gave. Null when the runtime did not answer. A `before` hook has none.",
+          "type": ["object", "null"], "additionalProperties": false,
+          "required": ["output", "error"],
+          "properties": {"output": {"type": ["string", "null"]}, "error": {"type": ["string", "null"]}}
         },
-        {
-          "required": ["phase", "environment", "provider"], "additionalProperties": false,
-          "properties": {
-            "phase": {"const": "session_provider_kickoff"}, "environment": {"$ref": "#/$defs/callback_environment"},
-            "provider": {"type": "object", "required": ["id"], "properties": {"id": {"type": ["string", "null"]}}, "additionalProperties": false}
-          }
-        }
-      ]
+        "session_id": {"type": "string"}, "turn": {"type": "integer"}, "iteration": {"type": "integer"},
+        "call_id": {"type": "string"}, "started_at": {"type": "integer", "minimum": 0}, "ended_at": {"type": "integer", "minimum": 0},
+        "preview": {"description": "The tool chooses what it shows of the call.", "type": "object"}, "operation": {"type": "string"}, "path": {"type": "string"}
+      }
     },
     "grant_list": {"$ref": "extension.json#/$defs/permissions/properties/files"},
     "shell_snapshot": {
@@ -574,8 +555,8 @@
       "properties": {
         "payload": {"anyOf": [{"$ref": "common.json#/$defs/non_blank_string"},
                               {"type": "object", "additionalProperties": false, "required": ["id", "default"],
-                               "properties": {"id": {"$ref": "common.json#/$defs/non_blank_string"}, "default": {}}}]},
-        "result": {}
+                               "properties": {"id": {"$ref": "common.json#/$defs/non_blank_string"}, "default": {"description": "The extension chooses the answer for a setting that Vis does not know."}}}]},
+        "result": {"description": "The setting defines the form of its value."}
       },
       "additionalProperties": false,
       "required": ["payload", "result"]
@@ -698,7 +679,7 @@
           "additionalProperties": false,
           "required": ["key"]
         },
-        "result": {}
+        "result": {"description": "The extension keeps this value. It can be any JSON."}
       },
       "additionalProperties": false,
       "required": ["payload", "result"]
@@ -708,7 +689,7 @@
       "properties": {
         "payload": {
           "type": "object",
-          "properties": {"key": {"$ref": "common.json#/$defs/non_blank_string"}, "value": {}},
+          "properties": {"key": {"$ref": "common.json#/$defs/non_blank_string"}, "value": {"description": "The extension keeps this value. It can be any JSON."}},
           "additionalProperties": false,
           "required": ["key", "value"]
         },
@@ -749,7 +730,7 @@
           "items": {
             "type": "array",
             "minItems": 2,
-            "prefixItems": [{"$ref": "common.json#/$defs/non_blank_string"}, {}],
+            "prefixItems": [{"$ref": "common.json#/$defs/non_blank_string"}, {"description": "The extension keeps this value. It can be any JSON."}],
             "items": false
           }
         }
@@ -772,7 +753,7 @@
           "additionalProperties": false,
           "required": ["key"]
         },
-        "result": {}
+        "result": {"description": "The extension keeps this value. It can be any JSON."}
       },
       "additionalProperties": false,
       "required": ["payload", "result"]
@@ -791,12 +772,12 @@
           "minItems": 3,
           "prefixItems": [
             {"$ref": "common.json#/$defs/non_blank_string"},
-            {"type": "array", "items": {}},
+            {"type": "array", "items": {"description": "The caller chooses these arguments of the tool, by position."}},
             {"description": "The caller chooses these arguments of the tool, by name.", "type": "object"}
           ],
           "items": false
         },
-        "result": {}
+        "result": {"description": "The tool defines its result."}
       },
       "additionalProperties": false,
       "required": ["payload", "result"]
@@ -1276,7 +1257,7 @@
           "prefixItems": [
             {"$ref": "common.json#/$defs/non_blank_string"},
             {"$ref": "common.json#/$defs/non_blank_string"},
-            {}
+            {"description": "The caller chooses the value to check."}
           ],
           "items": false
         },
@@ -1293,7 +1274,7 @@
           "additionalProperties": false,
           "properties": {
             "topic": {"$ref": "gateway.json#/$defs/bus_topic"},
-            "data": {},
+            "data": {"description": "The extension chooses the data of the signal."},
             "scope": {"$ref": "gateway.json#/$defs/bus_scope"}
           },
           "required": ["topic", "data", "scope"]
@@ -1613,7 +1594,7 @@
             "method": {"type": "string"},
             "route": {"type": "string"},
             "query": {"type": "string"},
-            "body": {},
+            "body": {"description": "The caller chooses the body. The route checks it."},
             "body_json": {"type": "string"},
             "content": {"type": "string"},
             "headers": {"type": "object", "additionalProperties": {"type": "string"}}

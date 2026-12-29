@@ -33,7 +33,7 @@ mod workspace;
 
 pub use repl::PREFIX as REPL_PREFIX;
 
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 use vis_extension::Extension;
 

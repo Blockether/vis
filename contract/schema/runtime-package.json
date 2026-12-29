@@ -3,7 +3,7 @@
   "$id": "https://vis.blockether.com/schema/runtime-package.json",
   "title": "Runtime package descriptor",
   "description": "The vis-runtime.json file at the root of a runtime package.",
-  "x-vis-max-descriptor-bytes": {"2": 262144, "3": 262144},
+  "x-vis-max-descriptor-bytes": {"1": 65536, "2": 262144, "3": 262144},
   "type": "object",
   "additionalProperties": false,
   "maxProperties": 16,

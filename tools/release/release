@@ -471,7 +471,7 @@ def validate_runtime(stage):
         raise ValueError("Use a regular package descriptor within the size limit.")
     data = descriptor_path.read_bytes()
     descriptor = json.loads(data)
-    if len(data) > DESCRIPTOR_LIMITS.get(str(descriptor.get("descriptor_version", 1)), 65536):
+    if len(data) > DESCRIPTOR_LIMITS.get(str(descriptor.get("descriptor_version", 1)), DESCRIPTOR_LIMITS["1"]):
         raise ValueError("Package descriptor exceeds its size limit.")
     runtime, version = descriptor["id"], descriptor["version"]
     if not ID.fullmatch(runtime) or not RUNTIME_VERSION.fullmatch(version) or version.strip() in ("", ".", ".."):

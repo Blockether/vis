@@ -1895,6 +1895,13 @@ class Health(TypedDict):
     secret_match: NotRequired[bool]
 
 
+class GatewayMetricsPerSessionValue(TypedDict):
+    turns: int
+    tokens_input: int
+    tokens_output: int
+    cost_total: float
+
+
 class SessionMetrics(TypedDict):
     turns: int
     tokens_input: int
@@ -2273,9 +2280,8 @@ class ViewLivePatch(TypedDict):
 
 class ViewViewDelta(TypedDict):
     """One published frame of an app, as a read with `since` gives it. The gateway
-    keeps the newest frames of an app while their strings hold at most `x-vis-chars-
-    kept` characters. It answers the whole view when the frames hold more characters
-    than the view.
+    keeps the last 32 frames of an app. It answers the whole view when a frame after
+    `since` is gone, or when the frames hold as many characters as the view.
     """
 
     first_seq: int
@@ -4162,6 +4168,12 @@ class SettingLevel(TypedDict):
 SettingValue: TypeAlias = bool | str | float | list[JSONValue] | dict[str, JSONValue]
 
 
+class SessionResponseControlsSettingsValueOverriddenBy(TypedDict):
+    scope: ToggleScope
+    enabled: NotRequired[bool]
+    value: NotRequired[SettingValue]
+
+
 class SettingOverriddenBy(TypedDict):
     scope: ToggleScope
     enabled: NotRequired[bool]
@@ -4194,6 +4206,57 @@ class Setting(TypedDict):
     is_override: NotRequired[bool]
     decided_in: NotRequired[SettingLevel]
     overridden_by: NotRequired[SettingOverriddenBy]
+    enabled: NotRequired[bool]
+    value: NotRequired[SettingValue]
+    choices: NotRequired[list[str]]
+    is_experimental: NotRequired[bool]
+    multiline: NotRequired[bool]
+    editor: NotRequired[
+        Literal[
+            "switch",
+            "select",
+            "text",
+            "secret",
+            "multiline",
+            "number",
+            "paths",
+            "filesystem",
+            "network",
+            "list",
+            "presets",
+            "models",
+        ]
+    ]
+    is_set: NotRequired[bool]
+    schema: NotRequired[str]
+    applies: NotRequired[
+        Literal["immediate", "next_call", "next_turn", "reload", "restart"]
+    ]
+    own_value: NotRequired[JSONValue]
+    inherited_value: NotRequired[SettingValue]
+    inherited_source: NotRequired[SettingSource]
+    max_length: NotRequired[int]
+    is_optional: NotRequired[bool]
+    lock_reason: NotRequired[str]
+    inheritance: NotRequired[Literal["override", "restrict"]]
+    choice_labels: NotRequired[dict[str, str]]
+    change_error: NotRequired[str]
+    parent: NotRequired[str]
+    children: NotRequired[list[Setting]]
+    editor_options: NotRequired[PresetsOptions]
+
+
+class SessionResponseControlsSettingsValue(TypedDict):
+    id: str
+    label: str
+    description: NotRequired[str]
+    type: Literal["boolean", "enum", "string", "number", "array", "object"]
+    scopes: NotRequired[list[ToggleScope]]
+    scope: NotRequired[ToggleScope]
+    source: NotRequired[SettingSource]
+    is_override: NotRequired[bool]
+    decided_in: NotRequired[SettingLevel]
+    overridden_by: NotRequired[SessionResponseControlsSettingsValueOverriddenBy]
     enabled: NotRequired[bool]
     value: NotRequired[SettingValue]
     choices: NotRequired[list[str]]
@@ -4751,6 +4814,18 @@ class ContextCouncil(TypedDict):
     """The Council spaces of the session."""
 
     space_ids: list[str]
+
+
+class SessionContextSessionShellsValue(TypedDict):
+    """A shell task that runs."""
+
+    command: str
+    shell: Literal["bash", "pwsh"]
+    started_at: int
+    uptime_ms: int
+    idle_ms: int
+    new_bytes: int
+    is_tty: bool
 
 
 class ContextShell(TypedDict):
@@ -6294,7 +6369,7 @@ class Settings(TypedDict):
     groups: list[SettingsGroupsItem]
 
 
-class SettingsItemSetting(TypedDict):
+class SettingsItemsItemsValueSetting(TypedDict):
     setting: Setting
 
 
@@ -6392,6 +6467,15 @@ class ErrorResponseErrorOther(TypedDict):
     upstream_status: NotRequired[int]
     upstream_url: NotRequired[str]
     upload_ids: NotRequired[list[str]]
+
+
+class SettingsItemsItemsValueError(TypedDict):
+    status: int
+    error: ErrorResponseErrorInputTooLong | ErrorResponseErrorOther
+
+
+class SettingsItemSetting(TypedDict):
+    setting: Setting
 
 
 class SettingsItemError(TypedDict):
@@ -6527,6 +6611,33 @@ class DecisionRouting(TypedDict):
     model_ref: str
     revision: NotRequired[str]
     precision: DecisionPrecision
+
+
+class DecisionAnswerAnswersValueNoul(TypedDict):
+    """Yes or no."""
+
+    type: Literal["noul"]
+    noul: float
+    confidence: float
+
+
+class DecisionAnswerAnswersValueChoice(TypedDict):
+    """One label of the criteria."""
+
+    type: Literal["choice"]
+    choice: str
+    probabilities: dict[str, float]
+    confidence: float
+
+
+class DecisionAnswerAnswersValueScore(TypedDict):
+    """A place on the scale of the criteria."""
+
+    type: Literal["score"]
+    score: float
+    legend: dict[str, str]
+    probabilities: dict[str, float]
+    confidence: float
 
 
 class DecisionResultNoul(TypedDict):
@@ -6893,6 +7004,127 @@ class AutomationsWebhookResult(TypedDict):
     reason: Literal["disabled", "event", "filter", "delivery"] | None
 
 
+class AppEnvelopeHooks(TypedDict):
+    """The callbacks of an extension that Vis calls without an event."""
+
+    reload: str
+
+
+class SdkViewUpdateNodes(TypedDict):
+    nodes: list[dict[str, JSONValue]]
+    validators: NotRequired[list[str]]
+
+
+class SdkViewUpdateOpsOpsItemAddNode(TypedDict):
+    op: Literal["add-node"]
+    node_spec: dict[str, JSONValue]
+    after: NotRequired[None | CommonNonBlankString]
+
+
+class SdkViewUpdateOps(TypedDict):
+    ops: list[ViewLiveOp | SdkViewUpdateOpsOpsItemAddNode]
+    validators: NotRequired[list[str]]
+
+
+SdkViewUpdate: TypeAlias = SdkViewUpdateNodes | SdkViewUpdateOps
+
+
+class SdkViewClose(TypedDict):
+    reason: NotRequired[str]
+    summary: NotRequired[str]
+    error: NotRequired[str]
+    artifact_id: NotRequired[str]
+    model_result: NotRequired[str]
+    selection_snapshots: NotRequired[dict[str, JSONValue]]
+
+
+class AppEnvelope(TypedDict):
+    """One operation of the owner of a view. `op` tells which fields it reads. The
+    gateway ignores the others.
+    """
+
+    op: NotRequired[
+        Literal[
+            "open",
+            "state",
+            "patch",
+            "close",
+            "archive",
+            "validated",
+            "submission",
+            "reply",
+            "watch",
+            "watch_result",
+            "unwatch",
+            "events",
+        ]
+    ]
+    view_id: NotRequired[str]
+    view: NotRequired[dict[str, JSONValue]]
+    validators: NotRequired[list[str]]
+    on_event: NotRequired[str]
+    hooks: NotRequired[AppEnvelopeHooks]
+    is_worker_listener: NotRequired[bool]
+    nodes: NotRequired[list[dict[str, JSONValue]]]
+    patch: NotRequired[SdkViewUpdate]
+    ending: NotRequired[SdkViewClose]
+    request_id: NotRequired[str]
+    errors: NotRequired[dict[str, str]]
+    submission_id: NotRequired[str]
+    status: NotRequired[ViewSubmissionStatus]
+    note: NotRequired[str]
+    node_id: NotRequired[str]
+    body: NotRequired[str]
+    thread_id: NotRequired[str]
+    item_id: NotRequired[str]
+    anchor: NotRequired[ViewAnchor]
+    watch_id: NotRequired[str]
+    after: NotRequired[int]
+    after_seq: NotRequired[int]
+    timeout_ms: NotRequired[int]
+    public_only: NotRequired[bool]
+
+
+BusTopic: TypeAlias = str
+
+
+BusScope: TypeAlias = Reach
+
+
+class BusSignal(TypedDict):
+    """One signal that a subscriber gets. Delivery is in the gateway process, in
+    publish order for each subscriber.
+    """
+
+    topic: BusTopic
+    data: JSONValue
+    scope: BusScope
+    published_at: int
+
+
+class DecisionRequestQuestionsQuestionsValueChoice(TypedDict):
+    type: Literal["choice"]
+    instructions: str | int | float | bool | list[JSONValue] | dict[str, JSONValue]
+    criteria: dict[str, CommonNonBlankString] | list[CommonNonBlankString]
+
+
+class DecisionRequestQuestionsQuestionsValueScore(TypedDict):
+    type: Literal["score"]
+    instructions: str | int | float | bool | list[JSONValue] | dict[str, JSONValue]
+    criteria: list[CommonNonBlankString]
+
+
+class DecisionRequestQuestionsQuestionsValueNoulCriteria(TypedDict):
+    true: CommonNonBlankString
+    false: CommonNonBlankString
+
+
+class DecisionRequestQuestionsQuestionsValueNoul(TypedDict):
+    type: Literal["noul"]
+    instructions: str | int | float | bool | list[JSONValue] | dict[str, JSONValue]
+    criteria: NotRequired[None | DecisionRequestQuestionsQuestionsValueNoulCriteria]
+
+
 class DecisionQuestionChoice(TypedDict):
     type: Literal["choice"]
     instructions: str | int | float | bool | list[JSONValue] | dict[str, JSONValue]
@@ -6994,6 +7226,90 @@ class HookRepair(TypedDict):
     notes: list[str]
 
 
+ToggleStringValue: TypeAlias = str
+
+
+class PresetsValueCustomItem(TypedDict):
+    name: str
+    slots: dict[str, ToggleStringValue]
+
+
+class PresetsValue(TypedDict):
+    """The value of a presets row: the active preset and the presets of the person.
+    active is a built-in id or a custom name.
+    """
+
+    active: str
+    custom: list[PresetsValueCustomItem]
+
+
+class SdkShellRequestLaunchOpsItemSetpgid(TypedDict):
+    op: Literal["setpgid"]
+
+
+class SdkShellRequestLaunchOpsItemUmask(TypedDict):
+    op: Literal["umask"]
+    value: int
+
+
+class SdkShellRequestLaunchOpsItemNice(TypedDict):
+    op: Literal["nice"]
+    value: int
+
+
+class SdkShellRequestLaunchOpsItemSetrlimit(TypedDict):
+    """Null means unlimited. soft is at most hard."""
+
+    op: Literal["setrlimit"]
+    resource: Literal[
+        "as",
+        "core",
+        "cpu",
+        "data",
+        "fsize",
+        "memlock",
+        "nofile",
+        "nproc",
+        "stack",
+    ]
+    soft: int | None
+    hard: int | None
+
+
+class SdkShellRequestLaunchOpsItemResetSignal(TypedDict):
+    op: Literal["reset_signal"]
+    signal: int
+
+
+class SdkShellRequestStdin(TypedDict):
+    base64: str
+
+
+class SdkShellRequest(TypedDict):
+    command: str
+    is_jailed: NotRequired[bool]
+    cwd: NotRequired[str | None]
+    env: NotRequired[dict[str, str | None] | None]
+    inherit_env: NotRequired[bool]
+    start_new_session: NotRequired[bool]
+    launch_ops: NotRequired[
+        list[
+            SdkShellRequestLaunchOpsItemSetpgid
+            | SdkShellRequestLaunchOpsItemUmask
+            | SdkShellRequestLaunchOpsItemNice
+            | SdkShellRequestLaunchOpsItemSetrlimit
+            | SdkShellRequestLaunchOpsItemResetSignal
+        ]
+    ]
+    stdin: NotRequired[str | SdkShellRequestStdin | None]
+    is_tty: NotRequired[bool]
+    is_stdin_open: NotRequired[bool]
+    args: NotRequired[list[str]]
+    id: NotRequired[str | None]
+    allow_read_write: NotRequired[list[str]]
+    timeout: NotRequired[float | None]
+
+
 class SubscriptionReady(TypedDict):
     """The payload of subscription.ready: the fields after type and session_id."""
 
@@ -7051,13 +7367,8 @@ class ExtensionHook(TypedDict):
     id: ExtensionIdentifier
     handler: ExtensionHandler
     doc: NotRequired[str]
-    phase: Literal[
-        "before",
-        "after",
-        "turn.answer/validate",
-        "session_provider_kickoff",
-    ]
-    ops: NotRequired[list[str]]
+    phase: Literal["before", "after"]
+    ops: list[str]
     is_async: NotRequired[bool]
 
 
@@ -7130,6 +7441,19 @@ ExtensionEnvName: TypeAlias = str
 
 
 ExtensionHostHomeMode: TypeAlias = Literal["private", "user"]
+
+
+class ExtensionPermissionsExecutablesValue(TypedDict):
+    """One host program and what it may use. Absent fields grant nothing."""
+
+    reason: str
+    jail: NotRequired[bool]
+    home: NotRequired[ExtensionHostHomeMode]
+    env: NotRequired[list[ExtensionEnvName]]
+    files: NotRequired[list[ExtensionGrant]]
+    network: NotRequired[list[str]]
+    display: NotRequired[bool]
+    background: NotRequired[bool]
 
 
 class ExtensionExecutable(TypedDict):
@@ -7322,6 +7646,865 @@ class ExtensionHostAttachmentDescriptor(TypedDict):
     audience: AttachmentAudience
 
 
+BusPattern: TypeAlias = str
+
+
+class ExtensionHostBusSubscribeServicePayloadOpen(TypedDict):
+    op: Literal["open"]
+    pattern: BusPattern
+    scope: NotRequired[BusScope]
+
+
+class ExtensionHostBusSubscribeServicePayloadPoll(TypedDict):
+    op: Literal["poll"]
+    id: CommonNonBlankString
+    wait_ms: NotRequired[int]
+
+
+class ExtensionHostBusSubscribeServicePayloadClose(TypedDict):
+    op: Literal["close"]
+    id: CommonNonBlankString
+
+
+ExtensionHostBusSubscribeServicePayload: TypeAlias = (
+    ExtensionHostBusSubscribeServicePayloadOpen
+    | ExtensionHostBusSubscribeServicePayloadPoll
+    | ExtensionHostBusSubscribeServicePayloadClose
+)
+
+
+class ExtensionHostBusSubscribeServiceResultId(TypedDict):
+    id: CommonNonBlankString
+
+
+class ExtensionHostBusSubscribeServiceResultSignal(TypedDict):
+    signal: BusSignal | None
+
+
+class ExtensionHostBusSubscribeServiceResultIsClosed(TypedDict):
+    is_closed: bool
+
+
+ExtensionHostBusSubscribeServiceResult: TypeAlias = (
+    ExtensionHostBusSubscribeServiceResultId
+    | ExtensionHostBusSubscribeServiceResultSignal
+    | ExtensionHostBusSubscribeServiceResultIsClosed
+)
+
+
+class ExtensionHostGatewayRequestServicePayload(TypedDict):
+    method: str
+    route: str
+    query: NotRequired[str]
+    body: NotRequired[JSONValue]
+    body_json: NotRequired[str]
+    content: NotRequired[str]
+    headers: NotRequired[dict[str, str]]
+
+
+RuntimeProtocolGatewayHeaders = TypedDict(
+    "RuntimeProtocolGatewayHeaders",
+    {
+        "content-type": "NotRequired[str]",
+        "cache-control": "NotRequired[str]",
+        "last-event-id": "NotRequired[str]",
+    },
+)
+
+
+class ExtensionHostGatewayRequestServiceResult(TypedDict):
+    status: int
+    headers: RuntimeProtocolGatewayHeaders
+    content: str
+
+
+class SdkInputRequest(TypedDict):
+    title: CommonNonBlankString
+    description: NotRequired[CommonNonBlankString]
+    nodes: list[dict[str, JSONValue]]
+    submit_label: NotRequired[CommonNonBlankString]
+    cancel_label: NotRequired[CommonNonBlankString]
+    is_cancellable: NotRequired[bool]
+    timeout_ms: NotRequired[int]
+
+
+class ExtensionHostInputCancelServicePayloadOpen(TypedDict):
+    op: Literal["open"]
+    request: SdkInputRequest
+    validators: NotRequired[dict[str, int]]
+
+
+class ExtensionHostInputCancelServicePayloadPoll(TypedDict):
+    op: Literal["poll"]
+    id: CommonNonBlankString
+    wait_ms: NotRequired[int]
+
+
+class ExtensionHostInputCancelServicePayloadCancel(TypedDict):
+    op: Literal["cancel"]
+    id: CommonNonBlankString
+
+
+class ExtensionHostInputCancelServicePayloadValidate(TypedDict):
+    op: Literal["validate"]
+    id: CommonNonBlankString
+    validation_id: str
+    verdict: None | bool | str
+
+
+ExtensionHostInputCancelServicePayload: TypeAlias = (
+    ExtensionHostInputCancelServicePayloadOpen
+    | ExtensionHostInputCancelServicePayloadPoll
+    | ExtensionHostInputCancelServicePayloadCancel
+    | ExtensionHostInputCancelServicePayloadValidate
+)
+
+
+class ExtensionHostInputCancelServiceResultId(TypedDict):
+    id: CommonNonBlankString
+
+
+class ExtensionHostInputCancelServiceResultIsCancelled(TypedDict):
+    is_cancelled: bool
+
+
+class ExtensionHostInputCancelServiceResultIsValidated(TypedDict):
+    is_validated: Literal[True]
+
+
+ExtensionHostInputValidatorField: TypeAlias = CommonNonBlankString
+
+
+class ExtensionHostInputValidation(TypedDict):
+    id: str
+    field: ExtensionHostInputValidatorField
+    index: int
+    value: ViewInputValue
+    values: dict[str, ViewInputValue]
+
+
+class ExtensionHostInputCancelServiceResultValidation(TypedDict):
+    validation: ExtensionHostInputValidation
+
+
+ExtensionHostInputCancelServiceResult: TypeAlias = (
+    ExtensionHostInputCancelServiceResultId
+    | ExtensionHostInputCancelServiceResultIsCancelled
+    | ExtensionHostInputCancelServiceResultIsValidated
+    | ExtensionHostInputCancelServiceResultValidation
+    | ViewAnswer
+    | None
+)
+
+
+RuntimeProtocolName: TypeAlias = CommonNonBlankString
+
+
+RuntimeProtocolNames: TypeAlias = list[RuntimeProtocolName]
+
+
+RuntimeProtocolGrant: TypeAlias = ExtensionGrant
+
+
+class RuntimeProtocolBindResult(TypedDict):
+    bound: RuntimeProtocolNames
+    grants: NotRequired[list[RuntimeProtocolGrant]]
+
+
+ExtensionRelativePath: TypeAlias = str
+
+
+class ExtensionSkillFolder(TypedDict):
+    path: ExtensionRelativePath
+    settings: NotRequired[bool]
+
+
+ExtensionSkill: TypeAlias = ExtensionRelativePath | ExtensionSkillFolder
+
+
+RuntimeProtocolImplementation: TypeAlias = str
+
+
+class ExtensionReleaseProtocolRange(TypedDict):
+    min: int
+    max: int
+
+
+class ExtensionNativeImplementation(TypedDict):
+    entry: RuntimeProtocolImplementation
+    protocol: ExtensionReleaseProtocolRange
+
+
+Extension = TypedDict(
+    "Extension",
+    {
+        "$defs": "NotRequired[dict[str, JSONValue]]",
+        "contract_version": "Literal[1, 2]",
+        "name": "CommonNonBlankString",
+        "version": "NotRequired[str]",
+        "description": "CommonNonBlankString",
+        "category": "NotRequired[CommonNonBlankString]",
+        "alias": "NotRequired[CommonNonBlankString]",
+        "activation": "NotRequired[ExtensionCallback]",
+        "context": "NotRequired[ExtensionCallback]",
+        "prompt": "NotRequired[str]",
+        "hooks": "NotRequired[list[ExtensionHook]]",
+        "slash_commands": "NotRequired[list[ExtensionSlashCommand]]",
+        "keybindings": "NotRequired[list[ExtensionKeybinding]]",
+        "settings": "NotRequired[list[ExtensionSetting]]",
+        "permissions": "NotRequired[ExtensionPermissions]",
+        "skills": "NotRequired[list[ExtensionSkill]]",
+        "tools": "list[ExtensionTool]",
+        "implementations": "dict[str, ExtensionNativeImplementation | RuntimeProtocolImplementation]",
+        "groups": "NotRequired[list[ExtensionToolGroup]]",
+        "runtime": "NotRequired[RuntimePackageRuntimeId]",
+        "prompt_audience": 'NotRequired[Literal["all", "leader", "subagent"]]',
+        "apps": "NotRequired[list[ExtensionApp]]",
+        "app_actions": "NotRequired[list[ExtensionAppAction]]",
+        "automations": "NotRequired[list[ExtensionAutomation]]",
+        "providers": "NotRequired[list[ExtensionProvider]]",
+        "network_filters": "NotRequired[list[ExtensionNetworkFilter]]",
+    },
+)
+
+
+class RuntimeProtocolDiscoverResult(TypedDict):
+    declaration: Extension
+
+
+RuntimeProtocolFrameId: TypeAlias = int
+
+
+class RuntimeProtocolFault(TypedDict):
+    code: RuntimeProtocolName
+    message: CommonNonBlankString
+    data: NotRequired[JSONValue]
+
+
+class RuntimeProtocolError(TypedDict):
+    id: RuntimeProtocolFrameId
+    error: RuntimeProtocolFault
+
+
+RuntimePackageRelativePath: TypeAlias = str
+
+
+class RuntimeProtocolFilesReply(TypedDict):
+    ok: Literal[True]
+    paths: list[RuntimePackageRelativePath]
+
+
+class RuntimeProtocolFilesRequest(TypedDict):
+    root: CommonNonBlankString
+    implementation: RuntimeProtocolImplementation
+
+
+class RuntimeProtocolHelloResult(TypedDict):
+    """The extension capability packages allows several named binds on one connection.
+    Use package on bind, call, cancel and host_call in that mode.
+    """
+
+    protocol_version: Literal[1]
+    capabilities: RuntimeProtocolNames
+
+
+RuntimeProtocolProblems: TypeAlias = list[CommonNonBlankString | RuntimeProtocolFault]
+
+
+class RuntimeProtocolInspectReply(TypedDict):
+    ok: Literal[True]
+    problems: RuntimeProtocolProblems
+
+
+RuntimeProtocolSource: TypeAlias = str
+
+
+RuntimeProtocolJsonObject: TypeAlias = dict[str, JSONValue]
+
+
+RuntimeProtocolDeclaration: TypeAlias = RuntimeProtocolJsonObject
+
+
+class RuntimeProtocolInspectRequest(TypedDict):
+    root: CommonNonBlankString
+    declaration: RuntimeProtocolDeclaration
+    implementation: RuntimeProtocolImplementation
+
+
+RuntimeProtocolPrepared: TypeAlias = RuntimeProtocolJsonObject
+
+
+RuntimeProtocolDroppedFiles: TypeAlias = list[str]
+
+
+class RuntimeProtocolPrepareReply(TypedDict):
+    ok: Literal[True]
+    prepared: RuntimeProtocolPrepared
+    dropped_files: NotRequired[RuntimeProtocolDroppedFiles]
+    artifacts: list[RuntimePackageRelativePath]
+
+
+class RuntimeProtocolPrepareRequest(TypedDict):
+    snapshot: CommonNonBlankString
+    out_dir: CommonNonBlankString
+    cache_dir: CommonNonBlankString
+    implementation: RuntimeProtocolImplementation
+
+
+class RuntimeProtocolReply(TypedDict):
+    id: RuntimeProtocolFrameId
+    value: JSONValue
+
+
+class RuntimeProtocolHelloLimits(TypedDict):
+    """What the host allows this worker."""
+
+    settings: NotRequired[dict[str, bool]]
+    gateway_stream: NotRequired[bool]
+    frame_bytes: NotRequired[int]
+
+
+class RuntimeProtocolHelloRequest(TypedDict):
+    id: RuntimeProtocolFrameId
+    op: Literal["hello"]
+    protocol_version: Literal[1]
+    role: Literal["extension"]
+    limits: RuntimeProtocolHelloLimits
+
+
+RuntimeProtocolCallId: TypeAlias = RuntimeProtocolName | int
+
+
+RuntimeProtocolPackageName: TypeAlias = str
+
+
+class RuntimeProtocolCancelRequest(TypedDict):
+    id: RuntimeProtocolFrameId
+    op: Literal["cancel"]
+    call: RuntimeProtocolCallId
+    package: NotRequired[RuntimeProtocolPackageName]
+
+
+class RuntimeProtocolStopRequest(TypedDict):
+    id: RuntimeProtocolFrameId
+    op: Literal["stop"]
+
+
+class RuntimeProtocolHostCallRequest(TypedDict):
+    id: RuntimeProtocolFrameId
+    op: Literal["host_call"]
+    package: NotRequired[RuntimeProtocolPackageName]
+    call: RuntimeProtocolCallId
+    service: RuntimeProtocolName
+    payload: JSONValue
+
+
+RuntimeProtocolDiscoverSourceDirectory: TypeAlias = CommonNonBlankString
+
+
+class RuntimeProtocolBindRequest(TypedDict):
+    id: RuntimeProtocolFrameId
+    op: Literal["bind"]
+    package: NotRequired[RuntimeProtocolPackageName]
+    environment: NotRequired[dict[str, str]]
+    package_dir: CommonNonBlankString
+    declaration: RuntimeProtocolDeclaration
+    implementation: RuntimeProtocolImplementation
+    prepared: RuntimeProtocolPrepared
+    origin: NotRequired[Literal["discovered"]]
+    access_requests: NotRequired[Literal[True]]
+    source_dir: NotRequired[RuntimeProtocolDiscoverSourceDirectory]
+
+
+RuntimeProtocolDiscoverEntry: TypeAlias = str
+
+
+class RuntimeProtocolDiscoverRequest(TypedDict):
+    id: RuntimeProtocolFrameId
+    op: Literal["discover"]
+    package_dir: CommonNonBlankString
+    entry: RuntimeProtocolDiscoverEntry
+    source_dir: NotRequired[RuntimeProtocolDiscoverSourceDirectory]
+
+
+class RuntimeProtocolCallSession(TypedDict):
+    """The session of a call. A call outside a session has none."""
+
+    id: str
+
+
+class RuntimeProtocolCallContext(TypedDict):
+    """The facts of one call. They prove no permission."""
+
+    session: NotRequired[RuntimeProtocolCallSession]
+    has_attachment_store: NotRequired[bool]
+
+
+class RuntimeProtocolCallRequest(TypedDict):
+    id: RuntimeProtocolFrameId
+    op: Literal["call"]
+    package: NotRequired[RuntimeProtocolPackageName]
+    call: RuntimeProtocolCallId
+    target: RuntimeProtocolName
+    kind: Literal["tool", "callback"]
+    arguments: RuntimeProtocolJsonObject
+    context: RuntimeProtocolCallContext
+
+
+RuntimeProtocolRequest: TypeAlias = (
+    RuntimeProtocolHelloRequest
+    | RuntimeProtocolCancelRequest
+    | RuntimeProtocolStopRequest
+    | RuntimeProtocolHostCallRequest
+    | RuntimeProtocolBindRequest
+    | RuntimeProtocolDiscoverRequest
+    | RuntimeProtocolCallRequest
+)
+
+
+RuntimeSessionId: TypeAlias = int
+
+
+class RuntimeSessionSink(TypedDict):
+    max_bytes: int
+
+
+class RuntimeSessionCapture(TypedDict):
+    """Host to peer, while idle. Stream native state to one host-allocated sink and
+    return omissions.
+    """
+
+    id: RuntimeSessionId
+    op: Literal["capture"]
+    sink: RuntimeSessionSink
+
+
+class RuntimeSessionCaptureReplyValueOmissionsItem(TypedDict):
+    name: str
+    reason: str
+
+
+class RuntimeSessionCaptureReplyValue(TypedDict):
+    omissions: list[RuntimeSessionCaptureReplyValueOmissionsItem]
+
+
+class RuntimeSessionCaptureReply(TypedDict):
+    id: RuntimeSessionId
+    value: RuntimeSessionCaptureReplyValue
+
+
+RuntimeSessionRevision: TypeAlias = int
+
+
+class RuntimeSessionSessionContextWholeSession(TypedDict):
+    id: str
+    runtime: NotRequired[str]
+    root: NotRequired[Literal["project"]]
+
+
+RuntimeSessionCount: TypeAlias = int
+
+
+class RuntimeSessionSessionContextWholeScope(TypedDict):
+    turn: NotRequired[RuntimeSessionCount]
+    iter: NotRequired[RuntimeSessionCount]
+    form: NotRequired[int]
+
+
+class RuntimeSessionSessionContextWholeFilesystemValue(TypedDict):
+    path: str
+    description: NotRequired[str]
+    source: NotRequired[Literal["built-in", "declared", "session", "project"]]
+
+
+RuntimeSessionStrings: TypeAlias = list[str]
+
+
+class RuntimeSessionSessionContextWholeAccessDeny(TypedDict):
+    read: NotRequired[RuntimeSessionStrings]
+    write: NotRequired[RuntimeSessionStrings]
+    exec: NotRequired[RuntimeSessionStrings]
+
+
+RuntimeSessionPorts: TypeAlias = list[int]
+
+
+class RuntimeSessionNetworkRulesItemAllowItem(TypedDict):
+    method: str
+    path: NotRequired[str | None]
+
+
+class RuntimeSessionNetworkRulesItem(TypedDict):
+    host: str
+    methods: NotRequired[RuntimeSessionStrings]
+    ports: NotRequired[RuntimeSessionPorts]
+    allow: NotRequired[list[RuntimeSessionNetworkRulesItemAllowItem]]
+
+
+class RuntimeSessionNetwork(TypedDict):
+    allowed_domains: NotRequired[RuntimeSessionStrings]
+    denied_domains: NotRequired[RuntimeSessionStrings]
+    exclude_domains: NotRequired[RuntimeSessionStrings]
+    allow_private: NotRequired[bool]
+    inbound_ports: NotRequired[RuntimeSessionPorts]
+    rules: NotRequired[list[RuntimeSessionNetworkRulesItem]]
+
+
+class RuntimeSessionSessionContextWholeAccess(TypedDict):
+    jailed: NotRequired[bool]
+    changes_require: NotRequired[Literal["reload"]]
+    deny: NotRequired[RuntimeSessionSessionContextWholeAccessDeny]
+    network: NotRequired[RuntimeSessionNetwork]
+    filesystem: dict[str, Literal["read-only", "read-write"]]
+
+
+class RuntimeSessionSessionContextWholeAgent(TypedDict):
+    role: NotRequired[str]
+    interactive: NotRequired[bool]
+    parent_id: NotRequired[str]
+    leader_id: NotRequired[str]
+    team_id: NotRequired[str]
+    iterations_used: NotRequired[RuntimeSessionCount]
+    status: NotRequired[str]
+
+
+class RuntimeSessionSessionContextWholeEnvironment(TypedDict):
+    os: NotRequired[str]
+    shell: NotRequired[str]
+    clock: NotRequired[str]
+
+
+class RuntimeSessionSessionContextWholeProject(TypedDict):
+    kind: NotRequired[str]
+    language: NotRequired[str]
+    vc: NotRequired[str]
+
+
+class RuntimeSessionSessionContextWholeGoal(TypedDict):
+    status: NotRequired[str]
+    objective: NotRequired[str]
+
+
+class RuntimeSessionSessionContextWholeBudget(TypedDict):
+    input: NotRequired[RuntimeSessionCount]
+    limit: NotRequired[RuntimeSessionCount]
+    compress_at: NotRequired[RuntimeSessionCount]
+
+
+class RuntimeSessionSessionContextWholeCouncilPendingItem(TypedDict):
+    entry_id: NotRequired[RuntimeSessionId]
+    thread_id: NotRequired[RuntimeSessionId]
+    author_session_id: NotRequired[str]
+    due_iteration: NotRequired[RuntimeSessionCount]
+
+
+class RuntimeSessionSessionContextWholeCouncil(TypedDict):
+    space_ids: NotRequired[list[str]]
+    pending: NotRequired[list[RuntimeSessionSessionContextWholeCouncilPendingItem]]
+
+
+class RuntimeSessionSessionContextWholeShellsValue(TypedDict):
+    command: NotRequired[str]
+    shell: NotRequired[str]
+    started_at: NotRequired[RuntimeSessionCount]
+    uptime_ms: NotRequired[RuntimeSessionCount]
+    idle_ms: NotRequired[RuntimeSessionCount]
+    new_bytes: NotRequired[RuntimeSessionCount]
+    is_tty: NotRequired[bool]
+
+
+class RuntimeSessionSessionContextWholeShellsMoreItemsItem(TypedDict):
+    id: str
+
+
+class RuntimeSessionSessionContextWholeShellsMore(TypedDict):
+    count: RuntimeSessionCount
+    items: list[RuntimeSessionSessionContextWholeShellsMoreItemsItem]
+
+
+class RuntimeSessionSessionContextWholeAppsValue(TypedDict):
+    kind: Literal["app", "page"]
+    title: str | None
+    agent_note: str
+
+
+class RuntimeSessionSessionContextWholeOmittedImagesItemsItem(TypedDict):
+    id: NotRequired[str]
+    filename: NotRequired[str | None]
+    scope: NotRequired[str]
+    reason: NotRequired[str]
+
+
+class RuntimeSessionSessionContextWholeOmittedImages(TypedDict):
+    meaning: NotRequired[str]
+    recover: NotRequired[str]
+    items: NotRequired[list[RuntimeSessionSessionContextWholeOmittedImagesItemsItem]]
+
+
+class RuntimeSessionSessionContextWhole(TypedDict):
+    """Replace the whole view before each block. Use cwd alone or all required domains.
+    Root IDs and absolute paths are unique after lexical normalization. Session root
+    and grants reference existing non-cache IDs. Overflow shell IDs are distinct
+    from live IDs and each other, and count matches items. Omit unavailable facts.
+    """
+
+    session: RuntimeSessionSessionContextWholeSession
+    scope: NotRequired[RuntimeSessionSessionContextWholeScope]
+    filesystem: dict[str, RuntimeSessionSessionContextWholeFilesystemValue]
+    access: RuntimeSessionSessionContextWholeAccess
+    agent: NotRequired[RuntimeSessionSessionContextWholeAgent]
+    environment: NotRequired[RuntimeSessionSessionContextWholeEnvironment]
+    project: NotRequired[RuntimeSessionSessionContextWholeProject]
+    goal: NotRequired[RuntimeSessionSessionContextWholeGoal]
+    budget: NotRequired[RuntimeSessionSessionContextWholeBudget]
+    council: NotRequired[RuntimeSessionSessionContextWholeCouncil]
+    shells: dict[
+        str,
+        (
+            RuntimeSessionSessionContextWholeShellsMore
+            | RuntimeSessionSessionContextWholeShellsValue
+        ),
+    ]
+    apps: dict[str, RuntimeSessionSessionContextWholeAppsValue]
+    extensions: dict[str, dict[str, JSONValue]]
+    omitted_images: NotRequired[RuntimeSessionSessionContextWholeOmittedImages]
+
+
+class RuntimeSessionSessionContextFolder(TypedDict):
+    """Replace the whole view before each block. Use cwd alone or all required domains.
+    Root IDs and absolute paths are unique after lexical normalization. Session root
+    and grants reference existing non-cache IDs. Overflow shell IDs are distinct
+    from live IDs and each other, and count matches items. Omit unavailable facts.
+    """
+
+    cwd: str
+
+
+RuntimeSessionSessionContext: TypeAlias = (
+    RuntimeSessionSessionContextWhole | RuntimeSessionSessionContextFolder
+)
+
+
+class RuntimeSessionParam(TypedDict):
+    name: str
+    kind: CommonParameterKind
+    required: bool
+
+
+class RuntimeSessionConfigureToolsItem(TypedDict):
+    id: str
+    path: list[str]
+    params: list[RuntimeSessionParam]
+    is_built_in: bool
+    doc: NotRequired[str]
+
+
+class RuntimeSessionConfigure(TypedDict):
+    """Replace context and tools atomically while idle. Only after both sides select
+    reuse-tools in hello may the host omit tools to retain the last accepted
+    declarations in this peer. The first update must include tools. An empty array
+    removes all tools. Each revision replaces the bindings. A collision fails the
+    update. The encoded frame fits configure_bytes.
+    """
+
+    id: RuntimeSessionId
+    op: Literal["configure"]
+    revision: RuntimeSessionRevision
+    context: RuntimeSessionSessionContext
+    tools: NotRequired[list[RuntimeSessionConfigureToolsItem]]
+
+
+class RuntimeSessionError(TypedDict):
+    code: str
+    message: str
+    data: NotRequired[JSONValue]
+
+
+class RuntimeSessionErrorReply(TypedDict):
+    id: RuntimeSessionId
+    error: RuntimeSessionError
+
+
+class RuntimeSessionSourceText(TypedDict):
+    text: str
+
+
+class RuntimeSessionBlob(TypedDict):
+    """Length and SHA-256 of the host-to-peer stream opened by this request."""
+
+    bytes: int
+    sha256: str
+
+
+class RuntimeSessionSourceBlob(TypedDict):
+    blob: RuntimeSessionBlob
+
+
+RuntimeSessionSource: TypeAlias = RuntimeSessionSourceText | RuntimeSessionSourceBlob
+
+
+class RuntimeSessionEval(TypedDict):
+    id: RuntimeSessionId
+    op: Literal["eval"]
+    revision: RuntimeSessionRevision
+    source: RuntimeSessionSource
+    name: NotRequired[str]
+
+
+class RuntimeSessionSpan(TypedDict):
+    """Half-open UTF-8 byte offsets in the source identified by the enclosing message."""
+
+    start: int
+    end: int
+
+
+class RuntimeSessionFault(TypedDict):
+    code: str
+    message: str
+    span: NotRequired[RuntimeSessionSpan]
+    outside: NotRequired[RuntimeOutsideCode]
+
+
+class RuntimeSessionRepair(TypedDict):
+    """Replacement to check against original source; applies only before execution."""
+
+    start: int
+    end: int
+    text: str
+
+
+class RuntimeSessionEvalReplyValue(TypedDict):
+    status: Literal["ok", "error", "interrupted"]
+    reusable: bool
+    last_seq: int
+    truncated: bool
+    value: NotRequired[JSONValue]
+    display: NotRequired[str]
+    fault: NotRequired[RuntimeSessionFault]
+    repair: NotRequired[RuntimeSessionRepair]
+
+
+class RuntimeSessionEvalReply(TypedDict):
+    id: RuntimeSessionId
+    value: RuntimeSessionEvalReplyValue
+
+
+class RuntimeSessionLimits(TypedDict):
+    """Offer positive limits within these initial ceilings. A peer returns each limit
+    at or below the offered value. Byte limits count UTF-8 bytes, not code points.
+    """
+
+    frame_bytes: int
+    depth: int
+    source_inline_bytes: int
+    source_bytes: int
+    args_bytes: int
+    tool_result_bytes: int
+    pending_invokes: int
+    metadata_bytes: int
+    configure_bytes: int
+    display_bytes: int
+    state_bytes: int
+    output_bytes: int
+    output_events: int
+    output_event_bytes: int
+    pending_output_bytes: int
+    inbound_work_bytes: int
+
+
+RuntimePackageSessionFeatures: TypeAlias = list[RuntimePackageRuntimeId]
+
+
+RuntimeSessionFeatures: TypeAlias = RuntimePackageSessionFeatures
+
+
+class RuntimeSessionHello(TypedDict):
+    """Host to peer, first request. The peer confirms version, role, limits, features
+    and the reviewed codec before user code runs.
+    """
+
+    id: RuntimeSessionId
+    op: Literal["hello"]
+    protocol_version: Literal[2]
+    role: Literal["session"]
+    limits: RuntimeSessionLimits
+    features: RuntimeSessionFeatures
+
+
+class RuntimeSessionCodec(TypedDict):
+    id: str
+    version: RuntimeSessionId
+
+
+class RuntimeSessionHelloReplyValue(TypedDict):
+    protocol_version: Literal[2]
+    role: Literal["session"]
+    limits: RuntimeSessionLimits
+    features: RuntimeSessionFeatures
+    codec: RuntimeSessionCodec
+
+
+class RuntimeSessionHelloReply(TypedDict):
+    id: RuntimeSessionId
+    value: RuntimeSessionHelloReplyValue
+
+
+class RuntimeSessionInterrupt(TypedDict):
+    """Host to peer. Target an eval; accepting does not mean the eval is idle."""
+
+    id: RuntimeSessionId
+    op: Literal["interrupt"]
+    eval: RuntimeSessionId
+    reason: Literal["user", "deadline", "stop"]
+
+
+RuntimeSessionInvokeBlob: TypeAlias = RuntimeSessionBlob
+
+
+class RuntimeSessionInvokeBlobReply(TypedDict):
+    """Only an invoke success reply may send its value in a bulk stream instead of
+    inline.
+    """
+
+    id: RuntimeSessionId
+    value_blob: RuntimeSessionInvokeBlob
+
+
+class RuntimeSessionOutput(TypedDict):
+    """One sequence across streams starting at 1. The eval reply fences admitted
+    output. The frame validator enforces the UTF-8 byte limit after decoding text.
+    """
+
+    event: Literal["output"]
+    eval: RuntimeSessionId
+    seq: int
+    stream: Literal["stdout", "stderr"]
+    text: str
+
+
+class RuntimeSessionRestore(TypedDict):
+    """Host to peer, once in a fresh configured generation before eval. Acknowledge
+    only after verifying all input and decoding it.
+    """
+
+    id: RuntimeSessionId
+    op: Literal["restore"]
+    source: RuntimeSessionBlob
+    codec: RuntimeSessionCodec
+
+
+class RuntimeSessionShutdown(TypedDict):
+    """Host to peer, while idle. Acknowledge, then close and reap."""
+
+    id: RuntimeSessionId
+    op: Literal["shutdown"]
+
+
+class RuntimeSessionSuccessReply(TypedDict):
+    id: RuntimeSessionId
+    value: JSONValue
+
+
 SdkNames: TypeAlias = list[str]
 
 
@@ -7351,6 +8534,99 @@ class SdkTable(TypedDict):
     local: list[str]
     low_level_routes: list[str]
     host_denied: list[str]
+
+
+class ShellResultListedShell(TypedDict):
+    """One row of the list of shells."""
+
+    id: str
+    status: Literal["running", "finished"]
+    started_at: int
+    exit: int | None
+
+
+class ShellResultShellResult(TypedDict):
+    already_running: bool
+    attach: str | None
+    command: str
+    cpu_ms: int | None
+    cpu_percent: float | None
+    cwd: str
+    duration_ms: int | None
+    exit: int | None
+    finished_at: int | None
+    id: str
+    idle_ms: int
+    keys: str | None
+    note: str | None
+    stdout: NotRequired[str]
+    stdout_omitted_chars: NotRequired[int]
+    stderr: NotRequired[str]
+    stderr_omitted_chars: NotRequired[int]
+    pid: int
+    rss_bytes: int | None
+    shell: Literal["bash", "pwsh"]
+    stage: Literal["run", "send"]
+    started_at: int
+    status: Literal["running", "exited", "stopped", "failed"]
+    timed_out: NotRequired[bool]
+    timeout_ms: NotRequired[int | None]
+    uptime_ms: int
+    waiting_for_input: bool
+    op: NotRequired[Literal["shell"]]
+
+
+class ShellResultShellState(TypedDict):
+    """The state of a shell now."""
+
+    snapshot: ShellResultShellResult
+
+
+class ShellResultSettledShells(TypedDict):
+    """Which shells of a wait ended."""
+
+    done: list[int]
+    pending: list[int]
+    finished: list[ShellResultShellState]
+    steered: NotRequired[Literal[True]]
+
+
+class ShellResultLostShell(TypedDict):
+    """The facts of a finished shell whose process the host no longer holds, usually
+    after a restart.
+    """
+
+    stage: Literal["get"]
+    shell: Literal["bash", "pwsh"]
+    id: str
+    cwd: str
+    command: str
+    status: Literal["unavailable"]
+    pid: int
+    exit: int | None
+    duration_ms: int | None
+    uptime_ms: int
+    started_at: int
+    finished_at: int | None
+    already_running: bool
+    note: str
+
+
+class ShellResultShellTask(TypedDict):
+    """A shell with the handle for more calls."""
+
+    snapshot: ShellResultShellResult | ShellResultLostShell
+    id: str
+    name: str
+    token: str
+
+
+class ShellResultStreamBytes(TypedDict):
+    """One part of the raw bytes of a stream."""
+
+    base64: str
+    next: int
+    eof: bool
 
 
 class ViewOperatorActionSubmit(TypedDict):

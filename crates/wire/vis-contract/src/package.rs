@@ -1,5 +1,6 @@
 //! Runtime package descriptor at the contract pin.
 
+use crate::{DESCRIPTOR_BYTES, FIRST_DESCRIPTOR_BYTES};
 use serde::{
     Deserialize, Deserializer, Serialize, Serializer,
     de::{self, MapAccess, Visitor},
@@ -264,9 +265,6 @@ impl Interpreter {
     }
 }
 
-const V1_DESCRIPTOR_BYTES: usize = 64 * 1024;
-pub const MAX_DESCRIPTOR_BYTES: usize = 256 * 1024;
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DescriptorError {
     TooLarge,
@@ -277,13 +275,13 @@ pub enum DescriptorError {
 
 /// Check the descriptor before either host selects a launch.
 pub fn parse_descriptor(bytes: &[u8]) -> Result<Descriptor, DescriptorError> {
-    if bytes.len() > MAX_DESCRIPTOR_BYTES {
+    if bytes.len() > DESCRIPTOR_BYTES {
         return Err(DescriptorError::TooLarge);
     }
     let descriptor: Descriptor =
         serde_json::from_slice(bytes).map_err(|_| DescriptorError::InvalidJson)?;
     match descriptor.descriptor_version {
-        1 if bytes.len() > V1_DESCRIPTOR_BYTES => return Err(DescriptorError::TooLarge),
+        1 if bytes.len() > FIRST_DESCRIPTOR_BYTES => return Err(DescriptorError::TooLarge),
         1 | 3 if descriptor.browser.is_none() && descriptor.commands.is_some() => (),
         2 if descriptor.browser.is_some() => (),
         _ => return Err(DescriptorError::Version),

@@ -34,7 +34,11 @@ pub(super) fn word(text: &str) -> Type {
     Type::Word(text.to_owned())
 }
 
+/// A text in the quotes that need no escape, as Ruff writes it.
 pub(super) fn quoted(text: &str) -> String {
+    if text.contains('"') && !text.contains(['\'', '\\', '\n']) {
+        return format!("'{text}'");
+    }
     Value::from(text).to_string()
 }
 
