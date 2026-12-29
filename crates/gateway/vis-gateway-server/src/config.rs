@@ -11,7 +11,8 @@ use vis_codec::lock::Lock;
 use crate::discovery::{lock, write_atomic};
 use vis_config::{ConfigError, ConfigFiles, ConfigFuture, ConfigPaths, FileEdit, FileSet};
 
-const PARSED_ENTRIES: usize = 8;
+/// The last texts, a few for each project with a running session.
+const PARSED_ENTRIES: usize = 128;
 const PARSED_INPUT_LIMIT: usize = 32 * 1024;
 
 #[derive(Default)]
@@ -305,9 +306,10 @@ fn same_directory(a: &Path, b: &Path) -> bool {
     }
 }
 
-/// Recent reads. A read is used again only while the file stamps stay the same.
+/// Recent reads, one for each project. A read is used again only while the file stamps stay
+/// the same.
 #[cfg(unix)]
-const READ_ENTRIES: usize = 8;
+const READ_ENTRIES: usize = 64;
 
 /// The identity, size and change times of one path. Each write changes the
 /// change time (`ctime`), also when the write keeps the modification time.
@@ -557,6 +559,41 @@ mod tests {
             "model: large"
         );
         fs::remove_dir_all(&home).unwrap();
+    }
+
+    /// Sessions in more projects than the cache held read and parsed all files on each request.
+    #[cfg(unix)]
+    #[test]
+    fn the_settings_of_many_projects_stay_in_memory() {
+        let base = env::temp_dir().join(format!("vis-config-many-{}", std::process::id()));
+        let projects: Vec<_> = (0..24)
+            .map(|n| {
+                let root = base.join(n.to_string());
+                fs::create_dir_all(&root).unwrap();
+                fs::write(root.join("vis.yml"), format!("model: m{n}")).unwrap();
+                ConfigPaths {
+                    home: base.to_string_lossy().into_owned(),
+                    root: Some(root.to_string_lossy().into_owned()),
+                }
+            })
+            .collect();
+        let files = NativeConfigFiles::default();
+        let (reads, parses) = (std::cell::Cell::new(0), std::cell::Cell::new(0));
+        for paths in projects.iter().chain(&projects) {
+            let counted = |paths: &ConfigPaths| {
+                reads.set(reads.get() + 1);
+                read_files(paths)
+            };
+            let set = read_cached_after(paths, counted, std::time::Duration::ZERO);
+            for text in set.text.values() {
+                files.parse_cached(text, |_| {
+                    parses.set(parses.get() + 1);
+                    None
+                });
+            }
+        }
+        assert_eq!((reads.get(), parses.get()), (24, 24));
+        fs::remove_dir_all(&base).unwrap();
     }
 
     #[cfg(unix)]
