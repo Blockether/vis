@@ -460,9 +460,9 @@
       },
       "required": ["id", "op", "eval", "revision", "tool"],
       "oneOf": [
-        {"required": ["args"], "properties": {"args": {"type": "object"}}, "not": {"required": ["kwargs"]}},
-        {"required": ["args"], "properties": {"args": {"type": "array"}}},
-        {"required": ["args_blob"]}
+        {"required": ["args"], "properties": {"args": {"type": "object"}, "args_blob": false, "kwargs": false}},
+        {"required": ["args"], "properties": {"args": {"type": "array"}, "args_blob": false}},
+        {"required": ["args_blob"], "properties": {"args": false}}
       ],
       "description": "Peer to host. Validate the tool, its arguments and permission in the matching eval and revision."
     },

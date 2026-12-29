@@ -209,6 +209,9 @@
   "invoke with names alone in kwargs": {
     "frame": {"id": 1, "op": "invoke", "eval": 3, "revision": 1, "tool": "say", "kwargs": {"value": "hello"}}
   },
+  "invoke with arguments in the frame and in a blob": {
+    "frame": {"id": 1, "op": "invoke", "eval": 3, "revision": 1, "tool": "say", "args": ["hello"], "kwargs": {}, "args_blob": {"bytes": 2, "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"}}
+  },
   "cancel with no call": {"frame": {"id": 1, "op": "invoke_cancel", "eval": 3}},
   "interrupt with no eval": {"frame": {"id": 2, "op": "interrupt", "reason": "deadline"}},
   "nonempty shutdown": {"frame": {"id": 4, "op": "shutdown", "session": "unknown"}},

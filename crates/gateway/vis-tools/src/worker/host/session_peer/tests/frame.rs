@@ -91,18 +91,15 @@ fn a_frame_is_read_when_the_contract_allows_it() {
         json!({"start":4,"end":4}),
         json!({"start":4,"end":3}),
         json!({"bytes":0,"sha256":"00".repeat(32)}),
+        json!({"bytes":2,"sha256":"00".repeat(32)}),
         json!({"bytes":0,"sha256":"00".repeat(32),"more":1}),
     ];
     let (mut taken, mut refused) = (0, 0);
     let mut check = |name: &str, frame: &Value| {
         let read = whole(&frame.to_string());
         let kind = read.as_ref().ok().map(definition);
-        // The schema forgets that a blob replaces the arguments when `kwargs` are there too.
-        let has_both = ["args", "args_blob"]
-            .iter()
-            .all(|key| frame.get(key).is_some());
         for name in ["output", "invoke", "invoke_cancel"] {
-            let allowed = !has_both && validate_schema("runtime-session", name, frame).is_ok();
+            let allowed = validate_schema("runtime-session", name, frame).is_ok();
             assert_eq!(kind == Some(name), allowed, "{name}: {frame}");
         }
         if kind == Some(name) {
@@ -125,6 +122,9 @@ fn a_frame_is_read_when_the_contract_allows_it() {
             "event",
             "op",
             "call",
+            "args",
+            "args_blob",
+            "kwargs",
             "fold_span",
             "unknown",
         ];
