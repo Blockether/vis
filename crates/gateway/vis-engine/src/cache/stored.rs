@@ -65,7 +65,7 @@ mod tests {
     #[test]
     fn a_saved_request_keeps_its_marks_and_the_digest_of_its_media() {
         let mut picture = text_message(Role::User, "look").with_kind(MessageKind::UserRequest);
-        let url = "data:image/png;base64,iVBORw0KGgo=".to_owned();
+        let url = "data:image/png;base64,iVBORw0KGgo=".into();
         picture
             .parts
             .push(Content::Image { url, detail: None }.into());

@@ -27,6 +27,7 @@ impl Role {
     }
 }
 
+/// Each request sends the media again, so copies of a part share the text of a file.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Content {
@@ -34,23 +35,23 @@ pub enum Content {
         text: String,
     },
     Image {
-        url: String,
+        url: Arc<str>,
         detail: Option<String>,
     },
     /// User-provided audio, encoded as standard base64 without a data URL.
     Audio {
         media_type: String,
-        data: String,
+        data: Arc<str>,
     },
     Video {
         media_type: String,
-        data: String,
+        data: Arc<str>,
     },
     /// User-provided document bytes, encoded as standard base64.
     Document {
         name: String,
         media_type: String,
-        data: String,
+        data: Arc<str>,
     },
     Thinking {
         text: String,
@@ -99,10 +100,10 @@ struct Fields {
     #[serde(rename = "type")]
     kind: PartKind,
     text: Option<String>,
-    url: Option<String>,
+    url: Option<Arc<str>>,
     detail: Option<String>,
     media_type: Option<String>,
-    data: Option<String>,
+    data: Option<Arc<str>>,
     name: Option<String>,
     signature: Option<String>,
     redacted: Option<bool>,
@@ -521,7 +522,7 @@ pub enum ToolChoice {
 pub struct EvictedImage {
     pub message: usize,
     pub offset: usize,
-    pub url: String,
+    pub url: Arc<str>,
 }
 
 impl std::fmt::Debug for EvictedImage {

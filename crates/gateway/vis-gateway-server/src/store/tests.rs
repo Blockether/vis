@@ -504,7 +504,7 @@ async fn replayed_images_filter_audience_and_report_unreadable_payloads() {
     assert_eq!(replay.omitted.len(), 2);
     let expected =
         vis_llm_providers::canonical::Part::from(vis_llm_providers::canonical::Content::Image {
-            url: format!("data:image/png;base64,{PNG}"),
+            url: format!("data:image/png;base64,{PNG}").into(),
             detail: None,
         });
     assert_eq!(images, [expected.clone(), expected]);

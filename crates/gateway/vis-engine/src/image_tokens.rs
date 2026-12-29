@@ -254,7 +254,7 @@ mod tests {
         });
         assert_eq!(part(&text), 0);
         let image = Part::from(Content::Image {
-            url: String::new(),
+            url: "".into(),
             detail: None,
         });
         assert_eq!(part(&image), UNKNOWN_TOKENS);

@@ -78,6 +78,42 @@ fn a_long_history_takes_no_more_heap_requests_than_a_short_one() {
     }
 }
 
+/// Each request sends the files of the session again and puts a cache mark on some messages.
+#[test]
+fn a_cache_mark_copies_no_file() {
+    let file: std::sync::Arc<str> = "A".repeat(1 << 20).into();
+    let media_type = || "application/octet-stream".to_owned();
+    let files = [
+        Content::Image {
+            url: file.clone(),
+            detail: None,
+        },
+        Content::Audio {
+            media_type: media_type(),
+            data: file.clone(),
+        },
+        Content::Video {
+            media_type: media_type(),
+            data: file.clone(),
+        },
+        Content::Document {
+            name: "a.pdf".into(),
+            media_type: media_type(),
+            data: file,
+        },
+    ];
+    let message = Message::new(Role::User, files.map(Part::from).to_vec());
+    let (marked, heap) = used(|| {
+        let mut copy = message.clone();
+        if let Some((_, mark)) = copy.parts.cache_marks().last() {
+            *mark = Some(CacheTtl::FiveMinutes);
+        }
+        copy
+    });
+    assert_ne!(marked, message);
+    assert!(heap.bytes < 4096, "{heap:?}");
+}
+
 /// Each step of a turn orders all routes, and a fleet can have hundreds of models.
 #[test]
 fn an_order_of_all_routes_copies_no_name() {

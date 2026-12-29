@@ -9,7 +9,7 @@ const CAPACITY: usize = 64 * 1024 * 1024;
 const THREADS: usize = 4;
 
 pub(super) struct Picture {
-    pub url: String,
+    pub url: std::sync::Arc<str>,
     /// The bytes before scaling.
     pub size: usize,
     pub scaling: Option<String>,
@@ -39,7 +39,7 @@ impl Raw {
             .map_or((bytes, media_type.as_str()), |s| (&s.bytes, s.media_type));
         let data = vis_codec::base64::base64_encode(sent);
         Ok(std::sync::Arc::new(Picture {
-            url: format!("data:{media_type};base64,{data}"),
+            url: format!("data:{media_type};base64,{data}").into(),
             size: bytes.len(),
             scaling: scaled.as_ref().map(crate::image_fit::Scaled::note),
         }))

@@ -190,7 +190,7 @@ pub(super) async fn replay(policy: &TurnPolicy, request: &mut CallRequest) {
             };
             part.content = Content::Audio {
                 media_type: old.media_type.to_owned(),
-                data: sound.to_string(),
+                data: sound.clone(),
             };
             true
         });

@@ -200,7 +200,7 @@ pub(super) fn attach_recordings(rows: Vec<db::Attachment>, message: &mut Message
                 message.parts.push(
                     Content::Audio {
                         media_type: info.media_type,
-                        data: format!("{RECORDING}{}:{label}", info.id),
+                        data: format!("{RECORDING}{}:{label}", info.id).into(),
                     }
                     .into(),
                 );

@@ -1192,7 +1192,7 @@ mod tests {
                 Role::User,
                 vec![
                     Content::Image {
-                        url: format!("data:image/png;base64,{data}"),
+                        url: format!("data:image/png;base64,{data}").into(),
                         detail: None,
                     }
                     .into(),

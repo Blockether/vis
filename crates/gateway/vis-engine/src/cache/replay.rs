@@ -243,7 +243,7 @@ pub(super) fn digest(content: &mut Content) {
     | Content::Video { data, .. }
     | Content::Document { data, .. } = content
     {
-        *data = format!("sha256:{}", sha256_hex(data.as_bytes()));
+        *data = format!("sha256:{}", sha256_hex(data.as_bytes())).into();
     }
 }
 

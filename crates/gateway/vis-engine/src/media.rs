@@ -102,7 +102,7 @@ impl Media {
         }
         user.parts.extend(self.images.into_iter().map(|img| {
             Content::Image {
-                url: img.url,
+                url: img.url.into(),
                 detail: None,
             }
             .into()

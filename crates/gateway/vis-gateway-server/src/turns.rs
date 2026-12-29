@@ -1500,8 +1500,13 @@ fn attach_input(user: &mut Message, row: &RequestFile) {
             // A provider would refuse the whole turn for this picture.
             Err(()) => return,
         };
-        user.parts
-            .push(canonical::Content::Image { url, detail: None }.into());
+        user.parts.push(
+            canonical::Content::Image {
+                url: url.into(),
+                detail: None,
+            }
+            .into(),
+        );
     }
 }
 
@@ -3786,10 +3791,10 @@ mod tests {
         row["media_type"] = "video/mp4".into();
         attach(&mut user, &row);
         assert!(
-            matches!(&user.parts[1].content,super::canonical::Content::Audio{data,..} if data=="AQID")
+            matches!(&user.parts[1].content,super::canonical::Content::Audio{data,..} if data.as_ref()=="AQID")
         );
         assert!(
-            matches!(&user.parts[2].content,super::canonical::Content::Video{data,..} if data=="AQID")
+            matches!(&user.parts[2].content,super::canonical::Content::Video{data,..} if data.as_ref()=="AQID")
         );
     }
 

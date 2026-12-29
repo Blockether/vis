@@ -37,7 +37,8 @@ pub(crate) struct ImageReplay {
     reopened: BTreeSet<Scope>,
     upload_notes: BTreeMap<String, Part>,
     descriptions: BTreeMap<String, String>,
-    caption: Option<(String, String)>,
+    /// The id and the picture.
+    caption: Option<(String, std::sync::Arc<str>)>,
 }
 
 /// The text about the omitted images.
@@ -905,8 +906,8 @@ mod tests {
             let prior = prior.map(str::to_owned);
             vis_testkit::heap::used(|| replay.show(info, scope, &picture, prior)).1
         };
-        // The name, the label, the id and the URL.
-        assert_eq!(show(step, None).requests, 4);
+        // The name, the label and the id. The picture itself is shared.
+        assert_eq!(show(step, None).requests, 3);
         show(step, Some(" A cat."));
         show(request, None);
         let id = &info.id;
