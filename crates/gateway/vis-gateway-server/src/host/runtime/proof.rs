@@ -956,13 +956,21 @@ def token():
             let ready = host.prepare_session(new(owner.clone())).await.unwrap();
             assert_eq!(ready.owner, owner);
             assert!(ready.model.is_none());
+            let manifest = json!({"extensions": [{
+                "name": "notes", "description": "Notes", "alias": "notes",
+                "symbols": [{
+                    "name": "notes.last", "tag": "observation", "hidden": false,
+                    "doc": "The last note.", "varargs": false, "params": [],
+                    "contract": {
+                        "version": 1, "name": "notes.last", "tag": "observation",
+                        "description": "The last note.", "signature": "()", "parameters": [],
+                        "returns": {"kind": "scalar", "name": "str"}
+                    }
+                }]
+            }]});
+            let manifest = vis_gateway_core::extensions::client::Manifest::check(manifest);
             let extended = NewSession {
-                client_extensions: Some(
-                    vis_gateway_core::extensions::client::Manifest::check(
-                        json!({"extensions": []}),
-                    )
-                    .unwrap(),
-                ),
+                client_extensions: Some(manifest.unwrap()),
                 ..new(owner)
             };
             let error = host.prepare_session(extended).await.unwrap_err();
