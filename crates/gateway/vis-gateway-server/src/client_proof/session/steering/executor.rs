@@ -1,5 +1,6 @@
 //! Private, single-call executor. The host chooses the bare provider and model
 //! for this exact scope. No session driver, command parsing, tools or transcript.
+pub(crate) mod actions;
 use super::{
     Admissions, Client, Desk, Invalid, Phase, Run, Stop,
     delivery::{Delivery, Destination, Permit},
@@ -91,11 +92,7 @@ impl Completed<'_> {
         if space != access.space() || !chat.owns_selection(access) {
             return Err(Invalid);
         }
-        let agent = Sha256::new()
-            .chain_update(b"vis:chat-agent\0")
-            .chain_update(space.as_str().as_bytes())
-            .chain_update(self.run.scope)
-            .finalize();
+        let agent = actions::agent(space, self.run.scope);
         let key = Sha256::new()
             .chain_update(b"vis:chat-publication\0")
             .chain_update(self.run.scope)
@@ -125,6 +122,7 @@ impl Completed<'_> {
             },
         )
     }
+    #[cfg(test)]
     pub(crate) fn review(&self) -> &str {
         &self.text
     }

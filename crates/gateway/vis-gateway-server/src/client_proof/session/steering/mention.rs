@@ -158,7 +158,7 @@ pub(crate) struct Mention {
     lease: Lease,
     scope: [u8; 32],
     sender: IdentityId,
-    revision: u64,
+    pub(super) revision: u64,
     origin: Origin,
     session: String,
     operation: [u8; 32],

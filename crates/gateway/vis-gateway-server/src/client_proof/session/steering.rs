@@ -234,6 +234,21 @@ impl<'a, R: Admissions> Desk<'a, R> {
         ) -> Result<T, Invalid>,
         finish: impl FnOnce(T, &Live<'_, 'a, R>, &dyn Fn() -> bool) -> Result<U, Invalid>,
     ) -> Result<U, Invalid> {
+        self.pinned_with(client, None, expired, commit, finish)
+    }
+    fn pinned_with<'i, T, U>(
+        &mut self,
+        client: &Client<'_, R>,
+        sender: Option<&Client<'_, R>>,
+        expired: impl FnOnce() -> Option<&'i vis_store_sqlite::steering::Invitation>,
+        commit: impl FnOnce(
+            &Live<'_, 'a, R>,
+            &mut State,
+            IdentityId,
+            &dyn Fn() -> bool,
+        ) -> Result<T, Invalid>,
+        finish: impl FnOnce(T, &Live<'_, 'a, R>, &dyn Fn() -> bool) -> Result<U, Invalid>,
+    ) -> Result<U, Invalid> {
         let access = &self.access;
         let sessions = access.sessions;
         let target = client.target;
@@ -242,18 +257,16 @@ impl<'a, R: Admissions> Desk<'a, R> {
         {
             return Err(Invalid);
         }
-        sessions.authority.interactive_registry(
-            client.credential,
-            target,
-            client.parties,
-            |proof, registry| {
+        sessions
+            .authority
+            .steering_clients(client, sender, |valid, registry| {
                 let boot = Self::boot()?;
                 project_work::hand_over(|| {
                     if !project_work::accepts(&access.id, self.project_epoch) {
                         return Err(Invalid);
                     }
                     let live = Live::new(access, registry, target)?;
-                    let current = || proof.current() && access.root_current();
+                    let current = || access.root_current() && valid();
                     if !current() {
                         return Err(Invalid);
                     }
@@ -273,8 +286,7 @@ impl<'a, R: Admissions> Desk<'a, R> {
                         current() && self.ledger.still_attached()
                     })
                 })
-            },
-        )
+            })
     }
 
     fn remove(state: &mut State, person: IdentityId, scope: Revocation<'_>) {
@@ -430,6 +442,7 @@ impl<'a, R: Admissions> Desk<'a, R> {
     }
     /// Only the session owner can authorize publication. A tool approval or
     /// send grant does not confer this right. This does not release the text.
+    #[cfg(test)]
     pub(crate) fn approve_publication(
         &mut self,
         client: &Client<'_, R>,
@@ -556,6 +569,7 @@ impl<'a, R: Admissions> Desk<'a, R> {
 
     /// An explicit owner decision on a completed Space result. A missing or
     /// mismatched approval alone must not terminate anything.
+    #[cfg(test)]
     pub(crate) fn deny_publication(
         &mut self,
         client: &Client<'_, R>,

@@ -322,6 +322,44 @@ impl<R: Approved> Authority<R> {
         operation(&proof, &state.registry)
     }
 
+    /// Validate both devices under one login lock. Recheck both clocks at handoff.
+    pub(crate) fn steering_clients<T>(
+        &self,
+        actor: &Client<'_, R>,
+        sender: Option<&Client<'_, R>>,
+        operation: impl FnOnce(&dyn Fn() -> bool, &R) -> Result<T, Invalid>,
+    ) -> Result<T, Invalid> {
+        let state = self.lock()?;
+        let clients = [Some(actor), sender];
+        for client in clients.into_iter().flatten() {
+            if !std::ptr::eq(self, client.authority)
+                || client.target.gateway != actor.target.gateway
+                || client.target.client_purpose != super::enrollment::ClientPurpose::Interactive
+            {
+                return Err(Invalid);
+            }
+            client.credential.validate(
+                &state.db,
+                client.target,
+                client.parties,
+                &state.registry,
+            )?;
+        }
+        let current = || {
+            clients.into_iter().flatten().all(|client| {
+                Interactive {
+                    target: client.target,
+                    credential: client.credential,
+                }
+                .current()
+            })
+        };
+        if !current() {
+            return Err(Invalid);
+        }
+        operation(&current, &state.registry)
+    }
+
     /// Read the live registry for a step that precedes any login.
     pub(crate) fn registry<T>(
         &self,

@@ -22,6 +22,9 @@ pub(crate) struct Selection {
     file: Option<(i64, File)>,
 }
 impl Selection {
+    pub(crate) fn access(&self) -> &Access {
+        &self.access
+    }
     pub(crate) fn into_parts(self) -> (Access, Option<(i64, File)>) {
         (self.access, self.file)
     }
