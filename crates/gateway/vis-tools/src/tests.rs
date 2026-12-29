@@ -480,6 +480,142 @@ fn grep_pages_do_not_repeat_or_lose_matches() {
     assert!(page["text"].as_str().unwrap().ends_with("60│ needle 59"));
 }
 
+/// Ten files with three matches each. Each read of a file takes `ms`.
+#[derive(Default)]
+struct Slow {
+    ms: u64,
+    lists: AtomicU64,
+    reads: AtomicU64,
+}
+impl Files for Slow {
+    fn read(&self, _: &Caller, _: &PathGrant, _: usize) -> Result<Vec<u8>, Error> {
+        self.reads.fetch_add(1, Ordering::SeqCst);
+        Ok(b"needle\n".repeat(3))
+    }
+    fn open_edit(
+        &self,
+        _: &Caller,
+        _: &PathGrant,
+        _: usize,
+    ) -> Result<Box<dyn EditFile + '_>, Error> {
+        Err(Error::tool("No edit."))
+    }
+}
+impl Clock for Slow {
+    fn wall_ms(&self) -> u64 {
+        0
+    }
+    fn monotonic_ms(&self) -> u64 {
+        self.reads.load(Ordering::SeqCst) * self.ms
+    }
+    fn sleep(&self, _: u64) -> vis_gateway_core::ports::BoxFuture<'_, ()> {
+        Box::pin(async {})
+    }
+}
+impl Search for Slow {
+    fn list(&self, _: &Caller, _: &PathGrant, _: &WalkOptions) -> Result<Listing, Error> {
+        Err(Error::tool("No list."))
+    }
+    fn candidates(&self, _: &Caller, _: &[PathGrant], _: &GrepSpec) -> Result<Candidates, Error> {
+        self.lists.fetch_add(1, Ordering::SeqCst);
+        let name = |i| format!("{i}.txt");
+        let file = |i| Candidate {
+            path: name(i),
+            display: name(i),
+        };
+        Ok(Candidates {
+            content: (0..10).map(file).collect(),
+            ..Candidates::default()
+        })
+    }
+}
+
+#[test]
+fn grep_with_many_pages_searches_once() {
+    let host = Slow::default();
+    let ids = Ids::default();
+    let mut tools = Tools::new(&host, &TestPolicy, &ids).with_search(&host, &host);
+    let caller = caller("session");
+    let work = || {
+        (
+            host.lists.swap(0, Ordering::SeqCst),
+            host.reads.swap(0, Ordering::SeqCst),
+        )
+    };
+    let mut grep = |options: Value| {
+        let spec = json!([{"query": "needle", "limit": 2}]);
+        call(&mut tools, &caller, "grep", spec, options)
+    };
+    let text = grep(json!({"max_pages": null}));
+    let text = text.as_str().unwrap();
+    assert_eq!(text.matches("needle\n").count() + 1, 30, "{text}");
+    assert_eq!(text.matches("grep 'needle'").count(), 15, "{text}");
+    assert_eq!(work(), (1, 10));
+    let few = grep(json!({"max_pages": 2}));
+    assert!(few.as_str().unwrap().contains("stopped after 2 pages"));
+    assert_eq!(work(), (1, 10));
+    let mut request = grep(Value::Null)["__vis_page__"]["next"].clone();
+    assert_eq!(work(), (1, 10));
+    request["door"] = json!("page_pages");
+    request["max_pages"] = json!(15);
+    let pages = call(
+        &mut tools,
+        &caller,
+        "__vis_page_call__",
+        json!([request]),
+        Value::Null,
+    );
+    assert_eq!(pages.as_array().unwrap().len(), 14);
+    assert_eq!(work(), (1, 10));
+    let pages = pages.as_array().unwrap().iter();
+    let mut texts = pages.map(|page| page["__vis_page__"]["text"].as_str().unwrap());
+    assert!(texts.all(|page| text.contains(page)));
+}
+
+#[test]
+fn each_grep_page_has_its_own_time() {
+    // The time of a page is over with the fourth file.
+    let host = Slow {
+        ms: 5_000,
+        ..Slow::default()
+    };
+    let ids = Ids::default();
+    let mut tools = Tools::new(&host, &TestPolicy, &ids).with_search(&host, &host);
+    let mut grep = |limit: u64| {
+        let spec = json!([{"query": "needle", "limit": limit}]);
+        let options = json!({"max_pages": null});
+        let text = call(&mut tools, &caller("session"), "grep", spec, options);
+        text.as_str().unwrap().to_owned()
+    };
+    let text = grep(3);
+    assert!(text.starts_with("grep 'needle'  3 hits · 1 of ~4 files  capped by limit"));
+    assert!(text.ends_with("\n9.txt  (3)\n1│ needle\n2│ needle\n3│ needle"));
+    let text = grep(100);
+    assert!(
+        text.starts_with("grep 'needle'  9 hits · 3 files  stopped at the scan budget"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_later_grep_page_reads_the_file_again() {
+    let file = TestFile(Lock::new(b"needle 1\nneedle 2\nneedle 3\n".to_vec()), None);
+    let ids = Ids::default();
+    let mut tools = Tools::new(&file, &TestPolicy, &ids).with_search(&Index, &TestClock);
+    let caller = caller("session");
+    let spec = json!([{"query": "needle", "limit": 2}]);
+    let first = call(&mut tools, &caller, "grep", spec, Value::Null);
+    let next = json!([first["__vis_page__"]["next"]]);
+    // The offset counts matches, so a new match before it shows a line again.
+    file.0
+        .replace(b"needle 0\nneedle 1\nneedle 2\nneedle 3\n".to_vec());
+    let page = call(&mut tools, &caller, "__vis_page_call__", next, Value::Null);
+    assert_eq!(
+        page["__vis_page__"]["text"],
+        "grep 'needle'  2 hits · 1 file  from offset 2\na.txt  (2)\n3│ needle 2\n4│ needle 3"
+    );
+}
+
 #[test]
 fn grep_defaults_to_hits_and_accepts_explicit_context() {
     let file = TestFile(Lock::new(b"before\nneedle\nafter\n".to_vec()), None);

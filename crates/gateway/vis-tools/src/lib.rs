@@ -51,7 +51,7 @@ use page::{Door, Page, PageCall, Pages, Replay, Window, page_count};
 use serde_json::{Value, json};
 use vis_codec::signal::Signal;
 use vis_contract::{
-    activity::Row,
+    activity::{Evidence, Row},
     runtime::{FileErrorEnvelope, FileErrorKind, PrintEnvelope, ToolParameter},
     shell::ShellResult,
 };
@@ -425,15 +425,51 @@ impl<'a> Tools<'a> {
         } else {
             (self.run_verb(caller, replay), None)
         };
+        self.report(caller, replay, result.as_ref().err(), diff);
+        result
+    }
+
+    fn report(
+        &self,
+        caller: &Caller,
+        replay: &Replay,
+        error: Option<&Error>,
+        diff: Option<Evidence>,
+    ) {
         if let Some(activity) = self.activity
-            && let Some(mut row) = activity_rows::call(replay, result.as_ref().err())
+            && let Some(mut row) = activity_rows::call(replay, error)
         {
             if let Some(diff) = diff {
                 row.evidence = vec![diff];
             }
             activity.call(caller, row);
         }
-        result
+    }
+
+    /// Up to `count` pages from `next` on. A search makes them all at once.
+    fn following(
+        &self,
+        caller: &Caller,
+        mut next: Option<Replay>,
+        count: usize,
+    ) -> Result<Vec<Page>, Error> {
+        let mut pages = Vec::new();
+        while let Some(request) = next.filter(|_| pages.len() < count) {
+            if request.tool == "grep" {
+                self.policy.tool(caller, "grep")?;
+                let found = search::pages(self, caller, &request, count);
+                for _ in 0..found.as_ref().map_or(1, Vec::len) {
+                    self.report(caller, &request, found.as_ref().err(), None);
+                }
+                return found;
+            }
+            let Window::Page(page) = self.invoke(caller, &request)? else {
+                break;
+            };
+            next = page.next.clone();
+            pages.push(*page);
+        }
+        Ok(pages)
     }
 
     fn run_verb(&self, caller: &Caller, replay: &Replay) -> Result<Window, Error> {
@@ -516,19 +552,10 @@ impl<'a> Tools<'a> {
                         .parse()
                         .unwrap_or(usize::MAX),
                 };
-                let mut next = saved.next;
-                let mut result = Vec::new();
-                for _ in 1..count {
-                    let Some(request) = next else {
-                        break;
-                    };
-                    let Window::Page(page) = self.invoke(caller, &request)? else {
-                        break;
-                    };
-                    next = page.next.clone();
-                    result.push(self.pages.seal(self.random, caller, *page)?);
-                }
-                Ok(Value::Array(result))
+                self.following(caller, saved.next, count.saturating_sub(1))?
+                    .into_iter()
+                    .map(|page| self.pages.seal(self.random, caller, page))
+                    .collect()
             }
         }
     }
