@@ -12,6 +12,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode, type KeyboardEvent a
 import type { GatewayClient } from "../lib/gateway";
 import { fileCommentsPrompt, type FileComment } from "../lib/file-comments";
 import type { OpenFile } from "../lib/open-files";
+import { useVisitState } from "../lib/review-memory";
 import { homeifyPath } from "../lib/path";
 import { fileName, useSessionFile, type SessionFileRead } from "../lib/session-file";
 import { FileBody, type LineComments } from "./FileView";
@@ -130,8 +131,12 @@ export function SessionFileView({
   notes?: LineComments;
   onClose?: () => void;
 }) {
-  const [preview, setPreview] = useState(false);
   const format = previewFormat(read, file);
+  // Review unmounts the file view. Keep the choice for this path across the visit.
+  const [preview, setPreview] = useVisitState(
+    format ? JSON.stringify([client.base, sid, "file-preview", file.path]) : null,
+    false,
+  );
   const toggle = format && (
     <Button
       variant={onClose ? "ghost" : "plain"}

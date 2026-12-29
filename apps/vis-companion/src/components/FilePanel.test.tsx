@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { GatewayClient } from "../lib/gateway";
 import { nextActiveFile, withOpenFile, type OpenFile } from "../lib/open-files";
 import type { FileComment } from "../lib/file-comments";
+import { SessionSidebar } from "./SessionSidebar";
 import { FilePanel } from "./FilePanel";
 
 afterEach(() => {
@@ -164,6 +165,32 @@ describe("FilePanel", () => {
     expect(screen.queryByRole("textbox")).toBeNull();
     fireEvent.mouseUp(end);
     expect(screen.getByLabelText("Comment on L1-2")).toBeVisible();
+  });
+
+  it("remembers each file's preview across Review and file switches", async () => {
+    const client = gateway();
+    client.suggestFiles = vi.fn().mockResolvedValue([]);
+    const files = [{ path: "README.md" }, { path: "docs/README.md" }];
+    const sidebar = (selected: string, active = files[0].path, sid = "preview-session") => (
+      <SessionSidebar client={client} sid={sid} selected={selected} onSelect={vi.fn()}
+        onOpen={vi.fn()} onClose={vi.fn()} review={<div>Changes</div>} live={null} processes={null}
+        files={<FilePanel client={client} sid={sid} files={files} active={active}
+          onSelect={vi.fn()} onCloseFile={vi.fn()} onClose={vi.fn()} />} />
+    );
+    const eye = () => screen.findByRole("button", { name: "Markdown preview" });
+    const view = render(sidebar("files"));
+    fireEvent.click(await eye());
+    view.rerender(sidebar("review"));
+    expect(screen.getByText("Changes")).toBeVisible();
+    view.rerender(sidebar("files"));
+    expect(await eye()).toHaveAttribute("aria-pressed", "true");
+    expect(await screen.findByRole("article")).toBeVisible();
+    view.rerender(sidebar("files", files[1].path));
+    expect(await eye()).toHaveAttribute("aria-pressed", "false");
+    view.rerender(sidebar("files"));
+    expect(await eye()).toHaveAttribute("aria-pressed", "true");
+    view.rerender(sidebar("files", files[0].path, "other-session"));
+    expect(await eye()).toHaveAttribute("aria-pressed", "false");
   });
 
   it("renders Markdown and keeps a pending line comment when returning to source", async () => {
