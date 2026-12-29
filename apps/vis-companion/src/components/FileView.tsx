@@ -24,7 +24,7 @@ import { mediaMeta } from "./media-info";
 import { Button, ButtonBase } from "@/components/ui/button";
 import { DraftEditor } from "./ReviewDraft";
 import { Alert } from "@/components/ui/alert";
-import { Spinner } from "@/components/ui/spinner";
+import { PanelLoading } from "./PanelLoading";
 import { Text } from "@/components/ui/text";
 
 /** Split highlighted segments into one list for each line. */
@@ -322,12 +322,7 @@ export function FileBody({
         <Alert variant="destructive">{failure}</Alert>
       </div>
     );
-  if (file === null)
-    return (
-      <p className="flex items-center gap-(--layout-gap) p-(--layout-md) text-dialog-hint">
-        <Spinner /> Reading {name}…
-      </p>
-    );
+  if (file === null) return <PanelLoading label={`Reading ${name}…`} />;
   if (picture)
     return (
       <div className="grid place-items-center p-(--layout-md)">

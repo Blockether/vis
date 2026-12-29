@@ -26,11 +26,10 @@ type Props = {
 export function SessionSidebar({ under, client, sid, selected, onSelect, onOpen, onClose, files, review, processes, live }: Props) {
   const pane = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
-    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    if (!under || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
     const timing = { duration: EDGE_SETTLE_MS, easing: EDGE_EASING };
     const slide = pane.current?.animate?.([{ transform: 'translateX(100%)' }, { transform: 'none' }], timing);
-    // Only the phone covers the transcript. A docked panel leaves it in place.
-    const retreat = under?.current?.animate?.([
+    const retreat = under.current?.animate?.([
       { transform: 'none' }, { transform: `translateX(-${EDGE_PARALLAX * 100}%)` },
     ], timing);
     return () => {

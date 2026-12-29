@@ -1,3 +1,4 @@
+import { PanelLoading } from './PanelLoading';
 import { fileFolders } from '../lib/file-folders';
 import { useVisitState } from '../lib/review-memory';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -255,8 +256,9 @@ export function FileFinder({ client, sid, onOpen, hasFiles }: Props) {
   }
   function contents() {
     if (result?.error) return <p role="alert" className="px-(--layout-gutter) py-(--layout-sm) text-err">{result.error}</p>;
-    if (!result?.rows.length) {
-      return <p className="px-(--layout-gutter) py-(--layout-sm) text-dialog-hint">{result ? 'No matching files.' : 'Loading files…'}</p>;
+    if (!result) return <PanelLoading label="Loading files…" />;
+    if (!result.rows.length) {
+      return <p className="px-(--layout-gutter) py-(--layout-sm) text-dialog-hint">No matching files.</p>;
     }
     return query ? result.rows.map(fileRow) : branch(root, '');
   }
@@ -274,7 +276,7 @@ export function FileFinder({ client, sid, onOpen, hasFiles }: Props) {
               <Button variant="ghost" size="icon" aria-label="Refresh files" onClick={() => {
                 setVisible(true); setRevision((n) => n + 1);
               }}>
-                <RefreshIcon isBusy={show && result?.revision !== revision} />
+                <RefreshIcon isBusy={show && !!result && result.revision !== revision} />
               </Button>
               <Button variant="ghost" size="icon" aria-label="Show hidden files" aria-pressed={hidden}
                 aria-keyshortcuts="Meta+Shift+. Control+Shift+." title="Show hidden files (⌘⇧. / Ctrl+Shift+.)"
