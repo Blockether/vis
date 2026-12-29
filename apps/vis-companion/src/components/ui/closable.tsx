@@ -72,6 +72,7 @@ export function Closable({ face, icon, label, selected = false, open, close, act
   close: Action & { 'aria-label': string };
   ref?: Ref<HTMLSpanElement>;
 }) {
+  const inactiveTab = face === 'tab' && !selected;
   const tab = face === 'tab' ? { role: 'tab', 'aria-selected': selected, tabIndex: selected ? 0 : -1 } : {};
   return (
     <span ref={ref} data-slot="closable" className={box({ face, selected })}>
@@ -81,8 +82,12 @@ export function Closable({ face, icon, label, selected = false, open, close, act
       </Button>
       {action}
       <span aria-hidden="true" data-close-rule className={rule({ face, selected })} />
-      <Button variant="plain" title={close['aria-label']} {...close} className={cn(cross({ face }), close.className)}>
-        <CloseMark inverted={selected} />
+      <Button variant="plain" title={close['aria-label']} {...close} className={cn(
+        cross({ face }),
+        inactiveTab && 'hover:[&_svg]:bg-accent hover:[&_svg]:text-accent-foreground',
+        close.className,
+      )}>
+        {inactiveTab ? <CloseIcon className={iconSize.chip} /> : <CloseMark inverted={selected} />}
       </Button>
     </span>
   );

@@ -325,6 +325,9 @@ describe("FilePanel", () => {
     expect(open.parentElement).not.toHaveClass("bg-accent-surface");
     expect(screen.getByRole("button", { name: "Close app.ts" }).querySelector("svg")).toHaveClass("bg-accent-foreground", "text-accent");
     expect(screen.getByRole("tab", { name: "NOTES.md" }).parentElement).not.toHaveClass("bg-accent-surface");
+    const inactive = screen.getByRole("button", { name: "Close NOTES.md" });
+    expect(inactive.querySelector("svg")).not.toHaveClass("bg-accent");
+    expect(inactive).toHaveClass("hover:[&_svg]:bg-accent", "hover:[&_svg]:text-accent-foreground");
     // A thin rule stands before each cross.
     for (const name of ["Close NOTES.md", "Close files"])
       expect(screen.getByRole("button", { name }).previousElementSibling).toHaveAttribute("data-close-rule");
