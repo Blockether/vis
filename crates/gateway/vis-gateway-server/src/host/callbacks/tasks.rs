@@ -107,6 +107,8 @@ impl Handles {
             let row = row.as_object_mut();
             row.map_or(Ok(()), |row| self.resolve_children(row, "after"))
         };
+        // The model wrote the arguments. They get their type after this.
+        // ast-grep-ignore: json-read-by-name
         match args.get_mut("tasks") {
             Some(Value::Array(rows)) => rows.iter_mut().try_for_each(spec),
             Some(task) => spec(task),

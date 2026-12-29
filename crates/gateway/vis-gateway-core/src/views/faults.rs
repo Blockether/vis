@@ -28,6 +28,17 @@ struct Sketch<'a> {
     is_secret: Option<bool>,
     value: Option<serde::de::IgnoredAny>,
     default: Option<serde::de::IgnoredAny>,
+    #[serde(deserialize_with = "foreign::values")]
+    children: Vec<Value>,
+}
+
+/// What a fault says about a wrong node.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Named<'a> {
+    #[serde(borrow, deserialize_with = "foreign::text")]
+    id: Cow<'a, str>,
+    r#type: Value,
 }
 
 /// Why the declared `node` is no node. The nodes `before` it have their types already.
@@ -62,24 +73,24 @@ fn check(node: &Value, ids: &mut HashSet<String>) -> Result<(), String> {
     if !lines.is_empty() {
         return Err(node_text(id, &lines));
     }
-    let children = node.get("children").and_then(Value::as_array);
-    let mut children = children.into_iter().flatten();
-    children.try_for_each(|child| check(child, ids))?;
+    sketch
+        .children
+        .iter()
+        .try_for_each(|child| check(child, ids))?;
     Err(mismatch(node))
 }
 
 /// The fault of a node that no line names.
 pub(super) fn mismatch(node: &Value) -> String {
-    let id = node.get("id").and_then(Value::as_str).unwrap_or_default();
-    let kind = node.get("type").unwrap_or(&Value::Null);
-    format!("node {}: its fields do not match type {kind}", id.trim())
+    let Named { id, r#type } = foreign::view(node);
+    format!("node {}: its fields do not match type {type}", id.trim())
 }
 
 /// The sorted, distinct lines of node `node` against the form of its type. The
 /// faults of a child belong to the child, which the caller checks on its own.
 pub(super) fn node_lines(node: &Value) -> Vec<String> {
-    let kind = node.get("type").and_then(Value::as_str);
-    let Some(form) = kind.and_then(component) else {
+    let named: Named<'_> = foreign::view(node);
+    let Some(form) = named.r#type.as_str().and_then(component) else {
         return Vec::new();
     };
     let messages = &rules().messages;

@@ -1,0 +1,58 @@
+id: json-by-hand
+language: rust
+severity: error
+message: Do not write a known answer with json!. Give it a struct.
+note: |
+  Build an answer from its type in `vis-contract`. `json!(value)` of a type is fine, and so is a map
+  whose keys come from data. The exceptions are those of `json-read-by-name`.
+rule:
+  all:
+    - kind: macro_invocation
+    - has: { field: macro, regex: ^(serde_json::)?json$ }
+    - has:
+        kind: token_tree
+        has:
+          nthChild: 1
+          kind: token_tree
+          regex: ^\{
+          has: { kind: string_literal }
+    - not:
+        inside:
+          follows:
+            kind: attribute_item
+            regex: \btest\b
+            stopBy: { not: { kind: attribute_item } }
+          stopBy: end
+files:
+  - crates/**/src/**/*.rs
+ignores:
+  - "**/*_gen.rs"
+  - "**/tests/**"
+  - "**/tests.rs"
+  - "**/*_test.rs"
+  - "**/*_tests.rs"
+  - "**/*_tests/**"
+  - "**/fixture.rs"
+  - "**/fixtures.rs"
+  - "**/properties.rs"
+  - "**/oracle.rs"
+  - "**/proof.rs"
+  - "**/proof/**"
+  - "crates/gateway/vis-gateway-server/src/host/extensions/package/sdk_greeter.rs"
+  - "crates/gateway/vis-gateway-server/src/host/extensions/package/sdk_services.rs"
+  - "crates/gateway/vis-gateway-server/src/host/extensions/package/session/services/host_exec/windows.rs"
+  - "crates/gateway/vis-gateway-server/src/host/mcp/login/flows.rs"
+  - "crates/gateway/vis-llm/src/native/routes/flows.rs"
+  - "crates/gateway/vis-gateway-server/src/identity_files/write_failures.rs"
+  - "crates/gateway/vis-gateway-server/src/turns/guard_bench.rs"
+  - "crates/gateway/vis-store/src/conformance.rs"
+  - "crates/sdk/vis-extension-test/**"
+  - "crates/testkit/**"
+  - "crates/tools/**"
+  - "crates/**/vis-schema/**"
+  - "crates/gateway/vis-gateway-core/src/extensions/capabilities/arguments.rs"
+  - "crates/gateway/vis-gateway-core/src/extensions/capabilities/typed.rs"
+  - "crates/gateway/vis-gateway-server/src/client_proof.rs"
+  - "crates/gateway/vis-gateway-server/src/client_proof/**"
+  - "crates/gateway/vis-gateway-server/src/host/extensions/package/session/direct.rs"
+  - "crates/gateway/vis-gateway-server/src/host/extensions/package/session/direct/**"

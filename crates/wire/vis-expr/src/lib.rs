@@ -19,6 +19,7 @@
     )
 )]
 
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 /// Bounds of one expression and one view.
@@ -664,6 +665,26 @@ fn action(item: &Value, scope: Scope, here: &str) -> Result<Action, ExprError> {
     }
 }
 
+/// The value that an expression gives as it is: `[...]` of `{"$lit": [...]}`.
+pub fn literal(source: &Value) -> Option<&Value> {
+    let mut keys = source.as_object()?.iter();
+    keys.find_map(|(op, value)| (op == "$lit").then_some(value))
+}
+
+/// How a list is sorted, as its slot of the state keeps it.
+#[derive(Deserialize, PartialEq, Serialize)]
+struct SortSlot<'a> {
+    by: &'a str,
+    dir: Direction,
+}
+
+#[derive(Clone, Copy, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Direction {
+    Asc,
+    Desc,
+}
+
 impl Action {
     /// The path this action writes.
     pub fn target(&self) -> &Path {
@@ -678,14 +699,17 @@ impl Action {
             Self::Set(_, e) => e.eval(env),
             Self::Toggle(p) => Value::Bool(!truthy(p.read(env.state))),
             Self::Sort(p, key) => {
-                let slot = p.read(env.state);
-                let text = |name: &str| slot.get(name).and_then(Value::as_str);
-                let dir = if text("by") == Some(key) && text("dir") == Some("asc") {
-                    "desc"
-                } else {
-                    "asc"
+                let ascending = SortSlot {
+                    by: key,
+                    dir: Direction::Asc,
                 };
-                serde_json::json!({"by": key, "dir": dir})
+                let before = SortSlot::deserialize(p.read(env.state)).ok();
+                let dir = if before.as_ref() == Some(&ascending) {
+                    Direction::Desc
+                } else {
+                    Direction::Asc
+                };
+                serde_json::json!(SortSlot { by: key, dir })
             }
         }
     }

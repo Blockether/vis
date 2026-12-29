@@ -3909,6 +3909,7 @@ dependencies = [
 name = "vis-expr"
 version = "1.10.0"
 dependencies = [
+ "serde",
  "serde_json",
 ]
 

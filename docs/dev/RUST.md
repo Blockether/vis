@@ -15,6 +15,9 @@
   (`vis_lang::GUIDE`), and a test checks each language. Other arguments are only in the `doc` of a tool.
 - Shared types live in `crates/wire/vis-contract`, generated from `contract/schema/`. No other types crate.
   Known shapes are structs and enums. Never read them as `row["status"]`. Translate a database row in one place.
+  `ast-grep scan` refuses such reads and `json!({"status": ...})`.
+- An object of `contract/schema/` names its keys. For data of someone else, its description says
+  "The <owner> chooses ..." or "The <owner> defines ...". `vis-gen` refuses any other open object.
 - Known names are enums too: `routes::{Param, QueryKey}`, `header::Header`, `env::Var`. Their `name()` gives the text.
   JSON of a person, an extension or a foreign server stays `Value`. Say why at that place.
 - `vis-tools` has the code: host tools, extension workers (`worker`) and the jail (`jail`).

@@ -231,6 +231,8 @@ impl Manifest {
         let own = self.project.as_ref();
         let own = own.and_then(|project| project.requires_python.clone());
         own.or_else(|| {
+            // Poetry lists the interpreter as one of the packages.
+            // ast-grep-ignore: json-read-by-name
             let python = self.tool.poetry.as_ref()?.dependencies.get("python")?;
             match python {
                 Wanted::Version(limits) => Some(limits.clone()),

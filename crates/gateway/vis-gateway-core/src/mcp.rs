@@ -1123,6 +1123,8 @@ impl Written {
     /// The whole definition. A name that the saved server does not have is an error, so a write
     /// never stores an empty secret. Saved values of another transport do not fit and go away.
     pub(crate) fn over(mut self, saved: Option<&McpServer>) -> Result<McpServer, ApiError> {
+        // The client chooses the keys here. `read_exact` below names the wrong ones.
+        // ast-grep-ignore: json-read-by-name
         self.server.shift_remove("name");
         let mut server = McpServer::read_exact(&Value::Object(self.server))
             .map_err(|_| invalid_server("Invalid MCP server definition".into()))?;

@@ -2457,6 +2457,8 @@ fn project_guide<'a>(
         let _ = writeln!(text, "{example} {}", g.usage);
     }
     text.push_str(vis_lang::GUIDE);
+    // The keys are the namespaces of the installed languages.
+    // ast-grep-ignore: json-read-by-name
     if languages.contains_key("rs") {
         text.push_str(" The calls of rs also take package.");
     }

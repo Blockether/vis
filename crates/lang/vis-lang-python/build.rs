@@ -2,5 +2,5 @@
 mod pack;
 
 fn main() -> std::io::Result<()> {
-    pack::pack(&["src/repl_driver.py"])
+    pack::pack(&["src/package.json", "src/repl_driver.py"])
 }

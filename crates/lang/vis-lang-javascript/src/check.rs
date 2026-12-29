@@ -416,6 +416,8 @@ fn script_args(line: &str, tool: &str) -> Option<Vec<String>> {
 
 fn lint_line(root: &Path) -> String {
     let mut manifest = Manifest::of(root);
+    // The project names its scripts.
+    // ast-grep-ignore: json-read-by-name
     manifest.scripts.remove("lint").unwrap_or_default()
 }
 

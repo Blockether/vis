@@ -75,9 +75,9 @@ pub(crate) fn answer(
     let probabilities: BTreeMap<_, _> = keys.iter().cloned().zip(probs.iter().copied()).collect();
     Ok(match kind {
         QuestionKind::Noul => {
-            let noul = *probabilities
-                .get("true")
-                .ok_or(DecisionRefusal::InvalidRequest)?;
+            let mut rows = keys.iter().zip(&probs);
+            let yes = rows.find(|(key, _)| *key == "true");
+            let (_, &noul) = yes.ok_or(DecisionRefusal::InvalidRequest)?;
             DecisionResult::Noul {
                 noul,
                 confidence: noul.max(1. - noul),

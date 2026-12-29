@@ -158,6 +158,8 @@ impl Extension {
         if self.hooks.keys().any(|id| !identifier(id)) {
             return Err(Error::Declaration("Expected a hook identifier.".into()));
         }
+        // The keys are the IDs that the author gives the tools.
+        // ast-grep-ignore: json-read-by-name
         if self.context.is_some() && self.tools.contains_key("context") {
             return Err(Error::Declaration(
                 "A context callback and a tool cannot share the same ID.".into(),

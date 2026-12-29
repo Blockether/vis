@@ -10,7 +10,7 @@ use crate::{
     identity_files::LocalFiles,
     server::NativeRandom,
 };
-use std::{ffi::CString, path::Path};
+use std::{collections::BTreeMap, ffi::CString, path::Path};
 use vis_codec::id::is_uuid;
 use vis_crypto::{IdentityId, jws::Invalid};
 use vis_gateway_core::{membership::Role, ports::Random};
@@ -77,13 +77,8 @@ struct ProjectName {
 fn requested_name(body: &[u8]) -> Result<String, Invalid> {
     // Serde also accepts positional arrays for structs. Check both objects,
     // then decode the original bytes so duplicate keys are rejected.
-    let fields: serde_json::Value = serde_json::from_slice(body).map_err(|_| Invalid)?;
-    if !fields
-        .get("createManaged")
-        .is_some_and(serde_json::Value::is_object)
-    {
-        return Err(Invalid);
-    }
+    type Objects = BTreeMap<String, serde_json::Map<String, serde_json::Value>>;
+    serde_json::from_slice::<Objects>(body).map_err(|_| Invalid)?;
     let input: CreateRequest = serde_json::from_slice(body).map_err(|_| Invalid)?;
     Ok(input.create_managed.name)
 }

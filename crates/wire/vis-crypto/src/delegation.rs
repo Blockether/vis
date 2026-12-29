@@ -103,7 +103,7 @@ impl Checked<'_> {
     fn status_document(&self, status: Status) -> Result<(Context, Vec<u8>), Invalid> {
         let grant = Url::encode_string(&self.id);
         let (purpose, body) = match status {
-            Status::Revoked => (Purpose::Revocation, serde_json::json!({"grant":grant})),
+            Status::Revoked => (Purpose::Revocation, serde_json::to_vec(&Revoked { grant })),
             Status::Live {
                 challenge,
                 observed_at,
@@ -113,7 +113,11 @@ impl Checked<'_> {
                 }
                 (
                     Purpose::GrantStatus,
-                    serde_json::json!({"challenge":Url::encode_string(&challenge),"grant":grant,"observed_at":observed_at}),
+                    serde_json::to_vec(&Live {
+                        challenge: Url::encode_string(&challenge),
+                        grant,
+                        observed_at,
+                    }),
                 )
             }
         };
@@ -122,7 +126,7 @@ impl Checked<'_> {
             signer: self.authority(status).id(),
             epoch: 0,
         };
-        Ok((context, serde_json::to_vec(&body).map_err(|_| Invalid)?))
+        Ok((context, body.map_err(|_| Invalid)?))
     }
 
     /// Encoding for a synchronized gateway signer. Not evidence of liveness.
@@ -154,6 +158,18 @@ impl Checked<'_> {
 }
 
 // Keep fields in canonical order. Strings are restricted to ASCII tokens.
+#[derive(Serialize)]
+struct Revoked {
+    grant: String,
+}
+
+#[derive(Serialize)]
+struct Live {
+    challenge: String,
+    grant: String,
+    observed_at: u64,
+}
+
 #[derive(Serialize)]
 struct Body<'a> {
     audience: String,

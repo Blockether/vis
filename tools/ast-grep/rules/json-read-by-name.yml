@@ -1,0 +1,83 @@
+id: json-read-by-name
+language: rust
+severity: error
+message: Do not read a known shape by the name of a key. Give it a struct or an enum.
+note: |
+  Read JSON of the contract by its type in `vis-contract`. Read outside data with a struct and
+  `vis_contract::foreign`. A map whose keys nobody fixes takes a variable, so it is no finding.
+  For one line that is right, write the reason in a comment and below it
+  `// ast-grep-ignore: json-read-by-name`.
+  Exceptions:
+  - tests, their fixtures and `vis-testkit`: they build and read broken data on purpose.
+  - generated files.
+  - `vis-dev`, `vis-schema`, `manifest.rs` of `vis-extension`: a JSON Schema is a tree, not one shape.
+  - `rules.rs`, `declared.rs` and `materialize.rs` of the gateway: they run the rules of the contract
+    on a view before it has a type.
+  - `liquid.rs` and `liquid_prompt.rs`: the client chooses the state and the questions of a decision.
+  - `dependencies.rs` of Clojure: EDN of the project, which serde cannot read.
+  - direct calls and the identity pages: other work is open in them. This part only gets shorter.
+rule:
+  all:
+    - any:
+        - all:
+            - kind: index_expression
+            - has: { nthChild: 2, kind: string_literal }
+        - all:
+            - kind: call_expression
+            - has:
+                field: function
+                kind: field_expression
+                has:
+                  field: field
+                  regex: ^(get|get_mut|remove|shift_remove|swap_remove|contains_key|pointer|pointer_mut)$
+            - has:
+                field: arguments
+                # `client.get("/healthz")` is a route.
+                has: { nthChild: 1, kind: string_literal, not: { regex: ^"/ } }
+    - not:
+        inside:
+          follows:
+            kind: attribute_item
+            regex: \btest\b
+            stopBy: { not: { kind: attribute_item } }
+          stopBy: end
+files:
+  - crates/**/src/**/*.rs
+ignores:
+  - "**/*_gen.rs"
+  - "**/tests/**"
+  - "**/tests.rs"
+  - "**/*_test.rs"
+  - "**/*_tests.rs"
+  - "**/*_tests/**"
+  - "**/fixture.rs"
+  - "**/fixtures.rs"
+  - "**/properties.rs"
+  - "**/oracle.rs"
+  - "**/proof.rs"
+  - "**/proof/**"
+  - "crates/gateway/vis-gateway-server/src/host/extensions/package/sdk_greeter.rs"
+  - "crates/gateway/vis-gateway-server/src/host/extensions/package/sdk_services.rs"
+  - "crates/gateway/vis-gateway-server/src/host/extensions/package/session/services/host_exec/windows.rs"
+  - "crates/gateway/vis-gateway-server/src/host/mcp/login/flows.rs"
+  - "crates/gateway/vis-llm/src/native/routes/flows.rs"
+  - "crates/gateway/vis-gateway-server/src/identity_files/write_failures.rs"
+  - "crates/gateway/vis-gateway-server/src/turns/guard_bench.rs"
+  - "crates/gateway/vis-store/src/conformance.rs"
+  - "crates/sdk/vis-extension-test/**"
+  - "crates/testkit/**"
+  - "crates/tools/**"
+  - "crates/**/vis-schema/**"
+  - "crates/sdk/vis-extension/src/manifest.rs"
+  - "crates/gateway/vis-gateway-core/src/rules.rs"
+  - "crates/gateway/vis-gateway-core/src/views/declared.rs"
+  - "crates/gateway/vis-gateway-core/src/views/materialize.rs"
+  - "crates/gateway/vis-inference/src/liquid.rs"
+  - "crates/gateway/vis-inference/src/liquid_prompt.rs"
+  - "crates/lang/vis-lang-clojure/src/dependencies.rs"
+  - "crates/gateway/vis-gateway-core/src/extensions/capabilities/arguments.rs"
+  - "crates/gateway/vis-gateway-core/src/extensions/capabilities/typed.rs"
+  - "crates/gateway/vis-gateway-server/src/client_proof.rs"
+  - "crates/gateway/vis-gateway-server/src/client_proof/**"
+  - "crates/gateway/vis-gateway-server/src/host/extensions/package/session/direct.rs"
+  - "crates/gateway/vis-gateway-server/src/host/extensions/package/session/direct/**"

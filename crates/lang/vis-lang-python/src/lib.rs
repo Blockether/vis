@@ -32,56 +32,13 @@ pub mod tools;
 mod typecheck;
 mod version;
 
-use serde_json::{Value, json};
+use serde_json::{Map, Value};
 use vis_extension::Extension;
 
 use tools::{
     CheckTool, FormatTool, ReadCoverageTool, ReplEvalTool, ReplRefreshTool, ReplStartTool,
     ReplStatusTool, ReplStopTool, RunTestsTool,
 };
-
-/// Package metadata shown at install time.
-fn metadata() -> Value {
-    json!({
-        "contract_version": 2,
-        "name": "vis-lang-python",
-        "version": env!("CARGO_PKG_VERSION"),
-        "description": "Python tools: ruff formatting and lint, pytest runs and a managed project REPL.",
-        "category": "tools",
-        "alias": "py",
-        "settings": [{
-            "id": environment::SETTING, "label": "Install Python project dependencies",
-            "type": "boolean", "default": true, "scopes": ["global"]
-        }],
-        "permissions": {
-            "files": [{
-                "path": "${workspace}",
-                "mode": "read_write",
-                "reason": "Check and format Python source files."
-            }, {
-                "path": "~/.local",
-                "mode": "read_write",
-                "reason": "Install ruff, pytest or coverage into the user site of a system Python."
-            }, {
-                "path": "~/Library/Python",
-                "mode": "read_write",
-                "reason": "Install ruff, pytest or coverage into the macOS user site of a system Python."
-            }, {
-                "path": "~/AppData/Roaming/Python",
-                "mode": "read_write",
-                "reason": "Install ruff, pytest or coverage into the Windows user site of a system Python."
-            }],
-            "env": [
-                vis_lang::Var::UvCacheDir.name(),
-                "UV_PYTHON_INSTALL_DIR",
-                vis_lang::Var::PoetryCacheDir.name(),
-                vis_lang::Var::PipCacheDir.name(),
-                vis_lang::Var::UvOffline.name()
-            ]
-        },
-        "skills": []
-    })
-}
 
 /// Python tools with the shared language prompt.
 pub fn extension() -> Extension {
@@ -104,6 +61,9 @@ pub fn extension() -> Extension {
     reason = "The text ships in the binary, and a test reads it."
 )]
 pub fn declaration() -> Value {
-    vis_extension::manifest::declaration(&extension(), metadata())
+    let mut metadata: Map<String, Value> =
+        serde_json::from_str(vis_lang::language_text!("src/package.json")).expect("valid metadata");
+    metadata.insert("version".into(), env!("CARGO_PKG_VERSION").into());
+    vis_extension::manifest::declaration(&extension(), metadata.into())
         .expect("the Python worker declaration is valid")
 }

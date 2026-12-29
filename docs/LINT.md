@@ -74,6 +74,8 @@ CI runs both commands in `check`. `.github/scripts/check --workspace` runs them 
 
 Add rules only at zero findings. Clippy already tracks `unwrap`, `expect`, `panic` and `exit`. List exceptions in the rule's `ignores` and explain them in its `note`.
 
+`json-read-by-name` and `json-by-hand` keep known shapes in types: Rust code does not read `row["status"]` and does not write `json!({"status": ...})`. For one line that is right, write the reason in a comment and below it `// ast-grep-ignore: json-read-by-name`.
+
 | Rule | Use instead |
 | --- | --- |
 | `uuid-shape-inline` | `vis_codec::id::is_uuid` |

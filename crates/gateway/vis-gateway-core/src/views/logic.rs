@@ -262,7 +262,7 @@ fn order_ids(node: &Component) -> Option<Vec<String>> {
 /// The ids of the items that an `each` has in its declaration.
 fn item_ids(each: &ComponentEach) -> Option<Vec<String>> {
     let key = Path::parse(Root::Item, &each.key, "").ok()?;
-    let items = each.items.as_ref()?.get("$lit")?.as_array()?;
+    let items = vis_expr::literal(each.items.as_ref()?)?.as_array()?;
     let ids = items.iter().map(|item| text(key.read(item)));
     Some(ids.collect())
 }

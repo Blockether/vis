@@ -1,0 +1,28 @@
+id: json-read-by-name
+valid:
+  - 'fn a(row: &Row) -> &str { &row.status }'
+  - 'fn a(row: &Map, key: &str) -> bool { row.contains_key(key) }'
+  - 'fn a(row: &Value, key: &str) -> &Value { &row[key] }'
+  - 'fn a(rows: &Value) -> Option<&Value> { rows.get(0) }'
+  - 'fn a(rows: &[Value]) -> &Value { &rows[0] }'
+  - 'async fn a(client: &Client) { client.get("/healthz").await; }'
+  - |
+    #[cfg(test)]
+    mod tests {
+        fn a(row: &Value) -> bool { row["status"] == "done" }
+    }
+  - |
+    #[test]
+    #[ignore = "slow"]
+    fn a() { assert!(row.get("status").is_none()); }
+invalid:
+  - 'fn a(row: &Value) -> bool { row["status"] == "done" }'
+  - 'fn a(row: &Value) -> bool { row["turn"]["status"] == "done" }'
+  - 'fn a(row: &Value) -> Option<&str> { row.get("status").and_then(Value::as_str) }'
+  - 'fn a(row: &mut Map) { row.shift_remove("status"); }'
+  - 'fn a(row: &mut Map) { if let Some(rows) = row.get_mut("rows") { sort(rows); } }'
+  - 'fn a(row: &Map) -> bool { row.contains_key("status") }'
+  - |
+    #[derive(Debug)]
+    struct Row;
+    fn a(row: &Value) -> &Value { &row["status"] }

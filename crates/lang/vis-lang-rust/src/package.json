@@ -1,0 +1,32 @@
+{
+  "contract_version": 2,
+  "name": "vis-lang-rust",
+  "description": "Workspace-aware Rust REPL, Cargo checks, tests, builds, rustfmt and Clippy.",
+  "category": "tools",
+  "alias": "rs",
+  "settings": [
+    {
+      "id": "install_rust_toolchains",
+      "label": "Install missing Rust toolchains and components",
+      "type": "boolean",
+      "default": true,
+      "scopes": [
+        "global"
+      ]
+    }
+  ],
+  "permissions": {
+    "env": [
+      "VIS_LANG_IDLE_S"
+    ],
+    "files": [
+      {
+        "path": "${workspace}",
+        "mode": "read_write",
+        "reason": "Run Rust code in the project directory."
+      }
+    ]
+  },
+  "skills": [],
+  "hooks": []
+}

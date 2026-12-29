@@ -1,0 +1,16 @@
+id: json-by-hand
+valid:
+  - 'fn a(turn: &Turn) -> Value { json!(turn) }'
+  - 'fn a(id: &str) -> Value { json!(Turn { id, status: "done" }) }'
+  - 'fn a() -> Value { json!({}) }'
+  - 'fn a(key: &str) -> Value { json!({ key: 1 }) }'
+  - 'fn a() -> Value { json!([1, 2]) }'
+  - |
+    #[cfg(test)]
+    mod tests {
+        fn a() -> Value { json!({"status": "done"}) }
+    }
+invalid:
+  - 'fn a() -> Value { json!({"status": "done"}) }'
+  - 'fn a() -> Value { serde_json::json!({"status": "done", "id": 1}) }'
+  - 'fn a() -> Response { answer(200, json!({"ok": true})) }'

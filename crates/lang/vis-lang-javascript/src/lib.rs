@@ -23,7 +23,7 @@ mod repl;
 mod runner;
 mod runtime;
 use json::one_or_many;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::time::Duration;
 use vis_extension::{CallContext, Error, Extension, HandlerFuture, Result, Tool, encode_result};
@@ -145,7 +145,13 @@ impl Tool for Method {
         }
         #[derive(Deserialize)]
         struct Group {
-            methods: Vec<Map<String, Value>>,
+            methods: Vec<Method>,
+        }
+        #[derive(Deserialize, Serialize)]
+        struct Method {
+            id: String,
+            #[serde(flatten)]
+            row: Map<String, Value>,
         }
         let declaration =
             Declaration::deserialize(declaration()).map_err(|_| Error::InvalidResult)?;
@@ -154,9 +160,9 @@ impl Tool for Method {
             .into_iter()
             .flat_map(|group| group.methods);
         methods
-            .find(|method| method.get("id").is_some_and(|id| id == self.0))
-            .map(Value::Object)
+            .find(|method| method.id == self.0)
             .ok_or_else(|| fault(format!("declaration.json does not declare {}", self.0)))
+            .and_then(encode_result)
     }
 }
 /// The result, with a line above it when the dependencies were not ready.

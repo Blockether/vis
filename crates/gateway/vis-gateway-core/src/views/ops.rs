@@ -10,6 +10,7 @@ use serde::{Deserialize, de::IgnoredAny};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use vis_contract::{
+    foreign,
     nullable::Nullable,
     view::{
         ClientOp, InputValue, LiveOp, LiveOpRemove, LiveOpRemoveNode, LiveOpSet, LiveOpSetValue,
@@ -66,7 +67,13 @@ impl Op {
             #[serde(default)]
             after: Nullable<String>,
         }
-        let Some(name) = row.get("op").and_then(Value::as_str).map(str::to_owned) else {
+        #[derive(Default, Deserialize)]
+        #[serde(default)]
+        struct Named {
+            #[serde(deserialize_with = "foreign::string")]
+            op: Option<String>,
+        }
+        let Some(name) = foreign::view::<Named>(&row).op else {
             return Err(invalid_patch("op must name a patch operation"));
         };
         let op = if LiveOpWord::from_wire(&name) == Some(LiveOpWord::AddNode) {

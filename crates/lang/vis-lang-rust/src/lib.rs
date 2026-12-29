@@ -31,11 +31,11 @@ mod tools;
 pub mod wire;
 mod workspace;
 
-use serde_json::json;
+use serde_json::{Map, Value};
 
 use vis_extension::Extension;
 
-fn encoded(result: impl vis_lang::Present) -> vis_extension::Result<serde_json::Value> {
+fn encoded(result: impl vis_lang::Present) -> vis_extension::Result<Value> {
     vis_extension::encode_result(vis_lang::present(result))
 }
 
@@ -57,21 +57,11 @@ pub fn extension() -> Extension {
     clippy::expect_used,
     reason = "The text ships in the binary, and a test reads it."
 )]
-pub fn declaration() -> serde_json::Value {
-    let metadata = json!({
-        "contract_version": 2,
-        "name": "vis-lang-rust",
-        "version": env!("CARGO_PKG_VERSION"),
-        "description": "Workspace-aware Rust REPL, Cargo checks, tests, builds, rustfmt and Clippy.",
-        "category": "tools", "alias": "rs",
-        "settings": [{
-            "id": toolchain::SETTING, "label": "Install missing Rust toolchains and components",
-            "type": "boolean", "default": true, "scopes": ["global"]
-        }],
-        "permissions": {"env":[vis_lang::Var::LangIdleS.name()],"files":[{"path":"${workspace}", "mode":"read_write", "reason":"Run Rust code in the project directory."}]},
-        "skills": [], "hooks": [],
-    });
-    vis_extension::manifest::declaration(&extension(), metadata).expect("valid Rust tools")
+pub fn declaration() -> Value {
+    let mut metadata: Map<String, Value> =
+        serde_json::from_str(include_str!("package.json")).expect("valid metadata");
+    metadata.insert("version".into(), env!("CARGO_PKG_VERSION").into());
+    vis_extension::manifest::declaration(&extension(), metadata.into()).expect("valid Rust tools")
 }
 pub fn driver() -> anyhow::Result<()> {
     Ok(live::serve(live::connect()?)?)
@@ -79,6 +69,17 @@ pub fn driver() -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_package_names_the_setting_and_the_variable_of_the_code() {
+        let declaration = super::declaration();
+        assert_eq!(declaration["settings"][0]["id"], super::toolchain::SETTING);
+        assert_eq!(
+            declaration["permissions"]["env"][0],
+            vis_lang::Var::LangIdleS.name()
+        );
+        assert_eq!(declaration["version"], env!("CARGO_PKG_VERSION"));
+    }
+
     #[test]
     fn rust_tools_expose_project_commands_and_session_repls() {
         let declaration = super::declaration();

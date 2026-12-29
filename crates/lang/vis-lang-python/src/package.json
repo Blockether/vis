@@ -1,0 +1,50 @@
+{
+  "contract_version": 2,
+  "name": "vis-lang-python",
+  "description": "Python tools: ruff formatting and lint, pytest runs and a managed project REPL.",
+  "category": "tools",
+  "alias": "py",
+  "settings": [
+    {
+      "id": "sync_dependencies",
+      "label": "Install Python project dependencies",
+      "type": "boolean",
+      "default": true,
+      "scopes": [
+        "global"
+      ]
+    }
+  ],
+  "permissions": {
+    "files": [
+      {
+        "path": "${workspace}",
+        "mode": "read_write",
+        "reason": "Check and format Python source files."
+      },
+      {
+        "path": "~/.local",
+        "mode": "read_write",
+        "reason": "Install ruff, pytest or coverage into the user site of a system Python."
+      },
+      {
+        "path": "~/Library/Python",
+        "mode": "read_write",
+        "reason": "Install ruff, pytest or coverage into the macOS user site of a system Python."
+      },
+      {
+        "path": "~/AppData/Roaming/Python",
+        "mode": "read_write",
+        "reason": "Install ruff, pytest or coverage into the Windows user site of a system Python."
+      }
+    ],
+    "env": [
+      "UV_CACHE_DIR",
+      "UV_PYTHON_INSTALL_DIR",
+      "POETRY_CACHE_DIR",
+      "PIP_CACHE_DIR",
+      "UV_OFFLINE"
+    ]
+  },
+  "skills": []
+}

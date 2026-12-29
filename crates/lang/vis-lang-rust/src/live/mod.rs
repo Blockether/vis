@@ -354,9 +354,12 @@ impl Engine {
                 Ok(v) => v,
                 Err(e) => return Ok(Reply::failed(e.to_string())),
             };
+            // Cargo defines the table. Only its `path` changes here.
+            // ast-grep-ignore: json-read-by-name
             let (Some(mut dep), true) = (doc.remove("dep"), doc.is_empty()) else {
                 return Ok(Reply::failed("Expected one dependency".into()));
             };
+            // ast-grep-ignore: json-read-by-name
             if let Some(path) = dep.get_mut("path")
                 && let Some(s) = path.as_str()
             {
@@ -554,6 +557,8 @@ impl Engine {
             && !code.contains('!')
             && !code.contains("static");
         let input = if reusable
+            // The keys are the names of the variables.
+            // ast-grep-ignore: json-read-by-name
             && !self.types.contains_key("__vis_operand")
             && !code.contains("__vis_operand")
             && !c.statements.text.contains("let")
