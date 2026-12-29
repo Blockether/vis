@@ -1,12 +1,18 @@
 import assert from 'node:assert/strict';
+import { expectedScale } from './check-icons.mjs';
 
 // The cross keeps its place even when its ink is hidden.
 export async function checkTabClose(page, strip, touch) {
   const close = (selected) => strip.locator('[role="tab"][aria-selected="' + selected + '"] + * svg.lucide-x').first();
   const opacity = (selected) => close(selected).evaluate(icon => getComputedStyle(icon).opacity);
-  const size = (icon) => icon.evaluate(node => node.getBoundingClientRect().width);
+  // Measure the rendered SVG viewBox independently of the button's hit area.
+  const size = (icon) => icon.evaluate(node => Math.round(node.getScreenCTM().a * node.viewBox.baseVal.width));
   const panelClose = strip.locator('xpath=ancestor::*[.//button[@aria-label="Close files" or @aria-label="Close right sidebar"]][1]').getByRole('button', { name: /^Close (files|right sidebar)$/i });
-  assert.equal(await size(close(true)), await size(panelClose.locator('svg')));
+  const { width } = page.viewportSize();
+  const { mark, action } = expectedScale(width, !touch && width >= 640);
+  assert.equal(await size(panelClose.locator('svg')), action, 'The panel close button should match the other actions');
+  assert.equal(await size(close(true)), mark, 'The close glyph should use the mark size');
+  assert.equal(await size(close(false)), mark);
   await page.mouse.move(0, 200);
   assert.equal(await opacity(true), '1');
   assert.equal(await opacity(false), touch ? '1' : '0');

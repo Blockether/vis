@@ -771,6 +771,11 @@
   @apply text-dialog-hint;
 }
 
+/* Draw the smaller mark inside the full action box so tab spacing and hit areas stay fixed. */
+:is(.sidebar-header, .file-tab-bar) [role='tab'] + * svg.lucide-x {
+  padding: max(0px, calc((var(--vis-icon-action) - var(--vis-icon-mark)) / 2));
+}
+
 /* Keep the close target in the tab order without shifting neighbouring tabs. */
 @media (hover: hover) and (pointer: fine) {
   :is(.sidebar-header, [data-slot='closable']) [role='tab'][aria-selected='false']:not(:hover, :focus-visible)
