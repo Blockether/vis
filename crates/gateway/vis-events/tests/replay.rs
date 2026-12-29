@@ -183,6 +183,19 @@ fn reconnecting_after_idle_eviction_repairs_then_receives_live_events() {
     assert_eq!(item(&mut stream)["seq"], 2);
 }
 
+/// No store has a task event, so the ring must keep each end for a client that comes back.
+#[test]
+fn a_cursor_gets_each_end_of_a_task_after_it() {
+    let hub = Hub::default();
+    let task = || json!({"task":vis_testkit::load_fixture("task")});
+    let started = publish(&hub, Kind::TaskStarted, task(), false);
+    publish(&hub, Kind::TaskUpdated, task(), false);
+    let ended = publish(&hub, Kind::TaskEnded, task(), false);
+    let page = json!(hub.tasks_since(A, i64::try_from(started).unwrap(), 100));
+    assert_eq!(seq(&page), [ended]);
+    assert_eq!(page["events"][0]["type"], "task.ended");
+}
+
 #[test]
 fn a_cursor_below_the_floor_reports_a_gap_at_head_even_during_a_turn() {
     let hub = Hub::new(Limits {

@@ -193,6 +193,7 @@ fn retained(event: Arc<Event>, store: bool) -> Option<Arc<Event>> {
         matches!(
             event.payload(),
             Payload::BlockUpdated(_)
+                | Payload::TaskEnded(_)
                 | Payload::TurnQueued(_)
                 | Payload::TurnQueuedDrained(_)
                 | Payload::TurnQueuedMoved(_)
@@ -316,6 +317,8 @@ impl Session {
         let missed = self.ring.iter().map(|frame| &frame.event).filter(|event| {
             event.seq() > after
                 && event.seq() <= head
+                // The detail that follows has the tasks.
+                && event.kind() != Kind::TaskEnded
                 && !crate::attach::is_turn_stream(event.payload())
         });
         for event in missed {
