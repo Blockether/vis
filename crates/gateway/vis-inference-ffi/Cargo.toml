@@ -12,6 +12,8 @@ crate-type = ["staticlib"]
 [dependencies]
 vis-inference = { path = "../vis-inference" }
 vis-inference-c = { path = "../vis-inference-c" }
+
+[dev-dependencies]
 serde_json.workspace = true
 
 [lints]

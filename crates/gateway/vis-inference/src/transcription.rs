@@ -7,54 +7,135 @@ use crate::{
     vad,
 };
 use serde::Serialize;
-use serde_json::{Value, json};
-use std::path::Path;
+use std::{fmt, path::Path};
 use vis_gateway_core::ports::ASR_LANGUAGES;
 
-pub fn error(code: &str, message: &str) -> Value {
-    json!({"event": "error", "code": code, "error": message})
+/// One JSON line of vis-transcribe, or one reply of the mobile ABI.
+#[derive(Debug, Serialize)]
+#[serde(tag = "event", rename_all = "kebab-case")]
+pub enum Event {
+    /// The model is open.
+    Ready,
+    Status {
+        asr_model_installed: bool,
+        vad_model_installed: bool,
+    },
+    InstallProgress {
+        model: String,
+        stage: String,
+        /// The finished part, from 0 to 1.
+        progress: f64,
+    },
+    Progress {
+        input_index: usize,
+        /// The finished part of all inputs, from 0 to 1.
+        progress: f64,
+    },
+    Result {
+        segments: Vec<Timed>,
+        words: Vec<Timed>,
+        /// The whole text. Only the mobile ABI sends it.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+    },
 }
 
-pub fn status(dir: &Path) -> Value {
+/// Why there is no result.
+#[derive(Debug, Serialize)]
+#[serde(tag = "event", rename = "error")]
+pub struct Failure {
+    pub code: Code,
+    #[serde(rename = "error")]
+    pub message: String,
+    /// The input that failed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input_index: Option<usize>,
+}
+
+/// The cause of a failure, for the program that reads the reply.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Code {
+    Busy,
+    Cancelled,
+    InstallFailed,
+    Internal,
+    InvalidArguments,
+    InvalidPcm,
+    InvalidWav,
+    ModelCorrupt,
+    ModelLoadFailed,
+    ModelsMissing,
+    TranscriptionFailed,
+    UnsupportedConfidenceMethod,
+    UnsupportedLanguage,
+    UnsupportedMode,
+}
+
+/// The JSON of `value` on one line.
+fn line(value: &impl Serialize, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    f.write_str(&serde_json::to_string(value).map_err(|_| fmt::Error)?)
+}
+
+impl fmt::Display for Event {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        line(self, f)
+    }
+}
+
+impl fmt::Display for Failure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        line(self, f)
+    }
+}
+
+pub fn error(code: Code, message: impl Into<String>) -> Failure {
+    Failure {
+        code,
+        message: message.into(),
+        input_index: None,
+    }
+}
+
+pub fn status(dir: &Path) -> Event {
     let models = Transcriber::status(dir);
-    json!({
-        "event": "status",
-        "asr_model_installed": models.asr,
-        "vad_model_installed": models.vad,
-    })
+    Event::Status {
+        asr_model_installed: models.asr,
+        vad_model_installed: models.vad,
+    }
 }
 
 /// Check the pinned files on disk without installing anything or opening a model.
-pub fn verify(dir: &Path) -> Result<(), Value> {
+pub fn verify(dir: &Path) -> Result<(), Failure> {
     let store = Assets::at(dir.to_owned());
     for id in [vad::ASSET, asr::ASSET] {
         let asset = store.entry(id);
         if !assets::inventory_present(asset, &store.dir(asset)) {
             return Err(error(
-                "models_missing",
-                &format!("Missing or incomplete model: {id}"),
+                Code::ModelsMissing,
+                format!("Missing or incomplete model: {id}"),
             ));
         }
         let root = store.dir(asset);
         for file in asset.files() {
             let path = root.join(&file.path);
             if !assets::pinned(&path, file)
-                .map_err(|_| error("model_load_failed", "Cannot read model files"))?
+                .map_err(|_| error(Code::ModelLoadFailed, "Cannot read model files"))?
             {
-                return Err(error("model_corrupt", &format!("SHA-256 mismatch: {id}")));
+                return Err(error(Code::ModelCorrupt, format!("SHA-256 mismatch: {id}")));
             }
         }
     }
     Ok(())
 }
 
-pub fn language(code: &str) -> Result<Option<&str>, Value> {
+pub fn language(code: &str) -> Result<Option<&str>, Failure> {
     match code {
         "auto" => Ok(None),
         code if ASR_LANGUAGES.contains(&code) => Ok(Some(code)),
         _ => Err(error(
-            "unsupported_language",
-            &format!(
+            Code::UnsupportedLanguage,
+            format!(
                 "Use auto or one of these language codes: {}",
                 ASR_LANGUAGES.join(", ")
             ),
@@ -62,11 +143,11 @@ pub fn language(code: &str) -> Result<Option<&str>, Value> {
     }
 }
 
-pub fn mode(value: &str) -> Result<TranscriptMode, Value> {
+pub fn mode(value: &str) -> Result<TranscriptMode, Failure> {
     match value {
         "verbatim" => Ok(TranscriptMode::Verbatim),
         "clean" => Ok(TranscriptMode::Clean),
-        _ => Err(error("unsupported_mode", "Use verbatim or clean")),
+        _ => Err(error(Code::UnsupportedMode, "Use verbatim or clean")),
     }
 }
 
@@ -79,7 +160,7 @@ pub struct Transcript {
 
 /// A segment or a word at its place in the input.
 #[derive(Debug, Serialize)]
-struct Timed {
+pub struct Timed {
     input_index: usize,
     start_ms: u64,
     end_ms: u64,
@@ -120,7 +201,12 @@ impl Transcript {
         }
     }
 
-    pub fn into_json(self) -> Value {
-        json!({"event": "result", "segments": self.segments, "words": self.words})
+    /// The result, with the whole `text` for a caller that wants it.
+    pub fn into_event(self, text: Option<String>) -> Event {
+        Event::Result {
+            segments: self.segments,
+            words: self.words,
+            text,
+        }
     }
 }

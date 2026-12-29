@@ -9,9 +9,8 @@
     )
 )]
 
-use serde_json::{Value, json};
 use std::{env, ffi::OsString, path::Path, process::ExitCode};
-use vis_inference::transcription::{self, Transcript, error, status};
+use vis_inference::transcription::{self, Code, Event, Failure, Transcript, error, status};
 use vis_inference::{ConfidenceMethod, Transcriber, TranscriptMode};
 
 const USAGE: &str = "Usage:
@@ -41,8 +40,8 @@ fn real(count: usize) -> f64 {
     f64::from(u32::try_from(count).unwrap_or(u32::MAX))
 }
 
-fn run(args: &[OsString], mut emit: impl FnMut(Value)) -> Result<Value, Value> {
-    let usage = || error("invalid_arguments", USAGE);
+fn run(args: &[OsString], mut emit: impl FnMut(Event)) -> Result<Event, Failure> {
+    let usage = || error(Code::InvalidArguments, USAGE);
     let (command, options) = args.split_first().ok_or_else(usage)?;
     let mut models_dir = None;
     let mut language = None;
@@ -67,7 +66,7 @@ fn run(args: &[OsString], mut emit: impl FnMut(Value)) -> Result<Value, Value> {
                     Some("arithmetic") => ConfidenceMethod::Arithmetic,
                     _ => {
                         return Err(error(
-                            "unsupported_confidence_method",
+                            Code::UnsupportedConfidenceMethod,
                             "Use geometric or arithmetic",
                         ));
                     }
@@ -87,12 +86,13 @@ fn run(args: &[OsString], mut emit: impl FnMut(Value)) -> Result<Value, Value> {
         Some("status") if inputs.is_empty() => Ok(status(dir)),
         Some("install") if inputs.is_empty() => {
             Transcriber::install(dir, |model, stage, percent| {
-                emit(json!({
-                    "event": "install-progress", "model": model,
-                    "stage": stage, "progress": percent as f64 / 100.0,
-                }));
+                emit(Event::InstallProgress {
+                    model: model.into(),
+                    stage: stage.into(),
+                    progress: percent as f64 / 100.0,
+                });
             })
-            .map_err(|_| error("install_failed", "Could not install the speech models"))?;
+            .map_err(|_| error(Code::InstallFailed, "Could not install the speech models"))?;
             Ok(status(dir))
         }
         Some("transcribe") if !inputs.is_empty() => transcribe(
@@ -113,16 +113,16 @@ fn transcribe(
     language: Option<&str>,
     mode: TranscriptMode,
     confidence_method: ConfidenceMethod,
-    mut emit: impl FnMut(Value),
-) -> Result<Value, Value> {
+    mut emit: impl FnMut(Event),
+) -> Result<Event, Failure> {
     let transcriber = Transcriber::open(dir)
         .map_err(|_| {
             let models = Transcriber::status(dir);
             if models.asr && models.vad {
-                error("model_load_failed", "Could not load the speech models")
+                error(Code::ModelLoadFailed, "Could not load the speech models")
             } else {
                 error(
-                    "models_missing",
+                    Code::ModelsMissing,
                     "Install both speech models before transcribing",
                 )
             }
@@ -130,31 +130,40 @@ fn transcribe(
         .with_confidence_method(confidence_method);
     let mut result = Transcript::default();
     for (index, path) in inputs.iter().enumerate() {
-        let failure = |code: &str, message: &str| json!({"event": "error", "code": code, "error": message, "input_index": index});
+        let failure = |code, message: &str| Failure {
+            input_index: Some(index),
+            ..error(code, message)
+        };
         let mut progress = |percent: u32| {
-            emit(json!({
-                "event": "progress", "input_index": index,
-                "progress": (real(index) + f64::from(percent) / 100.0) / real(inputs.len()),
-            }));
+            emit(Event::Progress {
+                input_index: index,
+                progress: (real(index) + f64::from(percent) / 100.0) / real(inputs.len()),
+            });
         };
         progress(0);
         let wav = vis_inference_c::Wav::open(path)
-            .map_err(|_| failure("invalid_wav", "Expected a 16 kHz PCM16 or float32 WAV"))?;
+            .map_err(|_| failure(Code::InvalidWav, "Expected a 16 kHz PCM16 or float32 WAV"))?;
         if wav.sample_count() == 0 {
-            return Err(failure("invalid_wav", "The WAV contains no samples"));
+            return Err(failure(Code::InvalidWav, "The WAV contains no samples"));
         }
         let row = transcriber
             .transcribe_wav(wav, language, mode, &mut progress)
-            .map_err(|_| failure("transcription_failed", "Could not transcribe the recording"))?;
+            .map_err(|_| {
+                failure(
+                    Code::TranscriptionFailed,
+                    "Could not transcribe the recording",
+                )
+            })?;
         result.append(index, row);
         progress(100);
     }
-    Ok(result.into_json())
+    Ok(result.into_event(None))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     use vis_inference::AsrResult;
 
     #[test]
@@ -182,7 +191,7 @@ mod tests {
             AsrResult::from_words(vec![word("Tak.", 0.32, 0.68, Some(0.75))], None),
         );
         assert_eq!(
-            result.into_json(),
+            json!(result.into_event(None)),
             json!({
                 "event": "result",
                 "segments": [
@@ -224,23 +233,23 @@ mod tests {
                 .split_whitespace()
                 .map(OsString::from)
                 .collect::<Vec<_>>();
-            assert_eq!(run(&args, |_| {}).unwrap_err()["code"], "invalid_arguments");
+            assert_eq!(run(&args, |_| {}).unwrap_err().code, Code::InvalidArguments);
         }
     }
 
     #[test]
     fn unsupported_choices_fail_before_opening_models_or_audio() {
         for (flag, code) in [
-            ("--confidence-method min", "unsupported_confidence_method"),
-            ("--mode raw", "unsupported_mode"),
-            ("--language xx", "unsupported_language"),
+            ("--confidence-method min", Code::UnsupportedConfidenceMethod),
+            ("--mode raw", Code::UnsupportedMode),
+            ("--language xx", Code::UnsupportedLanguage),
         ] {
             let args = format!("transcribe --models-dir missing --input recording.wav {flag}")
                 .split_whitespace()
                 .map(OsString::from)
                 .collect::<Vec<_>>();
             let failure = run(&args, |_| panic!("unexpected progress")).unwrap_err();
-            assert_eq!(failure["code"], code);
+            assert_eq!(failure.code, code);
         }
     }
 }
