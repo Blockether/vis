@@ -68,7 +68,10 @@ pub(super) fn start(test: &mut super::TestHome) -> u16 {
     assert!(test.daemon.is_none());
     let root = &test.root;
     let barrier = Barrier::new(2);
-    let launch = || {
+    // Two spawns at the same time: on macOS each child can inherit the pipes of the other. The
+    // pipe of the loser then stays open as long as the winner lives, so its error is in a file.
+    let errors = ["launch-0.log", "launch-1.log"].map(|name| root.join(name));
+    let launch = |errors: &Path| {
         let mut command = cli(root);
         command
             .current_dir(root.join("project"))
@@ -76,13 +79,13 @@ pub(super) fn start(test: &mut super::TestHome) -> u16 {
             .args(["gateway", "start", "--host", "127.0.0.1", "--port", "0"])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+            .stderr(fs::File::create(errors).unwrap());
         barrier.wait();
         Candidate(Some(command.spawn().unwrap()))
     };
     let mut candidates = thread::scope(|scope| {
-        let other = scope.spawn(launch);
-        [launch(), other.join().unwrap()]
+        let other = scope.spawn(|| launch(&errors[1]));
+        [launch(&errors[0]), other.join().unwrap()]
     });
     let deadline = Instant::now() + Duration::from_secs(15);
     let loser = loop {
@@ -98,14 +101,13 @@ pub(super) fn start(test: &mut super::TestHome) -> u16 {
         );
         thread::sleep(Duration::from_millis(20));
     };
-    let rejected = candidates[loser]
-        .0
-        .take()
-        .unwrap()
-        .wait_with_output()
-        .unwrap();
-    assert!(!rejected.status.success());
-    assert!(String::from_utf8_lossy(&rejected.stderr).contains("A gateway already serves this DB"));
+    let rejected = candidates[loser].0.take().unwrap().wait().unwrap();
+    assert!(!rejected.success());
+    let error = fs::read_to_string(&errors[loser]).unwrap();
+    assert!(
+        error.contains("A gateway already serves this DB"),
+        "{error}"
+    );
     test.daemon = candidates[1 - loser].0.take();
     super::super::wait_ready(test.daemon.as_mut().unwrap(), root, false)
 }
