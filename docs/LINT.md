@@ -86,6 +86,7 @@ Add rules only at zero findings. Clippy already tracks `unwrap`, `expect`, `pani
 | `json-writer` | `vis_codec::json`, or `vis_codec::wire::json_len` for the length alone |
 | `shared-get-mut-panic` | Build the value, then share it (`ModelDriverBuilder`) |
 | `companion-loose-json`, `companion-loose-json-tsx` | The type in `wire.generated.ts`. For saved or outside data, a reader of `lib/unchecked.ts` |
+| `sdk-loose-json` | The type in `_types_generated.py`. For open data, `JSONValue`, `JSONObject` or `AuthorValue` of `_wire.py` |
 
 ## Dependencies
 

@@ -6,7 +6,7 @@ from blockether.vis._entities.space import SpaceDeleted
 from blockether.vis._ops import Entity
 import builtins
 
-class Space(Entity):
+class Space(Entity[dict[str, object]]):
     @property
     def active_at(self) -> int | None: ...
     @property

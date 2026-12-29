@@ -18,7 +18,7 @@ from blockether.vis._entities.council import SubagentRecord
 from blockether.vis._ops import Entity
 from typing import Literal
 
-class Council(Entity):
+class Council(Entity[dict[str, object]]):
     def __await__(self) -> Generator[object, None, Council]: ...
     def __init__(
         self,

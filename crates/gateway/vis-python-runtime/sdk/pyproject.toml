@@ -55,3 +55,98 @@ include = ["src/blockether", "tests", "hatch_build.py", "README.md", "LICENSE"]
 [tool.pytest.ini_options]
 # The examples are separate packages with their own tests.
 testpaths = ["tests"]
+
+[tool.pyright]
+# `test_sdk_typing.py` checks the installed package with these settings.
+include = ["src"]
+venvPath = ".."
+venv = ".venv"
+typeCheckingMode = "standard"
+pythonVersion = "3.12"
+# Each signature is fully known, and no name stands for a forgotten value.
+reportMissingTypeArgument = "error"
+reportUnknownParameterType = "error"
+reportUnusedVariable = "error"
+# Files that pass all rules. The list only grows: add a file when it passes, take none off.
+strict = [
+  "src/blockether/vis/__init__.py",
+  "src/blockether/vis/_backend/_arguments.py",
+  "src/blockether/vis/_backend/_install.py",
+  "src/blockether/vis/_backend/_proxy.py",
+  "src/blockether/vis/_backend/_route_methods.pyi",
+  "src/blockether/vis/_backend/_runtime_extension_calls.py",
+  "src/blockether/vis/_binding.py",
+  "src/blockether/vis/_entities/__init__.py",
+  "src/blockether/vis/_entities/_council_records.py",
+  "src/blockether/vis/_host_protocol.py",
+  "src/blockether/vis/_local_shell.py",
+  "src/blockether/vis/_logging.py",
+  "src/blockether/vis/_shell_result.py",
+  "src/blockether/vis/_task_future.py",
+  "src/blockether/vis/_types_generated.py",
+  "src/blockether/vis/access.py",
+  "src/blockether/vis/aio/__init__.pyi",
+  "src/blockether/vis/aio/_attachment.pyi",
+  "src/blockether/vis/aio/_council.pyi",
+  "src/blockether/vis/aio/_inputrequest.pyi",
+  "src/blockether/vis/aio/_model.pyi",
+  "src/blockether/vis/aio/_modules.py",
+  "src/blockether/vis/aio/_shell.pyi",
+  "src/blockether/vis/aio/_space.pyi",
+  "src/blockether/vis/aio/_voice.pyi",
+  "src/blockether/vis/aio/access.py",
+  "src/blockether/vis/aio/access.pyi",
+  "src/blockether/vis/aio/activity.py",
+  "src/blockether/vis/aio/activity.pyi",
+  "src/blockether/vis/aio/brand.py",
+  "src/blockether/vis/aio/brand.pyi",
+  "src/blockether/vis/aio/context.py",
+  "src/blockether/vis/aio/contracts.py",
+  "src/blockether/vis/aio/contracts.pyi",
+  "src/blockether/vis/aio/errors.py",
+  "src/blockether/vis/aio/errors.pyi",
+  "src/blockether/vis/aio/events.py",
+  "src/blockether/vis/aio/events.pyi",
+  "src/blockether/vis/aio/fs.py",
+  "src/blockether/vis/aio/fs.pyi",
+  "src/blockether/vis/aio/hitl.py",
+  "src/blockether/vis/aio/hitl.pyi",
+  "src/blockether/vis/aio/hooks.py",
+  "src/blockether/vis/aio/hooks.pyi",
+  "src/blockether/vis/aio/keybindings.py",
+  "src/blockether/vis/aio/keybindings.pyi",
+  "src/blockether/vis/aio/machine.py",
+  "src/blockether/vis/aio/machine.pyi",
+  "src/blockether/vis/aio/notify.py",
+  "src/blockether/vis/aio/notify.pyi",
+  "src/blockether/vis/aio/providers.py",
+  "src/blockether/vis/aio/providers.pyi",
+  "src/blockether/vis/aio/python.py",
+  "src/blockether/vis/aio/python.pyi",
+  "src/blockether/vis/aio/secrets.py",
+  "src/blockether/vis/aio/secrets.pyi",
+  "src/blockether/vis/aio/slash.py",
+  "src/blockether/vis/aio/slash.pyi",
+  "src/blockether/vis/aio/sounds.py",
+  "src/blockether/vis/aio/sounds.pyi",
+  "src/blockether/vis/aio/speech.py",
+  "src/blockether/vis/aio/speech.pyi",
+  "src/blockether/vis/aio/state.py",
+  "src/blockether/vis/aio/state.pyi",
+  "src/blockether/vis/aio/testing.py",
+  "src/blockether/vis/aio/testing.pyi",
+  "src/blockether/vis/aio/tools.py",
+  "src/blockether/vis/aio/tools.pyi",
+  "src/blockether/vis/aio/types.py",
+  "src/blockether/vis/aio/types.pyi",
+  "src/blockether/vis/aio/ui.py",
+  "src/blockether/vis/aio/ui.pyi",
+  "src/blockether/vis/brand.py",
+  "src/blockether/vis/contracts.py",
+  "src/blockether/vis/keybindings.py",
+  "src/blockether/vis/live_check.py",
+  "src/blockether/vis/notify.py",
+  "src/blockether/vis/python.py",
+  "src/blockether/vis/sounds.py",
+  "src/blockether/vis/state.py",
+]

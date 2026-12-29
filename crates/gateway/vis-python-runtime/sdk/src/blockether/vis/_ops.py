@@ -141,6 +141,10 @@ class Entity(Generic[_Row]):
         return hash((type(self).__name__, self._data.get("id")))
 
 
+AnyEntity: TypeAlias = Entity[Mapping[str, object]]
+"""An entity of any record."""
+
+
 _Entity = TypeVar("_Entity", bound=Entity[Mapping[str, object]])
 
 
@@ -180,7 +184,7 @@ def _args(op: Operation, bound: inspect.BoundArguments, binding: Binding) -> Arg
         first = next(iter(op.signature.parameters))
         target = cast(dict[str, object], args).pop(first)
         if op.kind == "method":
-            args["self"] = cast("Target", cast(Entity, target)._data)
+            args["self"] = cast("Target", cast("AnyEntity", target)._data)
     contract = _operation_contract(op.id)
     scope = None if contract is None else contract["scope"]
     if "session" in op.signature.parameters:
@@ -300,7 +304,7 @@ def operation(
                 binding = _binding_for(op, bound, "sync")
                 raw = binding.backend.call(op_id, _args(op, bound, binding), binding)
                 if kind == "constructor":
-                    target: Entity = next(iter(bound.arguments.values()))
+                    target: AnyEntity = next(iter(bound.arguments.values()))
                     target._binding = binding
                     target._data = target._row(raw)
                     return None
@@ -372,7 +376,7 @@ def _async_twin(sync: object) -> Callable[..., object]:
             bound = signature.bind(*a, **k)
             bound.apply_defaults()
             binding = _binding_for(op, bound, "async")
-            target: Entity = next(iter(bound.arguments.values()))
+            target: AnyEntity = next(iter(bound.arguments.values()))
             target._binding = binding
             target._data = target._row({})
 
@@ -405,13 +409,13 @@ def _async_twin(sync: object) -> Callable[..., object]:
     return twin
 
 
-_Wrapper: TypeAlias = "type[classmethod | property]"
+_Wrapper: TypeAlias = "type[classmethod[object, ..., object] | property]"
 
 
 def _unwrapped(member: object) -> tuple[object, _Wrapper | None]:
     """The function of a class member, and the wrapper that holds it."""
     if isinstance(member, classmethod):
-        return member.__func__, classmethod
+        return member.__func__, cast("_Wrapper", classmethod)
     if isinstance(member, staticmethod):
         return member.__func__, None
     return (member.fget, property) if isinstance(member, property) else (member, None)

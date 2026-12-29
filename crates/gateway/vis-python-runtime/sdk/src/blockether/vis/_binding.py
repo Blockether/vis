@@ -8,7 +8,7 @@ A script sets one with ``with Client.local() as client:`` or
 from __future__ import annotations
 
 import contextvars
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Literal, TypedDict, Unpack, cast
@@ -69,7 +69,7 @@ def get(flavor: Literal["sync", "async"]) -> Binding:
 
 
 @contextmanager
-def bind(binding: Binding) -> Iterator[Binding]:
+def bind(binding: Binding) -> Generator[Binding, None, None]:
     """Set ``binding`` for the block and reset it in ``finally``."""
     token = current.set(binding)
     try:
@@ -87,7 +87,7 @@ class _Changes(TypedDict, total=False):
 
 
 @contextmanager
-def narrow(**changes: Unpack[_Changes]) -> Iterator[Binding]:
+def narrow(**changes: Unpack[_Changes]) -> Generator[Binding, None, None]:
     """Narrow the active binding (``session_id``, ``extension``, ``call``, ``owner``) for a block."""
     binding = current.get()
     if binding is None:

@@ -23,7 +23,7 @@ from typing import Literal
 from typing import Self
 import builtins
 
-class View(Entity):
+class View(Entity[dict[str, object]]):
     async def __aenter__(self) -> Self: ...
     async def __aexit__(
         self,

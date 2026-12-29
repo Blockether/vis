@@ -997,7 +997,7 @@ def _error_lines(error: ValidationError, prefix: str = "") -> list[str]:
         ]
     if keyword == "oneOf":
         # The branch whose discriminator `const` holds is the form the value chose.
-        by_branch: dict[object, list] = {}
+        by_branch: dict[object, list[ValidationError]] = {}
         for sub in error.context or []:
             by_branch.setdefault(sub.relative_schema_path[0], []).append(sub)
         chosen = [

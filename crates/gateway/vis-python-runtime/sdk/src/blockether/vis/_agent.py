@@ -39,7 +39,7 @@ if TYPE_CHECKING:
     from blockether.vis._backend import Args
     from blockether.vis._binding import CallRecord
     from blockether.vis._structured import ResponseModel
-    from blockether.vis.types import ClientCallsCallsItem, SessionRecord
+    from blockether.vis._types_generated import ClientCallsCallsItem, SessionCreated
 else:
     ResponseModel = TypeVar("ResponseModel")
 
@@ -371,7 +371,7 @@ class _Agent(Generic[_Client, _Session]):
                 "this gateway does not support client extensions on session creation"
             )
 
-    def _record(self, cls: type[_Session], raw: SessionRecord) -> _Session:
+    def _record(self, cls: type[_Session], raw: SessionCreated) -> _Session:
         ident = _field(raw, "id", str)
         binding = replace(self.client._binding, session_id=ident)
         return cls._from_wire({**raw, "session_id": ident}, binding)

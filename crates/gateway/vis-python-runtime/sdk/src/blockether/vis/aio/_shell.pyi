@@ -10,7 +10,7 @@ from blockether.vis._entities.shell import ShellStatus
 from blockether.vis._ops import Entity
 import builtins
 
-class Shell(Entity):
+class Shell(Entity[dict[str, object]]):
     def __await__(self) -> Generator[object, None, ShellResult]: ...
     def __init__(
         self,

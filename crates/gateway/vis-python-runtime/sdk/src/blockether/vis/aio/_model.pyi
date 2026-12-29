@@ -7,7 +7,7 @@ from blockether.vis._entities.model import ProviderReport
 from blockether.vis._ops import Entity
 import builtins
 
-class Model(Entity):
+class Model(Entity[dict[str, object]]):
     @property
     def billing(self) -> str: ...
     @property

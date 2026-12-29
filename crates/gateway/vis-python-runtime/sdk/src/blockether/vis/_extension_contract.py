@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from hashlib import sha256
-from os import PathLike, fspath
+from os import fspath
 from typing import TYPE_CHECKING, Literal, NotRequired, TypeAlias, TypedDict, cast
 
 from ._records import encode_declaration
@@ -15,11 +15,6 @@ if TYPE_CHECKING:
 
     from . import _types_generated as _types
     from ._symbols import _NamespaceSpec, _SymbolSpec
-
-    class _GrantSpec(TypedDict):
-        path: str | PathLike[str]
-        mode: str
-        reason: str
 
     class CompiledSpec(TypedDict):
         """A compiled extension: its fields, and a row for each record in them."""

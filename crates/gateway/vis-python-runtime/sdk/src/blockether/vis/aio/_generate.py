@@ -211,7 +211,7 @@ def _write(imports: set[str], body: list[str]) -> str:
 
 def _entity(sync: type, twin: type) -> str:
     imports = {"from blockether.vis._ops import Entity"}
-    bases = ["Entity"]
+    bases = ["Entity[dict[str, object]]"]
     if params := getattr(sync, "__parameters__", ()):
         imports.add("from typing import Generic")
         imports.update(f"from {sync.__module__} import {p.__name__}" for p in params)

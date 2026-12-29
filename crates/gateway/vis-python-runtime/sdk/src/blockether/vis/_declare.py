@@ -112,10 +112,8 @@ def _items_field(
                 # Only the container matters. An element type can be a forward
                 # reference, and other metadata is not needed to find the field.
                 origin = get_origin(base) or base
-                selected[name] = Annotated[
-                    list if origin is list else tuple if origin is tuple else object,
-                    Items,
-                ]
+                container: object = origin if origin in (list, tuple) else object
+                selected[name] = Annotated[container, Items]
     if not selected:
         return None
     hints = get_type_hints(
@@ -346,7 +344,7 @@ class _SettingDeclaration(Generic[_SettingValue]):
         return spec
 
 
-class Setting(Entity, Generic[_SettingValue]):
+class Setting(Entity[Mapping[str, object]], Generic[_SettingValue]):
     """A declared setting. Read it with the binding of the current callback."""
 
     def __init__(

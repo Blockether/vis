@@ -30,7 +30,7 @@ from typing import Literal
 from typing import overload
 import builtins
 
-class Session(Entity):
+class Session(Entity[dict[str, object]]):
     async def add_space(self, space: _aio.Space | str) -> Session: ...
     @property
     def agent(self) -> SessionAgent | None: ...

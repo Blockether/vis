@@ -6,7 +6,7 @@ from blockether.vis._declare import _SettingValue
 from blockether.vis._ops import Entity
 from typing import Generic
 
-class Setting(Entity, Generic[_SettingValue]):
+class Setting(Entity[dict[str, object]], Generic[_SettingValue]):
     def __init__(
         self,
         extension: str,

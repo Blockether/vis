@@ -116,7 +116,7 @@ def _fetch_file(url: str, target: Path) -> str:
 def _latest_tag() -> str:
     url = f"https://github.com/{_repository()}/releases/latest"
     with _open(url) as response:
-        tag = response.geturl().rstrip("/").rsplit("/", 1)[-1]
+        tag = response.url.rstrip("/").rsplit("/", 1)[-1]
     if not _STABLE.match(tag):
         raise InstallError(f"could not find the latest Vis release at {url}")
     return tag

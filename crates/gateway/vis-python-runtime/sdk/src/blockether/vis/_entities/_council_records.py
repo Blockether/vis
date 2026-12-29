@@ -8,6 +8,7 @@ from typing import Generic, Literal, Self, TypeVar, overload
 
 from blockether.vis import types as _types
 from blockether.vis._contracts import validate
+from blockether.vis._wire import apply
 
 _Row = TypeVar("_Row")
 _Item = TypeVar("_Item", bound="CouncilEntry | CouncilThread", covariant=True)
@@ -88,23 +89,20 @@ class CouncilEntry:
     def from_wire(cls, data: _types.CouncilEntryRecord) -> Self:
         """Make a Council entry from its wire form. Raise ValueError when the data does not match the contract schema."""
         validate("council", "entry", data)
-        return cls(
-            **{
-                **data,
-                "ping": tuple(data["ping"]),
-                "replies": tuple(
-                    CouncilReply(**item) for item in data.get("replies", [])
-                ),
-                "tasks": tuple(
-                    CouncilTask(item["id"], item["session_id"])
-                    for item in data.get("tasks", [])
-                    if "session_id" in item
-                ),
-                "source_ref": CouncilSource.from_wire(data["source_ref"])
-                if "source_ref" in data
-                else None,
-            }
-        )
+        record = {
+            **data,
+            "ping": tuple(data["ping"]),
+            "replies": tuple(CouncilReply(**item) for item in data.get("replies", [])),
+            "tasks": tuple(
+                CouncilTask(item["id"], item["session_id"])
+                for item in data.get("tasks", [])
+                if "session_id" in item
+            ),
+            "source_ref": CouncilSource.from_wire(data["source_ref"])
+            if "source_ref" in data
+            else None,
+        }
+        return apply(cls, record)
 
 
 @dataclass(frozen=True, slots=True)

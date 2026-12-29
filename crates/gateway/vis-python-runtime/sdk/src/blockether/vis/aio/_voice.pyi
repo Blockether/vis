@@ -5,7 +5,7 @@ from blockether.vis._entities.voice import Path
 from blockether.vis._ops import Entity
 import builtins
 
-class Voice(Entity):
+class Voice(Entity[dict[str, object]]):
     @property
     def clip_text(self) -> str | None: ...
     @classmethod

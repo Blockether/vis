@@ -6,11 +6,13 @@ import os
 import re
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 from types import SimpleNamespace
 
 import blockether.vis as vis
 import pytest
+from sdk_paths import SDK
 
 _SYMBOL_TAG_FIXTURE = """from typing import assert_type
 
@@ -288,9 +290,21 @@ def _pyright_report(root):
     """Check the SDK sources and every example in one Pyright process."""
     package = Path(vis.__file__).resolve().parent
     for name, source in _EXAMPLES.items():
-        (root / name).write_text(source, encoding="utf-8")
+        # An author checks an extension with the standard rules, not with those of the SDK.
+        text = source if "# pyright:" in source else f"{source}\n# pyright: standard\n"
+        (root / name).write_text(text, encoding="utf-8")
+    project = tomllib.loads((SDK / "pyproject.toml").read_text(encoding="utf-8"))
+    settings = project["tool"]["pyright"]
+    for name in ("include", "venvPath", "venv"):
+        del settings[name]
+    # Pyright takes only relative paths. The package can be an installed copy.
+    base = os.path.relpath(package, root.resolve())
+    settings["strict"] = [
+        f"{base}/{name.removeprefix('src/blockether/vis/')}"
+        for name in settings["strict"]
+    ]
     config = root / "pyrightconfig.json"
-    config.write_text('{"typeCheckingMode": "standard", "pythonVersion": "3.12"}')
+    config.write_text(json.dumps(settings), encoding="utf-8")
     command = [
         sys.executable,
         "-m",

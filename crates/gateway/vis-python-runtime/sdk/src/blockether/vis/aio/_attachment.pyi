@@ -8,7 +8,7 @@ from blockether.vis._entities.attachment import PathLike
 from blockether.vis._ops import Entity
 import builtins
 
-class Attachment(Entity):
+class Attachment(Entity[dict[str, object]]):
     @property
     def audience(self) -> str | None: ...
     @property

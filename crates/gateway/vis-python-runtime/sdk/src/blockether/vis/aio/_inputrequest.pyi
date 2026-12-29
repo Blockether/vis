@@ -7,7 +7,7 @@ from blockether.vis._entities.inputrequest import ViewOutcome
 from blockether.vis._entities.inputrequest import _types
 from blockether.vis._ops import Entity
 
-class InputRequest(Entity):
+class InputRequest(Entity[dict[str, object]]):
     async def cancel(self) -> ViewOutcome: ...
     @property
     def nodes(self) -> list[_types.ViewComponent]: ...

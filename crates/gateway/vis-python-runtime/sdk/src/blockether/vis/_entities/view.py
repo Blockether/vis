@@ -1629,7 +1629,7 @@ def _merge_append(earlier: _Op, op: _Op) -> bool:
 
 
 def _batch_size(op: Mapping[str, object]) -> int:
-    return max((len(v) for k, v in op.items() if isinstance(v, list)), default=1)
+    return max((len(v) for v in op.values() if isinstance(v, list)), default=1)
 
 
 def _receipt_stages() -> list[str]:

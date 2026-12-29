@@ -1,0 +1,21 @@
+id: sdk-loose-json
+language: Python
+severity: error
+message: This hides the type of the data. Name its type.
+note: |
+  A shape of the contract has a type in `_types_generated.py`. JSON that a person, a project, a model
+  or an extension defines is `JSONValue` or `JSONObject` of `_wire.py`. A value whose type only the
+  author of an extension knows is `AuthorValue`. A value that the code only passes on is `object`.
+  Exceptions:
+  - `_wire.py` defines `AuthorValue`, the one open name.
+rule:
+  any:
+    - kind: identifier
+      regex: ^Any$
+    - kind: string_content
+      regex: ^\w+\[.*\bAny\b.*\]
+files:
+  - crates/gateway/vis-python-runtime/sdk/src/**/*.py
+  - crates/gateway/vis-python-runtime/sdk/src/**/*.pyi
+ignores:
+  - crates/gateway/vis-python-runtime/sdk/src/blockether/vis/_wire.py
