@@ -6,12 +6,14 @@ import { holdPageSelection } from './use-tap-press';
 
 const DRAG_SLOP_PX = 4;
 
-/** The look of a row in a reorderable list. The dragged row dims in place, and a line fills the
- * gap that takes it. */
-export const reorderRowClass = 'relative data-dragging:bg-hover data-dragging:opacity-(--vis-drag-opacity) '
+/** The mark in the gap that takes the dragged row. Each entry of the list needs it, also a line between the rows. */
+export const dropMarkClass = 'relative '
   + 'data-drop:after:pointer-events-none data-drop:after:absolute data-drop:after:inset-x-(--layout-gutter) data-drop:after:z-10 '
   + 'data-drop:after:h-0.5 data-drop:after:bg-drop-line data-drop:after:content-[""] '
   + 'data-[drop=before]:after:-top-px data-[drop=after]:after:-bottom-px';
+
+/** The look of a row in a reorderable list. The dragged row dims in place. */
+export const reorderRowClass = `${dropMarkClass} data-dragging:bg-hover data-dragging:opacity-(--vis-drag-opacity)`;
 
 /** Drop the click that ends a drag, so the control under the pointer stays unpressed. */
 function swallowClick() {
@@ -132,7 +134,15 @@ function startDrag({ event, list, from, count, held, isLine, onStop, onDrop }: {
   list.addEventListener('touchmove', e => { if (dragging && e.cancelable) e.preventDefault(); },
     { ...options, passive: false });
   window.addEventListener('contextmenu', e => { if (dragging) e.preventDefault(); }, options);
-  window.addEventListener('keydown', e => { if (e.key === 'Escape') stop(); }, options);
+  // Taken before the screen sees it: there, Escape stops the running turn.
+  window.addEventListener('keydown', e => {
+    if (e.key !== 'Escape') return;
+    if (dragging) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }
+    stop();
+  }, { ...options, capture: true });
   window.addEventListener('blur', stop, options);
   return stop;
 }

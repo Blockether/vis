@@ -422,6 +422,8 @@ describe('the steer line', () => {
       onMove={onMove} onSteer={onSteer} onEdit={noEdit} onError={vi.fn()} />);
     const items = screen.getAllByRole('listitem');
     items.forEach((item, i) => vi.spyOn(item, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, i * 30, 320, 30)));
+    // The list is taller than any drag here, so no drag scrolls it.
+    vi.spyOn(screen.getByRole('region', { name: 'Queued messages' }), 'getBoundingClientRect').mockReturnValue(new DOMRect(0, -500, 320, 1000));
     const drag = (from: number, clientY: number, pointerType = 'mouse') => {
       const pointer = { pointerType, pointerId: 7, button: 0, clientX: 40 };
       fireEvent.pointerDown(items[from], { ...pointer, clientY: from * 30 + 15 });
@@ -460,6 +462,16 @@ describe('the steer line', () => {
     expect(items.map(item => item.style.translate)).toEqual(['', '', '']);
   });
 
+  // The screen stops the running turn on an Escape that nothing took.
+  it('takes Escape for the drag only while an entry is lifted', () => {
+    const { items } = setup([queued[0], second]);
+    const pointer = { pointerType: 'mouse', pointerId: 7, button: 0, clientX: 40 };
+    fireEvent.pointerDown(items[1], { ...pointer, clientY: 45 });
+    fireEvent.pointerMove(items[1], { ...pointer, clientY: 80 });
+    expect(fireEvent.keyDown(document.body, { key: 'Escape' })).toBe(false);
+    expect(fireEvent.keyDown(document.body, { key: 'Escape' })).toBe(true);
+  });
+
   it('moves with the arrow keys', () => {
     const { onSteer } = setup([marked(queued[0]), second]);
     const line = screen.getByRole('slider');
@@ -489,6 +501,46 @@ describe('the steer line', () => {
     const back = setup([marked(queued[0]), marked(second), third]);
     back.drag(0, 118);
     expect(back.onMove).toHaveBeenCalledExactlyOnceWith(marked(queued[0]), 3, 'turn_end');
+  });
+
+  // User report: a message dragged to the gap beside the line showed no mark there.
+  it('marks the gap beside the line for a dragged message', async () => {
+    const { items } = setup([marked(queued[0]), second, third]);
+    const pointer = { pointerType: 'mouse', pointerId: 7, button: 0, clientX: 40 };
+    const dragTo = async (clientY: number) => {
+      fireEvent.pointerMove(items[3], { ...pointer, clientY });
+      await new Promise(resolve => requestAnimationFrame(resolve));
+    };
+    fireEvent.pointerDown(items[3], { ...pointer, clientY: 105 });
+    await dragTo(35);
+    expect(items[1]).toContainElement(screen.getByRole('slider'));
+    expect(items[1]).toHaveAttribute('data-drop', 'before');
+    expect(items[1]).toHaveClass('data-drop:after:bg-drop-line');
+    await dragTo(50);
+    expect(items[2]).toHaveAttribute('data-drop', 'before');
+    expect(items[2]).toHaveClass('data-drop:after:bg-drop-line');
+    fireEvent.keyDown(window, { key: 'Escape' });
+  });
+
+  // User report: one message has nothing to divide, so a line there made no sense.
+  it('gives a single message the word Steer in place of the line', () => {
+    const { onSteer, items } = setup([queued[0]]);
+    expect(items).toHaveLength(1);
+    expect(screen.queryByRole('slider')).toBeNull();
+    const steer = screen.getByRole('button', { name: 'Steer, queued message 1' });
+    expect(steer).toHaveTextContent(/^Steer$/);
+    fireEvent.click(steer);
+    expect(onSteer).toHaveBeenLastCalledWith(['turn-2']);
+    cleanup();
+    const back = setup([marked(queued[0])]);
+    fireEvent.click(screen.getByRole('button', { name: 'Next step, queued message 1' }));
+    expect(back.onSteer).toHaveBeenLastCalledWith([]);
+    cleanup();
+    setup([queued[0], second]);
+    expect(screen.queryByRole('button', { name: /^Steer/ })).toBeNull();
+    cleanup();
+    setup([queued[0]], false);
+    expect(screen.queryByRole('button', { name: /^Steer/ })).toBeNull();
   });
 
   it('keeps commands under the line and needs a running turn', () => {

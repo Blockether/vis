@@ -49,14 +49,15 @@ export function useTapPress(
   onPointerDown?: (event: PointerEvent<HTMLButtonElement>) => void,
   onPointerUp?: (event: PointerEvent<HTMLButtonElement>) => void,
 ) {
-  const gesture = useRef<'idle' | 'down' | 'pressed'>('idle');
+  const gesture = useRef<'idle' | 'down' | 'pressed' | 'disabled'>('idle');
   // When the press read on release is echoed by a click, that click comes at once. A
   // press that disables the control gets no click at all, and iOS can drop it, so an
   // old press must not swallow the next real click, such as a key or an app shortcut.
   const pressedAt = useRef(0);
   const downAt = useRef({ x: 0, y: 0 });
   useEffect(() => {
-    if (isDisabled) gesture.current = 'idle';
+    // The action can enable the control again before the click of the same press arrives.
+    if (isDisabled) gesture.current = gesture.current === 'pressed' ? 'disabled' : 'idle';
   }, [isDisabled]);
   const isOver = ({ currentTarget, clientX, clientY, pointerType }: PointerEvent<HTMLButtonElement>) => {
     if (pointerType === 'touch' && Math.hypot(clientX - downAt.current.x, clientY - downAt.current.y) <= TAP_ROLL_PX) return true;
@@ -88,7 +89,8 @@ export function useTapPress(
       onPress?.(event);
     },
     onClick: (event: MouseEvent<HTMLButtonElement>) => {
-      const isEcho = gesture.current === 'pressed' && event.timeStamp - pressedAt.current < TAP_ECHO_MS;
+      const isPressed = gesture.current === 'pressed' || (gesture.current === 'disabled' && event.detail > 0);
+      const isEcho = isPressed && event.timeStamp - pressedAt.current < TAP_ECHO_MS;
       gesture.current = 'idle';
       if (isEcho) return;
       onPress?.(event);

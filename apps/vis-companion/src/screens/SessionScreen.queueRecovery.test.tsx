@@ -180,7 +180,7 @@ describe('a queued turn after a failed request', () => {
       await act(async () => events.emit(attached('s1')));
       expect(readSession).toHaveBeenCalledTimes(2);
     }
-    // The steer line, which shows the delivery mode, needs a running turn.
+    // The Steer control, which shows the delivery mode, needs a running turn.
     act(() => events.emit({ type: 'turn.started', seq: 1, turn_id: 'live', request: 'Work' } as unknown as SseEvent));
     act(() =>
       events.emit({
@@ -192,12 +192,12 @@ describe('a queued turn after a failed request', () => {
       } as unknown as SseEvent),
     );
     await advance(150);
-    expect(screen.getByRole('slider', { hidden: true }).getAttribute('aria-valuenow')).toBe(marks ? '1' : '0');
+    expect(screen.getByRole('button', { name: `${marks ? 'Next step' : 'Steer'}, queued message 1`, hidden: true })).toBeInTheDocument();
 
     await act(async () => {
       staleRead.resolve();
     });
-    expect(screen.getByRole('slider', { hidden: true }).getAttribute('aria-valuenow')).toBe(marks ? '1' : '0');
+    expect(screen.getByRole('button', { name: `${marks ? 'Next step' : 'Steer'}, queued message 1`, hidden: true })).toBeInTheDocument();
     expect(screen.getByText('Next request')).toBeInTheDocument();
   });
 
@@ -217,7 +217,7 @@ describe('a queued turn after a failed request', () => {
     const lines = document.querySelectorAll('[data-paste-body] > :not(:has([data-slot]))');
     expect(Array.from(lines, (line) => line.textContent)).toEqual(['first', 'second']);
     act(() => events.emit({ ...row, type: 'turn.queued.updated', seq: 3, deliver: 'next_iteration' } as unknown as SseEvent));
-    await waitFor(() => expect(screen.getByRole('slider')).toHaveAttribute('aria-valuenow', '1'));
+    expect(await screen.findByRole('button', { name: 'Next step, queued message 1' })).toBeVisible();
     expect(screen.getByRole('button', chip)).toBeVisible();
   });
 

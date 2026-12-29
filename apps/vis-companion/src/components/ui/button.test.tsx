@@ -69,3 +69,24 @@ it('gives the sidebar glyph the action size', () => {
   const view = render(<SidebarToggle open={false} />);
   expect(view.getByRole('button').querySelector('svg')).toHaveClass('size-(--vis-icon-action)');
 });
+
+// An action can disable its button and enable it again before the browser sends the click of the same press.
+it('presses once when the button is disabled for a moment during the press', () => {
+  const press = vi.fn();
+  const button = (isDisabled: boolean) => <Button disabled={isDisabled} onClick={press}>Steer</Button>;
+  const view = render(button(false));
+  const control = view.getByRole('button', { name: 'Steer' });
+  fireEvent.pointerDown(control, { button: 0, pointerType: 'mouse' });
+  fireEvent.pointerUp(control, { button: 0, pointerType: 'mouse' });
+  view.rerender(button(true));
+  view.rerender(button(false));
+  fireEvent.click(control, { detail: 1 });
+  expect(press).toHaveBeenCalledOnce();
+  // A key press has no detail, and it is a press of its own.
+  fireEvent.pointerDown(control, { button: 0, pointerType: 'mouse' });
+  fireEvent.pointerUp(control, { button: 0, pointerType: 'mouse' });
+  view.rerender(button(true));
+  view.rerender(button(false));
+  fireEvent.click(control, { detail: 0 });
+  expect(press).toHaveBeenCalledTimes(3);
+});

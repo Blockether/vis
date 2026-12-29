@@ -201,12 +201,12 @@ While a turn runs, **Queued** in the running line opens the queue.
 
 ### Send a queued message now
 
-Open the queue and pull the line **Pull down to steer**. The messages above the line go into the running turn at its next step. The messages below it wait for the end of the turn. You can also drag one message over the line. On a keyboard, select the line and press **↑** or **↓**, or press **C-x q s** for the whole queue.
+Open the queue. Select **Steer** on a single message. With more messages, pull the line **Pull down to steer**. The messages above the line go into the running turn at its next step. The messages below it wait for the end of the turn. You can also drag one message over the line. On a keyboard, select the line and press **↑** or **↓**, or press **C-x q s** for the whole queue.
 
 To skip the queue with a new message, hold the send button on a phone or press **Ctrl+Enter** or
 **⌘Enter** on a keyboard.
 
-To make a message wait again, move the line up before the next step. The running turn reads the messages and images above the line in queue order at its next step. Vis shows them under **You**, with **(from queue)** and the time that they reached the turn at the right. The message has a light tint. Images survive app reloads.
+To make a message wait again, move the line up before the next step. On a single message, select **Next step**. The running turn reads the messages and images above the line in queue order at its next step. Vis shows them under **You**, with **(from queue)** and the time that they reached the turn at the right. The message has a light tint. Images survive app reloads.
 
 If the running turn ends first, sent messages start their own turns before the remaining queue. Commands starting with `/` or `!` stay queued for separate turns.
 

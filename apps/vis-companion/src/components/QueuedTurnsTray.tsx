@@ -8,7 +8,7 @@ import { useCommands } from '../lib/command-registry';
 import type { QueuePausedMarker } from '../lib/wire.generated';
 import type { QueuedTurn } from '../lib/types';
 import { ListPlus } from 'lucide-react';
-import { reorderRowClass, useListReorder } from '../lib/use-list-reorder';
+import { dropMarkClass, reorderRowClass, useListReorder } from '../lib/use-list-reorder';
 import { MOTION_KEY } from '../lib/list-motion';
 import { CollapsibleContent, CollapsibleTrigger } from './ui/collapsible';
 import { ChevronIcon, TrashIcon } from './icons';
@@ -139,7 +139,8 @@ export function QueuedTurnsTray({
   // The steered rows stand above the line. Both sides keep the order of the shared queue.
   const steered = isSteering ? queued.filter((item) => item.deliver === 'next_iteration') : [];
   const rows = [...steered, ...queued.filter((item) => !steered.includes(item))];
-  const entries: (QueuedTurn | null)[] = isSteering ? [...steered, null, ...rows.slice(steered.length)] : rows;
+  // User decision: one message has nothing to divide, so it has the word Steer and no line.
+  const entries: (QueuedTurn | null)[] = isSteering && queued.length > 1 ? [...steered, null, ...rows.slice(steered.length)] : rows;
   const canMove = !isReadOnly && entries.length > 1;
   const list = useRef<HTMLDivElement>(null);
   const reorder = (from: number, to: number) => {
@@ -235,7 +236,7 @@ export function QueuedTurnsTray({
                   return (
                     <li key={STEER_LINE} {...{ [MOTION_KEY]: STEER_LINE }} {...row(place, true)}
                       title="Pull the line: the messages above it go into the running turn at its next step"
-                      className="relative z-10 flex min-h-[calc(var(--layout-footer-height)-var(--layout-pixel))] cursor-ns-resize touch-none items-center bg-panel edge-inner">
+                      className={`${dropMarkClass} z-10 flex min-h-[calc(var(--layout-footer-height)-var(--layout-pixel))] cursor-ns-resize touch-none items-center bg-panel edge-inner`}>
                       <SteerLine {...rowKeys(place)} count={steered.length} total={steerable.length} />
                     </li>
                   );
@@ -243,7 +244,8 @@ export function QueuedTurnsTray({
                 const index = rows.indexOf(item);
                 const isBusy = busyIds.has(item.turnId);
                 const actionsDisabled = isBusy || moving || !!item.sending;
-                const ink = steered.includes(item) ? 'text-accent-ink' : 'text-white';
+                const isSteered = steered.includes(item);
+                const ink = isSteered ? 'text-accent-ink' : 'text-white';
                 const rich = hasPasteFence(item.preview) || (item.preview.includes('[IMAGE #') && item.attachments.length > 0);
                 const editId = `${listId}-edit-${index}`;
                 const label = plainMarkdown(item.preview) || item.attachments.map(file => file.filename).join(', ') || '(empty)';
@@ -290,6 +292,18 @@ export function QueuedTurnsTray({
                     </div>
                     {/* User decision: rows as low as the running line, with its icon size. */}
                     {!isReadOnly && <div data-reorder-ignore className="flex shrink-0 items-center gap-(--layout-lg)">
+                      {entries.length === 1 && steerable.includes(item) && (
+                        <Button
+                          variant="plain"
+                          aria-label={`${isSteered ? 'Next step' : 'Steer'}, queued message ${index + 1}`}
+                          title={isSteered ? 'Goes into the running turn at its next step. Select to wait for the turn end' : 'Add this message to the running turn at its next step'}
+                          className={cn(ROW_ICON_CLASS, 'face-app type-trace-copy', isSteered ? 'text-dialog-hint' : 'text-accent-ink')}
+                          disabled={actionsDisabled}
+                          onClick={() => onSteer(isSteered ? [] : [item.turnId])}
+                        >
+                          {isSteered ? 'Next step' : 'Steer'}
+                        </Button>
+                      )}
                       <Button
                         aria-label={`Delete queued message ${index + 1}`}
                         title="Delete queued message"
