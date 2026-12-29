@@ -52,6 +52,7 @@ import {
   FileTreeIcon,
   SideBySideIcon,
   UnifiedDiffIcon,
+  ViewOptionsIcon,
   WrapIcon,
 } from './icons';
 import { COMMAND_ICONS } from './command-icons';
@@ -62,6 +63,7 @@ import { MediaNodeView } from './AppMedia';
 import { ariaShortcut } from '../lib/app-shortcuts';
 import { BandActionsContext, BandSlotContext } from '@/components/ui/band-slot';
 import { Button } from '@/components/ui/button';
+import { iconSize } from '@/components/ui/classes';
 import { CollapsibleContent } from '@/components/ui/collapsible';
 import { CopyButton } from '@/components/ui/copy-button';
 import { DropdownMenu, type DropdownMenuEntry } from '@/components/ui/dropdown-menu';
@@ -622,24 +624,25 @@ interface DiffStatProps {
   additions: number;
   deletions: number;
   isFile?: boolean;
+  review?: boolean;
 }
 
-/**
- * The +N and -N of a file or a diff: removals first. A file hides a zero side.
- * A binary file has no lines to count, so it shows no counts.
- */
-function DiffStat({ additions, deletions, isFile = false }: DiffStatProps) {
-  const both = !isFile || additions === deletions || (additions > 0 && deletions > 0);
+/** Review puts additions first and omits empty sides. */
+function DiffStat({ additions, deletions, isFile = false, review }: DiffStatProps) {
+  if (review && !additions && !deletions) return null;
+  const showZeros = !review && (!isFile || additions === deletions);
+  const added = (showZeros || additions > 0) && <span className="text-ok-ink">+{additions}</span>;
+  const removed = (showZeros || deletions > 0) && <span className="text-err-ink">-{deletions}</span>;
   return (
     <span className="diff-stat flex shrink-0 items-center gap-(--layout-xs) face-app figures-table">
-      {(both || deletions > 0) && <span className="text-err-ink">-{deletions}</span>}
-      {(both || additions > 0) && <span className="text-ok-ink">+{additions}</span>}
+      {review ? <>{added}{removed}</> : <>{removed}{added}</>}
     </span>
   );
 }
 
 interface FileHeaderProps {
   file: AppDiffFile;
+  review: boolean;
   canFold: boolean;
   isOpen: boolean;
   onToggle: () => void;
@@ -649,28 +652,35 @@ interface FileHeaderProps {
  * The band of one file: chevron, change mark, path, copy and the line counts. It
  * stays at the top while its lines scroll by, and a press folds the file.
  */
-function FileHeader({ file, canFold, isOpen, onToggle }: FileHeaderProps) {
+function FileHeader({ file, review, canFold, isOpen, onToggle }: FileHeaderProps) {
   const kind = fileChange(file);
   const change = CHANGE_MARK[kind];
   const renamed = file.old_path && file.new_path && file.old_path !== file.new_path;
+  const slash = file.path.lastIndexOf('/');
+  const stat = !file.binary && <DiffStat {...fileStat(file)} isFile review={review} />;
+  const mark = `${iconSize.row} shrink-0 diff-change-${kind}`;
+  const header = cn('diff-file-header', review && 'border-b border-edge/60');
   const label = (
     <>
-      <DiffChangeIcon kind={kind} className={`size-(--vis-icon-row) diff-change-${kind}`} />
+      {review ? <ReviewFileIcon path={file.path} className={mark} /> : <DiffChangeIcon kind={kind} className={mark} />}
       <span className="sr-only">{change.word}</span>
-      <span className="diff-file-path">
+      <span className="diff-file-path" title={renamed ? `${file.old_path} → ${file.path}` : file.path}>
         {renamed && (
           <>
             <span className="diff-old-path">{file.old_path}</span>
             <RenameArrowIcon className="size-(--vis-icon-row)" />
           </>
         )}
-        <span>{file.path}</span>
+        {review ? <>
+          <span className="min-w-0 emphasis-heading">{file.path.slice(slash + 1)}</span>
+          {slash > 0 && <span className="min-w-0 shrink-[100] type-control-detail text-dialog-hint @max-[29rem]:hidden">{file.path.slice(0, slash)}</span>}
+        </> : <span>{file.path}</span>}
       </span>
     </>
   );
   if (!canFold) {
     return (
-      <header className="diff-file-header">
+      <header className={header}>
         <div className="diff-fold">
           <span className="size-(--vis-icon-row) shrink-0" aria-hidden />
           {label}
@@ -683,12 +693,12 @@ function FileHeader({ file, canFold, isOpen, onToggle }: FileHeaderProps) {
           className="diff-copy"
         />
         <span className="flex-1" />
-        {!file.binary && <DiffStat {...fileStat(file)} isFile />}
+        {stat}
       </header>
     );
   }
   return (
-    <header className={`diff-file-header ${isOpen ? 'is-open' : ''}`}>
+    <header className={cn(header, isOpen && 'is-open')}>
       <Button
         type="button"
         variant="plain"
@@ -710,7 +720,7 @@ function FileHeader({ file, canFold, isOpen, onToggle }: FileHeaderProps) {
         className="diff-copy"
       />
       <span className="flex-1" />
-      {!file.binary && <DiffStat {...fileStat(file)} isFile />}
+      {stat}
     </header>
   );
 }
@@ -1197,8 +1207,12 @@ function NearChunk({ layout: { store, eager }, chunk, isPinned, estimate, childr
   );
 }
 
+type ReviewContextControl = { full: boolean; onFull: () => void; shortcut: string };
+
 interface DiffNodeViewProps {
   node: LiveNodeOf<'diff'>;
+  /** The session sidebar owns a single fixed row above the diff. */
+  review?: ReviewContextControl;
   /** The name of the diff. It is the first word of the toolbar, so it stays in view with it. */
   heading?: ReactNode;
   actions?: AppNodeActions;
@@ -1277,7 +1291,7 @@ function useDiffSelection(nodeId: string, sourceFiles: Parameters<typeof lineOrd
 }
 
 /** Unified and split diffs share anchored comments, file controls and one scroller per file. */
-export function DiffNodeView({ node, heading, actions, commands }: DiffNodeViewProps) {
+export function DiffNodeView({ node, heading, actions, commands, review }: DiffNodeViewProps) {
   // A new thread or a resent node with the same patch does not parse the patch again.
   const shape = useMemo(() => diffShape(node.patch), [node.patch]);
   const { files: sourceFiles, words, digits, columns, total } = shape;
@@ -1286,7 +1300,8 @@ export function DiffNodeView({ node, heading, actions, commands }: DiffNodeViewP
   const { opened, setOpened, selected, setSelected, orders, pivot, isClickSkipped, isDragging, press } = useDiffSelection(node.id, sourceFiles);
   const [folded, setFolded] = useReviewState<ReadonlySet<string>>(`${node.id}:folded`, () => new Set());
   const [split, setSplit] = useReviewPref(`${node.id}:split`, false);
-  const [wrap, setWrap] = useReviewPref(`${node.id}:wrap`, false);
+  const isReview = !!review;
+  const [wrap, setWrap] = useReviewPref(`${node.id}:wrap`, isReview);
   const [tree, setTree] = useReviewPref(`${node.id}:tree`, false);
   const [pickedFile, setPickedFile] = useReviewState<string | null>(`${node.id}:pickedFile`, null);
   const [treeFolded, setTreeFolded] = useReviewState<ReadonlySet<string>>(`${node.id}:treeFolded`, () => new Set());
@@ -1297,6 +1312,16 @@ export function DiffNodeView({ node, heading, actions, commands }: DiffNodeViewP
     () => filterDiffFiles(sourceFiles, hideTests, hideWhitespace),
     [sourceFiles, hideTests, hideWhitespace],
   );
+  const visibleTotal = useMemo(() => {
+    if (!isReview || (!hideTests && !hideWhitespace)) return total;
+    const sum = { additions: 0, deletions: 0 };
+    for (const file of files) {
+      const stat = fileStat(file);
+      sum.additions += stat.additions;
+      sum.deletions += stat.deletions;
+    }
+    return sum;
+  }, [files, hideTests, hideWhitespace, isReview, total]);
 
   const refs = useRef(new Map<string, HTMLElement>());
   const container = useRef<HTMLDivElement>(null);
@@ -1346,6 +1371,15 @@ export function DiffNodeView({ node, heading, actions, commands }: DiffNodeViewP
   const canFold = (file: AppDiffFile) => file.hunks.length > 0 || previews.has(file.path);
   const foldable = files.filter(canFold);
   const allFolded = foldable.length > 0 && foldable.every((file) => folded.has(file.path));
+  const display: DiffDisplayProps = {
+    split, wrap, tree, allFolded, hideTests, hideWhitespace, total: visibleTotal,
+    onTests: () => setHideTests(!hideTests),
+    onWhitespace: () => setHideWhitespace(!hideWhitespace),
+    onSplit: setSplit,
+    onWrap: () => setWrap(!wrap),
+    onTree: () => setTree(!tree),
+    onFold: () => setFolded(allFolded ? new Set() : new Set(foldable.map((file) => file.path))),
+  };
 
   return (
     <div
@@ -1376,27 +1410,15 @@ export function DiffNodeView({ node, heading, actions, commands }: DiffNodeViewP
       }}
     >
       <DiffSearch search={search} />
-      <DiffToolbar
+      {review ? <ReviewControls {...display} {...review} /> : <DiffToolbar
+        {...display}
         onFind={search.show}
-        split={split}
-        wrap={wrap}
-        tree={tree}
-        allFolded={allFolded}
         count={files.length}
-        total={total}
         base={node.old_revision}
         heading={heading}
         nodes={node.children ?? []}
         commands={commands}
-        hideTests={hideTests}
-        hideWhitespace={hideWhitespace}
-        onTests={() => setHideTests(!hideTests)}
-        onWhitespace={() => setHideWhitespace(!hideWhitespace)}
-        onSplit={setSplit}
-        onWrap={() => setWrap(!wrap)}
-        onTree={() => setTree(!tree)}
-        onFold={() => setFolded(allFolded ? new Set() : new Set(foldable.map((file) => file.path)))}
-      />
+      />}
       <div className={`min-w-0 ${tree ? 'diff-with-tree' : ''}`}>
         {tree && (
           <nav className="diff-file-tree" aria-label="Changed files">
@@ -1478,7 +1500,7 @@ export function DiffNodeView({ node, heading, actions, commands }: DiffNodeViewP
               }
               aria-label={file.path}
             >
-              <FileHeader file={file} canFold={canFold(file)} isOpen={!folded.has(file.path)} onToggle={() => toggle(file.path)} />
+              <FileHeader file={file} review={isReview} canFold={canFold(file)} isOpen={!folded.has(file.path)} onToggle={() => toggle(file.path)} />
               <CollapsibleContent open={!folded.has(file.path)}>{() => (<>
               {previews.get(file.path)?.map((preview, at) => (
                 <div key={`${preview.id}:${at}`} className="p-(--layout-sm)">
@@ -1654,20 +1676,12 @@ function DiffCommand({ node, commands }: { node: LiveNode; commands?: DiffComman
   );
 }
 
-interface DiffToolbarProps {
-  /** The app's own commands (`view.json` `diff` `children`). */
-  nodes: readonly LiveNode[];
-  commands?: DiffCommandActions;
-  onFind: () => void;
+interface DiffDisplayProps {
   split: boolean;
   wrap: boolean;
   tree: boolean;
   allFolded: boolean;
-  count: number;
   total: { additions: number; deletions: number };
-  /** The revision that the diff compares against, if the producer names it. */
-  base?: string;
-  heading?: ReactNode;
   onSplit: (split: boolean) => void;
   onWrap: () => void;
   onTree: () => void;
@@ -1676,6 +1690,17 @@ interface DiffToolbarProps {
   hideWhitespace: boolean;
   onTests: () => void;
   onWhitespace: () => void;
+}
+
+interface DiffToolbarProps extends DiffDisplayProps {
+  /** The app's own commands (`view.json` `diff` `children`). */
+  nodes: readonly LiveNode[];
+  commands?: DiffCommandActions;
+  onFind: () => void;
+  count: number;
+  /** The revision that the diff compares against, if the producer names it. */
+  base?: string;
+  heading?: ReactNode;
 }
 
 /**
@@ -1691,7 +1716,7 @@ function toolbarGroups(nodes: DiffToolbarProps['nodes']) {
   return { menus, iconActions, iconMenus };
 }
 
-function FoldAll({ allFolded, onFold }: Pick<DiffToolbarProps, 'allFolded' | 'onFold'>) {
+function FoldAll({ allFolded, onFold }: Pick<DiffDisplayProps, 'allFolded' | 'onFold'>) {
   const label = allFolded ? 'Expand all' : 'Collapse all';
   return (
     <Button
@@ -1722,6 +1747,37 @@ function ToolbarSummary({ stat, isInBand, heading, count, reviewCommands }: Pick
       {stat}
     </span>
   );
+}
+
+/** Keep the session controls outside the scrolling files, beside the Git scope. */
+function ReviewControls({
+  total, allFolded, onFold, split, onSplit, wrap, onWrap, full, onFull, shortcut,
+  tree, onTree, hideWhitespace, onWhitespace, hideTests, onTests,
+}: DiffDisplayProps & ReviewContextControl) {
+  const band = useContext(BandSlotContext);
+  if (!band) return null;
+  const options: (DropdownMenuEntry & { select?: () => void })[] = [
+    { id: 'unified', label: 'Unified', icon: <UnifiedDiffIcon className={iconSize.row} />, indicator: 'radio', checked: !split, select: () => onSplit(false) },
+    { id: 'split', label: 'Split', icon: <SideBySideIcon className={iconSize.row} />, indicator: 'radio', checked: split, select: () => onSplit(true) },
+    { id: 'layout', label: '', isSeparator: true },
+    { id: 'wrap', label: 'Wrap lines', icon: <WrapIcon className={iconSize.row} />, indicator: 'checkbox', checked: wrap, select: onWrap },
+    { id: 'full', label: 'Full context', icon: <ExpandAllIcon className={iconSize.row} />, indicator: 'checkbox', checked: full, shortcut, select: onFull },
+    { id: 'tree', label: 'File tree', icon: <FileTreeIcon className={iconSize.row} />, indicator: 'checkbox', checked: tree, select: onTree },
+    { id: 'filters', label: '', isSeparator: true },
+    { id: 'whitespace', label: 'Ignore whitespace', icon: <WhitespaceIcon className={iconSize.row} />, indicator: 'checkbox', checked: hideWhitespace, select: onWhitespace },
+    { id: 'tests', label: 'Hide tests', icon: <TestFilesIcon className={iconSize.row} />, indicator: 'checkbox', checked: hideTests, select: onTests },
+  ];
+  return createPortal(<>
+    {(total.additions > 0 || total.deletions > 0) && <>
+      <DiffStat {...total} review />
+      <span aria-hidden className="h-(--vis-icon-row) w-px shrink-0 bg-edge" />
+    </>}
+    <div className="flex shrink-0 items-center icon-row">
+      <FoldAll {...{ allFolded, onFold }} />
+      <DropdownMenu align="end" label="View options" icon={<ViewOptionsIcon className={iconSize.action} />}
+        items={options} onSelect={(id) => options.find((item) => item.id === id)?.select?.()} />
+    </div>
+  </>, band);
 }
 
 function DiffToolbar({

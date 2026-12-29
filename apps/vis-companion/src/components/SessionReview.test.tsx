@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { GatewayClient } from '../lib/gateway';
 import { SessionActive } from '../lib/session-active';
@@ -12,6 +12,46 @@ const files = [
   { path: 'b.txt', diff: '--- a/b.txt\n+++ b/b.txt\n@@ -5 +5 @@\n-before\n+after', added: 1, removed: 1 },
 ];
 const snapshot = { revision: 'now', checkpoints: [], files, git: { branch: 'main', ahead: 2, behind: 0 } };
+
+async function viewOptions() {
+  fireEvent.click(await screen.findByRole('button', { name: 'View options' }));
+  return within(screen.getByRole('menu', { name: 'View options' }));
+}
+
+it('keeps scope, visible totals, fold and view options in one row outside the diff', async () => {
+  const test = { ...files[1], path: 'src/b.test.ts', diff: files[1].diff.replaceAll('b.txt', 'src/b.test.ts') };
+  const sessionReview = vi.fn(async () => ({ ...snapshot, files: [files[0], test] }));
+  render(<SessionReview client={{ base: 'test', sessionReview }} sid="one-bar" onPrompt={vi.fn()} />);
+  const bar = await screen.findByRole('toolbar', { name: 'Diff display' });
+  expect(bar.closest('[data-app-surface]')).toBeNull();
+  expect(within(bar).getByRole('button', { name: 'Uncommitted' })).toBeVisible();
+  expect(bar).toHaveTextContent('main ↑2');
+  expect(bar).not.toHaveTextContent('↓0');
+  expect(bar.querySelector('.diff-stat')).toHaveTextContent('+2-2');
+  expect(screen.queryByText('All files')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Split' })).toBeNull();
+  expect(screen.getByText('b.test.ts')).toBeVisible();
+  expect(screen.getByText('src')).toBeVisible();
+  fireEvent.click(within(bar).getByRole('button', { name: 'Collapse all' }));
+  expect(screen.getByRole('button', { name: 'Unfold a.txt' })).toBeVisible();
+  fireEvent.click(within(bar).getByRole('button', { name: 'Expand all' }));
+  fireEvent.click(within(bar).getByRole('button', { name: 'View options' }));
+  const menu = within(screen.getByRole('menu', { name: 'View options' }));
+  expect(menu.getByRole('menuitemradio', { name: 'Unified' })).toBeChecked();
+  for (const name of ['Full context', 'File tree', 'Ignore whitespace']) {
+    expect(menu.getByRole('menuitemcheckbox', { name })).toBeVisible();
+  }
+  const wrap = menu.getByRole('menuitemcheckbox', { name: 'Wrap lines' });
+  expect(wrap).toBeChecked();
+  fireEvent.click(wrap);
+  expect(screen.getByRole('region', { name: 'File differences' })).toHaveAttribute('data-wrap', 'false');
+  fireEvent.click((await viewOptions()).getByRole('menuitemcheckbox', { name: 'Hide tests' }));
+  expect(screen.queryByRole('region', { name: test.path })).toBeNull();
+  expect(bar.querySelector('.diff-stat')).toHaveTextContent('+1-1');
+  fireEvent.click((await viewOptions()).getByRole('menuitemcheckbox', { name: 'Full context' }));
+  await waitFor(() => expect(sessionReview).toHaveBeenLastCalledWith('one-bar', { action: 'read', scope: 'head', full: true }, expect.any(AbortSignal)));
+  expect(sessionReview).toHaveBeenCalledTimes(2);
+});
 
 function addedLines(revision: string, lines: string[]) {
   const diff = ['--- /dev/null', '+++ b/main.ts', `@@ -0,0 +1,${lines.length} @@`, ...lines.map((text) => `+${text}`)].join('\n');
@@ -71,8 +111,7 @@ it('reads on demand, retries a failure and refreshes the Git diff', async () => 
   expect(await screen.findByRole('toolbar', { name: 'Diff display' })).toBeVisible();
   expect(screen.getByRole('button', { name: 'Comment on a.txt line 8' })).toBeVisible();
   expect(screen.getByRole('button', { name: 'Comment on b.txt line 5' })).toBeVisible();
-  expect(screen.getByRole('button', { name: 'Split' })).toBeVisible();
-  expect(screen.getByRole('button', { name: 'Wrap' })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'View options' })).toBeVisible();
   expect(screen.queryByRole('alert')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
   expect(await screen.findByText(/No net changes/)).toBeVisible();
@@ -203,18 +242,19 @@ it('switches Git scopes, restores their layout and requests full context only on
   const review = <SessionReview client={{ base: 'test', sessionReview }} sid="scopes" onPrompt={vi.fn()} />;
   const first = render(review);
   const panel = screen.getByRole('region', { name: 'Review changes' });
-  fireEvent.click(await screen.findByRole('button', { name: 'Split' }));
+  fireEvent.click((await viewOptions()).getByRole('menuitemradio', { name: 'Split' }));
   const surface = panel.querySelector<HTMLElement>('[data-app-surface]')!;
   fireEvent.scroll(surface, { target: { scrollTop: 246 } });
   fireEvent.click(screen.getByRole('button', { name: 'Uncommitted' }));
   fireEvent.click(await screen.findByText('Unstaged'));
-  expect(await screen.findByRole('button', { name: 'Split' })).toHaveAttribute('aria-pressed', 'false');
+  expect((await viewOptions()).getByRole('menuitemradio', { name: 'Split' })).not.toBeChecked();
+  fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
   fireEvent.keyDown(panel, { key: 'f' });
-  await screen.findByRole('button', { name: 'Split' });
+  await screen.findByRole('button', { name: 'View options' });
   fireEvent.keyDown(panel, { key: '3' });
   await screen.findByRole('button', { name: 'Staged' });
   fireEvent.keyDown(panel, { key: '1' });
-  expect(await screen.findByRole('button', { name: 'Split' })).toHaveAttribute('aria-pressed', 'true');
+  expect((await viewOptions()).getByRole('menuitemradio', { name: 'Split' })).toBeChecked();
   expect(panel.querySelector<HTMLElement>('[data-app-surface]')?.scrollTop).toBe(246);
   expect(sessionReview.mock.calls.map(([, request]) => request)).toEqual([
     { action: 'read', scope: 'head' },
@@ -225,7 +265,7 @@ it('switches Git scopes, restores their layout and requests full context only on
   ]);
   first.unmount();
   render(review);
-  expect(await screen.findByRole('button', { name: 'Split' })).toHaveAttribute('aria-pressed', 'true');
+  expect((await viewOptions()).getByRole('menuitemradio', { name: 'Split' })).toBeChecked();
 });
 
 it('lists binary and mode-only changes even without text hunks', async () => {
@@ -248,7 +288,7 @@ it('shows the gateway message outside a repository without reporting a clean tre
   expect(screen.getByRole('button', { name: 'Reload review' })).toBeVisible();
 });
 
-it('ignores a late reply from another scope and keeps file filtering local', async () => {
+it('ignores a late reply from another scope and opens the file tree locally', async () => {
   let reply!: (value: typeof snapshot) => void;
   const pending = new Promise<typeof snapshot>((resolve) => { reply = resolve; });
   const sessionReview = vi.fn<GatewayClient['sessionReview']>()
@@ -256,12 +296,13 @@ it('ignores a late reply from another scope and keeps file filtering local', asy
   render(<SessionReview client={{ base: 'test', sessionReview }} sid="race" onPrompt={vi.fn()} />);
   const panel = screen.getByRole('region', { name: 'Review changes' });
   fireEvent.keyDown(panel, { key: '2' });
-  fireEvent.click(await screen.findByRole('button', { name: 'All files' }));
-  fireEvent.click(await screen.findByRole('menuitemradio', { name: 'b.txt' }));
+  fireEvent.click((await viewOptions()).getByRole('menuitemcheckbox', { name: 'File tree' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Open b.txt' }));
   await act(async () => reply({ ...snapshot, files: [] }));
   expect(sessionReview.mock.calls[0][2]?.aborted).toBe(true);
   expect(screen.getByRole('button', { name: 'Unstaged' })).toBeVisible();
-  expect(screen.queryByRole('region', { name: 'a.txt' })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Open b.txt' })).toHaveAttribute('aria-current', 'true');
+  expect(screen.getByRole('region', { name: 'a.txt' })).toBeVisible();
   expect(screen.getByRole('region', { name: 'b.txt' })).toBeVisible();
   expect(sessionReview).toHaveBeenCalledTimes(2);
 });
@@ -280,4 +321,8 @@ it('reads fresh changes when another activity opens a file in the current Review
   expect(sessionReview).toHaveBeenCalledTimes(2);
   expect(await screen.findByRole('region', { name: 'b.txt' })).toBeVisible();
   expect(screen.queryByRole('region', { name: 'a.txt' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Back to changes' }));
+  expect(screen.getByRole('region', { name: 'a.txt' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Back to changes' })).toBeNull();
+  expect(sessionReview).toHaveBeenCalledTimes(2);
 });

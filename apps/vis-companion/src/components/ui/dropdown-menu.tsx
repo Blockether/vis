@@ -16,7 +16,7 @@ import { createPortal } from 'react-dom';
 import { cn } from '@/lib/utils';
 import { EDGE_MARGIN, type MenuPosition } from '../../lib/anchored-menu';
 import { useBackLayer } from '../../lib/edge-back';
-import { ChevronIcon } from '../icons';
+import { CheckIcon, ChevronIcon } from '../icons';
 import { Button, ButtonBase, CloseButton } from './button';
 import {
   dropdownSurface,
@@ -37,6 +37,8 @@ export type DropdownMenuEntry = {
   icon?: ReactNode;
   disabled?: boolean;
   checked?: boolean;
+  /** Show a trailing check instead of filling the selected row. */
+  indicator?: 'radio' | 'checkbox';
   variant?: 'default' | 'destructive';
   shortcut?: string;
   hint?: string;
@@ -133,7 +135,8 @@ function DropdownPanel({ id, label, items, branch, onSubmenu, onChoose, onBack, 
           key={item.id}
           size="sm"
           variant={item.variant}
-          role={item.checked === undefined ? 'menuitem' : 'menuitemradio'}
+          role={item.checked === undefined ? 'menuitem' : item.indicator === 'checkbox' ? 'menuitemcheckbox' : 'menuitemradio'}
+          className={item.indicator && 'aria-checked:bg-transparent aria-checked:text-white'}
           tabIndex={-1}
           data-node-id={item.id}
           disabled={item.disabled}
@@ -152,6 +155,7 @@ function DropdownPanel({ id, label, items, branch, onSubmenu, onChoose, onBack, 
         >
           {item.icon}
           <span className="min-w-0 flex-1 break-words">{item.label}</span>
+          {item.indicator && item.checked && <CheckIcon className="size-(--vis-icon-row) shrink-0 text-accent-ink" />}
           {item.children && <ChevronIcon className="size-(--vis-icon-mark) shrink-0" />}
         </DropdownMenuItem>
       ))}

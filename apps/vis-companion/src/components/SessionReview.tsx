@@ -1,15 +1,18 @@
-import { Component, startTransition, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
+import { Component, startTransition, useCallback, useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
+import { createPortal } from 'react-dom';
 import type { GatewayClient } from '../lib/gateway';
-import type { LiveNode, LiveNodeOf } from '../lib/live-view';
 import { reviewAnchor, reviewLines, reviewLocation, type ReviewLocation } from '../lib/review-comments';
 import { ReviewEditorContext, ReviewMemoryContext, ReviewPrefsContext, useReviewScroll, useVisitState } from '../lib/review-memory';
 import { useSessionActive } from '../lib/session-active';
 import { randomUuid } from '../lib/uuid';
 import { applyScrollAnchor, scrollAnchorFor, type ScrollAnchor } from '../lib/viewport';
-import type { ReviewRequest, ReviewSnapshot, ViewAnchor, ViewShortcut } from '../lib/wire.generated';
-import { AppCommandMenu, DiffNodeView, type AppNodeActions } from './AppNodes';
-import { BandSlotContext } from './ui/band-slot';
+import type { ReviewRequest, ReviewSnapshot, ViewAnchor } from '../lib/wire.generated';
+import { DiffNodeView, type AppNodeActions } from './AppNodes';
+import { AppIcon, KeyArrowIcon, MessageIcon, PencilIcon, RefreshIcon } from './icons';
+import { BandActionsContext, BandSlotContext } from './ui/band-slot';
 import { Button } from './ui/button';
+import { iconSize } from './ui/classes';
+import { DropdownMenu } from './ui/dropdown-menu';
 
 type ReviewProps = {
   client: Pick<GatewayClient, 'base' | 'sessionReview'>;
@@ -26,9 +29,7 @@ const SCOPES: Record<Scope, string> = {
   staged: 'Staged',
 };
 const scopes = Object.keys(SCOPES) as Scope[];
-const shortcuts = new Map<string, ViewShortcut>(
-  Object.entries({ refresh: 'R', full: 'F', head: '1', unstaged: '2', staged: '3' }).map(([node_id, key]) => [node_id, { node_id, key }]),
-);
+const shortcuts = { head: '1', unstaged: '2', staged: '3', refresh: 'R', full: 'F' };
 
 type Draft = { id: string; location: ReviewLocation; body: string };
 type Result = { key: string; refresh: number; snapshot?: ReviewSnapshot; error?: string };
@@ -66,10 +67,6 @@ class ReviewReadingPlace extends Component<ReadingProps> {
   }
 }
 
-function button(id: string, label: string, selected?: boolean): LiveNodeOf<'button'> {
-  return { id, label, type: 'button', clicks: 0, action: 'activate', variant: 'secondary', is_disabled: false, is_selected: selected };
-}
-
 function reviewPrompt(scope: Scope, drafts: (Draft & { anchor?: ViewAnchor })[]) {
   const notes = drafts.map(({ anchor, location, body }) => {
     if (anchor) return `${anchor.path} (${reviewLines(anchor)})\n${body}`;
@@ -90,6 +87,7 @@ export function SessionReview({ client, sid, lastSettledTurnId, target, onPrompt
   const [filePath, setFilePath] = useVisitState(`${range}:file`, '');
   const [drafts, setDrafts] = useVisitState<Draft[]>(`${range}:drafts`, []);
   const [band, setBand] = useState<HTMLDivElement | null>(null);
+  const actionsSlot = useContext(BandActionsContext);
   const surface = useRef<HTMLDivElement>(null);
 
   // Read only while the panel is open. An old scope must never replace a newer reply.
@@ -163,52 +161,56 @@ export function SessionReview({ client, sid, lastSettledTurnId, target, onPrompt
     return { status: 'saved', threadId: id };
   };
 
-  const scopeMenu: LiveNodeOf<'menu'> = {
-    id: 'scope', type: 'menu', label: SCOPES[scope],
-    children: [
-      ...scopes.map((id) => button(id, SCOPES[id], id === scope)),
-      { type: 'divider', id: 'context' },
-      button('full', full ? 'Show changes only' : 'Show full files'),
-    ],
-  };
-  const toolbar: LiveNode[] = [
-    scopeMenu,
-    { ...button('refresh', 'Refresh'), icon: 'refresh' },
-    { id: 'file', type: 'menu', label: file?.path ?? 'All files', children: [
-      button('file-all', 'All files', !file),
-      ...(snapshot?.files ?? []).map(({ path }) => button(`file:${path}`, path, file?.path === path)),
-    ] },
-  ];
   const activate = (id: string) => {
     if (Object.hasOwn(SCOPES, id)) setScope(id as Scope);
     else if (id === 'refresh') setRequest({ ...request, refresh: refresh + 1 });
     else if (id === 'full') setFull(!full);
-    else if (id === 'file-all') setFilePath('');
-    else if (id.startsWith('file:')) setFilePath(id.slice(5));
   };
   const keyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (event.defaultPrevented || event.repeat || event.nativeEvent.isComposing || event.metaKey || event.ctrlKey || event.altKey
       || !(event.target instanceof HTMLElement) || event.target.closest('input, textarea, select, [contenteditable], [role="textbox"], [role="menu"]')) return;
-    const action = [...shortcuts.values()].find(({ key }) => key === event.key.toUpperCase());
-    if (!action?.node_id) return;
+    const action = Object.entries(shortcuts).find(([, key]) => key === event.key.toUpperCase());
+    if (!action) return;
     event.preventDefault();
     event.stopPropagation();
-    activate(action.node_id);
+    activate(action[0]);
   };
 
   const git = snapshot?.git;
+  const reload = <Button variant="ghost" size="icon" aria-label="Refresh" title="Refresh (R)" aria-keyshortcuts={shortcuts.refresh}
+    disabled={busy} onClick={() => activate('refresh')}><RefreshIcon isBusy={busy} className={iconSize.action} /></Button>;
   return (
     <section aria-label="Review changes" onKeyDown={keyDown} className="app-header-container flex min-h-0 min-w-0 flex-1 flex-col bg-panel text-fg">
-      <div className="pane-header flex shrink-0 items-center gap-(--layout-xs) border-b border-edge px-(--layout-sm) face-app type-document-detail">
-        <div className="contents" ref={setBand} />
-        {!showDiff && <span className="diff-commands" data-diff-band>
-          <span data-view-control><AppCommandMenu node={scopeMenu} onActivate={activate} keys={shortcuts} isSettled={false} /></span>
+      <div role={showDiff ? 'toolbar' : 'group'} aria-label="Diff display"
+        className="pane-header flex min-w-0 shrink-0 items-center icon-row border-b border-edge px-(--layout-sm) face-app type-document-detail">
+        {filePath && <Button variant="ghost" size="icon" aria-label="Back to changes" title="Back to changes" onClick={() => setFilePath('')}>
+          <KeyArrowIcon direction="left" className={iconSize.action} />
+        </Button>}
+        <span data-diff-band className="min-w-0 -ml-(--layout-compact)">
+          <span data-view-control>
+            <DropdownMenu label={SCOPES[scope]} onSelect={activate} className="emphasis-heading"
+              items={scopes.map((id) => ({
+                id, label: SCOPES[id], checked: scope === id, indicator: 'radio', shortcut: shortcuts[id],
+                icon: id === 'unstaged' ? <PencilIcon className={iconSize.row} /> : <AppIcon name={id === 'head' ? 'review' : 'git'} className={iconSize.row} />,
+              }))} />
+          </span>
+        </span>
+        {git && <span className="flex min-w-0 shrink-[100] items-center gap-(--layout-xs) whitespace-nowrap text-dialog-hint @max-[25rem]/app-header:hidden"
+          title={`${git.branch} · ↑${git.ahead} ↓${git.behind}`}>
+          <AppIcon name="branch" className={iconSize.mark} />
+          <span className="truncate">{git.branch}</span>
+          {git.ahead > 0 && ` ↑${git.ahead}`}{git.behind > 0 && ` ↓${git.behind}`}
         </span>}
-        {git && <span className="min-w-0 truncate text-dialog-hint" title={git.branch}>{git.branch} ↑{git.ahead} ↓{git.behind}</span>}
-        {drafts.length > 0 && <Button className="ml-auto shrink-0" variant="ghost" size="sm" onClick={() => {
+        <span className="flex-1" />
+        {drafts.length > 0 && <Button variant="ghost" size="icon" aria-label="Add to prompt" title="Add to prompt" onClick={() => {
           onPrompt(reviewPrompt(scope, comments));
           setDrafts([]);
-        }}>Add to prompt</Button>}
+        }}>
+          <MessageIcon className="size-(--vis-icon-action) @[30rem]/app-header:hidden" />
+          <span className="hidden whitespace-nowrap @[30rem]/app-header:inline">Add to prompt</span>
+        </Button>}
+        <div className="contents" ref={setBand} />
+        {actionsSlot ? createPortal(reload, actionsSlot) : reload}
       </div>
       <div ref={surface} onScroll={rememberScroll} data-app-surface="review" aria-busy={busy} className="sidebar-scroll min-h-0 min-w-0 flex-1">
         {busy && !showDiff && <p role="status" className="p-(--layout-lg) text-center type-document-detail text-dialog-hint">Loading changes…</p>}
@@ -217,7 +219,7 @@ export function SessionReview({ client, sid, lastSettledTurnId, target, onPrompt
           {!showDiff && <Button size="sm" variant="outline" onClick={() => activate('refresh')}>Reload review</Button>}
         </div>}
         {showDiff && !busy && filePath && !file && <p role="status" className="p-(--layout-sm) type-document-detail text-dialog-hint">
-          No changes for {filePath}. Showing all files.
+          No changes for {filePath}. Showing the remaining changes.
         </p>}
         {showDiff && result && <ReviewReadingPlace surface={surface} view={scrollKey} result={result}>
           <ReviewEditorContext value={editor}>
@@ -226,10 +228,10 @@ export function SessionReview({ client, sid, lastSettledTurnId, target, onPrompt
                 <ReviewPrefsContext value={range}>
                   <div className="live-view-panel min-w-0 overflow-clip pb-(--layout-lg)">
                     <DiffNodeView node={{
-                      id: 'diff', type: 'diff', patch, threads, children: toolbar,
+                      id: 'diff', type: 'diff', patch, threads,
                       old_revision: scope === 'unstaged' ? 'index' : 'HEAD',
                       new_revision: scope === 'staged' ? 'index' : 'working tree',
-                    }} commands={{ onActivate: activate, isSettled: busy, keys: shortcuts }} actions={{ draft, isReadOnly: busy, draftLabel }} />
+                    }} review={{ full, onFull: () => activate('full'), shortcut: shortcuts.full }} actions={{ draft, isReadOnly: busy, draftLabel }} />
                   </div>
                 </ReviewPrefsContext>
               </ReviewMemoryContext>
