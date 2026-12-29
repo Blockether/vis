@@ -1387,7 +1387,10 @@ async fn answer(
             Entrant::Member(_) => {
                 // Without a row the core refuses each route, also the open ones.
                 let row = sent.seat().await.unwrap_or_default();
-                request = request.with_member(&row);
+                let login = sent.clone();
+                request = request
+                    .with_member(&row)
+                    .with_model_access(move |owner| login.clone().model_choice(entrant, owner));
             }
         }
         login = Some((sent, entrant));

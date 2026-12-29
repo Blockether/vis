@@ -47,6 +47,7 @@ struct Host {
     calls: Lock<Vec<(ProviderOp, ProviderTarget)>>,
     pin: Lock<Option<ModelPref>>,
     secret: Lock<Option<String>>,
+    local_catalog: Lock<bool>,
 }
 
 impl ProviderRoutes for Host {
@@ -87,7 +88,23 @@ impl ProviderRoutes for Host {
                     ProviderStatus { status }.into()
                 }
                 ProviderOp::Catalog => {
-                    let (providers, models) = Default::default();
+                    let providers = Vec::new();
+                    let mut row =
+                        vis_gateway_core::testing::catalog_model("openai-codex", "gpt-5", true);
+                    row.is_available = false;
+                    row.limits.dynamic.note = Some("private-account".into());
+                    let mut local =
+                        vis_gateway_core::testing::catalog_model("lmstudio", "qwen", false);
+                    local.is_available = false;
+                    let models = vec![
+                        row,
+                        local,
+                        vis_gateway_core::testing::catalog_model("ollama", "offline", false),
+                        vis_gateway_core::testing::catalog_model("custom", "local", true),
+                        vis_gateway_core::testing::catalog_model("custom", "discovered", true),
+                        vis_gateway_core::testing::catalog_model("openai", "no-key", false),
+                        vis_gateway_core::testing::catalog_model("other", "hidden", false),
+                    ];
                     ModelsCatalog { providers, models }.into()
                 }
                 ProviderOp::AddAccount { .. } => {
@@ -131,7 +148,7 @@ impl Store for Host {
                     model: None,
                     version: 0,
                     created_at: 0,
-                    owner_id: None,
+                    owner_id: Some(SID.into()),
                     project_id: None,
                     project_position: 0,
                     space_ids: Vec::new(),
@@ -173,8 +190,42 @@ impl Store for Host {
 }
 
 impl Routing for Host {
-    fn snapshot(&self, _: Probe) -> ApiFuture<'_, RouterFleet> {
-        Box::pin(async { Ok(RouterFleet::new(vec![fixture().row])) })
+    fn member_models(&self) -> ApiFuture<'_, RouterFleet> {
+        self.local_catalog.replace(true);
+        self.snapshot(Probe::None)
+    }
+
+    fn snapshot(&self, probe: Probe) -> ApiFuture<'_, RouterFleet> {
+        assert!(
+            matches!(probe, Probe::None),
+            "members must not probe providers"
+        );
+        let discovered = *self.local_catalog.lock();
+        Box::pin(async move {
+            let mut row = fixture().row;
+            row.status.is_authenticated = false;
+            let accounts = row.accounts.as_mut().unwrap();
+            accounts[0].status.is_authenticated = false;
+            accounts[1].status.auth_state = vis_contract::provider::AuthState::Verified;
+            accounts[1].status.is_authenticated = true;
+            let mut local = provider_row("lmstudio", if discovered { &["qwen"] } else { &[] });
+            local.status.auth_state = vis_contract::provider::AuthState::Verified;
+            local.status.is_authenticated = true;
+            local.auth_kind = vis_contract::provider::RouterAuthKind::None;
+            let mut custom = provider_row("custom", &["local"]);
+            custom.base_url = Some("http://127.0.0.1:1234/v1".into());
+            let mut offline = provider_row("ollama", &["offline"]);
+            offline.auth_kind = vis_contract::provider::RouterAuthKind::None;
+            offline.status.is_authenticated = true;
+            offline.status.auth_state = vis_contract::provider::AuthState::Degraded;
+            Ok(RouterFleet::new(vec![
+                row,
+                local,
+                custom,
+                offline,
+                provider_row("openai", &["no-key"]),
+            ]))
+        })
     }
     fn validate_pin(&self, pin: ModelPin) -> ApiFuture<'_, ModelPin> {
         Box::pin(async { Ok(pin) })
@@ -396,6 +447,60 @@ fn step(step: SignInStep) -> ProviderOp {
 fn complete(input: Option<&str>, confirm: Option<SignInConfirm>) -> ProviderOp {
     let input = input.map(str::to_owned);
     step(SignInStep::Complete { input, confirm })
+}
+
+// Production member routing with a fake fleet. Please keep the grant and redaction checks.
+#[test]
+fn member_model_choice_is_not_provider_access() {
+    let (g, host) = gateway();
+    let path = format!("/v1/sessions/{SID}/model");
+    let catalog = || request("GET", "/v1/models", Value::Null).with_member(SID);
+    let pick = |who: &str, pref: ModelPref| {
+        request("PATCH", &path, serde_json::to_value(pref).unwrap()).with_member(who)
+    };
+    let pref = ModelPref::new("openai-codex".into(), "gpt-5".into());
+    assert_eq!(ready(g.handle(catalog())).status, 403);
+    assert_eq!(ready(g.handle(pick(SID, pref.clone()))).status, 403);
+    let grant = |req: Request| req.with_model_access(|_| async { true });
+    assert!(!*host.local_catalog.lock());
+    let response = success(&g, grant(catalog()), "models_catalog");
+    assert!(
+        *host.local_catalog.lock(),
+        "discover local models on cold start"
+    );
+    let safe: ModelsCatalog = serde_json::from_value(response).unwrap();
+    assert!(safe.providers.is_empty());
+    // A configured model is selectable even if the provider is offline. A
+    // catalog entry outside the gateway fleet never grants an extra route.
+    assert_eq!(safe.models.len(), 5);
+    assert!(safe.models.iter().any(|entry| entry.name == "offline"));
+    assert!(!safe.models.iter().any(|entry| entry.name == "hidden"));
+    assert_eq!(safe.models[0].name, pref.model);
+    assert_eq!(safe.models[0].limits.dynamic.note, None);
+    assert_eq!(
+        ready(g.handle(grant(
+            request("GET", "/v1/router", Value::Null).with_member(SID)
+        )))
+        .status,
+        403
+    );
+    assert_eq!(
+        ready(g.handle(grant(pick(ACCOUNT, pref.clone())))).status,
+        404
+    );
+    let mut other = pref.clone();
+    other.model = "unknown".into();
+    assert_ne!(ready(g.handle(grant(pick(SID, other)))).status, 200);
+    let mut account = pref.clone();
+    account.account = Some(ACCOUNT.into());
+    assert_ne!(ready(g.handle(grant(pick(SID, account)))).status, 200);
+    assert!(host.pin.lock().is_none());
+    let reply: vis_contract::sessions::SessionModel =
+        serde_json::from_value(success(&g, grant(pick(SID, pref.clone())), "session_model"))
+            .unwrap();
+    assert_eq!(reply.model, Some(pref.clone()));
+    assert!(reply.default.is_none());
+    assert_eq!(*host.pin.lock(), Some(pref));
 }
 
 #[test]

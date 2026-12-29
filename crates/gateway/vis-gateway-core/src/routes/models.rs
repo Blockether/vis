@@ -8,14 +8,106 @@ use crate::{
 };
 use vis_config::BuiltIn;
 use vis_contract::{
-    provider::{RouterFleet, RouterModel},
+    provider::{ModelsCatalog, RouterFleet, RouterModel},
     sessions::{ModelPref, ResponseControls, SessionModel, SessionModelWrite},
 };
 
 pub(super) const ROUTES: super::Area = &[
-    (Method::Get, "/v1/models", providers::catalog),
+    (Method::Get, "/v1/models", catalog),
     (Method::Patch, "/v1/sessions/:sid/model", patch),
 ];
+
+fn catalog<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
+    if req.member().is_none() {
+        return providers::catalog(g, req, p);
+    }
+    Box::pin(async move {
+        let choices = member_catalog(g).await?;
+        if !req.may_choose_model().await {
+            return Err(crate::member_closed());
+        }
+        answer(200, choices)
+    })
+}
+
+/// Only machine models. No project context, account, endpoint, quota or provider diagnostics.
+async fn member_catalog(g: &Gateway) -> Result<ModelsCatalog, ApiError> {
+    use crate::services::{ProviderAnswer, ProviderOp, ProviderTarget};
+    use vis_contract::provider::{LimitsReport, Quota, RateLimits, ReportStatus};
+    let services = g.services();
+    let closed = |_| crate::member_closed();
+    // The member reads the gateway catalog without probing accounts.
+    let fleet = services.routing.member_models().await.map_err(closed)?;
+    let ProviderAnswer::Catalog(mut catalog) = services
+        .providers
+        .provider(ProviderOp::Catalog, ProviderTarget::default())
+        .await
+        .map_err(closed)?
+    else {
+        return Err(crate::member_closed());
+    };
+    catalog.providers.clear();
+    catalog.models.retain_mut(|model| {
+        if !fleet
+            .providers
+            .iter()
+            .any(|provider| provider.id == model.provider && provider.models.contains(&model.name))
+        {
+            return false;
+        }
+        // Availability here means the member may select it, not provider health.
+        model.is_available = true;
+        model.label.clone_from(&model.name);
+        model.limits = LimitsReport::new(
+            model.provider.clone(),
+            ReportStatus::Unsupported,
+            0,
+            RateLimits {
+                rpm: None,
+                tpm: None,
+            },
+            Quota::new(Vec::new()),
+        );
+        true
+    });
+    Ok(catalog)
+}
+
+async fn member_pin(
+    g: &Gateway,
+    req: &Request,
+    id: &str,
+    provider: Option<&str>,
+    model: Option<&str>,
+) -> Result<Response, ApiError> {
+    let (Some(provider), Some(model)) = (provider, model) else {
+        return Err(crate::member_closed());
+    };
+    if !member_catalog(g)
+        .await?
+        .models
+        .iter()
+        .any(|choice| choice.provider == provider && choice.name == model)
+    {
+        return Err(crate::member_closed());
+    }
+    let pin = ModelPref::new(provider.into(), model.into());
+    if !req.may_choose_model().await {
+        return Err(crate::member_closed());
+    }
+    g.services()
+        .providers
+        .session_pin(id.into(), Some(pin.clone()))
+        .await
+        .map_err(|_| crate::member_closed())?;
+    answer(
+        200,
+        SessionModel {
+            model: Some(pin),
+            default: None,
+        },
+    )
+}
 
 fn patch<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
@@ -37,6 +129,12 @@ fn patch<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
             let provider = body.provider.value().and_then(|text| nonblank(text));
             let model = body.model.value().and_then(|text| nonblank(text));
             let account = body.account.into_value();
+            if let Some(owner) = req.member() {
+                if account.is_some() || found.session.owner_id.as_deref() != Some(owner) {
+                    return Err(crate::member_closed());
+                }
+                return member_pin(g, req, &found.session.id, provider, model).await;
+            }
             let account = match (provider, model) {
                 (Some(provider), Some(_)) => {
                     pin_account(g, Some(&found.session.id), provider, account).await?

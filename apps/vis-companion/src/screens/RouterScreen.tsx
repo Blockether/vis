@@ -2,7 +2,7 @@ import { useAbortableLoad } from '../lib/use-abortable-load';
 import { hasHardwarePointer } from '../lib/pointer';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import type { GatewayClient } from '../lib/gateway';
-import type { ProviderAccount, RouterProvider, ModelPref } from '../lib/wire.generated';
+import type { ProviderAccount, ProviderModel, RouterProvider, ModelPref } from '../lib/wire.generated';
 import { Alert } from '@/components/ui/alert';
 import { DialogContent, Dialog } from '@/components/ui/dialog';
 import { Popover, PopoverContent } from '@/components/ui/popover';
@@ -14,7 +14,7 @@ import { LevelSlider } from '@/components/ui/level-slider';
 import { Text } from '@/components/ui/text';
 import { cn } from '@/lib/utils';
 import { CheckIcon, FastIcon, ModalityIcon, PlusIcon, ReasoningIcon } from '../components/icons';
-import type { ChoiceControl } from '../components/ComposerResponseControls';
+import { ComposerResponseControls, type ChoiceControl } from '../components/ComposerResponseControls';
 import { Marked } from '../components/SearchResultRows';
 import { ProviderMark } from '../components/ProviderMark';
 import { modelName } from '../components/model-name';
@@ -550,6 +550,107 @@ export function ProviderRouterDialog(props: Props) {
   return props.anchor
     ? <AnchoredPicker picker={picker} options={props} />
     : <ModelDialog picker={picker} options={props} />;
+}
+
+/** Members see only the gateway's chat catalog and write only this session's model. */
+export function MemberModelPicker({ client, sid, pin, onPicked }: {
+  client: GatewayClient;
+  sid: string;
+  pin: ModelPref | null;
+  onPicked: (pref: ModelPref | null) => void;
+}) {
+  const [catalog, setCatalog] = useState<{ client: GatewayClient; models: ProviderModel[]; signal: AbortSignal }>();
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const [error, setError] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const loadCatalog = useCallback(async (signal: AbortSignal) => {
+    try {
+      const { models } = await client.modelsCatalog(signal);
+      if (!signal.aborted) setCatalog({ client, models, signal });
+    } catch {
+      if (!signal.aborted) { setCatalog(undefined); setOpen(false); }
+    }
+  }, [client]);
+  useEffect(() => {
+    const controller = new AbortController();
+    let reading = false;
+    const refresh = () => {
+      if (reading) return;
+      reading = true;
+      void loadCatalog(controller.signal).finally(() => { reading = false; });
+    };
+    refresh();
+    window.addEventListener('focus', refresh);
+    window.addEventListener('online', refresh);
+    return () => {
+      controller.abort();
+      window.removeEventListener('focus', refresh);
+      window.removeEventListener('online', refresh);
+    };
+  }, [loadCatalog]);
+
+  if (catalog?.client !== client || catalog.signal.aborted || !catalog.models?.length) return null;
+  const { models, signal } = catalog;
+  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const matches = models.filter(({ provider, name, label }) => {
+    const hay = `${provider} ${name} ${modelName(name)} ${label}`.toLowerCase();
+    return words.every((word) => hay.includes(word));
+  });
+
+  async function pick({ provider, name }: ProviderModel) {
+    if (saving) return;
+    setSaving(true);
+    setError(false);
+    try {
+      const saved = await client.setSessionModel(sid, provider, name);
+      if (signal.aborted) return;
+      onPicked(saved ? { provider: saved.provider, model: saved.model } : null);
+      setOpen(false);
+    } catch {
+      if (!signal.aborted) setError(true);
+    }
+    if (!signal.aborted) setSaving(false);
+  }
+
+  const title = pin?.model ? `${pin.provider}/${pin.model}` : 'Change provider and model';
+  return (
+    <>
+      <ComposerResponseControls controls={{ model: {
+        value: pin?.model ?? 'model', title,
+        choose: () => { setOpen(true); setQuery(''); setError(false); },
+      } }} />
+      {open && (
+        <Dialog variant="fit" within="session" onOpenChange={() => setOpen(false)}>
+          <DialogContent title="Model" closeLabel="Close model picker" onClose={() => setOpen(false)}>
+            <div className="sticky top-0 z-10 shrink-0 bg-panel-2">
+              <SearchInput
+                aria-label="Search models" placeholder="Search models" clearLabel="Clear model search"
+                value={query} onChange={(event) => setQuery(event.target.value)} onClear={() => setQuery('')}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' && matches[0]) { event.preventDefault(); void pick(matches[0]); }
+                }}
+              />
+            </div>
+            {error && <Alert variant="destructive" className="m-(--layout-md)">Could not change the model.</Alert>}
+            {matches.length > 0 ? (
+              <ul aria-label="Models" className="divide-y divide-edge">
+                {matches.map((model) => (
+                  <li key={JSON.stringify([model.provider, model.name])}>
+                    <ModelRow model={model.name} aside={model.provider} query={query}
+                      isActive={pin?.provider === model.provider && pin.model === model.name}
+                      isBusy={saving} onPick={() => void pick(model)} />
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="py-(--layout-xxl) text-center"><Text variant="description">No matching models.</Text></p>
+            )}
+          </DialogContent>
+        </Dialog>
+      )}
+    </>
+  );
 }
 
 function ModelControls({ reasoning, knobs = [] }: Pick<Props, 'reasoning' | 'knobs'>) {

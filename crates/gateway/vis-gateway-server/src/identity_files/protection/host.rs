@@ -47,6 +47,8 @@ pub(super) struct Grant {
     owner: Option<PathBuf>,
     owner_projects: Option<PathBuf>,
     #[serde(default)]
+    model_choosers: Vec<String>,
+    #[serde(default)]
     folders: Vec<crate::client_proof::authority::picker::Approval>,
 }
 
@@ -113,6 +115,20 @@ impl Grant {
         let id = hash.finish().as_ref().try_into().map_err(|_| Corrupt)?;
         Ok(Slot { owner, id })
     }
+}
+
+/// Only an explicit operator grant to this gateway's member row allows model choice.
+pub(crate) fn model_choice(root: &Path, row: &str) -> bool {
+    let Ok(files) = LocalFiles::open(root, Custodian::Gateway) else {
+        return false;
+    };
+    let Ok(grant) = Grant::read(&files) else {
+        return false;
+    };
+    matches!(grant.mode, Mode::Remote)
+        && !row.is_empty()
+        && row != "local"
+        && grant.model_choosers.iter().any(|allowed| allowed == row)
 }
 
 type Lease = Option<(Folder, Option<Folder>)>;

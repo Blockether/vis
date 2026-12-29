@@ -1792,6 +1792,18 @@ async fn a_member_keeps_one_own_row_in_the_main_store() {
     let open = |name: &str| SqliteStore::open(host.home.join(name)).unwrap();
     binding.verify(&open("main")).unwrap();
 
+    // Production host grant. Please keep default denial, isolation and withdrawal covered.
+    let file = host.root.join("host.json");
+    let original = fs::read(&file).unwrap();
+    let mut settings: serde_json::Value = serde_json::from_slice(&original).unwrap();
+    assert!(!model_choice(&host.root, &row));
+    settings["model_choosers"] = serde_json::to_value([&row]).unwrap();
+    fs::write(&file, serde_json::to_vec(&settings).unwrap()).unwrap();
+    assert!(model_choice(&host.root, &row));
+    assert!(!model_choice(&host.root, "other"));
+    fs::write(&file, original).unwrap();
+    assert!(!model_choice(&host.root, &row));
+
     // The folder of the member belongs to that row alone.
     let files = fs::read_dir(&host.root)
         .unwrap()

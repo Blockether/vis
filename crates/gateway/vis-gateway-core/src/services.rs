@@ -96,6 +96,11 @@ impl RouteRow {
 
 /// The router owns the model catalog and makes no live call for `Probe::None`.
 pub trait Routing: Send + Sync {
+    /// Gateway chat choices. Refresh local catalogs only, never remote account status.
+    fn member_models(&self) -> ApiFuture<'_, RouterFleet> {
+        self.snapshot(Probe::None)
+    }
+
     /// Refresh shared quota state without probing model catalogs.
     fn refresh_limits(&self) -> BoxFuture<'_, ()> {
         Box::pin(async {})

@@ -1000,6 +1000,19 @@ async fn poll_rows<F: Future>(mut work: Vec<std::pin::Pin<Box<F>>>) {
 }
 
 impl Routing for Routes {
+    fn member_models(&self) -> ApiFuture<'_, RouterFleet> {
+        Box::pin(async move {
+            self.await_shell().await;
+            // Local presets like LM Studio have no built-in models on cold start.
+            for def in self.definitions() {
+                if preset(&def.id).is_some_and(|p| p.auth == AuthKind::Local) {
+                    self.read_models(&def).await;
+                }
+            }
+            Ok(self.fleet(Probe::None).await)
+        })
+    }
+
     fn refresh_limits(&self) -> vis_gateway_core::ports::BoxFuture<'_, ()> {
         Box::pin(async move {
             self.await_shell().await;

@@ -9,6 +9,7 @@ import { SendIcon, StopIcon } from '../../components/icons';
 import { downloadArtifact } from '../../lib/artifact-share';
 import { keepKeyboard, keepKeyboardInside } from '../../lib/keyboard';
 import { useHoldPress } from '../../lib/use-hold-press';
+import { MemberModelPicker } from '../RouterScreen';
 import { DraftEditor } from './DraftEditor';
 import type { SessionViewModel } from './model';
 
@@ -133,12 +134,16 @@ function ComposerActions({ model }: { model: SessionViewModel }) {
         </div>
         <ComposerRecorder model={model} />
         <div className="min-w-0 flex-1" />
-        {!model.route.client.isMember && <>
-        <ComposerResponseControls controls={responseControls} />
-        {/* The same thin rule as in the model button parts the model from stop and send. Its
-            margin takes back the padding of that button, so both sides have one gap. */}
-        <span data-composer-rule aria-hidden="true" className="-ml-(--layout-composer-model-inset) h-(--vis-icon-mark) w-px shrink-0 bg-edge" />
-        </>}
+        {model.route.client.isMember ? (
+          <MemberModelPicker key={model.route.sid} client={model.route.client} sid={model.route.sid}
+            pin={model.modelPreferences.modelPref} onPicked={model.modelPreferences.commitModelPref} />
+        ) : (
+          <>
+            <ComposerResponseControls controls={responseControls} />
+            {/* Take back the button's padding so both sides have one gap. */}
+            <span data-composer-rule aria-hidden="true" className="-ml-(--layout-composer-model-inset) h-(--vis-icon-mark) w-px shrink-0 bg-edge" />
+          </>
+        )}
         {/* The stop affordance retires the moment the cancel is
         accepted: the running-turn bubble then carries the single "Vis is
         cancelling" line, and the finished turn carries "Cancelled by

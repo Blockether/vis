@@ -58,6 +58,8 @@ enum Login {
     Member(String),
 }
 
+type ModelAccess = Arc<dyn Fn(String) -> BoxFuture<'static, bool> + Send + Sync>;
+
 type HostCheck =
     Arc<dyn Fn(Option<String>) -> BoxFuture<'static, Result<(), ApiError>> + Send + Sync>;
 type HostPicker = Arc<
@@ -73,6 +75,7 @@ pub struct Request {
     owned_stdio: bool,
     agent_session: Option<String>,
     login: Login,
+    model_access: Option<ModelAccess>,
     host_check: Option<HostCheck>,
     host_picker: Option<HostPicker>,
     pub(super) admission: Option<crate::Admission>,
@@ -106,6 +109,7 @@ impl Request {
             owned_stdio: false,
             agent_session: None,
             login: Login::Unchecked,
+            model_access: None,
             host_check: None,
             host_picker: None,
             admission: None,
@@ -170,6 +174,23 @@ impl Request {
     pub fn with_member(mut self, owner: &str) -> Self {
         self.login = Login::Member(owner.into());
         self
+    }
+
+    /// Only a trusted host can supply this live grant. Never read it from headers.
+    pub fn with_model_access<F, Fut>(mut self, check: F) -> Self
+    where
+        F: Fn(String) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = bool> + Send + 'static,
+    {
+        self.model_access = Some(Arc::new(move |row| Box::pin(check(row))));
+        self
+    }
+
+    pub(crate) async fn may_choose_model(&self) -> bool {
+        match (self.member(), &self.model_access) {
+            (Some(owner), Some(check)) => check(owner.into()).await,
+            _ => false,
+        }
     }
 
     pub(crate) fn member(&self) -> Option<&str> {

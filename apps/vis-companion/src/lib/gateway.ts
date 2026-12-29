@@ -80,6 +80,7 @@ import type {
   PromptAuditDecisionRequest,
   PromptAuditSend,
   PromptAuditSendRequest,
+  ModelsCatalog,
   ProviderAccount,
   ProviderAdd,
   ProviderAuthPurpose,
@@ -603,7 +604,7 @@ export type AttachStreamReady = EventOf<'stream.ready'>;
 
 /** What a session holds in the sections that stay closed for a member. */
 const CLOSED_SECTIONS = {
-  live_views: { views: [] }, input_views: { requests: [] }, model_settings: { model: null, default: null },
+  live_views: { views: [] }, input_views: { requests: [] },
 };
 const ATTACH_PATH = '/v1/attach';
 /**
@@ -2109,7 +2110,7 @@ export class GatewayClient {
   private headWall: SpacePage | null = null;
   /** Whether this browser signs in here with its own keys. A token goes first. */
   readonly isSignedIn: boolean;
-  /** Whether this person is a guest. The host, its models and its settings stay closed for a guest. */
+  /** Whether this person joined as a member rather than an owner. */
   readonly isMember: boolean;
   /** Names the saved copies of this gateway. A signed-in person has own ones. */
   private readonly scope: string;
@@ -2339,6 +2340,10 @@ export class GatewayClient {
     urgent = false,
   ): Promise<T> {
     return (await this.requestFull<T>(method, path, body, signal, undefined, urgent)).data as T;
+  }
+
+  modelsCatalog(signal?: AbortSignal): Promise<ModelsCatalog> {
+    return this.request('GET', '/v1/models', undefined, signal);
   }
 
   generationModels(signal?: AbortSignal): Promise<GenerationModels> {
@@ -3980,7 +3985,7 @@ export class GatewayClient {
     model: string,
     account?: string,
   ): Promise<ModelPref | null> {
-    const response = await this.request<{ model?: ModelPref }>(
+    const response = await this.request<SessionModel>(
       'PATCH',
       `/v1/sessions/${encodeURIComponent(sid)}/model`,
       account ? { provider, model, account } : { provider, model },
@@ -5577,7 +5582,9 @@ export class GatewayClient {
     >>('GET', path, undefined, signal, undefined, true, 0, undefined, undefined, OPEN_BODY_GAP_MS);
     signal.throwIfAborted();
     const { attach, queued_turns, queue_paused, transcript, live_views, input_views, model_settings, ...row } =
-      this.isMember ? { ...data!, ...CLOSED_SECTIONS } : data!;
+      this.isMember ? {
+        ...data!, ...CLOSED_SECTIONS, model_settings: { model: data!.model_pref ?? null, default: null },
+      } : data!;
     if (epoch !== undefined && attach.epoch !== epoch) throw new Error('Gateway event epoch changed during attach');
     const currentArchive = this.cachedSession(sid)?.archived_at;
     // Keep an archive change already confirmed while the read was in flight.

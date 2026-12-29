@@ -620,6 +620,11 @@ impl Gateway {
                 && !MEMBER_ROUTES
                     .iter()
                     .any(|(open, path)| Some(*open) == method && *path == pattern)
+                && !(matches!(
+                    (method, pattern),
+                    (Some(Method::Get), "/v1/models")
+                        | (Some(Method::Patch), "/v1/sessions/:sid/model")
+                ) && request.may_choose_model().await)
             {
                 return Err(member_closed());
             }

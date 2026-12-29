@@ -427,6 +427,24 @@ impl Login {
         self.checked().await == Some(entrant)
     }
 
+    /// Recheck both the live login and the operator's private grant after discovery.
+    pub(crate) async fn model_choice(self, entrant: Entrant, row: String) -> bool {
+        if !matches!(entrant, Entrant::Member(_)) || !self.is_still(entrant).await {
+            return false;
+        }
+        crate::host::spawn_blocking(move || {
+            let root = PORTAL
+                .lock()
+                .as_ref()
+                .and_then(|p| p.identity_root().map(Path::to_owned));
+            root.is_some_and(|root| {
+                crate::identity_files::protection::host::model_choice(&root, &row)
+            })
+        })
+        .await
+        .unwrap_or(false)
+    }
+
     /// The row of a member in the main store.
     pub(crate) async fn seat(&self) -> Option<String> {
         let check = || {
