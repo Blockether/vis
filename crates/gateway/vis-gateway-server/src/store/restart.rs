@@ -341,7 +341,7 @@ mod tests {
         context::{SHELL_UPDATE_HEADER, ShellSync},
         transcript::text_message,
     };
-    use vis_llm_providers::canonical::{Message, Role};
+    use vis_llm_providers::canonical::{Message, ModelFallback, Role, RoutingEvent};
 
     #[tokio::test]
     async fn resume_keeps_pressure_and_drops_live_session_fields() {
@@ -860,12 +860,23 @@ mod tests {
         step.input[0].parts.mark_context(1);
         let normal = normal.with_kind(vis_llm_providers::canonical::MessageKind::UserRequest);
         step.input[1] = normal.clone();
-        step.routing_trace = vec![json!({"event/type":"llm.routing/provider-retry"})];
+        let switch = ModelFallback {
+            declined: Vec::new(),
+            from: "a".into(),
+            to: "b".into(),
+            category: None,
+        };
+        let event = RoutingEvent::refused(&switch);
+        step.routing_trace = vec![event.clone()];
         let row = replay_text(&mut step).unwrap();
         assert_eq!(step.routing_trace.len(), 1);
         let step = recover_step(&row).unwrap();
-        assert_eq!(step.routing_trace, Vec::<Value>::new());
+        assert_eq!(step.routing_trace, Vec::new());
         let mut row: Value = serde_json::from_str(&row).unwrap();
+        // An older row can have the trace, with events that Vis no longer writes.
+        row["routing_trace"] = json!([{"event/type":"llm.routing/provider-retry"}, event]);
+        let old = recover_step(&row.to_string()).unwrap();
+        assert_eq!(old.routing_trace, [event]);
         row["replay_marks"] = json!([]);
         assert!(recover_step(&row.to_string()).is_err());
         assert_eq!(step.replay(None, None).first(), Some(&normal));

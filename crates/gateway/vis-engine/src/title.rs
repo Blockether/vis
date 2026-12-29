@@ -7,7 +7,7 @@
 //! person gave is never replaced by a local title.
 
 use crate::driver::{CallRequest, Provider, ProviderFrame, Run};
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
 use std::{
     borrow::Cow,
@@ -59,29 +59,40 @@ const SCHEMA_POINTER: &str = "Reply with one JSON object matching the schema in 
 First non-whitespace character MUST be `{`. No prose. No markdown commentary. No explanation.";
 
 /// The `titling:` block of the merged configuration.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(default)]
 pub struct Settings {
+    #[serde(deserialize_with = "name")]
     mode: Option<String>,
+    #[serde(deserialize_with = "name")]
     provider: Option<String>,
+    #[serde(deserialize_with = "name")]
     model: Option<String>,
+}
+
+/// A name without the spaces around it. YAML reads a name such as `5` as a number.
+fn name<'de, D: Deserializer<'de>>(from: D) -> Result<Option<String>, D::Error> {
+    let name = match Value::deserialize(from)? {
+        Value::Null => return Ok(None),
+        Value::String(name) => name,
+        other @ (Value::Bool(_) | Value::Number(_) | Value::Array(_) | Value::Object(_)) => {
+            other.to_string()
+        }
+    };
+    Ok(Some(trim_space(&name).to_owned()).filter(|name| !name.is_empty()))
 }
 
 impl Settings {
     fn of(raw: &Value) -> Self {
-        let block = raw.get("titling").filter(|v| v.is_object());
-        let word = |key: &str| {
-            block
-                .and_then(|b| b.get(key))
-                .filter(|v| !v.is_null())
-                .map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_owned))
-                .map(|s| trim_space(&s).to_owned())
-                .filter(|s| !s.is_empty())
-        };
-        Self {
-            mode: word("mode").map(|m| m.to_lowercase()),
-            provider: word("provider"),
-            model: word("model"),
+        #[derive(Default, Deserialize)]
+        #[serde(default)]
+        struct Known {
+            #[serde(deserialize_with = "foreign::object")]
+            titling: Settings,
         }
+        let Known { mut titling } = foreign::view(raw);
+        titling.mode = titling.mode.map(|mode| mode.to_lowercase());
+        titling
     }
     fn mode(&self) -> &str {
         self.mode.as_deref().unwrap_or("llm")

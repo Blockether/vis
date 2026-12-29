@@ -556,8 +556,8 @@ async fn transient_failures_retry_before_using_the_second_provider() {
                 "unavailable"
             );
             assert_eq!(step.assistant.origin.as_ref().unwrap().provider, "scripted");
-            let events = step.routing_events();
-            assert_eq!(events.len(), 1);
+            let events = json!(step.routing_trace);
+            assert_eq!(events.as_array().map(Vec::len), Some(1));
             let event = &events[0];
             assert_eq!(event["event/type"], "llm.routing/provider-fallback");
             assert_eq!(event["from-provider"], "unavailable");
@@ -590,8 +590,8 @@ async fn transient_failures_retry_before_using_the_second_provider() {
                 })
                 .unwrap();
             assert!(step.is_llm_fallback());
-            let events = step.routing_events();
-            assert_eq!(events.len(), 1, "{events:?}");
+            let events = json!(step.routing_trace);
+            assert_eq!(events.as_array().map(Vec::len), Some(1), "{events}");
             assert_eq!(events[0]["reason"], "provider-unavailable");
             assert_eq!(events[0]["from-provider"], "unavailable");
             assert_eq!(events[0]["to-provider"], "scripted");

@@ -28,21 +28,8 @@ use vis_contract::{
 use vis_gateway_core::tool_output::inline;
 use vis_llm_providers::canonical::{
     Content, FinishReason, GeneratedImage, Message, MessageKind, ModelFallback, Parts, Role, Route,
-    ToolCall, Usage,
+    RoutingEvent, ToolCall, Usage,
 };
-
-/// The routing event of a provider that answered with another model after a refusal.
-#[derive(Serialize)]
-#[serde(rename_all = "kebab-case")]
-struct FallbackEvent<'a> {
-    #[serde(rename = "event/type")]
-    kind: &'static str,
-    reason: &'static str,
-    from_model: &'a str,
-    to_model: &'a str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    category: Option<&'a str>,
-}
 
 pub fn text_message(role: Role, text: impl Into<String>) -> Message {
     Message::new(role, vec![Content::Text { text: text.into() }.into()])
@@ -197,8 +184,13 @@ pub struct Step {
     pub selected_route: Option<Route>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_fallback: Option<ModelFallback>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub routing_trace: Vec<Value>,
+    // The routing log keeps the trace. A saved step has none.
+    #[serde(
+        default,
+        deserialize_with = "vis_contract::open::fitting_rows",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub routing_trace: Vec<RoutingEvent>,
     /// Vis account id the step ran on; None is the provider's primary account.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account: Option<String>,
@@ -227,18 +219,10 @@ impl Step {
                 .is_some_and(|(selected, actual)| selected != actual)
     }
 
-    /// Combine gateway routing with a fallback reported by the provider.
-    pub fn routing_events(&self) -> Vec<Value> {
-        let mut events = self.routing_trace.clone();
-        if let Some(fallback) = &self.model_fallback {
-            events.push(json!(FallbackEvent {
-                kind: "llm.routing/model-fallback",
-                reason: "refusal",
-                from_model: &fallback.from,
-                to_model: &fallback.to,
-                category: fallback.category.as_deref(),
-            }));
-        }
+    /// Take the gateway routing, with a fallback that the provider reported.
+    pub fn take_routing_events(&mut self) -> Vec<RoutingEvent> {
+        let mut events = core::mem::take(&mut self.routing_trace);
+        events.extend(self.model_fallback.as_ref().map(RoutingEvent::refused));
         events
     }
 

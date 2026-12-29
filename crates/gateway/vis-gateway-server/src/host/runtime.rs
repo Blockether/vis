@@ -70,8 +70,8 @@ use vis_contract::{
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 use vis_engine::{
     context::{
-        AllowedCall, NetworkAccess, NetworkRule, Root, RootMode, RootSource, SessionContext,
-        WorkerAccess,
+        AllowedCall, DueReply, NetworkAccess, NetworkRule, Root, RootMode, RootSource,
+        SessionContext, WorkerAccess,
     },
     driver::{Cancel, Invocation, Run, Tools},
     prompt,
@@ -1942,22 +1942,16 @@ pub(crate) fn worker_log_dir(home: &Path) -> Option<PathBuf> {
     )
 }
 
-/// A Council request that waits for this session, and the step that must answer it.
-#[derive(Serialize)]
-struct DueReply {
-    #[serde(flatten)]
-    reply: vis_store::OpenRequest,
-    due_iteration: u64,
-}
-
 /// The requests that the next step after `iteration` must answer.
-fn due(pending: Vec<vis_store::OpenRequest>, iteration: u64) -> Vec<Value> {
+fn due(pending: Vec<vis_store::OpenRequest>, iteration: u64) -> Vec<DueReply> {
     let due_iteration = iteration.saturating_add(1);
-    let rows = pending.into_iter().map(|reply| DueReply {
-        reply,
+    let rows = pending.into_iter().map(|request| DueReply {
+        entry_id: request.entry_id,
+        thread_id: request.thread_id,
+        author_session_id: request.author_session_id,
         due_iteration,
     });
-    rows.map(|row| json!(row)).collect()
+    rows.collect()
 }
 
 /// The settings of the runtime `id` in a configuration. A runtime names its own keys.

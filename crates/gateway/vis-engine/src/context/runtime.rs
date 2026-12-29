@@ -1,5 +1,5 @@
 //! Runtime projection. Grants only come from the live worker policy.
-use super::{Council, Fields, Position, SessionContext, Value, WorkerAccess, json};
+use super::{Council, DueReply, Fields, Position, SessionContext, Value, WorkerAccess, json};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use vis_contract::{
@@ -245,7 +245,7 @@ impl SessionContext {
         self.shells = shells;
     }
 
-    pub fn set_council(&mut self, spaces: Vec<String>, pending: Vec<Value>) {
+    pub fn set_council(&mut self, spaces: Vec<String>, pending: Vec<DueReply>) {
         self.council = Some(Council {
             space_ids: spaces,
             pending,

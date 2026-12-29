@@ -14,10 +14,8 @@ use crate::{
         progress_prose, replay_current, text_message,
     },
 };
-use serde::Deserialize;
 use serde_json::Value;
 use std::{
-    borrow::Cow,
     collections::BTreeMap,
     future::{Future, poll_fn},
     pin::{Pin, pin},
@@ -35,7 +33,6 @@ use vis_contract::{
     event::{
         Payload, StepTextField, TurnEnded, TurnFile, TurnProgress, TurnProgressError, TurnStarted,
     },
-    foreign,
     ids::{BlockId, StepId},
     nullable::Nullable,
     steps::{
@@ -52,16 +49,6 @@ use vis_llm_providers::{
     error::Category,
     ports::BoxFuture,
 };
-
-/// The first route of a routing event.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct RoutedFrom<'a> {
-    #[serde(borrow, rename = "from-provider", deserialize_with = "foreign::word")]
-    provider: Option<Cow<'a, str>>,
-    #[serde(borrow, rename = "from-model", deserialize_with = "foreign::word")]
-    model: Option<Cow<'a, str>>,
-}
 
 pub trait Clock: Send + Sync {
     fn wall_ms(&self) -> u64;
@@ -1173,10 +1160,9 @@ impl<P: Policy> Driver<'_, P> {
                 .routing_trace
                 .first()
                 .and_then(|event| {
-                    let RoutedFrom { provider, model } = foreign::view(event);
                     Some(Route {
-                        provider: provider?.into_owned(),
-                        model: model?.into_owned(),
+                        provider: event.from_provider.clone()?,
+                        model: event.from_model.clone(),
                     })
                 })
                 .or_else(|| request.route.clone())

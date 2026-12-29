@@ -227,6 +227,10 @@ fn settings_and_routes_follow_the_titling_block() {
     assert_eq!(settings.provider.as_deref(), Some("zai-coding-plan"));
     assert_eq!(settings.model, None);
     assert_eq!(Settings::of(&json!({"titling":"x"})).mode(), "llm");
+    let odd = Settings::of(&json!({"titling":{"mode":null,"provider":5,"model":["a"],"x":1}}));
+    assert_eq!(odd.mode(), "llm");
+    assert_eq!(odd.provider.as_deref(), Some("5"));
+    assert_eq!(odd.model.as_deref(), Some("[\"a\"]"));
     let model = |name: &str, input: f64| vis_llm_providers::catalog::Model {
         name: name.into(),
         pricing: Some(vis_contract::provider::Pricing::new(input, 0.0)),

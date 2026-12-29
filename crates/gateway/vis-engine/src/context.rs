@@ -69,11 +69,20 @@ struct Position {
     form: u64,
 }
 
+/// A Council request that waits for the session, and the step that must answer it.
+#[derive(Clone, Debug, Serialize)]
+pub struct DueReply {
+    pub entry_id: i64,
+    pub thread_id: i64,
+    pub author_session_id: String,
+    pub due_iteration: u64,
+}
+
 #[derive(Clone, Debug, Serialize)]
 struct Council {
     space_ids: Vec<String>,
     /// The replies that the session owes.
-    pending: Vec<Value>,
+    pending: Vec<DueReply>,
 }
 
 /// Authorized session facts. Only the live host can attach filesystem grants.

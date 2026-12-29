@@ -9,6 +9,7 @@ use std::{
 };
 use vis_contract::{
     calls::{SavedActivity, SavedHistory, StoredCall},
+    nullable::Nullable,
     provider::{RouterFleet, RouterProvider},
     steps::{StepLimit, StepRead, StepRecord},
     turns::AttachmentAudience,
@@ -19,7 +20,10 @@ use vis_gateway_core::{
     services::{ApiFuture, Events, Probe, Routing, Services},
     testing::{CountedIds, InlineSpawner, ManualClock, provider_row},
 };
-use vis_llm_providers::catalog::Model;
+use vis_llm_providers::{
+    canonical::{RoutingEvent, RoutingKind, RoutingReason},
+    catalog::Model,
+};
 use vis_testkit::assert_schema;
 
 mod context_reopen;
@@ -3670,8 +3674,19 @@ async fn a_routing_trace_goes_to_the_log_files_and_the_trace_reads_it_back() {
     };
     let mut assistant = text_message(Role::Assistant, "Done.");
     assistant.origin = Some(route("second").into());
-    let retry = json!({"event/type":"llm.routing/provider-retry","provider":"test",
-        "status":429,"error":"Too many requests","at-ms":5});
+    let switch = RoutingEvent {
+        kind: RoutingKind::ProviderFallback,
+        reason: RoutingReason::RateLimitBudgetExhausted,
+        status: Nullable::Value(429),
+        from_provider: Some("test".into()),
+        from_model: "first".into(),
+        to_provider: Some("test".into()),
+        to_model: "second".into(),
+        at_ms: Some(5),
+        error: Some("Too many requests".into()),
+        elapsed_ms: None,
+        category: None,
+    };
     let run = Run {
         session_id: sid.clone(),
         turn_id: turn_id.clone(),
@@ -3691,7 +3706,7 @@ async fn a_routing_trace_goes_to_the_log_files_and_the_trace_reads_it_back() {
         usage: None,
         selected_route: Some(route("first")),
         model_fallback: None,
-        routing_trace: vec![retry.clone()],
+        routing_trace: vec![switch],
         account: None,
         input: vec![],
         follow_up: vec![],
@@ -3716,8 +3731,12 @@ async fn a_routing_trace_goes_to_the_log_files_and_the_trace_reads_it_back() {
     let line: Value =
         serde_json::from_str(std::fs::read_to_string(&files[0]).unwrap().trim()).unwrap();
     assert_eq!(line["turn_id"], turn_id);
-    assert_eq!(line["event"]["error"], "Too many requests");
-    assert!(line["event"]["event/id"].is_string());
+    let id = line["event"]["event/id"].as_str().unwrap();
+    let event = json!({"event/type":"llm.routing/provider-fallback",
+        "reason":"rate-limit-budget-exhausted","status":429,"from-provider":"test",
+        "from-model":"first","to-provider":"test","to-model":"second","at-ms":5,
+        "error":"Too many requests","event/id":id});
+    assert_eq!(line["event"].to_string(), event.to_string());
     // No byte of the trace is in the database or its write-ahead log.
     for name in ["store.db", "store.db-wal"] {
         let bytes = std::fs::read(db.join(name)).unwrap_or_default();

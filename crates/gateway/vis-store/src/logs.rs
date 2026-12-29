@@ -14,15 +14,15 @@ use vis_contract::open::Object;
 /// The folder of the routing trace files in a dated log folder.
 pub const ROUTING: &str = "routing";
 
-/// One routing event of one model step.
+/// One routing event of one model step. An older log can hold events of another shape.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
-pub struct RoutingLine {
+pub struct RoutingLine<E = Object> {
     pub at_ms: i64,
     pub session_id: String,
     pub turn_id: String,
     pub iteration_id: String,
     pub position: i64,
-    pub event: Object,
+    pub event: E,
 }
 
 /// The UTC date `YYYY-MM-DD` of a Unix time in milliseconds.
@@ -87,7 +87,7 @@ fn routing_file(root: &Path, date: &str, session: &str) -> Option<PathBuf> {
 }
 
 /// Append the lines to the routing file of their session and date.
-pub fn append_routing(root: &Path, lines: &[RoutingLine]) -> io::Result<()> {
+pub fn append_routing<E: Serialize>(root: &Path, lines: &[RoutingLine<E>]) -> io::Result<()> {
     let mut files = BTreeMap::<PathBuf, Vec<u8>>::new();
     for line in lines {
         let Some(path) = routing_file(root, &utc_date(line.at_ms), &line.session_id) else {

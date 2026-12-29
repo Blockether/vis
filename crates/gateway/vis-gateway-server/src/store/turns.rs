@@ -20,6 +20,7 @@ use vis_engine::{
     transcript::{Step, ToolResult},
 };
 use vis_gateway_core::turns::StateAnswer;
+use vis_llm_providers::canonical::RoutingEvent;
 
 struct ReplayHistory {
     cursor: db::HistoryCursor,
@@ -257,34 +258,35 @@ fn routing(step: &Step) -> Option<db::Routing> {
     .filter(|route| route.actual.is_some())
 }
 
+/// A routing event in the log. An event of the gateway gets an id there.
+#[derive(Serialize)]
+struct LoggedEvent {
+    #[serde(flatten)]
+    event: RoutingEvent,
+    #[serde(rename = "event/id", skip_serializing_if = "Option::is_none")]
+    id: Option<String>,
+}
+
 /// Append the routing trace of a saved step to the log files. A trace is a log, not store
 /// data: a failed write loses the trace and keeps the step.
-fn log_routing(home: &Path, run: &Run, iteration: &str, events: Vec<Value>) {
+fn log_routing(home: &Path, run: &Run, iteration: &str, events: Vec<RoutingEvent>) {
     if events.is_empty() {
         return;
     }
     let now = i64::try_from(crate::server::wall_ms()).unwrap_or(i64::MAX);
-    let events = events.into_iter().filter_map(|event| match event {
-        Value::Object(event) => Some(event),
-        _ => None,
-    });
-    let lines: Vec<_> = events
-        .enumerate()
-        .map(|(position, mut event)| {
-            if !event.contains_key("event/id")
-                && event.contains_key("at-ms")
-                && let Some(id) =
-                    vis_gateway_core::ports::Random::uuid(&crate::server::NativeRandom)
-            {
-                event.insert("event/id".into(), json!(id));
-            }
+    let lines: Vec<_> = (0..)
+        .zip(events)
+        .map(|(position, event)| {
+            let id = event
+                .at_ms
+                .and_then(|_| vis_gateway_core::ports::Random::uuid(&crate::server::NativeRandom));
             db::logs::RoutingLine {
                 at_ms: now,
                 session_id: run.session_id.clone(),
                 turn_id: run.turn_id.clone(),
                 iteration_id: iteration.to_owned(),
-                position: i64::try_from(position).unwrap_or(i64::MAX),
-                event,
+                position,
+                event: LoggedEvent { event, id },
             }
         })
         .collect();
@@ -310,7 +312,7 @@ struct StepWrite {
     input: db::NewIteration,
     forms: db::PackedForms,
     replay: db::ReplayStep,
-    routing: Vec<Value>,
+    routing: Vec<RoutingEvent>,
 }
 
 impl StepWrite {
@@ -370,7 +372,7 @@ impl StepWrite {
             forms: db::PackedForms::new(&input)?,
             input,
             replay,
-            routing: step.routing_events(),
+            routing: step.take_routing_events(),
         })
     }
 }
