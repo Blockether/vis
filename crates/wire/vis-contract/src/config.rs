@@ -21,6 +21,8 @@ use serde::{
 };
 use serde_json::Value;
 
+include!("config_gen.rs");
+
 /// What a config lets a sandbox do.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(default)]

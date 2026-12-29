@@ -18,7 +18,7 @@ use std::{
     task::Poll,
 };
 use vis_codec::lock::Lock;
-use vis_contract::{foreign, turns::TurnFeatures};
+use vis_contract::{config::TitleMode, foreign, turns::TurnFeatures};
 use vis_gateway_core::{Gateway, store::SettingOwner};
 use vis_llm_providers::canonical::{
     CanonicalRequest, Content, FinalResponse, Message, MessageKind, Role, Route,
@@ -62,8 +62,8 @@ First non-whitespace character MUST be `{`. No prose. No markdown commentary. No
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct Settings {
-    #[serde(deserialize_with = "name")]
-    mode: Option<String>,
+    #[serde(deserialize_with = "mode")]
+    mode: Option<TitleMode>,
     #[serde(deserialize_with = "name")]
     provider: Option<String>,
     #[serde(deserialize_with = "name")]
@@ -82,6 +82,13 @@ fn name<'de, D: Deserializer<'de>>(from: D) -> Result<Option<String>, D::Error> 
     Ok(Some(trim_space(&name).to_owned()).filter(|name| !name.is_empty()))
 }
 
+/// A word that the contract lacks asks no model.
+fn mode<'de, D: Deserializer<'de>>(from: D) -> Result<Option<TitleMode>, D::Error> {
+    let word = name(from)?;
+    Ok(word
+        .map(|word| TitleMode::from_wire(&word.to_lowercase()).unwrap_or(TitleMode::FirstSentence)))
+}
+
 impl Settings {
     fn of(raw: &Value) -> Self {
         #[derive(Default, Deserialize)]
@@ -90,12 +97,11 @@ impl Settings {
             #[serde(deserialize_with = "foreign::object")]
             titling: Settings,
         }
-        let Known { mut titling } = foreign::view(raw);
-        titling.mode = titling.mode.map(|mode| mode.to_lowercase());
+        let Known { titling } = foreign::view(raw);
         titling
     }
-    fn mode(&self) -> &str {
-        self.mode.as_deref().unwrap_or("llm")
+    fn mode(&self) -> TitleMode {
+        self.mode.unwrap_or(TitleMode::Llm)
     }
 }
 
@@ -229,7 +235,10 @@ impl Titling {
     ) {
         let (sid, epoch) = session;
         let settings = settings(gw, sid).await;
-        if settings.mode() != "disabled" && accepts(sid, epoch) && self.needs_title(gw, sid).await {
+        if settings.mode() != TitleMode::Disabled
+            && accepts(sid, epoch)
+            && self.needs_title(gw, sid).await
+        {
             self.pass(
                 gw,
                 session,
@@ -256,7 +265,9 @@ impl Titling {
         let this = Arc::clone(self);
         async move {
             let settings = settings(&gw, &sid).await;
-            if settings.mode() == "llm" && accepts(&sid, epoch) && this.needs_title(&gw, &sid).await
+            if settings.mode() == TitleMode::Llm
+                && accepts(&sid, epoch)
+                && this.needs_title(&gw, &sid).await
             {
                 this.pass(
                     &gw,
@@ -822,7 +833,7 @@ fn first_sentence(request: &str) -> Option<String> {
 }
 
 fn local_title(settings: &Settings, source: &str) -> Option<String> {
-    if settings.mode() == "first_words" {
+    if settings.mode() == TitleMode::FirstWords {
         first_words(source).or_else(|| first_sentence(source))
     } else {
         first_sentence(source).or_else(|| first_words(source))

@@ -1,4 +1,5 @@
 use super::*;
+use serde_json::json;
 
 #[test]
 fn a_title_that_arrives_after_the_project_changes_is_not_saved() {
@@ -161,10 +162,7 @@ fn sanitize_keeps_the_first_real_line() {
 
 #[test]
 fn local_titles_follow_the_mode() {
-    let mode = |m: &str| Settings {
-        mode: Some(m.into()),
-        ..Settings::default()
-    };
+    let mode = |mode: &str| Settings::of(&json!({"titling":{"mode":mode}}));
     let request = "Fix 123e4567-e89b-12d3-a456-426614174000 now! Then the rest.\nMore";
     assert_eq!(
         local_title(&Settings::default(), request).as_deref(),
@@ -223,12 +221,19 @@ fn settings_and_routes_follow_the_titling_block() {
     let settings = Settings::of(
         &json!({"titling":{"mode":" LLM ","provider":" zai-coding-plan ","model":""}}),
     );
-    assert_eq!(settings.mode(), "llm");
+    assert_eq!(settings.mode(), TitleMode::Llm);
     assert_eq!(settings.provider.as_deref(), Some("zai-coding-plan"));
     assert_eq!(settings.model, None);
-    assert_eq!(Settings::of(&json!({"titling":"x"})).mode(), "llm");
+    assert_eq!(Settings::of(&json!({"titling":"x"})).mode(), TitleMode::Llm);
+    for (word, mode) in [
+        (" Disabled ", TitleMode::Disabled),
+        ("no-such-mode", TitleMode::FirstSentence),
+    ] {
+        let settings = Settings::of(&json!({"titling":{"mode":word}}));
+        assert_eq!(settings.mode(), mode, "{word}");
+    }
     let odd = Settings::of(&json!({"titling":{"mode":null,"provider":5,"model":["a"],"x":1}}));
-    assert_eq!(odd.mode(), "llm");
+    assert_eq!(odd.mode(), TitleMode::Llm);
     assert_eq!(odd.provider.as_deref(), Some("5"));
     assert_eq!(odd.model.as_deref(), Some("[\"a\"]"));
     let model = |name: &str, input: f64| vis_llm_providers::catalog::Model {

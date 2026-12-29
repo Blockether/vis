@@ -234,6 +234,7 @@ pub(super) const SHAPES: &[Shape] = &[
     shape("council", "/$defs/get_request", "CouncilGetRequest"),
     shape("council", "/$defs/page_request", "CouncilPageRequest"),
     shape("council", "/$defs/publish", "CouncilPublish"),
+    shape("config", "/$defs/titling/properties/mode", "TitleMode"),
     shape("council", "/$defs/publish/properties/ping", "PingTarget"),
     shape(
         "council",
