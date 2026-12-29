@@ -132,9 +132,12 @@ pub(crate) fn inflate(mut input: &[u8], limit: usize) -> Result<Vec<u8>, ApiErro
     Ok(output)
 }
 
+/// Level 5 takes a third more time and saves 3 % of the bytes. Level 2 costs 7 % more bytes.
+const LEVEL: u8 = 3;
+
 pub(crate) fn gzip(bytes: &[u8]) -> Vec<u8> {
     let mut result = vec![31, 139, 8, 0, 0, 0, 0, 0, 0, 255];
-    result.extend(compress_to_vec(bytes, 5));
+    result.extend(compress_to_vec(bytes, LEVEL));
     result.extend(crc32(bytes).to_le_bytes());
     result.extend((bytes.len() as u32).to_le_bytes());
     result

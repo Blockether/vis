@@ -373,6 +373,10 @@ opt-level = 3
 [profile.release.package.vis-codec]
 opt-level = 3
 
+# Each answer with JSON goes through gzip.
+[profile.release.package.miniz_oxide]
+opt-level = 3
+
 # cargo shear: idn.rs includes idn_props.rs as data.
 [workspace.metadata.cargo-shear]
 ignored-paths = ["crates/wire/vis-schema/src/idn_props.rs"]
