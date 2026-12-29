@@ -5,14 +5,11 @@ import type { GatewayConn, SpeechPrefs, ThemePref, SettingGroup } from '../lib/t
 import type { Setting } from '../lib/wire.generated';
 import { GatewayClient } from '../lib/gateway';
 import { useBrand } from '../lib/brand';
-import { paintAppearance, paintThemePref } from '../lib/theme';
+import { paintThemePref } from '../lib/theme';
 import {
   DEFAULT_SPEECH_PREFS,
   getSpeechPrefs,
   getThemePref,
-  loadAppearance,
-  saveAppearance,
-  watchAppearance,
   setThemePref,
   watchThemePref,
 } from '../lib/storage';
@@ -262,7 +259,6 @@ function useThinkingPreferences(
 
 /** The saved preferences of this device, kept current with the other tabs. */
 function useStoredPreferences() {
-  const [appearance, setAppearance] = useState(loadAppearance);
   const [pref, setPref] = useState<ThemePref>(AUTO_THEME_PREF);
   const [speechPrefs, setSpeechPrefs] = useState<SpeechPrefs>(DEFAULT_SPEECH_PREFS);
 
@@ -281,8 +277,7 @@ function useStoredPreferences() {
 
   // A choice in another tab: `main.tsx` paints it, and this marks it as the current one.
   useEffect(() => watchThemePref(setPref), []);
-  useEffect(() => watchAppearance(setAppearance), []);
-  return { appearance, setAppearance, pref, setPref, speechPrefs, setSpeechPrefs };
+  return { pref, setPref, speechPrefs, setSpeechPrefs };
 }
 
 function useSearchShortcut(searchInput: RefObject<HTMLInputElement | null>, setIsPageShown: (shown: boolean) => void) {
@@ -347,11 +342,10 @@ function useSettingsDialog({
   contextSession,
 }: SettingsDialogProps) {
   const local = useLocalEngine();
-  const { appearance, setAppearance, pref, setPref, speechPrefs, setSpeechPrefs } = useStoredPreferences();
+  const { pref, setPref, speechPrefs, setSpeechPrefs } = useStoredPreferences();
   // A white label with a theme has one palette, so there is nothing to choose.
   const hasBrandTheme = useBrand().theme !== undefined;
   const themeSave = useSaveStatus();
-  const styleSave = useSaveStatus();
   const [err, setErr] = useState<string | null>(null);
   const [isAdding, setIsAdding] = useState(startOnMachines && gateways.length === 0);
   const addRef = useRef<HTMLDivElement | null>(null);
@@ -422,8 +416,7 @@ function useSettingsDialog({
 
   const { thinkingSave, appRows } = useThinkingPreferences(gateways, primaryUrl, health, hit, setErr);
   const isEngineShown = hit('Vis on this computer', 'update');
-  const shown = appearanceMatches(needle, hasBrandTheme);
-  const hasAppearance = Object.values(shown).some(Boolean);
+  const hasAppearance = appearanceMatches(needle, hasBrandTheme);
   const isDiagnosticsShown = hit('Diagnostics');
   const isAppFound = Boolean(local.engine && isEngineShown) || appRows.length > 0 || hasAppearance || isDiagnosticsShown;
   const isAppEmpty = Boolean(needle) && !isAppFound;
@@ -466,12 +459,12 @@ function useSettingsDialog({
   return {
     gateways, providerMachineUrl, providerId, startOnMachines, notice, onDismissNotice,
     onAddMachine, onRemoveMachine, onInvite, onRename, onSelectAddress, onClose, contextSession,
-    local, appearance, setAppearance, pref, speechPrefs, themeSave, styleSave,
-    err, setErr, isAdding, setIsAdding, addRef, search, setSearch, searchInput, needle,
+    local, pref, speechPrefs, themeSave,
+    err, isAdding, setIsAdding, addRef, search, setSearch, searchInput, needle,
     clearSearch, clearSearchText, chooseTheme, changeSpeech, selected, expandedId, setExpandedId,
     page, isPageShown: isPageShown && !offline, setIsPageShown, setMachineGroups, expandedGroups, failedUrl, setFailedUrl,
     diagOpen, setDiagOpen, health, retry, hiddenMachines, shownMachines, thinkingSave, appRows,
-    isEngineShown, shown, hasAppearance, isDiagnosticsShown, isAppEmpty, sectionTitle, navItem,
+    isEngineShown, hasAppearance, isDiagnosticsShown, isAppEmpty, sectionTitle, navItem,
     hasIdentity, unavailable, retryCount, setRetryCount,
     openMachine(conn: GatewayConn) {
       setSelectedId(machineId(conn));
@@ -619,7 +612,7 @@ function SettingsNavigation({ model, showPage }: { model: SettingsDialogModel; s
         needle && 'shrink-0 sm:flex-1 sm:shrink-0 sm:flex-none',
       )}
     >
-      <div className="sticky top-0 z-10 bg-panel-2 pb-(--layout-sm)">
+      <div className="sticky top-0 z-10 flow-root bg-panel-2">
         <SettingsSearch inputRef={searchInput} value={search} onChange={setSearch} onClear={clearSearch} shortcut />
       </div>
       {!needle && (
@@ -646,8 +639,8 @@ function SettingsNavigation({ model, showPage }: { model: SettingsDialogModel; s
 
 function GeneralPreferences({ model }: { model: SettingsDialogModel }) {
   const {
-    gateways, local, appearance, setAppearance, pref, themeSave, styleSave,
-    err, setErr, search, chooseTheme, thinkingSave, appRows, isEngineShown, shown, hasAppearance,
+    gateways, local, pref, themeSave,
+    err, search, chooseTheme, thinkingSave, appRows, isEngineShown, hasAppearance,
     isAppEmpty,
   } = model;
   return (
@@ -663,24 +656,7 @@ function GeneralPreferences({ model }: { model: SettingsDialogModel }) {
         </Text>
       )}
       {hasAppearance && (
-        <AppearanceRows
-          show={shown}
-          theme={pref}
-          status={{ theme: themeSave.status, style: styleSave.status }}
-          value={appearance}
-          onTheme={chooseTheme}
-          onChange={(next) => {
-            void styleSave.track(async () => {
-              setAppearance(next);
-              paintAppearance(next);
-              await saveAppearance(next);
-            }, (error) => {
-              setAppearance(appearance);
-              paintAppearance(appearance);
-              setErr(error.message);
-            });
-          }}
-        />
+        <AppearanceRows theme={pref} status={themeSave.status} onTheme={chooseTheme} />
       )}
       <div className="min-w-0 bg-panel empty:hidden">
         {/* Only the desktop app has this state: Vis on this computer and its update. */}

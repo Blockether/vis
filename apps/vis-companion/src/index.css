@@ -1600,6 +1600,7 @@ iframe[data-scaled-preview] {
 /* Only Modern rounds controls and floating surfaces. Keep full screens and icon actions flat. */
 :root[data-style='modern'] :is(
   [data-shaped],
+  .settings-view [data-slot='search-input'],
   [data-slot='input'],
   [data-slot='commit-input'],
   [data-slot='textarea'],

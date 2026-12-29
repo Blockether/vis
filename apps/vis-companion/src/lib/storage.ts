@@ -4,7 +4,7 @@
 // connection (url + token) plus the active connection id are stored here so the
 // app reconnects to the SAME gateway the TUI/other channels use.
 
-import { appearance, type Appearance } from './appearance';
+import { MODERN_THEME_PREF } from './appearance';
 import { Preferences } from '@capacitor/preferences';
 import { bridged } from './bridge';
 import { forgetNotifyVerdict } from './notify-verdict';
@@ -229,28 +229,6 @@ export async function getPrimaryConnection(): Promise<GatewayConn | null> {
   return primary;
 }
 
-const APPEARANCE_KEY = 'vis.appearance';
-
-export function loadAppearance(): Appearance {
-  return appearance(localGet(APPEARANCE_KEY));
-}
-
-export async function getAppearance(): Promise<Appearance> {
-  return appearance(await getRaw(APPEARANCE_KEY));
-}
-
-export async function saveAppearance(value: Appearance): Promise<void> {
-  await setRaw(APPEARANCE_KEY, JSON.stringify(value));
-}
-
-export function watchAppearance(receive: (value: Appearance) => void): () => void {
-  const hear = (event: StorageEvent) => {
-    if (event.key === null || event.key === APPEARANCE_KEY) receive(loadAppearance());
-  };
-  globalThis.addEventListener?.('storage', hear);
-  return () => globalThis.removeEventListener?.('storage', hear);
-}
-
 /**
  * The stored id, migrated from the old light/dark preference.
  * An id that the catalog does not hold is no choice: the default applies.
@@ -259,6 +237,7 @@ function normalizeThemePref(raw: string | null): ThemePref {
   if (raw === 'light') return 'blockether-light';
   if (raw === 'dark') return 'blockether-dark';
   const id = raw?.trim();
+  if (id === MODERN_THEME_PREF) return id;
   return id && THEMES.some((theme) => theme.id === id) ? id : DEFAULT_THEME_PREF;
 }
 

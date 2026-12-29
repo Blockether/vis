@@ -1,6 +1,6 @@
 import { currentBrand } from './brand';
-import type { Appearance } from './appearance';
-import { loadAppearance, loadThemePrefSync } from './storage';
+import { MODERN_THEME_PREF } from './appearance';
+import { loadThemePrefSync } from './storage';
 import {
   AUTO_THEME_PREF,
   AUTO_THEMES,
@@ -15,7 +15,7 @@ const DARK_SCHEME = '(prefers-color-scheme: dark)';
 /** The variables that the brand theme put on the root: a later paint without them removes them. */
 let brandColors: string[] = [];
 
-/** The preference of the last paint. A change of the system paints again only for `auto`. */
+/** The preference of the last paint. A change of the system paints again for Auto and Modern. */
 let paintedPref: string | null = null;
 
 /** The palette for the color scheme that the system reports now. */
@@ -44,7 +44,7 @@ export function applyTheme(theme: ThemeChoice): void {
   for (const [name, color] of Object.entries(colors)) root.style.setProperty(name, color);
   brandColors = Object.keys(colors);
 
-  paintAppearance(loadAppearance());
+
   const chrome = colors['--vis-color-bg'] ?? theme.chrome;
   const themeMeta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
   if (themeMeta && themeMeta.content !== chrome) themeMeta.content = chrome;
@@ -59,7 +59,7 @@ export function resolveTheme(pref: string): ThemeChoice {
   const brand = currentBrand().theme;
   const id = brand?.base ?? pref;
   const theme =
-    id === AUTO_THEME_PREF
+    id === AUTO_THEME_PREF || id === MODERN_THEME_PREF
       ? systemTheme()
       : (THEMES.find((choice) => choice.id === id) ?? DEFAULT_THEME);
   return brand?.label ? { ...theme, label: brand.label } : theme;
@@ -68,20 +68,21 @@ export function resolveTheme(pref: string): ThemeChoice {
 /** Paint the palette of a preference, and remember the preference for `followSystemTheme`. */
 export function paintThemePref(pref: string): ThemeChoice {
   paintedPref = pref;
+  document.documentElement.dataset.style = pref === MODERN_THEME_PREF && !currentBrand().theme ? 'modern' : 'classic';
   const theme = resolveTheme(pref);
   applyTheme(theme);
   return theme;
 }
 
 /**
- * Paint again when the system changes its color scheme while the preference is `auto`.
+ * Paint again when the system changes its color scheme for Auto and Modern.
  * The media query sends the change, so nothing polls. Returns the function that stops it.
  */
 export function followSystemTheme(): () => void {
   const query = globalThis.matchMedia?.(DARK_SCHEME);
   if (!query) return () => {};
   const repaint = () => {
-    if (paintedPref === AUTO_THEME_PREF) paintThemePref(paintedPref);
+    if (paintedPref === AUTO_THEME_PREF || paintedPref === MODERN_THEME_PREF) paintThemePref(paintedPref);
   };
   query.addEventListener?.('change', repaint);
   return () => query.removeEventListener?.('change', repaint);
@@ -97,9 +98,4 @@ export function followSystemTheme(): () => void {
  */
 export function paintStoredTheme(): ThemeChoice {
   return paintThemePref(loadThemePrefSync());
-}
-
-
-export function paintAppearance(value: Appearance): void {
-  document.documentElement.dataset.style = value.style;
 }

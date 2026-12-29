@@ -34,8 +34,9 @@
       pref = pref ? pref.trim() : '';
       // The color of the browser chrome (`theme-color`) for the stamped palette, when the stamp knows it.
       var chrome = null;
-      // No choice and `auto` follow the color scheme of the system (`theme.ts` does the same).
-      if (!pref || pref === 'auto') {
+      // Auto and Modern follow the color scheme of the system (`theme.ts` does the same).
+      if (pref === 'modern') document.documentElement.dataset.style = 'modern';
+      if (!pref || pref === 'auto' || pref === 'modern') {
         var isDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
         pref = isDark ? 'blockether-dark' : 'blockether-light';
         chrome = isDark ? '#0f1117' : '#faf3eb';
@@ -54,6 +55,7 @@
         if (theme && typeof theme.base === 'string') {
           var root = document.documentElement;
           root.dataset.theme = theme.base;
+          root.dataset.style = 'classic';
           for (var name in theme.colors || {}) {
             if (name.indexOf('--') === 0) root.style.setProperty(name, String(theme.colors[name]));
           }

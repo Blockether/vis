@@ -44,7 +44,7 @@ it('finds application and machine settings with one search, and Escape clears it
   const onClose = vi.fn();
   render(<SettingsDialog gateways={[{ url: URL_A, token: 't', label: 'tower' }]} onAddMachine={async () => {}} onClose={onClose} />);
   const search = screen.getByRole('searchbox', { name: 'Search settings' });
-  expect(search.closest('[data-slot=search-input]')).toHaveClass('focus-within:ring-accent-edge');
+  expect(search.closest('[data-slot=search-input]')).toHaveClass('focus-within:ring-accent-edge', 'm-(--layout-sm)');
 
   await user.type(search, 'compress');
   expect(await screen.findByRole('switch', { name: 'Auto compress: on' })).toBeVisible();

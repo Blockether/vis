@@ -5,7 +5,7 @@ import { afterEach, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { openStepDigests } from '../components/trace-harness';
 import { SettingsDialog } from './SettingsScreen';
-import { appearance, appearanceMatches } from '../lib/appearance';
+import { appearanceMatches } from '../lib/appearance';
 import { paintStoredTheme } from '../lib/theme';
 
 afterEach(() => {
@@ -14,33 +14,31 @@ afterEach(() => {
   paintStoredTheme();
 });
 
-it('groups theme and style in Application and restores them on launch', async () => {
+it('restores Modern from the single theme picker', async () => {
   const user = userEvent.setup();
   render(<SettingsDialog gateways={[]} onAddMachine={async () => {}} onClose={() => {}} />);
   expect(screen.queryByRole('group', { name: 'Accent color' })).toBeNull();
   await user.click(screen.getByRole('combobox', { name: 'Theme' }));
   await user.click(await screen.findByRole('option', { name: 'Tokyo Night' }));
-  expect(await screen.findByRole('status', { name: 'Theme: Saved' })).toBeVisible();
-  expect(screen.queryByRole('combobox', { name: 'Fonts' })).toBeNull();
-  await user.click(screen.getByRole('radio', { name: 'Modern' }));
-  expect(await screen.findByRole('status', { name: 'Style: Saved' })).toBeVisible();
   const root = document.documentElement;
   await waitFor(() => expect(root.dataset.theme).toBe('tokyonight-night'));
+  expect(screen.queryByRole('radiogroup', { name: 'Style' })).toBeNull();
+  expect(screen.queryByRole('combobox', { name: 'Fonts' })).toBeNull();
+  await user.click(screen.getByRole('combobox', { name: 'Theme' }));
+  await user.click(await screen.findByRole('option', { name: 'Modern' }));
+  await waitFor(() => expect(root.dataset.style).toBe('modern'));
+  expect(screen.getByLabelText('Theme: Saved').querySelector('svg')).toBeNull();
   delete root.dataset.style;
   paintStoredTheme();
   expect(root.dataset.style).toBe('modern');
   expect(root.dataset.accent).toBeUndefined();
 });
 
-it('ignores obsolete font overrides while keeping the selected style', () => {
-  expect(appearance(null)).toEqual({ style: 'classic' });
-  expect(appearance('{"font":"dm-fira"}')).toEqual({ style: 'classic' });
-  expect(appearance('{"style":"unknown"}')).toEqual({ style: 'classic' });
-  expect(appearance('{"style":"modern","modernFont":"geist"}')).toEqual({ style: 'modern' });
+it('finds the theme by font name', () => {
   for (const query of ['fonts', 'modern', 'hanken grotesk', 'jetbrains mono', 'fira code']) {
-    expect(appearanceMatches(query, false).style).toBe(true);
+    expect(appearanceMatches(query, false)).toBe(true);
   }
-  expect(appearanceMatches('geist', false).style).toBe(false);
+  expect(appearanceMatches('geist', false)).toBe(false);
 });
 
 it('updates the inline transcript and switches presets in Application', async () => {
@@ -59,7 +57,6 @@ it('updates the inline transcript and switches presets in Application', async ()
   expect(preview).toContainElement(feed);
   expect(preview.closest('.settings-expanded')).toBeNull();
   expect(screen.getByRole('combobox', { name: 'Theme' })).toAppearBefore(preview);
-  expect(screen.getByRole('radiogroup', { name: 'Style' })).toAppearBefore(preview);
   expect(page).toContainElement(preview);
   expect(feed.querySelector('[data-turn-id] .type-request')).toBeInTheDocument();
   expect(feed.querySelector('[data-turn-id] pre')).toBeInTheDocument();
@@ -83,9 +80,10 @@ it('updates the inline transcript and switches presets in Application', async ()
   } finally {
     style.remove();
   }
-  for (const name of ['Modern', 'Classic']) {
-    await user.click(screen.getByRole('radio', { name }));
-    expect(document.documentElement.dataset.style).toBe(name.toLowerCase());
+  for (const name of ['Modern', 'Auto']) {
+    await user.click(screen.getByRole('combobox', { name: 'Theme' }));
+    await user.click(await screen.findByRole('option', { name }));
+    expect(document.documentElement.dataset.style).toBe(name === 'Modern' ? 'modern' : 'classic');
     expect(screen.getByRole('region', { name: 'Transcript preview' })).toBe(preview);
   }
 });

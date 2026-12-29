@@ -8,8 +8,8 @@ import { captureContextMenu, captureLinkClicks } from './lib/desktop';
 import { installDiagnostics } from './lib/diagnostics';
 import { loadHost, stampShellHost, stampViewport } from './lib/host';
 import { perfActive } from './lib/perf';
-import { getAppearance, watchAppearance, watchThemePref } from './lib/storage';
-import { followSystemTheme, paintAppearance, paintStoredTheme, paintThemePref } from './lib/theme';
+import { watchThemePref } from './lib/storage';
+import { followSystemTheme, paintStoredTheme, paintThemePref } from './lib/theme';
 import { attachToSession, loadSigner } from './lib/identity-attach';
 import { IDENTITY_HASH, takeIdentityLink } from './lib/identity-link';
 import { READER, ROLE } from './lib/identity-transport';
@@ -38,8 +38,6 @@ paintStoredTheme();
 followSystemTheme();
 // A choice in another tab or window of this origin paints here too, with no reload.
 watchThemePref(paintThemePref);
-watchAppearance(paintAppearance);
-void getAppearance().then(paintAppearance);
 // The gateway that serves this page can carry a white label. Its saved copy painted
 // the frame above; a changed answer paints the brand theme again.
 void loadBrand().then((isChanged) => {

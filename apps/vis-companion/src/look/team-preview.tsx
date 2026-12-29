@@ -10,14 +10,12 @@ import { AgentDock } from '../components/AgentDock';
 import { type ArrowMode, TeamArrows, TeamView } from '../components/team-view';
 import { TurnAgents } from '../components/AgentTeam';
 import { exampleTeam, started } from './team-example';
-import { getAppearance, watchAppearance, watchThemePref } from '../lib/storage';
-import { paintAppearance, paintStoredTheme, paintThemePref } from '../lib/theme';
+import { watchThemePref } from '../lib/storage';
+import { paintStoredTheme, paintThemePref } from '../lib/theme';
 import '../index.css';
 
 paintStoredTheme();
 watchThemePref(paintThemePref);
-watchAppearance(paintAppearance);
-void getAppearance().then(paintAppearance);
 
 const noop = () => {};
 function PreviewComposer({ live }: { live: boolean }) {
