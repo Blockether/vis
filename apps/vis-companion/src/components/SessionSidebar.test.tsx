@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { SessionSidebar } from './SessionSidebar';
 
@@ -21,4 +21,18 @@ it('paints the docked sidebar in place while the file tree loads', async () => {
   } finally {
     HTMLElement.prototype.animate = original;
   }
+});
+
+it('keeps the dock position of a temporarily unavailable Live tab', () => {
+  const sidebar = (live: boolean) => <SessionSidebar client={{ suggestFiles: async () => [] }}
+    sid="conditional" selected="files" onSelect={vi.fn()} onOpen={vi.fn()} onClose={vi.fn()}
+    files={null} review={null} processes={null} live={live && <div>Session view</div>} />;
+  const view = render(sidebar(true));
+  fireEvent.click(screen.getByRole('button', { name: 'Split right' }));
+  fireEvent.click(screen.getAllByRole('button', { name: 'Group actions' })[1]);
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Live' }));
+  view.rerender(sidebar(false));
+  expect(screen.queryByRole('tab', { name: 'Live' })).toBeNull();
+  view.rerender(sidebar(true));
+  expect(screen.getAllByRole('tablist')[1]).toHaveTextContent('Live');
 });

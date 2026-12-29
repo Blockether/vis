@@ -57,6 +57,7 @@ function fileIndex(rows: FileSuggestion[]) {
 }
 
 type Props = {
+  instance?: string;
   client: Pick<GatewayClient, 'suggestFiles'> & { base?: string };
   sid: string;
   onOpen: (path: string) => void;
@@ -174,8 +175,8 @@ function TreeButton({ browse, visible, onVisible, collapse, searching, empty, on
   );
 }
 
-export function FileFinder({ client, sid, onOpen, hasFiles }: Props) {
-  const key = (field: string) => client.base ? JSON.stringify([client.base, sid, 'finder', field]) : null;
+export function FileFinder({ client, sid, onOpen, hasFiles, instance }: Props) {
+  const key = (field: string) => client.base ? JSON.stringify([client.base, sid, 'finder', instance, field]) : null;
   const [query, setQuery] = useVisitState(key('query'), '');
   const [hidden, setHidden] = useVisitState(key('hidden'), false);
   const [revision, setRevision] = useState(0);

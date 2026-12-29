@@ -41,8 +41,8 @@ function visit(history: History, url: string): History {
   return { pages, index: pages.length - 1 };
 }
 
-export function BrowserPanel({ active, session, scope }: { active: boolean; session: string; scope: string }) {
-  const invoke = desktopInvoke();
+export function BrowserPanel({ active, session, scope, focused = true, embedded = false }: { focused?: boolean; embedded?: boolean; active: boolean; session: string; scope: string }) {
+  const invoke = embedded ? null : desktopInvoke();
   const recent = useBrowserHistory(scope);
   const [showHistory, setShowHistory] = useState(false);
   const field = useRef<HTMLInputElement>(null);
@@ -77,7 +77,7 @@ export function BrowserPanel({ active, session, scope }: { active: boolean; sess
   }, [loading, url]);
 
   useEffect(() => {
-    if (!active) return;
+    if (!active || !focused) return;
     function shortcut(event: KeyboardEvent) {
       if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'l') return;
       event.preventDefault();
@@ -86,7 +86,7 @@ export function BrowserPanel({ active, session, scope }: { active: boolean; sess
     }
     window.addEventListener('keydown', shortcut);
     return () => window.removeEventListener('keydown', shortcut);
-  }, [active]);
+  }, [active, focused]);
 
   function annotate(enabled: boolean) {
     setPicking(enabled);
@@ -191,8 +191,8 @@ export function BrowserPanel({ active, session, scope }: { active: boolean; sess
 
   if (!active && !url) return null;
   return (
-    <section aria-label="Browser" hidden={!active} className="flex min-h-0 flex-1 flex-col hidden:hidden">
-      <form className="flex shrink-0 items-center gap-(--layout-icon-gap) border-b border-edge edge-start edge-end py-(--layout-sm)"
+    <section aria-label="Browser" hidden={!active} className="@container flex min-h-0 flex-1 flex-col hidden:hidden">
+      <form className="flex @max-sm:flex-wrap @max-sm:justify-between shrink-0 items-center gap-(--layout-icon-gap) border-b border-edge edge-start edge-end py-(--layout-sm)"
         onSubmit={(event) => {
           event.preventDefault();
           const destination = webAddress(draft ?? url);
@@ -209,7 +209,7 @@ export function BrowserPanel({ active, session, scope }: { active: boolean; sess
           onClick={() => go(history.pages[history.index + 1], 1)}><KeyArrowIcon direction="right" /></Button>
         <Button size="icon" variant="ghost" aria-label="Reload" title="Reload" disabled={!url}
           onClick={() => go(url)}><RefreshIcon isBusy={loading} /></Button>
-        <Input ref={field} className="flex-1" htmlSize={1} aria-label="Address" placeholder="URL or search"
+        <Input ref={field} className="flex-1 @max-sm:order-first @max-sm:basis-full" htmlSize={1} aria-label="Address" placeholder="URL or search"
           value={draft ?? url} spellCheck={false} autoCorrect="off" autoCapitalize="none" inputMode="url" autoComplete="off"
           onFocus={(event) => event.target.select()} onChange={(event) => { setError(''); setDraft(event.target.value); }}
           onKeyDown={(event) => {

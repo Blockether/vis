@@ -167,3 +167,37 @@ it('offers one device list and changes size without replacing the live frame', (
   click('Toggle device toolbar');
   expect(first.style.transform).toBe('');
 });
+
+it('keeps pages mounted across nested splits and scopes address shortcuts', () => {
+  render(<Sidebar sid="workspace" />);
+  enter('localhost:5173/first');
+  const first = page();
+  click('Split right');
+  expect(screen.getAllByRole('textbox', { name: 'Address' })).toHaveLength(2);
+  fireEvent.keyDown(window, { key: 'l', metaKey: true });
+  expect(screen.getAllByRole('textbox', { name: 'Address' })[1]).toHaveFocus();
+  fireEvent.click(screen.getAllByRole('button', { name: 'Group actions' })[1]);
+  fireEvent.click(screen.getByText('Split down'));
+  expect(screen.getAllByRole('separator')).toHaveLength(2);
+  expect(page()).toBe(first);
+});
+
+it('moves a tab to another header without recreating its page', () => {
+  render(<Sidebar sid="move" />);
+  enter('localhost:5173/move');
+  const first = page();
+  click('Split right');
+  const [source, target] = screen.getAllByRole('tab', { name: 'Browser' });
+  source.setPointerCapture = vi.fn();
+  const hit = document.elementFromPoint;
+  document.elementFromPoint = () => target;
+  try {
+    fireEvent.pointerDown(source, { button: 0, pointerId: 1, clientX: 10 });
+    fireEvent.pointerMove(source, { pointerId: 1, clientX: 300 });
+    fireEvent.pointerUp(source, { pointerId: 1, clientX: 300 });
+    expect(screen.getAllByRole('tablist')[1].querySelectorAll('[role=tab]')).toHaveLength(2);
+    expect(page()).toBe(first);
+  } finally {
+    document.elementFromPoint = hit;
+  }
+});

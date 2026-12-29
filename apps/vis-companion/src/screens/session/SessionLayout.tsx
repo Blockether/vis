@@ -1,9 +1,12 @@
 import { TeamView } from '../../components/team-view';
 import { ExportChoices } from '../../components/SessionExportMenu';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { AppRevealContext, SessionAppViewsContext, SessionAppsReadContext } from '../../components/app-view';
 import { BackgroundTasks } from '../../components/BackgroundTasks';
 import { ProviderSettingsContext } from '../../components/chat-content';
+import { FileFinder } from '../../components/FileFinder';
+import { useVisitState } from '../../lib/review-memory';
+import { nextActiveFile, withOpenFile, type OpenFile } from '../../lib/open-files';
 import { FilePanel } from '../../components/FilePanel';
 import { FilePreview } from '../../components/FilePreview';
 import { HumanInputPrompt } from '../../components/HumanInputPrompt';
@@ -29,6 +32,31 @@ import { ScopedSettingsScreen } from '../settings/ScopedSettingsScreen';
 import { SessionFooter } from './SessionFooter';
 import { TranscriptPane } from './TranscriptPane';
 import type { SessionViewModel } from './model';
+
+function WorkspaceFiles({ model, id }: { model: SessionViewModel; id: string }) {
+  const { client, sid } = model.route;
+  const { fileComments, addFileComment, dropFileComment, promptFileComments, openPath } = model.sessionFiles;
+  const { panelKey, docksPanel } = model.appViews;
+  const [files, setFiles] = useVisitState<OpenFile[]>(panelKey + id + ':files', []);
+  const [active, select] = useVisitState<string | null>(panelKey + id + ':active', null);
+  return <>
+    <FileFinder client={client} sid={sid} instance={id} hasFiles={docksPanel && files.length > 0}
+      onOpen={path => {
+        if (!docksPanel) return openPath(path);
+        setFiles(current => withOpenFile(current, { path }));
+        select(path);
+      }} />
+    {docksPanel && files.length > 0 && <div className="min-h-0 flex-1">
+      <FilePanel client={client} sid={sid} files={files} active={active} onSelect={select}
+        onCloseFile={path => {
+          select(nextActiveFile(files, path, active));
+          setFiles(files.filter(file => file.path !== path));
+        }}
+        onClose={() => setFiles([])} comments={fileComments} onAddComment={addFileComment}
+        onDropComment={dropFileComment} onPrompt={promptFileComments} />
+    </div>}
+  </>;
+}
 
 function SessionPanels({ model }: { model: SessionViewModel }) {
   const { client, subscriptions, sid } = model.route;
@@ -57,6 +85,7 @@ function SessionPanels({ model }: { model: SessionViewModel }) {
   const { isSubagent } = model.headerModel;
   const { closeApp } = model.sessionShortcuts;
 
+  const [taskPane, setTaskPane] = useState<HTMLDivElement | null>(null);
   const rightPanel = (processes: ReactNode) => (
     <SessionSidebar
       key={JSON.stringify([panelKey, session?.root])}
@@ -65,13 +94,14 @@ function SessionPanels({ model }: { model: SessionViewModel }) {
       client={client}
       sid={sid}
       selected={selectedTab}
-      processes={processes}
+      processes={processes && <div className="contents" ref={setTaskPane}>{processes}</div>}
       onSelect={(id) => {
         setSideTab(id);
         setPanelChoice(true);
       }}
       onClose={() => setPanelChoice(false)}
       onOpen={openPath}
+      fileGroup={id => <WorkspaceFiles key={id} id={id} model={model} />}
       files={
         openFiles.length > 0 && docksPanel ? (
           <FilePanel
@@ -119,7 +149,7 @@ function SessionPanels({ model }: { model: SessionViewModel }) {
         sid={sid}
         views={sessionLiveViews}
         enabled={!client.isMember && !!subscriptions && isActive && !artifactsOpen && !isSubagent}
-        open={isPanelOpen && selectedTab === 'processes'}
+        open={isPanelOpen && (taskPane !== null || selectedTab === 'processes')}
         onClose={() => setPanelChoice(false)}
         onOpen={() => {
           if (pickedApp?.slot === 'sidebar') setPickedAppId(null);

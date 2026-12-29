@@ -1,8 +1,8 @@
-import { useId, type ReactNode, type Ref } from 'react';
+import { Fragment, useId, type ButtonHTMLAttributes, type ReactNode, type Ref } from 'react';
 import { cn } from '@/lib/utils';
 import { ButtonBase } from './button';
 
-type Choice = { id: string; label: string; icon?: ReactNode; hint?: string };
+type Choice = { id: string; label: string; icon?: ReactNode; hint?: string; after?: ReactNode; events?: ButtonHTMLAttributes<HTMLButtonElement> };
 
 export function Tabs({ label, choices, selected, onSelect, children, className, panelClassName, bar, digest = false, ref }: {
   ref?: Ref<HTMLDivElement>;
@@ -32,8 +32,9 @@ export function Tabs({ label, choices, selected, onSelect, children, className, 
       digest && 'sticky top-(--step-row-height) z-9 bg-ink bleed gap-(--layout-lg) @lg:gap-(--layout-xl)',
     )}>
       {choices.map((choice, index) => (
+        <Fragment key={choice.id}>
         <ButtonBase
-          key={choice.id}
+          {...choice.events}
           id={`${id}-${index}`}
           type="button"
           role="tab"
@@ -82,6 +83,8 @@ export function Tabs({ label, choices, selected, onSelect, children, className, 
           {digest ? <span className="inline-flex items-center">{choice.label}</span> : bar?.compact && choice.icon && index !== selectedAt
             ? <span className="@max-sm:sr-only">{choice.label}</span> : choice.label}
         </ButtonBase>
+        {choice.after}
+        </Fragment>
       ))}
     </div>
   );

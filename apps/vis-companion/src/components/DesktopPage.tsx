@@ -90,6 +90,7 @@ export function DesktopPage({ ref, invoke, active, url, userAgent, scale, onPage
     const overlays = new MutationObserver(place);
     overlays.observe(document.body, { childList: true });
     window.addEventListener('resize', place);
+    document.addEventListener('scroll', place, true);
     document.addEventListener('visibilitychange', place);
     place();
     return () => {
@@ -97,6 +98,7 @@ export function DesktopPage({ ref, invoke, active, url, userAgent, scale, onPage
       resize.disconnect();
       overlays.disconnect();
       window.removeEventListener('resize', place);
+      document.removeEventListener('scroll', place, true);
       document.removeEventListener('visibilitychange', place);
       if (attached.current) update({ kind: 'close' });
       attached.current = false;
@@ -109,6 +111,6 @@ export function DesktopPage({ ref, invoke, active, url, userAgent, scale, onPage
     const action: Action = { kind: 'route', route: route && proxyOptions(route) };
     enqueue(() => invoke('browser_panel_update', { action }), onError);
   }, [invoke, route, onError]);
-  useLayoutEffect(() => position.current(), [active, scale]);
+  useLayoutEffect(() => position.current());
   return <div ref={slot} className="min-h-0 flex-1" />;
 }
