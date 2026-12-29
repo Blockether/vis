@@ -553,6 +553,8 @@ async def proof() -> str:
             .position(|runtime| runtime.descriptor().id == *id)
             .unwrap();
         let runtime = Arc::new(interpreter::bind(runtimes.swap_remove(idx), &settings).unwrap());
+        // The worker before this one took its scratch directory with it.
+        fs::create_dir_all(&work_dir).unwrap();
         source(&snapshot_dir, file, code);
         let (worker, bound, declaration) = start(runtime, &resources, user.clone(), Snapshot {
             id: NativeRandom.uuid().unwrap(),
