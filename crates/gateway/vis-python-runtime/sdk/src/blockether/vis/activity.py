@@ -12,8 +12,6 @@ import inspect
 import math
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, fields
-from itertools import groupby
-from operator import attrgetter
 from typing import Any, ClassVar, Literal, Self, TypeAlias, cast
 
 from blockether.vis._contracts import (
@@ -686,12 +684,17 @@ class ActivityShell(_ActivityBlock):
 
     def to_wire(self) -> dict[str, Any]:
         """Return the wire dict of this shell activity. Each part has the lines of one stream."""
+        # Some runtimes have no `itertools`, and an extension of theirs loads this module too.
+        parts: list[tuple[str, list[str]]] = []
+        for line in self.lines:
+            if not parts or parts[-1][0] != line.stream:
+                parts.append((line.stream, []))
+            parts[-1][1].append(line.text)
         value: dict[str, Any] = {
             "type": self.type,
             "command": list(self.command),
             "output": [
-                {"stream": stream, "text": "\n".join(line.text for line in lines)}
-                for stream, lines in groupby(self.lines, key=attrgetter("stream"))
+                {"stream": stream, "text": "\n".join(text)} for stream, text in parts
             ],
         }
         if self.omitted_lines is not None:

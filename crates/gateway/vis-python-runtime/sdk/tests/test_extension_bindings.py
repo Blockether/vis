@@ -1,6 +1,8 @@
 """Check that package metadata and Python bindings have separate owners."""
 
 import asyncio
+import subprocess
+import sys
 from dataclasses import dataclass
 from typing import Annotated
 
@@ -536,3 +538,25 @@ def test_callback_slots_and_app_names_do_not_change_on_reload():
     assert old.app_hooks[ref]() == "old"
     assert new.app_hooks[ref]() == "new"
     assert old.callbacks.keys() == new.callbacks.keys()
+
+
+# A small runtime has none of these modules, and an extension loads the SDK in it too.
+ABSENT = """
+import builtins
+absent = {"concurrent", "enum", "gzip", "itertools", "logging", "mimetypes", "queue", "urllib"}
+load = builtins.__import__
+def guarded(name, globals=None, locals=None, fromlist=(), level=0):
+    owner = (globals or {}).get("__name__", "")
+    if level == 0 and owner.startswith("blockether.vis") and name.partition(".")[0] in absent:
+        raise ImportError(f"{owner} loads {name}")
+    return load(name, globals, locals, fromlist, level)
+builtins.__import__ = guarded
+from blockether.vis import Extension, _binding, _extension_bindings, activity, errors
+"""
+
+
+def test_an_extension_loads_the_sdk_in_a_runtime_with_few_modules():
+    loaded = subprocess.run(
+        [sys.executable, "-c", ABSENT], capture_output=True, text=True, check=False
+    )
+    assert loaded.returncode == 0, loaded.stderr
