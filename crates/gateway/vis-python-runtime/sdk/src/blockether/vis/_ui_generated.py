@@ -1225,9 +1225,7 @@ def _ui_section(
 
 def _ui_select(
     name: str,
-    options: Iterable[
-        str | _types.ViewComponentVariant40OptionsItem | Mapping[str, JSONValue]
-    ],
+    options: Iterable[str | Mapping[str, object]],
     *,
     is_multiple: bool = False,
     when: JSONInput | EllipsisType = ...,
@@ -1565,9 +1563,7 @@ def _ui_timeline(
 
 def _ui_toggle(
     name: str,
-    options: Iterable[
-        str | _types.ViewComponentVariant18OptionsItem | Mapping[str, JSONValue]
-    ],
+    options: Iterable[str | Mapping[str, object]],
     *,
     is_multiple: bool = False,
     when: JSONInput | EllipsisType = ...,

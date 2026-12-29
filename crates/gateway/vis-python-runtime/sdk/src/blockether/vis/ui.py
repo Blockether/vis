@@ -340,10 +340,8 @@ def _canvas_edge(source_id: object, spec: Mapping[str, JSONInput]) -> CanvasValu
 
 
 def _toggle_options(
-    options: Iterable[
-        str | _types.ViewComponentVariant18OptionsItem | Mapping[str, JSONValue]
-    ],
-) -> list[_types.ViewComponentVariant18OptionsItem | Mapping[str, JSONValue]]:
+    options: Iterable[str | Mapping[str, object]],
+) -> list[Mapping[str, object]]:
     return [_toggle_option(one) if isinstance(one, str) else one for one in options]
 
 
@@ -1062,7 +1060,7 @@ class Diff(Node):
         )
 
     @property
-    def threads(self) -> list[dict[str, Any]]:
+    def threads(self) -> list[_types.ViewThread]:
         """The threads on the lines of this diff, as the surfaces paint them."""
         return list(self._view._node_state(self.node_id).get("threads") or [])
 
@@ -1089,7 +1087,7 @@ class Thread(Node):
     """One conversation between people and the owner of the app."""
 
     @property
-    def messages(self) -> list[dict[str, Any]]:
+    def messages(self) -> list[_types.ViewMessage]:
         """The messages of this thread, oldest first."""
         return list(self._view._node_state(self.node_id).get("messages") or [])
 
@@ -1133,7 +1131,7 @@ class Scene(_KeyedNode):
         return self._op("append", meshes=[_ui_scene_mesh(mesh_id, vertices, faces)])
 
     @property
-    def objects(self) -> dict[str, dict[str, Any]]:
+    def objects(self) -> dict[str, _types.ViewSceneObject]:
         """The objects of this scene as the host holds them, by id."""
         held = self._view._node_state(self.node_id).get("objects") or []
         return {one["id"]: one for one in held}
@@ -1209,7 +1207,7 @@ class Canvas(_KeyedNode):
         return self.put(_ui_canvas_text(item_id, title, **spec))
 
     @property
-    def threads(self) -> list[dict[str, Any]]:
+    def threads(self) -> list[_types.ViewThread]:
         """The threads of the items on this canvas."""
         return list(self._view._node_state(self.node_id).get("threads") or [])
 
@@ -1252,7 +1250,7 @@ class Canvas(_KeyedNode):
         return self._op("set", selected_ids=[str(card_id) for card_id in card_ids])
 
     @property
-    def cards(self) -> dict[str, dict[str, Any]]:
+    def cards(self) -> dict[str, _types.ViewCanvasCard]:
         """The items of this canvas as the host holds them, by ID."""
         held = self._view._node_state(self.node_id).get("cards") or []
         return {one["id"]: one for one in held}

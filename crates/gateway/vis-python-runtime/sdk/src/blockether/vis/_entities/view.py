@@ -37,6 +37,7 @@ from typing import (
     TypedDict,
     TypeVar,
     Unpack,
+    cast,
 )
 
 import blockether.vis as _vis
@@ -411,7 +412,6 @@ class View(Entity):
 
     title: str = field("title", "The title of the view.")
     placement: Placement = field("placement", "The place that shows the view.")
-
     _validators: _Validators
     _watches: dict[tuple[int, int], tuple[str, builtins.list[_Watch]]]
     _watch_worker: Thread | None
@@ -463,7 +463,7 @@ class View(Entity):
     def open(
         cls,
         title: str,
-        *nodes: Mapping[str, Any] | Sequence[Mapping[str, Any]],
+        *nodes: Mapping[str, object] | Sequence[Mapping[str, object]],
         placement: Placement = "session",
         key: str | None = None,
         on_event: Callable[[ui.ViewEvent], object] | None = None,
@@ -502,7 +502,7 @@ class View(Entity):
     @operation("View.attach", kind="classmethod", result=_view)
     def attach(
         cls,
-        app: Mapping[str, Any],
+        app: Mapping[str, object],
         *,
         on_event: Callable[[ui.ViewEvent], object] | None = None,
         on_reload: Callable[[dict[str, Any]], object] | None = None,
@@ -682,7 +682,7 @@ class View(Entity):
 
     @_io
     def update(
-        self, *nodes: Mapping[str, Any] | Sequence[Mapping[str, Any]]
+        self, *nodes: Mapping[str, object] | Sequence[Mapping[str, object]]
     ) -> _Work[None]:
         """Replace the UI nodes in this view."""
         yield from self._write_buffer()
@@ -708,15 +708,17 @@ class View(Entity):
     @_io
     def state(self) -> _Work[dict[str, Any] | None]:
         """Return the current view picture."""
-        return (yield from self._read_state())
+        view = yield from self._read_state()
+        # The fields of a node depend on its type, so an author reads an open tree.
+        return cast("dict[str, Any] | None", view)
 
-    def _read_state(self, name: str = "state") -> _Work[dict[str, Any] | None]:
+    def _read_state(self, name: str = "state") -> _Work[_types.ViewLiveView | None]:
         yield from self._write_buffer()
         answer = self._settle((yield (name, {})))
         self._last_read = time.monotonic()
         return answer.get("view")
 
-    def _watch_ready(self, reply: Mapping[str, Any]) -> str | None:
+    def _watch_ready(self, reply: _types.SdkViewWatchReply) -> str | None:
         ready = reply.get("readiness")
         if ready == "closed":
             with self._lock:
@@ -938,7 +940,7 @@ class View(Entity):
         return self._find_node(held, node_id)
 
     @staticmethod
-    def _find_node(view: dict[str, Any] | None, node_id: str) -> dict[str, Any]:
+    def _find_node(view: Mapping[str, Any] | None, node_id: str) -> dict[str, Any]:
         stack = list((view or {}).get("nodes") or [])
         while stack:
             node = stack.pop(0)
@@ -1334,7 +1336,7 @@ class View(Entity):
         await _await_twin(self.close(**self._ending(kind, error)))
         return False
 
-    def _app_call(self, name: str, **fields: Any) -> _Work[dict[str, Any]]:
+    def _app_call(self, name: str, **fields: object) -> _Work[dict[str, Any]]:
         yield from self._write_buffer()
         return self._settle((yield (name, fields)))
 
@@ -1369,7 +1371,7 @@ class View(Entity):
     @_io
     def set_status(
         self, submission_id: object, status: str, *, note: str | None = None
-    ) -> _Work[dict[str, Any] | None]:
+    ) -> _Work[_types.ViewSubmission | None]:
         """Advance the status of a submission."""
         answer = yield from self._app_call(
             "set_status", submission_id=str(submission_id), status=status, note=note
@@ -1387,42 +1389,43 @@ class View(Entity):
     @_io
     def submissions(
         self, status: str | None = None
-    ) -> _Work[builtins.list[dict[str, Any]]]:
+    ) -> _Work[builtins.list[_types.ViewSubmission]]:
         """Return the app receipts, oldest first, with an optional status filter."""
         self._check_status(status)
         view = yield from self._read_state("submissions")
         return [
-            dict(row)
-            for row in (view or {}).get("submissions", [])
+            row.copy()
+            for row in (view.get("submissions", []) if view else [])
             if status is None or row.get("status") == status
         ]
 
     @_io
-    def submission(self, submission_id: object) -> _Work[dict[str, Any]]:
+    def submission(self, submission_id: object) -> _Work[_types.ViewSubmission]:
         """Return a receipt by id. An unknown id raises KeyError."""
         view = yield from self._read_state("submission")
         wanted = str(submission_id)
-        for receipt in (view or {}).get("submissions", []):
+        for receipt in view.get("submissions", []) if view else []:
             if receipt.get("id") == wanted:
-                return dict(receipt)
+                return receipt.copy()
         raise KeyError(f"this app has no submission {wanted!r}")
 
     @_io
     def thread(
         self, node_id: object, thread_id: str | None = None
-    ) -> _Work[dict[str, Any]]:
+    ) -> _Work[_types.ViewThread]:
         """Return a thread of a thread, diff, or canvas node."""
         view = yield from self._read_state("thread")
         node = self._find_node(view, str(node_id))
         if node.get("type") == "thread":
-            return {
+            thread = {
                 k: node[k]
                 for k in ("id", "anchor", "messages", "draft", "is_resolved")
                 if k in node
             }
+            return cast("_types.ViewThread", thread)
         for found in node.get("threads") or []:
             if found.get("id") == thread_id:
-                return dict(found)
+                return cast("_types.ViewThread", dict(found))
         raise KeyError(f"node {node_id!r} has no thread {thread_id!r}")
 
     @_io
