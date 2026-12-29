@@ -1,4 +1,5 @@
 //! Owner claim against the real installation record, ledgers and anchors.
+mod sharing;
 use super::*;
 use crate::client_proof::{site::Site, tests::pair};
 use crate::identity_files::bootstrap::verify_genesis;
@@ -2284,7 +2285,12 @@ async fn a_member_reads_only_a_shared_project_until_it_is_withdrawn() {
         rooms["sessions"][0]["spaces"],
         json!([room["spaces"][0]["id"]])
     );
-    post("chat/unshare", &auth, change).await.unwrap();
+    let access = post("chat/access", &auth, json!({"local":linked}))
+        .await
+        .unwrap();
+    let who = &access["people"][0];
+    let withdraw = json!({"local":linked,"person":who["id"],"admission":who["admission"]});
+    post("chat/unshare", &auth, withdraw).await.unwrap();
     assert_eq!(
         post("projects/sessions", &bob_auth, page.clone())
             .await
