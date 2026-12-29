@@ -26,7 +26,7 @@ export async function checkSidebars(browser, base) {
       await page.evaluate(() => { document.documentElement.dataset.style = 'modern'; });
       await page.evaluate(() => document.fonts.ready);
     };
-    const widths = touch ? [320, 359, 360, 390, 639, 640, 767, 768, 1024] : [320, 520, 640, 1280, 1440];
+    const widths = touch ? [320, 359, 360, 390, 639, 640, 767, 768, 1024] : [320, 520, 574, 639, 640, 1280, 1440];
     const resize = async (width) => {
       await page.setViewportSize({ width, height: 900 });
       // Changing the docking mode remounts the panel after the media query fires.
@@ -39,6 +39,15 @@ export async function checkSidebars(browser, base) {
       for (const width of widths) {
         await resize(width);
         settings.set(width, await search(page.locator('.settings-view nav .search-band')));
+        const nav = page.locator('.settings-view nav');
+        assert.equal(await nav.evaluate((el) => el.scrollWidth - el.clientWidth), 0, 'Settings scroll at ' + width);
+        const add = nav.getByRole('button', { name: 'Add machine', exact: true });
+        if (touch) assert.ok(await add.evaluate((el) => {
+          const box = el.getBoundingClientRect();
+          const x = box.left + box.width / 2;
+          const y = box.top + box.height / 2;
+          return [-21, 21].every((dy) => el.contains(document.elementFromPoint(x, y + dy)));
+        }), 'Add machine reach at ' + width);
         const application = page.getByRole('button', { name: 'Application', exact: true });
         assert.equal(await application.evaluate((el) => el.offsetHeight), rowHeight);
         const close = page.locator('.settings-view > [data-slot=dialog-header] [data-slot=close-button] svg');
