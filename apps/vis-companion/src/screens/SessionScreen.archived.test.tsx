@@ -40,7 +40,7 @@ describe('an archived session', () => {
     for (const band of [header, bar]) expect(band).toHaveClass('pane-header-height', 'box-content');
     expect(bar.className).not.toMatch(/(?<![\w-])(?:p|py|pt|pb|h|min-h)-/);
     const button = screen.getByRole('button', { name: 'Unarchive' });
-    expect(button).toHaveClass('h-6', 'mouse:h-5');
+    expect(button).toHaveClass('h-(--layout-inline-height)', 'min-h-(--layout-inline-height)');
   });
 
   it('replaces the composer when the archive arrives, and Unarchive gives the draft back', async () => {

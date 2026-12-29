@@ -2,26 +2,26 @@
 @layer base {
   :root {
     /* Shared scale for control padding, list gaps and content margins. */
-    --layout-hairline: --spacing(0.5);
-    --layout-xs: --spacing(1);
-    --layout-compact: --spacing(1.5);
-    --layout-sm: --spacing(2);
-    --layout-tab: --spacing(2.25);
-    --layout-control: --spacing(2.5);
-    --layout-md: --spacing(3);
-    --layout-wide: --spacing(3.5);
-    --layout-lg: --spacing(4);
-    --layout-control-wide: --spacing(4.5);
-    --layout-xl: --spacing(5);
-    --layout-xxl: --spacing(6);
-    --layout-rail: --spacing(7);
-    --layout-action: --spacing(8);
-    --layout-button: --spacing(10);
-    --layout-touch: --spacing(12);
-    --layout-tray: --spacing(14);
-    --layout-panel: --spacing(16);
-    --layout-sheet: --spacing(20);
-    --layout-hero: --spacing(24);
+    --layout-hairline: var(--vis-space-hairline);
+    --layout-xs: var(--vis-space-xs);
+    --layout-compact: var(--vis-space-compact);
+    --layout-sm: var(--vis-space-sm);
+    --layout-tab: var(--vis-space-tab);
+    --layout-control: var(--vis-space-control);
+    --layout-md: var(--vis-space-md);
+    --layout-wide: var(--vis-space-wide);
+    --layout-lg: var(--vis-space-lg);
+    --layout-control-wide: var(--vis-space-control-wide);
+    --layout-xl: var(--vis-space-xl);
+    --layout-xxl: var(--vis-space-xxl);
+    --layout-rail: var(--vis-space-rail);
+    --layout-action: var(--vis-space-action);
+    --layout-button: var(--vis-space-button);
+    --layout-touch: var(--vis-space-touch);
+    --layout-tray: var(--vis-space-tray);
+    --layout-panel: var(--vis-space-panel);
+    --layout-sheet: var(--vis-space-sheet);
+    --layout-hero: var(--vis-space-hero);
     --layout-pixel: 1px;
     --layout-character: 1ch;
     --layout-marker: 2ch;
@@ -32,7 +32,7 @@
     --layout-math-padding: 0.25em;
     --layout-inspector: 26rem;
     --layout-composer-line: max(0px, calc((1lh - 1.32em) / 2));
-    --layout-visualization: 8px;
+    --layout-visualization: var(--vis-visualization-inset);
     --layout-live-inset: max(var(--layout-edge), env(safe-area-inset-left), env(safe-area-inset-right));
     --layout-fixed-3: 3px;
     --layout-fixed-5: 5px;
@@ -49,62 +49,98 @@
     --layout-trace-cell: 7.83px;
     --layout-toolbar: 6.93px;
     --layout-safe-left: env(safe-area-inset-left);
-    --layout-safe-left-plus-sm: calc(env(safe-area-inset-left) + 0.5rem);
-    --layout-safe-left-md: max(0.75rem, env(safe-area-inset-left));
-    --layout-safe-left-plus-md: calc(env(safe-area-inset-left) + 0.75rem);
-    --layout-safe-left-wide: max(0.875rem, env(safe-area-inset-left));
-    --layout-safe-left-lg: max(1rem, env(safe-area-inset-left));
-    --layout-safe-left-xl: max(1.25rem, env(safe-area-inset-left));
-    --layout-safe-left-xxl: max(1.5rem, env(safe-area-inset-left));
+    --layout-safe-left-plus-sm: calc(env(safe-area-inset-left) + var(--layout-sm));
+    --layout-safe-left-md: max(var(--layout-md), env(safe-area-inset-left));
+    --layout-safe-left-plus-md: calc(env(safe-area-inset-left) + var(--layout-md));
+    --layout-safe-left-wide: max(var(--layout-wide), env(safe-area-inset-left));
+    --layout-safe-left-lg: max(var(--layout-lg), env(safe-area-inset-left));
+    --layout-safe-left-xl: max(var(--layout-xl), env(safe-area-inset-left));
+    --layout-safe-left-xxl: max(var(--layout-xxl), env(safe-area-inset-left));
     --layout-safe-right: env(safe-area-inset-right);
-    --layout-safe-right-xs: max(0.25rem, env(safe-area-inset-right));
-    --layout-safe-right-plus-sm: calc(env(safe-area-inset-right) + 0.5rem);
-    --layout-safe-right-md: max(0.75rem, env(safe-area-inset-right));
-    --layout-safe-right-plus-md: calc(env(safe-area-inset-right) + 0.75rem);
-    --layout-safe-right-wide: max(0.875rem, env(safe-area-inset-right));
-    --layout-safe-right-lg: max(1rem, env(safe-area-inset-right));
-    --layout-safe-right-xxl: max(1.5rem, env(safe-area-inset-right));
+    --layout-safe-right-xs: max(var(--layout-xs), env(safe-area-inset-right));
+    --layout-safe-right-plus-sm: calc(env(safe-area-inset-right) + var(--layout-sm));
+    --layout-safe-right-md: max(var(--layout-md), env(safe-area-inset-right));
+    --layout-safe-right-plus-md: calc(env(safe-area-inset-right) + var(--layout-md));
+    --layout-safe-right-wide: max(var(--layout-wide), env(safe-area-inset-right));
+    --layout-safe-right-lg: max(var(--layout-lg), env(safe-area-inset-right));
+    --layout-safe-right-xxl: max(var(--layout-xxl), env(safe-area-inset-right));
     --layout-safe-bottom: env(safe-area-inset-bottom);
-    --layout-safe-bottom-plus-sm: calc(env(safe-area-inset-bottom) + 0.5rem);
-    --layout-safe-bottom-plus-control: calc(env(safe-area-inset-bottom) + 0.625rem);
-    --layout-safe-bottom-md: max(0.75rem, env(safe-area-inset-bottom));
-    --layout-safe-bottom-plus-md: calc(env(safe-area-inset-bottom) + 0.75rem);
-    --layout-safe-bottom-lg: max(1rem, env(safe-area-inset-bottom));
-    --layout-safe-bottom-action: max(2rem, env(safe-area-inset-bottom));
+    --layout-safe-bottom-plus-sm: calc(env(safe-area-inset-bottom) + var(--layout-sm));
+    --layout-safe-bottom-plus-control: calc(env(safe-area-inset-bottom) + var(--layout-control));
+    --layout-safe-bottom-md: max(var(--layout-md), env(safe-area-inset-bottom));
+    --layout-safe-bottom-plus-md: calc(env(safe-area-inset-bottom) + var(--layout-md));
+    --layout-safe-bottom-lg: max(var(--layout-lg), env(safe-area-inset-bottom));
+    --layout-safe-bottom-action: max(var(--layout-action), env(safe-area-inset-bottom));
     --layout-safe-top: env(safe-area-inset-top);
-    --layout-safe-top-plus-sm: calc(env(safe-area-inset-top) + 0.5rem);
-    --layout-safe-top-lg: max(1rem, env(safe-area-inset-top));
-    --layout-safe-top-xl: max(1.25rem, env(safe-area-inset-top));
+    --layout-safe-top-plus-sm: calc(env(safe-area-inset-top) + var(--layout-sm));
+    --layout-safe-top-lg: max(var(--layout-lg), env(safe-area-inset-top));
+    --layout-safe-top-xl: max(var(--layout-xl), env(safe-area-inset-top));
 
-    --layout-menu-row: var(--layout-action);
-    --layout-menu-gap: --spacing(1.5);
-    --layout-menu-inset: var(--layout-gutter);
+    --layout-menu-row: var(--vis-menu-row-height);
+    --layout-menu-gap: var(--vis-menu-gap, var(--layout-compact));
+    --layout-menu-inset: var(--vis-menu-inset, var(--layout-gutter));
     --layout-menu-back-inset: calc(var(--layout-menu-inset) - var(--layout-menu-gap));
-    --layout-menu-padding: --spacing(1);
+    --layout-menu-padding: var(--vis-menu-padding);
     --layout-menu-control: calc(var(--layout-menu-row) - 2 * var(--layout-menu-padding));
 
     --layout-field: var(--layout-action);
-    --layout-field-inset: var(--layout-gutter);
-    --layout-field-block: var(--layout-compact);
+    --layout-input-height: max(var(--layout-control-min), var(--vis-field-height, var(--layout-field)));
+    --layout-field-inset: var(--vis-field-inset, var(--layout-gutter));
+    --layout-field-nested: calc(var(--layout-field-inset) + var(--layout-indent));
+    --layout-field-block: var(--vis-field-padding, var(--layout-compact));
+    --layout-footer-height: var(--vis-footer-height, var(--layout-field));
     --layout-icon-gap: var(--vis-action-gap);
     --layout-header: var(--vis-header-height);
+
+    --layout-inline-inset: var(--vis-button-inset, var(--layout-sm));
+    --layout-button-inset: var(--vis-button-inset, var(--layout-control));
+    --layout-button-wide-inset: var(--vis-button-inset, var(--layout-md));
+    --layout-button-padding: var(--vis-button-padding, var(--layout-hairline));
+    --layout-inline-height: var(--vis-inline-button-height);
+    --layout-search-margin: var(--vis-search-margin, var(--layout-sm));
+    --layout-picker-inset: var(--vis-picker-inset, var(--layout-sm));
+    --layout-segment-inset: var(--vis-picker-inset, var(--layout-control));
+    --layout-picker-gap: var(--vis-picker-gap, var(--layout-compact));
+    --layout-model-inset: var(--vis-model-picker-inset, var(--layout-gutter));
+    --layout-model-gap: var(--vis-model-picker-gap, var(--layout-md));
+    --layout-model-height: var(--vis-model-picker-row-height);
+    --layout-slider-height: var(--vis-slider-height);
+
+    /* A text control has an invisible extension. A compact picker has none. */
+    --layout-control-min: calc(var(--vis-touch-target) - --spacing(3));
+    --layout-compact-min: var(--vis-touch-target);
     @variant mouse {
-      --layout-menu-row: --spacing(6);
-      --layout-menu-padding: --spacing(0.5);
+      --layout-control-min: 0px;
+      --layout-compact-min: 0px;
     }
+    --layout-control-height: max(var(--layout-control-min), var(--vis-control-height));
+    --layout-choice-height: max(var(--layout-compact-min), var(--vis-choice-height, var(--vis-control-height)));
+    --layout-button-height: max(var(--layout-control-min), var(--vis-button-height, var(--vis-control-height)));
+    --layout-select-height: max(var(--layout-control-min), var(--vis-picker-height, var(--vis-control-height)));
+    --layout-compact-height: max(var(--layout-compact-min), var(--vis-compact-height));
+    --layout-inline-reach: max(0px, calc((var(--vis-touch-target) - var(--layout-inline-height)) / 2));
+    --layout-switch-height: var(--vis-switch-height);
+    --layout-switch-inset: var(--vis-switch-inset);
+
+    --layout-composer-padding: var(--vis-composer-padding, var(--layout-sm));
+    --layout-composer-gap: var(--vis-composer-gap, var(--layout-compact));
+    --layout-composer-line-padding: var(--vis-composer-line-padding, var(--layout-compact));
+    --layout-composer-min: var(--vis-composer-min-height);
+    --layout-composer-max: calc(4lh + 2 * var(--layout-composer-line-padding));
 
     /* A row in a list, a dialog or a menu starts on the same line as a pane header. */
     --layout-gutter: var(--layout-edge);
-    --layout-section: --spacing(3);
-    --layout-edge: --spacing(3);
-    --layout-gap: var(--layout-sm);
+    --layout-section: var(--vis-section-gap, var(--layout-md));
+    --layout-edge: var(--vis-edge, var(--layout-md));
+    --layout-gap: var(--vis-row-gap, var(--layout-sm));
     --layout-icon: var(--layout-lg);
-    --layout-row: --spacing(11);
-    --layout-project-row: var(--layout-row);
+    --layout-row: var(--vis-row-height);
+    --layout-project-row: var(--vis-project-row-height, var(--layout-row));
+    --layout-session-row: var(--vis-session-row-height, var(--layout-row));
 
     @variant pointer-fine {
-      --layout-row: --spacing(9);
-      --layout-project-row: var(--layout-rail);
+      --layout-project-row: var(--vis-project-row-height, var(--layout-rail));
+      --layout-session-row: var(--vis-session-row-height, --spacing(6.5));
     }
     --layout-indent: calc(var(--layout-icon) + var(--layout-gap));
     /* Keep room for names in deep trees, even in a narrow sidebar. */
@@ -115,9 +151,16 @@
     --layout-action-gutter: max(0px, calc(var(--layout-gutter) - var(--layout-action-inset)));
 
     @variant sm {
-      --layout-section: --spacing(4);
+      --layout-section: var(--vis-section-gap, var(--layout-lg));
+      --layout-composer-gap: var(--vis-composer-gap, var(--layout-gap));
     }
   }
+}
+
+/* Move the transcript and its full-width bands together. */
+.transcript-column {
+  --layout-edge: var(--vis-transcript-inset, var(--vis-edge, var(--layout-md)));
+  --layout-gutter: var(--layout-edge);
 }
 
 /* These calculations depend on the local rail or the device safe area. */
@@ -154,19 +197,32 @@
 /* Upright dots fill the middle 4 of 24 units of their icon. Their ink ends on the text line. */
 @utility dots-flush-end { margin-right: calc(var(--vis-icon-mark) * -10 / 24); }
 /* On a phone a band of the footer reaches both edges, and its text keeps the line of the transcript. */
+@utility composer-insets {
+  --layout-inner-inset: var(--vis-composer-inset);
+}
 @utility edge-inner {
-  padding-left: max(var(--layout-edge), env(safe-area-inset-left));
-  padding-right: max(var(--layout-edge), env(safe-area-inset-right));
+  padding-left: max(var(--layout-inner-inset, var(--layout-edge)), env(safe-area-inset-left));
+  padding-right: max(var(--layout-inner-inset, var(--layout-edge)), env(safe-area-inset-right));
 
   @variant sm {
-    padding-inline: calc(var(--layout-gutter) - var(--layout-pixel));
+    padding-inline: max(0px, calc(var(--layout-inner-inset, var(--layout-gutter)) - var(--layout-pixel)));
   }
+}
+
+/* The thumb travels its own width, leaving one inset on each side. */
+@utility switch-track {
+  --layout-switch-thumb: max(0px, calc(var(--layout-switch-height) - 2 * var(--layout-switch-inset)));
+  height: var(--layout-switch-height);
+  width: calc(var(--layout-switch-height) + var(--layout-switch-thumb));
+}
+@utility switch-small {
+  --layout-switch-height: var(--vis-switch-small-height);
 }
 
 /* The frame supplies the top border. Keep the fold divider inside the row. */
 @utility footer-row-height {
   box-sizing: border-box;
-  height: calc(var(--layout-field) - var(--layout-pixel));
+  height: calc(var(--layout-footer-height) - var(--layout-pixel));
 }
 
 @utility pane-header-height {
@@ -195,8 +251,8 @@
 @utility rail-list-row {
   display: flex;
   align-items: center;
-  gap: var(--layout-gap);
-  padding-inline: var(--layout-field-inset);
+  gap: var(--layout-rail-gap, var(--layout-gap));
+  padding-inline: var(--layout-rail-inset, var(--layout-gutter));
 }
 
 /* The model picker. Every line in it is `--color-dialog-edge`, the frame of each floating layer,
@@ -243,15 +299,19 @@
 /* Compact fields share a baseline and keep the full touch target. */
 @utility picker-height {
   &[data-slot], &[role="tab"] {
-    height: var(--vis-touch-target);
+    height: var(--layout-compact-height);
+  }
 
-    @variant mouse {
-      height: var(--layout-xxl);
-    }
+  &[data-slot="select-trigger"], &[data-slot="toggle-group"] {
+    height: max(var(--layout-compact-min), var(--vis-picker-height, var(--layout-compact-height)));
   }
 }
 
 @utility search-band {
+  --layout-rail-inset: var(--vis-search-inset, var(--layout-gutter));
+  --layout-rail-gap: var(--vis-search-gap, var(--layout-gap));
+  --layout-compact-height: max(var(--layout-compact-min), var(--vis-search-height, var(--vis-compact-height)));
+
   background: var(--color-input);
 
   & .rail-icon {
@@ -305,11 +365,11 @@
   display: flex;
   flex: 1;
   align-items: center;
-  gap: var(--layout-md);
+  gap: var(--layout-model-gap);
   min-width: 0;
-  min-height: --spacing(12);
+  min-height: var(--vis-provider-row-height);
   /* The logos stand under the mark of the search and over the mark of the slider. */
-  padding-inline: var(--layout-gutter);
+  padding-inline: var(--layout-model-inset);
   text-align: left;
 
   &:hover {
@@ -325,19 +385,15 @@
   display: flex;
   flex-shrink: 0;
   align-items: center;
-  gap: var(--layout-md);
-  height: calc(--spacing(9) + 1px);
-  padding-left: var(--layout-gutter);
+  gap: var(--layout-model-gap);
+  height: calc(var(--layout-slider-height) + 1px);
+  padding-left: var(--layout-model-inset);
   border-top: 1px solid var(--color-dialog-edge);
   background: var(--vis-color-button-bg);
   color: var(--vis-color-button-fg);
 
   & svg {
     color: var(--color-primary);
-  }
-
-  @variant mouse {
-    height: calc(--spacing(8) + 1px);
   }
 
   &:hover {
@@ -415,11 +471,10 @@
 }
 
 @utility project-list {
-  --layout-project-row: var(--layout-row);
+  --layout-row: var(--vis-project-item-height, var(--vis-row-height));
 
   @variant pointer-fine {
-    --layout-row: var(--layout-action);
-    --layout-project-row: var(--layout-rail);
+    --layout-row: var(--vis-project-item-height, var(--layout-action));
   }
 }
 
@@ -435,16 +490,21 @@
 }
 
 @utility settings-view {
-  --layout-project-row: var(--layout-row);
+  --layout-project-row: var(--vis-settings-row-height, var(--layout-row));
 
   @variant pointer-fine {
-    --layout-project-row: var(--layout-action);
+    --layout-project-row: var(--vis-settings-row-height, var(--layout-action));
   }
 
   & > [data-slot="dialog-header"] {
+    --layout-header: var(--vis-settings-header-height, var(--vis-header-height));
     @variant mouse {
-      --layout-header: var(--layout-button);
+      --layout-header: var(--vis-settings-header-height, var(--layout-button));
     }
+  }
+
+  & [data-slot="select-trigger"] {
+    --layout-settings-picker-gap: var(--vis-picker-gap, var(--layout-gap));
   }
 
   & nav {
@@ -455,13 +515,84 @@
 
 @utility settings-content {
   --layout-row: var(--layout-project-row);
-  --layout-section: var(--layout-sm);
+  --layout-section: var(--vis-settings-gap, var(--layout-sm));
 }
 
 @utility session-row-height {
-  min-height: var(--layout-row);
+  min-height: var(--layout-session-row);
+}
 
-  @variant pointer-fine {
-    min-height: --spacing(6.5);
-  }
+/* Keep these roles above rounded-none utilities. Only Modern opts in by default.
+   Full screens, icon actions and the middle of a segmented control stay flat. */
+:root [data-shaped] {
+  border-radius: var(--vis-button-radius, var(--vis-control-radius));
+}
+:root :is([data-slot='input'], [data-slot='commit-input'], [data-slot='textarea']) {
+  border-radius: var(--vis-field-radius, var(--vis-control-radius));
+}
+:root .search-band {
+  border-radius: var(--vis-search-radius, var(--vis-control-radius));
+}
+:root :is([data-slot='toggle-group'].picker-height, [data-slot='select-trigger']) {
+  border-radius: var(--vis-picker-radius, var(--vis-control-radius));
+}
+:root [data-slot='toggle'] {
+  border-radius: var(--vis-toggle-radius, var(--vis-control-radius));
+}
+:root :is([data-slot='switch'], [data-slot='switch-thumb']) {
+  border-radius: var(--vis-switch-radius, var(--vis-control-radius));
+}
+:root [data-slot='kbd'] {
+  border-radius: var(--vis-kbd-radius, var(--vis-control-radius));
+}
+:root [data-slot='tooltip-content'] {
+  border-radius: var(--vis-tooltip-radius, var(--vis-control-radius));
+}
+:root [data-code-block] {
+  border-radius: var(--vis-code-radius, var(--vis-control-radius));
+}
+
+:root [data-transcript-preview] {
+  border-radius: var(--vis-preview-radius, var(--vis-surface-radius));
+}
+:root [data-table-frame] {
+  border-radius: var(--vis-table-radius, var(--vis-surface-radius));
+}
+:root [data-slot='floating-window'][data-mode='float'] {
+  overflow: clip;
+  border-radius: var(--vis-window-radius, var(--vis-surface-radius));
+}
+:root [data-slot='dialog']:not([data-screen]) [data-slot='dialog-content'] {
+  border-radius: var(--vis-dialog-radius, var(--vis-surface-radius));
+}
+:root :is([data-slot='dropdown-menu-content'], [data-slot='select-content']) {
+  border-radius: var(--vis-menu-radius, var(--vis-surface-radius));
+}
+:root [data-slot='popover-content'] {
+  border-radius: var(--vis-popover-radius, var(--vis-surface-radius));
+}
+:root [data-slot='alert'] {
+  border-radius: var(--vis-alert-radius, var(--vis-surface-radius));
+}
+:root [data-slot='toast'] {
+  border-radius: var(--vis-toast-radius, var(--vis-surface-radius));
+}
+
+[data-composer-card] {
+  border-radius: var(--vis-composer-radius);
+}
+
+[data-slot='toggle-group'] {
+  --layout-segment-radius: var(--vis-toggle-radius, var(--vis-control-radius));
+}
+[data-slot='toggle-group'].picker-height {
+  --layout-segment-radius: var(--vis-picker-radius, var(--vis-control-radius));
+}
+[data-slot='toggle-group-item']:first-child {
+  border-start-start-radius: var(--layout-segment-radius);
+  border-end-start-radius: var(--layout-segment-radius);
+}
+[data-slot='toggle-group-item']:last-child {
+  border-start-end-radius: var(--layout-segment-radius);
+  border-end-end-radius: var(--layout-segment-radius);
 }

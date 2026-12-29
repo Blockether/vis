@@ -12,7 +12,7 @@ const dimmed = 'disabled:border-edge disabled:bg-panel-2 disabled:text-muted';
 const textReach =
   'relative after:absolute after:inset-x-0 after:-top-[7px] after:-bottom-[7px] after:content-[""] mouse:after:content-none';
 const textBox =
-  'border py-(--layout-hairline) emphasis-strong transition-[background-color,border-color,color,opacity,transform,translate,scale,rotate] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-edge disabled:opacity-100 motion-reduce:transition-none';
+  'border py-(--layout-button-padding) emphasis-strong transition-[background-color,border-color,color,opacity,transform,translate,scale,rotate] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-edge disabled:opacity-100 motion-reduce:transition-none';
 const colorTransition = 'transition-colors duration-150 motion-reduce:transition-none';
 const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-edge';
 // House rule: an icon control has no box. It is its glyph; ink, not fill, shows hover, and
@@ -20,7 +20,7 @@ const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible
 const iconBox =
   'grid size-auto shrink-0 place-items-center self-center p-0 after:absolute after:left-1/2 after:top-1/2 after:size-(--vis-touch-target) after:-translate-x-1/2 after:-translate-y-1/2 after:content-[""]';
 const metaBox =
-  'relative inline-flex min-h-8 min-w-11 items-center gap-(--layout-xs) py-(--layout-xs) text-left face-app type-control-caption emphasis-heading casing-heading spacing-default after:absolute after:inset-x-0 after:-top-1.5 after:-bottom-1.5 after:content-[""] enabled:hover:text-accent-ink focus-visible:text-accent-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-edge mouse:min-h-7 mouse:min-w-7 mouse:after:content-none';
+  'relative inline-flex min-h-(--layout-control-height) min-w-11 items-center gap-(--layout-xs) py-(--layout-xs) text-left face-app type-control-caption emphasis-heading casing-heading spacing-default after:absolute after:inset-x-0 after:-top-1.5 after:-bottom-1.5 after:content-[""] enabled:hover:text-accent-ink focus-visible:text-accent-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-edge mouse:min-h-(--layout-control-height) mouse:min-w-7 mouse:after:content-none';
 const linkBox = 'min-w-0 text-left face-app focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-edge';
 const proseLink = 'px-(--layout-xs) text-dialog-foreground enabled:hover:text-accent-ink focus-visible:bg-hover';
 const inlineLink =
@@ -107,12 +107,12 @@ export const buttonVariants = cva('', {
     pressEffect: { scale: '', none: '' },
   },
   compoundVariants: [
-    { variant: [...textFaces], size: 'default', class: [textBox, textReach, 'min-h-8 px-(--layout-control) type-control-detail sm:px-(--layout-md) mouse:min-h-7'] },
-    { variant: [...textFaces], size: 'sm', class: [textBox, textReach, 'h-8 min-h-8 px-(--layout-control) self-center type-compact-control sm:px-(--layout-md) mouse:h-7 mouse:min-h-7'] },
-    { variant: [...textFaces], size: 'panel', class: [textBox, textReach, 'min-h-8 px-(--layout-md) face-app type-control-detail mouse:min-h-7'] },
+    { variant: [...textFaces], size: 'default', class: [textBox, textReach, 'min-h-(--layout-button-height) px-(--layout-button-inset) type-control-detail sm:px-(--layout-button-wide-inset) mouse:min-h-(--layout-button-height)'] },
+    { variant: [...textFaces], size: 'sm', class: [textBox, textReach, 'h-(--layout-button-height) min-h-(--layout-button-height) px-(--layout-button-inset) self-center type-compact-control sm:px-(--layout-button-wide-inset) mouse:h-(--layout-button-height) mouse:min-h-(--layout-button-height)'] },
+    { variant: [...textFaces], size: 'panel', class: [textBox, textReach, 'min-h-(--layout-button-height) px-(--layout-button-wide-inset) face-app type-control-detail mouse:min-h-(--layout-button-height)'] },
     {
       variant: [...textFaces], size: 'inline',
-      class: [textBox, 'relative inline-flex h-6 min-h-6 self-center items-center justify-center px-(--layout-sm) type-control-caption after:absolute after:inset-x-0 after:-top-2.5 after:-bottom-2.5 after:content-[""] mouse:h-5 mouse:min-h-5 mouse:after:content-none'],
+      class: [textBox, 'relative inline-flex h-(--layout-inline-height) min-h-(--layout-inline-height) self-center items-center justify-center px-(--layout-inline-inset) type-control-caption after:absolute after:inset-x-0 after:-top-(--layout-inline-reach) after:-bottom-(--layout-inline-reach) after:content-[""] mouse:h-(--layout-inline-height) mouse:min-h-(--layout-inline-height) mouse:after:content-none'],
     },
     {
       variant: [...textFaces], size: [...textSizes], pressEffect: 'scale',

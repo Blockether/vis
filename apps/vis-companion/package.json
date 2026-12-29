@@ -32,6 +32,7 @@
     "test:live-motion": "node scripts/check-live-motion.mjs",
     "test:spacing": "node scripts/check-transcript-spacing.mjs",
     "test:typography": "node scripts/check-typography.mjs",
+    "test:layout": "node scripts/check-layout.mjs",
     "look": "node scripts/look.mjs",
     "lint": "oxlint && node scripts/lint.mjs",
     "cap:config": "node scripts/gen-capacitor-config.mjs",

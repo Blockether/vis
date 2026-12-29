@@ -571,8 +571,7 @@ export function JustifiedProse({
       const selection = window.getSelection();
       return !!selection && !selection.isCollapsed && selection.containsNode(element, true);
     };
-    const shape = () => {
-      const style = getComputedStyle(element);
+    const shape = (style = getComputedStyle(element)) => {
       return [
         style.width,
         style.fontFamily,
@@ -614,7 +613,11 @@ export function JustifiedProse({
           if (width > 0) {
             const native = textRects(element, content.text.length);
             lines = native && proseLines({ element, ...content, ...native });
-            readFor = shape();
+            // The theme can change an inset before the observer reports the new width.
+            // Count this reading once, so the next resize is still a single step.
+            const style = getComputedStyle(element);
+            seenWidth = parseFloat(style.width) || 0;
+            readFor = shape(style);
           }
         } catch {
           lines = null;

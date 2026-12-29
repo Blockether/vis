@@ -193,7 +193,7 @@ export function QueuedTurnsTray({
             role="region"
             aria-label="Queued messages"
             tabIndex={0}
-            className="select-none touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain focus-visible:outline-2 focus-visible:outline-accent-edge focus-visible:outline-offset-[-2px] max-h-[calc(4*var(--layout-field))]"
+            className="select-none touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain focus-visible:outline-2 focus-visible:outline-accent-edge focus-visible:outline-offset-[-2px] max-h-[calc(4*var(--layout-footer-height))]"
           >
             <ul role="list" className="m-0 list-none divide-y divide-edge">
               {queued.map((item, index) => {
@@ -209,7 +209,7 @@ export function QueuedTurnsTray({
                     key={item.turnId}
                     {...{ [MOTION_KEY]: item.turnId }}
                     {...row(index)}
-                    className={`${reorderRowClass} flex min-h-[calc(var(--layout-field)-var(--layout-pixel))] items-center gap-(--layout-gap) edge-inner hover:bg-hover/60 transition-[opacity,background-color] duration-150 motion-reduce:transition-none${canMove ? ' cursor-grab data-dragging:cursor-grabbing' : ''}${isBusy ? ' opacity-50' : ''}`}
+                    className={`${reorderRowClass} flex min-h-[calc(var(--layout-footer-height)-var(--layout-pixel))] items-center gap-(--layout-gap) edge-inner hover:bg-hover/60 transition-[opacity,background-color] duration-150 motion-reduce:transition-none${canMove ? ' cursor-grab data-dragging:cursor-grabbing' : ''}${isBusy ? ' opacity-50' : ''}`}
                   >
                     <div className="min-w-0 flex-1 face-app type-trace-copy has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-accent-edge">
                       {isReadOnly ? !rich && <span className="block truncate text-white">{label}</span> : <Button

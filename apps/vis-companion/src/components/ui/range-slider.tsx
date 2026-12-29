@@ -8,7 +8,7 @@ import { cn } from '@/lib/utils';
 export function RangeSlider({ className = '', ...props }: InputHTMLAttributes<HTMLInputElement>) {
   const vertical = props['aria-orientation'] === 'vertical';
   return (
-    <span className={cn('flex min-h-11 min-w-0 items-center mouse:min-h-7', className)}>
+    <span className={cn('flex min-h-(--layout-choice-height) min-w-0 items-center mouse:min-h-(--layout-choice-height)', className)}>
       <input
         type="range"
         className={cn(

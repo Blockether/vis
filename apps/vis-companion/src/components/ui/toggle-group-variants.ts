@@ -15,9 +15,9 @@ export const toggleGroupItemVariants = cva(
   {
     variants: {
       variant: {
-        picker: 'inline-flex h-full flex-1 type-picker-value px-(--layout-control)',
-        default: '-ml-(--layout-pixel) border type-control-detail inline-flex h-8 min-w-0 px-(--layout-control) focus-visible:ring-2 focus-visible:ring-accent-edge mouse:h-7',
-        segments: '-ml-(--layout-pixel) border type-control-detail -mt-(--layout-pixel) flex min-h-11 min-w-16 px-(--layout-md) transition-colors duration-150 focus-visible:border-accent-edge focus-visible:ring-1 focus-visible:ring-accent-edge motion-reduce:transition-none mouse:min-h-7',
+        picker: 'inline-flex h-full flex-1 type-picker-value px-(--layout-segment-inset)',
+        default: '-ml-(--layout-pixel) border type-control-detail inline-flex h-(--layout-control-height) min-w-0 px-(--layout-control) focus-visible:ring-2 focus-visible:ring-accent-edge mouse:h-(--layout-control-height)',
+        segments: '-ml-(--layout-pixel) border type-control-detail -mt-(--layout-pixel) flex min-h-(--layout-choice-height) min-w-16 px-(--layout-md) transition-colors duration-150 focus-visible:border-accent-edge focus-visible:ring-1 focus-visible:ring-accent-edge motion-reduce:transition-none mouse:min-h-(--layout-choice-height)',
       },
       pressed: {
         true: 'z-[1] bg-accent text-accent-foreground',

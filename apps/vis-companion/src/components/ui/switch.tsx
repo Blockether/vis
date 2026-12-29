@@ -34,7 +34,7 @@ export const Switch = forwardRef<HTMLButtonElement, SwitchProps>(function Switch
       <SwitchPrimitive.Thumb
         data-slot="switch-thumb"
         aria-hidden
-        className={cn(switchThumbVariants({ size, checked, busy: isBusy }))}
+        className={cn(switchThumbVariants({ checked, busy: isBusy }))}
       />
       {asChild && <Slottable>{children}</Slottable>}
     </SwitchPrimitive.Root>

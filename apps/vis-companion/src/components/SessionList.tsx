@@ -327,7 +327,7 @@ function carryRows(row: HTMLElement, event: DragEvent<HTMLElement>, ids: readonl
  * body, outside the list, so they never skip.
  */
 const OFFSCREEN_ROW_CLASS =
-  '[contain-intrinsic-height:auto_var(--layout-row)] pointer-fine:[contain-intrinsic-height:auto_26px] in-data-rows-settled:[content-visibility:auto]';
+  '[contain-intrinsic-height:auto_var(--layout-session-row)] in-data-rows-settled:[content-visibility:auto]';
 
 function SessionStatusDot({ status }: { status: string }) {
   const pulse = status === 'LIVE' || status.startsWith('HITL');

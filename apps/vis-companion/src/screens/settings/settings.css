@@ -10,7 +10,7 @@
 }
 
 .settings-view [data-slot="select-trigger"]:not([data-transcript-preview] *) {
-  column-gap: var(--layout-gap);
+  column-gap: var(--layout-settings-picker-gap);
   background: transparent;
 }
 

@@ -11,7 +11,8 @@ const sources = globSync(['index.html', 'src/**/*.{ts,tsx,css}'], { exclude: ['*
   .map((file) => ({ file: file.replaceAll('\\', '/'), source: readFileSync(file, 'utf8') }));
 const values = (css: string) =>
   new Map(Array.from(css.matchAll(/(--vis-[\w-]+): --spacing\(([\d.]+)\);/g), ([, name, value]) => [name, Number(value)]));
-const [touch, mouse] = tokens.split('@variant mouse').map(values);
+const [common, modern] = tokens.split(":root[data-style='modern']");
+const [touch, fine, mouse] = common.split(':root {')[1].split(/@variant (?:pointer-fine|mouse) \{/).map(values);
 
 it('sets each public variable in tokens.css or a theme, and uses each one', () => {
   const known = new Set([...names(tokens), ...names(palettes)]);
@@ -92,9 +93,23 @@ it('gives links a readable colour in every theme', () => {
   }
 });
 
-it('gives each size two densities, and a finger never gets the smaller one', () => {
-  expect([...mouse.keys()].sort()).toEqual([...touch.keys()].sort());
-  for (const [name, value] of touch) expect(value, name).toBeGreaterThanOrEqual(mouse.get(name)!);
+it('uses square defaults and keeps the Modern radii independent of spacing', () => {
+  for (const [, name, value] of common.matchAll(/(--vis-[\w-]+-radius): ([^;]+);/g)) {
+    expect(value, name).toBe(['--vis-control-radius', '--vis-surface-radius', '--vis-composer-radius'].includes(name)
+      ? '0px' : 'initial');
+  }
+  expect(modern).toContain('--vis-control-radius: 0.5rem;');
+  expect(modern).toContain('--vis-surface-radius: 0.75rem;');
+});
+
+it('keeps the larger touch defaults and uses pointer-only sizing for list rows', () => {
+  expect([...fine.keys()]).toEqual(['--vis-row-height']);
+  expect([...mouse.keys()].sort()).toEqual([
+    'action-gap', 'compact-height', 'control-height', 'header-height', 'icon-action', 'icon-chip',
+    'icon-mark', 'icon-row', 'inline-button-height', 'menu-padding', 'menu-row-height',
+    'model-picker-row-height', 'slider-height', 'touch-target',
+  ].map((role) => `--vis-${role}`));
+  for (const [name, value] of [...mouse, ...fine]) expect(touch.get(name), name).toBeGreaterThanOrEqual(value);
   // User report: the smaller gap of the desktop put the header arrows too close together.
   expect(mouse.get('--vis-action-gap')).toBe(touch.get('--vis-action-gap'));
 });

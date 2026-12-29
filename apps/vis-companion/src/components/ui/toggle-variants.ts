@@ -6,7 +6,7 @@ export const toggleVariants = cva(
   {
     variants: {
       variant: { outline: '' },
-      size: { default: 'min-h-8 min-w-11 type-compact-control mouse:min-h-7 mouse:min-w-7' },
+      size: { default: 'min-h-(--layout-control-height) min-w-11 type-compact-control mouse:min-h-(--layout-control-height) mouse:min-w-7' },
       pressed: {
         true: 'border-accent bg-accent text-accent-foreground',
         false: 'border-field-edge bg-transparent text-dialog-hint enabled:hover:text-white',

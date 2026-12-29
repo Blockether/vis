@@ -78,6 +78,104 @@
     --vis-annotation-font: system-ui, -apple-system, "Segoe UI", sans-serif;
     --vis-annotation-weight: 600;
 
+    /* === Spacing === */
+    --vis-space-hairline: --spacing(0.5);
+    --vis-space-xs: --spacing(1);
+    --vis-space-compact: --spacing(1.5);
+    --vis-space-sm: --spacing(2);
+    --vis-space-tab: --spacing(2.25);
+    --vis-space-control: --spacing(2.5);
+    --vis-space-md: --spacing(3);
+    --vis-space-wide: --spacing(3.5);
+    --vis-space-lg: --spacing(4);
+    --vis-space-control-wide: --spacing(4.5);
+    --vis-space-xl: --spacing(5);
+    --vis-space-xxl: --spacing(6);
+    --vis-space-rail: --spacing(7);
+    --vis-space-action: --spacing(8);
+    --vis-space-button: --spacing(10);
+    --vis-space-touch: --spacing(12);
+    --vis-space-tray: --spacing(14);
+    --vis-space-panel: --spacing(16);
+    --vis-space-sheet: --spacing(20);
+    --vis-space-hero: --spacing(24);
+    --vis-edge: initial;
+    --vis-section-gap: initial;
+    --vis-row-gap: initial;
+    --vis-transcript-inset: initial;
+    --vis-visualization-inset: 8px;
+
+    /* === Rows and controls === */
+    --vis-row-height: --spacing(11);
+    --vis-project-row-height: initial;
+    --vis-project-item-height: initial;
+    --vis-session-row-height: initial;
+    --vis-settings-row-height: initial;
+    --vis-settings-header-height: initial;
+    --vis-settings-gap: initial;
+    --vis-footer-height: initial;
+    --vis-control-height: --spacing(8);
+    --vis-compact-height: --spacing(11);
+    --vis-choice-height: initial;
+    --vis-button-height: initial;
+    --vis-button-inset: initial;
+    --vis-button-padding: initial;
+    --vis-inline-button-height: --spacing(6);
+    --vis-field-height: initial;
+    --vis-field-inset: initial;
+    --vis-field-padding: initial;
+    --vis-switch-height: --spacing(5);
+    --vis-switch-small-height: --spacing(4);
+    --vis-switch-inset: --spacing(0.5);
+
+    /* === Search, pickers and menus === */
+    --vis-search-height: initial;
+    --vis-search-margin: initial;
+    --vis-search-inset: initial;
+    --vis-search-gap: initial;
+    --vis-picker-height: initial;
+    --vis-picker-inset: initial;
+    --vis-picker-gap: initial;
+    --vis-menu-row-height: --spacing(8);
+    --vis-menu-inset: initial;
+    --vis-menu-gap: initial;
+    --vis-menu-padding: --spacing(1);
+    --vis-model-picker-row-height: --spacing(10);
+    --vis-model-picker-inset: initial;
+    --vis-model-picker-gap: initial;
+    --vis-provider-row-height: --spacing(12);
+    --vis-slider-height: --spacing(9);
+
+    /* === Composer === */
+    --vis-composer-gap: initial;
+    --vis-composer-padding: initial;
+    --vis-composer-inset: initial;
+    --vis-composer-line-padding: initial;
+    --vis-composer-min-height: --spacing(7);
+
+    /* === Corners === */
+    /* Shape is independent of the spacing scale. */
+    --vis-control-radius: 0px;
+    --vis-surface-radius: 0px;
+    --vis-composer-radius: 0px;
+    --vis-button-radius: initial;
+    --vis-field-radius: initial;
+    --vis-search-radius: initial;
+    --vis-picker-radius: initial;
+    --vis-toggle-radius: initial;
+    --vis-switch-radius: initial;
+    --vis-kbd-radius: initial;
+    --vis-tooltip-radius: initial;
+    --vis-code-radius: initial;
+    --vis-preview-radius: initial;
+    --vis-table-radius: initial;
+    --vis-window-radius: initial;
+    --vis-dialog-radius: initial;
+    --vis-menu-radius: initial;
+    --vis-popover-radius: initial;
+    --vis-alert-radius: initial;
+    --vis-toast-radius: initial;
+
     /* === Icons === */
     /* A control whose whole face is an icon: header, composer, dialog. */
     --vis-icon-action: --spacing(5);
@@ -99,7 +197,19 @@
     /* === Bars === */
     --vis-header-height: --spacing(11);
 
+    /* A narrow window with a mouse still has short list rows. */
+    @variant pointer-fine {
+      --vis-row-height: --spacing(9);
+    }
+
     @variant mouse {
+      --vis-control-height: --spacing(7);
+      --vis-compact-height: --spacing(6);
+      --vis-inline-button-height: --spacing(5);
+      --vis-menu-row-height: --spacing(6);
+      --vis-menu-padding: --spacing(0.5);
+      --vis-model-picker-row-height: --spacing(9);
+      --vis-slider-height: --spacing(8);
       --vis-icon-action: --spacing(4);
       --vis-icon-row: --spacing(3.5);
       --vis-icon-mark: --spacing(3);
@@ -111,6 +221,8 @@
   }
 
   :root[data-style='modern'] {
+    --vis-control-radius: 0.5rem;
+    --vis-surface-radius: 0.75rem;
     --vis-font-app: 'Hanken Grotesk Variable', system-ui, sans-serif;
     --vis-font-code: 'JetBrains Mono Variable', monospace;
     --vis-text-ui: 12px;

@@ -2,7 +2,7 @@
 
 ## Rules
 - Controls: `apps/vis-companion/src/components/ui/` (shadcn/ui style, one family per file).
-- Square corners everywhere on phone and desktop, including controls, panels, menus and swatches. No pills.
+- Use shared corner roles. Keep square defaults outside Modern. No pills.
 - Public style variables: `src/tokens.css` only, named `--vis-<role>`, with a touch and a mouse value.
   Colours: `--vis-color-<role>` in `src/lib/themes.generated.css`. The gateway accepts the same names.
   A theme sets nine main colours. Derive all others from them with `var`, `color-mix` or `oklab(from ...)`, never a plain value.
@@ -47,8 +47,36 @@ descendant hides a root override. Keep the phone input minimum and touch targets
 Run `npm run test:typography` and `npm run test:spacing` in `apps/vis-companion` to check the cascade,
 component isolation, reset and layout on phone, tablet and desktop.
 
-Future work includes spacing, control heights, icons and corners. The phone transcript currently
-sets icon sizes locally. The editor format, storage, density overrides and brand precedence remain open.
+## Theme layout
+
+Set lengths on `:root` as for typography. Remove them to restore the current theme and density.
+Keep component defaults at `initial` when they inherit a shared value. Resolve fallbacks in
+`src/layout.css`. Components use the private `--layout-*` names for spacing.
+
+- `--vis-space-*` sets the shared scale. Use `--vis-edge`, `--vis-row-gap` and `--vis-section-gap`
+  for pane insets and gaps. Override one component with names such as `--vis-search-margin`,
+  `--vis-transcript-inset` or `--vis-composer-inset`. The queue and draft share the composer inset.
+- `--vis-control-height` sizes buttons and selects. `--vis-compact-height` sizes search and the
+  theme and mode pickers. Use `--vis-choice-height` for checkboxes, segments and ranges.
+  A field, menu row, session row and model row each have their own height.
+- `--vis-control-radius` and `--vis-surface-radius` set the two corner defaults. Use a component
+  role such as `--vis-button-radius` or `--vis-menu-radius` for exceptions. The composer starts
+  square in every theme. Icon buttons and full screens stay flat.
+- A fine pointer shortens list rows even in a narrow window. Compact desktop controls need both
+  a fine pointer and 640px of width. Section gaps follow width alone. Preserve safe areas and
+  touch targets. Keep the offscreen session height in sync with its visible row.
+
+```css
+:root {
+  --vis-edge: 14px;
+  --vis-control-height: 36px;
+  --vis-search-radius: 6px;
+}
+```
+
+Run `npm run test:layout` for the defaults, component overrides and reset in Chromium and WebKit.
+The phone transcript still sets icon sizes locally. The editor format, storage and brand precedence
+remain open.
 
 ## Tests
 - Companion tests mock only the edges: browser, Capacitor and network. Never mock our own modules to skip them.

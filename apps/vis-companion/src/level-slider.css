@@ -6,16 +6,12 @@
   position: relative;
   overflow: hidden;
   min-width: 0;
-  height: --spacing(9);
+  height: var(--layout-slider-height);
   background: var(--color-panel);
   cursor: grab;
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
-
-  @variant mouse {
-    height: --spacing(8);
-  }
 
   &[data-dragging] {
     cursor: grabbing;

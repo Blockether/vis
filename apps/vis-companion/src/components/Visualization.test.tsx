@@ -73,7 +73,7 @@ it('uses Vis controls outside the frame and accepts settings only from its own p
   expect(screen.getByRole('button', { name: 'Design settings' }).className).toContain('text-accent-ink');
   expect(screen.queryByText('Design settings')).toBeNull();
   expect(screen.getByRole('button', { name: 'Reset' })).toBeVisible();
-  expect(screen.getByRole('switch')).toHaveClass('h-4');
+  expect(screen.getByRole('switch')).toHaveClass('switch-track', 'switch-small');
   await user.click(screen.getByRole('switch'));
   expect(post).toHaveBeenCalledWith({ visualEdit: { group: 0, field: 0, value: true } }, '*');
   const align = screen.getByRole('combobox', { name: 'Align' });

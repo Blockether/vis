@@ -458,6 +458,27 @@ describe('justified prose', () => {
     expect(endings(prose)).toEqual(['start', 'justify', 'justify', 'start']);
   });
 
+  it('does not count an already measured theme inset as a second resize', async () => {
+    const view = render(<Markdown>{coded}</Markdown>);
+    await settle();
+    const prose = view.getByRole('paragraph');
+    delivered(prose);
+    width = 400;
+    const root = document.documentElement.style;
+    try {
+      root.setProperty('--vis-edge', '16px');
+      await settle();
+      await frame();
+      delivered(prose);
+      // The next width is a single step, not a drag.
+      width = 240;
+      delivered(prose);
+      expect(endings(prose)).toEqual(['start', 'justify', 'justify', 'start']);
+    } finally {
+      root.removeProperty('--vis-edge');
+    }
+  });
+
   it('rides native lines while its column moves and reads them where it rests', async () => {
     const view = render(<Markdown>{coded}</Markdown>);
     await settle();

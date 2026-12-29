@@ -66,17 +66,21 @@ it.each([[IPHONE, true], [ANDROID, false]])('stops the zoom on focus only on iOS
 
 it('gives list and settings rows the 44px height of a finger, and menu rows 32px', () => {
   const layout = read('src/layout.css');
-  expect(layout).toMatch(/--layout-row: --spacing\(11\);/);
+  const tokens = read('src/tokens.css').split('@variant pointer-fine')[0];
+  expect(tokens).toContain('--vis-row-height: --spacing(11);');
+  expect(layout).toContain('--layout-row: var(--vis-row-height);');
   // User report: rows of 44px made each menu too tall on a phone.
-  expect(layout).toContain('--layout-menu-row: var(--layout-action);');
-  expect(layout).toMatch(/@utility project-list \{\s*--layout-project-row: var\(--layout-row\);/);
-  expect(layout).toMatch(/@utility settings-view \{\s*--layout-project-row: var\(--layout-row\);/);
+  expect(tokens).toContain('--vis-menu-row-height: --spacing(8);');
+  expect(layout).toContain('--layout-menu-row: var(--vis-menu-row-height);');
+  expect(layout).toContain('--layout-project-row: var(--vis-project-row-height, var(--layout-row));');
+  expect(layout).toContain('--layout-project-row: var(--vis-settings-row-height, var(--layout-row));');
 });
 
 it('gives the search row, the project options and the machine switch the reach of a finger', () => {
   const trigger = (file: string, mark: string) => read(file).split(mark)[1].slice(0, 700);
   expect(trigger('src/components/ui/search-input.tsx', 'function SearchTrigger')).toContain('cn(searchRow,');
-  expect(trigger('src/layout.css', '@utility picker-height')).toContain('height: var(--vis-touch-target)');
+  expect(trigger('src/layout.css', '@utility picker-height')).toContain('height: var(--layout-compact-height)');
+  expect(read('src/layout.css')).toContain('--layout-compact-min: var(--vis-touch-target);');
   expect(trigger('src/components/SessionNavigator.tsx', 'label="Project list options"')).toContain('min-h-(--vis-touch-target)');
   expect(trigger('src/components/SessionNavigator.tsx', 'MACHINE_TAB_CLASS =')).toContain('min-h-(--vis-touch-target)');
 });

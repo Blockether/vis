@@ -187,7 +187,7 @@ export function SessionFooter({ model }: { model: SessionViewModel }) {
         the caret and the queued turns survive a look at what the session made. */}
       <footer
         style={safeBottomStyle}
-        className={`relative z-10 shrink-0 ${isSubagent ? 'border-edge bg-ink pb-layout-bottom max-sm:has-data-live-phase:border-t max-sm:has-data-agent-dock:border-t sm:pl-(--layout-safe-left) sm:pr-(--layout-safe-right)' : isArchived ? 'bg-panel-2 pb-layout-bottom pl-(--layout-safe-left) pr-(--layout-safe-right)' : 'border-t border-edge bg-input pb-layout-bottom sm:bg-ink sm:pt-(--layout-sm) sm:pb-layout-bottom-extra sm:edge-start sm:edge-end'} ${artifactsOpen ? 'hidden' : ''}`}
+        className={`relative z-10 shrink-0 composer-insets ${isSubagent ? 'border-edge bg-ink pb-layout-bottom max-sm:has-data-live-phase:border-t max-sm:has-data-agent-dock:border-t sm:pl-(--layout-safe-left) sm:pr-(--layout-safe-right)' : isArchived ? 'bg-panel-2 pb-layout-bottom pl-(--layout-safe-left) pr-(--layout-safe-right)' : 'border-t border-edge bg-input pb-layout-bottom sm:bg-ink sm:pt-(--layout-sm) sm:pb-layout-bottom-extra sm:edge-start sm:edge-end'} ${artifactsOpen ? 'hidden' : ''}`}
       >
         {/* On a phone the composer and the bands above it fill the footer edge to edge: the
           footer draws the top line, and each band the line below it. A wider screen frames them. */}

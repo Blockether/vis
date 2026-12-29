@@ -681,7 +681,7 @@ function PanelRow({
       aria-pressed={isActive}
       onClick={onPick}
       className={cn(
-        'app-focus-ring flex min-h-10 w-full items-center gap-(--layout-md) px-(--layout-gutter) text-left picker-model disabled:opacity-60 mouse:min-h-9',
+        'app-focus-ring flex min-h-(--layout-model-height) w-full items-center gap-(--layout-model-gap) px-(--layout-model-inset) text-left picker-model disabled:opacity-60',
         isBlocked && BLOCKED,
       )}
     >

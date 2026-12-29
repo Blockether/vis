@@ -1,4 +1,6 @@
 import { useLayoutEffect, useState } from 'react';
+import { Button } from '../components/ui/button';
+import { Switch } from '../components/ui/switch';
 import { Input } from '../components/ui/input';
 import { Select } from '../components/ui/select';
 import { SearchInput, SearchTrigger } from '../components/ui/search-input';
@@ -22,6 +24,12 @@ export function TypographyScene({ state, ready }: { state: string; ready: () => 
       <SearchInput value="Sessions" onClear={noop} readOnly aria-label="Sessions" />
       <ComposerScene state="prose" ready={ready} />
       {state === 'embedded' && <>
+        <div className="flex items-center gap-(--layout-gap) px-(--layout-gutter)">
+          <Button>Connect</Button>
+          <Button variant="cancel" size="sm">Cancel</Button>
+          <Button variant="outline" size="inline">Edit</Button>
+          <Switch label="Updates" checked />
+        </div>
         <Input aria-label="Address" value="localhost" readOnly />
         <div className="transcript-column">
           <SearchInput value="Table" onClear={noop} readOnly aria-label="Table" />
