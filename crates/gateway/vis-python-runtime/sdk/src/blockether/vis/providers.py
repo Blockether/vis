@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, ClassVar, Literal, TypeAlias, TypeVar, cast
 from blockether.vis._wire import JSONInput, to_wire
 
 if TYPE_CHECKING:
+    from blockether.vis._extension_contract import ProviderSpec
     from blockether.vis._types_generated import ConfigNetworkTimeout
 
 __all__ = [
@@ -584,8 +585,8 @@ class _Provider:
             "on_selected_fn": self.on_selected_fn,
         }
 
-    def _spec(self) -> dict[str, object]:
-        return {
+    def _spec(self) -> ProviderSpec:
+        row = {
             "marker": "provider",
             "id": self.id,
             "label": self.label,
@@ -596,3 +597,4 @@ class _Provider:
                 for name, fn in self._callbacks().items()
             },
         }
+        return cast("ProviderSpec", row)

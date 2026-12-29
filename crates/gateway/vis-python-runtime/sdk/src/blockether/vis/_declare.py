@@ -20,7 +20,6 @@ from typing import (
     Final,
     Generic,
     Literal,
-    NotRequired,
     Protocol,
     TypeAlias,
     TypedDict,
@@ -60,12 +59,10 @@ from blockether.vis.providers import (
 
 if TYPE_CHECKING:
     from blockether.vis import _extension_contract as _contract
-    from blockether.vis import _extension_declaration as _root
     from blockether.vis import _types_generated as _types
     from blockether.vis._symbols import _CatalogSpec, _MethodEntry
 else:
     _contract = _LazyModule("blockether.vis._extension_contract")
-    _root = _LazyModule("blockether.vis._extension_declaration")
     _types = _LazyModule("blockether.vis._types_generated")
 
 ToolTag = Literal["observation", "mutation", "verification", "external"]
@@ -320,8 +317,8 @@ class _SettingDeclaration(Generic[_SettingValue]):
         if inspect.iscoroutinefunction(self.read):
             raise TypeError("Setting read must not be async: value() calls it")
 
-    def _spec(self) -> dict[str, object]:
-        spec = {
+    def _spec(self) -> _contract.SettingSpec:
+        spec: _contract.SettingSpec = {
             "id": self.id,
             "label": self.label,
             "default": self.default,
@@ -491,16 +488,9 @@ class _CompiledExtension:
         return _extension_spec(self)
 
 
-class _BindReply(TypedDict):
-    """What a package tells after its entry module ran."""
-
-    bound: list[str]
-    grants: NotRequired[list[_types.ExtensionGrant]]
-
-
-_ValidateSettings: TypeAlias = Callable[
-    [list[dict[str, object]]], Sequence[Mapping[str, object]]
-]
+_ValidateSettings: TypeAlias = (
+    "Callable[[list[_contract.SettingSpec]], Sequence[_contract.SettingSpec]]"
+)
 """Checks the settings of an extension and fills their scopes."""
 
 
@@ -546,7 +536,7 @@ class Extension:
             if faults := declaration_problems("extension", None, data):
                 raise ValueError(f"Invalid package declaration: {' '.join(faults)}")
             package = _extension_bindings.PackageBindings(
-                cast("_root.ExtensionDeclaration", data)
+                cast("_types.Extension", data)
             )
         self._package = package
         if package is not None:
@@ -1144,20 +1134,20 @@ class Extension:
 
     def _declaration(
         self,
-    ) -> tuple[_root.ExtensionDeclaration, _contract.Callbacks]:
+    ) -> tuple[_types.Extension, _contract.Callbacks]:
         from ._extension_contract import project
 
         if self._package is not None:
             self._package.finish(self._methods)
             declaration = _extension_bindings.to_wire(self._package.declaration)
             return (
-                cast("_root.ExtensionDeclaration", declaration),
+                cast("_types.Extension", declaration),
                 self._package.callbacks,
             )
         return project(self._compile()._spec())
 
-    def _bind_reply(self) -> _BindReply:
-        reply: _BindReply = {"bound": []}
+    def _bind_reply(self) -> _types.RuntimeProtocolBindResult:
+        reply: _types.RuntimeProtocolBindResult = {"bound": []}
         if self._package is not None:
             reply["bound"] = sorted(
                 self._package.targets[cid] for cid in self._package.callbacks
@@ -1166,7 +1156,7 @@ class Extension:
                 reply["grants"] = [grant.copy() for grant in self._package.grants]
         return reply
 
-    def to_declaration(self) -> _root.ExtensionDeclaration:
+    def to_declaration(self) -> _types.Extension:
         """Return the JSON declaration. Callback IDs refer to local implementations."""
         return self._declaration()[0]
 
@@ -1203,15 +1193,15 @@ def _validate_settings(
     else:
         validated = host_validate(specs)
     return tuple(
-        replace(declaration, scopes=tuple(cast("Sequence[str]", spec["scopes"])))
+        replace(declaration, scopes=tuple(spec.get("scopes", ())))
         for declaration, spec in zip(declarations, validated, strict=True)
     )
 
 
-def _local_setting_declaration(spec: Mapping[str, object]) -> dict[str, object]:
+def _local_setting_declaration(row: _contract.SettingSpec) -> _contract.SettingSpec:
     from blockether.vis import _contracts
 
-    spec = dict(spec)
+    spec = row.copy()
     storage = {key: spec.pop(key) for key in ("read", "write") if key in spec}
     for rule, value in (
         ("setting_storage_callbacks", storage),
@@ -1219,10 +1209,7 @@ def _local_setting_declaration(spec: Mapping[str, object]) -> dict[str, object]:
     ):
         if problems := _contracts.problems("toggle", rule, value):
             raise ValueError(f"Invalid setting {spec.get('id')}: {' '.join(problems)}")
-    spec.setdefault(
-        "scopes",
-        _contracts.rule("toggle", "contribution", "properties", "scopes")["default"],
-    )
+    spec.setdefault("scopes", _contracts.setting_scopes())
     if problems := _contracts.problems("toggle", "contribution", spec):
         name = spec.get("id")
         label = (

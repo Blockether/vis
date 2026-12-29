@@ -5,11 +5,12 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable, Iterator, Mapping
 from contextlib import contextmanager, suppress
-from typing import TYPE_CHECKING, TypedDict, cast
+from typing import TYPE_CHECKING, cast
 
 from blockether.vis._backend import WAIT_MS
 
 if TYPE_CHECKING:
+    from blockether.vis import _types_generated as _types
     from blockether.vis._entities.view import _Validators
 
 Invoke = Callable[[str, object], object]
@@ -17,39 +18,32 @@ Wait = Callable[[str, object], Awaitable[object]]
 _SERVICE = "input-cancel"
 
 
-class _Receipt(TypedDict):
-    id: str
-
-
-class _Validation(TypedDict):
-    """One value that the validators of the caller judge."""
-
-    id: str
-    field: str
-    index: int
-    value: object
-    values: Mapping[str, object]
-
-
 @contextmanager
 def _input_receipt(
     invoke: Invoke,
-    request: object,
+    request: _types.SdkInputRequest,
     validators: _Validators | None,
-) -> Iterator[tuple[Mapping[str, object], Callable[[object], object]]]:
+) -> Iterator[
+    tuple[_types.ExtensionHostInputCancelServicePayloadPoll, Callable[[object], object]]
+]:
     """Open the request. Give the poll and the function that reads its answer."""
     from blockether.vis import errors
     from blockether.vis._entities.view import _verdict
 
-    opening: dict[str, object] = {"op": "open", "request": request}
+    opening: _types.ExtensionHostInputCancelServicePayloadOpen = {
+        "op": "open",
+        "request": request,
+    }
     if validators:
         opening["validators"] = {key: len(checks) for key, checks in validators.items()}
-    receipt = cast(_Receipt, invoke(_SERVICE, opening))["id"]
+    opened = invoke(_SERVICE, opening)
+    receipt = cast("_types.ExtensionHostInputCancelServiceResultId", opened)["id"]
 
     def read(answer: object) -> object:
         if not isinstance(answer, Mapping) or "validation" not in answer:
             return answer
-        validation = cast(_Validation, answer["validation"])
+        asked = cast("_types.ExtensionHostInputCancelServiceResultValidation", answer)
+        validation = asked["validation"]
         checks = (validators or {}).get(validation["field"], ())
         index = validation["index"]
         if type(index) is not int or not 0 <= index < len(checks):
@@ -75,7 +69,9 @@ def _input_receipt(
 
 
 def input_answer(
-    invoke: Invoke, request: object, validators: _Validators | None = None
+    invoke: Invoke,
+    request: _types.SdkInputRequest,
+    validators: _Validators | None = None,
 ) -> object:
     with _input_receipt(invoke, request, validators) as (poll, read):
         while (answer := read(invoke(_SERVICE, poll))) is None:
@@ -84,7 +80,10 @@ def input_answer(
 
 
 async def ainput(
-    invoke: Invoke, wait: Wait, request: object, validators: _Validators | None = None
+    invoke: Invoke,
+    wait: Wait,
+    request: _types.SdkInputRequest,
+    validators: _Validators | None = None,
 ) -> object:
     with _input_receipt(invoke, request, validators) as (poll, read):
         while (answer := read(await wait(_SERVICE, poll))) is None:

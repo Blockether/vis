@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from collections.abc import Iterable, Mapping, Sequence
 from os import PathLike
-from typing import TYPE_CHECKING, Literal, NotRequired, TypeAlias, TypedDict
+from typing import TYPE_CHECKING, TypeAlias, TypedDict
 
 from blockether.vis._wire import JSONInput, JSONValue, _LazyModule
 
@@ -19,27 +19,6 @@ _MediaInput: TypeAlias = bytes | bytearray | memoryview | str | PathLike[str]
 _CanvasAfter: TypeAlias = (
     str | Mapping[str, "JSONValue"] | Iterable[str | Mapping[str, "JSONValue"]] | None
 )
-
-
-class _EachSortKey(TypedDict):
-    """The item path and value kind of a named sort key."""
-
-    path: str
-    kind: NotRequired[Literal["text", "number"]]
-
-
-class _EachSort(TypedDict):
-    """The local state slot and named sort keys of an `each`."""
-
-    state: str
-    keys: Mapping[str, _EachSortKey]
-
-
-class _EachCopy(TypedDict):
-    """The `each` and item key of a pressed template node."""
-
-    each_id: str
-    key: str
 
 
 class CanvasItemFields(TypedDict, total=False):

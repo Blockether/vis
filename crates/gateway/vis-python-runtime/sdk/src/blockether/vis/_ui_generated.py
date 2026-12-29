@@ -13,7 +13,6 @@ from blockether.vis._ui_types import (
     CanvasItemOptions,
     CanvasValue,
     _CanvasAfter,
-    _EachSort,
     _MediaInput,
 )
 from blockether.vis._wire import BuiltNode, JSONInput, JSONValue, _LazyModule
@@ -649,7 +648,7 @@ def _ui_each(
     key: str,
     *children: Mapping[str, object],
     empty: str | None = None,
-    sort: _EachSort | None = None,
+    sort: _types.ViewEachSort | None = None,
     is_reorderable: bool | None = None,
     is_growing: bool | None = None,
     when: JSONInput | EllipsisType = ...,
@@ -1585,7 +1584,7 @@ def _toggle_option(
     icon: str | None = None,
 ) -> BuiltNode:
     """An option with a value and label. An icon replaces the visible label."""
-    option: dict[str, object] = {
+    option: BuiltNode = {
         "value": value,
         "label": value if label is None else label,
     }

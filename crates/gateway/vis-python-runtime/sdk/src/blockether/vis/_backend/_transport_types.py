@@ -13,13 +13,16 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
-from typing import ClassVar, Self, TypedDict, cast
+from typing import TYPE_CHECKING, ClassVar, Self, TypedDict, cast
 
 from blockether.vis._contracts import validate as _validate
 from blockether.vis._wire import FrozenObject, JSONValue, build
 from blockether.vis._wire import freeze as _freeze
 from blockether.vis._wire import to_wire as _to_wire
 from blockether.vis.errors import ProtocolError
+
+if TYPE_CHECKING:
+    from blockether.vis import _types_generated as _types
 
 
 class _ViewRecord:
@@ -296,30 +299,6 @@ class SoundSettings:
         return tuple(p for p in self.presets if not p.is_builtin)
 
 
-class _SlotsRow(TypedDict, total=False):
-    finish: str
-    input: str
-    error: str
-
-
-class _PresetRow(TypedDict):
-    name: str
-    slots: _SlotsRow
-
-
-class _BuiltinRow(TypedDict):
-    id: str
-
-
-class _PresetOptions(TypedDict, total=False):
-    builtin: list[_BuiltinRow]
-
-
-class _PresetValue(TypedDict, total=False):
-    active: str
-    custom: list[_PresetRow]
-
-
 def _folded(name: str) -> str:
     return name.strip().lower()
 
@@ -356,8 +335,8 @@ def _slot_value(slot: str, value: object) -> str:
     return value.strip()
 
 
-def _custom_wire(preset: SoundPreset) -> _PresetRow:
-    slots: _SlotsRow = {
+def _custom_wire(preset: SoundPreset) -> _types.PresetsValueCustomItem:
+    slots: dict[str, str] = {
         "finish": preset.finish,
         "input": preset.input,
         "error": preset.error,
@@ -372,8 +351,8 @@ def _read_sound_settings(switch: object, presets: object) -> SoundSettings:
         row.get("editor_options"), dict
     ):
         raise ProtocolError(f"invalid {_PRESETS} setting answer")
-    value = cast("_PresetValue", row["value"])
-    options = cast("_PresetOptions", row["editor_options"])
+    value = cast("_types.PresetsValue", row["value"])
+    options = cast("_types.PresetsOptions", row["editor_options"])
     builtin = tuple(
         SoundPreset(
             name=str(entry["id"]),

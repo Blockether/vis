@@ -45,7 +45,7 @@ class PackageViews(LiveViewRoutes):
     def _invoke(self, service: str, payload: object = None) -> object:
         raise NotImplementedError
 
-    def _live(self, request: Mapping[str, object]) -> Mapping[str, object]:
+    def _live(self, request: _types.AppEnvelope) -> Mapping[str, object]:
         return cast("Mapping[str, object]", self._invoke("live", request))
 
     def _reload_reference(self, key: str, fn: Callable[..., object]) -> str:
@@ -85,6 +85,7 @@ class PackageViews(LiveViewRoutes):
         reply = self._live(request)
         view_id = cast(str, reply["view_id"])
         if relay.wants_events:
+            assert "view" in request  # This request opens a view.
             view = cast("Mapping[str, str | None]", request["view"])
             self._view_relays[view_id] = (
                 relay,
@@ -107,7 +108,7 @@ class PackageViews(LiveViewRoutes):
             if op in _VIEW_WATCH_DOORS
             else self._view_payload(op, args, binding)
         )
-        view_id = payload["view_id"]
+        view_id = payload.get("view_id")
         if payload.get("validators") and view_id not in self._view_relays:
             raise TypeError(
                 "Open the view with on_event or a validator before adding validators"

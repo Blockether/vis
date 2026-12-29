@@ -367,9 +367,9 @@ class ActivityProjection:
             tuple(ActivityRow._from_validated(row) for row in projection["rows"]),
         )
 
-    def to_wire(self) -> dict[str, object]:
+    def to_wire(self) -> _types.ActivityProjection:
         """Return a fresh portable receipt without computed reader grouping fields."""
-        return to_wire(self)
+        return cast("_types.ActivityProjection", to_wire(self))
 
 
 def _bounded_text(value: object, limit: int, name: str) -> None:

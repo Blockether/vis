@@ -221,7 +221,7 @@ class _Replay:
         if events:
             self.poll_delay = 0.1
 
-    def _unproven(self, sid: str) -> dict[str, object]:
+    def _unproven(self, sid: str) -> JSONObject:
         return {
             "type": "event.elided",
             "session_id": sid,

@@ -4,12 +4,15 @@ from __future__ import annotations
 
 from collections.abc import Coroutine, Generator, Mapping
 from dataclasses import dataclass
-from typing import NotRequired, Self, TypedDict
+from typing import TYPE_CHECKING, Self
 from uuid import uuid4
 
 from blockether.vis._backend._streams import _AsyncStream
 from blockether.vis._ops import Maker, operation
-from blockether.vis._wire import AuthorValue, JSONInput, JSONValue
+from blockether.vis._wire import AuthorValue, JSONInput
+
+if TYPE_CHECKING:
+    from blockether.vis import _types_generated as _types
 
 __all__ = ["publish", "subscribe"]
 
@@ -117,20 +120,13 @@ class Subscription:
         return f"Subscription(pattern={self.pattern!r})"
 
 
-class _SignalRow(TypedDict):
-    topic: str
-    data: NotRequired[JSONValue]
-    scope: str
-    published_at: int
-
-
 def _subscription(
     source: Generator[Signal, None, None] | _AsyncStream, args: Mapping[str, object]
 ) -> Subscription:
     return Subscription(source, str(args["pattern"]))
 
 
-def _signal(raw: _SignalRow | Signal, _: Maker) -> Signal:
+def _signal(raw: _types.BusSignal | Signal, _: Maker) -> Signal:
     if isinstance(raw, Signal):
         return raw
     return Signal(raw["topic"], raw.get("data"), raw["scope"], raw["published_at"])

@@ -63,7 +63,7 @@ if TYPE_CHECKING:
         UploadRow,
         VoiceRow,
     )
-    from blockether.vis._entities.view import _EventRelay
+    from blockether.vis._entities.view import _Data, _EventRelay
     from blockether.vis._types_generated import SdkOperation
     from pydantic import BaseModel
 
@@ -796,17 +796,17 @@ def _view_record(
     raise errors.ProtocolError(f"invalid {definition.replace('_', ' ')} response")
 
 
-def _view_data(route: RouteRequest, raw: object) -> dict[str, object]:
+def _view_data(route: RouteRequest, raw: object) -> _Data:
     if not isinstance(raw, dict):
         raise errors.ProtocolError("malformed view result")
-    return {
+    scope = "session" if "sid" in route.path_params else "global"
+    row = {
         "session_id": route.path_params.get("sid"),
-        "scope": "session" if "sid" in route.path_params else "global",
-        "placement": (route.fields or {}).get(
-            "placement", "session" if "sid" in route.path_params else "global"
-        ),
+        "scope": scope,
+        "placement": (route.fields or {}).get("placement", scope),
         **raw,
     }
+    return cast("_Data", row)
 
 
 def _run_turn(
@@ -1275,17 +1275,16 @@ class RouteBackend:
 
     def _view_opened(
         self, route: RouteRequest, raw: object, args: Args, binding: Binding
-    ) -> dict[str, object]:
+    ) -> _Data:
         view = _view_data(route, raw)
-        if (
-            flush_ms := (args.get("options") or args.get("app") or {}).get("flush_ms")
-        ) is not None:
+        options: Mapping[str, object] = args.get("options") or args.get("app") or {}
+        if isinstance(flush_ms := options.get("flush_ms"), int):
             view["_flush_ms"] = flush_ms
         return view
 
     async def _aview_opened(
         self, route: RouteRequest, raw: object, args: Args, binding: Binding
-    ) -> dict[str, object]:
+    ) -> _Data:
         return self._view_opened(route, raw, args, binding)
 
     def _callback_sessions(

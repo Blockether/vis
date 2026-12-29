@@ -8,7 +8,7 @@ the sync and the async methods.
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Callable, Iterator, Mapping
+from collections.abc import AsyncIterator, Callable, Iterator, Mapping, Sequence
 from typing import (
     TYPE_CHECKING,
     Literal,
@@ -79,7 +79,7 @@ if TYPE_CHECKING:
         item_id: str | None
         node_id: str
         note: str | None
-        ops: list[dict[str, object]]
+        ops: Sequence[Mapping[str, object]]
         status: ViewSubmissionStatus
         submission_id: str | None
         ref: str

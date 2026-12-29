@@ -34,10 +34,11 @@ import __main__
 
 from ._activity_runtime import activity_call, activity_spec
 from ._record_wire import _derived_names
-from ._wire import AuthorValue, BuiltNode, JSONObject, _LazyModule
+from ._wire import AuthorValue, BuiltNode, _LazyModule
 from .activity import Activity
 
 if TYPE_CHECKING:
+    from . import _extension_contract as _contract
     from . import _types_generated as _types
 else:
     _types = _LazyModule("blockether.vis._types_generated")
@@ -1512,7 +1513,7 @@ class SlashCommand:
         if not isinstance(self.saveable, bool):
             raise TypeError("vis.SlashCommand saveable must be a bool")
 
-    def _spec(self) -> dict[str, object]:
+    def _spec(self) -> _contract.SlashSpec:
         return {
             "marker": "slash",
             "name": self.name,
@@ -1642,7 +1643,7 @@ class Automation:
         object.__setattr__(self, "name", name)
         object.__setattr__(self, "doc", doc)
 
-    def _spec(self) -> dict[str, object]:
+    def _spec(self) -> _contract.AutomationSpec:
         return {
             "key": self.key,
             "name": self.name,
@@ -1750,15 +1751,14 @@ class Keybinding:
                     f"{limit} characters"
                 )
 
-    def _spec(self) -> dict[str, object]:
-        return {
-            "marker": "keybinding",
-            **{
-                name: getattr(self, name)
-                for name in ("key", "command", "action", "label", "group", "run")
-                if getattr(self, name) is not None
-            },
-        }
+    def _spec(self) -> _contract.KeybindingSpec:
+        spec: _contract.KeybindingSpec = {"marker": "keybinding", "key": self.key}
+        for name in ("command", "action", "label", "group"):
+            if (value := getattr(self, name)) is not None:
+                spec[name] = value
+        if self.run is not None:
+            spec["run"] = self.run
+        return spec
 
 
 @dataclass(frozen=True, slots=True)
@@ -1834,16 +1834,20 @@ class SessionApp:
                 )
             object.__setattr__(self, "roles", tuple(dict.fromkeys(roles)))
 
-    def _spec(self) -> BuiltNode:
-        return {
+    def _spec(self) -> _contract.AppSpec:
+        spec: _contract.AppSpec = {
             "marker": "session_app",
             "key": self.key,
             "title": self.title,
             "open": _app_hook_ref("vis.SessionApp open", self.open),
-            **({} if self.icon is None else {"icon": self.icon}),
-            **({} if self.surfaces is None else {"surfaces": dict(self.surfaces)}),
-            **({} if self.roles is None else {"roles": list(self.roles)}),
         }
+        if self.icon is not None:
+            spec["icon"] = self.icon
+        if self.surfaces is not None:
+            spec["surfaces"] = dict(self.surfaces)
+        if self.roles is not None:
+            spec["roles"] = list(self.roles)
+        return spec
 
 
 @dataclass(frozen=True, slots=True)
@@ -1889,14 +1893,16 @@ class GlobalApp:
                     "vis.GlobalApp icon must be one of " + ", ".join(icons)
                 )
 
-    def _spec(self) -> JSONObject:
-        return {
+    def _spec(self) -> _contract.AppSpec:
+        spec: _contract.AppSpec = {
             "marker": "global_app",
             "key": self.key,
             "title": self.title,
             "open": _app_hook_ref("vis.GlobalApp open", self.open),
-            **({} if self.icon is None else {"icon": self.icon}),
         }
+        if self.icon is not None:
+            spec["icon"] = self.icon
+        return spec
 
 
 GATE_OPS = ("fs_access",)
@@ -1935,7 +1941,7 @@ class OpHook:
             raise ValueError("vis.OpHook: a gate is asked before the operation runs")
         object.__setattr__(self, "ops", tuple(self.ops))
 
-    def _spec(self) -> dict[str, object]:
+    def _spec(self) -> _contract.HookSpec:
         return {
             "marker": "op_hook",
             "ops": list(self.ops),
@@ -1955,7 +1961,7 @@ class NetworkFilter:
         if not callable(self.fn):
             raise ValueError("vis.NetworkFilter requires a callable")
 
-    def _spec(self) -> dict[str, str | Callable[..., object]]:
+    def _spec(self) -> _contract.NetworkFilterSpec:
         return {"marker": "network_filter", "fn": self.fn}
 
 
@@ -1992,7 +1998,7 @@ class Grant:
         if not isinstance(self.reason, str) or not self.reason.strip():
             raise ValueError("vis.Grant requires reason=<non-empty string>")
 
-    def _spec(self) -> dict[str, str | PathLike[str]]:
+    def _spec(self) -> _contract.GrantSpec:
         return {
             "marker": "grant",
             "path": self.path,

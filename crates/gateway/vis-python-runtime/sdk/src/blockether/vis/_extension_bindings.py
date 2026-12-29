@@ -34,7 +34,7 @@ from .activity import Activity
 
 if TYPE_CHECKING:
     from . import _types_generated as _types
-    from ._extension_contract import Callbacks, ExtensionDeclaration
+    from ._extension_contract import Callbacks
     from ._symbols import _CatalogSpec, _CatalogSymbol, _MethodEntry
     from ._wire import JSONValue
 _Site = tuple[str, str, str]
@@ -392,9 +392,9 @@ def tool_arguments(
 class PackageBindings:
     """One frozen descriptor and the callbacks supplied by one entry module."""
 
-    def __init__(self, declaration: ExtensionDeclaration) -> None:
+    def __init__(self, declaration: _types.Extension) -> None:
         implementation = declaration.get("implementations", {}).get("python", "")
-        entry = PurePosixPath(implementation)
+        entry = PurePosixPath(implementation if isinstance(implementation, str) else "")
         if (
             declaration.get("contract_version") != 2
             or entry.is_absolute()
@@ -417,16 +417,16 @@ class PackageBindings:
         self.exposed: dict[str, object] = {}
 
     @cached_property
-    def normalized(self) -> ExtensionDeclaration:
+    def normalized(self) -> _types.Extension:
         """Project the descriptor on first use by an SDK extension."""
-        return self._normalize(cast("ExtensionDeclaration", to_wire(self.declaration)))
+        return self._normalize(cast("_types.Extension", to_wire(self.declaration)))
 
     def add_grant(self, grant: _types.ExtensionGrant) -> None:
         if self._finished:
             raise RuntimeError("Call Extension.grant during package bind")
         self.grants.append(grant)
 
-    def _normalize(self, data: ExtensionDeclaration) -> ExtensionDeclaration:
+    def _normalize(self, data: _types.Extension) -> _types.Extension:
         tables = cast("BuiltNode", data)
         defs = data.get("$defs", {})
         data["runtime"] = "python"

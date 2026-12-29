@@ -10,7 +10,7 @@ gateway and the Companion app to one answer.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TypedDict
+from typing import TYPE_CHECKING
 from urllib.parse import quote, urlsplit
 from urllib.request import (
     BaseHandler,
@@ -20,6 +20,9 @@ from urllib.request import (
     build_opener,
 )
 from urllib.response import addinfourl
+
+if TYPE_CHECKING:
+    from blockether.vis import _types_generated as _types
 
 _DEFAULT_PORTS = {"http": 80, "https": 443}
 
@@ -115,16 +118,8 @@ class _CoveredOnly(ProxyHandler):
         return super().proxy_open(req, proxy, type)
 
 
-class ProxyAnswer(TypedDict):
-    is_enabled: bool
-    port: int | None
-    allowed_domains: list[str]
-    denied_domains: list[str]
-    ports: list[int]
-
-
 def from_origin(
-    answer: ProxyAnswer, *, origin: str, token: str | None
+    answer: _types.Proxy, *, origin: str, token: str | None
 ) -> GatewayProxy | None:
     """Use the connected origin, never the host field of a reply."""
     if not token:
@@ -132,7 +127,7 @@ def from_origin(
     return from_answer(answer, host=urlsplit(origin).hostname or "", token=token)
 
 
-def from_answer(answer: ProxyAnswer, *, host: str, token: str) -> GatewayProxy | None:
+def from_answer(answer: _types.Proxy, *, host: str, token: str) -> GatewayProxy | None:
     """The proxy of a `GET /v1/proxy` answer, or None when the proxy is off."""
     port = answer["port"]
     if not answer["is_enabled"] or port is None:

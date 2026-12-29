@@ -5,38 +5,26 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from typing import TypedDict
+from typing import TYPE_CHECKING
 
-
-class _Fault(TypedDict):
-    code: str
-    message: str
-
-
-class Frame(TypedDict):
-    """A reply, a nested call or a cancellation from the host. Each has its own keys."""
-
-    id: int
-    op: str
-    call: str
-    value: object
-    error: _Fault
-
-
-Dispatch = Callable[[Frame], None]
+if TYPE_CHECKING:
+    from blockether.vis import _types_generated as _types
 
 
 class Cancelled(BaseException):
     """The host cancelled a call. Unwind to that call, not to the nearest service."""
 
-    def __init__(self, call: str) -> None:
+    def __init__(self, call: _types.RuntimeProtocolCallId) -> None:
         self.call = call
 
 
 MAX_CALL_DEPTH = 16
 
 
-def nested_call(dispatch: Dispatch, frame: Frame) -> None:
+def nested_call(
+    dispatch: Callable[[_types.RuntimeProtocolCallRequest], None],
+    frame: _types.RuntimeProtocolCallRequest,
+) -> None:
     """Suspend the caller. A nested async handler needs its own event loop."""
     try:
         asyncio.get_running_loop()

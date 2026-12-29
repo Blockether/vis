@@ -28,6 +28,7 @@ from blockether.vis._binding import Binding
 from blockether.vis._wire import to_wire
 
 if TYPE_CHECKING:
+    from blockether.vis import _types_generated as _types
     from blockether.vis._backend import Args
     from blockether.vis._backend._extension_waits import Invoke, Wait, _Validators
     from blockether.vis._binding import CallRecord
@@ -155,7 +156,7 @@ class ServiceBackend(PackageViews):
         )
         return self._response(await self._await("gateway-request", frame))
 
-    def _publish(self, args: Args) -> dict[str, object]:
+    def _publish(self, args: Args) -> _types.ExtensionHostAttachmentDescriptor:
         source = args["source"]
         data, name, path = _attachments._attachment_value(source, args["filename"])
         payload = {
@@ -173,12 +174,9 @@ class ServiceBackend(PackageViews):
         else:
             payload["path"] = path
         given = {key: value for key, value in payload.items() if value is not None}
-        row = self._invoke("attach", given)
-        return {
-            key: value
-            for key, value in cast("JSONObject", row).items()
-            if key not in {"display", "is_document"}
-        }
+        row = cast("JSONObject", self._invoke("attach", given))
+        kept = {k: v for k, v in row.items() if k not in {"display", "is_document"}}
+        return cast("_types.ExtensionHostAttachmentDescriptor", kept)
 
     def _dispatch_service(self, op: str, args: Args, binding: Binding) -> object:
         if op == "python.environment":
@@ -301,14 +299,14 @@ class ServiceBackend(PackageViews):
 
     def _input_request(
         self, args: Args, binding: Binding
-    ) -> tuple[object, _Validators]:
+    ) -> tuple[_types.SdkInputRequest, _Validators]:
         from blockether.vis._entities.view import _strip_validators
 
         nodes, validators = _strip_validators(args["nodes"])
         route = self._dispatch.require("hitl.ask", {**args, "nodes": nodes}, binding)
         if route.path_params["sid"] != binding.session_id:
             raise errors.PermissionDenied("Ask for input in the calling session.")
-        return route.body, validators
+        return cast("_types.SdkInputRequest", route.body), validators
 
     def stream(
         self, op: str, args: Args, binding: Binding

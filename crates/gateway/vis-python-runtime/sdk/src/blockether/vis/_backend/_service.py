@@ -21,7 +21,7 @@ import time
 import urllib.request
 from collections.abc import Generator, Iterator, Sequence
 from pathlib import Path
-from typing import TypedDict
+from typing import TYPE_CHECKING, TypedDict, cast
 
 from blockether.vis._backend._install import (
     _COMMAND,
@@ -32,6 +32,9 @@ from blockether.vis._backend._install import (
     ensure_installed,
 )
 from blockether.vis.errors import TransportError, VisTimeout
+
+if TYPE_CHECKING:
+    from blockether.vis._types_generated import GatewayStatus
 
 _HOST = "127.0.0.1"
 # Errors quote at most this much of the gateway log, starting at a line.
@@ -180,7 +183,7 @@ def _token(folder: Path) -> str | None:
         return None
 
 
-def _health(record: _Record, token: str | None) -> dict[str, object] | None:
+def _health(record: _Record, token: str | None) -> GatewayStatus | None:
     """Return the health of the recorded gateway, or None when it is not that gateway."""
     if token is None or not _alive(record["pid"]):
         return None
@@ -404,7 +407,7 @@ def _launch(
         time.sleep(0.1)
 
 
-def _probe(url: str, token: str, *, ready: bool = False) -> dict[str, object] | None:
+def _probe(url: str, token: str, *, ready: bool = False) -> GatewayStatus | None:
     """Check the gateway's identity and, at startup, wait for its store."""
     request = urllib.request.Request(
         url + ("/readyz" if ready else "/healthz"),
@@ -424,7 +427,7 @@ def _probe(url: str, token: str, *, ready: bool = False) -> dict[str, object] | 
         and health.get("status") == "ok"
         and health.get("secret_match") is True
     ):
-        return health
+        return cast("GatewayStatus", health)
     return None
 
 

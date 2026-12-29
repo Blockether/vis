@@ -7,8 +7,8 @@ from collections.abc import Iterator
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from . import _types_generated as _types
     from ._contracts import SchemaChildren
-    from ._extension_contract import ExtensionDeclaration
 
 _PREFIX = "#/$defs/"
 
@@ -32,7 +32,7 @@ def _refs(root: object, shape: SchemaChildren, descend: bool) -> Iterator[str]:
                 pending.extend(node.get(key, {}).values())
 
 
-def problem(value: ExtensionDeclaration, shape: SchemaChildren) -> str | None:
+def problem(value: _types.Extension, shape: SchemaChildren) -> str | None:
     """The first missing package reference or cycle, after schema shape validation."""
     definitions = value.get("$defs", {})
     rows = [(f"Tool {row['id']}", row["result"]) for row in value["tools"]]

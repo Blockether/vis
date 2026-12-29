@@ -67,6 +67,8 @@ _Return = TypeVar("_Return")
 _View = TypeVar("_View", bound="View")
 _Work = Generator[tuple[str, dict[str, object]], "_Answer", _Return]
 _Op: TypeAlias = dict[str, object]
+"""One op of a patch. Its keys come from the keywords of the author, and ops fold into
+each other, so the gateway checks the whole patch."""
 _FLUSH_MS = 100
 _MAX_BATCH = 200
 _LIVE_WAIT_HINT = "Use asyncio.wait([view.changed()], timeout=seconds)."
@@ -292,7 +294,9 @@ class _Data(TypedDict, total=False):
     """What a handle keeps of its view."""
 
     id: str
-    session_id: str
+    session_id: str | None
+    scope: str
+    placement: str
     events_cursor: int
     seq: int
     result: BuiltNode | str | None
@@ -304,6 +308,7 @@ class _Data(TypedDict, total=False):
     settings_key: str
     _flush_ms: int
     _is_pushed: bool
+    _event_relay: _EventRelay
 
 
 class _Ending(TypedDict, total=False):
@@ -1535,7 +1540,7 @@ class View(Entity[_Data]):
         self, message: str, level: str = "info", detail: str | None = None
     ) -> _Work[Self]:
         """Write one entry in the app's log."""
-        if self._enqueue(ui._log_op(message, level, detail)):
+        if self._enqueue({**ui._log_op(message, level, detail)}):
             yield from self._write_buffer("log")
         return self
 

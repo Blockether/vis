@@ -37,6 +37,7 @@ from blockether.vis import _contracts
 from blockether.vis._wire import _SignalWire
 
 if TYPE_CHECKING:
+    from blockether.vis._extension_contract import SettingSpec
     from blockether.vis._host_protocol import Host
     from blockether.vis._types_generated import (
         SdkViewEvents,
@@ -159,9 +160,7 @@ def python_runtime() -> dict[str, JSONValue]:
     }
 
 
-def setting_declarations(
-    specs: Sequence[Mapping[str, object]],
-) -> list[dict[str, object]]:
+def setting_declarations(specs: Sequence[SettingSpec]) -> list[SettingSpec]:
     """Validate declarations with the package schemas."""
     from ._declare import _local_setting_declaration
 

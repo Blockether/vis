@@ -5,7 +5,7 @@ from __future__ import annotations
 import base64
 import json
 from collections.abc import Mapping
-from typing import NotRequired, TypedDict, cast
+from typing import TYPE_CHECKING, cast
 from urllib.parse import quote, urlencode
 
 from blockether.vis import errors
@@ -19,13 +19,9 @@ from blockether.vis._backend._transport import (
 from blockether.vis._ops import table
 from blockether.vis._wire import to_wire
 
-
-class _Envelope(TypedDict):
-    """The answer of the host to one request of the gateway."""
-
-    status: int
-    headers: NotRequired[dict[str, str] | None]
-    content: str
+if TYPE_CHECKING:
+    from blockether.vis import _types_generated as _types
+    from blockether.vis._wire import JSONValue
 
 
 class HostRoutes(RouteBackend):
@@ -43,7 +39,7 @@ class HostRoutes(RouteBackend):
         path_params: Mapping[str, object],
         query: Mapping[str, object] | None,
         body: object,
-    ) -> dict[str, object]:
+    ) -> _types.ExtensionHostGatewayRequestServicePayload:
         def segment(part: str) -> str:
             if not part.startswith(":"):
                 return part
@@ -52,7 +48,7 @@ class HostRoutes(RouteBackend):
                 raise ValueError("path identifiers must be nonempty, non-dot segments")
             return quote(value, safe="")
 
-        frame: dict[str, object] = {
+        frame: _types.ExtensionHostGatewayRequestServicePayload = {
             "method": method,
             "route": "/".join(map(segment, path.split("/"))),
         }
@@ -67,13 +63,13 @@ class HostRoutes(RouteBackend):
             if method == "POST" and path == "/v1/events":
                 frame["body_json"] = json.dumps(wire_body, allow_nan=False)
             else:
-                frame["body"] = wire_body
+                frame["body"] = cast("JSONValue", wire_body)
         return frame
 
     @staticmethod
     def _response(reply: object) -> Response:
         try:
-            envelope = cast("_Envelope", reply)
+            envelope = cast("_types.ExtensionHostGatewayRequestServiceResult", reply)
             status = envelope["status"]
             headers = envelope.get("headers") or {}
             content = base64.b64decode(envelope["content"], validate=True)
@@ -86,7 +82,8 @@ class HostRoutes(RouteBackend):
             if status == 403:
                 raise errors.PermissionDenied(str(error)) from None
             raise error from None
-        return Response(status, content, headers)
+        rows = {name: str(value) for name, value in headers.items()}
+        return Response(status, content, rows)
 
     @staticmethod
     def _decode(method: str, path: str, response: Response) -> object:

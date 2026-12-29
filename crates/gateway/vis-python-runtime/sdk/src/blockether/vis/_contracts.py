@@ -28,7 +28,6 @@ if TYPE_CHECKING:
     from blockether.vis import _types_generated as _types
     from blockether.vis._backend._transport import RouteEntry
     from blockether.vis._backend.host import HostBackend
-    from blockether.vis._extension_contract import ExtensionDeclaration
     from blockether.vis._types_generated import SdkTable
     from blockether.vis._wire import AuthorValue, BuiltNode, JSONObject, JSONValue
     from jsonschema import Draft202012Validator
@@ -199,6 +198,12 @@ def _child(node: object, key: str | int) -> object:
     if isinstance(node, list):
         return node[int(key)]
     return cast("dict[str | int, object]", node)[key]
+
+
+def setting_scopes() -> list[str]:
+    """The scopes of a setting that names none."""
+    scopes = rule("toggle", "contribution", "properties", "scopes")["default"]
+    return cast("list[str]", scopes)
 
 
 def rule(name: str, *path: str | int) -> SchemaNode:
@@ -504,7 +509,7 @@ def _local_problems(name: str, definition: str | None, value: object) -> list[st
         from ._extension_refs import problem
 
         if issue := problem(
-            cast("ExtensionDeclaration", value),
+            cast("_types.Extension", value),
             schema(name)["x-vis-result-schema-children"],
         ):
             messages.append(issue)

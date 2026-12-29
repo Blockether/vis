@@ -5,17 +5,107 @@ from __future__ import annotations
 import json
 from hashlib import sha256
 from os import fspath
-from typing import TYPE_CHECKING, Literal, TypeAlias, TypedDict, cast
+from typing import TYPE_CHECKING, Literal, NotRequired, TypeAlias, TypedDict, cast
 
 from ._records import encode_declaration
 from ._wire import AuthorValue, _LazyModule
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
+    from os import PathLike
 
     from . import _types_generated as _types
-    from ._extension_declaration import ExtensionDeclaration
     from ._symbols import _NamespaceSpec, _SymbolSpec
+
+    _Fn: TypeAlias = Callable[..., object]
+
+    class SlashSpec(TypedDict):
+        """A slash command, with its function. So is each record below: the declaration
+        has the ID of a handler where the record has the function."""
+
+        marker: Literal["slash"]
+        name: str
+        run: _Fn
+        doc: str | None
+        usage: str | None
+        saveable: bool
+
+    class KeybindingSpec(TypedDict):
+        marker: Literal["keybinding"]
+        key: str
+        command: NotRequired[str]
+        action: NotRequired[str]
+        label: NotRequired[str]
+        group: NotRequired[str]
+        run: NotRequired[_Fn]
+
+    class AppSpec(TypedDict):
+        marker: Literal["session_app", "global_app"]
+        key: str
+        title: str
+        open: str
+        icon: NotRequired[str]
+        surfaces: NotRequired[Mapping[str, object]]
+        roles: NotRequired[list[str]]
+
+    class AutomationSpec(TypedDict):
+        key: str
+        name: str | None
+        doc: str | None
+        triggers: list[dict[str, object]]
+        run: _Fn
+        session: str
+        push: bool
+        enabled: bool
+
+    class HookSpec(TypedDict):
+        marker: Literal["op_hook"]
+        ops: list[str]
+        fn: _Fn
+        phase: str
+        is_async: bool
+
+    class ProviderSpec(TypedDict):
+        marker: Literal["provider"]
+        id: str
+        label: str
+        preset: _types.ExtensionProviderPreset | None
+        is_managed: bool
+        get_token_fn: _Fn | None
+        detect_fn: _Fn | None
+        status_fn: _Fn | None
+        logout_fn: _Fn | None
+        limits_fn: _Fn | None
+        refresh_token_fn: _Fn | None
+        auth_fn: _Fn | None
+        auth_prompt_fn: _Fn | None
+        enrich_models_fn: _Fn | None
+        on_selected_fn: _Fn | None
+
+    class NetworkFilterSpec(TypedDict):
+        marker: Literal["network_filter"]
+        fn: _Fn
+
+    class SettingSpec(TypedDict):
+        id: str
+        label: str
+        default: object
+        type: str
+        scopes: NotRequired[list[str]]
+        choices: NotRequired[list[object]]
+        description: NotRequired[str]
+        parent: NotRequired[str]
+        on_change: NotRequired[_Fn]
+        # A check of the declaration needs only the presence of the two.
+        read: NotRequired[_Fn | Literal[True]]
+        write: NotRequired[_Fn | Literal[True]]
+        is_secret: NotRequired[bool]
+
+    class GrantSpec(TypedDict):
+        marker: Literal["grant"]
+        path: str | PathLike[str]
+        mode: Literal["read", "read_write"]
+        reason: str
 
     class CompiledSpec(TypedDict):
         """A compiled extension: its fields, and a row for each record in them."""
@@ -25,22 +115,22 @@ if TYPE_CHECKING:
         version: str | None
         kind: str | None
         alias: str | None
-        activation: Callable[..., object] | None
-        ctx: Callable[..., object] | None
+        activation: _Fn | None
+        ctx: _Fn | None
         symbols: list[_SymbolSpec | _NamespaceSpec]
         prompt: str | None
         prompt_audience: str
-        slash_commands: list[dict[str, object]]
-        keybindings: list[dict[str, object]]
-        session_app: dict[str, object] | None
-        global_app: dict[str, object] | None
-        automations: list[dict[str, object]]
-        op_hooks: list[dict[str, object]]
-        providers: list[dict[str, object]]
-        network_filters: list[dict[str, object]]
-        settings: list[dict[str, object]]
+        slash_commands: list[SlashSpec]
+        keybindings: list[KeybindingSpec]
+        session_app: AppSpec | None
+        global_app: AppSpec | None
+        automations: list[AutomationSpec]
+        op_hooks: list[HookSpec]
+        providers: list[ProviderSpec]
+        network_filters: list[NetworkFilterSpec]
+        settings: list[SettingSpec]
         env: list[str]
-        grants: list[dict[str, object]]
+        grants: list[GrantSpec]
         executables: Mapping[str, _types.ExtensionExecutable]
 
 else:
@@ -97,7 +187,7 @@ def _type_summary(
     return list(_JSON_TYPES)
 
 
-def project(spec: CompiledSpec) -> tuple[ExtensionDeclaration, Callbacks]:
+def project(spec: CompiledSpec) -> tuple[_types.Extension, Callbacks]:
     """Return JSON rows and a private table of callbacks by stable ID."""
     callbacks: Callbacks = {}
 
@@ -153,7 +243,7 @@ def project(spec: CompiledSpec) -> tuple[ExtensionDeclaration, Callbacks]:
             )
         return result
 
-    result: ExtensionDeclaration = {
+    result: _types.Extension = {
         "contract_version": 2,
         "runtime": "python",
         "implementations": {"python": "extension.py"},
@@ -184,7 +274,9 @@ def project(spec: CompiledSpec) -> tuple[ExtensionDeclaration, Callbacks]:
     if spec["prompt"] is not None:
         result["prompt"] = spec["prompt"]
     if spec["prompt_audience"] != "all":
-        result["prompt_audience"] = spec["prompt_audience"]
+        result["prompt_audience"] = cast(
+            'Literal["leader", "subagent"]', spec["prompt_audience"]
+        )
 
     if spec["op_hooks"]:
         result["hooks"] = [

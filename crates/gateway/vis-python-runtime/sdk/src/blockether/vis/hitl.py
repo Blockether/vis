@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, TypedDict, TypeVar, cast
+from typing import TYPE_CHECKING, TypeVar, cast
 
 from blockether.vis import errors, secrets
 from blockether.vis._ops import Maker, operation
@@ -12,17 +12,11 @@ from blockether.vis._wire import JSONValue
 
 if TYPE_CHECKING:
     from blockether.vis import InputRequest, Session
+    from blockether.vis import _types_generated as _types
     from blockether.vis._backend import Args
 
 __all__ = ["ask", "pending"]
 _AnswerDefault = TypeVar("_AnswerDefault")
-
-
-class _AnswerRow(TypedDict, total=False):
-    is_submitted: bool
-    reason: str
-    request_id: str
-    values: Mapping[str, JSONValue]
 
 
 class Answer:
@@ -34,11 +28,12 @@ class Answer:
     """
 
     def __init__(self, raw: Mapping[str, object] | None) -> None:
-        row = cast("_AnswerRow", raw or {})
+        row = cast("_types.ViewAnswer", raw or {})
         self.is_submitted: bool = bool(row.get("is_submitted"))
         self.reason: str = str(row.get("reason") or "cancelled")
         self.request_id: str | None = row.get("request_id")
-        self.values: dict[str, JSONValue] = dict(row.get("values") or {})
+        values = cast("Mapping[str, JSONValue]", row.get("values") or {})
+        self.values: dict[str, JSONValue] = dict(values)
 
     def __bool__(self) -> bool:
         """Return True when the form was submitted."""

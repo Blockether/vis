@@ -92,7 +92,6 @@ from blockether.vis._ui_types import (
     CanvasItemFields,
     CanvasItemOptions,
     CanvasValue,
-    _EachCopy,
 )
 from blockether.vis._wire import (
     AuthorValue,
@@ -290,14 +289,14 @@ def _canvas_list(
 
 def _app_surfaces(
     surfaces: _types.ViewAppSurfaces | Mapping[str, str | bool],
-) -> dict[str, object]:
+) -> _types.ViewAppSurfaces:
     """Copy the surfaces used by SDK builders and attachments."""
     if not isinstance(surfaces, Mapping):
         raise TypeError("surfaces must be a mapping")
-    return dict(surfaces)
+    return cast("_types.ViewAppSurfaces", dict(surfaces))
 
 
-def _log_op(message: str, level: str, detail: str | None) -> dict[str, object]:
+def _log_op(message: str, level: str, detail: str | None) -> _types.ViewLiveOpLog:
     """One `log` op, checked and cut to the bounds of the contract."""
     from blockether.vis import _contracts
 
@@ -316,9 +315,9 @@ def _log_op(message: str, level: str, detail: str | None) -> dict[str, object]:
     # The op bound is 4 times the entry bound. The host redacts secrets and then
     # cuts to the entry bound, which drops this seam with the middle, so a cut
     # here never leaves part of a labelled secret.
-    op: dict[str, object] = {
+    op: _types.ViewLiveOpLog = {
         "op": "log",
-        "level": level,
+        "level": cast("_types.ViewLogLevel", level),
         "message": _contracts.clip(message.strip(), rule["message"]["maxLength"]),
     }
     if detail is not None and detail.strip():
@@ -533,7 +532,7 @@ class ViewEvent:
     thread_id: str | None = None
     item_id: str | None = None
     before_id: str | None = None
-    copy: _EachCopy | None = None
+    copy: _types.ViewEachCopy | None = None
 
     @classmethod
     def _from_wire(cls, event: Mapping[str, object]) -> Self:

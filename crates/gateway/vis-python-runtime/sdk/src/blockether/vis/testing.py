@@ -34,7 +34,6 @@ from typing import (
     Literal,
     NamedTuple,
     TypeAlias,
-    TypedDict,
     TypeVar,
     cast,
 )
@@ -87,15 +86,6 @@ def _json(value: object) -> AuthorValue:
     return json.loads(_json_text(value))
 
 
-class _Signal(TypedDict):
-    """A signal of the local event bus."""
-
-    topic: str
-    scope: str | None
-    data: JSONValue
-    published_at: int
-
-
 class _Attachment(NamedTuple):
     row: dict[str, str | None]
     content: bytes
@@ -106,7 +96,7 @@ class _Listener:
     owner: str
     session: str | None
     pattern: str
-    send: Callable[[_Signal | None], None]
+    send: Callable[[_types.BusSignal | None], None]
 
 
 @dataclass
@@ -272,17 +262,19 @@ class LocalBackend:
             self._listeners.add(listener)
         return listener
 
-    def stream(self, op: str, args: Args, binding: Binding) -> Iterator[_Signal]:
+    def stream(
+        self, op: str, args: Args, binding: Binding
+    ) -> Iterator[_types.BusSignal]:
         """Read a stream of matching signals until closed."""
         if op in ("Session.events", "speech.events", "speech.transcription_events"):
             return
         if op != "events.subscribe":
             raise errors.VisError(f"{op} has no local stream")
-        queue: Queue[_Signal | None] = Queue(
+        queue: Queue[_types.BusSignal | None] = Queue(
             maxsize=_contracts.definition("gateway", "bus_backlog")["maximum"]
         )
 
-        def send(value: _Signal | None) -> None:
+        def send(value: _types.BusSignal | None) -> None:
             if value is None and queue.full():
                 # Closing must wake the reader even if the queue is full.
                 with suppress(Empty):
@@ -300,24 +292,24 @@ class LocalBackend:
 
     async def astream(
         self, op: str, args: Args, binding: Binding
-    ) -> AsyncIterator[_Signal]:
+    ) -> AsyncIterator[_types.BusSignal]:
         """Read a stream without a blocking thread. Cancellation ends the subscription."""
         if op in ("Session.events", "speech.events", "speech.transcription_events"):
             return
         if op != "events.subscribe":
             raise errors.VisError(f"{op} has no local stream")
-        queue: asyncio.Queue[_Signal | None] = asyncio.Queue(
+        queue: asyncio.Queue[_types.BusSignal | None] = asyncio.Queue(
             maxsize=_contracts.definition("gateway", "bus_backlog")["maximum"]
         )
         loop = asyncio.get_running_loop()
 
-        def offer(value: _Signal | None) -> None:
+        def offer(value: _types.BusSignal | None) -> None:
             if value is None and queue.full():
                 queue.get_nowait()
             with suppress(asyncio.QueueFull):
                 queue.put_nowait(value)
 
-        def send(value: _Signal | None) -> None:
+        def send(value: _types.BusSignal | None) -> None:
             with suppress(RuntimeError):
                 loop.call_soon_threadsafe(offer, value)
 
@@ -336,9 +328,9 @@ class LocalBackend:
             raise errors.PermissionDenied("only Vis can publish topics below vis.")
         owner = _binding.owner(binding)
         session = _event_session(args["scope"], binding)
-        signal: _Signal = {
+        signal: _types.BusSignal = {
             "topic": topic,
-            "scope": args["scope"],
+            "scope": cast("_types.BusScope", args["scope"]),
             "data": _json(args["data"]),
             "published_at": time.time_ns() // 1_000_000,
         }
@@ -836,7 +828,7 @@ class LocalBackend:
             return recorder._operator(args["action"])
         if op in {"reply", "set_status", "archive"}:
             return recorder._app_operation(op, args)
-        envelope: dict[str, object] = {"op": op, "view_id": view_id}
+        envelope: _types.AppEnvelope = {"view_id": view_id}
         if op in {
             "update",
             "flush",
@@ -848,7 +840,7 @@ class LocalBackend:
         }:
             envelope["op"] = "patch"
             if "ops" in args:
-                envelope["patch"] = {"ops": args["ops"]}
+                envelope["patch"] = cast("_types.SdkViewUpdate", {"ops": args["ops"]})
             else:
                 envelope["nodes"] = args["nodes"]
             if "validators" in args:
@@ -857,7 +849,9 @@ class LocalBackend:
             envelope["op"] = "state"
         elif op == "_watch":
             envelope.update(
-                op="watch", after=args["after"], after_seq=args["after_seq"]
+                op="watch",
+                after=int(args["after"] or 0),
+                after_seq=args["after_seq"],
             )
         elif op in {"_watch_result", "_unwatch"}:
             envelope.update(
@@ -869,7 +863,7 @@ class LocalBackend:
         elif op in {"events", "changed", "run"}:
             envelope.update(
                 op="events",
-                after=args.get("after", 0),
+                after=int(args.get("after") or 0),
                 timeout_ms=args.get("wait_ms", 0),
                 public_only=True,
             )
@@ -877,12 +871,14 @@ class LocalBackend:
                 envelope["after_seq"] = args["after_seq"]
         elif op == "_validated":
             envelope.update(
-                op="validated", request_id=args["request_id"], errors=args["errors"]
+                op="validated",
+                request_id=args["request_id"],
+                errors=dict(args["errors"]),
             )
         elif op == "close":
-            envelope["ending"] = {
-                k: v for k, v in args.items() if k != "self" and v is not None
-            }
+            envelope["op"] = "close"
+            ending = {k: v for k, v in args.items() if k != "self" and v is not None}
+            envelope["ending"] = cast("_types.SdkViewClose", ending)
         else:
             raise errors.NotSupported(f"View.{op} has no local implementation")
         return json.loads(recorder.live(_json_text(envelope)))
@@ -1358,15 +1354,6 @@ class _DeliveringLock:
 _CopiedJSON = TypeVar("_CopiedJSON")
 
 
-class _RecordedPatch(TypedDict, total=False):
-    ops: list[dict[str, JSONValue]]
-
-
-class _RecordedEnvelope(TypedDict, total=False):
-    op: str
-    patch: _RecordedPatch
-
-
 class LiveRecorder:
     """An isolated in-memory live host for testing any extension live view.
 
@@ -1406,7 +1393,7 @@ class LiveRecorder:
         self._inner = inner
         # Vis writes the owner extension, or the agent, on each message of the owner.
         self._author = _contracts.owner_author(extension)
-        self.said: list[_RecordedEnvelope] = []
+        self.said: list[_types.AppEnvelope] = []
         self.view_id: str = str(view_id)
         self._view = None
         self._result = None
@@ -2280,12 +2267,13 @@ class LiveRecorder:
 
     def patched(self) -> list[BuiltNode]:
         """Return every patch op emitted by the extension, in order."""
-        return [
+        ops = [
             op
             for one in self.said
             if one.get("op") == "patch"
             for op in (one.get("patch") or {}).get("ops") or []
         ]
+        return cast("list[BuiltNode]", ops)
 
 
 def assert_tree(actual: object, expected: object, path: str = "view") -> None:

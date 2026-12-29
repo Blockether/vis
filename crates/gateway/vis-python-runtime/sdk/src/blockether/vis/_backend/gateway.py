@@ -56,7 +56,8 @@ if TYPE_CHECKING:
         SessionOptions,
     )
     from blockether.vis._client import _LocalService
-    from blockether.vis._entities.view import _EventRelay, _WatchGroup
+    from blockether.vis._entities.view import _Data, _EventRelay, _WatchGroup
+    from blockether.vis._wire import JSONObject
 else:
     httpx = _LazyModule("httpx")
 
@@ -140,7 +141,7 @@ def _is_remote(origin: str) -> bool:
 
 def protocol(answer: object) -> frozenset[str]:
     """Check that both peers support one protocol version."""
-    caps: dict[str, object] = answer if isinstance(answer, dict) else {}
+    caps: JSONObject = answer if isinstance(answer, dict) else {}
     peer = caps.get("protocol")
     if not isinstance(peer, dict):
         raise errors.ProtocolError("malformed gateway handshake")
@@ -637,7 +638,7 @@ class GatewayBackend(RouteBackend):
 
     def _view_opened(
         self, route: RouteRequest, raw: object, args: Args, binding: Binding
-    ) -> dict[str, object]:
+    ) -> _Data:
         from blockether.vis._client import _watch_view
 
         view = super()._view_opened(route, raw, args, binding)
@@ -648,7 +649,7 @@ class GatewayBackend(RouteBackend):
 
     async def _aview_opened(
         self, route: RouteRequest, raw: object, args: Args, binding: Binding
-    ) -> dict[str, object]:
+    ) -> _Data:
         return self._view_opened(route, raw, args, binding)
 
     def _check(self) -> None:
